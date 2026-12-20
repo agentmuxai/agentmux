@@ -199,7 +199,7 @@ pub enum SeatCaller<'a> {
 
 /// Whether the caller may change the seat of agent `target_id`, to `new_role` (`None`: clear the seat). The rule (#50773):
 ///
-/// - An agent may set its own seat, but not give itself the leader role, and it takes the super seat only when nobody holds it.
+/// - An agent may set its own seat, but not give itself the leader role.
 /// - Another agent's seat is changed only by its current lead, by a leader, or by the super agent. (A person's own window sets
 ///   seats through `agent.setSeat`, which does not come here.)
 /// - The super seat moves only from its holder: nobody else names another agent super, or takes the seat from the holder.
@@ -214,12 +214,20 @@ pub fn may_change_seat(mstore: &Store, defs: &[AgentDefinition], caller: SeatCal
     let itself = caller_uid == Some(target_id);
     let is_holder = holder.as_deref().is_some() && holder.as_deref() == caller_uid;
     let ask = "ask the agent's lead or a leader to change it";
+    let role = match caller {
+        SeatCaller::Agent(uid) => effective_seat_by_id(mstore, uid).map(|s| s.role),
+        SeatCaller::Remote { role, .. } => role.map(str::to_string),
+    };
+    let leads = role.as_deref().is_some_and(|r| r == LEADER_ROLE || r == SUPER_ROLE);
     if new_role == Some(SUPER_ROLE) {
-        if let Some(h) = holder.as_deref().filter(|h| *h != target_id) {
-            if !is_holder {
+        match holder.as_deref() {
+            // Nobody holds it: only a leader (or the person, through the window) sets it, for itself or another agent.
+            None if !leads => return Err("the super seat is vacant: only a leader or the person sets it; ask one".to_string()),
+            Some(h) if h != target_id && !is_holder => {
                 let name = defs.iter().find(|d| d.id == h).map_or(h, |d| d.name.as_str());
                 return Err(format!("only the super agent ({name}) or the person can move the super seat; ask them"));
             }
+            _ => {}
         }
     }
     if holder.as_deref() == Some(target_id) && new_role != Some(SUPER_ROLE) && !itself {
@@ -238,11 +246,7 @@ pub fn may_change_seat(mstore: &Store, defs: &[AgentDefinition], caller: SeatCal
         (SeatCaller::Remote { who, .. }, Some(lead)) => lead.eq_ignore_ascii_case(who),
         _ => false,
     };
-    let role = match caller {
-        SeatCaller::Agent(uid) => effective_seat_by_id(mstore, uid).map(|s| s.role),
-        SeatCaller::Remote { role, .. } => role.map(str::to_string),
-    };
-    if led || role.as_deref().is_some_and(|r| r == LEADER_ROLE || r == SUPER_ROLE) {
+    if led || leads {
         return Ok(());
     }
     let name = defs.iter().find(|d| d.id == target_id).map_or(target_id, |d| d.name.as_str());

@@ -355,13 +355,20 @@ async fn an_agent_sets_its_own_seat_and_names_its_lead_but_does_not_make_itself_
 }
 
 #[tokio::test]
-async fn the_super_seat_moves_only_from_its_holder_and_anyone_takes_it_when_nobody_holds_it() {
+async fn the_super_seat_moves_only_from_its_holder_and_a_vacant_one_is_set_only_by_a_leader() {
     let (state, _dir) = seated_state();
     let (a, b, ldr, plain) = (agent(&state, "host", false), agent(&state, "host", false), leader(&state, "host"), agent(&state, "host", false));
-    // Nobody holds it: an agent takes it for itself, and no peer names another agent super.
+    // Nobody holds it: a worker can neither take it for itself nor name another agent for it.
+    for caller in [&a, &plain] {
+        let (status, body) = call(&state, Some(caller), json!({ "seats": [{ "agent": caller.slug, "seat": { "role": "super" } }] })).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(body["error"].as_str().unwrap().contains("vacant"), "{body}");
+    }
     let (status, body) = call(&state, Some(&plain), json!({ "seats": [{ "agent": a.slug, "seat": { "role": "super" } }] })).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    let (status, body) = call(&state, Some(&a), json!({ "seats": [{ "agent": a.slug, "seat": { "role": "super" } }] })).await;
+    assert!(seat_of(&state, &a).is_none() && seat_of(&state, &plain).is_none());
+    // A leader sets it.
+    let (status, body) = call(&state, Some(&ldr), json!({ "seats": [{ "agent": a.slug, "seat": { "role": "super" } }] })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     // Held by a: a non-holder, a leader included, can neither take it nor name another agent for it, nor move the holder off it.
     for (caller, agent_to_set, role) in [(&b, &b, "super"), (&ldr, &b, "super"), (&ldr, &a, "worker"), (&b, &a, "worker")] {
@@ -378,6 +385,11 @@ async fn the_super_seat_moves_only_from_its_holder_and_anyone_takes_it_when_nobo
     assert_eq!(seat_of(&state, &a).unwrap().role, "worker");
     // The holder may give the seat up itself.
     let (status, body) = call(&state, Some(&b), json!({ "seats": [{ "agent": b.slug, "seat": { "role": "worker" } }] })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // Vacant again: a leader may take it for itself, a worker may not.
+    let (status, _) = call(&state, Some(&b), json!({ "seats": [{ "agent": b.slug, "seat": { "role": "super" } }] })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, body) = call(&state, Some(&ldr), json!({ "seats": [{ "agent": ldr.slug, "seat": { "role": "super" } }] })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
