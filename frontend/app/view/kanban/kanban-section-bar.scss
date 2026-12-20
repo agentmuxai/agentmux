@@ -90,11 +90,13 @@
 }
 
 .kanban-section-bar__name {
-    // Whole, always: "Needs you" and "In Research" were cut to 44 px in a 168px pane at 200% zoom.
-    min-width: 0;
+    // Whole words: "Needs you" and "In Research" were cut to 44 px in a 168px pane at 200% zoom.
+    // A short name breaks only between words. It keeps its min-content width, so it is not cut and
+    // not split mid-word. The link wraps, so the count drops under the name when the chip is narrow.
     white-space: normal;
     overflow: visible;
-    overflow-wrap: anywhere;
+    overflow-wrap: normal;
+    word-break: normal;
 }
 
 .kanban-section-bar__count {
@@ -102,16 +104,18 @@
     font-variant-numeric: tabular-nums;
 }
 
-// The shared button is nowrap and does not shrink (`flex: none` kept "Collapse all" 4 px past a
-// 168px pane at 200% zoom). It stays on its own row, shrinks to the pane, and wraps its words.
+// The shared button is nowrap, which kept "Collapse all" past a 168px pane at 200% zoom, and a
+// shrinkable height let the wrapped letters sit on the section under the bar. A short label breaks
+// only between words and keeps the height of those lines. It is never squeezed to one letter.
 .ui-button.kanban-section-bar__all {
-    flex: 0 1 auto;
+    display: inline-block;
+    flex: 0 0 auto;
     align-self: flex-start;
     box-sizing: border-box;
+    width: fit-content;
     max-width: 100%;
-    min-width: 0;
     height: auto;
-    min-height: 0;
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: normal;
+    word-break: normal;
 }

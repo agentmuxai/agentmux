@@ -221,21 +221,28 @@ $kanban-narrow: 760px;
     // label and count rules come later in this file.
     .kanban-board .kanban-column__label {
         // The size is a setting (Kanban in Settings; kanban-board.tsx sets the variable on the board).
-        font-size: var(--kanban-heading-size);
+        // In a 168px pane at 200% the column is 84px and an 18px "Research" was 6px past it.
+        // Cap the heading to the column so that word stays whole and inside; a wider pane keeps the setting.
+        font-size: min(var(--kanban-heading-size), 16cqw);
         line-height: var(--leading-tight);
-        // The shared label is one line, and that line set the column's width (22 to 87 px past a
-        // 168px pane at 200% zoom). The words wrap inside the column; the count drops to the next
-        // row of the head when the name takes the width.
-        min-width: 0;
+        // A short name stays whole words. `overflow-wrap: anywhere` turned "Backlog" and "Needs you"
+        // into one letter per line beside the chevron. This is a block, so the name breaks only
+        // between words, and a word that does not fit beside the dot and chevron drops under them.
+        // The head already wraps, so the count drops to the next row when the name takes the width.
+        // The name keeps its min-content width: it is never squeezed down to a single letter.
+        display: block;
         max-width: 100%;
         white-space: normal;
-        overflow-wrap: anywhere;
+        overflow-wrap: normal;
+        word-break: normal;
 
         // The stage's dot grows with the label and stays on the first line.
         &::before {
-            flex: none;
+            display: inline-block;
             width: 0.5em;
             height: 0.5em;
+            margin-right: var(--space-1);
+            vertical-align: middle;
         }
     }
 

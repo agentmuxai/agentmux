@@ -24,7 +24,8 @@ const TOKENS = `:root{--main-text-color:#ddd;--secondary-text-color:#999;--accen
 --space-1:4px;--space-2:8px;--space-3:12px;--radius-full:999px;--radius-sm:3px;--z-tab-name:3;--kanban-stage:#4a90d9;
 --duration-quick:0s}
 body{margin:0;background:#111;color:#ddd;font:13px Arial,sans-serif}.pane{margin:6px 0}
-.ui-button{display:inline-flex;box-sizing:border-box;white-space:nowrap;min-height:28px;padding:4px 8px}`;
+.ui-button{display:inline-flex;box-sizing:border-box;white-space:nowrap;min-height:28px;padding:4px 8px}
+.kanban-column__label i{display:inline-block;width:0.75em;height:0.75em}`;
 
 const NAMES = ["Needs you", "Backlog", "In Research", "Spec'd", "In progress", "Review", "Merged", "Released"];
 
@@ -36,7 +37,7 @@ function pane(id: string, width: number, zoom: number): string {
     ).join("");
     const sections = NAMES.map(
         (n, i) =>
-            `<section class="kanban-column" data-stage-id="s${i}"><div class="kanban-column__head"><span class="kanban-column__label">${n}</span><span class="kanban-column__count">${i + 3}</span></div>` +
+            `<section class="kanban-column" data-stage-id="s${i}"><div class="kanban-column__head"><span class="kanban-column__label"><i class="fa-solid fa-chevron-down" aria-hidden="true"></i>${n}</span><span class="kanban-column__count">${i + 3}</span></div>` +
             `<div class="kanban-column__list"><div style="height:140px">cards</div></div></section>`
     ).join("");
     return (
@@ -64,6 +65,31 @@ const NARROW: Array<[number, number]> = [
 
 const MEASURE = `
 const result = {};
+const brokenWords = (el) => {
+  const bad = [];
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let node;
+  while ((node = walker.nextNode())) {
+    const text = node.textContent;
+    const parts = text.split(/(\\s+)/);
+    let offset = 0;
+    for (const part of parts) {
+      if (part.trim()) {
+        const range = document.createRange();
+        range.setStart(node, offset);
+        range.setEnd(node, offset + part.length);
+        if (range.getClientRects().length > 1) bad.push(part);
+      }
+      offset += part.length;
+    }
+  }
+  return bad;
+};
+const lineCount = (el) => {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+};
 for (const c of document.querySelectorAll('.kanban-container')) {
   const board = c.querySelector('.kanban-board');
   const bar = c.querySelector('.kanban-section-bar');
@@ -72,7 +98,30 @@ for (const c of document.querySelectorAll('.kanban-container')) {
   const boardRight = board.getBoundingClientRect().right;
   const past = (el) => el.getBoundingClientRect().right - boardRight;
   const cut = (sel) => [...c.querySelectorAll(sel)].filter((n) => n.scrollWidth - n.clientWidth > 1).length;
-  const before = { barTop: bar.getBoundingClientRect().top - board.getBoundingClientRect().top, barHeight: bar.getBoundingClientRect().height, linkHeight: link.getBoundingClientRect().height, nameCut: cut('.kanban-section-bar__name'), labelCut: cut('.kanban-column__label'), namePast: Math.max(0, ...[...c.querySelectorAll('.kanban-section-bar__name')].map(past)), labelPast: Math.max(0, ...[...c.querySelectorAll('.kanban-column__label')].map(past)), buttonPast: past(c.querySelector('.kanban-section-bar__all')) };
+  const readable = [...c.querySelectorAll('.kanban-section-bar__name,.kanban-column__label,.kanban-section-bar__all')];
+  const broken = readable.flatMap((el) => brokenWords(el).map((w) => el.className + ':' + w));
+  const maxLabelLines = Math.max(...[...c.querySelectorAll('.kanban-column__label')].map(lineCount));
+  const button = c.querySelector('.kanban-section-bar__all');
+  const buttonLines = lineCount(button);
+  const buttonBox = button.getBoundingClientRect();
+  const headTop = c.querySelector('.kanban-column__head').getBoundingClientRect().top;
+  const buttonOverlap = Math.max(0, buttonBox.bottom - headTop);
+  const textRange = document.createRange();
+  textRange.selectNodeContents(button);
+  const textBottom = Math.max(0, ...[...textRange.getClientRects()].map((r) => r.bottom));
+  const buttonSpill = Math.max(0, textBottom - buttonBox.bottom);
+  const textPastOf = (el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return Math.max(0, ...[...range.getClientRects()].map((r) => r.right - boardRight));
+  };
+  let textPast = 0;
+  let textPastWhat = '';
+  for (const el of readable) {
+    const over = textPastOf(el);
+    if (over > textPast) { textPast = over; textPastWhat = el.className + ' ' + el.textContent.trim(); }
+  }
+  const before = { barTop: bar.getBoundingClientRect().top - board.getBoundingClientRect().top, barHeight: bar.getBoundingClientRect().height, linkHeight: link.getBoundingClientRect().height, nameCut: cut('.kanban-section-bar__name'), labelCut: cut('.kanban-column__label'), namePast: Math.max(0, ...[...c.querySelectorAll('.kanban-section-bar__name')].map(past)), labelPast: Math.max(0, ...[...c.querySelectorAll('.kanban-column__label')].map(past)), buttonPast: past(button), broken, maxLabelLines, buttonLines, buttonOverlap, buttonSpill, textPast, textPastWhat };
   board.scrollTop = 400;
   const boardRect = board.getBoundingClientRect(), barRect = bar.getBoundingClientRect();
   const barAfter = bar.getBoundingClientRect();
@@ -101,6 +150,13 @@ interface Measured {
     namePast: number;
     labelPast: number;
     buttonPast: number;
+    broken: string[];
+    maxLabelLines: number;
+    buttonLines: number;
+    buttonOverlap: number;
+    buttonSpill: number;
+    textPast: number;
+    textPastWhat: string;
     scrolled: boolean;
     barTopAfter: number;
     headGap: number;
@@ -154,7 +210,14 @@ describe.skipIf(!BROWSER)("Kanban section bar", () => {
             expect(m.labelCut, `column labels clipped at ${w}px, zoom ${z}`).toBeLessThanOrEqual(0);
             expect(m.namePast, `section name past the pane at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
             expect(m.labelPast, `column label past the pane at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
+            expect(m.textPast, `column text past the pane at ${w}px, zoom ${z} (${m.textPastWhat})`).toBeLessThanOrEqual(1);
             expect(m.buttonPast, `Collapse all past the pane at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
+            // A short label breaks only between words. One letter per line, or "Backl/og", fails here.
+            expect(m.broken, `words split mid-word at ${w}px, zoom ${z}`).toEqual([]);
+            expect(m.maxLabelLines, `column label lines at ${w}px, zoom ${z}`).toBeLessThanOrEqual(4);
+            expect(m.buttonLines, `Collapse all lines at ${w}px, zoom ${z}`).toBeLessThanOrEqual(2);
+            expect(m.buttonOverlap, `Collapse all over the next section at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
+            expect(m.buttonSpill, `Collapse all text outside its box at ${w}px, zoom ${z}`).toBeLessThanOrEqual(1);
         }
     });
 });
