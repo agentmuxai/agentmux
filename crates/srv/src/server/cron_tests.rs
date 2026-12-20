@@ -246,12 +246,13 @@ async fn the_target_of_a_name_only_job_reports_its_run() {
         def.slug = block.to_string();
         state.mstore.agent_def_insert(&mut def).unwrap();
         let target = state.mstore.agent_token_ensure(&uid).unwrap();
+        // The Message step delivers in-process; the pane the reactive registry names is also the block whose meta (or
+        // registration) names the agent that took it.
+        state.reactive_handler.register_agent_full(block, block, None, 0, None, Some(&uid), "test").unwrap();
         if via_meta {
             let mut pane = crate::backend::obj::Block { oid: block.to_string(), ..Default::default() };
             pane.meta.insert("agentId".to_string(), json!(uid));
             state.mstore.insert(&mut pane).unwrap();
-        } else {
-            state.reactive_handler.register_agent_full(block, block, None, 0, None, Some(&uid), "test").unwrap();
         }
         let body = json!({"name": "by-name", "expression": "0 0 1 1 *", "prompt": "hi", "target": block, "created_by": "jobs-owner"});
         let (_, v) = send(&state, Method::POST, Some(&owner), "/agentmux/cron", Some(body)).await;
@@ -261,17 +262,26 @@ async fn the_target_of_a_name_only_job_reports_its_run() {
 
         let (_, v) = send(&state, Method::POST, Some(&owner), &format!("/agentmux/cron/{id}/run"), Some(json!({}))).await;
         let run_id = v["run_id"].as_str().unwrap().to_string();
-        let run = state.identity_store.job_run_get(&run_id).unwrap().unwrap();
-        assert_eq!((run.target_agent_uid.as_str(), run.block_id.as_str()), (uid.as_str(), block), "via_meta={via_meta}");
+        let mut run = state.identity_store.job_run_get(&run_id).unwrap().unwrap();
+        for _ in 0..200 {
+            if run.target_agent_uid == uid && run.block_id == block {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            run = state.identity_store.job_run_get(&run_id).unwrap().unwrap();
+        }
+        assert_eq!(
+            (run.target_agent_uid.as_str(), run.block_id.as_str()),
+            (uid.as_str(), block),
+            "via_meta={via_meta}: {run:?}"
+        );
 
         let uri = format!("/agentmux/cron/runs/{run_id}/report");
         let (status, _) = send(&state, Method::POST, Some(&other), &uri, Some(json!({"outcome": "ok"}))).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "via_meta={via_meta}");
         let (status, v) = send(&state, Method::POST, Some(&target), &uri, Some(json!({"outcome": "ok"}))).await;
         assert_eq!(status, StatusCode::OK, "via_meta={via_meta}: {v}");
-        if !via_meta {
-            let _ = state.reactive_handler.unregister_block(block);
-        }
+        let _ = state.reactive_handler.unregister_block(block);
     }
 }
 
