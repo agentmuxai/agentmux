@@ -2306,6 +2306,45 @@ export const GeneratedApi = {
   }> {
     return client.rpcCall("factory.ledger", data, opts);
   },
+  // command "factory.change"
+  FactoryChangeCommand(
+    client: RpcClient,
+    data: { board: string; patch: Record<string, unknown>; stages_rev?: number },
+    opts?: RpcOpts
+  ): Promise<{
+    ok: boolean;
+    change_set: string;
+    board: { id: string; slug: string; name: string };
+    summary: string;
+    rev: number;
+    stages_rev: number;
+  }> {
+    return client.rpcCall("factory.change", data, opts);
+  },
+  // command "factory.retire"
+  FactoryRetireCommand(
+    client: RpcClient,
+    data: { board: string },
+    opts?: RpcOpts
+  ): Promise<{ ok: boolean; change_set: string; board: { id: string; slug: string; name: string }; summary: string }> {
+    return client.rpcCall("factory.retire", data, opts);
+  },
+  // command "factory.undo"
+  FactoryUndoCommand(
+    client: RpcClient,
+    data: { board: string; change_set: string },
+    opts?: RpcOpts
+  ): Promise<{ ok: boolean; change_set: string; restored: string[]; summary: string; archived: boolean }> {
+    return client.rpcCall("factory.undo", data, opts);
+  },
+  // command "factory.export"
+  FactoryExportCommand(
+    client: RpcClient,
+    data: { board: string },
+    opts?: RpcOpts
+  ): Promise<{ plan: Record<string, unknown>; board: { id: string; slug: string; name: string }; rev: number }> {
+    return client.rpcCall("factory.export", data, opts);
+  },
   // command "kanban.stage-counts"
   KanbanStageCountsCommand(
     client: RpcClient,

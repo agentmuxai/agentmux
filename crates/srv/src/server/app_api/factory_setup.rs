@@ -27,6 +27,7 @@ use crate::backend::rpc_types::*;
 use crate::backend::storage::work_boards::{Board, BoardEdit, BoardEvent};
 use crate::backend::storage::work_factory::{FactoryChange, FactoryRecord, LEDGER_LIMIT};
 
+use super::factory_edit::{self, BoardRequest, ChangeRequest, UndoRequest};
 use super::kanban::Actor;
 use super::AppState;
 
@@ -72,7 +73,7 @@ pub(crate) struct Refused {
 }
 
 impl Refused {
-    fn new(message: impl Into<String>) -> Self {
+    pub(super) fn new(message: impl Into<String>) -> Self {
         Refused { message: message.into(), reasons: Vec::new() }
     }
 
@@ -95,6 +96,42 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             ctx.operator_only("only the operator sets up a factory from the pane; an agent uses the Factory tool")?;
             let req: CreateRequest = serde_json::from_value(data).map_err(|e| format!("factory.create: {e}"))?;
             create(&s, &Actor::operator(), req).map_err(|e| e.text())
+        }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_FACTORY_CHANGE, move |data: Value, ctx: RpcContext| {
+        let s = s.clone();
+        async move {
+            ctx.operator_only("only the operator changes a factory from the pane; an agent uses the Factory tool")?;
+            let req: ChangeRequest = serde_json::from_value(data).map_err(|e| format!("factory.change: {e}"))?;
+            factory_edit::change(&s, &Actor::operator(), req).map_err(|e| e.text())
+        }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_FACTORY_RETIRE, move |data: Value, ctx: RpcContext| {
+        let s = s.clone();
+        async move {
+            ctx.operator_only("only the operator retires a factory from the pane; an agent uses the Factory tool")?;
+            let req: BoardRequest = serde_json::from_value(data).map_err(|e| format!("factory.retire: {e}"))?;
+            factory_edit::retire(&s, &Actor::operator(), &req.board).map_err(|e| e.text())
+        }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_FACTORY_UNDO, move |data: Value, ctx: RpcContext| {
+        let s = s.clone();
+        async move {
+            ctx.operator_only("only the operator undoes a change from the pane; an agent uses the Factory tool")?;
+            let req: UndoRequest = serde_json::from_value(data).map_err(|e| format!("factory.undo: {e}"))?;
+            factory_edit::undo(&s, &Actor::operator(), req).map_err(|e| e.text())
+        }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_FACTORY_EXPORT, move |data: Value, ctx: RpcContext| {
+        let s = s.clone();
+        async move {
+            ctx.operator_only("only the operator exports a factory from the pane; an agent uses the Factory tool")?;
+            let req: BoardRequest = serde_json::from_value(data).map_err(|e| format!("factory.export: {e}"))?;
+            factory_edit::export(&s, &Actor::operator(), &req.board).map_err(|e| e.text())
         }
     });
     let s = state.clone();
@@ -164,7 +201,7 @@ fn event(actor: &Actor, kind: &str, body: String, detail: Value, now: i64) -> Bo
     }
 }
 
-fn actor_kind(actor: &Actor) -> &'static str {
+pub(super) fn actor_kind(actor: &Actor) -> &'static str {
     if actor.is_operator { "operator" } else { "agent" }
 }
 

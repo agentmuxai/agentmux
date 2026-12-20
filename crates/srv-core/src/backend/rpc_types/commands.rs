@@ -520,10 +520,14 @@ pub const COMMAND_KANBAN_TOKENS: &str = "kanban.tokens";
 pub const COMMAND_KANBAN_STAGE_COUNTS: &str = "kanban.stage-counts";
 pub const COMMAND_KANBAN_ACT: &str = "kanban.act";
 /// Factory setup (docs/specs/SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §3.2): the built-in
-/// templates, one template, make a factory from one, and its ledger.
+/// templates, one template, make a factory from one, change, retire or undo it, its ledger, and its export.
 pub const COMMAND_FACTORY_TEMPLATES: &str = "factory.templates";
 pub const COMMAND_FACTORY_TEMPLATE: &str = "factory.template";
 pub const COMMAND_FACTORY_CREATE: &str = "factory.create";
+pub const COMMAND_FACTORY_CHANGE: &str = "factory.change";
+pub const COMMAND_FACTORY_RETIRE: &str = "factory.retire";
+pub const COMMAND_FACTORY_UNDO: &str = "factory.undo";
+pub const COMMAND_FACTORY_EXPORT: &str = "factory.export";
 pub const COMMAND_FACTORY_LEDGER: &str = "factory.ledger";
 /// The Warden Jobs tab (docs/specs/SPEC_JOBS_AND_TEMPLATES_2026_10_24.md
 /// §3.3): every job, one job's runs, and Run now / Pause / Resume / Delete /

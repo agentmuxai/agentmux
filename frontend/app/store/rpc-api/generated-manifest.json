@@ -1077,6 +1077,30 @@
             "returns": "{ board: { id: string; slug: string; name: string }; factory: { template: string; version: number; rev: number } | null; changes: { id: string; actor: string; actor_kind: string; at: number; kind: string; summary: string; undone: boolean; undoable: boolean }[] }"
         },
         {
+            "command": "factory.change",
+            "method": "FactoryChangeCommand",
+            "dataType": "{ board: string; patch: Record<string, unknown>; stages_rev?: number }",
+            "returns": "{ ok: boolean; change_set: string; board: { id: string; slug: string; name: string }; summary: string; rev: number; stages_rev: number }"
+        },
+        {
+            "command": "factory.retire",
+            "method": "FactoryRetireCommand",
+            "dataType": "{ board: string }",
+            "returns": "{ ok: boolean; change_set: string; board: { id: string; slug: string; name: string }; summary: string }"
+        },
+        {
+            "command": "factory.undo",
+            "method": "FactoryUndoCommand",
+            "dataType": "{ board: string; change_set: string }",
+            "returns": "{ ok: boolean; change_set: string; restored: string[]; summary: string; archived: boolean }"
+        },
+        {
+            "command": "factory.export",
+            "method": "FactoryExportCommand",
+            "dataType": "{ board: string }",
+            "returns": "{ plan: Record<string, unknown>; board: { id: string; slug: string; name: string }; rev: number }"
+        },
+        {
             "command": "kanban.stage-counts",
             "method": "KanbanStageCountsCommand",
             "dataType": "{ board?: string }",

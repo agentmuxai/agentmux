@@ -1,0 +1,221 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Changing, retiring, undoing and exporting a factory: a patch is one change set, undo puts the stage set back and
+// archives the board it created, an undo is refused when a created agent has been used, and an exported plan makes
+// the same factory again.
+
+use serde_json::{json, Value};
+
+use super::{change, export, retire, undo, BoardRequest, ChangeRequest, UndoRequest};
+use crate::backend::storage::work_board_stages as stages;
+use crate::server::app_api::factory_setup::{create, ledger, CreateRequest};
+use crate::server::app_api::kanban::Actor;
+use crate::server::tests::test_state;
+use crate::server::AppState;
+use agentmux_common::time::now_ms;
+
+fn make(state: &AppState, who: &Actor, template: &str, name: &str) -> (String, String) {
+    let req = CreateRequest { template: Some(template.into()), name: Some(name.into()), staff: Some("none".into()), ..Default::default() };
+    let out = create(state, who, req).unwrap_or_else(|e| panic!("{}", e.text()));
+    (out["board"]["slug"].as_str().unwrap().to_string(), out["change_set"].as_str().unwrap().to_string())
+}
+
+fn patch(board: &str, p: Value) -> ChangeRequest {
+    ChangeRequest { board: board.into(), patch: p, stages_rev: None }
+}
+
+fn undo_req(board: &str, id: &str) -> UndoRequest {
+    UndoRequest { board: board.into(), change_set: id.into() }
+}
+
+fn board(state: &AppState, slug: &str) -> crate::backend::storage::work_boards::Board {
+    state.work_store.work_board_resolve(Some(slug), now_ms()).unwrap()
+}
+
+#[test]
+fn a_patch_is_one_change_set_that_moves_the_stage_set_and_the_record() {
+    let state = test_state();
+    let tess = Actor::agent("tess");
+    let (slug, _) = make(&state, &tess, "software", "Ship it");
+    let before = board(&state, &slug);
+
+    let out = change(&state, &tess, patch(&slug, json!({ "limits": { "progress": { "wip": 2, "enforce": true } } }))).unwrap();
+    assert_eq!(out["ok"], true);
+    assert_eq!(out["rev"], 2);
+    // A limit changes the record and leaves the stage set alone (so no stage revision is spent).
+    assert_eq!(board(&state, &slug).stages_rev, before.stages_rev);
+    let rec = state.work_store.factory_record_get(&before.id).unwrap().unwrap();
+    let progress = rec.record["stages"].as_array().unwrap().iter().find(|s| s["id"] == "progress").unwrap().clone();
+    assert_eq!((progress["wip"].clone(), progress["enforce"].clone()), (json!(2), json!(true)));
+
+    // A new stage set goes through the board's own stage rules and revision.
+    let stages_patch = json!({ "stages": [
+        { "id": "todo", "name": "To do", "colour": "muted", "takes": ["backlog", "research", "specd"] },
+        { "id": "needs", "name": "Needs a person", "colour": "attention", "takes": ["needs"] },
+        { "id": "doing", "name": "Doing", "colour": "active", "takes": ["progress", "review"] },
+        { "id": "done", "name": "Done", "colour": "done", "takes": ["merged", "released"] }
+    ] });
+    let mut bad = stages_patch.clone();
+    bad["stages"][0]["takes"] = json!(["backlog"]);
+    let err = change(&state, &tess, patch(&slug, bad)).unwrap_err();
+    assert!(err.message.contains("nothing was written") && err.reasons.iter().any(|r| r.contains("no stage shows research")), "{err:?}");
+
+    let out = change(&state, &tess, patch(&slug, stages_patch)).unwrap_or_else(|e| panic!("{}", e.text()));
+    assert_eq!(out["rev"], 3);
+    let after = board(&state, &slug);
+    assert_eq!(after.stages_rev, before.stages_rev + 1);
+    assert_eq!(stages::parse_stored(&after.stages).unwrap().stages.len(), 4);
+}
+
+#[test]
+fn a_change_with_a_stale_stage_revision_is_refused() {
+    let state = test_state();
+    let tess = Actor::agent("tess");
+    let (slug, _) = make(&state, &tess, "blank", "Plain");
+    let stale = ChangeRequest { board: slug.clone(), patch: json!({ "name": "Other" }), stages_rev: Some(board(&state, &slug).stages_rev + 5) };
+    assert!(change(&state, &tess, stale).unwrap_err().message.contains("changed since you read them"));
+    assert_eq!(board(&state, &slug).name, "Plain");
+}
+
+#[test]
+fn undo_puts_the_previous_stage_set_back_and_a_later_change_goes_with_it() {
+    let state = test_state();
+    let tess = Actor::agent("tess");
+    let (slug, _) = make(&state, &tess, "blank", "Plain");
+    let id = board(&state, &slug).id;
+    let two = change(&state, &tess, patch(&slug, json!({ "name": "Renamed", "limits": { "doing": { "wip": 4 } } }))).unwrap();
+    let two_id = two["change_set"].as_str().unwrap().to_string();
+    assert_eq!(board(&state, &slug).name, "Renamed");
+
+    // Undoing the change alone restores its name and limits and leaves the factory standing.
+    let out = undo(&state, &tess, undo_req(&slug, &two_id)).unwrap();
+    assert_eq!(out["restored"].as_array().unwrap().len(), 1);
+    assert_eq!(board(&state, &slug).name, "Plain");
+    let rec = state.work_store.factory_record_get(&id).unwrap().unwrap();
+    let doing = rec.record["stages"].as_array().unwrap().iter().find(|s| s["id"] == "doing").unwrap().clone();
+    assert!(doing["wip"].is_null());
+    assert!(!board(&state, &slug).archived);
+
+    // It can't be undone twice, and an undo can't be undone.
+    assert!(undo(&state, &tess, undo_req(&slug, &two_id)).unwrap_err().message.contains("already undone"));
+    let undo_id = out["change_set"].as_str().unwrap();
+    assert!(undo(&state, &tess, undo_req(&slug, undo_id)).unwrap_err().message.contains("can't be undone"));
+
+    // The ledger shows both, newest first, with the undone one marked.
+    let led = ledger(&state, &tess, &slug).unwrap();
+    let kinds: Vec<&str> = led["changes"].as_array().unwrap().iter().map(|c| c["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, vec!["undo", "change", "create"]);
+    assert_eq!(led["changes"][1]["undone"], true);
+    assert_eq!(led["changes"][2]["undoable"], true);
+}
+
+#[test]
+fn undoing_the_creation_restores_the_default_stages_and_archives_the_board() {
+    let state = test_state();
+    let tess = Actor::agent("tess");
+    let (slug, created) = make(&state, &tess, "research", "Reports");
+    let id = board(&state, &slug).id;
+    assert_eq!(stages::parse_stored(&board(&state, &slug).stages).unwrap().stages.len(), 8);
+
+    // A change after the creation is undone with it.
+    change(&state, &tess, patch(&slug, json!({ "limits": { "writing": { "wip": 1 } } }))).unwrap();
+    let out = undo(&state, &tess, undo_req(&slug, &created)).unwrap();
+    assert_eq!(out["restored"].as_array().unwrap().len(), 2);
+    assert_eq!(out["archived"], true);
+
+    let after = board(&state, &slug);
+    assert!(after.archived, "the board it created is archived");
+    assert!(after.stages.trim().is_empty() || stages::parse_stored(&after.stages).unwrap().stages.len() == 8, "the stage set is back to the default eight");
+    assert!(state.work_store.factory_record_get(&id).unwrap().is_none(), "the board is an ordinary board again");
+    // The ledger stays.
+    assert_eq!(state.work_store.factory_changes(&id, 10).unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn an_undo_that_would_remove_a_used_agent_is_refused_with_the_safe_part() {
+    let state = test_state();
+    let tess = Actor::agent("tess");
+    let (slug, created) = make(&state, &tess, "blank", "Plain");
+    let id = board(&state, &slug).id;
+    let later = change(&state, &tess, patch(&slug, json!({ "name": "Later" }))).unwrap()["change_set"].as_str().unwrap().to_string();
+
+    // The factory created an agent, and a task has been aimed at it since.
+    let mut rec = state.work_store.factory_record_get(&id).unwrap().unwrap();
+    rec.record["created_agents"] = json!([{ "id": "scribe-1", "uid": "" }]);
+    state.work_store.factory_record_put(&rec).unwrap();
+    crate::server::work_remote::tasks_enqueue(&state, "tess", json!({ "title": "t", "payload": "do it", "target_agent": "scribe-1" })).await.unwrap();
+
+    assert_eq!(super::used_agents(&state, &rec), vec!["scribe-1".to_string()]);
+    let err = undo(&state, &tess, undo_req(&slug, &created)).unwrap_err();
+    assert!(err.message.contains("has been used"), "{err:?}");
+    assert!(err.reasons.iter().any(|r| r.contains("scribe-1")), "{:?}", err.reasons);
+    assert!(err.reasons.iter().any(|r| r.contains(&later)), "the safe part is named: {:?}", err.reasons);
+    assert!(!board(&state, &slug).archived, "nothing was undone");
+
+    // The safe part goes through: undoing only what came after the creation.
+    undo(&state, &tess, undo_req(&slug, &later)).unwrap();
+    assert_eq!(board(&state, &slug).name, "Plain");
+}
+
+#[test]
+fn retire_archives_the_board_and_undo_brings_it_back() {
+    let state = test_state();
+    let tess = Actor::agent("tess");
+    let (slug, _) = make(&state, &tess, "support", "Help desk");
+    let out = retire(&state, &tess, &slug).unwrap();
+    assert!(board(&state, &slug).archived);
+    assert!(retire(&state, &tess, &slug).unwrap_err().message.contains("already retired"));
+    assert!(change(&state, &tess, patch(&slug, json!({ "name": "X" }))).unwrap_err().message.contains("retired"));
+
+    undo(&state, &tess, undo_req(&slug, out["change_set"].as_str().unwrap())).unwrap();
+    assert!(!board(&state, &slug).archived);
+}
+
+#[test]
+fn an_exported_plan_makes_the_same_factory_again() {
+    let state = test_state();
+    let tess = Actor::agent("tess");
+    let (slug, _) = make(&state, &tess, "software", "Original");
+    change(&state, &tess, patch(&slug, json!({ "limits": { "review": { "wip": 2 } } }))).unwrap();
+    let exported = export(&state, &tess, &slug).unwrap();
+
+    let req = CreateRequest { plan: Some(exported["plan"].clone()), name: Some("Copy".into()), staff: Some("none".into()), ..Default::default() };
+    let out = create(&state, &tess, req).unwrap_or_else(|e| panic!("{}", e.text()));
+    let copy_slug = out["board"]["slug"].as_str().unwrap().to_string();
+    let again = export(&state, &tess, &copy_slug).unwrap();
+
+    let (a, b) = (&exported["plan"], &again["plan"]);
+    assert_eq!(a["stages"], b["stages"]);
+    assert_eq!(a["gates"], b["gates"]);
+    assert_eq!(a["workers"], b["workers"]);
+    assert_eq!(a["edges"], b["edges"]);
+    assert_eq!(stages::parse_stored(&board(&state, &slug).stages).unwrap(), stages::parse_stored(&board(&state, &copy_slug).stages).unwrap());
+}
+
+#[test]
+fn an_ordinary_board_has_no_factory_to_change_retire_undo_or_export() {
+    let state = test_state();
+    let tess = Actor::agent("tess");
+    for err in [
+        change(&state, &tess, patch("main", json!({ "name": "x" }))).unwrap_err(),
+        retire(&state, &tess, "main").unwrap_err(),
+        undo(&state, &tess, undo_req("main", "x")).unwrap_err(),
+        export(&state, &tess, "main").unwrap_err(),
+    ] {
+        assert!(err.message.contains("has no factory"), "{err:?}");
+    }
+    let _ = BoardRequest::default();
+}
+
+#[test]
+fn an_agent_the_board_hides_from_it_cannot_change_the_factory() {
+    let state = test_state();
+    let owner = Actor::agent("tess");
+    let req = CreateRequest { template: Some("blank".into()), agents: Some(vec!["tess".into()]), staff: Some("none".into()), ..Default::default() };
+    let slug = create(&state, &owner, req).unwrap()["board"]["slug"].as_str().unwrap().to_string();
+    let other = Actor::agent("other");
+    assert!(change(&state, &other, patch(&slug, json!({ "name": "Mine" }))).unwrap_err().message.contains("no board named"));
+    assert!(retire(&state, &other, &slug).is_err());
+    assert!(export(&state, &other, &slug).is_err());
+}

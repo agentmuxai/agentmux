@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::backend::storage::work_board_stages::{self as stages, Stage, StageSet, SOURCES};
+use crate::backend::storage::work_factory::FactoryRecord;
 
 /// The only plan version this build reads.
 pub const PLAN_SCHEMA_VERSION: &str = "0.1";
@@ -40,6 +41,8 @@ pub const WHO: [&str; 3] = ["computed", "agent", "person"];
 pub const NEEDS: [&str; 2] = ["computed", "marks"];
 /// When a mark on a gate stops counting.
 pub const RESETS_ON: [&str; 2] = ["new_head", "none"];
+/// What a `change` patch may carry.
+pub const PATCH_KEYS: [&str; 6] = ["name", "stages", "edges", "gates", "workers", "limits"];
 /// The kinds of edge the graph draws.
 pub const EDGE_KINDS: [&str; 2] = ["flow", "spec-to-build"];
 
@@ -221,20 +224,159 @@ impl Plan {
 
     /// The document a board's factory record keeps.
     pub fn record_json(&self) -> Value {
+        self.record_json_over(&Value::Null)
+    }
+
+    /// The record document with this plan's parts written over `old`: what a change keeps of the record
+    /// (the agents the factory created, the seats it set) stays, and the plan's own parts are replaced.
+    pub fn record_json_over(&self, old: &Value) -> Value {
         let stages: Vec<Value> = self
             .stages
             .iter()
             .map(|s| json!({ "id": s.id, "seat": s.seat, "wip": s.wip, "age_limit_s": s.age_limit_s, "enforce": s.enforce }))
             .collect();
-        json!({
-            "name": self.name,
-            "type": self.type_label,
-            "stages": stages,
-            "graph": self.graph_json(),
-            "staffing": self.workers,
-            "created_agents": [],
-            "seats_set": [],
-        })
+        let mut doc = match old {
+            Value::Object(_) => old.clone(),
+            _ => json!({ "created_agents": [], "seats_set": [] }),
+        };
+        doc["name"] = json!(self.name);
+        doc["type"] = json!(self.type_label);
+        doc["stages"] = json!(stages);
+        doc["graph"] = self.graph_json();
+        doc["staffing"] = json!(self.workers);
+        doc
+    }
+
+    /// The plan a board has now: its stage set, with the record's per-stage seat and limits, graph and staffing.
+    /// This is what `export` returns, and what a `change` patches.
+    pub fn from_board(name: &str, set: &StageSet, rec: &FactoryRecord) -> Plan {
+        let doc = &rec.record;
+        let extra = |id: &str| doc["stages"].as_array().and_then(|a| a.iter().find(|s| s["id"] == id));
+        let stages = set
+            .stages
+            .iter()
+            .map(|s| {
+                let e = extra(&s.id);
+                PlanStage {
+                    id: s.id.clone(),
+                    name: s.name.clone(),
+                    colour: s.colour.clone(),
+                    takes: s.takes.clone(),
+                    seat: e.and_then(|e| e["seat"].as_str()).map(String::from),
+                    wip: e.and_then(|e| e["wip"].as_i64()),
+                    age_limit_s: e.and_then(|e| e["age_limit_s"].as_i64()),
+                    enforce: e.and_then(|e| e["enforce"].as_bool()).unwrap_or(false),
+                }
+            })
+            .collect();
+        let text = |v: &Value, key: &str| v[key].as_str().unwrap_or_default().to_string();
+        let edges = doc["graph"]["edges"]
+            .as_array()
+            .map(|a| a.iter().map(|e| PlanEdge { from: text(e, "from"), to: text(e, "to"), kind: text(e, "kind") }).collect())
+            .unwrap_or_default();
+        let gates = doc["graph"]["gates"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|g| PlanGate {
+                        id: text(g, "id"),
+                        label: text(g, "label"),
+                        after: text(g, "after"),
+                        who: text(g, "who"),
+                        needs: text(g, "needs"),
+                        resets_on: text(g, "resets_on"),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let workers: Vec<PlanWorker> = serde_json::from_value(doc["staffing"].clone()).unwrap_or_default();
+        Plan {
+            schema_version: PLAN_SCHEMA_VERSION.to_string(),
+            id: if rec.template == "custom" { String::new() } else { rec.template.clone() },
+            version: rec.template_version,
+            type_label: text(doc, "type"),
+            name: name.to_string(),
+            description: String::new(),
+            preview: false,
+            stages,
+            edges,
+            gates,
+            workers,
+        }
+    }
+
+    /// This plan with a patch applied: `name`, and whole replacements of `stages`, `edges`, `gates` and `workers`,
+    /// and `limits` (a stage id to its `seat`, `wip`, `age_limit_s` and `enforce`, a null clearing one). A key
+    /// it does not know is refused. The result is not checked here: [`validate`] does that.
+    pub fn patched(&self, patch: &Value) -> Result<Plan, Vec<String>> {
+        let Some(obj) = patch.as_object() else {
+            return Err(vec!["the patch is an object with the parts to change".to_string()]);
+        };
+        let mut why = Vec::new();
+        for key in obj.keys() {
+            if !PATCH_KEYS.contains(&key.as_str()) {
+                why.push(format!("\"{key}\" is not something a patch changes (it changes {})", PATCH_KEYS.join(", ")));
+            }
+        }
+        if obj.is_empty() {
+            why.push("the patch changes nothing".to_string());
+        }
+        if !why.is_empty() {
+            return Err(why);
+        }
+        let mut next = self.clone();
+        fn read<T: serde::de::DeserializeOwned>(obj: &serde_json::Map<String, Value>, key: &str, why: &mut Vec<String>) -> Option<T> {
+            let v = obj.get(key)?;
+            match serde_json::from_value::<T>(v.clone()) {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    why.push(format!("{key}: {e}"));
+                    None
+                }
+            }
+        }
+        if let Some(name) = read::<String>(obj, "name", &mut why) {
+            next.name = name;
+        }
+        if let Some(v) = read::<Vec<PlanStage>>(obj, "stages", &mut why) {
+            next.stages = v;
+        }
+        if let Some(v) = read::<Vec<PlanEdge>>(obj, "edges", &mut why) {
+            next.edges = v;
+        }
+        if let Some(v) = read::<Vec<PlanGate>>(obj, "gates", &mut why) {
+            next.gates = v;
+        }
+        if let Some(v) = read::<Vec<PlanWorker>>(obj, "workers", &mut why) {
+            next.workers = v;
+        }
+        if let Some(limits) = obj.get("limits") {
+            match limits.as_object() {
+                None => why.push("limits: an object from a stage id to its limits".to_string()),
+                Some(map) => {
+                    for (id, l) in map {
+                        let Some(stage) = next.stages.iter_mut().find(|s| s.id == *id) else {
+                            why.push(format!("limits: there is no stage \"{id}\""));
+                            continue;
+                        };
+                        let Some(l) = l.as_object() else {
+                            why.push(format!("limits: \"{id}\" is an object"));
+                            continue;
+                        };
+                        for (k, v) in l {
+                            match k.as_str() {
+                                "seat" => stage.seat = v.as_str().map(String::from),
+                                "wip" => stage.wip = v.as_i64(),
+                                "age_limit_s" => stage.age_limit_s = v.as_i64(),
+                                "enforce" => stage.enforce = v.as_bool().unwrap_or(false),
+                                other => why.push(format!("limits: \"{other}\" is not seat, wip, age_limit_s or enforce")),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if why.is_empty() { Ok(next) } else { Err(why) }
     }
 }
 

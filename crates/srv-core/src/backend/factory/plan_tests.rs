@@ -154,3 +154,65 @@ fn an_inline_plan_reads_from_json_and_ignores_keys_it_does_not_know() {
     assert_eq!(plan.version, 1);
     assert!(validate(&plan).is_empty(), "{:?}", validate(&plan));
 }
+
+fn record_of(p: &Plan) -> FactoryRecord {
+    FactoryRecord {
+        board_id: "b".into(),
+        template: if p.id.is_empty() { "custom".into() } else { p.id.clone() },
+        template_version: p.version,
+        record: p.record_json(),
+        rev: 1,
+        created_by: "tess".into(),
+        created_at: 1,
+        updated_at: 1,
+    }
+}
+
+#[test]
+fn a_plan_read_back_from_its_board_is_the_same_plan() {
+    for id in builtin::ids() {
+        let plan = builtin::get(id).unwrap();
+        let back = Plan::from_board(&plan.name, &plan.stage_set(), &record_of(&plan));
+        assert_eq!(back.stages, plan.stages, "{id} stages");
+        assert_eq!(back.workers, plan.workers, "{id} workers");
+        assert_eq!(back.gates.len(), plan.gates.len(), "{id} gates");
+        assert!(validate(&back).is_empty(), "{id}: {:?}", validate(&back));
+        // And it round-trips again: the record of the read-back plan reads back the same.
+        let again = Plan::from_board(&back.name, &back.stage_set(), &record_of(&back));
+        assert_eq!(again.stages, back.stages);
+        assert_eq!(again.gates, back.gates);
+    }
+}
+
+#[test]
+fn a_patch_replaces_parts_and_sets_limits() {
+    let p = software();
+    let next = p.patched(&json!({ "name": "Renamed", "limits": { "progress": { "wip": 3, "seat": "builder" }, "review": { "age_limit_s": 7200 } } })).unwrap();
+    assert_eq!(next.name, "Renamed");
+    let progress = next.stages.iter().find(|s| s.id == "progress").unwrap();
+    assert_eq!((progress.wip, progress.seat.as_deref()), (Some(3), Some("builder")));
+    assert_eq!(next.stages.iter().find(|s| s.id == "review").unwrap().age_limit_s, Some(7200));
+    assert!(validate(&next).is_empty());
+
+    let cleared = next.patched(&json!({ "limits": { "progress": { "wip": null } } })).unwrap();
+    assert_eq!(cleared.stages.iter().find(|s| s.id == "progress").unwrap().wip, None);
+
+    let dropped = p.patched(&json!({ "gates": [] })).unwrap();
+    assert!(dropped.gates.is_empty());
+}
+
+#[test]
+fn a_patch_that_is_not_understood_is_refused_with_reasons() {
+    let p = software();
+    for (patch, part) in [
+        (json!("rename it"), "is an object"),
+        (json!({}), "changes nothing"),
+        (json!({ "colour": "red" }), "\"colour\" is not something a patch changes"),
+        (json!({ "stages": "no" }), "stages:"),
+        (json!({ "limits": { "ghost": { "wip": 1 } } }), "there is no stage \"ghost\""),
+        (json!({ "limits": { "progress": { "speed": 1 } } }), "\"speed\" is not"),
+    ] {
+        let why = p.patched(&patch).unwrap_err().join(" | ");
+        assert!(why.contains(part), "{patch}: {why}");
+    }
+}
