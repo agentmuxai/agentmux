@@ -234,13 +234,12 @@ version = "0.60.88"
 dependencies = [
  "agentmux-common",
  "agentmux-lan-firewall",
+ "agentmux-tray",
  "base64 0.22.1",
  "chrono",
  "ed25519-dalek",
  "futures-util",
- "ksni",
  "libc",
- "muda",
  "png 0.17.16",
  "png 0.18.1",
  "proptest",
@@ -252,7 +251,6 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tokio-tungstenite",
- "tray-icon",
  "uuid",
  "windows 0.61.3",
  "windows-sys 0.59.0",
@@ -477,6 +475,17 @@ version = "0.60.88"
 dependencies = [
  "portable-pty",
  "tempfile",
+]
+
+[[package]]
+name = "agentmux-tray"
+version = "0.60.88"
+dependencies = [
+ "ksni",
+ "muda",
+ "png 0.18.1",
+ "tray-icon",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
