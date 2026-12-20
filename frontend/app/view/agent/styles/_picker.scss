@@ -334,6 +334,13 @@
             .agent-card-tags {
                 // Room for a ribbon that has wrapped onto a second line.
                 margin-bottom: calc(var(--agent-card-ribbon-room) + var(--space-2));
+                // The list is inline-flex, so it grows with the chips and runs past a
+                // card whose content is narrower than the row. Stretch it to the card
+                // and let the chips wrap onto the next line. min-width 0 lets that
+                // width win over the chips' min-content.
+                align-self: stretch;
+                max-width: 100%;
+                min-width: 0;
             }
 
             &.agent-card--has-tags {

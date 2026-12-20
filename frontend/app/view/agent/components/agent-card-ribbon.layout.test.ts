@@ -65,6 +65,18 @@ const measure = (id) => {
   const tit = title.getBoundingClientRect();
   const r = ribbon.getBoundingClientRect();
   const tagBox = tags ? tags.getBoundingClientRect() : null;
+  const chips = tags ? Array.from(tags.querySelectorAll(".ui-tag")) : [];
+  let chipPast = 0;
+  for (const chip of chips) {
+    const box = chip.getBoundingClientRect();
+    chipPast = Math.max(chipPast, box.right - c.right, c.left - box.left);
+    const node = Array.from(chip.childNodes).find((n) => n.nodeType === Node.TEXT_NODE);
+    if (!node) continue;
+    const chipRange = document.createRange();
+    chipRange.selectNodeContents(node);
+    const glyph = chipRange.getBoundingClientRect();
+    chipPast = Math.max(chipPast, glyph.right - c.right, c.left - glyph.left);
+  }
   const cs = getComputedStyle(ribbon);
   return {
     whiteSpace: cs.whiteSpace,
@@ -78,6 +90,7 @@ const measure = (id) => {
     overCaption: cap.bottom - r.top,
     overTitle: tit.bottom - r.top,
     overTags: tagBox ? tagBox.bottom - r.top : 0,
+    chipPast,
   };
 };
 const result = {
@@ -85,6 +98,8 @@ const result = {
   pane250: measure("pane250"),
   tight: measure("tight"),
   chips: measure("chips"),
+  chip168: measure("chip168"),
+  chip200: measure("chip200"),
   zoomed: measure("zoomed"),
 };
 const out = document.createElement("pre");
@@ -105,9 +120,10 @@ interface Box {
     overCaption: number;
     overTitle: number;
     overTags: number;
+    chipPast: number;
 }
 
-let measured: { wide: Box; pane250: Box; tight: Box; chips: Box; zoomed: Box };
+let measured: { wide: Box; pane250: Box; tight: Box; chips: Box; chip168: Box; chip200: Box; zoomed: Box };
 
 beforeAll(async () => {
     if (!BROWSER) return;
@@ -116,6 +132,8 @@ beforeAll(async () => {
         card("pane250", 250, true, false),
         card("tight", 80, true, false),
         card("chips", 80, true, true),
+        card("chip168", 168, true, true, 2),
+        card("chip200", 200, true, true, 2),
     ].join("");
     const zoomed = card("zoomed", 168, true, false, 2);
     measured = await measureInBrowser(
@@ -158,5 +176,11 @@ describe("the install ribbon on a New Agent card", () => {
         expect(measured.chips.pastRibbon).toBeLessThanOrEqual(1);
         expect(measured.chips.pastLeft).toBeLessThanOrEqual(1);
         expect(measured.chips.overTags).toBeLessThanOrEqual(1);
+        expect(measured.chips.chipPast).toBeLessThanOrEqual(1);
+        for (const box of [measured.chip168, measured.chip200]) {
+            expect(box.chipPast).toBeLessThanOrEqual(1);
+            expect(box.overTags).toBeLessThanOrEqual(1);
+            expect(box.pastRight).toBeLessThanOrEqual(1);
+        }
     });
 });
