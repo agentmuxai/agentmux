@@ -360,6 +360,29 @@ async fn note_attention(
 
 /// Drain a run's events on a background task; on completion, UPDATE the
 /// placeholder row in place and close the run ledger's row.
+/// Close the job ledger row of a Drone run: remember a Message step's receiver, and record done/failed/cancelled.
+fn close_ledger_run(
+    ledger_run: &Option<(std::sync::Arc<crate::backend::jobs::RunLedger>, String)>,
+    row: &crate::drone::types::DroneRun,
+    last_status: RunStatus,
+) {
+    if let Some((ledger, ledger_id)) = ledger_run {
+        if let Some(block_id) = row
+            .block_states
+            .values()
+            .find_map(|b| b.output.as_ref().and_then(|o| o.get("block_id")).and_then(serde_json::Value::as_str))
+            .filter(|s| !s.is_empty())
+        {
+            ledger.note_receiver(ledger_id, block_id);
+        }
+        if last_status == RunStatus::Cancelled {
+            ledger.drone_stopped(ledger_id, &row.block_states, &row.error);
+        } else {
+            ledger.drone_finished(ledger_id, last_status == RunStatus::Done, &row.block_states, &row.error);
+        }
+    }
+}
+
 pub(crate) fn spawn_run_drain(
     state: &AppState,
     mut handle: crate::drone::executor::engine::RunHandle,
@@ -439,21 +462,7 @@ pub(crate) fn spawn_run_drain(
                 }
                 // A drone that is a member of a chat conversation says there how the run ended.
                 crate::server::chat_drones::run_ended(&state_for_chat, &drone_id_for_drain, &run_id_for_drain, last_status, &output, &error, reads_vault);
-                if let Some((ledger, ledger_id)) = &ledger_run {
-                    if let Some(block_id) = row
-                        .block_states
-                        .values()
-                        .find_map(|b| b.output.as_ref().and_then(|o| o.get("block_id")).and_then(serde_json::Value::as_str))
-                        .filter(|s| !s.is_empty())
-                    {
-                        ledger.note_receiver(ledger_id, block_id);
-                    }
-                    if last_status == RunStatus::Cancelled {
-                        ledger.drone_stopped(ledger_id, &row.block_states, &row.error);
-                    } else {
-                        ledger.drone_finished(ledger_id, last_status == RunStatus::Done, &row.block_states, &row.error);
-                    }
-                }
+                close_ledger_run(&ledger_run, &row, last_status);
             }
             // A run that needs attention shows it in its row, and shows it is going again when answered.
             note_attention(&mstore_for_drain, (&run_id_for_drain, &drone_id_for_drain, started_at), &ev, &handle.final_states, &mut on_row).await;
