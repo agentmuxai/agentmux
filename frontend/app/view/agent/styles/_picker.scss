@@ -320,6 +320,16 @@
             margin-top: auto;
         }
 
+        // A narrow card, with or without a corner action. The list is inline-flex, so it
+        // grows with the chips and runs past a card narrower than the row. Stretch it
+        // to the card and let the chips wrap. min-width 0 lets that width win over the
+        // chips' min-content. An installed card with no session has chips and no action.
+        &.agent-card--narrow .agent-card-tags {
+            align-self: stretch;
+            max-width: 100%;
+            min-width: 0;
+        }
+
         // A card with the corner action and no chips has no tag row to hold it: the ribbon is on the corner alone, and is
         // taller than the bottom padding, so it would sit over the caption's last line. It gets a line of its own at
         // any card width. (A card with chips reserves its own: see below.)
@@ -334,13 +344,6 @@
             .agent-card-tags {
                 // Room for a ribbon that has wrapped onto a second line.
                 margin-bottom: calc(var(--agent-card-ribbon-room) + var(--space-2));
-                // The list is inline-flex, so it grows with the chips and runs past a
-                // card whose content is narrower than the row. Stretch it to the card
-                // and let the chips wrap onto the next line. min-width 0 lets that
-                // width win over the chips' min-content.
-                align-self: stretch;
-                max-width: 100%;
-                min-width: 0;
             }
 
             &.agent-card--has-tags {

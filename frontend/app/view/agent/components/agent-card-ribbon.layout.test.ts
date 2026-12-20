@@ -32,17 +32,21 @@ body{margin:0;background:#000;color:#ddd;font:13px "Segoe UI",sans-serif}
 .ui-tag > i{display:inline-block;width:1em;height:1em}
 .pane{box-sizing:border-box;padding:16px}`;
 
-function card(id: string, width: number, narrow: boolean, chips: boolean, zoom = 1): string {
-    const classes = ["agent-card", "agent-card--has-action", "agent-card--needs-install"];
+function card(id: string, width: number, narrow: boolean, chips: boolean, zoom = 1, action = true): string {
+    const classes = ["agent-card"];
+    if (action) classes.push("agent-card--has-action", "agent-card--needs-install");
     if (narrow) classes.push("agent-card--narrow");
     if (chips) classes.push("agent-card--has-tags");
     const tags = chips
         ? `<span class="ui-tag-list agent-card-tags"><span class="ui-tag ui-tag--neutral ui-tag--xs">Free</span><span class="ui-tag ui-tag--neutral ui-tag--xs">Local</span></span>`
         : "";
+    const ribbon = action
+        ? `<span class="ui-tag ui-tag--ribbon ui-tag--ok ui-tag--xs ui-tag--bottom-right"><i></i>Click to install</span>`
+        : "";
     const body = `<div id="${id}" class="${classes.join(" ")}" style="width:100%">
 <span class="agent-card-icon"></span>
 <span class="agent-card-info"><span class="agent-card-title">Antigravity CLI</span><span class="agent-card-caption">Runs on this computer from your own sign-in.</span></span>
-<span class="ui-tag ui-tag--ribbon ui-tag--ok ui-tag--xs ui-tag--bottom-right"><i></i>Click to install</span>
+${ribbon}
 ${tags}
 </div>`;
     if (zoom === 1) return `<div class="pane" style="width:${width}px">${body}</div>`;
@@ -56,14 +60,25 @@ const measure = (id) => {
   const caption = card.querySelector(".agent-card-caption");
   const title = card.querySelector(".agent-card-title");
   const tags = card.querySelector(".agent-card-tags");
-  const textNode = Array.from(ribbon.childNodes).find((n) => n.nodeType === Node.TEXT_NODE);
-  const range = document.createRange();
-  range.selectNodeContents(textNode);
-  const text = range.getBoundingClientRect();
   const c = card.getBoundingClientRect();
   const cap = caption.getBoundingClientRect();
   const tit = title.getBoundingClientRect();
-  const r = ribbon.getBoundingClientRect();
+  let text = c;
+  let r = c;
+  let lineCount = 0;
+  let whiteSpace = "";
+  let overflowWrap = "";
+  if (ribbon) {
+    const textNode = Array.from(ribbon.childNodes).find((n) => n.nodeType === Node.TEXT_NODE);
+    const range = document.createRange();
+    range.selectNodeContents(textNode);
+    text = range.getBoundingClientRect();
+    r = ribbon.getBoundingClientRect();
+    lineCount = range.getClientRects().length;
+    const cs = getComputedStyle(ribbon);
+    whiteSpace = cs.whiteSpace;
+    overflowWrap = cs.overflowWrap;
+  }
   const tagBox = tags ? tags.getBoundingClientRect() : null;
   const chips = tags ? Array.from(tags.querySelectorAll(".ui-tag")) : [];
   let chipPast = 0;
@@ -77,16 +92,15 @@ const measure = (id) => {
     const glyph = chipRange.getBoundingClientRect();
     chipPast = Math.max(chipPast, glyph.right - c.right, c.left - glyph.left);
   }
-  const cs = getComputedStyle(ribbon);
   return {
-    whiteSpace: cs.whiteSpace,
-    overflowWrap: cs.overflowWrap,
+    whiteSpace,
+    overflowWrap,
     pastRight: text.right - c.right,
     pastRibbon: text.right - r.right,
     pastLeft: c.left - text.left,
     boxPastLeft: c.left - r.left,
     boxPastRight: r.right - c.right,
-    lineCount: range.getClientRects().length,
+    lineCount,
     overCaption: cap.bottom - r.top,
     overTitle: tit.bottom - r.top,
     overTags: tagBox ? tagBox.bottom - r.top : 0,
@@ -100,6 +114,7 @@ const result = {
   chips: measure("chips"),
   chip168: measure("chip168"),
   chip200: measure("chip200"),
+  chipBare: measure("chipBare"),
   zoomed: measure("zoomed"),
 };
 const out = document.createElement("pre");
@@ -123,7 +138,7 @@ interface Box {
     chipPast: number;
 }
 
-let measured: { wide: Box; pane250: Box; tight: Box; chips: Box; chip168: Box; chip200: Box; zoomed: Box };
+let measured: { wide: Box; pane250: Box; tight: Box; chips: Box; chip168: Box; chip200: Box; chipBare: Box; zoomed: Box };
 
 beforeAll(async () => {
     if (!BROWSER) return;
@@ -134,6 +149,7 @@ beforeAll(async () => {
         card("chips", 80, true, true),
         card("chip168", 168, true, true, 2),
         card("chip200", 200, true, true, 2),
+        card("chipBare", 168, true, true, 2, false),
     ].join("");
     const zoomed = card("zoomed", 168, true, false, 2);
     measured = await measureInBrowser(
@@ -182,5 +198,6 @@ describe("the install ribbon on a New Agent card", () => {
             expect(box.overTags).toBeLessThanOrEqual(1);
             expect(box.pastRight).toBeLessThanOrEqual(1);
         }
+        expect(measured.chipBare.chipPast).toBeLessThanOrEqual(1);
     });
 });
