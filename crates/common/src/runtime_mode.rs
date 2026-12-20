@@ -390,6 +390,10 @@ fn is_portable_marker_present(exe_dir: &Path) -> bool {
     if exe_dir.join("runtime").join("agentmux-portable.marker").is_file() {
         return true;
     }
+    // A `setup.exe` install keeps this version's files, the marker included, in `runtime/<version>/`.
+    if exe_dir.join("runtime").join(env!("CARGO_PKG_VERSION")).join("agentmux-portable.marker").is_file() {
+        return true;
+    }
     // On macOS the launcher exe is at <Bundle>.app/Contents/MacOS/<exe>;
     // a portable .app would put the marker at the bundle root, two
     // levels up.

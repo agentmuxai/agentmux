@@ -1,20 +1,29 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-  Checks that setup.exe stops, naming the program, when an AgentMux still runs from the install folder
-  (packaging/windows/running-instances.iss), and that nothing else stops it.
+  Checks that setup.exe keeps one program folder per version, so it never replaces a file that a running version uses
+  (packaging/windows/agentmux.iss, running-instances.iss, prune-old-versions.iss;
+  docs/specs/SPEC_RUNTIME_FOLDER_PER_VERSION_2026_12_19.md).
 
 .DESCRIPTION
-  The channels keep their data apart but run one program folder, so a staging build still on an older version holds the shared
-  files (the root launcher, libcef.dll and the other unversioned runtime files) while a stable setup replaces them, and the copy
-  failed with a bare "access denied". The check builds the installer from a stub portable folder from a copy of agentmux.iss with
-  a throwaway AppId, and installs it per-user into throwaway folders, with a stand-in program (a copy of ping.exe) running under
-  the names AgentMux's programs have:
-    1. a stand-in for the root launcher and for a host, running from the install folder: setup (silent) exits non-zero, its
-       log carries one AGENTMUX_RUNNING line naming both, and nothing in the folder was changed;
-    2. the same install once those programs have ended: setup passes and installs the new files;
-    3. a stand-in for the server (agentmux-srv-...), which holds none of the shared files, does not stop setup;
-    4. a program with a host's name that runs from another folder does not stop setup.
+  The AgentMux channels keep their data apart but ran one program folder, so a staging build still on an older version held the
+  shared files (the root launcher, libcef.dll and the other unversioned runtime files) while a stable setup replaced them, and the
+  copy failed with a bare "access denied". Now each version has its own folder, runtime\<version>\, and the root launcher, the one
+  file every version shares, is renamed aside when it runs.
+
+  The check builds installers for three versions from stub portable folders, from a copy of agentmux.iss with a throwaway AppId, and
+  installs them per-user into throwaway folders, with a stand-in program (a copy of ping.exe) running under the names AgentMux's
+  programs have:
+    1. version A is installed and its launcher and host run; setup of B exits 0, A's folder is byte-for-byte unchanged, B's folder is
+       complete, the running launcher was renamed aside and the new agentmux.exe is B's;
+    2. the same, but the launcher cannot be renamed aside (its aside name is taken by a folder): setup names the running launcher in
+       its log (AGENTMUX_RUNNING), exits non-zero and changes nothing;
+    3. a third setup removes the oldest version's folder when nothing runs from it, keeps the previous one, and leaves a folder that
+       a running program uses whole;
+    4. an install with the flat layout (files directly in runtime\) is migrated: the first setup leaves every flat file in place and
+       installs the version folder; the next removes the flat versioned files that are older than the previous version;
+    5. uninstall removes runtime\ and the launchers set aside;
+    6. an install folder whose name contains a typographic apostrophe still names a launcher that cannot be renamed aside.
   It starts only its own stand-ins, ends them by their process ids, touches nothing but its own temp folder and one HKCU
   uninstall key it removes again. Its [Registry] section is dropped from the test copy, so a developer machine's real
   agentmux:// handler under HKCU\Software\Classes\agentmux is neither replaced nor removed.
@@ -27,8 +36,9 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $winDir = Join-Path $repo 'packaging\windows'
 $issPath = Join-Path $winDir 'agentmux.iss'
-$version = '0.60.31'
-$previous = '0.60.28'
+$vA = '0.60.29'
+$vB = '0.60.30'
+$vC = '0.60.31'
 
 if (-not $Iscc) {
   $Iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
@@ -43,6 +53,7 @@ $work = Join-Path ([IO.Path]::GetTempPath()) ('agentmux-running-test-' + [guid]:
 $appId = [guid]::NewGuid().ToString().ToUpper()
 $failures = New-Object System.Collections.Generic.List[string]
 $copies = New-Object System.Collections.Generic.List[string]
+$installs = New-Object System.Collections.Generic.List[string]
 $started = New-Object System.Collections.Generic.List[int]
 $standIn = Join-Path $env:SystemRoot 'System32\PING.EXE'
 
@@ -84,34 +95,37 @@ function Get-ProtocolHandler {
   $dump.ToString()
 }
 
-# A stand-in for the unpacked portable folder: just the files the installer names.
-$src = Join-Path $work 'portable'
-New-Item -ItemType Directory -Force -Path (Join-Path $src 'runtime\frontend') | Out-Null
-Set-Content -Path (Join-Path $src 'agentmux.exe') -Value 'new launcher'
-foreach ($n in 'libcef.dll', "agentmux-$version.exe", "agentmux-srv-$version-windows.x64.exe") {
-  Set-Content -Path (Join-Path $src "runtime\$n") -Value 'new'
-}
-Set-Content -Path (Join-Path $src 'runtime\frontend\index.html') -Value 'new'
+function Text([string]$path) { (Get-Content -Raw -LiteralPath $path).Trim() }
 
-function Build-Installer {
+# A stand-in for the unpacked portable folder of version $v: every file says which version it is.
+function New-Portable([string]$v) {
+  $src = Join-Path $work "portable-$v"
+  New-Item -ItemType Directory -Force -Path (Join-Path $src 'runtime\frontend') | Out-Null
+  Set-Content -Path (Join-Path $src 'agentmux.exe') -Value "launcher $v"
+  foreach ($n in 'libcef.dll', 'resources.pak') { Set-Content -Path (Join-Path $src "runtime\$n") -Value "cef $v" }
+  Set-Content -Path (Join-Path $src "runtime\agentmux-$v.exe") -Value "host $v"
+  Set-Content -Path (Join-Path $src "runtime\agentmux-srv-$v-windows.x64.exe") -Value "srv $v"
+  Set-Content -Path (Join-Path $src 'runtime\agentmux-portable.marker') -Value ''
+  Set-Content -Path (Join-Path $src 'runtime\frontend\index.html') -Value "frontend $v"
+  $src
+}
+
+function Build-Installer([string]$v) {
   $text = Remove-ProtocolRegistration ((Get-Content -Raw $issPath).Replace('8654EA96-8EAA-4845-ADE9-352ADA712BC0', $appId))
   $copy = Join-Path $winDir 'agentmux-running-test.iss'
-  $copies.Add($copy)
+  if (-not $copies.Contains($copy)) { $copies.Add($copy) }
   Set-Content -Path $copy -Value $text -NoNewline
-  $out = Join-Path $work 'out'
-  & $Iscc "/DAppVersion=$version" "/DSourceDir=$src" "/DOutputDir=$out" $copy | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw 'ISCC failed' }
-  Join-Path $out "AgentMux-$version-x64-setup.exe"
+  $out = Join-Path $work "out-$v"
+  & $Iscc "/DAppVersion=$v" "/DSourceDir=$(New-Portable $v)" "/DOutputDir=$out" $copy | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "ISCC failed for $v" }
+  Join-Path $out "AgentMux-$v-x64-setup.exe"
 }
 
-# An install of the previous version: the shared files carry old contents, so a replaced one is seen.
-function Seed-Install([string]$label) {
-  $dir = Join-Path $work "install-$label"
-  $runtime = Join-Path $dir 'runtime'
-  New-Item -ItemType Directory -Force -Path (Join-Path $runtime 'frontend') | Out-Null
-  Set-Content -Path (Join-Path $runtime 'libcef.dll') -Value 'old'
-  Set-Content -Path (Join-Path $runtime 'frontend\index.html') -Value 'old'
-  $dir
+function Run-Setup([string]$setup, [string]$dir, [string]$label) {
+  $log = Join-Path $work "setup-$label.log"
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  $p = Start-Process -FilePath $setup -ArgumentList @('/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', "/DIR=$dir", "/LOG=$log") -Wait -PassThru
+  [pscustomobject]@{ Code = $p.ExitCode; Log = $(if (Test-Path $log) { Get-Content -Raw $log } else { '' }); Seconds = $watch.Elapsed.TotalSeconds }
 }
 
 # Runs a copy of the stand-in program as `$path` and returns its process id; it ends by itself after two minutes.
@@ -128,65 +142,152 @@ function Stop-StandIn([int]$id) {
   Wait-Process -Id $id -Timeout 10 -ErrorAction SilentlyContinue
 }
 
-function Run-Setup([string]$setup, [string]$dir, [string]$label) {
-  $log = Join-Path $work "setup-$label.log"
-  $watch = [Diagnostics.Stopwatch]::StartNew()
-  $p = Start-Process -FilePath $setup -ArgumentList @('/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', "/DIR=$dir", "/LOG=$log") -Wait -PassThru
-  [pscustomobject]@{ Code = $p.ExitCode; Log = $(if (Test-Path $log) { Get-Content -Raw $log } else { '' }); Seconds = $watch.Elapsed.TotalSeconds }
+# The version Inno's GetVersionNumbersString reads from a file: major.minor.build.private of its fixed file information.
+function Inno-Version([string]$path) {
+  $v = (Get-Item -LiteralPath $path).VersionInfo
+  "$($v.FileMajorPart).$($v.FileMinorPart).$($v.FileBuildPart).$($v.FilePrivatePart)"
+}
+
+function Snapshot([string]$folder) {
+  Get-ChildItem -LiteralPath $folder -Recurse -File | Sort-Object FullName |
+    ForEach-Object { $_.FullName.Substring($folder.Length) + ':' + (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash } | Out-String
+}
+
+function Install-Fresh([string]$setup, [string]$label) {
+  $dir = Join-Path $work "install-$label"
+  $installs.Add($dir)
+  $r = Run-Setup $setup $dir "$label-first"
+  if ($r.Code -ne 0) { throw "the first install for $label failed ($($r.Code))" }
+  $dir
 }
 
 $handlerBefore = Get-ProtocolHandler
 
 try {
   Write-Host "work folder: $work"
-  $setup = Build-Installer
+  $setupA = Build-Installer $vA
+  $setupB = Build-Installer $vB
+  $setupC = Build-Installer $vC
 
-  Write-Host "`n1. the root launcher and a host run from the install folder"
-  $dir = Seed-Install 'blocked'
-  # `agentmux.exe` at the root is the launcher setup is about to replace.
+  Write-Host "`n1. a running launcher and host of the old version do not stop the new one"
+  $dir = Install-Fresh $setupA 'run'
+  Check ((Text (Join-Path $dir "runtime\$vA\libcef.dll")) -eq "cef $vA") "A is installed in its own folder, runtime\$vA"
+  # `agentmux.exe` at the root is the launcher every version shares: run a stand-in under its name, and a host from A's folder.
+  Remove-Item -Force (Join-Path $dir 'agentmux.exe')
   $launcherId = Start-StandIn (Join-Path $dir 'agentmux.exe')
-  $hostId = Start-StandIn (Join-Path $dir "runtime\agentmux-$previous.exe")
-  $r = Run-Setup $setup $dir 'blocked'
-  Check ($r.Code -ne 0) "setup exits non-zero (got $($r.Code))"
-  Check ($r.Log -match 'AGENTMUX_RUNNING:') 'the setup log has an AGENTMUX_RUNNING line'
-  Check ($r.Log -match [regex]::Escape("agentmux.exe (process $launcherId)")) 'the line names the launcher and its process'
-  Check ($r.Log -match [regex]::Escape("agentmux-$previous.exe (process $hostId)")) 'the line names the host and its process'
-  Check ($r.Seconds -ge 15) "a silent setup waited for them to end (took $([int]$r.Seconds) s)"
-  Check ((Get-Content -Raw (Join-Path $dir 'runtime\libcef.dll')).Trim() -eq 'old') 'a shared file is unchanged'
-  Check ((Get-Content -Raw (Join-Path $dir 'runtime\frontend\index.html')).Trim() -eq 'old') 'the frontend is unchanged'
-  Check (-not (Test-Path (Join-Path $dir "runtime\agentmux-$version.exe"))) 'no file of the new version was copied'
-
-  Write-Host "`n2. the same install once those programs have ended"
+  $hostId = Start-StandIn (Join-Path $dir "runtime\$vA\agentmux-$vA.exe")
+  $before = Snapshot (Join-Path $dir "runtime\$vA")
+  $r = Run-Setup $setupB $dir 'running'
+  Check ($r.Code -eq 0) "setup of B exits 0 (got $($r.Code))"
+  Check ($r.Log -notmatch 'AGENTMUX_RUNNING:') 'the log has no AGENTMUX_RUNNING line'
+  $hostAfter = Snapshot (Join-Path $dir "runtime\$vA")
+  Check ($before -eq $hostAfter) "A's folder is byte-for-byte unchanged"
+  Check ((Text (Join-Path $dir "runtime\$vB\libcef.dll")) -eq "cef $vB") "B's folder has B's files"
+  Check ((Text (Join-Path $dir "runtime\$vB\frontend\index.html")) -eq "frontend $vB") "B's frontend is in B's folder"
+  Check ((Text (Join-Path $dir 'agentmux.exe')) -eq "launcher $vB") 'the new root launcher is B'
+  Check ((Get-ChildItem -LiteralPath $dir -Filter 'agentmux.exe.old-*').Count -eq 1) 'the running launcher was renamed aside'
+  Check ($null -ne (Get-Process -Id $launcherId -ErrorAction SilentlyContinue)) 'the old launcher is still running'
+  Check ($null -ne (Get-Process -Id $hostId -ErrorAction SilentlyContinue)) 'the old host is still running'
   Stop-StandIn $launcherId
   Stop-StandIn $hostId
-  $r = Run-Setup $setup $dir 'ended'
-  Check ($r.Code -eq 0) "setup exits 0 (got $($r.Code))"
-  Check (Test-Path (Join-Path $dir "runtime\agentmux-$version.exe")) 'the new host is installed'
-  Check ((Get-Content -Raw (Join-Path $dir 'runtime\libcef.dll')).Trim() -eq 'new') 'the shared file is replaced'
-  Check ((Get-Content -Raw (Join-Path $dir 'runtime\frontend\index.html')).Trim() -eq 'new') 'the frontend is the new version'
-  Check ($r.Log -notmatch 'AGENTMUX_RUNNING:') 'the log has no AGENTMUX_RUNNING line'
 
-  Write-Host "`n3. a running server does not stop setup (it holds no shared file)"
-  $dirSrv = Seed-Install 'server'
-  $srvId = Start-StandIn (Join-Path $dirSrv "runtime\agentmux-srv-$previous-windows.x64.exe")
-  $r = Run-Setup $setup $dirSrv 'server'
-  Check ($r.Code -eq 0) "setup exits 0 (got $($r.Code))"
-  Check ($r.Log -notmatch 'AGENTMUX_RUNNING:') 'the log has no AGENTMUX_RUNNING line'
-  Stop-StandIn $srvId
+  Write-Host "`n2. a launcher that cannot be renamed aside is named, and nothing changes"
+  $dir2 = Install-Fresh $setupA 'norename'
+  Remove-Item -Force (Join-Path $dir2 'agentmux.exe')
+  $launcher2 = Start-StandIn (Join-Path $dir2 'agentmux.exe')
+  # Its aside name is a folder, so the rename is refused: setup must name the running launcher instead.
+  New-Item -ItemType Directory -Force -Path (Join-Path $dir2 ('agentmux.exe.old-' + (Inno-Version (Join-Path $dir2 'agentmux.exe')))) | Out-Null
+  $before = Snapshot $dir2
+  $r = Run-Setup $setupB $dir2 'norename'
+  Check ($r.Code -ne 0) "setup exits non-zero (got $($r.Code))"
+  Check ($r.Log -match 'AGENTMUX_RUNNING:') 'the setup log has an AGENTMUX_RUNNING line'
+  Check ($r.Log -match [regex]::Escape("agentmux.exe (process $launcher2)")) 'the line names the launcher and its process'
+  Check ($r.Seconds -ge 15) "a silent setup waited for it to end (took $([int]$r.Seconds) s)"
+  Check (-not (Test-Path (Join-Path $dir2 "runtime\$vB"))) 'no folder of the new version was created'
+  Check ($before -eq (Snapshot $dir2)) 'nothing in the install changed'
+  Stop-StandIn $launcher2
 
-  Write-Host "`n4. a program with a host's name that runs from another folder does not stop setup"
-  $dirOther = Seed-Install 'other'
-  $otherId = Start-StandIn (Join-Path $work "elsewhere\agentmux-$previous.exe")
-  $r = Run-Setup $setup $dirOther 'other'
-  Check ($r.Code -eq 0) "setup exits 0 (got $($r.Code))"
-  Check ($r.Log -notmatch 'AGENTMUX_RUNNING:') 'the log has no AGENTMUX_RUNNING line'
-  Stop-StandIn $otherId
+  Write-Host "`n3. pruning keeps the previous version and never a folder in use"
+  $dir3 = Install-Fresh $setupA 'prune'
+  $r = Run-Setup $setupB $dir3 'prune-b'
+  Check ($r.Code -eq 0) "setup of B exits 0 (got $($r.Code))"
+  Check ((Test-Path (Join-Path $dir3 "runtime\$vA")) -and (Test-Path (Join-Path $dir3 "runtime\$vB"))) 'the previous version and this one are kept'
+  # A host running from A's folder: C's setup must leave A whole.
+  $hostA = Start-StandIn (Join-Path $dir3 "runtime\$vA\agentmux-$vA.exe")
+  $r = Run-Setup $setupC $dir3 'prune-c-held'
+  Check ($r.Code -eq 0) "setup of C exits 0 with A in use (got $($r.Code))"
+  Check ((Text (Join-Path $dir3 "runtime\$vA\libcef.dll")) -eq "cef $vA") "A's folder in use is left whole"
+  Check ((Test-Path (Join-Path $dir3 "runtime\$vB")) -and (Test-Path (Join-Path $dir3 "runtime\$vC"))) 'B and C are kept'
+  Stop-StandIn $hostA
+  $r = Run-Setup $setupC $dir3 'prune-c-free'
+  Check ($r.Code -eq 0) "setup of C again exits 0 (got $($r.Code))"
+  Check (-not (Test-Path (Join-Path $dir3 "runtime\$vA"))) "A's folder goes once nothing runs from it"
+  Check (-not (Test-Path (Join-Path $dir3 "runtime\$vA.pruning"))) 'no half-removed folder is left'
+  Check ((Test-Path (Join-Path $dir3 "runtime\$vB")) -and (Test-Path (Join-Path $dir3 "runtime\$vC"))) 'the previous version and this one stay'
+
+  Write-Host "`n4. an install with the flat layout is migrated"
+  $dir4 = Join-Path $work 'install-flat'
+  $installs.Add($dir4)
+  $flat = Join-Path $dir4 'runtime'
+  New-Item -ItemType Directory -Force -Path (Join-Path $flat 'frontend') | Out-Null
+  foreach ($v in '0.60.27', '0.60.28') {
+    foreach ($n in "agentmux-$v.exe", "agentmux-srv-$v-windows.x64.exe") { Set-Content -Path (Join-Path $flat $n) -Value "flat $v" }
+  }
+  Set-Content -Path (Join-Path $flat 'libcef.dll') -Value 'flat cef'
+  Set-Content -Path (Join-Path $flat 'frontend\index.html') -Value 'flat frontend'
+  Set-Content -Path (Join-Path $dir4 'agentmux.exe') -Value 'flat launcher'
+  $r = Run-Setup $setupA $dir4 'flat-a'
+  Check ($r.Code -eq 0) "the first setup of the new layout exits 0 (got $($r.Code))"
+  Check ((Text (Join-Path $flat 'libcef.dll')) -eq 'flat cef') 'the flat shared file is untouched'
+  Check ((Text (Join-Path $flat 'frontend\index.html')) -eq 'flat frontend') 'the flat frontend is untouched'
+  Check (Test-Path (Join-Path $flat 'agentmux-0.60.28.exe')) 'the flat previous version (the way back) stays'
+  Check (-not (Test-Path (Join-Path $flat 'agentmux-0.60.27.exe'))) 'the older flat version goes'
+  Check ((Text (Join-Path $flat "$vA\libcef.dll")) -eq "cef $vA") "A is installed in its own folder, runtime\$vA"
+  # The old launcher's hand-off script (which setup cannot change) looks for the host at the flat path: a link to it is left there.
+  Check (Test-Path (Join-Path $flat "agentmux-$vA.exe")) 'the host of the new version is also at the flat path (a link, for the old launcher check)'
+  $r = Run-Setup $setupB $dir4 'flat-b'
+  Check ($r.Code -eq 0) "the next setup exits 0 (got $($r.Code))"
+  Check (-not (Test-Path (Join-Path $flat 'agentmux-0.60.28.exe'))) 'the flat versioned files go once the previous version is a folder'
+  Check ((Test-Path (Join-Path $flat $vA)) -and (Test-Path (Join-Path $flat $vB))) 'the previous version and this one are folders'
+
+  Write-Host "`n5. the same version installed again while it runs is named, and the launcher stays"
+  $dir5 = Install-Fresh $setupB 'same'
+  $hostB = Start-StandIn (Join-Path $dir5 "runtime\$vB\agentmux-$vB.exe")
+  $before = Snapshot $dir5
+  $r = Run-Setup $setupB $dir5 'same'
+  Check ($r.Code -ne 0) "setup exits non-zero (got $($r.Code))"
+  Check ($r.Log -match [regex]::Escape("agentmux-$vB.exe (process $hostB)")) 'the line names the host of this version and its process'
+  Check ((Text (Join-Path $dir5 'agentmux.exe')) -eq "launcher $vB") 'the launcher moved aside is put back'
+  Check ((Get-ChildItem -LiteralPath $dir5 -Filter 'agentmux.exe.old-*' -ErrorAction SilentlyContinue).Count -eq 0) 'no launcher is left set aside'
+  Check ($before -eq (Snapshot $dir5)) 'nothing in the install changed'
+  Stop-StandIn $hostB
+
+  Write-Host "`n6. an install folder with a typographic apostrophe still names a launcher that cannot be renamed aside"
+  $typo = [string][char]0x2019
+  $dirT = Install-Fresh $setupA "O${typo}Neil"
+  Remove-Item -Force (Join-Path $dirT 'agentmux.exe')
+  $launcherT = Start-StandIn (Join-Path $dirT 'agentmux.exe')
+  New-Item -ItemType Directory -Force -Path (Join-Path $dirT ('agentmux.exe.old-' + (Inno-Version (Join-Path $dirT 'agentmux.exe')))) | Out-Null
+  $r = Run-Setup $setupB $dirT 'typo'
+  Check ($r.Code -ne 0) "setup exits non-zero (got $($r.Code))"
+  Check ($r.Log -match 'AGENTMUX_RUNNING:') 'the setup log has an AGENTMUX_RUNNING line'
+  Check ($r.Log -notmatch 'could not look') 'the process query ran (no could-not-look line)'
+  Check ($r.Log -match [regex]::Escape("agentmux.exe (process $launcherT)")) 'the line names the launcher and its process'
+  Stop-StandIn $launcherT
+
+  Write-Host "`n7. uninstall removes runtime\ and the launchers set aside"
+  $un = Join-Path $dir 'unins000.exe'
+  Check (Test-Path $un) 'the uninstaller is there'
+  Start-Process -FilePath $un -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait | Out-Null
+  Start-Sleep -Seconds 3
+  Check (-not (Test-Path (Join-Path $dir 'runtime'))) 'runtime\ is gone'
+  Check ((Get-ChildItem -LiteralPath $dir -Filter 'agentmux.exe.old-*' -ErrorAction SilentlyContinue).Count -eq 0) 'no launcher set aside is left'
 }
 finally {
   foreach ($id in $started) { Stop-StandIn $id }
-  foreach ($label in 'blocked', 'server', 'other') {
-    $un = Join-Path $work "install-$label\unins000.exe"
-    if (Test-Path $un) { Start-Process -FilePath $un -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait | Out-Null }
+  foreach ($d in $installs) {
+    $u = Join-Path $d 'unins000.exe'
+    if (Test-Path $u) { Start-Process -FilePath $u -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait | Out-Null }
   }
   Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{$appId}_is1"
   foreach ($c in $copies) { Remove-Item -Force -ErrorAction SilentlyContinue $c }

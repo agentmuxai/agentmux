@@ -901,6 +901,24 @@ pub(crate) const ZOOM_TOOL: &str = r#"{
   }
 }"#;
 
+/// Debug: attach, read-only, to the running instance and read its real timings (docs/specs/SPEC_ATTACH_TO_LIVE_INSTANCE_2026_12_19.md).
+pub(crate) const DEBUG_TOOL: &str = r#"{
+  "name": "Debug",
+  "description": "Attach read-only to the AgentMux you run in and read its real timings while the person works: for performance work on the live instance, which a test build cannot show. Nothing is changed and nothing is driven; the person sees a chip in the status bar with a Stop button, and the attach ends by itself at its cap. Every call takes an action. attach: reason (the task # and what you measure) and minutes (up to 60, default 30); answers attach_id; one attach per agent, two per instance (cap_reached). observe: attach_id and groups (default all), at most once a second (rate_limited, with retry_after_ms), numbers only, never text, titles or content, from every window of the instance (windows: own for just the one that holds your pane); each window says whether it is visible and focused, so you can tell the one the person is working in. Groups: frames (long frames of the last minute by cause, with the slowest scripts' file and function names), typing (key-to-paint per surface: median, p95, p99, worst, stalls by cause, for the minute so far and the last whole one), census (what ran most, count and per key, SUSPECT when more than once per key per pane; DOM changes by element class), ipc (interaction and IPC timings), page (DOM nodes, JS heap, panes, visible and focused), processes (CPU and memory of the host, srv, each renderer and GPU process, and the rest added together). Compare two observes (before and after) rather than one. status: time left. detach: ends it. profile and probe are not available yet. This reads; to drive the UI use your own task dev build. For performance work do not build a mock or scripted lab: read the live instance.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "action": { "type": "string", "enum": ["attach", "status", "observe", "detach"], "description": "What to do" },
+      "reason": { "type": "string", "description": "attach: the task # and what you measure; it goes to the audit line" },
+      "minutes": { "type": "integer", "description": "attach: how long, up to 60 (default 30)" },
+      "attach_id": { "type": "string", "description": "observe, status, detach: the attach_id attach answered with" },
+      "windows": { "type": "string", "enum": ["all", "own"], "description": "observe: every window (default) or only the one that holds your pane" },
+      "groups": { "type": "array", "items": { "type": "string", "enum": ["frames", "typing", "census", "ipc", "page", "processes"] }, "description": "observe: which numbers (default all)" }
+    },
+    "required": ["action"]
+  }
+}"#;
+
 pub(crate) const ASSISTANTS_TOOL: &str = r#"{
   "name": "Assistants",
   "description": "The assistants the person has connected to their AgentMux (Claude, ChatGPT, Gemini and others, each working on a board of its own): see them, and make one do less. Every call takes an action. list: each connected assistant with its id, name, status (active or paused), the scopes it holds, when it was last used and the scopes an agent has asked for. pause, resume: stop its calls without ending the connection, or let them through again (id). revoke: end the connection at once; any task it held goes back to the board (id). scopes: set what it may do to the list you give, which may only take scopes away (id, scopes: the ones to keep, from tasks, tasks:write, memory:own, memory:brief, message:leader, status); a wider list is refused, because giving an assistant more is the person's consent, as it is on the page they connected it from. ask_scopes: ask for more (id, scopes: the ones it lacks); nothing changes, the request shows on that connection's row in Connectors, Assistants, where the person allows or dismisses it. Each change is recorded as you.",
@@ -1063,6 +1081,7 @@ pub(crate) const ADVERTISED: &[&str] = &[
     MOVE_IN_TOOL,
     SUPERVISOR_TOOL,
     ASSISTANTS_TOOL,
+    DEBUG_TOOL,
 ];
 
 /// [`ADVERTISED`] parsed for the `tools/list` answer.

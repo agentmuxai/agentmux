@@ -852,7 +852,10 @@ fn resolve_srv_binary(launcher_exe_dir: &Path) -> Result<PathBuf, SrvSpawnError>
     use agentmux_common::srv_binary;
     let backend_name = "agentmux-srv";
     let runtime = launcher_exe_dir.join("runtime");
-    let candidates = srv_binary::candidates(&[&runtime, launcher_exe_dir], backend_name, srv_binary::EXE_SUFFIX);
+    // A `setup.exe` install keeps this version's server in its own folder, `runtime/<version>/`; the flat `runtime/` is
+    // a portable folder or an install from before that layout.
+    let versioned = runtime.join(env!("CARGO_PKG_VERSION"));
+    let candidates = srv_binary::candidates(&[&versioned, &runtime, launcher_exe_dir], backend_name, srv_binary::EXE_SUFFIX);
     if let Some(found) = candidates.iter().find(|p| p.exists()) {
         return Ok(found.clone());
     }

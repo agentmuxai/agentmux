@@ -609,8 +609,8 @@ fn handoff_result_path(handoff_dir: &Path) -> PathBuf {
 /// The hidden PowerShell that upgrades a `setup.exe` install: wait for this
 /// launcher (its pid) to exit so its files can be replaced, run the installer
 /// silently with `/LOG` under the updating folder, verify that the new
-/// `runtime/agentmux-<version>.exe`, `runtime/frontend/index.html` and the
-/// root launcher's version exist, write `result.txt`, then start AgentMux again.
+/// `runtime/<version>/agentmux-<version>.exe`, `runtime/<version>/frontend/index.html`
+/// and the root launcher's version exist, write `result.txt`, then start AgentMux again.
 ///
 /// The installer sits in the user's own data folder, which any process of
 /// theirs can write, and on an all-users install Windows runs it elevated.
@@ -624,8 +624,9 @@ fn handoff_result_path(handoff_dir: &Path) -> PathBuf {
 /// started `new`, `old` or `none`. On a failed check it also writes
 /// `failed_marker` for the "Updating to <version>" window
 /// ([`crate::updating_window`]), shows a visible error, and starts the old app
-/// only if its `runtime/frontend/index.html` is still in place; it never starts
-/// a known-broken install silently.
+/// only if its own frontend (`runtime/<its version>/frontend/index.html`, or the
+/// flat `runtime/frontend/index.html` of an install from before the per-version
+/// layout) is still in place; it never starts a known-broken install silently.
 fn installer_script(
     installer: &Path,
     sha256: &str,
@@ -638,8 +639,14 @@ fn installer_script(
     debug_assert!(crate::updating_window::valid_version(version));
     let installer_arg = ps_quote(installer);
     let restart = ps_quote(&own_dir.join("agentmux.exe"));
-    let new_host = ps_quote(&own_dir.join("runtime").join(format!("agentmux-{version}.exe")));
-    let frontend = ps_quote(&own_dir.join("runtime").join("frontend").join("index.html"));
+    // A setup install keeps each version in `runtime/<version>/`.
+    let version_dir = own_dir.join("runtime").join(version);
+    let new_host = ps_quote(&version_dir.join(format!("agentmux-{version}.exe")));
+    let frontend = ps_quote(&version_dir.join("frontend").join("index.html"));
+    // The app that is running now keeps its own folder (the per-version layout) or the flat `runtime/frontend` (an install from
+    // before it); either one being whole is what lets it start again after a failed install.
+    let old_frontend = ps_quote(&own_dir.join("runtime").join(env!("CARGO_PKG_VERSION")).join("frontend").join("index.html"));
+    let flat_frontend = ps_quote(&own_dir.join("runtime").join("frontend").join("index.html"));
     let handoff = ps_quote(handoff_dir);
     let marker = ps_quote(&crate::updating_window::failed_marker(handoff_dir));
     let result = ps_quote(&handoff_result_path(handoff_dir));
@@ -662,12 +669,13 @@ try {
 } catch { } finally { if ($f) { $f.Dispose() } }
 $newHostOk = Test-Path -LiteralPath @NEW_HOST@;
 $frontendOk = Test-Path -LiteralPath @FRONTEND@;
+$oldFrontendOk = (Test-Path -LiteralPath @OLD_FRONTEND@) -or (Test-Path -LiteralPath @FLAT_FRONTEND@);
 $rootVersion = '';
 try { $rootVersion = ((& @RESTART@ --version) 2>$null | Out-String).Trim() } catch { }
 $rootOk = ($rootVersion -eq 'AgentMux @VERSION@') -or $rootVersion.StartsWith('AgentMux @VERSION@ ');
 $ok = ($exitCode -eq 0 -and $newHostOk -and $frontendOk -and $rootOk);
 $starting = 'none';
-if ($ok) { $starting = 'new' } elseif ($frontendOk) { $starting = 'old' }
+if ($ok) { $starting = 'new' } elseif ($oldFrontendOk) { $starting = 'old' }
 $resultText = "version=@VERSION@`nparent_pid=@PID@`nscript_pid=$PID`nhash_ok=$hashOk`nstarted=$started`nexit_code=$exitCode`nnew_host=$newHostOk`nfrontend=$frontendOk`nroot_launcher=$rootOk`nroot_launcher_version=$rootVersion`nsetup_log=" + @LOG_QUOTE@ + "`nstarting=$starting";
 $why = '';
 try { $m = Select-String -LiteralPath @LOG_QUOTE@ -Pattern 'AGENTMUX_RUNNING: (.*)$' -ErrorAction SilentlyContinue | Select-Object -Last 1; if ($m) { $why = [string]$m.Matches[0].Groups[1].Value } } catch { }
@@ -678,11 +686,11 @@ if (-not $ok) {
   # Start the usable app before the blocking dialog below: unattended, nobody clicks OK, and the
   # agents must not stay offline behind a modal error.
   $oldStarted = $false;
-  if ($frontendOk) { try { Start-Process -FilePath @RESTART@ -ErrorAction Stop; $oldStarted = $true } catch { } }
+  if ($oldFrontendOk) { try { Start-Process -FilePath @RESTART@ -ErrorAction Stop; $oldStarted = $true } catch { } }
   if ($env:AGENTMUX_UPGRADE_NO_DIALOG -ne '1') {
     try {
       Add-Type -AssemblyName System.Windows.Forms;
-      $body = "AgentMux update to " + @VERSION_QUOTE@ + " failed.`n`nExit code: $exitCode`nSetup log: " + @LOG_QUOTE@ + "`n`n" + $(if ($why) { $why + "`n`n" } else { '' }) + $(if ($oldStarted) { "The version you had has been started." } elseif ($frontendOk) { "The version you had could not be started. Start AgentMux again or run the installer again." } else { "The installed files are incomplete, so AgentMux was not started. Run the installer again." });
+      $body = "AgentMux update to " + @VERSION_QUOTE@ + " failed.`n`nExit code: $exitCode`nSetup log: " + @LOG_QUOTE@ + "`n`n" + $(if ($why) { $why + "`n`n" } else { '' }) + $(if ($oldStarted) { "The version you had has been started." } elseif ($oldFrontendOk) { "The version you had could not be started. Start AgentMux again or run the installer again." } else { "The installed files are incomplete, so AgentMux was not started. Run the installer again." });
       [System.Windows.Forms.MessageBox]::Show($body, 'AgentMux update failed', 'OK', 'Error') | Out-Null
     } catch { }
   }
@@ -696,6 +704,8 @@ if ($ok) { Start-Process -FilePath @RESTART@ }
     .replace("@LOG_ARG@", &log_arg)
     .replace("@NEW_HOST@", &new_host)
     .replace("@FRONTEND@", &frontend)
+    .replace("@OLD_FRONTEND@", &old_frontend)
+    .replace("@FLAT_FRONTEND@", &flat_frontend)
     .replace("@MARKER@", &marker)
     .replace("@RESULT@", &result)
     .replace("@LOG_QUOTE@", &log_quote)
@@ -1047,8 +1057,8 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
         let result_quote = ps_quote(&handoff_result_path(handoff));
         let log_quote = ps_quote(&handoff.join("setup.log"));
         let log_arg = ps_quote(Path::new(&format!("/LOG=\"{}\"", handoff.join("setup.log").display())));
-        let new_host = ps_quote(&own.join("runtime").join("agentmux-0.59.27.exe"));
-        let frontend = ps_quote(&own.join("runtime").join("frontend").join("index.html"));
+        let new_host = ps_quote(&own.join("runtime").join("0.59.27").join("agentmux-0.59.27.exe"));
+        let frontend = ps_quote(&own.join("runtime").join("0.59.27").join("frontend").join("index.html"));
         let restart = ps_quote(&own.join("agentmux.exe"));
         // Waits for the launcher PID, not a fixed sleep.
         assert!(script.starts_with("try { Wait-Process -Id 4242 -Timeout 120"), "{script}");
@@ -1074,6 +1084,9 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
             .find(&format!("$rootOk = ($rootVersion -eq 'AgentMux 0.59.27') -or $rootVersion.StartsWith('AgentMux 0.59.27 ')"))
             .expect(&script);
         let verify = script.find("$ok = ($exitCode -eq 0 -and $newHostOk -and $frontendOk -and $rootOk)").expect(&script);
+        // The old app is restarted on its own frontend (its version folder, or the flat one), never on the new version's.
+        let old_frontend_check = script.find("$oldFrontendOk = (Test-Path -LiteralPath").expect(&script);
+        assert!(frontend_check < old_frontend_check && old_frontend_check < verify, "{script}");
         let result_write = script
             .find(&format!("Set-Content -LiteralPath {result_quote} -Value $resultText -Force"))
             .expect(&script);
@@ -1082,7 +1095,7 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
             .expect(&script);
         let old_started_init = script.find("$oldStarted = $false;").expect(&script);
         let failure_start = script
-            .find(&format!("if ($frontendOk) {{ try {{ Start-Process -FilePath {restart} -ErrorAction Stop; $oldStarted = $true }} catch {{ }} }}"))
+            .find(&format!("if ($oldFrontendOk) {{ try {{ Start-Process -FilePath {restart} -ErrorAction Stop; $oldStarted = $true }} catch {{ }} }}"))
             .expect(&script);
         let dialog = script.find("Add-Type -AssemblyName System.Windows.Forms").expect(&script);
         let started_text = script.find("if ($oldStarted) { \"The version you had has been started.\" }").expect(&script);
@@ -1137,9 +1150,13 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
     fn a_successful_install_handoff_verifies_the_root_launcher_and_starts_the_new_app() {
         let root = tempfile::tempdir().unwrap();
         let own = root.path().join("AgentMux");
-        let frontend = own.join("runtime").join("frontend").join("index.html");
+        // The app that runs now has the flat layout; the new version's files land in its own folder.
+        let old_frontend = own.join("runtime").join("frontend").join("index.html");
+        std::fs::create_dir_all(old_frontend.parent().unwrap()).unwrap();
+        std::fs::write(&old_frontend, "<html>old</html>").unwrap();
+        let version_dir = own.join("runtime").join("0.60.85");
+        let frontend = version_dir.join("frontend").join("index.html");
         std::fs::create_dir_all(frontend.parent().unwrap()).unwrap();
-        std::fs::write(&frontend, "<html>old</html>").unwrap();
         // A stub root launcher that answers `--version` like the real launcher.
         let compile = format!(
             "Add-Type -TypeDefinition 'using System; public class Stub {{ public static int Main(string[] args) {{ System.Console.WriteLine(\"AgentMux 0.60.85\"); return 0; }} }}' -OutputAssembly {} -OutputType ConsoleApplication",
@@ -1153,7 +1170,7 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
             "@echo off\r\necho %* > \"{}\"\r\necho new> \"{}\"\r\necho host> \"{}\"\r\nexit /b 0\r\n",
             args_file.display(),
             frontend.display(),
-            own.join("runtime").join("agentmux-0.60.85.exe").display()
+            version_dir.join("agentmux-0.60.85.exe").display()
         );
         std::fs::write(&installer, body).unwrap();
         let sha = file_sha256(&installer).unwrap();
