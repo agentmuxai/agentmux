@@ -72,6 +72,10 @@ pub struct Runner {
     pub own_account: bool,
     /// A harness runner's runner test passed in the last 14 days; `None` for a route runner, which needs none.
     pub test_fresh: Option<bool>,
+    /// A flag of the runner's harness withholds its tools by itself (`Adapter.hard_tool_switch`); a route runner has no tools
+    /// at all, so it counts as true. When false, only a fresh passing runner test makes the runner safe to call: `refusal`
+    /// then asks for it before any pass, review mode included, and a missing test counts as not passed.
+    pub hard_tool_switch: bool,
     /// The checker passed the five-proposal lab; `None` for a proposer.
     pub lab_passed: Option<bool>,
     pub quota: Quota,
@@ -131,7 +135,7 @@ pub fn refusal(r: &Runner, role: Role, need: &Need<'_>) -> Option<&'static str> 
             return Some(reason::TRUST_REVIEW_ONLY);
         }
     }
-    if r.test_fresh == Some(false) && need.autonomous {
+    if (!r.hard_tool_switch && r.test_fresh != Some(true)) || (r.test_fresh == Some(false) && need.autonomous) {
         return Some(reason::NOT_TESTED);
     }
     if let Some(why) = quota_refusal(r, need) {

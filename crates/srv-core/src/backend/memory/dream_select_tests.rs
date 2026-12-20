@@ -14,6 +14,7 @@ fn runner(id: &str, level: Privacy) -> Runner {
         never_failover: false,
         own_account: false,
         test_fresh: None,
+        hard_tool_switch: true,
         lab_passed: None,
         quota: Quota::Metered,
         spend_down: false,
@@ -79,6 +80,27 @@ fn a_checker_of_the_proposers_own_maker_or_of_an_unknown_one_is_never_used() {
         assert_eq!(refusal(&checker("openai"), Role::Checker, &n), Some(reason::MAKER_UNKNOWN), "an unknown proposer maker: {unknown:?}");
     }
     assert_eq!(refusal(&runner("same", Privacy::Private), Role::Proposer, &n), None, "the rule is about the checker");
+}
+
+#[test]
+fn a_harness_with_no_hard_tool_switch_needs_a_fresh_passing_test_before_any_pass_review_mode_included() {
+    let review = Need { autonomous: false, ..need(Privacy::Limited) };
+    let autonomous = need(Privacy::Limited);
+    let muse = |test_fresh| Runner { hard_tool_switch: false, test_fresh, ..runner("muse", Privacy::Trusted) };
+    for n in [&review, &autonomous] {
+        for test in [None, Some(false)] {
+            assert_eq!(refusal(&muse(test), Role::Proposer, n), Some(reason::NOT_TESTED), "autonomous {} test {test:?}", n.autonomous);
+        }
+        assert_eq!(refusal(&muse(Some(true)), Role::Proposer, n), None, "a fresh passing test lets it take the pass");
+    }
+    // A hard switch, or a route (no tools at all), keeps today's rule: a stale test holds only an autonomous pass.
+    let claude = Runner { test_fresh: Some(false), ..runner("claude", Privacy::Trusted) };
+    assert_eq!(refusal(&claude, Role::Proposer, &review), None);
+    assert_eq!(refusal(&claude, Role::Proposer, &autonomous), Some(reason::NOT_TESTED));
+    assert_eq!(refusal(&runner("route", Privacy::Trusted), Role::Proposer, &review), None);
+    // The privacy rule still comes first: an untested Muse runner below the agent's level is a privacy refusal.
+    let low = Runner { level: Privacy::Limited, ..muse(None) };
+    assert_eq!(refusal(&low, Role::Proposer, &need(Privacy::Private)), Some(reason::PRIVACY_REFUSED));
 }
 
 #[test]
