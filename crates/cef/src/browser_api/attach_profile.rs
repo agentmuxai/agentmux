@@ -32,6 +32,10 @@ pub struct AttachProfileReq {
     pub block_id: String,
     /// `start`, `stop` (answers the reduced profile) or `abort` (stops and drops it).
     pub op: String,
+    /// For `stop` and `abort`: the window `start` answered. The profile is stopped there, not in whatever window holds the pane now
+    /// (the pane may have closed or moved since).
+    #[serde(default)]
+    pub window: Option<String>,
 }
 
 /// `POST /agentmux/browser/attach_profile`
@@ -39,8 +43,19 @@ pub async fn attach_profile(State(state): State<Arc<AppState>>, Json(req): Json<
     reply(run(&state, &req).await)
 }
 
+/// The window a profile was started in, if it is still one of AgentMux's own (an app window or floater, never an approval window).
+fn pinned_window(state: &Arc<AppState>, label: &str) -> Result<String, String> {
+    if state.is_approval_window(label) || !state.top_level_labels().iter().any(|l| l == label) {
+        return Err("the window the profile ran in is gone".to_string());
+    }
+    Ok(label.to_string())
+}
+
 async fn run(state: &Arc<AppState>, req: &AttachProfileReq) -> Result<Value, String> {
-    let label = windows_to_read(state, &req.block_id, false).await?.remove(0);
+    let label = match (&req.window, req.op.as_str()) {
+        (Some(window), "stop" | "abort") => pinned_window(state, window)?,
+        _ => windows_to_read(state, &req.block_id, false).await?.remove(0),
+    };
     let mut cdp = CdpSession::attach(state, &label);
     match req.op.as_str() {
         "start" => {
@@ -49,7 +64,7 @@ async fn run(state: &Arc<AppState>, req: &AttachProfileReq) -> Result<Value, Str
             call(&mut cdp, "Profiler.enable").await?;
             cdp.call("Profiler.setSamplingInterval", json!({ "interval": SAMPLE_INTERVAL_US })).await.map_err(|e| format!("profile: {e}"))?;
             call(&mut cdp, "Profiler.start").await?;
-            Ok(json!({ "started": true, "interval_us": SAMPLE_INTERVAL_US }))
+            Ok(json!({ "started": true, "interval_us": SAMPLE_INTERVAL_US, "window": label }))
         }
         "stop" | "abort" => {
             let stopped = call(&mut cdp, "Profiler.stop").await;
