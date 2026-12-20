@@ -35,7 +35,7 @@ fn a_runner_that_could_not_be_called_is_refused_with_the_reason() {
     let model = model_of("openrouter");
     let why = |v: Value| runner(v).unwrap_err();
     assert!(why(json!({ "id": "Bad Id", "kind": "route", "route": "openrouter", "model": model, "credential": { "kind": "vault" } })).contains("lower-case"));
-    assert!(why(json!({ "id": "x", "kind": "harness", "harness": "muse", "model": "m" })).contains("cannot be run without tools"), "a harness with no verified adapter is not offered");
+    assert!(why(json!({ "id": "x", "kind": "harness", "harness": "codex", "model": "m" })).contains("cannot be run without tools"), "a harness with no verified adapter is not offered");
     assert!(why(json!({ "id": "x", "kind": "harness", "harness": "nothing", "model": "m" })).contains("no Dreams adapter"));
     assert!(why(json!({ "id": "x", "kind": "harness", "harness": "claude", "model": "m", "route": "bedrock" })).contains("names no route"));
     assert!(why(json!({ "id": "x", "kind": "harness", "harness": "claude", "model": "m", "credential": { "kind": "vault" } })).contains("not a Vault key"));
