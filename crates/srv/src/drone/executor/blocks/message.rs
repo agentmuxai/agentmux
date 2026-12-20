@@ -49,6 +49,9 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
 pub(crate) fn outcome(answer: &Value, to: &str, id: &str) -> Result<Value, String> {
     if answer.get("success").and_then(Value::as_bool) == Some(true) {
         let mut out = json!({ "delivered": true, "held": false, "to": to, "id": id });
+        if let Some(block_id) = answer.get("block_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            out["block_id"] = json!(block_id);
+        }
         if let Some(tier) = answer.get("tier").and_then(Value::as_str) {
             out["tier"] = json!(tier);
         }
