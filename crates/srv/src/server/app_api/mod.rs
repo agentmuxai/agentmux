@@ -225,6 +225,7 @@ pub(crate) mod factory_gates;
 pub(crate) mod factory_line;
 pub(crate) mod factory_setup;
 pub(crate) mod factory_operate;
+pub(crate) mod factory_staff;
 mod jobs;
 mod jobs_edit;
 pub(crate) mod connectivity;

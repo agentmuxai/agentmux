@@ -24,6 +24,7 @@ use crate::backend::storage::work_factory::{FactoryChange, FactoryRecord, LEDGER
 use crate::backend::storage::store::Store;
 
 use super::factory_setup::{actor_kind, board_of, Refused};
+use super::factory_staff;
 use super::kanban::Actor;
 use super::AppState;
 
@@ -79,7 +80,7 @@ fn event(actor: &Actor, body: String, detail: Value, now: i64) -> BoardEvent {
 }
 
 /// Write a change set and the board's history line.
-fn record_change(state: &AppState, actor: &Actor, board: &Board, what: (&str, String), patch: Value, previous: Value, now: i64) -> Result<String, Refused> {
+pub(super) fn record_change(state: &AppState, actor: &Actor, board: &Board, what: (&str, String), patch: Value, previous: Value, now: i64) -> Result<String, Refused> {
     let (kind, summary) = what;
     let id = uuid::Uuid::new_v4().to_string();
     let change = FactoryChange {
@@ -187,17 +188,19 @@ pub(crate) fn change(state: &AppState, actor: &Actor, req: ChangeRequest) -> Res
 
 /// Retire a factory: the board is archived (read-only), and nothing is deleted.
 pub(crate) fn retire(state: &AppState, actor: &Actor, key: &str) -> Result<Value, Refused> {
-    let (board, _rec) = factory_of(state, actor, key)?;
+    let (board, rec) = factory_of(state, actor, key)?;
     if board.archived {
         return Err(Refused::new(format!("board {} is already retired", board.slug)));
     }
     let now = now_ms();
     state.work_store.work_board_archive(&board.id, true, now).map_err(|e| Refused::new(e.to_string()))?;
-    let summary = format!("Retired by {}: board {}, its {} tasks stay where they are", actor.name, board.slug, board.total);
-    let change_id = match record_change(state, actor, &board, ("retire", summary.clone()), json!({}), json!({ "archived": false }), now) {
+    let cleared = factory_staff::clear_for_retire(state, &rec);
+    let summary = format!("Retired by {}: board {}, its {} tasks stay where they are, {} seats cleared", actor.name, board.slug, board.total, cleared.len());
+    let change_id = match record_change(state, actor, &board, ("retire", summary.clone()), json!({}), json!({ "archived": false, "seats": cleared }), now) {
         Ok(id) => id,
         Err(e) => {
             let _ = state.work_store.work_board_archive(&board.id, false, now);
+            factory_staff::reseat(state, &cleared);
             return Err(e);
         }
     };
@@ -313,7 +316,11 @@ fn reverse_one(state: &AppState, board: &Board, rec: &FactoryRecord, c: &Factory
         }
         "retire" => {
             store.work_board_archive(&board.id, false, now).map_err(|e| Refused::new(e.to_string()))?;
+            if let Some(seats) = c.previous.get("seats").and_then(Value::as_array) {
+                factory_staff::reseat(state, seats);
+            }
         }
+        "staff" => factory_staff::restore(state, board, c, now)?,
         "create" => {
             let default = serde_json::to_value(stages::default_set()).unwrap_or(Value::Null);
             restore_stages(store, &board.id, c.previous.get("stages").unwrap_or(&default), now)?;

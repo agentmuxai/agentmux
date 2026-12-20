@@ -220,7 +220,7 @@ pub(crate) fn create(state: &AppState, actor: &Actor, req: CreateRequest) -> Res
     let staff = match req.staff.as_deref().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("suggest") {
         "none" => "none",
         "suggest" => "suggest",
-        "create" => return Err(Refused::new("staff \"create\" is not available yet: use \"suggest\", then create the agents with Agents create")),
+        "create" => return Err(Refused::new("staff \"create\" is not offered: use \"suggest\", make each suggested agent with Agents create (the person is asked for each), then seat it with the Factory tool's staff action")),
         other => return Err(Refused::new(format!("staff \"{other}\" is not one of none, suggest"))),
     };
     // A preview template (legacy porting) is listed and usable as a plan, with staffing off.

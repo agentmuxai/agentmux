@@ -1,0 +1,249 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+//! Seating agents in a factory (docs/specs/SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §3.2 step 3, §3.3, §3.4):
+//!
+//!   Factory staff { board, seat, agent }  — seat an agent in one of the factory's seats
+//!
+//! A seat the plan names (a stage's seat or a staffing line's) is carried on the agent's own seat: its qualifier when that is
+//! free, else its area, so what the agent already owns is never overwritten. The write is `Agents set_seat`'s, with its rules,
+//! as the calling agent. It is one change set: undo puts the agent's seat back (only when nobody changed it since), and retire
+//! clears the seats the factory set. The agents themselves are made with `Agents create`, which asks the person for each.
+
+use axum::http::StatusCode;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use agentmux_common::time::now_ms;
+
+use crate::backend::rpc_types::SeatInput;
+use crate::backend::storage::work_boards::Board;
+use crate::backend::storage::work_factory::{FactoryChange, FactoryRecord};
+use crate::registry::AgentSeat;
+
+use super::factory_edit::record_change;
+use super::factory_setup::{board_of, Refused};
+use super::kanban::Actor;
+use super::AppState;
+
+/// A seat's name is at most this long, as a seat's qualifier is.
+const MAX_SEAT_CHARS: usize = 40;
+
+#[derive(Debug, Deserialize, Default)]
+pub(crate) struct StaffRequest {
+    #[serde(default)]
+    pub board: String,
+    #[serde(default)]
+    pub seat: String,
+    /// The agent's id or slug.
+    #[serde(default)]
+    pub agent: String,
+}
+
+/// What a call found before anything is written.
+struct Prepared {
+    board: Board,
+    rec: FactoryRecord,
+    id: String,
+    slug: String,
+    seat: String,
+    field: &'static str,
+    /// The seat as the agent's definition stores it now, which undo puts back.
+    stored: Option<AgentSeat>,
+    /// What the new seat is built from: the stored seat, or the one a spawned worker is given.
+    base: Option<AgentSeat>,
+}
+
+/// The seats a plan names, from its stages and its staffing, once each.
+fn named_seats(rec: &FactoryRecord) -> Vec<String> {
+    let doc = &rec.record;
+    let stages = doc["stages"].as_array().into_iter().flatten().filter_map(|s| s["seat"].as_str());
+    let staffing = doc["staffing"].as_array().into_iter().flatten().filter_map(|w| w["seat"].as_str());
+    let mut out: Vec<String> = Vec::new();
+    for s in stages.chain(staffing).map(str::trim).filter(|s| !s.is_empty()) {
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(s)) {
+            out.push(s.to_string());
+        }
+    }
+    out
+}
+
+fn field_of<'a>(seat: &'a AgentSeat, field: &str) -> Option<&'a str> {
+    if field == "area" { seat.area.as_deref() } else { seat.qualifier.as_deref() }
+}
+
+fn holds(seat: &AgentSeat, field: &str, name: &str) -> bool {
+    field_of(seat, field).is_some_and(|v| v.trim().eq_ignore_ascii_case(name))
+}
+
+/// The part of an agent's seat that carries the factory seat: the one that already says it, else the qualifier when it is
+/// empty, else the area when that is; none when both say something else.
+fn field_for(seat: Option<&AgentSeat>, name: &str) -> Option<&'static str> {
+    let Some(s) = seat else { return Some("qualifier") };
+    let empty = |v: &Option<String>| v.as_deref().is_none_or(|t| t.trim().is_empty());
+    if holds(s, "qualifier", name) {
+        Some("qualifier")
+    } else if holds(s, "area", name) {
+        Some("area")
+    } else if empty(&s.qualifier) {
+        Some("qualifier")
+    } else if empty(&s.area) {
+        Some("area")
+    } else {
+        None
+    }
+}
+
+fn prepare(state: &AppState, actor: &Actor, req: &StaffRequest) -> Result<Prepared, Refused> {
+    let board = board_of(state, actor, &req.board)?;
+    let rec = state
+        .work_store
+        .factory_record_get(&board.id)
+        .map_err(|e| Refused::new(e.to_string()))?
+        .ok_or_else(|| Refused::new(format!("board {} has no factory; make one with Factory create", board.slug)))?;
+    if board.archived {
+        return Err(Refused::new(format!("board {} is retired and read-only", board.slug)));
+    }
+    let wanted = req.seat.trim();
+    let seats = named_seats(&rec);
+    let seat = seats
+        .iter()
+        .find(|s| s.eq_ignore_ascii_case(wanted))
+        .cloned()
+        .ok_or_else(|| Refused::new(format!("INVALID_ARG: \"{wanted}\" is not a seat of board {}; its seats are: {}", board.slug, seats.join(", "))))?;
+    if seat.chars().count() > MAX_SEAT_CHARS {
+        return Err(Refused::new(format!("INVALID_ARG: a seat's name is at most {MAX_SEAT_CHARS} characters")));
+    }
+    let who = req.agent.trim();
+    let defs = state.mstore.agent_def_list().map_err(|e| Refused::new(e.to_string()))?;
+    let def = defs
+        .iter()
+        .find(|d| d.is_seeded == 0 && !who.is_empty() && (d.id == who || d.slug.eq_ignore_ascii_case(who)))
+        .ok_or_else(|| Refused::new(format!("NOT_FOUND: no agent named \"{who}\" in My Agents; make it with Agents create")))?;
+    let stored = state.mstore.agent_seat_get(&def.id);
+    let base = crate::backend::agent_seat::effective_seat(&state.mstore, def);
+    if base.as_ref().is_some_and(|s| s.role == "super") {
+        return Err(Refused::new("FORBIDDEN: the super agent's seat is not a factory seat"));
+    }
+    let field = field_for(base.as_ref(), &seat)
+        .ok_or_else(|| Refused::new(format!("{} already has a qualifier and an area of its own; clear one with Agents set_seat first", def.slug)))?;
+    Ok(Prepared { board, rec, id: def.id.clone(), slug: def.slug.clone(), seat, field, stored, base })
+}
+
+/// The seat to write: the agent's own with the factory seat in `field`; an agent with none is made a specialist under the caller.
+fn input_for(p: &Prepared, caller_uid: &str) -> SeatInput {
+    let lead = match &p.base {
+        Some(b) => b.lead.clone(),
+        None => Some(caller_uid.to_string()).filter(|c| *c != p.id),
+    };
+    let mut input = SeatInput {
+        role: p.base.as_ref().map_or_else(|| "specialist".to_string(), |b| b.role.clone()),
+        qualifier: p.base.as_ref().and_then(|b| b.qualifier.clone()),
+        lead,
+        area: p.base.as_ref().and_then(|b| b.area.clone()),
+        lane: p.base.as_ref().and_then(|b| b.lane.clone()),
+    };
+    if p.field == "area" {
+        input.area = Some(p.seat.clone());
+    } else {
+        input.qualifier = Some(p.seat.clone());
+    }
+    input
+}
+
+/// A refusal from `Agents set_seat`, with the code the route sends back.
+fn refused_by_seats(status: StatusCode, message: String) -> Refused {
+    let code = match status {
+        StatusCode::NOT_FOUND => "NOT_FOUND",
+        StatusCode::BAD_REQUEST => "INVALID_ARG",
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => "FORBIDDEN",
+        _ => "CONFLICT",
+    };
+    Refused::new(format!("{code}: {message}"))
+}
+
+/// The record with `entries` in its `seats_set`.
+fn put_seats_set(state: &AppState, board_id: &str, edit: impl FnOnce(&mut Vec<Value>), now: i64) -> Result<(), Refused> {
+    let store = &state.work_store;
+    let Some(rec) = store.factory_record_get(board_id).map_err(|e| Refused::new(e.to_string()))? else { return Ok(()) };
+    let mut doc = rec.record.clone();
+    let mut set = doc["seats_set"].as_array().cloned().unwrap_or_default();
+    edit(&mut set);
+    doc["seats_set"] = json!(set);
+    let back = FactoryRecord { record: doc, rev: rec.rev + 1, updated_at: now, ..rec };
+    store.factory_record_put(&back).map_err(|e| Refused::new(e.to_string()))
+}
+
+/// Seat an agent in one of the factory's seats, as the calling agent.
+pub(crate) async fn staff(state: &AppState, who: (&str, &str), req: StaffRequest) -> Result<Value, Refused> {
+    let actor = Actor::agent(who.1).with_uid(who.0);
+    let p = {
+        let (s, a) = (state.clone(), Actor::agent(who.1).with_uid(who.0));
+        tokio::task::spawn_blocking(move || prepare(&s, &a, &req)).await.map_err(|e| Refused::new(format!("factory: {e}")))??
+    };
+    let named = json!({ "id": p.id, "slug": p.slug });
+    let seat_name = p.seat.clone();
+    if p.base.as_ref().is_some_and(|b| holds(b, p.field, &p.seat)) {
+        return Ok(json!({ "ok": true, "already": true, "agent": named, "seat": p.seat, "summary": format!("{} already holds the seat {}", p.slug, p.seat) }));
+    }
+    crate::server::app_api::agent_seats::set_one(state, who.0, &p.id, Some(input_for(&p, who.0))).await.map_err(|(status, m)| refused_by_seats(status, m))?;
+    let s = state.clone();
+    let done = tokio::task::spawn_blocking(move || -> Result<(String, String), Refused> {
+        let now = now_ms();
+        let summary = format!("Seated {} as {} by {}", p.slug, p.seat, actor.name);
+        let entry = json!({ "agent": p.id, "slug": p.slug, "seat": p.seat, "field": p.field });
+        let previous = json!({ "seat": p.stored });
+        let id = record_change(&s, &actor, &p.board, ("staff", summary.clone()), entry.clone(), previous, now)?;
+        put_seats_set(&s, &p.board.id, |set| {
+            set.retain(|e| e["agent"] != entry["agent"]);
+            set.push(entry);
+        }, now)?;
+        Ok((id, summary))
+    })
+    .await
+    .map_err(|e| Refused::new(format!("factory: {e}")))??;
+    Ok(json!({ "ok": true, "change_set": done.0, "agent": named, "seat": seat_name, "summary": done.1 }))
+}
+
+/// Undo a `staff` change set: the agent's seat goes back, unless it was changed since.
+pub(super) fn restore(state: &AppState, board: &Board, c: &FactoryChange, now: i64) -> Result<(), Refused> {
+    let id = c.patch["agent"].as_str().unwrap_or_default();
+    let (seat, field) = (c.patch["seat"].as_str().unwrap_or_default(), c.patch["field"].as_str().unwrap_or("qualifier"));
+    let held = state.mstore.agent_seat_get(id).is_some_and(|s| holds(&s, field, seat));
+    if held {
+        let previous: Option<AgentSeat> = c.previous.get("seat").filter(|v| !v.is_null()).and_then(|v| serde_json::from_value(v.clone()).ok());
+        state.mstore.agent_seat_set(id, previous.as_ref()).map_err(|e| Refused::new(e.to_string()))?;
+    }
+    put_seats_set(state, &board.id, |set| set.retain(|e| e["agent"] != id), now)
+}
+
+/// Retire: clear the factory seat from every agent that still holds it. Returns what was cleared, for undo.
+pub(super) fn clear_for_retire(state: &AppState, rec: &FactoryRecord) -> Vec<Value> {
+    let mut cleared = Vec::new();
+    for e in rec.record["seats_set"].as_array().into_iter().flatten() {
+        let (id, seat, field) = (e["agent"].as_str().unwrap_or_default(), e["seat"].as_str().unwrap_or_default(), e["field"].as_str().unwrap_or("qualifier"));
+        let Some(mut current) = state.mstore.agent_seat_get(id).filter(|s| holds(s, field, seat)) else { continue };
+        if field == "area" { current.area = None } else { current.qualifier = None }
+        if state.mstore.agent_seat_set(id, Some(&current)).is_ok() {
+            cleared.push(json!({ "agent": id, "seat": seat, "field": field }));
+        }
+    }
+    cleared
+}
+
+/// Undo a retire: the cleared seats are given back to agents whose field is still empty.
+pub(super) fn reseat(state: &AppState, cleared: &[Value]) {
+    for e in cleared {
+        let (id, seat, field) = (e["agent"].as_str().unwrap_or_default(), e["seat"].as_str().unwrap_or_default(), e["field"].as_str().unwrap_or("qualifier"));
+        let Some(mut current) = state.mstore.agent_seat_get(id) else { continue };
+        if field_of(&current, field).is_some_and(|v| !v.trim().is_empty()) {
+            continue;
+        }
+        if field == "area" { current.area = Some(seat.to_string()) } else { current.qualifier = Some(seat.to_string()) }
+        let _ = state.mstore.agent_seat_set(id, Some(&current));
+    }
+}
+
+#[cfg(test)]
+#[path = "factory_staff_tests.rs"]
+mod tests;

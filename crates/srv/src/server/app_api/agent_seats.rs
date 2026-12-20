@@ -305,6 +305,14 @@ async fn run(state: &AppState, caller: Option<&Caller>, req: SetSeatsRequest) ->
     run_as(state, actor, req).await
 }
 
+/// One agent's seat set (or cleared) as the calling agent `caller_uid`, with the checks a call to `Agents set_seat` has: the
+/// Factory tool seats an agent in a factory's seat this way.
+pub(crate) async fn set_one(state: &AppState, caller_uid: &str, agent: &str, seat: Option<SeatInput>) -> Result<Value, (StatusCode, String)> {
+    let req = SetSeatsRequest { seats: vec![SeatEntry { agent: agent.to_string(), seat }] };
+    let caller = Caller::Agent { uid: caller_uid.to_string() };
+    run(state, Some(&caller), req).await.map_err(|r| (r.status, r.message))
+}
+
 /// `set_seat` for an agent on another machine (`remote_ops::agent_ops`): the same checks and write a
 /// local call has, recorded under `who` (`slug@machine`).
 pub(crate) async fn run_remote(state: &AppState, who: &str, install: &str, req: SetSeatsRequest) -> Result<Value, (StatusCode, String)> {
