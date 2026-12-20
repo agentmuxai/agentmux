@@ -55,6 +55,8 @@ pub(crate) fn harness_maker(harness: &str) -> &'static str {
     }
 }
 
+/// A walked pass has no second check yet: the same-maker guard of `run_with` knows only the pass's own proposer, so `run_core`
+/// drops the check and the pass waits for a person until the checker walk lands.
 /// The walk of `dream`, or `None` when the pass keeps its own runner: the agent's group lists no proposer, the agent is in
 /// no group, or the pass is one that is not walked yet (a lesson pass, a Global Memory pass).
 pub(crate) fn context(state: &AppState, settings: &Settings, dream: &Dream, extra: &HashMap<String, Value>, history: bool, now_ms: i64) -> Option<Ctx> {
