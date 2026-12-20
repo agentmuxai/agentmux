@@ -338,6 +338,21 @@
             &.agent-card--has-tags {
                 padding-bottom: calc(var(--space-4) + var(--space-3) + var(--space-4));
             }
+
+            // The install ribbon fits the card at narrow widths: its label wraps at spaces
+            // instead of running past the card's right edge. Wide cards keep the one-line ribbon.
+            .ui-tag--ribbon {
+                max-width: calc(100% - var(--space-2));
+                white-space: normal;
+                overflow-wrap: break-word;
+                text-align: center;
+            }
+
+            // A wrapped ribbon is a line taller: reserve that line too, so it never covers
+            // the caption on a card with no chips.
+            &:not(.agent-card--has-tags) {
+                padding-bottom: calc(var(--agent-card-ribbon-room) + var(--space-3));
+            }
         }
 
         // Option E (PR #1008): "+ New" affordance — visible only when
