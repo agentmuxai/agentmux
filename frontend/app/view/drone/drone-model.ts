@@ -656,6 +656,9 @@ export class DroneViewModel {
      * carries their final `skipped` status.
      */
     private reconcileTerminalRun(runId: string, droneId: string): void {
+        // Another run started, or another drone opened, while the terminal refresh was in flight:
+        // this run's row is no longer what the canvas shows, so its backfill must not land.
+        if (this.activeRunIdAtom() !== runId) return;
         const row = this.terminalRow(runId);
         if (row) this.backfillFromRow(row, runId, droneId);
     }
@@ -670,6 +673,8 @@ export class DroneViewModel {
         // stream are equally authoritative. Skip to avoid clobbering
         // a partial-but-correct mid-flight backlog.
         if (Object.keys(this.blockResultsAtom()).length > 0) return;
+        // Same switch-mid-refresh race as the terminal reconcile: a newer run owns the canvas now.
+        if (this.activeRunIdAtom() !== runId) return;
         const row = this.terminalRow(runId);
         if (!row) return;
         this.backfillFromRow(row, runId, droneId);
