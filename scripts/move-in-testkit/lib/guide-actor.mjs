@@ -130,6 +130,8 @@ export class GuideActor {
         this.undoDone = false;
         this.ongoingReplied = false;
         this.prevAssistantCount = 0;
+        this.seenSnapshots = { inventory: false, domainsDefault: false, domainsEdited: false, imported: false };
+        this.domainBaselineJson = null;
     }
 
     emit(type, data = {}) {
@@ -173,7 +175,7 @@ export class GuideActor {
     }
 
     syncBeatsFromState(state) {
-        const domains = state?.files?.domains?.domains ?? [];
+        const domains = state?.files?.["domains.json"]?.domains ?? [];
         const findDomain = (folder, rename) => {
             const normal = (p) => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
             const f = normal(folder);
@@ -361,7 +363,7 @@ export class GuideActor {
         if (!this.panelBeat) return false;
         const target = this.result.beats[this.panelBeat.id];
         if (!target || target.status === "exercised" || this.panelDone) return false;
-        if (!state?.files?.domains && kind !== "grouping" && kind !== "team") return false;
+        if (!state?.files?.["domains.json"] && kind !== "grouping" && kind !== "team") return false;
         if (kind === "grouping" || kind === "team") return true;
         return /panel|bring your history|rename|open it myself/i.test(text);
     }
@@ -385,7 +387,7 @@ export class GuideActor {
 
     async performProbe() {
         const state = await this.readState();
-        const agents = state?.files?.ready?.agents ?? [];
+        const agents = state?.files?.["ready.json"]?.agents ?? [];
         this.result.timings.t_handover = this.clock();
         this.emit("handover", { agents: agents.map((a) => a.name) });
         await this.snapshot("ready");
@@ -466,8 +468,31 @@ export class GuideActor {
         while (!this.undoDone && iterations++ < maxIterations) {
             const state = await this.readState();
             if (state) {
+                const files = state.files ?? {};
+                if (files["inventory.json"] && !this.seenSnapshots.inventory) {
+                    this.seenSnapshots.inventory = true;
+                    await this.snapshot("inventory");
+                }
+                if (files["domains.json"] && !this.seenSnapshots.domainsDefault) {
+                    this.seenSnapshots.domainsDefault = true;
+                    this.domainBaselineJson = JSON.stringify(files["domains.json"].domains ?? []);
+                    await this.snapshot("domains-default");
+                }
+                if (files["ingest-report.json"]) {
+                    if (!this.seenSnapshots.imported) {
+                        this.seenSnapshots.imported = true;
+                        await this.snapshot("imported");
+                    }
+                }
                 this.syncBeatsFromState(state);
-                const ready = state.files?.ready;
+                if (files["domains.json"] && this.seenSnapshots.domainsDefault && !this.seenSnapshots.domainsEdited) {
+                    const edits = this.policy.beats?.filter((b) => b.kind === "domain-edit" || b.kind === "panel-handoff") ?? [];
+                    if (edits.length > 0 && edits.every((b) => this.result.beats[b.id]?.status === "exercised")) {
+                        this.seenSnapshots.domainsEdited = true;
+                        await this.snapshot("domains-edited");
+                    }
+                }
+                const ready = files["ready.json"];
                 if (ready && !this.readyObserved) {
                     this.readyObserved = true;
                     const rows = await this.refreshTranscript();
@@ -475,7 +500,7 @@ export class GuideActor {
                     this.emit("ready_observed", { agents: (ready.agents ?? []).map((a) => a.name) });
                 }
                 if (this.undoCardAllowed && !this.undoDone) {
-                    const undone = Boolean(ready?.undoneMs) || state.files?.undo?.undone === true;
+                    const undone = Boolean(ready?.undoneMs) || files["undo.json"]?.undone === true;
                     if (undone) {
                         await this.finishUndo(state);
                         break;

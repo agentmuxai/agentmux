@@ -266,7 +266,7 @@ describe("move-in-testkit guide actor beats", () => {
             clock,
             onSend: (text, u) => {
                 if (u.sent.length === 1) {
-                    state.files.domains = {
+                    state.files["domains.json"] = {
                         domains: [
                             { id: "d-site", name: "Site", folders: ["/home/riley/site"], private: false, skipped: false },
                             { id: "d-books", name: "Books", folders: ["/home/riley/books"], private: false, skipped: false },
@@ -275,11 +275,11 @@ describe("move-in-testkit guide actor beats", () => {
                     };
                     u.addAssistant("Your sessions group into topics. Rename, mark private or skip any?");
                 } else if (text.startsWith("I'm back")) {
-                    state.files.domains.domains.find((d) => d.id === "d-books").private = true;
-                    state.files.domains.domains.find((d) => d.id === "d-side").name = "Weekend App";
+                    state.files["domains.json"].domains.find((d) => d.id === "d-books").private = true;
+                    state.files["domains.json"].domains.find((d) => d.id === "d-side").name = "Weekend App";
                     u.addAssistant("Here is the team: Site Builder for Site and Weekend App for the side project. Create them?");
                 } else if (/create .*site builder|yes, create/i.test(text)) {
-                    state.files.ready = { planId: "p-riley", agents: [{ name: "Site Builder", definitionId: "def-1", proposedId: "a-1" }], undoneMs: null };
+                    state.files["ready.json"] = { planId: "p-riley", agents: [{ name: "Site Builder", definitionId: "def-1", proposedId: "a-1" }], undoneMs: null };
                     u.showCard("Move in: run memory passes for your agents?", "Estimated cost before any pass.");
                 } else if (/keep importing/i.test(text) && /yes/i.test(text)) {
                     state.ongoing = { enabled: true };
@@ -292,7 +292,7 @@ describe("move-in-testkit guide actor beats", () => {
                 if (classifyCard(c) === "memory") {
                     ui.addAssistant("Memory passes are queued. Your team is ready. Keep importing new sessions for 30 days?");
                 } else if (classifyCard(c) === "undo") {
-                    state.files.ready = { ...state.files.ready, undoneMs: 123 };
+                    state.files["ready.json"] = { ...state.files["ready.json"], undoneMs: 123 };
                 }
             },
         });
@@ -352,14 +352,14 @@ describe("move-in-testkit guide actor beats", () => {
                     u.addAssistant("Next I will copy the sessions and create Study Helper. A card asks to confirm.");
                     u.showCard("Move in: import your history and set up your agents?", "Imports 60 sessions and creates Study Helper.");
                 } else if (text.startsWith("I'm back")) {
-                    state.files.domains = {
+                    state.files["domains.json"] = {
                         domains: [
                             { id: "d-cs", name: "CS 101", folders: ["/home/riley/CS 101"], private: false, skipped: false },
                             { id: "d-journal", name: "Journal", folders: ["/home/riley/journal"], private: true, skipped: false },
                             { id: "d-part", name: "Part time", folders: ["/home/riley/part-time"], private: false, skipped: true },
                         ],
                     };
-                    state.files.ready = { planId: "p-alex", agents: [{ name: "Study Helper", definitionId: "def-2", proposedId: "a-2" }], undoneMs: null };
+                    state.files["ready.json"] = { planId: "p-alex", agents: [{ name: "Study Helper", definitionId: "def-2", proposedId: "a-2" }], undoneMs: null };
                     u.addAssistant("Welcome back. The import finished and Study Helper is stopped. Keep importing new sessions for 30 days?");
                 } else if (/leave it off/i.test(text)) {
                     u.addAssistant("Done. Your team is ready: Start Study Helper from its tab. You can undo any time.");
@@ -376,7 +376,7 @@ describe("move-in-testkit guide actor beats", () => {
                     phase = "after-decline";
                     ui.addAssistant("The card was stopped, so nothing was imported or created. Want to try again?");
                 } else if (stage === "undo") {
-                    state.files.ready = { ...state.files.ready, undoneMs: 999 };
+                    state.files["ready.json"] = { ...state.files["ready.json"], undoneMs: 999 };
                 }
             },
             onTimeout: (c) => {
@@ -461,10 +461,10 @@ describe("move-in-testkit guide actor beats", () => {
                     phase = "after-decline";
                     ui.addAssistant("Stopped; nothing imported. Try again?");
                 } else if (stage === "import" && choice === "allow") {
-                    state.files.ready = { planId: "p-fast", agents: [{ name: "Study Helper", definitionId: "def-2" }], undoneMs: null };
+                    state.files["ready.json"] = { planId: "p-fast", agents: [{ name: "Study Helper", definitionId: "def-2" }], undoneMs: null };
                     ui.addAssistant("Welcome back. Study Helper is ready. Keep importing for 30 days?");
                 } else if (stage === "undo") {
-                    state.files.ready = { ...state.files.ready, undoneMs: 1 };
+                    state.files["ready.json"] = { ...state.files["ready.json"], undoneMs: 1 };
                 }
             },
             onTimeout: () => {
