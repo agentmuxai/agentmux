@@ -72,6 +72,8 @@ const measure = (id) => {
     pastRight: text.right - c.right,
     pastRibbon: text.right - r.right,
     pastLeft: c.left - text.left,
+    boxPastLeft: c.left - r.left,
+    boxPastRight: r.right - c.right,
     lineCount: range.getClientRects().length,
     overCaption: cap.bottom - r.top,
     overTitle: tit.bottom - r.top,
@@ -97,6 +99,8 @@ interface Box {
     pastRight: number;
     pastRibbon: number;
     pastLeft: number;
+    boxPastLeft: number;
+    boxPastRight: number;
     lineCount: number;
     overCaption: number;
     overTitle: number;
@@ -139,6 +143,8 @@ describe("the install ribbon on a New Agent card", () => {
             expect(box.pastRight).toBeLessThanOrEqual(1);
             expect(box.pastRibbon).toBeLessThanOrEqual(1);
             expect(box.pastLeft).toBeLessThanOrEqual(1);
+            expect(box.boxPastLeft).toBeLessThanOrEqual(1);
+            expect(box.boxPastRight).toBeLessThanOrEqual(1);
             expect(box.overCaption).toBeLessThanOrEqual(1);
             expect(box.overTitle).toBeLessThanOrEqual(1);
         }
