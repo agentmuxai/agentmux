@@ -361,6 +361,9 @@
 
 // The Trigger card: a strip above the canvas, so it never covers a node. It wraps in a narrow pane (its rows
 // drop below each other and a row's label sits above its control) instead of running past the pane's edge.
+// Its height is capped at 40% of the stage with its own scroll: a drone with many jobs in a narrow pane
+// cannot push the canvas out of the overflow-hidden stage or strand its later rows past reach. Below the
+// cap it is exactly as tall as its rows, as before.
 .drone-trigger {
     display: flex;
     flex-wrap: wrap;
@@ -368,6 +371,8 @@
     gap: 4px 14px;
     flex: none;
     max-width: 100%;
+    max-height: 40%;
+    overflow-y: auto;
     min-width: 0;
     padding: 4px 8px;
     background: var(--main-bg-color);
