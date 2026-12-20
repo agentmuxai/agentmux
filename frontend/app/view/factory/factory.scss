@@ -123,7 +123,7 @@
     border-color: var(--warning-color);
 
     .factory-gate__diamond {
-        color: var(--warning-color);
+        color: var(--warning-text-color);
     }
 }
 
@@ -146,7 +146,7 @@
 }
 
 .factory-gate__failing {
-    color: var(--warning-color);
+    color: var(--warning-text-color);
 }
 
 .factory-marks {
