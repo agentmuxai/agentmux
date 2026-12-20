@@ -301,11 +301,17 @@ pub(crate) fn create(state: &AppState, actor: &Actor, req: CreateRequest) -> Res
     }))
 }
 
+/// The board a call names, when the caller sees it: an agent is refused a board its list leaves out like one
+/// that does not exist.
+pub(super) fn board_of(state: &AppState, actor: &Actor, key: &str) -> Result<Board, Refused> {
+    let who = (!actor.is_operator).then_some((actor.name.as_str(), actor.uid.as_str()));
+    let key = Some(key.trim()).filter(|b| !b.is_empty());
+    crate::server::work_tasks::pick_board(state, key, who, false).map_err(Refused::new)
+}
+
 /// A factory's ledger: its change sets, newest first.
 pub(crate) fn ledger(state: &AppState, actor: &Actor, board: &str) -> Result<Value, Refused> {
-    let who = (!actor.is_operator).then_some((actor.name.as_str(), actor.uid.as_str()));
-    let key = Some(board.trim()).filter(|b| !b.is_empty());
-    let board = crate::server::work_tasks::pick_board(state, key, who, false).map_err(Refused::new)?;
+    let board = board_of(state, actor, board)?;
     let store = &state.work_store;
     let record = store.factory_record_get(&board.id).map_err(|e| Refused::new(e.to_string()))?;
     let changes = store.factory_changes(&board.id, LEDGER_LIMIT).map_err(|e| Refused::new(e.to_string()))?;
