@@ -46,7 +46,7 @@ use agentmux_common::api_types::{
 };
 
 use super::{AppState, HostIpc};
-use crate::server::browser_actions::{note, How, Kind, Note};
+use crate::server::browser_actions::{note, Kind, Note};
 
 /// Signatures older than this are rejected — bounds replay of a leaked/
 /// logged signature to a short window. Mirrors `server/reactive.rs`'s
