@@ -41,7 +41,11 @@ export const TriggerCard = (p: { model: DroneViewModel }): JSX.Element => {
     const jobs = (): JobPayload[] => m.payloadSchemaAtom()?.jobs ?? [];
     const canRun = () => m.validate().ok && !m.runningAtom();
     return (
-        <section class="drone-trigger" style={{ zoom: m.zoom() }} aria-label={t("drone.trigger.title")}>
+        <section
+            class="drone-trigger"
+            style={{ zoom: m.zoom() }}
+            aria-label={t("drone.trigger.title")}
+        >
             <h3 class="drone-trigger-title">{t("drone.trigger.title")}</h3>
             <div class="drone-trigger-row">
                 <span class="drone-trigger-name">{t("drone.trigger.byHand")}</span>
