@@ -22,9 +22,11 @@
        a running program uses whole;
     4. an install with the flat layout (files directly in runtime\) is migrated: the first setup leaves every flat file in place and
        installs the version folder; the next removes the flat versioned files that are older than the previous version;
-    5. uninstall removes runtime\ and the launchers set aside.
+    5. uninstall removes runtime\ and the launchers set aside;
+    6. an install folder whose name contains a typographic apostrophe still names a launcher that cannot be renamed aside.
   It starts only its own stand-ins, ends them by their process ids, touches nothing but its own temp folder and one HKCU
-  uninstall key it removes again.
+  uninstall key it removes again. Its [Registry] section is dropped from the test copy, so a developer machine's real
+  agentmux:// handler under HKCU\Software\Classes\agentmux is neither replaced nor removed.
 
   Needs Inno Setup 6 (ISCC.exe). Run: pwsh scripts/test-installer-running.ps1
 #>
@@ -51,13 +53,46 @@ $work = Join-Path ([IO.Path]::GetTempPath()) ('agentmux-running-test-' + [guid]:
 $appId = [guid]::NewGuid().ToString().ToUpper()
 $failures = New-Object System.Collections.Generic.List[string]
 $copies = New-Object System.Collections.Generic.List[string]
-$started = New-Object System.Collections.Generic.List[int]
 $installs = New-Object System.Collections.Generic.List[string]
+$started = New-Object System.Collections.Generic.List[int]
 $standIn = Join-Path $env:SystemRoot 'System32\PING.EXE'
 
 function Check([bool]$ok, [string]$what) {
   if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what"; $script:failures.Add($what) }
 }
+
+# The generated installer's copy of agentmux.iss would register agentmux:// under HKCU\Software\Classes\agentmux like a
+# real install, replacing an existing handler and deleting it when its uninstaller runs (uninsdeletekey). Drop the
+# whole [Registry] section from the test copy; fail loudly if the template's section changes so it cannot write it.
+function Remove-ProtocolRegistration([string]$iss) {
+  $out = [regex]::Replace($iss, '(?ms)^\[Registry\]\r?\n.*?(?=^\[)', '')
+  if ($out -eq $iss -or $out -match 'Software\\Classes\\agentmux') {
+    throw 'agentmux.iss: could not remove its [Registry] section (the test installer must not write HKCU\Software\Classes\agentmux)'
+  }
+  $out
+}
+
+function Add-ProtocolHandlerDump($key, [string]$path, $dump) {
+  $null = $dump.AppendLine("[$path]")
+  foreach ($name in $key.GetValueNames() | Sort-Object) {
+    $kind = $key.GetValueKind($name)
+    $value = $key.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $null = $dump.AppendLine("$name ($kind) = $value")
+  }
+  foreach ($sub in $key.GetSubKeyNames() | Sort-Object) {
+    $child = $key.OpenSubKey($sub)
+    try { Add-ProtocolHandlerDump $child "$path\$sub" $dump } finally { $child.Dispose() }
+  }
+}
+
+# The real agentmux:// handler under HKCU\Software\Classes\agentmux, as text: the run must leave it exactly as it was
+# (absent stays absent; an existing one is not replaced or removed by cleanup).
+function Get-ProtocolHandler {
+  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Classes\agentmux')
+  if (-not $key) { return '<absent>' }
+  $dump = New-Object System.Text.StringBuilder
+  try { Add-ProtocolHandlerDump $key 'Software\Classes\agentmux' $dump } finally { $key.Dispose() }
+  $dump.ToString()
 
 function Text([string]$path) { (Get-Content -Raw -LiteralPath $path).Trim() }
 
@@ -75,7 +110,7 @@ function New-Portable([string]$v) {
 }
 
 function Build-Installer([string]$v) {
-  $text = (Get-Content -Raw $issPath).Replace('8654EA96-8EAA-4845-ADE9-352ADA712BC0', $appId)
+  $text = Remove-ProtocolRegistration ((Get-Content -Raw $issPath).Replace('8654EA96-8EAA-4845-ADE9-352ADA712BC0', $appId))
   $copy = Join-Path $winDir 'agentmux-running-test.iss'
   if (-not $copies.Contains($copy)) { $copies.Add($copy) }
   Set-Content -Path $copy -Value $text -NoNewline
@@ -124,6 +159,8 @@ function Install-Fresh([string]$setup, [string]$label) {
   if ($r.Code -ne 0) { throw "the first install for $label failed ($($r.Code))" }
   $dir
 }
+
+$handlerBefore = Get-ProtocolHandler
 
 try {
   Write-Host "work folder: $work"
@@ -224,7 +261,20 @@ try {
   Check ($before -eq (Snapshot $dir5)) 'nothing in the install changed'
   Stop-StandIn $hostB
 
-  Write-Host "`n6. uninstall removes runtime\ and the launchers set aside"
+  Write-Host "`n6. an install folder with a typographic apostrophe still names a launcher that cannot be renamed aside"
+  $typo = [string][char]0x2019
+  $dirT = Install-Fresh $setupA "O${typo}Neil"
+  Remove-Item -Force (Join-Path $dirT 'agentmux.exe')
+  $launcherT = Start-StandIn (Join-Path $dirT 'agentmux.exe')
+  New-Item -ItemType Directory -Force -Path (Join-Path $dirT ('agentmux.exe.old-' + (Inno-Version (Join-Path $dirT 'agentmux.exe')))) | Out-Null
+  $r = Run-Setup $setupB $dirT 'typo'
+  Check ($r.Code -ne 0) "setup exits non-zero (got $($r.Code))"
+  Check ($r.Log -match 'AGENTMUX_RUNNING:') 'the setup log has an AGENTMUX_RUNNING line'
+  Check ($r.Log -notmatch 'could not look') 'the process query ran (no could-not-look line)'
+  Check ($r.Log -match [regex]::Escape("agentmux.exe (process $launcherT)")) 'the line names the launcher and its process'
+  Stop-StandIn $launcherT
+
+  Write-Host "`n7. uninstall removes runtime\ and the launchers set aside"
   $un = Join-Path $dir 'unins000.exe'
   Check (Test-Path $un) 'the uninstaller is there'
   Start-Process -FilePath $un -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait | Out-Null
@@ -242,6 +292,7 @@ finally {
   foreach ($c in $copies) { Remove-Item -Force -ErrorAction SilentlyContinue $c }
   Start-Sleep -Seconds 2
   Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $work
+  Check ((Get-ProtocolHandler) -eq $handlerBefore) 'HKCU\Software\Classes\agentmux is unchanged after the run'
 }
 
 if ($failures.Count -gt 0) {

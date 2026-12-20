@@ -73,6 +73,7 @@ mod widget_tool;
 mod widgets;
 mod work;
 mod zoom_tool;
+mod debug_tool;
 
 #[cfg(test)]
 mod test_stub;
@@ -335,6 +336,7 @@ pub(crate) async fn call(name: &str, arguments: &Value, client_name: &str, cx: &
         assistants_tool,
         google_tool,
         zoom_tool,
+        debug_tool,
         notify_tool,
         move_in_tool,
         supervisor_tool
@@ -377,6 +379,7 @@ mod tests {
         ("vault_tool", include_str!("vault_tool.rs")),
         ("widget_tool", include_str!("widget_tool.rs")),
         ("zoom_tool", include_str!("zoom_tool.rs")),
+        ("debug_tool", include_str!("debug_tool.rs")),
     ];
 
     /// Families a family tool calls into, never routed to: their names are

@@ -388,6 +388,11 @@ declared_routes! {
     POST "/api/v1/assistants/:action", Always => assistant_agent::handle_assistants;
     // The Zoom tool: an agent reads and sets zoom in its own tab and window (SPEC_MUXAPI_ZOOM_2026_11_24.md).
     POST "/api/v1/ui/zoom/:action", Always => zoom::handle_zoom;
+    // The Debug tool: an agent attaches read-only to this instance and reads its timings, re-run counts, stalls and load; the person's
+    // chip reads the state and its Stop ends every attach (SPEC_ATTACH_TO_LIVE_INSTANCE_2026_12_19.md). `debug_attach.rs`.
+    POST "/api/v1/debug/:action", Always => debug_attach::handle_debug;
+    GET "/api/v1/debug-attach/state" => debug_attach::handle_state;
+    POST "/api/v1/debug-attach/stop", Always => debug_attach::handle_stop;
     // The Notify tool: an agent sends a note to the person's phone, sealed to it (`muxbus::push_notify`).
     POST "/agentmux/notify", Always => agent_notify::handle_notify;
     // Presence claims and posts to a repository's coordination channel

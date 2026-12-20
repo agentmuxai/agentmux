@@ -16,29 +16,56 @@ const
   // How long a silent setup waits for programs that are on their way out (the old version's host after its launcher exited).
   RunningPatienceMs = 20000;
 
+// Escape a path for a PowerShell single-quoted string. PowerShell treats the ASCII apostrophe and the
+// typographic single quotes (U+2018..U+201B) as delimiters, so each is doubled (ps_quote in
+// crates/launcher/src/upgrade_restart.rs does the same).
+function PsQuote(Value: String): String;
+begin
+  Result := Value;
+  StringChangeEx(Result, '''', '''''', True);
+  StringChangeEx(Result, #$2018, #$2018#$2018, True);
+  StringChangeEx(Result, #$2019, #$2019#$2019, True);
+  StringChangeEx(Result, #$201A, #$201A#$201A, True);
+  StringChangeEx(Result, #$201B, #$201B#$201B, True);
+end;
+
 // The processes that run from a file under the install folder, as `<process id>|<path>` lines; False when the question could not
 // be asked (setup then goes on as it did before).
 function ListRunningPaths(var Lines: TArrayOfString): Boolean;
 var
   OutFile, PsDir, PsOut, Params: String;
   Code: Integer;
+  Started: Boolean;
 begin
   Result := False;
   OutFile := ExpandConstant('{tmp}\agentmux-running.txt');
   DeleteFile(OutFile);
-  PsDir := ExpandConstant('{app}') + '\';
-  StringChangeEx(PsDir, '''', '''''', True);
-  PsOut := OutFile;
-  StringChangeEx(PsOut, '''', '''''', True);
-  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$d = ''' + PsDir +
-    '''; Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { [string]$_.ProcessId + ''|'' + $_.ExecutablePath } | Set-Content -LiteralPath ''' +
-    PsOut + ''' -Encoding ASCII"';
-  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+  PsDir := PsQuote(ExpandConstant('{app}') + '\');
+  PsOut := PsQuote(OutFile);
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference = ''Stop''; $d = ''' + PsDir +
+    '''; $p = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { [string]$_.ProcessId + ''|'' + $_.ExecutablePath }); Set-Content -LiteralPath ''' +
+    PsOut + ''' -Value $p -Encoding ASCII"';
+  Started := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if not Started then
+  begin
+    Log('running programs: could not look (PowerShell did not run); going on');
+    Exit;
+  end;
+  if Code <> 0 then
   begin
     Log('running programs: could not look (code ' + IntToStr(Code) + '); going on');
     Exit;
   end;
-  Result := LoadStringsFromFile(OutFile, Lines);
+  if LoadStringsFromFile(OutFile, Lines) then
+    Result := True
+  else if FileExists(OutFile) then
+  begin
+    // An empty result file (no program matched) has no lines to load; only a missing file is a failed look.
+    SetArrayLength(Lines, 0);
+    Result := True;
+  end
+  else
+    Log('running programs: could not look (no result file); going on');
   DeleteFile(OutFile);
 end;
 

@@ -289,6 +289,8 @@ pub(crate) mod ui_popup_handlers;
 pub(crate) mod ui_record;
 pub(crate) mod ui_shortcuts;
 pub(crate) mod zoom;
+pub(crate) mod debug_attach;
+mod debug_attach_processes;
 pub(crate) mod agent_notify;
 pub(crate) mod zoom_browser;
 pub(crate) mod widget_access_handlers;

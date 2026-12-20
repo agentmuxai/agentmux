@@ -227,6 +227,9 @@
 /api/v1/conn/more	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
 /api/v1/containers	everyone	open
 /api/v1/coord/posts	everyone	open
+/api/v1/debug-attach/state	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/debug-attach/stop	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/debug/x	everyone	open
 /api/v1/drone/x	everyone	open
 /api/v1/file/rename	everyone	open
 /api/v1/fleet/bulk-stop	everyone	open
