@@ -382,3 +382,7 @@ mod tests {
         assert_eq!(g.nodes[0].data["body"], "B");
     }
 }
+
+#[cfg(test)]
+#[path = "m0056_drone_triggers_tests.rs"]
+mod tests;

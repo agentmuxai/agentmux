@@ -51,16 +51,8 @@ pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &
             }
         }
     }
-    // Engine rows that are not (yet) mirrored on a drone also hold ids (this drone's own rows are its triggers already).
-    if let Some(store) = crate::server::cron::jobs_store(state) {
-        if let Ok(jobs) = store.cron_list() {
-            for j in jobs {
-                if action_drone_id(&j).as_deref() != Some(cmd.id.as_str()) {
-                    used_by_other.insert(j.id);
-                }
-            }
-        }
-    }
+    // Engine rows are not consulted: a row being converted to a one-step drone carries that drone's new trigger id, and
+    // the drones' own trigger lists are the ids that must stay unique.
     let mut seen: HashSet<String> = HashSet::new();
     let previous: std::collections::HashMap<&str, &DroneTrigger> =
         existing_triggers.iter().map(|t| (t.id.as_str(), t)).collect();
@@ -214,6 +206,7 @@ pub(crate) fn sync(state: &AppState, drone: &DroneDefinition) -> Result<(), Stri
     for t in drone.triggers() {
         let found = existing.iter().find(|j| j.id == t.id);
         let job = t.to_cron_job(&drone.id, found, now);
+        let mut touched = found.is_none();
         match found {
             Some(prev) => {
                 if prev.name != job.name
@@ -239,6 +232,7 @@ pub(crate) fn sync(state: &AppState, drone: &DroneDefinition) -> Result<(), Stri
                 {
                     store.cron_update_definition(&job).map_err(|e| format!("drone triggers: {e}"))?;
                     changed = true;
+                    touched = true;
                 }
             }
             None => {
@@ -247,7 +241,9 @@ pub(crate) fn sync(state: &AppState, drone: &DroneDefinition) -> Result<(), Stri
             }
         }
         if job.enabled {
-            state.cron_scheduler.schedule_job(&job);
+            if touched || !state.cron_scheduler.is_scheduled(&job.id) {
+                state.cron_scheduler.schedule_job(&job);
+            }
         } else {
             state.cron_scheduler.cancel_job(&job.id);
         }
@@ -290,3 +286,7 @@ pub(crate) fn drone_revision(drone: &DroneDefinition) -> String {
 fn publish_cron_changed(state: &AppState) {
     state.broker.publish_event::<crate::backend::mps_events::CronChanged>(&(), vec![], 0);
 }
+
+#[cfg(test)]
+#[path = "drone_triggers_tests.rs"]
+mod tests;

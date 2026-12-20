@@ -980,17 +980,17 @@ mod tests {
         assert!(saved.updated_at > 1_000);
     }
 
-    /// Deleting a drone removes its run history too, nothing cascades (m0038),
-    /// and a second delete reports false rather than erroring.
+    /// Deleting a drone keeps its recorded runs in Runs (the drone is marked gone there), and a second delete reports
+    /// false rather than erroring.
     #[tokio::test]
-    async fn delete_drone_removes_its_runs_and_reports_whether_it_existed() {
+    async fn delete_drone_keeps_its_runs_and_reports_whether_it_existed() {
         let state = crate::server::tests::test_state();
         let saved = upsert_drone(&state, drone_named("doomed")).unwrap();
         state.mstore.drone_run_insert(&run_row("run-doomed", &saved.id, 5)).unwrap();
 
         assert!(delete_drone(&state, DeleteDroneReq { id: saved.id.clone() }).unwrap().deleted);
         assert!(get_drone(&state, GetDroneReq { id: saved.id.clone() }).unwrap().is_none());
-        assert!(state.mstore.drone_runs_for(&saved.id, 10).unwrap().is_empty(), "the run history goes with it");
+        assert_eq!(state.mstore.drone_runs_for(&saved.id, 10).unwrap().len(), 1, "the run history stays in Runs");
         assert!(!delete_drone(&state, DeleteDroneReq { id: saved.id }).unwrap().deleted);
     }
 
