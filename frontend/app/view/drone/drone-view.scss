@@ -702,10 +702,8 @@
         cursor: grabbing;
     }
     &--selected {
-        // Above its neighbours — and above the canvas zoom controls, so a docked editor
-        // overlay is never painted under them. The overlay lives in this tile's stacking
-        // context, so the tile's z-index is what lifts it.
-        z-index: var(--z-drone-editor);
+        // Above its neighbours so the editor overlay paints over them, not under.
+        z-index: var(--z-drone-banner);
         border-color: var(--accent-color);
         box-shadow: 0 0 0 1px var(--accent-color);
     }
