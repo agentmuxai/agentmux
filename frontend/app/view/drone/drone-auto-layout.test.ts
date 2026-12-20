@@ -164,6 +164,28 @@ describe("derived positions", () => {
     });
 });
 
+describe("saving in Auto", () => {
+    it("bakes the derived positions into the saved graph (a node added in Auto must not reopen as Manual overlap)", async () => {
+        model.requestAutoLayout(800, { width: 144, height: 76 });
+        await flush();
+        const added = model.addNode("variables", { x: 500, y: 300 });
+        model.requestAutoLayout(800, { width: 144, height: 76 });
+        await flush();
+        await model.save();
+        await flush();
+        const saved = rpc.upsert.mock.calls.at(-1)?.[0] as DroneDefinition;
+        expect(saved.graph.nodes.map((n) => ({ ...n.position }))).toEqual([
+            { x: 0, y: 0 },
+            { x: 192, y: 0 },
+            { x: 384, y: 0 },
+            { x: 576, y: 0 },
+        ]);
+        expect(saved.graph.nodes[3].id).toBe(added.id);
+        // The session stays in Auto; only the stored positions took the derived ones.
+        expect(model.layoutModeAtom()).toBe("auto");
+    });
+});
+
 describe("tidy up", () => {
     it("bakes the derived positions into the draft and switches to Manual", async () => {
         model.requestAutoLayout(800, { width: 144, height: 76 });

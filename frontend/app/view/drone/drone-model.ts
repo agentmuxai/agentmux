@@ -237,8 +237,8 @@ export class DroneViewModel {
         });
     }
 
-    /** Bake the derived positions into the draft as stored ones and switch to Manual (n8n's "Tidy up"). */
-    tidyUpLayout(): void {
+    /** Write the derived positions into the draft as stored ones (nodes the engine has not placed keep theirs). */
+    private bakeDerivedPositions(): void {
         const derived = this._derivedPositions[0]();
         if (!derived) return;
         this.setDraftStore(
@@ -249,6 +249,12 @@ export class DroneViewModel {
                 }
             })
         );
+    }
+
+    /** Bake the derived positions into the draft as stored ones and switch to Manual (n8n's "Tidy up"). */
+    tidyUpLayout(): void {
+        if (!this._derivedPositions[0]()) return;
+        this.bakeDerivedPositions();
         this.setLayoutMode("manual");
     }
 
@@ -526,6 +532,12 @@ export class DroneViewModel {
 
     /** Persist the current draft. Returns the saved id. */
     async save(): Promise<string | null> {
+        // In Auto, bake the current derived positions in as the stored ones before saving:
+        // derived positions are view state, but a node added in Auto carries a viewport/drop
+        // position, and saving position-less nodes at (0,0) beside it would reopen the graph
+        // in Manual as an overlap — not the layout the person saw. Baking at save (never on
+        // resize) keeps the saved graph the layout on screen; the session stays in Auto.
+        if (this._layoutMode[0]() === "auto") this.bakeDerivedPositions();
         // Fold the live canvas viewport into the draft store so it
         // persists with the graph.
         this.setDraftStore("viewport", { ...this.viewportAtom() });
