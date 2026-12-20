@@ -75,6 +75,9 @@ function parseArgs(argv) {
         overcap: false,
         timeCapMinutes: 30,
         suiteCapMinutes: 30,
+        // The test profile's Dreams route is capped by the build's own small Dreams caps; the kit also declares
+        // a per-run ceiling (a couple of dollars at most on a priced route) and the scorer fails spend over it.
+        memoryCapUsd: 2,
         buildCommit: null,
         buildLabel: null,
         xvfb: "auto",
@@ -104,6 +107,7 @@ function parseArgs(argv) {
         else if (arg === "--seed") args.seed = Number(value());
         else if (arg === "--time-cap-min") args.timeCapMinutes = Number(value());
         else if (arg === "--suite-cap-min") args.suiteCapMinutes = Number(value());
+        else if (arg === "--memory-cap-usd") args.memoryCapUsd = Number(value());
         else if (arg === "--build-commit") args.buildCommit = value();
         else if (arg === "--build-label") args.buildLabel = value();
         else if (arg === "--xvfb") args.xvfb = value();
@@ -118,7 +122,7 @@ function usage() {
         "Usage: node scripts/move-in-testkit/run.mjs --persona <riley|alex> --build <path> --out <dir>",
         "  [--platform <windows|macos|linux>] [--variant <default|decline-memory>] [--actor <panel|guide>]",
         "  [--home <profile-home>] [--appdata <profile-appdata>] [--seed <n>] [--overcap]",
-        "  [--time-cap-min <n>] [--suite-cap-min <n>] [--build-commit <sha>] [--build-label <label>]",
+        "  [--time-cap-min <n>] [--suite-cap-min <n>] [--memory-cap-usd <n>] [--build-commit <sha>] [--build-label <label>]",
         "  [--xvfb auto|on|off] [--unsandboxed] [--keep-profile]",
     ].join("\n");
 }
@@ -181,6 +185,7 @@ function setupErrorReport({ outDir, options, startedAt, error, platform, home, a
         guide: { present: false },
         timeCapMinutes: options.timeCapMinutes,
         suiteWallClockCapMinutes: options.suiteCapMinutes,
+        memoryCapUsd: options.memoryCapUsd ?? 2,
         outcome: "setup_error",
         verdict: "inconclusive",
         setup: { error: error.message, kind: error.kind ?? "setup_error", details: error.details ?? null },
@@ -746,6 +751,7 @@ export async function runTest(rawOptions = {}, deps = {}) {
             },
             timeCapMinutes: options.timeCapMinutes,
             suiteWallClockCapMinutes: options.suiteCapMinutes,
+            memoryCapUsd: options.memoryCapUsd ?? 2,
             outcome,
             verdict: score.verdict,
             timings,

@@ -29,8 +29,15 @@ run directory:
 
 ```powershell
 node scripts/move-in-testkit/run.mjs --persona alex --variant default --actor panel `
-  --build C:\path\to\clean-build --out C:\runs\alex-panel --time-cap-min 30
+  --build C:\path\to\clean-build --out C:\runs\alex-panel --time-cap-min 30 --memory-cap-usd 2
 ```
+
+The per-run time cap defaults to 30 minutes; `--suite-cap-min` records the suite's wall-clock cap (default 30
+minutes with the three platforms run in parallel, each run with its own per-run cap). The test profile's Dreams
+route is capped by the build's own small Dreams caps; the kit also declares a per-run memory spending ceiling
+(`--memory-cap-usd`, default $2). Memory usage is reported separately from the guide, persona and judge. A run
+that declines the memory card records zero memory spend, and the scorer fails an unapproved memory pass,
+spending over the memory cap, or an unpriceable memory route whose cap cannot be checked.
 
 Linux without a display uses `xvfb-run` automatically (or pass `--xvfb on`); pass `--unsandboxed` only when an
 OS policy needs the documented `--no-sandbox` switch, and the report records it. Use `--actor guide --guide-name
@@ -71,8 +78,12 @@ a key in a repo, log or report:
 
 Fresh first-time runs go on one decisive fresh profile per platform under the fleet's lab rules: tell the
 testbed custodian first, make one or two decisive runs per platform, write a lab card (question, runs, time
-cap, verdict, note) and stop after a clear verdict. Keep one time cap per run and one suite wall-clock cap.
-Fixtures contain synthetic data only; never put a real person's history in a testbed profile.
+cap, verdict, note) and stop after a clear verdict. Keep one time cap per run and one suite wall-clock cap
+(default 30 minutes for the whole suite with platforms in parallel). A run that fails for environment reasons
+(model quota, machine update, display) is `inconclusive` and is retried once; guide failures are not retried to
+get a better number. The suite report keeps the retry of an `inconclusive` run (`attempts: 2`) but never lets a
+retry replace a `fail`. Fixtures contain synthetic data only; never put a real person's history in a testbed
+profile.
 
 ## Suite report and refinement
 
@@ -80,9 +91,10 @@ Fixtures contain synthetic data only; never put a real person's history in a tes
 node scripts/move-in-testkit/suite.mjs --runs C:\runs\a,C:\runs\b --out C:\runs\suite `
   --question "Does the guide finish a fresh Move in without over-asking?" `
   --change "Ask for private topics once, in the grouping turn" `
-  --previous C:\runs\previous-suite\suite-report.json --time-cap-min 30
+  --previous C:\runs\previous-suite\suite-report.json --suite-cap-min 30
 ```
 
 The suite report marks missing matrix runs `missing` and the suite `inconclusive`; any failing or
 safety-failing run makes it `fail`. Comparisons list headline metric deltas for matching runs so an instruction
-change can be judged on the same fixtures before and after.
+change can be judged on the same fixtures before and after. Pass both the inconclusive report and its one retry
+for the same `(platform, persona, variant)` to count the retry; the earlier inconclusive report is superseded.
