@@ -82,6 +82,32 @@ interface Bucket {
     worst: number;
 }
 
+/** The class of the long frame a stall overlapped the most; `unknown` when none overlapped (a defect to chase). */
+function causeOf(s: Stall, frames: readonly { start: number; end: number; cause: FrameCause }[]): StallCause {
+    let best: StallCause = "unknown";
+    let bestOverlap = 0;
+    for (const f of frames) {
+        const overlap = Math.min(f.end, s.end) - Math.max(f.start, s.start);
+        if (overlap > bestOverlap) {
+            bestOverlap = overlap;
+            best = f.cause;
+        }
+    }
+    return best;
+}
+
+/** The stalls of a window by surface and the class of the long frame each overlapped. */
+function stallCauses(stalls: readonly Stall[], frames: readonly { start: number; end: number; cause: FrameCause }[]): Map<Surface, Map<StallCause, number>> {
+    const causes = new Map<Surface, Map<StallCause, number>>();
+    for (const s of stalls) {
+        const m = causes.get(s.surface) ?? new Map<StallCause, number>();
+        const c = causeOf(s, frames);
+        m.set(c, (m.get(c) ?? 0) + 1);
+        causes.set(s.surface, m);
+    }
+    return causes;
+}
+
 /** One surface's window as numbers (what the line says, and what an attached agent reads: frontend/perf/attach.ts). */
 export interface TypingSurfaceStats {
     surface: string;
@@ -198,30 +224,7 @@ export function createTypingProbe(opts: { log: (line: string) => void; now?: () 
         cost += now() - end;
     };
 
-    const causeOf = (s: Stall): StallCause => {
-        let best: StallCause = "unknown";
-        let bestOverlap = 0;
-        for (const f of frames) {
-            const overlap = Math.min(f.end, s.end) - Math.max(f.start, s.start);
-            if (overlap > bestOverlap) {
-                bestOverlap = overlap;
-                best = f.cause;
-            }
-        }
-        return best;
-    };
-
-    // The stalls of the window so far, by surface and the class of the long frame each overlapped.
-    const causesBySurface = (): Map<Surface, Map<StallCause, number>> => {
-        const causes = new Map<Surface, Map<StallCause, number>>();
-        for (const s of stalls) {
-            const m = causes.get(s.surface) ?? new Map<StallCause, number>();
-            const c = causeOf(s);
-            m.set(c, (m.get(c) ?? 0) + 1);
-            causes.set(s.surface, m);
-        }
-        return causes;
-    };
+    const causesBySurface = (): Map<Surface, Map<StallCause, number>> => stallCauses(stalls, frames);
 
     return {
         peek() {

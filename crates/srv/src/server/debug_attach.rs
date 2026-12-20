@@ -307,7 +307,7 @@ fn lease_json(l: &Lease, existing: bool) -> Value {
         "already_attached": existing,
         "seconds_left": seconds_left(l, Instant::now()),
         "caps": { "max_minutes": MAX_MINUTES, "observe_gap_ms": OBSERVE_GAP.as_millis() as u64 },
-        "groups": PAGE_GROUPS.iter().chain(["processes"].iter()).collect::<Vec<_>>(),
+        "groups": PAGE_GROUPS.iter().copied().chain(["processes"]).collect::<Vec<&str>>(),
         "note": "the person sees a chip in the status bar and can end this with Stop; it ends by itself at the cap",
     })
 }
