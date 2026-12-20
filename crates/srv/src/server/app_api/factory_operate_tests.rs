@@ -470,6 +470,40 @@ fn assign_next_skips_a_task_whose_start_time_has_not_come() {
 }
 
 #[test]
+fn assign_next_follows_a_user_id_when_the_name_has_changed() {
+    let (s, _d) = store();
+    let b = board(&s);
+    s.factory_stage_put_seat(&b.id, "backlog", "builder", "agent-a", NOW).unwrap();
+    add_to(&s, "job", "build", "bee", "uid-real", "");
+    let mut impostor = cand("bee", "builder", "", "idle", 0);
+    impostor.uid = "uid-other".into();
+    let stolen = assign_next(&s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "stage": "backlog" }), &[impostor], NOW).unwrap_err();
+    assert!(stolen.contains("aimed at another agent"), "{stolen}");
+    let waiting = s.work_queue_get("job").unwrap().unwrap();
+    assert_eq!(waiting.state, work_state::OPEN);
+    assert_eq!((waiting.target_agent.as_str(), waiting.target_agent_uid.as_str()), ("bee", "uid-real"));
+
+    let mut impostor = cand("bee", "builder", "", "idle", 0);
+    impostor.uid = "uid-other".into();
+    let mut renamed = cand("renamed", "builder", "", "idle", 0);
+    renamed.uid = "uid-real".into();
+    let started = assign_next(
+        &s,
+        &|b| super::super::kanban_counts::graph_for_board(b),
+        me(),
+        &json!({ "stage": "backlog" }),
+        &[impostor, renamed],
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(started.answer["agent"], "renamed");
+    let row = s.work_queue_get("job").unwrap().unwrap();
+    assert_eq!(row.claimed_by, "renamed");
+    assert_eq!(row.claimed_by_uid, "uid-real");
+    assert_eq!(row.target_agent_uid, "uid-real");
+}
+
+#[test]
 fn assign_next_says_why_when_the_aimed_agent_is_not_free() {
     let (s, _d) = store();
     let b = board(&s);

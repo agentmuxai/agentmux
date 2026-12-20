@@ -8,8 +8,10 @@
 //! themselves skip a task that sits there (they do not share one statement, so each one AND-s in the same
 //! predicate). A stage move names a board the caller can see. Taking a waiting task refuses one aimed at
 //! another agent or at a group the caller is not in. `assign_next` starts only an agent the board lists, and
-//! only a member of the group the task names. A gate on the way refuses it. It tells the agent it started,
-//! and puts the task back when that note does not arrive. A start and a hand-in are also the `started` and
+//! only a member of the group the task names. An aim stored as a user id follows that id, so a renamed
+//! agent still receives it and another agent who only has the old name does not. A gate on the way refuses
+//! it. It tells the agent it started, and puts the task back when that note does not arrive. A start and a
+//! hand-in are also the `started` and
 //! `submitted` lines a hold is read from. `act` returns `None` for any other action, the same shape as the
 //! gate actions.
 
@@ -531,8 +533,15 @@ fn choose_open<'a>(board: &Board, seat: &str, group: &str, cands: &'a [SeatCandi
 }
 
 /// A task aimed at one agent. `Aimed` only when that agent is not one this call could start.
-fn choose_aimed<'a>(board: &Board, seat: &str, group: &str, aimed: &str, cands: &'a [SeatCandidate]) -> Result<&'a SeatCandidate, Choose> {
-    let Some(named) = cands.iter().find(|c| c.id == aimed) else {
+/// A stored user id matches that id. A name matches only when the task stores no user id.
+fn choose_aimed<'a>(
+    board: &Board,
+    seat: &str,
+    group: &str,
+    is_aimed: impl Fn(&SeatCandidate) -> bool,
+    cands: &'a [SeatCandidate],
+) -> Result<&'a SeatCandidate, Choose> {
+    let Some(named) = cands.iter().find(|c| is_aimed(c)) else {
         return Err(Choose::Aimed);
     };
     if !board.visible_to(&named.id, &named.uid) {
@@ -555,11 +564,15 @@ fn choose_aimed<'a>(board: &Board, seat: &str, group: &str, aimed: &str, cands: 
 
 fn choose<'a>(task: &BoardTask, board: &Board, seat: &str, cands: &'a [SeatCandidate]) -> Result<&'a SeatCandidate, Choose> {
     let group = task.item.target_group.trim();
-    let aimed = task.item.target_agent.trim();
-    if aimed.is_empty() {
+    let uid = task.item.target_agent_uid.trim();
+    if !uid.is_empty() {
+        return choose_aimed(board, seat, group, |c| c.uid.trim() == uid, cands);
+    }
+    let name = task.item.target_agent.trim();
+    if name.is_empty() {
         choose_open(board, seat, group, cands)
     } else {
-        choose_aimed(board, seat, group, aimed, cands)
+        choose_aimed(board, seat, group, |c| c.id == name, cands)
     }
 }
 
