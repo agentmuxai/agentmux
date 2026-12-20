@@ -17,32 +17,52 @@ const
   // How long a silent setup waits for programs that are on their way out (the old version's host after its launcher exited).
   RunningPatienceMs = 20000;
 
+// Escape a path for a PowerShell single-quoted string. PowerShell treats the ASCII apostrophe and the
+// typographic single quotes (U+2018..U+201B) as delimiters, so each is doubled (ps_quote in
+// crates/launcher/src/upgrade_restart.rs does the same).
+function PsQuote(Value: String): String;
+begin
+  Result := Value;
+  StringChangeEx(Result, '''', '''''', True);
+  StringChangeEx(Result, #$2018, #$2018#$2018, True);
+  StringChangeEx(Result, #$2019, #$2019#$2019, True);
+  StringChangeEx(Result, #$201A, #$201A#$201A, True);
+  StringChangeEx(Result, #$201B, #$201B#$201B, True);
+end;
+
 // The file names of the programs of this folder that run now, as `name (process N)` lines, separated by ', '; '' for none.
 function RunningFromInstall: String;
 var
   Dir, OutFile, PsDir, PsOut, Params, Name, Digit: String;
   Lines: TArrayOfString;
   Code, I, P: Integer;
-  IsProgram: Boolean;
+  IsProgram, Started: Boolean;
 begin
   Result := '';
   Dir := ExpandConstant('{app}') + '\';
   OutFile := ExpandConstant('{tmp}\agentmux-running.txt');
   DeleteFile(OutFile);
-  PsDir := Dir;
-  StringChangeEx(PsDir, '''', '''''', True);
-  PsOut := OutFile;
-  StringChangeEx(PsOut, '''', '''''', True);
+  PsDir := PsQuote(Dir);
+  PsOut := PsQuote(OutFile);
   Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$d = ''' + PsDir +
     '''; Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { [string]$_.ProcessId + ''|'' + $_.ExecutablePath } | Set-Content -LiteralPath ''' +
     PsOut + ''' -Encoding ASCII"';
-  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+  Started := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if not Started then
+  begin
+    Log('running programs: could not look (PowerShell did not run); going on');
+    Exit;
+  end;
+  if Code <> 0 then
   begin
     Log('running programs: could not look (code ' + IntToStr(Code) + '); going on');
     Exit;
   end;
   if not LoadStringsFromFile(OutFile, Lines) then
+  begin
+    Log('running programs: could not look (no result file); going on');
     Exit;
+  end;
   for I := 0 to GetArrayLength(Lines) - 1 do
   begin
     P := Pos('|', Lines[I]);
