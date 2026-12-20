@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The transcript's jump to the person's last (and earlier) messages: an icon-only button beside
- * the New activity pill. A click runs the same previous-message action as Alt+Up; mouse-down
+ * Jump to the person's last (and earlier) messages: an icon-only button in the composer strip,
+ * directly left of the View eye. A click runs the same previous-message action as Alt+Up; mouse-down
  * default is prevented for mouse pointers so focus stays where it was (the composer or a field).
  */
 
@@ -19,6 +19,7 @@ export function JumpToLastMessageButton(props: { onClick: () => void }) {
             density="compact"
             icon="arrow-up"
             class="agent-jump-last-message"
+            data-strip-button
             aria-label={label()}
             {...tip(t("agentJump.previousTip", { key: shortcutFor("agent:message:previous") }), { instant: true })}
             onMouseDown={(e) => {

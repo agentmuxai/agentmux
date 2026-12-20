@@ -65,9 +65,9 @@
         pointer-events: none;
     }
 
-    // The transcript's bottom actions: the jump to the person's previous message and the New activity pill. A
-    // small floating cluster out of flow, so nothing in the transcript moves when either appears or disappears;
-    // it leaves the scrollbar gutter and composer clear, and only tightens at narrow pane widths.
+    // The transcript's bottom action: the New activity pill. A small floating cluster out of flow, so nothing
+    // in the transcript moves when it appears or disappears; it leaves the scrollbar gutter and composer clear,
+    // and only tightens at narrow pane widths. The jump to the last message lives in the composer strip.
     .agent-transcript-actions {
         position: absolute;
         bottom: var(--space-3);
@@ -99,8 +99,7 @@
     // NewActivityPill (a kit Button): over the transcript's bottom while the reader is scrolled up and content has
     // arrived below them. Its fill, at rest and on hover, is the opaque `--elevated-bg-color` (`--main-bg-color`
     // follows the window's opacity, and the kit's hover is a tint over nothing), so the text under it never shows
-    // through. The hover keeps the kit's tint, over that fill. The jump button uses the same opaque surface and
-    // hover tint so transcript text never shows through either.
+    // through. The hover keeps the kit's tint, over that fill.
     .agent-new-activity-pill {
         --ui-bg-hover: color-mix(in srgb, var(--ui-tone) var(--ui-tint-hover), var(--elevated-bg-color));
         background: var(--elevated-bg-color);
@@ -115,12 +114,6 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-    }
-
-    .agent-jump-last-message {
-        --ui-bg-hover: color-mix(in srgb, var(--ui-tone) var(--ui-tint-hover), var(--elevated-bg-color));
-        background: var(--elevated-bg-color);
-        flex: 0 0 auto;
     }
 
     // A `.agent-view--working-row-visible` rule used to live here, zeroing

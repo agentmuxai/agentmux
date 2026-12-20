@@ -46,10 +46,7 @@ describe("the New activity pill's fill", () => {
         expect(pill).not.toMatch(/transparent/);
     });
 
-    it("shares its opaque fill and hover tint with the jump button, in the bottom cluster", () => {
-        const jump = rule(css, ".agent-jump-last-message");
-        expect(jump).toMatch(/^\s*background: var\(--elevated-bg-color\);/m);
-        expect(jump).toMatch(/--ui-bg-hover: color-mix\(in srgb, var\(--ui-tone\) var\(--ui-tint-hover\), var\(--elevated-bg-color\)\);/);
+    it("floats in the bottom cluster, out of the transcript's flow", () => {
         const cluster = rule(css, ".agent-transcript-actions");
         expect(cluster).toMatch(/position: absolute;/);
         expect(cluster).toMatch(/bottom: var\(--space-3\);/);
@@ -58,11 +55,11 @@ describe("the New activity pill's fill", () => {
         expect(cluster).toMatch(/display: flex;/);
         expect(cluster).toMatch(/pointer-events: none;/);
         expect(css).toMatch(/\.agent-transcript-actions > \* \{\s*pointer-events: auto;\s*min-width: 0;/);
-        expect(jump).toMatch(/flex: 0 0 auto;/);
         expect(css).toMatch(/@container agent-pane \(max-width: 280px\) \{\s*\.agent-transcript-actions \{/);
+        expect(css).not.toMatch(/\.agent-jump-last-message/);
     });
 
-    it("keeps the jump button reachable and the pill inside the conversation at narrow widths", () => {
+    it("keeps the pill inside the conversation at narrow widths", () => {
         const pill = rule(css, ".agent-new-activity-pill");
         expect(pill).toMatch(/flex: 0 1 auto;/);
         expect(pill).toMatch(/min-width: 0;/);

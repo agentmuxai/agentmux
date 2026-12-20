@@ -254,8 +254,6 @@ function AgentViewTranscript({ v }: { v: AgentViewParts }): JSX.Element {
                 layoutView={found.layoutView}
                 newActivityVisible={() => newActivitySource()()}
                 onJumpToNewActivity={() => late.scrollToBottom?.("new-activity-pill")}
-                showJumpPrevious={input.messageJump.canJump}
-                onJumpPrevious={input.messageJump.previous}
             />
         </SearchPaintContext.Provider>
     );
@@ -312,12 +310,56 @@ function stripModelActions(
     };
 }
 
+/** The composer status strip: the activity ticker, the jump to the last message, and the View eye. */
+function AgentViewStrip(props: { v: AgentViewParts; compactThenSwitchTo: (route: string, model: string) => Promise<void> }): JSX.Element {
+    const { model, agentId, found, shown, turn, sending, failure } = props.v;
+    const { paneModel, block, provider, meta, context } = found;
+    const { commands, paneBusy } = sending;
+    const { account } = failure;
+    return (
+        <AgentLocalComposer
+            sessionTotals={paneModel.state.sessionTotals}
+            loading={paneBusy()}
+            logOpen={paneModel.state.detailsOpen}
+            onToggleLog={found.shell.withShellFocus(() => paneModel.dispatchPane({ type: "DetailsToggle" }, "user"))}
+            contextTokens={context.reading()?.tokens ?? null}
+            conversationImages={() => countImages(paneModel.document())}
+            contextWindow={context.reading()?.window ?? undefined}
+            contextNote={context.note()}
+            autoCompact={context.autoCompact()}
+            agentId={agentId}
+            baseUrl={found.currentAgent()?.model_vendor_base_url ?? ""}
+            model={getRuntimeConfig(found.block()?.meta).model ?? ""}
+            lastCompaction={latestCompaction(paneModel.document())}
+            lastReplyModel={paneModel.state.context?.switchedTo != null ? null : paneModel.state.lastContextModel}
+            authStatus={turn.loginStatus()}
+            authEmail={account.authEmail()}
+            signInCheckedLater={isContainerAgentMode(block()?.meta?.["agentMode"])}
+            canSwitchAccount={account.canSwitchAccount()}
+            onSwitchAccount={account.onSwitchAccount}
+            pendingAccountLabel={account.pendingAccountLabel()}
+            prepCountdown={account.prepCountdown()}
+            onSwitchNow={account.onSwitchNow}
+            blockId={model.blockId}
+            blockAtom={block}
+            providerId={provider()?.id ?? ""}
+            agentMode={meta.agentMode()}
+            compacting={paneModel.state.compacting}
+            {...stripModelActions(commands, props.compactThenSwitchTo, block, turn.status)}
+            viewChip={viewChipLabel(shown.viewControls.resolved())}
+            viewOpen={shown.viewControls.popoverOpen()}
+            onOpenView={() => shown.viewControls.setPopoverOpen(!shown.viewControls.popoverOpen())}
+            showJumpPrevious={props.v.input.messageJump.canJump}
+            onJumpPrevious={props.v.input.messageJump.previous}
+        />
+    );
+}
+
 /** Below the transcript: the panels, the preparing row, the composer strip and the composer. */
 function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
     const { model, agentId, found, shown, turn, streams, sending, failure, late } = v;
-    const { paneModel, block, provider, providerKey, meta, context } = found;
+    const { paneModel, block, provider, providerKey, meta } = found;
     const { commands, paneBusy } = sending;
-    const { account } = failure;
     const compactThenSwitchTo = compactThenSwitchFor(model.blockId, commands, paneModel);
     return (
         <>
@@ -364,40 +406,7 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
                 )}
             </Show>
 
-            {/* The composer status strip: the activity ticker and the Log button (`detailsOpen` is reducer-owned). */}
-            <AgentLocalComposer
-                sessionTotals={paneModel.state.sessionTotals}
-                loading={paneBusy()}
-                logOpen={paneModel.state.detailsOpen}
-                onToggleLog={found.shell.withShellFocus(() => paneModel.dispatchPane({ type: "DetailsToggle" }, "user"))}
-                contextTokens={context.reading()?.tokens ?? null}
-                conversationImages={() => countImages(paneModel.document())}
-                contextWindow={context.reading()?.window ?? undefined}
-                contextNote={context.note()}
-                autoCompact={context.autoCompact()}
-                agentId={agentId}
-                baseUrl={found.currentAgent()?.model_vendor_base_url ?? ""}
-                model={getRuntimeConfig(found.block()?.meta).model ?? ""}
-                lastCompaction={latestCompaction(paneModel.document())}
-                lastReplyModel={paneModel.state.context?.switchedTo != null ? null : paneModel.state.lastContextModel}
-                authStatus={turn.loginStatus()}
-                authEmail={account.authEmail()}
-                signInCheckedLater={isContainerAgentMode(block()?.meta?.["agentMode"])}
-                canSwitchAccount={account.canSwitchAccount()}
-                onSwitchAccount={account.onSwitchAccount}
-                pendingAccountLabel={account.pendingAccountLabel()}
-                prepCountdown={account.prepCountdown()}
-                onSwitchNow={account.onSwitchNow}
-                blockId={model.blockId}
-                blockAtom={block}
-                providerId={provider()?.id ?? ""}
-                agentMode={meta.agentMode()}
-                compacting={paneModel.state.compacting}
-                {...stripModelActions(commands, compactThenSwitchTo, block, turn.status)}
-                viewChip={viewChipLabel(shown.viewControls.resolved())}
-                viewOpen={shown.viewControls.popoverOpen()}
-                onOpenView={() => shown.viewControls.setPopoverOpen(!shown.viewControls.popoverOpen())}
-            />
+            <AgentViewStrip v={v} compactThenSwitchTo={compactThenSwitchTo} />
             {/* Hangs from the chip, or from the strip while there is none (opened from the menu or the palette). Keyed by
                 which: the panel reads its anchor once, and a change of view can remove the chip under it. */}
             <AgentViewPopoverHost controls={shown.viewControls} rootEl={() => late.root} />
