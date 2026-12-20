@@ -1,6 +1,6 @@
 # Spec: A setup.exe install keeps a program folder per version, so a running version's files are never replaced
 
-**Status:** draft for approval (spec for task #50754; the build is #50755). Follows the stopgap in PR #10711 (setup names the
+**Status:** implemented by PR #10735 (spec for task #50754, approved; the build is #50755); the second-setup flat cleanup, hard-link deduplication (section 6) and the macOS and Linux real runs are what is left. Follows the stopgap in PR #10711 (setup names the
 AgentMux that is in the way and stops).
 **Date:** 2026-12-19. Repository: agentmux. Owner: Clamk. Release and launcher path: the platform seat checks the build.
 **Related:** `packaging/windows/agentmux.iss`, `packaging/windows/prune-old-versions.iss`, `packaging/windows/running-instances.iss`,
