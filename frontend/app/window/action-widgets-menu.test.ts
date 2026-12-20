@@ -8,10 +8,11 @@ import { buildWidgetOpenActions } from "./action-widgets-menu";
 const openNewWindowWithView = vi.fn();
 const rpcCall = vi.fn();
 const openViewInNewTab = vi.fn();
+const openOrFocusPaneByView = vi.fn();
 const caps = { multiWindow: true };
 
 vi.mock("@/app/store/block-layout-actions", () => ({}));
-vi.mock("@/app/store/block-component-registry", () => ({}));
+vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: (...args: unknown[]) => openOrFocusPaneByView(...args) }));
 vi.mock("@/store/global", () => ({
     atoms: { activeTabId: () => "tab-this-window", staticTabId: () => "tab-window-start" },
     getApi: () => ({ openNewWindowWithView }),
@@ -88,6 +89,25 @@ describe("buildWidgetOpenActions", () => {
         const wmap = { "defwidget@sysinfo": widget({ blockdef: { meta: { view: "sysinfo" } } }) };
         buildWidgetOpenActions("sysinfo", wmap)[2].run();
         expect(openViewInNewTab).toHaveBeenCalledWith("sysinfo", { view: "sysinfo" });
+    });
+
+    it("leads the Factory widget's actions with 'New factory', which opens the pane at its picker", () => {
+        const blockdef = { meta: { view: "factory" } };
+        const wmap = { "defwidget@factory": widget({ blockdef }) };
+        const actions = buildWidgetOpenActions("factory", wmap);
+        expect(actions.map((a) => a.label)).toEqual(["New factory", "Open in New Window", "Open in Floating Pane", "Open in New Tab"]);
+        actions[0].run();
+        expect(openOrFocusPaneByView).toHaveBeenCalledWith("factory", blockdef, { "factory:new": "1" });
+    });
+
+    it("keeps 'New factory' on a host without multiWindow", () => {
+        caps.multiWindow = false;
+        try {
+            const wmap = { "defwidget@factory": widget({ blockdef: { meta: { view: "factory" } } }) };
+            expect(buildWidgetOpenActions("factory", wmap).map((a) => a.label)).toEqual(["New factory", "Open in New Tab"]);
+        } finally {
+            caps.multiWindow = true;
+        }
     });
 
     it("offers only 'Open in New Tab' on a host without multiWindow", () => {

@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The Factory pane (docs/specs/SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §4): the whole factory as
-// one read-only graph — the counted stage strip as its header, the stage graph with gates drawn as
-// gates, and a detail panel for the selected stage or gate. Counts come from `kanban.stage-counts`;
-// clicking a stage opens the Kanban on that board showing only it.
+// one graph — the counted stage strip as its header, the stage graph with gates drawn as gates, and
+// a detail panel for the selected stage or gate. Counts come from `kanban.stage-counts`; clicking a
+// stage opens the Kanban on that board showing only it. A board can also be set up as a factory here
+// ("New factory", factory-templates.tsx) and a factory board's change ledger shows beside the graph
+// (SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §3.2, §3.4).
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
 
 import { tip } from "@/app/element/tip";
-import { Button, IconButton, Select } from "@/app/element/ui";
+import { Button, CloseButton, IconButton, Select } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
@@ -26,6 +28,7 @@ import { stagesOfBoard } from "../kanban/kanban-stages";
 import type { KanbanBoardInfo, KanbanStageCounts } from "../kanban/kanban-types";
 
 import { DEFAULT_FACTORY_GRAPH, factoryModel, type FactoryGate, type FactoryNode } from "./factory-graph";
+import { FactoryLedgerList, FactoryNewPanel, type FactoryLedgerData } from "./factory-templates";
 
 import "./factory.scss";
 
@@ -95,7 +98,7 @@ function FactoryGateButton(props: { gate: FactoryGate; selected: boolean; onPick
     );
 }
 
-/** The board picker and the graph zoom controls (hidden in a narrow pane, where the graph reflows instead) (§4.4). */
+/** The board picker, the "New factory" entry, and the graph zoom controls (hidden in a narrow pane, where the graph reflows instead) (§4.4). */
 function FactoryToolbar(props: {
     boards: KanbanBoardInfo[];
     slug: string | null;
@@ -103,6 +106,7 @@ function FactoryToolbar(props: {
     zoom: number;
     onBoard: (slug: string) => void;
     onZoom: (zoom: number) => void;
+    onNewFactory: () => void;
 }) {
     return (
         <div class="factory-toolbar">
@@ -113,6 +117,9 @@ function FactoryToolbar(props: {
                 onChange={(next) => props.onBoard(next)}
                 options={props.boards.map((b) => ({ value: b.slug, label: b.name }))}
             />
+            <Button density="compact" tone="quiet" icon="plus" onClick={() => props.onNewFactory()}>
+                {t("factory.newFactory")}
+            </Button>
             <Show when={!props.narrow}>
                 <span class="factory-zoom">
                     <IconButton icon="minus" label={t("factory.zoomOut")} onClick={() => props.onZoom(Math.max(0.5, props.zoom - 0.25))} />
@@ -281,6 +288,52 @@ function useFactoryCounts(
     });
 }
 
+/**
+ * The selected board's factory ledger: refetched when the board shown changes, the queue moves, or a
+ * factory was just created here; never while dormant (the read is a whole-ledger fetch). A board with
+ * no factory record yields no ledger section, and a failed read hides it the same way.
+ */
+function useFactoryLedger(
+    ctx: PaneTabHostContext,
+    slug: () => string | null,
+    changed: () => number,
+    tick: () => number,
+    setLedger: (ledger: FactoryLedgerData | null) => void
+): void {
+    createEffect(() => {
+        const board = slug();
+        changed();
+        tick();
+        if (!board) {
+            setLedger(null);
+            return;
+        }
+        if (ctx.visibility() !== "active") return;
+        let live = true;
+        void Promise.resolve()
+            .then(() => RpcApi.FactoryLedgerCommand(TabRpcClient, { board }))
+            .then((res) => {
+                if (live && res.board.slug === board) setLedger(res);
+            })
+            .catch(() => {
+                if (live) setLedger(null);
+            });
+        onCleanup(() => {
+            live = false;
+        });
+    });
+}
+
+/** Follows a one-shot `factory:new` in the pane's meta (the widget bar's "New factory" menu entry): clears it, then opens the picker. */
+function useFactoryNewMeta(ctx: PaneTabHostContext, setShowNew: (show: boolean) => void): void {
+    createEffect(() => {
+        if (ctx.meta()?.["factory:new"]) {
+            void ctx.setMeta({ "factory:new": null });
+            setShowNew(true);
+        }
+    });
+}
+
 /** Follows `factory:board` in the pane's meta, so a deep link or a reused open of an already-open pane switches its board. */
 function useFactoryBoardMeta(
     ctx: PaneTabHostContext,
@@ -304,29 +357,16 @@ function openDrone(droneId: string): void {
     void openDestination({ view: "drone", place: "graph", values: { drone: droneId } }, { source: { kind: "person", via: "click" } });
 }
 
-export function create(ctx: PaneTabHostContext): PaneTabInstance {
-    const [boards, setBoards] = createSignal<KanbanBoardInfo[]>([]);
-    const [slug, setSlug] = createSignal<string | null>(
-        typeof ctx.meta()?.["factory:board"] === "string" ? (ctx.meta()?.["factory:board"] as string) : null
-    );
-    const [counts, setCounts] = createSignal<KanbanStageCounts | null>(null);
-    const [selected, setSelected] = createSignal<Selection | null>(null);
-    const [zoomLevel, setZoomLevel] = createSignal(1);
-    const [narrow, setNarrow] = createSignal(false);
-    const [changed, setChanged] = createSignal(0);
-    let container: HTMLDivElement | undefined;
-
-    onMount(() => onCleanup(onMuxEvent(WpsEvent.WorkQueueChanged, () => setChanged((n) => n + 1))));
-    useFactoryBoards(setBoards, setSlug);
-    useFactoryNarrow(() => container, setNarrow);
-    useFactoryCounts(ctx, slug, changed, setCounts);
-
-    useFactoryBoardMeta(ctx, slug, setSlug, setSelected);
-
+/** The graph memos the pane renders from: stages, model and its clock, the chain and lone Needs node, and the selected node/gate. */
+function useFactorySelection(
+    boards: () => KanbanBoardInfo[],
+    slug: () => string | null,
+    counts: () => KanbanStageCounts | null,
+    selected: () => Selection | null
+) {
     const stages = createMemo(() => stagesOfBoard(infoOf(boards(), slug())));
     const model = createMemo(() => factoryModel(counts()?.graph ?? DEFAULT_FACTORY_GRAPH, counts(), stages()));
     const now = () => counts()?.now ?? Date.now();
-
     // The chain carries every node except a lone Needs stage, drawn apart as the overlay it is (§1.1).
     const chain = createMemo(() => model().nodes.filter((n) => !(n.sources.length === 1 && n.sources[0] === "needs")));
     const needsNode = createMemo(() => model().nodes.find((n) => n.sources.length === 1 && n.sources[0] === "needs") ?? null);
@@ -342,15 +382,138 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
         const gate = selectedGate();
         return gate ? model().nodes.find((n) => n.id === gate.afterNodeId) : undefined;
     });
+    return { stages, model, now, chain, needsNode, selectedNode, selectedGate, gateAfterNode };
+}
+
+/** The one-line note a creation or an undo leaves behind, dismissible. */
+function FactoryCreatedNote(props: { note: string | null; onDismiss: () => void }) {
+    return (
+        <Show when={props.note}>
+            {(note) => (
+                <div class="factory-created-note" role="status">
+                    <p>{note()}</p>
+                    <CloseButton label={t("factory.dismissCreatedNote")} onClick={() => props.onDismiss()} />
+                </div>
+            )}
+        </Show>
+    );
+}
+
+/** The pane's actions on boards and factories: open a stage in the Kanban, adopt a just-created factory's board, and undo a ledger change. */
+function useFactoryActions(deps: {
+    ctx: PaneTabHostContext;
+    slug: () => string | null;
+    setSlug: (slug: string | null) => void;
+    setBoards: (boards: KanbanBoardInfo[]) => void;
+    setSelected: (selected: Selection | null) => void;
+    setShowNew: (show: boolean) => void;
+    setCreatedNote: (note: string | null) => void;
+    setLedgerTick: (pick: (n: number) => number) => void;
+}) {
+    const [undoError, setUndoError] = createSignal<string | null>(null);
+
+    const refreshBoards = () =>
+        Promise.resolve()
+            .then(() => RpcApi.KanbanListCommand(TabRpcClient, {}))
+            .then((board) => {
+                deps.setBoards(board.boards ?? []);
+                return board;
+            })
+            .catch(() => null);
 
     const openStageInKanban = (source: string) => {
-        const board = slug();
+        const board = deps.slug();
         if (!board) return;
         void openDestination(
             { view: "kanban", place: "stage", values: { board, stage: source } },
             { source: { kind: "person", via: "click" } }
         );
     };
+
+    // A factory just created from the picker: close the picker, switch to its board, and leave its
+    // one-line summary where the person can read it before the ledger section below explains more.
+    const onFactoryCreated = (boardSlug: string, summary: string) => {
+        deps.setShowNew(false);
+        deps.setCreatedNote(summary);
+        deps.setSelected(null);
+        deps.setSlug(boardSlug);
+        void deps.ctx.setMeta({ "factory:board": boardSlug });
+        void refreshBoards();
+        deps.setLedgerTick((n) => n + 1);
+    };
+
+    /** Switch the board shown, clearing the selection and recording the pick in the pane's meta. */
+    const switchBoard = (next: string) => {
+        deps.setSlug(next);
+        deps.setSelected(null);
+        void deps.ctx.setMeta({ "factory:board": next });
+    };
+
+    // Undo one ledger change (§3.4): the summary lands in the note line, a refusal (an error string
+    // naming why, and any safe part) stays with the ledger. Undoing a creation archives its board, so
+    // the pane then falls back to the default board.
+    const onUndoChange = (changeId: string): Promise<void> => {
+        const board = deps.slug();
+        if (!board) return Promise.resolve();
+        setUndoError(null);
+        return Promise.resolve()
+            .then(() => RpcApi.FactoryUndoCommand(TabRpcClient, { board, change_set: changeId }))
+            .then((res) => {
+                deps.setCreatedNote(res.summary);
+                if (!res.archived) {
+                    deps.setLedgerTick((n) => n + 1);
+                    return undefined;
+                }
+                return refreshBoards().then((list) => {
+                    const next = list?.default_board ?? list?.boards?.find((b) => b.default)?.slug ?? list?.boards?.[0]?.slug ?? null;
+                    deps.setSlug(next);
+                    if (next) void deps.ctx.setMeta({ "factory:board": next });
+                    deps.setSelected(null);
+                });
+            })
+            .catch((err: unknown) => setUndoError(err instanceof Error ? err.message : String(err)))
+            .then(() => undefined);
+    };
+
+    return { openStageInKanban, onFactoryCreated, onUndoChange, undoError, switchBoard };
+}
+
+export function create(ctx: PaneTabHostContext): PaneTabInstance {
+    const [boards, setBoards] = createSignal<KanbanBoardInfo[]>([]);
+    const [slug, setSlug] = createSignal<string | null>(
+        typeof ctx.meta()?.["factory:board"] === "string" ? (ctx.meta()?.["factory:board"] as string) : null
+    );
+    const [counts, setCounts] = createSignal<KanbanStageCounts | null>(null);
+    const [selected, setSelected] = createSignal<Selection | null>(null);
+    const [zoomLevel, setZoomLevel] = createSignal(1);
+    const [narrow, setNarrow] = createSignal(false);
+    const [changed, setChanged] = createSignal(0);
+    const [showNew, setShowNew] = createSignal(false);
+    const [ledger, setLedger] = createSignal<FactoryLedgerData | null>(null);
+    const [ledgerTick, setLedgerTick] = createSignal(0);
+    const [createdNote, setCreatedNote] = createSignal<string | null>(null);
+    let container: HTMLDivElement | undefined;
+
+    onMount(() => onCleanup(onMuxEvent(WpsEvent.WorkQueueChanged, () => setChanged((n) => n + 1))));
+    useFactoryBoards(setBoards, setSlug);
+    useFactoryNarrow(() => container, setNarrow);
+    useFactoryCounts(ctx, slug, changed, setCounts);
+    useFactoryLedger(ctx, slug, changed, ledgerTick, setLedger);
+
+    useFactoryBoardMeta(ctx, slug, setSlug, setSelected);
+    useFactoryNewMeta(ctx, setShowNew);
+
+    const { stages, model, now, chain, needsNode, selectedNode, selectedGate, gateAfterNode } = useFactorySelection(boards, slug, counts, selected);
+    const { openStageInKanban, onFactoryCreated, onUndoChange, undoError, switchBoard } = useFactoryActions({
+        ctx,
+        slug,
+        setSlug,
+        setBoards,
+        setSelected,
+        setShowNew,
+        setCreatedNote,
+        setLedgerTick,
+    });
 
     const component = () => (
         <div
@@ -366,13 +529,14 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
                 slug={slug()}
                 narrow={narrow()}
                 zoom={zoomLevel()}
-                onBoard={(next) => {
-                    setSlug(next);
-                    setSelected(null);
-                    void ctx.setMeta({ "factory:board": next });
-                }}
+                onBoard={switchBoard}
                 onZoom={setZoomLevel}
+                onNewFactory={() => setShowNew(true)}
             />
+            <Show when={showNew()}>
+                <FactoryNewPanel onCreated={onFactoryCreated} onClose={() => setShowNew(false)} />
+            </Show>
+            <FactoryCreatedNote note={createdNote()} onDismiss={() => setCreatedNote(null)} />
             <KanbanStageStrip
                 stages={stages()}
                 counts={counts()}
@@ -397,6 +561,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
                 <Show when={selected()}>
                     <FactoryDetail node={selectedNode()} gate={selectedGate()} afterNode={gateAfterNode()} now={now()} onOpenStage={openStageInKanban} onOpenDrone={openDrone} />
                 </Show>
+                <FactoryLedgerList data={ledger()} onUndo={onUndoChange} undoError={undoError()} />
             </div>
         </div>
     );
