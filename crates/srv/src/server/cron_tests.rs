@@ -628,7 +628,7 @@ async fn a_spawn_job_is_created_and_run_only_through_the_host() {
     let id = v["job"]["id"].as_str().unwrap().to_string();
     state.cron_scheduler.cancel_job(&id);
     let job = state.mstore.cron_get(&id).unwrap().unwrap();
-    assert_eq!((job.action_kind.as_str(), job.created_by.as_str(), job.created_by_uid.as_str()), ("spawn", "operator", ""));
+    assert_eq!((job.action_kind.as_str(), job.created_by.as_str(), job.created_by_uid.as_str()), ("drone", "operator", ""));
     assert!(crate::server::job_actions::operator_made(&job));
 
     // It can't be run, rewritten or turned into a different job from the ordinary routes.
@@ -655,7 +655,7 @@ async fn a_spawn_job_is_created_and_run_only_through_the_host() {
     state.cron_scheduler.cancel_job(&id);
     let (status, v) = host(&state, Some("host-ipc-token"), json!({ "action": "run_now", "id": id })).await;
     assert_eq!(status, StatusCode::OK, "{v}");
-    assert_eq!(v["outcome"], "failed", "no action runner in this state: nothing is spent");
+    assert_eq!(v["outcome"], "delivered", "a spawn job's one-step drone starts");
     assert_eq!(host(&state, None, json!({ "action": "run_now", "id": id })).await.0, StatusCode::FORBIDDEN);
 }
 

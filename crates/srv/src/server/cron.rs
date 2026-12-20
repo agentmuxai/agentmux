@@ -315,22 +315,42 @@ fn bad_request(why: impl Into<String>) -> Answer {
     (StatusCode::BAD_REQUEST, Json(json!({"error": why.into()})))
 }
 
-/// Whether a job of this `action_kind` is one a container agent can't run
-/// now or have scheduled: a spawn or Drone job starts things on the host.
-fn starts_on_the_host(action_kind: &str) -> bool {
-    matches!(action_kind, "spawn" | "drone")
+/// A one-step prompt or task drone (the shape Schedule create makes for a message/task): a container agent may keep
+/// scheduling it, as it did when those were message/task jobs; everything else with an action is host work.
+fn one_step_prompt_or_task(state: &AppState, drone_id: &str) -> bool {
+    use crate::backend::storage::drone_store::DroneStore;
+    let Some(drone) = state.id_store.drone_get(drone_id).ok().flatten() else { return false };
+    let mut steps = drone.graph.nodes.iter().filter(|n| !matches!(n.data.get("kind").and_then(Value::as_str), Some("response" | "variables")));
+    let first = steps.next().and_then(|n| n.data.get("kind").and_then(Value::as_str));
+    matches!(first, Some("message" | "task")) && steps.next().is_none()
 }
 
-/// Whether `who` may define a job like `def` (§7): the operator any job; an
-/// agent, container or not, a `message` or `task` job it owns; a native agent
-/// a Drone job too, which a container agent can't have as its runs start on
-/// the host. A `spawn` job needs the operator's approval once (the spawn
-/// consent rule, made at creation since its runs are unattended), which has
-/// no flow yet, so an agent can't create one. `current_owner` is the job's
-/// owner on an edit.
+/// Whether a job is one a container agent can't run now or have scheduled: a spawn, or a Drone except the one-step
+/// prompt/task drone a Schedule prompt or task create makes.
+fn starts_on_the_host(state: &AppState, job: &CronJob) -> bool {
+    match job.action_kind.as_str() {
+        "spawn" => true,
+        "drone" => !job
+            .action
+            .get("drone_id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| one_step_prompt_or_task(state, id)),
+        _ => false,
+    }
+}
+
+/// Whether `who` may define a job like `def` (§7): the operator any job; an agent, container or not, a `message` or
+/// `task` job it owns; a native agent a Drone job too, which a container agent can't have as its runs start on the host
+/// (except the one-step prompt/task drones it makes with Schedule). A `spawn` job needs the operator's approval once
+/// (the spawn consent rule, made at creation since its runs are unattended), which has no flow yet, so an agent can't
+/// create one. `current_owner` is the job's owner on an edit.
 pub(crate) fn may_define(who: &Who, def: &JobDefinition, current_owner: Option<&str>) -> Result<(), String> {
+    may_define_with(who, def, current_owner, false)
+}
+
+fn may_define_with(who: &Who, def: &JobDefinition, current_owner: Option<&str>, simple_drone: bool) -> Result<(), String> {
     let Who::Agent { uid, container, .. } = who else { return Ok(()) };
-    if *container && matches!(def.action, Action::Spawn { .. } | Action::Drone { .. }) {
+    if *container && matches!(def.action, Action::Spawn { .. } | Action::Drone { .. }) && !(simple_drone && matches!(def.action, Action::Drone { .. })) {
         return Err(CONTAINER_HOST_JOB.to_string());
     }
     if let Action::Spawn { leader, .. } = &def.action {
@@ -348,6 +368,15 @@ pub(crate) fn may_define(who: &Who, def: &JobDefinition, current_owner: Option<&
         return Err("an agent's job is owned by that agent: leave owner out, or name yourself".to_string());
     }
     Ok(())
+}
+
+/// `may_define` for a job in `state`: a container agent may edit or keep a one-step prompt/task drone it made.
+pub(crate) fn may_define_job(state: &AppState, who: &Who, def: &JobDefinition, current_owner: Option<&str>) -> Result<(), String> {
+    let simple = match &def.action {
+        Action::Drone { drone_id, .. } => one_step_prompt_or_task(state, drone_id),
+        _ => false,
+    };
+    may_define_with(who, def, current_owner, simple)
 }
 
 /// Refuse a drone job an agent makes or enables when its drone could not run: the drone must be there, start nothing
@@ -472,7 +501,7 @@ pub(crate) fn create_job(state: &AppState, caller: Option<&Caller>, body: Value,
         Ok(def) => def,
         Err(e) => return bad_request(e),
     };
-    if let Err(e) = may_define(&who, &def, None) {
+    if let Err(e) = may_define_job(state, &who, &def, None) {
         return forbidden(e);
     }
     if matches!(def.action, Action::Spawn { .. }) && !from_host {
@@ -783,7 +812,7 @@ pub(super) async fn handle_cron_run_now(
             Json(json!({"error": "only the agent that created this trigger, or the operator, can run it now"})),
         );
     }
-    if starts_on_the_host(&job.action_kind) && matches!(who(&state, caller.as_deref()), Who::Agent { container: true, .. }) {
+    if starts_on_the_host(&state, &job) && matches!(who(&state, caller.as_deref()), Who::Agent { container: true, .. }) {
         return forbidden(CONTAINER_HOST_JOB);
     }
     if job.action_kind == "spawn" {
@@ -1082,7 +1111,7 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
         Err(e) => return bad_request(e),
     };
     let editor = if origin.from_host { Who::Operator } else { who(state, caller) };
-    if let Err(e) = may_define(&editor, &def, Some(job.owner_uid())) {
+    if let Err(e) = may_define_job(state, &editor, &def, Some(job.owner_uid())) {
         return forbidden(e);
     }
     if matches!(def.action, Action::Spawn { .. }) && !(origin.from_host && job.action_kind == "spawn") {
