@@ -23,13 +23,15 @@ const REASON_CHARS: usize = 300;
 #[derive(Debug, Clone)]
 pub(crate) struct Runner {
     role: &'static str,
-    runner_id: &'static str,
+    runner_id: String,
     kind: &'static str,
     harness: &'static str,
-    route: &'static str,
+    route: String,
     model: String,
     maker: String,
     credential_kind: &'static str,
+    /// The label of the Vault entry the key came from: empty for the route's own key. Never a value.
+    vault_label: String,
     privacy_level: &'static str,
 }
 
@@ -38,36 +40,46 @@ pub(crate) fn proposer(settings: &HashMap<String, Value>, via: Via, model: &str)
     match via {
         Via::Cli => Runner {
             role: role::PROPOSER,
-            runner_id: "claude-own",
+            runner_id: "claude-own".to_string(),
             kind: kind::HARNESS,
             harness: "claude",
-            route: "",
+            route: String::new(),
             model: model.to_string(),
             maker: "anthropic".to_string(),
             credential_kind: credential::OWN,
+            vault_label: String::new(),
             privacy_level: privacy_of(settings, Subject::Provider("claude")).as_str(),
         },
-        Via::Bedrock => route_runner(settings, role::PROPOSER, "bedrock-route", model),
+        Via::Bedrock => route_runner(settings, &RouteRunner { role: role::PROPOSER, id: "bedrock-route", route: "bedrock", model, key_label: None }),
     }
 }
 
 /// The second model of a pass today: a model on the private cloud route.
 pub(crate) fn checker(settings: &HashMap<String, Value>, model: &str) -> Runner {
-    route_runner(settings, role::CHECKER, "bedrock-check", model)
+    route_runner(settings, &RouteRunner { role: role::CHECKER, id: "bedrock-check", route: "bedrock", model, key_label: None })
 }
 
-fn route_runner(settings: &HashMap<String, Value>, role: &'static str, runner_id: &'static str, model: &str) -> Runner {
+/// A runner that asks a model of any catalog route, on the route's own key or a named Vault entry's.
+pub(crate) struct RouteRunner<'a> {
+    pub role: &'static str,
+    pub id: &'a str,
+    pub route: &'a str,
+    pub model: &'a str,
+    pub key_label: Option<&'a str>,
+}
+
+pub(crate) fn route_runner(settings: &HashMap<String, Value>, r: &RouteRunner<'_>) -> Runner {
     Runner {
-        role,
-        runner_id,
+        role: r.role,
+        runner_id: r.id.to_string(),
         kind: kind::ROUTE,
         harness: "",
-        route: "bedrock",
-        model: model.to_string(),
-        maker: family_of("bedrock", model).unwrap_or_default().to_string(),
-        // The route's own key: no entry is named, and none is chosen yet.
+        route: r.route.to_string(),
+        model: r.model.to_string(),
+        maker: family_of(r.route, r.model).unwrap_or_default().to_string(),
         credential_kind: credential::VAULT,
-        privacy_level: privacy_of(settings, Subject::Route("bedrock")).as_str(),
+        vault_label: r.key_label.unwrap_or_default().to_string(),
+        privacy_level: privacy_of(settings, Subject::Route(r.route)).as_str(),
     }
 }
 
@@ -83,15 +95,15 @@ pub(crate) fn record(store: &Store, dream_id: &str, attempt: u32, runner: &Runne
         dream_id: dream_id.to_string(),
         attempt,
         role: runner.role.to_string(),
-        runner_id: runner.runner_id.to_string(),
+        runner_id: runner.runner_id.clone(),
         kind: runner.kind.to_string(),
         harness: runner.harness.to_string(),
-        route: runner.route.to_string(),
+        route: runner.route.clone(),
         model: used.map(|a| a.model.clone()).filter(|m| !m.is_empty()).unwrap_or_else(|| runner.model.clone()),
         maker: runner.maker.clone(),
         credential_kind: runner.credential_kind.to_string(),
         account_stable_id: used.map(|a| a.account_id.clone()).unwrap_or_default(),
-        vault_label: String::new(),
+        vault_label: runner.vault_label.clone(),
         privacy_level: runner.privacy_level.to_string(),
         outcome: state.to_string(),
         reason: reason.chars().take(REASON_CHARS).collect(),

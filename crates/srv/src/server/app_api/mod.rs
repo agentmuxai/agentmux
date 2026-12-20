@@ -136,6 +136,7 @@ pub(crate) mod dream_history;
 pub(crate) mod dream_lessons;
 pub(crate) mod dream_routing;
 pub(crate) mod dream_run;
+pub(crate) mod dream_route_test;
 pub(crate) mod dream_run_record;
 pub(crate) mod dream_scope;
 pub(crate) mod dream_triggers;
