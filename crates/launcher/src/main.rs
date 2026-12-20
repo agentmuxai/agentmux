@@ -366,8 +366,7 @@ async fn launcher_main(startup_sink: Option<startup_events::StartupEventSink>) {
     // the legacy direct-invoke path — no `runtime/` to descend into. Fall
     // back to exe_dir when there's no runtime/ subdir. Windows always has
     // one, so its behavior is unchanged.
-    // A `setup.exe` install has one folder per version, `runtime/<version>/`, and this launcher runs from its own
-    // version's folder (see `binary_resolution::runtime_dir_for`).
+    // A setup install has a folder per version, `runtime/<version>/`; this launcher runs its own (`runtime_dir_for`).
     let runtime_dir = binary_resolution::runtime_dir_for(exe_dir, env!("CARGO_PKG_VERSION"));
 
     log(&format!(
