@@ -287,6 +287,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL_2026_12_20`](SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL_2026_12_20.md) | SPEC: Dreams on any harness, model and credential, as drones: an Agents node, a Dream template and a Pollination template, recorded per pass | active | 2026-12-20 |  |
 | [`SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19`](SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md) | Spec: Factory flow — the whole workflow as a live, read-only graph | active | 2026-12-19 |  |
 | [`SPEC_ACCOUNT_MENU_ON_EVERY_HARNESS_2026_12_18`](SPEC_ACCOUNT_MENU_ON_EVERY_HARNESS_2026_12_18.md) | SPEC: one account menu on the agent pane's login chip for every harness that has accounts (Copilot first) | active | 2026-12-18 |  |
 | [`SPEC_COMMAND_PALETTE_REACH_ANYTHING_2026_12_18`](SPEC_COMMAND_PALETTE_REACH_ANYTHING_2026_12_18.md) | SPEC: Command palette reaches anything — every menu item, settings, and global search | implemented | 2026-12-18 |  |

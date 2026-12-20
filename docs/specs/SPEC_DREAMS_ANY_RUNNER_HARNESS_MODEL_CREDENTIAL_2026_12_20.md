@@ -1,6 +1,6 @@
 # SPEC: Dreams on any harness, model and credential, as drones: an Agents node, a Dream template and a Pollination template, recorded per pass
 
-**Status:** approved 2026-12-20 (every recommendation in §10 taken); build task #50794. Not committed. Task #50793. Builds on Dreams v1
+**Status:** active. Approved 2026-12-20 (every recommendation in §10 taken); build task #50794, under way: PR 1 is the selector and groups of §3 (A1). Task #50793. Builds on Dreams v1
 (`SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27.md`) and v2's second-model check (the code in
 `crates/srv-core/src/backend/memory/dream_*.rs`), on the privacy levels (`SPEC_PRIVACY_LEVEL_PER_PROVIDER_2026_12_15.md`)
 and on the model gateway's catalog.
