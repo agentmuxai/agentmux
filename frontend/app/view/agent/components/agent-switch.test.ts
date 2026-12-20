@@ -32,7 +32,7 @@ describe("switch to existing agent", () => {
     it("reveals a pane open in another tab or window, and focuses it quietly", async () => {
         await expect(switchToExistingAgent("blk-1")).resolves.toEqual({ ok: true });
         expect(h.loadObject).toHaveBeenCalledWith("block", "blk-1");
-        expect(h.revealBlock).toHaveBeenCalledWith("blk-1", { source: "picker", quiet: true });
+        expect(h.revealBlock).toHaveBeenCalledWith("blk-1", { source: "picker", quiet: true, requireRaised: true });
         expect(h.openAgentInActiveTab).not.toHaveBeenCalled();
     });
 

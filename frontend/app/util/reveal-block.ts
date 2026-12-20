@@ -51,6 +51,8 @@ interface RevealOptions {
     localOnly?: boolean;
     /** No failure notice: whoever handed this request over tells the user. */
     quiet?: boolean;
+    /** Another window's reveal counts only when that window was actually brought to the front. */
+    requireRaised?: boolean;
 }
 
 /** The tab in THIS window's workspace whose `blockids` include `blockId`.
@@ -171,6 +173,70 @@ const twoFrames = () =>
 
 const requestedTabs = createRequestedTabs();
 
+/** How long after a switch to another window's pane a focus return to this window is watched for. Some window
+ *  managers hand active back to the window the person clicked a couple of seconds after a programmatic raise. */
+const KEEP_RAISED_WINDOW_MS = 5000;
+/** Wait this long after this window regains focus for a real click's pointerdown to arrive; none means the OS moved it. */
+const RAISE_RETRY_AFTER_MS = 250;
+const MAX_RAISE_RETRIES = 2;
+
+/**
+ * After a switch to another window's pane that required the window brought to the front, watch briefly for this
+ * (source) window getting focus back without the person pressing anything. When that happens (the manager or CEF
+ * handing active back, rather than a click), ask the host to raise the revealed window again; say why if it still
+ * cannot be kept in front.
+ */
+function keepRevealedWindowRaised(blockId: string, windowId: string): void {
+    if (typeof window === "undefined" || typeof document === "undefined") return;
+    const started = performance.now();
+    let attempts = 0;
+    let done = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let expiry: ReturnType<typeof setTimeout> | null = null;
+    const cleanup = () => {
+        if (done) return;
+        done = true;
+        window.removeEventListener("focus", onFocus);
+        document.removeEventListener("pointerdown", onUserInput, true);
+        document.removeEventListener("keydown", onUserInput, true);
+        if (retryTimer != null) clearTimeout(retryTimer);
+        if (expiry != null) clearTimeout(expiry);
+    };
+    const fail = () => {
+        publishRevealFailure(
+            { id: 0, blockId, source: "picker", focusCaret: true, localOnly: false, quiet: false },
+            "remote-failed",
+            WINDOW_NOT_RAISED
+        );
+        cleanup();
+    };
+    const raiseAgain = async () => {
+        retryTimer = null;
+        if (done) return;
+        if (performance.now() - started > KEEP_RAISED_WINDOW_MS) return cleanup();
+        if (attempts >= MAX_RAISE_RETRIES) return fail();
+        attempts++;
+        const again = await raiseWindowById(windowId);
+        if (done) return;
+        const notRaised =
+            again &&
+            typeof again === "object" &&
+            (!again.found || !again.raised || again.foreground === false || again.timed_out === true);
+        if (notRaised) fail();
+    };
+    const onUserInput = () => cleanup();
+    const onFocus = () => {
+        if (done) return;
+        if (performance.now() - started > KEEP_RAISED_WINDOW_MS) return cleanup();
+        // Let a real click deliver its pointerdown first; this window taking focus with no press is the OS/CEF.
+        if (retryTimer == null) retryTimer = setTimeout(() => void raiseAgain(), RAISE_RETRY_AFTER_MS);
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("pointerdown", onUserInput, true);
+    document.addEventListener("keydown", onUserInput, true);
+    expiry = setTimeout(cleanup, KEEP_RAISED_WINDOW_MS);
+}
+
 /**
  * Give a pane its own node (a normal insert) when its tab lists it but the tab's layout has none, so it can be
  * shown. Not for a parked agent (it has no pane by design; opening it attaches one) and not before the tab's
@@ -264,7 +330,7 @@ const liveDeps: SelectionDeps = {
         if (model.treeState.focusedNodeId !== node.id) return { ok: false, detail: "the pane is not the focused one" };
         return { ok: true };
     },
-    handoff: (blockId) => revealInOtherWindow(blockId),
+    handoff: (blockId, requireRaised) => revealInOtherWindow(blockId, requireRaised === true),
     flash: (blockId) => emitPaneLocate(blockId),
     notify(intent: Intent, reason: string, detail?: string) {
         // A block that is not in this window, asked for in this window only, is not a failure to tell the
@@ -372,6 +438,7 @@ async function revealBlockNow(blockId: string, opts: RevealOptions): Promise<Sel
         focusCaret: opts.focusCaret,
         localOnly: opts.localOnly,
         quiet: opts.quiet,
+        requireRaised: opts.requireRaised,
     });
     done(!isFailure(result) || result.reason === "superseded", isFailure(result) ? result.reason : undefined);
     return result;
@@ -382,7 +449,10 @@ async function revealBlockNow(blockId: string, opts: RevealOptions): Promise<Sel
  * it showed the pane, could not, or its window closed first. srv waits for as long as that window is open, so the
  * call has a day, not the usual few seconds.
  */
-export async function revealInOtherWindow(blockId: string): Promise<{ outcome: RemoteOutcome; reason?: string; raise?: FocusWindowResult }> {
+export async function revealInOtherWindow(
+    blockId: string,
+    requireRaised = false
+): Promise<{ outcome: RemoteOutcome; reason?: string; raise?: FocusWindowResult }> {
     let closedWorkspace: string | undefined;
     try {
         const r = await RpcApi.BlockRevealCommand(TabRpcClient, { block_id: blockId, await_ack: true, open_if_closed: true });
@@ -390,11 +460,14 @@ export async function revealInOtherWindow(blockId: string): Promise<{ outcome: R
         if (r?.found && r.window_id) {
             const raise = await raiseWindowById(r.window_id);
             if (r.revealed === true) {
-                const notRaised =
-                    raise &&
-                    typeof raise === "object" &&
-                    (!raise.found || !raise.raised || raise.foreground === false || raise.timed_out === true);
-                if (notRaised) return { outcome: "failed", reason: WINDOW_NOT_RAISED, raise };
+                if (requireRaised) {
+                    const notRaised =
+                        raise &&
+                        typeof raise === "object" &&
+                        (!raise.found || !raise.raised || raise.foreground === false || raise.timed_out === true);
+                    if (notRaised) return { outcome: "failed", reason: WINDOW_NOT_RAISED, raise };
+                    keepRevealedWindowRaised(blockId, r.window_id);
+                }
                 return { outcome: "revealed", raise };
             }
             if (r.revealed === false) return { outcome: "failed", reason: r.reason, raise };

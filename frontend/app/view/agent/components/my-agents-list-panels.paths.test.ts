@@ -446,6 +446,48 @@ describe("Open, Attach and Switch", () => {
         expect(panels.switchState("a")).toEqual({ busy: false, error: "no pane" });
         expect(panels.isRowExpanded("a")).toBe(true);
     });
+    it("does not close a panel opened on another row while the Switch is pending", async () => {
+        const g = gate<{ ok: true }>();
+        const onSwitchToExisting = vi.fn().mockReturnValue(g.promise);
+        const { panels } = build({
+            onSwitchToExisting,
+            openDefinitions: () => new Map([["a", "blk-a"]]),
+            runtimeOf: () => ({ state: "idle" }) as never,
+        });
+        panels.setOpenMenuId("a");
+        const done = panels.handleSwitchToExisting(A);
+        await tick();
+        panels.toggleRowPanel(B);
+        panels.setRenameState("b", { label: "new name", loading: false, error: null });
+        g.resolve({ ok: true });
+        await done;
+        expect(panels.getRenameState("b")?.label).toBe("new name");
+        expect(panels.isRowExpanded("b")).toBe(true);
+        expect(panels.switchState("a")).toEqual({ busy: false, error: null });
+    });
+
+    it("keeps a busy Switch across closePanels so reopening the row cannot start a second one", async () => {
+        const g = gate<{ ok: true }>();
+        const onSwitchToExisting = vi.fn().mockReturnValue(g.promise);
+        const { panels } = build({
+            onSwitchToExisting,
+            openDefinitions: () => new Map([["a", "blk-a"]]),
+            runtimeOf: () => ({ state: "idle" }) as never,
+        });
+        panels.setOpenMenuId("a");
+        const first = panels.handleSwitchToExisting(A);
+        await tick();
+        expect(panels.switchState("a").busy).toBe(true);
+        panels.closePanels();
+        expect(panels.switchState("a").busy).toBe(true);
+        panels.setOpenMenuId("a");
+        await panels.handleSwitchToExisting(A);
+        expect(onSwitchToExisting).toHaveBeenCalledTimes(1);
+        g.resolve({ ok: true });
+        await first;
+        expect(panels.switchState("a")).toEqual({ busy: false, error: null });
+    });
+
     it("Login opens a signed-out agent through attach (starts/revives it) instead of revealing its pane alone", async () => {
         const onAttach = vi.fn().mockResolvedValue(undefined);
         const onSwitchToExisting = vi.fn().mockResolvedValue({ ok: true });

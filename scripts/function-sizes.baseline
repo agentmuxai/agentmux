@@ -245,7 +245,7 @@
 109 frontend/app/hook/useWindowDrag.win32.ts::installJsDragListener
 106 frontend/app/notification/notificationitem.tsx::NotificationItem
 108 frontend/app/platform/pane-overlay.ts::flushClip
-173 frontend/app/selection/selection-effects.ts::createSelectionRunner
+171 frontend/app/selection/selection-effects.ts::createSelectionRunner
 104 frontend/app/selection/selection-machine.ts::transition
 111 frontend/app/statusbar/BackendStatus.tsx::BackendStatus
 125 frontend/app/statusbar/BackendStatus.tsx::BackendStatusPanel

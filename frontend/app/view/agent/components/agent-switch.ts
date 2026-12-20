@@ -33,7 +33,7 @@ export async function switchToExistingAgent(blockId: string): Promise<SwitchToEx
             return { ok: false, message: t("myAgentsRow.switchFailed", { reason: why }) };
         }
     }
-    const result = await revealBlock(blockId, { source: "picker", quiet: true });
+    const result = await revealBlock(blockId, { source: "picker", quiet: true, requireRaised: true });
     if (!isFailure(result) || result.reason === "superseded") return { ok: true };
     return { ok: false, message: t("myAgentsRow.switchFailed", { reason: revealFailureText(result) }) };
 }

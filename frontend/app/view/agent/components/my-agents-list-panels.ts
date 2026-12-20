@@ -265,6 +265,16 @@ async function handleOpenHere(s: RowPanelsState, row: RecentSessionRow): Promise
     }
 }
 
+/** Whether the panel is still the row's plain actions view: it may be closed/hidden by a finished action only then. */
+function stillOnActionsView(s: RowPanelsState, id: string): boolean {
+    return (
+        s.openMenuId() === id &&
+        s.subView() === null &&
+        getRenameState(s, id) === null &&
+        getForkState(s, id).kind === "idle"
+    );
+}
+
 async function handleSwitchToExisting(s: RowPanelsState, row: RecentSessionRow): Promise<void> {
     const id = row.definition_id;
     if (switchState(s, id).busy) return;
@@ -276,20 +286,22 @@ async function handleSwitchToExisting(s: RowPanelsState, row: RecentSessionRow):
         // the block the list knows, and clicking Switch can reopen or report it instead of doing nothing.
         const blockId = fresh?.get(id) ?? cached.get(id);
         if (!blockId) {
-            setSwitchState(s, id, { busy: false, error: t("myAgentsRow.switchNoPane") });
+            setSwitchState(s, id, { busy: false, error: stillOnActionsView(s, id) ? t("myAgentsRow.switchNoPane") : null });
             return;
         }
         if (fresh?.has(id)) s.setFreshOpen(fresh);
         const outcome: SwitchToExistingResult | void = await s.props.onSwitchToExisting?.(blockId);
         if (outcome && outcome.ok === false) {
-            setSwitchState(s, id, { busy: false, error: outcome.message });
+            setSwitchState(s, id, { busy: false, error: stillOnActionsView(s, id) ? outcome.message : null });
             return;
         }
+        const current = stillOnActionsView(s, id);
         setSwitchState(s, id, { busy: false, error: null });
-        closePanels(s);
+        // The person may have closed this panel and opened another row's Rename/Fork while the switch ran.
+        if (current) closePanels(s);
     } catch (e) {
         const reason = e instanceof Error ? e.message : String(e);
-        setSwitchState(s, id, { busy: false, error: t("myAgentsRow.switchFailed", { reason }) });
+        setSwitchState(s, id, { busy: false, error: stillOnActionsView(s, id) ? t("myAgentsRow.switchFailed", { reason }) : null });
     }
 }
 
@@ -307,11 +319,12 @@ async function handleLogin(s: RowPanelsState, row: RecentSessionRow): Promise<vo
                 if (fresh?.has(id)) s.setFreshOpen(fresh);
                 const outcome: SwitchToExistingResult | void = await s.props.onSwitchToExisting(blockId);
                 if (outcome && outcome.ok === false) {
-                    setSwitchState(s, id, { busy: false, error: outcome.message });
+                    setSwitchState(s, id, { busy: false, error: stillOnActionsView(s, id) ? outcome.message : null });
                     return;
                 }
+                const current = stillOnActionsView(s, id);
                 setSwitchState(s, id, { busy: false, error: null });
-                closePanels(s);
+                if (current) closePanels(s);
                 return;
             }
         }
@@ -385,7 +398,12 @@ function closePanels(s: RowPanelsState, keepId?: string): void {
     for (const id of [...s.renameStates().keys()]) if (id !== keepId) setRenameState(s, id, null);
     for (const [id, fs] of [...s.forkStates()])
         if (id !== keepId && fs.kind !== "idle") setForkState(s, id, { kind: "idle" });
-    if (keepId == null) s.setSwitchStates(new Map());
+    if (keepId == null) {
+        s.setSwitchStates((prev) => {
+            const busy = new Map([...prev].filter(([, state]) => state.busy));
+            return busy.size === prev.size ? prev : busy;
+        });
+    }
 }
 
 const closeMenu = (s: RowPanelsState, definitionId: string): void => {

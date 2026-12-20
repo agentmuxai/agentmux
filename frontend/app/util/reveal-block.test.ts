@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
@@ -434,10 +435,56 @@ describe("revealBlock — a block in another window (spec §4.3)", () => {
     it("reports a window that showed the pane but could not be brought to the front, instead of pretending it was raised", async () => {
         blockReveal = async () => ({ found: true, window_id: "win-other", revealed: true });
         focusWindowResult = { found: true, raised: true, restored: false, moved: false, foreground: false };
-        const result = await revealBlock("remote", { source: "picker", quiet: true });
+        const result = await revealBlock("remote", { source: "picker", quiet: true, requireRaised: true });
         expect(result).toMatchObject({ ok: false, reason: "remote-failed", detail: "window-not-raised" });
         expect(calls).toEqual(["block.reveal:remote", "focusWindow:second"]);
         expect(notices).toEqual([]);
+    });
+
+    it("re-raises the revealed window when focus comes back to this window without a user press", async () => {
+        vi.useFakeTimers();
+        blockReveal = async () => ({ found: true, window_id: "win-other", revealed: true });
+        focusWindowResult = { found: true, raised: true, restored: false, moved: false, foreground: true };
+        expect(await revealBlock("remote", { source: "picker", quiet: true, requireRaised: true })).toEqual({ ok: true });
+        expect(calls.filter((c) => c === "focusWindow:second")).toHaveLength(1);
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(calls.filter((c) => c === "focusWindow:second")).toHaveLength(2);
+        expect(notices).toEqual([]);
+        await vi.advanceTimersByTimeAsync(5000); // watcher expiry cleans up its listeners
+    });
+
+    it("does not fight the person when they press to return to this window after a switch", async () => {
+        vi.useFakeTimers();
+        blockReveal = async () => ({ found: true, window_id: "win-other", revealed: true });
+        focusWindowResult = { found: true, raised: true, restored: false, moved: false, foreground: true };
+        expect(await revealBlock("remote", { source: "picker", quiet: true, requireRaised: true })).toEqual({ ok: true });
+        document.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(calls.filter((c) => c === "focusWindow:second")).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(5000);
+    });
+
+    it("says why if the revealed window still cannot be kept in front when focus returns", async () => {
+        vi.useFakeTimers();
+        blockReveal = async () => ({ found: true, window_id: "win-other", revealed: true });
+        focusWindowResult = { found: true, raised: true, restored: false, moved: false, foreground: true };
+        expect(await revealBlock("remote", { source: "picker", quiet: true, requireRaised: true })).toEqual({ ok: true });
+        focusWindowResult = { found: true, raised: true, restored: false, moved: false, foreground: false };
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(notices).toHaveLength(1);
+        expect(notices[0].message).toContain("could not be brought to the front");
+        await vi.advanceTimersByTimeAsync(5000);
+    });
+
+    it("does not turn a refused raise into a failure for callers that do not require it", async () => {
+        blockReveal = async () => ({ found: true, window_id: "win-other", revealed: true });
+        focusWindowResult = { found: true, raised: true, restored: false, moved: false, foreground: false };
+        const result = await revealBlock("remote");
+        expect(result).toEqual({ ok: true });
+        expect(calls).toEqual(["block.reveal:remote", "focusWindow:second"]);
     });
 
     it("waits for the other window's answer: it showed the pane, could not, or did not say", async () => {
