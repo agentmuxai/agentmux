@@ -10,7 +10,7 @@ name: Headless upgrade check
 # It can be called after a release publishes (`report-only: true`) and run by hand for any pair of published releases. A pull request
 # that changes the harness or this file runs it too, on the latest published release against the one before it.
 #
-# The third and fourth jobs, `rehearsal` and `rehearsal-windows`, are the pull-request and by-hand run of the release's pre-publish upgrade rehearsal (the `upgrade-rehearsal` job of
+# The third to fifth jobs, `rehearsal`, `rehearsal-windows` and `rehearsal-macos`, are the pull-request and by-hand run of the release's pre-publish upgrade rehearsal (the `upgrade-rehearsal` job of
 # release-core.yml, docs/specs/SPEC_PRE_PUBLISH_UPGRADE_REHEARSAL_2026_12_19.md): the same script, on the latest published release's own files in
 # place of an unpublished candidate, so a change to the rehearsal, to the release workflow or to the harness is exercised before a release needs
 # it. It never runs when a release calls this workflow (the release has its own).
@@ -334,5 +334,68 @@ jobs:
         continue-on-error: true
         with:
           name: upgrade-rehearsal-windows-log
+          path: ${{ runner.temp }}/upgrade-rehearsal.log
+          if-no-files-found: ignore
+
+  # The macOS slice of the same rehearsal, on a hosted macOS runner, against the latest published release's macOS package.
+  rehearsal-macos:
+    name: pre-publish rehearsal (macOS), previous release to the latest
+    # A called workflow sees its caller's event, so the release's own call (which sets report-only) is told apart by that input.
+    if: ${{ inputs.report-only != true && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: The latest release's macOS package and signed files
+        id: files
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$TAG' is not a release tag"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          V="${TAG#v}"
+          mkdir candidate release-manifest
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir candidate \
+            --pattern "agentmux-headless-${V}-macos-arm64.tar.gz" --pattern "AgentMux-${V}-manifest.json" --pattern "AgentMux-${V}-envelope.json*"
+          cp candidate/AgentMux-* release-manifest/
+          KEY_ID=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("crates/common/update-keys.json","utf8")).keys[0].id)')
+          node scripts/release-manifest.mjs verify --dir release-manifest --tag "$TAG" --id "$KEY_ID" --keys-file crates/common/update-keys.json
+          node scripts/upgrade-rehearsal/check-package.mjs release-manifest "candidate/agentmux-headless-${V}-macos-arm64.tar.gz"
+      - name: Rehearse the upgrade
+        shell: bash
+        run: bash scripts/upgrade-rehearsal/run-in-ci.sh "${{ steps.files.outputs.tag }}" candidate
+      - name: Upload the rehearsal log
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: upgrade-rehearsal-macos-log
           path: ${{ runner.temp }}/upgrade-rehearsal.log
           if-no-files-found: ignore

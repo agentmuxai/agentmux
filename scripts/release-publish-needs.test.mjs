@@ -191,14 +191,52 @@ describe("release-core.yml: the Windows upgrade rehearsal before publish", () =>
     });
 });
 
+describe("release-core.yml: the macOS upgrade rehearsal before publish", () => {
+    const macos = jobBlock("upgrade-rehearsal-macos");
+    const publish = jobBlock("publish");
+    const needsOf = (block) => block.match(/^    needs: \[([^\]]*)\]/m)?.[1].split(",").map((n) => n.trim()) ?? [];
+
+    it("waits for a successful sign-release, runs on a hosted macOS runner, and publish waits for it", () => {
+        expect(needsOf(macos)).toEqual(expect.arrayContaining(["gate", "sign-release"]));
+        expect(macos).toMatch(/^    if: .*needs\.sign-release\.result == 'success'/m);
+        expect(macos).toMatch(/^    runs-on: macos-latest$/m);
+        expect(macos).toMatch(/^    timeout-minutes: 30$/m);
+        expect(needsOf(publish)).toContain("upgrade-rehearsal-macos");
+        expect(condition(publish)).toContain("(needs.upgrade-rehearsal-macos.result == 'success' || (needs.sign-release.result == 'skipped' && needs.upgrade-rehearsal-macos.result == 'skipped'))");
+    });
+
+    it("reads only: no environment, no token, no secret, and not a need of sign-release", () => {
+        const perms = macos.match(/^    permissions:\n((?:      .*\n)+)/m)?.[1].trim().split("\n").map((l) => l.trim());
+        expect(perms).toEqual(["contents: read"]);
+        expect(macos).not.toMatch(/^    environment:/m);
+        expect(macos).not.toContain("id-token");
+        expect(macos).not.toContain("secrets.");
+        expect(needsOf(jobBlock("sign-release"))).not.toContain("upgrade-rehearsal-macos");
+    });
+
+    it("takes the macOS package from its own artifact only, and checks it against the signed manifest that publish checks every file against", () => {
+        expect(macos).toContain("pattern: server-package-macos-*");
+        expect(macos).toContain("release-manifest.mjs verify --dir release-manifest");
+        expect(macos).toContain("scripts/upgrade-rehearsal/check-package.mjs release-manifest");
+        expect(publish).toContain("release-manifest.mjs verify --dir release-manifest");
+        expect(publish).toContain("--files dist-flat");
+    });
+});
+
 describe("headless-upgrade-check.yml: the pull-request rehearsal never runs under a release's own call", () => {
     const check = readFileSync(join(ROOT, ".github/workflows/headless-upgrade-check.yml"), "utf8").replace(/\r\n/g, "\n");
     const block = check.slice(check.search(/^  rehearsal:\n/m), check.search(/^  rehearsal-windows:\n/m));
+    const all = check.slice(check.search(/^  rehearsal:\n/m));
 
     it("is told apart from the post-publish call by report-only, which a called workflow sees whatever the caller's event", () => {
         expect(block).toMatch(/^    if: \$\{\{ inputs\.report-only != true && \(github\.event_name == 'pull_request' \|\| github\.event_name == 'workflow_dispatch'\) \}\}$/m);
         // The release's call sets it.
         expect(source).toMatch(/headless-upgrade-check\.yml@main\n {4}with:\n {6}to-version: .*\n {6}report-only: true/);
+    });
+
+    it("applies to the Windows and macOS jobs too", () => {
+        const guard = /^    if: \$\{\{ inputs\.report-only != true && \(github\.event_name == 'pull_request' \|\| github\.event_name == 'workflow_dispatch'\) \}\}$/gm;
+        expect(all.match(guard)).toHaveLength(3);
     });
 
     it("reads only", () => {

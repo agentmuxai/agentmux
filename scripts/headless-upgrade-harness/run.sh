@@ -15,9 +15,18 @@
 #                                 changed file is refused, and a candidate whose server never answers is rolled back. It needs
 #                                 REHEARSAL_TAMPER_FLAG: the file whose existence makes that server change the candidate's package.
 #
-# Needs Linux x64, curl, tar and (for `built`) node. Everything runs in a temporary HOME; nothing outside it is touched. It prints
+# Needs Linux x64 or macOS arm64 (the rehearsal only; the other modes Linux x64), curl, tar and (for `built`) node. Everything runs in a temporary HOME; nothing outside it is touched. It prints
 # `PASS`/`FAIL` lines and exits 1 when a case fails. `HARNESS_PORT` (default 7391) is the server's web port.
 set -uo pipefail
+
+# macOS has no `timeout`: a perl alarm stands in for it (the alarm outlives the exec).
+if ! command -v timeout >/dev/null 2>&1; then
+    timeout() { local limit="$1"; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$limit" "$@"; }
+fi
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) PLATFORM="macos-arm64" ;;
+    *) PLATFORM="linux-x64" ;;
+esac
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -191,7 +200,7 @@ built() {
 # about 6 minutes, 5 of them case 3, whose wait is longer than the helper's grace period (about 5 minutes) before it rolls back.
 rehearsal() { # from to from-package release-folder
     local from="$1" to="$2" prev="$3" rel="$4"
-    local pkg="agentmux-headless-$to-linux-x64.tar.gz"
+    local pkg="agentmux-headless-$to-$PLATFORM.tar.gz"
     echo "== rehearsal: $from -> $to"
     [ -f "$prev" ] && [ -f "$rel/$pkg" ] && [ -n "${REHEARSAL_TAMPER_FLAG:-}" ] || { fail "the rehearsal needs the previous package, $rel/$pkg and REHEARSAL_TAMPER_FLAG"; return; }
 
