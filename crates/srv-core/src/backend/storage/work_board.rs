@@ -972,9 +972,11 @@ impl Store {
                          OR (q.target_agent_uid = '' AND (q.target_agent = '' OR q.target_agent = ?1)))
                     AND (q.target_group = ''{groups})
                     AND (?7 = '' OR q.kind = ?7)
+                    AND {hold}
                     AND NOT {waits}
                   RETURNING {COLS}",
                 claimed = work_state::CLAIMED,
+                hold = super::work_factory_stages::hold_exclusion_sql("q"),
                 waits = WAITS_ON_UNFINISHED,
             );
             let expires = now_ms + lease_ms;
@@ -1062,17 +1064,19 @@ impl Store {
     ) -> Result<Option<WorkItem>, StoreError> {
         let conn = self.conn().lock().unwrap();
         let sql = format!(
-            "UPDATE db_work_queue
+            "UPDATE db_work_queue AS q
                 SET state = '{claimed}', claimed_by = ?2, claimed_by_uid = ?3, claim_expires = ?4,
                     target_agent = ?2, target_agent_uid = ?3, target_group = '',
                     attempts = attempts + 1,
                     max_attempts = MAX(max_attempts, attempts + 1),
                     expired_holder = '', expired_holder_uid = '', updated_at = ?5
-              WHERE id = ?1 AND state IN ('{open}', '{held}')
+              WHERE q.id = ?1 AND q.state IN ('{open}', '{held}')
+                AND {hold}
               RETURNING {COLS}",
             claimed = work_state::CLAIMED,
             open = work_state::OPEN,
             held = work_state::HELD,
+            hold = super::work_factory_stages::hold_exclusion_sql("q"),
         );
         Ok(conn
             .query_row(&sql, params![work_id, agent, uid, now_ms + lease_ms, now_ms], row_to_item)
@@ -1396,9 +1400,11 @@ fn claim_expired_locked(
             AND ((q.expired_holder_uid <> '' AND q.expired_holder_uid = ?5)
                  OR ((q.expired_holder_uid = '' OR ?5 = '') AND q.expired_holder <> '' AND q.expired_holder = ?1))
             AND (?7 = '' OR q.kind = ?7)
+            AND {hold}
             AND NOT {waits}
           RETURNING {COLS}",
         claimed = work_state::CLAIMED,
+        hold = super::work_factory_stages::hold_exclusion_sql("q"),
         waits = WAITS_ON_UNFINISHED,
     );
     let expires = now_ms + lease_ms;

@@ -1,0 +1,262 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use serde_json::{json, Value};
+
+use super::*;
+use crate::backend::storage::work_board::BoardTask;
+use crate::backend::storage::work_card_prs::WorkCardPr;
+use crate::backend::storage::work_factory_gates::{mark_state, NewMark};
+use crate::backend::storage::work_queue::{ClaimFilter, WorkItem};
+
+const NOW: i64 = 1_800_000_000_000;
+
+fn store() -> (Store, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+    (s, dir)
+}
+
+fn me() -> (&'static str, &'static str) {
+    ("uid-a", "agent-a")
+}
+
+fn filter() -> ClaimFilter {
+    ClaimFilter { agent_id: "agent-a".into(), agent_uid: "uid-a".into(), ..ClaimFilter::default() }
+}
+
+fn add(s: &Store, id: &str, kind: &str) {
+    s.work_queue_enqueue(&WorkItem {
+        id: id.into(),
+        title: format!("task {id}"),
+        payload: "do it".into(),
+        kind: kind.into(),
+        target_agent: String::new(),
+        target_group: String::new(),
+        priority: 0,
+        state: String::new(),
+        claimed_by: String::new(),
+        target_agent_uid: String::new(),
+        claimed_by_uid: String::new(),
+        claim_expires: None,
+        attempts: 0,
+        max_attempts: 3,
+        created_by: "tester".into(),
+        created_by_uid: String::new(),
+        created_at: 1,
+        updated_at: 1,
+        not_before: None,
+        result: String::new(),
+    })
+    .unwrap();
+    s.work_card_ensure(id, 1).unwrap();
+}
+
+fn board(s: &Store) -> Board {
+    s.work_board_resolve(None, NOW).unwrap()
+}
+
+fn finish(s: &Store, id: &str) {
+    let (item, _) = s.work_claim_one(id, &filter(), NOW, LEASE_MS).unwrap().unwrap();
+    s.work_submit(&item.id, "agent-a", "uid-a", item.attempts, "done", NOW).unwrap().unwrap();
+    s.work_accept(&item.id, NOW).unwrap().unwrap();
+}
+
+fn advance(s: &Store, task: &str) -> Result<Value, String> {
+    super::advance(s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "task": task }), NOW)
+}
+
+fn mark(s: &Store, id: &str, gate: &str, state: &str, quote: bool) {
+    let b = board(s);
+    s.factory_gate_mark(
+        &NewMark {
+            board: b.id,
+            gate: gate.into(),
+            work_id: id.into(),
+            state: state.into(),
+            by: "agent-a".into(),
+            quote_person: if quote { "person".into() } else { String::new() },
+            quote_text: if quote { "ship it".into() } else { String::new() },
+            quote_at: if quote { Some(NOW / 1000) } else { None },
+            ..NewMark::default()
+        },
+        NOW,
+    )
+    .unwrap();
+}
+
+fn cand(id: &str, qualifier: &str, area: &str, state: &str, held: i64) -> SeatCandidate {
+    SeatCandidate { id: id.into(), uid: format!("uid-{id}"), qualifier: qualifier.into(), area: area.into(), held, state: state.into() }
+}
+
+#[test]
+fn pick_free_names_why_no_agent_of_the_seat_is_idle() {
+    let idle = cand("a", "builder", "", "idle", 0);
+    assert_eq!(pick_free("builder", &[idle]).unwrap().id, "a");
+    assert_eq!(pick_free("builder", &[cand("a", "", "builder", "idle", 0)]).unwrap().id, "a");
+    assert_eq!(pick_free("", &[cand("a", "builder", "", "idle", 0)]).unwrap_err(), "none seated");
+    assert_eq!(pick_free("builder", &[cand("a", "reviewer", "", "idle", 0)]).unwrap_err(), "none seated");
+    assert_eq!(pick_free("builder", &[cand("a", "builder", "", "limited", 0)]).unwrap_err(), "all limited");
+    assert_eq!(pick_free("builder", &[cand("a", "builder", "", "signed_out", 0)]).unwrap_err(), "all limited");
+    assert_eq!(pick_free("builder", &[cand("a", "builder", "", "working", 0)]).unwrap_err(), "all busy");
+    assert_eq!(pick_free("builder", &[cand("a", "builder", "", "idle", 2)]).unwrap_err(), "all busy");
+}
+
+#[test]
+fn a_computed_gate_blocks_when_the_task_is_one_the_counts_would_count() {
+    let rules = super::super::factory_gates::rules_of(&super::super::kanban_counts::graph_for_board(&Board::default()));
+    let task = BoardTask {
+        item: WorkItem {
+            id: "t".into(),
+            title: "t".into(),
+            payload: String::new(),
+            kind: "build".into(),
+            target_agent: String::new(),
+            target_group: String::new(),
+            priority: 0,
+            state: work_state::REVIEW.into(),
+            claimed_by: String::new(),
+            target_agent_uid: String::new(),
+            claimed_by_uid: String::new(),
+            claim_expires: None,
+            attempts: 1,
+            max_attempts: 3,
+            created_by: "tester".into(),
+            created_by_uid: String::new(),
+            created_at: 1,
+            updated_at: 1,
+            not_before: None,
+            result: String::new(),
+        },
+        card: crate::backend::storage::work_board::WorkCard {
+            prs: vec![WorkCardPr { state: "open".into(), waits_on: "queue".into(), ..WorkCardPr::default() }],
+            ..crate::backend::storage::work_board::WorkCard::default()
+        },
+    };
+    let block = blocking(&task, &rules, &[]).unwrap();
+    assert_eq!((block.id.as_str(), block.how, block.who), ("merge-queue", "waiting", "the app computes it"));
+}
+
+#[test]
+fn advance_names_a_failing_gate_and_a_waiting_one_and_does_not_release() {
+    let (s, _d) = store();
+    add(&s, "failed", "build");
+    finish(&s, "failed");
+    mark(&s, "failed", "look-check", mark_state::FAILED, false);
+    let err = advance(&s, "failed").unwrap_err();
+    assert!(err.contains("look-check") && err.contains("failing") && err.contains("an agent that can see the board"), "{err}");
+    assert_eq!(s.work_queue_get("failed").unwrap().unwrap().state, work_state::DONE);
+
+    add(&s, "waiting", "build");
+    finish(&s, "waiting");
+    let err = advance(&s, "waiting").unwrap_err();
+    assert!(err.contains("look-check") && err.contains("waiting"), "{err}");
+
+    add(&s, "clear", "build");
+    finish(&s, "clear");
+    mark(&s, "clear", "look-check", mark_state::PASSED, false);
+    mark(&s, "clear", "operator-word", mark_state::PASSED, true);
+    let err = advance(&s, "clear").unwrap_err();
+    assert!(err.contains("does not release"), "{err}");
+    assert!(!err.contains("look-check"), "{err}");
+}
+
+#[test]
+fn an_enforced_limit_refuses_and_an_advisory_one_does_not() {
+    let (s, _d) = store();
+    add(&s, "sitting", "spec");
+    s.work_start_for("sitting", "other", "", NOW, LEASE_MS).unwrap().unwrap();
+    let low = wip(&s, me(), &json!({ "stage": "research", "limit": 0, "enforce": true }), NOW).unwrap_err();
+    assert!(low.contains("below the 1"), "{low}");
+
+    wip(&s, me(), &json!({ "stage": "research", "limit": 1, "enforce": true }), NOW).unwrap();
+    add(&s, "mover", "spec");
+    let refused = advance(&s, "mover").unwrap_err();
+    assert!(refused.contains("research") && refused.contains("limit of 1"), "{refused}");
+    assert_eq!(s.work_queue_get("mover").unwrap().unwrap().state, work_state::OPEN);
+
+    wip(&s, me(), &json!({ "stage": "research", "limit": 1, "enforce": false }), NOW).unwrap();
+    let moved = advance(&s, "mover").unwrap();
+    assert_eq!(moved["to"], "research");
+    assert_eq!(moved["by"], "agent-a");
+    let row = s.work_queue_get("mover").unwrap().unwrap();
+    assert_eq!(row.claimed_by, "agent-a");
+    let ev = s.work_events("mover", 10).unwrap();
+    let line = ev.iter().find(|e| e.kind == "factory_advance").unwrap();
+    assert_eq!((line.actor.as_str(), line.actor_kind.as_str()), ("agent-a", "agent"));
+}
+
+#[test]
+fn held_stage_skips_the_claim_and_records_the_caller() {
+    let (s, _d) = store();
+    add(&s, "spec", "spec");
+    finish(&s, "spec");
+    add(&s, "back", "build");
+    add(&s, "ready", "build");
+    assert!(s.work_deps_set("ready", &["spec".into()]).unwrap().is_none());
+    let held = hold_stage(&s, me(), &json!({ "stage": "backlog", "reason": "freeze" }), NOW).unwrap();
+    assert_eq!(held["by"], "agent-a");
+    let b = board(&s);
+    let ev = s.work_board_events(&b.id, 5).unwrap();
+    assert_eq!((ev[0].kind.as_str(), ev[0].actor.as_str(), ev[0].actor_kind.as_str()), ("factory_hold", "agent-a", "agent"));
+
+    let took = s.work_queue_claim(&filter(), NOW, LEASE_MS).unwrap().unwrap();
+    assert_eq!(took.id, "ready");
+    assert!(s.work_queue_claim(&filter(), NOW, LEASE_MS).unwrap().is_none(), "the backlog task stays while the stage is held");
+
+    release_stage(&s, me(), &json!({ "stage": "backlog" }), NOW).unwrap();
+    let next = s.work_queue_claim(&filter(), NOW, LEASE_MS).unwrap().unwrap();
+    assert_eq!(next.id, "back");
+    let missing = hold_stage(&s, me(), &json!({ "stage": "nope", "reason": "x" }), NOW).unwrap_err();
+    assert!(missing.contains("no stage"), "{missing}");
+}
+
+#[test]
+fn assign_next_starts_an_idle_agent_of_the_seat_and_says_why_otherwise() {
+    let (s, _d) = store();
+    let b = board(&s);
+    s.factory_stage_put_seat(&b.id, "backlog", "builder", "agent-a", NOW).unwrap();
+    add(&s, "job", "build");
+    let none = assign_next(&s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "stage": "backlog" }), &[], NOW).unwrap();
+    assert_eq!(none["why"], "none seated");
+    assert_eq!(s.work_queue_get("job").unwrap().unwrap().state, work_state::OPEN);
+
+    let busy = assign_next(
+        &s,
+        &|b| super::super::kanban_counts::graph_for_board(b),
+        me(),
+        &json!({ "stage": "backlog" }),
+        &[cand("bee", "builder", "", "working", 0)],
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(busy["why"], "all busy");
+
+    s.work_assign("job", "outsider", "", NOW).unwrap();
+    let aimed = assign_next(
+        &s,
+        &|b| super::super::kanban_counts::graph_for_board(b),
+        me(),
+        &json!({ "stage": "backlog" }),
+        &[cand("bee", "builder", "", "idle", 0)],
+        NOW,
+    )
+    .unwrap_err();
+    assert!(aimed.contains("aimed at another agent"), "{aimed}");
+
+    s.work_assign("job", "", "", NOW).unwrap();
+    let started = assign_next(
+        &s,
+        &|b| super::super::kanban_counts::graph_for_board(b),
+        me(),
+        &json!({ "stage": "backlog" }),
+        &[cand("first", "builder", "", "idle", 0), cand("second", "builder", "", "idle", 0)],
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(started["agent"], "first");
+    assert_eq!(started["by"], "agent-a");
+    assert_eq!(s.work_queue_get("job").unwrap().unwrap().claimed_by, "first");
+    let line = s.work_events("job", 10).unwrap().into_iter().find(|e| e.kind == "factory_assign").unwrap();
+    assert_eq!(line.actor, "agent-a");
+}

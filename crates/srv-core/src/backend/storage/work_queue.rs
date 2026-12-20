@@ -340,6 +340,8 @@ impl Store {
                             OR NOT EXISTS (SELECT 1 FROM db_work_events e
                                             WHERE e.work_id = q.id AND e.actor = ?1 AND e.kind = '{handed_back}'))
                        {quota}
+                       -- A stage hold skips every task sitting in that stage (Factory operate).
+                       AND {hold}
                        -- Several boards: not an archived board, nor one whose
                        -- agent list leaves this claimer out; and only the
                        -- board the claim names, when it names one.
@@ -367,6 +369,7 @@ impl Store {
             quota = quota,
             visible = super::work_boards::card_visible_to_agent("?1", "?5"),
             board = board_mark,
+            hold = super::work_factory_stages::hold_exclusion_sql("q"),
             waits = super::work_deps::WAITS_ON_UNFINISHED,
             cols = COLS,
         )
