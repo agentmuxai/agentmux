@@ -405,15 +405,25 @@ pub enum Inbound {
 /// A quote's status for this envelope (draft 8.4): the check needs the instance's key only where this machine has a record
 /// tying that instance to the person, and the instance must be the one the envelope says it came from.
 fn check_quote_of(quote: &serde_json::Value, env: &Envelope, expect: &Expect<'_>) -> Quoted {
+    let person = serde_json::from_value::<jekt_core::quote::Quote>(quote.clone()).ok().map(|q| q.person);
+    let key = person.and_then(|person| {
+        expect
+            .quote_tie
+            .filter(|tie| keys::instance_id(&tie.key) == env.from.instance && tie.person.is_none_or(|p| p == person))
+            .and_then(|tie| VerifyingKey::from_bytes(&tie.key).ok())
+    });
+    check_quote_with(quote, key.as_ref(), &env.id, &env.to.agent, expect.now)
+}
+
+/// What a quote comes to for the message `msg_id` to `to_agent`, checked against `key` (the key of the install that signed it, when
+/// this machine ties that install to the person). The check an envelope's quote gets, and the one a message made on this machine
+/// gets for its own quote (`jekt_local`).
+pub fn check_quote_with(quote: &serde_json::Value, key: Option<&VerifyingKey>, msg_id: &str, to_agent: &str, now: i64) -> Quoted {
     use jekt_core::quote::{check_quote, hash8, Quote, QuoteContext, QuoteStatus};
     let invalid = || Quoted { status: QuoteStatus::Invalid.as_str(), typed: None, raw: None };
     let Ok(parsed) = serde_json::from_value::<Quote>(quote.clone()) else { return invalid() };
-    let key = expect
-        .quote_tie
-        .filter(|tie| keys::instance_id(&tie.key) == env.from.instance && tie.person.is_none_or(|p| p == parsed.person))
-        .and_then(|tie| VerifyingKey::from_bytes(&tie.key).ok());
-    let ctx = QuoteContext { msg_id: &env.id, to_agent: &env.to.agent, now: expect.now, skew_secs: agentmux_common::jekt_windows::QUOTE_SKEW_SECS };
-    let status = check_quote(quote, key.as_ref(), &ctx);
+    let ctx = QuoteContext { msg_id, to_agent, now, skew_secs: agentmux_common::jekt_windows::QUOTE_SKEW_SECS };
+    let status = check_quote(quote, key, &ctx);
     if status == QuoteStatus::Invalid {
         return invalid();
     }

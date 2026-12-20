@@ -52,6 +52,47 @@ pub(super) fn settle_terms(auth_via: super::auth::ReactiveAuthVia, req: &mut Inj
     }
 }
 
+/// What a message made here carries to its receiver (`backend::jekt_local`): the person's words it quotes and the chain it acts on,
+/// signed with this install's key and checked as an envelope's are, so a receiver on this machine sees `QUOTE=` and `CHAIN=` as a
+/// receiver on another machine does. A message to another machine is made over again for it (`lan_v2`, `jekt_body`) from the same
+/// terms. `Err` is the answer to send back: a message that asks for a sensitive action is never sent as plain words.
+pub(super) fn attach_attested(auth_via: super::auth::ReactiveAuthVia, req: &mut InjectionRequest) -> Option<serde_json::Value> {
+    if !req.source_agent.as_deref().is_some_and(|s| !s.is_empty() && s != "cron") || !made_here(auth_via, req) {
+        return None;
+    }
+    let terms = Terms::of(req);
+    if terms.quote_of.is_none() && terms.act_on.is_none() && terms.action.is_none() {
+        return None;
+    }
+    let msgid = match req.request_id.as_deref() {
+        Some(id) if !id.is_empty() => id.to_string(),
+        _ => {
+            let id = uuid::Uuid::new_v4().to_string();
+            req.request_id = Some(id.clone());
+            id
+        }
+    };
+    let seed = crate::backend::storage::wan_identity::global()
+        .and_then(|w| w.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok())
+        .map(|instance| instance.private_key);
+    match crate::backend::jekt_local::delivery_for(req, &msgid, seed.as_ref().map(|s| s.as_slice()), agentmux_common::time::now_secs()) {
+        Ok(Some(delivery)) => {
+            req.v2 = Some(delivery);
+            None
+        }
+        Ok(None) => None,
+        Err(why) => {
+            tracing::info!(target = %req.target_agent, "reactive inject: refusing a message whose quote or chain cannot be attested");
+            Some(serde_json::json!({
+                "success": false,
+                "refused": true,
+                "error": format!("Not sent: {why}."),
+                "request_id": msgid,
+            }))
+        }
+    }
+}
+
 /// Whether `req` asks a question that needs an answer: such a message may be sent in reply to one that wanted no reply (draft 7.3 item 1).
 pub(super) fn needs_an_answer(req: &InjectionRequest) -> bool {
     req.terms.as_deref().and_then(|t| t.kind.as_deref()) == Some("question") && req.reply.as_deref() == Some("required")
