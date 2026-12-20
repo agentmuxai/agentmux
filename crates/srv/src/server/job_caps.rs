@@ -169,7 +169,7 @@ pub(crate) fn apply_rules(
         if !origin.from_host {
             return Err(refuse(
                 StatusCode::FORBIDDEN,
-                json!({ "error": format!("{why}. The operator confirms each such job: ask the operator to create it from the Jobs tab") }),
+                json!({ "error": format!("{why}. The operator confirms each such trigger: ask the operator to create it from the drone's When to run editor") }),
             ));
         }
         if !origin.confirm_no_cost {
