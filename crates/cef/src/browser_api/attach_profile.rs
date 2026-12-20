@@ -26,6 +26,8 @@ const SAMPLE_INTERVAL_US: u64 = 1_000;
 const TOP: usize = 20;
 /// The longest a function or file name is kept.
 const NAME_MAX: usize = 60;
+/// What a stop that returned no profile reduces.
+static NO_PROFILE: Value = Value::Null;
 /// The call-tree nodes the raw profile keeps that spent time themselves, before their callers are added.
 const RAW_NODES: usize = 4_000;
 
@@ -75,10 +77,10 @@ async fn run(state: &Arc<AppState>, req: &AttachProfileReq) -> Result<Value, Str
             if req.op == "abort" {
                 return Ok(json!({ "aborted": true }));
             }
-            let profile = profile.get("profile").unwrap_or(&Value::Null);
-            let mut answer = reduce(profile, TOP);
+            let inner = profile.get("profile").unwrap_or(&NO_PROFILE);
+            let mut answer = reduce(inner, TOP);
             // The fuller call tree, names only. srv writes it to a file in the attach's own folder and answers the path instead.
-            answer["raw"] = raw_tree(profile, RAW_NODES);
+            answer["raw"] = raw_tree(inner, RAW_NODES);
             Ok(answer)
         }
         other => Err(format!("profile: no such op {other:?}")),
