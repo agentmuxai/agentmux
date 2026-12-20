@@ -262,6 +262,7 @@ describe("the Drone pane's sections", () => {
         model.showCanvas();
         model.setPayloadSchema({
             by_hand: [{ path: "*", kind: "text", clean: false, note: "" }],
+            triggers: [{ trigger_id: "j-task", trigger_name: "File the report", kind: "cron", trigger: "timer", fields: [{ path: "*", kind: "text", clean: false, note: "" }] }],
             jobs: [{ job_id: "j-task", job_name: "File the report", trigger: "timer", fields: [{ path: "*", kind: "text", clean: false, note: "" }] }],
         });
         hostApply = (patch) => void h.setMeta(patch);

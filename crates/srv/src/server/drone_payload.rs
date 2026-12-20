@@ -53,7 +53,11 @@ pub struct PayloadSchemaResp {
     pub by_hand: Vec<PayloadField>,
 }
 
-fn trigger_payload(trigger: &DroneTrigger) -> TriggerPayload {
+pub(crate) fn fields_from_triggers(triggers: &[DroneTrigger]) -> Vec<PayloadField> {
+    triggers.iter().flat_map(|t| trigger_payload(t).fields).collect()
+}
+
+pub(crate) fn trigger_payload(trigger: &DroneTrigger) -> TriggerPayload {
     let source = trigger.event_source().map(str::to_string);
     let filter: Map<String, Value> = trigger.filter.clone();
     TriggerPayload {

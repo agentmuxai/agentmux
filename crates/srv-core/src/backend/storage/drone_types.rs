@@ -182,8 +182,10 @@ impl Default for DroneViewport {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct DroneTrigger {
     /// Stable and globally unique: a migrated job keeps its job id as the trigger id.
+    #[serde(default)]
     pub id: String,
     /// Defaults to the drone's name and kind; editable.
+    #[serde(default)]
     pub name: String,
     #[serde(default = "trigger_yes")]
     pub enabled: bool,
@@ -356,6 +358,8 @@ impl DroneTrigger {
         if self.name.trim().is_empty() || self.name.chars().count() > 200 {
             return Err("trigger: name is required, at most 200 characters".to_string());
         }
+        // A kind we don't know is refused here, not silently read as By hand by to_job_definition.
+        self.trigger().map_err(at)?;
         let def = self.to_job_definition(drone_id);
         def.validate(Check { fresh, now_ms }).map_err(at)
     }

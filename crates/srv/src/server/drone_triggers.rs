@@ -41,6 +41,22 @@ pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &
     };
     let now = now_ms();
     let fresh_drone = existing.is_none();
+    // Authorship defaults come from who is saving, never from nothing: an agent is its slug and uid; the operator has
+    // neither (a person-made drone/trigger has no owner).
+    let actor_raw = saved_by.strip_prefix("agent:").unwrap_or(saved_by.trim());
+    let actor_is_agent = saved_by.starts_with("agent:")
+        || (!actor_raw.is_empty() && !actor_raw.eq_ignore_ascii_case("operator") && !actor_raw.eq_ignore_ascii_case("scheduler"));
+    let actor_slug = if actor_is_agent && !actor_raw.is_empty() { actor_raw.to_string() } else { String::new() };
+    let actor_uid = if actor_slug.is_empty() {
+        String::new()
+    } else {
+        state
+            .mstore
+            .agent_def_list()
+            .ok()
+            .and_then(|defs| defs.into_iter().find(|d| d.slug.eq_ignore_ascii_case(&actor_slug)).map(|d| d.id))
+            .unwrap_or_default()
+    };
     let mut used_by_other: HashSet<String> = HashSet::new();
     if let Ok(drones) = state.id_store.drone_list() {
         for d in drones {
@@ -77,7 +93,13 @@ pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &
             }
         }
         if t.created_by.trim().is_empty() {
-            t.created_by = saved_by.to_string();
+            t.created_by = if actor_slug.is_empty() { saved_by.trim().to_string() } else { actor_slug.clone() };
+        }
+        if t.created_by_uid.trim().is_empty() && !actor_uid.is_empty() {
+            t.created_by_uid = actor_uid.clone();
+        }
+        if t.owner.trim().is_empty() && !actor_uid.is_empty() {
+            t.owner = actor_uid.clone();
         }
         if t.last_written_by.trim().is_empty() {
             t.last_written_by = saved_by.to_string();
@@ -207,7 +229,6 @@ pub(crate) fn sync(state: &AppState, drone: &DroneDefinition) -> Result<(), Stri
     for t in drone.triggers() {
         let found = existing.iter().find(|j| j.id == t.id);
         let job = t.to_cron_job(&drone.id, found, now);
-        let mut touched = found.is_none();
         match found {
             Some(prev) => {
                 if prev.name != job.name
@@ -233,7 +254,6 @@ pub(crate) fn sync(state: &AppState, drone: &DroneDefinition) -> Result<(), Stri
                 {
                     store.cron_update_definition(&job).map_err(|e| format!("drone triggers: {e}"))?;
                     changed = true;
-                    touched = true;
                 }
             }
             None => {
@@ -241,10 +261,10 @@ pub(crate) fn sync(state: &AppState, drone: &DroneDefinition) -> Result<(), Stri
                 changed = true;
             }
         }
+        // Always (re)register the timer for an enabled trigger: an edit can change the schedule without touching the
+        // saved definition, and schedule_job replaces any existing handle. A disabled trigger's timer is cancelled.
         if job.enabled {
-            if touched || !state.cron_scheduler.is_scheduled(&job.id) {
-                state.cron_scheduler.schedule_job(&job);
-            }
+            state.cron_scheduler.schedule_job(&job);
         } else {
             state.cron_scheduler.cancel_job(&job.id);
         }

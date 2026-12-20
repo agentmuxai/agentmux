@@ -198,6 +198,45 @@ fn message_one_step(target: &str, prompt: &str) -> DroneGraph {
     }
 }
 
+fn write_canonical(v: &Value, out: &mut String) {
+    match v {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            out.push('{');
+            for (i, k) in keys.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&serde_json::to_string(k).unwrap_or_default());
+                out.push(':');
+                write_canonical(&map[k], out);
+            }
+            out.push('}');
+        }
+        Value::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_canonical(item, out);
+            }
+            out.push(']');
+        }
+        other => out.push_str(&other.to_string()),
+    }
+}
+
+/// The same hash `drone::versions::graph_hash` gives a graph (canonical JSON, SHA-256 hex).
+fn graph_hash(graph: &crate::backend::storage::drone_types::DroneGraph) -> String {
+    use sha2::Digest;
+    let value = serde_json::to_value(graph).unwrap_or(Value::Null);
+    let mut canonical = String::new();
+    write_canonical(&value, &mut canonical);
+    hex::encode(sha2::Sha256::digest(canonical.as_bytes()))
+}
+
 fn alias(conn: &Connection, old_job_id: &str, trigger_id: &str, drone_id: &str, now_ms: i64) -> Result<(), String> {
     conn.execute(
         "INSERT INTO db_drone_trigger_aliases (old_job_id, trigger_id, drone_id, created_at)
@@ -274,6 +313,23 @@ fn migrate(shared: &std::path::Path, _channel_store: Option<&std::path::Path>) -
                     updated_at: now_ms,
                 };
                 store.drone_upsert(&drone).map_err(|e| format!("drone_triggers: one-step drone: {e}"))?;
+                // A first saved version, like any save through upsert_drone_as makes, so the new one-step drone is
+                // editable and pinnable in the builder.
+                {
+                    let triggers_json = serde_json::to_string(drone.triggers()).unwrap_or_else(|_| "[]".to_string());
+                    let graph_json = serde_json::to_string(&drone.graph).unwrap_or_else(|_| "{}".to_string());
+                    let hash = graph_hash(&drone.graph);
+                    store
+                        .conn()
+                        .lock()
+                        .unwrap()
+                        .execute(
+                            "INSERT OR IGNORE INTO db_drone_versions (drone_id, version, graph, hash, triggers, saved_at, saved_by)
+                             VALUES (?1, 1, ?2, ?3, ?4, ?5, 'migration')",
+                            rusqlite::params![new_id, graph_json, hash, triggers_json, now_ms],
+                        )
+                        .map_err(|e| format!("drone_triggers: one-step version: {e}"))?;
+                }
                 // Keep the old job's agent ownership on the one-step drone (person-made jobs stay person-made).
                 let slug = job.created_by.trim().to_ascii_lowercase();
                 if !job.created_by_uid.trim().is_empty() && !slug.is_empty() && slug != "operator" && slug != "scheduler" {

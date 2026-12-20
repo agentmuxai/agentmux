@@ -110,6 +110,13 @@ fn jobs_move_into_drone_triggers_and_one_step_drones_with_nothing_lost() {
                 .query_row("SELECT agent, kind FROM db_drone_access WHERE drone_id = ?1", [&drone_id], |r| Ok((r.get(0)?, r.get(1)?)))
                 .unwrap();
             assert_eq!((agent.as_str(), access_kind.as_str()), ("sevi", "owner"), "the old job's agent owns its one-step drone");
+            let version: (i64, String) = store
+                .conn()
+                .lock()
+                .unwrap()
+                .query_row("SELECT version, saved_by FROM db_drone_versions WHERE drone_id = ?1", [&drone_id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap();
+            assert_eq!((version.0, version.1.as_str()), (1, "migration"), "the one-step drone has its first saved version");
             // The old job id is the trigger id.
             assert_eq!(row.id, id);
         }

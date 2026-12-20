@@ -199,6 +199,8 @@ pub struct CronScheduler {
     runs: std::sync::OnceLock<Arc<RunLedger>>,
     /// Runs the `task` and `spawn` actions ([`ActionRunner`]).
     actions: std::sync::OnceLock<ActionRunner>,
+    /// Mirrors a scheduler self-disable (max_fires, max_age_secs, once) into the drone trigger that owns the row.
+    trigger_sync: std::sync::OnceLock<Arc<dyn Fn(&str, bool, &str) + Send + Sync>>,
     /// Jobs this scheduler disabled for their age bound (`max_age_secs`),
     /// not paused: their pending fire may still be delivered within that
     /// bound (`deliver_pending`). Cleared when the job is paused, deleted or
@@ -226,6 +228,7 @@ impl CronScheduler {
             presence: std::sync::OnceLock::new(),
             runs: std::sync::OnceLock::new(),
             actions: std::sync::OnceLock::new(),
+            trigger_sync: std::sync::OnceLock::new(),
             aged_out: Mutex::default(),
         })
     }
@@ -250,6 +253,12 @@ impl CronScheduler {
     /// The run ledger, once installed.
     pub fn runs(&self) -> Option<&Arc<RunLedger>> {
         self.runs.get()
+    }
+
+    /// Record a trigger's operational enabled state when the scheduler disables its own row (max_fires reached,
+    /// max_age_secs reached, once fired). Once; a second install is ignored.
+    pub fn install_trigger_sync(&self, cb: Arc<dyn Fn(&str, bool, &str) + Send + Sync>) {
+        let _ = self.trigger_sync.set(cb);
     }
 
     fn publish_changed(&self) {
@@ -458,6 +467,9 @@ impl CronScheduler {
         }
         if let Some(store) = &self.jobs_store {
             let _ = store.cron_set_enabled(job_id, false);
+        }
+        if let Some(cb) = self.trigger_sync.get() {
+            cb(job_id, false, reason);
         }
         self.handles.lock().unwrap().remove(job_id);
         self.publish_changed();

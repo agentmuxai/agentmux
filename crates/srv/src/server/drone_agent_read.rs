@@ -116,10 +116,18 @@ pub(super) fn validate(state: &AppState, body: &Value) -> Result<Value, String> 
         (None, Some(d)) => (d.graph.clone(), Some(d.id.clone())),
         (None, None) => return Err("INVALID_ARG: validate needs `graph` (a whole graph) or `drone_id` (the stored one)".to_string()),
     };
-    let fields = match (trigger_fields_of(body)?, &own_id) {
-        (Some(f), _) => f,
-        (None, Some(id)) => payload_fields(state, id),
-        (None, None) => by_hand_fields(),
+    let body_triggers = match body.get("triggers").filter(|v| !v.is_null()) {
+        Some(v) => Some(
+            serde_json::from_value::<Vec<crate::drone::types::DroneTrigger>>(v.clone())
+                .map_err(|e| format!("INVALID_ARG: triggers: {e}"))?,
+        ),
+        None => None,
+    };
+    let fields = match (trigger_fields_of(body)?, body_triggers.filter(|l| !l.is_empty()), &own_id) {
+        (Some(f), _, _) => f,
+        (None, Some(list), _) => crate::server::drone_payload::fields_from_triggers(&list),
+        (None, None, Some(id)) => payload_fields(state, id),
+        (None, None, None) => by_hand_fields(),
     };
     let mut answer = check_graph(state, &graph, &fields, own_id.as_deref()).to_json();
     answer["nodes"] = json!(graph.nodes.len());
