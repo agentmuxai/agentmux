@@ -29,7 +29,7 @@ fn refuse_other_kinds(args: &serde_json::Map<String, Value>, kind: &str, others:
             "Schedule create with {kind} doesn't take {}: {} to {}",
             given.join(", "),
             if given.len() == 1 { "it belongs" } else { "they belong" },
-            if kind == "cron" { "a loop (every)" } else { "a cron job (cron)" }
+            if kind == "cron" { "a loop (every)" } else { "a trigger on a cron schedule (cron)" }
         );
     }
     Ok(())
@@ -57,7 +57,7 @@ pub(super) fn route(arguments: &Value) -> Result<(&'static str, Value)> {
                 .filter(|k| args.contains_key(*k))
                 .collect();
             if !refused.is_empty() {
-                anyhow::bail!("Schedule create with drone_id doesn't take {}: a drone job takes name, cron or event, tz and policy", refused.join(", "));
+                anyhow::bail!("Schedule create with drone_id doesn't take {}: a drone trigger takes name, cron or event, tz and policy", refused.join(", "));
             }
             if args.contains_key("cron") == args.contains_key("event") {
                 anyhow::bail!("Schedule create with drone_id needs exactly one of cron (a schedule) or event (what starts it: {{source, filter}})");
@@ -77,7 +77,7 @@ pub(super) fn route(arguments: &Value) -> Result<(&'static str, Value)> {
                 "Loop"
             }
             _ => anyhow::bail!(
-                "Schedule create needs exactly one of cron (a persistent job on a cron schedule, UTC unless tz says otherwise) or every \
+                "Schedule create needs exactly one of cron (a persistent trigger on a cron schedule, UTC unless tz says otherwise) or every \
                  (a loop for as long as this session lasts)"
             ),
         },
@@ -94,7 +94,7 @@ pub(super) fn route(arguments: &Value) -> Result<(&'static str, Value)> {
         "delete" => "CronDelete",
         // A loop writes no runs (jobs spec §3.2): it belongs to one session.
         "history" | "run_now" if is_loop_id(&id) => {
-            anyhow::bail!("Schedule: a loop keeps no run history and can't be run now; only a cron job can")
+            anyhow::bail!("Schedule: a loop keeps no run history and can't be run now; only a trigger can")
         }
         "history" => "CronHistory",
         "run_now" => "CronRunNow",
@@ -118,7 +118,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                         .await
                         .unwrap_or_else(|e| format!("unavailable: {e:#}"));
                     let loops = loops::call("LoopList", &args, cx).await?;
-                    Ok(format!("cron jobs:\n{jobs}\n\nloops (this session):\n{loops}"))
+                    Ok(format!("drone triggers:\n{jobs}\n\nloops (this session):\n{loops}"))
                 }
                 "Loop" | "LoopStop" => loops::call(tool, &args, cx).await,
                 _ => cron::call(tool, &args, cx).await,
@@ -151,7 +151,7 @@ mod tests {
     #[test]
     fn a_parameter_of_the_other_kind_is_refused() {
         let e = route(&json!({ "action": "create", "every": "5m", "prompt": "p", "max_fires": 3 })).unwrap_err().to_string();
-        assert_eq!(e, "Schedule create with every doesn't take max_fires: it belongs to a cron job (cron)");
+        assert_eq!(e, "Schedule create with every doesn't take max_fires: it belongs to a trigger on a cron schedule (cron)");
         let e = route(&json!({ "action": "create", "cron": "* * * * *", "prompt": "p", "to": "a", "immediate": true, "max_iterations": 2 }))
             .unwrap_err()
             .to_string();
@@ -188,7 +188,7 @@ mod tests {
         assert_eq!((tool, args["run_id"].as_str()), ("CronReport", Some("r1")));
         for action in ["history", "run_now"] {
             let e = route(&json!({ "action": action, "id": "loop-2" })).unwrap_err().to_string();
-            assert!(e.contains("only a cron job"), "{action}: {e}");
+            assert!(e.contains("only a trigger"), "{action}: {e}");
         }
         let e = route(&json!({ "action": "create", "every": "5m", "prompt": "p", "catch_up": "latest" })).unwrap_err().to_string();
         assert!(e.contains("catch_up"), "{e}");
