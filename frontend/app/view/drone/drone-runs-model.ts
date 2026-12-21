@@ -20,6 +20,8 @@ import type { RunRow } from "@/types/rpc/RunRow";
 const POLL_MS = 15_000;
 const DEBOUNCE_MS = 200;
 const PAGE = 50;
+/** How many older pages one refresh may fetch to bridge a gap to the rows already loaded. */
+const BRIDGE_PAGES = 10;
 
 export interface RunsFilters {
     droneId: string;
@@ -167,8 +169,8 @@ export class DroneRunsModel {
                         const res = await RpcApi.RunsListCommand(TabRpcClient, this.requestFor());
                         // A filter change meanwhile supersedes this page: its rows are the old filter's.
                         if (gen === this.filterGen) {
-                            this.applyRefreshed(res);
-                            this.setError(null);
+                            await this.applyRefreshed(res, gen);
+                            if (gen === this.filterGen) this.setError(null);
                         }
                     } catch (e) {
                         if (gen === this.filterGen) this.setError(String(e));
@@ -180,21 +182,74 @@ export class DroneRunsModel {
         });
     }
 
-    /** A fresh first page over the rows already shown: pages loaded with Older runs stay under it. */
-    private applyRefreshed(res: Awaited<ReturnType<typeof RpcApi.RunsListCommand>>): void {
+    /**
+     * A fresh first page over the rows already shown: pages loaded with Older runs stay under it.
+     * If more than a page arrived since the last refresh, the fresh page may stop newer than every
+     * retained row: page with `before` until the boundary is reached, or reset to the fresh page if
+     * continuity cannot be established, so the loaded history never has a gap.
+     */
+    private async applyRefreshed(res: Awaited<ReturnType<typeof RpcApi.RunsListCommand>>, gen: number = this.filterGen): Promise<void> {
+        if (gen !== this.filterGen) return;
+        const previous = this.runs();
+        const freshIds = new Set(res.runs.map((r) => r.id));
+        const previousIds = new Set(previous.map((r) => r.id));
+        const retained = previous.filter((r) => !freshIds.has(r.id));
+        const oldestFresh = res.runs.at(-1)?.started_at_ms;
+        const newestRetained = retained.reduce((max, r) => Math.max(max, r.started_at_ms), -Infinity);
+        let rows = [...res.runs];
+        let hasMore = res.has_more;
+        let keepRetained = true;
+        // Overlap with a loaded row means the fresh page still reaches the loaded history. With no
+        // overlap and older rows retained, runs between the fresh page and the retained rows may be
+        // missing (more than a page arrived since the last refresh).
+        const reachesLoaded = res.runs.some((r) => previousIds.has(r.id));
+        if (rows.length > 0 && retained.length > 0 && res.has_more && !reachesLoaded && oldestFresh != null) {
+            const seen = new Set(freshIds);
+            let pageRes = res;
+            let reached = false;
+            for (let page = 0; page < BRIDGE_PAGES; page++) {
+                const last = rows.at(-1);
+                if (!last || !pageRes.has_more) break;
+                pageRes = await RpcApi.RunsListCommand(TabRpcClient, this.requestFor(last.started_at_ms));
+                if (gen !== this.filterGen) return;
+                for (const r of pageRes.runs) {
+                    if (!seen.has(r.id)) {
+                        seen.add(r.id);
+                        rows.push(r);
+                    }
+                }
+                if (pageRes.runs.length === 0) break;
+                const boundary = rows.at(-1)?.started_at_ms;
+                if (boundary != null && boundary <= newestRetained) {
+                    reached = true;
+                    break;
+                }
+            }
+            if (reached) {
+                hasMore = pageRes.has_more;
+            } else {
+                rows = [...res.runs];
+                hasMore = res.has_more;
+                keepRetained = false;
+            }
+        }
+        const oldest = rows.at(-1)?.started_at_ms;
+        const seenRows = new Set(rows.map((r) => r.id));
+        const kept =
+            keepRetained && oldest != null
+                ? retained.filter((r) => !seenRows.has(r.id) && r.started_at_ms <= oldest)
+                : [];
+        const merged = [...rows, ...kept];
         this.setNextRuns(res.next_runs);
         this.setPausedAll(res.paused_all);
         this.setDropped(res.dropped);
         this.setNowMs(res.now_ms);
-        this.setHasMore(res.has_more);
-        const fresh = new Set(res.runs.map((r) => r.id));
-        const oldest = res.runs.at(-1)?.started_at_ms;
-        const kept = oldest == null ? [] : this.runs().filter((r) => !fresh.has(r.id) && r.started_at_ms <= oldest);
-        this.setRuns([...res.runs, ...kept]);
-        this.onFailing?.(this.runs().filter((r) => r.failing).length);
+        this.setHasMore(hasMore);
+        this.setRuns(merged);
+        this.onFailing?.(merged.filter((r) => r.failing).length);
         const id = this.selectedId();
         if (id) {
-            const row = this.runs().find((r) => r.id === id);
+            const row = merged.find((r) => r.id === id);
             if (row) {
                 const prev = this.selectedRow();
                 this.setSelectedRow(row);
@@ -268,10 +323,11 @@ export class DroneRunsModel {
         let found = false;
         await this.enqueue(async () => {
             try {
-                let res = await RpcApi.RunsListCommand(TabRpcClient, { limit: 200 });
-                const nextRuns = res.next_runs;
-                let hit = res.runs.find((r) => r.id === value || r.job_id === value);
+                const first = await RpcApi.RunsListCommand(TabRpcClient, { limit: 200 });
+                const nextRuns = first.next_runs;
+                let hit = first.runs.find((r) => r.id === value || r.job_id === value);
                 // An older run sits deeper: page back until it is found or the history ends.
+                let res = first;
                 for (let page = 0; !hit && res.has_more && page < 9; page++) {
                     const last = res.runs.at(-1);
                     if (!last) break;
@@ -286,15 +342,17 @@ export class DroneRunsModel {
                     // keeping the wide page would strand other drones' runs under the filter at the next refresh.
                     const filtered = await RpcApi.RunsListCommand(TabRpcClient, { drone_id: droneId, limit: PAGE });
                     this.setRuns([]);
-                    this.applyRefreshed(filtered);
+                    await this.applyRefreshed(filtered);
                 } else {
-                    this.setNextRuns(nextRuns);
-                    this.setPausedAll(res.paused_all);
-                    this.setDropped(res.dropped);
-                    this.setNowMs(res.now_ms);
-                    this.setHasMore(res.has_more);
-                    this.setRuns(res.runs);
-                    this.onFailing?.(res.runs.filter((r) => r.failing).length);
+                    // The deeper pages only found the hit: the loaded history stays the newest page, so a
+                    // refresh merges over the newest rows and not over a much older page (with a gap).
+                    this.setNextRuns(first.next_runs);
+                    this.setPausedAll(first.paused_all);
+                    this.setDropped(first.dropped);
+                    this.setNowMs(first.now_ms);
+                    this.setHasMore(first.has_more);
+                    this.setRuns(first.runs);
+                    this.onFailing?.(first.runs.filter((r) => r.failing).length);
                 }
                 if (hit) this.select(hit);
                 found = hit != null;
