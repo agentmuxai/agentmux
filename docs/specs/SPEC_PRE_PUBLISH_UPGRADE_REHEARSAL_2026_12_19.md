@@ -102,8 +102,9 @@ very `dist-flat/` it uploads from** (the one it flattened itself, not a second c
 - The job gives the container or runner **only**: a hosts entry pointing those three names at the local server, and a CA made in the
   job and thrown away, added to that environment's trust store (Linux: the system bundle in the container; Windows and macOS runners:
   the machine store of the hosted runner; the program uses the platform's own verifier, so the system store is what to extend). The
-  server's certificate is for those three names. Nothing here touches a person's
-  machine or a testbed.
+  server's certificate is for those three names. The server answers on the job's own machine only, a disposable runner used for
+  one job: on macOS it listens on all of that machine's addresses (an ordinary user can take port 443 there only on the wildcard
+  address), which is no wider than the machine itself. Nothing here touches a person's machine or a testbed.
 - The program under test is the **previous release's published package**, fetched from the real release by its tag and checked
   against that release's own signed manifest before it is used (the harness's `real` mode already does this for the post-publish
   run).
