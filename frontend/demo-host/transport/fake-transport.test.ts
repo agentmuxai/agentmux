@@ -81,6 +81,26 @@ describe("the seeded answers", () => {
         expect(answerRpc("getfullconfig", "empty").data).toBeNull();
     });
 
+    it("tells the acme-web cart-total story with role names and demo.example PR numbers from 100 up", () => {
+        const board = answerRpc("kanban.list", "seed").data as {
+            tasks: Array<{ title: string; card: { pr_url: string; question: string } }>;
+            agents: Array<{ name: string }>;
+        };
+        expect(board.agents.map((a) => a.name)).toEqual(["web-frontend", "totals-service", "endpoint-tests", "readme-writer", "delivery-lead"]);
+        expect(board.tasks.some((t) => t.title.includes("Cart total in the header"))).toBe(true);
+        expect(board.tasks.filter((t) => t.card.pr_url)).toHaveLength(3);
+        for (const task of board.tasks.filter((t) => t.card.pr_url)) {
+            const match = /^https:\/\/demo\.example\/acme-web\/pull\/(\d+)$/.exec(task.card.pr_url);
+            expect(match, task.card.pr_url).not.toBeNull();
+            expect(Number(match![1])).toBeGreaterThanOrEqual(100);
+        }
+        const blocked = board.tasks.find((t) => t.card.question);
+        expect(blocked?.card.question).toContain("payment provider");
+        const file = answerRpc("readeditorfile", "seed", { path: "/acme-web/src/components/Header.tsx" }).data as { content: string };
+        expect(file.content).toContain("cart-total");
+        expect(file.content).toContain("total.toFixed(2)");
+    });
+
     it("seeds the Swarm, Kanban, one agent's transcript, and a read-only editor file", () => {
         const tracked = answerRpc("agent.tracked-blocks", "seed");
         expect(tracked.answer).toBe("seed");
