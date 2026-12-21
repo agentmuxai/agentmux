@@ -116,13 +116,22 @@ pub(crate) fn record_pass(state: &super::AppState, ctx: &Ctx, now_ms: i64) {
 /// A person reverted a pass (or one operation of it): the proposer model that answered it is demoted, so it asks for review again
 /// until it earns autonomy back. A pass with no answering proposer on record (nothing to blame) changes nothing.
 pub(crate) fn record_revert(state: &super::AppState, dream_id: &str, now_ms: i64) {
-    let Ok(runs) = state.id_store.dream_runs_of(dream_id) else { return };
+    let runs = match state.id_store.dream_runs_of(dream_id) {
+        Ok(runs) => runs,
+        Err(e) => {
+            tracing::warn!(dream = %dream_id, "dream trust: a revert could not read the pass's runs: {e}");
+            return;
+        }
+    };
     let Some(run) = runs.iter().rev().find(|r| r.role == run_role::PROPOSER && r.outcome == run_outcome::OK) else { return };
     let (kind, runner) = if run.kind == run_kind::HARNESS { ("harness", run.harness.as_str()) } else { ("route", run.route.as_str()) };
-    if runner.is_empty() || run.model.trim().is_empty() {
+    // The trust table is keyed by the model the runner was configured to call, as `record_pass` credited it, never by what the
+    // provider reported. A row made before that was kept falls back to the reported model.
+    let model = if run.asked_model.trim().is_empty() { run.model.as_str() } else { run.asked_model.as_str() };
+    if runner.is_empty() || model.trim().is_empty() {
         return;
     }
-    apply_event(state, (kind, runner, run.model.as_str()), Event::Reverted, kind == "route", now_ms);
+    apply_event(state, (kind, runner, model), Event::Reverted, kind == "route", now_ms);
 }
 
 #[cfg(test)]
