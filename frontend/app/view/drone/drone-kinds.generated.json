@@ -124,6 +124,7 @@
     },
     {
       "defaults": {
+        "board": "",
         "body": "",
         "dedupe": "",
         "kind": "task",
@@ -155,6 +156,14 @@
           "name": "target",
           "required": false,
           "title": "For"
+        },
+        {
+          "choices": [],
+          "description": "The board the task is filed on, by name or slug; empty means the default board. Fixed in the graph.",
+          "fixed": true,
+          "name": "board",
+          "required": false,
+          "title": "Board"
         },
         {
           "choices": [],
