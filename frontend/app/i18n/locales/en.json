@@ -7151,6 +7151,7 @@
     "instancePanel.buildTime": "Build Time",
     "instancePanel.copyDetails": "Copy details",
     "instancePanel.copied": "Copied",
+    "instancePanel.artCredit": "Illustrations adapted from hwn-design by hina-kura49, CC BY 4.0; icons adapted from useAnimations, MIT. Changes: recolored for AgentMux themes.",
     "instancePanel.row.build": "Build",
     "instancePanel.row.installedAs": "Installed as",
     "instancePanel.row.updates": "Updates",
