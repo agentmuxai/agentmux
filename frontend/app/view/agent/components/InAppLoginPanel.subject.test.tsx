@@ -50,6 +50,24 @@ describe("the sign-in panel's title", () => {
     });
 });
 
+describe("a plain note under the panel's own text", () => {
+    it("is shown for a Claude pick in Pi, which takes a key and no subscription", () => {
+        panel({
+            label: "Claude",
+            harness: "Pi",
+            apiKeyService: "anthropic",
+            keyOnly: true,
+            note: "A Claude model in Pi goes by an Anthropic API key or a cloud provider, not a Claude subscription.",
+        });
+        expect(screen.getByText(/goes by an Anthropic API key or a cloud provider/)).toBeInTheDocument();
+    });
+
+    it("is absent when the pick has none", () => {
+        panel(OPENAI);
+        expect(screen.queryByText(/cloud provider/)).toBeNull();
+    });
+});
+
 describe("an API key in place of the sign-in", () => {
     it("is not offered for GitHub Copilot, which says it signs in through GitHub only", () => {
         panel(COPILOT, { onSave: async () => null, onUseSaved: async () => null });
