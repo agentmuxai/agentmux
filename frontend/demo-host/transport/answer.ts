@@ -237,13 +237,15 @@ function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unkn
             answer: "seed",
         };
     }
-    if (command === "blockfile:line_count") {
-        const lines = seedAgentLines(Date.now(), store?.story);
-        const blockId = typeof data?.block_id === "string" ? data.block_id : DEMO.agentBlock;
-        return { data: { count: lines.length, stream: `b:${blockId}`, gen: "demo-gen-1" }, answer: "seed" };
-    }
-    if (command === "blockfile:read_range") {
-        const lines = seedAgentLines(Date.now(), store?.story);
+    if (command === "blockfile:line_count" || command === "blockfile:read_range") {
+        let lines = seedAgentLines(Date.now(), store?.story);
+        if (typeof location !== "undefined" && location.search.includes("noquestion=1")) {
+            lines = lines.filter((line) => !line.includes('"AskUserQuestion"'));
+        }
+        if (command === "blockfile:line_count") {
+            const blockId = typeof data?.block_id === "string" ? data.block_id : DEMO.agentBlock;
+            return { data: { count: lines.length, stream: `b:${blockId}`, gen: "demo-gen-1" }, answer: "seed" };
+        }
         const offset = typeof data?.offset === "number" ? data.offset : 0;
         const limit = typeof data?.limit === "number" ? data.limit : lines.length;
         const blockId = typeof data?.block_id === "string" ? data.block_id : DEMO.agentBlock;
