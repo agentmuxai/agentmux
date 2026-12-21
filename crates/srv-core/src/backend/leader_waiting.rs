@@ -89,9 +89,14 @@ fn who(name: &str) -> String {
 pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &str, now: i64) -> Option<Lead> {
     let lead = env.lead_of(new.target)?;
     let new = NewWaiting { lead: &lead.id, ..*new };
-    if let Err(e) = store.jekt_waiting_add(&new, now) {
-        tracing::warn!(error = %e, "leader confirm: could not record a waiting message");
-        return None;
+    match store.jekt_waiting_add(&new, now) {
+        Ok(true) => {}
+        // A second delivery of a message already recorded (waiting or decided): its lead was told the first time.
+        Ok(false) => return None,
+        Err(e) => {
+            tracing::warn!(error = %e, "leader confirm: could not record a waiting message");
+            return None;
+        }
     }
     let text = format!(
         "[AgentMux] A message from {} to {} is waiting for you (id {}, trust {}): the sender was not proven. Message with action verify and this id shows AgentMux's own record of it; then confirm, dismiss or raise it. Unanswered for 30 minutes it goes to the person.",
@@ -150,19 +155,20 @@ fn verify(env: &dyn Env, row: &WaitingRow, lead: &Lead, now: i64) -> String {
         Ok(()) => "allowed".to_string(),
         Err(why) => format!("refused: {}", why.say()),
     };
-    let asked = if row.action.is_empty() { "none declared".to_string() } else { row.action.clone() };
+    let asked = if row.action.is_empty() { "none declared".to_string() } else { quote_in_system_note(&row.action) };
     format!(
         "Message {id} to {target}, from {sender}: {state}, arrived {ago} minutes ago.\n\
          How it arrived: trust {trust} (nothing about the sender was proven unless the trust says so).\n\
          The sender against what srv holds: {known}.\n\
          Asks for: a sensitive action it declared: {asked}; in its words, a credential, a release, a deploy or spending: {cred}.\n\
          Confirm by you: {verdict}.",
-        id = row.msg_id,
-        target = row.target,
-        sender = row.sender,
+        // The sender, the id and the trust are what the message claimed: a line of its own, or a marker, must not reach the lead.
+        id = quote_in_system_note(&row.msg_id),
+        target = who(&row.target),
+        sender = who(&row.sender),
         state = row.state.as_str(),
         ago = (now - row.arrived_at).max(0) / 60,
-        trust = row.trust,
+        trust = quote_in_system_note(&row.trust),
         known = if known { "a record srv holds ties this message to it" } else { "nothing: srv holds no record that ties this message to its sender (a name that matches an agent here is not one)" },
         cred = if row.asks_credential { "yes" } else { "no" },
     )

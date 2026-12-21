@@ -124,11 +124,12 @@ const COLUMNS: &str = "target, msg_id, sender, trust, lead, state, arrived_at, d
 
 impl Store {
     /// Record that `msg_id` waits on `target` for `lead`. A message already recorded keeps its row and state: a second delivery of
-    /// the same message never reopens one that was decided. Rows decided more than a week before `now` are removed.
-    pub fn jekt_waiting_add(&self, new: &NewWaiting<'_>, now: i64) -> Result<(), StoreError> {
+    /// the same message never reopens one that was decided. Rows decided more than a week before `now` are removed. Whether a row was
+    /// recorded (false: there already was one).
+    pub fn jekt_waiting_add(&self, new: &NewWaiting<'_>, now: i64) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
         conn.execute_batch(SCHEMA)?;
-        conn.execute(
+        let inserted = conn.execute(
             "INSERT OR IGNORE INTO db_jekt_waiting (target, msg_id, sender, trust, lead, state, arrived_at, block_id, action, asks_credential)
              VALUES (?1, ?2, ?3, ?4, ?5, 'waiting', ?6, ?7, ?8, ?9)",
             params![
@@ -142,9 +143,9 @@ impl Store {
                 new.action,
                 i64::from(new.asks_credential)
             ],
-        )?;
+        )? == 1;
         conn.execute("DELETE FROM db_jekt_waiting WHERE state != 'waiting' AND decided_at <= ?1", params![now - KEEP_DECIDED_SECS])?;
-        Ok(())
+        Ok(inserted)
     }
 
     /// The row for a message waiting on `target`, whatever its state.
@@ -274,6 +275,13 @@ mod tests {
         assert_eq!(s.jekt_waiting_get("beeb", "m-2").unwrap().unwrap().state, WaitState::Waiting, "another pane's message still waits");
         assert_eq!(s.jekt_waiting_get("beeb", "m-3").unwrap().unwrap().state, WaitState::Dismissed, "a decided message keeps its answer");
         assert_eq!(s.jekt_waiting_released_by_person("block-1", 1_200).unwrap(), 0);
+    }
+
+    #[test]
+    fn adding_says_whether_a_row_was_recorded() {
+        let s = store();
+        assert!(s.jekt_waiting_add(&new("Beeb", "m-1", "Drone", "AgentY"), 1_000).unwrap());
+        assert!(!s.jekt_waiting_add(&new("Beeb", "m-1", "Drone", "AgentY"), 1_500).unwrap(), "the second delivery recorded nothing");
     }
 
     #[test]
