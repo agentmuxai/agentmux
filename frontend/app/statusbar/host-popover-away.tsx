@@ -43,11 +43,14 @@ function CheckPanel(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.E
                         <span class="status-bar-popover-label" style={{ "font-size": "0.85em" }}>
                             {t("statusBar.hostPanel.awayUnconfirmed")}
                         </span>
+                        <span class="status-bar-popover-label" style={{ "font-size": "0.85em" }}>
+                            {t("statusBar.hostPanel.awayNoMatchHelp")}
+                        </span>
                         <div style={{ display: "flex", gap: "12px" }}>
                             <Button variant="link" data-testid="away-matches" onClick={() => props.away.confirm(props.pairing.pairing_id, code())}>
                                 {t("statusBar.hostPanel.awayMatches")}
                             </Button>
-                            <Button variant="link" data-testid="away-no-match" onClick={() => props.away.disconnect(props.pairing.pairing_id)}>
+                            <Button variant="link" data-testid="away-no-match" onClick={() => props.away.noMatch(props.pairing.pairing_id)}>
                                 {t("statusBar.hostPanel.awayNoMatch")}
                             </Button>
                         </div>
@@ -144,7 +147,7 @@ export function AwayRows(): JSX.Element {
                                         {t("statusBar.hostPanel.awayDisconnect")}
                                     </Button>
                                 </div>
-                                <Show when={!pairing.confirmed}>
+                                <Show when={!pairing.confirmed && !pairing.revoked}>
                                     <CheckPanel pairing={pairing} away={away} />
                                 </Show>
                             </>

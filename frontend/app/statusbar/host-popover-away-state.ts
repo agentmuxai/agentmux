@@ -132,6 +132,12 @@ export function createAwayPanel(now: () => number = Date.now) {
         await refresh();
     };
 
+    /** "It doesn't match": the codes differ, so this pairing is ended and a line is logged for whoever looks at this computer. */
+    const noMatch = async (pairingId: string): Promise<void> => {
+        console.warn("[away] the person says the check codes do not match; disconnecting the pairing", pairingId);
+        await disconnect(pairingId);
+    };
+
     /** AgentMux Away was turned off: nothing stays on screen. */
     const reset = () => {
         generation++;
@@ -140,7 +146,7 @@ export function createAwayPanel(now: () => number = Date.now) {
         setError(null);
     };
 
-    return { code, left, pairings, error, busy, refresh, pair, confirm, disconnect, reset, setError };
+    return { code, left, pairings, error, busy, refresh, pair, confirm, noMatch, disconnect, reset, setError };
 }
 
 /** What `createAwayPanel` returns. */

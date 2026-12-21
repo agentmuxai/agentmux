@@ -129,16 +129,29 @@ describe("AgentMux Away in the host popover", () => {
         expect(screen.getByTestId("away-paired")).toBeInTheDocument();
     });
 
-    it("It doesn't match disconnects the pairing without confirming it", async () => {
+    it("It doesn't match disconnects the pairing without confirming it, says what it does, and logs a warning", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
         const id = "g".repeat(32);
         rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing(id, 1_700_000_000_000, false, { check_code: CODE })] }));
         setSettings({ "away:allow": true });
         render(() => <AwayRows />);
         rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [] }));
+        expect(await screen.findByTestId("away-check")).toHaveTextContent("the pairing is disconnected and you can pair again");
         fireEvent.click(await screen.findByTestId("away-no-match"));
         await waitFor(() => expect(rpc.AwayRevokeCommand).toHaveBeenCalledWith({ tab: true }, { pairing_id: id }));
         expect(rpc.AwayConfirmCommand).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining("do not match"), id);
         await waitFor(() => expect(screen.queryByTestId("away-check")).not.toBeInTheDocument());
+        warn.mockRestore();
+    });
+
+    it("shows no check panel for a disconnected pairing, whatever it holds", async () => {
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing("m".repeat(32), 1_700_000_000_000, true, { check_code: CODE })] }));
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        await waitFor(() => expect(rpc.AwayPairingsCommand).toHaveBeenCalled());
+        expect(screen.queryByTestId("away-check")).not.toBeInTheDocument();
+        expect(screen.queryByTestId("away-matches")).not.toBeInTheDocument();
     });
 
     it("shows a refused confirmation in plain words and keeps the panel", async () => {
