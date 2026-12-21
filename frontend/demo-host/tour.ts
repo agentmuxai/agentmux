@@ -69,6 +69,9 @@ async function runTour(log: DemoLog, mode: string, publish: (extra: Record<strin
     const bootResources = performance.getEntriesByType("resource").map((entry) => entry.name);
     const views: { phase: string; label: string; opened: boolean; calls: number }[] = [];
     const interactions = { questionOptions: [] as string[], answered: false, cardMoved: false, error: null as string | null };
+    const params = new URLSearchParams(window.location.search);
+    const interact = params.get("interact") !== "0";
+    const only = params.get("only");
     try {
         if (log.marker() === "booted") {
             for (const step of STEPS) {
@@ -77,7 +80,7 @@ async function runTour(log: DemoLog, mode: string, publish: (extra: Record<strin
                 const opened = step.command ? runCommand(step.command) : clickWidget(step.label);
                 await quiet(log, 800, 4000);
                 views.push({ phase: step.phase, label: step.label, opened, calls: log.calls.length - before });
-                if (step.phase === "agent") {
+                if (step.phase === "agent" && interact) {
                     log.setPhase("question");
                     try {
                         await answerQuestion(log, interactions);
@@ -86,7 +89,7 @@ async function runTour(log: DemoLog, mode: string, publish: (extra: Record<strin
                     }
                     await quiet(log, 800, 4000);
                 }
-                if (step.phase === "kanban") {
+                if (step.phase === "kanban" && interact) {
                     log.setPhase("card");
                     try {
                         await moveNamedCard(log, interactions);
@@ -95,6 +98,7 @@ async function runTour(log: DemoLog, mode: string, publish: (extra: Record<strin
                     }
                     await quiet(log, 800, 4000);
                 }
+                if (only && step.phase === only) break;
             }
         }
     } catch (err) {
