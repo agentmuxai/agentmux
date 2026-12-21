@@ -18,6 +18,8 @@ use crate::state::AppState;
 // docs/architecture/ARCHITECTURE_FLOATING_PANE_DOCKING_2026_05_30.md.
 #[cfg(target_os = "windows")]
 use super::lifecycle::resolve_window_hwnd;
+#[cfg(target_os = "windows")]
+use super::lifecycle::resolve_window_hwnd_strict;
 
 /// Minimize the window. Args: optional `{ "label": string }`; defaults to "main".
 pub fn minimize_window(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -48,15 +50,14 @@ pub fn hide_floater(state: &Arc<AppState>, args: &serde_json::Value) -> Result<s
     #[cfg(target_os = "windows")]
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
-        let hwnd = resolve_window_hwnd(state, label);
-        if !hwnd.is_null() {
+        // The strict resolver: a label with no window of its own hides nothing (the other resolver falls back to
+        // some top-level window of ours, which could be the main window).
+        if let Some(hwnd) = resolve_window_hwnd_strict(state, label) {
             ShowWindow(hwnd, SW_HIDE);
-            return Ok(serde_json::Value::Null);
         }
     }
     #[cfg(not(target_os = "windows"))]
     crate::ui_tasks::post_hide_window(state, label);
-    let _ = (state, label);
     Ok(serde_json::Value::Null)
 }
 
