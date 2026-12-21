@@ -434,14 +434,8 @@ pub(super) async fn handle_cron_create(
     create_job(&state, caller.as_deref(), body, Origin::default())
 }
 
-/// Create a job from a definition or the cron shape. `origin.from_host`: the
-/// operator's decision, from the host route (`handle_host_jobs`) or the
-/// app's own proven window (`jobs.save`): the only way to create a job that
-/// starts workers, to raise a cap, or to confirm a job on a provider that
-/// reports no cost. A definition that names a template is made from it
-/// (`jobs::from_template`).
-/// After the row is stored: attach its trigger to the drone it runs, or (for a prompt/task/spawn job, which stays on the
-/// old action path until the one-step-drones PR) register the row with the scheduler as it is.
+/// Attach a new drone job's trigger to its drone, or (for a prompt/task/spawn job on the old action path) register
+/// the row with the scheduler.
 fn register_new_trigger(state: &AppState, store: &crate::backend::storage::store::Store, def: &Action, job: &CronJob) -> Result<(), String> {
     match def {
         Action::Drone { drone_id, .. } if state.id_store.drone_get(drone_id).ok().flatten().is_some() => {
@@ -456,6 +450,12 @@ fn register_new_trigger(state: &AppState, store: &crate::backend::storage::store
     }
 }
 
+/// Create a job from a definition or the cron shape. `origin.from_host`: the
+/// operator's decision, from the host route (`handle_host_jobs`) or the
+/// app's own proven window (`jobs.save`): the only way to create a job that
+/// starts workers, to raise a cap, or to confirm a job on a provider that
+/// reports no cost. A definition that names a template is made from it
+/// (`jobs::from_template`).
 pub(crate) fn create_job(state: &AppState, caller: Option<&Caller>, body: Value, origin: Origin) -> (StatusCode, Json<Value>) {
     let from_host = origin.from_host;
     let check = Check { fresh: true, now_ms: agentmux_common::time::now_ms() };
@@ -909,21 +909,19 @@ pub(super) async fn handle_cron_delete(
         Err(refused) => return refused,
     };
 
-    // Cancel live task first.
+    // Detach from the drone first (upserting the drone also removes its scheduler row through sync); if the drone
+    // refuses, the row and its live timer stay as they were and nothing is deleted.
+    if let Err(e) = super::drone_triggers::detach_row_from_drone(&state, &job) {
+        let message = format!("couldn't remove the trigger from its drone: {e}");
+        audit_job_action(&state, caller.as_deref(), &job, "schedule.delete", false, Some(&message));
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": message})));
+    }
     state.cron_scheduler.cancel_job(&id);
-
     match store.cron_delete(&id) {
-        Ok(true) => {
-            if let Err(e) = super::drone_triggers::detach_row_from_drone(&state, &job) {
-                tracing::warn!(id = %id, error = %e, "schedule.delete: the row was deleted, but its drone's trigger list was not updated");
-            }
+        Ok(_) => {
             audit_job_action(&state, caller.as_deref(), &job, "schedule.delete", true, None);
             publish_cron_changed(&state);
             (StatusCode::OK, Json(json!({"ok": true})))
-        }
-        Ok(false) => {
-            audit_job_action(&state, caller.as_deref(), &job, "schedule.delete", false, Some("job not found"));
-            (StatusCode::NOT_FOUND, Json(json!({"error": "job not found"})))
         }
         Err(e) => {
             let message = e.to_string();
@@ -953,6 +951,43 @@ pub(super) async fn handle_cron_patch(
 /// [`handle_cron_patch`]'s work. `origin.from_host`: the operator's edit,
 /// from the host route or the app's own proven window, which may raise caps,
 /// confirm a job on a provider that reports no cost, and change a spawn job.
+/// A drone job stays on its drone: changing its action or retargeting it is refused here (create a new job instead).
+fn patched_action_stays_on_drone(original: &CronJob, edited: &CronJob) -> Result<(), String> {
+    let old_drone = (original.action_kind == crate::backend::jobs::definition::action_kind::DRONE)
+        .then(|| original.action.get("drone_id").and_then(Value::as_str).unwrap_or("").to_string());
+    let new_drone = (edited.action_kind == crate::backend::jobs::definition::action_kind::DRONE)
+        .then(|| edited.action.get("drone_id").and_then(Value::as_str).unwrap_or("").to_string());
+    if let Some(old) = old_drone.as_deref().filter(|d| !d.is_empty()) {
+        if new_drone.as_deref() != Some(old) {
+            return Err("changing a drone job to another action or drone isn't supported here; create a new job instead".to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Sync a drone-backed Schedule edit into the drone's stored trigger; if the drone refuses, roll the row back so
+/// db_jobs and the drone never disagree.
+fn sync_patched_drone_row(
+    state: &AppState,
+    store: &crate::backend::storage::store::Store,
+    id: &str,
+    original: &CronJob,
+    edited: &CronJob,
+) -> Option<(StatusCode, Json<Value>)> {
+    if edited.action_kind != crate::backend::jobs::definition::action_kind::DRONE {
+        return None;
+    }
+    let Err(e) = super::drone_triggers::sync_row_to_drone(state, edited) else { return None };
+    if let Err(rb) = store.cron_update_definition(original) {
+        tracing::error!(id = %id, error = %rb, "schedule edit: rollback failed after the drone refused the edit");
+    }
+    let (status, message) = match e.strip_prefix("FORBIDDEN: ") {
+        Some(rest) => (StatusCode::FORBIDDEN, rest.to_string()),
+        None => (StatusCode::BAD_REQUEST, e),
+    };
+    Some((status, Json(json!({"error": message}))))
+}
+
 pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, body: Value, origin: Origin) -> (StatusCode, Json<Value>) {
     let (store, job) = match job_for_change(state, caller, id) {
         Ok(found) => found,
@@ -1026,19 +1061,11 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
     if edited.enabled {
         edited.paused_reason.clear();
     }
-    if edited.action_kind == crate::backend::jobs::definition::action_kind::DRONE {
-        // Sync the drone's stored trigger first; if the drone refuses the edit, put the row back as it was so
-        // db_jobs and the drone's trigger list never disagree.
-        if let Err(e) = super::drone_triggers::sync_row_to_drone(state, &edited) {
-            if let Err(rb) = store.cron_update_definition(&job) {
-                tracing::error!(id = %id, error = %rb, "schedule edit: rollback failed after the drone refused the edit");
-            }
-            let (status, message) = match e.strip_prefix("FORBIDDEN: ") {
-                Some(rest) => (StatusCode::FORBIDDEN, rest.to_string()),
-                None => (StatusCode::BAD_REQUEST, e),
-            };
-            return (status, Json(json!({"error": message})));
-        }
+    if let Err(why) = patched_action_stays_on_drone(&job, &edited) {
+        return bad_request(why);
+    }
+    if let Some(refused) = sync_patched_drone_row(state, store, id, &job, &edited) {
+        return refused;
     }
     match store.cron_update_definition(&edited) {
         Ok(true) => {}

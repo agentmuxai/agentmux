@@ -358,11 +358,9 @@ async fn note_attention(
     }
 }
 
-/// Drain a run's events on a background task; on completion, UPDATE the
-/// placeholder row in place and close the run ledger's row.
-/// Close the job ledger row of a Drone run, preserving an old message job's turn following and an old spawn job's
-/// worker cleanup: a one-step Message drone hands completion to the receiver's turn; a Spawn step records its worker so
-/// closing the run reaps it unless it is kept.
+/// Close the job ledger row of a Drone run: a one-step Message drone hands completion to the receiver's turn; a
+/// one-step Spawn drone records its worker and follows the worker's turn before closing, so closing the run reaps it
+/// only then, unless it is kept.
 fn close_ledger_run(
     ledger_run: &Option<(Arc<crate::backend::jobs::RunLedger>, String)>,
     row: &DroneRun,
@@ -371,18 +369,23 @@ fn close_ledger_run(
     one_step_spawn: bool,
 ) {
     let Some((ledger, ledger_id)) = ledger_run else { return };
-    // A spawn step records its worker so closing the run reaps it unless keep_worker is set. A one-step Spawn
-    // drone follows the worker's turn before closing (as the old spawn action did), so the worker isn't reaped at once.
-    if let Some(out) =
-        row.block_states.values().find_map(|b| b.output.as_ref().filter(|o| o.get("spawned").and_then(serde_json::Value::as_bool) == Some(true)))
-    {
-        if let Some(block_id) = out.get("block_id").and_then(serde_json::Value::as_str).filter(|s| !s.is_empty()) {
-            let def_id = out.get("agent_id").and_then(serde_json::Value::as_str).unwrap_or("");
-            let keep = out.get("keep").and_then(serde_json::Value::as_bool).unwrap_or(false);
-            ledger.note_worker(ledger_id, block_id, def_id, keep);
-            if one_step_spawn && last_status == RunStatus::Done {
-                ledger.follow_message_delivery(ledger_id, def_id, block_id, now_ms());
-                return;
+    // A one-step Spawn drone (a migrated spawn job) records its worker so closing the run reaps it unless keep_worker
+    // is set, and follows the worker's turn before closing (as the old spawn action did), so it isn't reaped at once.
+    // Other drones' Spawn steps leave their workers alone (the worker link is only for the old spawn job's lifecycle).
+    if one_step_spawn {
+        if let Some(out) = row
+            .block_states
+            .values()
+            .find_map(|b| b.output.as_ref().filter(|o| o.get("spawned").and_then(serde_json::Value::as_bool) == Some(true)))
+        {
+            if let Some(block_id) = out.get("block_id").and_then(serde_json::Value::as_str).filter(|s| !s.is_empty()) {
+                let def_id = out.get("agent_id").and_then(serde_json::Value::as_str).unwrap_or("");
+                let keep = out.get("keep").and_then(serde_json::Value::as_bool).unwrap_or(false);
+                ledger.note_worker(ledger_id, block_id, def_id, keep);
+                if last_status == RunStatus::Done {
+                    ledger.follow_message_delivery(ledger_id, def_id, block_id, now_ms());
+                    return;
+                }
             }
         }
     }
@@ -422,6 +425,8 @@ fn one_step_kind_of(state: &AppState, drone_id: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Drain a run's events on a background task; on completion, UPDATE the
+/// placeholder row in place and close the run ledger's row.
 pub(crate) fn spawn_run_drain(
     state: &AppState,
     mut handle: crate::drone::executor::engine::RunHandle,

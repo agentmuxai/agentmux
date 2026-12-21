@@ -109,7 +109,9 @@ pub(crate) fn build_request(node: &FlowNode, scope: &ExecutionScope) -> Result<(
 pub(crate) fn quoted_text(template: &str, scope: &ExecutionScope) -> String {
     let has_refs = template.contains("{{");
     let text = scope.resolve_with(template, quote_value);
-    let text: String = text.chars().take(BODY_MAX_CHARS).collect();
+    // The cap guards a body assembled from outside references; a plain body (a migrated job's whole prompt) is sent
+    // as written so migration never truncates old prompts.
+    let text: String = if has_refs { text.chars().take(BODY_MAX_CHARS).collect() } else { text };
     if has_refs {
         format!("{STANDING_LINE}\n{text}")
     } else {

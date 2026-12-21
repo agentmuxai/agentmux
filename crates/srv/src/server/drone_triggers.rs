@@ -12,8 +12,9 @@ use agentmux_common::time::now_ms;
 
 use crate::backend::storage::cron::CronJob;
 use crate::backend::storage::drone_store::DroneStore;
-use crate::drone::types::{one_step_graph, DroneDefinition, DroneTrigger};
-use crate::drone::versions::revision_of;
+use crate::drone::types::{DroneDefinition, DroneTrigger};
+#[cfg(test)]
+use crate::drone::types::one_step_graph;
 use crate::server::AppState;
 
 /// What the scheduler row and the drone say for a trigger's `enabled` / `paused_reason`.
@@ -129,7 +130,7 @@ pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &
 
 /// The one-step drone of a job that did not run a drone: its first action that is message, task or spawn. The job's row
 /// stays as the scheduler row of the new trigger (the trigger id is the old job id), now pointing at the new drone.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn make_one_step_from_job(state: &AppState, job: &CronJob, saved_by: &str) -> Result<String, String> {
     let graph = one_step_graph(job);
     let now = now_ms();
@@ -314,10 +315,6 @@ pub(crate) fn remove_for_drone(state: &AppState, drone_id: &str) {
 }
 
 /// The revision of a drone including its triggers (for callers that only hold the definition).
-pub(crate) fn drone_revision(drone: &DroneDefinition) -> String {
-    revision_of(drone)
-}
-
 fn publish_cron_changed(state: &AppState) {
     state.broker.publish_event::<crate::backend::mps_events::CronChanged>(&(), vec![], 0);
 }
