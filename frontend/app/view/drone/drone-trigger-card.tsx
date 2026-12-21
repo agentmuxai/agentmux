@@ -25,7 +25,7 @@ import { TriggerEditor } from "./drone-trigger-editor";
 const isPaused = (trigger: DroneTrigger): boolean => !trigger.enabled || trigger.paused_reason !== "";
 
 /** One trigger's tile: its name and start, and the things you do to it. Editing opens the inline editor. */
-function TriggerTile(props: { model: DroneViewModel; trigger: DroneTrigger; busy: () => boolean; act: (trigger: DroneTrigger, action: "pause" | "resume" | "run_now") => void; edit: (trigger: DroneTrigger) => void }): JSX.Element {
+function TriggerTile(props: { model: DroneViewModel; trigger: DroneTrigger; busy: () => boolean; act: (trigger: DroneTrigger, action: "pause" | "resume" | "run_now") => Promise<void>; edit: (trigger: DroneTrigger) => void }): JSX.Element {
     // Read the draft's trigger by id each time, so a pause/resume landing in the draft shows here.
     const trigger = () => props.model.triggersAtom().find((t) => t.id === props.trigger.id) ?? props.trigger;
     const saved = () => trigger().id !== "";
@@ -33,13 +33,13 @@ function TriggerTile(props: { model: DroneViewModel; trigger: DroneTrigger; busy
     const editLabel = `${t("drone.when.edit")} ${trigger().name}`;
     return (
         <div class="drone-trigger-tile">
-            <button type="button" class="drone-trigger-tile-main" aria-label={editLabel} onClick={() => props.edit(trigger())}>
+            <Button tone="quiet" class="drone-trigger-tile-main" aria-label={editLabel} onClick={() => props.edit(trigger())}>
                 <i class={`drone-trigger-tile-icon ${makeIconClass(triggerKindIcon(trigger().kind, trigger().source), false)}`} aria-hidden="true" />
                 <span class="drone-trigger-tile-name" {...tip(trigger().name)}>
                     {trigger().name}
                 </span>
                 <span class="drone-trigger-tile-kind">{triggerKindLabel(trigger().kind, trigger().source)}</span>
-            </button>
+            </Button>
             <Show when={paused()}>
                 <span class="drone-trigger-tile-paused">{trigger().paused_reason || t("drone.when.paused")}</span>
             </Show>
@@ -103,7 +103,7 @@ export const WhenToRunCard = (p: { model: DroneViewModel }): JSX.Element => {
                             // While this trigger's editor is open its actions rest: the editor holds the trigger as
                             // it was when opened, and saving it over a pause that landed meanwhile would undo the pause.
                             busy={() => busyId() === trigger.id || (editing() != null && editing() !== "new" && (editing() as DroneTrigger).id === trigger.id)}
-                            act={(tr, a) => void act(tr, a)}
+                            act={(tr, a) => act(tr, a)}
                             edit={(tr) => setEditing(tr)}
                         />
                     )}

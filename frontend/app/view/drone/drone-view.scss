@@ -521,7 +521,7 @@ div.drone-trigger-tile {
 }
 
 // The tile's main area (icon, name, kind) is the button that opens the trigger's editor; the actions sit under it.
-.drone-trigger-tile-main {
+.ui-button.drone-trigger-tile-main {
     display: flex;
     flex-direction: column;
     align-items: center;
