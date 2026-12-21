@@ -28,7 +28,7 @@ use serde_json::Value;
 use agentmux_common::mcp_config_path as shared;
 
 /// The Claude Code version the flags and variables of this module were last checked against, kind by kind.
-/// Re-run for 2.1.354 on gamerlove (every kind with a canary, kept out under these flags; the commands, output-styles,
+/// Re-run for 2.1.354 on a testbed host (every kind with a canary, kept out under these flags; the commands, output-styles,
 /// workflows and scheduled-tasks canaries showed up in neither the flagged nor the control run, so they are not proven either way).
 /// It follows the pinned version: a test fails when the pin moves until the check has been run again.
 pub const CHECKED_WITH_CLAUDE_CODE: &str = "2.1.354";
