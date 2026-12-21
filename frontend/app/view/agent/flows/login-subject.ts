@@ -21,6 +21,8 @@ export interface LoginSubject {
     signInOnlyVia?: string;
     /** It has no sign-in to wait on: the key box is the whole panel. */
     keyOnly?: boolean;
+    /** A plain line shown under the panel's own text. */
+    note?: string;
 }
 
 const subjects = new Map<string, ReturnType<typeof createSignal<LoginSubject | null>>>();
@@ -52,5 +54,6 @@ export function subjectOfChoice(choice: LoginChoice, harness: string): LoginSubj
         ...(choice.apiKeyService ? { apiKeyService: choice.apiKeyService } : {}),
         ...(choice.signInOnlyVia ? { signInOnlyVia: choice.signInOnlyVia } : {}),
         ...(choice.keyOnly ? { keyOnly: true } : {}),
+        ...(choice.note ? { note: choice.note } : {}),
     };
 }

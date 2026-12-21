@@ -340,6 +340,8 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // OAuth providers and signs in through the app's panel, as the other harnesses do. `--no-browser` has Pi print
         // the link and wait, instead of opening a browser of its own beside the app's. Google is not here: Pi asks it
         // for an API key, not a sign-in. Any other provider is the Pi window's `/login` ("Sign in with terminal").
+        // Only a sign-in the vendor allows in a third-party harness is offered. Anthropic does not allow a Claude
+        // subscription in one (API key or a cloud provider only), and GitHub names OpenCode, not Pi, for Copilot.
         get loginChoices() {
             const choice = (id: string, label: string, more: Partial<LoginChoice> = {}): LoginChoice => ({
                 id,
@@ -350,9 +352,15 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
                 ...more,
             });
             return [
-                choice("anthropic", t("providerCatalog.piChoice.anthropic"), { apiKeyService: "anthropic" }),
-                choice("openai-codex", t("providerCatalog.piChoice.openaiCodex"), { apiKeyService: "openai" }),
-                choice("github-copilot", t("providerCatalog.piChoice.githubCopilot"), { enterFirst: true, signInOnlyVia: "GitHub" }),
+                choice("anthropic", t("providerCatalog.piChoice.anthropic"), {
+                    apiKeyService: "anthropic",
+                    keyOnly: true,
+                    note: t("providerCatalog.piChoice.anthropicNote"),
+                }),
+                choice("openai-codex", t("providerCatalog.piChoice.openaiCodex"), {
+                    apiKeyService: "openai",
+                    note: t("providerCatalog.piChoice.openaiCodexNote"),
+                }),
                 choice("openrouter", t("providerCatalog.piChoice.openrouter"), { apiKeyService: "openrouter", keyOnly: true }),
             ];
         },
