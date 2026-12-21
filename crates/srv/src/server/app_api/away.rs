@@ -173,8 +173,7 @@ async fn revoke(state: &AppState, pairing_id: &str) -> Result<(), String> {
     }
 }
 
-/// Why a browser's request to watch was refused. For this computer's log, never for the browser.
-#[allow(dead_code)] // read by the stream route's log line
+/// Why a grant renewal was refused. For this computer's log, never for the browser.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ViewRefused {
     Grant(GrantRefused),
@@ -183,45 +182,30 @@ pub(crate) enum ViewRefused {
 
 /// Whether this pairing is one this computer's own offer made and the person has not disconnected. A read that fails is "no": a
 /// browser is never let in on a guess.
-fn live(state: &AppState, pairing_id: &str) -> bool {
+pub(crate) fn live(state: &AppState, pairing_id: &str) -> bool {
     state.mstore.away_offer_live(pairing_id).unwrap_or(false)
 }
 
 /// The account this computer is signed in to AgentMux Cloud as, and its own install id: what a grant is held against.
-fn who_i_am(state: &AppState) -> (String, String) {
+pub(crate) fn who_i_am(state: &AppState) -> (String, String) {
     let sub = state.id_store.muxbus_load().ok().flatten().map(|c| c.user_sub).unwrap_or_default();
     (sub, computer_id().unwrap_or_default())
 }
 
 /// Check the grant a browser's request carries, against this computer and the grant keys pinned in this build.
-fn verified(who: &(String, String), token: &str, keys: &[[u8; 65]], now_ms: i64) -> Result<AwayGrant, GrantRefused> {
+pub(crate) fn verified(who: &(String, String), token: &str, keys: &[[u8; 65]], now_ms: i64) -> Result<AwayGrant, GrantRefused> {
     verify_grant(token, &GrantExpect { key_points: keys, account_sub: &who.0, computer_id: &who.1, now_ms })
 }
 
-/// A browser's request to watch `agent`. Let in only with "Allow AgentMux Away" on, a grant this computer verified itself (its own
-/// signature check, account, computer and expiry; the relay's check is not taken for it), and a pairing this computer's own offer
-/// made and the person has not disconnected. The setting is read first.
-#[allow(dead_code)] // the relay's stream route calls this, `renew_view` and `view_allowed`
-pub(crate) fn open_view(state: &AppState, grant_token: &str, agent: &str) -> Result<AwayView, ViewRefused> {
-    open_view_as(state, grant_token, &pinned_grant_keys(), &who_i_am(state), agent)
+/// Let a browser with a verified grant watch `agent`: only with "Allow AgentMux Away" on (read first) and a pairing this computer's
+/// own offer made and the person has not disconnected.
+pub(crate) fn admit(state: &AppState, grant: &AwayGrant, agent: &str) -> Result<AwayView, AwayRefused> {
+    let allowed = away_allowed(state);
+    state.viewer.away_open_feed(allowed, live(state, grant.pairing_id()), grant, agent, agentmux_common::time::now_ms())
 }
 
-fn open_view_as(state: &AppState, grant_token: &str, keys: &[[u8; 65]], who: &(String, String), agent: &str) -> Result<AwayView, ViewRefused> {
-    if !away_allowed(state) {
-        return Err(ViewRefused::Gate(AwayRefused::Off));
-    }
-    let now = agentmux_common::time::now_ms();
-    let grant = verified(who, grant_token, keys, now).map_err(ViewRefused::Grant)?;
-    state.viewer.away_open_feed(true, live(state, grant.pairing_id()), &grant, agent, now).map_err(ViewRefused::Gate)
-}
-
-/// A fresh grant keeps an open view going past its old grant's expiry.
-#[allow(dead_code)]
-pub(crate) fn renew_view(state: &AppState, view: &AwayView, grant_token: &str) -> Result<(), ViewRefused> {
-    renew_view_as(state, view, grant_token, &pinned_grant_keys(), &who_i_am(state))
-}
-
-fn renew_view_as(state: &AppState, view: &AwayView, grant_token: &str, keys: &[[u8; 65]], who: &(String, String)) -> Result<(), ViewRefused> {
+/// A fresh grant keeps an open view going past its old grant's expiry. With the setting off the view ends.
+pub(crate) fn renew(state: &AppState, view: &AwayView, grant_token: &str, keys: &[[u8; 65]], who: &(String, String)) -> Result<(), ViewRefused> {
     if !away_allowed(state) {
         view.token().cancel();
         return Err(ViewRefused::Gate(AwayRefused::Off));
@@ -233,7 +217,6 @@ fn renew_view_as(state: &AppState, view: &AwayView, grant_token: &str, keys: &[[
 
 /// Whether an open view may send one more frame or heartbeat: asked every time, never remembered from the open. When it may not,
 /// the view is ended.
-#[allow(dead_code)]
 pub(crate) fn view_allowed(state: &AppState, view: &AwayView) -> bool {
     state.viewer.away_still_allowed(away_allowed(state), live(state, view.pairing_id()), view, agentmux_common::time::now_ms())
 }
@@ -340,6 +323,19 @@ mod tests {
         }
     }
 
+    /// A request as the session makes it: the setting, the grant checked, then the gate.
+    fn open_view_as(state: &AppState, token: &str, keys: &[[u8; 65]], who: &(String, String), agent: &str) -> Result<AwayView, ViewRefused> {
+        if !away_allowed(state) {
+            return Err(ViewRefused::Gate(AwayRefused::Off));
+        }
+        let grant = verified(who, token, keys, agentmux_common::time::now_ms()).map_err(ViewRefused::Grant)?;
+        admit(state, &grant, agent).map_err(ViewRefused::Gate)
+    }
+
+    fn renew_view_as(state: &AppState, view: &AwayView, token: &str, keys: &[[u8; 65]], who: &(String, String)) -> Result<(), ViewRefused> {
+        renew(state, view, token, keys, who)
+    }
+
     fn set_allowed(state: &AppState, on: bool) {
         state.config_watcher.update_settings(serde_json::from_value(serde_json::json!({ "away:allow": on })).unwrap());
     }
@@ -382,7 +378,7 @@ mod tests {
         set_allowed(&state, true);
         state.mstore.away_offer_insert(&id, 1).unwrap();
         // Nothing is pinned yet in this build: a well-formed grant from any key still gets nowhere.
-        assert_eq!(open_view(&state, &cloud.grant(&id, SUB, &jti(1)), "agent").err(), Some(ViewRefused::Grant(GrantRefused::NoKey)));
+        assert_eq!(open_view_as(&state, &cloud.grant(&id, SUB, &jti(1)), &pinned_grant_keys(), &who(), "agent").err(), Some(ViewRefused::Grant(GrantRefused::NoKey)));
     }
 
     #[tokio::test]
