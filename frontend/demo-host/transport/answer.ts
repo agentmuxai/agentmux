@@ -259,14 +259,31 @@ function replaceInTree(node: Obj, nodeId: string, next: Obj): boolean {
     return false;
 }
 
-function insertIntoTree(root: Obj, parentId: string | undefined, index: number | undefined, node: Obj): boolean {
-    const parent = parentId ? findInTree(root, parentId).node : root;
-    if (!parent) return false;
-    if (!Array.isArray(parent.children)) parent.children = [];
-    const children = parent.children as Obj[];
+function insertIntoTree(root: Obj, parentId: string | undefined, index: number | undefined, node: Obj, actionId: unknown): { root: Obj; ok: boolean } {
+    if (!parentId) {
+        if (!Array.isArray(root.children)) {
+            return { root: { id: `demo-branch-${String(actionId)}`, flexDirection: "row", size: 1, children: [root, node] }, ok: true };
+        }
+        (root.children as Obj[]).push(node);
+        return { root, ok: true };
+    }
+    const target = findInTree(root, parentId).node;
+    if (!target) return { root, ok: false };
+    if (!Array.isArray(target.children)) {
+        const branch: Obj = {
+            id: `demo-branch-${String(actionId)}`,
+            flexDirection: "row",
+            size: 1,
+            children: typeof index === "number" && index <= 0 ? [node, target] : [target, node],
+        };
+        if (root.id === parentId) return { root: branch, ok: true };
+        replaceInTree(root, parentId, branch);
+        return { root, ok: true };
+    }
+    const children = target.children as Obj[];
     const at = typeof index === "number" && index >= 0 && index <= children.length ? index : children.length;
     children.splice(at, 0, node);
-    return true;
+    return { root, ok: true };
 }
 
 function layoutNewRoot(root: Obj, node: Obj, actionId: unknown): Obj {
@@ -274,8 +291,7 @@ function layoutNewRoot(root: Obj, node: Obj, actionId: unknown): Obj {
         return { id: `demo-branch-${String(actionId)}`, flexDirection: "row", size: 1, children: [root, node] };
     }
     if (treeChildren(root).length === 0) return { ...root, children: [node] };
-    insertIntoTree(root, undefined, undefined, node);
-    return root;
+    return insertIntoTree(root, undefined, undefined, node, actionId).root;
 }
 
 function applyLayoutInsert(root: Obj, intent: Obj, type: string, actionId: unknown): { root: Obj; error?: string } {
@@ -286,17 +302,15 @@ function applyLayoutInsert(root: Obj, intent: Obj, type: string, actionId: unkno
         let parent: Obj | undefined = root;
         for (const idx of path.slice(0, -1)) parent = treeChildren(parent!)[idx];
         if (parent) {
-            if (!Array.isArray(parent.children)) parent.children = [];
             const at = Number(path[path.length - 1] ?? 0);
-            (parent.children as Obj[]).splice(Number.isFinite(at) ? at : 0, 0, node);
-            return { root };
+            return { root: insertIntoTree(root, parent.id, Number.isFinite(at) ? at : 0, node, actionId).root };
         }
         return { root: layoutNewRoot(root, node, actionId) };
     }
     if (type === "insert" && !root.children && root.id === node.id) return { root };
     if (type === "insert") return { root: layoutNewRoot(root, node, actionId) };
-    if (insertIntoTree(root, undefined, undefined, node)) return { root };
-    return { root: layoutNewRoot(root, node, actionId) };
+    const placed = insertIntoTree(root, root.id, undefined, node, actionId);
+    return placed.ok ? { root: placed.root } : { root: layoutNewRoot(root, node, actionId) };
 }
 
 function moveLayoutToEdge(root: Obj, intent: Obj, actionId: unknown): Obj | null {
@@ -362,9 +376,14 @@ function answerLayoutIntent(data: Obj, store: DemoStore): { applied: boolean; ve
         if (found.node) {
             const node = found.node;
             removeFromTree(root, nodeId);
-            if (!insertIntoTree(root, intent.parentId ? String(intent.parentId) : undefined, typeof intent.index === "number" ? intent.index : undefined, node)) {
-                insertIntoTree(root, undefined, undefined, node);
-            }
+            const placed = insertIntoTree(
+                root,
+                intent.parentId ? String(intent.parentId) : undefined,
+                typeof intent.index === "number" ? intent.index : undefined,
+                node,
+                actionId
+            );
+            root = placed.ok ? placed.root : insertIntoTree(root, undefined, undefined, node, actionId).root;
         }
     } else if (type === "swap") {
         const a = findInTree(root, String(intent.node1Id ?? ""));
