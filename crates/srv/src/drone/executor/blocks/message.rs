@@ -65,13 +65,15 @@ pub(crate) fn outcome(answer: &Value, to: &str, id: &str) -> Result<Value, Strin
     Err(format!("message to {to} wasn't delivered: {why}"))
 }
 
-/// Who made the drone (its owner: the agent that created it, empty when a person did) and who saved its newest version when that
-/// is someone else (an agent's id, or `operator`). Both from the store, never from the drone's own words.
+/// Who made the drone (its owner, an agent: `agent:<id>`; empty when a person did) and who saved its newest version when that
+/// is someone else (`agent:<id>` for an agent, `operator` for a person). An agent's name always keeps its `agent:`, so an agent
+/// whose id is `operator` never reads as the person. Both from the store, never from the drone's own words.
 pub(crate) fn authors<S: crate::drone::access::DroneAccessStore + crate::drone::versions::DroneVersionStore>(store: &S, drone_id: &str) -> (String, String) {
     use crate::drone::versions::Pin;
     let owner = store.access_get(drone_id).map(|a| a.owner).unwrap_or_default();
+    let owner = if owner.trim().is_empty() { String::new() } else { format!("agent:{}", owner.trim().to_ascii_lowercase()) };
     let saved_by = store.version_resolve(drone_id, Pin::Latest).ok().flatten().map(|v| v.saved_by).unwrap_or_default();
-    let editor = saved_by.strip_prefix("agent:").unwrap_or(&saved_by).trim().to_ascii_lowercase();
+    let editor = saved_by.trim().to_ascii_lowercase();
     let editor = if editor == owner { String::new() } else { editor };
     (owner, editor)
 }
@@ -273,8 +275,12 @@ mod tests {
     }
 
     fn saved(store: &crate::backend::storage::store::Store, by: &str, at: i64) {
+        saved_as(store, "sweep", by, at);
+    }
+
+    fn saved_as(store: &crate::backend::storage::store::Store, drone: &str, by: &str, at: i64) {
         use crate::drone::versions::DroneVersionStore;
-        store.version_save("sweep", &graph(), by, at).unwrap();
+        store.version_save(drone, &graph(), by, at).unwrap();
     }
 
     #[test]
@@ -284,11 +290,11 @@ mod tests {
         assert_eq!(authors(&store, "sweep"), (String::new(), String::new()), "a drone nobody is recorded for names no one");
         store.access_set_owner("sweep", "Sable", 1).unwrap();
         saved(&store, "agent:sable", 2);
-        assert_eq!(authors(&store, "sweep"), ("sable".to_string(), String::new()), "the maker's own save is not an edit by someone else");
+        assert_eq!(authors(&store, "sweep"), ("agent:sable".to_string(), String::new()), "the maker's own save is not an edit by someone else");
         saved(&store, "agent:Tovi", 3);
-        assert_eq!(authors(&store, "sweep"), ("sable".to_string(), "tovi".to_string()), "the newest version counts, in lower case");
+        assert_eq!(authors(&store, "sweep"), ("agent:sable".to_string(), "agent:tovi".to_string()), "the newest version counts, in lower case");
         saved(&store, "agent:sable", 4);
-        assert_eq!(authors(&store, "sweep"), ("sable".to_string(), String::new()), "an older version does not");
+        assert_eq!(authors(&store, "sweep"), ("agent:sable".to_string(), String::new()), "an older version does not");
     }
 
     #[test]
@@ -297,5 +303,21 @@ mod tests {
         saved(&store, "operator", 1);
         assert_eq!(authors(&store, "sweep"), (String::new(), "operator".to_string()));
         assert_eq!(authors(&store, "other"), (String::new(), String::new()), "another drone's record is not read");
+    }
+
+    #[test]
+    fn an_agent_whose_id_is_operator_never_reads_as_the_person() {
+        use crate::drone::access::DroneAccessStore;
+        let store = crate::backend::storage::store::Store::open_in_memory().unwrap();
+        store.access_set_owner("sweep", "Operator", 1).unwrap();
+        saved(&store, "agent:operator", 2);
+        assert_eq!(authors(&store, "sweep"), ("agent:operator".to_string(), String::new()), "the owner is an agent, named as one");
+        saved(&store, "operator", 3);
+        assert_eq!(authors(&store, "sweep"), ("agent:operator".to_string(), "operator".to_string()), "a person's save is not the agent's");
+        saved(&store, "agent:operator", 4);
+        assert_eq!(authors(&store, "sweep"), ("agent:operator".to_string(), String::new()));
+        store.access_set_owner("free", "tovi", 1).unwrap();
+        saved_as(&store, "free", "agent:operator", 2);
+        assert_eq!(authors(&store, "free"), ("agent:tovi".to_string(), "agent:operator".to_string()), "an agent called operator is still an agent");
     }
 }

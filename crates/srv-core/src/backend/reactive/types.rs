@@ -130,9 +130,9 @@ pub struct DroneRun {
     pub drone_id: String,
     /// The run's id; empty when the executor has none.
     pub run_id: String,
-    /// The agent that made the drone (its id, lower case); empty when a person did.
+    /// The agent that made the drone, as `agent:<id>`; empty when a person did.
     pub owner: String,
-    /// Who saved the drone's newest version, when that is not its owner (an agent's id, or `operator`); empty otherwise.
+    /// Who saved the drone's newest version, when that is not its owner (`agent:<id>`, or `operator` for a person); empty otherwise.
     pub editor: String,
 }
 

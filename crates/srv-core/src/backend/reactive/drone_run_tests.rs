@@ -99,10 +99,10 @@ fn proving_twice_is_the_same_as_once() {
 #[test]
 fn the_marker_names_who_made_the_drone_and_who_last_changed_it() {
     let mut req = from_drone("the daily sweep found 3 stale branches", "sweep", "run-1234567890");
-    req.drone_run = Some(Box::new(DroneRun { drone_id: "sweep".into(), run_id: "run-1234567890".into(), owner: "sable".into(), editor: "tovi".into() }));
+    req.drone_run = Some(Box::new(DroneRun { drone_id: "sweep".into(), run_id: "run-1234567890".into(), owner: "agent:sable".into(), editor: "agent:tovi".into() }));
     req.prove_drone();
     let (marker, stop, tier) = marker_of(&req);
-    assert!(marker.contains(" JOB=drone:sweep~run-1234 FOR=sable EDITED_BY=tovi"), "{marker}");
+    assert!(marker.contains(" JOB=drone:sweep~run-1234 FOR=agent:sable EDITED_BY=agent:tovi"), "{marker}");
     assert_eq!((tier, stop), ("coord", false));
 }
 
