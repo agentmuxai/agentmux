@@ -3,10 +3,10 @@
 
 /**
  * The Kanban section head with its sort button at the narrowest wide column (SPEC_KANBAN_SECTION_SORT_2026_12_20.md
- * D11), measured in a real browser: at 100% and 200% zoom the stage name truncates with an ellipsis (it does not
- * push the controls out or wrap), and the count, the 24px sort button and the collapse chevron stay inside the head
- * on one line. Compiles the real `kanban.scss`; skips, rather than fails, on a machine with no usable browser
- * (layout-browser.ts findBrowser).
+ * D11), measured in a real browser: at 100% and 200% zoom the stage name and the count's text truncate with ellipses
+ * to fit (including a populated Review header), and the 24px sort button and the collapse chevron stay inside the
+ * head on one line, with the stage-colour dot shown. Compiles the real `kanban.scss`; skips, rather than fails, on a
+ * machine with no usable browser (layout-browser.ts findBrowser).
  */
 
 import { join } from "node:path";
@@ -30,13 +30,14 @@ body{margin:0;background:#111;color:#ddd;font:13px Arial,sans-serif}.pane{margin
 .kanban-column__label i,.ui-button i{display:inline-block;width:0.75em;height:0.75em}`;
 
 const NAMES = ["Needs you", "Backlog", "In Research", "Spec'd", "In progress", "Review", "Merged", "AwaitingImplementation"];
+const REVIEW_COUNT = "12 · 3 specs · oldest 3h · over 5";
 
-function head(n: string): string {
+function head(n: string, count = "3"): string {
     const label = `kanban-column__label${stageNameBreaks(n) ? " kanban-column__label--break" : ""}`;
     return (
         `<div class="kanban-column__head">` +
         `<span class="${label}">${n}</span>` +
-        `<span class="kanban-column__count">3</span>` +
+        `<span class="kanban-column__count">${count}</span>` +
         `<span class="kanban-column__sort-slot"><div class="menu-anchor">` +
         `<span class="kanban-column__sort-wrap"><div class="ui-tooltip-anchor">` +
         `<button type="button" class="ui-button ui-tone-quiet ui-icon-button kanban-column__sort" aria-label="Sort ${n}: manual order">` +
@@ -49,10 +50,10 @@ function head(n: string): string {
 }
 
 function pane(id: string, zoom: number): string {
-    const sections = NAMES.map(
-        (n) =>
-            `<section class="kanban-column" data-stage-id="${n}">${head(n)}<div class="kanban-column__list"><div style="height:60px"></div></div></section>`
-    ).join("");
+    const sections = NAMES.map((n) => {
+        const count = n === "Review" ? REVIEW_COUNT : "3";
+        return `<section class="kanban-column" data-stage-id="${n}">${head(n, count)}<div class="kanban-column__list"><div style="height:60px"></div></div></section>`;
+    }).join("");
     // A wide board: eight columns across 1360 CSS px, so each track is the 160px minimum.
     return (
         `<div class="pane" style="zoom:${zoom}"><div class="kanban-container" id="${id}" style="width:1360px;height:420px">` +
@@ -67,9 +68,13 @@ for (const c of document.querySelectorAll('.kanban-container')) {
   const heads = [...c.querySelectorAll('.kanban-column__head')];
   const overflow = [];
   const truncated = [];
+  const truncatedCounts = [];
   const overlaps = [];
   let overflowEllipsis = 0;
+  let countEllipsis = 0;
+  let dots = 0;
   let buttonSize = '';
+  let reviewLabelWidth = 0;
   for (const h of heads) {
     const hr = h.getBoundingClientRect();
     const name = h.querySelector('.kanban-column__label');
@@ -78,8 +83,14 @@ for (const c of document.querySelectorAll('.kanban-container')) {
     const collapse = h.querySelector('.kanban-column__collapse');
     const cr = count.getBoundingClientRect(), sr = sort.getBoundingClientRect(), xr = collapse.getBoundingClientRect();
     if (getComputedStyle(name).textOverflow === 'ellipsis') overflowEllipsis++;
+    if (getComputedStyle(count).textOverflow === 'ellipsis') countEllipsis++;
+    if (getComputedStyle(name, '::before').display === 'inline-block') dots++;
     if (name.scrollWidth > name.clientWidth + 1) truncated.push(name.textContent.trim());
+    if (count.scrollWidth > count.clientWidth + 1) truncatedCounts.push(count.textContent.trim());
+    if (name.textContent.trim() === 'Review') reviewLabelWidth = Math.round(name.getBoundingClientRect().width);
     if (name.getBoundingClientRect().right > cr.left + 1) overlaps.push(name.textContent.trim() + ':label/count');
+    if (cr.right > sr.left + 1) overlaps.push(name.textContent.trim() + ':count/sort');
+    if (sr.right > xr.left + 1) overlaps.push(name.textContent.trim() + ':sort/collapse');
     for (const [what, r] of [['count', cr], ['sort', sr], ['collapse', xr]]) {
       if (r.left < hr.left - 1 || r.right > hr.right + 1 || r.top < hr.top - 1 || r.bottom > hr.bottom + 1) {
         overflow.push(what + ':' + name.textContent.trim());
@@ -89,7 +100,7 @@ for (const c of document.querySelectorAll('.kanban-container')) {
     buttonSize = Math.round(sr.width) + 'x' + Math.round(sr.height);
   }
   const board = c.querySelector('.kanban-board');
-  result[c.id] = { headCount: heads.length, overflow, truncated, overlaps, overflowEllipsis, buttonSize, sideways: board.scrollWidth - board.clientWidth };
+  result[c.id] = { headCount: heads.length, overflow, truncated, truncatedCounts, overlaps, overflowEllipsis, countEllipsis, dots, buttonSize, reviewLabelWidth, sideways: board.scrollWidth - board.clientWidth };
 }
 const out = document.createElement('pre'); out.id = 'result'; out.textContent = JSON.stringify(result); document.body.appendChild(out);`;
 
@@ -97,9 +108,13 @@ interface Measured {
     headCount: number;
     overflow: string[];
     truncated: string[];
+    truncatedCounts: string[];
     overlaps: string[];
     overflowEllipsis: number;
+    countEllipsis: number;
+    dots: number;
     buttonSize: string;
+    reviewLabelWidth: number;
     sideways: number;
 }
 
@@ -128,9 +143,13 @@ describe.skipIf(!BROWSER)("Kanban section head with the sort button", () => {
         for (const id of ["wide100", "wide200"]) {
             const m = measured[id];
             expect(m.overflow, `${id}: controls outside the head`).toEqual([]);
-            expect(m.overlaps, `${id}: label over the count`).toEqual([]);
+            expect(m.overlaps, `${id}: controls or text over each other`).toEqual([]);
             expect(m.overflowEllipsis, `${id}: labels with ellipsis`).toBe(8);
+            expect(m.countEllipsis, `${id}: counts with ellipsis`).toBe(8);
             expect(m.truncated, `${id}: truncated labels`).toContain("AwaitingImplementation");
+            expect(m.truncatedCounts, `${id}: truncated Review count`).toContain(REVIEW_COUNT);
+            expect(m.dots, `${id}: stage-colour dots`).toBe(8);
+            expect(m.reviewLabelWidth, `${id}: Review label keeps room`).toBeGreaterThan(15);
             expect(m.sideways, `${id}: board scrolls sideways`).toBeLessThanOrEqual(1);
         }
         // At 100% the button is the 24px target.
