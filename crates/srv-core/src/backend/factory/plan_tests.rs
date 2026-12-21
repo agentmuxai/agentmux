@@ -229,3 +229,22 @@ fn a_padded_stage_id_keeps_its_limits_in_the_record() {
     let progress = rec["stages"].as_array().unwrap().iter().find(|s| s["id"] == "progress").expect("the id is trimmed like the board's");
     assert_eq!(progress["wip"], 2);
 }
+
+#[test]
+fn the_upgrades_plan_saved_in_the_docs_is_one_this_agentmux_accepts_and_carries_over() {
+    let plan = builtin::parse(include_str!("../../../../../docs/cef-build/upgrades-factory-plan.json")).expect("the Upgrades plan parses");
+    assert!(validate(&plan).is_empty(), "{:?}", validate(&plan));
+    assert_eq!((plan.stages.len(), plan.gates.len(), plan.workers.len()), (7, 11, 9));
+    // The twelfth gate stays free for a later line.
+    assert!(plan.gates.len() < MAX_GATES);
+    let build = plan.stages.iter().find(|s| s.id == "bump-and-build").expect("a bump and build stage");
+    assert_eq!((build.wip, build.enforce), (Some(1), true));
+    let seats: Vec<&str> = plan.workers.iter().map(|w| w.seat.as_str()).collect();
+    for want in ["watcher", "cef-owner", "reviewer", "release", "build-windows", "build-macos", "build-linux", "smoke", "checker"] {
+        assert!(seats.contains(&want), "the seat {want}");
+    }
+    // A later line is made from this board's export: the plan read back from a board is the same plan.
+    let back = Plan::from_board(&plan.name, &plan.stage_set(), &record_of(&plan));
+    assert_eq!((&back.stages, &back.workers, back.gates.len()), (&plan.stages, &plan.workers, plan.gates.len()));
+    assert!(validate(&back).is_empty(), "{:?}", validate(&back));
+}

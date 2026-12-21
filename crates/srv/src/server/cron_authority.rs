@@ -79,7 +79,7 @@ pub(crate) fn may_change(state: &AppState, caller: Option<&Caller>, job: &CronJo
             true
         }
     };
-    let lead_of = |u: &str| crate::backend::agent_seat::effective_seat_by_id(&state.mstore, u).and_then(|s| s.lead);
+    let lead_of = |u: &str| crate::backend::agent_seat::primary_lead_of(&state.mstore, u);
     let retired = |u: &str| matches!(
         state.id_store.retirement_latest(u),
         Ok(Some(r)) if r.state == crate::backend::storage::agent_retirements::state::RETIRED

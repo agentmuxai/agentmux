@@ -23,6 +23,9 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_jekt_waiting (
         arrived_at INTEGER NOT NULL,
         decided_by TEXT NOT NULL DEFAULT '',
         decided_at INTEGER NOT NULL DEFAULT 0,
+        block_id   TEXT NOT NULL DEFAULT '',
+        action     TEXT NOT NULL DEFAULT '',
+        asks_credential INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (target, msg_id)
     );";
 
@@ -79,6 +82,25 @@ pub struct WaitingRow {
     /// Who decided it (the lead's name, or `timer`), empty while it waits.
     pub decided_by: String,
     pub decided_at: i64,
+    /// The pane the message was delivered to (what its turn-gate mark is kept under).
+    pub block_id: String,
+    /// The sensitive action the message declared (`release`, `deploy`, `spend`, `delete_secret`), or empty.
+    pub action: String,
+    /// The words asked for a credential (the scan of the delivered text, made once, at delivery).
+    pub asks_credential: bool,
+}
+
+/// A message that has just been delivered and waits on the person.
+#[derive(Debug, Clone, Copy)]
+pub struct NewWaiting<'a> {
+    pub target: &'a str,
+    pub msg_id: &'a str,
+    pub sender: &'a str,
+    pub trust: &'a str,
+    pub lead: &'a str,
+    pub block_id: &'a str,
+    pub action: &'a str,
+    pub asks_credential: bool,
 }
 
 fn read(r: &Row<'_>) -> rusqlite::Result<WaitingRow> {
@@ -92,23 +114,38 @@ fn read(r: &Row<'_>) -> rusqlite::Result<WaitingRow> {
         arrived_at: r.get(6)?,
         decided_by: r.get(7)?,
         decided_at: r.get(8)?,
+        block_id: r.get(9)?,
+        action: r.get(10)?,
+        asks_credential: r.get::<_, i64>(11)? != 0,
     })
 }
 
-const COLUMNS: &str = "target, msg_id, sender, trust, lead, state, arrived_at, decided_by, decided_at";
+const COLUMNS: &str = "target, msg_id, sender, trust, lead, state, arrived_at, decided_by, decided_at, block_id, action, asks_credential";
 
 impl Store {
     /// Record that `msg_id` waits on `target` for `lead`. A message already recorded keeps its row and state: a second delivery of
-    /// the same message never reopens one that was decided. Rows decided more than a week before `now` are removed.
-    pub fn jekt_waiting_add(&self, target: &str, msg_id: &str, sender: &str, trust: &str, lead: &str, now: i64) -> Result<(), StoreError> {
+    /// the same message never reopens one that was decided. Rows decided more than a week before `now` are removed. Whether a row was
+    /// recorded (false: there already was one).
+    pub fn jekt_waiting_add(&self, new: &NewWaiting<'_>, now: i64) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
         conn.execute_batch(SCHEMA)?;
-        conn.execute(
-            "INSERT OR IGNORE INTO db_jekt_waiting (target, msg_id, sender, trust, lead, state, arrived_at) VALUES (?1, ?2, ?3, ?4, ?5, 'waiting', ?6)",
-            params![target.to_lowercase(), msg_id, sender.to_lowercase(), trust, lead.to_lowercase(), now],
-        )?;
+        let inserted = conn.execute(
+            "INSERT OR IGNORE INTO db_jekt_waiting (target, msg_id, sender, trust, lead, state, arrived_at, block_id, action, asks_credential)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'waiting', ?6, ?7, ?8, ?9)",
+            params![
+                new.target.to_lowercase(),
+                new.msg_id,
+                new.sender.to_lowercase(),
+                new.trust,
+                new.lead.to_lowercase(),
+                now,
+                new.block_id,
+                new.action,
+                i64::from(new.asks_credential)
+            ],
+        )? == 1;
         conn.execute("DELETE FROM db_jekt_waiting WHERE state != 'waiting' AND decided_at <= ?1", params![now - KEEP_DECIDED_SECS])?;
-        Ok(())
+        Ok(inserted)
     }
 
     /// The row for a message waiting on `target`, whatever its state.
@@ -117,6 +154,27 @@ impl Store {
         conn.execute_batch(SCHEMA)?;
         let sql = format!("SELECT {COLUMNS} FROM db_jekt_waiting WHERE target = ?1 AND msg_id = ?2");
         Ok(conn.query_row(&sql, params![target.to_lowercase(), msg_id], read).ok())
+    }
+
+    /// The person lifted the mark of the pane `block_id` (typed in it, or cleared the mark): every message still waiting there is theirs
+    /// now, decided as confirmed by `person`, so the timer and a lead's late answer leave it alone. How many rows.
+    pub fn jekt_waiting_released_by_person(&self, block_id: &str, now: i64) -> Result<usize, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute_batch(SCHEMA)?;
+        Ok(conn.execute(
+            "UPDATE db_jekt_waiting SET state = 'confirmed', decided_by = 'person', decided_at = ?2 WHERE block_id = ?1 AND state = 'waiting'",
+            params![block_id, now],
+        )?)
+    }
+
+    /// Every row for the message id `msg_id`, whoever it waits on and whatever its state.
+    pub fn jekt_waiting_by_msg(&self, msg_id: &str) -> Result<Vec<WaitingRow>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute_batch(SCHEMA)?;
+        let sql = format!("SELECT {COLUMNS} FROM db_jekt_waiting WHERE msg_id = ?1 ORDER BY arrived_at, target");
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![msg_id], read)?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     /// The messages still waiting for `lead`, oldest first.
@@ -163,8 +221,12 @@ mod tests {
         Store::open_in_memory().unwrap()
     }
 
+    fn new<'a>(target: &'a str, msg: &'a str, sender: &'a str, lead: &'a str) -> NewWaiting<'a> {
+        NewWaiting { target, msg_id: msg, sender, trust: "self-declared", lead, block_id: "block-1", action: "", asks_credential: false }
+    }
+
     fn add(s: &Store, msg: &str, now: i64) {
-        s.jekt_waiting_add("Beeb", msg, "Drone", "self-declared", "AgentY", now).unwrap();
+        s.jekt_waiting_add(&new("Beeb", msg, "Drone", "AgentY"), now).unwrap();
     }
 
     #[test]
@@ -179,6 +241,15 @@ mod tests {
     }
 
     #[test]
+    fn the_pane_the_action_and_the_credential_scan_are_kept_with_the_row() {
+        let s = store();
+        let with = NewWaiting { block_id: "block-9", action: "deploy", asks_credential: true, ..new("beeb", "m-1", "drone", "agenty") };
+        s.jekt_waiting_add(&with, 1_000).unwrap();
+        let row = s.jekt_waiting_get("beeb", "m-1").unwrap().unwrap();
+        assert_eq!((row.block_id.as_str(), row.action.as_str(), row.asks_credential), ("block-9", "deploy", true));
+    }
+
+    #[test]
     fn a_message_is_decided_once_by_whoever_gets_there_first() {
         let s = store();
         add(&s, "m-1", 1_000);
@@ -189,6 +260,28 @@ mod tests {
         assert!(!s.jekt_waiting_decide("beeb", "nothing", WaitState::Raised, "agenty", 1_300).unwrap(), "an unknown message is not decided");
         add(&s, "m-2", 1_000);
         assert!(!s.jekt_waiting_decide("beeb", "m-2", WaitState::Waiting, "agenty", 1_300).unwrap(), "a message is not decided back to waiting");
+    }
+
+    #[test]
+    fn the_person_releasing_a_pane_decides_what_waits_there_and_nothing_else() {
+        let s = store();
+        add(&s, "m-1", 1_000);
+        s.jekt_waiting_add(&NewWaiting { block_id: "block-2", ..new("beeb", "m-2", "drone", "agenty") }, 1_000).unwrap();
+        add(&s, "m-3", 1_000);
+        s.jekt_waiting_decide("beeb", "m-3", WaitState::Dismissed, "agenty", 1_050).unwrap();
+        assert_eq!(s.jekt_waiting_released_by_person("block-1", 1_100).unwrap(), 1);
+        let row = s.jekt_waiting_get("beeb", "m-1").unwrap().unwrap();
+        assert_eq!((row.state, row.decided_by.as_str(), row.decided_at), (WaitState::Confirmed, "person", 1_100));
+        assert_eq!(s.jekt_waiting_get("beeb", "m-2").unwrap().unwrap().state, WaitState::Waiting, "another pane's message still waits");
+        assert_eq!(s.jekt_waiting_get("beeb", "m-3").unwrap().unwrap().state, WaitState::Dismissed, "a decided message keeps its answer");
+        assert_eq!(s.jekt_waiting_released_by_person("block-1", 1_200).unwrap(), 0);
+    }
+
+    #[test]
+    fn adding_says_whether_a_row_was_recorded() {
+        let s = store();
+        assert!(s.jekt_waiting_add(&new("Beeb", "m-1", "Drone", "AgentY"), 1_000).unwrap());
+        assert!(!s.jekt_waiting_add(&new("Beeb", "m-1", "Drone", "AgentY"), 1_500).unwrap(), "the second delivery recorded nothing");
     }
 
     #[test]
@@ -206,7 +299,7 @@ mod tests {
         let s = store();
         add(&s, "m-2", 2_000);
         add(&s, "m-1", 1_000);
-        s.jekt_waiting_add("other", "m-3", "drone", "self-declared", "agentx", 1_500).unwrap();
+        s.jekt_waiting_add(&new("other", "m-3", "drone", "agentx"), 1_500).unwrap();
         add(&s, "m-4", 3_000);
         s.jekt_waiting_decide("beeb", "m-4", WaitState::Raised, "agenty", 3_100).unwrap();
         let ids: Vec<String> = s.jekt_waiting_for_lead("AgentY").unwrap().into_iter().map(|r| r.msg_id).collect();

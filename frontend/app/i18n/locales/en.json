@@ -8421,7 +8421,7 @@
     "cmd.new.kanban": "New Kanban",
     "cmd.open.conversations": "Open Conversations",
     "cmd.open.audit": "Open Audit",
-    "cmd.open.jobs": "Open Runs",
+    "cmd.open.jobs": "Open Jobs",
     "cmd.open.help": "Open Help",
     "cmd.new.help": "New Help",
     "cmd.open.atlas": "Open Atlas",
@@ -9445,9 +9445,12 @@
     "jobs.manager.action.spawn": "Starts a worker",
     "jobs.manager.action.drone": "Runs {{name}}",
     "drone.section.runs": "Runs",
+    "drone.section.jobs": "Jobs",
     "drone.section.drones": "Drones",
     "drone.sections.aria": "Drone section",
     "deeplinks.places.drone.run": "Run",
     "deeplinks.places.drone.section.runs": "Runs",
+    "deeplinks.places.drone.job": "Job",
+    "deeplinks.places.drone.section.jobs": "Jobs",
     "deeplinks.places.drone.section.drones": "Drones"
 }

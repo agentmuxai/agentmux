@@ -61,7 +61,7 @@ pub(super) fn target_for(state: &AppState, actor: &Actor, named: Option<&str>, a
         .agent_def_get(&uid)
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents {action}: {e}")))?
         .ok_or_else(|| refuse(StatusCode::NOT_FOUND, "no such agent on this machine"))?;
-    let leads = crate::backend::agent_seat::effective_seat_by_id(&state.mstore, &target.id).and_then(|s| s.lead).as_deref() == Some(actor.uid());
+    let leads = crate::backend::agent_seat::lead_relation(&state.mstore, actor.uid(), &target.id).is_primary();
     if !actor.is_person() && target.id != actor.uid() && !leads {
         return Err(refuse(StatusCode::FORBIDDEN, format!("Agents {action} is for your own agent or one you lead; {} is neither.", target.name)));
     }

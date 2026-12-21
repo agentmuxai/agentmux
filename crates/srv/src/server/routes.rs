@@ -352,6 +352,11 @@ declared_routes! {
     // `inbox` reads unread messages and marks nothing; `ack` marks what the reader has.
     POST "/agentmux/reactive/inbox", Always => jekt_inbox::handle_inbox;
     POST "/agentmux/reactive/inbox/ack", Always => jekt_inbox::handle_ack;
+    // The lead of an agent a message waits on answers it (SPEC_SENSITIVE_CONFIRM_TO_LEADER): srv's own record, then confirm, dismiss or raise.
+    POST "/agentmux/reactive/waiting/verify", Always => jekt_waiting_route::handle_verify;
+    POST "/agentmux/reactive/waiting/confirm", Always => jekt_waiting_route::handle_confirm;
+    POST "/agentmux/reactive/waiting/dismiss", Always => jekt_waiting_route::handle_dismiss;
+    POST "/agentmux/reactive/waiting/raise", Always => jekt_waiting_route::handle_raise;
     POST "/agentmux/jobs", Always => cron::handle_cron_create;
     DELETE "/agentmux/jobs/:id", Always => cron::handle_cron_delete;
     PATCH "/agentmux/jobs/:id", Always => cron::handle_cron_patch;

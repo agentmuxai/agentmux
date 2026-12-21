@@ -247,6 +247,7 @@ pub(crate) fn write_seats(mstore: &Store, planned: &[PlannedSeat], actor: &SeatA
                 target: "identity",
                 agent_id = %p.agent_id,
                 agent = %p.name,
+                also_leads_before = %p.also_leads_before.join(", "),
                 by_agent_id = %by_uid,
                 "agent.setSeat: {by} cleared the seat"
             ),
