@@ -617,6 +617,8 @@ async fn memory_passes_need_the_scope_and_a_vendor_that_may_have_it() {
     for vendor in ["grok", "muse", "chatgpt", ""] {
         let e = Entry { vendor: vendor.into(), ..entry(&["tasks", "tasks:write", "dreams:propose"], "active") };
         let refused = run(&state, &e, "Dreams", &args).await;
-        assert!(refused.is_error && refused.text.contains("may not take memory passes"), "{vendor}: {}", refused.text);
+        // A vendor held to public work is stopped by the gate's own rule before the tool is reached; the others by the tool's.
+        let why = if matches!(vendor, "grok" | "muse") { "public work only" } else { "may not take memory passes" };
+        assert!(refused.is_error && refused.text.contains(why), "{vendor}: {}", refused.text);
     }
 }
