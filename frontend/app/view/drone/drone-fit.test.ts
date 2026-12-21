@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { boxOf, boxOutsideView, fitPad, fitViewFor } from "./drone-fit";
+import { boxBeyondEdges, boxOf, boxOutsideView, fitPad, fitViewFor } from "./drone-fit";
 
 const TILE = { width: 144, height: 76 };
 const clamp = (z: number) => Math.min(2.5, Math.max(0.2, z));
@@ -30,6 +30,18 @@ describe("drone-fit", () => {
         const box = boxOf([{ x: 12, y: 12 }, { x: 12, y: 112 }], TILE)!;
         const canvas = { w: 168, h: 400 };
         expect(boxOutsideView(box, fitViewFor(box, canvas, clamp), canvas)).toBe(false);
+    });
+
+    it("says which vertical edges a box extends past (the continues fade)", () => {
+        const box = { minX: 12, minY: 12, maxX: 156, maxY: 1375 };
+        const canvas = { w: 161, h: 128 };
+        // Fitted at the minimum zoom a tall one-column drawing still runs past the bottom.
+        expect(boxBeyondEdges(box, { x: 0, y: 0, zoom: 0.2 }, canvas)).toEqual({ top: false, bottom: true });
+        // Panned down: the top goes past instead.
+        expect(boxBeyondEdges(box, { x: 0, y: 20, zoom: 0.2 }, canvas)).toEqual({ top: false, bottom: true });
+        expect(boxBeyondEdges(box, { x: 0, y: -300, zoom: 0.2 }, canvas)).toEqual({ top: true, bottom: false });
+        // Fitted whole: neither.
+        expect(boxBeyondEdges(box, fitViewFor(box, { w: 161, h: 640 }, clamp), { w: 161, h: 640 })).toEqual({ top: false, bottom: false });
     });
 
     it("sees a tile past the right edge of an unfitted view", () => {

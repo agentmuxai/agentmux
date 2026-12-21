@@ -20,7 +20,8 @@ import { clampZoom, fitView, setupAutoLayoutEffects } from "./drone-auto-layout-
 
 export { nodeSummary };
 import type { DroneViewModel } from "./drone-model";
-import { bezierPath, displayPos, nodeCopyEntries, portFlowPos, portOffsetY, runCopyEntries, TILE_W } from "./drone-canvas-helpers";
+import { bezierPath, displayPos, nodeCopyEntries, portFlowPos, portOffsetY, runCopyEntries, TILE_H, TILE_W } from "./drone-canvas-helpers";
+import { boxBeyondEdges, boxOf } from "./drone-fit";
 
 export { nodeCopyEntries, runCopyEntries, TILE_H, TILE_W } from "./drone-canvas-helpers";
 import { DroneChangedNotice } from "./drone-changed-notice";
@@ -539,6 +540,20 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
 
     setupAutoLayoutEffects(s);
 
+    // Whether the drawn graph continues past the canvas's top/bottom edges (a short
+    // canvas at the minimum zoom shows only some rows): the edge fades below say so
+    // instead of leaving tiles cut mid-tile at the edge.
+    const beyond = () => {
+        const size = m.canvasSizeAtom();
+        if (size.w <= 0 || size.h <= 0) return { top: false, bottom: false };
+        const box = boxOf(
+            m.draftAtom().graph.nodes.map((n) => displayPos(m, n)),
+            { width: TILE_W, height: TILE_H },
+        );
+        if (!box) return { top: false, bottom: false };
+        return boxBeyondEdges(box, m.viewportAtom(), size);
+    };
+
     return (
         <div class="drone-canvas-frame">
             <CanvasControls s={s} />
@@ -560,6 +575,12 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
                     <div class="drone-canvas-hint" style={{ zoom: m.zoom() }}>
                         {t("drone.view.hint")}
                     </div>
+                </Show>
+                <Show when={beyond().top}>
+                    <div class="drone-canvas-fade drone-canvas-fade--top" />
+                </Show>
+                <Show when={beyond().bottom}>
+                    <div class="drone-canvas-fade drone-canvas-fade--bottom" />
                 </Show>
             </div>
         </div>

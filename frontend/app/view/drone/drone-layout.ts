@@ -180,6 +180,56 @@ export function columnsWithHysteresis(
     return cols;
 }
 
+/**
+ * Room the engine leaves at each wrap boundary for the edge that turns back to the next
+ * row, on top of the row gap (measured against the engine's own drawings: a wrapped
+ * chain's rows sit about this much farther apart than tile-plus-gap).
+ */
+const WRAP_BEND_ROOM = 20;
+
+/** The height a drawing of `rows` rows covers, in flow units (the box the tiles span). */
+function estimatedHeight(rows: number, tileHeight: number, gapY: number): number {
+    return rows * tileHeight + Math.max(0, rows - 1) * (gapY + WRAP_BEND_ROOM);
+}
+
+/** The width a drawing of `cols` columns covers, in flow units (the box the tiles span). */
+function estimatedWidth(cols: number, tileWidth: number, gapX: number): number {
+    return cols * tileWidth + Math.max(0, cols - 1) * gapX;
+}
+
+/**
+ * The column count to ask for in a canvas of the given size: the width-chosen count,
+ * raised while the drawing would still not fit the canvas HEIGHT at the minimum zoom
+ * (a short canvas: the trigger strip wraps tall in a narrow pane and leaves the canvas
+ * at its floor, so a one-column chain is cut in half while three shorter rows would
+ * show whole). A raise never makes the drawing wider than the canvas at that zoom —
+ * past that, extra columns only trade a vertical cut for a horizontal one, and the
+ * canvas's own edge fade says the graph continues instead.
+ */
+export function columnsForCanvas(input: {
+    nodeCount: number;
+    widthCols: number;
+    canvasWidth: number;
+    canvasHeight: number;
+    tileWidth: number;
+    tileHeight: number;
+    gapX?: number;
+    gapY?: number;
+    minZoom: number;
+}): number {
+    const { nodeCount, canvasWidth, canvasHeight, tileWidth, tileHeight, minZoom } = input;
+    const gapX = input.gapX ?? DEFAULT_GAP_X;
+    const gapY = input.gapY ?? DEFAULT_GAP_Y;
+    let cols = Math.max(1, Math.min(input.widthCols, Math.max(1, nodeCount)));
+    while (cols < nodeCount) {
+        const rows = Math.ceil(nodeCount / cols);
+        if (estimatedHeight(rows, tileHeight, gapY) * minZoom <= canvasHeight) break;
+        if (estimatedWidth(cols + 1, tileWidth, gapX) * minZoom > canvasWidth) break;
+        cols += 1;
+    }
+    return cols;
+}
+
 /** The width to hand the engine so it wraps to `cols` columns: the actual width clamped into that count's band. */
 export function wrapWidthWithinColumns(
     wrapWidth: number,
