@@ -7,15 +7,19 @@
  * the commands read them by the focused pane's block id.
  */
 
-import { createSignal } from "solid-js";
+import { createSignal, type Accessor } from "solid-js";
 
 export interface MessageJumpControls {
-    /** Jump to the previous person message (newest first, then earlier). */
+    /** Jump to the person message before the one marked. */
     previous: () => void;
     /** Jump to the next person message, or to the bottom after the newest. */
     next: () => void;
     /** Whether the loaded document has at least one person message. */
     canJump: () => boolean;
+    /** The marked message is the oldest, so another previous step would not move. */
+    atOldest: () => boolean;
+    /** The message with the yellow border: the current jump target. */
+    markedId: Accessor<string | null>;
 }
 
 const [registry, setRegistry] = createSignal<Record<string, MessageJumpControls>>({});

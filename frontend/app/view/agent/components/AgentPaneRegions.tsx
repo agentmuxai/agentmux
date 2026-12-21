@@ -36,6 +36,7 @@ export function AgentTranscriptRegion(
         | "scrollCommand"
         | "scrollToBottomRef"
         | "highlightNodeId"
+        | "jumpTargetId"
         | "registerHistoryReadyCallback"
         | "zoomFactor"
         | "blockId"
@@ -63,6 +64,7 @@ export function AgentTranscriptRegion(
                 scrollCommand={props.scrollCommand}
                 scrollToBottomRef={props.scrollToBottomRef}
                 highlightNodeId={props.highlightNodeId}
+                jumpTargetId={props.jumpTargetId}
                 registerHistoryReadyCallback={props.registerHistoryReadyCallback}
                 zoomFactor={props.zoomFactor}
                 blockId={props.blockId}

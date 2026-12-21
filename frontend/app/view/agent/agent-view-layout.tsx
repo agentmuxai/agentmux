@@ -248,6 +248,7 @@ function AgentViewTranscript({ v }: { v: AgentViewParts }): JSX.Element {
                     late.scrollToBottom = fn;
                 }}
                 highlightNodeId={input.highlightId}
+                jumpTargetId={input.messageJump.markedId}
                 registerHistoryReadyCallback={feed.registerHistoryReady}
                 zoomFactor={input.zoomFactor}
                 blockId={model.blockId}
@@ -350,6 +351,7 @@ function AgentViewStrip(props: { v: AgentViewParts; compactThenSwitchTo: (route:
             viewOpen={shown.viewControls.popoverOpen()}
             onOpenView={() => shown.viewControls.setPopoverOpen(!shown.viewControls.popoverOpen())}
             showJumpPrevious={props.v.input.messageJump.canJump}
+            jumpAtOldest={props.v.input.messageJump.atOldest}
             onJumpPrevious={props.v.input.messageJump.previous}
         />
     );

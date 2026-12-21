@@ -183,9 +183,11 @@ interface AgentComposerStripProps {
     /** The View popover is open, for the eye's expanded state. */
     viewOpen?: boolean;
     onOpenView?: () => void;
-    /** Shown while there is a previous message of the person's to jump to. */
+    /** Shown while the loaded document has a message of the person's. */
     showJumpPrevious?: Accessor<boolean>;
-    /** Jump to the person's last message, then earlier ones: the same action as Alt+Up. */
+    /** The marked message is the oldest, so the arrow stays and says there is no earlier one. */
+    jumpAtOldest?: Accessor<boolean>;
+    /** Jump to the person message before the one marked: the same action as Alt+Up. */
     onJumpPrevious?: () => void;
 }
 
@@ -581,7 +583,7 @@ function viewEye(props: AgentComposerStripProps): JSX.Element {
 function jumpInStrip(props: AgentComposerStripProps, shed: Accessor<boolean>, forProbe: boolean | undefined): JSX.Element {
     return (
         <Show when={!forProbe && props.onJumpPrevious && props.showJumpPrevious?.() && !shed()}>
-            <JumpToLastMessageButton onClick={() => props.onJumpPrevious?.()} />
+            <JumpToLastMessageButton atOldest={props.jumpAtOldest} onClick={() => props.onJumpPrevious?.()} />
         </Show>
     );
 }
@@ -599,7 +601,7 @@ function jumpProbeSlot(props: AgentComposerStripProps): Slot {
         render: (_rowSide, compact, _budget, forProbe) => {
             if (!forProbe) return null;
             if (compact()) return <span data-shed="" />;
-            return <JumpToLastMessageButton onClick={() => props.onJumpPrevious?.()} />;
+            return <JumpToLastMessageButton atOldest={props.jumpAtOldest} onClick={() => props.onJumpPrevious?.()} />;
         },
     };
 }

@@ -728,6 +728,25 @@ describe("AgentComposerStrip — jump to the last message", () => {
         expect(hidden.container.querySelector("button.agent-jump-last-message")).toBeNull();
         expect(hidden.container.querySelector("[data-agent-view-chip]")).not.toBeNull();
     });
+
+    it("stays, disabled, when the marked message is already the oldest", () => {
+        const onJumpPrevious = vi.fn();
+        const shown = render(() => (
+            <AgentComposerStrip
+                {...baseProps}
+                onOpenView={() => {}}
+                showJumpPrevious={() => true}
+                jumpAtOldest={() => true}
+                onJumpPrevious={onJumpPrevious}
+            />
+        ));
+        const jump = shown.container.querySelector("button.agent-jump-last-message") as HTMLButtonElement;
+        const eye = shown.container.querySelector("[data-agent-view-chip]")!;
+        expect(jump.disabled).toBe(true);
+        expect(jump.getAttribute("aria-label")).toBe("No earlier message");
+        expect(jump.compareDocumentPosition(eye) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(eye.isConnected).toBe(true);
+    });
 });
 
 describe("AgentComposerStrip — the reading's hover reports compactions", () => {

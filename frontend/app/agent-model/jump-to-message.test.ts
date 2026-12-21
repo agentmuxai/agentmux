@@ -35,22 +35,25 @@ describe("person messages", () => {
 describe("stepJump", () => {
     const list = [msg("a"), msg("b"), msg("c")];
 
-    it("walks back from no target, stops at the oldest without wrapping, and walks forward to the bottom", () => {
-        let state = initialJumpState();
+    it("marks the newest before any click, then each Up moves to the next earlier message", () => {
+        let state = syncJumpState(initialJumpState(), list);
+        expect(state).toEqual({ cursor: "c", newest: "c" });
         const go = (direction: "previous" | "next") => {
             const step = stepJump(state, list, direction);
-            state = step.state;
+            state = step.state.cursor === null ? syncJumpState(step.state, list) : step.state;
             return step;
         };
-        expect(go("previous")).toMatchObject({ target: "c", bottom: false, state: { cursor: "c" } });
-        expect(go("previous")).toMatchObject({ target: "b", bottom: false });
+        // The newest is already the marked one, including when it is on screen, so the first Up leaves it.
+        expect(go("previous")).toMatchObject({ target: "b", bottom: false, state: { cursor: "b" } });
         expect(go("previous")).toMatchObject({ target: "a", bottom: false });
+        // A second Up in the same turn still steps; the oldest stays put.
+        expect(go("previous")).toMatchObject({ target: null, bottom: false, state: { cursor: "a" } });
         expect(go("previous")).toMatchObject({ target: null, bottom: false, state: { cursor: "a" } });
         expect(go("next")).toMatchObject({ target: "b", bottom: false });
         expect(go("next")).toMatchObject({ target: "c", bottom: false });
         expect(go("next")).toMatchObject({ target: null, bottom: true, state: { cursor: null } });
-        expect(go("next")).toMatchObject({ target: null, bottom: true, state: { cursor: null } });
-        expect(go("previous")).toMatchObject({ target: "c", bottom: false });
+        expect(state).toEqual({ cursor: "c", newest: "c" });
+        expect(go("previous")).toMatchObject({ target: "b", bottom: false });
     });
 
     it("does nothing when there is no person message", () => {
@@ -59,18 +62,19 @@ describe("stepJump", () => {
         expect(stepJump(state, [], "next")).toMatchObject({ target: null, bottom: false });
     });
 
-    it("resets the cursor when a newer person message arrives", () => {
+    it("moves the mark to a newer person message that arrives during a jump, then Up leaves that one", () => {
         const before = { cursor: "b", newest: "c" };
         const next = syncJumpState(before, [...list, msg("d")]);
-        expect(next).toEqual({ cursor: null, newest: "d" });
+        expect(next).toEqual({ cursor: "d", newest: "d" });
+        expect(stepJump(next, [...list, msg("d")], "previous")).toMatchObject({ target: "c", state: { cursor: "c" } });
         expect(stepJump(next, [...list, msg("d")], "next")).toMatchObject({ target: null, bottom: true });
     });
 
-    it("resets the cursor when the target rolls out of the loaded slice", () => {
+    it("marks the newest when the held target rolls out of the loaded slice", () => {
         const before = { cursor: "a", newest: "c" };
         const next = syncJumpState(before, [msg("b"), msg("c")]);
-        expect(next).toEqual({ cursor: null, newest: "c" });
-        expect(stepJump(next, [msg("b"), msg("c")], "previous")).toMatchObject({ target: "c" });
+        expect(next).toEqual({ cursor: "c", newest: "c" });
+        expect(stepJump(next, [msg("b"), msg("c")], "previous")).toMatchObject({ target: "b" });
     });
 });
 
