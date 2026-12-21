@@ -35,6 +35,11 @@ pub(crate) fn facts_of(state: &AppState, settings: &HashMap<String, Value>, def:
         model: choice.map(|c| c.model).unwrap_or_default(),
         host: state.hostname.clone(),
         privacy: privacy_of(settings, Subject::Agent { provider: &def.provider, route }),
+        // Dream groups do not read these (parse_groups refuses a clause that asks), so they stay empty here.
+        state: String::new(),
+        account_id: String::new(),
+        account_label: String::new(),
+        groups: Vec::new(),
     }
 }
 
