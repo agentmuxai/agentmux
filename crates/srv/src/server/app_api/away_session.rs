@@ -81,11 +81,13 @@ pub(crate) struct SessionTiming {
     pub check: Duration,
     /// The longest one message waits to be taken by the carrier.
     pub send: Duration,
+    /// The agent feed's own clocks (how often it looks for a line the agent has just written).
+    pub feed: FeedTiming,
 }
 
 impl Default for SessionTiming {
     fn default() -> Self {
-        Self { step: STEP_TIMEOUT, check: CHECK_EVERY, send: SEND_TIMEOUT }
+        Self { step: STEP_TIMEOUT, check: CHECK_EVERY, send: SEND_TIMEOUT, feed: FeedTiming::default() }
     }
 }
 
@@ -192,7 +194,7 @@ pub(crate) async fn run_session(state: &AppState, mut link: AwayLink, held: &Hel
             provider_of(state, &block_id),
             None,
             lease,
-            FeedTiming::default(),
+            timing.feed,
             AgentProbe::of(state, &agent_id),
         );
         tokio::pin!(stream);
@@ -293,7 +295,13 @@ mod tests {
     }
 
     fn quick() -> SessionTiming {
-        SessionTiming { step: Duration::from_millis(1000), check: Duration::from_millis(40), send: Duration::from_millis(300) }
+        SessionTiming {
+            step: Duration::from_millis(1000),
+            check: Duration::from_millis(40),
+            send: Duration::from_millis(300),
+            // The feed looks for a new line every 100 ms here, not every 5 s, so a test hears it well inside its own wait.
+            feed: FeedTiming { follow_poll: Duration::from_millis(100), ..FeedTiming::default() },
+        }
     }
 
     /// A computer with the setting on, one pairing it made, and an agent with two lines said.
@@ -569,7 +577,7 @@ mod tests {
         let w = world();
         let browser = Key::new();
         // Room for two messages, and a send wait far longer than the test: only the cancel can end it.
-        let timing = SessionTiming { step: Duration::from_millis(1000), check: Duration::from_millis(40), send: Duration::from_secs(30) };
+        let timing = SessionTiming { send: Duration::from_secs(30), ..quick() };
         let mut run = start_with(&w, timing, 2);
         let grant = w.cloud.grant(&w.pairing, SUB, &jti(1), &browser.thumbprint(), 120);
         run.say(serde_json::json!({ "t": "hello", "grant": grant, "agent": w.agent, "jwk": browser.jwk() })).await;
