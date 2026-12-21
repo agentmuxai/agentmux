@@ -453,7 +453,7 @@
             .ui-tag--ribbon {
                 max-width: calc(100% - var(--space-2));
                 white-space: normal;
-                overflow-wrap: break-word;
+                overflow-wrap: normal;
                 text-align: center;
             }
 
