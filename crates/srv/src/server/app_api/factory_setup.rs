@@ -113,7 +113,9 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         async move {
             ctx.operator_only("only the operator retires a factory from the pane; an agent uses the Factory tool")?;
             let req: BoardRequest = serde_json::from_value(data).map_err(|e| format!("factory.retire: {e}"))?;
-            factory_edit::retire(&s, &Actor::operator(), &req.board).map_err(|e| e.text())
+            let done = factory_edit::retire(&s, &Actor::operator(), &req.board).map_err(|e| e.text());
+            crate::server::agent_handlers::seat::refresh_pane_seats(&s).await;
+            done
         }
     });
     let s = state.clone();
@@ -122,7 +124,9 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         async move {
             ctx.operator_only("only the operator undoes a change from the pane; an agent uses the Factory tool")?;
             let req: UndoRequest = serde_json::from_value(data).map_err(|e| format!("factory.undo: {e}"))?;
-            factory_edit::undo(&s, &Actor::operator(), req).map_err(|e| e.text())
+            let done = factory_edit::undo(&s, &Actor::operator(), req).map_err(|e| e.text());
+            crate::server::agent_handlers::seat::refresh_pane_seats(&s).await;
+            done
         }
     });
     let s = state.clone();

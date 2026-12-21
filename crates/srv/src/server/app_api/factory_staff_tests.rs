@@ -112,3 +112,22 @@ async fn a_seat_the_plan_does_not_name_a_missing_agent_and_the_super_agent_are_r
     let e = staff(&state, (&me.id, &me.slug), req("main", "builder", &me.slug)).await.unwrap_err();
     assert!(e.message.contains("has no factory"), "{}", e.text());
 }
+
+#[tokio::test]
+async fn an_agent_that_may_not_change_a_seat_cannot_clear_or_restore_it_through_the_board() {
+    let (state, _dir) = seated_state();
+    let (me, worker, stranger) = (agent(&state, "Auth-lead"), agent(&state, "Auth-worker"), agent(&state, "Auth-stranger"));
+    let slug = factory(&state, &me);
+    let out = staff(&state, (&me.id, &me.slug), req(&slug, "release", &worker.slug)).await.unwrap();
+    let theirs = Actor::agent(&stranger.slug).with_uid(&stranger.id);
+
+    // The board is visible to the stranger, but the worker's seat is not theirs to change: undo is refused, the seat stays.
+    let e = undo(&state, &theirs, UndoRequest { board: slug.clone(), change_set: out["change_set"].as_str().unwrap().into() }).unwrap_err();
+    assert!(e.text().contains("FORBIDDEN"), "{}", e.text());
+    assert_eq!(state.mstore.agent_seat_get(&worker.id).and_then(|s| s.qualifier).as_deref(), Some("release"));
+
+    // Retiring leaves that seat as it is and says so.
+    let done = retire(&state, &theirs, &slug).unwrap_or_else(|e| panic!("{}", e.text()));
+    assert!(done["summary"].as_str().unwrap().contains("0 seats cleared, 1 left as they are"), "{done}");
+    assert_eq!(state.mstore.agent_seat_get(&worker.id).and_then(|s| s.qualifier).as_deref(), Some("release"), "the seat stays");
+}

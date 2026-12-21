@@ -31,10 +31,14 @@ pub(crate) async fn act(state: &AppState, who: (&str, &str), action: &str, body:
             Err(e) => Err(why(&e)),
         });
     }
-    let state = state.clone();
     let actor = Actor::agent(who.1).with_uid(who.0);
-    let (action, body) = (action.to_string(), body.clone());
-    let done = tokio::task::spawn_blocking(move || run(&state, &actor, &action, &body)).await;
+    let seats = matches!(action, "retire" | "undo");
+    let (s, action, body) = (state.clone(), action.to_string(), body.clone());
+    let done = tokio::task::spawn_blocking(move || run(&s, &actor, &action, &body)).await;
+    if seats {
+        // Retire and undo can change agents' seats: the panes that show them are refreshed, as after `Agents set_seat`.
+        crate::server::agent_handlers::seat::refresh_pane_seats(state).await;
+    }
     Some(done.unwrap_or_else(|e| Err(format!("factory: {e}"))))
 }
 

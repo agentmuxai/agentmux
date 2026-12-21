@@ -194,13 +194,14 @@ pub(crate) fn retire(state: &AppState, actor: &Actor, key: &str) -> Result<Value
     }
     let now = now_ms();
     state.work_store.work_board_archive(&board.id, true, now).map_err(|e| Refused::new(e.to_string()))?;
-    let cleared = factory_staff::clear_for_retire(state, &rec);
-    let summary = format!("Retired by {}: board {}, its {} tasks stay where they are, {} seats cleared", actor.name, board.slug, board.total, cleared.len());
+    let (cleared, kept) = factory_staff::clear_for_retire(state, actor, &rec);
+    let left = if kept > 0 { format!(", {kept} left as they are (not yours to change)") } else { String::new() };
+    let summary = format!("Retired by {}: board {}, its {} tasks stay where they are, {} seats cleared{left}", actor.name, board.slug, board.total, cleared.len());
     let change_id = match record_change(state, actor, &board, ("retire", summary.clone()), json!({}), json!({ "archived": false, "seats": cleared }), now) {
         Ok(id) => id,
         Err(e) => {
             let _ = state.work_store.work_board_archive(&board.id, false, now);
-            factory_staff::reseat(state, &cleared);
+            factory_staff::reseat(state, actor, &cleared);
             return Err(e);
         }
     };
@@ -257,7 +258,7 @@ pub(crate) fn undo(state: &AppState, actor: &Actor, req: UndoRequest) -> Result<
     let mut reversed: Vec<String> = Vec::new();
     let mut stopped: Option<Refused> = None;
     for c in &chain {
-        match reverse_one(state, &board, &rec, c, now) {
+        match reverse_one(state, actor, &board, &rec, c, now) {
             Ok(()) => reversed.push(c.id.clone()),
             Err(e) => {
                 stopped = Some(e);
@@ -298,7 +299,7 @@ pub(crate) fn undo(state: &AppState, actor: &Actor, req: UndoRequest) -> Result<
 }
 
 /// Reverse one change set of a factory: what it replaced goes back.
-fn reverse_one(state: &AppState, board: &Board, rec: &FactoryRecord, c: &FactoryChange, now: i64) -> Result<(), Refused> {
+fn reverse_one(state: &AppState, actor: &Actor, board: &Board, rec: &FactoryRecord, c: &FactoryChange, now: i64) -> Result<(), Refused> {
     let store = &state.work_store;
     match c.kind.as_str() {
         "change" => {
@@ -321,10 +322,10 @@ fn reverse_one(state: &AppState, board: &Board, rec: &FactoryRecord, c: &Factory
         "retire" => {
             store.work_board_archive(&board.id, false, now).map_err(|e| Refused::new(e.to_string()))?;
             if let Some(seats) = c.previous.get("seats").and_then(Value::as_array) {
-                factory_staff::reseat(state, seats);
+                factory_staff::reseat(state, actor, seats);
             }
         }
-        "staff" => factory_staff::restore(state, board, c, now)?,
+        "staff" => factory_staff::restore(state, actor, board, c, now)?,
         "create" => {
             let default = serde_json::to_value(stages::default_set()).unwrap_or(Value::Null);
             restore_stages(store, &board.id, c.previous.get("stages").unwrap_or(&default), now)?;

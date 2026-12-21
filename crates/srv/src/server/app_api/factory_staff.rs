@@ -206,42 +206,76 @@ pub(crate) async fn staff(state: &AppState, who: (&str, &str), req: StaffRequest
     Ok(json!({ "ok": true, "change_set": done.0, "agent": named, "seat": seat_name, "summary": done.1 }))
 }
 
-/// Undo a `staff` change set: the agent's seat goes back, unless it was changed since.
-pub(super) fn restore(state: &AppState, board: &Board, c: &FactoryChange, now: i64) -> Result<(), Refused> {
+/// Whether `actor` may write `id`'s seat: the check `Agents set_seat` has (the agent itself, its lead, a leader or the super
+/// agent). The operator, through the pane, always may. Access to a board does not give it.
+fn may_write(state: &AppState, actor: &Actor, id: &str) -> Result<(), String> {
+    use crate::backend::agent_seat::{may_change_seat, SeatCaller};
+    if actor.is_operator {
+        return Ok(());
+    }
+    let defs = state.mstore.agent_def_list().map_err(|e| e.to_string())?;
+    let role = state.mstore.agent_seat_get(id).map(|s| s.role);
+    may_change_seat(&state.mstore, &defs, SeatCaller::Agent(&actor.uid), id, role.as_deref())
+}
+
+/// Tell the views that show seats (the agent lists, and the panes through `refresh_pane_seats`, which the async caller awaits).
+fn seats_changed(state: &AppState) {
+    state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
+}
+
+/// Undo a `staff` change set: the agent's seat goes back, unless it was changed since. Refused when `actor` may not change that seat.
+pub(super) fn restore(state: &AppState, actor: &Actor, board: &Board, c: &FactoryChange, now: i64) -> Result<(), Refused> {
     let id = c.patch["agent"].as_str().unwrap_or_default();
     let (seat, field) = (c.patch["seat"].as_str().unwrap_or_default(), c.patch["field"].as_str().unwrap_or("qualifier"));
     let held = state.mstore.agent_seat_get(id).is_some_and(|s| holds(&s, field, seat));
     if held {
+        may_write(state, actor, id).map_err(|why| Refused::new(format!("FORBIDDEN: {why}")))?;
         let previous: Option<AgentSeat> = c.previous.get("seat").filter(|v| !v.is_null()).and_then(|v| serde_json::from_value(v.clone()).ok());
         state.mstore.agent_seat_set(id, previous.as_ref()).map_err(|e| Refused::new(e.to_string()))?;
+        seats_changed(state);
     }
     put_seats_set(state, &board.id, |set| set.retain(|e| e["agent"] != id), now)
 }
 
-/// Retire: clear the factory seat from every agent that still holds it. Returns what was cleared, for undo.
-pub(super) fn clear_for_retire(state: &AppState, rec: &FactoryRecord) -> Vec<Value> {
-    let mut cleared = Vec::new();
+/// Retire: clear the factory seat from every agent that still holds it and that `actor` may change. Returns what was cleared, for
+/// undo, and how many seats were left because `actor` may not change them.
+pub(super) fn clear_for_retire(state: &AppState, actor: &Actor, rec: &FactoryRecord) -> (Vec<Value>, usize) {
+    let (mut cleared, mut kept) = (Vec::new(), 0);
     for e in rec.record["seats_set"].as_array().into_iter().flatten() {
         let (id, seat, field) = (e["agent"].as_str().unwrap_or_default(), e["seat"].as_str().unwrap_or_default(), e["field"].as_str().unwrap_or("qualifier"));
         let Some(mut current) = state.mstore.agent_seat_get(id).filter(|s| holds(s, field, seat)) else { continue };
+        if may_write(state, actor, id).is_err() {
+            kept += 1;
+            continue;
+        }
         if field == "area" { current.area = None } else { current.qualifier = None }
         if state.mstore.agent_seat_set(id, Some(&current)).is_ok() {
             cleared.push(json!({ "agent": id, "seat": seat, "field": field }));
         }
     }
-    cleared
+    if !cleared.is_empty() {
+        seats_changed(state);
+    }
+    (cleared, kept)
 }
 
-/// Undo a retire: the cleared seats are given back to agents whose field is still empty.
-pub(super) fn reseat(state: &AppState, cleared: &[Value]) {
+/// Undo a retire: the cleared seats are given back to agents whose field is still empty, where `actor` may change the seat.
+pub(super) fn reseat(state: &AppState, actor: &Actor, cleared: &[Value]) {
+    let mut given = false;
     for e in cleared {
         let (id, seat, field) = (e["agent"].as_str().unwrap_or_default(), e["seat"].as_str().unwrap_or_default(), e["field"].as_str().unwrap_or("qualifier"));
         let Some(mut current) = state.mstore.agent_seat_get(id) else { continue };
         if field_of(&current, field).is_some_and(|v| !v.trim().is_empty()) {
             continue;
         }
+        if may_write(state, actor, id).is_err() {
+            continue;
+        }
         if field == "area" { current.area = Some(seat.to_string()) } else { current.qualifier = Some(seat.to_string()) }
-        let _ = state.mstore.agent_seat_set(id, Some(&current));
+        given |= state.mstore.agent_seat_set(id, Some(&current)).is_ok();
+    }
+    if given {
+        seats_changed(state);
     }
 }
 
