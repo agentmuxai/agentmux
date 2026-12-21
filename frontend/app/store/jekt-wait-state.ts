@@ -17,14 +17,21 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { JektWaitView } from "@/types/rpc/JektWaitView";
 
+/** Where the first of two messages under one id stood when the second came, and when. */
+export interface Collision {
+    first: string;
+    at: number;
+}
+
 interface PaneWait {
     led: ReadonlySet<string>;
     waiting: number;
     lead: string;
     raised: ReadonlySet<string>;
+    collided: ReadonlyMap<string, Collision>;
 }
 
-const NONE: PaneWait = { led: new Set<string>(), waiting: 0, lead: "", raised: new Set<string>() };
+const NONE: PaneWait = { led: new Set<string>(), waiting: 0, lead: "", raised: new Set<string>(), collided: new Map<string, Collision>() };
 
 const [panes, setPanes] = createSignal<ReadonlyMap<string, PaneWait>>(new Map());
 
@@ -36,6 +43,11 @@ export function ledByLeader(blockId: string): ReadonlySet<string> {
 /** The messages in pane `blockId` that were passed to the person lately: their card is drawn whenever they arrived. Tracked. */
 export function raisedToPerson(blockId: string): ReadonlySet<string> {
     return (panes().get(blockId) ?? NONE).raised;
+}
+
+/** The messages in pane `blockId` passed to the person because two different ones came under their id. Tracked. */
+export function collidedIn(blockId: string): ReadonlyMap<string, Collision> {
+    return (panes().get(blockId) ?? NONE).collided;
 }
 
 /** How many messages in pane `blockId` still wait for the agent's lead, and the lead's name. Tracked. */
@@ -58,7 +70,10 @@ function setView(view: JektWaitView): void {
     setPanes((cur) => {
         const next = new Map(cur);
         if (view.led.length === 0 && view.waiting === 0 && view.raised.length === 0) next.delete(view.block_id);
-        else next.set(view.block_id, { led: new Set(view.led), waiting: view.waiting, lead: view.lead, raised: new Set(view.raised) });
+        else {
+            const collided = new Map((view.collided ?? []).map((c): [string, Collision] => [c.msg_id, { first: c.first, at: c.at }]));
+            next.set(view.block_id, { led: new Set(view.led), waiting: view.waiting, lead: view.lead, raised: new Set(view.raised), collided });
+        }
         return next;
     });
 }
