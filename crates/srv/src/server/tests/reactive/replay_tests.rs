@@ -390,6 +390,39 @@ fn a_message_from_this_computer_is_never_dropped_for_its_id() {
 }
 
 #[test]
+fn a_message_the_relay_delivered_makes_its_late_copy_over_the_network_a_duplicate() {
+    for tier in ["lan", "wan"] {
+        let store = store();
+        let mut before = after_restart(&store);
+        before.taken_over_relay("AgentX", "agenty", "m-1", 1_000);
+        // In this process, and after a restart, for as long as a sender holds a message.
+        for mut seen in [before, after_restart(&store)] {
+            let hours = 1_000 + 3 * 60 * 60;
+            assert!(seen.reserve(&mut unproven("agentx", "AgentY", "m-1", tier), hours).is_some_and(|c| c.redelivery), "{tier}");
+            assert!(!seen.reserve(&mut unproven("agentx", "agenty", "m-2", tier), hours).unwrap().redelivery, "another message");
+            assert!(!seen.reserve(&mut unproven("agentz", "agenty", "m-1", tier), hours).unwrap().redelivery, "another sender");
+            let end = 1_000 + DELIVERED_MEMORY_SECS;
+            assert!(!seen.reserve(&mut unproven("agentx", "agenty", "m-1", tier), end).unwrap().redelivery, "the memory ends");
+        }
+    }
+}
+
+#[test]
+fn a_message_the_relay_delivered_is_remembered_with_no_store_too() {
+    let mut seen = Seen::default();
+    seen.taken_over_relay("agentx", "agenty", "m-1", 1_000);
+    assert!(seen.reserve(&mut unproven("agentx", "agenty", "m-1", "lan"), 1_010).unwrap().redelivery);
+}
+
+#[test]
+fn a_relay_message_with_no_sender_or_id_makes_no_record() {
+    let mut seen = Seen::default();
+    seen.taken_over_relay("", "agenty", "m-1", 1_000);
+    seen.taken_over_relay("agentx", "agenty", "", 1_000);
+    assert!(seen.entries.is_empty());
+}
+
+#[test]
 fn a_signed_message_delivered_over_the_network_also_makes_its_late_unsigned_copy_a_duplicate() {
     let store = store();
     let first = InjectionRequest { delivery_tier: Some("lan".to_string()), ..signed("agentx", "agenty", "m-1") };
