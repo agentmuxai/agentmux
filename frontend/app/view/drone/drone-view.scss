@@ -465,8 +465,10 @@
 }
 
 // One start as a roughly square tile: its kind's icon on top, its name under that wrapping at spaces (never mid-word),
-// then how it triggers. The whole tile is the click target that opens its settings.
-.ui-button.drone-trigger-tile {
+// then how it triggers. The by-hand tile is a button; a trigger's tile is a div whose name area is the button that
+// opens its editor, with its actions under it.
+.ui-button.drone-trigger-tile,
+div.drone-trigger-tile {
     --ui-fg: inherit;
     --ui-fg-hover: inherit;
     --ui-bg: var(--main-bg-color);
@@ -516,6 +518,83 @@
 .drone-trigger-tile-kind {
     color: var(--secondary-text-color);
     font-size: var(--text-xs);
+}
+
+// The tile's main area (icon, name, kind) is the button that opens the trigger's editor; the actions sit under it.
+.drone-trigger-tile-main {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: center;
+    cursor: pointer;
+}
+
+.drone-trigger-tile-paused {
+    color: var(--warning-text-color);
+    font-size: var(--text-xs);
+}
+
+.drone-trigger-tile-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+    max-width: 100%;
+}
+
+.drone-trigger-note-error {
+    color: var(--error-text-color);
+}
+
+.drone-trigger-add {
+    flex: none;
+}
+
+// The inline trigger editor under the tiles: the fields in two columns where the pane allows.
+.drone-when-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: none;
+    max-width: 100%;
+    min-width: 0;
+    padding: 8px;
+    border: 1px solid var(--border-color);
+    background: var(--main-bg-color);
+}
+
+.drone-when-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    min-width: 0;
+}
+
+@container (max-width: 30rem) {
+    .drone-when-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.drone-when-errors {
+    margin: 0;
+    padding-left: 1.2em;
+    color: var(--error-text-color);
+    font-size: var(--text-sm);
+}
+
+.drone-when-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
 }
 
 // Very thin (168 px at 200% zoom is 84 CSS px): the square tile is only ~61 px tall, so the

@@ -31,6 +31,8 @@ import { t } from "@/app/i18n/i18n";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import type { DroneCardInfo } from "@/types/rpc/DroneCardInfo";
+import type { DroneTrigger } from "@/types/rpc/DroneTrigger";
+import type { JobsActResult } from "@/types/rpc/JobsActResult";
 import type { PayloadSchemaResp } from "@/types/rpc/PayloadSchemaResp";
 import type { RunEvent } from "@/types/rpc/RunEvent";
 import { getMuxObjectAtom, makeORef } from "@/app/store/mos";
@@ -975,6 +977,73 @@ export class DroneViewModel {
 
     setName(name: string): void {
         this.setDraftStore("name", name);
+    }
+
+    // --- When to run: the drone's triggers, part of the draft like the graph. Editing them
+    // here only changes the draft; the builder's Save persists steps and triggers together
+    // (and the ids srv assigns to new triggers come back with the saved definition).
+    // Pause/resume/run-now are operational instead: jobs.act on the trigger id, no revision
+    // bump; after one lands, the trigger's recorded state is re-read into the draft so the
+    // tiles show it without losing unsaved builder edits.
+
+    /** The draft's triggers ("When to run"), as stored: empty for a drone that has none. */
+    triggersAtom: Accessor<DroneTrigger[]> = () => this.draftAtom().triggers ?? [];
+
+    /** Add a trigger to the draft, or replace the one with its id (a new trigger's id is "" until srv assigns one on save). */
+    upsertTrigger(trigger: DroneTrigger): void {
+        this.setDraftStore(
+            produce((d) => {
+                const list = (d.triggers ??= []);
+                const i = trigger.id ? list.findIndex((t) => t.id === trigger.id) : -1;
+                if (i >= 0) list[i] = trigger;
+                else list.push(trigger);
+            })
+        );
+    }
+
+    /** Remove a trigger from the draft (the removal is saved with the drone). */
+    removeTrigger(id: string): void {
+        this.setDraftStore(
+            produce((d) => {
+                d.triggers = (d.triggers ?? []).filter((t) => t.id !== id);
+            })
+        );
+    }
+
+    /**
+     * Pause, resume or run one trigger now, through jobs.act (job_id = trigger id). On a
+     * pause/resume the recorded state is re-read into the draft's matching trigger; run-now
+     * only reports its outcome.
+     */
+    async actOnTrigger(id: string, action: "pause" | "resume" | "run_now"): Promise<JobsActResult> {
+        const result = await RpcApi.JobsActCommand(TabRpcClient, { action, job_id: id });
+        if (result.ok && action !== "run_now") await this.refreshTriggerState(id);
+        return result;
+    }
+
+    /** Re-read the saved drone and copy each trigger's operational state (enabled, paused reason) into the draft by id. */
+    private async refreshTriggerState(onlyId?: string): Promise<void> {
+        const droneId = this.draftAtom().id;
+        if (!droneId) return;
+        try {
+            const fresh = await RpcApi.GetDroneCommand(TabRpcClient, { id: droneId });
+            const byId = new Map((fresh.triggers ?? []).map((t) => [t.id, t]));
+            this.setDraftStore(
+                produce((d) => {
+                    for (const t of d.triggers ?? []) {
+                        if (onlyId && t.id !== onlyId) continue;
+                        const saved = byId.get(t.id);
+                        if (saved) {
+                            t.enabled = saved.enabled;
+                            t.paused_reason = saved.paused_reason;
+                        }
+                    }
+                })
+            );
+            void this.refreshPayloadSchema(droneId);
+        } catch {
+            // The tiles re-read on the next open; a failed re-read must not lose the edit in hand.
+        }
     }
 
     /** Validation surface read by the NodeTypeBar before enabling Run. */
