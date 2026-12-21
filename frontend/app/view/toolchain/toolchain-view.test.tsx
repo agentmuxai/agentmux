@@ -8,7 +8,6 @@ const rpc = vi.hoisted(() => ({
     ResolveCliCommand: vi.fn(),
     ToolchainEnvCommand: vi.fn(),
     ToolchainVersionsCommand: vi.fn(),
-    WidgetHealthCommand: vi.fn(),
     ToolchainPruneCommand: vi.fn(),
     ContainerRuntimeAvailableCommand: vi.fn(),
 }));
@@ -62,7 +61,6 @@ beforeEach(() => {
         arch: "x64",
     });
     rpc.ToolchainVersionsCommand.mockResolvedValue({});
-    rpc.WidgetHealthCommand.mockResolvedValue({ healthy: false });
     rpc.ContainerRuntimeAvailableCommand.mockResolvedValue({ available: false });
 });
 afterEach(() => {
@@ -92,9 +90,10 @@ describe("ToolchainView", () => {
     it("groups tools under headings", async () => {
         render(() => <ToolchainView />);
         await screen.findByRole("button", { name: /^Git,/ });
-        for (const name of ["Core tools", "Local models", "Agent CLIs", "External widgets"]) {
+        for (const name of ["Core tools", "Local models", "Agent CLIs"]) {
             expect(screen.getByRole("heading", { name })).toBeInTheDocument();
         }
+        expect(screen.queryByRole("heading", { name: "External widgets" })).toBeNull();
     });
 
     it("opens a missing tool's details with its install action, one card at a time", async () => {
@@ -129,7 +128,6 @@ describe("ToolchainView", () => {
     it("probes again on Refresh and shows it busy meanwhile", async () => {
         render(() => <ToolchainView />);
         await screen.findByRole("button", { name: /^Git,/ });
-        await waitFor(() => expect(rpc.WidgetHealthCommand).toHaveBeenCalled());
         const before = rpc.ResolveCliCommand.mock.calls.length;
         let finish: () => void = () => {};
         rpc.ResolveCliCommand.mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)));
@@ -147,32 +145,6 @@ describe("ToolchainView", () => {
         refreshMuseSandbox.mockClear();
         fireEvent.click(screen.getByRole("button", { name: /Refresh/ }));
         await waitFor(() => expect(refreshMuseSandbox).toHaveBeenCalledTimes(1));
-    });
-
-    it("changes a widget's port, remembers it, and checks the widget there", async () => {
-        render(() => <ToolchainView />);
-        const widgets = await screen.findByRole("group", { name: "External widgets" });
-        const first = within(widgets).getAllByRole("button")[0];
-        fireEvent.click(first);
-        const port = await screen.findByLabelText("Port");
-        rpc.WidgetHealthCommand.mockClear();
-        fireEvent.input(port, { target: { value: "9123" } });
-        fireEvent.keyDown(port, { key: "Enter" });
-        await waitFor(() =>
-            expect(rpc.WidgetHealthCommand).toHaveBeenCalledWith(
-                {},
-                expect.objectContaining({ port: 9123 }),
-                expect.anything()
-            )
-        );
-        expect(Object.values(fakePrefs.fakeSettings()["toolchain:widgetports"] ?? {})).toEqual([9123]);
-        // A value that isn't a port is refused, with the port in use named.
-        fireEvent.input(port, { target: { value: "70000" } });
-        fireEvent.blur(port);
-        expect(await screen.findByText(/Still using 9123/)).toBeInTheDocument();
-        // The reset button puts the default back.
-        fireEvent.click(await screen.findByRole("button", { name: "Reset to the default port" }));
-        await waitFor(() => expect(fakePrefs.fakeSettings()["toolchain:widgetports"]).toEqual({}));
     });
 
     it("zooms the whole view with the pane's shared zoom", () => {

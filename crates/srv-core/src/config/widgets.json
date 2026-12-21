@@ -300,7 +300,7 @@
         "display:pinned": false,
         "icon": "wrench",
         "label": "Toolchain",
-        "description": "Inspect and manage dev tools — Node, npm, Git, Docker, provider CLIs, and external widgets",
+        "description": "Inspect and manage dev tools — Node, npm, Git, Docker, and provider CLIs",
         "blockdef": {
             "meta": {
                 "view": "toolchain"
