@@ -935,30 +935,21 @@ impl ContainerManager {
         account_in_archive(&tar_bytes)
     }
 
-    /// The account the container's login is taken to be signed in as (`login_owner::settled_account`). The id in the
-    /// container's `.claude.json` is enough when it is the host's. When it is not (it can be an earlier account's, left
-    /// over), the copy is looked at only if the container has changed it since it was made, and the provider is asked
-    /// who owns it: a refresh of the account's own login is then written back, a sign-in as someone else is replaced,
-    /// and when the provider can't say, nothing is decided and the container's login is kept.
-    async fn settled_container_account(&self, root: &Path, container_name: &str, config_dir: &str, file_id: Option<String>) -> (Option<String>, Option<String>) {
+    /// The account the container's login is taken to be signed in as (`login_owner::settled_account`): the id in the
+    /// container's `.claude.json` when it is the host's, and otherwise nobody. The provider is not asked who owns the
+    /// copy (that would use the subscription token to call its API), so nothing is decided and the container's login
+    /// is kept.
+    fn settled_container_account(config_dir: &str, file_id: Option<&str>) -> Option<String> {
         let host = host_account(config_dir).0;
-        let (mut owner, mut proof) = (None, None);
-        if file_id.as_deref() != Some(host.as_str()) {
-            let dir = staging_dir(root, container_name, config_dir);
-            let held = std::fs::read_to_string(dir.join(CLAUDE_CREDENTIALS_FILE)).ok().map(Zeroizing::new);
-            if let Some(raw) = held.filter(|raw| !refresh_digest(raw).is_empty() && refresh_digest(raw) != seed_of(&dir)) {
-                owner = super::login_owner::owner_of(&raw).await;
-                // What the answer is about: the sync uses it only for a copy that still has this refresh token.
-                proof = owner.as_ref().map(|_| refresh_digest(&raw));
-            }
-        }
-        (super::login_owner::settled_account(file_id.as_deref(), &host, owner.as_deref()), proof)
+        super::login_owner::settled_account(file_id, &host, None)
     }
 
     async fn sync_login(&self, container_name: &str, config_dir: &str, rebind_cleanup: bool) -> Result<PathBuf, String> {
         let root = agentmux_common::data_paths::agentmux_root().map_err(|e| format!("AgentMux's data folder isn't available: {e}"))?;
         let file_id = self.container_account(container_name).await;
-        let (account, proof) = self.settled_container_account(&root, container_name, config_dir, file_id.clone()).await;
+        let account = Self::settled_container_account(config_dir, file_id.as_deref());
+        // No answer from the provider about the copy, so no proof to hold the sync to.
+        let proof: Option<String> = None;
         let (name, dir) = (container_name.to_string(), config_dir.to_string());
         let (result, rows) = tokio::task::spawn_blocking(move || {
             let mut rows = Vec::new();
