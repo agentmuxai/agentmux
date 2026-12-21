@@ -112,6 +112,26 @@ async fn a_paused_loop_leaves_the_pass_queued_and_calls_no_model() {
 }
 
 #[tokio::test]
+async fn a_pass_of_an_agent_that_still_runs_holds_the_global_pass_back_and_the_reverse() {
+    let state = state_with_entries();
+    let id = dream_now_global(&state);
+    state.id_store.dream_insert(&Dream::queued("p1", memory_kind::PERSONAL, "agent-a", trigger::NIGHTLY, NOW)).unwrap();
+    assert!(state.id_store.dream_move("p1", dstate::QUEUED, dstate::RUNNING, "", "", NOW).unwrap());
+    let got = run_next_global(&state, &on(), NOW, |_call: Call, _prompt: String| {
+        std::future::ready(Err::<ModelAnswer, CallFailed>(CallFailed::from("must not be called".to_string())))
+    }, None::<Second<NoSecond>>)
+    .await
+    .unwrap();
+    assert!(got.is_none(), "an agent's pass is running");
+    assert_eq!(state.id_store.dream_get(&id).unwrap().unwrap().state, dstate::QUEUED);
+    // Once it has ended the Global pass is free to run; while the Global pass runs, an agent's pass is the one held back.
+    assert!(state.id_store.dream_move("p1", dstate::RUNNING, dstate::FAILED, "x", "", NOW).unwrap());
+    assert!(!super::super::dream_run::any_pass_running(&state));
+    assert!(state.id_store.dream_move(&id, dstate::QUEUED, dstate::RUNNING, "", "", NOW).unwrap());
+    assert!(super::super::dream_run::any_pass_running(&state), "a running Global pass counts");
+}
+
+#[tokio::test]
 async fn a_pass_with_no_entry_left_to_read_is_held_with_the_reason() {
     let state = state_with_entries();
     let id = dream_now_global(&state);

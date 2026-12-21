@@ -48,8 +48,8 @@ pub(super) fn global_files(state: &AppState) -> Result<Vec<MemoryFile>, String> 
     Ok(files)
 }
 
-/// Queue a tidy pass of Global Memory. One at a time: a pass that is queued, running or checking stands in the way of another, and
-/// so does an earlier one still waiting for a person when the trigger is not theirs.
+/// Queue a tidy pass of Global Memory. One at a time: a pass that is queued, running or checking stands in the way of another.
+/// One that waits for a person does not: "Dream now" is theirs to ask again.
 pub(crate) fn queue_global(state: &AppState, trigger_kind: &str, now_ms: i64) -> Result<String, String> {
     const L: &str = "dream.queue";
     if global_files(state)?.is_empty() {
@@ -108,6 +108,8 @@ fn may_run(state: &AppState, settings: &Settings, now_ms: i64, dream: &Dream, fi
     let spend = Spend::read(state, now_ms, std::iter::once(dream.agent_id.as_str())).map_err(|e| format!("dream.run: store: {e}"))?;
     let signals = Signals {
         paused: !settings.enabled,
+        // An agent's pass (a Move in pass too) that still runs holds this one back, and this one holds theirs back the same way.
+        pass_running: super::dream_run::any_pass_running(state),
         person_active: settings.live.person_active,
         host_under_load: settings.live.host_under_load,
         daily_cap_micro_usd: Some(dream_budget::AGENT_DAY_MICRO_USD),

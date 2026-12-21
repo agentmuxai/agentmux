@@ -345,7 +345,7 @@ where
     let spend = Spend::read(state, now_ms, queued.iter().map(|d| d.agent_id.as_str())).map_err(|e| format!("{L}: store: {e}"))?;
     let signals = Signals {
         paused: !settings.enabled,
-        pass_running: pass_running(&all),
+        pass_running: any_pass_running(state),
         person_active: settings.live.person_active,
         host_under_load: settings.live.host_under_load,
         daily_cap_micro_usd: Some(dream_budget::AGENT_DAY_MICRO_USD),
@@ -783,10 +783,9 @@ pub(crate) fn has_queued_move_in(state: &AppState) -> bool {
 fn move_in_hold_reason(state: &AppState, dream: &Dream, files: &[MemoryFile], now_ms: i64) -> Result<Option<&'static str>, String> {
     const L: &str = "dream.move_in";
     let spend = Spend::read(state, now_ms, std::iter::once(dream.agent_id.as_str())).map_err(|e| format!("{L}: store: {e}"))?;
-    let all = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, 50).map_err(|e| format!("{L}: store: {e}"))?;
     let signals = Signals {
         paused: false,
-        pass_running: pass_running(&all),
+        pass_running: any_pass_running(state),
         daily_cap_micro_usd: Some(dream_budget::AGENT_DAY_MICRO_USD),
         fleet_cap_micro_usd: Some(dream_budget::FLEET_DAY_MICRO_USD),
         fleet_spent_micro_usd: spend.fleet,
@@ -811,6 +810,15 @@ fn move_in_hold_reason(state: &AppState, dream: &Dream, files: &[MemoryFile], no
 /// agents' dreams go on while it waits (`assistant::dream_inflight`).
 fn pass_running(all: &[Dream]) -> bool {
     all.iter().any(|d| (d.state == dstate::RUNNING || d.state == dstate::CHECKING) && !crate::server::assistant::dream_inflight::waiting_for_claim(&d.id))
+}
+
+/// Whether a pass of any memory runs now, an agent's (a Move in pass included) or Global Memory's: each holds back the others. A
+/// store that cannot be read says yes, so a fault never lets two run at once.
+pub(super) fn any_pass_running(state: &AppState) -> bool {
+    [memory_kind::PERSONAL, memory_kind::GLOBAL].iter().any(|kind| match state.id_store.dream_list(Some(kind), None, None, RECENT_DREAMS) {
+        Ok(all) => pass_running(&all),
+        Err(_) => true,
+    })
 }
 
 /// How long a pass may be `running` before it is taken for dead: the gate and the call each have the call limit, and a
