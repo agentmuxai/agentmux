@@ -58,6 +58,13 @@ export function useAgentDefinitions(): [() => AgentDefinition[], () => boolean] 
     const [loading, setLoading] = createSignal(true);
 
     onMount(() => {
+        if (typeof location !== "undefined" && location.search.includes("debug=1")) {
+            const w = globalThis as { __dbgDefs?: number };
+            w.__dbgDefs = (w.__dbgDefs ?? 0) + 1;
+            if (w.__dbgDefs <= 5) {
+                console.log(`[demo-debug] useAgentDefinitions mount\n${new Error("stack").stack?.split("\n").slice(1, 9).join("\n")}`);
+            }
+        }
         let cancelled = false;
         let firstLoad = true;
 
