@@ -81,7 +81,7 @@ fn answered_as_delivered(body: &serde_json::Value) -> bool {
 
 /// An attempt of `sent` that its peer answered as delivered settles the message as `delivered (probably)`: the peer that has the
 /// agent said so itself, and a receipt, which a peer may never get back to this machine, would only say it again. Nothing is sent
-/// again after it. A receipt that comes still counts, and a verdict one gave is never replaced.
+/// again after it. A verdict a receipt gave (a terminal one) is never replaced.
 fn settle_if_answered_delivered(sent: &InjectionRequest, outcome: &ForwardOutcome) {
     let (ForwardOutcome::Delivered(body), Some(msg)) = (outcome, sent.request_id.as_deref()) else { return };
     if answered_as_delivered(body) && crate::backend::jekt_receipts::delivered_here(msg, now_unix_secs()) {

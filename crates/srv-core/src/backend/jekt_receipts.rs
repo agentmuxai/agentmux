@@ -262,7 +262,8 @@ pub fn refused_here(msg: &str, reason: Option<&str>, now: i64) {
 
 /// The peer that has the message answered the attempt itself that it delivered it to its agent (no receipt has said so): the
 /// ledger says `delivered (probably)` and the message is not sent again. A message with a terminal verdict keeps it, and one this
-/// machine did not send is left alone. A receipt that comes later still replaces this (it is not terminal for `Accepted`).
+/// machine did not send is left alone. An earlier `Accepted` is replaced by this; once this is set it is a terminal verdict like
+/// any other, and a receipt that comes later is dropped (`take`: the message already has a receipt that settles it).
 pub fn delivered_here(msg: &str, now: i64) -> bool {
     let mut l = ledger();
     if !l.sent.contains_key(msg) || l.kept.get(msg).is_some_and(|k| k.state.is_terminal()) {
