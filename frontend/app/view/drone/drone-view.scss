@@ -1263,6 +1263,23 @@ div.drone-trigger-tile {
     font-size: var(--text-sm);
 }
 
+// No drones yet: the picture beside the explanation, wrapping under it when the pane is narrow.
+.drone-landing-empty {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--space-3);
+
+    .art-picture {
+        flex: 0 0 auto;
+        width: 140px;
+    }
+
+    .drone-landing-explain {
+        flex: 1 1 240px;
+    }
+}
+
 .drone-landing-dev-toggle {
     align-self: flex-start;
 }

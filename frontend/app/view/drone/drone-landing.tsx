@@ -15,6 +15,8 @@ import { CardGrid } from "@/app/element/ui/CardGrid";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import { formatTimeAgo } from "@/util/format-time";
+import { makeIconClass } from "@/util/util";
+import { ArtPicture } from "@/app/view/art/ArtGlyph";
 import { TemplateApproval } from "@/app/view/warden-jobs/job-template-approval";
 import type { DroneCardInfo } from "@/types/rpc/DroneCardInfo";
 import type { DroneDefinition } from "@/types/rpc/DroneDefinition";
@@ -28,6 +30,7 @@ import {
     runWord,
     shownDrones,
     startsOn,
+    startsOnIcon,
     templateMatches,
     templateStatus,
     touchClass,
@@ -71,9 +74,12 @@ const MyDrones = (p: { model: DroneViewModel; query: () => string; sort: () => D
             <Show
                 when={m.listAtom().length > 0}
                 fallback={
-                    <p class="drone-landing-explain" data-testid="drone-landing-empty">
-                        <Rich k="drone.landing.empty" />
-                    </p>
+                    <div class="drone-landing-empty">
+                        <ArtPicture />
+                        <p class="drone-landing-explain" data-testid="drone-landing-empty">
+                            <Rich k="drone.landing.empty" />
+                        </p>
+                    </div>
                 }
             >
                 <Show when={shown().length > 0} fallback={<p class="drone-landing-explain">{t("drone.landing.noMatch")}</p>}>
@@ -111,7 +117,11 @@ const TemplateCardView = (p: { card: TemplateCard; open: boolean; onSelect: () =
                 <Card
                     title={t("drone.landing.blank")}
                     subtitle={t("drone.landing.blankHint")}
-                    meta={[<span>{t("drone.landing.starts.manual")}</span>]}
+                    meta={[
+                        <span>
+                            <i class={makeIconClass("hand", false)} aria-hidden="true" /> {t("drone.landing.starts.manual")}
+                        </span>,
+                    ]}
                     onSelect={p.onSelect}
                     data-testid="drone-landing-blank"
                 />
@@ -123,7 +133,9 @@ const TemplateCardView = (p: { card: TemplateCard; open: boolean; onSelect: () =
                     subtitle={i().manifest?.description ?? i().error ?? ""}
                     status={templateStatus(i())}
                     meta={[
-                        <span class="drone-meta-trigger">{startsOn(i())}</span>,
+                        <span class="drone-meta-trigger">
+                            <i class={makeIconClass(startsOnIcon(i()), false)} aria-hidden="true" /> {startsOn(i())}
+                        </span>,
                         <For each={touches(i())}>{(x) => <span class={touchClass(x)}>{x}</span>}</For>,
                     ]}
                     selected={p.open}

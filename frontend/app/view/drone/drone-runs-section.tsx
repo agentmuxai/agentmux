@@ -21,6 +21,7 @@ import { openLink } from "@/app/store/global";
 import { revealBlock } from "@/app/util/reveal-block";
 import { openDestination } from "@/app/deeplinks/open";
 import { triggerKindIcon, triggerKindLabel } from "./drone-trigger-kind";
+import { ArtPicture, OutcomeGlyph } from "@/app/view/art/ArtGlyph";
 import { costText, droppedText, inWords, reasonText } from "../warden-jobs/jobs-format";
 import { CloudReporters } from "../warden-jobs/cloud-reporters";
 
@@ -139,7 +140,10 @@ function RunHistoryRow(props: { row: RunRow; nowMs: number; selected: boolean; s
             </span>
             <span class="drone-runs-cell drone-runs-took">{fmtTook(row(), props.nowMs)}</span>
             <span class="drone-runs-cell">
-                <Pill tone={RESULT_TONES[row().result] ?? "neutral"}>{RESULT_LABELS[row().result]?.() ?? row().result}</Pill>
+                <Pill tone={RESULT_TONES[row().result] ?? "neutral"}>
+                    <OutcomeGlyph result={row().result} />
+                    {RESULT_LABELS[row().result]?.() ?? row().result}
+                </Pill>
             </span>
             <span class="drone-runs-cell drone-runs-cost">{costText(row().cost_usd, row().cost_known)}</span>
         </Button>
@@ -270,6 +274,7 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
                             <div class="drone-runs-step">
                                 <span class="drone-runs-step-id">{blockId}</span>
                                 <Pill tone={RESULT_TONES[st.status === "done" ? "done" : st.status === "error" ? "failed" : st.status === "skipped" ? "skipped" : "running"] ?? "neutral"}>
+                                    <OutcomeGlyph result={st.status} />
                                     {st.status}
                                 </Pill>
                                 <span class="drone-runs-step-text">{st.error || stepText(st.output)}</span>
@@ -331,6 +336,43 @@ function RunsFilters(props: { runs: DroneRunsModel; droneOptions: { value: strin
                 />
             </Field>
         </div>
+    );
+}
+
+/** The history list: its column head, the rows (or the empty picture and line), and the older-runs paging. */
+function RunsHistory(props: { runs: DroneRunsModel }): JSX.Element {
+    const runs = props.runs;
+    return (
+        <>
+            <div class="drone-runs-list-head" aria-hidden="true">
+                <span>{t("drone.runs.colWhen")}</span>
+                <span>{t("drone.runs.colDrone")}</span>
+                <span>{t("drone.runs.colStartedBy")}</span>
+                <span>{t("drone.runs.colTook")}</span>
+                <span>{t("drone.runs.colResult")}</span>
+                <span>{t("drone.runs.colCost")}</span>
+            </div>
+            <Show
+                when={runs.runs().length > 0}
+                fallback={
+                    <div class="drone-runs-empty">
+                        <ArtPicture />
+                        <p class="drone-runs-note">{t("drone.runs.none")}</p>
+                    </div>
+                }
+            >
+                <For each={runs.runs()}>
+                    {(row) => <RunHistoryRow row={row} nowMs={runs.nowMs()} selected={runs.selectedId() === row.id} select={() => runs.select(row)} />}
+                </For>
+            </Show>
+            <Show when={runs.hasMore()}>
+                <div class="drone-runs-older">
+                    <Button density="compact" disabled={runs.busyKey() !== ""} onClick={() => runs.loadOlder()}>
+                        {t("drone.runs.olderRuns")}
+                    </Button>
+                </div>
+            </Show>
+        </>
     );
 }
 
@@ -404,26 +446,7 @@ export function DroneRunsSection(props: { model: DroneViewModel }): JSX.Element 
                 <Show when={runs.selectedRow()}>
                     <RunDetail runs={runs} openDrone={(row) => openDrone(row.drone_id, row.drone_run_id)} close={() => runs.select(null)} />
                 </Show>
-                <div class="drone-runs-list-head" aria-hidden="true">
-                    <span>{t("drone.runs.colWhen")}</span>
-                    <span>{t("drone.runs.colDrone")}</span>
-                    <span>{t("drone.runs.colStartedBy")}</span>
-                    <span>{t("drone.runs.colTook")}</span>
-                    <span>{t("drone.runs.colResult")}</span>
-                    <span>{t("drone.runs.colCost")}</span>
-                </div>
-                <Show when={runs.runs().length > 0} fallback={<p class="drone-runs-note">{t("drone.runs.none")}</p>}>
-                    <For each={runs.runs()}>
-                        {(row) => <RunHistoryRow row={row} nowMs={runs.nowMs()} selected={runs.selectedId() === row.id} select={() => runs.select(row)} />}
-                    </For>
-                </Show>
-                <Show when={runs.hasMore()}>
-                    <div class="drone-runs-older">
-                        <Button density="compact" disabled={runs.busyKey() !== ""} onClick={() => runs.loadOlder()}>
-                            {t("drone.runs.olderRuns")}
-                        </Button>
-                    </div>
-                </Show>
+                <RunsHistory runs={runs} />
             </div>
         </div>
     );

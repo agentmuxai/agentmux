@@ -11,6 +11,8 @@ import type { DroneCardInfo } from "@/types/rpc/DroneCardInfo";
 import type { DroneDefinition } from "@/types/rpc/DroneDefinition";
 import type { JobTemplateInfo } from "@/types/rpc/JobTemplateInfo";
 
+import { triggerKindIcon } from "./drone-trigger-kind";
+
 /** The templates about developing AgentMux itself: they stay in the catalog, under a group of their own. */
 const DEVELOPMENT_TEMPLATES: readonly string[] = [
     "agentmux.after-upgrade-check",
@@ -45,6 +47,14 @@ export function startsOn(info: JobTemplateInfo): string {
         }
     }
     return t("drone.landing.starts.manual");
+}
+
+/** The glyph for what starts a template's drone, beside startsOn's words: the same icon its trigger carries elsewhere. */
+export function startsOnIcon(info: JobTemplateInfo): string {
+    const trigger = info.manifest?.trigger ?? null;
+    const kind = typeof trigger?.kind === "string" ? trigger.kind : "manual";
+    const source = typeof trigger?.source === "string" ? trigger.source : undefined;
+    return triggerKindIcon(kind, source);
 }
 
 /** What a template touches beyond its own run, from what it declares and what its graph does (at most three, most telling first). */
