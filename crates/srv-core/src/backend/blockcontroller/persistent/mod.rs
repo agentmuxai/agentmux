@@ -1583,7 +1583,7 @@ pub mod lifecycle;
 pub mod outcome_line;
 pub mod process_waiter;
 pub mod queue;
-pub mod queued;
+pub mod queued; mod registration_retry;
 use queued::{Deferred, QueuedMessage};
 pub mod resume_retry;
 pub mod segments;

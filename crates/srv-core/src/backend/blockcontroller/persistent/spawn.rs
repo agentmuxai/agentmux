@@ -400,7 +400,7 @@ impl PersistentSubprocessController {
     /// (no-PTY) agent (#1470); delivery is routed through the controller-aware MessageSender. Returns the
     /// nonce this spawn's exit handler cleans up by: its own, unless registration was skipped, in which case
     /// whichever nonce is on record (#3084).
-    pub(super) fn register_with_muxbus(&self, agent_id_for_muxbus: &Option<String>, agent_uid_for_registry: &Option<String>, my_registration_nonce: u64) -> u64 {
+    pub(super) fn register_with_muxbus(&self, agent_id_for_muxbus: &Option<String>, agent_uid_for_registry: &Option<String>, my_registration_nonce: u64, my_generation: u64) -> u64 {
         // Defaults to this spawn's own nonce; overridden below if
         // registration is skipped (reagent P1 on PR #3084 — see the `Err`
         // arm just below for why `my_registration_nonce` alone is wrong
@@ -487,11 +487,48 @@ impl PersistentSubprocessController {
                     // no-cleanup degradation as before this fix existed.
                     if let Some(current) = nonce_on_record(&self.block_id) {
                         exit_cleanup_nonce = current;
+                    } else {
+                        // Nothing is on record: the lock was busy, so this agent runs with no registration and is left out of the
+                        // machine's agent list and LAN announcement. Register it again from a thread of its own; its exit
+                        // removes the registration by this spawn's nonce, as for one made now.
+                        self.register_again_later(agent_id, agent_uid_for_registry.clone(), my_registration_nonce, my_generation);
+                        exit_cleanup_nonce = my_registration_nonce;
                     }
                 }
             }
         }
         exit_cleanup_nonce
+    }
+
+    /// Registers this spawn's agent from a thread of its own once the reactive handler's lock frees (see `registration_retry`).
+    fn register_again_later(&self, agent_id: &str, uid: Option<String>, nonce: u64, generation: u64) {
+        let (block_id, tab_id, agent_id, inner) = (self.block_id.clone(), self.tab_id.clone(), agent_id.to_string(), self.inner.clone());
+        let name = format!("register-again-{}", &block_id[..block_id.len().min(8)]);
+        let run = move || {
+            let handler = crate::backend::reactive::get_global_handler();
+            let outcome = registration_retry::heal(
+                registration_retry::ATTEMPTS,
+                || std::thread::sleep(registration_retry::DELAY),
+                || {
+                    let g = inner.lock().unwrap_or_else(|e| e.into_inner());
+                    g.current_pid.is_some() && g.spawn_generation == generation
+                },
+                // Registering evicts whatever another block holds under the same uid, so a uid registered anywhere is left alone.
+                || handler.get_agent_by_block(&block_id).is_some() || uid.as_deref().is_some_and(|u| handler.has_uid_registration(u)),
+                || handler.try_register_agent_full(&agent_id, &block_id, Some(&tab_id), nonce, Some(agent_id.as_str()), uid.as_deref(), "registration.no_uid.spawn"),
+            );
+            match outcome {
+                registration_retry::Healed::Registered => {
+                    tracing::info!(block_id = %block_id, agent_id = %agent_id, "muxbus: registered persistent agent on a later try (the handler lock was busy)");
+                    mirror_registration_to_files(&agent_id, &block_id, nonce);
+                }
+                registration_retry::Healed::GaveUp => tracing::warn!(block_id = %block_id, agent_id = %agent_id, "muxbus: persistent agent still not registered after every try"),
+                registration_retry::Healed::AlreadyRegistered | registration_retry::Healed::ProcessEnded => {}
+            }
+        };
+        if let Err(e) = std::thread::Builder::new().name(name).spawn(run) {
+            tracing::warn!(block_id = %self.block_id, error = %e, "muxbus: could not start the registration retry");
+        }
     }
 
     /// The task that writes messages to the CLI's stdin, one JSON line each. Only the first user message
