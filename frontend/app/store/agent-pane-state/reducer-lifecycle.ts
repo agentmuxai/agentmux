@@ -406,6 +406,19 @@ export function onReconcileTurnActive(state: AgentPaneState, command: Extract<Ag
         // clobber. Deliberately does NOT gate on `state.lastEventMs`
         // the way TurnStart / StreamFlushObserved do, for the same
         // reason the original Idle case didn't.
+        // A Streaming turn the backend still reports active is alive, however long the stream has been silent: a model
+        // that thinks for minutes with its text withheld sends nothing, and without this the watchdog would call it
+        // hung at LIVENESS_RECOVERY_MS and drop "Working" while the agent is still thinking. The backend repeats the
+        // report every 20 s while a turn is active, so the idle clock restarts with each one; if the reports stop too,
+        // the watchdog recovers as before. A rate-limit wait is left to its own, longer bound, and a pane that never
+        // subscribed stays unsubscribed (`lastEventMs` null is that gate).
+        const phase = state.turnPhase;
+        if (phase.kind === "Streaming" && phase.waitingReason !== "rate_limited" && state.lastEventMs != null) {
+            return {
+                state: { ...state, lastEventMs: Math.max(state.lastEventMs, command.at), turnPhase: { ...phase, lastEventMs: Math.max(phase.lastEventMs, command.at) } },
+                events: [],
+            };
+        }
         const canPromote =
             state.turnPhase.kind === "Idle" ||
             (state.turnPhase.kind === "Done" && state.turnPhase.outcome === "completed");
