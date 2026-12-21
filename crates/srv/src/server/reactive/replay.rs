@@ -188,6 +188,28 @@ impl Seen {
         }
     }
 
+    /// A message the cloud relay delivered here, or held here for its agent, made no reservation (it does not pass `reserve`): its
+    /// delivered record is made now, the one a late copy over the network (the sender's own hold or outbox) is dropped by. A message with
+    /// no sender or id has no record. A memory full of live entries keeps the record in the store only.
+    fn taken_over_relay(&mut self, source: &str, target: &str, msg: &str, now: i64) {
+        if source.is_empty() || msg.is_empty() {
+            return;
+        }
+        let key = Self::long_key(&(source.to_ascii_lowercase(), target.to_ascii_lowercase(), msg.to_string()));
+        let until = now + DELIVERED_MEMORY_SECS;
+        if self.entries.len() >= MAX_ENTRIES {
+            self.entries.retain(|_, e| e.until > now);
+        }
+        if self.entries.len() < MAX_ENTRIES {
+            self.entries.insert(key.clone(), Entry { until, taken: true });
+        }
+        if let Some(store) = &self.store {
+            if let Err(e) = store.jekt_seen_record(&key.0, &key.1, &key.2, until, now) {
+                tracing::warn!(error = %e, "could not keep the delivered jekt in the store");
+            }
+        }
+    }
+
     /// The copy that made the reservation wasn't taken here: drop the entry,
     /// unless another copy was.
     pub(super) fn release(&mut self, claim: &Claim) {
@@ -206,6 +228,14 @@ fn seen() -> &'static Mutex<Seen> {
 pub(crate) fn attach_store(store: Arc<Store>) {
     if let Ok(mut seen) = seen().lock() {
         seen.store = Some(store);
+    }
+}
+
+/// The cloud relay delivered, or held for its agent, the message `msg` from `source` to `target`: kept as a delivered one, so a copy of
+/// it that comes over the network later is not delivered again.
+pub(crate) fn note_relay_taken(source: &str, target: &str, msg: &str) {
+    if let Ok(mut seen) = seen().lock() {
+        seen.taken_over_relay(source, target, msg, agentmux_common::time::now_secs());
     }
 }
 
