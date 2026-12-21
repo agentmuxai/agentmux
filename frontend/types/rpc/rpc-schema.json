@@ -6103,6 +6103,25 @@
     }
   },
   {
+    "command": "jekt.waiting.sync",
+    "request": "agentmux_srv::sagas::jekt_waiting_sync::CommandJektWaitingSyncData",
+    "requestName": "CommandJektWaitingSyncData",
+    "requestTs": {
+      "imports": [
+        "CommandJektWaitingSyncData"
+      ],
+      "name": "CommandJektWaitingSyncData"
+    },
+    "response": "agentmux_srv::sagas::jekt_waiting_sync::JektWaitSnapshot",
+    "responseName": "JektWaitSnapshot",
+    "responseTs": {
+      "imports": [
+        "JektWaitSnapshot"
+      ],
+      "name": "JektWaitSnapshot"
+    }
+  },
+  {
     "command": "jobs.act",
     "request": "agentmux_srv::server::app_api::jobs::JobsActRequest",
     "requestName": "JobsActRequest",

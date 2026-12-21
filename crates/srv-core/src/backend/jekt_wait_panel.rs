@@ -27,7 +27,7 @@ const REPLAY_EVENTS: usize = 64;
 pub const RAISED_FOR_SECS: i64 = 24 * 3600;
 
 /// What one pane says about the messages in the hands of its agent's lead.
-#[derive(Clone, Debug, Serialize, PartialEq, Eq, ts_rs::TS)]
+#[derive(Clone, Debug, Serialize, serde::Deserialize, PartialEq, Eq, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct JektWaitView {
     pub block_id: String,
@@ -64,6 +64,25 @@ pub fn announce_open(store: &Store) {
     let since = agentmux_common::time::now_secs() as i64 - RAISED_FOR_SECS;
     for block_id in store.jekt_waiting_open_blocks(since).unwrap_or_default() {
         announce(store, &block_id);
+    }
+}
+
+/// How the panes stand, for a window that opens when it has heard nothing: the pane `block_id`, or every pane with something open when it
+/// is empty.
+pub fn snapshot(store: &Store, block_id: &str) -> Vec<JektWaitView> {
+    if !block_id.is_empty() {
+        return vec![view(store, block_id)];
+    }
+    let since = agentmux_common::time::now_secs() as i64 - RAISED_FOR_SECS;
+    store.jekt_waiting_open_blocks(since).unwrap_or_default().iter().map(|b| view(store, b)).collect()
+}
+
+/// The person put away the cards of these messages of the pane `block_id`: srv stops naming them as passed to the person, in every window,
+/// and in a window that opens later. Only a message that was passed to them, in that pane.
+pub fn seen(store: &Store, block_id: &str, msg_ids: &[String]) {
+    let now = agentmux_common::time::now_secs() as i64;
+    if store.jekt_waiting_seen(block_id, msg_ids, now).unwrap_or(0) > 0 {
+        announce(store, block_id);
     }
 }
 

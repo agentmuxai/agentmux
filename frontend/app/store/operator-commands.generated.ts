@@ -324,6 +324,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "installtool",
     "jekt.held.summary",
     "jekt.install_card",
+    "jekt.waiting.sync",
     "jobs.act",
     "jobs.dryrun",
     "jobs.get",

@@ -279,6 +279,7 @@ import type { CommandInputHistoryRestoreData } from "@/types/rpc/CommandInputHis
 import type { CommandInputHistorySearchData } from "@/types/rpc/CommandInputHistorySearchData";
 import type { CommandInputHistoryTrashData } from "@/types/rpc/CommandInputHistoryTrashData";
 import type { CommandInstallToolData } from "@/types/rpc/CommandInstallToolData";
+import type { CommandJektWaitingSyncData } from "@/types/rpc/CommandJektWaitingSyncData";
 import type { CommandLanFirewallSetupData } from "@/types/rpc/CommandLanFirewallSetupData";
 import type { CommandLayoutIntentData } from "@/types/rpc/CommandLayoutIntentData";
 import type { CommandLayoutOpenData } from "@/types/rpc/CommandLayoutOpenData";
@@ -529,6 +530,7 @@ import type { InstallSystemToolResult } from "@/types/rpc/InstallSystemToolResul
 import type { InstallToolResult } from "@/types/rpc/InstallToolResult";
 import type { JektHeldSummaryResult } from "@/types/rpc/JektHeldSummaryResult";
 import type { JektInstallCardResult } from "@/types/rpc/JektInstallCardResult";
+import type { JektWaitSnapshot } from "@/types/rpc/JektWaitSnapshot";
 import type { JobReporterAddReq } from "@/types/rpc/JobReporterAddReq";
 import type { JobReporterForgetReq } from "@/types/rpc/JobReporterForgetReq";
 import type { JobReportersResult } from "@/types/rpc/JobReportersResult";
@@ -2132,6 +2134,14 @@ export const GeneratedApi = {
   // command "installtool"
   InstallToolCommand(client: RpcClient, data: CommandInstallToolData, opts?: RpcOpts): Promise<InstallToolResult> {
     return client.rpcCall("installtool", data, opts);
+  },
+  // command "jekt.waiting.sync"
+  JektWaitingSyncCommand(
+    client: RpcClient,
+    data: CommandJektWaitingSyncData,
+    opts?: RpcOpts
+  ): Promise<JektWaitSnapshot> {
+    return client.rpcCall("jekt.waiting.sync", data, opts);
   },
   // command "jobs.act"
   JobsActCommand(client: RpcClient, data: JobsActRequest, opts?: RpcOpts): Promise<JobsActResult> {

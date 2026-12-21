@@ -16,6 +16,9 @@ vi.mock("./awaiting-user", () => ({ syncAwaitingConfirm: (...a: unknown[]) => sy
 const flag = vi.hoisted(() => ({ on: false }));
 vi.mock("@/app/store/block-atom-cache", () => ({ getBlockMetaKeyAtom: () => () => (flag.on ? true : undefined) }));
 vi.mock("@/app/store/global", () => ({ MOS: { getMuxObjectAtom: () => () => ({ oid: "pane" }) } }));
+const sync = vi.hoisted(() => vi.fn());
+vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { JektWaitingSyncCommand: (...a: unknown[]) => sync(...a) } }));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
 import type { DocumentNode, JektMessageNode } from "@/app/agent-model/node-types";
 import { __resetJektWaitState, noteJektWait } from "@/app/store/jekt-wait-state";
@@ -109,6 +112,30 @@ describe("useJektsAwaitingYou", () => {
         expect(person()).toEqual([]);
         noteJektWait({ block_id: "p11", led: [], waiting: 0, lead: "", raised: ["old-1"] });
         expect(person()).toHaveLength(1);
+    });
+
+    it("tells srv when the person dismisses a message that was passed to them, so a reload does not bring it back", () => {
+        sync.mockReset();
+        sync.mockResolvedValue({ panes: [] });
+        const old = jekt({ timestamp: 1_000, msgId: "old-2" });
+        const person = () => paneRequests.of("p12").filter((r) => r.source === "jekt-needs-you");
+        const dispose = mount("p12", () => [old]);
+        noteJektWait({ block_id: "p12", led: [], waiting: 0, lead: "", raised: ["old-2"] });
+        render(() => <PaneRequestDock blockId="p12" />);
+        fireEvent.click(screen.getByText("Dismiss"));
+        expect(person()).toEqual([]);
+        expect(sync).toHaveBeenCalledTimes(1);
+        expect(sync).toHaveBeenCalledWith({}, { block_id: "p12", seen: ["old-2"] });
+        dispose();
+    });
+
+    it("tells srv nothing when the person dismisses a message that was not passed to them", () => {
+        sync.mockReset();
+        const dispose = mount("p13", () => [jekt()]);
+        render(() => <PaneRequestDock blockId="p13" />);
+        fireEvent.click(screen.getByText("Dismiss"));
+        expect(sync).not.toHaveBeenCalled();
+        dispose();
     });
 
     it("clears a flag a closed window left behind when it mounts with nothing waiting", () => {

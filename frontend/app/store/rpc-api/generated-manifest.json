@@ -982,6 +982,10 @@
             "method": "InstallToolCommand"
         },
         {
+            "command": "jekt.waiting.sync",
+            "method": "JektWaitingSyncCommand"
+        },
+        {
             "command": "jobs.act",
             "method": "JobsActCommand"
         },

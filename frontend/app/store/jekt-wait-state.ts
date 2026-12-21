@@ -13,6 +13,8 @@ import { createSignal } from "solid-js";
 
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
 import type { JektWaitView } from "@/types/rpc/JektWaitView";
 
 interface PaneWait {
@@ -42,8 +44,16 @@ export function waitingForLeader(blockId: string): { count: number; lead: string
     return { count: p.waiting, lead: p.lead };
 }
 
+/** The panes an event has described since this window started: a snapshot never overwrites what an event said after it was asked for. */
+const heard = new Set<string>();
+
 /** Record srv's word on one pane. */
 export function noteJektWait(view: JektWaitView): void {
+    heard.add(view.block_id);
+    setView(view);
+}
+
+function setView(view: JektWaitView): void {
     if (!view.block_id) return;
     setPanes((cur) => {
         const next = new Map(cur);
@@ -53,17 +63,43 @@ export function noteJektWait(view: JektWaitView): void {
     });
 }
 
+/**
+ * Ask srv how the panes stand, and tell it which messages of pane `blockId` the person put away (`seen`). srv keeps the broker's last events
+ * only, so a window that opens late has heard nothing: this is how it learns what waits for a lead and what was passed to the person.
+ * A failure leaves the state as it was, and the person's card is drawn as it always was.
+ */
+export async function syncJektWait(blockId = "", seen: readonly string[] = []): Promise<void> {
+    try {
+        const snapshot = await RpcApi.JektWaitingSyncCommand(TabRpcClient, { block_id: blockId, seen: [...seen] });
+        for (const view of snapshot.panes) {
+            // What srv said after this call was made is newer than its answer; only a call that put something away is the last word.
+            if (seen.length > 0 || !heard.has(view.block_id)) setView(view);
+        }
+    } catch (e) {
+        console.warn("jekt-wait-state: sync with srv failed", e);
+    }
+}
+
+/** Put away the cards of the messages in `msgIds` of pane `blockId` that srv passed to the person, so a reload does not bring them back. */
+export function putAwayRaised(blockId: string, msgIds: readonly string[]): void {
+    const raised = raisedToPerson(blockId);
+    const seen = msgIds.filter((id) => raised.has(id));
+    if (seen.length > 0) void syncJektWait(blockId, seen);
+}
+
 let started = false;
 
-/** Follow srv's word on every pane. Call once per window. */
+/** Follow srv's word on every pane, and ask how they stand now. Call once per window. */
 export function startJektWaitState(): void {
     if (started) return;
     started = true;
     onMuxEvent(WpsEvent.JektWaiting, noteJektWait);
+    void syncJektWait();
 }
 
 /** Tests only. */
 export function __resetJektWaitState(): void {
     setPanes(new Map());
+    heard.clear();
     started = false;
 }
