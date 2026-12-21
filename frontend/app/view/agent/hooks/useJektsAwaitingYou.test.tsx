@@ -91,15 +91,15 @@ describe("useJektsAwaitingYou", () => {
     it("draws no card for a message in its leader's hands, and draws it after a Raise", () => {
         const waiting = jekt();
         const person = () => paneRequests.of("p10").filter((r) => r.source === "jekt-needs-you");
-        noteJektWait({ block_id: "p10", led: [waiting.msgId], waiting: 1, lead: "AgentY", raised: [] });
+        noteJektWait({ block_id: "p10", led: [waiting.msgId], waiting: 1, lead: "AgentY", raised: [], collided: [] });
         mount("p10", () => [waiting]);
         expect(person()).toEqual([]);
         expect(started).not.toHaveBeenCalled();
         // The lead answered it: still not the person's.
-        noteJektWait({ block_id: "p10", led: [waiting.msgId], waiting: 0, lead: "", raised: [] });
+        noteJektWait({ block_id: "p10", led: [waiting.msgId], waiting: 0, lead: "", raised: [], collided: [] });
         expect(person()).toEqual([]);
         // Raised: srv stops naming it, and the person's card comes.
-        noteJektWait({ block_id: "p10", led: [], waiting: 0, lead: "", raised: [] });
+        noteJektWait({ block_id: "p10", led: [], waiting: 0, lead: "", raised: [], collided: [] });
         expect(person()).toHaveLength(1);
         expect(started).toHaveBeenCalledTimes(1);
     });
@@ -110,7 +110,7 @@ describe("useJektsAwaitingYou", () => {
         mount("p11", () => [old]);
         // History, as before: nothing waits on the person.
         expect(person()).toEqual([]);
-        noteJektWait({ block_id: "p11", led: [], waiting: 0, lead: "", raised: ["old-1"] });
+        noteJektWait({ block_id: "p11", led: [], waiting: 0, lead: "", raised: ["old-1"], collided: [] });
         expect(person()).toHaveLength(1);
     });
 
@@ -120,12 +120,33 @@ describe("useJektsAwaitingYou", () => {
         const old = jekt({ timestamp: 1_000, msgId: "old-2" });
         const person = () => paneRequests.of("p12").filter((r) => r.source === "jekt-needs-you");
         const dispose = mount("p12", () => [old]);
-        noteJektWait({ block_id: "p12", led: [], waiting: 0, lead: "", raised: ["old-2"] });
+        noteJektWait({ block_id: "p12", led: [], waiting: 0, lead: "", raised: ["old-2"], collided: [] });
         render(() => <PaneRequestDock blockId="p12" />);
         fireEvent.click(screen.getByText("Dismiss"));
         expect(person()).toEqual([]);
         expect(sync).toHaveBeenCalledTimes(1);
         expect(sync).toHaveBeenCalledWith({}, { block_id: "p12", seen: ["old-2"] });
+        dispose();
+    });
+
+    it("brings the card back, saying so, when a second message comes under an id the person dismissed", () => {
+        sync.mockReset();
+        sync.mockResolvedValue({ panes: [] });
+        const first = jekt({ timestamp: 1_000, msgId: "dup-1" });
+        const dispose = mount("p14", () => [first]);
+        const person = () => paneRequests.of("p14").filter((r) => r.source === "jekt-needs-you");
+        noteJektWait({ block_id: "p14", led: [], waiting: 0, lead: "", raised: ["dup-1"], collided: [] });
+        render(() => <PaneRequestDock blockId="p14" />);
+        fireEvent.click(screen.getByText("Dismiss"));
+        expect(person()).toEqual([]);
+        // srv names the collision: the dismissal does not cover the second message.
+        noteJektWait({ block_id: "p14", led: [], waiting: 0, lead: "", raised: ["dup-1"], collided: [{ msg_id: "dup-1", first: "dismissed", at: 100 }] });
+        expect(person()).toHaveLength(1);
+        expect(screen.getByText(/Your leader dismissed the first one/)).toBeTruthy();
+        // The same collision again changes nothing for a card the person dismissed again.
+        fireEvent.click(screen.getByText("Dismiss"));
+        noteJektWait({ block_id: "p14", led: [], waiting: 0, lead: "", raised: ["dup-1"], collided: [{ msg_id: "dup-1", first: "dismissed", at: 100 }] });
+        expect(person()).toEqual([]);
         dispose();
     });
 
