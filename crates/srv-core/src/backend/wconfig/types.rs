@@ -882,7 +882,7 @@ impl WidgetConfigType {
             }
             // Warden's Jobs and the Drone pane's old jobs section land on the Drone pane's default (Drones), naming it
             // explicitly so old section entries stay recognizable as that section's pin.
-            if view == "drone" && moved == "jobs" {
+            if view == "drone" && *moved == "jobs" {
                 self.block_def.meta.insert("drone:section".to_owned(), Value::String("drones".to_owned()));
             }
             self.follow_moved_view();
