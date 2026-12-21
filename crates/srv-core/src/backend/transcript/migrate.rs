@@ -514,6 +514,8 @@ impl Build<'_> {
             "k": "done", "v": 1, "at": agentmux_common::time::now_ms(),
             "gen_before": old.gen, "gen_after": new_gen,
             "bytes_before": old_size, "bytes_after": self.new_size, "tail_bytes": tail.bytes,
+            // The file's size once the swap has copied the live window (blank lines left out).
+            "size_after": self.new_size + tail.bytes - tail.dropped.iter().map(|r| r.old_len).sum::<i64>(),
             "lines_before": self.old_lines, "lines_after": self.new_lines,
             // The sidecar's byte where the copied live window's records begin: the next in-place
             // pass truncates there and keeps the prefix's records.
@@ -595,10 +597,25 @@ fn already_compact(fs: &FileStore, zone: &str, gen: &str, size: i64, opts: &Opti
     // The file the pass produced ends where it recorded (plus the lines copied from the old end,
     // which it counted in `bytes_after`); what has been appended since must hold no fragment.
     let covered = done.get("bytes_after").and_then(Value::as_i64).unwrap_or(-1);
-    if covered < 0 || covered > size || done.get("pending_fragments").and_then(Value::as_u64).unwrap_or(1) != 0 {
+    if covered < 0 || covered > size {
         return Compact::No;
     }
+    if done.get("pending_fragments").and_then(Value::as_u64).unwrap_or(1) != 0 {
+        // Fragments of a reply that had not finished when the record was written sit before `covered`, and a
+        // later line can finish it, so the file is only compact while it is the one the pass left: the same
+        // generation (checked above) and the same size. A reply that never finishes (its agent stopped
+        // mid-reply) keeps its fragments pending for good, and a whole-file build over a file nothing was
+        // appended to writes the same file again, so it is not made again (#50997).
+        return if left_by_the_pass(&done, covered) == Some(size) { Compact::Yes } else { Compact::No };
+    }
     no_fragment_between(fs, zone, covered, size, opts, stop)
+}
+
+/// The size the file had when the pass that wrote `done` finished: the record's `size_after` (a record
+/// written since #50997 has it), else the covered bytes plus the live window the swap copied
+/// (`tail_bytes`), which is the size of a file whose copied tail held no blank line.
+fn left_by_the_pass(done: &Value, covered: i64) -> Option<i64> {
+    done.get("size_after").and_then(Value::as_i64).or_else(|| done.get("tail_bytes").and_then(Value::as_i64).map(|t| covered + t))
 }
 
 /// Whether no byte of `output` from `from` to `size` is a fragment line's mark. Read a chunk at a time (a mark
@@ -1218,6 +1235,7 @@ fn record_in_place(b: &Build<'_>, base: &SwapBase, new_gen: &str, map: &Map, old
         "k": "done", "v": 1, "at": agentmux_common::time::now_ms(),
         "gen_before": base.gen, "gen_after": new_gen,
         "bytes_before": old_size, "bytes_after": b.new_size, "tail_bytes": tail.bytes,
+        "size_after": b.new_size + tail.out.len() as i64,
         "lines_before": b.old_lines, "lines_after": b.new_lines,
         "covered_before": base.size, "stamps_at": stamps_at, "scope": "window",
         "dropped_fragments": b.report.stats.dropped_fragments,
