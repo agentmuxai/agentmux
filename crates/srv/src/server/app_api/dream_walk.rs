@@ -380,6 +380,14 @@ async fn assistant_call(state: &AppState, ctx: &Ctx, cfg: &RunnerConfig, prompt:
     crate::server::assistant::dream_pass::ask(state, &entry, &work_id, &ctx.dream_id, prompt).await
 }
 
+/// A pass whose task panics or is aborted never reaches `finish_assistant`: the walk going away ends the pass's claim on the sweep too,
+/// so the dream is not left `running` until the next restart.
+impl Drop for Ctx {
+    fn drop(&mut self) {
+        crate::server::assistant::dream_inflight::end_pass(&self.dream_id);
+    }
+}
+
 impl Ctx {
     /// The pass is over: the assistant that took it is told what became of each operation (the verdict's words only, never a
     /// checker's reasons, which may quote other memory), and its task is closed.
