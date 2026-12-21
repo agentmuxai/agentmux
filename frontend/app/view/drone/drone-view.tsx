@@ -624,9 +624,17 @@ const EdgesLayer = (p: { model: DroneViewModel; conn: Accessor<ConnDrag | null> 
     // needs no layout, so their arcs draw in Manual too, and before the first
     // Auto layout lands.
     const lanes = createMemo(() => loopEdgeLanes(p.model.draftAtom().graph));
+    // The lowest tile bottom as drawn: loop arcs channel below it.
+    const drawingBottomY = createMemo(() =>
+        p.model
+            .draftAtom()
+            .graph.nodes.reduce((b, n) => Math.max(b, displayPos(p.model, n).y + TILE_H), 0),
+    );
     return (
         <svg class="drone-canvas-edges">
-            <For each={p.model.draftAtom().graph.edges}>{(edge) => <DroneEdge model={p.model} edge={edge} laneOf={(id) => lanes().get(id)} />}</For>
+            <For each={p.model.draftAtom().graph.edges}>
+                {(edge) => <DroneEdge model={p.model} edge={edge} laneOf={(id) => lanes().get(id)} drawingBottomY={drawingBottomY} />}
+            </For>
             <Show when={p.conn()}>
                 {(c) => <path class="drone-edge-preview" d={bezierPath(c().x1, c().y1, c().x2, c().y2)} />}
             </Show>
@@ -634,7 +642,12 @@ const EdgesLayer = (p: { model: DroneViewModel; conn: Accessor<ConnDrag | null> 
     );
 };
 
-const DroneEdge = (p: { model: DroneViewModel; edge: FlowEdge; laneOf: (edgeId: string) => number | undefined }): JSX.Element => {
+const DroneEdge = (p: {
+    model: DroneViewModel;
+    edge: FlowEdge;
+    laneOf: (edgeId: string) => number | undefined;
+    drawingBottomY: Accessor<number>;
+}): JSX.Element => {
     const m = p.model;
     const edge = p.edge;
     const src = () => m.draftAtom().graph.nodes.find((n) => n.id === edge.source);
@@ -649,7 +662,7 @@ const DroneEdge = (p: { model: DroneViewModel; edge: FlowEdge; laneOf: (edgeId: 
         const lane = p.laneOf(edge.id);
         const bends =
             lane === undefined && m.layoutModeAtom() === "auto" && !m.animatedPositionsAtom() ? m.derivedBendsAtom()?.[edge.id] : undefined;
-        const drawn = edgeDrawPoints(edge, s, t, sp, tp, { bends, lane });
+        const drawn = edgeDrawPoints(edge, s, t, sp, tp, { bends, lane, drawingBottomY: p.drawingBottomY() });
         if (drawn) return polylinePathD(drawn);
         const a = portFlowPos(s, "out", edge.sourceHandle ?? "out", sp);
         const b = portFlowPos(t, "in", edge.targetHandle ?? "in", tp);

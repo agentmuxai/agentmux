@@ -61,8 +61,12 @@ describe("edgeDrawPoints with bends", () => {
 });
 
 describe("edgeDrawPoints for a loop edge", () => {
-    it("arcs below both tiles, down the right gap and up the left, into the target port", () => {
-        const points = edgeDrawPoints(edge("loop", "c", "a"), node("c"), node("a"), { x: 396, y: 12 }, { x: 12, y: 12 }, { lane: 0 })!;
+    // A drawing whose lowest tile bottom is y = 88: channels run below it, so a
+    // lane's channel and risers stay in the gutters whatever row the edge spans.
+    const BOTTOM = 88;
+
+    it("arcs below the drawing, down the right gap and up the left, into the target port", () => {
+        const points = edgeDrawPoints(edge("loop", "c", "a"), node("c"), node("a"), { x: 396, y: 12 }, { x: 12, y: 12 }, { lane: 0, drawingBottomY: BOTTOM })!;
         expect(points).toEqual([
             { x: 540, y: 38 },
             { x: 568, y: 38 },
@@ -73,14 +77,20 @@ describe("edgeDrawPoints for a loop edge", () => {
         ]);
     });
 
-    it("offsets each lane farther out", () => {
-        const points = edgeDrawPoints(edge("loop", "c", "a"), node("c"), node("a"), { x: 396, y: 12 }, { x: 12, y: 12 }, { lane: 1 })!;
-        expect(points[2]).toEqual({ x: 584, y: 132 });
-        expect(points[3]).toEqual({ x: -32, y: 132 });
+    it("runs each further lane's channel deeper, risers stepping out inside the column gap", () => {
+        const points = edgeDrawPoints(edge("loop", "c", "a"), node("c"), node("a"), { x: 396, y: 12 }, { x: 12, y: 12 }, { lane: 1, drawingBottomY: BOTTOM })!;
+        expect(points[2]).toEqual({ x: 576, y: 132 });
+        expect(points[3]).toEqual({ x: -24, y: 132 });
+    });
+
+    it("caps the riser inset inside the gap from lane 2 on", () => {
+        const points = edgeDrawPoints(edge("loop", "c", "a"), node("c"), node("a"), { x: 396, y: 12 }, { x: 12, y: 12 }, { lane: 2, drawingBottomY: BOTTOM })!;
+        expect(points[2]).toEqual({ x: 584, y: 148 });
+        expect(points[3]).toEqual({ x: -32, y: 148 });
     });
 
     it("loops a self-edge under its own tile", () => {
-        const points = edgeDrawPoints(edge("self", "a", "a"), node("a"), node("a"), { x: 12, y: 12 }, { x: 12, y: 12 }, { lane: 0 })!;
+        const points = edgeDrawPoints(edge("self", "a", "a"), node("a"), node("a"), { x: 12, y: 12 }, { x: 12, y: 12 }, { lane: 0, drawingBottomY: BOTTOM })!;
         expect(points[0]).toEqual({ x: 156, y: 38 });
         expect(points.at(-1)).toEqual({ x: 12, y: 38 });
         expect(Math.max(...points.map((p) => p.y))).toBe(116);
@@ -90,6 +100,7 @@ describe("edgeDrawPoints for a loop edge", () => {
         const points = edgeDrawPoints(edge("loop", "c", "a"), node("c"), node("a"), { x: 396, y: 12 }, { x: 12, y: 12 }, {
             bends: [{ x: 0, y: 0 }, { x: 9, y: 9 }],
             lane: 0,
+            drawingBottomY: BOTTOM,
         })!;
         expect(points[0]).toEqual({ x: 540, y: 38 });
     });

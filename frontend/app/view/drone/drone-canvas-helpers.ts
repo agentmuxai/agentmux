@@ -131,10 +131,18 @@ export function bezierPath(x1: number, y1: number, x2: number, y2: number): stri
 // (Manual positions have no bends, and mid-glide the tiles are moving, so the wire
 // stays attached to their ports and takes the bends when the glide settles).
 
-/** How far a loop edge's channel sits below the lower of its two tiles, and out from their ports. */
+/** How far a loop edge's channel sits below the whole drawing. */
 const LOOP_INSET = 28;
-/** Extra inset per additional loop edge, so parallel loop arcs do not share one channel. */
+/** Extra channel depth per additional loop edge, so parallel loop arcs do not share one channel. */
 const LOOP_LANE_STEP = 16;
+/** How far a loop arc's risers step out per lane, capped inside the 48 px gap between tile columns. */
+const LOOP_RISER_STEP = 8;
+const LOOP_RISER_CAP = 44;
+
+/** The y of a loop edge's channel: below every tile, one lane deeper per additional loop edge. */
+export function loopChannelY(drawingBottomY: number, lane: number): number {
+    return drawingBottomY + LOOP_INSET + lane * LOOP_LANE_STEP;
+}
 
 /** The loop (back) edges of a graph and their lane — the index among loop edges, in model order. */
 export function loopEdgeLanes(graph: { nodes: FlowNode[]; edges: Array<{ id: string; source: string; target: string }> }): Map<string, number> {
@@ -148,19 +156,21 @@ function dedupePoints(points: LayoutPoint[]): LayoutPoint[] {
 
 /**
  * A loop edge's arc: out of the source's port, down in the gap column right of the
- * source tile, along a channel below both tiles, up in the gap column left of the
- * target tile, and into its port. The risers sit in the gaps between tile columns,
- * so the arc crosses no tile; a self-loop takes the same channel under its own tile.
+ * source tile, along a channel below the whole drawing, up in the gap column left
+ * of the target tile, and into its port. Routing under every tile (not just under
+ * the edge's own two) is what keeps the channel and risers in the gutters at any
+ * lane: a per-lane channel under the lower tile would step into the next row, and
+ * risers past the column gap would step into the neighbouring column. A self-loop
+ * takes the same channel under the drawing (its own tile included).
  */
-function loopArcPoints(a: LayoutPoint, b: LayoutPoint, srcPos: LayoutPoint, dstPos: LayoutPoint, lane: number): LayoutPoint[] {
-    const inset = LOOP_INSET + lane * LOOP_LANE_STEP;
-    const channelY = Math.max(srcPos.y, dstPos.y) + TILE_H + inset;
+function loopArcPoints(a: LayoutPoint, b: LayoutPoint, channelY: number, lane: number): LayoutPoint[] {
+    const riserInset = Math.min(LOOP_INSET + lane * LOOP_RISER_STEP, LOOP_RISER_CAP);
     return dedupePoints([
         a,
-        { x: a.x + inset, y: a.y },
-        { x: a.x + inset, y: channelY },
-        { x: b.x - inset, y: channelY },
-        { x: b.x - inset, y: b.y },
+        { x: a.x + riserInset, y: a.y },
+        { x: a.x + riserInset, y: channelY },
+        { x: b.x - riserInset, y: channelY },
+        { x: b.x - riserInset, y: b.y },
         b,
     ]);
 }
@@ -172,11 +182,14 @@ export function edgeDrawPoints(
     dst: FlowNode,
     srcPos: LayoutPoint,
     dstPos: LayoutPoint,
-    opts: { bends?: LayoutPoint[] | null; lane?: number },
+    opts: { bends?: LayoutPoint[] | null; lane?: number; drawingBottomY?: number },
 ): LayoutPoint[] | null {
     const a = portFlowPos(src, "out", edge.sourceHandle ?? "out", srcPos);
     const b = portFlowPos(dst, "in", edge.targetHandle ?? "in", dstPos);
-    if (opts.lane !== undefined) return loopArcPoints(a, b, srcPos, dstPos, opts.lane);
+    if (opts.lane !== undefined) {
+        const bottomY = opts.drawingBottomY ?? Math.max(srcPos.y, dstPos.y) + TILE_H;
+        return loopArcPoints(a, b, loopChannelY(bottomY, opts.lane), opts.lane);
+    }
     const bends = opts.bends;
     if (!bends || bends.length < 2) return null;
     // The engine attaches edges at the tile's mid-height; substitute the real ports

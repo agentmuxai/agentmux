@@ -32,20 +32,23 @@ export interface CanvasFitState {
 function drawnBox(s: CanvasFitState) {
     const m = s.m;
     const graph = m.draftAtom().graph;
-    let box = boxOf(graph.nodes.map((n) => displayPos(m, n)), { width: TILE_W, height: TILE_H });
+    const drawnPos = new Map(graph.nodes.map((n) => [n.id, displayPos(m, n)] as const));
+    let box = boxOf([...drawnPos.values()], { width: TILE_W, height: TILE_H });
     const settled = untrack(() => m.layoutModeAtom() === "auto" && !m.animatedPositionsAtom());
     const bends = settled ? untrack(() => m.derivedBendsAtom()) : null;
     const lanes = loopEdgeLanes(graph);
-    if (bends || lanes.size > 0) {
+    if (box && (bends || lanes.size > 0)) {
         const byId = new Map(graph.nodes.map((n) => [n.id, n] as const));
+        const drawingBottomY = Math.max(...[...drawnPos.values()].map((p) => p.y + TILE_H));
         const points: LayoutPoint[] = [];
         for (const e of graph.edges) {
             const src = byId.get(e.source);
             const dst = byId.get(e.target);
             if (!src || !dst) continue;
-            const drawn = edgeDrawPoints(e, src, dst, displayPos(m, src), displayPos(m, dst), {
+            const drawn = edgeDrawPoints(e, src, dst, drawnPos.get(src.id)!, drawnPos.get(dst.id)!, {
                 bends: bends?.[e.id],
                 lane: lanes.get(e.id),
+                drawingBottomY,
             });
             if (drawn) points.push(...drawn);
         }
