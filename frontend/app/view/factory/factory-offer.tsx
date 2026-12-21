@@ -7,7 +7,7 @@
 //
 // reactive-coverage: one-shot the open agent panes are read when the offer mounts, after Start, and when a type is picked.
 
-import { createSignal, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -70,6 +70,8 @@ function FactoryOfferTypes(props: { templates: FactoryTemplateOption[]; failed: 
 /** Inline offer. `card` is the one-time card. `reach` is the empty state and the palette place. */
 /** Below this pane height (CSS px) the offer drops its explanatory line so its controls fit in 60%. */
 export const COMPACT_OFFER_PANE_HEIGHT = 280;
+/** Below this height (CSS px) the type list has less than one useful row and the offer goes compact. */
+export const COMPACT_OFFER_MIN_LIST_HEIGHT = 48;
 
 export function FactoryOfferCard(props: {
     mode: "card" | "reach";
@@ -84,15 +86,47 @@ export function FactoryOfferCard(props: {
 }) {
     const [compact, setCompact] = createSignal(false);
     let root: HTMLElement | undefined;
+    let paneHeight = 0;
+    // Compact when the pane is short, or when the title/line/notice/links would leave the list no
+    // room (e.g. a 168px pane at 200% zoom, where the wrapped line alone fills the 60% cap).
+    const update = () => {
+        const parent = root?.parentElement;
+        if (!parent || !root) return;
+        const height = paneHeight > 0 ? paneHeight : parent.clientHeight;
+        const short = height > 0 && height < COMPACT_OFFER_PANE_HEIGHT;
+        let tight = false;
+        if (!short && root.clientHeight > 0) {
+            const alreadyCompact = root.hasAttribute("data-compact");
+            if (alreadyCompact) root.removeAttribute("data-compact");
+            const list = root.querySelector<HTMLElement>(".factory-offer__types");
+            const hasList = root.querySelector(".factory-template-options") !== null;
+            tight =
+                root.scrollHeight > root.clientHeight + 1 ||
+                root.scrollWidth > root.clientWidth + 1 ||
+                (hasList && list !== null && list.clientHeight < COMPACT_OFFER_MIN_LIST_HEIGHT);
+            if (alreadyCompact) root.setAttribute("data-compact", "true");
+        }
+        setCompact(short || tight);
+    };
     onMount(() => {
         const parent = root?.parentElement;
-        if (!parent || typeof ResizeObserver === "undefined") return;
-        const update = (height: number) => setCompact(height > 0 && height < COMPACT_OFFER_PANE_HEIGHT);
+        if (!parent) return;
+        update();
+        if (typeof ResizeObserver === "undefined") return;
         const observer = new ResizeObserver((entries) => {
-            update(entries[0]?.contentRect.height ?? parent.clientHeight);
+            paneHeight = entries[0]?.contentRect.height ?? parent.clientHeight;
+            update();
         });
         observer.observe(parent);
         onCleanup(() => observer.disconnect());
+    });
+    createEffect(() => {
+        props.templates;
+        props.failed;
+        props.agent;
+        props.mode;
+        props.sendError;
+        update();
     });
     return (
         <section

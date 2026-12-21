@@ -82,3 +82,12 @@
     color: var(--accent-color);
     min-width: 0;
 }
+
+// At a very narrow pane the link labels may wrap rather than widen the card; this also lets the
+// Start an agent button wrap in compact mode.
+.factory-offer .ui-button.ui-button--link,
+.factory-offer__links .factory-offer__docs {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}

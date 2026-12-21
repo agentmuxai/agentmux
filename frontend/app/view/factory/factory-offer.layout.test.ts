@@ -33,6 +33,7 @@ const TOKENS = `:root{
 .shortcuts-scroll{flex:1 1 0;min-height:0;background:#123}
 .ui-button--link{min-height:0;padding:0;border:0;background:transparent;color:inherit;font:inherit;
   line-height:var(--leading-tight);text-decoration:underline dotted;text-underline-offset:2px;cursor:pointer;white-space:nowrap}
+.ui-button{display:inline-flex;align-items:center}
 .factory-template-option{display:flex;flex-direction:column;align-items:flex-start;gap:var(--space-1);
   width:100%;height:auto;padding:var(--space-2);border:1px solid var(--border-color);border-radius:var(--radius-sm);
   background:var(--main-bg-color);color:inherit;font:inherit;text-align:start;white-space:normal;cursor:pointer}
@@ -85,6 +86,14 @@ const CASES = {
     zoom2: { w: 347, h: 387, kind: "kanban", zoom: 2, agent: "ready" },
     stoppedTiny: { w: 173, h: 193, kind: "kanban", zoom: 1, agent: "stopped" },
     stoppedShort: { w: 347, h: 387, kind: "kanban", zoom: 1, agent: "stopped" },
+    narrowTall: { w: 168, h: 619, kind: "kanban", zoom: 1, agent: "ready" },
+    narrowTallZoom2: { w: 168, h: 619, kind: "kanban", zoom: 2, agent: "ready" },
+    narrowShort: { w: 168, h: 387, kind: "kanban", zoom: 1, agent: "ready" },
+    narrowShortZoom2: { w: 168, h: 387, kind: "kanban", zoom: 2, agent: "ready" },
+    stoppedNarrowShort: { w: 168, h: 387, kind: "kanban", zoom: 1, agent: "stopped" },
+    stoppedNarrowTallZoom2: { w: 168, h: 619, kind: "kanban", zoom: 2, agent: "stopped" },
+    stoppedMedium: { w: 347, h: 300, kind: "kanban", zoom: 1, agent: "stopped" },
+    stoppedShortZoom2: { w: 347, h: 387, kind: "kanban", zoom: 2, agent: "stopped" },
     shortcuts: { w: 347, h: 387, kind: "shortcuts", zoom: 1, agent: "ready" },
     shortcutsTiny: { w: 173, h: 193, kind: "shortcuts", zoom: 1, agent: "ready" },
 } as const;
@@ -114,7 +123,17 @@ const measure = (id) => {
   const pane = document.getElementById(id);
   const card = pane.querySelector(".factory-offer");
   const parent = card.parentElement;
-  if (parent.clientHeight > 0 && parent.clientHeight < 280) card.setAttribute("data-compact", "true");
+  const short = parent.clientHeight > 0 && parent.clientHeight < 280;
+  const list = card.querySelector(".factory-offer__types");
+  const hasList = card.querySelector(".factory-template-options") !== null;
+  if (
+    short ||
+    card.scrollHeight > card.clientHeight + 1 ||
+    card.scrollWidth > card.clientWidth + 1 ||
+    (hasList && list && list.clientHeight < 48)
+  ) {
+    card.setAttribute("data-compact", "true");
+  }
   const pr = pane.getBoundingClientRect();
   const cr = card.getBoundingClientRect();
   const title = card.querySelector(".factory-offer__title");
@@ -194,6 +213,11 @@ describe("the factory offer inside its pane", () => {
         expect(measured.tiny.lineShown).toBe(false);
         expect(measured.stoppedTiny.compact).toBe(true);
         expect(measured.stoppedShort.lineShown).toBe(true);
+        expect(measured.narrowTallZoom2.compact).toBe(true);
+        expect(measured.narrowTallZoom2.lineShown).toBe(false);
+        expect(measured.narrowTall.lineShown).toBe(true);
+        expect(measured.stoppedNarrowShort.compact).toBe(true);
+        expect(measured.stoppedShortZoom2.compact).toBe(true);
         expect(measured.shortcutsTiny.compact).toBe(true);
         expect(measured.shortcutsTiny.lineShown).toBe(false);
         expect(measured.short.lineShown).toBe(true);

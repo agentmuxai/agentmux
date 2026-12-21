@@ -206,6 +206,31 @@ describe("the offer card", () => {
         cleanup();
         expect(disconnect).toHaveBeenCalled();
     });
+
+    it("goes compact when the card's own content would overflow even in a tall pane", async () => {
+        let notify: ((entries: { contentRect: { height: number } }[]) => void) | null = null;
+        vi.stubGlobal(
+            "ResizeObserver",
+            class {
+                constructor(cb: (entries: { contentRect: { height: number } }[]) => void) {
+                    notify = cb;
+                }
+                observe = vi.fn();
+                disconnect = vi.fn();
+            }
+        );
+        const view = card("unseen");
+        const offer = view.container.querySelector(".factory-offer") as HTMLElement;
+        const list = view.container.querySelector(".factory-offer__types") as HTMLElement;
+        Object.defineProperty(offer, "clientHeight", { configurable: true, value: 200 });
+        Object.defineProperty(offer, "scrollHeight", { configurable: true, value: 260 });
+        Object.defineProperty(list, "clientHeight", { configurable: true, value: 100 });
+        notify?.([{ contentRect: { height: 619 } }]);
+        await vi.waitFor(() => expect(offer.getAttribute("data-compact")).toBe("true"));
+        Object.defineProperty(offer, "scrollHeight", { configurable: true, value: 180 });
+        notify?.([{ contentRect: { height: 619 } }]);
+        await vi.waitFor(() => expect(offer.hasAttribute("data-compact")).toBe(false));
+    });
 });
 
 describe("the live offer", () => {
