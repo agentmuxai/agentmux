@@ -10,7 +10,7 @@
 // hand tile instead of doubling it; a constrained manual trigger keeps its own tile. The tiles
 // wrap to the pane's width instead of running off it in one long line.
 
-import { For, Show, createSignal, type JSX } from "solid-js";
+import { For, Show, createEffect, createSignal, untrack, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -67,6 +67,13 @@ export const WhenToRunCard = (p: { model: DroneViewModel }): JSX.Element => {
     const shown = (): DroneTrigger[] => m.triggersAtom().filter((trigger) => trigger.kind !== "manual" || manualTriggerConstrained(trigger));
     const canRun = () => m.validate().ok && !m.runningAtom();
     const [editing, setEditing] = createSignal<DroneTrigger | null | "new">(null);
+    // An editor belongs to the draft it was opened on: New, Open, a reload and a save (which hands
+    // unsaved triggers their real ids) all replace the draft, and the editor must close with it
+    // rather than write its trigger into whatever draft is current.
+    createEffect(() => {
+        m.draftGenerationAtom();
+        if (untrack(() => editing()) != null) setEditing(null);
+    });
     const [busyId, setBusyId] = createSignal("");
     const [actError, setActError] = createSignal("");
     const act = async (trigger: DroneTrigger, action: "pause" | "resume" | "run_now") => {

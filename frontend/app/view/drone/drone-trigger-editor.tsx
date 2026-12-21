@@ -156,6 +156,8 @@ function buildEventFilter(form: TriggerForm, base: DroneTrigger | null, errors: 
     };
     switch (form.source) {
         case "app_event":
+            // Another event carries other fields: its predecessor's keys would fail srv's validation.
+            if (form.filterEvent !== kept.event) for (const k of Object.keys(kept)) delete kept[k];
             if (!APP_EVENTS.includes(form.filterEvent) && form.filterEvent !== kept.event) errors.push(t("drone.when.errFilterEvent"));
             if (form.filterEvent) kept.event = form.filterEvent;
             break;

@@ -158,10 +158,16 @@ export class DroneViewModel {
     // it (`.graph.nodes`) stay fine-grained inside a tracking scope.
     draftAtom: Accessor<DroneDefinition> = () => this.draft;
 
+    // --- draft identity: bumped whenever the whole draft is replaced (open / new / save / reload),
+    // so view state tied to one draft (an open trigger editor) knows it must not outlive it.
+    private _draftGeneration = createSignal(0);
+    draftGenerationAtom: Accessor<number> = this._draftGeneration[0];
+
     /** Replace the entire draft (load / new / post-save normalize).
      *  Uses `reconcile` (keyed on node/edge `id`) so surviving DOM nodes
      *  and edges are diffed in place rather than torn down + rebuilt. */
     private setDraft(next: DroneDefinition): void {
+        this._draftGeneration[1]((n) => n + 1);
         this.setDraftStore(reconcile(next));
     }
 

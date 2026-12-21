@@ -187,6 +187,23 @@ describe("the When-to-run card", () => {
         expect(model!.triggersAtom().find((t) => t.id === "a")?.name).toBe("Alpha");
     });
 
+    it("closes the editor when the draft is replaced (New) or saved, so it cannot write into the wrong drone", async () => {
+        const { container } = mount([trigger({ id: "a", name: "Nightly" })]);
+        fireEvent.click(tileNamed(container, "Nightly").querySelector(".drone-trigger-tile-main")!);
+        await waitFor(() => expect(container.querySelector(".drone-when-editor")).toBeTruthy());
+        model!.newDrone();
+        await waitFor(() => expect(container.querySelector(".drone-when-editor")).toBeNull());
+        expect(model!.triggersAtom()).toHaveLength(0);
+
+        // Saving the drone hands unsaved triggers their real ids; an editor opened before that must not survive it.
+        model!.upsertTrigger(trigger({ id: "", name: "Fresh", kind: "cron" }));
+        await waitFor(() => expect(tileNamed(container, "Fresh")).toBeTruthy());
+        fireEvent.click(tileNamed(container, "Fresh").querySelector(".drone-trigger-tile-main")!);
+        await waitFor(() => expect(container.querySelector(".drone-when-editor")).toBeTruthy());
+        await model!.save();
+        await waitFor(() => expect(container.querySelector(".drone-when-editor")).toBeNull());
+    });
+
     it("sends an unsaved trigger to srv with no id, so it assigns one", async () => {
         mount([trigger({ id: "", name: "Fresh", kind: "cron" })]);
         await model!.save();

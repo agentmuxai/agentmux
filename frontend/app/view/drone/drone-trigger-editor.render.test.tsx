@@ -184,6 +184,19 @@ describe("the trigger form", () => {
         expect(triggerFromForm(expectForm, null, "D").trigger.filter).toEqual({ job: "nightly", within_minutes: 60 });
     });
 
+    it("keeps an app event's own filter fields while the event is unchanged, drops them when it changes", () => {
+        const base = stored({ kind: "event", cron: "", tz: "", source: "app_event", filter: { event: "agent.turn_ended", outcome: "failed" } });
+        const same = triggerFromForm(formFromTrigger(base), base, "D");
+        expect(same.errors).toEqual([]);
+        expect(same.trigger.filter).toEqual({ event: "agent.turn_ended", outcome: "failed" });
+
+        const changedForm = formFromTrigger(base);
+        changedForm.filterEvent = "app.started";
+        const changed = triggerFromForm(changedForm, base, "D");
+        expect(changed.errors).toEqual([]);
+        expect(changed.trigger.filter).toEqual({ event: "app.started" });
+    });
+
     it("drops the old source's filter when the source changes", () => {
         const base = stored({ kind: "event", cron: "", tz: "", source: "file_watch" });
         const form = formFromTrigger(base);
