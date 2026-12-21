@@ -11,8 +11,9 @@
 //! 1. **hello**: the browser's grant, its public device key and its ephemeral key for the session. The grant is checked here
 //!    (signature against the keys pinned in this build, account, computer, expiry), and the device key must be the one the grant is
 //!    bound to. The agent is not named here: the carrier does not learn which one.
-//! 2. **challenge**: a fresh random nonce and this computer's ephemeral key. The session key follows from the two ephemeral keys and
-//!    the nonce.
+//! 2. **challenge**: a fresh random nonce and this computer's ephemeral key, signed (`csig`) with this install's Away key over the
+//!    nonce, the grant's id and both ephemeral keys (`away_computer`): the browser checks it against the computer key it holds for
+//!    the pairing before it sends anything. The session key follows from the two ephemeral keys and the nonce.
 //! 3. **proof**, the first sealed frame: the agent the browser asks for, and its signature, with the device key, over the nonce, the
 //!    grant's id, both ephemeral keys and the agent. A carrier that swapped a key cannot have this open, or verify. Only now is the
 //!    view opened: the setting, the pairing and the feed caps are asked, and the grant counts as used.
@@ -31,12 +32,14 @@
 
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
 use super::away::{admit, renew, verified, view_allowed, who_i_am};
 use crate::backend::viewer::away::AwayView;
+use crate::backend::viewer::away_computer::ComputerKey;
 use crate::backend::viewer::away_grant::{pinned_grant_keys, AwayGrant};
 use crate::backend::viewer::away_proof::{device_key_from_jwk, new_nonce, proof_message, thumbprints_match};
 use crate::backend::viewer::away_seal::{Channel, Ephemeral, Side};
@@ -83,7 +86,7 @@ enum Inside {
 #[derive(Serialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
 enum Out<'a> {
-    Challenge { nonce: &'a str, epk: &'a str },
+    Challenge { nonce: &'a str, epk: &'a str, csig: &'a str },
     Sealed { c: &'a str },
     End { reason: &'static str },
 }
@@ -118,13 +121,21 @@ impl Default for SessionTiming {
 pub(crate) struct Held {
     pub keys: Vec<[u8; 65]>,
     pub who: (String, String),
+    /// This install's Away key, which signs the challenge. `None` when this install has no identity to make it from: nobody is let in.
+    pub computer: Option<Arc<ComputerKey>>,
 }
 
 impl Held {
     /// This build's pinned keys and this computer's own account and install id.
     pub(crate) fn of(state: &AppState) -> Self {
-        Self { keys: pinned_grant_keys(), who: who_i_am(state) }
+        Self { keys: pinned_grant_keys(), who: who_i_am(state), computer: computer_key().map(Arc::new) }
     }
+}
+
+/// This install's Away key, made from its own signing seed.
+pub(crate) fn computer_key() -> Option<ComputerKey> {
+    let instance = crate::backend::storage::wan_identity::global()?.instance_get().ok()??;
+    ComputerKey::from_seed(&instance.private_key)
 }
 
 /// A browser that proved its key and was let in: its view, the agent and the sealed channel to it.
@@ -215,7 +226,12 @@ async fn handshake(state: &AppState, link: &mut AwayLink, held: &Held, timing: S
         refuse(link, "session key", timing.send).await;
         return None;
     };
-    if !say(link, Out::Challenge { nonce: &URL_SAFE_NO_PAD.encode(nonce), epk: &URL_SAFE_NO_PAD.encode(computer_epk) }, timing.send).await {
+    let Some(csig) = held.computer.as_ref().and_then(|k| k.sign_challenge(&nonce, grant.jti(), &browser_epk, &computer_epk)) else {
+        refuse(link, "no computer key", timing.send).await;
+        return None;
+    };
+    let challenge = Out::Challenge { nonce: &URL_SAFE_NO_PAD.encode(nonce), epk: &URL_SAFE_NO_PAD.encode(computer_epk), csig: &URL_SAFE_NO_PAD.encode(csig) };
+    if !say(link, challenge, timing.send).await {
         return None;
     }
     // 3. proof: the first sealed frame
@@ -311,6 +327,7 @@ async fn watch(state: &AppState, mut link: AwayLink, held: &Held, timing: Sessio
 mod tests {
     use super::*;
     use crate::backend::viewer::away_proof::device_key_from_jwk;
+    use crate::backend::viewer::away_computer::{challenge_message, verify_challenge};
     use crate::backend::viewer::away_seal::{Channel as Sealing, Ephemeral as BrowserEphemeral, Side as BrowserSide};
     use crate::server::http_viewer::tests::{append, register_defined};
     use base64::Engine;
@@ -378,6 +395,7 @@ mod tests {
         state: AppState,
         cloud: Key,
         held: Held,
+        computer: Arc<ComputerKey>,
         agent: String,
         pairing: String,
     }
@@ -396,8 +414,10 @@ mod tests {
         for text in ["first line said", "second line said"] {
             append(&state, &block, &serde_json::json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string());
         }
-        let held = Held { keys: vec![cloud.point()], who: (SUB.to_string(), COMPUTER.to_string()) };
-        World { state, cloud, held, agent, pairing }
+        let seed: [u8; 32] = ring::rand::generate(&SystemRandom::new()).unwrap().expose();
+        let computer = Arc::new(ComputerKey::from_seed(&seed).unwrap());
+        let held = Held { keys: vec![cloud.point()], who: (SUB.to_string(), COMPUTER.to_string()), computer: Some(computer.clone()) };
+        World { state, cloud, held, computer, agent, pairing }
     }
 
     struct Run {
@@ -408,6 +428,8 @@ mod tests {
         ch: Option<Sealing>,
         /// Every message the carrier was given, as the carrier saw it.
         raw: Vec<String>,
+        /// The computer's public key, as the browser holds it for the pairing.
+        computer_key: [u8; 65],
     }
 
     fn start(w: &World, timing: SessionTiming) -> Run {
@@ -418,9 +440,9 @@ mod tests {
     fn start_with(w: &World, timing: SessionTiming, room: usize) -> Run {
         let (to, incoming) = mpsc::channel(16);
         let (outgoing, from) = mpsc::channel(room);
-        let (state, held) = (w.state.clone(), Held { keys: w.held.keys.clone(), who: w.held.who.clone() });
+        let (state, held) = (w.state.clone(), Held { keys: w.held.keys.clone(), who: w.held.who.clone(), computer: w.held.computer.clone() });
         let task = tokio::spawn(async move { run_session(&state, AwayLink { incoming, outgoing }, &held, timing).await });
-        Run { to, from, task, ch: None, raw: Vec::new() }
+        Run { to, from, task, ch: None, raw: Vec::new(), computer_key: *w.computer.public() }
     }
 
     impl Run {
@@ -519,6 +541,9 @@ mod tests {
         assert_eq!(challenge["t"], "challenge", "{challenge}");
         let nonce = URL_SAFE_NO_PAD.decode(challenge["nonce"].as_str().unwrap()).unwrap();
         let computer_epk = URL_SAFE_NO_PAD.decode(challenge["epk"].as_str().unwrap()).unwrap();
+        // The browser checks the computer before it sends anything.
+        let csig = URL_SAFE_NO_PAD.decode(challenge["csig"].as_str().unwrap()).unwrap();
+        assert!(verify_challenge(&run.computer_key, &challenge_message(&nonce, &jti_of(&grant), &browser_epk, &computer_epk), &csig));
         let mut ch = eph.agree(BrowserSide::Browser, &computer_epk, &nonce).unwrap();
         let sig = signer.sign(&proof_message(&nonce, &jti_of(&grant), &browser_epk, &computer_epk, agent));
         let frame = proof(&mut ch, agent, sig);
@@ -761,6 +786,37 @@ mod tests {
         let eph = BrowserEphemeral::new();
         run.say(serde_json::json!({ "t": "hello", "grant": grant, "jwk": browser.jwk(), "epk": b64(eph.public()), "agent": w.agent })).await;
         assert_eq!(run.hear().await, serde_json::json!({ "t": "end", "reason": "refused" }));
+    }
+
+    #[tokio::test]
+    async fn the_challenge_is_signed_by_the_computers_key_and_a_computer_with_no_key_lets_nobody_in() {
+        let w = world();
+        let browser = Key::new();
+        let jkt = browser.thumbprint();
+        let eph = BrowserEphemeral::new();
+        let mut run = start(&w, quick());
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(1), &jkt, 120);
+        run.say(hello(&browser, &grant, &eph)).await;
+        let challenge = run.hear().await;
+        let nonce = URL_SAFE_NO_PAD.decode(challenge["nonce"].as_str().unwrap()).unwrap();
+        let computer_epk = URL_SAFE_NO_PAD.decode(challenge["epk"].as_str().unwrap()).unwrap();
+        let csig = URL_SAFE_NO_PAD.decode(challenge["csig"].as_str().unwrap()).unwrap();
+        let message = challenge_message(&nonce, &jti_of(&grant), eph.public(), &computer_epk);
+        assert!(verify_challenge(w.computer.public(), &message, &csig));
+        // Not another computer's key, and not over another session's keys: a browser that checks refuses a carrier's own challenge.
+        let seed: [u8; 32] = ring::rand::generate(&SystemRandom::new()).unwrap().expose();
+        assert!(!verify_challenge(ComputerKey::from_seed(&seed).unwrap().public(), &message, &csig));
+        assert!(!verify_challenge(w.computer.public(), &challenge_message(&nonce, &jti_of(&grant), BrowserEphemeral::new().public(), &computer_epk), &csig));
+        // A computer with no key of its own refuses before any challenge.
+        let (to, incoming) = mpsc::channel(16);
+        let (outgoing, mut from) = mpsc::channel(16);
+        let held = Held { keys: w.held.keys.clone(), who: w.held.who.clone(), computer: None };
+        let state = w.state.clone();
+        let task = tokio::spawn(async move { run_session(&state, AwayLink { incoming, outgoing }, &held, quick()).await });
+        to.send(hello(&browser, &w.cloud.grant(&w.pairing, SUB, &jti(2), &jkt, 120), &BrowserEphemeral::new()).to_string()).await.unwrap();
+        let said: serde_json::Value = serde_json::from_str(&from.recv().await.unwrap()).unwrap();
+        assert_eq!(said, serde_json::json!({ "t": "end", "reason": "refused" }));
+        task.await.unwrap();
     }
 
     #[tokio::test]
