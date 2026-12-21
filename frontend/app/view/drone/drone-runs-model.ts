@@ -1,0 +1,278 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The Runs section's state: the unified run history and next-run strip from `runs.list`, refreshed
+// while the section is shown (poll + change events, as the old Jobs manager did). Pause-all and a
+// trigger's Run now act at once through jobs.act; everything else is read-only.
+
+import { createSignal, type Accessor } from "solid-js";
+
+import { onMuxEvent } from "@/app/store/mps";
+import { WpsEvent } from "@/app/store/mps-events";
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
+import type { DroneRun } from "@/types/rpc/DroneRun";
+import type { DroppedEvents } from "@/types/rpc/DroppedEvents";
+import type { JobFlag } from "@/types/rpc/JobFlag";
+import type { NextRunEntry } from "@/types/rpc/NextRunEntry";
+import type { RunRow } from "@/types/rpc/RunRow";
+
+const POLL_MS = 15_000;
+const DEBOUNCE_MS = 200;
+const PAGE = 50;
+
+export interface RunsFilters {
+    droneId: string;
+    source: string;
+    result: string;
+}
+
+export class DroneRunsModel {
+    readonly nextRuns: Accessor<NextRunEntry[]>;
+    readonly runs: Accessor<RunRow[]>;
+    readonly hasMore: Accessor<boolean>;
+    readonly pausedAll: Accessor<JobFlag | null>;
+    readonly dropped: Accessor<DroppedEvents[]>;
+    readonly nowMs: Accessor<number>;
+    readonly error: Accessor<string | null>;
+    readonly filters: Accessor<RunsFilters>;
+    readonly selectedId: Accessor<string | null>;
+    readonly selectedRow: Accessor<RunRow | null>;
+    readonly steps: Accessor<DroneRun | null>;
+    readonly busyKey: Accessor<string>;
+    private readonly setNextRuns: (v: NextRunEntry[]) => void;
+    private readonly setRuns: (v: RunRow[]) => void;
+    private readonly setHasMore: (v: boolean) => void;
+    private readonly setPausedAll: (v: JobFlag | null) => void;
+    private readonly setDropped: (v: DroppedEvents[]) => void;
+    private readonly setNowMs: (v: number) => void;
+    private readonly setError: (v: string | null) => void;
+    private readonly setFilters: (v: RunsFilters) => void;
+    private readonly setSelectedId: (v: string | null) => void;
+    private readonly setSelectedRow: (v: RunRow | null) => void;
+    private readonly setSteps: (v: DroneRun | null) => void;
+    private readonly setBusyKey: (v: string) => void;
+    private readonly onFailing: ((n: number) => void) | undefined;
+    private unsubs: Array<() => void> = [];
+    private poll: ReturnType<typeof setInterval> | null = null;
+    private debounce: ReturnType<typeof setTimeout> | null = null;
+    private inflight: Promise<void> | null = null;
+    private again = false;
+
+    constructor(onFailing?: (n: number) => void) {
+        const sig = <T,>(init: T) => createSignal<T>(init);
+        const [nextRuns, setNextRuns] = sig<NextRunEntry[]>([]);
+        const [runs, setRuns] = sig<RunRow[]>([]);
+        const [hasMore, setHasMore] = sig(false);
+        const [pausedAll, setPausedAll] = sig<JobFlag | null>(null);
+        const [dropped, setDropped] = sig<DroppedEvents[]>([]);
+        const [nowMs, setNowMs] = sig(0);
+        const [error, setError] = sig<string | null>(null);
+        const [filters, setFilters] = sig<RunsFilters>({ droneId: "", source: "all", result: "all" });
+        const [selectedId, setSelectedId] = sig<string | null>(null);
+        const [selectedRow, setSelectedRow] = sig<RunRow | null>(null);
+        const [steps, setSteps] = sig<DroneRun | null>(null);
+        const [busyKey, setBusyKey] = sig("");
+        this.nextRuns = nextRuns;
+        this.runs = runs;
+        this.hasMore = hasMore;
+        this.pausedAll = pausedAll;
+        this.dropped = dropped;
+        this.nowMs = nowMs;
+        this.error = error;
+        this.filters = filters;
+        this.selectedId = selectedId;
+        this.selectedRow = selectedRow;
+        this.steps = steps;
+        this.busyKey = busyKey;
+        this.setNextRuns = setNextRuns;
+        this.setRuns = setRuns;
+        this.setHasMore = setHasMore;
+        this.setPausedAll = setPausedAll;
+        this.setDropped = setDropped;
+        this.setNowMs = setNowMs;
+        this.setError = setError;
+        this.setFilters = setFilters;
+        this.setSelectedId = setSelectedId;
+        this.setSelectedRow = setSelectedRow;
+        this.setSteps = setSteps;
+        this.setBusyKey = setBusyKey;
+        this.onFailing = onFailing;
+    }
+
+    /** Follow the runs while the section is shown; stop when it isn't. */
+    setVisible(visible: boolean): void {
+        if (visible && this.unsubs.length === 0) {
+            this.unsubs = [
+                onMuxEvent(WpsEvent.JobsChanged, () => this.scheduleRefresh()),
+                onMuxEvent(WpsEvent.CronChanged, () => this.scheduleRefresh()),
+            ];
+            this.poll = setInterval(() => void this.refresh(), POLL_MS);
+            void this.refresh();
+        } else if (!visible && this.unsubs.length > 0) {
+            this.stop();
+        }
+    }
+
+    stop(): void {
+        for (const off of this.unsubs) off();
+        this.unsubs = [];
+        if (this.poll) clearInterval(this.poll);
+        this.poll = null;
+        if (this.debounce) clearTimeout(this.debounce);
+        this.debounce = null;
+    }
+
+    private scheduleRefresh(): void {
+        if (this.debounce) clearTimeout(this.debounce);
+        this.debounce = setTimeout(() => {
+            this.debounce = null;
+            void this.refresh();
+        }, DEBOUNCE_MS);
+    }
+
+    private requestFor(before?: number): Parameters<typeof RpcApi.RunsListCommand>[1] {
+        const f = this.filters();
+        return {
+            ...(f.droneId ? { drone_id: f.droneId } : {}),
+            ...(f.source !== "all" ? { source: f.source } : {}),
+            ...(f.result !== "all" ? { result: f.result } : {}),
+            limit: PAGE,
+            ...(before != null ? { before } : {}),
+        };
+    }
+
+    /** One `runs.list` at a time; a refresh asked for meanwhile runs once after it. */
+    async refresh(): Promise<void> {
+        if (this.inflight) {
+            this.again = true;
+            return this.inflight;
+        }
+        const run = async () => {
+            try {
+                do {
+                    this.again = false;
+                    try {
+                        const res = await RpcApi.RunsListCommand(TabRpcClient, this.requestFor());
+                        this.applyPage(res, false);
+                        this.setError(null);
+                    } catch (e) {
+                        this.setError(String(e));
+                    }
+                } while (this.again);
+            } finally {
+                this.inflight = null;
+            }
+        };
+        this.inflight = run();
+        await this.inflight;
+    }
+
+    private applyPage(res: Awaited<ReturnType<typeof RpcApi.RunsListCommand>>, older: boolean): void {
+        this.setNextRuns(res.next_runs);
+        this.setPausedAll(res.paused_all);
+        this.setDropped(res.dropped);
+        this.setNowMs(res.now_ms);
+        this.setHasMore(res.has_more);
+        this.setRuns(older ? [...this.runs(), ...res.runs] : res.runs);
+        this.onFailing?.(res.runs.filter((r) => r.failing).length);
+        const id = this.selectedId();
+        if (id) {
+            const row = this.runs().find((r) => r.id === id);
+            if (row) this.setSelectedRow(row);
+        }
+    }
+
+    /** The next page of history, appended after the runs already shown. */
+    async loadOlder(): Promise<void> {
+        const last = this.runs().at(-1);
+        if (!last) return;
+        try {
+            const res = await RpcApi.RunsListCommand(TabRpcClient, this.requestFor(last.started_at_ms));
+            this.setRuns([...this.runs(), ...res.runs]);
+            this.setHasMore(res.has_more);
+            this.setError(null);
+        } catch (e) {
+            this.setError(String(e));
+        }
+    }
+
+    setFilter(patch: Partial<RunsFilters>): void {
+        this.setFilters({ ...this.filters(), ...patch });
+        void this.refresh();
+    }
+
+    /** Select a run for its detail; its step trace loads when the run has steps. */
+    select(row: RunRow | null): void {
+        this.setSelectedId(row?.id ?? null);
+        this.setSelectedRow(row);
+        this.setSteps(null);
+        if (row?.drone_run_id && row.drone_id) void this.loadSteps(row);
+    }
+
+    private async loadSteps(row: RunRow): Promise<void> {
+        try {
+            const list = await RpcApi.ListDroneRunsCommand(TabRpcClient, { drone_id: row.drone_id, limit: 200 });
+            if (this.selectedId() === row.id) {
+                this.setSteps(list.find((r) => r.id === row.drone_run_id) ?? null);
+            }
+        } catch {
+            // No steps shown; the detail's other fields still read.
+        }
+    }
+
+    /**
+     * Resolve a deep link's value — a run id, or an older trigger/job id — to a run in the history:
+     * the loaded page first, then one wide unfiltered page. A trigger id with no run yet filters
+     * the history to its drone so the landing is still beside its runs.
+     */
+    async resolveRequest(value: string): Promise<boolean> {
+        const loaded = this.runs().find((r) => r.id === value || r.job_id === value);
+        if (loaded) {
+            this.select(loaded);
+            return true;
+        }
+        try {
+            const res = await RpcApi.RunsListCommand(TabRpcClient, { limit: 200 });
+            const hit = res.runs.find((r) => r.id === value || r.job_id === value);
+            const trigger = res.next_runs.find((n) => n.trigger_id === value);
+            this.setFilters({ droneId: hit?.drone_id || trigger?.drone_id || "", source: "all", result: "all" });
+            this.setNextRuns(res.next_runs);
+            this.setPausedAll(res.paused_all);
+            this.setDropped(res.dropped);
+            this.setNowMs(res.now_ms);
+            this.setHasMore(res.has_more);
+            this.setRuns(res.runs);
+            this.onFailing?.(res.runs.filter((r) => r.failing).length);
+            if (hit) this.select(hit);
+            return hit != null;
+        } catch {
+            return false;
+        }
+    }
+
+    async togglePauseAll(): Promise<void> {
+        const paused = this.pausedAll() != null;
+        this.setBusyKey("pause-all");
+        try {
+            await RpcApi.JobsActCommand(TabRpcClient, { action: paused ? "resume_all" : "pause_all" });
+        } catch (e) {
+            this.setError(String(e));
+        } finally {
+            this.setBusyKey("");
+            void this.refresh();
+        }
+    }
+
+    async runNow(triggerId: string): Promise<void> {
+        this.setBusyKey(`run:${triggerId}`);
+        try {
+            await RpcApi.JobsActCommand(TabRpcClient, { action: "run_now", job_id: triggerId });
+        } catch (e) {
+            this.setError(String(e));
+        } finally {
+            this.setBusyKey("");
+            void this.refresh();
+        }
+    }
+}

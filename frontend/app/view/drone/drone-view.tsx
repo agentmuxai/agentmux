@@ -11,7 +11,7 @@ import { showCopyContextMenu, showTextInputContextMenu } from "@/app/store/conte
 import { t } from "@/app/i18n/i18n";
 import { BLOCK_KINDS, blockMeta } from "./block-registry";
 import { DRONE_SECTIONS, type DroneSection } from "./drone-sections";
-import { DroneJobsSection } from "./drone-jobs-section";
+import { DroneRunsSection } from "./drone-runs-section";
 import { MoreFields } from "./drone-more-fields";
 import { AgentPicker } from "./drone-agent-picker";
 import { nodeLabel, nodeSummary, readAgentRef, truncate, type AgentRefShape } from "./drone-node-summary";
@@ -73,7 +73,7 @@ export const DroneView = (props: { model: DroneViewModel }): JSX.Element => {
             >
                 <div class="drone-section-pane" classList={{ "is-hidden": section() !== "runs" }}>
                     <Show when={runsShown()}>
-                        <DroneJobsSection model={m} />
+                        <DroneRunsSection model={m} />
                     </Show>
                 </div>
                 <div class="drone-section-pane" classList={{ "is-hidden": section() !== "drones" }}>

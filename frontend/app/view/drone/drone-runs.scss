@@ -1,0 +1,256 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The Runs section: next-run strip, filters, unified history and one run's detail. Rows are a
+// six-column grid at ordinary widths and wrap to two columns in a narrow pane (inside the strip's
+// own zoom), so nothing runs past the pane's edge at 168px/200%.
+
+.drone-runs-container {
+    container-type: inline-size;
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    background: var(--main-bg-color);
+}
+
+.drone-runs {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding: 8px;
+    background: var(--main-bg-color);
+    color: var(--main-text-color);
+    font-size: var(--text-sm);
+}
+
+.drone-runs-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.drone-runs-banner {
+    margin: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--border-color);
+    background: var(--main-bg-color);
+    color: var(--warning-text-color);
+}
+
+.drone-runs-note {
+    margin: 0;
+    color: var(--secondary-text-color);
+}
+
+.drone-runs-note-error {
+    color: var(--error-text-color);
+}
+
+.drone-runs-next {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.drone-runs-next-title {
+    margin: 0;
+    font-size: var(--text-sm);
+    font-weight: 600;
+}
+
+.drone-runs-next-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+    padding: 4px 6px;
+    border: 1px solid var(--border-color);
+}
+
+.ui-button.drone-runs-next-main {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 12rem;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.drone-runs-next-drone {
+    font-weight: 600;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.drone-runs-next-when {
+    color: var(--secondary-text-color);
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.drone-runs-filters {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    min-width: 0;
+}
+
+.drone-runs-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding: 8px;
+    border: 1px solid var(--border-color);
+}
+
+.drone-runs-detail-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.drone-runs-detail-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));
+    gap: 6px 12px;
+    min-width: 0;
+}
+
+.drone-runs-detail-field {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.drone-runs-detail-label {
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+}
+
+.drone-runs-detail-value {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.drone-runs-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    align-items: baseline;
+}
+
+.drone-runs-steps {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.drone-runs-step {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+}
+
+.drone-runs-step-id {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-weight: 600;
+}
+
+.drone-runs-step-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--secondary-text-color);
+}
+
+.drone-runs-list-head,
+.drone-runs-row {
+    display: grid;
+    grid-template-columns: 8.5rem minmax(0, 1.3fr) minmax(0, 1.2fr) 4rem 7.5rem 3.5rem;
+    gap: 8px;
+    align-items: center;
+    min-width: 0;
+}
+
+.drone-runs-list-head {
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+    padding: 0 6px;
+}
+
+.drone-runs-row {
+    width: 100%;
+    padding: 6px;
+    border: 1px solid var(--border-color);
+    background: var(--main-bg-color);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.ui-button.drone-runs-row {
+    display: grid;
+    justify-content: stretch;
+}
+
+.drone-runs-row--selected {
+    border-color: var(--accent-color);
+}
+
+.drone-runs-row--failing {
+    border-left: 3px solid var(--error-text-color);
+}
+
+.drone-runs-cell {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.drone-runs-cost {
+    text-align: right;
+}
+
+.drone-runs-older {
+    display: flex;
+    justify-content: center;
+}
+
+@container (max-width: 34rem) {
+    .drone-runs-filters {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .drone-runs-list-head {
+        display: none;
+    }
+
+    .drone-runs-row {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+}
