@@ -55,6 +55,7 @@ describe("the demo privacy scan", () => {
             expect(scanBundleDir(bundle, readDenylist(deny))).toEqual({ files: 2, problems: [] });
             fs.writeFileSync(path.join(bundle, "assets", "app.js.map"), "{}");
             expect(scanBundleDir(bundle, []).problems.join("\n")).toMatch(/source map shipped/);
+            expect(() => readDenylist(path.join(root, "missing-deny.txt"))).toThrow(/deny list not found/);
         } finally {
             fs.rmSync(root, { recursive: true, force: true });
         }

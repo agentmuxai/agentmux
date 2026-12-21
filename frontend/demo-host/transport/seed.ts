@@ -300,7 +300,16 @@ function seedTaskListEarly(now: number, agentOf: (slug: string) => Obj): Obj[] {
             }
         ),
         task("demo-task-2", 2, "Build: Cart total in the header", "build", "open", "web-frontend", null, {
-            after: ["demo-task-1"],
+            after: [
+                {
+                    id: "demo-task-1",
+                    num: 1,
+                    title: "Spec: Cart total in the header",
+                    state: "open",
+                    kind: "spec",
+                    doc: "",
+                },
+            ],
             requested_by_kind: "person",
             request_text: "Can you show the cart total in the header too?",
         }),
@@ -452,10 +461,15 @@ export function spikeWidgets(): Record<string, Obj> {
 export function seedStageCounts(now = Date.now()): Obj {
     const board = seedKanban(now) as { tasks: Array<{ state: string; kind: string; card: Obj }>; board: string };
     const sources = ["backlog", "research", "specd", "progress", "needs", "review", "merged", "released"];
-    const after = (t: { card: Obj }) => Array.isArray(t.card.after) && (t.card.after as unknown[]).length > 0;
+    // A card is in Spec'd only after a research card it followed is done; otherwise a waiting card is Backlog.
+    const isSpecd = (t: { card: Obj }) => {
+        const after = Array.isArray(t.card.after) ? (t.card.after as Array<{ kind?: string; state?: string }>) : [];
+        const research = after.filter((a) => a && typeof a === "object" && String(a.kind ?? "").toLowerCase().includes("research"));
+        return research.length > 0 && after.every((a) => a?.state === "done" || a?.state === "cancelled") && research.some((a) => a?.state === "done");
+    };
     const count = (source: string) => {
-        if (source === "backlog") return board.tasks.filter((t) => (t.state === "open" || t.state === "held") && !after(t)).length;
-        if (source === "specd") return board.tasks.filter((t) => t.state === "open" && after(t)).length;
+        if (source === "backlog") return board.tasks.filter((t) => (t.state === "open" || t.state === "held") && !isSpecd(t)).length;
+        if (source === "specd") return board.tasks.filter((t) => (t.state === "open" || t.state === "held") && isSpecd(t)).length;
         if (source === "progress") return board.tasks.filter((t) => t.state === "claimed" && t.kind === "build" && !t.card.pr_url).length;
         if (source === "research") return board.tasks.filter((t) => t.state === "claimed" && t.kind === "research").length;
         if (source === "needs") return board.tasks.filter((t) => t.state === "blocked" || t.state === "failed").length;

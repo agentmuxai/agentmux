@@ -29,7 +29,8 @@ const URL_IN_TEXT = /https?:\/\/([a-z0-9.-]+)/gi;
 
 /** Read deny terms from a file (blank lines and # comments skipped). */
 export function readDenylist(file) {
-    if (!file || !fs.existsSync(file)) return [];
+    if (!file) return [];
+    if (!fs.existsSync(file)) throw new Error(`deny list not found: ${file}`);
     return fs
         .readFileSync(file, "utf8")
         .split(/\r?\n/)
