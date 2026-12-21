@@ -63,15 +63,13 @@ struct ListAnswer {
 }
 
 /// The pairings this computer's own offers made, newest first. Any other is left out.
-/// One the person disconnected here shows as ended even when the cloud has not taken the Disconnect yet.
-fn own_pairings(listed: Vec<RelayPairing>, mine: &str, made_here: &dyn Fn(&str) -> bool, ended_here: &dyn Fn(&str) -> bool) -> Vec<AwayPairingInfo> {
+/// What the cloud reports is shown as it is: one the person disconnected here that the cloud has not taken yet stays listed, with
+/// its Disconnect, so it can be sent again.
+fn own_pairings(listed: Vec<RelayPairing>, mine: &str, made_here: &dyn Fn(&str) -> bool) -> Vec<AwayPairingInfo> {
     let mut out: Vec<AwayPairingInfo> = listed
         .into_iter()
         .filter(|p| p.computer_id == mine && made_here(&p.pairing_id))
-        .map(|p| {
-            let revoked = p.revoked || ended_here(&p.pairing_id);
-            AwayPairingInfo { pairing_id: p.pairing_id, created_ms: p.created_ms, revoked }
-        })
+        .map(|p| AwayPairingInfo { pairing_id: p.pairing_id, created_ms: p.created_ms, revoked: p.revoked })
         .collect();
     out.sort_by(|a, b| b.created_ms.cmp(&a.created_ms).then_with(|| a.pairing_id.cmp(&b.pairing_id)));
     out
@@ -135,8 +133,7 @@ async fn pairings(state: &AppState) -> Result<AwayPairingsResult, String> {
     let store = state.mstore.clone();
     // A read that fails is "not made here": a pairing is never shown on a guess.
     let made_here = |id: &str| store.away_offer_known(id).unwrap_or(false);
-    let ended_here = |id: &str| store.away_offer_ended(id).unwrap_or(false);
-    Ok(AwayPairingsResult { pairings: own_pairings(listed.pairings, &computer, &made_here, &ended_here) })
+    Ok(AwayPairingsResult { pairings: own_pairings(listed.pairings, &computer, &made_here) })
 }
 
 async fn revoke(state: &AppState, pairing_id: &str) -> Result<(), String> {
@@ -282,21 +279,21 @@ mod tests {
     }
 
     #[test]
-    fn only_this_computers_own_pairings_are_listed_and_a_disconnect_shows_as_ended() {
+    fn only_this_computers_own_pairings_are_listed_as_the_cloud_reports_them() {
         let listed = vec![
             p("mine1", "me", 10, false),
             p("other-computer", "you", 20, false),
             p("made-elsewhere-for-me", "me", 30, false),
             p("mine2", "me", 40, true),
+            // Disconnected here, not yet taken by the cloud: still listed as active, so its Disconnect can be tried again.
             p("mine3", "me", 50, false),
         ];
         let made_here = |id: &str| id.starts_with("mine");
-        let ended_here = |id: &str| id == "mine3";
-        let got = own_pairings(listed, "me", &made_here, &ended_here);
+        let got = own_pairings(listed, "me", &made_here);
         assert_eq!(
             got,
             vec![
-                AwayPairingInfo { pairing_id: "mine3".into(), created_ms: 50, revoked: true },
+                AwayPairingInfo { pairing_id: "mine3".into(), created_ms: 50, revoked: false },
                 AwayPairingInfo { pairing_id: "mine2".into(), created_ms: 40, revoked: true },
                 AwayPairingInfo { pairing_id: "mine1".into(), created_ms: 10, revoked: false },
             ]
@@ -306,7 +303,7 @@ mod tests {
     #[test]
     fn nothing_is_listed_when_no_offer_was_made_here() {
         let listed = vec![p("a", "me", 1, false), p("b", "me", 2, false)];
-        assert!(own_pairings(listed, "me", &|_| false, &|_| false).is_empty());
+        assert!(own_pairings(listed, "me", &|_| false).is_empty());
     }
 
     const SUB: &str = "account-sub-1";
