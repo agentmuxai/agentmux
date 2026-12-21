@@ -388,7 +388,7 @@ mod tests {
         let store = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
         let mine = |key: &str| format!("{KEY_PREFIX}{key}\nbody");
         let file = |kind: &str, text: &str| {
-            crate::server::job_actions::file_task_as(&store, "drone", kind, "t", text, (String::new(), String::new()), "test", "").unwrap()
+            crate::server::job_actions::file_task_as(&store, "drone", kind, "t", text, (String::new(), String::new()), "test").unwrap()
         };
         let (first_id, _) = file(TASK_KIND, &mine("aaaa"));
         // Far more newer tasks than any scan window, of other keys and other kinds.
