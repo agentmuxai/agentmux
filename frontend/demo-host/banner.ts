@@ -1,0 +1,82 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The demo page's fixed honesty bar and its small host-level notes. Both live outside the
+// app's tree as plain DOM nodes, so no app state or route can hide them.
+
+export const DEMO_BANNER_TEXT = "DEMO DATA — preview only";
+export const DEMO_EXTERNAL_LINK_NOTE = "External links aren't available in the demo.";
+
+const BANNER_ID = "agentmux-demo-banner";
+const NOTICE_ID = "agentmux-demo-notice";
+
+function baseStyle(el: HTMLElement): void {
+    el.style.position = "fixed";
+    el.style.left = "50%";
+    el.style.transform = "translateX(-50%)";
+    el.style.zIndex = "2147483647";
+    el.style.boxSizing = "border-box";
+    el.style.maxWidth = "calc(100vw - 16px)";
+    el.style.pointerEvents = "none";
+    el.style.userSelect = "none";
+    el.style.whiteSpace = "nowrap";
+    el.style.fontFamily = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+    el.style.fontSize = "12px";
+    el.style.lineHeight = "1.4";
+    el.style.fontWeight = "600";
+    el.style.letterSpacing = "0.04em";
+}
+
+/** Add the fixed, non-dismissable DEMO DATA bar and restore it if it is removed. */
+export function installDemoBanner(doc: Document = document): () => void {
+    const ensure = (): void => {
+        if (doc.getElementById(BANNER_ID)) return;
+        const bar = doc.createElement("div");
+        bar.id = BANNER_ID;
+        bar.setAttribute("data-demo-banner", "true");
+        bar.setAttribute("role", "note");
+        bar.setAttribute("aria-label", DEMO_BANNER_TEXT);
+        bar.textContent = DEMO_BANNER_TEXT;
+        baseStyle(bar);
+        bar.style.bottom = "8px";
+        bar.style.padding = "5px 14px";
+        bar.style.borderRadius = "999px";
+        bar.style.background = "#f5b942";
+        bar.style.color = "#1b1b1b";
+        bar.style.boxShadow = "0 2px 10px rgba(0, 0, 0, 0.35)";
+        (doc.body ?? doc.documentElement).appendChild(bar);
+    };
+    ensure();
+    if (typeof MutationObserver === "undefined") return () => doc.getElementById(BANNER_ID)?.remove();
+    const observer = new MutationObserver(() => {
+        if (!doc.getElementById(BANNER_ID)) ensure();
+    });
+    observer.observe(doc.documentElement, { childList: true, subtree: true });
+    return () => {
+        observer.disconnect();
+        doc.getElementById(BANNER_ID)?.remove();
+    };
+}
+
+/** Show a brief host-level note above the banner, outside the app's tree. */
+export function showDemoNotice(text: string, doc: Document = document, holdMs = 4000): void {
+    let node = doc.getElementById(NOTICE_ID) as HTMLElement | null;
+    if (!node) {
+        node = doc.createElement("div");
+        node.id = NOTICE_ID;
+        node.setAttribute("role", "status");
+        baseStyle(node);
+        node.style.bottom = "52px";
+        node.style.padding = "6px 12px";
+        node.style.borderRadius = "6px";
+        node.style.background = "#20242c";
+        node.style.color = "#f7f7f7";
+        node.style.border = "1px solid rgba(255, 255, 255, 0.22)";
+        node.style.boxShadow = "0 2px 10px rgba(0, 0, 0, 0.35)";
+        (doc.body ?? doc.documentElement).appendChild(node);
+    }
+    node.textContent = text;
+    const anyNode = node as HTMLElement & { __demoNoticeTimer?: ReturnType<typeof setTimeout> };
+    if (anyNode.__demoNoticeTimer) clearTimeout(anyNode.__demoNoticeTimer);
+    anyNode.__demoNoticeTimer = setTimeout(() => node?.remove(), holdMs);
+}
