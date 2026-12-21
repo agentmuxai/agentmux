@@ -122,6 +122,41 @@ fn the_snapshot_names_every_open_pane_or_the_one_asked_for() {
     assert_eq!(snapshot(&s, "block-9")[0].waiting, 0, "a pane with nothing open has an empty view");
 }
 
+/// A message srv is delivering counts among those the lead has from before it is visible, and is forgotten when the delivery is over.
+#[test]
+fn a_message_being_delivered_is_counted_among_those_the_lead_has_until_it_is_settled() {
+    let s = store();
+    add(&s, "m1", "block-exp", 100);
+    let expected = Expected::new(&s, "block-exp", "m2");
+    let v = view(&s, "block-exp");
+    assert_eq!(v.led, vec!["m2".to_string(), "m1".to_string()], "the card leaves it alone");
+    assert_eq!(v.waiting, 1, "it does not wait yet: only a record makes it wait");
+    assert!(view(&s, "block-other").led.is_empty(), "another pane is not told");
+    // Recorded while still expected: named once.
+    add(&s, "m2", "block-exp", 120);
+    assert_eq!(view(&s, "block-exp").led.iter().filter(|id| id.as_str() == "m2").count(), 1);
+    drop(expected);
+    assert_eq!(view(&s, "block-exp").led.len(), 2);
+}
+
+/// A message dropped without a record (a failed delivery, or one srv does not record) leaves no trace in the view.
+#[test]
+fn a_message_that_is_not_recorded_is_forgotten_when_the_delivery_ends() {
+    let s = store();
+    drop(Expected::new(&s, "block-gone", "m1"));
+    assert!(view(&s, "block-gone").led.is_empty());
+}
+
+/// An expected message nobody settled does not hide its card for good.
+#[test]
+fn an_expected_message_that_was_never_settled_stops_counting() {
+    let s = store();
+    let _stuck = Expected::new(&s, "block-stuck", "m1");
+    let now = agentmux_common::time::now_secs() as i64;
+    assert_eq!(view_at(&s, "block-stuck", now).led, vec!["m1".to_string()]);
+    assert!(view_at(&s, "block-stuck", now + EXPECTED_FOR_SECS + 1).led.is_empty());
+}
+
 /// Two different messages under one id: the person's view says where the first stood, until they put it away.
 #[test]
 fn the_view_names_a_collision_and_where_the_first_message_stood() {

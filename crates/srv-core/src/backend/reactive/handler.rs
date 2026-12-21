@@ -914,12 +914,12 @@ impl Handler {
             outcome_on_success,
             outcome_on_failure,
         };
+        let expected = if requires_stop { crate::backend::leader_waiting::expect(&delivery.block_id, &delivery.request_id) } else { None }; // announced before the message is visible
         let response = self.deliver_structured(&delivery, &final_msg).unwrap_or_else(|| self.deliver_to_pty(&delivery, &final_msg));
-        if response.success && requires_stop {
-            // The mark is set by the decision that rendered the marker, so the two cannot differ (`turn_gate`).
+        if response.success && requires_stop { // the mark is set by the decision that rendered the marker, so the two cannot differ (`turn_gate`)
             let trust = Marker::from_request(&req, &body, effective_tier, requires_stop, &delivery.request_id).trust();
             crate::backend::turn_gate::mark(&delivery.block_id, req.source_agent.as_deref().unwrap_or("unknown"), trust.label(), &delivery.request_id, now);
-            crate::backend::leader_waiting::arrived_for(&req, &sanitized, &delivery.block_id, trust.label(), &delivery.request_id);
+            crate::backend::leader_waiting::arrived_for(&req, &sanitized, &delivery.block_id, trust.label(), &delivery.request_id, expected);
         }
         if response.success {
             sender.delivered(&req, &delivery.block_id, &delivery.request_id, now);
