@@ -573,11 +573,15 @@ const setupAutoLayoutEffects = (s: CanvasState): void => {
     let fitForStructureKey = "";
     createEffect(() => {
         const mode = m.layoutModeAtom();
+        const opening = m.layoutOpeningAtom();
         const graph = m.draftAtom().graph;
         const nodeIds = graph.nodes.map((n) => n.id).join(",");
         const edgeIds = graph.edges.map((e) => `${e.id}:${e.source}>${e.target}`).join(",");
         const size = m.canvasSizeAtom();
-        const structureKey = `${nodeIds}|${edgeIds}`;
+        // The opening generation separates two graphs that share ids and topology (made from
+        // the same template, or the same drone opened again): the new opening still asks for
+        // a layout and fits when it lands.
+        const structureKey = `${opening}|${nodeIds}|${edgeIds}`;
         if (mode !== "auto") {
             lastLayoutKey = "";
             prevMode = mode;
@@ -607,9 +611,10 @@ const setupAutoLayoutEffects = (s: CanvasState): void => {
         // while opening in Auto (where the layout effect set the flag first) did.
         const derived = m.derivedPositionsAtom();
         const mode = m.layoutModeAtom();
+        const opening = m.layoutOpeningAtom();
         if (!derived || mode !== "auto") return;
         const graph = untrack(() => m.draftAtom().graph);
-        const currentKey = `${graph.nodes.map((n) => n.id).join(",")}|${graph.edges.map((e) => `${e.id}:${e.source}>${e.target}`).join(",")}`;
+        const currentKey = `${opening}|${graph.nodes.map((n) => n.id).join(",")}|${graph.edges.map((e) => `${e.id}:${e.source}>${e.target}`).join(",")}`;
         if (fitForStructureKey && currentKey !== fitForStructureKey) return;
         // A layout that lands with tiles past an edge (steps added live, a pane narrowed to fewer columns) is framed
         // again; one that lands inside the view leaves the person's pan and zoom alone.
