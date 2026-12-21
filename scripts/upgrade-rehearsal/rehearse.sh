@@ -68,11 +68,10 @@ undo() {
     # The machine is thrown away after the job, but later steps of this job still talk to GitHub: put its names back.
     sudo -n "${SED_I[@]}" "/$HOSTS_MARK\$/d" /etc/hosts 2>/dev/null || true
     if [ "$OS" = macos ]; then
-        # Each step is bounded and says it ran: on the first macOS run this part of the cleanup never ended and held the job to its limit.
-        echo "   (cleanup) the runner's names and trust are put back"
+        # The CA stays in the keychain: `security remove-trusted-cert` waits for an authorization a runner cannot give (the first runs spent
+        # their whole bound there), and the CA is name-constrained to GitHub's three names, expires in a day, has no key left anywhere and
+        # the hosts entries are gone, so nothing answers for those names; the runner is thrown away after the job.
         bounded 30 sudo -n dscacheutil -flushcache 2>/dev/null || true
-        if [ -f "$W/ca.crt" ]; then bounded 60 sudo -n security remove-trusted-cert -d "$W/ca.crt" >/dev/null 2>&1 || echo "the throwaway CA was not removed from the keychain (the runner is thrown away)"; fi
-        echo "   (cleanup) done"
     else
         if [ -f "$CA_FILE" ]; then sudo -n rm -f "$CA_FILE" && sudo -n update-ca-certificates --fresh >/dev/null 2>&1 || true; fi
         sudo -n sysctl -w "$PORT_SETTING=$PORT_WAS" >/dev/null 2>&1 || true
