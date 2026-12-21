@@ -29,6 +29,7 @@ use tokio::sync::mpsc;
 use tokio::time::timeout;
 
 use super::away::{admit, renew, verified, view_allowed, who_i_am};
+use crate::backend::viewer::away::AwayView;
 use crate::backend::viewer::away_grant::pinned_grant_keys;
 use crate::backend::viewer::away_proof::{device_key_from_jwk, new_nonce, proof_message, thumbprints_match};
 use crate::server::http_viewer::{agent_hidden, feed_stream, provider_of, AgentProbe, FeedSource, FeedTiming};
@@ -185,50 +186,50 @@ pub(crate) async fn run_session(state: &AppState, mut link: AwayLink, held: &Hel
     tracing::info!(pairing = %view.pairing_id(), agent = %agent_id, "away: a paired browser is watching");
     // The feed, and with it the view's place under the feed caps, is dropped when the loop ends, before the last word is said.
     let reason = {
-    let stream = feed_stream(
-        FeedSource::of(state, &block_id),
-        provider_of(state, &block_id),
-        None,
-        lease,
-        FeedTiming::default(),
-        AgentProbe::of(state, &agent_id),
-    );
-    tokio::pin!(stream);
-    let mut tick = tokio::time::interval(timing.check);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
-        tokio::select! {
-            biased;
-            _ = view.token().cancelled() => break "ended",
-            _ = tick.tick() => {
-                if !view_allowed(state, &view) {
-                    break "ended";
-                }
-            }
-            sent = link.incoming.recv() => match sent.filter(|t| t.len() <= MAX_MESSAGE).and_then(|t| serde_json::from_str::<In>(&t).ok()) {
-                Some(In::Grant { grant }) => {
-                    if renew(state, &view, &grant, &held.keys, &held.who).is_err() {
-                        break "ended";
-                    }
-                }
-                // Anything else, a hello or proof again, or a browser that has gone, ends it.
-                _ => break "ended",
-            },
-            chunk = stream.next() => match chunk {
-                None => break "ended",
-                Some(Ok(bytes)) => {
+        let stream = feed_stream(
+            FeedSource::of(state, &block_id),
+            provider_of(state, &block_id),
+            None,
+            lease,
+            FeedTiming::default(),
+            AgentProbe::of(state, &agent_id),
+        );
+        tokio::pin!(stream);
+        let mut tick = tokio::time::interval(timing.check);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                biased;
+                _ = view.token().cancelled() => break "ended",
+                _ = tick.tick() => {
                     if !view_allowed(state, &view) {
                         break "ended";
                     }
-                    let text = String::from_utf8_lossy(&bytes);
-                    if !say_while(&link, Out::Event { sse: &text }, &view, timing.send).await {
-                        break "ended";
-                    }
                 }
-                Some(Err(never)) => match never {},
-            },
+                sent = link.incoming.recv() => match sent.filter(|t| t.len() <= MAX_MESSAGE).and_then(|t| serde_json::from_str::<In>(&t).ok()) {
+                    Some(In::Grant { grant }) => {
+                        if renew(state, &view, &grant, &held.keys, &held.who).is_err() {
+                            break "ended";
+                        }
+                    }
+                    // Anything else, a hello or proof again, or a browser that has gone, ends it.
+                    _ => break "ended",
+                },
+                chunk = stream.next() => match chunk {
+                    None => break "ended",
+                    Some(Ok(bytes)) => {
+                        if !view_allowed(state, &view) {
+                            break "ended";
+                        }
+                        let text = String::from_utf8_lossy(&bytes);
+                        if !say_while(&link, Out::Event { sse: &text }, &view, timing.send).await {
+                            break "ended";
+                        }
+                    }
+                    Some(Err(never)) => match never {},
+                },
+            }
         }
-    }
     };
     view.token().cancel();
     say(&link, Out::End { reason }, timing.send).await;
@@ -604,6 +605,7 @@ mod tests {
         third.say(serde_json::json!({ "t": "send", "text": "run this" })).await;
         assert_eq!(third.quiet_for(3000).await, Some(serde_json::json!({ "t": "end", "reason": "ended" })), "no message sends to the agent");
     }
+
     #[tokio::test]
     async fn a_watching_browser_is_in_the_hosts_strip_and_stop_viewing_ends_it_and_keeps_it_out_until_allowed_again() {
         use crate::server::app_api::viewer::{stop_watching_impl, watching_impl};
