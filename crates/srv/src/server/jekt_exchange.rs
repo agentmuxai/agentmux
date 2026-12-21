@@ -33,7 +33,7 @@ fn is_lead(state: &AppState, lead: &str, agent: &str) -> bool {
 }
 
 /// Whether `sender` is the seat lead of `target`.
-fn leads(state: &AppState, sender: &str, target: &str) -> bool {
+pub(crate) fn leads(state: &AppState, sender: &str, target: &str) -> bool {
     crate::backend::agent_seat::effective_seat_by_id(&state.mstore, target).and_then(|s| s.lead).is_some_and(|lead| is_lead(state, &lead, sender))
 }
 

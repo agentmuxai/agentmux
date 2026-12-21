@@ -79,6 +79,15 @@ describe("the map handed on to another person", () => {
         expect(redactAtlasGraph(graph()).edges).toEqual([{ from: "lead", to: "worker", kind: "spawned" }]);
     });
 
+    it("keeps a further lead's line as its own kind, after the reports-to lines", () => {
+        const g = graph();
+        g.alsoEdges.push({ from: "far", to: "worker", kind: "also_lead" });
+        expect(redactAtlasGraph(g).edges).toEqual([
+            { from: "lead", to: "worker", kind: "spawned" },
+            { from: "far", to: "worker", kind: "also_lead" },
+        ]);
+    });
+
     it("names an agent of this computer by its uid, and gives one of another computer no ref", () => {
         const out = redactAtlasGraph(graph());
         expect(out.agents.find((a) => a.key === "lead")?.ref).toBe(agentRef("uid-lead"));

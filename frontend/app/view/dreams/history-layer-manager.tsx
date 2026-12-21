@@ -74,10 +74,15 @@ function PassLine(props: {
                 <Pill tone="warn">{t("memory.history.pass.held", { count: p().held })}</Pill>
             </Show>
             <span class="history-pass-tokens">{t("memory.dreams.tokens", { input: countText(p().input_tokens), output: countText(p().output_tokens) })}</span>
-            <Show when={!asking()}>
-                <Button density="compact" disabled={p().entries === 0} onClick={ask}>
-                    {t("memory.history.pass.undo")}
-                </Button>
+            <Show
+                when={!p().undone}
+                fallback={<Pill tone="neutral">{t("memory.history.pass.undone")}</Pill>}
+            >
+                <Show when={!asking()}>
+                    <Button density="compact" disabled={p().entries === 0} onClick={ask}>
+                        {t("memory.history.pass.undo")}
+                    </Button>
+                </Show>
             </Show>
             <Show when={asking()}>
                 <ConfirmPanel
@@ -240,12 +245,14 @@ function createHistoryLayerState() {
             });
     };
 
-    // Undo is the layer's one write: the pass's versions are marked undone, then the layer is read again.
+    // Undo is the layer's one write: the pass's versions are marked undone, then the layer is read again. It belongs to the
+    // answer on screen, not to the agent picker: a selection made while the write is in flight keeps its own answer.
     const undoPass = async (pass: HistoryPass): Promise<string | null> => {
-        const id = agentId();
+        const id = answer()?.agent.id ?? "";
+        if (!id) return "the history is not loaded";
         try {
             await RpcApi.HistoryUndoPassCommand(TabRpcClient, { agent_id: id, pass_id: pass.pass_id });
-            await load(id);
+            if (agentId() === id) await load(id);
             return null;
         } catch (e) {
             return errorText(e);

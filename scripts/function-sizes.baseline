@@ -169,7 +169,7 @@
 126 crates/srv-core/src/backend/name_resolution.rs::resolve_name_to_uid
 145 crates/srv-core/src/backend/notify/policy.rs::PolicyState::step
 101 crates/srv-core/src/backend/reactive/activity_watcher.rs::run_agent_summary_loop
-150 crates/srv-core/src/backend/reactive/handler.rs::Handler::register_agent_full
+149 crates/srv-core/src/backend/reactive/handler.rs::Handler::register_agent_full
 110 crates/srv-core/src/backend/resume_preflight.rs::preflight
 155 crates/srv-core/src/backend/rpc/engine.rs::WshRpcEngine::handle_request
 238 crates/srv-core/src/backend/shell_node.rs::ShellNodeRunner::run

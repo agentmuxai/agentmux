@@ -15,6 +15,10 @@ const ACTIONS: &[&str] = &[
     "undo",
     "ledger",
     "export",
+    "line",
+    "bottlenecks",
+    "boards",
+    "staff",
     "gate_mark",
     "gate_clear",
     "watch",
@@ -48,7 +52,7 @@ fn body_of(self_id: &str, arguments: &Value) -> Value {
     let mut body = json!({ "agent_id": self_id });
     for key in [
         "board", "id", "template", "plan", "name", "slug", "agents", "staff", "patch", "stages_rev", "change_set", "task", "gate", "state", "note", "evidence",
-        "quote_of", "on", "minutes", "wake", "stage", "limit", "enforce", "age_limit_s", "reason", "seat",
+        "quote_of", "on", "minutes", "wake", "stage", "limit", "enforce", "age_limit_s", "reason", "seat", "agent",
     ] {
         if let Some(v) = arguments.get(key).filter(|v| !v.is_null()) {
             body[key] = v.clone();

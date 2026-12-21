@@ -130,6 +130,7 @@ const CONTROLS: Record<string, string> = {
     "app/view/audit/conversations/history-agents.tsx": READ,
     "app/view/audit/conversations/history-sessions.ts": READ,
     "app/view/audit/storage/history-storage.tsx": OWN_VIEW,
+    "app/view/drone/drone-model.ts": OWN_VIEW,
     "app/view/kanban/kanban-model.ts": OWN_VIEW,
     "app/view/settings/sections/pinned-senders.tsx": SETTING,
     "app/view/skill/skill-app-run-test.tsx": OWN_VIEW,

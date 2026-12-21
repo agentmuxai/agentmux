@@ -7,7 +7,9 @@ import { describe, expect, it } from "vitest";
 
 import type { SeatSummary } from "@/types/rpc/SeatSummary";
 import {
+    alsoReportsLine,
     leadName,
+    MAX_ALSO_LEADS,
     readSeatMeta,
     roleLabel,
     seatBadgeText,
@@ -133,5 +135,39 @@ describe("seatHue", () => {
     it("gives a role this build does not know none, so its tag is neutral", () => {
         expect(seatHue("overseer")).toBeNull();
         expect(seatHue("")).toBeNull();
+    });
+});
+
+describe("further leads", () => {
+    const also: SeatSummary = {
+        ...worker,
+        also_leads: [
+            { id: "uid-masty", name: "Masty" },
+            { id: "AgentY@narko", name: "AgentY@narko" },
+            { id: "uid-gone", name: null },
+        ],
+    };
+
+    it("adds who else it reports to to the tooltip, after the lead", () => {
+        expect(seatTooltipLine(also)).toBe("Worker — reports to Camper — also reports to Masty, AgentY@narko, an agent on another machine — panes, layout, tabs");
+        expect(alsoReportsLine(worker)).toBeNull();
+        expect(seatTooltipLine(worker)).toBe("Worker — reports to Camper — panes, layout, tabs");
+    });
+
+    it("reads them from the pane's meta, at most four, and from the agent list by name", () => {
+        const many = Array.from({ length: 6 }, (_, i) => ({ id: `uid-${i}`, name: `N${i}` }));
+        expect(readSeatMeta({ "agent:seat": { ...worker, also_leads: many } })?.also_leads).toHaveLength(MAX_ALSO_LEADS);
+        expect(readSeatMeta({ "agent:seat": { ...worker, also_leads: [{ id: "", name: "x" }, 7, null] } })).toEqual(worker);
+        const seats = seatsByAgent([
+            { id: "w", name: "W", seat: { role: "worker", lead: "uid-camper", also_leads: ["uid-masty", "AgentY@narko", "uid-x"], set_at_ms: 1 } },
+            { id: "uid-masty", name: "Masty" },
+            { id: "uid-camper", name: "Camper" },
+        ]);
+        expect(seats.get("w")?.also_leads).toEqual([
+            { id: "uid-masty", name: "Masty" },
+            { id: "AgentY@narko", name: "AgentY@narko" },
+            { id: "uid-x", name: null },
+        ]);
+        expect(seatsByAgent([{ id: "p", name: "P", seat: { role: "worker", set_at_ms: 1 } }]).get("p")).not.toHaveProperty("also_leads");
     });
 });
