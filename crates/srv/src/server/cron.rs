@@ -818,7 +818,7 @@ pub(super) async fn handle_cron_run_now(
     let job = match store.cron_get(&id) {
         Ok(Some(job)) => job,
         Ok(None) => match alias_of(&state, &id) {
-            Some((trigger_id, drone_id)) if !trigger_id.is_empty() => {
+            Some((trigger_id, _)) if !trigger_id.is_empty() => {
                 id = trigger_id;
                 match store.cron_get(&id) {
                     Ok(Some(job)) => job,
@@ -826,7 +826,32 @@ pub(super) async fn handle_cron_run_now(
                 }
             }
             Some((_, drone_id)) if !drone_id.is_empty() => {
-                // A manual job folded into its drone's By hand: Run now runs the drone by hand.
+                // A manual job folded into its drone's By hand: Run now runs the drone by hand, with the same caller
+                // checks as the Drone tool's fire (container refusal, ownership and the person's countdown).
+                let Some(drone) = state.id_store.drone_get(&drone_id).ok().flatten() else {
+                    return (StatusCode::NOT_FOUND, Json(json!({"error": "drone not found"})));
+                };
+                let actor = who(&state, caller.as_deref());
+                if let Who::Agent { uid, slug, container } = &actor {
+                    if *container && !one_step_prompt_or_task(&state, &drone_id) {
+                        return forbidden(CONTAINER_HOST_JOB);
+                    }
+                    let who_pair = (uid.as_str(), slug.as_str());
+                    match crate::server::drone_agent::stand(&state, who_pair, &drone) {
+                        Err(e) => {
+                            let message = e.strip_prefix("FORBIDDEN: ").unwrap_or(&e).to_string();
+                            return (StatusCode::FORBIDDEN, Json(json!({"error": message})));
+                        }
+                        Ok(crate::server::drone_agent::Stand::Asks(what)) => {
+                            let input = json!({ "kind": "manual", "run_id": uuid::Uuid::new_v4().to_string(), "fired_at_ms": agentmux_common::time::now_ms() });
+                            return match crate::server::drone_fire::ask(&state, who_pair, &drone, input, what).await {
+                                Ok(asked) => (StatusCode::OK, Json(asked)),
+                                Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))),
+                            };
+                        }
+                        Ok(crate::server::drone_agent::Stand::Now) => {}
+                    }
+                }
                 let triggered_by = caller.as_deref().and_then(Caller::uid).map(str::to_string);
                 let input = json!({ "kind": "manual", "run_id": uuid::Uuid::new_v4().to_string(), "fired_at_ms": agentmux_common::time::now_ms() });
                 let cmd = crate::server::drone_handlers::RunDroneReq { drone_id, input: Some(input) };

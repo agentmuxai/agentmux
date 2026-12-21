@@ -46,9 +46,10 @@
 //!               "last_seen_ms", "last_answered_ms"?, "answered" }] }`. `answered` is true when the peer
 //!               answered this machine's own poll (asked every 30 s) in the last two minutes: it is up and
 //!               reachable from here. It is not a signature check.
-//!   * `jobs`:   (scheduled, Drone and cloud jobs alike, as the run ledger holds them) `{ "found": bool, "count": N, "runs": [{ "id", "job_id", "job", "state", "outcome", "trigger",
-//!               "summary", "started_ms", "ended_ms"?, "cost_usd"? }], "last_ok"? }`; `found` is false for a `job` that
-//!               matches none. With a `job`, `last_ok` is that job's newest run that finished with outcome `ok` or
+//!   * `runs` (legacy alias `jobs`): (scheduled, Drone and cloud runs alike, as the run ledger holds them) `{ "found": bool, "count": N, "runs": [{ "id", "job_id", "job", "drone_id", "drone", "state", "result", "outcome", "source", "trigger",
+//!               "summary", "started_ms", "ended_ms"?, "cost_usd"? }], "last_ok"? }`; `found` is false for a `trigger`/`job`
+//!               that matches none. `job_id`/`job` are kept for existing graphs; `drone_id`/`drone` name the owning drone.
+//!               With a filter, `last_ok` is that trigger's newest run that finished with outcome `ok` or
 //!               `findings` (a run row, or null when there is none), found whatever `limit` cuts `runs` to.
 //!   * `memory`: `{ "found": bool, "id"?, "name"?, "content"?, "chars"?, "truncated"? }`; `found` is false for
 //!               an entry nobody has (or the system tier), with `ambiguous` when two entries share the name.
@@ -57,9 +58,13 @@
 //! Every answer of this block is outside text to the run (the taint bits): what an entry or an agent's
 //! branch says is not the graph's own.
 
+use std::collections::HashMap;
+
 use serde_json::{json, Value};
 
 use crate::backend::rpc_types::{MuxBusDeliveryState, MuxBusDeliveryStatus};
+use crate::backend::storage::drone_store::DroneStore;
+use crate::backend::storage::store::Store;
 use crate::backend::storage::work_board::BoardTask;
 use crate::drone::data_flow::ExecutionScope;
 use crate::drone::types::FlowNode;
@@ -422,24 +427,56 @@ pub(crate) fn lan_peers_answer(peers: &[crate::backend::lan::discovery::LanInsta
     json!({ "count": rows.len(), "answered": answered, "peers": rows.into_iter().map(|r| r.1).collect::<Vec<_>>() })
 }
 
-/// One run, for the graph: what happened and when, with the summary cut.
-fn run_row(r: &crate::backend::storage::job_runs::JobRun) -> Value {
-    let source = if r.job_source == crate::backend::jobs::SOURCE_CLOUD {
-        "cloud"
-    } else if r.job_source == crate::backend::jobs::SOURCE_DRONE {
-        if r.triggered_by.is_empty() || r.triggered_by == crate::backend::jobs::BY_OPERATOR {
-            "manual"
-        } else {
-            "agent"
+/// Trigger id / old job id -> drone id, and old job alias -> drone id, from the scheduler rows and the migration table.
+fn drone_lookup(jobs: &Store) -> (HashMap<String, String>, HashMap<String, String>) {
+    let mut triggers: HashMap<String, String> = HashMap::new();
+    if let Ok(rows) = jobs.cron_list() {
+        for row in rows {
+            if let Some(drone_id) = row.action.get("drone_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                triggers.insert(row.id, drone_id.to_string());
+            }
         }
-    } else {
-        match r.trigger.as_str() {
-            "manual" => "manual",
-            "catch_up" => "catch_up",
-            "retry" => "retry",
-            _ => "trigger",
+    }
+    let mut aliases: HashMap<String, String> = HashMap::new();
+    {
+        let conn = jobs.conn().lock().unwrap();
+        if let Ok(mut stmt) = conn.prepare("SELECT old_job_id, drone_id FROM db_drone_trigger_aliases WHERE drone_id <> ''") {
+            if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+                for (old_id, drone_id) in rows.flatten() {
+                    aliases.insert(old_id, drone_id);
+                }
+            }
         }
+    }
+    (triggers, aliases)
+}
+
+/// Resolve the real owning drone id and name of a run; a direct drone run without a definition keeps its own id.
+fn run_drone(
+    r: &crate::backend::storage::job_runs::JobRun,
+    jobs: &Store,
+    triggers: &HashMap<String, String>,
+    aliases: &HashMap<String, String>,
+) -> (String, String) {
+    let direct = r.job_source == crate::backend::jobs::SOURCE_DRONE;
+    let mapped = triggers.get(&r.job_id).or_else(|| aliases.get(&r.job_id)).cloned();
+    let Some(id) = mapped.or_else(|| direct.then(|| r.job_id.clone())).filter(|id| !id.is_empty()) else {
+        return (String::new(), String::new());
     };
+    if let Ok(Some(drone)) = jobs.drone_get(&id) {
+        return (id, drone.name);
+    }
+    (id, if direct { r.job_name.clone() } else { String::new() })
+}
+
+/// One run, for the graph: what happened and when, with the summary cut.
+fn run_row(
+    r: &crate::backend::storage::job_runs::JobRun,
+    jobs: &Store,
+    triggers: &HashMap<String, String>,
+    aliases: &HashMap<String, String>,
+) -> Value {
+    let source = crate::server::app_api::runs::source_of(r);
     let result = match r.state.as_str() {
         "skipped" | "missed" | "pending" | "lost" => r.state.as_str(),
         "scheduled" | "running" => "running",
@@ -447,11 +484,14 @@ fn run_row(r: &crate::backend::storage::job_runs::JobRun) -> Value {
         "finished" => "done",
         _ => r.state.as_str(),
     };
+    let (drone_id, drone) = run_drone(r, jobs, triggers, aliases);
     let drone_run_id = r.links.get("drone_run_id").and_then(Value::as_str).filter(|s| !s.is_empty());
     let mut row = json!({
         "id": r.id,
-        "drone_id": r.job_id,
-        "drone": r.job_name,
+        "job_id": r.job_id,
+        "job": r.job_name,
+        "drone_id": drone_id,
+        "drone": drone,
         "state": r.state,
         "result": result,
         "outcome": r.outcome,
@@ -480,8 +520,14 @@ fn run_row(r: &crate::backend::storage::job_runs::JobRun) -> Value {
 /// or a cloud reporter.
 pub(crate) fn jobs_answer(jobs: &crate::backend::storage::store::Store, ledger: &crate::backend::storage::store::Store, f: &JobsFilter) -> Result<Value, String> {
     let read = |e: crate::backend::storage::StoreError| format!("app query: couldn't read the runs: {e}");
+    let (triggers, aliases) = drone_lookup(jobs);
     if f.job.is_empty() {
-        let rows: Vec<Value> = ledger.job_runs_latest_per_job(f.limit as i64).map_err(read)?.iter().map(run_row).collect();
+        let rows: Vec<Value> = ledger
+            .job_runs_latest_per_job(f.limit as i64)
+            .map_err(read)?
+            .iter()
+            .map(|r| run_row(r, jobs, &triggers, &aliases))
+            .collect();
         return Ok(json!({ "found": true, "count": rows.len(), "runs": rows }));
     }
     let mut ids = ledger.job_ids_named(&f.job).map_err(read)?;
@@ -493,8 +539,17 @@ pub(crate) fn jobs_answer(jobs: &crate::backend::storage::store::Store, ledger: 
     match ids.as_slice() {
         [] => Ok(json!({ "found": false, "count": 0, "runs": [] })),
         [id] => {
-            let rows: Vec<Value> = ledger.job_runs_for_job(id, f.limit as i64, None).map_err(read)?.iter().map(run_row).collect();
-            let last_ok = ledger.job_run_last_good(id).map_err(read)?.map(|r| run_row(&r)).unwrap_or(Value::Null);
+            let rows: Vec<Value> = ledger
+                .job_runs_for_job(id, f.limit as i64, None)
+                .map_err(read)?
+                .iter()
+                .map(|r| run_row(r, jobs, &triggers, &aliases))
+                .collect();
+            let last_ok = ledger
+                .job_run_last_good(id)
+                .map_err(read)?
+                .map(|r| run_row(&r, jobs, &triggers, &aliases))
+                .unwrap_or(Value::Null);
             Ok(json!({ "found": true, "count": rows.len(), "runs": rows, "last_ok": last_ok }))
         }
         _ => Ok(json!({ "found": false, "ambiguous": true, "count": 0, "runs": [] })),
@@ -831,6 +886,14 @@ mod tests {
         let all = jobs_answer(&state.mstore, &state.mstore, &JobsFilter { job: String::new(), limit: 20 }).unwrap();
         let ids: Vec<&str> = all["runs"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
         assert_eq!(ids, vec!["d1", "c1", "r1"], "the Drone and cloud jobs' newest runs are in, newest first");
+        let drone_row = all["runs"].as_array().unwrap().iter().find(|r| r["id"] == "d1").unwrap();
+        assert_eq!(
+            (drone_row["job_id"].as_str(), drone_row["job"].as_str(), drone_row["drone_id"].as_str(), drone_row["drone"].as_str()),
+            (Some("drone-1"), Some("Report drone"), Some("drone-1"), Some("Report drone")),
+            "legacy job_id/job stay and the Drone run's drone fields are its own"
+        );
+        let cloud_row = all["runs"].as_array().unwrap().iter().find(|r| r["id"] == "c1").unwrap();
+        assert_eq!((cloud_row["job_id"].as_str(), cloud_row["job"].as_str()), (Some("tpl.cloud"), Some("Cloud check")));
         for who in ["Report drone", "drone-1", "Cloud check", "tpl.cloud"] {
             let a = jobs_answer(&state.mstore, &state.mstore, &JobsFilter { job: who.to_string(), limit: 20 }).unwrap();
             assert_eq!((a["found"].clone(), a["count"].clone()), (json!(true), json!(1)), "{who}");

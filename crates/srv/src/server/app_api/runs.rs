@@ -168,7 +168,7 @@ fn result_of(run: &JobRun, drone_run: Option<&crate::drone::types::DroneRun>) ->
     }
 }
 
-fn source_of(run: &JobRun) -> &'static str {
+pub(crate) fn source_of(run: &JobRun) -> &'static str {
     if run.job_source == jobs::SOURCE_CLOUD {
         return "cloud";
     }
@@ -392,6 +392,7 @@ pub(super) async fn list(state: &AppState, req: RunsListRequest) -> Result<RunsL
             .store()
             .job_runs_recent(fetch, req.before, id_filter.as_deref())
             .map_err(|e| e.to_string())?;
+        let raw_hit_cap = raw.len() >= fetch as usize;
         // Cloud run-now info by job id.
         let cloud_run_now = cloud_run_now_map();
         let occupying: HashSet<String> = ledger
@@ -419,7 +420,7 @@ pub(super) async fn list(state: &AppState, req: RunsListRequest) -> Result<RunsL
             }
             rows.push(row);
         }
-        let has_more = rows.len() > limit as usize || (filtered && rows.len() >= fetch as usize);
+        let has_more = rows.len() > limit as usize || (filtered && raw_hit_cap);
         rows.truncate(limit as usize);
         let mut running_ids: HashSet<String> = occupying.clone();
         for row in &rows {
