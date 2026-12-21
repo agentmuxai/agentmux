@@ -110,7 +110,7 @@ class DemoSocket {
             return;
         }
         if (msg.type === "ping") {
-            this.deliver({ type: "pong", stime: Date.now() });
+            this.deliverAsync({ type: "pong", stime: Date.now() });
             return;
         }
         if (!active) return;
@@ -120,7 +120,9 @@ class DemoSocket {
             const answered = answerRpc(command, active.mode, msg.message?.data);
             active.log.note("rpc", command, answered.answer);
             if (msg.message?.reqid) {
-                this.deliver({ eventtype: "rpc", data: { resid: msg.message.reqid, data: answered.data } });
+                // Answer on the next microtask: the app registers its open request after it sends,
+                // so a synchronous answer would arrive before the request is in the table.
+                this.deliverAsync({ eventtype: "rpc", data: { resid: msg.message.reqid, data: answered.data } });
             }
             return;
         }
@@ -142,5 +144,9 @@ class DemoSocket {
 
     private deliver(payload: unknown): void {
         this.onmessage?.(new MessageEvent("message", { data: JSON.stringify(payload) }));
+    }
+
+    private deliverAsync(payload: unknown): void {
+        queueMicrotask(() => this.deliver(payload));
     }
 }
