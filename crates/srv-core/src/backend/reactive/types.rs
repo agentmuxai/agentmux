@@ -415,6 +415,11 @@ pub struct InjectionRequest {
     /// Which install sent this request over a LAN route (see [`LanOrigin`]). `serde(skip)`: set by srv, never by a body.
     #[serde(skip)]
     pub lan_origin: LanOrigin,
+    /// Set only by srv, for a receipt it made for a message that came over the LAN from this install (its envelope held): the receipt
+    /// goes to that install, whatever agents here are called. `serde(skip)`: no body sets it, and it never travels. Boxed: the request is
+    /// carried everywhere.
+    #[serde(skip)]
+    pub route_install: Option<Box<str>>,
     /// The key of the install that sent this request, when its envelope held and the signed-in account lists that install live (my own
     /// machine that this one is not paired with): what ties the install to my person where there is no stored pairing. `serde(skip)`:
     /// set by srv from the envelope, never by a body. Boxed: the request is carried everywhere.

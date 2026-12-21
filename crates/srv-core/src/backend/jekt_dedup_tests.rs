@@ -1,7 +1,7 @@
 use super::*;
 
 fn owed(env: &str) -> Owed {
-    Owed { msg: "msg-dedup-001".into(), env: env.into(), from: "beeb".into(), to: "agenty".into(), digest: "digest-1".into(), expires: Some(9_000) }
+    Owed { msg: "msg-dedup-001".into(), env: env.into(), from: "beeb".into(), to: "agenty".into(), digest: "digest-1".into(), expires: Some(9_000), install: String::new() }
 }
 
 fn answer(store: &Store, digest: &str, env: &str, now: i64) -> Answer {

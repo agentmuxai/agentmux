@@ -289,6 +289,11 @@ impl<'a> Tiers<'a> {
     }
 
     async fn lan_peer(&mut self) -> Option<serde_json::Value> {
+        let candidates = self.state.lan_discovery.find_agent_all(&self.req.target_agent, &self.state.http_client).await;
+        self.try_peers(candidates).await
+    }
+
+    async fn try_peers(&mut self, candidates: Vec<(String, String)>) -> Option<serde_json::Value> {
         let (state, req, caller_uid) = (self.state, self.req, self.caller_uid);
         // Tier 3: LAN peer (mDNS lookup → HTTP). Runs when tier 2 had no registry
         // entry or its forward failed. Queries each discovered LAN peer for the
@@ -297,7 +302,6 @@ impl<'a> Tiers<'a> {
         // Every peer that has the agent is tried in turn: one machine can run two copies of
         // AgentMux that both know it, and the first to answer may be the one that refuses this
         // sender (it has not paired with it) while the other takes the message.
-        let candidates = state.lan_discovery.find_agent_all(&req.target_agent, &state.http_client).await;
         // This machine's own refusal to send to a copy it is not paired with: the answer if no other copy takes the message.
         let mut unpaired = None;
         // The answer if no copy takes a message that asks for a sensitive action as an envelope: it is never sent to one as words.
@@ -500,6 +504,18 @@ impl<'a> Tiers<'a> {
 }
 
 /// The answer to a send that was refused, with the reason for the sender in plain words.
+/// A receipt srv made for a message that came over the LAN from `req.route_install`: sent to that install and nowhere else. Never to
+/// an agent here, another channel's entry, the relay or a hold, whatever the sender is called: a name that is the sender's name here is
+/// not the sender. It is best-effort: when the install is not announced now, the answer says so and nothing is kept.
+pub(super) async fn to_install(state: &AppState, auth_via: crate::server::ReactiveAuthVia, caller_uid: &str, req: &InjectionRequest) -> serde_json::Value {
+    let install = req.route_install.as_deref().unwrap_or_default();
+    let candidates: Vec<(String, String)> = state.lan_discovery.peer_of_install(install).into_iter().collect();
+    let none_here = InjectionResponse { success: false, request_id: req.request_id.clone().unwrap_or_default(), block_id: None, error: Some(format!("agent not found: {}", req.target_agent)), timestamp: now_unix_secs(), effective_tier: None, requires_stop: None, channel_verified: None, deferred: None };
+    let mut tiers = Tiers::new(state, auth_via, caller_uid, req, &none_here);
+    let sent = Box::pin(tiers.try_peers(candidates)).await;
+    sent.unwrap_or_else(|| serde_json::json!({ "success": false, "error": "the install this receipt is for is not on the LAN now", "request_id": req.request_id.clone().unwrap_or_default() }))
+}
+
 fn refused_answer(req: &InjectionRequest, plain: String) -> serde_json::Value {
     serde_json::json!({ "success": false, "refused": true, "request_id": req.request_id, "error": plain })
 }

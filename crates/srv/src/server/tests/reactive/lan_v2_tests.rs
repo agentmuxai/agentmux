@@ -622,6 +622,75 @@ async fn a_receipt_this_machine_made_for_an_agent_here_is_taken_and_never_delive
     assert_eq!(answer["success"], true);
 }
 
+/// A peer announcement at `address` with the install id it advertises.
+fn announced_install(address: &str, install_id: &str) -> crate::backend::lan::discovery::LanInstance {
+    serde_json::from_value(serde_json::json!({
+        "instance_id": "v0", "hostname": "somewhere", "version": "0.60.7", "address": address, "port": 29700, "auth_key": "k",
+        "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": install_id
+    }))
+    .unwrap()
+}
+
+#[test]
+fn the_install_a_message_came_from_is_kept_for_its_receipt_and_never_set_by_a_body() {
+    use crate::backend::reactive::types::LanOrigin;
+    let mut req = InjectionRequest {
+        target_agent: "lark".into(),
+        source_agent: Some("korp".into()),
+        message: "hello".into(),
+        v2: Some(crate::backend::jekt_v2::Delivery {
+            chain: None, kind: "work", reply: "optional", priority: "normal", expires: None, quote: None, order: None, service: None,
+            due: Some(Box::new(crate::backend::jekt_v2::Due { msg: "msg-1".into(), env: "hash".into(), digest: "d".into() })),
+        }),
+        ..Default::default()
+    };
+    assert_eq!(crate::backend::jekt_receipts::Owed::of(&req).unwrap().install, "", "no envelope held: none");
+    req.lan_origin = LanOrigin::Install("install-of-the-sender".into());
+    let owed = crate::backend::jekt_receipts::Owed::of(&req).unwrap();
+    assert_eq!(owed.install, "install-of-the-sender");
+    assert_eq!(crate::backend::jekt_receipts::request_to("lark", "korp", &owed.install, "line".into()).route_install.as_deref(), Some("install-of-the-sender"));
+    assert_eq!(crate::backend::jekt_receipts::request("lark", "korp", "line".into()).route_install, None);
+    // A request body cannot say where a receipt goes.
+    let body = serde_json::json!({ "target_agent": "korp", "message": "x", "route_install": "install-of-the-sender" });
+    assert_eq!(serde_json::from_value::<InjectionRequest>(body).unwrap().route_install, None);
+}
+
+#[test]
+fn an_install_is_found_by_what_its_peer_announces_and_only_with_an_address_and_a_key() {
+    let state = test_state();
+    let mut keyless = announced_install("192.0.2.9", "install-keyless");
+    keyless.auth_key = String::new();
+    state.lan_discovery.seed_peers_for_test(vec![announced_install("192.0.2.7", "install-a"), announced_install("192.0.2.8", "install-b"), keyless]);
+    assert_eq!(state.lan_discovery.peer_of_install("install-b"), Some(("http://192.0.2.8:29700".to_string(), "k".to_string())));
+    assert_eq!(state.lan_discovery.peer_of_install("install-keyless"), None);
+    assert_eq!(state.lan_discovery.peer_of_install("install-nobody"), None);
+    assert_eq!(state.lan_discovery.peer_of_install(""), None, "no install named: nothing is found by it");
+}
+
+/// A name a peer's sender shares with an agent defined here: its receipt goes to the install the message came from, and is neither
+/// put in the pane of the agent here nor taken here as one for it.
+#[tokio::test]
+async fn a_receipt_for_a_peers_sender_that_shares_a_name_with_an_agent_here_goes_to_that_install() {
+    use crate::server::ReactiveAuthVia::FullAuthKey;
+    let state = test_state();
+    let mut def = crate::backend::storage::agents::test_agent_def("uid-korp", "korp", "claude", "agent", 1, "");
+    def.slug = "korp".to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let line = format!("{}{{\"receipt\":{{\"msg\":\"sent-from-the-peer\"}},\"sig\":{{}}}}", crate::backend::jekt_receipts::PREFIX);
+    let made = crate::backend::jekt_receipts::request_to("lark", "korp", "install-of-the-sender", line);
+    assert!(super::super::made_here(FullAuthKey, "", &made));
+    // The install is not on the LAN now: nothing is delivered here and nothing is taken as a receipt for the agent here.
+    let answer = crate::server::reactive::deliver(&state, FullAuthKey, "", made.clone()).await;
+    assert_eq!(answer["success"], false, "{answer}");
+    assert_ne!(answer["receipt"], true, "taken here: {answer}");
+    assert!(answer["error"].as_str().is_some_and(|e| e.contains("not on the LAN")), "{answer}");
+    // The install is announced: it is sent there (this machine is not paired with it, so its own gate says so), not swallowed.
+    state.lan_discovery.seed_peers_for_test(vec![announced_install("192.0.2.7", "install-of-the-sender")]);
+    let answer = crate::server::reactive::deliver(&state, FullAuthKey, "", made).await;
+    assert_ne!(answer["receipt"], true, "taken here: {answer}");
+    assert_eq!(answer["refused_reason"], "not_paired", "it went to the peer's path: {answer}");
+}
+
 // A message that arrives changed, or too old, is refused with the code that says why (draft part 2, section 1.3). The text
 // is carried by a transport whose own signature is made over it as it is, so what is checked here is the envelope.
 
