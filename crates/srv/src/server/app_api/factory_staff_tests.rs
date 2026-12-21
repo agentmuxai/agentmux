@@ -138,3 +138,75 @@ async fn an_agent_that_may_not_change_a_seat_cannot_clear_or_restore_it_through_
     assert!(done["summary"].as_str().unwrap().contains("0 seats cleared, 1 left as they are"), "{done}");
     assert_eq!(state.mstore.agent_seat_get(&worker.id).and_then(|s| s.qualifier).as_deref(), Some("release"), "the seat stays");
 }
+
+fn undo_of(state: &AppState, who: &AgentDefinition, slug: &str, out: &Value) -> Result<Value, Refused> {
+    undo(state, &Actor::agent(&who.slug).with_uid(&who.id), UndoRequest { board: slug.into(), change_set: out["change_set"].as_str().unwrap().into() })
+}
+
+fn seats_set(state: &AppState, slug: &str) -> Vec<Value> {
+    let board = state.work_store.work_board_resolve(Some(slug), now_ms()).unwrap();
+    state.work_store.factory_record_get(&board.id).unwrap().unwrap().record["seats_set"].as_array().cloned().unwrap_or_default()
+}
+
+#[tokio::test]
+async fn undo_clears_only_the_factorys_field_when_the_seat_was_edited_since() {
+    let (state, _dir) = seated_state();
+    let (me, worker, other) = (leader(&state, "Edit-lead"), agent(&state, "Edit-worker"), agent(&state, "Edit-other"));
+    let slug = factory(&state, &me);
+    let out = staff(&state, (&me.id, &me.slug), req(&slug, "builder", &worker.slug)).await.unwrap();
+
+    // Someone moves the agent to another lead with `Agents set_seat`, keeping the qualifier.
+    let mut edited = state.mstore.agent_seat_get(&worker.id).unwrap();
+    edited.lead = Some(other.id.clone());
+    state.mstore.agent_seat_set(&worker.id, Some(&edited)).unwrap();
+
+    undo_of(&state, &me, &slug, &out).unwrap_or_else(|e| panic!("{}", e.text()));
+    let now = state.mstore.agent_seat_get(&worker.id).expect("the later edit is kept, so the seat stays");
+    assert_eq!((now.qualifier, now.lead.as_deref(), now.role.as_str()), (None, Some(other.id.as_str()), "specialist"));
+    assert!(seats_set(&state, &slug).is_empty());
+}
+
+#[tokio::test]
+async fn staffing_an_agent_twice_tracks_both_seats_and_undo_of_the_second_keeps_the_first() {
+    let (state, _dir) = seated_state();
+    let (me, worker) = (leader(&state, "Twice-lead"), agent(&state, "Twice-worker"));
+    let slug = factory(&state, &me);
+    staff(&state, (&me.id, &me.slug), req(&slug, "builder", &worker.slug)).await.unwrap();
+    let second = staff(&state, (&me.id, &me.slug), req(&slug, "reviewer", &worker.slug)).await.unwrap();
+    let seat = state.mstore.agent_seat_get(&worker.id).unwrap();
+    assert_eq!((seat.qualifier.as_deref(), seat.area.as_deref()), (Some("builder"), Some("reviewer")));
+    assert_eq!(seats_set(&state, &slug).len(), 2, "one entry per agent and field");
+
+    // Undoing the second change only gives back the area; the first seat is still the factory's.
+    undo_of(&state, &me, &slug, &second).unwrap_or_else(|e| panic!("{}", e.text()));
+    let seat = state.mstore.agent_seat_get(&worker.id).unwrap();
+    assert_eq!((seat.qualifier.as_deref(), seat.area.as_deref()), (Some("builder"), None));
+    let left = seats_set(&state, &slug);
+    assert_eq!((left.len(), left[0]["seat"].clone()), (1, json!("builder")));
+
+    // Staff again, then retire: both seats are cleared.
+    staff(&state, (&me.id, &me.slug), req(&slug, "reviewer", &worker.slug)).await.unwrap();
+    let done = retire(&state, &Actor::agent(&me.slug).with_uid(&me.id), &slug).unwrap_or_else(|e| panic!("{}", e.text()));
+    assert!(done["summary"].as_str().unwrap().contains("2 seats cleared"), "{done}");
+    let seat = state.mstore.agent_seat_get(&worker.id).unwrap();
+    assert_eq!((seat.qualifier, seat.area), (None, None));
+}
+
+#[tokio::test]
+async fn two_staff_calls_for_one_agent_at_once_both_land() {
+    let (state, _dir) = seated_state();
+    let (me, worker) = (leader(&state, "Race-lead"), agent(&state, "Race-worker"));
+    let slug = factory(&state, &me);
+    let who = (me.id.as_str(), me.slug.as_str());
+    let (a, b) = tokio::join!(
+        staff(&state, who, req(&slug, "builder", &worker.slug)),
+        staff(&state, who, req(&slug, "reviewer", &worker.slug)),
+    );
+    a.unwrap_or_else(|e| panic!("{}", e.text()));
+    b.unwrap_or_else(|e| panic!("{}", e.text()));
+    let seat = state.mstore.agent_seat_get(&worker.id).unwrap();
+    let mut held = [seat.qualifier.unwrap_or_default(), seat.area.unwrap_or_default()];
+    held.sort();
+    assert_eq!(held, ["builder".to_string(), "reviewer".to_string()], "neither call overwrote the other");
+    assert_eq!(seats_set(&state, &slug).len(), 2);
+}
