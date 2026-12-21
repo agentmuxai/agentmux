@@ -166,19 +166,30 @@ async fn run_now_is_for_the_owner_or_the_operator_and_shows_in_history() {
 
     let (status, v) = send(&state, Method::POST, Some(&owner), &uri, Some(json!({}))).await;
     assert_eq!((status, v["outcome"].as_str()), (StatusCode::OK, Some("delivered")), "{v}");
-    // While the first runs, the default overlap policy (skip) refuses another: reopen the row to simulate a run still
-    // going (a one-step Message drone normally finishes as soon as the message is delivered).
+    // While a run is in flight, the default overlap policy (skip) refuses another. A one-step Message drone finishes
+    // its row as soon as the message is delivered, so add a separate running row for this check instead of racing
+    // its background drain; end the real first run explicitly before the next Run now.
     let first = v["run_id"].as_str().unwrap().to_string();
-    state
-        .identity_store
-        .conn()
-        .lock()
-        .unwrap()
-        .execute("UPDATE db_job_runs SET state = 'running', ended_at_ms = NULL WHERE id = ?1", rusqlite::params![&first])
-        .unwrap();
+    let busy_row = crate::backend::storage::job_runs::JobRun::new(
+        "busy-overlap",
+        &id,
+        "cron",
+        "jobs-routes",
+        "manual",
+        "running",
+        agentmux_common::time::now_ms(),
+    );
+    state.identity_store.job_run_insert(&busy_row).unwrap();
     let (_, busy) = send(&state, Method::POST, Some(&owner), &uri, Some(json!({}))).await;
     assert_eq!(busy["outcome"], "failed", "{busy}");
-    state.cron_scheduler.runs().unwrap().turn_finished(&first, crate::backend::storage::job_runs::infra::OK, None, "");
+    let conn = state.identity_store.conn().lock().unwrap();
+    conn.execute("DELETE FROM db_job_runs WHERE id = ?1", rusqlite::params!["busy-overlap"]).unwrap();
+    conn.execute(
+        "UPDATE db_job_runs SET state = 'finished', ended_at_ms = COALESCE(ended_at_ms, started_at_ms) WHERE id = ?1",
+        rusqlite::params![&first],
+    )
+    .unwrap();
+    drop(conn);
     let (status, v) = send(&state, Method::POST, None, &uri, Some(json!({}))).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "a request with no token is nobody's: {v}");
     let (status, v) = send(&state, Method::POST, Some(&owner), &uri, Some(json!({}))).await;
