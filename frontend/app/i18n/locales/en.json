@@ -8421,7 +8421,7 @@
     "cmd.new.kanban": "New Kanban",
     "cmd.open.conversations": "Open Conversations",
     "cmd.open.audit": "Open Audit",
-    "cmd.open.jobs": "Open Jobs",
+    "cmd.open.jobs": "Open Runs",
     "cmd.open.help": "Open Help",
     "cmd.new.help": "New Help",
     "cmd.open.atlas": "Open Atlas",

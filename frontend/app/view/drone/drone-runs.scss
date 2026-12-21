@@ -129,6 +129,17 @@
     min-width: 0;
 }
 
+.drone-runs-filters .ui-segmented {
+    flex-wrap: wrap;
+    width: 100%;
+    min-width: 0;
+}
+
+.drone-runs-filters .ui-segmented-option {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
 .drone-runs-detail {
     display: flex;
     flex-direction: column;

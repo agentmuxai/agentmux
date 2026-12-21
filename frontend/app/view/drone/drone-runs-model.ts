@@ -59,6 +59,7 @@ export class DroneRunsModel {
     private tail: Promise<void> = Promise.resolve();
     private refreshRunning = false;
     private refreshWanted = false;
+    private filterGen = 0;
 
     constructor(onFailing?: (n: number) => void) {
         const sig = <T,>(init: T) => createSignal<T>(init);
@@ -161,12 +162,16 @@ export class DroneRunsModel {
             try {
                 do {
                     this.refreshWanted = false;
+                    const gen = this.filterGen;
                     try {
                         const res = await RpcApi.RunsListCommand(TabRpcClient, this.requestFor());
-                        this.applyRefreshed(res);
-                        this.setError(null);
+                        // A filter change meanwhile supersedes this page: its rows are the old filter's.
+                        if (gen === this.filterGen) {
+                            this.applyRefreshed(res);
+                            this.setError(null);
+                        }
                     } catch (e) {
-                        this.setError(String(e));
+                        if (gen === this.filterGen) this.setError(String(e));
                     }
                 } while (this.refreshWanted);
             } finally {
@@ -190,29 +195,39 @@ export class DroneRunsModel {
         const id = this.selectedId();
         if (id) {
             const row = this.runs().find((r) => r.id === id);
-            if (row) this.setSelectedRow(row);
+            if (row) {
+                const prev = this.selectedRow();
+                this.setSelectedRow(row);
+                // A run that finished (or gained its drone run) while open gets its trace re-read.
+                if (prev && (prev.drone_run_id !== row.drone_run_id || (prev.ended_at_ms == null) !== (row.ended_at_ms == null))) {
+                    if (row.drone_run_id && row.drone_id) void this.loadSteps(row);
+                }
+            }
         }
     }
 
     /** The next page of history, appended after the runs already shown (behind any refresh in flight). */
     async loadOlder(): Promise<void> {
         return this.enqueue(async () => {
+            const gen = this.filterGen;
             const shown = this.runs();
             const last = shown.at(-1);
             if (!last) return;
             try {
                 const res = await RpcApi.RunsListCommand(TabRpcClient, this.requestFor(last.started_at_ms));
-                const seen = new Set(shown.map((r) => r.id));
-                this.setRuns([...shown, ...res.runs.filter((r) => !seen.has(r.id))]);
+                if (gen !== this.filterGen) return;
+                const seen = new Set(this.runs().map((r) => r.id));
+                this.setRuns([...this.runs(), ...res.runs.filter((r) => !seen.has(r.id))]);
                 this.setHasMore(res.has_more);
                 this.setError(null);
             } catch (e) {
-                this.setError(String(e));
+                if (gen === this.filterGen) this.setError(String(e));
             }
         });
     }
 
     setFilter(patch: Partial<RunsFilters>): void {
+        this.filterGen++;
         this.setFilters({ ...this.filters(), ...patch });
         // A new filter is a new history: the rows kept under a refresh are only this filter's own.
         this.setRuns([]);
@@ -253,9 +268,17 @@ export class DroneRunsModel {
         let found = false;
         await this.enqueue(async () => {
             try {
-                const res = await RpcApi.RunsListCommand(TabRpcClient, { limit: 200 });
-                const hit = res.runs.find((r) => r.id === value || r.job_id === value);
-                const trigger = res.next_runs.find((n) => n.trigger_id === value);
+                let res = await RpcApi.RunsListCommand(TabRpcClient, { limit: 200 });
+                const nextRuns = res.next_runs;
+                let hit = res.runs.find((r) => r.id === value || r.job_id === value);
+                // An older run sits deeper: page back until it is found or the history ends.
+                for (let page = 0; !hit && res.has_more && page < 9; page++) {
+                    const last = res.runs.at(-1);
+                    if (!last) break;
+                    res = await RpcApi.RunsListCommand(TabRpcClient, { limit: 200, before: last.started_at_ms });
+                    hit = res.runs.find((r) => r.id === value || r.job_id === value);
+                }
+                const trigger = nextRuns.find((n) => n.trigger_id === value);
                 const droneId = hit?.drone_id || trigger?.drone_id || "";
                 this.setFilters({ droneId, source: "all", result: "all" });
                 if (droneId) {
@@ -265,7 +288,7 @@ export class DroneRunsModel {
                     this.setRuns([]);
                     this.applyRefreshed(filtered);
                 } else {
-                    this.setNextRuns(res.next_runs);
+                    this.setNextRuns(nextRuns);
                     this.setPausedAll(res.paused_all);
                     this.setDropped(res.dropped);
                     this.setNowMs(res.now_ms);
