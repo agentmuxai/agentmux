@@ -6,7 +6,9 @@
 //! A grant names the browser's device key by its thumbprint (`cnf.jkt`, RFC 7638). Anyone who sees a grant in transit sees that
 //! thumbprint, so a grant alone proves nothing about who sends it. Before the first frame, this computer gives the browser a
 //! fresh random nonce; the browser signs it, with the grant's id and the agent it asks for, using that key; this computer checks the
-//! signature against the public key the browser sent and that the key's thumbprint is the one in the grant.
+//! signature against the public key the browser sent and that the key's thumbprint is the one in the grant. The signature also covers
+//! both sides' ephemeral keys for the session (see `away_seal`), so a carrier that swapped one cannot have the proof accepted, and the
+//! agent by its SHA-256, so the proof does not make the agent's name readable.
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -71,17 +73,16 @@ pub fn new_nonce() -> Option<[u8; NONCE_LEN]> {
     Some(random.expose())
 }
 
-/// The bytes the browser signs: this protocol's name, the nonce, the grant's id and the agent asked for, so the proof is for this
-/// session, this grant and this agent only.
-pub fn proof_message(nonce: &[u8], jti: &str, agent: &str) -> Vec<u8> {
-    let mut m = Vec::with_capacity(PROOF_CONTEXT.len() + nonce.len() + jti.len() + agent.len() + 3);
-    m.extend_from_slice(PROOF_CONTEXT);
-    m.push(0);
-    m.extend_from_slice(nonce);
-    m.push(0);
-    m.extend_from_slice(jti.as_bytes());
-    m.push(0);
-    m.extend_from_slice(agent.as_bytes());
+/// The bytes the browser signs: this protocol's name, the nonce, the grant's id, the browser's and the computer's ephemeral public keys
+/// for the session, and the SHA-256 of the agent asked for, each followed by a zero byte, so the proof is for this session, this grant,
+/// these two ends and this agent only.
+pub fn proof_message(nonce: &[u8], jti: &str, browser_epk: &[u8], computer_epk: &[u8], agent: &str) -> Vec<u8> {
+    let mut m = Vec::with_capacity(PROOF_CONTEXT.len() + nonce.len() + jti.len() + browser_epk.len() + computer_epk.len() + 32 + 5);
+    for part in [PROOF_CONTEXT, nonce, jti.as_bytes(), browser_epk, computer_epk] {
+        m.extend_from_slice(part);
+        m.push(0);
+    }
+    m.extend_from_slice(&Sha256::digest(agent.as_bytes()));
     m
 }
 
@@ -121,13 +122,17 @@ pub(crate) mod tests {
         let b = Browser::new();
         let key = device_key_from_jwk(&b.jwk()).unwrap();
         let nonce = new_nonce().unwrap();
-        let msg = proof_message(&nonce, "grant-id-0123456789", "agent-one");
+        let (bk, ck) = ([4u8; 65], [5u8; 65]);
+        let msg = proof_message(&nonce, "grant-id-0123456789", &bk, &ck, "agent-one");
         let sig = b.sign(&msg);
         assert!(key.verify(&msg, &sig));
-        // Another nonce, grant or agent is another message.
-        assert!(!key.verify(&proof_message(&new_nonce().unwrap(), "grant-id-0123456789", "agent-one"), &sig));
-        assert!(!key.verify(&proof_message(&nonce, "another-grant-id-0123", "agent-one"), &sig));
-        assert!(!key.verify(&proof_message(&nonce, "grant-id-0123456789", "agent-two"), &sig));
+        // Another nonce, grant, ephemeral key (either side's, or the two swapped) or agent is another message.
+        assert!(!key.verify(&proof_message(&new_nonce().unwrap(), "grant-id-0123456789", &bk, &ck, "agent-one"), &sig));
+        assert!(!key.verify(&proof_message(&nonce, "another-grant-id-0123", &bk, &ck, "agent-one"), &sig));
+        assert!(!key.verify(&proof_message(&nonce, "grant-id-0123456789", &[6u8; 65], &ck, "agent-one"), &sig));
+        assert!(!key.verify(&proof_message(&nonce, "grant-id-0123456789", &bk, &[6u8; 65], "agent-one"), &sig));
+        assert!(!key.verify(&proof_message(&nonce, "grant-id-0123456789", &ck, &bk, "agent-one"), &sig));
+        assert!(!key.verify(&proof_message(&nonce, "grant-id-0123456789", &bk, &ck, "agent-two"), &sig));
         // Another key, or a signature of the wrong size.
         assert!(!device_key_from_jwk(&Browser::new().jwk()).unwrap().verify(&msg, &sig));
         assert!(!key.verify(&msg, &sig[..63]));
