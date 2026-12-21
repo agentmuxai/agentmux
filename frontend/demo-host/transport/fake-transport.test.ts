@@ -61,16 +61,16 @@ describe("the seeded answers", () => {
             {
                 service: "object",
                 method: "UpdateObjectMeta",
-                args: ["block:demo-agent-marlowe", { "term:live_phrase": "A new invented line" }],
+                args: ["block:demo-agent-web-frontend", { "term:live_phrase": "A new invented line" }],
             },
             store,
             "seed"
         );
         expect(meta.answer).toBe("copy");
-        expect((store.get("block:demo-agent-marlowe")?.meta as Record<string, unknown>)["term:live_phrase"]).toBe("A new invented line");
-        const rpc = answerRpc("setmeta", "seed", { oref: "block:demo-agent-marlowe", meta: { "term:live_phrase": "Changed again" } }, store);
+        expect((store.get("block:demo-agent-web-frontend")?.meta as Record<string, unknown>)["term:live_phrase"]).toBe("A new invented line");
+        const rpc = answerRpc("setmeta", "seed", { oref: "block:demo-agent-web-frontend", meta: { "term:live_phrase": "Changed again" } }, store);
         expect(rpc.answer).toBe("copy");
-        expect((store.get("block:demo-agent-marlowe")?.meta as Record<string, unknown>)["term:live_phrase"]).toBe("Changed again");
+        expect((store.get("block:demo-agent-web-frontend")?.meta as Record<string, unknown>)["term:live_phrase"]).toBe("Changed again");
     });
 
     it("answers the operator challenge and the two widgets the tour clicks", () => {
@@ -79,6 +79,26 @@ describe("the seeded answers", () => {
         expect(config.answer).toBe("shape");
         expect(Object.keys((config.data as { widgets: object }).widgets).sort()).toEqual(["defwidget@editor", "defwidget@memory"]);
         expect(answerRpc("getfullconfig", "empty").data).toBeNull();
+    });
+
+    it("tells the acme-web cart-total story with role names and demo.example PR numbers from 100 up", () => {
+        const board = answerRpc("kanban.list", "seed").data as {
+            tasks: Array<{ title: string; card: { pr_url: string; question: string } }>;
+            agents: Array<{ name: string }>;
+        };
+        expect(board.agents.map((a) => a.name)).toEqual(["web-frontend", "totals-service", "endpoint-tests", "readme-writer", "delivery-lead"]);
+        expect(board.tasks.some((t) => t.title.includes("Cart total in the header"))).toBe(true);
+        expect(board.tasks.filter((t) => t.card.pr_url)).toHaveLength(3);
+        for (const task of board.tasks.filter((t) => t.card.pr_url)) {
+            const match = /^https:\/\/demo\.example\/acme-web\/pull\/(\d+)$/.exec(task.card.pr_url);
+            expect(match, task.card.pr_url).not.toBeNull();
+            expect(Number(match![1])).toBeGreaterThanOrEqual(100);
+        }
+        const blocked = board.tasks.find((t) => t.card.question);
+        expect(blocked?.card.question).toContain("payment provider");
+        const file = answerRpc("readeditorfile", "seed", { path: "/acme-web/src/components/Header.tsx" }).data as { content: string };
+        expect(file.content).toContain("cart-total");
+        expect(file.content).toContain("total.toFixed(2)");
     });
 
     it("seeds the Swarm, Kanban, one agent's transcript, and a read-only editor file", () => {
@@ -97,8 +117,8 @@ describe("the seeded answers", () => {
         const store = createStore("seed");
         const made = answerService({ service: "object", method: "CreateBlock", args: [{ meta: { view: "agent" } }] }, store, "seed");
         expect(made.answer).toBe("seed");
-        expect((made.body.updates?.[0] as { obj: { meta: { agentName: string } } }).obj.meta.agentName).toBe("Marlowe");
-        const seededBlock = answerService({ service: "object", method: "GetObject", args: ["block:demo-agent-marlowe"] }, store, "seed");
+        expect((made.body.updates?.[0] as { obj: { meta: { agentName: string } } }).obj.meta.agentName).toBe("web-frontend");
+        const seededBlock = answerService({ service: "object", method: "GetObject", args: ["block:demo-agent-web-frontend"] }, store, "seed");
         expect(seededBlock.answer).toBe("seed");
 
         const count = answerRpc("blockfile:line_count", "seed", { block_id: "b", filename: "output" });
@@ -107,15 +127,15 @@ describe("the seeded answers", () => {
         const range = answerRpc("blockfile:read_range", "seed", { block_id: "b", filename: "output", offset: 0, limit: 2 });
         expect((range.data as { lines: string[] }).lines).toHaveLength(2);
 
-        const probe = answerRpc("fileprobe", "seed", { path: "/pocket-orchard/brief.md" });
+        const probe = answerRpc("fileprobe", "seed", { path: "/acme-web/src/components/Header.tsx" });
         expect(probe.answer).toBe("seed");
         expect((probe.data as { read_only: boolean; kind: string }).read_only).toBe(true);
         expect((probe.data as { kind: string }).kind).toBe("text");
-        const file = answerRpc("readeditorfile", "seed", { path: "/pocket-orchard/brief.md" });
+        const file = answerRpc("readeditorfile", "seed", { path: "/acme-web/src/components/Header.tsx" });
         expect(file.answer).toBe("seed");
         expect((file.data as { read_only: boolean }).read_only).toBe(true);
 
-        const status = answerService({ service: "block", method: "GetControllerStatus", args: ["demo-agent-marlowe"] }, store, "seed");
+        const status = answerService({ service: "block", method: "GetControllerStatus", args: ["demo-agent-web-frontend"] }, store, "seed");
         expect(status.answer).toBe("seed");
         expect((status.body.data as { turn_active: boolean }).turn_active).toBe(true);
     });
