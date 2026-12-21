@@ -232,10 +232,14 @@ const OPENROUTER_MODELS: &[Model] = &[
 /// ([`super::chat_adapter`]); its card lists a 1M-token context, text only, and the prices of its global profile. DeepSeek V3.2
 /// is the same: text only, a 164K-token context, an answer of at most 8K tokens, served in its own region with no profile, at
 /// the standard on-demand price of AWS's pricing page (no cached price is listed, so a cached token counts as an input token).
-/// Read from the model cards on 2026-12-02.
+/// Read from the model cards on 2026-12-02; Opus 5.6 and Sonnet 5.6 (ids `global.anthropic.claude-opus-5-6` and
+/// `global.anthropic.claude-sonnet-5-6`, checked against Anthropic's models overview on 2026-12-21) are counted at the same
+/// price as their 5.5 entries above.
 const BEDROCK_MODELS: &[Model] = &[
     Model { id: "amazon.ergo-1.0", label: "Amazon Ergo", context: 1_000_000, tools: true, thinking: true, images: false, price_in: 1.0, price_out: 3.0, price_cache_read: 0.03 },
     Model { id: "anthropic.claude-fable-5-2", label: "Claude Fable 5.2", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 10.0, price_out: 50.0, price_cache_read: 0.25 },
+    Model { id: "anthropic.claude-opus-5-6", label: "Claude Opus 5.6", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 5.0, price_out: 25.0, price_cache_read: 0.5 },
+    Model { id: "anthropic.claude-sonnet-5-6", label: "Claude Sonnet 5.6", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 3.0, price_out: 15.0, price_cache_read: 0.3 },
     Model { id: "anthropic.claude-opus-5-5", label: "Claude Opus 5.5", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 5.0, price_out: 25.0, price_cache_read: 0.5 },
     Model { id: "anthropic.claude-sonnet-5-5", label: "Claude Sonnet 5.5", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 3.0, price_out: 15.0, price_cache_read: 0.3 },
     Model { id: "anthropic.claude-haiku-5-5", label: "Claude Haiku 5.5", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 1.0, price_out: 5.0, price_cache_read: 0.1 },
@@ -271,7 +275,7 @@ pub const ROUTES: &[Route] = &[
         base_url: "https://bedrock-runtime.{region}.amazonaws.com/anthropic",
         key_label: "Bedrock API key",
         models: BEDROCK_MODELS,
-        default_model: "anthropic.claude-sonnet-5-5",
+        default_model: "anthropic.claude-sonnet-5-6",
     },
 ];
 
