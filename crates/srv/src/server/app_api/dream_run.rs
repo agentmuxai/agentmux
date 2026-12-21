@@ -548,7 +548,7 @@ struct CheckerParts<K> {
 struct Ask<K> {
     call: K,
     runner: super::dream_run_record::Runner,
-    store: Store,
+    store: std::sync::Arc<Store>,
     dream_id: String,
     agent: String,
 }
