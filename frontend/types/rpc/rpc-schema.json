@@ -2209,6 +2209,23 @@
     }
   },
   {
+    "command": "away.confirm",
+    "request": "agentmux_srv_core::backend::rpc_types::away::CommandAwayConfirmData",
+    "requestName": "CommandAwayConfirmData",
+    "requestTs": {
+      "imports": [
+        "CommandAwayConfirmData"
+      ],
+      "name": "CommandAwayConfirmData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
     "command": "away.offer",
     "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
     "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
