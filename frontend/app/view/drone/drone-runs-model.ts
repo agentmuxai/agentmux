@@ -265,8 +265,11 @@ export class DroneRunsModel {
                 if (prev && (prev.drone_run_id !== row.drone_run_id || (prev.ended_at_ms == null) !== (row.ended_at_ms == null))) {
                     if (row.drone_run_id && row.drone_id) void this.loadSteps(row);
                 }
-            } else {
-                // The selected run left the history (it stopped matching the result filter): close its detail.
+            } else if (previousIds.has(id)) {
+                // The selected run was in the loaded history and left it (it stopped matching the
+                // result filter): close its detail. A selection that was never in the loaded
+                // history (an out-of-page deep-link hit) stays open — its absence here says
+                // nothing about whether it still matches.
                 this.setSelectedId(null);
                 this.setSelectedRow(null);
                 this.setSteps(null);
