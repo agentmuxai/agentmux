@@ -681,13 +681,14 @@ fn groups_of(store: &Store, block: Option<&str>) -> Result<Vec<String>, String> 
 }
 
 fn run(store: &Store, action: &str, who: (&str, &str), body: &Value, cands: &[SeatCandidate], groups: &[String], now: i64) -> Result<Started, String> {
-    let graph = &super::kanban_counts::graph_for_board;
+    // The board's factory record when it has gates, otherwise the built-in graph.
+    let graph = |board: &Board| super::kanban_counts::graph_of(store, board);
     match action {
-        "advance" => advance(store, graph, who, body, groups, now).map(quiet),
+        "advance" => advance(store, &graph, who, body, groups, now).map(quiet),
         "wip" => wip(store, who, body, now).map(quiet),
         "hold_stage" => hold_stage(store, who, body, now).map(quiet),
         "release_stage" => release_stage(store, who, body, now).map(quiet),
-        _ => assign_next(store, graph, who, body, cands, now),
+        _ => assign_next(store, &graph, who, body, cands, now),
     }
 }
 
