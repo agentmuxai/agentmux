@@ -505,6 +505,21 @@ fn other_words_under_the_id_of_a_delivered_message_are_another_message() {
     }
 }
 
+/// A sender's own hold sends a message again with the note that it was sent earlier in front of its words (`peer_hold::late_message`): the
+/// words are the same, so the late resend is a copy of the message delivered, never a second delivery.
+#[test]
+fn a_late_resend_with_the_delay_note_in_front_is_a_copy_of_the_message_delivered() {
+    let with = |words: String| InjectionRequest { delivery_tier: Some("lan".to_string()), message: words, ..lan_signed("sevi", "opaz", "m-1") };
+    let store = store();
+    let mut seen = delivered_then_restart(&store, with("the words as written".to_string()), 1_000);
+    let (sent_ms, now_ms) = (1_000_000, 1_000_000 + 3 * 60 * 60 * 1000);
+    let note = crate::muxbus::delivery_status::notes::delayed_prefix(Some(sent_ms), now_ms);
+    assert!(note.starts_with("(sent "), "{note}");
+    let later = 1_000 + WINDOW_SECS + 1;
+    assert!(seen.reserve(&mut with(format!("{note}the words as written")), later).is_some_and(|c| c.redelivery), "the note is not part of the words");
+    assert!(seen.reserve(&mut with(format!("{note}other words")), later).is_some_and(|c| c.first && !c.redelivery), "other words are still other words");
+}
+
 /// A delivery recorded before the words were kept cannot say what was said: it stays a record of the id alone until it ends.
 #[test]
 fn a_record_made_before_the_words_were_kept_still_drops_a_copy_under_its_id() {
