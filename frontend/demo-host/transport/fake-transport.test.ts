@@ -150,6 +150,28 @@ describe("the seeded answers", () => {
         expect(deleted.applied).toBe(true);
         expect(deleted.version).toBeGreaterThan(inserted.version);
         expect((store.get("layout:demo-layout")?.rootnode as { children: Array<{ id: string }> }).children.map((c) => c.id)).not.toContain("n-agent");
+        answerRpc(
+            "layout.applyIntent",
+            "seed",
+            { tab_id: "demo-tab", action_id: "act-3", intent: { type: "view" }, focused_node_id: "demo-welcome", magnified_node_id: "n-agent" },
+            store
+        );
+        expect(store.get("layout:demo-layout")?.magnifiednodeid).toBe("n-agent");
+        answerRpc(
+            "layout.applyIntent",
+            "seed",
+            { tab_id: "demo-tab", action_id: "act-4", intent: { type: "view" }, focused_node_id: "demo-welcome", magnified_node_id: "" },
+            store
+        );
+        expect(store.get("layout:demo-layout")?.magnifiednodeid).toBe("");
+    });
+
+    it("does not pick a payment provider from unmatched Kanban answer text", () => {
+        const store = createStore("seed");
+        const bad = answerRpc("kanban.act", "seed", { action: "answer", id: "demo-task-5", text: "something else" }, store);
+        expect(bad.data).toMatchObject({ ok: false });
+        expect(bad.notice).toBe("Changes are off in the demo.");
+        expect(store.story.paymentProvider).toBeNull();
     });
 
     it("answers the operator challenge and the two widgets the tour clicks", () => {

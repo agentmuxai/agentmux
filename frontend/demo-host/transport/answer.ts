@@ -192,7 +192,8 @@ export function answerRpc(
                   ? "PayPal"
                   : lower.includes("manual") || lower.includes("double")
                     ? "Manual test double"
-                    : "Manual test double";
+                    : null;
+            if (!provider) return { data: { ok: false }, answer: "empty", notice: "Changes are off in the demo." };
             store.story.paymentProvider = provider;
             return { data: { ok: true, id: "demo-task-5" }, answer: "copy" };
         }
@@ -353,7 +354,7 @@ function answerLayoutIntent(data: Obj, store: DemoStore): { applied: boolean; ve
     layout.version = (Number(layout.version) || 1) + 1;
     const focused = typeof data.focused_node_id === "string" && data.focused_node_id ? data.focused_node_id : layout.focusednodeid;
     layout.focusednodeid = focused;
-    if (typeof data.magnified_node_id === "string" && data.magnified_node_id) layout.magnifiednodeid = data.magnified_node_id;
+    if (typeof data.magnified_node_id === "string") layout.magnifiednodeid = data.magnified_node_id;
     store.put(layout);
     return { applied: true, version: layout.version as number };
 }
