@@ -649,6 +649,14 @@ div.drone-trigger-tile {
     gap: 6px;
 }
 
+// At the narrowest pane an action label ("Save trigger", ~109 px) is wider than the editor
+// (~65 px): the button takes the editor's width and its label wraps instead of running past.
+.drone-when-actions .ui-button,
+.drone-trigger-add .ui-button {
+    max-width: 100%;
+    white-space: normal;
+}
+
 // Very thin (168 px at 200% zoom is 84 CSS px): the square tile is only ~61 px tall, so the
 // icon shrinks and the name takes one line, keeping all three inside the tile.
 @container (max-width: 7rem) {
@@ -726,7 +734,8 @@ div.drone-trigger-tile {
     flex: none;
     margin: 0;
     color: var(--secondary-text-color);
-    white-space: nowrap;
+    // Wraps at spaces: as one nowrap line the empty-state note alone held the card at its
+    // full sentence width (~504 px) in a 370 px pane.
 }
 
 @container (max-width: 340px) {
