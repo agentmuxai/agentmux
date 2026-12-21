@@ -14,10 +14,15 @@ const errorText = (e: unknown): string => (e instanceof Error ? e.message : Stri
  * Loads this machine's agents (`listagents`) now and again on every
  * `agents:changed`, until the returned function is called.
  */
+let debugWatchCount = 0;
+
 export function watchAgentList(
     onList: (list: AgentDefinition[]) => void,
     onError?: (text: string) => void
 ): () => void {
+    if (typeof location !== "undefined" && location.search.includes("debug=1") && debugWatchCount++ < 3) {
+        console.log(`[demo-debug] watchAgentList caller\n${new Error("stack").stack?.split("\n").slice(1, 9).join("\n")}`);
+    }
     let stopped = false;
     const load = async () => {
         try {
@@ -44,9 +49,6 @@ export function useAgentList(): [() => AgentDefinition[] | undefined, () => stri
     const [agents, setAgents] = createSignal<AgentDefinition[] | undefined>(undefined);
     const [error, setError] = createSignal<string | null>(null);
     onMount(() => {
-        if (typeof location !== "undefined" && location.search.includes("debug=1")) {
-            console.log(`[demo-debug] useAgentList mount\n${new Error("stack").stack?.split("\n").slice(1, 8).join("\n")}`);
-        }
         const stop = watchAgentList((list) => {
             setAgents(list);
             setError(null);
