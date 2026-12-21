@@ -108,7 +108,16 @@ pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &
             t.tz = "UTC".to_string();
         }
         let was = previous.get(t.id.as_str());
-        let fresh = was.is_none() || was.is_some_and(|w| w.revision_value() != t.revision_value());
+        let same_definition = was.is_some_and(|w| w.revision_value() == t.revision_value());
+        let fresh = was.is_none() || !same_definition;
+        if same_definition {
+            // Operational state is not the definition and is not moved by a save that resends the same trigger: a
+            // stale draft cannot re-enable a trigger that was paused or self-disabled in the meantime.
+            if let Some(w) = was {
+                t.enabled = w.enabled;
+                t.paused_reason = w.paused_reason.clone();
+            }
+        }
         if fresh && was.is_some() {
             t.last_written_by = saved_by.to_string();
         }

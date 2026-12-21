@@ -368,9 +368,11 @@ fn close_ledger_run(
     row: &DroneRun,
     last_status: RunStatus,
     one_step_message: bool,
+    one_step_spawn: bool,
 ) {
     let Some((ledger, ledger_id)) = ledger_run else { return };
-    // A spawn step records its worker so closing the run reaps it unless keep_worker is set.
+    // A spawn step records its worker so closing the run reaps it unless keep_worker is set. A one-step Spawn
+    // drone follows the worker's turn before closing (as the old spawn action did), so the worker isn't reaped at once.
     if let Some(out) =
         row.block_states.values().find_map(|b| b.output.as_ref().filter(|o| o.get("spawned").and_then(serde_json::Value::as_bool) == Some(true)))
     {
@@ -378,6 +380,10 @@ fn close_ledger_run(
             let def_id = out.get("agent_id").and_then(serde_json::Value::as_str).unwrap_or("");
             let keep = out.get("keep").and_then(serde_json::Value::as_bool).unwrap_or(false);
             ledger.note_worker(ledger_id, block_id, def_id, keep);
+            if one_step_spawn && last_status == RunStatus::Done {
+                ledger.follow_message_delivery(ledger_id, def_id, block_id, now_ms());
+                return;
+            }
         }
     }
     // A one-step Message drone hands completion to the receiver's turn, as the old message action did.
@@ -400,6 +406,22 @@ fn close_ledger_run(
     }
 }
 
+/// The action kind of a one-step drone (`act` plus its Response), or `None` for any other graph.
+fn one_step_kind_of(state: &AppState, drone_id: &str) -> Option<String> {
+    let drone = state.id_store.drone_get(drone_id).ok().flatten()?;
+    if drone.graph.nodes.len() != 2 {
+        return None;
+    }
+    drone
+        .graph
+        .nodes
+        .iter()
+        .find(|n| n.id == "act")
+        .and_then(|n| n.data.get("kind"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string)
+}
+
 pub(crate) fn spawn_run_drain(
     state: &AppState,
     mut handle: crate::drone::executor::engine::RunHandle,
@@ -413,18 +435,9 @@ pub(crate) fn spawn_run_drain(
     let state_for_chat = state.clone();
     let run_id_for_drain = handle.run_id.clone();
     let drone_id_for_drain = drone_id;
-    let one_step_message = state
-        .id_store
-        .drone_get(&drone_id_for_drain)
-        .ok()
-        .flatten()
-        .is_some_and(|d| {
-            d.graph.nodes.len() == 2
-                && d.graph
-                    .nodes
-                    .iter()
-                    .any(|n| n.id == "act" && n.data.get("kind").and_then(serde_json::Value::as_str) == Some("message"))
-        });
+    let one_step_kind = one_step_kind_of(state, &drone_id_for_drain);
+    let one_step_message = one_step_kind.as_deref() == Some("message");
+    let one_step_spawn = one_step_kind.as_deref() == Some("spawn");
     tokio::spawn(async move {
         let mut last_status;
         let mut on_row = (RunStatus::Running, String::new());
@@ -491,7 +504,7 @@ pub(crate) fn spawn_run_drain(
                 }
                 // A drone that is a member of a chat conversation says there how the run ended.
                 crate::server::chat_drones::run_ended(&state_for_chat, &drone_id_for_drain, &run_id_for_drain, last_status, &output, &error, reads_vault);
-                close_ledger_run(&ledger_run, &row, last_status, one_step_message);
+                close_ledger_run(&ledger_run, &row, last_status, one_step_message, one_step_spawn);
             }
             // A run that needs attention shows it in its row, and shows it is going again when answered.
             note_attention(&mstore_for_drain, (&run_id_for_drain, &drone_id_for_drain, started_at), &ev, &handle.final_states, &mut on_row).await;

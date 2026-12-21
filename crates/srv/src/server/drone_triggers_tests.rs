@@ -142,7 +142,12 @@ async fn a_resent_trigger_with_only_authorship_changes_is_not_fresh() {
     state.id_store.drone_upsert(&drone).unwrap();
     let mut resent = state.id_store.drone_get("d-past").unwrap().unwrap();
     resent.triggers.as_mut().unwrap()[0].last_written_by = "agent:other".into();
+    // A stale draft also tries to turn the self-disabled trigger back on; the unchanged definition keeps the stored
+    // operational state.
+    resent.triggers.as_mut().unwrap()[0].enabled = true;
+    resent.triggers.as_mut().unwrap()[0].paused_reason.clear();
     let saved = upsert_drone(&state, resent).expect("an unchanged past once trigger is not revalidated as fresh");
+    assert_eq!((saved.triggers()[0].enabled, saved.triggers()[0].paused_reason.as_str()), (false, "once fired"));
     assert_eq!(saved.triggers()[0].last_written_by, "agent:other");
 }
 
