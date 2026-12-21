@@ -383,7 +383,7 @@ fn close_ledger_run(
                 let keep = out.get("keep").and_then(serde_json::Value::as_bool).unwrap_or(false);
                 ledger.note_worker(ledger_id, block_id, def_id, keep);
                 if last_status == RunStatus::Done {
-                    ledger.follow_message_delivery(ledger_id, def_id, block_id, now_ms());
+                    ledger.follow_message_delivery(ledger_id, def_id, block_id, row.started_at);
                     return;
                 }
             }
@@ -398,7 +398,7 @@ fn close_ledger_run(
             .filter(|s| !s.is_empty())
         {
             let target_uid = ledger.store().job_run_get(ledger_id).ok().flatten().map(|r| r.target_agent_uid).unwrap_or_default();
-            ledger.follow_message_delivery(ledger_id, &target_uid, block_id, now_ms());
+            ledger.follow_message_delivery(ledger_id, &target_uid, block_id, row.started_at);
             return;
         }
     }

@@ -977,7 +977,16 @@ fn sync_patched_drone_row(
     if edited.action_kind != crate::backend::jobs::definition::action_kind::DRONE {
         return None;
     }
-    let Err(e) = super::drone_triggers::sync_row_to_drone(state, edited) else { return None };
+    let Err(e) = super::drone_triggers::sync_row_to_drone(state, edited) else {
+        // An explicit Schedule edit sets the trigger's operational state; normalize keeps the stored state for
+        // ordinary drone saves, so write the requested enabled/paused state here as well.
+        if let Some(drone_id) = edited.action.get("drone_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            if let Err(e) = state.id_store.drone_set_trigger_enabled(drone_id, &edited.id, edited.enabled, &edited.paused_reason) {
+                tracing::warn!(id = %id, error = %e, "schedule edit: couldn't sync the trigger's enabled state");
+            }
+        }
+        return None;
+    };
     if let Err(rb) = store.cron_update_definition(original) {
         tracing::error!(id = %id, error = %rb, "schedule edit: rollback failed after the drone refused the edit");
     }
