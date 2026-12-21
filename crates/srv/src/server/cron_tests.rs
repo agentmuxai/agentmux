@@ -167,15 +167,40 @@ async fn run_now_is_for_the_owner_or_the_operator_and_shows_in_history() {
     let (status, v) = send(&state, Method::POST, Some(&owner), &uri, Some(json!({}))).await;
     assert_eq!((status, v["outcome"].as_str()), (StatusCode::OK, Some("delivered")), "{v}");
     // While the first runs, the default overlap policy (skip) refuses another: reopen the row to simulate a run still
-    // going (a one-step Message drone normally finishes as soon as the message is delivered).
+    // going (a one-step Message drone normally finishes as soon as the message is delivered). Wait for its background
+    // drain to finish the row first, so it cannot end the row again after the test sets it running.
     let first = v["run_id"].as_str().unwrap().to_string();
-    state
+    let mut ended = false;
+    for _ in 0..600 {
+        let row = state
+            .identity_store
+            .conn()
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT state = 'finished' FROM db_job_runs WHERE id = ?1",
+                rusqlite::params![&first],
+                |r| r.get::<_, bool>(0),
+            )
+            .unwrap_or(false);
+        if row {
+            ended = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(ended, "the first run did not finish in time");
+    let reopened = state
         .identity_store
         .conn()
         .lock()
         .unwrap()
-        .execute("UPDATE db_job_runs SET state = 'running', ended_at_ms = NULL WHERE id = ?1", rusqlite::params![&first])
+        .execute(
+            "UPDATE db_job_runs SET state = 'running', ended_at_ms = NULL WHERE id = ?1 AND state = 'finished'",
+            rusqlite::params![&first],
+        )
         .unwrap();
+    assert_eq!(reopened, 1, "the first run ended before the test made it busy");
     let (_, busy) = send(&state, Method::POST, Some(&owner), &uri, Some(json!({}))).await;
     assert_eq!(busy["outcome"], "failed", "{busy}");
     state.cron_scheduler.runs().unwrap().turn_finished(&first, crate::backend::storage::job_runs::infra::OK, None, "");
