@@ -702,6 +702,21 @@ describe("layoutStack", () => {
             expect(last.treeState.rootNode).toBeUndefined();
         });
 
+        it("does not hide the floating window when the reducer throws and the pane stays", async () => {
+            hideThisFloater.mockClear();
+            const model = createLayoutModel();
+            const nodeId = insertRootBlock(model, "d1");
+            model.onNodeDelete = vi.fn().mockResolvedValue(undefined);
+            const reduce = model.treeReducer.bind(model);
+            model.treeReducer = ((action: { type: unknown }) => {
+                if (action.type === LayoutTreeActionType.DeleteNode) throw new Error("reducer failed");
+                return reduce(action as never);
+            }) as typeof model.treeReducer;
+            await expect(closeNode(model, nodeId)).rejects.toThrow("reducer failed");
+            expect(model.treeState.rootNode).toBeDefined();
+            expect(hideThisFloater).not.toHaveBeenCalled();
+        });
+
         it("a close that was kept can be tried again", async () => {
             const model = createLayoutModel();
             const nodeId = insertRootBlock(model, "b1");

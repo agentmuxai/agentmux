@@ -230,8 +230,10 @@ async function closeNodeOnce(
         const now = findNode(model.treeState.rootNode, nodeId);
         if (!now?.data || effectiveStack(now.data).join("\n") !== approvedMembers) return;
     }
-    // The last pane of a floating window: the window is gone on the next frame, and everything below follows it.
-    if (model.treeState.rootNode?.id === nodeId) hideThisFloater();
+    // The last pane of a floating window: once it is out of the tree the window is hidden, in this same task (before the
+    // frame that would show it empty), and everything below follows. A reducer that throws with the pane still in the
+    // tree hides nothing: the pane stays, and so does its window.
+    const lastPane = model.treeState.rootNode?.id === nodeId;
     // The send and the caret move wait for the paint.
     const hold = <T,>(fn: () => T): T => (opts?.paintFirst ? deferToAfterPaint(fn) : fn());
     if (nodeId === model.magnifiedNodeId) {
@@ -259,6 +261,7 @@ async function closeNodeOnce(
         console.error(`[layout] a binding threw while pane ${nodeId.slice(0, 4)} left the tree; closing it in the backend anyway`, err);
     }
     trace.mark("reducer");
+    if (lastPane && !findNode(model.treeState.rootNode, nodeId)) hideThisFloater();
     afterFrame(() => trace.mark("gone"));
     // Drop any leaf reveal-gate bookkeeping keyed on this now-gone node id
     // — otherwise tab-reveal.ts's per-node Maps grow unboundedly over a
