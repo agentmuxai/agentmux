@@ -10,11 +10,14 @@ use super::dream_walk::Ctx;
 use crate::backend::memory::dream_model::DEFAULT_MODEL;
 use crate::backend::memory::dream_runners::{Kind, RunnerConfig};
 use crate::backend::memory::dream_trust::{Bar, Event, Trust};
-use crate::backend::storage::dreams::verdict;
+use crate::backend::storage::dreams::{verdict, OpCheck};
 use crate::backend::storage::store::Store;
 
 /// The checker model the five-proposal lab measured: it counts as having passed until a result says otherwise.
 const MEASURED_CHECKER: &str = super::dream_run::BEDROCK_CHECKER;
+
+/// How the second check words a refusal for an unreadable or unreachable checker (`dream_runner`).
+const CHECK_FAILED: &str = "check failed";
 
 /// The key a model's trust is kept under: (`harness` or `route`, the harness or route, the model).
 pub(crate) type Key = (&'static str, String, String);
@@ -67,15 +70,29 @@ pub(crate) fn checker_lab(store: &Store, route: &str, model: &str) -> bool {
     }
 }
 
-/// What the checks of a finished pass say of the model that proposed it: `None` when nothing was checked (no verdicts, so no
-/// agreement to count).
+/// Whether the checker (or a rule after it) ruled on an operation. An operation left unchecked, one the proposer flagged itself, and one
+/// refused because the check could not be read say nothing about the proposer.
+fn ruled_on(c: &OpCheck) -> bool {
+    match c.outcome.as_str() {
+        verdict::APPROVED => true,
+        verdict::REFUSED => c.by == verdict::BY_RULE || (c.by == verdict::BY_CHECKER && !c.why.starts_with(CHECK_FAILED)),
+        _ => false,
+    }
+}
+
+/// What the checks of a finished pass say of the model that proposed it: `None` when the checker ruled on no operation (an outage or
+/// an unreadable verdict is not a disagreement, so it counts for nothing).
 pub(crate) fn event_of(store: &Store, dream_id: &str) -> Option<Event> {
-    let checks = store.dream_checks(dream_id).ok().filter(|c| !c.is_empty())?;
-    let ops = store.dream_ops(dream_id).ok()?.len();
-    let agreed = checks.iter().filter(|c| c.outcome == verdict::APPROVED).count();
+    let checks = store.dream_checks(dream_id).ok()?;
+    let ruled: Vec<&OpCheck> = checks.iter().filter(|c| ruled_on(c)).collect();
+    if ruled.is_empty() {
+        return None;
+    }
+    let agreed = ruled.iter().filter(|c| c.outcome == verdict::APPROVED).count();
     // An operation the checker agreed that a rule then refused (an index entry removed, a file emptied).
-    let refused = checks.iter().filter(|c| c.outcome == verdict::REFUSED && c.by == verdict::BY_RULE).count();
-    Some(Event::Pass { ops: u32::try_from(ops).unwrap_or(u32::MAX), agreed: u32::try_from(agreed).unwrap_or(u32::MAX), refused: u32::try_from(refused).unwrap_or(u32::MAX) })
+    let refused = ruled.iter().filter(|c| c.outcome == verdict::REFUSED && c.by == verdict::BY_RULE).count();
+    let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+    Some(Event::Pass { ops: count(ruled.len()), agreed: count(agreed), refused: count(refused) })
 }
 
 /// Add a finished walked pass to the record of the proposer model that answered, when it was checked.

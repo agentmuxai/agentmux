@@ -100,3 +100,23 @@ fn a_checked_pass_counts_the_operations_proposed_the_ones_agreed_and_the_ones_a_
     .unwrap();
     assert_eq!(event_of(&s, "d1"), Some(Event::Pass { ops: 4, agreed: 2, refused: 1 }));
 }
+
+#[test]
+fn a_checker_outage_and_the_proposers_own_flags_say_nothing_of_the_proposer() {
+    let (_dir, s) = store();
+    s.dream_insert(&Dream::queued("d2", memory_kind::PERSONAL, "a", trigger::NIGHTLY, NOW)).unwrap();
+    s.dream_ops_insert("d2", &[op("o1", 0), op("o2", 1), op("o3", 2)]).unwrap();
+    s.dream_checks_insert(
+        "d2",
+        &[
+            OpCheck::unchecked("o1", "waits for a person"),
+            OpCheck::refused("o2", verdict::BY_CHECKER, "check failed: timed out", "[]", ""),
+            OpCheck::refused("o3", verdict::BY_FLAG, "flagged by the proposer", "[]", ""),
+        ],
+    )
+    .unwrap();
+    assert_eq!(event_of(&s, "d2"), None, "no operation was ruled on");
+    s.dream_ops_insert("d2", &[op("o4", 3)]).unwrap();
+    s.dream_checks_insert("d2", &[OpCheck::approved("o4", "[]", "m")]).unwrap();
+    assert_eq!(event_of(&s, "d2"), Some(Event::Pass { ops: 1, agreed: 1, refused: 0 }), "only the ruled operation counts");
+}
