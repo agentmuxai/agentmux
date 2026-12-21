@@ -59,7 +59,7 @@ describe("the Needs-you card's collision line", () => {
     it("says where the leader stood on the first of two messages under one id", () => {
         expect(line("dismissed")).toContain("Your leader dismissed the first one");
         cleanup();
-        expect(line("confirmed")).toContain("Your leader confirmed the first one");
+        expect(line("confirmed")).toContain("The first one was already confirmed");
         cleanup();
         expect(line("waiting")).toContain("had not answered the first one");
         cleanup();
