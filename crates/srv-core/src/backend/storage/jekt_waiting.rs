@@ -196,6 +196,17 @@ impl Store {
         )?)
     }
 
+    /// The messages recorded for the pane `block_id` that its lead has in hand or has answered (not those raised to the person), newest first:
+    /// the person's card is not drawn for them. At most 200.
+    pub fn jekt_waiting_in_block(&self, block_id: &str) -> Result<Vec<WaitingRow>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        ready(&conn)?;
+        let sql = format!("SELECT {COLUMNS} FROM db_jekt_waiting WHERE block_id = ?1 AND state != 'raised' ORDER BY arrived_at DESC, msg_id LIMIT 200");
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![block_id], read)?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     /// Every row for the message id `msg_id`, whoever it waits on and whatever its state.
     pub fn jekt_waiting_by_msg(&self, msg_id: &str) -> Result<Vec<WaitingRow>, StoreError> {
         let conn = self.conn.lock().unwrap();

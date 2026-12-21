@@ -35,6 +35,14 @@ describe("jektsAwaitingYou", () => {
         expect(jektsAwaitingYou([text(), waiting, user()], none, 0)).toEqual([]);
     });
 
+    it("leaves out a message that is in its leader's hands, and takes it back once srv stops naming it", () => {
+        const waiting = jekt();
+        const held = new Set([dismissalKey(waiting)]);
+        expect(jektsAwaitingYou([text(), waiting], none, 0, held)).toEqual([]);
+        expect(jektsAwaitingYou([text(), waiting], none, 0, new Set(["another"]))).toEqual([waiting]);
+        expect(jektsAwaitingYou([text(), waiting], none, 0, none)).toEqual([waiting]);
+    });
+
     it("keeps waiting through a turn the pane wrote itself, and ends on a Swarm broadcast copy", () => {
         const waiting = jekt();
         const turn = (over: object): DocumentNode => ({ ...user(), ...over }) as DocumentNode;

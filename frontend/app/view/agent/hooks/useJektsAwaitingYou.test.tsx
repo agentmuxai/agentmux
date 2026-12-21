@@ -18,6 +18,7 @@ vi.mock("@/app/store/block-atom-cache", () => ({ getBlockMetaKeyAtom: () => () =
 vi.mock("@/app/store/global", () => ({ MOS: { getMuxObjectAtom: () => () => ({ oid: "pane" }) } }));
 
 import type { DocumentNode, JektMessageNode } from "@/app/agent-model/node-types";
+import { __resetJektWaitState, noteJektWait } from "@/app/store/jekt-wait-state";
 import { __resetPaneRequests, paneRequests } from "@/app/store/pane-requests";
 import { PaneRequestDock } from "../pane-requests/PaneRequestDock";
 import { useJektsAwaitingYou } from "./useJektsAwaitingYou";
@@ -49,6 +50,7 @@ afterEach(() => {
     ended.mockClear();
     synced.mockClear();
     flag.on = false;
+    __resetJektWaitState();
 });
 
 /** One mount of the hook for pane `blockId` over a document the test edits. */
@@ -81,6 +83,22 @@ describe("useJektsAwaitingYou", () => {
         // ...and cleared when it ends.
         expect(synced).toHaveBeenCalledTimes(2);
         expect(synced).toHaveBeenLastCalledWith("p1", false);
+    });
+
+    it("draws no card for a message in its leader's hands, and draws it after a Raise", () => {
+        const waiting = jekt();
+        const person = () => paneRequests.of("p10").filter((r) => r.source === "jekt-needs-you");
+        noteJektWait({ block_id: "p10", led: [waiting.msgId], waiting: 1, lead: "AgentY" });
+        mount("p10", () => [waiting]);
+        expect(person()).toEqual([]);
+        expect(started).not.toHaveBeenCalled();
+        // The lead answered it: still not the person's.
+        noteJektWait({ block_id: "p10", led: [waiting.msgId], waiting: 0, lead: "" });
+        expect(person()).toEqual([]);
+        // Raised: srv stops naming it, and the person's card comes.
+        noteJektWait({ block_id: "p10", led: [], waiting: 0, lead: "" });
+        expect(person()).toHaveLength(1);
+        expect(started).toHaveBeenCalledTimes(1);
     });
 
     it("clears a flag a closed window left behind when it mounts with nothing waiting", () => {

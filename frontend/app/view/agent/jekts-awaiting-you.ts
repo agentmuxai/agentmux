@@ -30,6 +30,8 @@ export function needsConfirmation(node: DocumentNode): node is JektMessageNode {
     );
 }
 
+const NO_MESSAGES: ReadonlySet<string> = new Set<string>();
+
 /** The key a dismissal is remembered by: the message id the sender's marker carries, else the node's. */
 export const dismissalKey = (node: JektMessageNode): string => node.msgId || node.id;
 
@@ -43,18 +45,20 @@ const isFromPerson = (node: DocumentNode): boolean =>
 /**
  * The jekts waiting on the person, oldest first: those after the person's last message in `nodes`, delivered since
  * `since`, not dismissed. Reads from the end and stops at the person's message, so a long transcript costs the
- * length of its tail.
+ * length of its tail. A message in `held` is in its agent's lead's hands (waiting for it, or answered by it): the person's card
+ * is drawn for it only after a Raise, when srv stops naming it.
  */
 export function jektsAwaitingYou(
     nodes: readonly DocumentNode[],
     dismissed: ReadonlySet<string>,
-    since: number
+    since: number,
+    held: ReadonlySet<string> = NO_MESSAGES
 ): JektMessageNode[] {
     const out: JektMessageNode[] = [];
     for (let i = nodes.length - 1; i >= 0; i--) {
         const node = nodes[i];
         if (isFromPerson(node)) break;
-        if (needsConfirmation(node) && deliveredAt(node) >= since && !dismissed.has(dismissalKey(node))) out.push(node);
+        if (needsConfirmation(node) && deliveredAt(node) >= since && !dismissed.has(dismissalKey(node)) && !held.has(dismissalKey(node))) out.push(node);
     }
     return out.reverse();
 }

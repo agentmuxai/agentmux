@@ -756,6 +756,15 @@
     }
   },
   {
+    "event": "jekt:waiting",
+    "payloadTs": {
+      "imports": [
+        "JektWaitView"
+      ],
+      "name": "JektWaitView"
+    }
+  },
+  {
     "event": "jektheld",
     "payloadTs": {
       "imports": [
