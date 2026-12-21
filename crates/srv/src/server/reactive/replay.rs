@@ -72,6 +72,13 @@ impl Seen {
         (format!("~{}", key.0), key.1.clone(), key.2.clone())
     }
 
+    /// The record of a delivery whose sender proved who it was, for as long as a sender holds a message: a copy signed afresh after the
+    /// signature's window is that message. Apart from [`Self::long_key`], which an unproven delivery makes too: a copy nobody could prove
+    /// never decides what a proven message is.
+    fn proven_key(key: &Key) -> Key {
+        (format!("^{}", key.0), key.1.clone(), key.2.clone())
+    }
+
     /// Came over the network, where a sender's own hold or resend can bring a message again long after it was delivered.
     fn networked(req: &InjectionRequest) -> bool {
         matches!(req.delivery_tier.as_deref(), Some("lan" | "wan"))
@@ -130,6 +137,15 @@ impl Seen {
             tracing::warn!(source = %key.0, target = %key.1, msgid = %key.2, "signed jekt already delivered here; counted as failed");
             return Some(Claim { key, first: false, long: None, redelivery: false });
         }
+        // A sender that never heard how the first copy ended sends it again, signed afresh, for as long as it holds it: past the
+        // signature's window that copy is no replay of a signature, but it is still the message delivered here before.
+        if Self::networked(req) {
+            let proven = Self::proven_key(&key);
+            if self.entries.get(&proven).is_some_and(|e| e.taken && e.until > now) || self.delivered_before_restart(&proven, now) {
+                tracing::info!(source = %key.0, target = %key.1, msgid = %key.2, "a signed copy of a message delivered here before: not delivered again");
+                return Some(Claim { key, first: false, long: None, redelivery: true });
+            }
+        }
         if self.entries.len() >= MAX_ENTRIES {
             self.entries.retain(|_, e| e.until > now);
             if self.entries.len() >= MAX_ENTRIES {
@@ -178,8 +194,16 @@ impl Seen {
         let Some(entry) = self.entries.get_mut(&claim.key) else { return };
         entry.taken = true;
         let until = if claim.key.0.starts_with('~') { now + DELIVERED_MEMORY_SECS } else { entry.until };
+        // A signed network message is also kept as a proven delivery, in this process's memory too, so a copy that comes after the
+        // signature's window is known as that message.
+        let proven = claim.long.as_ref().map(|_| Self::proven_key(&claim.key));
+        if let Some(proven) = &proven {
+            if self.entries.len() < MAX_ENTRIES {
+                self.entries.insert(proven.clone(), Entry { until: now + DELIVERED_MEMORY_SECS, taken: true });
+            }
+        }
         if let Some(store) = &self.store {
-            let kept = [Some((&claim.key, until)), claim.long.as_ref().map(|long| (long, now + DELIVERED_MEMORY_SECS))];
+            let kept = [Some((&claim.key, until)), claim.long.as_ref().map(|long| (long, now + DELIVERED_MEMORY_SECS)), proven.as_ref().map(|p| (p, now + DELIVERED_MEMORY_SECS))];
             for (key, until) in kept.into_iter().flatten() {
                 if let Err(e) = store.jekt_seen_record(&key.0, &key.1, &key.2, until, now) {
                     tracing::warn!(error = %e, "could not keep the delivered jekt in the store");

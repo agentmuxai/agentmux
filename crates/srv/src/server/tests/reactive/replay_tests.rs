@@ -432,6 +432,70 @@ fn a_signed_message_delivered_over_the_network_also_makes_its_late_unsigned_copy
     assert!(seen.reserve(&mut late, 1_000 + WINDOW_SECS + 1).unwrap().redelivery);
 }
 
+/// A LAN message from `source` signed afresh, as a sender's resend is.
+fn lan_signed(source: &str, target: &str, msgid: &str) -> InjectionRequest {
+    InjectionRequest { sig_verified: None, lan_verified: Some(true), delivery_tier: Some("lan".to_string()), ..signed(source, target, msgid) }
+}
+
+/// A sender that did not hear how a message ended sends it again, signed afresh, until its hold ends: the copy that comes after the
+/// signature's window, and after a restart, is the message delivered before, and is not delivered again (not as verified, and not as
+/// a failure, which is how a copy of the same signature reads).
+#[test]
+fn a_signed_copy_after_the_signature_window_is_the_message_delivered_before() {
+    for tier in ["lan", "wan"] {
+        let store = store();
+        let first = InjectionRequest { delivery_tier: Some(tier.to_string()), ..lan_signed("sevi", "opaz", "m-1") };
+        let mut seen = delivered_then_restart(&store, first, 1_000);
+        let hours = 1_000 + 3 * 60 * 60;
+        let mut copy = InjectionRequest { delivery_tier: Some(tier.to_string()), ..lan_signed("Sevi", "Opaz", "m-1") };
+        assert!(seen.reserve(&mut copy, hours).is_some_and(|c| c.redelivery), "{tier}");
+        assert_eq!(copy.lan_verified, Some(true), "the proof it came with is not changed: it is dropped, not delivered as a failure");
+        // The same sender's next message is another message.
+        let mut next = InjectionRequest { delivery_tier: Some(tier.to_string()), ..lan_signed("sevi", "opaz", "m-2") };
+        assert!(seen.reserve(&mut next, hours).is_some_and(|c| c.first && !c.redelivery), "{tier}");
+        // Past what a sender holds it, a copy is a new message.
+        let mut old = InjectionRequest { delivery_tier: Some(tier.to_string()), ..lan_signed("sevi", "opaz", "m-1") };
+        assert!(seen.reserve(&mut old, 1_000 + agentmux_common::jekt_windows::DELIVERED_MEMORY_SECS + 1).is_some_and(|c| c.first), "{tier}");
+    }
+}
+
+/// The same within the one process, with no restart between.
+#[test]
+fn a_signed_copy_after_the_window_is_dropped_in_the_same_process_too() {
+    let mut seen = Seen::default();
+    let claim = seen.reserve(&mut lan_signed("sevi", "opaz", "m-1"), 1_000).unwrap();
+    seen.taken_at(&claim, 1_000);
+    let mut copy = lan_signed("sevi", "opaz", "m-1");
+    // Within the window the same signature is a replay and fails, as before.
+    assert!(!seen.reserve(&mut copy, 1_100).unwrap().first);
+    assert_eq!(copy.lan_verified, Some(false));
+    // After it, a fresh signature is the message again: dropped, as one proof it carries.
+    let mut later = lan_signed("sevi", "opaz", "m-1");
+    let late = seen.reserve(&mut later, 1_000 + WINDOW_SECS + 1);
+    assert!(late.is_some_and(|c| c.redelivery));
+    assert_eq!(later.lan_verified, Some(true));
+}
+
+/// A copy nobody could prove, delivered under an id, does not make the real signed message a copy of it.
+#[test]
+fn an_unproven_delivery_never_makes_a_later_signed_message_a_copy() {
+    let store = store();
+    let mut seen = delivered_then_restart(&store, unproven("sevi", "opaz", "m-1", "lan"), 1_000);
+    let mut real = lan_signed("sevi", "opaz", "m-1");
+    let claim = seen.reserve(&mut real, 1_000 + WINDOW_SECS + 1).unwrap();
+    assert!(claim.first && !claim.redelivery);
+    assert_eq!(real.lan_verified, Some(true));
+}
+
+/// A host message (an agent of this computer) is never kept for as long: only a network message is.
+#[test]
+fn a_signed_host_message_is_not_dropped_for_its_id_after_the_window() {
+    let store = store();
+    let mut seen = delivered_then_restart(&store, signed("agentx", "agenty", "m-1"), 1_000);
+    let mut again = signed("agentx", "agenty", "m-1");
+    assert!(seen.reserve(&mut again, 1_000 + WINDOW_SECS + 1).unwrap().first);
+}
+
 #[test]
 fn a_copy_nobody_could_prove_never_changes_what_a_proven_message_is() {
     // A forged copy delivered under the same id leaves the real, signed message as it is: the two are kept apart.
