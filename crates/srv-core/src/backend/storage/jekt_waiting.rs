@@ -28,11 +28,12 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_jekt_waiting (
         asks_credential INTEGER NOT NULL DEFAULT 0,
         origin     TEXT NOT NULL DEFAULT '',
         digest     TEXT NOT NULL DEFAULT '',
+        seen_at    INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (target, msg_id)
     );";
 
 /// The table, created if there is none, and brought up to date if an older build made it: a column added later is added here (the
-/// table ships on installs from before `origin` and `digest`).
+/// table ships on installs from before `origin`, `digest` and `seen_at`).
 fn ready(conn: &rusqlite::Connection) -> Result<(), StoreError> {
     conn.execute_batch(SCHEMA)?;
     let has = |column: &str| -> Result<bool, StoreError> {
@@ -42,6 +43,9 @@ fn ready(conn: &rusqlite::Connection) -> Result<(), StoreError> {
         if !has(column)? {
             conn.execute_batch(&format!("ALTER TABLE db_jekt_waiting ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"))?;
         }
+    }
+    if !has("seen_at")? {
+        conn.execute_batch("ALTER TABLE db_jekt_waiting ADD COLUMN seen_at INTEGER NOT NULL DEFAULT 0")?;
     }
     Ok(())
 }
@@ -185,11 +189,12 @@ impl Store {
         Ok(conn.query_row(&sql, params![target.to_lowercase(), msg_id], read).ok())
     }
 
-    /// The messages of the pane `block_id` that were passed to the person at or after `since`, newest first. At most 50.
+    /// The messages of the pane `block_id` that were passed to the person at or after `since` and that they have not yet put away, newest
+    /// first. At most 50.
     pub fn jekt_waiting_raised_in_block(&self, block_id: &str, since: i64) -> Result<Vec<WaitingRow>, StoreError> {
         let conn = self.conn.lock().unwrap();
         ready(&conn)?;
-        let sql = format!("SELECT {COLUMNS} FROM db_jekt_waiting WHERE block_id = ?1 AND state = 'raised' AND decided_at >= ?2 ORDER BY decided_at DESC, msg_id LIMIT 50");
+        let sql = format!("SELECT {COLUMNS} FROM db_jekt_waiting WHERE block_id = ?1 AND state = 'raised' AND seen_at = 0 AND decided_at >= ?2 ORDER BY decided_at DESC, msg_id LIMIT 50");
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params![block_id, since], read)?.collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
@@ -199,9 +204,24 @@ impl Store {
     pub fn jekt_waiting_open_blocks(&self, since: i64) -> Result<Vec<String>, StoreError> {
         let conn = self.conn.lock().unwrap();
         ready(&conn)?;
-        let mut stmt = conn.prepare("SELECT DISTINCT block_id FROM db_jekt_waiting WHERE block_id != '' AND (state = 'waiting' OR (state = 'raised' AND decided_at >= ?1))")?;
+        let mut stmt = conn.prepare("SELECT DISTINCT block_id FROM db_jekt_waiting WHERE block_id != '' AND (state = 'waiting' OR (state = 'raised' AND seen_at = 0 AND decided_at >= ?1))")?;
         let blocks = stmt.query_map(params![since], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
         Ok(blocks)
+    }
+
+    /// The person put away the card of these messages of the pane `block_id` (Dismiss): they are no longer named as passed to them, so a
+    /// window that opens later, or reloads, does not draw the card again. Only a row that was raised, and only in that pane. How many rows.
+    pub fn jekt_waiting_seen(&self, block_id: &str, msg_ids: &[String], now: i64) -> Result<usize, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        ready(&conn)?;
+        let mut changed = 0;
+        for msg_id in msg_ids {
+            changed += conn.execute(
+                "UPDATE db_jekt_waiting SET seen_at = ?3 WHERE block_id = ?1 AND msg_id = ?2 AND state = 'raised' AND seen_at = 0",
+                params![block_id, msg_id, now],
+            )?;
+        }
+        Ok(changed)
     }
 
     /// Two different messages came under one id for `target`: the row is passed to the person, whatever it was. `true` when it was not
@@ -367,6 +387,26 @@ mod tests {
         assert!(s.jekt_waiting_add(&with, 1_000).unwrap());
         let row = s.jekt_waiting_get("beeb", "m-1").unwrap().unwrap();
         assert_eq!((row.origin.as_str(), row.digest.as_str()), ("area54~1", "d"));
+    }
+
+    #[test]
+    fn a_message_the_person_put_away_is_no_longer_named_as_passed_to_them() {
+        let s = store();
+        add(&s, "m-1", 10);
+        add(&s, "m-2", 11);
+        add(&s, "m-3", 12);
+        assert!(s.jekt_waiting_decide("beeb", "m-1", WaitState::Raised, "timer", 20).unwrap());
+        assert!(s.jekt_waiting_decide("beeb", "m-2", WaitState::Raised, "agenty", 21).unwrap());
+        assert_eq!(s.jekt_waiting_raised_in_block("block-1", 0).unwrap().len(), 2);
+        // m-3 still waits for its lead: putting it away changes nothing, nor does another pane's id.
+        let ids = vec!["m-1".to_string(), "m-3".to_string()];
+        assert_eq!(s.jekt_waiting_seen("block-1", &ids, 30).unwrap(), 1);
+        assert_eq!(s.jekt_waiting_seen("block-2", &ids, 30).unwrap(), 0);
+        assert_eq!(s.jekt_waiting_seen("block-1", &ids, 31).unwrap(), 0, "put away once");
+        let left: Vec<_> = s.jekt_waiting_raised_in_block("block-1", 0).unwrap().into_iter().map(|r| r.msg_id).collect();
+        assert_eq!(left, vec!["m-2".to_string()]);
+        assert_eq!(s.jekt_waiting_get("beeb", "m-3").unwrap().unwrap().state, WaitState::Waiting);
+        assert_eq!(s.jekt_waiting_open_blocks(0).unwrap(), vec!["block-1".to_string()], "m-2 and m-3 still keep the pane open");
     }
 
     #[test]

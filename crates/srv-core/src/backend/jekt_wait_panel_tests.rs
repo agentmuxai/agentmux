@@ -87,3 +87,37 @@ fn the_panes_with_something_open_are_the_ones_announced_at_start() {
     assert_eq!(open, vec!["block-1".to_string(), "block-2".to_string()]);
     assert_eq!(s.jekt_waiting_open_blocks(1_000).unwrap(), vec!["block-1".to_string()], "a raised one from before `since` is history");
 }
+
+/// What the person put away stays away: the view no longer names it, in this window or one that opens later, and the pane with nothing
+/// else open is no longer in the snapshot.
+#[test]
+fn a_message_the_person_put_away_is_not_named_again() {
+    let s = store();
+    let now = agentmux_common::time::now_secs() as i64;
+    add(&s, "m1", "block-1", now - 100);
+    add(&s, "m2", "block-2", now - 100);
+    assert!(s.jekt_waiting_decide("beeb", "m1", WaitState::Raised, "timer", now - 50).unwrap());
+    assert!(s.jekt_waiting_decide("beeb", "m2", WaitState::Raised, "timer", now - 50).unwrap());
+    assert_eq!(view(&s, "block-1").raised, vec!["m1".to_string()]);
+    seen(&s, "block-1", &["m1".to_string(), "m2".to_string()]);
+    assert!(view(&s, "block-1").raised.is_empty());
+    assert_eq!(view(&s, "block-2").raised, vec!["m2".to_string()], "another pane's message is not put away by this pane's call");
+    let open: Vec<_> = snapshot(&s, "").into_iter().map(|v| v.block_id).collect();
+    assert_eq!(open, vec!["block-2".to_string()]);
+}
+
+/// A window that opens after srv has been running a while asks how the panes stand: every pane with something open, or one pane.
+#[test]
+fn the_snapshot_names_every_open_pane_or_the_one_asked_for() {
+    let s = store();
+    let now = agentmux_common::time::now_secs() as i64;
+    add(&s, "m1", "block-1", now - 10);
+    add(&s, "m2", "block-2", now - 10);
+    let mut all: Vec<_> = snapshot(&s, "").into_iter().map(|v| (v.block_id, v.waiting)).collect();
+    all.sort();
+    assert_eq!(all, vec![("block-1".to_string(), 1), ("block-2".to_string(), 1)]);
+    let one = snapshot(&s, "block-1");
+    assert_eq!(one.len(), 1);
+    assert_eq!(one[0].block_id, "block-1");
+    assert_eq!(snapshot(&s, "block-9")[0].waiting, 0, "a pane with nothing open has an empty view");
+}

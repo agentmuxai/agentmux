@@ -15,7 +15,7 @@ import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { DocumentNode, JektMessageNode } from "@/app/agent-model/node-types";
 import { META_AWAITING_CONFIRM } from "@/app/store/agent-status";
 import { getBlockMetaKeyAtom } from "@/app/store/block-atom-cache";
-import { ledByLeader, raisedToPerson } from "@/app/store/jekt-wait-state";
+import { ledByLeader, putAwayRaised, raisedToPerson } from "@/app/store/jekt-wait-state";
 import { paneRequests, type PaneRequestHandle } from "@/app/store/pane-requests";
 import { JektNeedsYouCard } from "../components/JektNeedsYouCard";
 import { syncAwaitingConfirm } from "./awaiting-user";
@@ -81,10 +81,7 @@ export function useJektsAwaitingYou(opts: UseJektsAwaitingYouOptions): void {
                     jekt: newest,
                     earlier: list.length - 1,
                     onShow: (nodeId: string) => jumpers.get(blockId)?.(nodeId),
-                    onDismiss: () => {
-                        for (const n of list) dismissed.add(dismissalKey(n));
-                        bumpDismissed((v) => v + 1);
-                    },
+                    onDismiss: () => dismissAwaiting(blockId, list),
                 },
                 text: `A sensitive message from ${newest.from} needs you`,
                 summary: `${newest.from}: sensitive message`,
@@ -110,4 +107,6 @@ export function dismissAwaiting(blockId: string, waiting: readonly JektMessageNo
     dismissals.set(blockId, dismissed);
     for (const n of waiting) dismissed.add(dismissalKey(n));
     bumpDismissed((v) => v + 1);
+    // One srv passed to the person stays put away after a reload: srv stops naming it.
+    putAwayRaised(blockId, waiting.map(dismissalKey));
 }
