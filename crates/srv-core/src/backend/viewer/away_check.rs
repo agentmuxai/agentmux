@@ -8,9 +8,7 @@
 //! browser's key thumbprint, and show it; the person looks at the two screens and says whether they match. If the cloud gave either
 //! end a different key, the codes differ.
 //!
-//! The code is 24 digits (about 80 bits), shown in six groups of four. It has to be that long: a party that can change both keys can
-//! look for a pair of keys of its own that make the two codes agree, and that search costs about the square root of the number of
-//! codes, so a code of ten digits is found in seconds and one of 24 digits is not found in the time a pairing code lives.
+//! The code is 24 digits, shown in six groups of four: the last 24 digits of the first 16 bytes of a SHA-256 over the inputs above.
 
 use super::away_proof::push_part;
 use sha2::{Digest, Sha256};
