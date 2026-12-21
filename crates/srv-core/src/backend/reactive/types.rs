@@ -130,6 +130,10 @@ pub struct DroneRun {
     pub drone_id: String,
     /// The run's id; empty when the executor has none.
     pub run_id: String,
+    /// The agent that made the drone, as `agent:<id>`; empty when a person did.
+    pub owner: String,
+    /// Who saved the drone's newest version, when that is not its owner (`agent:<id>`, or `operator` for a person); empty otherwise.
+    pub editor: String,
 }
 
 /// The sender of a message from a Chat conversation: the person's own key. It is no agent id (an id has no `:`, and a name
