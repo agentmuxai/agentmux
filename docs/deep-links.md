@@ -77,6 +77,7 @@ Agents: yes. Surfaces: desktop, web.
 |---|---|
 | `agentmux://factory` | Factory |
 | `agentmux://factory/board/<board: slug>` | Board |
+| `agentmux://factory/new` | New factory |
 
 ## Swarm (`swarm`)
 

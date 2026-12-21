@@ -217,6 +217,14 @@ const VIEWS: &[View] = &[
                 anchor: None,
                 params: &[],
             },
+            Place {
+                id: "new",
+                label_key: Some("deeplinks.places.factory.new"),
+                segments: &[Segment::Lit("new")],
+                sections: false,
+                anchor: None,
+                params: &[],
+            },
         ],
     },
     View {
