@@ -551,8 +551,18 @@
 // `.agent-document` (absolutely positioned to fill, same contract as
 // `.agent-document-scroll-region`).
 .agent-history-view {
+    // Same mark as the live pane: above the message card, which covers a shadow on the row itself.
     .agent-document-row.agent-jump-target {
-        box-shadow: inset 0 0 0 2px var(--warning-color);
+        position: relative;
+
+        &::after {
+            content: "";
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            box-shadow: inset 0 0 0 2px var(--warning-color);
+            z-index: 1;
+        }
     }
 
     display: flex;
