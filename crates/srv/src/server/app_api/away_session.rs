@@ -430,6 +430,9 @@ mod tests {
         raw: Vec<String>,
         /// The computer's public key, as the browser holds it for the pairing.
         computer_key: [u8; 65],
+        /// What a person's confirmation at pairing writes into: the computer's store, and the pairing.
+        state: AppState,
+        pairing: String,
     }
 
     fn start(w: &World, timing: SessionTiming) -> Run {
@@ -442,7 +445,7 @@ mod tests {
         let (outgoing, from) = mpsc::channel(room);
         let (state, held) = (w.state.clone(), Held { keys: w.held.keys.clone(), who: w.held.who.clone(), computer: w.held.computer.clone() });
         let task = tokio::spawn(async move { run_session(&state, AwayLink { incoming, outgoing }, &held, timing).await });
-        Run { to, from, task, ch: None, raw: Vec::new(), computer_key: *w.computer.public() }
+        Run { to, from, task, ch: None, raw: Vec::new(), computer_key: *w.computer.public(), state: w.state.clone(), pairing: w.pairing.clone() }
     }
 
     impl Run {
@@ -532,8 +535,15 @@ mod tests {
         serde_json::json!({ "t": "sealed", "c": b64(&frame) }).to_string()
     }
 
-    /// hello, challenge, proof for `agent`, signed by `signer`; ends with what the computer answers after the proof.
+    /// hello, challenge, proof for `agent`, signed by `signer`; ends with what the computer answers after the proof. The person has
+    /// confirmed the pairing for `key` first, as the check code step does.
     async fn go_agent(run: &mut Run, key: &Key, signer: &Key, grant: String, agent: &str) -> serde_json::Value {
+        run.state.mstore.away_confirm(&run.pairing, &key.thumbprint(), 1).unwrap();
+        go_unconfirmed(run, key, signer, grant, agent).await
+    }
+
+    /// The same without anyone having confirmed the pairing.
+    async fn go_unconfirmed(run: &mut Run, key: &Key, signer: &Key, grant: String, agent: &str) -> serde_json::Value {
         let eph = BrowserEphemeral::new();
         let browser_epk = *eph.public();
         run.say(hello(key, &grant, &eph)).await;
@@ -786,6 +796,29 @@ mod tests {
         let eph = BrowserEphemeral::new();
         run.say(serde_json::json!({ "t": "hello", "grant": grant, "jwk": browser.jwk(), "epk": b64(eph.public()), "agent": w.agent })).await;
         assert_eq!(run.hear().await, serde_json::json!({ "t": "end", "reason": "refused" }));
+    }
+
+    #[tokio::test]
+    async fn a_pairing_the_person_has_not_confirmed_for_this_browsers_key_lets_nobody_in() {
+        let w = world();
+        let browser = Key::new();
+        let other = Key::new();
+        let jkt = browser.thumbprint();
+        // Not confirmed at all: refused after the proof, with no place taken, and the grant is not spent.
+        let mut run = start(&w, quick());
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(1), &jkt, 120);
+        assert_eq!(go_unconfirmed(&mut run, &browser, &browser, grant, &w.agent).await, serde_json::json!({ "t": "end", "reason": "refused" }));
+        assert_eq!(w.state.viewer.open_feeds(), 0);
+        // Confirmed for another browser's key: this one, with a real grant of the same pairing, is still refused.
+        assert!(w.state.mstore.away_confirm(&w.pairing, &other.thumbprint(), 2).unwrap());
+        let mut run = start(&w, quick());
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(1), &jkt, 120);
+        assert_eq!(go_unconfirmed(&mut run, &browser, &browser, grant, &w.agent).await, serde_json::json!({ "t": "end", "reason": "refused" }));
+        assert_eq!(w.state.viewer.open_feeds(), 0);
+        // The browser the person confirmed is let in.
+        let mut run = start(&w, quick());
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(2), &other.thumbprint(), 120);
+        assert_eq!(go_unconfirmed(&mut run, &other, &other, grant, &w.agent).await["t"], "ready");
     }
 
     #[tokio::test]

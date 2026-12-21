@@ -87,6 +87,7 @@ pub const ALWAYS: &[&str] = &[
     "auth.openpane",
     "auth.start",
     "auth.submitcallback",
+    "away.confirm",
     "away.offer",
     "away.revoke",
     "browser.signin_fill",

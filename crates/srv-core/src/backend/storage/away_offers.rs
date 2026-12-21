@@ -50,6 +50,33 @@ impl Store {
         Ok(n > 0)
     }
 
+    /// The person compared the check codes and says they match: this pairing is for the browser key `jkt`. Only for an offer this
+    /// computer made and the person has not disconnected, and only once: a pairing already confirmed for another key stays as it was.
+    /// Returns whether the pairing is confirmed for this key.
+    pub fn away_confirm(&self, pairing_id: &str, jkt: &str, confirmed_ms: i64) -> Result<bool, StoreError> {
+        if !self.away_offer_live(pairing_id)? {
+            return Ok(false);
+        }
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO db_away_confirmed (pairing_id, jkt, confirmed_ms) VALUES (?1, ?2, ?3)",
+            params![pairing_id, jkt, confirmed_ms],
+        )?;
+        let stored: String = conn.query_row("SELECT jkt FROM db_away_confirmed WHERE pairing_id = ?1", params![pairing_id], |row| row.get(0))?;
+        Ok(stored == jkt)
+    }
+
+    /// The browser key this pairing was confirmed for, if the person confirmed one.
+    pub fn away_confirmed_jkt(&self, pairing_id: &str) -> Result<Option<String>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT jkt FROM db_away_confirmed WHERE pairing_id = ?1")?;
+        let mut rows = stmt.query(params![pairing_id])?;
+        Ok(match rows.next()? {
+            Some(row) => Some(row.get(0)?),
+            None => None,
+        })
+    }
+
     /// Whether a browser may be let in on this pairing: this computer made the offer and the person has not disconnected it.
     pub fn away_offer_live(&self, pairing_id: &str) -> Result<bool, StoreError> {
         Ok(self.away_offer_known(pairing_id)? && !self.away_offer_ended(pairing_id)?)
@@ -68,6 +95,29 @@ mod tests {
         store.away_offer_insert(&mine, 1_000).unwrap();
         assert!(store.away_offer_known(&mine).unwrap());
         assert!(!store.away_offer_known(&"b".repeat(32)).unwrap());
+    }
+
+    #[test]
+    fn a_pairing_is_confirmed_once_for_one_key_and_only_while_it_is_live() {
+        let store = Store::open_in_memory().unwrap();
+        let id = "d".repeat(32);
+        // Not an offer made here: nothing is written.
+        assert!(!store.away_confirm(&id, "key-a", 1).unwrap());
+        assert_eq!(store.away_confirmed_jkt(&id).unwrap(), None);
+        store.away_offer_insert(&id, 1).unwrap();
+        assert_eq!(store.away_confirmed_jkt(&id).unwrap(), None);
+        assert!(store.away_confirm(&id, "key-a", 2).unwrap());
+        assert_eq!(store.away_confirmed_jkt(&id).unwrap().as_deref(), Some("key-a"));
+        // Again for the same key is fine; for another key it is refused and the first stays.
+        assert!(store.away_confirm(&id, "key-a", 3).unwrap());
+        assert!(!store.away_confirm(&id, "key-b", 4).unwrap());
+        assert_eq!(store.away_confirmed_jkt(&id).unwrap().as_deref(), Some("key-a"));
+        // A disconnected pairing is not confirmed again.
+        let ended = "e".repeat(32);
+        store.away_offer_insert(&ended, 1).unwrap();
+        store.away_offer_end(&ended, 2).unwrap();
+        assert!(!store.away_confirm(&ended, "key-a", 3).unwrap());
+        assert_eq!(store.away_confirmed_jkt(&ended).unwrap(), None);
     }
 
     #[test]
