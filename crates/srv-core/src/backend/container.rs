@@ -529,7 +529,7 @@ impl ContainerManager {
         // that has ever run. Recreate on drift; the per-agent named volume
         // carries session/project state across the swap.
         let existing = match existing {
-            Some(status) => match self.container_drift(container_name, image, spec).await {
+            Some(status) => match self.container_drift(container_name, image, spec, status == "running").await {
                 Some(reason) => {
                     tracing::info!(container = container_name, reason, "container spec drift detected — recreating");
                     let _ = self.stop(container_name, 10).await;
@@ -1108,7 +1108,7 @@ impl ContainerManager {
     /// recreate kills a live agent and loses its container-local state,
     /// which is worse than one more restart on stale state we couldn't
     /// even confirm).
-    async fn container_drift(&self, container_name: &str, image: &str, spec: &ContainerMountSpec) -> Option<&'static str> {
+    async fn container_drift(&self, container_name: &str, image: &str, spec: &ContainerMountSpec, running: bool) -> Option<&'static str> {
         let Ok(details) = self.inner.docker.inspect_container(container_name, None).await else {
             return None;
         };
@@ -1123,6 +1123,10 @@ impl ContainerManager {
         }
         if !agent_caps::drops_net_raw(&details) {
             return Some("NET_RAW not dropped");
+        }
+        // Only a container that is stopped: one that is running keeps its work, and is replaced when it is started again.
+        if !running && !agent_caps::keeps_no_new_privileges(&details) {
+            return Some("no-new-privileges not set");
         }
         None
     }
