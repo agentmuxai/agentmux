@@ -2209,6 +2209,61 @@
     }
   },
   {
+    "command": "away.offer",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::away::AwayOfferResult",
+    "responseName": "AwayOfferResult",
+    "responseTs": {
+      "imports": [
+        "AwayOfferResult"
+      ],
+      "name": "AwayOfferResult"
+    }
+  },
+  {
+    "command": "away.pairings",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::away::AwayPairingsResult",
+    "responseName": "AwayPairingsResult",
+    "responseTs": {
+      "imports": [
+        "AwayPairingsResult"
+      ],
+      "name": "AwayPairingsResult"
+    }
+  },
+  {
+    "command": "away.revoke",
+    "request": "agentmux_srv_core::backend::rpc_types::away::CommandAwayRevokeData",
+    "requestName": "CommandAwayRevokeData",
+    "requestTs": {
+      "imports": [
+        "CommandAwayRevokeData"
+      ],
+      "name": "CommandAwayRevokeData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
     "command": "backgroundtaskcompletion",
     "request": "agentmux_srv_core::backend::rpc_types::block::CommandBackgroundTaskCompletionData",
     "requestName": "CommandBackgroundTaskCompletionData",
