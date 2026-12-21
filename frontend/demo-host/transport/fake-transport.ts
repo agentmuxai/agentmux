@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { showDemoNotice } from "../banner";
 import { answerRpc, answerService, createStore, type DemoStore } from "./answer";
 import { createLog, type DemoLog } from "./log";
 
@@ -17,6 +18,10 @@ export function installDemoTransport(mode: Mode): DemoLog {
     globalThis.fetch = demoFetch;
     globalThis.WebSocket = DemoSocket as unknown as typeof WebSocket;
     return log;
+}
+
+function showNotice(text: string): void {
+    if (typeof document !== "undefined") showDemoNotice(text);
 }
 
 function textOf(value: unknown): string {
@@ -119,6 +124,7 @@ class DemoSocket {
             if (!command) return;
             const answered = answerRpc(command, active.mode, msg.message?.data, active.store);
             active.log.note("rpc", command, answered.answer);
+            if (answered.notice) showNotice(answered.notice);
             if (msg.message?.reqid) {
                 // Answer on the next microtask: the app registers its open request after it sends,
                 // so a synchronous answer would arrive before the request is in the table.
@@ -127,6 +133,7 @@ class DemoSocket {
             return;
         }
         // A frame that is not an RPC still has to be on the tape (blockinput, a route announce).
+        if (msg.wscommand === "blockinput") showNotice("This is a demo — nothing you type leaves the page.");
         if (msg.wscommand) active.log.note("ws", msg.wscommand, "empty");
         else if (msg.type) active.log.note("ws", msg.type, "empty");
     }
