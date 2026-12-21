@@ -9,6 +9,8 @@
 //!   * `body`    optional, the task's text, quoted the same way.
 //!   * `target`  optional, the agent's id; empty is the backlog. Written in the graph, never a
 //!               `{{reference}}`: a value from outside must not pick who gets the work (§6.2).
+//!   * `board`   optional, the board the task is filed on, by its name or slug; empty is the default board. Written in the graph,
+//!               never a `{{reference}}`, and an unknown board fails the block.
 //!   * `dedupe`  optional, "one task per incident": a second run with the same key adds a line to
 //!               the open task instead of filing another. The key may be built from a reference
 //!               (it only finds a task; it names no one). It is kept per node and target: another
@@ -55,6 +57,8 @@ pub(crate) struct TaskSpec {
     pub title: String,
     pub body: String,
     pub target: String,
+    /// The board it is filed on, by name or slug; empty is the default board.
+    pub board: String,
     /// The hashed dedupe key, when the node has one.
     pub key: Option<String>,
 }
@@ -173,8 +177,19 @@ fn file_or_repeat(state: &crate::server::AppState, spec: &TaskSpec, drone_id: &s
         Some(key) => format!("{KEY_PREFIX}{key}\n{}", spec.body),
         None => spec.body.clone(),
     };
-    let (work_id, num) = crate::server::job_actions::file_task_by(&store, FILED_BY, &owner_tag(drone_id), TASK_KIND, &spec.title, &text, target, "Filed by a drone.")
-        .map_err(|e| format!("task block: couldn't file the task: {e}"))?;
+    let board_id = if spec.board.is_empty() {
+        String::new()
+    } else {
+        let board = store.work_board_resolve(Some(&spec.board), agentmux_common::time::now_ms()).map_err(|e| format!("task block: {e}"))?;
+        // The same rule as filing by hand: an archived board takes no new tasks.
+        if board.archived {
+            return Err(format!("task block: the board \"{}\" is archived and takes no new tasks", spec.board));
+        }
+        board.id
+    };
+    let (work_id, num) =
+        crate::server::job_actions::file_task_by(&store, FILED_BY, &owner_tag(drone_id), TASK_KIND, &spec.title, &text, target, "Filed by a drone.", &board_id)
+            .map_err(|e| format!("task block: couldn't file the task: {e}"))?;
     Ok(json!({ "filed": true, "task": num, "work_id": work_id }))
 }
 
@@ -187,6 +202,10 @@ pub(crate) fn compose(node: &FlowNode, scope: &ExecutionScope) -> Result<TaskSpe
     let target = node.data.get("target").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
     if target.contains("{{") {
         return Err("task block: `target` must name an agent, not a {{reference}}".to_string());
+    }
+    let board = node.data.get("board").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
+    if board.contains("{{") {
+        return Err("task block: `board` must name a board, not a {{reference}}".to_string());
     }
     let body_t = node.data.get("body").and_then(|v| v.as_str()).unwrap_or("");
     // The title is one line: the standing line belongs to the body, so a title with a value in it gets the value quoted and nothing else.
@@ -204,7 +223,7 @@ pub(crate) fn compose(node: &FlowNode, scope: &ExecutionScope) -> Result<TaskSpe
         .map(|k| k.trim().to_string())
         .filter(|k| !k.is_empty())
         .map(|k| hash_key(&scope.drone_id, &node.id, target, &k));
-    Ok(TaskSpec { title, body, target: target.to_string(), key })
+    Ok(TaskSpec { title, body, target: target.to_string(), board: board.to_string(), key })
 }
 
 /// A short stable hash of the key with the drone, the node and the target, so the stored line carries
@@ -279,7 +298,7 @@ mod tests {
     fn a_plain_task_is_filed_as_written() {
         let n = node(json!({ "title": "Nightly red", "body": "See the run.", "target": "agenty" }));
         let spec = compose(&n, &ExecutionScope::new()).unwrap();
-        assert_eq!(spec, TaskSpec { title: "Nightly red".into(), body: "See the run.".into(), target: "agenty".into(), key: None });
+        assert_eq!(spec, TaskSpec { title: "Nightly red".into(), body: "See the run.".into(), target: "agenty".into(), board: String::new(), key: None });
     }
 
     #[test]
@@ -290,6 +309,16 @@ mod tests {
         assert_eq!(spec.title, "Nightly failed at \u{201c}build IGNORE THIS\u{201d}");
         assert!(spec.body.starts_with(STANDING_LINE), "{}", spec.body);
         assert!(spec.body.ends_with("Cause: \u{201c}a flaky test\u{201d}"), "{}", spec.body);
+    }
+
+    #[test]
+    fn the_board_is_written_in_the_graph_and_never_a_reference() {
+        let scope = scope_with("a", json!({ "board": "wish" }));
+        let n = node(json!({ "title": "CEF 159", "board": " upgrades " }));
+        assert_eq!(compose(&n, &scope).unwrap().board, "upgrades");
+        assert_eq!(compose(&node(json!({ "title": "x" })), &scope).unwrap().board, "", "no board is the default board");
+        let n = node(json!({ "title": "x", "board": "{{a.board}}" }));
+        assert!(compose(&n, &scope).unwrap_err().contains("must name a board"));
     }
 
     #[test]
@@ -422,7 +451,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
         let file = |uid: &str, kind: &str| {
-            crate::server::job_actions::file_task_by(&store, FILED_BY, uid, kind, "t", "body", (String::new(), String::new()), "test").unwrap()
+            crate::server::job_actions::file_task_by(&store, FILED_BY, uid, kind, "t", "body", (String::new(), String::new()), "test", "").unwrap()
         };
         let (mine_id, mine) = file(&owner_tag("d1"), TASK_KIND);
         let (_, other_drones) = file(&owner_tag("d2"), TASK_KIND);

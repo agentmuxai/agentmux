@@ -318,7 +318,7 @@ pub(crate) fn identity_of(state: &AppState, name: &str) -> serde_json::Value {
 }
 
 /// The agent's provider id (`claude`, `codex`, …), '' when unknown.
-fn provider_of(state: &AppState, block_id: &str) -> String {
+pub(crate) fn provider_of(state: &AppState, block_id: &str) -> String {
     let Ok(Some(block)) = state.mstore.get::<crate::backend::obj::Block>(block_id) else {
         return String::new();
     };

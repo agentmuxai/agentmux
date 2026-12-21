@@ -15,7 +15,22 @@ const STEPS: { phase: string; label: string; command?: string }[] = [
     { phase: "terminal", label: "Terminal", command: "open:terminal" },
 ];
 
-/** Write the log where a headless browser's dumped DOM can be read. */
+/** The report is written only when asked: `?tour=1` plays the fixed tour, `?report=1` just dumps boot. */
+export function reportRequested(search: string): "tour" | "report" | null {
+    const params = new URLSearchParams(search);
+    if (params.get("tour") === "1") return "tour";
+    if (params.get("report") === "1") return "report";
+    return null;
+}
+
+/** Start the tour or the boot report for the query string; a plain load schedules neither. */
+export function startFromQuery(log: DemoLog, mode: string, search: string): void {
+    const request = reportRequested(search);
+    if (request === "tour") scheduleTour(log, mode);
+    else if (request === "report") watchBoot(log, mode);
+}
+
+/** Write the log where a headless browser's dumped DOM can be read; hidden from the page itself. */
 export function publishReport(log: DemoLog, extra: Record<string, unknown>): void {
     const resources = performance.getEntriesByType("resource").map((entry) => entry.name);
     const banner = document.getElementById("agentmux-demo-banner")?.textContent ?? null;
@@ -26,6 +41,7 @@ export function publishReport(log: DemoLog, extra: Record<string, unknown>): voi
         node.id = "demo-spike-report";
         document.body.appendChild(node);
     }
+    node.hidden = true;
     node.textContent = JSON.stringify(report);
     document.documentElement.dataset.demoSpike = "done";
 }
@@ -42,7 +58,7 @@ export function scheduleTour(log: DemoLog, mode: string): void {
     setTimeout(start, 0);
 }
 
-/** Dump the log once boot has failed or settled, when no tour was asked for. */
+/** Dump the log once boot has failed or settled, for `?report=1`. */
 export function watchBoot(log: DemoLog, mode: string): void {
     const started = Date.now();
     const timer = setInterval(() => {

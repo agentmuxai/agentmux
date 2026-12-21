@@ -14,7 +14,8 @@
 //! - the agent carries no hand-over mark (one handed over or moved lives on another computer, which answers for it);
 //! - a key was already minted for it: asking never mints one.
 //!
-//! The key is the public half and is shown with this install's certificate for it, as a running agent's is.
+//! The key is the public half and is shown with this install's certificate for it, as a running agent's is, and with the agent's UID and
+//! UID key when one was minted (asking never mints one).
 
 use serde_json::{json, Value};
 
@@ -31,6 +32,12 @@ pub(super) fn answer(state: &AppState, asked: &str, uid: &str, slug: &str) -> Va
     if let (Some(obj), Some(key)) = (body.as_object_mut(), servable_key(state, asked, uid, slug)) {
         obj.insert("lan_public_key".to_string(), json!(key));
         lan_continuity::add_cert(state, slug, &key, obj);
+        // The agent's UID and its UID key, as a running agent's answer carries them: a peer that pinned the UID under this name asks
+        // for the key again with every message, and an answer without it fails the message (`lan_v2::claim_uid`).
+        if let Ok(Some(uid_key)) = state.mstore.agent_uid_lan_public_key_load(uid) {
+            obj.insert("uid".to_string(), json!(uid));
+            obj.insert("uid_public_key".to_string(), json!(uid_key));
+        }
     }
     body
 }
@@ -76,6 +83,34 @@ mod tests {
         assert_eq!(body["lan_public_key"], json!(key));
         // The name may be asked in any case.
         assert_eq!(answered(&state, "SK-A", "uid-sk-a", "sk-a")["lan_public_key"], json!(key));
+    }
+
+    /// A peer that pinned the agent's UID asks for the UID key too, and an answer without it fails the copy: the stopped agent's answer
+    /// carries the UID and its public key beside the name key.
+    #[tokio::test]
+    async fn a_stopped_agent_is_answered_with_its_uid_key_too() {
+        let state = test_state();
+        defined(&state, "uid-sk-u", "sk-u");
+        state.mstore.agent_lan_key_ensure("sk-u").unwrap();
+        let (keys, _) = state.mstore.agent_uid_keys_ensure("uid-sk-u").unwrap().unwrap();
+        let body = answered(&state, "sk-u", "uid-sk-u", "sk-u");
+        assert_eq!(body["uid"], json!("uid-sk-u"));
+        assert_eq!(body["uid_public_key"], json!(keys.lan.public_key));
+        assert!(!body.to_string().contains(&keys.lan.private_key), "only the public half");
+    }
+
+    /// With no UID key minted, only the name key is shown, and asking mints none; and with no name key nothing of either is.
+    #[tokio::test]
+    async fn no_uid_key_is_made_or_shown_before_one_exists_or_without_the_name_key() {
+        let state = test_state();
+        defined(&state, "uid-sk-v", "sk-v");
+        state.mstore.agent_lan_key_ensure("sk-v").unwrap();
+        let body = answered(&state, "sk-v", "uid-sk-v", "sk-v");
+        assert!(body.get("lan_public_key").is_some() && body.get("uid_public_key").is_none() && body.get("uid").is_none(), "{body}");
+        defined(&state, "uid-sk-w", "sk-w");
+        state.mstore.agent_uid_keys_ensure("uid-sk-w").unwrap();
+        let body = answered(&state, "sk-w", "uid-sk-w", "sk-w");
+        assert!(body.get("uid_public_key").is_none(), "no name key minted: nothing of the keys is shown");
     }
 
     /// Only the public half is ever shown.

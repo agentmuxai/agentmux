@@ -170,6 +170,7 @@ pub const ALWAYS: &[&str] = &[
     "install.start",
     "install.uninstall",
     "installtool",
+    "jekt.waiting.sync",
     "jobs.act",
     "jobs.reporters.add",
     "jobs.reporters.forget",

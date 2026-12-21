@@ -28,11 +28,13 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_jekt_waiting (
         asks_credential INTEGER NOT NULL DEFAULT 0,
         origin     TEXT NOT NULL DEFAULT '',
         digest     TEXT NOT NULL DEFAULT '',
+        seen_at    INTEGER NOT NULL DEFAULT 0,
+        first_state TEXT NOT NULL DEFAULT '',
         PRIMARY KEY (target, msg_id)
     );";
 
 /// The table, created if there is none, and brought up to date if an older build made it: a column added later is added here (the
-/// table ships on installs from before `origin` and `digest`).
+/// table ships on installs from before `origin`, `digest`, `seen_at` and `first_state`).
 fn ready(conn: &rusqlite::Connection) -> Result<(), StoreError> {
     conn.execute_batch(SCHEMA)?;
     let has = |column: &str| -> Result<bool, StoreError> {
@@ -42,6 +44,12 @@ fn ready(conn: &rusqlite::Connection) -> Result<(), StoreError> {
         if !has(column)? {
             conn.execute_batch(&format!("ALTER TABLE db_jekt_waiting ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"))?;
         }
+    }
+    if !has("seen_at")? {
+        conn.execute_batch("ALTER TABLE db_jekt_waiting ADD COLUMN seen_at INTEGER NOT NULL DEFAULT 0")?;
+    }
+    if !has("first_state")? {
+        conn.execute_batch("ALTER TABLE db_jekt_waiting ADD COLUMN first_state TEXT NOT NULL DEFAULT ''")?;
     }
     Ok(())
 }
@@ -185,11 +193,12 @@ impl Store {
         Ok(conn.query_row(&sql, params![target.to_lowercase(), msg_id], read).ok())
     }
 
-    /// The messages of the pane `block_id` that were passed to the person at or after `since`, newest first. At most 50.
+    /// The messages of the pane `block_id` that were passed to the person at or after `since` and that they have not yet put away, newest
+    /// first. At most 50.
     pub fn jekt_waiting_raised_in_block(&self, block_id: &str, since: i64) -> Result<Vec<WaitingRow>, StoreError> {
         let conn = self.conn.lock().unwrap();
         ready(&conn)?;
-        let sql = format!("SELECT {COLUMNS} FROM db_jekt_waiting WHERE block_id = ?1 AND state = 'raised' AND decided_at >= ?2 ORDER BY decided_at DESC, msg_id LIMIT 50");
+        let sql = format!("SELECT {COLUMNS} FROM db_jekt_waiting WHERE block_id = ?1 AND state = 'raised' AND seen_at = 0 AND decided_at >= ?2 ORDER BY decided_at DESC, msg_id LIMIT 50");
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params![block_id, since], read)?.collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
@@ -199,21 +208,52 @@ impl Store {
     pub fn jekt_waiting_open_blocks(&self, since: i64) -> Result<Vec<String>, StoreError> {
         let conn = self.conn.lock().unwrap();
         ready(&conn)?;
-        let mut stmt = conn.prepare("SELECT DISTINCT block_id FROM db_jekt_waiting WHERE block_id != '' AND (state = 'waiting' OR (state = 'raised' AND decided_at >= ?1))")?;
+        let mut stmt = conn.prepare("SELECT DISTINCT block_id FROM db_jekt_waiting WHERE block_id != '' AND (state = 'waiting' OR (state = 'raised' AND seen_at = 0 AND decided_at >= ?1))")?;
         let blocks = stmt.query_map(params![since], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
         Ok(blocks)
     }
 
+    /// The person put away the card of these messages of the pane `block_id` (Dismiss): they are no longer named as passed to them, so a
+    /// window that opens later, or reloads, does not draw the card again. Only a row that was raised, and only in that pane. How many rows.
+    pub fn jekt_waiting_seen(&self, block_id: &str, msg_ids: &[String], now: i64) -> Result<usize, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        ready(&conn)?;
+        let mut changed = 0;
+        for msg_id in msg_ids {
+            changed += conn.execute(
+                "UPDATE db_jekt_waiting SET seen_at = ?3 WHERE block_id = ?1 AND msg_id = ?2 AND state = 'raised' AND seen_at = 0",
+                params![block_id, msg_id, now],
+            )?;
+        }
+        Ok(changed)
+    }
+
     /// Two different messages came under one id for `target`: the row is passed to the person, whatever it was. `true` when it was not
-    /// theirs already. The id is the sender's to choose, so a second message under it must never ride on the first one's answer.
+    /// theirs already and not put away, and already marked as a collision. The row keeps where the first message stood (`waiting`,
+    /// `confirmed`, `dismissed` or `raised`), for the card the person is shown. The id is the sender's to choose, so a second message under it must never ride on the first one's answer,
+    /// nor on the person's having put the first one away: the card comes back.
     pub fn jekt_waiting_collided(&self, target: &str, msg_id: &str, now: i64) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
         ready(&conn)?;
         let changed = conn.execute(
-            "UPDATE db_jekt_waiting SET state = 'raised', decided_by = 'collision', decided_at = ?3 WHERE target = ?1 AND msg_id = ?2 AND state != 'raised'",
+            "UPDATE db_jekt_waiting SET first_state = CASE WHEN decided_by = 'collision' THEN first_state ELSE state END, state = 'raised', decided_by = 'collision',
+                 decided_at = ?3, seen_at = 0 WHERE target = ?1 AND msg_id = ?2 AND (state != 'raised' OR seen_at != 0 OR decided_by != 'collision')",
             params![target.to_lowercase(), msg_id, now],
         )?;
         Ok(changed == 1)
+    }
+
+    /// The messages of the pane `block_id` that were passed to the person because two different ones came under their id, at or after
+    /// `since` and not put away: the id, where the first message stood when the second came, and when. Newest first, at most 50.
+    pub fn jekt_waiting_collisions_in_block(&self, block_id: &str, since: i64) -> Result<Vec<(String, String, i64)>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        ready(&conn)?;
+        let mut stmt = conn.prepare(
+            "SELECT msg_id, first_state, decided_at FROM db_jekt_waiting
+             WHERE block_id = ?1 AND state = 'raised' AND decided_by = 'collision' AND seen_at = 0 AND decided_at >= ?2 ORDER BY decided_at DESC, msg_id LIMIT 50",
+        )?;
+        let rows = stmt.query_map(params![block_id, since], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     /// The person lifted the mark of the pane `block_id` (typed in it, or cleared the mark): every message still waiting there is theirs
@@ -367,6 +407,76 @@ mod tests {
         assert!(s.jekt_waiting_add(&with, 1_000).unwrap());
         let row = s.jekt_waiting_get("beeb", "m-1").unwrap().unwrap();
         assert_eq!((row.origin.as_str(), row.digest.as_str()), ("area54~1", "d"));
+    }
+
+    #[test]
+    fn a_message_the_person_put_away_is_no_longer_named_as_passed_to_them() {
+        let s = store();
+        add(&s, "m-1", 10);
+        add(&s, "m-2", 11);
+        add(&s, "m-3", 12);
+        assert!(s.jekt_waiting_decide("beeb", "m-1", WaitState::Raised, "timer", 20).unwrap());
+        assert!(s.jekt_waiting_decide("beeb", "m-2", WaitState::Raised, "agenty", 21).unwrap());
+        assert_eq!(s.jekt_waiting_raised_in_block("block-1", 0).unwrap().len(), 2);
+        // m-3 still waits for its lead: putting it away changes nothing, nor does another pane's id.
+        let ids = vec!["m-1".to_string(), "m-3".to_string()];
+        assert_eq!(s.jekt_waiting_seen("block-1", &ids, 30).unwrap(), 1);
+        assert_eq!(s.jekt_waiting_seen("block-2", &ids, 30).unwrap(), 0);
+        assert_eq!(s.jekt_waiting_seen("block-1", &ids, 31).unwrap(), 0, "put away once");
+        let left: Vec<_> = s.jekt_waiting_raised_in_block("block-1", 0).unwrap().into_iter().map(|r| r.msg_id).collect();
+        assert_eq!(left, vec!["m-2".to_string()]);
+        assert_eq!(s.jekt_waiting_get("beeb", "m-3").unwrap().unwrap().state, WaitState::Waiting);
+        assert_eq!(s.jekt_waiting_open_blocks(0).unwrap(), vec!["block-1".to_string()], "m-2 and m-3 still keep the pane open");
+    }
+
+    #[test]
+    fn a_second_message_under_an_id_the_person_put_away_brings_its_card_back() {
+        let s = store();
+        add(&s, "m-1", 10);
+        assert!(s.jekt_waiting_decide("beeb", "m-1", WaitState::Raised, "timer", 20).unwrap());
+        assert_eq!(s.jekt_waiting_seen("block-1", &["m-1".to_string()], 30).unwrap(), 1);
+        assert!(s.jekt_waiting_raised_in_block("block-1", 0).unwrap().is_empty());
+        assert!(s.jekt_waiting_collided("beeb", "m-1", 40).unwrap(), "put away is not the same as answered for the second message");
+        let back = s.jekt_waiting_raised_in_block("block-1", 0).unwrap();
+        assert_eq!(back.len(), 1);
+        assert_eq!((back[0].decided_by.as_str(), back[0].decided_at), ("collision", 40));
+        assert!(!s.jekt_waiting_collided("beeb", "m-1", 50).unwrap(), "already theirs and not put away: nothing changes");
+    }
+
+    #[test]
+    fn a_collision_keeps_where_the_first_message_stood_and_is_named_until_it_is_put_away() {
+        let s = store();
+        for (msg, state) in [("m-w", None), ("m-c", Some(WaitState::Confirmed)), ("m-d", Some(WaitState::Dismissed)), ("m-r", Some(WaitState::Raised))] {
+            add(&s, msg, 10);
+            if let Some(state) = state {
+                assert!(s.jekt_waiting_decide("beeb", msg, state, "agenty", 20).unwrap());
+            }
+            assert!(s.jekt_waiting_collided("beeb", msg, 40).unwrap(), "{msg}");
+        }
+        let mut named: Vec<_> = s.jekt_waiting_collisions_in_block("block-1", 0).unwrap().into_iter().map(|(m, first, at)| (m, first, at)).collect();
+        named.sort();
+        assert_eq!(
+            named,
+            vec![
+                ("m-c".to_string(), "confirmed".to_string(), 40),
+                ("m-d".to_string(), "dismissed".to_string(), 40),
+                ("m-r".to_string(), "raised".to_string(), 40),
+                ("m-w".to_string(), "waiting".to_string(), 40),
+            ]
+        );
+        // A third message under the id changes nothing, and neither does the person's putting it away followed by a second collision:
+        // the first message's state is kept, and the card comes back.
+        assert!(!s.jekt_waiting_collided("beeb", "m-d", 50).unwrap());
+        assert_eq!(s.jekt_waiting_seen("block-1", &["m-d".to_string()], 60).unwrap(), 1);
+        assert!(s.jekt_waiting_collided("beeb", "m-d", 70).unwrap());
+        let back: Vec<_> = s.jekt_waiting_collisions_in_block("block-1", 0).unwrap().into_iter().filter(|(m, _, _)| m == "m-d").collect();
+        assert_eq!(back, vec![("m-d".to_string(), "dismissed".to_string(), 70)]);
+        // Raised for another reason, then two messages: the row is marked as a collision too.
+        add(&s, "m-t", 11);
+        assert!(s.jekt_waiting_decide("beeb", "m-t", WaitState::Raised, "timer", 21).unwrap());
+        assert!(s.jekt_waiting_collisions_in_block("block-1", 0).unwrap().iter().all(|(m, _, _)| m != "m-t"));
+        assert!(s.jekt_waiting_collided("beeb", "m-t", 41).unwrap());
+        assert!(s.jekt_waiting_collisions_in_block("block-1", 0).unwrap().contains(&("m-t".to_string(), "raised".to_string(), 41)));
     }
 
     #[test]

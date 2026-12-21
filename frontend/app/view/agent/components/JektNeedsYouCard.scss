@@ -50,6 +50,11 @@
     color: var(--secondary-text-color);
 }
 
+// Two different messages came under one id: the person is not to be steered by the answer given to the first.
+.jekt-needs-you-collision {
+    color: var(--warning-text-color);
+}
+
 .jekt-needs-you-actions {
     display: flex;
     flex-wrap: wrap;

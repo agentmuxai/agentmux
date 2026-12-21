@@ -706,6 +706,11 @@ impl AcpController {
                         // it; the stdout reader sends it once the session
                         // exists. Sent with no session id, the agent would
                         // reject it and the message would be lost.
+                        // An agent on Vertex whose billing guardrails are not confirmed would be refused when the queue
+                        // flushes, after the sender was told "delivered": it is told now.
+                        if let Some(error) = inner.agy_vertex.as_ref().and_then(|v| crate::backend::agy_vertex::spend::confirmation_error(v.billing_project())) {
+                            return Err(error);
+                        }
                         inner.queue(message);
                         return Ok(SendOutcome::Deferred);
                     }

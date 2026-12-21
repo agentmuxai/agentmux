@@ -94,6 +94,8 @@ pub struct DreamRun {
     pub harness: String,
     pub route: String,
     pub model: String,
+    /// The model the runner was configured to call: what the trust table is keyed by. `model` is what the provider said answered.
+    pub asked_model: String,
     pub maker: String,
     pub credential_kind: String,
     pub account_stable_id: String,
@@ -115,7 +117,7 @@ pub struct DreamRun {
 
 const COLS: &str = "id, dream_id, attempt, role, runner_id, kind, harness, route, model, maker, credential_kind, account_stable_id, vault_label, \
     privacy_level, outcome, reason, input_tokens, output_tokens, cost_usd, cost_known, quota_before_pct, quota_after_pct, started_at_ms, \
-    ended_at_ms, verdict";
+    ended_at_ms, verdict, asked_model";
 
 fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DreamRun> {
     Ok(DreamRun {
@@ -144,6 +146,7 @@ fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DreamRun> {
         started_at_ms: r.get(22)?,
         ended_at_ms: r.get(23)?,
         verdict: r.get(24)?,
+        asked_model: r.get(25)?,
     })
 }
 
@@ -161,7 +164,7 @@ impl Store {
     pub fn dream_run_insert(&self, run: &DreamRun) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            &format!("INSERT INTO db_dream_runs ({COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25)"),
+            &format!("INSERT INTO db_dream_runs ({COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)"),
             params![
                 run.id,
                 run.dream_id,
@@ -188,6 +191,7 @@ impl Store {
                 run.started_at_ms,
                 run.ended_at_ms,
                 run.verdict,
+                run.asked_model,
             ],
         )?;
         Ok(())

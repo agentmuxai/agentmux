@@ -47,7 +47,7 @@ fn run_on(ex: &Exchange, state: &AppState, entry: &Entry, args: &Value) -> Answe
         return Answer::refused("this assistant may not take memory passes");
     }
     let Some(args) = args.as_object() else { return Answer::refused("arguments must be an object") };
-    if let Some(key) = args.keys().find(|k| !matches!(k.as_str(), "action" | "id" | "proposal")) {
+    if let Some(key) = args.keys().find(|k| !matches!(k.as_str(), "action" | "id" | "round" | "proposal")) {
         return Answer::refused(format!("no argument named {}", key.chars().take(40).collect::<String>()));
     }
     let id = args.get("id").and_then(Value::as_str).unwrap_or("");
@@ -60,7 +60,10 @@ fn run_on(ex: &Exchange, state: &AppState, entry: &Entry, args: &Value) -> Answe
     }
     match args.get("action").and_then(Value::as_str) {
         Some("next") => next(ex, &work_id),
-        Some("submit") => submit(ex, &work_id, args.get("proposal").and_then(Value::as_str).unwrap_or("")),
+        Some("submit") => {
+            let round = args.get("round").and_then(Value::as_str).and_then(|r| r.trim().parse::<u64>().ok());
+            submit(ex, &work_id, round, args.get("proposal").and_then(Value::as_str).unwrap_or(""))
+        }
         Some(other) => Answer::refused(format!("no action named {}; the actions are next and submit", other.chars().take(40).collect::<String>())),
         None => Answer::refused("an action is required: next or submit"),
     }
@@ -68,13 +71,13 @@ fn run_on(ex: &Exchange, state: &AppState, entry: &Entry, args: &Value) -> Answe
 
 fn next(ex: &Exchange, work_id: &str) -> Answer {
     match ex.next(work_id) {
-        Next::Got { verdict, prompt } => {
+        Next::Got { verdict, prompt, round } => {
             let mut text = String::new();
             if let Some(v) = verdict {
                 text.push_str(&format!("Verdict on your last proposal (rule names and short reasons only):\n{v}\n\n"));
             }
             match prompt {
-                Some(p) => text.push_str(&format!("{PASS_NOTE}\n{p}")),
+                Some(p) => text.push_str(&format!("Round {round}. Hand in your proposal with round {round}.\n{PASS_NOTE}\n{p}")),
                 None => text.push_str("No new text yet. If the pass has more to read it arrives with the next `next`; otherwise the pass is over."),
             }
             Answer::ok(text)
@@ -86,7 +89,10 @@ fn next(ex: &Exchange, work_id: &str) -> Answer {
     }
 }
 
-fn submit(ex: &Exchange, work_id: &str, proposal: &str) -> Answer {
+fn submit(ex: &Exchange, work_id: &str, round: Option<u64>, proposal: &str) -> Answer {
+    let Some(round) = round else {
+        return Answer::refused("round is required: the round number next gave with this round's text, for example 1");
+    };
     let proposal = proposal.trim();
     if proposal.is_empty() {
         return Answer::refused("proposal is required: your proposal, as JSON text in the shape next gave");
@@ -94,11 +100,12 @@ fn submit(ex: &Exchange, work_id: &str, proposal: &str) -> Answer {
     if proposal.chars().count() > MAX_PROPOSAL {
         return Answer::refused(format!("proposal is longer than {MAX_PROPOSAL} characters"));
     }
-    match ex.submit(work_id, proposal.to_string()) {
+    match ex.submit(work_id, round, proposal.to_string()) {
         Submitted::Taken => Answer::ok(
             "Received. A model of another maker checks it next, and nothing is changed yet: a proposal that passes waits for the person to review it. Call next for the verdict."
                 .to_string(),
         ),
+        Submitted::Stale => Answer::refused("stale: that is not the current round (a retried or late proposal of an earlier one). Call next for the current round."),
         Submitted::NotHanded => Answer::refused("call next first: there is nothing to answer until you have the text of this round"),
         Submitted::AlreadyAnswered => Answer::refused("already answered: this round has your proposal. Call next for the verdict and the next round, if there is one."),
         Submitted::Over => Answer::refused("this pass has moved on or ended: nothing was taken. Call next, or complete the task."),

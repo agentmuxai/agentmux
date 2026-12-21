@@ -94,6 +94,7 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
             title: "",
             body: "",
             target: "",
+            board: "",
             dedupe: "",
         },
         inputs: [{ id: "in", label: "in", type: "any" }],
