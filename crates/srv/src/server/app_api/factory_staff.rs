@@ -35,8 +35,9 @@ pub(crate) struct StaffRequest {
     pub board: String,
     #[serde(default)]
     pub seat: String,
-    /// The agent's id or slug.
-    #[serde(default)]
+    /// The agent's id or slug. The tool sends it as `staff_agent`: a body field named `agent` is read by the agent-token guard as
+    /// the agent that is acting, and refused when it is another one.
+    #[serde(default, alias = "staff_agent")]
     pub agent: String,
 }
 
