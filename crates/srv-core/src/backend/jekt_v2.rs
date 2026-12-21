@@ -109,6 +109,9 @@ pub struct Chained {
     pub raw: serde_json::Value,
     /// Not for a broken chain, a withheld root or none.
     pub root: Option<ChainRoot>,
+    /// The sensitive action the envelope asked for (`release`, `deploy`, ...), as its code. A message that carries one is never kept for later:
+    /// the person's words ride only its delivery.
+    pub action: Option<&'static str>,
 }
 
 /// The person's words at the root of a chain, and what this machine made of them.
