@@ -25,6 +25,7 @@ import {
     displayPos,
     edgeDrawPoints,
     loopEdgeLanes,
+    lowestTileBottom,
     nodeCopyEntries,
     polylinePathD,
     portFlowPos,
@@ -624,11 +625,13 @@ const EdgesLayer = (p: { model: DroneViewModel; conn: Accessor<ConnDrag | null> 
     // needs no layout, so their arcs draw in Manual too, and before the first
     // Auto layout lands.
     const lanes = createMemo(() => loopEdgeLanes(p.model.draftAtom().graph));
-    // The lowest tile bottom as drawn: loop arcs channel below it.
+    // The lowest tile bottom as drawn: loop arcs channel below it. The shared
+    // helper (lowestTileBottom) keeps this the same value Fit frames.
     const drawingBottomY = createMemo(() =>
-        p.model
-            .draftAtom()
-            .graph.nodes.reduce((b, n) => Math.max(b, displayPos(p.model, n).y + TILE_H), 0),
+        lowestTileBottom(
+            p.model.draftAtom().graph.nodes.map((n) => displayPos(p.model, n)),
+            TILE_H,
+        ),
     );
     return (
         <svg class="drone-canvas-edges">

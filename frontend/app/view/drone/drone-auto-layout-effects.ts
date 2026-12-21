@@ -7,7 +7,7 @@
 
 import { createEffect, untrack } from "solid-js";
 
-import { displayPos, edgeDrawPoints, loopEdgeLanes, TILE_H, TILE_W } from "./drone-canvas-helpers";
+import { displayPos, edgeDrawPoints, loopEdgeLanes, lowestTileBottom, TILE_H, TILE_W } from "./drone-canvas-helpers";
 import { boxOf, boxOutsideView, fitViewFor, pointsBox, unionBox } from "./drone-fit";
 import { columnsFor, columnsForCanvas, columnsWithHysteresis, wrapWidthWithinColumns, type LayoutPoint } from "./drone-layout";
 import type { DroneLayoutMode, DroneViewModel } from "./drone-model";
@@ -39,7 +39,7 @@ function drawnBox(s: CanvasFitState) {
     const lanes = loopEdgeLanes(graph);
     if (box && (bends || lanes.size > 0)) {
         const byId = new Map(graph.nodes.map((n) => [n.id, n] as const));
-        const drawingBottomY = Math.max(...[...drawnPos.values()].map((p) => p.y + TILE_H));
+        const drawingBottomY = lowestTileBottom([...drawnPos.values()], TILE_H);
         const points: LayoutPoint[] = [];
         for (const e of graph.edges) {
             const src = byId.get(e.source);
