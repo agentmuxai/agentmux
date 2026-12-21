@@ -12,6 +12,9 @@
 //!
 //! Only an agent with no link of that provider is touched: an agent bound to another account of it (a person's choice, or a move
 //! onto an account with quota) keeps it. A template is not an agent, and a key account (an API key) is never linked this way.
+//!
+//! An agent launched from a template with no link of its own takes the template's links (`resolve_bindings_for_instance`), and
+//! the first link of its own would replace all of them (a GitHub login too), so such an agent is left as it is.
 
 use std::collections::HashSet;
 
@@ -20,12 +23,19 @@ use crate::server::AppState;
 
 use super::canonical;
 
-/// The agents among `defs` (id, provider, is a seeded template) that have no link of `provider` in `linked` (agent id, provider).
-fn unlinked(defs: &[(String, String, bool)], linked: &HashSet<(String, String)>, provider: &str) -> Vec<String> {
+/// One agent definition: id, provider, is a seeded template, id of the agent it was made from (empty for none).
+type Def = (String, String, bool, String);
+
+/// The agents among `defs` that have no link of `provider` in `linked` (agent id, provider) and are not on their template's links:
+/// an agent with no link at all whose seeded template has some is on those, and a link of its own would replace them.
+fn unlinked(defs: &[Def], linked: &HashSet<(String, String)>, provider: &str) -> Vec<String> {
+    let has_link = |id: &str| linked.iter().any(|(a, _)| a == id);
+    let seeded: HashSet<&str> = defs.iter().filter(|d| d.2).map(|d| d.0.as_str()).collect();
     defs.iter()
-        .filter(|(_, p, template)| !*template && canonical(p) == provider)
-        .filter(|(id, _, _)| !linked.iter().any(|(a, lp)| a == id && canonical(lp) == provider))
-        .map(|(id, _, _)| id.clone())
+        .filter(|(_, p, template, _)| !*template && canonical(p) == provider)
+        .filter(|(id, _, _, _)| !linked.iter().any(|(a, lp)| a == id && canonical(lp) == provider))
+        .filter(|(id, _, _, parent)| has_link(id) || !seeded.contains(parent.as_str()) || !has_link(parent))
+        .map(|(id, _, _, _)| id.clone())
         .collect()
 }
 
@@ -40,8 +50,13 @@ pub(super) fn link(state: &AppState, account_id: &str) -> Vec<String> {
     if !super::login_recheck::FILE_PROVIDERS.contains(&provider.as_str()) {
         return Vec::new();
     }
-    let defs: Vec<(String, String, bool)> =
-        state.mstore.agent_def_list().unwrap_or_default().into_iter().map(|d| (d.id, d.provider, d.is_seeded != 0)).collect();
+    let defs: Vec<Def> = state
+        .mstore
+        .agent_def_list()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|d| (d.id, d.provider, d.is_seeded != 0, d.parent_id))
+        .collect();
     let linked: HashSet<(String, String)> =
         state.identity_store.agent_identity_list_all().unwrap_or_default().into_iter().map(|l| (l.agent_id, l.provider)).collect();
     let mut done = Vec::new();
@@ -70,8 +85,12 @@ pub(super) fn link(state: &AppState, account_id: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn def(id: &str, provider: &str, template: bool) -> (String, String, bool) {
-        (id.to_string(), provider.to_string(), template)
+    fn def(id: &str, provider: &str, template: bool) -> Def {
+        (id.to_string(), provider.to_string(), template, String::new())
+    }
+
+    fn from_template(id: &str, provider: &str, parent: &str) -> Def {
+        (id.to_string(), provider.to_string(), false, parent.to_string())
     }
 
     fn links(pairs: &[(&str, &str)]) -> HashSet<(String, String)> {
@@ -90,6 +109,23 @@ mod tests {
         let defs = vec![def("a", "muse", false), def("t", "muse", true)];
         let linked = links(&[("a", "github")]);
         assert_eq!(unlinked(&defs, &linked, "muse"), vec!["a".to_string()]);
+    }
+
+    #[test]
+    fn an_agent_on_its_templates_links_is_left_alone() {
+        let defs = vec![
+            def("t", "muse", true),
+            from_template("a", "muse", "t"),
+            from_template("b", "muse", "t"),
+            from_template("c", "muse", "plain"),
+            def("plain", "muse", false),
+        ];
+        // The template carries a github link, so `a` (no link of its own) is on it; `b` has a link of its own of another provider
+        // and so is not; `c`'s parent is not a template.
+        let linked = links(&[("t", "github"), ("b", "github")]);
+        assert_eq!(unlinked(&defs, &linked, "muse"), vec!["b".to_string(), "c".to_string(), "plain".to_string()]);
+        // A template with no links gives its agents nothing to lose.
+        assert_eq!(unlinked(&defs, &links(&[]), "muse"), vec!["a".to_string(), "b".to_string(), "c".to_string(), "plain".to_string()]);
     }
 
     #[test]
