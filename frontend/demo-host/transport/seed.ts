@@ -160,56 +160,32 @@ export function seedAgentLines(now = Date.now(), story?: DemoStoryState): string
     const raws: Obj[] = [
         {
             type: "user",
-            message: { role: "user", content: "Can you wire tests for the cart total and the new endpoint?" },
+            message: { role: "user", content: "Can you show the cart total in the header too?" },
             timestamp: isoAt(now, 42),
         },
         {
             type: "text",
             content:
-                "I'll cover the header total and the endpoint total. One choice blocks the stub tests before I continue.",
+                "I'll add the cart total beside the cart badge in `Header.tsx`. First I'll check how the item count and prices reach the header.",
         },
         {
             type: "tool_call",
             tool: "Write",
-            id: "demo-tool-tests",
-            params: { file_path: "/acme-web/tests/cart.test.ts" },
+            id: "demo-tool-header",
+            params: { file_path: "/acme-web/src/components/Header.tsx" },
         },
-        { type: "tool_result", tool: "Write", id: "demo-tool-tests", status: "success", duration: 0.2 },
+        { type: "tool_result", tool: "Write", id: "demo-tool-header", status: "success", duration: 0.2 },
         {
-            type: "tool_call",
-            tool: "AskUserQuestion",
-            id: "demo-tool-ask",
-            params: {
-                questions: [
-                    {
-                        question: "Which payment provider should the tests stub?",
-                        header: "Payment stub",
-                        multiSelect: false,
-                        options: [
-                            { label: "Stripe", description: "Stub the Stripe card flow." },
-                            { label: "PayPal", description: "Stub the PayPal redirect flow." },
-                            { label: "Manual test double", description: "Use a local fake provider in tests." },
-                        ],
-                    },
-                ],
-            },
+            type: "text",
+            content:
+                "The header now shows the item count and the total in dollars. The test card is waiting on your payment-provider choice before the stub tests can finish.",
         },
     ];
     if (story?.paymentProvider) {
-        raws.push(
-            {
-                type: "tool_result",
-                tool: "AskUserQuestion",
-                id: "demo-tool-ask",
-                status: "success",
-                duration: 0.4,
-                result: story.paymentProvider,
-            },
-            {
-                type: "text",
-                content: `Using ${story.paymentProvider} as the test stub. I'll finish the cart total tests and report back on the board.`,
-            }
-        );
+        raws.push({
+            type: "text",
+            content: `Using ${story.paymentProvider} as the test stub. I'll finish the cart total tests and report back on the board.`,
+        });
     }
     return raws.map((raw) => JSON.stringify(raw));
 }
