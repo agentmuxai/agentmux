@@ -30,6 +30,30 @@ impl Store {
         )?;
         Ok(n > 0)
     }
+
+    /// The person disconnected this pairing: it is never let in again, across restarts. Kept (not deleted), so the cloud can be
+    /// told again after a failure. Returns whether this computer made the offer.
+    pub fn away_offer_end(&self, pairing_id: &str, ended_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO db_away_ended (pairing_id, ended_ms) SELECT pairing_id, ?2 FROM db_away_offers WHERE pairing_id = ?1",
+            params![pairing_id, ended_ms],
+        )?;
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM db_away_ended WHERE pairing_id = ?1", params![pairing_id], |row| row.get(0))?;
+        Ok(n > 0)
+    }
+
+    /// Whether the person disconnected this pairing from this computer.
+    pub fn away_offer_ended(&self, pairing_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM db_away_ended WHERE pairing_id = ?1", params![pairing_id], |row| row.get(0))?;
+        Ok(n > 0)
+    }
+
+    /// Whether a browser may be let in on this pairing: this computer made the offer and the person has not disconnected it.
+    pub fn away_offer_live(&self, pairing_id: &str) -> Result<bool, StoreError> {
+        Ok(self.away_offer_known(pairing_id)? && !self.away_offer_ended(pairing_id)?)
+    }
 }
 
 #[cfg(test)]
@@ -52,6 +76,36 @@ mod tests {
         let id = "c".repeat(32);
         store.away_offer_insert(&id, 1).unwrap();
         store.away_offer_insert(&id, 2).unwrap();
+        assert!(store.away_offer_known(&id).unwrap());
+    
+    #[test]
+    fn a_disconnected_pairing_is_not_live_but_is_still_known_so_the_cloud_can_be_told_again() {
+        let store = Store::open_in_memory().unwrap();
+        let id = "d".repeat(32);
+        assert!(!store.away_offer_end(&id, 5).unwrap(), "not this computer's offer: nothing recorded");
+        assert!(!store.away_offer_ended(&id).unwrap());
+        store.away_offer_insert(&id, 1).unwrap();
+        assert!(store.away_offer_live(&id).unwrap());
+        assert!(store.away_offer_end(&id, 5).unwrap());
+        assert!(store.away_offer_known(&id).unwrap());
+        assert!(store.away_offer_ended(&id).unwrap());
+        assert!(!store.away_offer_live(&id).unwrap());
+        assert!(store.away_offer_end(&id, 9).unwrap(), "ending again is not an error");
+    }
+
+    #[test]
+    fn a_disconnect_survives_opening_the_store_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("away.db");
+        let id = "e".repeat(32);
+        {
+            let store = Store::open(&path).unwrap();
+            store.away_offer_insert(&id, 1).unwrap();
+            assert!(store.away_offer_live(&id).unwrap());
+            store.away_offer_end(&id, 2).unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert!(!store.away_offer_live(&id).unwrap());
         assert!(store.away_offer_known(&id).unwrap());
     }
 }

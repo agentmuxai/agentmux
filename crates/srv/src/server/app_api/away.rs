@@ -12,6 +12,8 @@
 //! when the code is made, and only such a pairing is listed, ended from here or let in.
 
 use super::*;
+use crate::backend::viewer::away::{AwayRefused, AwayView};
+use crate::backend::viewer::away_grant::{verify_grant, AwayGrant, GrantExpect, GrantRefused};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -61,11 +63,15 @@ struct ListAnswer {
 }
 
 /// The pairings this computer's own offers made, newest first. Any other is left out.
-fn own_pairings(listed: Vec<RelayPairing>, mine: &str, made_here: &dyn Fn(&str) -> bool) -> Vec<AwayPairingInfo> {
+/// One the person disconnected here shows as ended even when the cloud has not taken the Disconnect yet.
+fn own_pairings(listed: Vec<RelayPairing>, mine: &str, made_here: &dyn Fn(&str) -> bool, ended_here: &dyn Fn(&str) -> bool) -> Vec<AwayPairingInfo> {
     let mut out: Vec<AwayPairingInfo> = listed
         .into_iter()
         .filter(|p| p.computer_id == mine && made_here(&p.pairing_id))
-        .map(|p| AwayPairingInfo { pairing_id: p.pairing_id, created_ms: p.created_ms, revoked: p.revoked })
+        .map(|p| {
+            let revoked = p.revoked || ended_here(&p.pairing_id);
+            AwayPairingInfo { pairing_id: p.pairing_id, created_ms: p.created_ms, revoked }
+        })
         .collect();
     out.sort_by(|a, b| b.created_ms.cmp(&a.created_ms).then_with(|| a.pairing_id.cmp(&b.pairing_id)));
     out
@@ -128,19 +134,27 @@ async fn pairings(state: &AppState) -> Result<AwayPairingsResult, String> {
     let listed: ListAnswer = res.json().await.map_err(|_| "UNAVAILABLE: AgentMux Cloud did not give the list of paired browsers".to_string())?;
     let store = state.mstore.clone();
     // A read that fails is "not made here": a pairing is never shown on a guess.
-    let made_here = move |id: &str| store.away_offer_known(id).unwrap_or(false);
-    Ok(AwayPairingsResult { pairings: own_pairings(listed.pairings, &computer, &made_here) })
+    let made_here = |id: &str| store.away_offer_known(id).unwrap_or(false);
+    let ended_here = |id: &str| store.away_offer_ended(id).unwrap_or(false);
+    Ok(AwayPairingsResult { pairings: own_pairings(listed.pairings, &computer, &made_here, &ended_here) })
 }
 
 async fn revoke(state: &AppState, pairing_id: &str) -> Result<(), String> {
-    // Only a pairing this computer made is this computer's to end.
-    if !made_here(state, pairing_id) {
+    // Only a pairing this computer made is this computer's to end. One already disconnected here may be sent again: the cloud
+    // may not have taken it.
+    if !state.mstore.away_offer_known(pairing_id).unwrap_or(false) {
         return Err("NOT_FOUND: that browser was not paired from this computer".to_string());
     }
-    // First, and whatever the relay answers: the person asked for this browser to stop, so its live views end now.
+    // First, and whatever the relay answers: the person asked for this browser to stop. It is marked ended in the store (so it is
+    // never let in again, restart or not), then its live views end now.
+    let marked = state.mstore.away_offer_end(pairing_id, agentmux_common::time::now_ms());
     let ended = state.viewer.away_end(pairing_id);
     if ended > 0 {
         tracing::info!(ended, "away: the person disconnected a paired browser; its live views ended");
+    }
+    if let Err(e) = marked {
+        tracing::warn!(error = %e, "away: could not record a disconnect");
+        return Err("UNAVAILABLE: this computer could not record the disconnect; its views were ended, try again".to_string());
     }
     let (base, token) = cloud(state).await?;
     let res = state
@@ -162,22 +176,69 @@ async fn revoke(state: &AppState, pairing_id: &str) -> Result<(), String> {
     }
 }
 
-/// A browser's request to watch `agent`: let in only with "Allow AgentMux Away" on and on a pairing this computer's own offer made.
-/// (The relay checks the browser's grant before it passes the request on; this is the computer's own half.)
-#[allow(dead_code)] // the relay's stream route calls this and `view_allowed`
-pub(crate) fn open_view(state: &AppState, pairing_id: &str, agent: &str) -> Result<crate::backend::viewer::FeedLease, crate::backend::viewer::away::AwayRefused> {
-    state.viewer.away_open_feed(away_allowed(state), made_here(state, pairing_id), pairing_id, agent)
+/// Why a browser's request to watch was refused. For this computer's log, never for the browser.
+#[allow(dead_code)] // read by the stream route's log line
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ViewRefused {
+    Grant(GrantRefused),
+    Gate(AwayRefused),
 }
 
-/// Whether a view already open may send one more frame or heartbeat: asked every time, never remembered from the open.
+/// Whether this pairing is one this computer's own offer made and the person has not disconnected. A read that fails is "no": a
+/// browser is never let in on a guess.
+fn live(state: &AppState, pairing_id: &str) -> bool {
+    state.mstore.away_offer_live(pairing_id).unwrap_or(false)
+}
+
+/// The account this computer is signed in to AgentMux Cloud as, and its own install id: what a grant is held against.
+fn who_i_am(state: &AppState) -> (String, String) {
+    let sub = state.mstore.muxbus_load().ok().flatten().map(|c| c.user_sub).unwrap_or_default();
+    (sub, computer_id().unwrap_or_default())
+}
+
+/// Check the grant a browser's request carries, against this computer, with `key_point` (the grant key's public half).
+fn verified(who: &(String, String), token: &str, key_point: &[u8], now_ms: i64) -> Result<AwayGrant, GrantRefused> {
+    verify_grant(token, &GrantExpect { key_point, account_sub: &who.0, computer_id: &who.1, now_ms })
+}
+
+/// A browser's request to watch `agent`. Let in only with "Allow AgentMux Away" on, a grant this computer verified itself (its own
+/// signature check, account, computer and expiry; the relay's check is not taken for it), and a pairing this computer's own offer
+/// made and the person has not disconnected. The setting is read first.
+#[allow(dead_code)] // the relay's stream route calls this, `renew_view` and `view_allowed`
+pub(crate) fn open_view(state: &AppState, grant_token: &str, key_point: &[u8], agent: &str) -> Result<AwayView, ViewRefused> {
+    open_view_as(state, grant_token, key_point, &who_i_am(state), agent)
+}
+
+fn open_view_as(state: &AppState, grant_token: &str, key_point: &[u8], who: &(String, String), agent: &str) -> Result<AwayView, ViewRefused> {
+    if !away_allowed(state) {
+        return Err(ViewRefused::Gate(AwayRefused::Off));
+    }
+    let now = agentmux_common::time::now_ms();
+    let grant = verified(who, grant_token, key_point, now).map_err(ViewRefused::Grant)?;
+    state.viewer.away_open_feed(true, live(state, grant.pairing_id()), &grant, agent, now).map_err(ViewRefused::Gate)
+}
+
+/// A fresh grant keeps an open view going past its old grant's expiry.
 #[allow(dead_code)]
-pub(crate) fn view_allowed(state: &AppState, pairing_id: &str) -> bool {
-    state.viewer.away_still_allowed(away_allowed(state), made_here(state, pairing_id), pairing_id)
+pub(crate) fn renew_view(state: &AppState, view: &AwayView, grant_token: &str, key_point: &[u8]) -> Result<(), ViewRefused> {
+    renew_view_as(state, view, grant_token, key_point, &who_i_am(state))
 }
 
-/// A read that fails is "not made here": a browser is never let in on a guess.
-fn made_here(state: &AppState, pairing_id: &str) -> bool {
-    state.mstore.away_offer_known(pairing_id).unwrap_or(false)
+fn renew_view_as(state: &AppState, view: &AwayView, grant_token: &str, key_point: &[u8], who: &(String, String)) -> Result<(), ViewRefused> {
+    if !away_allowed(state) {
+        view.token().cancel();
+        return Err(ViewRefused::Gate(AwayRefused::Off));
+    }
+    let now = agentmux_common::time::now_ms();
+    let grant = verified(who, grant_token, key_point, now).map_err(ViewRefused::Grant)?;
+    state.viewer.away_renew(true, live(state, view.pairing_id()), view, &grant, now).map_err(ViewRefused::Gate)
+}
+
+/// Whether an open view may send one more frame or heartbeat: asked every time, never remembered from the open. When it may not,
+/// the view is ended.
+#[allow(dead_code)]
+pub(crate) fn view_allowed(state: &AppState, view: &AwayView) -> bool {
+    state.viewer.away_still_allowed(away_allowed(state), live(state, view.pairing_id()), view, agentmux_common::time::now_ms())
 }
 
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
@@ -210,24 +271,32 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::viewer::ViewerService;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine;
+    use ring::rand::SystemRandom;
+    use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
 
     fn p(id: &str, computer: &str, created: i64, revoked: bool) -> RelayPairing {
         RelayPairing { pairing_id: id.to_string(), computer_id: computer.to_string(), created_ms: created, revoked }
     }
 
     #[test]
-    fn only_this_computers_own_pairings_are_listed() {
+    fn only_this_computers_own_pairings_are_listed_and_a_disconnect_shows_as_ended() {
         let listed = vec![
             p("mine1", "me", 10, false),
             p("other-computer", "you", 20, false),
             p("made-elsewhere-for-me", "me", 30, false),
             p("mine2", "me", 40, true),
+            p("mine3", "me", 50, false),
         ];
         let made_here = |id: &str| id.starts_with("mine");
-        let got = own_pairings(listed, "me", &made_here);
+        let ended_here = |id: &str| id == "mine3";
+        let got = own_pairings(listed, "me", &made_here, &ended_here);
         assert_eq!(
             got,
             vec![
+                AwayPairingInfo { pairing_id: "mine3".into(), created_ms: 50, revoked: true },
                 AwayPairingInfo { pairing_id: "mine2".into(), created_ms: 40, revoked: true },
                 AwayPairingInfo { pairing_id: "mine1".into(), created_ms: 10, revoked: false },
             ]
@@ -237,57 +306,158 @@ mod tests {
     #[test]
     fn nothing_is_listed_when_no_offer_was_made_here() {
         let listed = vec![p("a", "me", 1, false), p("b", "me", 2, false)];
-        assert!(own_pairings(listed, "me", &|_| false).is_empty());
+        assert!(own_pairings(listed, "me", &|_| false, &|_| false).is_empty());
+    }
+
+    const SUB: &str = "account-sub-1";
+    const COMPUTER: &str = "install-1";
+
+    fn who() -> (String, String) {
+        (SUB.to_string(), COMPUTER.to_string())
+    }
+
+    /// A signing key standing in for the cloud's grant key.
+    struct Cloud(EcdsaKeyPair);
+
+    impl Cloud {
+        fn new() -> Self {
+            let rng = SystemRandom::new();
+            let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+            Self(EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng).unwrap())
+        }
+
+        fn point(&self) -> Vec<u8> {
+            self.0.public_key().as_ref().to_vec()
+        }
+
+        /// A grant for `pairing`, good for two minutes from now.
+        fn grant(&self, pairing: &str, sub: &str, jti: &str) -> String {
+            let iat = agentmux_common::time::now_ms() / 1000;
+            let claims = serde_json::json!({
+                "aud": "agentmux-remote", "sub": sub, "computerId": COMPUTER, "pairingId": pairing,
+                "jti": jti, "cnf": { "jkt": "thumb" }, "iat": iat, "exp": iat + 120,
+            });
+            let input = format!("{}.{}", URL_SAFE_NO_PAD.encode(br#"{"alg":"ES256","typ":"JWT"}"#), URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap()));
+            let sig = self.0.sign(&SystemRandom::new(), input.as_bytes()).unwrap();
+            format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig.as_ref()))
+        }
     }
 
     fn set_allowed(state: &AppState, on: bool) {
         state.config_watcher.update_settings(serde_json::from_value(serde_json::json!({ "away:allow": on })).unwrap());
     }
 
+    fn jti(n: u32) -> String {
+        format!("grant-id-number-{n:08}")
+    }
+
     #[test]
-    fn a_browser_is_let_in_only_with_the_setting_on_and_a_pairing_this_computer_made() {
+    fn a_browser_is_let_in_only_with_the_setting_on_a_grant_this_computer_verified_and_a_live_pairing() {
         let state = crate::server::tests::test_state();
+        let cloud = Cloud::new();
         let id = "p".repeat(32);
-        // Not offered here, setting off.
-        assert!(open_view(&state, &id, "agent").is_err());
+        let at = |n: u32, state: &AppState| open_view_as(state, &cloud.grant(&id, SUB, &jti(n)), &cloud.point(), &who(), "agent");
+        // Setting off: refused before the grant is read.
+        assert_eq!(at(1, &state).err(), Some(ViewRefused::Gate(AwayRefused::Off)));
         set_allowed(&state, true);
-        // Setting on, but this computer's own offer never made it.
-        assert_eq!(open_view(&state, &id, "agent").err(), Some(crate::backend::viewer::away::AwayRefused::NotMadeHere));
-        assert!(!view_allowed(&state, &id));
+        // Setting on, but this computer's own offer never made the pairing.
+        assert_eq!(at(2, &state).err(), Some(ViewRefused::Gate(AwayRefused::NotLive)));
         state.mstore.away_offer_insert(&id, 1).unwrap();
-        let lease = open_view(&state, &id, "agent").unwrap();
-        assert!(view_allowed(&state, &id));
-        // Every frame asks again: the setting going off stops it even before the feed is cancelled.
+        // A grant signed by another key, for another account, or a token that is no grant.
+        let other = Cloud::new();
+        assert_eq!(open_view_as(&state, &other.grant(&id, SUB, &jti(3)), &cloud.point(), &who(), "agent").err(), Some(ViewRefused::Grant(GrantRefused::Signature)));
+        assert_eq!(open_view_as(&state, &cloud.grant(&id, "someone-else", &jti(4)), &cloud.point(), &who(), "agent").err(), Some(ViewRefused::Grant(GrantRefused::Account)));
+        assert_eq!(open_view_as(&state, "not-a-grant", &cloud.point(), &who(), "agent").err(), Some(ViewRefused::Grant(GrantRefused::Format)));
+        // A computer with no sign-in refuses everything.
+        assert_eq!(
+            open_view_as(&state, &cloud.grant(&id, SUB, &jti(5)), &cloud.point(), &(String::new(), COMPUTER.to_string()), "agent").err(),
+            Some(ViewRefused::Grant(GrantRefused::NoIdentity))
+        );
+        let view = at(6, &state).unwrap();
+        assert!(view_allowed(&state, &view));
+    }
+
+    #[test]
+    fn every_frame_asks_the_setting_and_the_store_again() {
+        let state = crate::server::tests::test_state();
+        let cloud = Cloud::new();
+        let id = "f".repeat(32);
+        set_allowed(&state, true);
+        state.mstore.away_offer_insert(&id, 1).unwrap();
+        let view = open_view_as(&state, &cloud.grant(&id, SUB, &jti(1)), &cloud.point(), &who(), "agent").unwrap();
+        assert!(view_allowed(&state, &view));
         set_allowed(&state, false);
-        assert!(!view_allowed(&state, &id));
-        assert_eq!(open_view(&state, &id, "agent").err(), Some(crate::backend::viewer::away::AwayRefused::Off));
-        drop(lease);
+        assert!(!view_allowed(&state, &view));
+        assert!(view.token().is_cancelled());
+
+        set_allowed(&state, true);
+        let view = open_view_as(&state, &cloud.grant(&id, SUB, &jti(2)), &cloud.point(), &who(), "agent").unwrap();
+        state.mstore.away_offer_end(&id, 5).unwrap();
+        assert!(!view_allowed(&state, &view), "disconnected in the store");
+        assert!(view.token().is_cancelled());
+    }
+
+    #[test]
+    fn a_renewal_needs_a_verified_fresh_grant_and_the_setting() {
+        let state = crate::server::tests::test_state();
+        let cloud = Cloud::new();
+        let id = "r".repeat(32);
+        set_allowed(&state, true);
+        state.mstore.away_offer_insert(&id, 1).unwrap();
+        let view = open_view_as(&state, &cloud.grant(&id, SUB, &jti(1)), &cloud.point(), &who(), "agent").unwrap();
+        assert!(renew_view_as(&state, &view, &cloud.grant(&id, SUB, &jti(2)), &cloud.point(), &who()).is_ok());
+        assert_eq!(
+            renew_view_as(&state, &view, &cloud.grant(&id, "someone-else", &jti(3)), &cloud.point(), &who()).err(),
+            Some(ViewRefused::Grant(GrantRefused::Account))
+        );
+        set_allowed(&state, false);
+        assert_eq!(renew_view_as(&state, &view, &cloud.grant(&id, SUB, &jti(4)), &cloud.point(), &who()).err(), Some(ViewRefused::Gate(AwayRefused::Off)));
+        assert!(view.token().is_cancelled(), "no renewal while the setting is off ends the view");
     }
 
     #[tokio::test]
-    async fn disconnect_ends_the_live_views_even_when_the_relay_cannot_be_reached() {
+    async fn disconnect_ends_the_live_views_and_keeps_the_pairing_out_across_a_restart_even_when_the_cloud_is_unreachable() {
         let state = crate::server::tests::test_state();
+        let cloud = Cloud::new();
         let id = "q".repeat(32);
         set_allowed(&state, true);
         state.mstore.away_offer_insert(&id, 1).unwrap();
-        let lease = open_view(&state, &id, "agent").unwrap();
-        // The test srv has no cloud sign-in, so the relay call fails: the views must already be over.
+        let view = open_view_as(&state, &cloud.grant(&id, SUB, &jti(1)), &cloud.point(), &who(), "agent").unwrap();
+        // The test srv has no cloud sign-in, so the relay call fails: the views must already be over, and the store must say so.
         assert!(revoke(&state, &id).await.is_err());
-        assert!(lease.token.is_cancelled());
-        assert!(!view_allowed(&state, &id), "and it stays out until srv restarts");
-        assert!(open_view(&state, &id, "agent").is_err());
+        assert!(view.token().is_cancelled());
+        assert!(state.mstore.away_offer_ended(&id).unwrap());
+        // A restart: a new viewer service on the same store. The pairing is refused with a fresh, valid grant.
+        let restarted = AppState { viewer: ViewerService::new(None, &state.broker), ..state.clone() };
+        assert_eq!(
+            open_view_as(&restarted, &cloud.grant(&id, SUB, &jti(2)), &cloud.point(), &who(), "agent").err(),
+            Some(ViewRefused::Gate(AwayRefused::NotLive))
+        );
     }
 
     #[tokio::test]
-    async fn disconnecting_a_pairing_made_elsewhere_ends_nothing() {
+    async fn a_disconnect_the_cloud_did_not_take_can_be_sent_again() {
         let state = crate::server::tests::test_state();
+        let id = "t".repeat(32);
+        state.mstore.away_offer_insert(&id, 1).unwrap();
+        let first = revoke(&state, &id).await.unwrap_err();
+        let again = revoke(&state, &id).await.unwrap_err();
+        // Both reach the cloud step (which fails here for want of a sign-in); the second is not "not found".
+        assert!(!first.starts_with("NOT_FOUND") && !again.starts_with("NOT_FOUND"), "{first} / {again}");
+    }
+
+    #[tokio::test]
+    async fn disconnecting_a_pairing_made_elsewhere_ends_nothing_and_marks_nothing() {
+        let state = crate::server::tests::test_state();
+        let cloud = Cloud::new();
         set_allowed(&state, true);
         let mine = "m".repeat(32);
         state.mstore.away_offer_insert(&mine, 1).unwrap();
-        let lease = open_view(&state, &mine, "agent").unwrap();
+        let view = open_view_as(&state, &cloud.grant(&mine, SUB, &jti(1)), &cloud.point(), &who(), "agent").unwrap();
         let other = "o".repeat(32);
-        assert!(revoke(&state, &other).await.is_err());
-        assert!(!lease.token.is_cancelled());
+        assert!(revoke(&state, &other).await.unwrap_err().starts_with("NOT_FOUND"));
+        assert!(!view.token().is_cancelled());
+        assert!(!state.mstore.away_offer_ended(&other).unwrap());
     }
 
     #[test]

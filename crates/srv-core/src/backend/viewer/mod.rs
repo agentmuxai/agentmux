@@ -21,6 +21,7 @@
 
 pub mod audit;
 pub mod away;
+pub mod away_grant;
 pub mod cert;
 pub mod client;
 pub mod feed;
@@ -168,6 +169,8 @@ pub struct ViewerService {
     pub nonces: parking_lot::Mutex<signing::NonceLog>,
     /// When each device last sent each agent a message: `(device, agent)` -> unix ms.
     sent_to: parking_lot::Mutex<HashMap<(String, String), i64>>,
+    /// The grants AgentMux Away has used lately (see [`away`]).
+    away_seen: parking_lot::Mutex<away::SeenGrants>,
 }
 
 impl ViewerService {
@@ -199,6 +202,7 @@ impl ViewerService {
             sends: parking_lot::Mutex::new(sends::SendLedger::default()),
             nonces: parking_lot::Mutex::new(signing::NonceLog::default()),
             sent_to: parking_lot::Mutex::new(HashMap::new()),
+            away_seen: parking_lot::Mutex::new(away::SeenGrants::default()),
         })
     }
 
