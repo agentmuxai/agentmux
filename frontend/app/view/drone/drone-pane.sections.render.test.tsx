@@ -326,10 +326,45 @@ describe("the Drone pane's sections", () => {
         await waitFor(() => expect(rpc.runsList).toHaveBeenCalledWith(expect.objectContaining({ before: NOW - 3_600_000, limit: 50 })));
         await waitFor(() => expect([...document.querySelectorAll(".drone-runs-row")].length).toBe(2));
         // A refresh (here after Pause all) merges the fresh first page over the loaded older rows.
-        rpc.runsList.mockResolvedValueOnce(runsResult([runRow({ id: "r-new" })], []));
+        // The page is partial (has_more): a complete page would hold every matching run, r-old included.
+        rpc.runsList.mockResolvedValueOnce({ ...runsResult([runRow({ id: "r-new" })], []), has_more: true });
         fireEvent.click(screen.getByRole("button", { name: "Pause all runs" }));
         await waitFor(() => expect(rpc.act).toHaveBeenCalledWith({ action: "pause_all" }));
         await waitFor(() => expect([...document.querySelectorAll(".drone-runs-row")].length).toBe(2));
+    });
+
+    it("drops a retained run that finished under the Running filter, and closes its detail", async () => {
+        const newer = runRow({ id: "r-newer", result: "running", state: "running", ended_at_ms: null, started_at_ms: NOW - 1_000_000 });
+        const older = runRow({ id: "r-older", result: "running", state: "running", ended_at_ms: null, started_at_ms: NOW - 2_000_000 });
+        let olderFinished = false;
+        // The server honors the result filter: a finished run stops matching Running, and a complete
+        // page (has_more false) holds every run that still matches.
+        rpc.runsList.mockImplementation(async (req: { result?: string }) => {
+            if (req.result !== "running") return runsResult([newer, older]);
+            return runsResult(olderFinished ? [newer] : [newer, older]);
+        });
+        mount({ "drone:section": "runs" });
+        await waitFor(() => expect([...document.querySelectorAll(".drone-runs-row")].length).toBe(2));
+        const resultSelect = [...document.querySelectorAll("select")].find((s) => [...s.options].some((o) => o.value === "running"))!;
+        fireEvent.change(resultSelect, { target: { value: "running" } });
+        await waitFor(() => expect(rpc.runsList).toHaveBeenCalledWith(expect.objectContaining({ result: "running" })));
+        await waitFor(() => expect([...document.querySelectorAll(".drone-runs-row")].length).toBe(2));
+        // Open the older run's detail, then let it finish; the next refresh (here via Pause all) excludes it.
+        fireEvent.click(document.querySelectorAll(".drone-runs-row")[1]);
+        await waitFor(() => expect(document.querySelector(".drone-runs-detail")).toBeTruthy());
+        olderFinished = true;
+        fireEvent.click(screen.getByRole("button", { name: "Pause all runs" }));
+        await waitFor(() => expect([...document.querySelectorAll(".drone-runs-row")].length).toBe(1));
+        await waitFor(() => expect(document.querySelector(".drone-runs-detail")).toBeNull());
+    });
+
+    it("shows the refusal when Run now answers ok:false instead of throwing", async () => {
+        rpc.act.mockResolvedValue({ ok: false, run_id: null, outcome: null, error: "Admission refused: the daily cap is reached" });
+        mount({ "drone:section": "runs" });
+        await waitFor(() => expect(screen.getByText("Next runs")).toBeInTheDocument());
+        const strip = document.querySelector(".drone-runs-next")!;
+        fireEvent.click([...strip.querySelectorAll("button")].find((b) => b.textContent?.includes("Run now"))!);
+        await waitFor(() => expect(screen.getByText(/Admission refused/)).toBeInTheDocument());
     });
 
     it("resolves a deep-linked cloud run on a later page and keeps the newest page across a refresh", async () => {
@@ -355,7 +390,8 @@ describe("the Drone pane's sections", () => {
             .mockResolvedValueOnce(runsResult([], []))
             .mockResolvedValueOnce({ ...runsResult([newest1, newest2], []), has_more: true })
             .mockResolvedValueOnce({ ...runsResult([deep, older], []), has_more: false })
-            .mockResolvedValueOnce(runsResult([fresh0, fresh1], []));
+            // A complete page (has_more false): every matching run, retained ones included.
+            .mockResolvedValueOnce(runsResult([fresh0, fresh1, newest1, newest2], []));
 
         mount({ "drone:section": "runs", "drone:job": "r-deep" });
         await waitFor(() => expect(document.querySelector(".drone-runs-detail")).toBeTruthy());

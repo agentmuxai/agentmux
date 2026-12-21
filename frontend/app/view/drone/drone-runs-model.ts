@@ -7,6 +7,7 @@
 
 import { createSignal, type Accessor } from "solid-js";
 
+import { t } from "@/app/i18n/i18n";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -172,8 +173,8 @@ export class DroneRunsModel {
                             await this.applyRefreshed(res, gen);
                             if (gen === this.filterGen) this.setError(null);
                         }
-                    } catch (e) {
-                        if (gen === this.filterGen) this.setError(String(e));
+                    } catch {
+                        if (gen === this.filterGen) this.setError(t("drone.runs.loadFailed"));
                     }
                 } while (this.refreshWanted);
             } finally {
@@ -235,9 +236,16 @@ export class DroneRunsModel {
         }
         const oldest = rows.at(-1)?.started_at_ms;
         const seenRows = new Set(rows.map((r) => r.id));
+        // Older pages stay under the fresh one only while the fresh set is partial: a complete page
+        // (no more) holds every row matching the filters, so a cached row missing from it has stopped
+        // matching (an older running row that finished). While partial, keep rows that still match
+        // the result filter by their last seen state.
+        const resultFilter = this.filters().result;
         const kept =
-            keepRetained && oldest != null
-                ? retained.filter((r) => !seenRows.has(r.id) && r.started_at_ms <= oldest)
+            keepRetained && oldest != null && hasMore
+                ? retained.filter(
+                      (r) => !seenRows.has(r.id) && r.started_at_ms <= oldest && DroneRunsModel.matchesResult(resultFilter, r),
+                  )
                 : [];
         const merged = [...rows, ...kept];
         this.setNextRuns(res.next_runs);
@@ -257,8 +265,21 @@ export class DroneRunsModel {
                 if (prev && (prev.drone_run_id !== row.drone_run_id || (prev.ended_at_ms == null) !== (row.ended_at_ms == null))) {
                     if (row.drone_run_id && row.drone_id) void this.loadSteps(row);
                 }
+            } else {
+                // The selected run left the history (it stopped matching the result filter): close its detail.
+                this.setSelectedId(null);
+                this.setSelectedRow(null);
+                this.setSteps(null);
             }
         }
+    }
+
+    /** Whether a cached row still matches the result filter, with the server's own buckets (runs.rs). */
+    private static matchesResult(filter: string, row: RunRow): boolean {
+        if (filter === "all") return true;
+        if (filter === "failing") return row.failing;
+        if (filter === "running") return row.result === "running" || row.result === "pending" || row.result === "waiting";
+        return row.result === filter;
     }
 
     /** The next page of history, appended after the runs already shown (behind any refresh in flight). */
@@ -275,8 +296,8 @@ export class DroneRunsModel {
                 this.setRuns([...this.runs(), ...res.runs.filter((r) => !seen.has(r.id))]);
                 this.setHasMore(res.has_more);
                 this.setError(null);
-            } catch (e) {
-                if (gen === this.filterGen) this.setError(String(e));
+            } catch {
+                if (gen === this.filterGen) this.setError(t("drone.runs.loadFailed"));
             }
         });
     }
@@ -366,25 +387,31 @@ export class DroneRunsModel {
     async togglePauseAll(): Promise<void> {
         const paused = this.pausedAll() != null;
         this.setBusyKey("pause-all");
+        // A refusal resolves with ok:false rather than throwing, and the refresh after the action
+        // clears the error on success — so the failure is set only once the refresh has settled.
+        let failure: string | null = null;
         try {
-            await RpcApi.JobsActCommand(TabRpcClient, { action: paused ? "resume_all" : "pause_all" });
-        } catch (e) {
-            this.setError(String(e));
-        } finally {
-            this.setBusyKey("");
-            void this.refresh();
+            const res = await RpcApi.JobsActCommand(TabRpcClient, { action: paused ? "resume_all" : "pause_all" });
+            if (!res.ok) failure = res.error || t("drone.when.actFailed");
+        } catch {
+            failure = t("drone.when.actFailed");
         }
+        this.setBusyKey("");
+        await this.refresh();
+        if (failure) this.setError(failure);
     }
 
     async runNow(triggerId: string): Promise<void> {
         this.setBusyKey(`run:${triggerId}`);
+        let failure: string | null = null;
         try {
-            await RpcApi.JobsActCommand(TabRpcClient, { action: "run_now", job_id: triggerId });
-        } catch (e) {
-            this.setError(String(e));
-        } finally {
-            this.setBusyKey("");
-            void this.refresh();
+            const res = await RpcApi.JobsActCommand(TabRpcClient, { action: "run_now", job_id: triggerId });
+            if (!res.ok) failure = res.error || t("drone.when.actFailed");
+        } catch {
+            failure = t("drone.when.actFailed");
         }
+        this.setBusyKey("");
+        await this.refresh();
+        if (failure) this.setError(failure);
     }
 }
