@@ -164,16 +164,23 @@ export const FACTORY_TILE = { width: 176, height: 88 };
 /** One tile of the drawn flow: a stage node, or a gate after its node. */
 export interface FactoryFlowItem {
     kind: "node" | "gate";
+    /** The model id (a stage's or gate's own, for lookup and selection). */
     id: string;
+    /**
+     * The layout key: kind-qualified, because a stage and a gate can share one id
+     * (the built-in graph has both a `review` stage and a `review` gate) — as raw
+     * layout keys they would share one position and one worker node.
+     */
+    key: string;
 }
 
 /** The flow sequence: each chain node followed by its gates, in model order. */
 export function factoryFlowItems(chain: readonly FactoryNode[], gates: readonly FactoryGate[]): FactoryFlowItem[] {
     const items: FactoryFlowItem[] = [];
     for (const node of chain) {
-        items.push({ kind: "node", id: node.id });
+        items.push({ kind: "node", id: node.id, key: `node:${node.id}` });
         for (const gate of gates) {
-            if (gate.afterNodeId === node.id) items.push({ kind: "gate", id: gate.id });
+            if (gate.afterNodeId === node.id) items.push({ kind: "gate", id: gate.id, key: `gate:${gate.id}` });
         }
     }
     return items;
@@ -181,7 +188,7 @@ export function factoryFlowItems(chain: readonly FactoryNode[], gates: readonly 
 
 /** The flow's edges: each tile to the next, which is the chain's own order with gates riding along it. */
 export function factoryFlowEdges(items: readonly FactoryFlowItem[]): LayoutGraphInput["edges"] {
-    return items.slice(1).map((item, i) => ({ id: `${items[i].id}>${item.id}`, source: items[i].id, target: item.id }));
+    return items.slice(1).map((item, i) => ({ id: `${items[i].key}>${item.key}`, source: items[i].key, target: item.key }));
 }
 
 /**
@@ -199,7 +206,7 @@ export function factoryFallbackLayout(
     const rows = Math.ceil(items.length / cols);
     const positions: Record<string, LayoutPoint> = {};
     items.forEach((item, i) => {
-        positions[item.id] = {
+        positions[item.key] = {
             x: ENGINE_PAD + (i % cols) * (FACTORY_TILE.width + 48),
             y: ENGINE_PAD + Math.floor(i / cols) * (FACTORY_TILE.height + 24),
         };

@@ -213,10 +213,10 @@ function useFactoryGraphLayout(
         const seq = items();
         const w = width();
         if (seq.length === 0 || w <= 0) return;
-        const key = `${columnsFor(w, FACTORY_TILE.width)}|${seq.map((i) => i.id).join(",")}`;
+        const key = `${columnsFor(w, FACTORY_TILE.width)}|${seq.map((i) => i.key).join(",")}`;
         if (key === lastKey) return;
         lastKey = key;
-        void layoutGraphInWorker({ nodes: seq.map((i) => ({ id: i.id })), edges: edges(), tile: FACTORY_TILE, wrapWidth: w }, scope()).then((res) => {
+        void layoutGraphInWorker({ nodes: seq.map((i) => ({ id: i.key })), edges: edges(), tile: FACTORY_TILE, wrapWidth: w }, scope()).then((res) => {
             if (res) setLaid(res);
         });
     });
@@ -224,7 +224,7 @@ function useFactoryGraphLayout(
         const seq = items();
         const res = laid();
         const base =
-            res && seq.every((i) => res.positions[i.id])
+            res && seq.every((i) => res.positions[i.key])
                 ? { positions: res.positions, width: res.width, height: res.height, bends: res.bends }
                 : { ...factoryFallbackLayout(seq, width()), bends: null };
         const box = base.bends ? pointsBox(Object.values(base.bends).flat()) : null;
@@ -286,7 +286,7 @@ export function FactoryGraph(props: {
         ]);
     };
     const tile = (item: FactoryFlowItem) => {
-        const pos = drawn().positions[item.id];
+        const pos = drawn().positions[item.key];
         return pos ? { left: `${pos.x}px`, top: `${pos.y}px` } : undefined;
     };
     return (

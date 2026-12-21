@@ -139,37 +139,48 @@ describe("factoryModel", () => {
             [gate("g1", "a"), gate("g2", "a"), gate("g3", "needs"), gate("g4", "b")],
         );
         expect(items).toEqual([
-            { kind: "node", id: "a" },
-            { kind: "gate", id: "g1" },
-            { kind: "gate", id: "g2" },
-            { kind: "node", id: "b" },
-            { kind: "gate", id: "g4" },
+            { kind: "node", id: "a", key: "node:a" },
+            { kind: "gate", id: "g1", key: "gate:g1" },
+            { kind: "gate", id: "g2", key: "gate:g2" },
+            { kind: "node", id: "b", key: "node:b" },
+            { kind: "gate", id: "g4", key: "gate:g4" },
         ]);
         expect(factoryFlowEdges(items)).toEqual([
-            { id: "a>g1", source: "a", target: "g1" },
-            { id: "g1>g2", source: "g1", target: "g2" },
-            { id: "g2>b", source: "g2", target: "b" },
-            { id: "b>g4", source: "b", target: "g4" },
+            { id: "node:a>gate:g1", source: "node:a", target: "gate:g1" },
+            { id: "gate:g1>gate:g2", source: "gate:g1", target: "gate:g2" },
+            { id: "gate:g2>node:b", source: "gate:g2", target: "node:b" },
+            { id: "node:b>gate:g4", source: "node:b", target: "gate:g4" },
         ]);
+    });
+
+    it("keeps a stage and gate sharing one id apart as layout keys (the built-in review pair)", () => {
+        const node = (id: string) => ({ id }) as FactoryNode;
+        const gate = (id: string, afterNodeId: string) => ({ id, afterNodeId }) as FactoryGate;
+        const items = factoryFlowItems([node("progress"), node("review")], [gate("review", "progress")]);
+        expect(items.map((i) => i.key)).toEqual(["node:progress", "gate:review", "node:review"]);
+        const edges = factoryFlowEdges(items);
+        expect(edges.every((e) => e.source !== e.target)).toBe(true);
+        const laid = factoryFallbackLayout(items, 800);
+        expect(new Set(Object.values(laid.positions).map((p) => `${p.x},${p.y}`)).size).toBe(3);
     });
 
     it("lays the fallback out in reading order at the given width, one column when narrow", () => {
         const items = [
-            { kind: "node" as const, id: "a" },
-            { kind: "gate" as const, id: "g" },
-            { kind: "node" as const, id: "b" },
-            { kind: "node" as const, id: "c" },
+            { kind: "node" as const, id: "a", key: "node:a" },
+            { kind: "gate" as const, id: "g", key: "gate:g" },
+            { kind: "node" as const, id: "b", key: "node:b" },
+            { kind: "node" as const, id: "c", key: "node:c" },
         ];
         const wide = factoryFallbackLayout(items, 800);
         expect(wide.positions).toEqual({
-            a: { x: 12, y: 12 },
-            g: { x: 12 + FACTORY_TILE.width + 48, y: 12 },
-            b: { x: 12 + 2 * (FACTORY_TILE.width + 48), y: 12 },
-            c: { x: 12, y: 12 + FACTORY_TILE.height + 24 },
+            "node:a": { x: 12, y: 12 },
+            "gate:g": { x: 12 + FACTORY_TILE.width + 48, y: 12 },
+            "node:b": { x: 12 + 2 * (FACTORY_TILE.width + 48), y: 12 },
+            "node:c": { x: 12, y: 12 + FACTORY_TILE.height + 24 },
         });
         expect(wide.height).toBe(24 + 2 * FACTORY_TILE.height + 24);
         const narrow = factoryFallbackLayout(items, FACTORY_TILE.width);
-        expect(narrow.positions.b).toEqual({ x: 12, y: 12 + 2 * (FACTORY_TILE.height + 24) });
+        expect(narrow.positions["node:b"]).toEqual({ x: 12, y: 12 + 2 * (FACTORY_TILE.height + 24) });
         expect(factoryFallbackLayout([], 800)).toEqual({ positions: {}, width: 0, height: 0 });
     });
 
