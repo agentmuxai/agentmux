@@ -110,27 +110,22 @@ export function createAwayPanel(now: () => number = Date.now) {
         }
     };
 
-    /** "Disconnect": ends one pairing, then reads the list again. */
-    const disconnect = async (pairingId: string): Promise<void> => {
+    /** One of the person's gestures on a pairing: the call, its refusal shown if there is one, then the list read again. */
+    const act = async (call: () => Promise<unknown>): Promise<void> => {
         setError(null);
         try {
-            await RpcApi.AwayRevokeCommand(TabRpcClient, { pairing_id: pairingId });
+            await call();
         } catch (e) {
             setError(refusalText(e));
         }
         await refresh();
     };
 
+    /** "Disconnect": ends one pairing, then reads the list again. */
+    const disconnect = (pairingId: string) => act(() => RpcApi.AwayRevokeCommand(TabRpcClient, { pairing_id: pairingId }));
+
     /** "It matches": the person compared the check codes. srv works the code out again from the cloud's list before it confirms. */
-    const confirm = async (pairingId: string, shown: string): Promise<void> => {
-        setError(null);
-        try {
-            await RpcApi.AwayConfirmCommand(TabRpcClient, { pairing_id: pairingId, code: shown });
-        } catch (e) {
-            setError(refusalText(e));
-        }
-        await refresh();
-    };
+    const confirm = (pairingId: string, shown: string) => act(() => RpcApi.AwayConfirmCommand(TabRpcClient, { pairing_id: pairingId, code: shown }));
 
     /** "It doesn't match": the codes differ, so this pairing is ended and a line is logged for whoever looks at this computer. */
     const noMatch = async (pairingId: string): Promise<void> => {
