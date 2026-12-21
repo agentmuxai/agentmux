@@ -440,6 +440,18 @@ fn read_scope_sessions(state: &AppState, dream: &Dream) -> ScopedSessions {
     ScopedSessions::Sessions(sources)
 }
 
+/// The agent's account as a pass uses it: the config folder, the reason the legacy call on the agent's sign-in cannot run (only a
+/// call on that sign-in needs the account: the private route uses the route's key), and the account as a walked harness runner
+/// on the agent's own credential reads it, which is never replaced by the default.
+fn split_account(account: DreamAccount, via: Via) -> (Option<String>, Option<String>, super::dream_harness_call::OwnAccount) {
+    use super::dream_harness_call::OwnAccount;
+    match account {
+        DreamAccount::Dir(dir) => (Some(dir.clone()), None, OwnAccount { dir: Some(dir), unusable: None }),
+        DreamAccount::Default => (None, None, OwnAccount::default()),
+        DreamAccount::Unresolved(why) => (None, (via == Via::Cli).then(|| why.clone()), OwnAccount { dir: None, unusable: Some(why) }),
+    }
+}
+
 /// One pass over `files` and `sessions`: resolves the agent's account, builds the pass and the second check, runs it
 /// and applies an autonomous pass that passed both checks. `run_next_with` and the Move in runner share this core.
 #[allow(clippy::too_many_arguments)]
@@ -467,12 +479,7 @@ where
         (true, Via::Cli) => (Via::Bedrock, BEDROCK_PROPOSER.to_string()),
         _ => (settings.via, settings.model.clone()),
     };
-    let (config_dir, unusable) = match account(&dream.agent_id) {
-        DreamAccount::Dir(dir) => (Some(dir), None),
-        DreamAccount::Default => (None, None),
-        // Only a call on the agent's own sign-in needs the account: the private route uses the route's key.
-        DreamAccount::Unresolved(why) => (None, (via == Via::Cli).then_some(why)),
-    };
+    let (config_dir, unusable, own) = split_account(account(&dream.agent_id), via);
     let received = super::dream_offers::open_for(state, settings, dream, lessons, now_ms);
     let offers: Vec<Offered<'_>> = received.iter().map(|r| r.as_offered()).collect();
     let today = super::dream_offers::today(now_ms);
@@ -504,7 +511,7 @@ where
     };
     let extra = state.config_watcher.get_settings().extra;
     let proposer_runner = super::dream_run_record::proposer(&extra, via, &model);
-    let walked = super::dream_walk::context(state, settings, dream, &extra, !sessions.is_empty(), now_ms).map(std::sync::Arc::new);
+    let walked = super::dream_walk::context(state, settings, dream, &extra, !sessions.is_empty(), now_ms).map(|c| std::sync::Arc::new(c.with_own_account(own)));
     let second = second.filter(|_| walked.is_none());
     let route = Call { model, config_dir, via, agent_id: dream.agent_id.clone() };
     let parts = checker_parts(settings, dream, &extra, state, (second, walked.as_deref()));

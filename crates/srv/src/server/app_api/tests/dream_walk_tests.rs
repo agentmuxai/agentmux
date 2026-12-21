@@ -109,6 +109,7 @@ fn ctx(checkers: Vec<RunnerConfig>, answered_by: &str, level: Privacy) -> Ctx {
         held: Mutex::new(Vec::new()),
         assistant: tokio::sync::Mutex::new(HashMap::new()),
         state: None,
+        own: Default::default(),
         extra: extra(&[]),
         dream_id: "d1".into(),
         agent_id: "agent-a".into(),
