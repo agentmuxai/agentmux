@@ -623,7 +623,7 @@ mod tests {
         made_and_confirmed(&state, &id);
         let view = open_view_as(&state, &cloud.grant(&id, SUB, &jti(1)), &[cloud.point()], &who(), "agent").unwrap();
         // The test srv has no cloud sign-in, so the relay call fails: the views must already be over, and the store must say so.
-        assert!(revoke(&state, &id).await.is_err());
+        assert!(revoke(&state, &id, false).await.is_err());
         assert!(view.token().is_cancelled());
         assert!(state.mstore.away_offer_ended(&id).unwrap());
         // A restart: a new viewer service on the same store. The pairing is refused with a fresh, valid grant.
@@ -635,12 +635,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_disconnect_deletes_the_offers_nonce_whether_or_not_it_was_a_mismatch() {
+        let state = crate::server::tests::test_state();
+        for (n, mismatch) in [false, true].into_iter().enumerate() {
+            let id = format!("{n}").repeat(32);
+            made_here(&state.mstore, &id);
+            assert!(state.mstore.away_commit_nonce(&id).unwrap().is_some());
+            // The cloud step fails here for want of a sign-in; the nonce is already gone, and a disconnected offer shows nothing.
+            let _ = revoke(&state, &id, mismatch).await;
+            assert_eq!(state.mstore.away_commit_nonce(&id).unwrap(), None);
+            assert!(state.mstore.away_offer_ended(&id).unwrap());
+        }
+    }
+
+    #[tokio::test]
     async fn a_disconnect_the_cloud_did_not_take_can_be_sent_again() {
         let state = crate::server::tests::test_state();
         let id = "t".repeat(32);
         state.mstore.away_offer_insert(&id, 1).unwrap();
-        let first = revoke(&state, &id).await.unwrap_err();
-        let again = revoke(&state, &id).await.unwrap_err();
+        let first = revoke(&state, &id, false).await.unwrap_err();
+        let again = revoke(&state, &id, false).await.unwrap_err();
         // Both reach the cloud step (which fails here for want of a sign-in); the second is not "not found".
         assert!(!first.starts_with("NOT_FOUND") && !again.starts_with("NOT_FOUND"), "{first} / {again}");
     }
@@ -654,7 +668,7 @@ mod tests {
         made_and_confirmed(&state, &mine);
         let view = open_view_as(&state, &cloud.grant(&mine, SUB, &jti(1)), &[cloud.point()], &who(), "agent").unwrap();
         let other = "o".repeat(32);
-        assert!(revoke(&state, &other).await.unwrap_err().starts_with("NOT_FOUND"));
+        assert!(revoke(&state, &other, false).await.unwrap_err().starts_with("NOT_FOUND"));
         assert!(!view.token().is_cancelled());
         assert!(!state.mstore.away_offer_ended(&other).unwrap());
     }
