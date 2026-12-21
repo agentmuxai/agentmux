@@ -58,7 +58,7 @@
 //! Every answer of this block is outside text to the run (the taint bits): what an entry or an agent's
 //! branch says is not the graph's own.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
@@ -518,6 +518,38 @@ fn run_row(
     row
 }
 
+/// The runs of a drone's own id, its triggers and its old job-id aliases, merged newest first, with its newest good run.
+fn drone_runs_answer(
+    jobs: &Store,
+    ledger: &Store,
+    ids: &[String],
+    f: &JobsFilter,
+    triggers: &HashMap<String, String>,
+    aliases: &HashMap<String, String>,
+) -> Result<Value, String> {
+    let read = |e: crate::backend::storage::StoreError| format!("app query: couldn't read the runs: {e}");
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut rows: Vec<(i64, Value)> = Vec::new();
+    let mut last_ok: Option<(i64, Value)> = None;
+    for id in ids {
+        for r in ledger.job_runs_for_job(id, f.limit as i64, None).map_err(read)? {
+            if seen.insert(r.id.clone()) {
+                rows.push((r.started_at_ms, run_row(&r, jobs, triggers, aliases)));
+            }
+        }
+        if let Some(r) = ledger.job_run_last_good(id).map_err(read)? {
+            if last_ok.as_ref().map(|(at, _)| r.started_at_ms > *at).unwrap_or(true) {
+                last_ok = Some((r.started_at_ms, run_row(&r, jobs, triggers, aliases)));
+            }
+        }
+    }
+    rows.sort_by(|a, b| b.0.cmp(&a.0));
+    rows.truncate(f.limit as usize);
+    let runs: Vec<Value> = rows.into_iter().map(|(_, row)| row).collect();
+    let last_ok = last_ok.map(|(_, row)| row).unwrap_or(Value::Null);
+    Ok(json!({ "found": true, "count": runs.len(), "runs": runs, "last_ok": last_ok }))
+}
+
 /// `runs`: the named drone's/trigger's newest runs, or the newest run of every drone, newest first, cut to the limit.
 /// `jobs` is the legacy alias of the query and its filter. A run can be from a trigger, a drone by hand or an agent,
 /// or a cloud reporter.
@@ -534,6 +566,30 @@ pub(crate) fn jobs_answer(jobs: &crate::backend::storage::store::Store, ledger: 
         return Ok(json!({ "found": true, "count": rows.len(), "runs": rows }));
     }
     let mut ids = ledger.job_ids_named(&f.job).map_err(read)?;
+    let drones = jobs.drone_list().map_err(|e| format!("app query: couldn't read the drones: {e}"))?;
+    let mut matched_drone = false;
+    for d in &drones {
+        if d.id != f.job && d.name != f.job {
+            continue;
+        }
+        matched_drone = true;
+        if !ids.contains(&d.id) {
+            ids.push(d.id.clone());
+        }
+        for trigger in d.triggers() {
+            if !ids.contains(&trigger.id) {
+                ids.push(trigger.id.clone());
+            }
+        }
+        for (old_id, drone_id) in &aliases {
+            if drone_id == &d.id && !ids.contains(old_id) {
+                ids.push(old_id.clone());
+            }
+        }
+    }
+    if matched_drone {
+        return drone_runs_answer(jobs, ledger, &ids, f, &triggers, &aliases);
+    }
     for job in jobs.cron_list().map_err(|e| format!("app query: couldn't read the triggers: {e}"))? {
         if (job.id == f.job || job.name == f.job) && !ids.contains(&job.id) {
             ids.push(job.id);

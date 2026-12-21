@@ -315,8 +315,6 @@ fn bad_request(why: impl Into<String>) -> Answer {
     (StatusCode::BAD_REQUEST, Json(json!({"error": why.into()})))
 }
 
-/// A one-step prompt or task drone (the shape Schedule create makes for a message/task): a container agent may keep
-/// scheduling it, as it did when those were message/task jobs; everything else with an action is host work.
 /// Whether `job` is a spawn job, or the one-step Spawn drone a spawn job became. It starts workers that spend, so the
 /// host-only rules keep applying to the old Schedule id after the conversion.
 fn one_step_spawn_job(state: &AppState, job: &CronJob) -> bool {
@@ -335,6 +333,8 @@ fn one_step_spawn_job(state: &AppState, job: &CronJob) -> bool {
     })
 }
 
+/// A one-step prompt or task drone (the shape Schedule create makes for a message/task): a container agent may keep
+/// scheduling it, as it did when those were message/task jobs; everything else with an action is host work.
 fn one_step_prompt_or_task(state: &AppState, drone_id: &str) -> bool {
     use crate::backend::storage::drone_store::DroneStore;
     let Some(drone) = state.id_store.drone_get(drone_id).ok().flatten() else { return false };

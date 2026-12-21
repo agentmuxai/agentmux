@@ -145,6 +145,9 @@ fn result_of(run: &JobRun, drone_run: Option<&crate::drone::types::DroneRun>) ->
         return run.state.clone();
     }
     if let Some(d) = drone_run {
+        if matches!(run.state.as_str(), "scheduled" | "running") && matches!(d.status.as_str(), "done" | "failed" | "interrupted" | "cancelled") {
+            return "running".to_string();
+        }
         return match d.status.as_str() {
             "running" => "running".to_string(),
             "done" => "done".to_string(),
