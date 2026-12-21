@@ -107,7 +107,7 @@ fn ctx(checkers: Vec<RunnerConfig>, answered_by: &str, level: Privacy) -> Ctx {
         answered: Mutex::new((!answered_by.is_empty()).then(|| Answered { maker: answered_by.to_string(), cfg: route_cfg("bedrock", "m") })),
         trusted: Arc::new(AtomicBool::new(true)),
         held: Mutex::new(Vec::new()),
-        assistant: tokio::sync::Mutex::new(None),
+        assistant: tokio::sync::Mutex::new(HashMap::new()),
         extra: extra(&[]),
         dream_id: "d1".into(),
         agent_id: "agent-a".into(),
