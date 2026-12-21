@@ -157,7 +157,7 @@ function treesOf(keys: readonly string[], edges: readonly AtlasEdge[]) {
     return { roots, loners: [...loners, ...stray], children };
 }
 
-interface RegionLayout {
+export interface RegionLayout {
     nodes: Map<string, Placed>;
     w: number;
     h: number;
@@ -289,7 +289,7 @@ function reportColsChoices(graph: AtlasGraph): number[] {
 }
 
 /** A host's group before it is placed: its inner layout and the size it needs. */
-interface Slot {
+export interface Slot {
     key: string;
     inner: RegionLayout;
     w: number;
@@ -316,7 +316,7 @@ const ROW_STARTS = new WeakMap<AtlasLayout, ReadonlySet<number>>();
  * The slots in rows. `wrap` is a width (a row wraps once it would be wider) or the slots that start a new row: a
  * picture rebuilt at closer gaps is narrower, and keeps its rows by where they broke, not by a width.
  */
-function shelfPack(
+export function shelfPack(
     slots: readonly Slot[],
     wrap: number | ReadonlySet<number>,
     gaps: Gaps = FULL_GAPS
@@ -371,21 +371,54 @@ const DENSE_EPS = 0.01;
 const rowsOf = (l: AtlasLayout): number => new Set(l.regions.map((r) => r.y)).size;
 
 /**
- * The candidate that fits `pane` best: the largest scale (no larger than a fit enlarges to, and no smaller than
- * a card reads at, where the overflow is then what counts), then the least empty room inside the picture (cards over
- * its bounding box: a taller, narrower grid under wide trees has the same scale and covers more of the pane, but half
- * of its box is empty), then the most of the pane covered, then the fewest rows.
+ * What a competing layout is scored on beyond its fit, when the caller can measure them: its lines'
+ * inversions (a report drawn above its lead — a wrapped drawing can flow a tree segment that way) and
+ * its lines through cards (counted by the caller, who owns the routing geometry).
  */
-function pickBest(candidates: readonly AtlasLayout[], pane: PaneShape, preferFull = false): AtlasLayout {
+export interface PickScore {
+    edges?: readonly AtlasEdge[];
+    crossingsOf?: (layout: AtlasLayout) => number;
+    /** Only the By seat picture (no region boxes) asks for density; the machine boxes have room of their own. */
+    preferFull?: boolean;
+}
+
+/** The reports a layout drew above their lead. */
+function inversionsOf(layout: AtlasLayout, edges: readonly AtlasEdge[]): number {
+    let n = 0;
+    for (const e of edges) {
+        const from = layout.nodes.get(e.from);
+        const to = layout.nodes.get(e.to);
+        if (from && to && to.y < from.y - 1) n++;
+    }
+    return n;
+}
+
+/**
+ * The candidate that fits `pane` best, in tiers: the largest scale (no larger than a fit enlarges to,
+ * and no smaller than a card reads at, where the overflow is then what counts); then no inverted line
+ * over an inverted one and fewer lines through cards over more; then the least empty room inside the
+ * picture (cards over its bounding box: a taller, narrower grid under wide trees has the same scale
+ * and covers more of the pane, but half of its box is empty), then the most of the pane covered, then
+ * the fewest rows.
+ */
+export function pickBest(candidates: readonly AtlasLayout[], pane: PaneShape, scoring: PickScore = {}): AtlasLayout {
+    const edges = scoring.edges ?? [];
     const score = (l: AtlasLayout) => {
         const k = Math.max(MIN_READABLE_K, Math.min(FIT_MAX_K, fitScale(l, pane)));
         const raw = fitScale(l, pane);
-        // Only the By seat picture (no region boxes) asks for it; the machine boxes have room of their own.
         const dense =
-            preferFull && l.width * l.height > 0
+            scoring.preferFull && l.width * l.height > 0
                 ? [...l.nodes.values()].reduce((area, p) => area + NODE_W * (p.h ?? NODE_H), 0) / (l.width * l.height)
                 : 0;
-        return { k, raw, dense, cover: Math.min(l.width * k, pane.w) * Math.min(l.height * k, pane.h), rows: rowsOf(l) };
+        return {
+            k,
+            raw,
+            inversions: edges.length ? inversionsOf(l, edges) : 0,
+            crossings: scoring.crossingsOf ? scoring.crossingsOf(l) : 0,
+            dense,
+            cover: Math.min(l.width * k, pane.w) * Math.min(l.height * k, pane.h),
+            rows: rowsOf(l),
+        };
     };
     let best = candidates[0];
     let bs = score(best);
@@ -397,9 +430,13 @@ function pickBest(candidates: readonly AtlasLayout[], pane: PaneShape, preferFul
             (Math.abs(s.k - bs.k) <= 1e-6 && s.k <= MIN_READABLE_K + 1e-6 && s.raw > bs.raw + 1e-6) ||
             (Math.abs(s.k - bs.k) <= 1e-6 &&
                 Math.abs(s.raw - bs.raw) <= 1e-6 &&
-                (s.dense > bs.dense + DENSE_EPS ||
-                    (Math.abs(s.dense - bs.dense) <= DENSE_EPS &&
-                        (s.cover > bs.cover + 1 || (Math.abs(s.cover - bs.cover) <= 1 && s.rows < bs.rows)))));
+                (s.inversions < bs.inversions ||
+                    (s.inversions === bs.inversions &&
+                        (s.crossings < bs.crossings ||
+                            (s.crossings === bs.crossings &&
+                                (s.dense > bs.dense + DENSE_EPS ||
+                                    (Math.abs(s.dense - bs.dense) <= DENSE_EPS &&
+                                        (s.cover > bs.cover + 1 || (Math.abs(s.cover - bs.cover) <= 1 && s.rows < bs.rows)))))))));
         if (better) {
             best = c;
             bs = s;
@@ -409,7 +446,7 @@ function pickBest(candidates: readonly AtlasLayout[], pane: PaneShape, preferFul
 }
 
 /** The widths a row of the slots may wrap at: the one that holds the first box, the first two, and so on. */
-function wrapWidths(slots: readonly Slot[]): number[] {
+export function wrapWidths(slots: readonly Slot[]): number[] {
     const out = new Set<number>();
     let sum = 0;
     for (const s of slots) {
@@ -432,7 +469,8 @@ export function layoutAtlas(
     graph: AtlasGraph,
     pane?: PaneShape,
     spread = 1,
-    heights: NodeHeights = NO_HEIGHTS
+    heights: NodeHeights = NO_HEIGHTS,
+    crossingsOf?: (layout: AtlasLayout) => number
 ): AtlasLayout {
     const gaps = gapsAt(spread);
     const build = (cols: number, reportCols: number, g: Gaps) => {
@@ -469,7 +507,7 @@ export function layoutAtlas(
             }
         }
     }
-    const best = pickBest(candidates, pane);
+    const best = pickBest(candidates, pane, { edges: graph.edges, crossingsOf });
     return gaps === FULL_GAPS ? best : closed[candidates.indexOf(best)]();
 }
 
@@ -484,7 +522,8 @@ export function layoutBySeat(
     graph: AtlasGraph,
     pane?: PaneShape,
     spread = 1,
-    heights: NodeHeights = NO_HEIGHTS
+    heights: NodeHeights = NO_HEIGHTS,
+    crossingsOf?: (layout: AtlasLayout) => number
 ): AtlasLayout {
     const gaps = gapsAt(spread);
     if (!pane || pane.w <= 0 || pane.h <= 0) return seatWithCols(graph, GRID_COLS, Number.POSITIVE_INFINITY, gaps, heights);
@@ -492,7 +531,7 @@ export function layoutBySeat(
         SEAT_GRID_COLS_CHOICES.map((cols) => ({ cols, reportCols }))
     );
     const candidates = choices.map((c) => seatWithCols(graph, c.cols, c.reportCols, FULL_GAPS, heights));
-    const best = pickBest(candidates, pane, true);
+    const best = pickBest(candidates, pane, { edges: graph.edges, crossingsOf, preferFull: true });
     if (gaps === FULL_GAPS) return best;
     const chosen = choices[candidates.indexOf(best)];
     return seatWithCols(graph, chosen.cols, chosen.reportCols, gaps, heights);

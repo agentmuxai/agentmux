@@ -9,13 +9,11 @@ import type { PaneTabHostContext, PaneTabInstance } from "@/app/store/pane-tab-r
 import { SwarmViewModel } from "../swarm/swarm-model";
 import { AtlasView } from "./atlas-view";
 import { useAtlasData, type AtlasData } from "./atlas-model";
-import { useAtlasSharePublish } from "./atlas-share";
 
 /**
  * What the map draws, held still while its window is hidden (attention.ts): the graph, its agents and machines and
  * the message lines are read for looking at, so a change nobody can see costs no layout and no DOM, and the first
- * look after the window returns is current. `shared` is not held: it is what another person is sent
- * (`useAtlasSharePublish`), and stays current whether or not this window is seen.
+ * look after the window returns is current.
  */
 export function heldWhileHidden(data: AtlasData): AtlasData {
     return {
@@ -30,7 +28,6 @@ export function heldWhileHidden(data: AtlasData): AtlasData {
 export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const model = new SwarmViewModel(ctx.blockId);
     const data = useAtlasData(model, ctx);
-    useAtlasSharePublish(data.shared);
     return {
         component: () => <AtlasView data={heldWhileHidden(data)} ctx={ctx} />,
         liveTitle: () => ({ text: "Atlas" }),
