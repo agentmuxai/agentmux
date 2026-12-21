@@ -205,6 +205,66 @@ describe("layoutBySeatStacked", () => {
         expect(fitScale(layoutBySeatStacked(graph, tall), tall)).toBeGreaterThan(fitScale(layoutBySeat(graph, tall), tall));
     });
 
+    it("wraps a wide tree's reports, so one lead with many reports does not defeat stacking", () => {
+        const wide = buildAtlasGraph(
+            [machine("local")],
+            [
+                agent("Alpha", "local"),
+                ...Array.from({ length: 9 }, (_, i) => agent(`W${i}`, "local", "id-Alpha")),
+                agent("Beta", "local"),
+                agent("B1", "local", "id-Beta"),
+                agent("B2", "local", "id-Beta"),
+                agent("Loner", "local"),
+            ]
+        );
+        const tall = { w: 640, h: 1290 };
+        const laid = layoutBySeatStacked(wide, tall);
+        // Unwrapped, Alpha alone is ten cards wide (~1500px); stacked with wrapped reports the
+        // picture is narrower than the tall pane and taller than it is wide, at a readable fit.
+        expect(laid.width).toBeLessThan(tall.w);
+        expect(laid.height).toBeGreaterThan(laid.width);
+        expect(fitScale(laid, tall)).toBeGreaterThan(0.6);
+        expect(fitScale(laid, tall)).toBeGreaterThan(fitScale(layoutBySeat(wide, tall), tall));
+        const workerYs = new Set(Array.from({ length: 9 }, (_, i) => laid.nodes.get(`local/W${i}`)!.y));
+        expect(workerYs.size).toBeGreaterThan(1);
+    });
+
+    it("fits the two-tree tall pane that cut cards at the readable floor before stacking", () => {
+        // Two trees side by side (a lead with six reports; a lead with eight, one of them a
+        // sub-lead with three) plus two agents with no lead: side by side the picture is wider
+        // than a tall pane even at the readable floor, cutting cards on the right.
+        const graph = buildAtlasGraph(
+            [machine("local")],
+            [
+                agent("Top", "local"),
+                ...Array.from({ length: 6 }, (_, i) => agent(`T${i}`, "local", "id-Top")),
+                agent("Lead", "local"),
+                agent("Sub", "local", "id-Lead"),
+                ...Array.from({ length: 3 }, (_, i) => agent(`S${i}`, "local", "id-Sub")),
+                ...Array.from({ length: 7 }, (_, i) => agent(`L${i}`, "local", "id-Lead")),
+                agent("Px", "local"),
+                agent("Py", "local"),
+            ]
+        );
+        const tall = { w: 640, h: 1200 };
+        const laid = layoutBySeatStacked(graph, tall);
+        expect(fitScale(laid, tall)).toBeGreaterThan(0.6);
+        expect(laid.width * fitScale(laid, tall)).toBeLessThanOrEqual(tall.w);
+        expect(fitScale(laid, tall)).toBeGreaterThan(fitScale(layoutBySeat(graph, tall), tall));
+    });
+
+    it("never cuts a single wide tree off on the right in a tall pane: its reports wrap into rows", () => {
+        const graph = buildAtlasGraph(
+            [machine("local")],
+            [agent("Solo", "local"), ...Array.from({ length: 14 }, (_, i) => agent(`R${i}`, "local", "id-Solo"))]
+        );
+        const tall = { w: 640, h: 1200 };
+        const laid = layoutBySeatStacked(graph, tall);
+        expect(laid.nodes.size).toBe(15);
+        expect(fitScale(laid, tall)).toBeGreaterThan(0.6);
+        expect(laid.width * fitScale(laid, tall)).toBeLessThanOrEqual(tall.w);
+    });
+
     it("is empty for an empty graph", () => {
         const laid = layoutBySeatStacked(buildAtlasGraph([], []), { w: 640, h: 1200 });
         expect(laid.nodes.size).toBe(0);

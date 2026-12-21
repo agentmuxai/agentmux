@@ -552,15 +552,73 @@ export function layoutBySeatStacked(
     crossingsOf?: (layout: AtlasLayout) => number
 ): AtlasLayout {
     const gaps = gapsAt(spread);
-    if (!pane || pane.w <= 0 || pane.h <= 0) return stackedWithCols(graph, GRID_COLS, gaps, heights);
+    if (!pane || pane.w <= 0 || pane.h <= 0) return stackedWithCols(graph, GRID_COLS, Number.POSITIVE_INFINITY, gaps, heights);
     const colsChoices = [2, 3, 4, 5, 6, 8];
-    const candidates = colsChoices.map((cols) => stackedWithCols(graph, cols, FULL_GAPS, heights));
+    // A tree block wraps its reports like the side-by-side picture's own choices do: unwrapped, one
+    // wide tree (a lead with many reports) is itself wider than a tall pane, and stacking saves nothing.
+    const choices = reportColsChoices(graph).flatMap((reportCols) => colsChoices.map((cols) => ({ cols, reportCols })));
+    const candidates = choices.map((c) => stackedWithCols(graph, c.cols, c.reportCols, FULL_GAPS, heights));
     const best = pickBest(candidates, pane, { edges: graph.edges, crossingsOf, preferFull: true });
     if (gaps === FULL_GAPS) return best;
-    return stackedWithCols(graph, colsChoices[candidates.indexOf(best)], gaps, heights);
+    const chosen = choices[candidates.indexOf(best)];
+    return stackedWithCols(graph, chosen.cols, chosen.reportCols, gaps, heights);
 }
 
-function stackedWithCols(graph: AtlasGraph, lonerCols: number, gaps: Gaps, heights: NodeHeights): AtlasLayout {
+/**
+ * One tree as a block, its root centred over its reports: each report heads its own block, and the
+ * blocks stand in rows of `reportCols`, so a lead's widest layer wraps into rows even when some of
+ * its reports have reports of their own (the synchronous region layout wraps only leaf reports).
+ * A report standing in a later row is wrapped, as in `layoutRegion`.
+ */
+function treeBlock(
+    root: string,
+    children: ReadonlyMap<string, readonly string[]>,
+    reportCols: number,
+    gaps: Gaps,
+    heights: NodeHeights,
+    seen: Set<string>
+): RegionLayout {
+    seen.add(root);
+    const heightOf = (k: string) => heights.get(k) ?? NODE_H;
+    const kids = (children.get(root) ?? []).filter((c) => !seen.has(c));
+    if (kids.length === 0) return { nodes: new Map([[root, placed(0, 0, heightOf(root))]]), w: NODE_W, h: heightOf(root), wrapped: new Map() };
+    const blocks = kids.map((c) => treeBlock(c, children, reportCols, gaps, heights, seen));
+    const perRow = kids.length > reportCols ? reportCols : kids.length;
+    const rows: { blocks: RegionLayout[]; w: number; h: number }[] = [];
+    for (let i = 0; i < blocks.length; i += perRow) {
+        const rowBlocks = blocks.slice(i, i + perRow);
+        rows.push({
+            blocks: rowBlocks,
+            w: rowBlocks.reduce((sum, b) => sum + b.w, 0) + gaps.x * (rowBlocks.length - 1),
+            h: Math.max(...rowBlocks.map((b) => b.h)),
+        });
+    }
+    const w = Math.max(NODE_W, ...rows.map((r) => r.w));
+    const nodes = new Map<string, Placed>();
+    const wrapped = new Map<string, string>();
+    nodes.set(root, placed((w - NODE_W) / 2, 0, heightOf(root)));
+    let y = heightOf(root) + gaps.level;
+    rows.forEach((row, rowIdx) => {
+        let x = (w - row.w) / 2;
+        row.blocks.forEach((block, j) => {
+            const kid = kids[rowIdx * perRow + j];
+            if (rowIdx > 0) wrapped.set(kid, root);
+            for (const [key, p] of block.nodes) nodes.set(key, placed(p.x + x, p.y + y, heightOf(key)));
+            for (const [report, lead] of block.wrapped) wrapped.set(report, lead);
+            x += block.w + gaps.x;
+        });
+        y += row.h + gaps.level;
+    });
+    return { nodes, w, h: y - gaps.level, wrapped };
+}
+
+function stackedWithCols(
+    graph: AtlasGraph,
+    lonerCols: number,
+    reportCols: number,
+    gaps: Gaps,
+    heights: NodeHeights
+): AtlasLayout {
     const keys = [
         ...graph.regions.flatMap((r) => r.shown.map((a) => a.key)),
         ...graph.regions.flatMap((r) => r.orphans.map((o) => o.key)),
@@ -572,16 +630,7 @@ function stackedWithCols(graph: AtlasGraph, lonerCols: number, gaps: Gaps, heigh
     let y = 0;
     let w = 0;
     for (const root of roots) {
-        const subtree: string[] = [];
-        const seen = new Set<string>();
-        const walk = (k: string): void => {
-            if (seen.has(k)) return;
-            seen.add(k);
-            subtree.push(k);
-            for (const c of children.get(k) ?? []) walk(c);
-        };
-        walk(root);
-        const inner = layoutRegion(subtree, graph.edges, GRID_COLS, Number.POSITIVE_INFINITY, gaps, heights);
+        const inner = treeBlock(root, children, reportCols, gaps, heights, new Set());
         for (const [key, p] of inner.nodes) nodes.set(key, { ...p, x: gaps.pad + p.x, y: gaps.pad + y + p.y });
         for (const [report, lead] of inner.wrapped) wrapped.set(report, lead);
         w = Math.max(w, inner.w);
