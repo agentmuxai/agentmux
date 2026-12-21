@@ -3,32 +3,31 @@
 
 //! Machine-checked proofs (Kani) for who may confirm a waiting message. Compiled only under `cargo kani` (`cfg(kani)`).
 //!
-//! The trust label is one of the labels the code names, or a label it does not (`other`); the sensitive action is absent, empty,
-//! or a word. Every other input is an unconstrained yes or no.
+//! The trust label is one of the two the rule allows, or one of four that stand for every other label (a proven one of this machine's,
+//! a proven one of another person's, a failed check, and a label the code does not name); the sensitive action is absent, empty, or a
+//! word. Every other input is an unconstrained yes or no. The domains are kept this small on purpose: the checker's cost grows with the
+//! number of string comparisons it must tell apart, and a first version with twelve labels and a longer word did not finish within the
+//! hour a pull request may take, nor in 8 GB of memory. Each proof also bounds the checker's loop unwinding (`unwind(20)`): the words are
+//! at most one character, and without a bound it unwinds the string search behind `trim` without end.
 
 use super::*;
 
-const LABELS: [&str; 12] = [
-    "self-declared",
-    "network-claimed",
-    "host-verified",
-    "channel-verified",
-    "lan-verified",
-    "wan-verified",
-    "person-verified",
-    "service-verified",
-    "unverified",
-    "invalid",
-    "revoked",
-    "other",
-];
+const LABELS: [&str; 6] = ["self-declared", "network-claimed", "lan-verified", "person-verified", "unverified", "other"];
+
+/// One label out of `LABELS[from..]`. An index bounded by an assumption, not by a remainder: the checker solves a 64-bit division of an
+/// unconstrained number very slowly.
+fn label_from(from: usize) -> &'static str {
+    let at: u8 = kani::any();
+    kani::assume(from + (at as usize) < LABELS.len());
+    LABELS[from + at as usize]
+}
 
 fn any_waiting() -> Waiting<'static> {
-    let trust = LABELS[kani::any::<usize>() % LABELS.len()];
+    let trust = label_from(0);
     let action = match kani::any::<u8>() % 3 {
         0 => None,
         1 => Some(""),
-        _ => Some("release"),
+        _ => Some("x"),
     };
     Waiting { trust, action, asks_credential: kani::any(), sender_matched: kani::any() }
 }
@@ -39,6 +38,7 @@ fn any_parties() -> Parties {
 
 /// A confirm is allowed only when every rule holds: no input reaches `Ok` any other way.
 #[kani::proof]
+#[kani::unwind(20)]
 fn a_confirm_is_allowed_only_when_every_rule_holds() {
     let (message, who) = (any_waiting(), any_parties());
     if may_confirm(&message, &who).is_ok() {
@@ -52,6 +52,7 @@ fn a_confirm_is_allowed_only_when_every_rule_holds() {
 
 /// Every rule that holds in full lets the confirm through: a refusal always has a rule that failed.
 #[kani::proof]
+#[kani::unwind(20)]
 fn a_confirm_is_refused_only_when_a_rule_fails() {
     let (message, who) = (any_waiting(), any_parties());
     let holds = who.caller_is_lead
@@ -66,8 +67,9 @@ fn a_confirm_is_refused_only_when_a_rule_fails() {
 
 /// A sender whose proof is any label but the two "nothing was checked" ones is never confirmed by a lead, whatever else holds.
 #[kani::proof]
+#[kani::unwind(20)]
 fn a_proven_or_failed_sender_is_never_confirmed() {
     let (mut message, who) = (any_waiting(), any_parties());
-    message.trust = LABELS[2 + kani::any::<usize>() % (LABELS.len() - 2)];
+    message.trust = label_from(2);
     assert!(may_confirm(&message, &who).is_err());
 }
