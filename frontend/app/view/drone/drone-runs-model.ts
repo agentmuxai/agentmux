@@ -255,7 +255,7 @@ export class DroneRunsModel {
                 this.setSelectedRow(row);
                 // A run that finished (or gained its drone run) while open gets its trace re-read.
                 if (prev && (prev.drone_run_id !== row.drone_run_id || (prev.ended_at_ms == null) !== (row.ended_at_ms == null))) {
-                    if (row.drone_run_id && row.drone_id) void this.loadSteps(row);
+                    if (row.drone_run_id) void this.loadSteps(row, row.drone_run_id);
                 }
             }
         }
