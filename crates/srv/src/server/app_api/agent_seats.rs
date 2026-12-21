@@ -205,6 +205,37 @@ fn summary_of(p: &PlannedSeat, actor_uid: &str) -> String {
     }
 }
 
+/// The role an agent on another machine (`slug@machine`) has on its own machine, as that machine lists it to the LAN.
+/// A machine lists its agents by name, and the caller is known by its slug: an agent renamed since is not found, and then it has
+/// no role here (the check refuses, never guesses).
+fn remote_role(state: &AppState, who: &str) -> Option<String> {
+    let (slug, machine) = who.rsplit_once('@')?;
+    let slug = slug.to_lowercase();
+    state
+        .lan_discovery
+        .get_instances()
+        .into_iter()
+        .filter(|lan| lan.hostname.trim().eq_ignore_ascii_case(machine.trim()))
+        .find_map(|lan| lan.agent_seats.get(&slug).map(|seat| seat.role.clone()))
+}
+
+/// Who may change which seat: the agent itself, the agent's lead, a leader or the super agent; the super seat moves only from its
+/// holder (`agent_seat::may_change_seat`). Every change of the call is checked, and the first refusal refuses the call.
+fn authorize(state: &AppState, mstore: &crate::backend::storage::store::Store, defs: &[crate::backend::storage::AgentDefinition], actor: &Actor, changes: &[SeatChange]) -> Result<(), Refusal> {
+    use crate::backend::agent_seat::{may_change_seat, SeatCaller};
+    let remote = actor.uid.strip_prefix("remote:");
+    let role = remote.and_then(|who| remote_role(state, who));
+    let caller = match remote {
+        Some(who) => SeatCaller::Remote { who, role: role.as_deref() },
+        None => SeatCaller::Agent(&actor.uid),
+    };
+    for change in changes {
+        let new_role = change.seat.as_ref().map(|s| s.role.trim());
+        may_change_seat(mstore, defs, caller, &change.agent_id, new_role).map_err(|why| refuse(StatusCode::FORBIDDEN, why))?;
+    }
+    Ok(())
+}
+
 /// Plan, then write all of `changes` under the seat lock.
 fn apply(state: &AppState, actor: &Actor, changes: Vec<SeatChange>, remote: &[String]) -> Result<Vec<PlannedSeat>, Refusal> {
     let bad = |e: String| refuse(if e.contains("not found") { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST }, e);
@@ -218,6 +249,7 @@ fn apply(state: &AppState, actor: &Actor, changes: Vec<SeatChange>, remote: &[St
         .agent_def_list()
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("agent seats: {e}")))?;
     let planned = plan_seats(mstore, &defs, &changes, "", remote).map_err(bad)?;
+    authorize(state, mstore, &defs, actor, &changes)?;
     write_seats(mstore, &planned, &SeatActor::Agent { uid: &actor.uid, name: &actor.name })
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(planned)
