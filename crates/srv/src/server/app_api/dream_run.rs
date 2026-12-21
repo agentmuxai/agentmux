@@ -504,44 +504,67 @@ where
     };
     let extra = state.config_watcher.get_settings().extra;
     let proposer_runner = super::dream_run_record::proposer(&extra, via, &model);
-    let walked = super::dream_walk::context(state, settings, dream, &extra, !sessions.is_empty(), now_ms);
+    let walked = super::dream_walk::context(state, settings, dream, &extra, !sessions.is_empty(), now_ms).map(std::sync::Arc::new);
     let second = second.filter(|_| walked.is_none());
     let route = Call { model, config_dir, via, agent_id: dream.agent_id.clone() };
-    let agent = dream.agent_id.clone();
-    let has_checker = second.is_some();
-    let checker = second.map(|s| {
-        let (store, dream_id, runner) = (state.id_store.clone(), dream.id.clone(), super::dream_run_record::checker(&extra, &s.model));
-        Checker {
-            proposer_family: s.proposer_family,
-            checker_family: s.checker_family,
-            model: s.model,
-            // A memory the person put back on review first still gets both checks, and then waits for them.
-            autonomous: s.autonomous && !settings.review_first.iter().any(|id| *id == dream.agent_id),
-            call: move |prompt: String| {
-                let asked = (s.call)(agent, prompt);
-                async move {
-                    let started = agentmux_common::time::now_ms();
-                    let result = asked.await;
-                    super::dream_run_record::record(&store, &dream_id, 1, &runner, started, agentmux_common::time::now_ms(), &result);
-                    result
-                }
-            },
-        }
-    });
+    let checker = checker_of(state, settings, dream, &extra, second, walked.clone());
+    let has_checker = checker.is_some();
     let (store, dream_id) = (state.id_store.clone(), dream.id.clone());
     let end = run_with(
         &state.id_store,
         &pass,
         now_ms,
-        move |prompt| async move { propose(state, walked.as_ref(), (&store, &dream_id, &proposer_runner), unusable, (call, route), prompt).await },
+        move |prompt| async move { propose(state, walked.as_deref(), (&store, &dream_id, &proposer_runner), unusable, (call, route), prompt).await },
         checker,
     )
     .await?;
     if has_checker {
         super::dream_run_record::set_checker_verdict(&state.id_store, &dream.id);
+        super::dream_run_record::name_walked_checker(&state.id_store, &dream.id, super::dream_walk::WALKED_MODEL);
     }
     apply_if_checked(state, &dream.id, &end);
     Ok(end)
+}
+
+type CheckFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<ModelAnswer, CallFailed>> + 'a>>;
+type CheckCall<'a> = Box<dyn FnOnce(String) -> CheckFuture<'a> + 'a>;
+
+/// The second check of a pass: the group's checkers, walked once the proposer has answered, when the pass is walked and its group
+/// lists one; otherwise the pass's own second model. `None`: the pass has no second check and waits for a person.
+fn checker_of<'a, K, KFut>(
+    state: &'a AppState,
+    settings: &Settings,
+    dream: &Dream,
+    extra: &std::collections::HashMap<String, serde_json::Value>,
+    second: Option<Second<K>>,
+    walked: Option<std::sync::Arc<super::dream_walk::Ctx>>,
+) -> Option<Checker<CheckCall<'a>>>
+where
+    K: FnOnce(String, String) -> KFut + 'a,
+    KFut: Future<Output = Result<ModelAnswer, CallFailed>> + 'a,
+{
+    use super::dream_walk::{walk_check, WALKED_CHECKER, WALKED_MODEL, WALKED_PROPOSER};
+    if let Some(w) = walked.filter(|w| w.checks()) {
+        // The makers are known when the proposer has answered: the walk holds the pass itself when no checker of another one can be called.
+        let (proposer_family, checker_family, model, autonomous) = (WALKED_PROPOSER.to_string(), WALKED_CHECKER.to_string(), WALKED_MODEL.to_string(), w.autonomous());
+        let call: CheckCall<'a> = Box::new(move |prompt| Box::pin(async move { walk_check(state, &w, prompt).await }));
+        return Some(Checker { proposer_family, checker_family, model, autonomous, call });
+    }
+    let s = second?;
+    let (store, dream_id, agent) = (state.id_store.clone(), dream.id.clone(), dream.agent_id.clone());
+    let runner = super::dream_run_record::checker(extra, &s.model);
+    // A memory the person put back on review first still gets both checks, and then waits for them.
+    let autonomous = s.autonomous && !settings.review_first.iter().any(|id| *id == dream.agent_id);
+    let ask = s.call;
+    let call: CheckCall<'a> = Box::new(move |prompt| {
+        Box::pin(async move {
+            let started = agentmux_common::time::now_ms();
+            let result = ask(agent, prompt).await;
+            super::dream_run_record::record(&store, &dream_id, 1, &runner, started, agentmux_common::time::now_ms(), &result);
+            result
+        })
+    });
+    Some(Checker { proposer_family: s.proposer_family, checker_family: s.checker_family, model: s.model, autonomous, call })
 }
 
 /// A pass that passed both checks, with no person to approve it, is applied now.

@@ -6,10 +6,15 @@
 //! are tried one after another (at most three) until one answers. An agent whose group lists no proposer keeps the pass's
 //! own runner, as before.
 //!
+//! The checkers are walked the same way once the proposer has answered: the maker that actually answered is known then, and
+//! the first checker of another maker that the rules keep in checks the pass. A pass whose proposer or checker cannot be
+//! called is never applied: it waits for a person.
+//!
 //! This build calls route runners. A harness runner is selected and recorded like any other, and a call to it is recorded as
 //! skipped until the harness walk lands.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 use serde_json::Value;
 
@@ -35,6 +40,11 @@ const HARNESS_NOT_WALKED: &str = "a harness runner is selected and recorded; cal
 /// What a walk needs to know about the pass and the agent it dreams.
 pub(crate) struct Ctx {
     proposers: Vec<RunnerConfig>,
+    checkers: Vec<RunnerConfig>,
+    /// What the pass's second check does (the group's mode, else the setting): `None` has no second check.
+    mode: Option<Mode>,
+    /// The maker of the proposer that answered: the checker must differ. Empty until a proposer has answered.
+    answered_by: Mutex<String>,
     extra: HashMap<String, Value>,
     dream_id: String,
     agent_id: String,
@@ -55,8 +65,25 @@ pub(crate) fn harness_maker(harness: &str) -> &'static str {
     }
 }
 
-/// A walked pass has no second check yet: the same-maker guard of `run_with` knows only the pass's own proposer, so `run_core`
-/// drops the check and the pass waits for a person until the checker walk lands.
+/// The makers `run_with` is given for a walked pass's two models. The real ones are known only once the proposer has answered,
+/// so these two only differ from each other and the walk holds the pass itself when no checker of another maker can be called.
+pub(crate) const WALKED_PROPOSER: &str = "walked-proposer";
+pub(crate) const WALKED_CHECKER: &str = "walked-checker";
+/// The checker model a walked pass's verdicts carry until the walk has said which checker read them.
+pub(crate) const WALKED_MODEL: &str = "walked";
+
+impl Ctx {
+    /// Whether the pass has a second check: the group lists a checker and its mode asks for one.
+    pub(crate) fn checks(&self) -> bool {
+        !self.checkers.is_empty() && self.mode.is_some()
+    }
+
+    /// Whether a pass that passes both checks is applied on its own.
+    pub(crate) fn autonomous(&self) -> bool {
+        self.autonomous
+    }
+}
+
 /// The walk of `dream`, or `None` when the pass keeps its own runner: the agent's group lists no proposer, the agent is in
 /// no group, or the pass is one that is not walked yet (a lesson pass, a Global Memory pass).
 pub(crate) fn context(state: &AppState, settings: &Settings, dream: &Dream, extra: &HashMap<String, Value>, history: bool, now_ms: i64) -> Option<Ctx> {
@@ -67,21 +94,36 @@ pub(crate) fn context(state: &AppState, settings: &Settings, dream: &Dream, extr
     let groups = parse_groups(extra.get(SETTING_GROUPS)).ok()?;
     let facts = dream_scope::facts_of(state, extra, &def);
     let Place::Group { id, .. } = place(&groups, &facts) else { return None };
-    let proposers = groups.into_iter().find(|g| g.id == id)?.proposers;
-    if proposers.is_empty() {
+    let group = groups.into_iter().find(|g| g.id == id)?;
+    if group.proposers.is_empty() {
         return None;
     }
+    let mode = match group.mode.as_deref() {
+        Some("autonomous") => Some(Mode::Autonomous),
+        Some("review") => Some(Mode::Review),
+        Some(_) => None,
+        // Not chosen for the group: the setting, and where that is not set either, a group that lists a checker is autonomous.
+        None => settings.mode.or_else(|| mode_unset(extra).then_some(Mode::Autonomous)),
+    };
     Some(Ctx {
-        proposers,
+        proposers: group.proposers,
+        checkers: group.checkers,
+        mode,
+        answered_by: Mutex::new(String::new()),
         extra: extra.clone(),
         dream_id: dream.id.clone(),
         agent_id: dream.agent_id.clone(),
         kind: if history { PassKind::History } else { PassKind::Personal },
         agent_level: facts.privacy,
         agent_on_deepseek: facts.provider == "dsh" || facts.model.to_ascii_lowercase().contains("deepseek"),
-        autonomous: settings.mode == Some(Mode::Autonomous) && !settings.review_first.iter().any(|id| *id == dream.agent_id),
+        autonomous: mode == Some(Mode::Autonomous) && !settings.review_first.iter().any(|id| *id == dream.agent_id),
         now_ms,
     })
+}
+
+/// Whether the person has not chosen a `dreams:mode` (an explicit `off` is a choice).
+fn mode_unset(extra: &HashMap<String, Value>) -> bool {
+    extra.get(super::dream_run::SETTING_MODE).and_then(|v| v.as_str()).map(str::trim).is_none_or(str::is_empty)
 }
 
 /// A runner as the selection rules read it. `capped` is whether one of its caps is reached by the runs on record.
@@ -140,11 +182,11 @@ fn capped(state: &AppState, cfg: &RunnerConfig, agent_id: &str, now_ms: i64) -> 
     reached(cfg.caps.agent_day_usd, Some(agent_id)) || reached(cfg.caps.night_usd, None)
 }
 
-fn record_runner(extra: &HashMap<String, Value>, cfg: &RunnerConfig) -> rec::Runner {
+fn record_runner(extra: &HashMap<String, Value>, role: &'static str, cfg: &RunnerConfig) -> rec::Runner {
     match cfg.kind {
         Kind::Route => rec::route_runner(
             extra,
-            &rec::RouteRunner { role: role::PROPOSER, id: &cfg.id, route: &cfg.route, model: &cfg.model, key_label: key_label(cfg) },
+            &rec::RouteRunner { role, id: &cfg.id, route: &cfg.route, model: &cfg.model, key_label: key_label(cfg) },
         ),
         Kind::Harness => {
             let credential_kind = match cfg.credential {
@@ -152,7 +194,7 @@ fn record_runner(extra: &HashMap<String, Value>, cfg: &RunnerConfig) -> rec::Run
                 Credential::Account { .. } => credential::ACCOUNT,
                 Credential::Vault { .. } => credential::VAULT,
             };
-            rec::harness_runner(extra, role::PROPOSER, &cfg.id, &cfg.harness, &cfg.model, credential_kind)
+            rec::harness_runner(extra, role, &cfg.id, &cfg.harness, &cfg.model, credential_kind)
         }
     }
 }
@@ -166,52 +208,74 @@ fn key_label(cfg: &RunnerConfig) -> Option<&str> {
 }
 
 /// Keep a step that was not called: a skipped attempt with its reason.
-fn record_skipped(state: &AppState, ctx: &Ctx, attempt: u32, cfg: &RunnerConfig, reason: &str) {
+fn record_skipped(state: &AppState, ctx: &Ctx, role: &'static str, attempt: u32, cfg: &RunnerConfig, reason: &str) {
     let now = agentmux_common::time::now_ms();
     let failed = Err(CallFailed { reason: reason.to_string(), spent: None, skip: true });
-    rec::record(&state.id_store, &ctx.dream_id, attempt, &record_runner(&ctx.extra, cfg), now, now, &failed);
+    rec::record(&state.id_store, &ctx.dream_id, attempt, &record_runner(&ctx.extra, role, cfg), now, now, &failed);
 }
 
-/// Try the group's proposers in order until one answers. Every step is on record: the ones the rules kept out as skipped with
-/// the rule's code, the ones called with how they ended. When none answers, the pass is held with the reason of the last.
+/// Try the group's proposers in order until one answers, and remember the maker of the one that did. Every step is on record:
+/// the ones the rules kept out as skipped with the rule's code, the ones called with how they ended. When none answers, the
+/// pass is held with the reason of the last.
 pub(crate) async fn walk(state: &AppState, ctx: &Ctx, prompt: String) -> Result<ModelAnswer, CallFailed> {
-    let runners: Vec<Runner> = ctx.proposers.iter().map(|c| runner_of(&ctx.extra, c, capped(state, c, &ctx.agent_id, ctx.now_ms))).collect();
+    let (answer, maker) = try_runners(state, ctx, (role::PROPOSER, &ctx.proposers), None, prompt).await?;
+    *ctx.answered_by.lock().unwrap() = maker;
+    Ok(answer)
+}
+
+/// Check a pass: the first checker of the group whose maker is not the maker of the proposer that answered, and that the rules
+/// keep in. A pass whose proposer is not known, or that has no checker to call, fails with `skip`, so no operation is approved.
+pub(crate) async fn walk_check(state: &AppState, ctx: &Ctx, prompt: String) -> Result<ModelAnswer, CallFailed> {
+    let proposer = ctx.answered_by.lock().unwrap().clone();
+    try_runners(state, ctx, (role::CHECKER, &ctx.checkers), Some(&proposer), prompt).await.map(|(answer, _)| answer)
+}
+
+/// The steps of `cfgs` for one role, tried until one answers; the answer and the maker of the runner that gave it.
+async fn try_runners(
+    state: &AppState,
+    ctx: &Ctx,
+    (which, cfgs): (&'static str, &[RunnerConfig]),
+    proposer_maker: Option<&str>,
+    prompt: String,
+) -> Result<(ModelAnswer, String), CallFailed> {
+    let runners: Vec<Runner> = cfgs.iter().map(|c| runner_of(&ctx.extra, c, capped(state, c, &ctx.agent_id, ctx.now_ms))).collect();
     let need = Need {
         kind: ctx.kind,
         agent_level: ctx.agent_level,
         agent_on_deepseek: ctx.agent_on_deepseek,
-        proposer_maker: None,
+        proposer_maker,
         autonomous: ctx.autonomous,
         max_window_percent: 90,
         now_ms: ctx.now_ms,
     };
-    let steps = plan(&runners, Role::Proposer, &need, Order::Fixed).steps;
+    let selecting = if which == role::CHECKER { Role::Checker } else { Role::Proposer };
+    let steps = plan(&runners, selecting, &need, Order::Fixed).steps;
     let mut last: Option<CallFailed> = None;
     for (n, step) in steps.iter().enumerate() {
         let attempt = n as u32 + 1;
-        let Some(cfg) = ctx.proposers.iter().find(|c| c.id == step.runner_id) else { continue };
+        let (Some(cfg), Some(runner)) = (cfgs.iter().find(|c| c.id == step.runner_id), runners.iter().find(|r| r.id == step.runner_id)) else { continue };
         if let Some(code) = step.refused {
-            record_skipped(state, ctx, attempt, cfg, code);
+            record_skipped(state, ctx, which, attempt, cfg, code);
             last = Some(CallFailed { reason: code.to_string(), spent: None, skip: true });
             continue;
         }
         if cfg.kind == Kind::Harness {
-            record_skipped(state, ctx, attempt, cfg, HARNESS_NOT_WALKED);
+            record_skipped(state, ctx, which, attempt, cfg, HARNESS_NOT_WALKED);
             last = Some(CallFailed { reason: HARNESS_NOT_WALKED.to_string(), spent: None, skip: true });
             continue;
         }
         let started = agentmux_common::time::now_ms();
         let call = RouteCall { route: &cfg.route, model: &cfg.model, key_label: key_label(cfg), agent: &ctx.agent_id };
         let result = ask_route(state, &call, prompt.clone()).await;
-        rec::record(&state.id_store, &ctx.dream_id, attempt, &record_runner(&ctx.extra, cfg), started, agentmux_common::time::now_ms(), &result);
+        rec::record(&state.id_store, &ctx.dream_id, attempt, &record_runner(&ctx.extra, which, cfg), started, agentmux_common::time::now_ms(), &result);
         match result {
-            Ok(answer) => return Ok(answer),
+            Ok(answer) => return Ok((answer, runner.maker.clone())),
             Err(e) => last = Some(e),
         }
     }
     // No step answered: a pass whose every runner was kept out or failed waits for a later trigger rather than failing.
     Err(last.map_or_else(
-        || CallFailed { reason: "no proposer of the group could be called".to_string(), spent: None, skip: true },
+        || CallFailed { reason: format!("no {which} of the group could be called"), spent: None, skip: true },
         |mut e| {
             e.skip = true;
             e

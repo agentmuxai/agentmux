@@ -95,3 +95,81 @@ fn the_vault_label_names_the_key_and_any_other_credential_names_none() {
     cfg.credential = Credential::Own;
     assert_eq!(key_label(&cfg), None);
 }
+
+
+fn ctx(checkers: Vec<RunnerConfig>, answered_by: &str, level: Privacy) -> Ctx {
+    Ctx {
+        proposers: Vec::new(),
+        checkers,
+        mode: Some(Mode::Autonomous),
+        answered_by: Mutex::new(answered_by.to_string()),
+        extra: extra(&[]),
+        dream_id: "d1".into(),
+        agent_id: "agent-a".into(),
+        kind: PassKind::Personal,
+        agent_level: level,
+        agent_on_deepseek: false,
+        autonomous: true,
+        now_ms: 1_800_000_000_000,
+    }
+}
+
+fn runs(state: &AppState) -> Vec<crate::backend::storage::dream_runs::DreamRun> {
+    state.id_store.dream_runs_of("d1").unwrap()
+}
+
+#[tokio::test]
+async fn a_checker_of_the_maker_that_answered_is_kept_out_on_record_and_no_check_is_made() {
+    let state = crate::server::tests::test_state();
+    let model = crate::backend::model_gateway::catalog::route("bedrock").unwrap().default_model;
+    let maker = family_of("bedrock", model).unwrap();
+    let c = ctx(vec![route_cfg("bedrock", model)], maker, Privacy::Private);
+    let failed = walk_check(&state, &c, "prompt".into()).await.unwrap_err();
+    assert!(failed.skip, "nothing is approved and the pass waits");
+    assert_eq!(failed.reason, reason::SAME_MAKER);
+    let rows = runs(&state);
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].role.as_str(), rows[0].outcome.as_str(), rows[0].reason.as_str()), ("checker", "skipped", reason::SAME_MAKER));
+}
+
+#[tokio::test]
+async fn a_pass_whose_proposer_never_answered_has_no_maker_to_differ_from_so_no_checker_is_called() {
+    let state = crate::server::tests::test_state();
+    let model = crate::backend::model_gateway::catalog::route("bedrock").unwrap().default_model;
+    let c = ctx(vec![route_cfg("bedrock", model)], "", Privacy::Private);
+    let failed = walk_check(&state, &c, "prompt".into()).await.unwrap_err();
+    assert_eq!(failed.reason, reason::MAKER_UNKNOWN);
+    assert_eq!(runs(&state)[0].outcome, "skipped");
+}
+
+#[tokio::test]
+async fn a_checker_that_would_see_more_than_its_level_allows_is_kept_out_with_the_privacy_code() {
+    let state = crate::server::tests::test_state();
+    // OpenRouter is limited; the notes are private: the floor keeps it out whatever its maker.
+    let model = crate::backend::model_gateway::catalog::route("openrouter").unwrap().default_model;
+    let c = ctx(vec![route_cfg("openrouter", model)], "anthropic", Privacy::Private);
+    let failed = walk_check(&state, &c, "prompt".into()).await.unwrap_err();
+    assert_eq!(failed.reason, reason::PRIVACY_REFUSED);
+}
+
+#[tokio::test]
+async fn a_harness_checker_of_another_maker_is_recorded_as_not_walked_yet_and_approves_nothing() {
+    let state = crate::server::tests::test_state();
+    let c = ctx(vec![harness_cfg("claude")], "meta", Privacy::Limited);
+    let failed = walk_check(&state, &c, "prompt".into()).await.unwrap_err();
+    assert!(failed.skip);
+    assert_eq!(failed.reason, HARNESS_NOT_WALKED);
+    assert_eq!(runs(&state)[0].harness, "claude");
+}
+
+#[test]
+fn a_pass_checks_only_when_its_group_lists_a_checker_and_its_mode_asks_for_one() {
+    let model = crate::backend::model_gateway::catalog::route("bedrock").unwrap().default_model;
+    let mut c = ctx(vec![route_cfg("bedrock", model)], "", Privacy::Private);
+    assert!(c.checks());
+    c.mode = None;
+    assert!(!c.checks(), "wait for me: no second check");
+    c.mode = Some(Mode::Review);
+    c.checkers.clear();
+    assert!(!c.checks(), "a mode with no checker to read the pass is not a check");
+}
