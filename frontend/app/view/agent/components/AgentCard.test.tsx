@@ -48,7 +48,7 @@ vi.mock("@/app/store/focusManager", () => ({
     focusManager: { claimFocusOnMount },
 }));
 
-import { AgentCard, chipSlots } from "./AgentCard";
+import { AgentCard, chipSlots, installRibbonIsIcon } from "./AgentCard";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 
 afterEach(() => {
@@ -425,6 +425,46 @@ describe("AgentCard tags", () => {
         expect([chipSlots(false), chipSlots(true)]).toEqual([3, 2]);
     });
 
+    it("shows the install icon alone below the width the words fit, and the words again above it", () => {
+        expect(installRibbonIsIcon(35)).toBe(true);
+        expect(installRibbonIsIcon(44)).toBe(false);
+        expect(installRibbonIsIcon(51)).toBe(false);
+        let fire: ((width: number) => void) | undefined;
+        vi.stubGlobal(
+            "ResizeObserver",
+            class {
+                constructor(cb: (entries: { contentRect: { width: number } }[]) => void) {
+                    fire = (width) => cb([{ contentRect: { width } }]);
+                }
+                observe() {}
+                disconnect() {}
+            }
+        );
+        try {
+            const { container } = render(() => (
+                <AgentCard agent={makeAgent()} launching={false} disabled={false} installed={false} onLaunch={() => {}} />
+            ));
+            const ribbon = () => container.querySelector(".ui-tag--ribbon") as HTMLElement;
+            expect(screen.getByText("Click to install")).toBeTruthy();
+            fire!(150);
+            expect(container.querySelector(".agent-card--narrow")).not.toBeNull();
+            expect(container.querySelector(".agent-card--ribbon-icon")).toBeNull();
+            expect(screen.getByText("Click to install")).toBeTruthy();
+            fire!(35);
+            expect(container.querySelector(".agent-card--ribbon-icon")).not.toBeNull();
+            expect(screen.queryByText("Click to install")).toBeNull();
+            expect(ribbon().getAttribute("aria-label")).toBe("Click to install");
+            expect(ribbon().getAttribute("title")).toBe("Click to install");
+            expect(ribbon().querySelector("i")).not.toBeNull();
+            fire!(51);
+            expect(container.querySelector(".agent-card--ribbon-icon")).toBeNull();
+            expect(screen.getByText("Click to install")).toBeTruthy();
+            expect(ribbon().hasAttribute("aria-label")).toBe(false);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
     it("marks a card with a session as having an action, so a narrow card makes room for it", () => {
         const { container } = renderTags("opencode", { hasCurrentSession: true });
         expect(container.querySelector(".agent-card--has-action")).not.toBeNull();
@@ -466,6 +506,16 @@ describe("AgentCard tags", () => {
         expect(onLaunch).not.toHaveBeenCalled();
         fireEvent.click(container.querySelector(".agent-card")!);
         expect(onLaunch).toHaveBeenCalledTimes(1);
+    });
+
+    it("a press on the empty part of the chip row still opens the card", () => {
+        const onLaunch = vi.fn();
+        const { container } = renderTags("opencode", { onLaunch });
+        const row = container.querySelector(".agent-card-tags") as HTMLElement;
+        fireEvent.click(row);
+        fireEvent.keyDown(row, { key: "Enter" });
+        fireEvent.keyDown(row, { key: " " });
+        expect(onLaunch).toHaveBeenCalledTimes(3);
     });
 
     it("keeps the removed hand-rolled ribbon and badge classes gone", () => {

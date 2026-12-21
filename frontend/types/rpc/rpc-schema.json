@@ -2209,6 +2209,61 @@
     }
   },
   {
+    "command": "away.offer",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::away::AwayOfferResult",
+    "responseName": "AwayOfferResult",
+    "responseTs": {
+      "imports": [
+        "AwayOfferResult"
+      ],
+      "name": "AwayOfferResult"
+    }
+  },
+  {
+    "command": "away.pairings",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::away::AwayPairingsResult",
+    "responseName": "AwayPairingsResult",
+    "responseTs": {
+      "imports": [
+        "AwayPairingsResult"
+      ],
+      "name": "AwayPairingsResult"
+    }
+  },
+  {
+    "command": "away.revoke",
+    "request": "agentmux_srv_core::backend::rpc_types::away::CommandAwayRevokeData",
+    "requestName": "CommandAwayRevokeData",
+    "requestTs": {
+      "imports": [
+        "CommandAwayRevokeData"
+      ],
+      "name": "CommandAwayRevokeData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
     "command": "backgroundtaskcompletion",
     "request": "agentmux_srv_core::backend::rpc_types::block::CommandBackgroundTaskCompletionData",
     "requestName": "CommandBackgroundTaskCompletionData",
@@ -4107,6 +4162,196 @@
         "ExportAgentDefinitionsResult"
       ],
       "name": "ExportAgentDefinitionsResult"
+    }
+  },
+  {
+    "command": "factory.bottlenecks",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.change",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.create",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.export",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.ledger",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.line",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.retire",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.template",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.templates",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.undo",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
     }
   },
   {
@@ -8791,6 +9036,25 @@
         "RunDroneResp"
       ],
       "name": "RunDroneResp"
+    }
+  },
+  {
+    "command": "runs.list",
+    "request": "agentmux_srv::server::app_api::runs::RunsListRequest",
+    "requestName": "RunsListRequest",
+    "requestTs": {
+      "imports": [
+        "RunsListRequest"
+      ],
+      "name": "RunsListRequest"
+    },
+    "response": "agentmux_srv::server::app_api::runs::RunsListResult",
+    "responseName": "RunsListResult",
+    "responseTs": {
+      "imports": [
+        "RunsListResult"
+      ],
+      "name": "RunsListResult"
     }
   },
   {

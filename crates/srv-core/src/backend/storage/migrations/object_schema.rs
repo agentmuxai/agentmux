@@ -210,6 +210,7 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             description TEXT NOT NULL DEFAULT '',
             graph       TEXT NOT NULL DEFAULT '{\"nodes\":[],\"edges\":[]}',
             viewport    TEXT NOT NULL DEFAULT '{\"x\":0,\"y\":0,\"zoom\":1}',
+            triggers    TEXT NOT NULL DEFAULT '[]',
             created_at  INTEGER NOT NULL DEFAULT 0,
             updated_at  INTEGER NOT NULL DEFAULT 0
         );
@@ -252,6 +253,7 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             version  INTEGER NOT NULL,
             graph    TEXT NOT NULL,
             hash     TEXT NOT NULL,
+            triggers TEXT NOT NULL DEFAULT '[]',
             saved_at INTEGER NOT NULL,
             saved_by TEXT NOT NULL,
             PRIMARY KEY (drone_id, version)
@@ -266,6 +268,14 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             set_at   INTEGER NOT NULL,
             set_by   TEXT NOT NULL,
             PRIMARY KEY (drone_id, agent, kind)
+        );
+
+        -- Old job ids -> the trigger/drone they became (SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md §5.4).
+        CREATE TABLE IF NOT EXISTS db_drone_trigger_aliases (
+            old_job_id TEXT PRIMARY KEY,
+            trigger_id TEXT NOT NULL DEFAULT '',
+            drone_id   TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL DEFAULT 0
         );
 
         -- v10: Standalone skill and MCP server primitives (composable model).
@@ -735,6 +745,13 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             last_seen_ms INTEGER NOT NULL DEFAULT 0
         );
 
+        -- AgentMux Away: the pairing ids this computer's own Pair a browser made (storage/away_offers.rs). Additive, applied on
+        -- every open, so no version bump.
+        CREATE TABLE IF NOT EXISTS db_away_offers (
+            pairing_id TEXT PRIMARY KEY,
+            created_ms INTEGER NOT NULL
+        );
+
         -- The bundles picked for an agent, in order; its own bundle
         -- (db_agents.default_memory_id) is not listed here
         -- (SPEC_RENAME_KNOWLEDGE_TO_MEMORY_2026_10_06.md §3.6). No FK: a
@@ -1039,6 +1056,9 @@ pub(super) fn add_agent_columns(conn: &Connection) -> Result<(), StoreError> {
         // `token` column is cleared once the boot migration has sealed and verified it. No bump: an
         // older build ignores the column and reads the plaintext rows a failed seal leaves behind.
         "ALTER TABLE db_agent_tokens ADD COLUMN sealed BLOB NOT NULL DEFAULT x''",
+        // The drone's "When to run" triggers, saved with the drone (no bump: an older build ignores the columns).
+        "ALTER TABLE db_drone_definitions ADD COLUMN triggers TEXT NOT NULL DEFAULT '[]'",
+        "ALTER TABLE db_drone_versions ADD COLUMN triggers TEXT NOT NULL DEFAULT '[]'",
     ])?;
     Ok(())
 }

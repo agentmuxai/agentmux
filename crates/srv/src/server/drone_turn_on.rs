@@ -177,22 +177,33 @@ pub(crate) fn allowed(state: &AppState, def: &JobDefinition, origin: Origin, pro
     Ok(())
 }
 
-/// `Ok` when the graph of `drone`, about to be saved, still passes for every job that is on and runs it, directly or by
-/// calling it from the drone the job runs, or what stops it. A drone nobody runs, and a job that is paused, are not
-/// checked here: the job is checked when it is turned on.
+/// `Ok` when the graph of `drone`, about to be saved, still passes for its own enabled triggers and for every other
+/// drone with an enabled trigger that runs it, directly or by calling it, or what stops it. A drone with no enabled
+/// trigger, and a paused trigger, are not checked here: a trigger is checked when it is turned on.
 pub(crate) fn graph_allowed(state: &AppState, drone: &DroneDefinition) -> Result<(), String> {
-    let Some(store) = crate::server::cron::jobs_store(state) else { return Ok(()) };
-    let jobs = store.cron_list_enabled().map_err(|e| format!("the jobs could not be read: {e}"))?;
     let load = loader(state, Some(drone));
-    for job in &jobs {
-        let def = JobDefinition::from_job(job);
-        let Action::Drone { drone_id, .. } = &def.action else { continue };
-        let Some((_, root)) = load(drone_id, None) else { continue };
-        if *drone_id != drone.id && !rule_of_two::calls(&root, &drone.id, &load) {
+    for trigger in drone.triggers().iter().filter(|t| t.enabled) {
+        let def = trigger.to_job_definition(&drone.id);
+        if let Err(why) = rule_of_two::refuse(&drone.graph, &fields_for(&def), &load) {
+            return Err(format!("the trigger {:?} is on, so this graph cannot be saved: {why}", trigger.name));
+        }
+    }
+    let others = state.id_store.drone_list().unwrap_or_default();
+    for other in &others {
+        if other.id == drone.id || !other.triggers().iter().any(|t| t.enabled) {
             continue;
         }
-        if let Err(why) = rule_of_two::refuse(&root, &fields_for(&def), &load) {
-            return Err(format!("the job {:?} is on and runs this drone, so this graph cannot be saved: {why}", def.name));
+        if !rule_of_two::calls(&other.graph, &drone.id, &load) {
+            continue;
+        }
+        for trigger in other.triggers().iter().filter(|t| t.enabled) {
+            let def = trigger.to_job_definition(&other.id);
+            if let Err(why) = rule_of_two::refuse(&other.graph, &fields_for(&def), &load) {
+                return Err(format!(
+                    "the drone {:?}'s trigger {:?} is on and runs this drone, so this graph cannot be saved: {why}",
+                    other.name, trigger.name
+                ));
+            }
         }
     }
     Ok(())

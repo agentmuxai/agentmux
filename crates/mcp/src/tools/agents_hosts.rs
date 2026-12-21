@@ -138,7 +138,13 @@ fn liveness_rows(host: &str, lan: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// One entry of the `hosts` block.
+/// What an answer says is missing from it (its facts were not read in time), if anything.
+fn partial_of(answer: &Value) -> Option<Value> {
+    answer.get("partial").filter(|p| !p.is_null()).cloned()
+}
+
+/// One entry of the `hosts` block. A peer that answered with names and states only is `ok` and also `partial`, with the
+/// reason, so its rows are not read as filtered.
 fn host_entry(reply: &PeerReply, lan: &Value, now_ms: u64) -> Value {
     let version = reply.version.clone().or_else(|| lan.get("version").and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string));
     let mut entry = json!({ "host": reply.host, "reachable": reply.state == "ok", "state": reply.state });
@@ -152,6 +158,9 @@ fn host_entry(reply: &PeerReply, lan: &Value, now_ms: u64) -> Value {
     if let Some(why) = &reply.detail {
         entry["error"] = json!(why);
     }
+    if let Some(partial) = reply.answer.as_ref().filter(|_| reply.state == "ok").and_then(partial_of) {
+        entry["partial"] = partial;
+    }
     entry
 }
 
@@ -162,6 +171,9 @@ fn this_host_entry(local: &Value, now_ms: u64) -> Option<(String, Value)> {
     let mut entry = json!({ "host": name, "reachable": true, "state": "ok", "this_machine": true, "as_of_ms": now_ms, "age_ms": 0 });
     if let Some(v) = version.filter(|v| v.is_string()) {
         entry["version"] = v;
+    }
+    if let Some(partial) = partial_of(local) {
+        entry["partial"] = partial;
     }
     Some((name, entry))
 }
@@ -192,11 +204,17 @@ pub(super) fn merge_list(local: Option<Value>, peers: &[(PeerReply, Value)], now
         }
         hosts.push(host_entry(reply, lan, now_ms));
     }
-    body["host"]["page"] = json!({ "total": total, "returned": rows.len(), "note": "limit and offset apply to each machine" });
+    let mut page = json!({ "total": total, "returned": rows.len(), "note": "limit and offset apply to each machine" });
+    if hosts.iter().any(|h| h.get("partial").is_some()) {
+        page["partial"] = json!(true);
+    }
+    body["host"]["page"] = page;
     body["host"]["agents"] = Value::Array(rows);
     body["hosts"] = Value::Array(hosts);
     if let Some(fields) = body.as_object_mut() {
         fields.remove("peers");
+        // This machine's own note is in its `hosts` entry, next to each peer's.
+        fields.remove("partial");
     }
     body
 }

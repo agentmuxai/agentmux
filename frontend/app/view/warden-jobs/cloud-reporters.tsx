@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The cloud reporters pinned here (docs/specs/SPEC_JOBS_AND_TEMPLATES_2026_10_24.md §4.2): the name and key
-// fingerprint of each, and the approved cloud jobs that report as it. Pinning a key lets no event in by itself:
-// an event also has to match the key of an approved template. Forgetting a reporter stops its jobs' events.
+// fingerprint of each, and the approved cloud templates that report as it. Pinning a key lets no event in by itself:
+// an event also has to match the key of an approved template. Forgetting a reporter stops its templates' events.
 
 import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
 
@@ -13,6 +13,8 @@ import type { JobReporterInfo } from "@/types/rpc/JobReporterInfo";
 import type { JobReportersResult } from "@/types/rpc/JobReportersResult";
 
 import type { JobsModel } from "./jobs-model";
+
+import "./warden-jobs.scss";
 
 type ReporterModel = Pick<JobsModel, "reporters" | "addReporter" | "forgetReporter">;
 

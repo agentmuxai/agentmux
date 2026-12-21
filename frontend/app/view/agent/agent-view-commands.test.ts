@@ -15,6 +15,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
 import { commandRegistry, isCommandAvailable } from "@/app/store/command-registry";
 import { registerAgentViewCommands } from "./agent-view-commands";
+import { registerMessageJumpControls } from "./message-jump-bridge";
 import { registerSearchControls } from "./search/search-bridge";
 
 let off: () => void;
@@ -94,5 +95,30 @@ describe("Find in conversation (palette)", () => {
         expect(open).toHaveBeenCalledOnce();
         unregister();
         expect(isCommandAvailable(entry("agent:search:open"))).toBe(false);
+    });
+});
+
+describe("Jump between person messages (palette)", () => {
+    it("is offered for a pane with a person message and runs previous/next", () => {
+        const previous = vi.fn();
+        const next = vi.fn();
+        hub.focused = "agent-1";
+        expect(isCommandAvailable(entry("agent:message:previous"))).toBe(false);
+        expect(isCommandAvailable(entry("agent:message:next"))).toBe(false);
+        const unregister = registerMessageJumpControls("agent-1", {
+            previous,
+            next,
+            canJump: () => true,
+            atOldest: () => false,
+            markedId: () => "m",
+        });
+        expect(isCommandAvailable(entry("agent:message:previous"))).toBe(true);
+        expect(isCommandAvailable(entry("agent:message:next"))).toBe(true);
+        void entry("agent:message:previous").execute();
+        void entry("agent:message:next").execute();
+        expect(previous).toHaveBeenCalledOnce();
+        expect(next).toHaveBeenCalledOnce();
+        unregister();
+        expect(isCommandAvailable(entry("agent:message:previous"))).toBe(false);
     });
 });

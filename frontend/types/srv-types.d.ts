@@ -860,12 +860,16 @@ declare global {
         "swarm:section"?: "supervisor" | "broadcast";
         /** The Swarm sections that are open, Broadcast and Supervise (swarm-section.ts). */
         "swarm:open"?: ("supervisor" | "broadcast")[];
-        /** The Drone pane's selected section: Jobs (its default) or Drones (the cards and builder). */
-        "drone:section"?: "jobs" | "drones";
-        /** A saved drone to put on the canvas, set by a link from elsewhere (the Jobs tab's Open graph) and cleared once shown. Read by the Drone pane. */
+        /** The Drone pane's selected section: Drones (its default, the cards and builder) or Runs (the run history). */
+        "drone:section"?: "drones" | "runs";
+        /** A saved drone to put on the canvas, set by a link from elsewhere (a graph link) and cleared once shown. Read by the Drone pane. */
         "drone:open"?: string | null;
-        /** One-shot job to open in the Drone pane's Jobs view, set by the builder's Open job and cleared once selected. */
+        /** One-shot run (or old job/trigger id) to open in the Drone pane's Runs view, set by a runs link and cleared once selected. */
         "drone:job"?: string | null;
+        /** The Factory pane's board, by slug; the board's default when absent. Read by the Factory pane. */
+        "factory:board"?: string | null;
+        /** One-shot: open the Factory pane at its template picker ("New factory" in the widget bar's menu), cleared once shown. */
+        "factory:new"?: string | null;
         /** A Kanban task to open in the drawer, set by a link from elsewhere (a Swarm row's task chip) and cleared once opened. Read by the Kanban pane. */
         "kanban:open"?: string | null;
         /** The Kanban pane shows one lane per repository. */
@@ -1055,6 +1059,10 @@ declare global {
         /** Agents whose Dreams passes wait for a person even in autonomous mode: their ids. Default none. */
         "dreams:reviewfirst"?: string[];
         "pollination:enabled"?: boolean;
+        /** Let agents attach read-only to this AgentMux with the Debug tool. Default on. */
+        "debug:attach:enabled"?: boolean;
+        /** Agents (ids) that may not attach with the Debug tool. Default none. */
+        "debug:attach:blocked"?: string[];
         /** The model a Dreams pass runs on. Default claude-sonnet-5-5. */
         "dreams:model"?: string;
         /** The most tokens one Dreams pass reads. Default 120000. */

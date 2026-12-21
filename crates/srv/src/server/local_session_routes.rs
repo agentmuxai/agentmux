@@ -126,6 +126,8 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/auth/sessions", post(handle_sessions))
         .route("/auth/sessions/end", post(handle_session_end))
         .route("/auth/shutdown", post(handle_shutdown))
+        .route("/auth/health", post(super::local_session_health::handle_health))
+        .route("/auth/update-status", post(super::local_session_update::handle_update_status))
         .route("/auth/update", post(super::local_session_update::handle_update))
         .route("/auth/account", post(super::local_session_account::handle_account))
         .route("/auth/enter", get(handle_page).post(handle_enter))
@@ -594,6 +596,12 @@ pub(crate) async fn session_ended(session: Option<SessionId>) {
         Some(id) => store().ended(id).await,
         None => std::future::pending().await,
     }
+}
+
+/// The connection of session `id` (the one its upgrade was admitted with) is open and in use: refresh its last use.
+/// Only that session is touched; a keepalive frame carries no session of its own.
+pub(crate) fn note_session_use(id: SessionId) {
+    store().keep_alive(id, Instant::now());
 }
 
 // ---- The served UI ----

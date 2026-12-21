@@ -1,72 +1,145 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Trigger card: what starts this drone, a strip above the canvas (so it never covers a node). It is a view, not
-// a node of the graph and not a second scheduler: the jobs that run the drone own their triggers (real-world jobs
-// spec §3.1), so the card lists them and opens that job in this pane's Jobs view; "By hand" is the run the bar's Run
-// button also makes.
+// The When-to-run card: what starts this drone, a strip above the canvas (so it never covers a
+// node). The drone owns its triggers now (docs/specs/SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md
+// §3.1, §4.3): each tile is one trigger saved with the drone — its kind's icon, its name, how it
+// starts — with Edit, Run now, Pause/Resume and Delete on it. Editing only changes the draft (the
+// builder's Save persists); Pause, Resume and Run now act at once through jobs.act. A manual
+// trigger with nothing extra on it is the by-hand run under another name, so it shares the By
+// hand tile instead of doubling it; a constrained manual trigger keeps its own tile. The tiles
+// wrap to the pane's width instead of running off it in one long line.
 
-import { For, Show, type JSX } from "solid-js";
+import { For, Show, createEffect, createSignal, untrack, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { tip } from "@/app/element/tip";
-import { openDroneJob } from "./open-drone";
-import type { JobPayload } from "@/types/rpc/JobPayload";
+import { makeIconClass } from "@/util/util";
+import type { DroneTrigger } from "@/types/rpc/DroneTrigger";
 import type { DroneViewModel } from "./drone-model";
 import { DroneFireAgents } from "./drone-fire-agents";
+import { isUnsavedTrigger, manualTriggerConstrained, triggerKindIcon, triggerKindLabel } from "./drone-trigger-kind";
+import { TriggerEditor } from "./drone-trigger-editor";
 
-/** What a job's trigger kind reads as; a kind this build does not know shows as it is named. */
-export function triggerKindLabel(kind: string): string {
-    switch (kind) {
-        case "timer":
-            return t("drone.trigger.kindTimer");
-        case "app_event":
-            return t("drone.trigger.kindAppEvent");
-        case "file_watch":
-            return t("drone.trigger.kindFileWatch");
-        case "webhook_local":
-            return t("drone.trigger.kindWebhook");
-        case "poll":
-            return t("drone.trigger.kindPoll");
-        case "expect":
-            return t("drone.trigger.kindExpect");
-        default:
-            return kind;
-    }
-}
+const isPaused = (trigger: DroneTrigger): boolean => !trigger.enabled || trigger.paused_reason !== "";
 
-export const TriggerCard = (p: { model: DroneViewModel }): JSX.Element => {
-    const m = p.model;
-    const jobs = (): JobPayload[] => m.payloadSchemaAtom()?.jobs ?? [];
-    const canRun = () => m.validate().ok && !m.runningAtom();
+/** One trigger's tile: its name and start, and the things you do to it. Editing opens the inline editor. */
+function TriggerTile(props: { model: DroneViewModel; trigger: DroneTrigger; busy: () => boolean; act: (trigger: DroneTrigger, action: "pause" | "resume" | "run_now") => Promise<void>; edit: (trigger: DroneTrigger) => void }): JSX.Element {
+    // Read the draft's trigger by id each time, so a pause/resume landing in the draft shows here.
+    const trigger = () => props.model.triggersAtom().find((t) => t.id === props.trigger.id) ?? props.trigger;
+    const saved = () => !isUnsavedTrigger(trigger());
+    const paused = () => isPaused(trigger());
+    const editLabel = () => `${t("drone.when.edit")} ${trigger().name}`;
     return (
-        <section class="drone-trigger" style={{ zoom: m.zoom() }} aria-label={t("drone.trigger.title")}>
-            <h3 class="drone-trigger-title">{t("drone.trigger.title")}</h3>
-            <div class="drone-trigger-row">
-                <span class="drone-trigger-name">{t("drone.trigger.byHand")}</span>
-                <Button class="drone-btn" disabled={!canRun()} onClick={() => m.run()}>
-                    {m.runningAtom() ? t("drone.trigger.running") : t("drone.trigger.run")}
+        <div class="drone-trigger-tile">
+            <Button tone="quiet" class="drone-trigger-tile-main" aria-label={editLabel()} onClick={() => props.edit(trigger())}>
+                <i class={`drone-trigger-tile-icon ${makeIconClass(triggerKindIcon(trigger().kind, trigger().source), false)}`} aria-hidden="true" />
+                <span class="drone-trigger-tile-text">
+                    <span class="drone-trigger-tile-name" {...tip(trigger().name)}>
+                        {trigger().name}
+                    </span>
+                    <span class="drone-trigger-tile-kind">{triggerKindLabel(trigger().kind, trigger().source)}</span>
+                </span>
+            </Button>
+            <Show when={paused()}>
+                <span class="drone-trigger-tile-paused">{trigger().paused_reason || t("drone.when.paused")}</span>
+            </Show>
+            <div class="drone-trigger-tile-actions">
+                <Button density="compact" disabled={!saved() || paused() || props.busy()} onClick={() => props.act(trigger(), "run_now")}>
+                    {t("drone.when.runNow")}
+                </Button>
+                <Button density="compact" disabled={!saved() || props.busy()} onClick={() => props.act(trigger(), paused() ? "resume" : "pause")}>
+                    {paused() ? t("drone.when.resume") : t("drone.when.pause")}
+                </Button>
+                <Button density="compact" onClick={() => props.edit(trigger())}>
+                    {t("drone.when.edit")}
+                </Button>
+                <Button density="compact" disabled={props.busy()} onClick={() => props.model.removeTrigger(trigger().id)}>
+                    {t("drone.when.delete")}
                 </Button>
             </div>
-            <For each={jobs()}>
-                {(job) => (
-                    <div class="drone-trigger-row">
-                        <span class="drone-trigger-name" {...tip(job.job_name)}>
-                            {job.job_name}
-                        </span>
-                        <span class="drone-trigger-kind">{triggerKindLabel(job.trigger)}</span>
-                        <Button class="drone-btn" onClick={() => void openDroneJob(job.job_id, m.blockId)}>
-                            {t("drone.trigger.openJob")}
-                        </Button>
-                    </div>
-                )}
-            </For>
+        </div>
+    );
+}
+
+export const WhenToRunCard = (p: { model: DroneViewModel }): JSX.Element => {
+    const m = p.model;
+    // Stored manual triggers with nothing extra are the by-hand run; constrained ones keep a tile.
+    const shown = (): DroneTrigger[] => m.triggersAtom().filter((trigger) => trigger.kind !== "manual" || manualTriggerConstrained(trigger));
+    const canRun = () => m.validate().ok && !m.runningAtom();
+    const [editing, setEditing] = createSignal<DroneTrigger | null | "new">(null);
+    // An editor belongs to the draft it was opened on: New, Open, a reload and a save (which hands
+    // unsaved triggers their real ids) all replace the draft, and the editor must close with it
+    // rather than write its trigger into whatever draft is current.
+    createEffect(() => {
+        m.draftGenerationAtom();
+        if (untrack(() => editing()) != null) setEditing(null);
+    });
+    const [busyId, setBusyId] = createSignal("");
+    const [actError, setActError] = createSignal("");
+    const act = async (trigger: DroneTrigger, action: "pause" | "resume" | "run_now") => {
+        setBusyId(trigger.id);
+        setActError("");
+        try {
+            const result = await m.actOnTrigger(trigger.id, action);
+            if (!result.ok) setActError(result.error || t("drone.when.actFailed"));
+        } catch {
+            setActError(t("drone.when.actFailed"));
+        } finally {
+            setBusyId("");
+        }
+    };
+    return (
+        <section class="drone-trigger" style={{ zoom: m.zoom() }} aria-label={t("drone.when.title")}>
+            <h3 class="drone-trigger-title">{t("drone.when.title")}</h3>
+            <div class="drone-trigger-tiles">
+                <Button
+                    class="drone-trigger-tile"
+                    disabled={!canRun()}
+                    aria-label={`${t("drone.trigger.byHand")} · ${m.runningAtom() ? t("drone.trigger.running") : t("drone.trigger.run")}`}
+                    onClick={() => m.run()}
+                >
+                    <i class={`drone-trigger-tile-icon ${makeIconClass("hand", false)}`} aria-hidden="true" />
+                    <span class="drone-trigger-tile-name">{t("drone.trigger.byHand")}</span>
+                    <span class="drone-trigger-tile-kind">{m.runningAtom() ? t("drone.trigger.running") : t("drone.trigger.run")}</span>
+                </Button>
+                <For each={shown()}>
+                    {(trigger) => (
+                        <TriggerTile
+                            model={m}
+                            trigger={trigger}
+                            // While this trigger's editor is open its actions rest: the editor holds the trigger as
+                            // it was when opened, and saving it over a pause that landed meanwhile would undo the pause.
+                            busy={() => busyId() === trigger.id || (editing() != null && editing() !== "new" && (editing() as DroneTrigger).id === trigger.id)}
+                            act={(tr, a) => act(tr, a)}
+                            edit={(tr) => setEditing(tr)}
+                        />
+                    )}
+                </For>
+            </div>
+            <Show when={actError()}>
+                <p class="drone-trigger-note drone-trigger-note-error" role="alert">
+                    {actError()}
+                </p>
+            </Show>
+            <Show when={shown().length === 0}>
+                <p class="drone-trigger-note">{t("drone.when.none")}</p>
+            </Show>
+            <div class="drone-trigger-add">
+                <Button density="compact" disabled={editing() != null} onClick={() => setEditing("new")}>
+                    {t("drone.when.addTrigger")}
+                </Button>
+            </div>
+            <Show when={editing() === "new"}>
+                <TriggerEditor model={m} trigger={null} onClose={() => setEditing(null)} />
+            </Show>
+            {/* Keyed: moving straight from one trigger's editor to another's builds it afresh for the new trigger. */}
+            <Show when={editing() != null && editing() !== "new" ? (editing() as DroneTrigger) : undefined} keyed>
+                {(trigger) => <TriggerEditor model={m} trigger={trigger} onClose={() => setEditing(null)} />}
+            </Show>
             <Show when={m.draftAtom().id}>
                 <DroneFireAgents droneId={() => m.draftAtom().id} />
-            </Show>
-            <Show when={m.draftAtom().id && jobs().length === 0}>
-                <p class="drone-trigger-note">{t("drone.trigger.noJobs")}</p>
             </Show>
         </section>
     );

@@ -15,7 +15,7 @@ import { themeTokens } from "@/app/themes/theme-tokens";
 // Two sectioned panes, as their manifests declare them (pane-sections.ts).
 const unregister: (() => void)[] = [];
 beforeAll(() => {
-    for (const [view, ids] of [["drone", ["jobs", "drones"]], ["vault", ["cards", "logins"]], ["swarm", ["supervisor", "broadcast"]], ["memory", ["global", "skills"]]] as const) {
+    for (const [view, ids] of [["drone", ["drones", "runs"]], ["vault", ["cards", "logins"]], ["swarm", ["supervisor", "broadcast"]], ["memory", ["global", "skills"]]] as const) {
         unregister.push(
             registerPaneTab({
                 apiVersion: 1,
@@ -309,7 +309,7 @@ describe("permissions", () => {
         const h = host(pkg({ granted: ["panes"] }));
         const state = await ready(h);
         await handleBridgeRequest(h, state, "panes.open", { view: "warden", meta: { "warden:section": "jobs", cmd: "x" } });
-        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "jobs" }, "right");
+        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "drones" }, "right");
         await handleBridgeRequest(h, state, "panes.open", { view: "swarm", meta: { "swarm:section": "broadcast", cmd: "x" } });
         expect(h.openPane).toHaveBeenLastCalledWith("swarm", { "swarm:section": "broadcast" }, "right");
         // The Kanban moved from Warden to the Swarm and then out of it: either old call opens the Kanban pane (MOVED_SECTIONS).
@@ -333,13 +333,13 @@ describe("permissions", () => {
         const gone = await handleBridgeRequest(h, state, "panes.open", { view: "warden", meta: { "warden:section": "lan" } });
         expect(JSON.stringify(gone)).toMatch(/that section is gone: LAN peers are in the status bar/);
         await handleBridgeRequest(h, state, "panes.open", { view: "warden", meta: { "vault:section": "nope", "vault:request": "r1" } });
-        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "jobs" }, "right");
+        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "drones" }, "right");
         // Through an old view name, the section would land under a key the pane doesn't read: dropped.
         await handleBridgeRequest(h, state, "panes.open", { view: "old-memory", meta: { "old-memory:section": "skills", "memory:section": "skills" } });
         expect(h.openPane).toHaveBeenLastCalledWith("old-memory", {}, "right");
         // A section the pane doesn't declare is dropped.
         await handleBridgeRequest(h, state, "panes.open", { view: "warden", meta: { "warden:section": "nope" } });
-        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "jobs" }, "right");
+        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "drones" }, "right");
         // Another pane's section key does nothing on this one.
         await handleBridgeRequest(h, state, "panes.open", { view: "memory", meta: { "warden:section": "jobs" } });
         expect(h.openPane).toHaveBeenLastCalledWith("memory", {}, "right");

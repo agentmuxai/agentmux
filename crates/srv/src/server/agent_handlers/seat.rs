@@ -85,6 +85,8 @@ pub(crate) struct PlannedSeat {
     pub name: String,
     pub slug: String,
     pub seat: Option<AgentSeat>,
+    /// The further leads the agent had before the change, for the audit line.
+    pub also_leads_before: Vec<String>,
 }
 
 /// Who made a seat change, for the log: the operator's window, or an agent.
@@ -136,12 +138,19 @@ pub(crate) fn plan_seats(
                     |id| defs.iter().any(|d| d.id == id && d.is_seeded == 0) || remote.iter().any(|r| r == id),
                     alone,
                 )?;
+                let mut seat = seat;
+                if input.also_leads.is_none() {
+                    // Absent leaves the list as it is.
+                    let stored = mstore.agent_seat_get(&agent_id).map(|s| s.also_leads).unwrap_or_default();
+                    seat.also_leads = crate::backend::agent_seat::kept_also_leads(&stored, seat.lead.as_deref());
+                }
                 let lead = seat.lead.clone();
                 (Some(seat), lead)
             }
         };
         pending.insert(agent_id.clone(), lead_after);
-        planned.push(PlannedSeat { agent_id, name: def.name.clone(), slug: def.slug.clone(), seat });
+        let also_leads_before = mstore.agent_seat_get(&agent_id).map(|s| s.also_leads).unwrap_or_default();
+        planned.push(PlannedSeat { agent_id, name: def.name.clone(), slug: def.slug.clone(), seat, also_leads_before });
     }
     // The graph as it will stand: a changed agent has the lead of its change,
     // any other the lead it has now.
@@ -197,7 +206,8 @@ fn one_super_agent(mstore: &Store, defs: &[AgentDefinition], planned: &mut Vec<P
     };
     seat.role = seat.prior_role.take().filter(|r| crate::backend::agent_seat::is_role(r) && r != SUPER_ROLE).unwrap_or_else(|| "worker".to_string());
     seat.set_at_ms = agentmux_common::time::now_ms();
-    planned.push(PlannedSeat { agent_id: holder, name: def.name.clone(), slug: def.slug.clone(), seat: Some(seat) });
+    let also_leads_before = seat.also_leads.clone();
+    planned.push(PlannedSeat { agent_id: holder, name: def.name.clone(), slug: def.slug.clone(), seat: Some(seat), also_leads_before });
     Ok(())
 }
 
@@ -228,6 +238,8 @@ pub(crate) fn write_seats(mstore: &Store, planned: &[PlannedSeat], actor: &SeatA
                 agent = %p.name,
                 role = %s.role,
                 lead = %s.lead.as_deref().unwrap_or("the operator"),
+                also_leads = %s.also_leads.join(", "),
+                also_leads_before = %p.also_leads_before.join(", "),
                 by_agent_id = %by_uid,
                 "agent.setSeat: {by} set the seat"
             ),
@@ -235,6 +247,7 @@ pub(crate) fn write_seats(mstore: &Store, planned: &[PlannedSeat], actor: &SeatA
                 target: "identity",
                 agent_id = %p.agent_id,
                 agent = %p.name,
+                also_leads_before = %p.also_leads_before.join(", "),
                 by_agent_id = %by_uid,
                 "agent.setSeat: {by} cleared the seat"
             ),
@@ -256,10 +269,8 @@ pub(super) fn set_seat(mstore: &Store, cmd: CommandAgentSetSeatData) -> Result<A
         .iter()
         .find(|d| d.id == change.agent_id.trim())
         .and_then(|d| crate::backend::agent_seat::effective_seat(mstore, d))
-        .and_then(|s| s.lead)
-        .filter(|lead| crate::backend::agent_seat::is_remote_lead(lead))
-        .into_iter()
-        .collect();
+        .map(|s| s.lead.into_iter().chain(s.also_leads).filter(|lead| crate::backend::agent_seat::is_remote_lead(lead)).collect())
+        .unwrap_or_default();
     let planned = plan_seats(mstore, &defs, std::slice::from_ref(&change), "agent.setSeat: ", &kept_remote)?;
     write_seats(mstore, &planned, &SeatActor::Operator)?;
     Ok(AgentSetSeatResult { seat: planned.into_iter().next().and_then(|p| p.seat) })

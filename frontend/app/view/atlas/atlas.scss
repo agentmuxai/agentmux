@@ -79,6 +79,11 @@
     border-radius: var(--radius-sm);
 }
 
+.atlas-legend__line {
+    flex: none;
+    overflow: visible;
+}
+
 .atlas-legend__name {
     color: var(--main-text-color);
     font-weight: 600;
@@ -213,6 +218,13 @@
 
     &--spawned {
         stroke-dasharray: 4 3;
+    }
+
+    // A further lead: a long dash, so it is not taken for the spawned line's short one or a task's dotted one, at 60% of the
+    // reports-to line's strength.
+    &--also {
+        stroke-dasharray: 8 5;
+        stroke-opacity: 0.33;
     }
 }
 

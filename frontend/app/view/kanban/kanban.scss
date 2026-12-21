@@ -175,7 +175,12 @@ $kanban-narrow: 760px;
 // first; empty sections are a header line, Merged and Released folded until opened (§8).
 @container kanban (max-width: #{$kanban-narrow}) {
     .kanban-board {
-        grid-template-columns: 1fr;
+        // One column, sized to the pane — not to its content. A plain `1fr` is `minmax(auto, 1fr)`,
+        // whose auto minimum is the widest item's max-content (the stage strip's one-line width),
+        // which at 200% zoom in a 168px pane measured 267px and pushed the whole board past the
+        // pane. `minmax(0, 1fr)` lets the column shrink to the pane; the strip and bar then wrap
+        // inside it instead of overflowing.
+        grid-template-columns: minmax(0, 1fr);
         align-content: start;
         overflow-x: visible;
         overflow-y: auto;
@@ -186,6 +191,11 @@ $kanban-narrow: 760px;
     // Qualified by the board: these come before the base rules below and must win over them.
     .kanban-board .kanban-column {
         min-height: auto;
+        // The track is already `minmax(0, 1fr)`. A column's own minimum is still its content, so a
+        // large section name at 200% zoom in a 168px pane stuck out past the pane. Shrink to the
+        // track; the name wraps inside it.
+        min-width: 0;
+        max-width: 100%;
     }
 
     .kanban-board .kanban-column__list {
@@ -197,6 +207,8 @@ $kanban-narrow: 760px;
         @include color-section.sticky-head;
         // Under the bar of section links, when the list has one (kanban-section-bar.tsx sets its height).
         top: var(--kanban-bar-h, 0px);
+        min-width: 0;
+        max-width: 100%;
     }
 
     // A link of the bar brings a section's header to the top, under the bar.
@@ -207,15 +219,51 @@ $kanban-narrow: 760px;
     // Extra-large section labels, so where one section ends and the next begins reads at a glance
     // while scrolling. Qualified by the board for the same reason as the rules above: the base
     // label and count rules come later in this file.
-    .kanban-board .kanban-column__label {
-        // The size is a setting (Kanban in Settings; kanban-board.tsx sets the variable on the board).
-        font-size: var(--kanban-heading-size);
-        line-height: var(--leading-tight);
+    // The narrow head wraps as before; the wide head's one-line rules are undone here.
+    .kanban-board .kanban-column__head {
+        flex-wrap: wrap;
+    }
 
-        // The stage's dot grows with the label.
+    .kanban-board .kanban-column__count {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: visible;
+        text-overflow: clip;
+        white-space: normal;
+    }
+
+    .kanban-board .kanban-column__label {
+        overflow: visible;
+        text-overflow: clip;
+        flex: 0 1 auto;
+        min-width: auto;
+        // The size is a setting (Kanban in Settings; kanban-board.tsx sets the variable on the board).
+        // In a 168px pane at 200% the column is 84px and an 18px "Research" was 6px past it.
+        // Cap the heading to the column so that word stays whole and inside; a wider pane keeps the setting.
+        font-size: min(var(--kanban-heading-size), 16cqw);
+        line-height: var(--leading-tight);
+        // A short name stays whole words and keeps its own width. `break-word` on every label
+        // turned "Backlog" into "Backl/og" at 168 px / 200%. Only `--break` (a word longer than
+        // a normal stage word) may split inside the column. A word that does not fit beside the
+        // dot and chevron drops under them. The head wraps, so the count drops to the next row.
+        display: block;
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: normal;
+        word-break: normal;
+
+        &--break {
+            min-width: 0;
+            overflow-wrap: break-word;
+        }
+
+        // The stage's dot grows with the label and stays on the first line.
         &::before {
+            display: inline-block;
             width: 0.5em;
             height: 0.5em;
+            margin-right: var(--space-1);
+            vertical-align: middle;
         }
     }
 
@@ -291,11 +339,31 @@ $kanban-narrow: 760px;
 
 .kanban-column__head {
     @include color-section.head;
+    // The wide head is one line: the name and the count's extra statistics ellipsize to fit, while the
+    // sort button and the collapse chevron never shrink or wrap. The narrow list wraps again (container query).
+    flex-wrap: nowrap;
 }
 
 // The stage's dot is beside its name.
 .kanban-column__label {
     @include color-section.label(var(--kanban-stage, var(--border-color)));
+    // Wide heads: one line, ellipsis before the controls (D11). The name gives up room first, down to a
+    // readable minimum (about four characters plus its dot); then the count's extra statistics shrink. The
+    // narrow list restores wrapping below.
+    display: block;
+    flex: 0 1 auto;
+    flex-shrink: 1000;
+    min-width: 4em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    // In a block label the dot is an inline-block box, so its mixin width and height apply.
+    &::before {
+        display: inline-block;
+        margin-right: var(--space-1);
+        vertical-align: middle;
+    }
 }
 
 .kanban-column__head--foldable {
@@ -310,9 +378,53 @@ $kanban-narrow: 760px;
     align-self: flex-start;
 }
 
-// The header's collapse control sits beside the count and shrinks to its icon.
-.kanban-column__collapse {
+// The count sits after the name and before the controls. Its text starts with the number, so when it
+// has to shrink (Review's spec count, oldest age and over-limit text at a 160px column) the ellipsis trims
+// the extra statistics first. The sort button and collapse chevron are flex: none, so they stay inside.
+.kanban-column__count {
     margin-left: auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.kanban-column__collapse {
+    flex: none;
+}
+
+.kanban-column__sort-slot,
+.kanban-column__sort-wrap {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+}
+
+.kanban-column__sort,
+.kanban-column__collapse {
+    width: 24px;
+    height: 24px;
+    min-height: 24px;
+}
+
+// A sort is on: the small arrow shows the direction (up: ascending, down: descending); colour and the
+// label carry it in words too.
+.kanban-column__sort-dir {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    font-size: 0.55em;
+    line-height: 1;
+    color: var(--accent-color);
+    pointer-events: none;
+}
+
+.kanban-sort__arrow {
+    flex-shrink: 0;
+    margin-left: var(--space-2);
+    font-size: 0.8em;
+    color: var(--accent-color);
 }
 
 // A collapsed column: a strip that is one button. Its name and stats run down it, top to bottom.

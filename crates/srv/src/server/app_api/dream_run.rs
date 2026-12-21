@@ -28,6 +28,7 @@ use crate::backend::memory::dream_schedule::{hold, pick, verdict, Candidate, Sig
 use crate::backend::move_in::dream as move_in_dream;
 use crate::backend::storage::agent_native_memory_versions::content_hash;
 use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, Dream};
+use crate::backend::storage::store::Store;
 use crate::server::model_oneshot::{ask_once, family_of, Answer, OneShot};
 
 pub(crate) const SETTING_ENABLED: &str = "dreams:enabled";
@@ -238,6 +239,12 @@ pub(crate) fn queue_dream_scoped(
         .ok_or_else(|| format!("{L}: no agent {agent_id}"))?;
     if agent.is_seeded != 0 {
         return Err(format!("{L}: {} is a template, not an agent with a memory", agent.name));
+    }
+    // A dream the person asked for is theirs to ask; the schedule's own triggers keep to the groups they set.
+    if trigger_kind != trigger::PERSON {
+        if let Some(why) = super::dream_scope::refusal(state, &agent) {
+            return Err(format!("{L}: {why}"));
+        }
     }
     let open = state
         .id_store
@@ -495,38 +502,98 @@ where
         routing,
         global_titles: &global_titles,
     };
+    let extra = state.config_watcher.get_settings().extra;
+    let proposer_runner = super::dream_run_record::proposer(&extra, via, &model);
+    let walked = super::dream_walk::context(state, settings, dream, &extra, !sessions.is_empty(), now_ms);
+    let second = second.filter(|_| walked.is_none());
     let route = Call { model, config_dir, via, agent_id: dream.agent_id.clone() };
     let agent = dream.agent_id.clone();
-    let checker = second.map(|s| Checker {
-        proposer_family: s.proposer_family,
-        checker_family: s.checker_family,
-        model: s.model,
-        // A memory the person put back on review first still gets both checks, and then waits for them.
-        autonomous: s.autonomous && !settings.review_first.iter().any(|id| *id == dream.agent_id),
-        call: move |prompt: String| (s.call)(agent, prompt),
+    let has_checker = second.is_some();
+    let checker = second.map(|s| {
+        let (store, dream_id, runner) = (state.id_store.clone(), dream.id.clone(), super::dream_run_record::checker(&extra, &s.model));
+        Checker {
+            proposer_family: s.proposer_family,
+            checker_family: s.checker_family,
+            model: s.model,
+            // A memory the person put back on review first still gets both checks, and then waits for them.
+            autonomous: s.autonomous && !settings.review_first.iter().any(|id| *id == dream.agent_id),
+            call: move |prompt: String| {
+                let asked = (s.call)(agent, prompt);
+                async move {
+                    let started = agentmux_common::time::now_ms();
+                    let result = asked.await;
+                    super::dream_run_record::record(&store, &dream_id, 1, &runner, started, agentmux_common::time::now_ms(), &result);
+                    result
+                }
+            },
+        }
     });
+    let (store, dream_id) = (state.id_store.clone(), dream.id.clone());
     let end = run_with(
         &state.id_store,
         &pass,
         now_ms,
-        move |prompt| async move {
-            if let Some(reason) = unusable {
-                return Err(CallFailed { reason, spent: None, skip: true });
-            }
-            call(route, prompt).await
-        },
+        move |prompt| async move { propose(state, walked.as_ref(), (&store, &dream_id, &proposer_runner), unusable, (call, route), prompt).await },
         checker,
     )
     .await?;
-    if let End::Checked { .. } = &end {
-        // The pass passed both checks and no person approves it: apply the approved operations now.
-        match super::dream_exec::dream_apply_checked_impl(state, &dream.id, agentmux_common::time::now_ms()) {
-            Ok(super::dream_exec::Ran::Done { steps }) => tracing::info!(dream = %dream.id, steps, "dream pass: applied"),
-            Ok(super::dream_exec::Ran::Stale(files)) => tracing::info!(dream = %dream.id, ?files, "dream pass: refused, files changed"),
-            Err(e) => tracing::warn!(dream = %dream.id, "dream pass: the apply did not finish: {e}"),
-        }
+    if has_checker {
+        super::dream_run_record::set_checker_verdict(&state.id_store, &dream.id);
     }
+    apply_if_checked(state, &dream.id, &end);
     Ok(end)
+}
+
+/// A pass that passed both checks, with no person to approve it, is applied now.
+fn apply_if_checked(state: &AppState, dream_id: &str, end: &End) {
+    if !matches!(end, End::Checked { .. }) {
+        return;
+    }
+    match super::dream_exec::dream_apply_checked_impl(state, dream_id, agentmux_common::time::now_ms()) {
+        Ok(super::dream_exec::Ran::Done { steps }) => tracing::info!(dream = %dream_id, steps, "dream pass: applied"),
+        Ok(super::dream_exec::Ran::Stale(files)) => tracing::info!(dream = %dream_id, ?files, "dream pass: refused, files changed"),
+        Err(e) => tracing::warn!(dream = %dream_id, "dream pass: the apply did not finish: {e}"),
+    }
+}
+
+/// The proposer's call: the walk of the agent's group when it lists proposers, otherwise the pass's own runner.
+async fn propose<C, Fut>(
+    state: &AppState,
+    walked: Option<&super::dream_walk::Ctx>,
+    record: (&Store, &str, &super::dream_run_record::Runner),
+    unusable: Option<String>,
+    (call, route): (C, Call),
+    prompt: String,
+) -> Result<ModelAnswer, CallFailed>
+where
+    C: FnOnce(Call, String) -> Fut,
+    Fut: Future<Output = Result<ModelAnswer, CallFailed>>,
+{
+    match walked {
+        Some(ctx) => super::dream_walk::walk(state, ctx, prompt).await,
+        None => call_proposer(record, unusable, call, route, prompt).await,
+    }
+}
+
+/// The proposer's call, with its attempt kept on record whether it ran, was skipped or failed.
+async fn call_proposer<C, Fut>(
+    (store, dream_id, runner): (&Store, &str, &super::dream_run_record::Runner),
+    unusable: Option<String>,
+    call: C,
+    route: Call,
+    prompt: String,
+) -> Result<ModelAnswer, CallFailed>
+where
+    C: FnOnce(Call, String) -> Fut,
+    Fut: Future<Output = Result<ModelAnswer, CallFailed>>,
+{
+    let started = agentmux_common::time::now_ms();
+    let result = match unusable {
+        Some(reason) => Err(CallFailed { reason, spent: None, skip: true }),
+        None => call(route, prompt).await,
+    };
+    super::dream_run_record::record(store, dream_id, 1, runner, started, agentmux_common::time::now_ms(), &result);
+    result
 }
 
 /// Serializes the Move in background runner: a click queues passes and this drains them one at a time in order.
@@ -723,11 +790,33 @@ async fn call_model(state: &AppState, c: Call, prompt: String) -> Result<ModelAn
 /// One call on our private route: no tools, one turn, counted to the dreamed agent. An answer cut off at the token limit
 /// is a failure; what it cost is kept.
 pub(super) async fn ask_private(state: &AppState, model: &str, agent: &str, prompt: String) -> Result<ModelAnswer, CallFailed> {
-    let one = OneShot { route: "bedrock", model, system: dream_model::SYSTEM_PROMPT, prompt: &prompt, max_tokens: MAX_OUTPUT_TOKENS, agent };
+    ask_route(state, &RouteCall { route: "bedrock", model, key_label: None, agent }, prompt).await
+}
+
+/// Which route a runner calls, with which model and which Vault entry's key (`None`: the route's own), for which agent.
+pub(crate) struct RouteCall<'a> {
+    pub route: &'a str,
+    pub model: &'a str,
+    pub key_label: Option<&'a str>,
+    pub agent: &'a str,
+}
+
+/// One call on any route of the catalog, on the route's own key or a named Vault key: no tools, one turn, counted to the
+/// dreamed agent and held by the route's caps. An answer cut off at the token limit is a failure; what it cost is kept.
+pub(crate) async fn ask_route(state: &AppState, call: &RouteCall<'_>, prompt: String) -> Result<ModelAnswer, CallFailed> {
+    let one = OneShot {
+        route: call.route,
+        model: call.model,
+        system: dream_model::SYSTEM_PROMPT,
+        prompt: &prompt,
+        max_tokens: MAX_OUTPUT_TOKENS,
+        agent: call.agent,
+        key_label: call.key_label,
+    };
     let used = |a: &Answer| ModelAnswer {
         text: a.text.clone(),
         model: a.model.to_string(),
-        account_id: "bedrock".to_string(),
+        account_id: call.route.to_string(),
         input_tokens: a.tokens.input + a.tokens.cache_read + a.tokens.cache_creation,
         output_tokens: a.tokens.output,
         cost_usd: Some(a.cost_usd),

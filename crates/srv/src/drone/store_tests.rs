@@ -36,6 +36,7 @@ fn definition(id: &str, updated_at: i64) -> DroneDefinition {
             }],
         },
         viewport: DroneViewport { x: 3.0, y: 4.0, zoom: 0.5 },
+        triggers: Some(vec![]),
         created_at: 10,
         updated_at,
     }
@@ -156,6 +157,7 @@ fn the_wire_shape_of_a_definition_a_run_and_the_enums() {
                 "edges": [{ "id": "e1", "source": "n1", "target": "n2", "sourceHandle": "out" }],
             },
             "viewport": { "x": 3.0, "y": 4.0, "zoom": 0.5 },
+            "triggers": [],
             "created_at": 10,
             "updated_at": 100,
         })

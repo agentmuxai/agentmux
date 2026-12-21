@@ -448,10 +448,36 @@ export interface KanbanStageCounts {
     graph?: KanbanFactoryGraph;
 }
 
-/** One tracked gate's waiting count (`kanban.stage-counts`). */
+/** What a gate's mark is worth now: `passed` counts; the others are shown as what they are and do not. */
+export type KanbanGateMarkEffect = "passed" | "passed_unattested" | "passed_stale" | "reset" | "failed";
+
+/** One agent's mark of one task at a gate (the Factory MuxAPI spec 2.1). */
+export interface KanbanGateMark {
+    /** The task's ref on its board (`#12`, `work#12`). */
+    task: string;
+    state: "passed" | "failed";
+    effect: KanbanGateMarkEffect;
+    /** The agent that marked it, never the person. */
+    by: string;
+    at: number;
+    note?: string;
+    /** A person's own words, only as this machine heard them. */
+    quote?: { person: string; text: string; at: number };
+}
+
+/** One tracked gate's waiting count (`kanban.stage-counts`). A gate that needs marks is tracked once it has one (`source: "marked"`). */
 export interface KanbanGateCount {
     id: string;
+    /** Tasks at the gate's stage that have not passed it (waiting and failing). */
     count: number;
+    /** Present for a marked gate. */
+    tracked?: boolean;
+    source?: "marked";
+    waiting?: number;
+    failing?: number;
+    passed_recent?: number;
+    /** The newest marks, newest first. */
+    recent?: KanbanGateMark[];
 }
 
 /** The stage graph as data (SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §3): nodes are stage sources. */
@@ -459,7 +485,17 @@ export interface KanbanFactoryGraph {
     /** `drone` names the Drone that automates the stage, where the graph definition has one (step 3). */
     nodes: Array<{ id: string; stage: string; drone?: string }>;
     edges: Array<{ from: string; to: string; kind: string }>;
-    gates: Array<{ id: string; after: string; tracked: boolean }>;
+    gates: Array<{
+        id: string;
+        after: string;
+        tracked: boolean;
+        /** The gate's own name, for a gate the app has no words for; a stored factory also carries who/needs/resets_on. */
+        label?: string;
+        /** Who may mark it: the app computes it, any agent, or it needs a person's own quoted words. */
+        who?: "computed" | "agent" | "person";
+        resets_on?: "new_head" | "none";
+        needs?: "computed" | "marks";
+    }>;
 }
 
 /** `kanban.act`'s request: one of the operator's moves. */

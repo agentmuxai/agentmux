@@ -31,13 +31,18 @@ import { t } from "@/app/i18n/i18n";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import type { DroneCardInfo } from "@/types/rpc/DroneCardInfo";
+import type { DroneTrigger } from "@/types/rpc/DroneTrigger";
+import { UNSAVED_TRIGGER_PREFIX } from "./drone-trigger-kind";
+import type { JobsActResult } from "@/types/rpc/JobsActResult";
 import type { PayloadSchemaResp } from "@/types/rpc/PayloadSchemaResp";
 import type { RunEvent } from "@/types/rpc/RunEvent";
 import { getMuxObjectAtom, makeORef } from "@/app/store/mos";
-import { createMemo, createSignal, type Accessor } from "solid-js";
+import { batch, createMemo, createSignal, type Accessor } from "solid-js";
 import { createStore, produce, reconcile, type SetStoreFunction } from "solid-js/store";
 
 import { blockMeta } from "./block-registry";
+import { layoutGraphInWorker } from "./drone-layout-runner";
+import type { LayoutPoint, LayoutTile } from "./drone-layout";
 import {
     defaultViewport,
     emptyGraph,
@@ -49,6 +54,28 @@ import {
     type DroneRun,
     type DroneViewport,
 } from "./drone-types";
+
+/** How the canvas gets node positions: derived by the layout engine each time (auto), or the stored ones the person placed (manual). */
+export type DroneLayoutMode = "auto" | "manual";
+
+/**
+ * The mode a freshly opened graph starts in. A graph with no positions of its own (a blank
+ * drone, or one an agent wrote position-less) opens in Auto, where the engine derives them;
+ * a graph carrying stored positions opens in Manual exactly as its author left it, with
+ * "Arrange to fit" one click away — nothing hand-placed is ever silently reshuffled.
+ */
+export function defaultLayoutMode(nodes: readonly { position: LayoutPoint }[]): DroneLayoutMode {
+    return nodes.every((n) => n.position.x === 0 && n.position.y === 0) ? "auto" : "manual";
+}
+
+/** The position a node is drawn at: its derived one in Auto (when the engine has answered for it), else the stored one. */
+export function displayedPosition(
+    mode: DroneLayoutMode,
+    derived: Record<string, LayoutPoint> | null,
+    node: { id: string; position: LayoutPoint }
+): LayoutPoint {
+    return mode === "auto" ? (derived?.[node.id] ?? node.position) : node.position;
+}
 
 const BLANK_DRONE = (): DroneDefinition => ({
     id: "",
@@ -73,7 +100,7 @@ export class DroneViewModel {
     /** Whether the pane is on screen (its tab active, its window shown). */
     shown: Accessor<boolean>;
     private setMeta: (patch: Record<string, unknown>) => void;
-    /** The selected section: Jobs (default) or Drones. */
+    /** The selected section: Drones (default) or Runs. */
     sectionAtom: Accessor<DroneSection>;
     selectSection = (section: DroneSection): void => {
         this.setMeta({ [sectionKeyOf("drone")]: section });
@@ -131,10 +158,16 @@ export class DroneViewModel {
     // it (`.graph.nodes`) stay fine-grained inside a tracking scope.
     draftAtom: Accessor<DroneDefinition> = () => this.draft;
 
+    // --- draft identity: bumped whenever the whole draft is replaced (open / new / save / reload),
+    // so view state tied to one draft (an open trigger editor) knows it must not outlive it.
+    private _draftGeneration = createSignal(0);
+    draftGenerationAtom: Accessor<number> = this._draftGeneration[0];
+
     /** Replace the entire draft (load / new / post-save normalize).
      *  Uses `reconcile` (keyed on node/edge `id`) so surviving DOM nodes
      *  and edges are diffed in place rather than torn down + rebuilt. */
     private setDraft(next: DroneDefinition): void {
+        this._draftGeneration[1]((n) => n + 1);
         this.setDraftStore(reconcile(next));
     }
 
@@ -157,28 +190,115 @@ export class DroneViewModel {
     // ResizeObserver. Used to place a node at the visible center when a
     // top-bar chip is clicked (the no-drag fallback).
     private _canvasSize = createSignal<{ w: number; h: number }>({ w: 0, h: 0 });
+    canvasSizeAtom: Accessor<{ w: number; h: number }> = this._canvasSize[0];
     setCanvasSize = (size: { w: number; h: number }): void => {
         this._canvasSize[1](size);
     };
 
-    // --- each node's rendered width in flow pixels, kept current by the node's own
-    // ResizeObserver. A node is as wide as its content, so a wire's right-hand end
-    // reads this instead of assuming one width. A node not measured yet (or in a
-    // renderer with no layout) has no entry, and the wire uses the default width.
-    private _nodeWidths = createSignal<Record<string, number>>({});
-    nodeWidthsAtom: Accessor<Record<string, number>> = this._nodeWidths[0];
-    setNodeWidth = (id: string, width: number): void => {
-        const w = Math.round(width);
-        this._nodeWidths[1]((all) => {
-            if (all[id] === w) return all;
-            if (w <= 0) {
-                if (!(id in all)) return all;
-                const { [id]: _gone, ...rest } = all;
-                return rest;
-            }
-            return { ...all, [id]: w };
-        });
+    // --- Auto/Manual layout (the wrapping-layout order, PR3): in Auto the canvas draws
+    // positions derived by the layout engine (drone-layout-runner) instead of the stored
+    // ones. Derived positions are view state only — never written into the draft, so a
+    // resize or zoom re-flow cannot churn the saved graph's content hash. "Tidy up" bakes
+    // them into the draft and switches to Manual, like n8n's tidy; and switching to Manual
+    // on a graph that opened in Auto bakes too, so the toggle cannot pile every tile at
+    // the origin (see setLayoutMode).
+    private _layoutMode = createSignal<DroneLayoutMode>("auto");
+    layoutModeAtom: Accessor<DroneLayoutMode> = this._layoutMode[0];
+    private _derivedPositions = createSignal<Record<string, LayoutPoint> | null>(null);
+    derivedPositionsAtom: Accessor<Record<string, LayoutPoint> | null> = this._derivedPositions[0];
+    // Bumped whenever a graph opens and its derived positions are cleared. Two position-less
+    // graphs can share node/edge ids and topology (the same template, or one drone opened
+    // again), so the canvas's layout cache key and fit-once key fold this in to treat a new
+    // opening like a new structure.
+    private _layoutOpening = createSignal(0);
+    layoutOpeningAtom: Accessor<number> = this._layoutOpening[0];
+    private layoutRequestSeq = 0;
+    // Whether this session's stored positions are not a layout of their own: set when a
+    // graph opens in Auto (it stores none), cleared by any bake (which makes the stored
+    // positions the layout) or when a graph opens in Manual. Gates the bake on the
+    // Auto -> Manual switch. Session state, because stored positions change under it
+    // (a node added in Auto carries a drop position) without changing what Manual falls
+    // back to — re-deriving it from the nodes would lose exactly that case.
+    private _openedInAuto = false;
+
+    setLayoutMode = (mode: DroneLayoutMode): void => {
+        if (
+            mode === "manual" &&
+            this._layoutMode[0]() === "auto" &&
+            this._derivedPositions[0]() &&
+            this._openedInAuto
+        ) {
+            // A graph that opened in Auto has no stored layout of its own to fall back
+            // to, so Manual without a bake would redraw its tiles stacked at the origin
+            // and lose the layout on screen. Bake the derived positions first. A graph
+            // that opened in Manual is left untouched: Manual restores its stored layout.
+            this.bakeDerivedPositions();
+        }
+        this._layoutMode[1](mode);
+        if (mode === "manual") {
+            // Bump the sequence so a layout still in flight cannot write stale derived
+            // positions back while Manual (they would greet the next Auto, Tidy-ready).
+            this.layoutRequestSeq += 1;
+            this._derivedPositions[1](null);
+        }
     };
+
+    /** Forget the derived positions (a different drone was opened): the next Auto request starts clean. */
+    private clearDerivedPositions(): void {
+        this.layoutRequestSeq += 1;
+        this._derivedPositions[1](null);
+        this._layoutOpening[1]((n) => n + 1);
+    }
+
+    /**
+     * Ask the layout worker for derived positions for the current draft at this wrap width
+     * (pane width / zoom, in flow units). Only the newest request applies; a null answer
+     * (worker failed or superseded) leaves the previous derived positions — and any node
+     * they do not cover — on their stored positions.
+     */
+    requestAutoLayout(wrapWidth: number, tile: LayoutTile): void {
+        const graph = this.draftAtom().graph;
+        if (graph.nodes.length === 0 || wrapWidth <= 0) return;
+        const seq = ++this.layoutRequestSeq;
+        void layoutGraphInWorker(
+            {
+                nodes: graph.nodes.map((n) => ({ id: n.id })),
+                edges: graph.edges.map((e) => ({ id: e.id, source: e.source, target: e.target })),
+                tile,
+                wrapWidth,
+            },
+            this.blockId
+        ).then((result) => {
+            if (seq === this.layoutRequestSeq && result) this._derivedPositions[1](result.positions);
+        });
+    }
+
+    /** Write the derived positions into the draft as stored ones (nodes the engine has not placed keep theirs). */
+    private bakeDerivedPositions(): void {
+        const derived = this._derivedPositions[0]();
+        if (!derived) return;
+        this.setDraftStore(
+            produce((d) => {
+                for (const n of d.graph.nodes) {
+                    const p = derived[n.id];
+                    if (p) n.position = { x: p.x, y: p.y };
+                }
+            })
+        );
+        // The stored positions are the layout now; Manual can fall back to them.
+        this._openedInAuto = false;
+    }
+
+    /** Bake the derived positions into the draft as stored ones and switch to Manual (n8n's "Tidy up"). */
+    tidyUpLayout(): void {
+        if (!this._derivedPositions[0]()) return;
+        this.bakeDerivedPositions();
+        this.setLayoutMode("manual");
+    }
+
+    // Node footprint is one fixed tile size (see TILE_W in drone-canvas-helpers.ts): layout never
+    // measures a node, and selecting a node opens its editor as an overlay that leaves
+    // the tile — and so every wire and neighbour — where it was.
 
     // --- which EDGE is selected (for delete). Mutually exclusive with
     // node selection.
@@ -208,6 +328,11 @@ export class DroneViewModel {
     // codebase doesn't notice the migration.
     private _activeRunId = createSignal<string | null>(null);
     activeRunIdAtom: Accessor<string | null> = this._activeRunId[0];
+
+    /** Mark a run as the open one (from the Runs section), so the builder's run panel shows it active. */
+    selectActiveRun = (runId: string | null): void => {
+        this._activeRunId[1](runId);
+    };
 
     private _blockResults = createSignal<Record<string, AgentBlockResult>>({});
     blockResultsAtom: Accessor<Record<string, AgentBlockResult>> = this._blockResults[0];
@@ -274,11 +399,11 @@ export class DroneViewModel {
         this.shown = createMemo(() => (ctx.visibility?.() ?? "active") === "active");
         this.sectionAtom = createMemo<DroneSection>(() => sectionOf(DRONE_SECTIONS, "drone", this.meta() as Record<string, unknown> | undefined));
         this.viewName = createMemo(() => {
-            if (this.sectionAtom() === "jobs") {
+            if (this.sectionAtom() === "runs") {
                 const failing = this.jobsFailing();
                 return failing > 0
-                    ? t("wardenTitle.failing", { name: t("drone.section.jobs"), n: String(failing) })
-                    : t("drone.section.jobs");
+                    ? t("wardenTitle.failing", { name: t("drone.section.runs"), n: String(failing) })
+                    : t("drone.section.runs");
             }
             // On Drones: the cards read Drones; a drone open on the builder reads its name, as today.
             if (this.screenAtom() === "cards") return t("drone.section.drones");
@@ -408,7 +533,17 @@ export class DroneViewModel {
         try {
             const wf = await RpcApi.GetDroneCommand(TabRpcClient, { id });
             if (wf) {
-                this.setDraft(wf);
+                // Reset the layout state in the same batch as the draft swap: the canvas's
+                // layout effect must see the new opening with the new graph, never request
+                // a layout for the graph being replaced, and never have its new ask
+                // invalidated by a clear landing after it.
+                batch(() => {
+                    this.clearDerivedPositions();
+                    const openingMode = defaultLayoutMode(wf.graph.nodes);
+                    this._openedInAuto = openingMode === "auto";
+                    this.setLayoutMode(openingMode);
+                    this.setDraft(wf);
+                });
                 this._changed[1](null);
                 void this.markBase(wf);
                 this.setSelected(null);
@@ -428,9 +563,14 @@ export class DroneViewModel {
         this.showCanvas();
         this.base = null;
         this._changed[1](null);
-        this.setDraft(BLANK_DRONE());
-        this.setSelected(null);
-        this.setViewport(defaultViewport());
+        batch(() => {
+            this.clearDerivedPositions();
+            this._openedInAuto = true;
+            this.setLayoutMode("auto");
+            this.setDraft(BLANK_DRONE());
+            this.setSelected(null);
+            this.setViewport(defaultViewport());
+        });
         this.setRuns([]);
         this.payloadSchemaAsk++;
         this.setPayloadSchema(null);
@@ -443,13 +583,24 @@ export class DroneViewModel {
 
     /** Persist the current draft. Returns the saved id. */
     async save(): Promise<string | null> {
+        // In Auto, bake the current derived positions in as the stored ones before saving:
+        // derived positions are view state, but a node added in Auto carries a viewport/drop
+        // position, and saving position-less nodes at (0,0) beside it would reopen the graph
+        // in Manual as an overlap — not the layout the person saw. Baking at save (never on
+        // resize) keeps the saved graph the layout on screen; the session stays in Auto.
+        if (this._layoutMode[0]() === "auto") this.bakeDerivedPositions();
         // Fold the live canvas viewport into the draft store so it
         // persists with the graph.
         this.setDraftStore("viewport", { ...this.viewportAtom() });
         const wf = this.draftAtom();
+        // A trigger that exists only in this draft goes to srv with no id; it assigns the real one.
+        const toSave =
+            wf.triggers?.some((t) => t.id.startsWith(UNSAVED_TRIGGER_PREFIX)) ?? false
+                ? { ...wf, triggers: wf.triggers!.map((t) => (t.id.startsWith(UNSAVED_TRIGGER_PREFIX) ? { ...t, id: "" } : t)) }
+                : wf;
         this.saving = true;
         try {
-            const saved = await RpcApi.UpsertDroneCommand(TabRpcClient, wf);
+            const saved = await RpcApi.UpsertDroneCommand(TabRpcClient, toSave);
             this.setDraft(saved);
             this._changed[1](null);
             await this.markBase(saved);
@@ -845,6 +996,81 @@ export class DroneViewModel {
         this.setDraftStore("name", name);
     }
 
+    // --- When to run: the drone's triggers, part of the draft like the graph. Editing them
+    // here only changes the draft; the builder's Save persists steps and triggers together
+    // (and the ids srv assigns to new triggers come back with the saved definition).
+    // Pause/resume/run-now are operational instead: jobs.act on the trigger id, no revision
+    // bump; after one lands, the trigger's recorded state is re-read into the draft so the
+    // tiles show it without losing unsaved builder edits.
+
+    /** The draft's triggers ("When to run"), as stored: empty for a drone that has none. */
+    triggersAtom: Accessor<DroneTrigger[]> = () => this.draftAtom().triggers ?? [];
+
+    /** Counts client-only ids minted for triggers srv has not been given yet. */
+    private _unsavedTriggerSeq = 0;
+
+    /**
+     * Add a trigger to the draft, or replace the one with its id. A trigger with no id yet gets a
+     * client-only one (see UNSAVED_TRIGGER_PREFIX) so several new triggers stay distinct tiles
+     * until the save that hands them to srv; srv assigns the real ids then.
+     */
+    upsertTrigger(trigger: DroneTrigger): void {
+        const next = trigger.id ? trigger : { ...trigger, id: `${UNSAVED_TRIGGER_PREFIX}${++this._unsavedTriggerSeq}` };
+        this.setDraftStore(
+            produce((d) => {
+                const list = (d.triggers ??= []);
+                const i = list.findIndex((t) => t.id === next.id);
+                if (i >= 0) list[i] = next;
+                else list.push(next);
+            })
+        );
+    }
+
+    /** Remove a trigger from the draft (the removal is saved with the drone). */
+    removeTrigger(id: string): void {
+        this.setDraftStore(
+            produce((d) => {
+                d.triggers = (d.triggers ?? []).filter((t) => t.id !== id);
+            })
+        );
+    }
+
+    /**
+     * Pause, resume or run one trigger now, through jobs.act (job_id = trigger id). On a
+     * pause/resume the recorded state is re-read into the draft's matching trigger; run-now
+     * only reports its outcome.
+     */
+    async actOnTrigger(id: string, action: "pause" | "resume" | "run_now"): Promise<JobsActResult> {
+        const result = await RpcApi.JobsActCommand(TabRpcClient, { action, job_id: id });
+        if (result.ok && action !== "run_now") await this.refreshTriggerState(id);
+        return result;
+    }
+
+    /** Re-read the saved drone and copy each trigger's operational state (enabled, paused reason) into the draft by id. */
+    private async refreshTriggerState(onlyId?: string): Promise<void> {
+        const droneId = this.draftAtom().id;
+        if (!droneId) return;
+        try {
+            const fresh = await RpcApi.GetDroneCommand(TabRpcClient, { id: droneId });
+            const byId = new Map((fresh.triggers ?? []).map((t) => [t.id, t]));
+            this.setDraftStore(
+                produce((d) => {
+                    for (const t of d.triggers ?? []) {
+                        if (onlyId && t.id !== onlyId) continue;
+                        const saved = byId.get(t.id);
+                        if (saved) {
+                            t.enabled = saved.enabled;
+                            t.paused_reason = saved.paused_reason;
+                        }
+                    }
+                })
+            );
+            void this.refreshPayloadSchema(droneId);
+        } catch {
+            // The tiles re-read on the next open; a failed re-read must not lose the edit in hand.
+        }
+    }
+
     /** Validation surface read by the NodeTypeBar before enabling Run. */
     validate(): { ok: boolean; errors: string[] } {
         const errors: string[] = [];
@@ -906,14 +1132,22 @@ function inOrder(v: unknown): unknown {
 }
 
 /**
- * What the person edits in a drone: its name, description, and each node's id, position, type and data and each edge's ends. The
- * viewport is not an edit, and neither is what the canvas keeps on a node for itself (selection, measured size) or the order srv
- * and the pane write a node's keys in: an untouched pane must compare equal to what it loaded.
+ * What the person edits in a drone: its name, description, each node's id, position, type and data, each edge's ends, and
+ * its triggers. The viewport is not an edit, and neither is what the canvas keeps on a node for itself (selection, measured
+ * size) or the order srv and the pane write a node's keys in: an untouched pane must compare equal to what it loaded.
  */
 export function droneContent(d: DroneDefinition): string {
     const nodes = (d.graph?.nodes ?? []).map((n) => ({ id: n.id, position: { x: n.position?.x ?? 0, y: n.position?.y ?? 0 }, type: n.type ?? "", data: n.data }));
     const edges = (d.graph?.edges ?? []).map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle ?? "", targetHandle: e.targetHandle ?? "" }));
-    return JSON.stringify(inOrder([d.name ?? "", d.description ?? "", nodes, edges]));
+    // Triggers are edited like the graph, so a trigger-only edit is a change. A pause landing in the draft is srv's
+    // operational state, not an edit, and a not-yet-saved trigger carries a client-only id the stored copy cannot match.
+    const triggers = (d.triggers ?? []).map((trigger) => ({
+        ...trigger,
+        id: trigger.id.startsWith(UNSAVED_TRIGGER_PREFIX) ? "" : trigger.id,
+        enabled: undefined,
+        paused_reason: undefined,
+    }));
+    return JSON.stringify(inOrder([d.name ?? "", d.description ?? "", nodes, edges, triggers]));
 }
 
 /** Who saved: an agent's name, or a plain word for a person's other window. */

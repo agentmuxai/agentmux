@@ -1,0 +1,183 @@
+// Copyright 2026, AgentMux Corp.
+//
+// The layout core on fixture graphs: a long chain wraps into reading-order rows, a
+// branch and join stay in flow order, a loop edge is held back from the engine and
+// flagged, and a 200-node chain lays out completely and deterministically. Runs the
+// real elkjs in Node (the worker uses the same bundled build in the browser).
+
+import ELK from "elkjs/lib/elk.bundled.js";
+import { describe, expect, it } from "vitest";
+
+import { columnsFor, ENGINE_PAD, layoutGraph, splitLoopEdges, type LayoutGraphInput } from "./drone-layout";
+
+const elk = new ELK();
+
+const TILE = { width: 144, height: 120 };
+
+function chain(n: number, prefix = "n"): LayoutGraphInput {
+    return {
+        nodes: Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i}` })),
+        edges: Array.from({ length: n - 1 }, (_, i) => ({ id: `e${i}`, source: `${prefix}${i}`, target: `${prefix}${i + 1}` })),
+        tile: TILE,
+        wrapWidth: 640,
+    };
+}
+
+/** Node ids sorted by (band, x): the order a reader meets them on screen. */
+function readingOrder(input: LayoutGraphInput, result: Awaited<ReturnType<typeof layoutGraph>>): string[] {
+    return input.nodes
+        .map((n) => n.id)
+        .sort((a, b) => {
+            const pa = result.positions[a];
+            const pb = result.positions[b];
+            return (result.bands[a] ?? 0) - (result.bands[b] ?? 0) || pa.x - pb.x || pa.y - pb.y;
+        });
+}
+
+describe("layoutGraph", () => {
+    it("wraps a 12-step chain into reading-order rows inside the wrap width", async () => {
+        const input = chain(12);
+        const result = await layoutGraph(elk, input);
+        expect(Object.keys(result.positions)).toHaveLength(12);
+        expect(result.loopEdgeIds).toEqual([]);
+        // Reading the wrapped rows left to right, top to bottom, meets the steps in order.
+        expect(readingOrder(input, result)).toEqual(input.nodes.map((n) => n.id));
+        const bands = new Set(Object.values(result.bands));
+        expect(bands.size).toBeGreaterThanOrEqual(3);
+        // Every tile sits inside the wrap width (small tolerance: the aspect ratio is a target).
+        for (const p of Object.values(result.positions)) {
+            expect(p.x).toBeGreaterThanOrEqual(0);
+            expect(p.x + TILE.width).toBeLessThanOrEqual(input.wrapWidth * 1.1);
+        }
+        expect(result.width).toBeGreaterThan(0);
+        expect(result.height).toBeGreaterThan(0);
+    });
+
+    it("keeps a branch and join in flow order", async () => {
+        const input: LayoutGraphInput = {
+            nodes: [{ id: "n0" }, { id: "b1" }, { id: "b2" }, { id: "n3" }],
+            edges: [
+                { id: "x1", source: "n0", target: "b1" },
+                { id: "x2", source: "b1", target: "n3" },
+                { id: "x3", source: "n0", target: "b2" },
+                { id: "x4", source: "b2", target: "n3" },
+            ],
+            tile: TILE,
+            wrapWidth: 2000,
+        };
+        const result = await layoutGraph(elk, input);
+        expect(result.loopEdgeIds).toEqual([]);
+        expect(Object.keys(result.positions)).toHaveLength(4);
+        // Unwrapped, the layered drawing puts the join in the last column, past both branches.
+        expect(result.positions["n0"].x).toBeLessThan(result.positions["b1"].x);
+        expect(result.positions["b1"].x).toBeLessThan(result.positions["n3"].x);
+        expect(result.positions["b2"].x).toBeLessThan(result.positions["n3"].x);
+        expect(readingOrder(input, result)[0]).toBe("n0");
+        expect(result.bends["x1"]).toBeDefined();
+        expect(result.bends["x4"]).toBeDefined();
+    });
+
+    it("holds a loop (back) edge back from the engine and flags it", async () => {
+        const input = chain(6);
+        input.edges.push({ id: "loop", source: "n5", target: "n2" });
+        const result = await layoutGraph(elk, input);
+        expect(result.loopEdgeIds).toEqual(["loop"]);
+        expect(result.bends["loop"]).toBeUndefined();
+        expect(Object.keys(result.positions)).toHaveLength(6);
+        expect(readingOrder(input, result)).toEqual(input.nodes.map((n) => n.id));
+    });
+
+    it("lays out a For each shape (fan out, fan in) with no loop edges flagged", async () => {
+        const input: LayoutGraphInput = {
+            nodes: [{ id: "start" }, { id: "foreach" }, { id: "body1" }, { id: "body2" }, { id: "join" }, { id: "end" }],
+            edges: [
+                { id: "f1", source: "start", target: "foreach" },
+                { id: "f2", source: "foreach", target: "body1" },
+                { id: "f3", source: "foreach", target: "body2" },
+                { id: "f4", source: "body1", target: "join" },
+                { id: "f5", source: "body2", target: "join" },
+                { id: "f6", source: "join", target: "end" },
+            ],
+            tile: TILE,
+            wrapWidth: 640,
+        };
+        const result = await layoutGraph(elk, input);
+        expect(result.loopEdgeIds).toEqual([]);
+        expect(Object.keys(result.positions)).toHaveLength(6);
+        // The fan-out/fan-in shape wraps into bands of its own; what must hold is that
+        // every node is placed and the flow still starts at "start".
+        expect(readingOrder(input, result)[0]).toBe("start");
+        expect(result.bends["f2"]).toBeDefined();
+        expect(result.bends["f5"]).toBeDefined();
+    });
+
+    it("lays out 200 chained nodes completely and deterministically", async () => {
+        const input = chain(200);
+        const first = await layoutGraph(elk, input);
+        const second = await layoutGraph(elk, input);
+        expect(Object.keys(first.positions)).toHaveLength(200);
+        expect(new Set(Object.values(first.bands)).size).toBeGreaterThanOrEqual(5);
+        expect(readingOrder(input, first)).toEqual(input.nodes.map((n) => n.id));
+        expect(second).toEqual(first);
+    });
+
+    it("does not wrap when the width is unbounded", async () => {
+        const input = chain(5);
+        input.wrapWidth = 0;
+        const result = await layoutGraph(elk, input);
+        expect(new Set(Object.values(result.bands)).size).toBe(1);
+        expect(readingOrder(input, result)).toEqual(input.nodes.map((n) => n.id));
+    });
+});
+
+describe("splitLoopEdges", () => {
+    it("flags each back edge and self-loop, in model order, and keeps the skeleton acyclic", () => {
+        const nodes = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }];
+        const edges = [
+            { id: "ab", source: "a", target: "b" },
+            { id: "bc", source: "b", target: "c" },
+            { id: "ca", source: "c", target: "a" },
+            { id: "cd", source: "c", target: "d" },
+            { id: "dc", source: "d", target: "c" },
+            { id: "self", source: "b", target: "b" },
+            { id: "ghost", source: "c", target: "missing" },
+        ];
+        const { skeleton, loopEdgeIds } = splitLoopEdges(nodes, edges);
+        expect(loopEdgeIds).toEqual(["ca", "dc", "self"]);
+        expect(skeleton.map((e) => e.id)).toEqual(["ab", "bc", "cd"]);
+    });
+
+    it("keeps parallel forward edges and drops edges to unknown nodes", () => {
+        const nodes = [{ id: "a" }, { id: "b" }];
+        const edges = [
+            { id: "p1", source: "a", target: "b" },
+            { id: "p2", source: "a", target: "b" },
+            { id: "gone", source: "missing", target: "b" },
+        ];
+        const { skeleton, loopEdgeIds } = splitLoopEdges(nodes, edges);
+        expect(loopEdgeIds).toEqual([]);
+        expect(skeleton.map((e) => e.id)).toEqual(["p1", "p2"]);
+    });
+});
+
+describe("columnsFor and the engine's margin", () => {
+    it("counts n tiles and n - 1 gaps, inside the margin on both sides", () => {
+        expect(columnsFor(168, 144)).toBe(1);
+        expect(columnsFor(100, 144)).toBe(1);
+        expect(columnsFor(2 * ENGINE_PAD + 2 * 144 + 48, 144)).toBe(2);
+        expect(columnsFor(2 * ENGINE_PAD + 2 * 144 + 47, 144)).toBe(1);
+    });
+
+    it("lays one column inside a 168 px pane, margin included", async () => {
+        const nodes = ["a", "b", "c"].map((id) => ({ id }));
+        const edges = [
+            { id: "e1", source: "a", target: "b" },
+            { id: "e2", source: "b", target: "c" },
+        ];
+        const out = await layoutGraph(new ELK(), { nodes, edges, tile: { width: 144, height: 76 }, wrapWidth: 168 });
+        for (const p of Object.values(out.positions)) {
+            expect(p.x).toBeGreaterThanOrEqual(ENGINE_PAD);
+            expect(p.x + 144 + ENGINE_PAD).toBeLessThanOrEqual(168);
+        }
+    });
+});

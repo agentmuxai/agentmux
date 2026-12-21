@@ -29,6 +29,18 @@
             "dataType": "{ provider: string; name?: string; clientId?: string; clientSecret?: string; clientMode?: \"byo\" | \"workspace\"; saveClient?: boolean; scopes?: string[]; accountId?: string; replaceGithubUser?: boolean; useBuiltinClient?: boolean }"
         },
         {
+            "command": "away.offer",
+            "method": "AwayOfferCommand"
+        },
+        {
+            "command": "away.pairings",
+            "method": "AwayPairingsCommand"
+        },
+        {
+            "command": "away.revoke",
+            "method": "AwayRevokeCommand"
+        },
+        {
             "command": "clearcontainercaches",
             "method": "ClearContainerCachesCommand"
         },
@@ -841,6 +853,10 @@
             "method": "RecordPageCommand"
         },
         {
+            "command": "runs.list",
+            "method": "RunsListCommand"
+        },
+        {
             "command": "remotepane.close",
             "method": "RemotePaneCloseCommand"
         },
@@ -1051,6 +1067,66 @@
             "method": "KanbanListCommand",
             "dataType": "{ board?: string; since?: number; finished_before?: number; finished_before_id?: string; finished_limit?: number }",
             "returns": "import(\"@/app/view/kanban/kanban-types\").KanbanBoard"
+        },
+        {
+            "command": "factory.templates",
+            "method": "FactoryTemplatesCommand",
+            "dataType": "{}",
+            "returns": "{ templates: { id: string; type: string; name: string; purpose: string; version: number; source: string; preview: boolean; stages: { id: string; name: string }[]; gate_count: number; staffing: { seat: string; suggested_model: string }[] }[] }"
+        },
+        {
+            "command": "factory.template",
+            "method": "FactoryTemplateCommand",
+            "dataType": "{ id: string }",
+            "returns": "{ template: Record<string, unknown> }"
+        },
+        {
+            "command": "factory.create",
+            "method": "FactoryCreateCommand",
+            "dataType": "{ template?: string; plan?: Record<string, unknown>; name?: string; slug?: string; agents?: string[]; staff?: \"none\" | \"suggest\" }",
+            "returns": "{ ok: boolean; change_set: string; board: { id: string; slug: string; name: string }; summary: string; steps: { step: string; ok: boolean; detail: string }[]; staffing: { seat: string; harness: string; suggested_model: string; instructions: string }[] }"
+        },
+        {
+            "command": "factory.ledger",
+            "method": "FactoryLedgerCommand",
+            "dataType": "{ board: string }",
+            "returns": "{ board: { id: string; slug: string; name: string }; factory: { template: string; version: number; rev: number } | null; changes: { id: string; actor: string; actor_kind: string; at: number; kind: string; summary: string; undone: boolean; undoable: boolean }[] }"
+        },
+        {
+            "command": "factory.line",
+            "method": "FactoryLineCommand",
+            "dataType": "{ board?: string }",
+            "returns": "{ board: string; template: string | null; rev: number | null; stages: { id: string; name: string; count: number; held: number; state: string; oldest_age_s?: number; wip?: number; age_limit_s?: number; others?: number; seat?: string; holders?: { agent: string; count: number }[] }[]; gates: { id: string; label: string; after: string; tracked: boolean; waiting: number; failing: number }[]; over: string[]; failing_gates: string[] }"
+        },
+        {
+            "command": "factory.bottlenecks",
+            "method": "FactoryBottlenecksCommand",
+            "dataType": "{ board?: string; limit?: number }",
+            "returns": "{ over: string[]; stuck: { task: string; stage: string | null; age_s: number; holder: string | null; why: string }[] }"
+        },
+        {
+            "command": "factory.change",
+            "method": "FactoryChangeCommand",
+            "dataType": "{ board: string; patch: Record<string, unknown>; stages_rev?: number }",
+            "returns": "{ ok: boolean; change_set: string; board: { id: string; slug: string; name: string }; summary: string; rev: number; stages_rev: number }"
+        },
+        {
+            "command": "factory.retire",
+            "method": "FactoryRetireCommand",
+            "dataType": "{ board: string }",
+            "returns": "{ ok: boolean; change_set: string; board: { id: string; slug: string; name: string }; summary: string }"
+        },
+        {
+            "command": "factory.undo",
+            "method": "FactoryUndoCommand",
+            "dataType": "{ board: string; change_set: string }",
+            "returns": "{ ok: boolean; change_set: string; restored: string[]; summary: string; archived: boolean }"
+        },
+        {
+            "command": "factory.export",
+            "method": "FactoryExportCommand",
+            "dataType": "{ board: string }",
+            "returns": "{ plan: Record<string, unknown>; board: { id: string; slug: string; name: string }; rev: number }"
         },
         {
             "command": "kanban.stage-counts",

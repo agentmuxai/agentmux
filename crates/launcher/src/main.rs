@@ -70,6 +70,7 @@ mod host_hang_dump;
 mod upgrade;
 mod updating_window;
 mod upgrade_restart;
+mod upgrade_script;
 mod version_flag;
 // Windows's "Upgrade & restart": the AgentMux window the dialog sits over (upgrade_restart.rs).
 #[cfg(target_os = "windows")]
@@ -366,8 +367,8 @@ async fn launcher_main(startup_sink: Option<startup_events::StartupEventSink>) {
     // the legacy direct-invoke path — no `runtime/` to descend into. Fall
     // back to exe_dir when there's no runtime/ subdir. Windows always has
     // one, so its behavior is unchanged.
-    let rt = exe_dir.join("runtime");
-    let runtime_dir = if rt.is_dir() { rt } else { exe_dir.to_path_buf() };
+    // A setup install has a folder per version, `runtime/<version>/`; this launcher runs its own (`runtime_dir_for`).
+    let runtime_dir = binary_resolution::runtime_dir_for(exe_dir, env!("CARGO_PKG_VERSION"));
 
     log(&format!(
         "starting — exe={} runtime={}",
@@ -496,7 +497,7 @@ async fn launcher_main(startup_sink: Option<startup_events::StartupEventSink>) {
     if let Some(code) = install_gate::check_before_start(&real_exe, exe_dir, env!("CARGO_PKG_VERSION")) {
         std::process::exit(code);
     }
-    prune_old_versions_soon(exe_dir, &runtime_dir);
+    prune_old_versions_soon(exe_dir, &exe_dir.join("runtime"));
 
     #[cfg(target_os = "windows")]
     {
@@ -518,13 +519,13 @@ async fn launcher_main(startup_sink: Option<startup_events::StartupEventSink>) {
 
 /// Start the post-upgrade cleanup: the old `runtime\` files and the old per-version data folders,
 /// on its own thread so startup is never held up.
-fn prune_old_versions_soon(exe_dir: &std::path::Path, runtime_dir: &std::path::Path) {
+fn prune_old_versions_soon(exe_dir: &std::path::Path, runtime_root: &std::path::Path) {
     let data_dir = crate::data_dir::resolve_paths(exe_dir, agentmux_common::srv_binary::VERSION)
         .ok()
         .map(|p| p.data_dir);
     old_versions::prune_when_healthy(
         exe_dir.to_path_buf(),
-        runtime_dir.to_path_buf(),
+        runtime_root.to_path_buf(),
         agentmux_common::srv_binary::VERSION,
         data_dir,
     );

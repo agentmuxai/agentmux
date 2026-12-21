@@ -112,7 +112,6 @@
 230 crates/launcher/src/srv_spawner.rs::spawn_srv_once
 790 crates/launcher/src/supervisor/unix.rs::run_unix
 1193 crates/launcher/src/supervisor/windows.rs::run_windows
-161 crates/launcher/src/tray/windows.rs::run
 102 crates/launcher/src/wrr/mod.rs::apply_hwnd_destroyed
 175 crates/launcher/src/wrr/mod.rs::apply_hwnd_opened
 153 crates/launcher/src/wrr/mod.rs::apply_hwnd_position_changed
@@ -170,7 +169,7 @@
 126 crates/srv-core/src/backend/name_resolution.rs::resolve_name_to_uid
 145 crates/srv-core/src/backend/notify/policy.rs::PolicyState::step
 101 crates/srv-core/src/backend/reactive/activity_watcher.rs::run_agent_summary_loop
-150 crates/srv-core/src/backend/reactive/handler.rs::Handler::register_agent_full
+149 crates/srv-core/src/backend/reactive/handler.rs::Handler::register_agent_full
 110 crates/srv-core/src/backend/resume_preflight.rs::preflight
 155 crates/srv-core/src/backend/rpc/engine.rs::WshRpcEngine::handle_request
 238 crates/srv-core/src/backend/shell_node.rs::ShellNodeRunner::run
@@ -247,7 +246,7 @@
 108 frontend/app/platform/pane-overlay.ts::flushClip
 171 frontend/app/selection/selection-effects.ts::createSelectionRunner
 104 frontend/app/selection/selection-machine.ts::transition
-111 frontend/app/statusbar/BackendStatus.tsx::BackendStatus
+103 frontend/app/statusbar/BackendStatus.tsx::BackendStatus
 125 frontend/app/statusbar/BackendStatus.tsx::BackendStatusPanel
 258 frontend/app/store/agent-pane-state-store.ts::dispatch
 118 frontend/app/store/agent-pane-state/reducer-failure.ts::onCompactionBoundary
@@ -328,8 +327,6 @@
 105 frontend/app/view/tower/tower-agents.tsx::Detail
 121 frontend/app/view/tower/tower-model.ts::TowerViewModel::constructor
 133 frontend/app/view/vault/vault-reveal.tsx::VaultRevealDialog
-103 frontend/app/view/warden-jobs/job-dry-run.tsx::JobDryRun
-129 frontend/app/view/warden-jobs/warden-jobs-manager.tsx::WardenJobsManager
 107 frontend/app/window/pane-media-capture-indicator.tsx::PaneMediaCaptureIndicator
 101 frontend/app/window/titlebar-context-menu.tsx::TitleBarContextMenu
 128 frontend/app/window/use-widget-bar-responsive.ts::useWidgetBarResponsive

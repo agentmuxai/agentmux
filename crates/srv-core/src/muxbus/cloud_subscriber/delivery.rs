@@ -241,6 +241,7 @@ pub(super) async fn claim_and_deliver(
 /// A claimed message was kept here for its agent to receive later: logged, noted, and counted as taken. Its sender hears `accepted`
 /// (not `delivered`), and the held row keeps what is owed for how it ends.
 fn kept_here(inj: &PendingInj, agent_id: &str, delivered_at: &str, checked: &steps::Checked, req: &InjectionRequest, pr_flow: &[crate::backend::pr_flow::Accepted]) {
+    note_taken(inj, req);
     steps::log_claim(inj, agent_id, delivered_at, steps::ClaimStep::HeldHere);
     note_flow(req, MessageFlowOutcome::Held);
     steps::record_delivered(checked, pr_flow);
@@ -255,6 +256,14 @@ fn open_or_leave(agent_id: &str, body: &mut PendingResp) -> bool {
         delivery_status::fetched(agent_id, 0, &body.expired);
     }
     left > 0 && body.injections.is_empty()
+}
+
+/// Whether an envelope refusal can clear by a later pull, so its claim goes back to pending:
+/// the receiver's dedup store was full (`busy` — a state of the receiver, not a verdict on the
+/// message), or the sender's key is not certified here yet (`not_certified` — the key directory
+/// may publish it in between). Every other refusal is a property of the message itself.
+fn transient_refusal(code: &str) -> bool {
+    matches!(code, "busy" | "not_certified")
 }
 
 /// A claimed message checked and made into the request it is delivered as. `None` when it is not delivered: a second
@@ -284,7 +293,17 @@ async fn prepare(
     let opened = match steps::open_envelope(inj, target, &checked) {
         Ok(opened) => opened,
         Err(why) => {
-            tracing::warn!(injection_id = %inj.id, source = ?inj.source_agent, code = why.code(), "cloud_subscriber: a Jekt v2 envelope did not check out; not delivered");
+            let code = why.code();
+            tracing::warn!(injection_id = %inj.id, source = ?inj.source_agent, code, "cloud_subscriber: a Jekt v2 envelope did not check out; not delivered");
+            // The claim already told the relay "delivered". A refusal that can clear by a later
+            // pull (`transient_refusal`) gives the claim back to pending; a permanent one — a bad
+            // signature, the wrong recipient, a replay, a body this install cannot open — stays
+            // claimed and undelivered: releasing it would re-offer it on every pull until its
+            // window ends, to the same refusal. No refusal receipt can be made for it here: the
+            // envelope never opened, so there is no opened `due` (msg, hash, digest) to sign over.
+            if transient_refusal(code) {
+                release(base, http, agent_token, agent_id, &inj.id, delivered_at).await;
+            }
             return None;
         }
     };
@@ -351,6 +370,7 @@ async fn inject_or_release(
 ) -> bool {
     let charged = req.files_delivery.is_some().then(|| req.clone());
     let flow_req = (req.source_agent.clone(), req.target_agent.clone(), req.request_id.clone());
+    let origin = (req.source_agent.clone(), req.target_agent.clone(), origin_msg_id(inj, &req));
     let delivery = handler.inject_message(req);
     note_flow_of(&flow_req, if delivery.success { MessageFlowOutcome::Delivered } else { MessageFlowOutcome::Refused });
     if let Some(charged) = &charged {
@@ -364,8 +384,37 @@ async fn inject_or_release(
     );
     if !delivery.success {
         release(base, http, agent_token, agent_id, &inj.id, delivered_at).await;
+    } else {
+        remember_taken(&origin);
     }
     delivery.success
+}
+
+/// The id the sender gave the message, which every copy of it carries: the one its WAN signature names, else the one its Jekt v2
+/// envelope names. Not `req.request_id`: that is the relay's own id for this delivery, and a copy over the LAN carries the sender's.
+fn origin_msg_id(inj: &PendingInj, req: &InjectionRequest) -> Option<String> {
+    inj.wan_msg_id
+        .clone()
+        .filter(|id| !id.is_empty())
+        .or_else(|| steps::owed_receipt(req).map(|owed| owed.msg))
+        .filter(|id| !id.is_empty())
+}
+
+/// A message the relay brought was delivered here or kept here for its agent: remembered under the id its copies carry, so a copy
+/// over the network is not delivered again (`reactive::replay`). With no such id nothing is remembered.
+fn note_taken(inj: &PendingInj, req: &InjectionRequest) {
+    remember_taken(&(req.source_agent.clone(), req.target_agent.clone(), origin_msg_id(inj, req)));
+}
+
+fn remember_taken(ids: &(Option<String>, String, Option<String>)) {
+    if let Some((from, to, msg_id)) = taken_ids(ids) {
+        crate::muxbus::server_hooks::hooks().taken_from_relay(from, to, msg_id);
+    }
+}
+
+/// What the hook is given: the sender, the receiver and the message id, when there is a sender and an id.
+fn taken_ids((from, to, msg_id): &(Option<String>, String, Option<String>)) -> Option<(&str, &str, &str)> {
+    Some((from.as_deref()?, to.as_str(), msg_id.as_deref()?))
 }
 
 /// Tells the Atlas map a message that came through the cloud relay was handled here (`backend::message_flow`).

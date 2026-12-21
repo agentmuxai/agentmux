@@ -61,7 +61,7 @@ vi.mock("@/app/element/confirm-modal", () => ({
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { buildAtlasGraph, type AtlasAgent, type AtlasExtras, type AtlasMachine } from "./atlas-graph";
 import type { AtlasFlow } from "./atlas-flow";
-import { layoutAtlas, NODE_H, nodeHeight } from "./atlas-layout";
+import { GAP_X, GAP_Y, layoutAtlas, NODE_H, NODE_W, nodeHeight } from "./atlas-layout";
 import type { AtlasData } from "./atlas-model";
 import { AtlasView } from "./atlas-view";
 
@@ -273,6 +273,72 @@ describe("AtlasView", () => {
         await Promise.resolve();
         expect(line()).toBe(first);
         expect(line()!.classList.contains("atlas-edge--spawned")).toBe(true);
+    });
+
+    it("draws a further lead's line as a long dash, behind the reports-to line, with a key that appears with it", async () => {
+        const lead = () => agent("Lea", "local");
+        const steward = () => agent("Sol", "local");
+        const seatOf = (also: { id: string; name: string }[]) => ({
+            role: "worker" as const,
+            qualifier: null,
+            lead: { id: "id-Lea", name: "Lea" },
+            also_leads: also,
+            area: null,
+        });
+        const { container, queryByTestId, getByTestId, setAgents } = rig([lead(), steward(), agent("Wim", "local", { seat: seatOf([]) })]);
+        expect(container.querySelectorAll("path.atlas-edge--also")).toHaveLength(0);
+        expect(queryByTestId("atlas-line-key")).toBeNull();
+        setAgents([lead(), steward(), agent("Wim", "local", { seat: seatOf([{ id: "id-Sol", name: "Sol" }]) })]);
+        await Promise.resolve();
+        const paths = [...container.querySelectorAll("path.atlas-edge")];
+        expect(paths.map((p) => p.classList.contains("atlas-edge--also"))).toEqual([true, false]);
+        expect(getByTestId("atlas-line-key").textContent).toContain("also reports to");
+        // The map has the same nodes where it had them: the further line places nothing.
+        setAgents([lead(), steward(), agent("Wim", "local", { seat: seatOf([]) })]);
+        await Promise.resolve();
+        expect(container.querySelectorAll("path.atlas-edge--also")).toHaveLength(0);
+        expect(queryByTestId("atlas-line-key")).toBeNull();
+    });
+
+    it("routes a reverse also-lead line around the cards, so both lines of two agents leading each other show", () => {
+        const lea = agent("Lea", "local", {
+            seat: { role: "leader", qualifier: null, lead: null, also_leads: [{ id: "id-Sol", name: "Sol" }], area: null },
+        });
+        const sol = agent("Sol", "local", {
+            seat: { role: "worker", qualifier: null, lead: { id: "id-Lea", name: "Lea" }, area: null },
+        });
+        const { container } = rig([lea, sol]);
+        const paths = [...container.querySelectorAll<SVGPathElement>("path.atlas-edge")];
+        expect(paths).toHaveLength(2);
+        const [also, primary] = paths;
+        expect(also.classList.contains("atlas-edge--also")).toBe(true);
+        expect(primary.classList.contains("atlas-edge--also")).toBe(false);
+
+        const node = (name: string) =>
+            [...container.querySelectorAll<HTMLElement>("[data-testid='atlas-node']")].find((n) =>
+                n.getAttribute("aria-label")!.startsWith(name)
+            )!;
+        const leaNode = node("Lea");
+        const solNode = node("Sol");
+        const left = parseFloat(leaNode.style.left);
+        const top = parseFloat(leaNode.style.top);
+        // The layout puts the lead directly above its report, in one column.
+        expect(parseFloat(solNode.style.left)).toBe(left);
+        expect(parseFloat(solNode.style.top)).toBe(top + NODE_H + GAP_Y);
+
+        const d = also.getAttribute("d")!;
+        expect(d).not.toBe(primary.getAttribute("d"));
+        expect(d).not.toMatch(/ C/);
+        const nums = d.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+        const xs = nums.filter((_, i) => i % 2 === 0);
+        const ys = nums.filter((_, i) => i % 2 === 1);
+        // Out the lower card's right side, up the gap right of the column, into the upper card's right side.
+        expect([nums[0], nums[1]]).toEqual([left + NODE_W, top + NODE_H + GAP_Y + NODE_H / 2]);
+        expect(nums.slice(-2)).toEqual([left + NODE_W, top + NODE_H / 2]);
+        expect(Math.max(...xs)).toBeCloseTo(left + NODE_W + GAP_X / 2, 5);
+        expect(Math.min(...xs)).toBeGreaterThanOrEqual(left + NODE_W);
+        expect(Math.min(...ys)).toBeGreaterThanOrEqual(top + NODE_H / 2);
+        expect(Math.max(...ys)).toBeLessThanOrEqual(top + NODE_H + GAP_Y + NODE_H / 2);
     });
 
     it("redraws an agent node's pair when its harness changes live", async () => {

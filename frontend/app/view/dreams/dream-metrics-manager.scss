@@ -20,6 +20,34 @@
     align-items: center;
     gap: var(--space-2);
     padding-bottom: var(--space-1-5);
+
+    // The toolbar's buttons (Refresh, …) are nowrap: at 200% zoom in a narrow pane let their words wrap inside
+    // the button instead of the button sticking out of the pane. Toolbar only.
+    > .ui-button {
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-align: center;
+    }
+
+    // The window segmented control (7/30/90 days) joins its options with -1px margins: at 200% zoom its
+    // last option measured past the pane even though it wraps, because every wrapped row keeps its -1px
+    // offset. In this toolbar only, drop the joining margin and let the options sit at the control's edge;
+    // the shared control keeps its joined look elsewhere. (The sibling selector names the option class
+    // explicitly: a nested `& + &` here would re-expand to the full parent selector and match nothing.)
+    > .ui-segmented {
+        max-width: 100%;
+        min-width: 0;
+
+        > .ui-segmented-option {
+            min-width: 0;
+            overflow-wrap: anywhere;
+
+            & + .ui-segmented-option {
+                margin-left: 0;
+            }
+        }
+    }
 }
 
 .metrics-scroll {
@@ -134,8 +162,10 @@
 
 .metrics-links {
     display: inline-flex;
+    flex-wrap: wrap;
     gap: var(--space-1);
     justify-content: flex-end;
+    min-width: 0;
 }
 
 .metrics-spark {

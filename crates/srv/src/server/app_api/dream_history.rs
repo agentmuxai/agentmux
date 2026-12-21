@@ -136,6 +136,15 @@ pub(crate) fn layer(state: &AppState, agent_id: &str, topic: Option<&str>) -> Re
     let entries_total = shown.len();
     shown.truncate(MAX_ENTRIES_SHOWN);
     let reads = store.history_reads_of_agent(&agent.id, MAX_READS_SHOWN).map_err(|e| format!("{L}: {e}"))?;
+    let undone = store.history_undone_passes(&agent.id).map_err(|e| format!("{L}: {e}"))?;
+    let passes = passes(&reads)
+        .into_iter()
+        .map(|p| {
+            let mut value = serde_json::to_value(&p).map_err(|e| format!("{L}: {e}"))?;
+            value["undone"] = json!(undone.iter().any(|id| *id == p.pass_id));
+            Ok(value)
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     let on = enabled(&state.config_watcher.get_settings().extra);
     Ok(json!({
         "agent": { "id": agent.id, "name": agent.name },
@@ -146,7 +155,7 @@ pub(crate) fn layer(state: &AppState, agent_id: &str, topic: Option<&str>) -> Re
         "topics": topic_index(&topics, &all),
         "entries": shown,
         "entries_total": entries_total,
-        "passes": passes(&reads),
+        "passes": passes,
     }))
 }
 
@@ -159,7 +168,7 @@ pub(crate) fn undo_pass(state: &AppState, agent_id: &str, pass_id: &str, now_ms:
     if agent.is_seeded != 0 {
         return Err(format!("{L}: {} is a template, not an agent with a history", agent.name));
     }
-    state.id_store.history_undo_pass(pass_id, now_ms).map_err(|e| format!("{L}: store: {e}"))
+    state.id_store.history_undo_pass(agent_id, pass_id, now_ms).map_err(|e| format!("{L}: store: {e}"))
 }
 
 /// The local day each agent's pass last ended on, so an agent has one a night. Kept in memory: after a restart an agent may
@@ -203,6 +212,11 @@ pub(crate) async fn tick(state: &AppState, round: &Settings, now_ms: i64) {
             .map(|d| d.iter().any(|d| matches!(d.state.as_str(), dstate::QUEUED | dstate::RUNNING | dstate::CHECKING)))
             .unwrap_or(true);
         if open || turn_taken(&agent.id, today.day) {
+            continue;
+        }
+        // A history pass sends the agent's session text to a model, so it keeps to the dream groups too.
+        if let Some(why) = super::dream_scope::refusal(state, agent) {
+            tracing::debug!(agent = %agent.id, "dream history: skipped: {why}");
             continue;
         }
         match run_history(state, &agent.id, now_ms).await {

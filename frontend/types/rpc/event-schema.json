@@ -549,6 +549,13 @@
     }
   },
   {
+    "event": "debug:attach:changed",
+    "payloadTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
     "event": "deeplink:open",
     "payloadTs": {
       "imports": [
@@ -615,6 +622,24 @@
         "PathChangedEvent"
       ],
       "name": "PathChangedEvent"
+    }
+  },
+  {
+    "event": "factory:gate",
+    "payloadTs": {
+      "imports": [
+        "FactoryGateEvent"
+      ],
+      "name": "FactoryGateEvent"
+    }
+  },
+  {
+    "event": "factory:limit",
+    "payloadTs": {
+      "imports": [
+        "FactoryLimitEvent"
+      ],
+      "name": "FactoryLimitEvent"
     }
   },
   {

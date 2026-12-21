@@ -439,6 +439,12 @@
           "description": "Allow other computers to watch agents here: another computer can pair with this one and show its agents in remote panes, seeing what this computer's agent panes show. Default false (absent means off): while it is off, a computer can't pair, and a computer that paired is refused and its open views close. Phones are not affected. Only the person at this computer changes it. See docs/specs/SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md.",
           "x-section": "Cloud and sharing"
         },
+        "away:allow": {
+          "type": "boolean",
+          "default": false,
+          "description": "Allow AgentMux Away: let a browser you pair, signed in to the same AgentMux Cloud account as this computer, see this computer's agents. Default false (absent means off): while it is off, this computer makes no pairing code and no paired browser is let in. Only the person at this computer changes it.",
+          "x-section": "Cloud and sharing"
+        },
         "cloud:publishpresence": {
           "type": "boolean",
           "default": true,
@@ -1355,10 +1361,44 @@
           "description": "Agents whose Dreams passes wait for you even when Dreams apply on their own (the mode above): each of these agents' passes runs both checks and then waits with the checker's verdicts shown. List an agent by its id; it is set in Dreams, under how a dream is applied. Empty: none.",
           "x-section": "Agents"
         },
+        "dreams:groups": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "default": [],
+          "description": "Which agents the automatic Dreams (the nightly pass and the pass after a compaction) cover. Each group is an object with an id, a name, a selector (include and exclude lists of clauses), proposers and checkers (lists of runners), a mode and an order; a clause names agent ids, a provider, a model (a leading ! means not), a seat word, a runtime (native or container), a host, a privacy level (private, trusted, limited), or all. The proposers and checkers are the runners the group's passes use, in the order they are tried; each is a harness or a route, a model and a credential, and a group with none keeps the pass's own runner. mode is autonomous, review or wait; order is fixed or quota. An agent goes to the group that names it most closely (ids, then any other clause, then all), and to the one listed first on a tie. Empty: every agent dreams. A dream you queue yourself ignores the groups.",
+          "x-example": [{ "id": "muse", "name": "Muse agents", "selector": { "include": [{ "provider": "muse" }], "exclude": [{ "ids": ["klon"] }] } }],
+          "x-section": "Agents"
+        },
+        "dreams:never": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Agents, by id, that never dream on their own, whatever the groups say.",
+          "x-section": "Agents"
+        },
         "pollination:enabled": {
           "type": "boolean",
           "default": false,
           "description": "Let agents offer a note to the agent whose area it matches, and let that agent keep, merge or decline it in its next Dreams pass. A kept note is written by AgentMux under a line saying which agent reported it and that this agent has not checked it, and it is never passed on again. Nothing is deleted from the agent that offered it. Needs Dreams on. Off by default.",
+          "x-section": "Agents"
+        },
+        "debug:attach:enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Let agents attach, read-only, to this AgentMux with the Debug tool and read its timings, re-run counts, stalls and process load while you work (numbers only; a chip in the status bar shows each attach and ends it). Turn it off to refuse every attach and end the ones running. On by default.",
+          "x-section": "Agents"
+        },
+        "debug:attach:blocked": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Agents that may not attach with the Debug tool, by id; the rest may, while debug:attach:enabled is on. An attach this agent holds ends at once. Empty: none.",
           "x-section": "Agents"
         },
         "dreams:lessons": {

@@ -62,6 +62,8 @@ pub struct MspController {
     mstore: Option<Arc<Store>>,
     /// The identity store, where the Vault is (see the ACP controller).
     identity_store: Option<Arc<Store>>,
+    /// The agent store, which names an agent's provider: with the two above, where the agent's linked login is.
+    id_store: Option<Arc<Store>>,
     filestore: Option<Arc<FileStore>>,
     health_monitor: Arc<TurnActivityTracker>,
     /// Serializes `ensure_started`, so two deliveries can't both start it.
@@ -125,14 +127,21 @@ fn workspace_server_is_ours(cwd: &str, ours: &serde_json::Map<String, serde_json
     program(ours).is_some() && program(ours) == program(theirs) && ours.get("args") == theirs.get("args").or(Some(&serde_json::json!([]))) && who(ours).is_some() && who(ours) == who(theirs)
 }
 
+/// The config-folder variable of the pane's provider.
+fn auth_dir_var(block_meta: &super::super::obj::MetaMapType) -> Option<&'static str> {
+    let provider = super::super::obj::meta_get_string(block_meta, "agentProvider", "");
+    Some(crate::backend::providers::get_provider(&provider)?.auth_config_dir_env_var).filter(|var| !var.is_empty())
+}
+
 /// The sign-in folder a pane's launch names: the value of its provider's config-folder variable in `cmd:env`.
 fn launch_auth_dir(block_meta: &super::super::obj::MetaMapType) -> Option<String> {
-    let provider = super::super::obj::meta_get_string(block_meta, "agentProvider", "");
-    let var = crate::backend::providers::get_provider(&provider)?.auth_config_dir_env_var;
-    if var.is_empty() {
-        return None;
-    }
+    let var = auth_dir_var(block_meta)?;
     super::meta_string_map(block_meta, super::META_KEY_CMD_ENV).get(var).cloned().filter(|dir| !dir.is_empty())
+}
+
+/// The folder a launch uses: the linked login's when there is one, else the pane's own.
+fn launch_dir_of(bound: Option<String>, named_by_pane: Option<String>) -> Option<String> {
+    bound.or(named_by_pane)
 }
 
 /// What a line from the host changed outside the transcript: the session to persist, and the context: its size (the reading
@@ -177,6 +186,17 @@ fn apply_effects(block_id: &str, fx: &Effects, broker: Option<&mps::Broker>, mst
     if let Some(said) = &fx.sign_in_refused {
         super::persistent::surface_failure(block_id, &sign_in_failure(said), broker, mstore, event_bus);
     }
+    if let Some((said, resets_at_ms)) = &fx.quota_refused {
+        super::persistent::surface_failure(block_id, &quota_failure(said, *resets_at_ms), broker, mstore, event_bus);
+    }
+}
+
+/// The failure a turn that ran into the plan's quota is: a usage limit with the reset the host gave, so the account is
+/// limited (and a move to one with quota can follow), not signed out and not a throttle to retry.
+fn quota_failure(said: &str, resets_at_ms: Option<u64>) -> crate::agents::failure::AgentFailure {
+    let mut failure = crate::agents::failure::classify(None, None, &format!("Usage limit reached: {said}"), None);
+    failure.resets_at_ms = resets_at_ms;
+    failure
 }
 
 /// The failure a turn that ended `authRequired` is: a refused sign-in, so the pane shows its Sign in panel and the account is
@@ -259,6 +279,7 @@ impl MspController {
             event_bus,
             mstore,
             identity_store: None,
+            id_store: None,
             filestore,
             health_monitor,
             start_lock: Mutex::new(()),
@@ -275,6 +296,12 @@ impl MspController {
     /// The identity store, where the Vault is (see the ACP controller).
     pub fn with_identity_store(mut self, identity_store: Option<Arc<Store>>) -> Self {
         self.identity_store = identity_store;
+        self
+    }
+
+    /// The agent store, which names an agent's provider (see `bound_auth_dir`).
+    pub fn with_id_store(mut self, id_store: Option<Arc<Store>>) -> Self {
+        self.id_store = id_store;
         self
     }
 
@@ -329,12 +356,30 @@ impl MspController {
         Controller::start(self, block_meta, None, false)
     }
 
-    /// Whether the running process was started on a sign-in folder other than the one `block_meta` names now, with no turn
-    /// running that a restart would cut off.
+    /// Whether the running process was started on a sign-in folder other than the one the agent's login names now, with no
+    /// turn running that a restart would cut off.
     fn on_another_auth_dir(&self, block_meta: &super::super::obj::MetaMapType) -> bool {
-        let Some(now) = launch_auth_dir(block_meta) else { return false };
+        self.on_another_dir(self.auth_dir_now(block_meta))
+    }
+
+    fn on_another_dir(&self, now: Option<String>) -> bool {
+        let Some(now) = now else { return false };
         let inner = self.inner.lock().unwrap();
         !inner.session.turn_active() && inner.launch_auth_dir.as_deref() != Some(now.as_str())
+    }
+
+    /// The sign-in folder a launch now would use: the agent's linked login when it has one (a login made, or a switch made,
+    /// after the pane's `cmd:env` was written), else the folder the pane names.
+    fn auth_dir_now(&self, block_meta: &super::super::obj::MetaMapType) -> Option<String> {
+        launch_dir_of(self.bound_auth_dir(), launch_auth_dir(block_meta))
+    }
+
+    /// The folder of the login the agent is linked to, read where a persistent agent's spawn reads it. `None` when it is not
+    /// linked to one of its own, or a store is missing.
+    fn bound_auth_dir(&self) -> Option<String> {
+        let (mstore, id_store, identity_store) = (self.mstore.as_ref()?, self.id_store.as_ref()?, self.identity_store.as_ref()?);
+        let dir = crate::identity::resolver::resolve_bound_oauth_config_dir(mstore, id_store, identity_store, &self.block_id)?;
+        Some(dir.to_string_lossy().into_owned()).filter(|d| !d.is_empty())
     }
 
     /// The session id saved in the pane's meta: what the next launch would resume.
@@ -601,8 +646,14 @@ impl Controller for MspController {
         let working_dir = meta_get_string(&block_meta, super::META_KEY_CMD_CWD, "");
         let args = super::acp::meta_string_list(&block_meta, super::META_KEY_CMD_ARGS);
         let resume = resume_id(&block_meta, &self.inner.lock().unwrap().retired_sessions);
-        let env_vars = super::acp::session_agent_env(&block_meta, &self.block_id, &self.mstore, &self.identity_store, &self.auth_key);
-        self.inner.lock().unwrap().launch_auth_dir = launch_auth_dir(&block_meta);
+        let mut env_vars = super::acp::session_agent_env(&block_meta, &self.block_id, &self.mstore, &self.identity_store, &self.auth_key);
+        // The login the agent is linked to wins over the folder `cmd:env` still names: that was written when the pane opened,
+        // before a new login or a switch, and a process starts on the folder it is given.
+        let launch_dir = self.auth_dir_now(&block_meta);
+        if let (Some(dir), Some(var)) = (&launch_dir, auth_dir_var(&block_meta)) {
+            env_vars.insert(var.to_string(), dir.clone());
+        }
+        self.inner.lock().unwrap().launch_auth_dir = launch_dir;
         // AgentMux's MCP servers: the config the launch wrote for this agent, which is
         // outside the working directory when that is the user's own project (#3680),
         // passed in `session/start`.

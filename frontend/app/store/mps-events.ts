@@ -162,6 +162,8 @@ export const WpsEvent = {
     AgentReactiveUnregistered: "agent:reactive-unregistered",
     AgentsChanged: "agents:changed",
     DreamsChanged: "dreams:changed",
+    /** A Debug attach began or ended; the status bar's chip reads who is attached again (crates/srv/src/server/debug_attach.rs). */
+    DebugAttachChanged: "debug:attach:changed",
     /** The history of toasts changed; the payload is the unread count (crates/srv/src/server/notifications_handlers.rs). */
     NotificationsChanged: "notifications:changed",
     /** An Audit row was written; the Audit asks `audit.query` for the newest rows (crates/srv-core/src/backend/audit_live.rs). */
@@ -226,6 +228,10 @@ export const WpsEvent = {
     DronesChanged: "drones:changed",
     NamedAgentsChanged: "namedagents:changed",
     WorkQueueChanged: "workqueue:changed",
+    /** A factory gate's mark changed (the Factory pane recounts). */
+    FactoryGate: "factory:gate",
+    /** A factory stage crossed its limit or came back under it. */
+    FactoryLimit: "factory:limit",
     // Typed in srv; nothing subscribes to these yet.
     ProcessBrokerStatusChanged: "processbroker:status-changed",
     IdentityNoDirectLinks: "identity:no-direct-links",

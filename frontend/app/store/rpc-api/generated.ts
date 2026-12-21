@@ -83,6 +83,8 @@ import type { AttachmentsInfoResult } from "@/types/rpc/AttachmentsInfoResult";
 import type { AttachmentsIngestResult } from "@/types/rpc/AttachmentsIngestResult";
 import type { AuditQueryReq } from "@/types/rpc/AuditQueryReq";
 import type { AuditQueryResult } from "@/types/rpc/AuditQueryResult";
+import type { AwayOfferResult } from "@/types/rpc/AwayOfferResult";
+import type { AwayPairingsResult } from "@/types/rpc/AwayPairingsResult";
 import type { BackgroundTaskView } from "@/types/rpc/BackgroundTaskView";
 import type { BlockRevealParams } from "@/types/rpc/BlockRevealParams";
 import type { BlockRevealResult } from "@/types/rpc/BlockRevealResult";
@@ -163,6 +165,7 @@ import type { CommandAttachmentsCancelData } from "@/types/rpc/CommandAttachment
 import type { CommandAttachmentsCopyToWorkdirData } from "@/types/rpc/CommandAttachmentsCopyToWorkdirData";
 import type { CommandAttachmentsInfoData } from "@/types/rpc/CommandAttachmentsInfoData";
 import type { CommandAttachmentsIngestData } from "@/types/rpc/CommandAttachmentsIngestData";
+import type { CommandAwayRevokeData } from "@/types/rpc/CommandAwayRevokeData";
 import type { CommandBackgroundTaskCompletionData } from "@/types/rpc/CommandBackgroundTaskCompletionData";
 import type { CommandBackgroundTaskPidData } from "@/types/rpc/CommandBackgroundTaskPidData";
 import type { CommandBlockInputData } from "@/types/rpc/CommandBlockInputData";
@@ -685,6 +688,8 @@ import type { ResumeWaitResp } from "@/types/rpc/ResumeWaitResp";
 import type { RunCliLoginResult } from "@/types/rpc/RunCliLoginResult";
 import type { RunDroneReq } from "@/types/rpc/RunDroneReq";
 import type { RunDroneResp } from "@/types/rpc/RunDroneResp";
+import type { RunsListRequest } from "@/types/rpc/RunsListRequest";
+import type { RunsListResult } from "@/types/rpc/RunsListResult";
 import type { SensitiveDecideResult } from "@/types/rpc/SensitiveDecideResult";
 import type { ServicesAskAnswerResult } from "@/types/rpc/ServicesAskAnswerResult";
 import type { ServicesAsksResult } from "@/types/rpc/ServicesAsksResult";
@@ -850,6 +855,18 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<AccountOAuthStartResult> {
     return client.rpcCall("account.oauth.start", data, opts);
+  },
+  // command "away.offer"
+  AwayOfferCommand(client: RpcClient, opts?: RpcOpts): Promise<AwayOfferResult> {
+    return client.rpcCall("away.offer", {}, opts);
+  },
+  // command "away.pairings"
+  AwayPairingsCommand(client: RpcClient, opts?: RpcOpts): Promise<AwayPairingsResult> {
+    return client.rpcCall("away.pairings", {}, opts);
+  },
+  // command "away.revoke"
+  AwayRevokeCommand(client: RpcClient, data: CommandAwayRevokeData, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("away.revoke", data, opts);
   },
   // command "clearcontainercaches"
   ClearContainerCachesCommand(
@@ -1948,6 +1965,10 @@ export const GeneratedApi = {
   RecordPageCommand(client: RpcClient, data: RecordPageReq, opts?: RpcOpts): Promise<void> {
     return client.rpcCall("record.page", data, opts);
   },
+  // command "runs.list"
+  RunsListCommand(client: RpcClient, data: RunsListRequest, opts?: RpcOpts): Promise<RunsListResult> {
+    return client.rpcCall("runs.list", data, opts);
+  },
   // command "remotepane.close"
   RemotePaneCloseCommand(client: RpcClient, data: RemotePaneCloseReq, opts?: RpcOpts): Promise<void> {
     return client.rpcCall("remotepane.close", data, opts);
@@ -2233,6 +2254,156 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<import("@/app/view/kanban/kanban-types").KanbanBoard> {
     return client.rpcCall("kanban.list", data, opts);
+  },
+  // command "factory.templates"
+  FactoryTemplatesCommand(
+    client: RpcClient,
+    data: {},
+    opts?: RpcOpts
+  ): Promise<{
+    templates: {
+      id: string;
+      type: string;
+      name: string;
+      purpose: string;
+      version: number;
+      source: string;
+      preview: boolean;
+      stages: { id: string; name: string }[];
+      gate_count: number;
+      staffing: { seat: string; suggested_model: string }[];
+    }[];
+  }> {
+    return client.rpcCall("factory.templates", data, opts);
+  },
+  // command "factory.template"
+  FactoryTemplateCommand(
+    client: RpcClient,
+    data: { id: string },
+    opts?: RpcOpts
+  ): Promise<{ template: Record<string, unknown> }> {
+    return client.rpcCall("factory.template", data, opts);
+  },
+  // command "factory.create"
+  FactoryCreateCommand(
+    client: RpcClient,
+    data: {
+      template?: string;
+      plan?: Record<string, unknown>;
+      name?: string;
+      slug?: string;
+      agents?: string[];
+      staff?: "none" | "suggest";
+    },
+    opts?: RpcOpts
+  ): Promise<{
+    ok: boolean;
+    change_set: string;
+    board: { id: string; slug: string; name: string };
+    summary: string;
+    steps: { step: string; ok: boolean; detail: string }[];
+    staffing: { seat: string; harness: string; suggested_model: string; instructions: string }[];
+  }> {
+    return client.rpcCall("factory.create", data, opts);
+  },
+  // command "factory.ledger"
+  FactoryLedgerCommand(
+    client: RpcClient,
+    data: { board: string },
+    opts?: RpcOpts
+  ): Promise<{
+    board: { id: string; slug: string; name: string };
+    factory: { template: string; version: number; rev: number } | null;
+    changes: {
+      id: string;
+      actor: string;
+      actor_kind: string;
+      at: number;
+      kind: string;
+      summary: string;
+      undone: boolean;
+      undoable: boolean;
+    }[];
+  }> {
+    return client.rpcCall("factory.ledger", data, opts);
+  },
+  // command "factory.line"
+  FactoryLineCommand(
+    client: RpcClient,
+    data: { board?: string },
+    opts?: RpcOpts
+  ): Promise<{
+    board: string;
+    template: string | null;
+    rev: number | null;
+    stages: {
+      id: string;
+      name: string;
+      count: number;
+      held: number;
+      state: string;
+      oldest_age_s?: number;
+      wip?: number;
+      age_limit_s?: number;
+      others?: number;
+      seat?: string;
+      holders?: { agent: string; count: number }[];
+    }[];
+    gates: { id: string; label: string; after: string; tracked: boolean; waiting: number; failing: number }[];
+    over: string[];
+    failing_gates: string[];
+  }> {
+    return client.rpcCall("factory.line", data, opts);
+  },
+  // command "factory.bottlenecks"
+  FactoryBottlenecksCommand(
+    client: RpcClient,
+    data: { board?: string; limit?: number },
+    opts?: RpcOpts
+  ): Promise<{
+    over: string[];
+    stuck: { task: string; stage: string | null; age_s: number; holder: string | null; why: string }[];
+  }> {
+    return client.rpcCall("factory.bottlenecks", data, opts);
+  },
+  // command "factory.change"
+  FactoryChangeCommand(
+    client: RpcClient,
+    data: { board: string; patch: Record<string, unknown>; stages_rev?: number },
+    opts?: RpcOpts
+  ): Promise<{
+    ok: boolean;
+    change_set: string;
+    board: { id: string; slug: string; name: string };
+    summary: string;
+    rev: number;
+    stages_rev: number;
+  }> {
+    return client.rpcCall("factory.change", data, opts);
+  },
+  // command "factory.retire"
+  FactoryRetireCommand(
+    client: RpcClient,
+    data: { board: string },
+    opts?: RpcOpts
+  ): Promise<{ ok: boolean; change_set: string; board: { id: string; slug: string; name: string }; summary: string }> {
+    return client.rpcCall("factory.retire", data, opts);
+  },
+  // command "factory.undo"
+  FactoryUndoCommand(
+    client: RpcClient,
+    data: { board: string; change_set: string },
+    opts?: RpcOpts
+  ): Promise<{ ok: boolean; change_set: string; restored: string[]; summary: string; archived: boolean }> {
+    return client.rpcCall("factory.undo", data, opts);
+  },
+  // command "factory.export"
+  FactoryExportCommand(
+    client: RpcClient,
+    data: { board: string },
+    opts?: RpcOpts
+  ): Promise<{ plan: Record<string, unknown>; board: { id: string; slug: string; name: string }; rev: number }> {
+    return client.rpcCall("factory.export", data, opts);
   },
   // command "kanban.stage-counts"
   KanbanStageCountsCommand(

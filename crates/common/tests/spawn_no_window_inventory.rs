@@ -46,7 +46,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Crates whose spawns this covers. `agentmux-srv`'s environment inventory is separate.
-const CRATES: &[&str] = &["bashwrap", "cef", "common", "launcher", "srv", "srv-core"];
+const CRATES: &[&str] = &["bashwrap", "cef", "common", "launcher", "srv", "srv-core", "tray"];
 
 const SPAWN_MARKERS: &[&str] = &["CommandBuilder::new", "process::Command::new", "Command::new("];
 
@@ -138,6 +138,10 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "no-window: calls no_window()/creation_flags in this file"),
     ("crates/srv/src/open_cli.rs", "\"rundll32\"", 1,
      "no-window: calls no_window()/creation_flags in this file"),
+    ("crates/srv/src/tray_helper.rs", "&helper", 1,
+     "no-window: starts agentmux-tray beside the server with no console window; calls no_window() in this file"),
+    ("crates/tray/src/helper/browser.rs", "program", 1,
+     "no-window: calls creation_flags( in this file (CREATE_NO_WINDOW) for the browser launcher"),
     ("crates/srv/src/server/streamed_browser/chromium.rs", "&binary", 1,
      "not-windows: macOS/Linux/unix-only code path"),
     ("crates/srv/src/server/streamed_browser/screen/session.rs", "program", 1,
@@ -372,8 +376,10 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "test: unit-test or fixture code, never on a user machine"),
     ("crates/launcher/src/upgrade_restart.rs", "launcher", 1,
      "no-window: calls no_window()/creation_flags in this file"),
-    ("crates/launcher/src/upgrade_restart.rs", "powershell_exe(", 2,
-     "mixed: production hand-off spawns hidden via no_window(), and the Windows integration test does too"),
+    ("crates/launcher/src/upgrade_restart.rs", "powershell_exe(", 1,
+     "no-window: the production hand-off spawns hidden via no_window()"),
+    ("crates/launcher/src/upgrade_script.rs", "powershell_exe(", 1,
+     "test: the Windows integration tests run the hand-off script hidden via no_window()"),
     ("crates/launcher/src/updating_window.rs", "&copy", 2,
      "mixed: the Windows copy calls no_window(); the other is the macOS clone's launcher (a unix-only code path, no console)"),
     ("crates/launcher/src/autostart/mod.rs", "\"schtasks\"", 1,

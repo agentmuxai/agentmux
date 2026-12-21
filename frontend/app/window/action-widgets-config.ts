@@ -207,15 +207,15 @@ const RETIRED_PINS = new Map<string, string>([
     ["media", "editor"],
     // The Reviews pane is part of the Kanban (SPEC_FOLD_REVIEWS_INTO_THE_KANBAN_2026_11_22.md): its pin is the Kanban's.
     ["reviews", "kanban"],
-    // The Jobs pane was folded into the Drone pane's Jobs section (SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18.md):
-    // both old pins open the Drone pane, which opens on Jobs.
+    // The Jobs pane was folded into the Drone pane (SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md §5.5): both old pins
+    // open the Drone pane, which opens on Drones.
     ["warden", "drone"],
     ["jobs", "drone"],
 ]);
 
 /** What a retired pin opens its replacement on: a saved Reviews pin opens the Kanban on the cards
  *  with open pull requests, which is what the Reviews pane showed (the spec's choice B). Warden and
- *  Jobs need no entry: the Drone pane opens on its default Jobs section. */
+ *  Jobs need no entry: the Drone pane opens on its default Drones section. */
 const RETIRED_PIN_META: Record<string, Record<string, unknown>> = {
     reviews: { "kanban:waits": "open" },
 };
@@ -414,10 +414,10 @@ export async function openWidget(widget: WidgetConfigType, opts: { forceNew?: bo
     const view = meta?.["view"] as string | undefined;
     if (view && (widget.singleton ?? isSingletonView(view)) && !opts.forceNew && !widget.magnified) {
         let focus = focusKeysIn(meta);
-        // The Drone pane opens on its default Jobs section: a widget entry that names no section
-        // brings an open Drone pane left on Drones back to Jobs.
+        // The Drone pane opens on its default Drones section: a widget entry that names no section
+        // brings an open Drone pane left on Runs back to Drones.
         if (view === "drone" && focus?.[sectionKeyOf("drone")] === undefined) {
-            focus = { ...(focus ?? {}), ...sectionMetaOf("drone", "jobs") } as MetaType;
+            focus = { ...(focus ?? {}), ...sectionMetaOf("drone", "drones") } as MetaType;
         }
         await openOrFocusPaneByView(view, blockdef, focus);
         return;

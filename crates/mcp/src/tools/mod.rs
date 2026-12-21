@@ -34,6 +34,7 @@ mod chat_tool;
 mod cron;
 mod desktop;
 mod drone_tool;
+mod factory_tool;
 mod family;
 mod fleet;
 mod global_memory;
@@ -73,6 +74,7 @@ mod widget_tool;
 mod widgets;
 mod work;
 mod zoom_tool;
+mod debug_tool;
 
 #[cfg(test)]
 mod test_stub;
@@ -331,10 +333,12 @@ pub(crate) async fn call(name: &str, arguments: &Value, client_name: &str, cx: &
         desktop,
         sensitive_tool,
         drone_tool,
+        factory_tool,
         chat_tool,
         assistants_tool,
         google_tool,
         zoom_tool,
+        debug_tool,
         notify_tool,
         move_in_tool,
         supervisor_tool
@@ -358,6 +362,7 @@ mod tests {
         ("chat_tool", include_str!("chat_tool.rs")),
         ("desktop", include_str!("desktop.rs")),
         ("drone_tool", include_str!("drone_tool.rs")),
+        ("factory_tool", include_str!("factory_tool.rs")),
         ("google_tool", include_str!("google_tool.rs")),
         ("identity_tool", include_str!("identity_tool.rs")),
         ("memory_tool", include_str!("memory_tool.rs")),
@@ -377,6 +382,7 @@ mod tests {
         ("vault_tool", include_str!("vault_tool.rs")),
         ("widget_tool", include_str!("widget_tool.rs")),
         ("zoom_tool", include_str!("zoom_tool.rs")),
+        ("debug_tool", include_str!("debug_tool.rs")),
     ];
 
     /// Families a family tool calls into, never routed to: their names are

@@ -36,6 +36,10 @@ POST /agentmux/reactive/inject-files	Handler
 POST /agentmux/reactive/poller/config	Always
 POST /agentmux/reactive/register	Always
 POST /agentmux/reactive/unregister	Always
+POST /agentmux/reactive/waiting/confirm	Always
+POST /agentmux/reactive/waiting/dismiss	Always
+POST /agentmux/reactive/waiting/raise	Always
+POST /agentmux/reactive/waiting/verify	Always
 POST /agentmux/remote/op	Always
 POST /agentmux/service	Plumbing
 POST /agentmux/service/notice	Always
@@ -146,7 +150,10 @@ POST /api/v1/aws/grants/decide	Always
 POST /api/v1/bulletin	Always
 POST /api/v1/chat/:action	Always
 POST /api/v1/coord/posts	Always
+POST /api/v1/debug-attach/stop	Always
+POST /api/v1/debug/:action	Always
 POST /api/v1/drone/:action	Always
+POST /api/v1/factory/:action	Always
 POST /api/v1/file/rename	Always
 POST /api/v1/fleet/bulk-stop	Always
 POST /api/v1/github/pr-merge	Always

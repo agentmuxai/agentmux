@@ -519,12 +519,27 @@ pub const COMMAND_KANBAN_TOKENS: &str = "kanban.tokens";
 /// (docs/specs/SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §2.2).
 pub const COMMAND_KANBAN_STAGE_COUNTS: &str = "kanban.stage-counts";
 pub const COMMAND_KANBAN_ACT: &str = "kanban.act";
+/// Factory setup (docs/specs/SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §3.2): the built-in
+/// templates, one template, make a factory from one, change, retire or undo it, its ledger, and its export.
+pub const COMMAND_FACTORY_TEMPLATES: &str = "factory.templates";
+pub const COMMAND_FACTORY_TEMPLATE: &str = "factory.template";
+pub const COMMAND_FACTORY_CREATE: &str = "factory.create";
+pub const COMMAND_FACTORY_CHANGE: &str = "factory.change";
+pub const COMMAND_FACTORY_RETIRE: &str = "factory.retire";
+pub const COMMAND_FACTORY_UNDO: &str = "factory.undo";
+pub const COMMAND_FACTORY_EXPORT: &str = "factory.export";
+pub const COMMAND_FACTORY_LEDGER: &str = "factory.ledger";
+pub const COMMAND_FACTORY_LINE: &str = "factory.line";
+pub const COMMAND_FACTORY_BOTTLENECKS: &str = "factory.bottlenecks";
 /// The Warden Jobs tab (docs/specs/SPEC_JOBS_AND_TEMPLATES_2026_10_24.md
 /// §3.3): every job, one job's runs, and Run now / Pause / Resume / Delete /
 /// Pause all.
 pub const COMMAND_JOBS_LIST: &str = "jobs.list";
 pub const COMMAND_JOBS_RUNS: &str = "jobs.runs";
 pub const COMMAND_JOBS_ACT: &str = "jobs.act";
+/// Runs (the Drone pane's history, SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md §3.5): the unified run history, the
+/// next runs, and cloud rows. `jobs.list`/`jobs.runs` stay for one release for older callers.
+pub const COMMAND_RUNS_LIST: &str = "runs.list";
 /// The Jobs tab's editor (§5.1, §5.2, §5.4): a job's definition, create or
 /// edit one (the operator's window only), what one would do, and what a
 /// template's newer version would change in a job.
@@ -650,6 +665,10 @@ pub const COMMAND_VIEWER_AGENT_HIDDEN: &str = "viewer.agent-hidden";
 pub const COMMAND_VIEWER_CAN_SEND: &str = "viewer.can-send";
 pub const COMMAND_VIEWER_WATCHING: &str = "viewer.watching";
 pub const COMMAND_VIEWER_STOP_WATCHING: &str = "viewer.stop-watching";
+// AgentMux Away, this computer's side (server/app_api/away.rs): pair a browser, list the paired ones, disconnect one.
+pub const COMMAND_AWAY_OFFER: &str = "away.offer";
+pub const COMMAND_AWAY_PAIRINGS: &str = "away.pairings";
+pub const COMMAND_AWAY_REVOKE: &str = "away.revoke";
 // What the user typed to an agent, kept with it (storage::agent_input_history,
 // SPEC_AGENT_INPUT_HISTORY_2026_10_18.md): the composer's ArrowUp and draft.
 pub const COMMAND_AGENT_INPUT_HISTORY: &str = "agent.input-history";

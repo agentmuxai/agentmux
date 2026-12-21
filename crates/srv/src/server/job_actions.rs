@@ -34,6 +34,12 @@ pub(crate) fn install(state: &AppState) {
         let st = st.clone();
         Box::pin(async move { run_action(&st, job, &run_id).await })
     }));
+    // A scheduler self-disable (max_fires, max_age_secs, once fired) is mirrored into the drone trigger that owns the
+    // row, so a later drone save does not turn the ended trigger back on.
+    let st_sync = state.clone();
+    state.cron_scheduler.install_trigger_sync(Arc::new(move |trigger_id, enabled, reason| {
+        super::drone_triggers::set_trigger_enabled(&st_sync, trigger_id, enabled, reason);
+    }));
 }
 
 /// Carry out `job`'s action for run `run_id`.
@@ -69,12 +75,12 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
                 use crate::backend::storage::drone_store::DroneStore;
                 let Some(drone) = state.id_store.drone_get(&drone_id).ok().flatten() else {
                     return ActionOutcome::Failed(format!(
-                        "a drone job made by an agent doesn't run yet: no drone {drone_id:?} on this computer. Ask the person to create it in the Jobs tab"
+                        "a drone an agent made doesn't run yet: no drone {drone_id:?} on this computer. Ask the person to create it in the Drones tab"
                     ));
                 };
                 if job.created_by_uid.is_empty() {
                     return ActionOutcome::Failed(
-                        "a drone job made by an agent doesn't run yet (its creator is unknown). Ask the person to create it in the Jobs tab".to_string(),
+                        "a drone an agent made doesn't run yet (its creator is unknown). Ask the person to create it in the Drones tab".to_string(),
                     );
                 }
                 let who = (job.created_by_uid.as_str(), job.created_by.as_str());
@@ -129,6 +135,8 @@ fn drone_trigger(state: &AppState, job: &CronJob, run_id: &str) -> Result<serde_
     }
     fields.insert("kind".to_string(), serde_json::json!(kind));
     fields.insert("job".to_string(), serde_json::json!({ "id": job.id, "name": job.name }));
+    // The preferred alias of `job`: the trigger is the drone's own now; `job` keeps the old shape for existing graphs.
+    fields.insert("trigger".to_string(), serde_json::json!({ "id": job.id, "name": job.name }));
     fields.insert("run_id".to_string(), serde_json::json!(run_id));
     fields.insert("scheduled_for_ms".to_string(), serde_json::json!(run.as_ref().and_then(|r| r.scheduled_for_ms)));
     fields.insert("fired_at_ms".to_string(), serde_json::json!(now_ms()));

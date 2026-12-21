@@ -155,6 +155,19 @@
             }
         }
     },
+    "defwidget@factory": {
+        "singleton": true,
+        "display:order": 26,
+        "display:pinned": true,
+        "icon": "custom@factory",
+        "label": "Factory",
+        "description": "Your board's stages as one graph, with the count in each and the gates between them",
+        "blockdef": {
+            "meta": {
+                "view": "factory"
+            }
+        }
+    },
     "defwidget@people": {
         "display:order": 16,
         "display:pinned": false,

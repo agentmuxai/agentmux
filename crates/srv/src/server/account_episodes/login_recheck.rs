@@ -10,8 +10,11 @@
 //! signed in, and a restart did not help.
 //!
 //! On every tick, a signed-out pane whose account holds a token that is still good has its failure
-//! cleared and is told, as after a sign-in. An access token that expired is no longer good, so the
-//! token a turn was refused on for that reason cannot pass. A token the provider refuses for another
+//! cleared and is told, as after a sign-in. For a harness that keeps its sign-in in a file of the account's
+//! folder (Codex, Grok, Muse, Antigravity), the sign-in counts when the file reads as signed in, whenever it was written: a CLI may
+//! write it after the window that watched its login has closed, and a login that was never bad (a turn refused once by the
+//! provider) has a file older than the failure and would otherwise keep its panes signed out for good (#50884). An access token that
+//! expired is no longer good, so the token a turn was refused on for that reason cannot pass. A token the provider refuses for another
 //! reason (revoked, say) can: it is tried once for a pane per [`TRIED_MS`] and not again, so such a
 //! login costs one turn, not one a tick.
 
@@ -22,7 +25,7 @@ use crate::agents::failure::FailureClass;
 use crate::backend::agent_state::failure_of_block;
 use crate::backend::obj::Block;
 use crate::backend::storage::identities::SecretRef;
-use crate::identity::resolver::claude_token_expiry_ms;
+use crate::identity::resolver::{claude_token_expiry_ms, probe_oauth_status, sign_in_file, OAuthProbeStatus};
 use crate::server::AppState;
 
 use super::machine::BlockedPane;
@@ -34,6 +37,9 @@ use super::{canonical, AgentState};
 /// again at every failure.
 const TRIED_MS: i64 = 6 * 60 * 60 * 1000;
 
+/// The harnesses whose sign-in is a file in the account's folder, read by `probe_oauth_status`.
+pub(super) const FILE_PROVIDERS: [&str; 4] = ["codex", "grok", "muse", "agy"];
+
 /// For each pane, the token expiry it was last cleared for and when: the same token is not tried twice
 /// within [`TRIED_MS`].
 static TRIED: LazyLock<Mutex<HashMap<String, (i64, i64)>>> = LazyLock::new(Default::default);
@@ -43,6 +49,21 @@ static TRIED: LazyLock<Mutex<HashMap<String, (i64, i64)>>> = LazyLock::new(Defau
 /// can still be one the provider refuses for another reason (revoked), which [`first_try`] bounds.
 pub(super) fn is_good_token(expiry_ms: Option<i64>, now_ms: i64) -> bool {
     expiry_ms.is_some_and(|expiry| expiry > now_ms)
+}
+
+/// The stamp of a sign-in file that reads as signed in: when it was last written (unix ms). A file written before the pane's turn
+/// failed counts too: the failure may have been one refused call on a login that was never bad, and [`first_try`] keeps a login the
+/// provider really refuses to one turn per [`TRIED_MS`].
+pub(super) fn new_file_login(written_ms: Option<i64>, signed_in: bool) -> Option<i64> {
+    written_ms.filter(|_| signed_in)
+}
+
+/// The stamp of a signed-in login in config dir `dir` of `provider`, as [`new_file_login`] reads it from the provider's sign-in file.
+fn file_login_stamp(provider: &str, dir: &str, now_ms: i64) -> Option<i64> {
+    let path = sign_in_file(provider, std::path::Path::new(dir))?;
+    let written = std::fs::metadata(path).and_then(|m| m.modified()).ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    let signed_in = probe_oauth_status(provider, dir, now_ms) == Some(OAuthProbeStatus::Valid);
+    new_file_login(i64::try_from(written.as_millis()).ok(), signed_in)
 }
 
 /// Records that `expiry_ms` is tried for `block_id` at `now_ms`; `false` when it already was within
@@ -58,7 +79,8 @@ pub(super) fn first_try(tried: &mut HashMap<String, (i64, i64)>, block_id: &str,
 
 /// Clear the signed-out panes among `panes` whose login is new, and tell them. BLOCKING.
 pub(super) fn run(state: &AppState, panes: &[BlockedPane]) {
-    let signed_out: Vec<&BlockedPane> = panes.iter().filter(|p| matches!(p.state, AgentState::SignedOut) && canonical(&p.provider) == "claude").collect();
+    let signed_out: Vec<&BlockedPane> =
+        panes.iter().filter(|p| matches!(p.state, AgentState::SignedOut) && (canonical(&p.provider) == "claude" || FILE_PROVIDERS.contains(&canonical(&p.provider).as_str()))).collect();
     if signed_out.is_empty() {
         return;
     }
@@ -69,10 +91,15 @@ pub(super) fn run(state: &AppState, panes: &[BlockedPane]) {
     for pane in signed_out {
         let Some(account) = accounts.iter().find(|a| a.id == pane.account_id) else { continue };
         let SecretRef::OAuthConfigDir { dir } = &account.secret_ref else { continue };
-        let expiry = claude_token_expiry_ms(dir);
         let Some(block) = state.mstore.get::<Block>(&pane.block_id).ok().flatten() else { continue };
         let Some(failure) = failure_of_block(&block).filter(|f| f.code == FailureClass::Auth) else { continue };
-        let Some(expiry) = expiry.filter(|_| is_good_token(expiry, now_ms)) else { continue };
+        let provider = canonical(&pane.provider);
+        let stamp = if provider == "claude" {
+            claude_token_expiry_ms(dir).filter(|e| is_good_token(Some(*e), now_ms))
+        } else {
+            file_login_stamp(&provider, dir, now_ms)
+        };
+        let Some(expiry) = stamp else { continue };
         if !first_try(&mut tried, &pane.block_id, expiry, now_ms) {
             continue;
         }
@@ -101,6 +128,27 @@ mod tests {
         assert!(!is_good_token(Some(1500), 2000), "expired");
         assert!(!is_good_token(Some(2000), 2000), "expiring this instant");
         assert!(!is_good_token(None, 2000), "no token");
+    }
+
+    #[test]
+    fn a_sign_in_file_that_reads_as_signed_in_counts_whenever_it_was_written() {
+        // Muse: the turn failed at 9:06:00; the file landed at 9:07:06 (a new login) or was there since 8:00 (a login never bad).
+        assert_eq!(new_file_login(Some(9_070_600), true), Some(9_070_600));
+        assert_eq!(new_file_login(Some(8_000_000), true), Some(8_000_000), "older than the failure: tried once, not every tick");
+    }
+
+    #[test]
+    fn a_sign_in_file_not_signed_in_or_missing_does_not() {
+        assert_eq!(new_file_login(Some(9_070_600), false), None, "written but not signed in");
+        assert_eq!(new_file_login(None, true), None, "no file");
+    }
+
+    #[test]
+    fn a_file_login_is_tried_once_for_a_pane_by_its_write_time() {
+        let mut tried = HashMap::new();
+        assert!(first_try(&mut tried, "b1", 9_070_600, 100));
+        assert!(!first_try(&mut tried, "b1", 9_070_600, 200), "the same file again");
+        assert!(first_try(&mut tried, "b1", 9_090_000, 300), "the file written again");
     }
 
     #[test]

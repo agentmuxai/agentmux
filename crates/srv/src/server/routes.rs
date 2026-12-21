@@ -352,6 +352,11 @@ declared_routes! {
     // `inbox` reads unread messages and marks nothing; `ack` marks what the reader has.
     POST "/agentmux/reactive/inbox", Always => jekt_inbox::handle_inbox;
     POST "/agentmux/reactive/inbox/ack", Always => jekt_inbox::handle_ack;
+    // The lead of an agent a message waits on answers it (SPEC_SENSITIVE_CONFIRM_TO_LEADER): srv's own record, then confirm, dismiss or raise.
+    POST "/agentmux/reactive/waiting/verify", Always => jekt_waiting_route::handle_verify;
+    POST "/agentmux/reactive/waiting/confirm", Always => jekt_waiting_route::handle_confirm;
+    POST "/agentmux/reactive/waiting/dismiss", Always => jekt_waiting_route::handle_dismiss;
+    POST "/agentmux/reactive/waiting/raise", Always => jekt_waiting_route::handle_raise;
     POST "/agentmux/jobs", Always => cron::handle_cron_create;
     DELETE "/agentmux/jobs/:id", Always => cron::handle_cron_delete;
     PATCH "/agentmux/jobs/:id", Always => cron::handle_cron_patch;
@@ -380,6 +385,9 @@ declared_routes! {
     // The Drone tool: an agent lists and reads the drones here, fires one with a payload and reads its
     // runs; a fire is recorded as that agent (SPEC_DRONE_REAL_WORLD_JOBS_2026_11_11.md §6.5).
     POST "/api/v1/drone/:action", Always => drone_agent::handle_drone;
+    // The Factory tool: an agent marks and clears the gates of the Factory's flow and watches them, as the agent its token names
+    // (the Factory MuxAPI spec). `factory_agent.rs`.
+    POST "/api/v1/factory/:action", Always => factory_agent::handle_factory;
     // The Chat tool: an agent lists, reads, posts to and reacts in the conversations it is a member of, as the agent its token
     // names (SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md 4.2). `chat_agent.rs`.
     POST "/api/v1/chat/:action", Always => chat_agent::handle_chat;
@@ -388,6 +396,11 @@ declared_routes! {
     POST "/api/v1/assistants/:action", Always => assistant_agent::handle_assistants;
     // The Zoom tool: an agent reads and sets zoom in its own tab and window (SPEC_MUXAPI_ZOOM_2026_11_24.md).
     POST "/api/v1/ui/zoom/:action", Always => zoom::handle_zoom;
+    // The Debug tool: an agent attaches read-only to this instance and reads its timings, re-run counts, stalls and load; the person's
+    // chip reads the state and its Stop ends every attach (SPEC_ATTACH_TO_LIVE_INSTANCE_2026_12_19.md). `debug_attach.rs`.
+    POST "/api/v1/debug/:action", Always => debug_attach::handle_debug;
+    GET "/api/v1/debug-attach/state" => debug_attach::handle_state;
+    POST "/api/v1/debug-attach/stop", Always => debug_attach::handle_stop;
     // The Notify tool: an agent sends a note to the person's phone, sealed to it (`muxbus::push_notify`).
     POST "/agentmux/notify", Always => agent_notify::handle_notify;
     // Presence claims and posts to a repository's coordination channel

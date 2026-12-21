@@ -83,6 +83,7 @@ pub fn spawn_background_subsystems(
     crate::server::reactive::replay::attach_store(Arc::clone(mstore));
     crate::backend::jekt_dedup::attach_store(Arc::clone(mstore));
     crate::backend::jekt_outbox::attach_store(Arc::clone(mstore));
+    crate::muxbus::relay_watch::attach_store(Arc::clone(mstore), reactive_handler);
 
     start_cloud_services(mstore, id_store, &event_bus, &broker, &config_watcher);
 
@@ -365,6 +366,7 @@ fn set_up_reactive_handler(mstore: &Arc<Store>) -> (&'static reactive::ReactiveH
     // Before the handler records anything: every jekt audit entry is also kept in a file.
     backend::reactive::audit_store::install_for_this_srv();
     let reactive_handler = reactive::get_global_handler();
+    keep_reserved_agent_names(mstore, reactive_handler);
     reactive_handler.set_input_sender(Arc::new(|block_id: &str, data: &[u8]| {
         backend::blockcontroller::send_input(
             block_id,
@@ -1024,4 +1026,22 @@ mod boot_reconnect_tests {
             assert!(!skip_cloud_subscriber(reason, true), "{reason:?}");
         }
     }
+}
+
+/// An agent that already has a name the registry now reserves keeps it, and a registration under one is refused otherwise.
+/// The stored agents that have one are logged, so each host shows who is affected.
+fn keep_reserved_agent_names(mstore: &Arc<Store>, reactive_handler: &reactive::ReactiveHandler) {
+    let defs = mstore.agent_def_list().unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "reserved names: the stored agents could not be read; none is kept");
+        Vec::new()
+    });
+    let kept: std::collections::HashMap<String, Vec<String>> = defs
+        .iter()
+        .map(|d| (d.id.clone(), backend::reserved_names::kept_names(&d.slug, &d.name)))
+        .filter(|(_, names)| !names.is_empty())
+        .collect();
+    if !kept.is_empty() {
+        tracing::warn!(agents = ?kept.values().flatten().collect::<Vec<_>>(), "stored agents with a reserved name keep it; rename them, no new agent can take one");
+    }
+    reactive_handler.set_reserved_kept(kept);
 }

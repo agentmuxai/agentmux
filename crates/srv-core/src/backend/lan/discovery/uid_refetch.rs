@@ -182,6 +182,61 @@ impl LanDiscoveryController {
     }
 }
 
+// What the install a pin is bound to says about one name, asked of that install alone and not of every peer: the verifying lookup
+// takes the first peer that answers and caches it, so when two installs of one computer both answer for a name it cannot say what the
+// install the pin trusts holds. Used only to explain a refusal (SPEC_UNVOUCHED_PIN_CHANGES_REVIEWED_BY_THE_SUPER_AGENT, 3.3 B); it
+// caches nothing and moves no pin.
+
+/// What one install answered about one name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostAnswer {
+    /// It holds the name and gave its key (raw bytes).
+    Key(Vec<u8>),
+    /// It answered and has no such agent, or the agent has gone by another name.
+    NotHere,
+    /// It could not be asked, did not answer, held the name with no key, or the fan-out limiter refused the question.
+    NoAnswer,
+    /// No listed peer advertises that install: it is not running on the network now, or predates advertising its id.
+    NoPeer,
+}
+
+impl LanDiscoveryController {
+    /// Asks the install `install_id` (and no other peer) what it says about `agent_id`. A direct, uncached question that
+    /// counts against the same limiter as the lookup fan-out.
+    pub async fn ask_install_about(&self, install_id: &str, agent_id: &str, http: &reqwest::Client) -> HostAnswer {
+        use futures_util::StreamExt as _;
+        use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+        if install_id.is_empty() {
+            return HostAnswer::NoPeer;
+        }
+        let listed: Vec<LanInstance> = self.peers_to_ask().into_iter().filter(|p| p.install_id == install_id).collect();
+        if listed.is_empty() {
+            return HostAnswer::NoPeer;
+        }
+        let peers = crate::backend::lan::envelope_send::permitted(&listed, crate::backend::lan::gate::Surface::Lookup).await;
+        if peers.is_empty() || !self.pubkey_lookup_allowed() {
+            return HostAnswer::NoAnswer;
+        }
+        let mut inflight = query_peers_concurrently(&peers, agent_id, http);
+        while let Some((_, _, result)) = inflight.next().await {
+            let Ok(resp) = result else { continue };
+            if resp.status() == reqwest::StatusCode::NOT_FOUND {
+                return HostAnswer::NotHere;
+            }
+            if !resp.status().is_success() {
+                continue;
+            }
+            let Ok(body) = resp.json::<serde_json::Value>().await else { continue };
+            if renamed_to(agent_id, &body).is_some() {
+                return HostAnswer::NotHere;
+            }
+            let Some(key) = body.get("lan_public_key").and_then(|v| v.as_str()).and_then(|k| BASE64.decode(k).ok()) else { continue };
+            return HostAnswer::Key(key);
+        }
+        HostAnswer::NoAnswer
+    }
+}
+
 #[cfg(any(test, feature = "test-support"))]
 impl LanDiscoveryController {
     /// A peer at `addr` ("host:port"), listed as discovery would list it now.

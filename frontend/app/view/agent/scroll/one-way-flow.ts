@@ -273,6 +273,16 @@ export class OneWayFlow {
         return movedUp && this.host.following();
     }
 
+    /**
+     * A scroll while the pane is detached (a jump wrote scrollTop, or the reader scrolled up): keep the
+     * resting position current, so a later jumpToBottom does not skip the write thinking the stale
+     * following position is still at the bottom.
+     */
+    noteDetachedScroll(geo: { scrollTop: number; scrollHeight: number; clientHeight: number }): void {
+        this.lastGeo = { scrollHeight: geo.scrollHeight, clientHeight: geo.clientHeight };
+        this.follower.update(geo.scrollTop, geo.scrollHeight - geo.clientHeight, geo.clientHeight);
+    }
+
     setHidden(hidden: boolean): void {
         this.hidden = hidden;
         if (hidden) {

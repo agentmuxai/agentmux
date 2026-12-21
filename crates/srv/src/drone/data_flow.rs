@@ -50,6 +50,8 @@ pub struct ExecutionScope {
     pub locals: HashMap<String, Value>,
     pub local_bits: (bool, bool),
     pub drone_id: String,
+    /// The run this scope belongs to, set by the scheduler where the run starts; empty for a scope built outside a run.
+    pub run_id: String,
     /// A background poll's call: with a Vault credential it may use only what the person already granted ("Always"),
     /// and never asks (`server::drone_vault::Asking::Never`).
     pub never_ask: bool,

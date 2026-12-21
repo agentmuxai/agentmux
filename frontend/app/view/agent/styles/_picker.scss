@@ -105,15 +105,54 @@
         margin-top: var(--space-3);
     }
 
-    // Harness-vs-model explanation (#2594 follow-up) — a quiet subtitle
-    // under the section header, not another heading of its own. Muted +
-    // no letter-spacing/uppercase so it reads as clarifying prose, not a
-    // second label competing with the header above it.
+    // Omarchy's hint and default note. The New Agent intro has its own block;
+    // these two paragraphs keep the quiet one-line style.
     .agent-picker-templates-hint {
         width: 100%;
         font-size: var(--text-xs);
         color: color-mix(in srgb, var(--main-text-color) 55%, transparent);
         margin: 0;
+    }
+
+    // The intro under the New Agent header (#2594): the same quiet size as the
+    // old one-line hint, in short paragraphs and lists. Words wrap at spaces.
+    .agent-picker-templates-intro {
+        width: 100%;
+        min-width: 0;
+        font-size: var(--text-xs);
+        color: color-mix(in srgb, var(--main-text-color) 55%, transparent);
+        margin: 0;
+
+        // The first list and the paragraph after it sit in different elements,
+        // so a sibling rule never separates them.
+        > * + * {
+            margin-top: var(--space-2);
+        }
+
+        p,
+        ul {
+            margin: 0;
+        }
+
+        p + p,
+        p + ul,
+        ul + p {
+            margin-top: var(--space-2);
+        }
+
+        ul {
+            padding-left: var(--space-4);
+            list-style: disc;
+        }
+
+        li + li {
+            margin-top: var(--space-1);
+        }
+
+        strong {
+            font-weight: 600;
+            color: var(--main-text-color);
+        }
     }
 
     // Templates tier — a responsive tile grid that fills the pane width
@@ -320,6 +359,34 @@
             margin-top: auto;
         }
 
+        // A narrow card, with or without a corner action. The list is inline-flex, so it
+        // grows with the chips and runs past a card narrower than the row. Stretch it
+        // to the card and let the chips wrap. min-width 0 lets that width win over the
+        // chips' min-content. An installed card with no session has chips and no action.
+        &.agent-card--narrow .agent-card-tags {
+            align-self: stretch;
+            max-width: 100%;
+            min-width: 0;
+
+            // .ui-tag's max-width: 100% shrinks a nowrap chip under its word.
+            // At 200% in a 200px pane "Local" ends a couple of pixels past the
+            // chip box, still inside the card. Grow the box to the word.
+            .ui-tag {
+                min-width: min-content;
+            }
+        }
+
+        // At 200% in a 168px pane the card's content is about 35px. "Local" is wider
+        // than that, so a chip box stretched to the card lets the word paint past the
+        // edge. A 200px pane is about 51px and the chips fit. Hide the row only under 44px.
+        &.agent-card--narrow {
+            @container (max-width: 44px) {
+                .agent-card-tags {
+                    display: none;
+                }
+            }
+        }
+
         // A card with the corner action and no chips has no tag row to hold it: the ribbon is on the corner alone, and is
         // taller than the bottom padding, so it would sit over the caption's last line. It gets a line of its own at
         // any card width. (A card with chips reserves its own: see below.)
@@ -332,11 +399,53 @@
         // its own under the chips, so a chip is never hidden under the ribbon.
         &.agent-card--narrow.agent-card--has-action {
             .agent-card-tags {
-                margin-bottom: var(--space-4);
+                // Room for a ribbon that has wrapped onto a second line.
+                margin-bottom: calc(var(--agent-card-ribbon-room) + var(--space-2));
             }
 
             &.agent-card--has-tags {
-                padding-bottom: calc(var(--space-4) + var(--space-3) + var(--space-4));
+                padding-bottom: calc(var(--space-4) + var(--space-3) + var(--agent-card-ribbon-room));
+            }
+
+            // The corner ribbon wraps at spaces so its words stay inside the card.
+            // Words stay whole. A wide card is not narrow, so it keeps the one-line ribbon.
+            .ui-tag--ribbon {
+                // A flex row does not wrap its label. Block layout does, at spaces.
+                // min-content keeps the longest word, "install", inside the box. A
+                // max-content width was sizing the box to "Click" and letting the
+                // longer word paint past the card.
+                display: block;
+                width: max-content;
+                min-width: min-content;
+                max-width: 100%;
+                white-space: normal;
+                overflow-wrap: normal;
+                hyphens: none;
+                text-align: right;
+            }
+
+            // A card with no chips has nothing under the caption to hold the ribbon down.
+            // A reserved line is too short once the label wraps to three or four lines at
+            // 200%, and the ribbon then covers the title. The ribbon's own height is the room.
+            &:not(.agent-card--has-tags) {
+                padding-bottom: var(--space-4);
+
+                .ui-tag--ribbon {
+                    position: static;
+                    align-self: flex-end;
+                    max-width: 100%;
+                    margin-top: var(--space-2);
+                }
+            }
+
+            // Below the width where the words fit, the card drops them
+            // (`agent-card--ribbon-icon` in AgentCard). The icon is the ribbon.
+            // It takes the pointer so its tooltip, the words, can show.
+            &.agent-card--ribbon-icon .ui-tag--ribbon {
+                width: max-content;
+                min-width: 0;
+                white-space: nowrap;
+                pointer-events: auto;
             }
 
             // The install ribbon fits the card at narrow widths: its label wraps at spaces

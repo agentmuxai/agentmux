@@ -13,7 +13,7 @@ import { registerPaneStats, searchState } from "@/app/diag/pane-stats";
 import { historyRestoring } from "@/app/store/agent-document-store";
 import { snapshot as layoutSnapshot } from "@/app/store/agent-pane-layout-store";
 import { paneZoom } from "@/app/store/pane-zoom-local";
-import { createMemo, onCleanup } from "solid-js";
+import { createMemo, onCleanup, type Accessor } from "solid-js";
 import type { AgentViewModel } from "./agent-model";
 import type { PaneFoundation } from "./agent-view-foundation";
 import type { PaneLate } from "./agent-view-late";
@@ -22,6 +22,7 @@ import { useAgentDropAttach } from "./hooks/useAgentDropAttach";
 import { useAgentKeyboard } from "./hooks/useAgentKeyboard";
 import { useInSessionSearch } from "./hooks/useInSessionSearch";
 import { useJektsAwaitingYou } from "./hooks/useJektsAwaitingYou";
+import { usePersonMessageJump } from "./hooks/usePersonMessageJump";
 import { usePtyWidth } from "./hooks/usePtyWidth";
 import { useScrollToNode } from "./hooks/useScrollToNode";
 import { useShowMessage } from "./hooks/useShowMessage";
@@ -31,7 +32,7 @@ import { focusSearchField, registerSearchControls, restoreFocusToComposer } from
 import { topVisibleNodeId } from "./search/top-row";
 import { rawIdAtOrAfter, topRowId } from "./search/transcript-index";
 
-export function usePaneInput(p: { found: PaneFoundation; model: AgentViewModel; shown: ReturnType<typeof useShownDocument>; late: PaneLate }) {
+export function usePaneInput(p: { found: PaneFoundation; model: AgentViewModel; shown: ReturnType<typeof useShownDocument>; late: PaneLate; following: Accessor<boolean> }) {
     const { found, model, late } = p;
     const { paneModel, block } = found;
     const { viewControls } = p.shown;
@@ -94,6 +95,9 @@ export function usePaneInput(p: { found: PaneFoundation; model: AgentViewModel; 
         })
     );
 
+    // Person-message jump (agent-model/jump-to-message.ts): Up/Down walk the loaded shown document's person messages.
+    const messageJump = usePersonMessageJump(model.blockId, p.shown.shownDocument, p.following, (id) => scroll.jumpTo(id, undefined, "top"), (reason) => late.scrollToBottom?.(reason));
+
     // Pane-scoped Ctrl+F and F3 (hooks/useAgentKeyboard.ts).
     useAgentKeyboard({
         blockId: model.blockId,
@@ -126,5 +130,5 @@ export function usePaneInput(p: { found: PaneFoundation; model: AgentViewModel; 
     // The row the transcript marks: the search's current match, else the message "Show message" just took the person to.
     const highlightId = createMemo(() => search.highlightId() ?? marked());
 
-    return { scroll, search, zoomFactor, show, highlightId };
+    return { scroll, search, zoomFactor, show, highlightId, messageJump };
 }

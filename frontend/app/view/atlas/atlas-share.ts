@@ -33,7 +33,7 @@ export function redactAtlasGraph(graph: AtlasGraph): SharedAtlas {
             atlas.agents.push({ ref: !a.remote && a.agentId ? agentRef(a.agentId) : undefined, key: a.key, name: a.name, state: a.state, host });
         }
     }
-    atlas.edges = graph.edges.map((e) => ({ from: e.from, to: e.to, kind: e.kind }));
+    atlas.edges = [...graph.edges, ...graph.alsoEdges].map((e) => ({ from: e.from, to: e.to, kind: e.kind }));
     return atlas;
 }
 

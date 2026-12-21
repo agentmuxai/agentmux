@@ -42,9 +42,26 @@ impl TimedOut {
     }
 }
 
+/// Wait for `fut`, the handler of `command` (see `wait_for`), and count the call while an attach is reading the instance's
+/// numbers (`command_stats`: calls, reply bytes, handler time).
+pub(super) async fn await_handler(
+    fut: Pin<Box<dyn Future<Output = HandlerResult> + Send>>,
+    own_timeout: Option<Duration>,
+    command: &str,
+    ctx: &RpcContext,
+) -> Result<HandlerResult, TimedOut> {
+    let started = std::time::Instant::now();
+    let result = wait_for(fut, own_timeout, command, ctx).await;
+    match &result {
+        Ok(Ok(reply)) => super::command_stats::note(command, started.elapsed(), reply.as_ref(), true),
+        _ => super::command_stats::note(command, started.elapsed(), None, false),
+    }
+    result
+}
+
 /// Wait for `fut`, the handler of `command`: until `own_timeout` when the caller set one, else until it finishes (see
 /// the module comment).
-pub(super) async fn await_handler(
+async fn wait_for(
     fut: Pin<Box<dyn Future<Output = HandlerResult> + Send>>,
     own_timeout: Option<Duration>,
     command: &str,

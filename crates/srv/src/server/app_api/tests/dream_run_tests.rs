@@ -140,6 +140,13 @@ async fn a_queued_dream_reads_the_memory_and_ends_ready_for_review() {
     assert_eq!(state.id_store.dream_ops(&id).unwrap().len(), 1);
     // The memory itself is untouched until the person applies it.
     assert!(crate::server::app_api::memory_read_impl(&state, AGENT, "tests__conflict_ab12.md").is_ok());
+    // The proposer's attempt is on record: whose login ran it, what it used and how it ended.
+    let runs = state.id_store.dream_runs_of(&id).unwrap();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let r = &runs[0];
+    assert_eq!((r.role.as_str(), r.kind.as_str(), r.harness.as_str(), r.credential_kind.as_str()), ("proposer", "harness", "claude", "own"));
+    assert_eq!((r.outcome.as_str(), r.model.as_str(), r.input_tokens, r.output_tokens, r.cost_known), ("ok", DEFAULT_MODEL, 900, 80, false));
+    assert_eq!((r.privacy_level.as_str(), r.maker.as_str(), r.attempt), ("trusted", "anthropic", 1));
 }
 
 #[tokio::test]

@@ -71,9 +71,9 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
     };
     return (
         // Starting an agent goes ahead on its own unless stopped: an Allow, and the countdown bar is the mark of that.
-        <section class="agent-notice-card" data-prompt-class={promptClassOf("agent.start")} aria-label={n.headline}>
+        <section class="agent-notice-card" data-prompt-class={promptClassOf("agent.start")} aria-label={n.headline} data-testid="agent-notice-card" data-notice-kind={n.kind} data-notice-id={n.id}>
             <PromptHeader class={promptClassOf("agent.start")} />
-            <h3 class="agent-notice-title">{n.headline}</h3>
+            <h3 class="agent-notice-title" data-testid="agent-notice-headline">{n.headline}</h3>
             <p class="agent-notice-deadline" role="timer">
                 {/* A start says Start, anything that goes ahead on its own says Goes ahead; Move in waits
                     for the person and refuses on silence, so it says so. */}
@@ -88,7 +88,7 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
             <div class="agent-notice-bar" aria-hidden="true">
                 <div class="agent-notice-bar-fill" style={{ width: `${Math.min(100, (left() * 100) / total)}%` }} />
             </div>
-            <div class="agent-notice-body">
+            <div class="agent-notice-body" data-testid="agent-notice-body">
                 <p>{n.body}</p>
                 <Quote text={n.quote} />
                 <Show when={error()}>
@@ -98,7 +98,7 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
                 </Show>
             </div>
             <div class="agent-notice-actions">
-                <Button tone="danger" disabled={busy()} onClick={() => answer("veto")}>
+                <Button tone="danger" disabled={busy()} onClick={() => answer("veto")} data-testid="agent-notice-stop">
                     {t("agentNotice.stopIt")}
                 </Button>
                 <Show when={n.always_label}>
@@ -106,7 +106,7 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
                         {n.always_label}
                     </Button>
                 </Show>
-                <Button tone="accent" disabled={busy()} onClick={() => answer("now")}>
+                <Button tone="accent" disabled={busy()} onClick={() => answer("now")} data-testid="agent-notice-allow">
                     {n.kind === "spawn" ? t("agentNotice.startNow") : t("agentNotice.allowNow")}
                 </Button>
             </div>

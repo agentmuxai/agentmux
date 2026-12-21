@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::{claim_and_deliver, wan_request, AgentSyncOutcome, PendingInj, PendingResp};
+use super::{claim_and_deliver, origin_msg_id, taken_ids, wan_request, AgentSyncOutcome, PendingInj, PendingResp};
 use crate::backend::reactive::handler::ReactiveHandler;
 use crate::backend::reactive::types::JektTier;
 use crate::backend::storage::store::Store;
@@ -41,6 +41,29 @@ fn an_empty_tier_is_none_declared_and_a_name_this_build_does_not_know_is_sensiti
         let req = wan_request(&pulled(serde_json::json!({ "jekt_tier": raw })), "agent2");
         assert_eq!(req.jekt_tier, Some(JektTier::Sensitive), "{raw}");
     }
+}
+
+#[test]
+fn a_relay_message_is_remembered_under_the_id_its_copy_over_the_network_carries() {
+    // The relay's own id for the delivery is `inj-1`; the sender's id, which its hold or outbox copy carries, is the one it signed.
+    let inj = pulled(serde_json::json!({ "wan_msg_id": "msg-0001-abcd" }));
+    let delivered = wan_request(&inj, "agent2");
+    assert_eq!(delivered.request_id.as_deref(), Some("inj-1"));
+    assert_eq!(origin_msg_id(&inj, &delivered).as_deref(), Some("msg-0001-abcd"));
+    let late_copy = (Some("camper".to_string()), "agent2".to_string(), Some("msg-0001-abcd".to_string()));
+    let kept = (delivered.source_agent.clone(), delivered.target_agent.clone(), origin_msg_id(&inj, &delivered));
+    assert_eq!(taken_ids(&kept), taken_ids(&late_copy));
+    assert_eq!(taken_ids(&kept), Some(("camper", "agent2", "msg-0001-abcd")));
+}
+
+#[test]
+fn a_relay_message_that_names_no_origin_id_or_sender_is_not_remembered() {
+    let unsigned = pulled(serde_json::json!({}));
+    let delivered = wan_request(&unsigned, "agent2");
+    assert_eq!(origin_msg_id(&unsigned, &delivered), None, "never the relay's own id");
+    assert_eq!(origin_msg_id(&pulled(serde_json::json!({ "wan_msg_id": "" })), &delivered), None);
+    assert_eq!(taken_ids(&(None, "agent2".into(), Some("msg-1".into()))), None);
+    assert_eq!(taken_ids(&(Some("camper".into()), "agent2".into(), None)), None);
 }
 
 #[test]
@@ -420,6 +443,47 @@ async fn a_release_the_relay_refuses_does_not_stop_the_next_one() {
     assert!(matches!(claim(&base, &nobody, handler, pulled, true).await, AgentSyncOutcome::Ok));
 
     assert_eq!(body_of(&asked, "POST /reactive/release").len(), 2);
+}
+
+#[test]
+fn only_a_busy_receiver_or_an_uncertified_sender_key_is_a_transient_envelope_refusal() {
+    use super::transient_refusal;
+    assert!(transient_refusal("busy"), "a full dedup store clears as entries age out");
+    assert!(transient_refusal("not_certified"), "the key directory may publish the key in between pulls");
+    for code in ["malformed", "signature_invalid", "expired", "too_old", "replayed", "unknown_recipient", "unsupported_body", "not_permitted"] {
+        assert!(!transient_refusal(code), "{code} is a property of the message, permanent for this copy");
+    }
+}
+
+#[tokio::test]
+async fn a_permanently_bad_envelope_stays_claimed_and_is_not_reoffered() {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    let (base, asked) = relay(vec![won(&["inj-1"]), released()]).await;
+
+    let junk = format!("{}not json", crate::backend::jekt_v2::PREFIX);
+    let pulled = rows(serde_json::json!([{ "id": "inj-1", "source_agent": "camper", "message": junk }]));
+    assert!(matches!(claim(&base, &agent, handler, pulled, true).await, AgentSyncOutcome::Ok));
+
+    assert_eq!(lines(&asked), ["POST /reactive/ack"], "claimed, not delivered, and NOT released for another pull");
+    assert!(typed.lock().unwrap().is_empty(), "nothing was delivered");
+}
+
+#[tokio::test]
+async fn an_envelope_refused_transiently_gives_its_claim_back_to_pending() {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    let (base, asked) = relay(vec![won(&["inj-1"]), released()]).await;
+
+    // A service envelope whose sender key this install has not certified yet: the key directory
+    // may publish it by the next pull, so the claim goes back instead of stranding as delivered.
+    let wire = serde_json::json!({ "envelope": { "service": "svc-that-does-not-exist-50707", "from": { "key": "no-such-key" } } });
+    let message = format!("{}{wire}", crate::backend::jekt_v2::PREFIX);
+    let pulled = rows(serde_json::json!([{ "id": "inj-1", "source_agent": "camper", "message": message }]));
+    assert!(matches!(claim(&base, &agent, handler, pulled, true).await, AgentSyncOutcome::Ok));
+
+    assert_eq!(lines(&asked), ["POST /reactive/ack", "POST /reactive/release"], "claimed, refused transiently, released for a later pull");
+    assert!(typed.lock().unwrap().is_empty(), "nothing was delivered");
 }
 
 #[tokio::test]
