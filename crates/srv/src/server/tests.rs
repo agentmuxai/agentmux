@@ -1810,6 +1810,36 @@ async fn a_defined_agent_that_is_not_running_is_found_by_a_lan_peers_lookup() {
     }
 }
 
+/// The same lookup, by the name the agent signs with, carries its public key: a copy it left in its outbox verifies while it is
+/// stopped. Only that name, only while the agent is defined, and never the private half.
+#[tokio::test]
+async fn a_lan_peers_lookup_of_a_stopped_agent_by_its_signing_name_carries_its_key() {
+    let state = test_state();
+    let mut def = crate::backend::storage::agents::test_agent_def("stopped-key-ag", "Stoppy Key", "claude", "host", 1, "");
+    def.slug = "stoppy-key".into();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let pair = state.mstore.agent_lan_key_ensure("stoppy-key").unwrap();
+    let app = build_router(state.clone());
+    let ask = |id: &'static str| {
+        let (app, state) = (app.clone(), state.clone());
+        async move {
+            let uri = format!("/agentmux/reactive/agent?id={id}");
+            let req = Request::builder().method(Method::GET).uri(&uri).header("X-AuthKey", "test-lan-key").lan_signed(&state, "GET", &uri, b"").body(Body::empty()).unwrap();
+            let resp = app.oneshot(req).await.unwrap();
+            let status = resp.status();
+            (status, serde_json::from_slice::<serde_json::Value>(&axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap()).unwrap())
+        }
+    };
+    let (status, body) = ask("stoppy-key").await;
+    assert_eq!((status, &body["stopped"], &body["lan_public_key"]), (StatusCode::OK, &serde_json::json!(true), &serde_json::json!(pair.public_key)), "{body}");
+    assert!(!body.to_string().contains(&pair.private_key));
+    let (_, by_display_name) = ask("Stoppy%20Key").await;
+    assert!(by_display_name.get("lan_public_key").is_none(), "{by_display_name}");
+    assert!(state.mstore.agent_def_delete("stopped-key-ag").unwrap());
+    let (status, gone) = ask("stoppy-key").await;
+    assert!(gone.get("lan_public_key").is_none(), "{status} {gone}");
+}
+
 #[tokio::test]
 async fn full_auth_key_still_works_on_reactive_agent_lookup() {
     let app = test_router();
