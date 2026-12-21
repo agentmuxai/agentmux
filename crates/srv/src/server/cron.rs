@@ -1176,6 +1176,34 @@ fn sync_patched_drone_row(
     Some((status, Json(json!({"error": message}))))
 }
 
+fn patch_targets_one_step_drone(state: &AppState, job: &CronJob) -> Option<String> {
+    (job.action_kind == crate::backend::jobs::definition::action_kind::DRONE)
+        .then(|| job.action.get("drone_id").and_then(Value::as_str).unwrap_or("").to_string())
+        .filter(|id| !id.is_empty() && one_step_prompt_or_task(state, id))
+}
+
+fn sync_patched_one_step_graph(
+    state: &AppState,
+    job: &CronJob,
+    edited: &mut CronJob,
+    drone_id: &str,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    let Some(mut drone) = state.id_store.drone_get(drone_id).map_err(|e| format!("drone: {e}")).ok().flatten() else {
+        return Err(bad_request("this job's one-step drone is missing"));
+    };
+    drone.graph = crate::drone::types::one_step_graph(edited);
+    if let Err(e) = crate::server::drone_handlers::upsert_drone_as(state, drone, &edited.last_written_by) {
+        let (status, message) = match e.strip_prefix("FORBIDDEN: ") {
+            Some(rest) => (StatusCode::FORBIDDEN, rest.to_string()),
+            None => (StatusCode::BAD_REQUEST, e),
+        };
+        return Err((status, Json(json!({"error": message}))));
+    }
+    edited.action = job.action.clone();
+    edited.action_kind = job.action_kind.clone();
+    Ok(())
+}
+
 pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, body: Value, origin: Origin) -> (StatusCode, Json<Value>) {
     let (store, job) = match job_for_change(state, caller, id) {
         Ok(found) => found,
@@ -1192,6 +1220,7 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
         return forbidden("an agent can edit only a job it created or owns");
     }
     let before = JobDefinition::from_job(&job);
+    let one_step_drone = patch_targets_one_step_drone(state, &job);
     let mut merged = serde_json::to_value(&before).unwrap_or_default();
     for (key, value) in fields {
         if FIXED_FIELDS.contains(&key.as_str()) {
@@ -1248,6 +1277,11 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
     }
     if edited.enabled {
         edited.paused_reason.clear();
+    }
+    if let Some(drone_id) = one_step_drone.as_deref().filter(|_| matches!(def.action, Action::Message { .. } | Action::Task { .. })) {
+        if let Err(refused) = sync_patched_one_step_graph(state, &job, &mut edited, drone_id) {
+            return refused;
+        }
     }
     if let Err(why) = patched_action_stays_on_drone(&job, &edited) {
         return bad_request(why);

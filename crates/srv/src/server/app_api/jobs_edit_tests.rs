@@ -250,7 +250,7 @@ async fn a_newer_approved_version_is_offered_and_accepting_it_moves_the_pin() {
     // Renaming it, or aiming it at another agent, doesn't touch the template's brief, so it isn't refused for being behind.
     assert!(save(&state, req(Some(&id), json!({ "name": "Renamed" })), &operator()).unwrap().ok);
     let mut def = get(&state, &id).unwrap();
-    def["action"]["to"] = json!("uid-edit-codex");
+    def["action"] = json!({ "kind": "message", "to": "uid-edit-codex", "brief": "Check acme/site and the links." });
     assert!(save(&state, req(Some(&id), def), &operator()).unwrap().needs_confirmation.is_some(), "a codex target asks for the no-cost confirmation, not for an update");
     state.cron_scheduler.cancel_job(&id);
 

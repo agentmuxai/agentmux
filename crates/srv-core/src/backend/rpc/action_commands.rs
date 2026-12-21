@@ -526,6 +526,7 @@ pub const READ_ONLY: &[&str] = &[
     "jobs.list",
     "jobs.reporters.list",
     "jobs.runs",
+    "runs.list",
     "jobs.templates.catalog",
     "jobs.templates.get",
     "jobs.templates.list",
