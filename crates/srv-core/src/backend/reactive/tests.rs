@@ -4758,3 +4758,34 @@ fn a_message_to_an_assistants_address_reaches_no_local_agent() {
     assert_eq!(req.target_agent, "");
     assert_eq!(handler.list_agents().len(), 1);
 }
+
+// -- Reserved sender names --
+
+#[test]
+fn no_agent_registers_under_a_name_that_reads_as_the_person_or_as_agentmux() {
+    let mut handler = Handler::new();
+    for name in ["operator", "user", "person", "cron", "drone", "system", "Operator", "OPERATOR", "Op3rator", "cron-2", "scheduler", "swarm-3"] {
+        let refused = handler.register_agent(name, "block-r", None).unwrap_err();
+        assert!(refused.contains("reserved"), "{name}: {refused}");
+    }
+    // Nor under a stable alias that is one, whatever the display name.
+    assert!(handler.register_agent_with_nonce("wren", "block-r", None, 1, Some("operator")).is_err());
+    assert!(handler.list_agents().is_empty(), "{:?}", handler.list_agents());
+    // An ordinary nickname registers as before.
+    handler.register_agent("wren", "block-w", None).unwrap();
+    assert!(handler.list_agents().iter().any(|a| a.agent_id == "wren"));
+}
+
+#[test]
+fn a_stored_agent_keeps_a_reserved_name_it_had_and_nothing_else_registers_under_one() {
+    let mut handler = Handler::new();
+    handler.reserved_kept = std::collections::HashMap::from([("uid-old".to_string(), vec!["Admin".to_string()])]);
+    // The agent whose stored row has the name registers under it, in any case.
+    handler.register_agent_full("admin", "block-old", None, 0, None, Some("uid-old"), "test").unwrap();
+    assert!(handler.list_agents().iter().any(|a| a.agent_id == "admin"));
+    // A pane of another agent, and a pane with no stored agent (a plain shell), are refused the same name,
+    // and the agent that keeps one is refused every other reserved name.
+    assert!(handler.register_agent_full("admin", "block-2", None, 0, None, Some("uid-new"), "test").is_err());
+    assert!(handler.register_agent_full("Admin", "block-3", None, 0, None, None, "test").is_err());
+    assert!(handler.register_agent_full("operator", "block-4", None, 0, None, Some("uid-old"), "test").is_err());
+}
