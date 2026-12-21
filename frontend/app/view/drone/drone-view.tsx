@@ -551,7 +551,17 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
             { width: TILE_W, height: TILE_H },
         );
         if (!box) return { top: false, bottom: false };
-        return boxBeyondEdges(box, m.viewportAtom(), size);
+        const edges = boxBeyondEdges(box, m.viewportAtom(), size);
+        // The selected node's editor docks across the canvas bottom in a narrow pane
+        // (editorOverlayStyle's rule), inside the viewport's stacking context — the
+        // bottom fade would wash over its fields. Where the editor docks, it wins.
+        const selectedId = m.selectedAtom();
+        if (selectedId && edges.bottom) {
+            const node = m.draftAtom().graph.nodes.find((n) => n.id === selectedId);
+            const zoom = m.viewportAtom().zoom;
+            if (node && zoom > 0 && size.w / zoom < TILE_W + 12 + EDITOR_W) edges.bottom = false;
+        }
+        return edges;
     };
 
     return (
