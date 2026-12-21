@@ -224,6 +224,7 @@
           "choices": [
             "muxbus",
             "agents",
+            "agents_selected",
             "agent",
             "tasks",
             "lan_peers",
@@ -244,6 +245,14 @@
           "name": "agent",
           "required": false,
           "title": "Agent"
+        },
+        {
+          "choices": [],
+          "description": "For query agents_selected: { include: [clause], exclude: [clause] }. A clause holds all of: all, ids, provider, model (a leading ! excludes), seat, runtime (native or container), host, privacy, state (running or stopped). Include clauses are united, exclude clauses subtracted. Fixed in the graph.",
+          "fixed": true,
+          "name": "selector",
+          "required": false,
+          "title": "Selector"
         },
         {
           "choices": [],
