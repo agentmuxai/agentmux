@@ -194,10 +194,8 @@ export function wrapWidthWithinColumns(
 
 /**
  * The aspect-ratio target that makes the engine wrap to about the wanted column count:
- * the intended drawing's own ratio (intended columns by rows), not the pane width's.
- * The pane at the top of a count's band inflated the ratio (339px asking for one column
- * aimed at 0.29 and the engine gave two), and a tall one-column drawing hit the old
- * 0.2 floor and wrapped to two columns anyway.
+ * the intended drawing's own ratio (intended columns by rows, pads and gaps included),
+ * so the target does not drift with where the pane sits inside the count's band.
  */
 function aspectRatioFor(input: LayoutGraphInput, gapX: number, gapY: number): number {
     const { nodes, tile, wrapWidth } = input;

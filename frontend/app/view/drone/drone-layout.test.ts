@@ -216,9 +216,8 @@ describe("columnsFor and the engine's margin", () => {
     });
 
     it("still wraps to one column at the top of the one-column band, however tall the chain", async () => {
-        // 339px is the widest pane that plainly gives one column; the aspect target used to
-        // be the pane width's ratio there and the engine answered with two columns — and a
-        // taller chain hit the ratio floor and did the same. One column means one x for all.
+        // 339px is the widest pane that plainly gives one column. One column means one x for
+        // all: the drawing's height must not push the engine to two columns at any chain length.
         for (const n of [12, 20]) {
             const nodes = Array.from({ length: n }, (_, i) => ({ id: `n${i}` }));
             const edges = nodes.slice(1).map((node, i) => ({ id: `e${i}`, source: `n${i}`, target: node.id }));
