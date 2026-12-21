@@ -587,7 +587,8 @@ fn a_receipt_is_taken_and_never_delivered_whether_or_not_it_counts() {
 }
 
 /// A receipt srv made for the sender of a message it delivered is for that sender's machine: this machine does not take it, it sends it on.
-/// What an agent here, or a peer, sends with the same text is taken, as before.
+/// What an agent here, or a peer, sends with the same text is taken, as before. And one whose sender is an agent of this machine (a
+/// name a peer's sender shares) is this machine's own: taken here, never delivered to a pane.
 #[tokio::test]
 async fn a_receipt_this_machine_made_goes_on_to_its_peer_and_is_not_taken_here() {
     use crate::server::ReactiveAuthVia::{FullAuthKey, LanKey};
@@ -605,6 +606,20 @@ async fn a_receipt_this_machine_made_goes_on_to_its_peer_and_is_not_taken_here()
     assert!(!super::super::made_here(FullAuthKey, "", &lan));
     let forwarded = InjectionRequest { forward_hops: 1, ..made };
     assert!(!super::super::made_here(FullAuthKey, "", &forwarded));
+}
+
+#[tokio::test]
+async fn a_receipt_this_machine_made_for_an_agent_here_is_taken_and_never_delivered_to_its_pane() {
+    use crate::server::ReactiveAuthVia::FullAuthKey;
+    let state = test_state();
+    let mut def = crate::backend::storage::agents::test_agent_def("uid-korp", "korp", "claude", "agent", 1, "");
+    def.slug = "korp".to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let line = format!("{}{{\"receipt\":{{\"msg\":\"sent-from-the-peer\"}},\"sig\":{{}}}}", crate::backend::jekt_receipts::PREFIX);
+    let made = crate::backend::jekt_receipts::request("lark", "korp", line);
+    let answer = crate::server::reactive::deliver(&state, FullAuthKey, "", made).await;
+    assert_eq!(answer["receipt"], true, "taken here: {answer}");
+    assert_eq!(answer["success"], true);
 }
 
 // A message that arrives changed, or too old, is refused with the code that says why (draft part 2, section 1.3). The text

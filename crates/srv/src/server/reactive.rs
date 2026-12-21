@@ -582,7 +582,7 @@ async fn admit(
     super::lan_gate::jekt::late(state, auth_via, req).await?; // which install it came from, and whether this machine takes this of it
     verify_cross_channel_signature(state, req);
     lan_v2::log_receipt(req);
-    take_receipt(req, made_here(auth_via, caller_uid, req))?; // a Jekt v2 receipt is taken and never delivered; one this machine made goes on to its peer
+    take_receipt(req, made_here(auth_via, caller_uid, req) && defined_here(&state.mstore, &req.target_agent).is_none())?; // a Jekt v2 receipt is taken and never delivered; one this machine made, for a sender on a peer, goes on to it
     open_envelope(req)?; // a Jekt v2 envelope in the text is checked and unwrapped before anything else reads the text
     let mut replay = replay::reserve(req, now_unix_secs());
     if replay.is_redelivery() { return Err(already_delivered(req)); } // a sender's own hold or outbox sent it again: answered as delivered, so it stops

@@ -19,7 +19,8 @@ pub(super) fn made_here(auth_via: crate::server::ReactiveAuthVia, caller_uid: &s
 
 /// A message whose text is a Jekt v2 receipt is taken here: checked against what this machine sent, kept, and never delivered.
 /// `Err` carries the answer for the sender when it was one (whether or not it counted). A receipt this machine made itself
-/// ([`made_here`]) goes on to its peer instead.
+/// ([`made_here`]) goes on to its peer instead (`made_here` is for the caller to decide: not when the sender it is for is an agent
+/// of this machine, whose name the peer's sender shares: that one is this machine's own, taken here and never put in a pane).
 pub(super) fn take_receipt(req: &InjectionRequest, made_here: bool) -> Result<(), serde_json::Value> {
     use crate::backend::jekt_receipts::{self, Proof, Taken};
     use crate::backend::reactive::types::LanOrigin;
