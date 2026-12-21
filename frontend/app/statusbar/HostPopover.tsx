@@ -22,6 +22,7 @@ import { sameMachine } from "./same-machine";
 import { StatusChip } from "./StatusChip";
 import { HostFacts, HostIdentity, LanRows, MuxBusCloud, PortRows, ProcessRows } from "./host-popover-parts";
 import { NetworkSettingsLink, PublishPresenceRow, ThisComputerRows } from "./host-popover-network";
+import { AwayRows } from "./host-popover-away";
 import { serverCapIs } from "@/app/store/server-caps";
 import { createHostPanel, setNetworkSetting, type HostInfo, type HostPopoverPanelProps } from "./host-popover-state";
 import { t as tr } from "@/app/i18n/i18n";
@@ -78,6 +79,7 @@ const HostPopoverPanel = (props: HostPopoverPanelProps): JSX.Element => {
             />
 
             <PublishPresenceRow p={props} />
+            <AwayRows />
             <MuxBusCloud p={props} t={t} />
             <NetworkSettingsLink p={props} />
 
