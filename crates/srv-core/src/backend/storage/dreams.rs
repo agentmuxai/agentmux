@@ -105,6 +105,7 @@ pub(crate) fn apply_schema(conn: &rusqlite::Connection) -> Result<(), StoreError
     super::pollination_offers::apply_schema(conn)?;
     // And which runner made each attempt of a pass (SPEC_DREAMS_ANY_RUNNER §4.1).
     super::dream_runs::apply_schema(conn)?;
+    super::dream_trust_rows::apply_schema(conn)?;
     super::migrations::apply_additive_columns(conn, COLUMNS)
 }
 

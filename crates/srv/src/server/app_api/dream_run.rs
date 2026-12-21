@@ -509,26 +509,35 @@ where
     let route = Call { model, config_dir, via, agent_id: dream.agent_id.clone() };
     let parts = checker_parts(settings, dream, &extra, state, (second, walked.as_deref()));
     let has_checker = parts.is_some();
-    let walked_check = walked.clone();
+    let (walked_check, walked_trust) = (walked.clone(), walked.clone());
     let checker = parts.map(|p| Checker {
         proposer_family: p.proposer_family,
         checker_family: p.checker_family,
         model: p.model,
         autonomous: p.autonomous,
+        proposer_trusted: p.proposer_trusted,
         call: move |prompt: String| check_call(state, walked_check, p.ask, prompt),
     });
     let (store, dream_id) = (state.id_store.clone(), dream.id.clone());
-    let end = run_with(
+    let ended = run_with(
         &state.id_store,
         &pass,
         now_ms,
         move |prompt| async move { propose(state, walked.as_deref(), (&store, &dream_id, &proposer_runner), unusable, (call, route), prompt).await },
         checker,
     )
-    .await?;
+    .await;
+    // The result is recorded now: add what earlier failed proposer attempts cost, whether the pass ended well or not.
+    if let Some(w) = &walked_trust {
+        w.add_held_spend(state);
+    }
+    let end = ended?;
     if has_checker {
         super::dream_run_record::set_checker_verdict(&state.id_store, &dream.id);
         super::dream_run_record::name_walked_checker(&state.id_store, &dream.id, super::dream_walk::WALKED_MODEL);
+    }
+    if let Some(w) = walked_trust {
+        super::dream_trust_wire::record_pass(state, &w, now_ms);
     }
     apply_if_checked(state, &dream.id, &end);
     Ok(end)
@@ -541,6 +550,8 @@ struct CheckerParts<K> {
     checker_family: String,
     model: String,
     autonomous: bool,
+    /// A walked pass's second check reads this once the proposer has answered.
+    proposer_trusted: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     ask: Option<Ask<K>>,
 }
 
@@ -565,13 +576,13 @@ fn checker_parts<K>(
     use super::dream_walk::{WALKED_CHECKER, WALKED_MODEL, WALKED_PROPOSER};
     if let Some(w) = walked.filter(|w| w.checks()) {
         // The makers are known when the proposer has answered: the walk holds the pass itself when no checker of another one can be called.
-        return Some(CheckerParts { proposer_family: WALKED_PROPOSER.into(), checker_family: WALKED_CHECKER.into(), model: WALKED_MODEL.into(), autonomous: w.autonomous(), ask: None });
+        return Some(CheckerParts { proposer_family: WALKED_PROPOSER.into(), checker_family: WALKED_CHECKER.into(), model: WALKED_MODEL.into(), autonomous: w.autonomous(), proposer_trusted: Some(w.proposer_trusted()), ask: None });
     }
     let s = second?;
     let ask = Ask { call: s.call, runner: super::dream_run_record::checker(extra, &s.model), store: state.id_store.clone(), dream_id: dream.id.clone(), agent: dream.agent_id.clone() };
     // A memory the person put back on review first still gets both checks, and then waits for them.
     let autonomous = s.autonomous && !settings.review_first.iter().any(|id| *id == dream.agent_id);
-    Some(CheckerParts { proposer_family: s.proposer_family, checker_family: s.checker_family, model: s.model, autonomous, ask: Some(ask) })
+    Some(CheckerParts { proposer_family: s.proposer_family, checker_family: s.checker_family, model: s.model, autonomous, proposer_trusted: None, ask: Some(ask) })
 }
 
 /// The second check's call: the walk of the group's checkers for a walked pass, otherwise the pass's own second model with its

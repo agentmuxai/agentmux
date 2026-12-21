@@ -14,7 +14,8 @@
 //! skipped until the harness walk lands.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
@@ -43,8 +44,13 @@ pub(crate) struct Ctx {
     checkers: Vec<RunnerConfig>,
     /// What the pass's second check does (the group's mode, else the setting): `None` has no second check.
     mode: Option<Mode>,
-    /// The maker of the proposer that answered: the checker must differ. Empty until a proposer has answered.
-    answered_by: Mutex<String>,
+    /// The proposer that answered: the checker must be of another maker. `None` until one has.
+    answered: Mutex<Option<Answered>>,
+    /// Whether that proposer model has earned autonomy; read by the pass's second check once the proposer has answered.
+    trusted: Arc<AtomicBool>,
+    /// What earlier proposer attempts that failed after being billed cost, kept until the pass's result is recorded, which writes the
+    /// totals over whatever was added before it: (input tokens, output tokens, cost).
+    held: Mutex<Vec<(i64, i64, Option<f64>)>>,
     extra: HashMap<String, Value>,
     dream_id: String,
     agent_id: String,
@@ -65,6 +71,12 @@ pub(crate) fn harness_maker(harness: &str) -> &'static str {
     }
 }
 
+/// The proposer that answered a walked pass.
+pub(crate) struct Answered {
+    maker: String,
+    cfg: RunnerConfig,
+}
+
 /// The makers `run_with` is given for a walked pass's two models. The real ones are known only once the proposer has answered,
 /// so these two only differ from each other and the walk holds the pass itself when no checker of another maker can be called.
 pub(crate) const WALKED_PROPOSER: &str = "walked-proposer";
@@ -78,9 +90,23 @@ impl Ctx {
         !self.checkers.is_empty() && self.mode.is_some()
     }
 
-    /// Whether a pass that passes both checks is applied on its own.
+    /// Whether the group's mode applies a pass that passes both checks on its own, for a proposer that has earned it.
     pub(crate) fn autonomous(&self) -> bool {
         self.autonomous
+    }
+
+    /// The flag the pass's second check reads once the proposer has answered.
+    pub(crate) fn proposer_trusted(&self) -> Arc<AtomicBool> {
+        self.trusted.clone()
+    }
+
+    /// The runner that answered as the proposer, once one has.
+    pub(crate) fn answered_config(&self) -> Option<RunnerConfig> {
+        self.answered.lock().unwrap().as_ref().map(|a| a.cfg.clone())
+    }
+
+    pub(crate) fn dream_id(&self) -> String {
+        self.dream_id.clone()
     }
 }
 
@@ -103,7 +129,9 @@ pub(crate) fn context(state: &AppState, settings: &Settings, dream: &Dream, extr
         proposers: group.proposers,
         checkers: group.checkers,
         mode,
-        answered_by: Mutex::new(String::new()),
+        answered: Mutex::new(None),
+        trusted: Arc::new(AtomicBool::new(false)),
+        held: Mutex::new(Vec::new()),
         extra: extra.clone(),
         dream_id: dream.id.clone(),
         agent_id: dream.agent_id.clone(),
@@ -115,17 +143,18 @@ pub(crate) fn context(state: &AppState, settings: &Settings, dream: &Dream, extr
     })
 }
 
-/// What a walked pass's second check does: the group's mode, else the setting, and where the person chose neither, a check for a
-/// person to read. An autonomous pass needs a checker with a lab result on record, and none has one yet (the per-model trust table
-/// comes later), so until then a walked pass is checked and waits for a person: its verdicts are shown, nothing applies on its own.
+/// What a walked pass's second check does: the group's mode, else the setting, and where the person chose neither, review: a pass is
+/// applied on its own only when the person asked for that (`dreams:mode` or a group's mode). Even then a model that has not earned
+/// autonomy waits for a person: see `Ctx::proposer_trusted`.
 fn mode_of(group: Option<&str>, setting: Option<Mode>, unset: bool) -> Option<Mode> {
-    let chosen = match group {
+    match group {
         Some("autonomous") => Some(Mode::Autonomous),
         Some("review") => Some(Mode::Review),
         Some(_) => None,
-        None => setting.or_else(|| unset.then_some(Mode::Review)),
-    };
-    chosen.map(|_| Mode::Review)
+        // The setting resolves a missing `dreams:mode` to a default of its own: where the person chose nothing, review comes first.
+        None if unset => Some(Mode::Review),
+        None => setting,
+    }
 }
 
 /// Whether the person has not chosen a `dreams:mode` (an explicit `off` is a choice).
@@ -221,41 +250,54 @@ fn record_skipped(state: &AppState, ctx: &Ctx, role: &'static str, attempt: u32,
     rec::record(&state.id_store, &ctx.dream_id, attempt, &record_runner(&ctx.extra, role, cfg), now, now, &failed);
 }
 
-/// Try the group's proposers in order until one answers, and remember the maker of the one that did. Every step is on record:
-/// the ones the rules kept out as skipped with the rule's code, the ones called with how they ended. When none answers, the
-/// pass is held with the reason of the last.
+/// Try the group's proposers in order until one answers, and remember which one did and whether its model has earned autonomy.
+/// Every step is on record: the ones the rules kept out as skipped with the rule's code, the ones called with how they ended.
+/// When none answers, the pass is held with the reason of the last.
 pub(crate) async fn walk(state: &AppState, ctx: &Ctx, prompt: String) -> Result<ModelAnswer, CallFailed> {
-    let (answer, maker) = try_runners(state, ctx, (role::PROPOSER, &ctx.proposers), None, prompt).await?;
-    *ctx.answered_by.lock().unwrap() = maker;
+    let (answer, answered) = try_runners(state, ctx, (role::PROPOSER, &ctx.proposers), None, prompt).await?;
+    let earned = super::dream_trust_wire::trust_of(&state.id_store, &super::dream_trust_wire::key_of(&answered.cfg)).may_apply();
+    ctx.trusted.store(earned, Ordering::Relaxed);
+    *ctx.answered.lock().unwrap() = Some(answered);
     Ok(answer)
 }
 
 /// Check a pass: the first checker of the group whose maker is not the maker of the proposer that answered, and that the rules
 /// keep in. A pass whose proposer is not known, or that has no checker to call, fails with `skip`, so no operation is approved.
 pub(crate) async fn walk_check(state: &AppState, ctx: &Ctx, prompt: String) -> Result<ModelAnswer, CallFailed> {
-    let proposer = ctx.answered_by.lock().unwrap().clone();
+    let proposer = ctx.answered.lock().unwrap().as_ref().map(|a| a.maker.clone()).unwrap_or_default();
     try_runners(state, ctx, (role::CHECKER, &ctx.checkers), Some(&proposer), prompt).await.map(|(answer, _)| answer)
 }
 
-/// The steps of `cfgs` for one role, tried until one answers; the answer and the maker of the runner that gave it.
+/// The steps of `cfgs` for one role, tried until one answers; the answer and the runner that gave it. What an attempt that failed
+/// had cost is added to the dream's totals here, and taken off the error, so the pass counts each call once.
 async fn try_runners(
     state: &AppState,
     ctx: &Ctx,
     (which, cfgs): (&'static str, &[RunnerConfig]),
     proposer_maker: Option<&str>,
     prompt: String,
-) -> Result<(ModelAnswer, String), CallFailed> {
-    let runners: Vec<Runner> = cfgs.iter().map(|c| runner_of(&ctx.extra, c, capped(state, c, &ctx.agent_id, ctx.now_ms))).collect();
+) -> Result<(ModelAnswer, Answered), CallFailed> {
+    let checking = which == role::CHECKER;
+    let runners: Vec<Runner> = cfgs
+        .iter()
+        .map(|c| {
+            let mut r = runner_of(&ctx.extra, c, capped(state, c, &ctx.agent_id, ctx.now_ms));
+            // A checker has a lab result: the one kept, or the model the lab measured. A proposer has none.
+            r.lab_passed = checking.then(|| super::dream_trust_wire::checker_lab(&state.id_store, &c.route, &c.model));
+            r
+        })
+        .collect();
     let need = Need {
         kind: ctx.kind,
         agent_level: ctx.agent_level,
         agent_on_deepseek: ctx.agent_on_deepseek,
         proposer_maker,
-        autonomous: ctx.autonomous,
+        // The checker of a pass applies it on its own only for a proposer that has earned that.
+        autonomous: ctx.autonomous && (!checking || ctx.trusted.load(Ordering::Relaxed)),
         max_window_percent: 90,
         now_ms: ctx.now_ms,
     };
-    let selecting = if which == role::CHECKER { Role::Checker } else { Role::Proposer };
+    let selecting = if checking { Role::Checker } else { Role::Proposer };
     let steps = plan(&runners, selecting, &need, Order::Fixed).steps;
     let mut last: Option<CallFailed> = None;
     for (n, step) in steps.iter().enumerate() {
@@ -263,12 +305,18 @@ async fn try_runners(
         let (Some(cfg), Some(runner)) = (cfgs.iter().find(|c| c.id == step.runner_id), runners.iter().find(|r| r.id == step.runner_id)) else { continue };
         if let Some(code) = step.refused {
             record_skipped(state, ctx, which, attempt, cfg, code);
-            last = Some(CallFailed { reason: code.to_string(), spent: None, skip: true });
+            replace_last(state, ctx, &mut last, CallFailed { reason: code.to_string(), spent: None, skip: true });
             continue;
         }
         if cfg.kind == Kind::Harness {
             record_skipped(state, ctx, which, attempt, cfg, HARNESS_NOT_WALKED);
-            last = Some(CallFailed { reason: HARNESS_NOT_WALKED.to_string(), spent: None, skip: true });
+            replace_last(state, ctx, &mut last, CallFailed { reason: HARNESS_NOT_WALKED.to_string(), spent: None, skip: true });
+            continue;
+        }
+        // A step before this one may have spent what brings this runner to its cap: read the runs on record again.
+        if !runner.capped && capped(state, cfg, &ctx.agent_id, agentmux_common::time::now_ms()) {
+            record_skipped(state, ctx, which, attempt, cfg, "cap_reached");
+            replace_last(state, ctx, &mut last, CallFailed { reason: "cap_reached".to_string(), spent: None, skip: true });
             continue;
         }
         let started = agentmux_common::time::now_ms();
@@ -276,8 +324,13 @@ async fn try_runners(
         let result = ask_route(state, &call, prompt.clone()).await;
         rec::record(&state.id_store, &ctx.dream_id, attempt, &record_runner(&ctx.extra, which, cfg), started, agentmux_common::time::now_ms(), &result);
         match result {
-            Ok(answer) => return Ok((answer, runner.maker.clone())),
-            Err(e) => last = Some(e),
+            Ok(answer) => {
+                if let Some(mut earlier) = last.take() {
+                    count_spent(state, ctx, &mut earlier);
+                }
+                return Ok((answer, Answered { maker: runner.maker.clone(), cfg: cfg.clone() }));
+            }
+            Err(e) => replace_last(state, ctx, &mut last, e),
         }
     }
     // No step answered: a pass whose every runner was kept out or failed waits for a later trigger rather than failing.
@@ -288,6 +341,43 @@ async fn try_runners(
             e
         },
     ))
+}
+
+/// Make `new` the last failure: the one it replaces has cost what it cost, and nobody else will count it.
+fn replace_last(state: &AppState, ctx: &Ctx, last: &mut Option<CallFailed>, new: CallFailed) {
+    if let Some(mut earlier) = last.take() {
+        count_spent(state, ctx, &mut earlier);
+    }
+    *last = Some(new);
+}
+
+/// A call that failed after it was billed (an answer cut off at the token limit) still cost: add it to the dream's totals, which the
+/// caps read, and take it off the failure so the pass does not add it a second time. Before a proposer has answered the pass's result
+/// is not recorded yet and would write over the totals, so the cost is held for `add_held_spend`.
+fn count_spent(state: &AppState, ctx: &Ctx, failed: &mut CallFailed) {
+    let Some(spent) = failed.spent.take() else { return };
+    let (input, output) = (i64::try_from(spent.input_tokens).unwrap_or(i64::MAX), i64::try_from(spent.output_tokens).unwrap_or(i64::MAX));
+    if ctx.answered.lock().unwrap().is_none() {
+        ctx.held.lock().unwrap().push((input, output, spent.cost_usd));
+        return;
+    }
+    add_usage(state, ctx, (input, output, spent.cost_usd));
+}
+
+fn add_usage(state: &AppState, ctx: &Ctx, (input, output, cost): (i64, i64, Option<f64>)) {
+    if let Err(e) = state.id_store.dream_add_usage(&ctx.dream_id, input, output, cost) {
+        tracing::warn!(dream = %ctx.dream_id, "dream walk: the cost of a failed attempt was not kept: {e}");
+    }
+}
+
+impl Ctx {
+    /// Add what the failed proposer attempts cost, once the pass has ended and its result is recorded.
+    pub(crate) fn add_held_spend(&self, state: &AppState) {
+        let held = std::mem::take(&mut *self.held.lock().unwrap());
+        for usage in held {
+            add_usage(state, self, usage);
+        }
+    }
 }
 
 #[cfg(test)]
