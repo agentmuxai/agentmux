@@ -10,9 +10,6 @@
 //!
 //! Nothing here holds a thread: the waiting side is an async wait, so an unclaimed pass costs nothing.
 
-// `ask`, `set_verdict`, `close` and `forget` are called by the runner list once it takes the assistant runner (`dream_ask`).
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;

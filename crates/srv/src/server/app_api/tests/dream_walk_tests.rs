@@ -252,7 +252,7 @@ async fn an_assistant_that_is_not_a_live_connection_is_recorded_as_kept_out_and_
     let rows = runs(&state);
     assert_eq!(rows.len(), 1);
     assert_eq!((rows[0].role.as_str(), rows[0].kind.as_str(), rows[0].outcome.as_str(), rows[0].reason.as_str()), ("proposer", "assistant", "skipped", "assistant_not_connected"));
-    assert!(c.assistant.lock().await.is_none(), "no task was made for a connection that is not there");
+    assert!(c.assistant.lock().await.is_empty(), "no task was made for a connection that is not there");
 }
 
 #[tokio::test]

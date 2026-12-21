@@ -51,8 +51,9 @@ pub(crate) struct Ctx {
     /// What earlier proposer attempts that failed after being billed cost, kept until the pass's result is recorded, which writes the
     /// totals over whatever was added before it: (input tokens, output tokens, cost).
     held: Mutex<Vec<(i64, i64, Option<f64>)>>,
-    /// The task an assistant runner made for this pass on the connection's board, once it has: later rounds use the same one.
-    assistant: tokio::sync::Mutex<Option<String>>,
+    /// The task each assistant runner of the group made for this pass on its own connection's board, by connection id, once it
+    /// has: later rounds of the pass use the same one.
+    assistant: tokio::sync::Mutex<HashMap<String, String>>,
     extra: HashMap<String, Value>,
     dream_id: String,
     agent_id: String,
@@ -134,7 +135,7 @@ pub(crate) fn context(state: &AppState, settings: &Settings, dream: &Dream, extr
         answered: Mutex::new(None),
         trusted: Arc::new(AtomicBool::new(false)),
         held: Mutex::new(Vec::new()),
-        assistant: tokio::sync::Mutex::new(None),
+        assistant: tokio::sync::Mutex::new(HashMap::new()),
         extra: extra.clone(),
         dream_id: dream.id.clone(),
         agent_id: dream.agent_id.clone(),
@@ -373,17 +374,7 @@ async fn assistant_call(state: &AppState, ctx: &Ctx, cfg: &RunnerConfig, prompt:
         return Err(skip("assistant_personal_notes_only"));
     }
     let entry = crate::server::assistant::dream_pass::offer(&cfg.connection).map_err(skip)?;
-    let work_id = {
-        let mut made = ctx.assistant.lock().await;
-        match made.as_ref() {
-            Some(id) => id.clone(),
-            None => {
-                let id = crate::server::assistant::dream_pass::make_task(state, &entry).map_err(CallFailed::from)?;
-                *made = Some(id.clone());
-                id
-            }
-        }
-    };
+    let work_id = crate::server::assistant::dream_pass::task_in(state, &ctx.assistant, &entry).await?;
     crate::server::assistant::dream_pass::ask(state, &entry, &work_id, prompt).await
 }
 
@@ -391,8 +382,14 @@ impl Ctx {
     /// The pass is over: the assistant that took it is told what became of each operation (the verdict's words only, never a
     /// checker's reasons, which may quote other memory), and its task is closed.
     pub(crate) fn finish_assistant(&self, state: &AppState) {
-        let Some(work_id) = self.assistant.try_lock().ok().and_then(|made| made.clone()) else { return };
-        crate::server::assistant::dream_pass::finish(state, &work_id, &verdict_words(state, &self.dream_id));
+        let Ok(made) = self.assistant.try_lock() else { return };
+        if made.is_empty() {
+            return;
+        }
+        let verdict = verdict_words(state, &self.dream_id);
+        for work_id in made.values() {
+            crate::server::assistant::dream_pass::finish(state, work_id, &verdict);
+        }
     }
 }
 

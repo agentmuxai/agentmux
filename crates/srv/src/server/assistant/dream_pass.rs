@@ -8,6 +8,7 @@
 //! agent only); this file keeps the connection side: the right the person gave, the vendor, a live connection. Nothing of the
 //! pass's text is in the task: the text is only handed out by `Dreams next`, once, to the connection that holds the task.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use super::dream_ask::{ask_assistant, AssistantCall};
@@ -20,8 +21,10 @@ use crate::backend::memory::dream_runner::{CallFailed, ModelAnswer};
 use crate::backend::storage::work_queue::work_state;
 use crate::server::AppState;
 
-/// How long a pass waits for the assistant to claim its task before it moves to the next runner of the group.
-pub(crate) const CLAIM_WAIT: Duration = Duration::from_secs(6 * 60 * 60);
+/// How long a pass waits for the assistant to claim its task before it moves to the next runner of the group. A pass runs
+/// inside the Dreams loop's round, which does nothing else while it waits (the sweep of dead passes, the nightly scan, the
+/// history dream), so the claim is a bounded call like the answer after it (`CHUNK_WAIT`), not a night.
+pub(crate) const CLAIM_WAIT: Duration = Duration::from_secs(10 * 60);
 /// How often the task is looked at while it waits for a claim.
 const CLAIM_POLL: Duration = Duration::from_secs(5);
 
@@ -56,6 +59,18 @@ pub(crate) fn make_task(state: &AppState, entry: &Entry) -> Result<String, Strin
     Ok(work_id)
 }
 
+/// The task of a pass on a connection's board, from the pass's own list of them (by connection id): made with the first round that
+/// connection takes, the same one after. Each assistant runner of the group has its own, on its own board.
+pub(crate) async fn task_in(state: &AppState, made: &tokio::sync::Mutex<HashMap<String, String>>, entry: &Entry) -> Result<String, CallFailed> {
+    let mut made = made.lock().await;
+    if let Some(id) = made.get(&entry.id) {
+        return Ok(id.clone());
+    }
+    let id = make_task(state, entry).map_err(CallFailed::from)?;
+    made.insert(entry.id.clone(), id.clone());
+    Ok(id)
+}
+
 /// Wait until the connection holds the task. A task that was closed meanwhile holds the pass for a later night; one nobody claims
 /// within `limit` is cancelled, and the walk goes on to the next runner.
 pub(crate) async fn wait_claimed(state: &AppState, entry: &Entry, work_id: &str, (limit, every): (Duration, Duration)) -> Result<(), CallFailed> {
@@ -69,7 +84,7 @@ pub(crate) async fn wait_claimed(state: &AppState, entry: &Entry, work_id: &str,
         if started.elapsed() >= limit {
             let _ = state.work_store.work_queue_cancel(work_id, "Nobody took this memory pass in time.", agentmux_common::time::now_ms());
             crate::server::work_queue::publish_changed(state);
-            return Err(CallFailed::from(format!("{} did not claim the pass within {} hours", entry.label(), limit.as_secs().div_ceil(3600))));
+            return Err(CallFailed::from(format!("{} did not claim the pass within {} minutes", entry.label(), limit.as_secs().div_ceil(60))));
         }
         tokio::time::sleep(every).await;
     }
@@ -188,6 +203,19 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(400)).await;
         assert_eq!(exchange().next(&work_id), Next::NoPass, "the slot is dropped after the grace");
         assert_eq!(state.work_store.work_queue_get(&work_id).unwrap().unwrap().state, work_state::CANCELLED);
+    }
+
+    #[tokio::test]
+    async fn each_assistant_runner_of_a_pass_has_its_own_task_by_connection() {
+        let state = crate::server::tests::test_state();
+        let made = tokio::sync::Mutex::new(HashMap::new());
+        let (mut a, mut b) = (entry(&["dreams:propose"]), entry(&["dreams:propose"]));
+        (a.id, b.id) = ("conn_aaaa1111".into(), "conn_bbbb2222".into());
+        let first = task_in(&state, &made, &a).await.unwrap();
+        let second = task_in(&state, &made, &b).await.unwrap();
+        assert_ne!(first, second, "a second connection is not handed the task made on the first one's board");
+        assert_eq!(task_in(&state, &made, &a).await.unwrap(), first, "later rounds of one connection use its task");
+        assert_eq!(made.lock().await.len(), 2);
     }
 
     #[tokio::test]
