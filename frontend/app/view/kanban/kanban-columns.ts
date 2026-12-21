@@ -227,10 +227,12 @@ export function backlogGroups(
     }));
     if (sort?.key === "agent") {
         const dir = sort.dir === "asc" ? 1 : -1;
+        // The name the group's chip shows: the agent's display name when it has one.
+        const shown = (g: BacklogGroup) => (g.agent?.display || g.label).toLowerCase();
         return out.sort((a, b) => {
             if (a.key === "") return b.key === "" ? 0 : 1;
             if (b.key === "") return -1;
-            return dir * a.label.toLowerCase().localeCompare(b.label.toLowerCase());
+            return dir * shown(a).localeCompare(shown(b));
         });
     }
     return out.sort((a, b) => (a.key === "" ? 1 : b.key === "" ? -1 : a.label.localeCompare(b.label)));

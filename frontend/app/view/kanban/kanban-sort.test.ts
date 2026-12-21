@@ -246,6 +246,24 @@ describe("a waiting stage with Agent or another key", () => {
         ]);
     });
 
+    it("orders the groups by the agent's display name when it differs from its internal name", () => {
+        const withDisplay: KanbanAgent[] = [
+            { name: "alpha", display: "Zoe", uid: "u-alpha", block_id: "b-alpha", state: "idle" },
+            { name: "beta", display: "Alice", uid: "u-beta", block_id: "b-beta", state: "idle" },
+            { name: "gamma", display: null, uid: "u-gamma", block_id: "b-gamma", state: "idle" },
+        ];
+        const waitingWithDisplay = [
+            task({ id: "a1", state: "open", target_agent: "alpha", target_agent_uid: "u-alpha", card: { num: 1 } }),
+            task({ id: "b1", state: "open", target_agent: "beta", target_agent_uid: "u-beta", card: { num: 2 } }),
+            task({ id: "g1", state: "open", target_agent: "gamma", target_agent_uid: "u-gamma", card: { num: 3 } }),
+            task({ id: "u1", state: "open", target_agent: "", card: { num: 4 } }),
+        ];
+        const asc = backlogGroups(waitingWithDisplay, withDisplay, "backlog", { key: "agent", dir: "asc" });
+        expect(asc.map((g) => g.key)).toEqual(["beta", "gamma", "alpha", ""]);
+        const desc = backlogGroups(waitingWithDisplay, withDisplay, "backlog", { key: "agent", dir: "desc" });
+        expect(desc.map((g) => g.key)).toEqual(["alpha", "gamma", "beta", ""]);
+    });
+
     it("keeps the groups in alphabetical order with anyone last under every other key, sorting inside them", () => {
         const shape2 = shape(backlogGroups(waiting, agents, "backlog", { key: "number", dir: "desc" }));
         expect(shape2).toEqual([

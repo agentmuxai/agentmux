@@ -351,6 +351,13 @@ $kanban-narrow: 760px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+
+    // In a block label the dot is an inline-block box, so its mixin width and height apply.
+    &::before {
+        display: inline-block;
+        margin-right: var(--space-1);
+        vertical-align: middle;
+    }
 }
 
 .kanban-column__head--foldable {
