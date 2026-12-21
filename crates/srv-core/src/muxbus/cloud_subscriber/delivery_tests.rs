@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::{claim_and_deliver, wan_request, AgentSyncOutcome, PendingInj, PendingResp};
+use super::{claim_and_deliver, origin_msg_id, taken_ids, wan_request, AgentSyncOutcome, PendingInj, PendingResp};
 use crate::backend::reactive::handler::ReactiveHandler;
 use crate::backend::reactive::types::JektTier;
 use crate::backend::storage::store::Store;
@@ -41,6 +41,29 @@ fn an_empty_tier_is_none_declared_and_a_name_this_build_does_not_know_is_sensiti
         let req = wan_request(&pulled(serde_json::json!({ "jekt_tier": raw })), "agent2");
         assert_eq!(req.jekt_tier, Some(JektTier::Sensitive), "{raw}");
     }
+}
+
+#[test]
+fn a_relay_message_is_remembered_under_the_id_its_copy_over_the_network_carries() {
+    // The relay's own id for the delivery is `inj-1`; the sender's id, which its hold or outbox copy carries, is the one it signed.
+    let inj = pulled(serde_json::json!({ "wan_msg_id": "msg-0001-abcd" }));
+    let delivered = wan_request(&inj, "agent2");
+    assert_eq!(delivered.request_id.as_deref(), Some("inj-1"));
+    assert_eq!(origin_msg_id(&inj, &delivered).as_deref(), Some("msg-0001-abcd"));
+    let late_copy = (Some("camper".to_string()), "agent2".to_string(), Some("msg-0001-abcd".to_string()));
+    let kept = (delivered.source_agent.clone(), delivered.target_agent.clone(), origin_msg_id(&inj, &delivered));
+    assert_eq!(taken_ids(&kept), taken_ids(&late_copy));
+    assert_eq!(taken_ids(&kept), Some(("camper", "agent2", "msg-0001-abcd")));
+}
+
+#[test]
+fn a_relay_message_that_names_no_origin_id_or_sender_is_not_remembered() {
+    let unsigned = pulled(serde_json::json!({}));
+    let delivered = wan_request(&unsigned, "agent2");
+    assert_eq!(origin_msg_id(&unsigned, &delivered), None, "never the relay's own id");
+    assert_eq!(origin_msg_id(&pulled(serde_json::json!({ "wan_msg_id": "" })), &delivered), None);
+    assert_eq!(taken_ids(&(None, "agent2".into(), Some("msg-1".into()))), None);
+    assert_eq!(taken_ids(&(Some("camper".into()), "agent2".into(), None)), None);
 }
 
 #[test]
