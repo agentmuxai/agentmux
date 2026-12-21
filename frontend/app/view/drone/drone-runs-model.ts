@@ -63,6 +63,8 @@ export class DroneRunsModel {
     private refreshRunning = false;
     private refreshWanted = false;
     private filterGen = 0;
+    /** True while the selection is a deep-link hit that was never in the loaded history (see select). */
+    private selectionOutOfPage = false;
 
     constructor(onFailing?: (n: number) => void) {
         const sig = <T,>(init: T) => createSignal<T>(init);
@@ -259,16 +261,18 @@ export class DroneRunsModel {
         if (id) {
             const row = merged.find((r) => r.id === id);
             if (row) {
+                // Back in the loaded history: the out-of-page flag no longer applies to it.
+                this.selectionOutOfPage = false;
                 const prev = this.selectedRow();
                 this.setSelectedRow(row);
                 // A run that finished (or gained its drone run) while open gets its trace re-read.
                 if (prev && (prev.drone_run_id !== row.drone_run_id || (prev.ended_at_ms == null) !== (row.ended_at_ms == null))) {
                     if (row.drone_run_id && row.drone_id) void this.loadSteps(row);
                 }
-            } else if (previousIds.has(id)) {
-                // The selected run was in the loaded history and left it (it stopped matching the
-                // result filter): close its detail. A selection that was never in the loaded
-                // history (an out-of-page deep-link hit) stays open — its absence here says
+            } else if (!this.selectionOutOfPage) {
+                // The selected run left the history (it stopped matching the filters, or a filter
+                // change cleared the history under it): close its detail. An out-of-page deep-link
+                // selection (never in the loaded history) stays open — its absence here says
                 // nothing about whether it still matches.
                 this.setSelectedId(null);
                 this.setSelectedRow(null);
@@ -307,6 +311,9 @@ export class DroneRunsModel {
 
     setFilter(patch: Partial<RunsFilters>): void {
         this.filterGen++;
+        // A new filter is a new history: an out-of-page selection no longer gets a pass, so the
+        // next refresh closes it if it is absent from the new filter's rows.
+        this.selectionOutOfPage = false;
         this.setFilters({ ...this.filters(), ...patch });
         // A new filter is a new history: the rows kept under a refresh are only this filter's own.
         this.setRuns([]);
@@ -316,6 +323,10 @@ export class DroneRunsModel {
 
     /** Select a run for its detail; its step trace loads when the run has steps. */
     select(row: RunRow | null): void {
+        // A row outside the loaded history is a deep-link hit (resolveRequest selects after
+        // loading the newest page): refreshes must not close it for being absent. A row in the
+        // history gets no such pass.
+        this.selectionOutOfPage = row != null && !this.runs().some((r) => r.id === row.id);
         this.setSelectedId(row?.id ?? null);
         this.setSelectedRow(row);
         this.setSteps(null);

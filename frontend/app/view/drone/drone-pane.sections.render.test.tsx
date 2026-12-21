@@ -440,6 +440,23 @@ describe("the Drone pane's sections", () => {
         await waitFor(() => expect(document.querySelector(".drone-runs-detail")?.textContent).toContain("deep hit summary"));
     });
 
+    it("closes the open detail when a filter change leaves the selected run out of the new history", async () => {
+        const newer = runRow({ id: "r-newer", result: "running", state: "running", ended_at_ms: null, started_at_ms: NOW - 1_000_000 });
+        const older = runRow({ id: "r-older", result: "running", state: "running", ended_at_ms: null, started_at_ms: NOW - 2_000_000 });
+        // The server honors the result filter: under Failed, neither running run matches.
+        rpc.runsList.mockImplementation(async (req: { result?: string }) =>
+            req.result === "failed" ? runsResult([], []) : runsResult([newer, older]),
+        );
+        mount({ "drone:section": "runs" });
+        await waitFor(() => expect([...document.querySelectorAll(".drone-runs-row")].length).toBe(2));
+        fireEvent.click(document.querySelectorAll(".drone-runs-row")[1]);
+        await waitFor(() => expect(document.querySelector(".drone-runs-detail")).toBeTruthy());
+        // setFilter clears the loaded history before refreshing: the detail must still close.
+        const resultSelect = [...document.querySelectorAll("select")].find((s) => [...s.options].some((o) => o.value === "failed"))!;
+        fireEvent.change(resultSelect, { target: { value: "failed" } });
+        await waitFor(() => expect(document.querySelector(".drone-runs-detail")).toBeNull());
+    });
+
     it("keeps the loaded history contiguous across a refresh that spans more than one page", async () => {
         const old1 = runRow({ id: "r-a", job_id: "j-a", drone_name: "Run A", started_at_ms: NOW - 1_000, ended_at_ms: NOW - 900 });
         const old2 = runRow({ id: "r-b", job_id: "j-b", drone_name: "Run B", started_at_ms: NOW - 2_000, ended_at_ms: NOW - 1_900 });
