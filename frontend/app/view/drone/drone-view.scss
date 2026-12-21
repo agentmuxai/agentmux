@@ -602,14 +602,18 @@ div.drone-trigger-tile {
 
     .ui-segmented {
         display: flex;
+        flex-wrap: wrap;
         width: 100%;
         min-width: 0;
     }
 
+    // A basis, not an equal share: at a narrow pane the options wrap onto a second row whole
+    // instead of squeezing until their words spill over the neighbouring option.
     .ui-segmented-option {
-        flex: 1 1 0;
+        flex: 1 1 5em;
         min-width: 0;
         white-space: normal;
+        overflow-wrap: anywhere;
     }
 }
 
