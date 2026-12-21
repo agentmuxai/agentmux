@@ -1,5 +1,117 @@
 # AgentMux Version History
 
+## 0.60.91 — 2026-12-21
+
+- New Agent cards: the install ribbon fits the card at narrow widths instead of running past its edge
+- Factory pane: New factory template picker and factory history ledger
+- The first-run offer asks once to set up a factory, and the same types stay reachable afterwards.
+- Agents can read a factory's line, its bottlenecks and the boards that are factories with the Factory tool
+- Drones own their When to run triggers; jobs become runs and one-step drones
+- Drones own their triggers in Schedule and Drone; Runs read model
+- Agents can seat an agent in a factory's seat with the Factory tool, and retire and undo put the seats back
+- Agents start clears a stale signed_out or limited state for the agent's lead or the super seat, and a signed-in login file older than the failure now clears a signed-out pane
+- ci(release): the pre-publish upgrade rehearsal also covers the macOS Headless package (docs/specs/SPEC_PRE_PUBLISH_UPGRADE_REHEARSAL_2026_12_19.md, slice 3)
+- Undoing a Factory change puts back only what that change touched, not stage edits made after it
+- Drones: an app_query of agents_selected lists the agents a selector picks, resolved when the run starts
+- No agent registers under a name that reads as the person or as AgentMux's own senders (operator, user, person, cron, drone, system and the rest of the reserved list), whichever path brought it to the registry
+- Dreams: a walked pass is checked by the first checker of another maker than the proposer that answered, and every attempt is recorded
+- Browser pane: in a narrow pane the control buttons sit below the address bar
+- An agent can now have further leads besides its primary lead: set them with `Agents set_seat` (`also_leads`, up to 4) and read them in `Agents list`. Only the primary lead (and the others who may change a seat) can write the list. Spec: docs/specs/SPEC_AGENTS_WITH_MORE_THAN_ONE_LEAD_2026_12_20.md
+- Every power of a seat's lead now goes through one rule: only the primary lead changes the seat, retires, exports, mutes or reads the history of an agent, while a further lead assigns and unblocks its work and keeps it from an idle retire
+- The History Blocked notice keeps its whole word at a narrow zoom
+- fix(memory): History undo is scoped to its agent and stays undone
+- A LAN peer's relay-queued answer no longer settles a Jekt v2 message as delivered; the message keeps being sent again until a receipt or a real delivered answer comes.
+- test(srv): a keepalive frame on one WebSocket renews only the session of that connection
+- Drone canvas at a high pane zoom: the canvas keeps its minimum height and the controls strip grows no further than 1.5 times, so a narrow or zoomed pane scrolls the editor instead of squeezing the canvas out
+- Signing in to a Muse, Codex, Grok or Antigravity account links the agents of that provider that have no account to it, so the sign-in reaches them
+- A Jekt message the cloud relay delivered or held is remembered as delivered for a day, so a copy a sender's own hold or outbox sends over the network later is not delivered again.
+- Dreams: a per-model trust table gates autonomy by the answering proposer and the checker's lab status, and counts earlier failed attempts
+- Connect an assistant: each assistant's steps now name the real menus and say which plan or admin role is needed, and what to do when only a directory shows
+- A Jekt message that asks for a sensitive action is refused, not held for later, on the machine that would hold it too, so the person's words are never dropped from a held copy.
+- Drone pane redirects and links: Drones is the default section, Runs is the second, old jobs/job links and saved panes resolve to Runs/Drones
+- Drone Auto layout: a reopened graph with the same shape gets its own layout and fit
+- Jekt: the rule for who may confirm a message waiting on the person, and the table that records it (not wired yet)
+- Drone canvas tiles keep their fixed 144x76 footprint with long labels, summaries and live status
+- feat(drone): When to run editor — the drone's triggers as editable tiles in the builder, persisted with the drone
+- An agent's further leads show: a long-dash line on the Atlas with a key entry, an Also reports to field in the Seat panel, and the leads in the seat tag's hover
+- Jekt: a message that waits on the person goes to the receiving agent's lead first, who can verify, confirm, dismiss or raise it
+- AgentMux Away, this computer's side: an off-by-default Allow AgentMux Away setting and the person-only commands to pair a browser, list paired browsers and disconnect one
+- docs(factory): the Upgrades factory plan (CEF upgrades as its first line) is saved with its spec and checked against the Factory's plan rules (docs/specs/SPEC_FACTORY_UPGRADES_CEF_LINE_2026_12_20.md, docs/cef-build/upgrades-factory-plan.json)
+- Atlas: route an upward also-lead line around the cards so two-way lead relationships both show
+- Factory staff: undo keeps later seat edits, every seat a factory set is tracked per agent and field, and the seat is built under the seat lock
+- A lead's confirm of an unproven message now needs a record that ties the message to its sender: a drone run this AgentMux started that sent the id, or the install the sender's LAN name is pinned to
+- Drone pane: Runs section replaces the Jobs manager — next-run strip, unified run history with filters and paging, run detail opening its drone, Cloud reporters, Pause all and Run now; the old Jobs view and job editor are removed
+- Kanban: a sort button on each section header (docs/specs/SPEC_KANBAN_SECTION_SORT_2026_12_20.md)
+- Drone canvas: frame the layout again when a narrower pane pushes tiles past an edge with the same column count
+- Host panel: Allow AgentMux Away switch (off by default), Pair a browser with its one-time code, and the paired browsers with Disconnect
+- Fix the seat-lead guard test that main fails: three readers go through the lead helpers
+- Kanban: fit Review header statistics at 160px column width
+- Make the Schedule run-now overlap test wait for the first run to finish before reopening its row
+- Drone Runs: keep the newest page on deep-link resolve and contiguous history across refreshes
+- A LAN peer's lookup of an agent that is defined here but stopped now carries its public key, so a copy it left in its outbox is verified
+- Drone pane Runs: history drops runs that no longer match the result filter; a refused Run now shows why
+- Drone canvas Auto mode reflows live on resize: hysteresis at column thresholds, a glide animation, and the selected node stays anchored (reduced motion snaps)
+- A persistent agent whose registration was skipped because the reactive handler was busy is registered again a moment later, so it stays in the machine's agent list and LAN announcement
+- Restart to update from the tray starts a staged release from cached status without waiting on GitHub
+- AgentMux Away: a paired browser's live views are let in only with Allow AgentMux Away on, a grant this computer checked itself, and a pairing it made and the person has not disconnected; they are asked again on every frame, end when the grant runs out, and end at once on Disconnect (which holds after a restart) or when the setting is turned off
+- Factory offer: cap the card at 60% of the pane and keep the type list scrollable
+- Drone Runs: a deep-linked run outside the loaded page keeps its detail open across refreshes
+- Drone canvas: anchored glide recaptures its start point on a superseding re-flow and yields to a manual pan/zoom
+- Landing demo: DEMO DATA banner, CSP, /demo/ base and trimmed demo bundle
+- Drone Runs history table fits at 200% natural width: earlier stacking, lower floors, ellipsized headers
+- Landing demo: acme-web role-name story and privacy scan
+- Drone canvas anchor tracking yields only to a person's pan/zoom gesture, not to a programmatic refit landing mid-glide
+- An agy agent whose Neon pool stays busy through three tries moves to Carbon for the rest of the session
+- Connect an assistant: the Claude steps walk through each field of Claude's Add custom connector dialog (name, sign-in method, OAuth client, no extra header)
+- A sensitive message that waits for the agent's leader is shown in the pane as waiting for the leader; the person's card comes only after a Raise
+- Drone Runs stacked rows go single-column at the narrowest panes so Cost is never truncated
+- Connect an assistant: the Dreams tool on the person's side (next and submit on a memory-pass task), held back until the cloud side offers the right
+- Drone canvas shows the whole chain in short canvases by raising columns, with an edge fade where the graph continues
+- AgentMux Away: a browser's session on this computer: it proves it holds its device key before it is shown the agent's conversation, only that feed is served, and it shows in the being-viewed strip with Stop viewing
+- Connect an assistant: a Dreams proposal names the round it answers, so a late one is refused as stale
+- The stop line under a sensitive message says that a leader's decision counts only through an AgentMux note
+- AgentMux Away: a browser's session is sealed end to end, the agent is named only inside the first sealed frame, and the proof covers both ephemeral keys
+- Drone canvas edges draw through the layout engine's bend points (row-turn edges run in the gutter between rows) and loop edges as channel arcs below their tiles
+- Dreams: a person's revert of a pass or one of its operations demotes the proposer model that made it
+- Dreams: an outside assistant the person connected can take a memory pass as a task on its board (Claude, one agent's own notes only)
+- Landing demo: keep the tour report node hidden and only on tour/report loads
+- Factory graph adopts the shared wrapping layout: stages and gates are tiles that wrap into rows in a wide pane and stack in one column when narrow, with flow edges drawn between them
+- A message passed to the person that they dismissed stays dismissed after a reload, and a window that opens late learns which messages wait for a leader
+- Factory staff: seating another agent is no longer refused as acting for it
+- Drone Task block: file the task on a named board
+- A signed copy of a message that a sender sends again after its signature window, because it never heard how the first ended, is recognised as the message delivered before and is not delivered again, so a resend no longer comes back as an unverified message
+- A LAN peer's lookup of an agent that is defined here but not running also carries the agent's UID and UID key, so a copy it left in its outbox still verifies for a peer that pinned its UID
+- Drone Task node inspector gains a Board field (#50983)
+- A message to an agy agent whose Vertex billing guardrails are not confirmed is refused to the sender at once, even while the agent starts
+- The card for a message passed to the person says when two different messages came under its id and where the leader stood on the first, and a dismissal of the first no longer hides the second
+- A message that needs the person and whose agent has a lead is counted among the messages the lead has before it is visible in the pane, so no card or notification comes in the gap before srv records it
+- A receipt this machine makes for the sender of a delivered message is sent on to that sender's machine, where it was being taken and dropped here as a receipt with no proven sender
+- AgentMux Away: this computer signs its challenge with its own key, and its pairing offer carries the key for the browser to check
+- Drone canvas loop-edge risers stay distinct through lane 4 (#50972)
+- Browser close: an Incognito tab's sign-in is covered by another open tab of the same jar, and the close warning says a persistent profile keeps its cookies
+- Fix the Claude agent pane dropping a reply's text and thinking when its lines come from the transcript instead of the live fragment feed
+- A message no longer starts an agent that was stopped on purpose: it stays held, its lead is told once, and an urgent message from its lead starts it
+- An agent definition's idle_timeout_minutes now decides when an idle agent with no pane is stopped (-1 never, a number its own minutes, 0 the host's setting), and Agents update over host takes it
+- Repeat an agent pane's event subscriptions when the window's proof lands after the wait gave up, so a pane restored by a restart gets its output pushed again
+- The exit log names agents that were running while recorded as stopped (woken, not wanted), so a restart that does not bring them back is explained
+- Drone canvas: one shared loop-channel bottom for render and Fit (#50978)
+- Keep an agent pane's Working indicator on while the backend reports the turn active, however long the model thinks without sending anything
+- Log a rate-limited warning when srv refuses an event subscription from a connection the host has not proven, so a pane whose output stops being pushed can be traced
+- A stopped agent's history is no longer rebuilt and swapped every 11 minutes, which held the transcript store for about 20 seconds each time
+- Pi no longer offers a Claude subscription or GitHub Copilot sign-in; sign-in links are read only from the harness's own vendor host
+- AgentMux no longer reads a Claude subscription token to ask Anthropic for the model list; the Claude dropdown uses the bundled catalog
+- AgentMux no longer asks Anthropic who owns a container's Claude login with the subscription token
+- A window whose operator proof failed on a busy start tries it again after a wait, so its subscriptions are repeated once it lands
+- Factory pane: narrow flag engages even when the pane renders after mount (#50982)
+- The agent picker draws the agents and rows it last showed at once and refreshes them behind, so opening it no longer waits on srv
+- Dreams: the loop no longer waits for an assistant to take a memory pass: the pass waits on a task of its own for up to six hours
+- Assistants: the first card on a connected assistant's board is filed as AgentMux, not Move in
+- Assistants: an assistant with no leader is told where the person sets one
+- Connectors, Assistants: choose which leader agent receives an assistant's messages (the person or an agent)
+- Claude Opus 5.6 and Sonnet 5.6 join the model lists (Sonnet 5.6 is the new Bedrock default); dompurify 3.5.2
+- Agent CLI pins move to Claude Code 2.1.354 (the first with Opus 5.6 and Sonnet 5.6), Gemini CLI 0.74.1 and Copilot CLI 1.0.129
+- Atlas: the Share button becomes Refit, the map is laid out to best fit the pane by the shared wrapping engine, and sharing the map with People leaves the pane
+
 ## 0.60.90 — 2026-12-20
 
 - ci(release): rehearse the real upgrade from the previous release to the signed candidate before a release is published (Linux Headless first; docs/specs/SPEC_PRE_PUBLISH_UPGRADE_REHEARSAL_2026_12_19.md)
