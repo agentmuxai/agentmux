@@ -5,7 +5,10 @@
 //!
 //! A grant is a compact signed token AgentMux Cloud mints for one person, one pairing and one computer, valid for two
 //! minutes and bound to the browser's own key. The relay checks it before it passes a request on; this computer checks it
-//! again, so that passing a request on is never enough: whoever controls the relay but not the signing key opens nothing.
+//! again: a request the cloud passed on is not let in on its word. A request with no grant, a grant signed by no pinned key, one
+//! for another account, computer or pairing, an expired one, one used before, or one issued before this srv started opens nothing.
+//! What a grant proves is who it was minted for; that the browser sending it holds the key it is bound to (`cnf.jkt`, checked
+//! present here) is proved with the stream, before anything but watching.
 //!
 //! [`verify_grant`] is the only way to make an [`AwayGrant`], and the gate ([`super::away`]) takes nothing else.
 
@@ -26,6 +29,7 @@ const MAX_TOKEN_CHARS: usize = 4096;
 pub struct AwayGrant {
     pairing_id: String,
     jti: String,
+    issued_ms: i64,
     expires_ms: i64,
 }
 
@@ -39,14 +43,19 @@ impl AwayGrant {
         &self.jti
     }
 
+    /// When the cloud issued the grant (unix ms, whole seconds).
+    pub fn issued_at_ms(&self) -> i64 {
+        self.issued_ms
+    }
+
     /// When the grant stops counting (unix ms): a view ends here unless a fresh grant arrives.
     pub fn expires_at_ms(&self) -> i64 {
         self.expires_ms
     }
 
     #[cfg(test)]
-    pub(crate) fn for_test(pairing_id: &str, jti: &str, expires_ms: i64) -> Self {
-        Self { pairing_id: pairing_id.to_string(), jti: jti.to_string(), expires_ms }
+    pub(crate) fn for_test(pairing_id: &str, jti: &str, issued_ms: i64, expires_ms: i64) -> Self {
+        Self { pairing_id: pairing_id.to_string(), jti: jti.to_string(), issued_ms, expires_ms }
     }
 }
 
@@ -64,17 +73,53 @@ pub enum GrantRefused {
     Computer,
     /// This computer has no sign-in or identity to compare against.
     NoIdentity,
+    /// No grant key is pinned for the cloud this computer talks to: nothing is let in.
+    NoKey,
 }
 
 /// What the computer holds the grant against.
 pub struct GrantExpect<'a> {
-    /// The signing key's public half as an uncompressed P-256 point (65 bytes), from [`point_from_spki`].
-    pub key_point: &'a [u8],
+    /// The grant keys pinned in this build for the cloud in use, as uncompressed P-256 points ([`pinned_grant_keys`]): the grant must
+    /// verify against one of them.
+    pub key_points: &'a [[u8; 65]],
     /// The account this computer is signed in to AgentMux Cloud as.
     pub account_sub: &'a str,
     /// This computer's own install id.
     pub computer_id: &'a str,
     pub now_ms: i64,
+}
+
+/// The grant keys this build trusts for one cloud: the one in use, and the one that takes over next. A rotation puts the new key
+/// in `next` in one release and moves it to `current` in a later one, so no installed version is ever left without the key.
+/// The keys are pinned here, never fetched: whoever can change what the cloud answers cannot change what this computer trusts.
+pub struct PinnedKeys {
+    pub current: Option<[u8; 65]>,
+    pub next: Option<[u8; 65]>,
+}
+
+impl PinnedKeys {
+    pub fn points(&self) -> Vec<[u8; 65]> {
+        [self.current, self.next].into_iter().flatten().collect()
+    }
+}
+
+/// The staging cloud's grant keys. None is pinned yet: AgentMux Away is staging-only, and the key does not exist until staging has it.
+pub const STAGING_KEYS: PinnedKeys = PinnedKeys { current: None, next: None };
+/// The production cloud's grant keys. None: AgentMux Away is not on production.
+pub const PRODUCTION_KEYS: PinnedKeys = PinnedKeys { current: None, next: None };
+
+/// The grant keys pinned for the cloud this srv talks to. A cloud of someone's own, or the environment override, has none, so
+/// nothing is let in there.
+pub fn pinned_grant_keys() -> Vec<[u8; 65]> {
+    use crate::muxbus::gateway::{active, has_env_override, Gateway};
+    if has_env_override() {
+        return Vec::new();
+    }
+    match active() {
+        Gateway::Staging => STAGING_KEYS.points(),
+        Gateway::Production => PRODUCTION_KEYS.points(),
+        Gateway::Custom(_) => Vec::new(),
+    }
 }
 
 /// The uncompressed point inside a P-256 `SubjectPublicKeyInfo` (the form a key service hands out), or `None` for any other key.
@@ -112,9 +157,14 @@ pub fn verify_grant(token: &str, expect: &GrantExpect) -> Result<AwayGrant, Gran
         return Err(GrantRefused::Signature);
     }
     let signed = format!("{h}.{p}");
-    UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, expect.key_point)
-        .verify(signed.as_bytes(), &signature)
-        .map_err(|_| GrantRefused::Signature)?;
+    if expect.key_points.is_empty() {
+        return Err(GrantRefused::NoKey);
+    }
+    let signed_by_a_pinned_key =
+        expect.key_points.iter().any(|point| UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, point).verify(signed.as_bytes(), &signature).is_ok());
+    if !signed_by_a_pinned_key {
+        return Err(GrantRefused::Signature);
+    }
 
     let body = URL_SAFE_NO_PAD.decode(p).map_err(|_| GrantRefused::Format)?;
     let claims: serde_json::Value = serde_json::from_slice(&body).map_err(|_| GrantRefused::Claims)?;
@@ -152,7 +202,7 @@ pub fn verify_grant(token: &str, expect: &GrantExpect) -> Result<AwayGrant, Gran
     if computer != expect.computer_id {
         return Err(GrantRefused::Computer);
     }
-    Ok(AwayGrant { pairing_id: pairing.to_string(), jti: jti.to_string(), expires_ms: exp * 1000 })
+    Ok(AwayGrant { pairing_id: pairing.to_string(), jti: jti.to_string(), issued_ms: iat * 1000, expires_ms: exp * 1000 })
 }
 
 #[cfg(test)]
@@ -176,8 +226,8 @@ pub(crate) mod tests {
             Self { pair: EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng).unwrap() }
         }
 
-        pub(crate) fn point(&self) -> Vec<u8> {
-            self.pair.public_key().as_ref().to_vec()
+        pub(crate) fn point(&self) -> [u8; 65] {
+            self.pair.public_key().as_ref().try_into().unwrap()
         }
 
         pub(crate) fn token(&self, claims: serde_json::Value) -> String {
@@ -197,8 +247,8 @@ pub(crate) mod tests {
         })
     }
 
-    fn expect<'a>(point: &'a [u8]) -> GrantExpect<'a> {
-        GrantExpect { key_point: point, account_sub: SUB, computer_id: COMPUTER, now_ms: NOW_MS }
+    fn expect<'a>(points: &'a [[u8; 65]]) -> GrantExpect<'a> {
+        GrantExpect { key_points: points, account_sub: SUB, computer_id: COMPUTER, now_ms: NOW_MS }
     }
 
     fn with(mut claims: serde_json::Value, key: &str, value: serde_json::Value) -> serde_json::Value {
@@ -209,9 +259,10 @@ pub(crate) mod tests {
     #[test]
     fn a_good_grant_is_accepted_and_names_its_pairing_and_expiry() {
         let k = Signer::new();
-        let point = k.point();
+        let point = [k.point()];
         let g = verify_grant(&k.token(claims()), &expect(&point)).unwrap();
         assert_eq!(g.pairing_id(), "pairing-one");
+        assert_eq!(g.issued_at_ms(), NOW_MS / 1000 * 1000);
         assert_eq!(g.expires_at_ms(), (NOW_MS / 1000 + 120) * 1000);
     }
 
@@ -219,14 +270,14 @@ pub(crate) mod tests {
     fn a_grant_signed_by_another_key_is_refused() {
         let k = Signer::new();
         let other = Signer::new();
-        let point = other.point();
+        let point = [other.point()];
         assert_eq!(verify_grant(&k.token(claims()), &expect(&point)).err(), Some(GrantRefused::Signature));
     }
 
     #[test]
     fn a_changed_claim_breaks_the_signature() {
         let k = Signer::new();
-        let point = k.point();
+        let point = [k.point()];
         let token = k.token(claims());
         let mut parts: Vec<String> = token.split('.').map(str::to_string).collect();
         parts[1] = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&with(claims(), "pairingId", "someone-elses".into())).unwrap());
@@ -236,7 +287,7 @@ pub(crate) mod tests {
     #[test]
     fn the_wrong_audience_account_or_computer_is_refused() {
         let k = Signer::new();
-        let point = k.point();
+        let point = [k.point()];
         let e = expect(&point);
         assert_eq!(verify_grant(&k.token(with(claims(), "aud", "agentmux-relay".into())), &e).err(), Some(GrantRefused::Audience));
         assert_eq!(verify_grant(&k.token(with(claims(), "sub", "another-account".into())), &e).err(), Some(GrantRefused::Account));
@@ -246,7 +297,7 @@ pub(crate) mod tests {
     #[test]
     fn an_expired_future_or_overlong_grant_is_refused_and_thirty_seconds_of_clock_drift_is_not() {
         let k = Signer::new();
-        let point = k.point();
+        let point = [k.point()];
         let e = expect(&point);
         let iat = NOW_MS / 1000;
         let at = |iat: i64, exp: i64| verify_grant(&k.token(with(with(claims(), "iat", iat.into()), "exp", exp.into())), &e).err();
@@ -261,7 +312,7 @@ pub(crate) mod tests {
     #[test]
     fn a_grant_without_the_browsers_key_or_a_usable_id_is_refused() {
         let k = Signer::new();
-        let point = k.point();
+        let point = [k.point()];
         let e = expect(&point);
         assert_eq!(verify_grant(&k.token(with(claims(), "cnf", serde_json::json!({}))), &e).err(), Some(GrantRefused::Claims));
         assert_eq!(verify_grant(&k.token(with(claims(), "jti", "short".into())), &e).err(), Some(GrantRefused::Claims));
@@ -271,10 +322,10 @@ pub(crate) mod tests {
     #[test]
     fn nothing_passes_when_this_computer_has_no_account_or_identity() {
         let k = Signer::new();
-        let point = k.point();
+        let point = [k.point()];
         let token = k.token(claims());
         let none = |sub: &str, computer: &str| {
-            verify_grant(&token, &GrantExpect { key_point: &point, account_sub: sub, computer_id: computer, now_ms: NOW_MS }).err()
+            verify_grant(&token, &GrantExpect { key_points: &point, account_sub: sub, computer_id: computer, now_ms: NOW_MS }).err()
         };
         assert_eq!(none("", COMPUTER), Some(GrantRefused::NoIdentity));
         assert_eq!(none(SUB, ""), Some(GrantRefused::NoIdentity));
@@ -283,11 +334,26 @@ pub(crate) mod tests {
     #[test]
     fn a_token_that_is_not_three_parts_or_too_long_is_refused() {
         let k = Signer::new();
-        let point = k.point();
+        let point = [k.point()];
         let e = expect(&point);
         assert_eq!(verify_grant("a.b", &e).err(), Some(GrantRefused::Format));
         assert_eq!(verify_grant("a..c", &e).err(), Some(GrantRefused::Format));
         assert_eq!(verify_grant(&"x".repeat(5000), &e).err(), Some(GrantRefused::Format));
+    }
+
+    #[test]
+    fn a_grant_signed_by_either_pinned_slot_is_accepted_and_with_no_key_pinned_nothing_is() {
+        let current = Signer::new();
+        let next = Signer::new();
+        let points = [current.point(), next.point()];
+        let e = expect(&points);
+        assert!(verify_grant(&current.token(claims()), &e).is_ok(), "the key in use");
+        assert!(verify_grant(&next.token(claims()), &e).is_ok(), "the key that takes over next");
+        assert_eq!(verify_grant(&Signer::new().token(claims()), &e).err(), Some(GrantRefused::Signature), "a key that is in neither slot");
+        assert_eq!(verify_grant(&current.token(claims()), &expect(&[])).err(), Some(GrantRefused::NoKey));
+        assert_eq!(PinnedKeys { current: None, next: None }.points().len(), 0);
+        assert_eq!(PinnedKeys { current: Some(points[0]), next: None }.points(), vec![points[0]]);
+        assert_eq!(PinnedKeys { current: Some(points[0]), next: Some(points[1]) }.points(), vec![points[0], points[1]]);
     }
 
     #[test]
@@ -299,7 +365,7 @@ pub(crate) mod tests {
             0x42, 0x00,
         ];
         der.extend_from_slice(&point);
-        assert_eq!(point_from_spki(&der).map(|p| p.to_vec()), Some(point));
+        assert_eq!(point_from_spki(&der), Some(point));
         der[10] ^= 1;
         assert_eq!(point_from_spki(&der), None, "another key type");
         assert_eq!(point_from_spki(&der[..90]), None, "short");

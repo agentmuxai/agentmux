@@ -50,6 +50,8 @@ pub enum AwayRefused {
     Expired,
     /// This grant already opened or renewed a view.
     Replayed,
+    /// The grant was issued before this srv started, so its use before a restart cannot be known.
+    BeforeStart,
     /// A renewal for another pairing than the view's.
     OtherPairing,
     /// A feed cap (per browser, or in all).
@@ -147,14 +149,25 @@ impl ViewerService {
     /// offer made the grant's pairing and the person has not disconnected it.
     pub fn away_open_feed(&self, allowed: bool, live: bool, grant: &AwayGrant, agent: &str, now_ms: i64) -> Result<AwayView, AwayRefused> {
         away_decision(allowed, live)?;
+        self.away_grant_fresh(grant, now_ms)?;
+        let lease = self.open_feed(&away_device_id(grant.pairing_id()), Some(agent)).map_err(AwayRefused::Feed)?;
+        Ok(AwayView { lease, pairing_id: grant.pairing_id().to_string(), expires_ms: AtomicI64::new(grant.expires_at_ms()) })
+    }
+
+    /// A grant counts once: not run out, not issued before this srv started (the grants used before a restart are not remembered), and
+    /// not used before.
+    fn away_grant_fresh(&self, grant: &AwayGrant, now_ms: i64) -> Result<(), AwayRefused> {
         if grant.expires_at_ms() <= now_ms {
             return Err(AwayRefused::Expired);
+        }
+        // The issue time is whole seconds, rounded down.
+        if grant.issued_at_ms() + 1000 < self.away_since.load(Ordering::Relaxed) {
+            return Err(AwayRefused::BeforeStart);
         }
         if !self.away_seen.lock().note(grant.jti(), grant.expires_at_ms(), now_ms) {
             return Err(AwayRefused::Replayed);
         }
-        let lease = self.open_feed(&away_device_id(grant.pairing_id()), Some(agent)).map_err(AwayRefused::Feed)?;
-        Ok(AwayView { lease, pairing_id: grant.pairing_id().to_string(), expires_ms: AtomicI64::new(grant.expires_at_ms()) })
+        Ok(())
     }
 
     /// A fresh grant for the same pairing keeps a view going past its old grant's expiry.
@@ -163,12 +176,7 @@ impl ViewerService {
         if grant.pairing_id() != view.pairing_id() {
             return Err(AwayRefused::OtherPairing);
         }
-        if grant.expires_at_ms() <= now_ms {
-            return Err(AwayRefused::Expired);
-        }
-        if !self.away_seen.lock().note(grant.jti(), grant.expires_at_ms(), now_ms) {
-            return Err(AwayRefused::Replayed);
-        }
+        self.away_grant_fresh(grant, now_ms)?;
         view.expires_ms.fetch_max(grant.expires_at_ms(), Ordering::Relaxed);
         Ok(())
     }
@@ -200,14 +208,17 @@ mod tests {
     use crate::backend::mps::Broker;
 
     fn service() -> Arc<ViewerService> {
-        ViewerService::new(None, &Broker::new())
+        let v = ViewerService::new(None, &Broker::new());
+        // The tests' clock is a small number; this srv "started" at the beginning of it.
+        v.away_since.store(0, Ordering::Relaxed);
+        v
     }
 
     const NOW: i64 = 1_000_000;
     const ID: &str = "pairing-one";
 
     fn grant(pairing: &str, jti: &str, expires_ms: i64) -> AwayGrant {
-        AwayGrant::for_test(pairing, jti, expires_ms)
+        AwayGrant::for_test(pairing, jti, expires_ms - 120_000, expires_ms)
     }
 
     fn open(v: &ViewerService, pairing: &str, jti: &str) -> AwayView {
@@ -225,6 +236,18 @@ mod tests {
         assert_eq!(v.away_open_feed(true, true, &grant(ID, "j0", NOW), "agent", NOW).err(), Some(AwayRefused::Expired));
         assert_eq!(v.open_feeds(), 0, "no refusal took a place");
         assert!(v.away_open_feed(true, true, &g, "agent", NOW).is_ok());
+    }
+
+    #[test]
+    fn a_grant_issued_before_this_srv_started_is_refused_because_its_earlier_use_is_not_remembered() {
+        let v = service();
+        v.away_since.store(NOW - 30_000, Ordering::Relaxed);
+        let before = AwayGrant::for_test(ID, "j1", NOW - 60_000, NOW + 60_000);
+        assert_eq!(v.away_open_feed(true, true, &before, "agent", NOW).err(), Some(AwayRefused::BeforeStart));
+        let after = AwayGrant::for_test(ID, "j2", NOW - 10_000, NOW + 110_000);
+        let view = v.away_open_feed(true, true, &after, "agent", NOW).unwrap();
+        let old_renewal = AwayGrant::for_test(ID, "j3", NOW - 50_000, NOW + 70_000);
+        assert_eq!(v.away_renew(true, true, &view, &old_renewal, NOW).err(), Some(AwayRefused::BeforeStart));
     }
 
     #[test]

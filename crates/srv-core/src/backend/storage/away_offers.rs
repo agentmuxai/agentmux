@@ -77,7 +77,8 @@ mod tests {
         store.away_offer_insert(&id, 1).unwrap();
         store.away_offer_insert(&id, 2).unwrap();
         assert!(store.away_offer_known(&id).unwrap());
-    
+    }
+
     #[test]
     fn a_disconnected_pairing_is_not_live_but_is_still_known_so_the_cloud_can_be_told_again() {
         let store = Store::open_in_memory().unwrap();

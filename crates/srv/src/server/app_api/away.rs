@@ -13,7 +13,7 @@
 
 use super::*;
 use crate::backend::viewer::away::{AwayRefused, AwayView};
-use crate::backend::viewer::away_grant::{verify_grant, AwayGrant, GrantExpect, GrantRefused};
+use crate::backend::viewer::away_grant::{pinned_grant_keys, verify_grant, AwayGrant, GrantExpect, GrantRefused};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -196,41 +196,41 @@ fn who_i_am(state: &AppState) -> (String, String) {
     (sub, computer_id().unwrap_or_default())
 }
 
-/// Check the grant a browser's request carries, against this computer, with `key_point` (the grant key's public half).
-fn verified(who: &(String, String), token: &str, key_point: &[u8], now_ms: i64) -> Result<AwayGrant, GrantRefused> {
-    verify_grant(token, &GrantExpect { key_point, account_sub: &who.0, computer_id: &who.1, now_ms })
+/// Check the grant a browser's request carries, against this computer and the grant keys pinned in this build.
+fn verified(who: &(String, String), token: &str, keys: &[[u8; 65]], now_ms: i64) -> Result<AwayGrant, GrantRefused> {
+    verify_grant(token, &GrantExpect { key_points: keys, account_sub: &who.0, computer_id: &who.1, now_ms })
 }
 
 /// A browser's request to watch `agent`. Let in only with "Allow AgentMux Away" on, a grant this computer verified itself (its own
 /// signature check, account, computer and expiry; the relay's check is not taken for it), and a pairing this computer's own offer
 /// made and the person has not disconnected. The setting is read first.
 #[allow(dead_code)] // the relay's stream route calls this, `renew_view` and `view_allowed`
-pub(crate) fn open_view(state: &AppState, grant_token: &str, key_point: &[u8], agent: &str) -> Result<AwayView, ViewRefused> {
-    open_view_as(state, grant_token, key_point, &who_i_am(state), agent)
+pub(crate) fn open_view(state: &AppState, grant_token: &str, agent: &str) -> Result<AwayView, ViewRefused> {
+    open_view_as(state, grant_token, &pinned_grant_keys(), &who_i_am(state), agent)
 }
 
-fn open_view_as(state: &AppState, grant_token: &str, key_point: &[u8], who: &(String, String), agent: &str) -> Result<AwayView, ViewRefused> {
+fn open_view_as(state: &AppState, grant_token: &str, keys: &[[u8; 65]], who: &(String, String), agent: &str) -> Result<AwayView, ViewRefused> {
     if !away_allowed(state) {
         return Err(ViewRefused::Gate(AwayRefused::Off));
     }
     let now = agentmux_common::time::now_ms();
-    let grant = verified(who, grant_token, key_point, now).map_err(ViewRefused::Grant)?;
+    let grant = verified(who, grant_token, keys, now).map_err(ViewRefused::Grant)?;
     state.viewer.away_open_feed(true, live(state, grant.pairing_id()), &grant, agent, now).map_err(ViewRefused::Gate)
 }
 
 /// A fresh grant keeps an open view going past its old grant's expiry.
 #[allow(dead_code)]
-pub(crate) fn renew_view(state: &AppState, view: &AwayView, grant_token: &str, key_point: &[u8]) -> Result<(), ViewRefused> {
-    renew_view_as(state, view, grant_token, key_point, &who_i_am(state))
+pub(crate) fn renew_view(state: &AppState, view: &AwayView, grant_token: &str) -> Result<(), ViewRefused> {
+    renew_view_as(state, view, grant_token, &pinned_grant_keys(), &who_i_am(state))
 }
 
-fn renew_view_as(state: &AppState, view: &AwayView, grant_token: &str, key_point: &[u8], who: &(String, String)) -> Result<(), ViewRefused> {
+fn renew_view_as(state: &AppState, view: &AwayView, grant_token: &str, keys: &[[u8; 65]], who: &(String, String)) -> Result<(), ViewRefused> {
     if !away_allowed(state) {
         view.token().cancel();
         return Err(ViewRefused::Gate(AwayRefused::Off));
     }
     let now = agentmux_common::time::now_ms();
-    let grant = verified(who, grant_token, key_point, now).map_err(ViewRefused::Grant)?;
+    let grant = verified(who, grant_token, keys, now).map_err(ViewRefused::Grant)?;
     state.viewer.away_renew(true, live(state, view.pairing_id()), view, &grant, now).map_err(ViewRefused::Gate)
 }
 
@@ -326,8 +326,8 @@ mod tests {
             Self(EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng).unwrap())
         }
 
-        fn point(&self) -> Vec<u8> {
-            self.0.public_key().as_ref().to_vec()
+        fn point(&self) -> [u8; 65] {
+            self.0.public_key().as_ref().try_into().unwrap()
         }
 
         /// A grant for `pairing`, good for two minutes from now.
@@ -356,7 +356,7 @@ mod tests {
         let state = crate::server::tests::test_state();
         let cloud = Cloud::new();
         let id = "p".repeat(32);
-        let at = |n: u32, state: &AppState| open_view_as(state, &cloud.grant(&id, SUB, &jti(n)), &cloud.point(), &who(), "agent");
+        let at = |n: u32, state: &AppState| open_view_as(state, &cloud.grant(&id, SUB, &jti(n)), &[cloud.point()], &who(), "agent");
         // Setting off: refused before the grant is read.
         assert_eq!(at(1, &state).err(), Some(ViewRefused::Gate(AwayRefused::Off)));
         set_allowed(&state, true);
@@ -365,16 +365,27 @@ mod tests {
         state.mstore.away_offer_insert(&id, 1).unwrap();
         // A grant signed by another key, for another account, or a token that is no grant.
         let other = Cloud::new();
-        assert_eq!(open_view_as(&state, &other.grant(&id, SUB, &jti(3)), &cloud.point(), &who(), "agent").err(), Some(ViewRefused::Grant(GrantRefused::Signature)));
-        assert_eq!(open_view_as(&state, &cloud.grant(&id, "someone-else", &jti(4)), &cloud.point(), &who(), "agent").err(), Some(ViewRefused::Grant(GrantRefused::Account)));
-        assert_eq!(open_view_as(&state, "not-a-grant", &cloud.point(), &who(), "agent").err(), Some(ViewRefused::Grant(GrantRefused::Format)));
+        assert_eq!(open_view_as(&state, &other.grant(&id, SUB, &jti(3)), &[cloud.point()], &who(), "agent").err(), Some(ViewRefused::Grant(GrantRefused::Signature)));
+        assert_eq!(open_view_as(&state, &cloud.grant(&id, "someone-else", &jti(4)), &[cloud.point()], &who(), "agent").err(), Some(ViewRefused::Grant(GrantRefused::Account)));
+        assert_eq!(open_view_as(&state, "not-a-grant", &[cloud.point()], &who(), "agent").err(), Some(ViewRefused::Grant(GrantRefused::Format)));
         // A computer with no sign-in refuses everything.
         assert_eq!(
-            open_view_as(&state, &cloud.grant(&id, SUB, &jti(5)), &cloud.point(), &(String::new(), COMPUTER.to_string()), "agent").err(),
+            open_view_as(&state, &cloud.grant(&id, SUB, &jti(5)), &[cloud.point()], &(String::new(), COMPUTER.to_string()), "agent").err(),
             Some(ViewRefused::Grant(GrantRefused::NoIdentity))
         );
         let view = at(6, &state).unwrap();
         assert!(view_allowed(&state, &view));
+    }
+
+    #[test]
+    fn with_no_grant_key_pinned_for_the_cloud_in_use_nothing_is_let_in() {
+        let state = crate::server::tests::test_state();
+        let cloud = Cloud::new();
+        let id = "k".repeat(32);
+        set_allowed(&state, true);
+        state.mstore.away_offer_insert(&id, 1).unwrap();
+        // Nothing is pinned yet in this build: a well-formed grant from any key still gets nowhere.
+        assert_eq!(open_view(&state, &cloud.grant(&id, SUB, &jti(1)), "agent").err(), Some(ViewRefused::Grant(GrantRefused::NoKey)));
     }
 
     #[test]
@@ -384,14 +395,14 @@ mod tests {
         let id = "f".repeat(32);
         set_allowed(&state, true);
         state.mstore.away_offer_insert(&id, 1).unwrap();
-        let view = open_view_as(&state, &cloud.grant(&id, SUB, &jti(1)), &cloud.point(), &who(), "agent").unwrap();
+        let view = open_view_as(&state, &cloud.grant(&id, SUB, &jti(1)), &[cloud.point()], &who(), "agent").unwrap();
         assert!(view_allowed(&state, &view));
         set_allowed(&state, false);
         assert!(!view_allowed(&state, &view));
         assert!(view.token().is_cancelled());
 
         set_allowed(&state, true);
-        let view = open_view_as(&state, &cloud.grant(&id, SUB, &jti(2)), &cloud.point(), &who(), "agent").unwrap();
+        let view = open_view_as(&state, &cloud.grant(&id, SUB, &jti(2)), &[cloud.point()], &who(), "agent").unwrap();
         state.mstore.away_offer_end(&id, 5).unwrap();
         assert!(!view_allowed(&state, &view), "disconnected in the store");
         assert!(view.token().is_cancelled());
@@ -404,14 +415,14 @@ mod tests {
         let id = "r".repeat(32);
         set_allowed(&state, true);
         state.mstore.away_offer_insert(&id, 1).unwrap();
-        let view = open_view_as(&state, &cloud.grant(&id, SUB, &jti(1)), &cloud.point(), &who(), "agent").unwrap();
-        assert!(renew_view_as(&state, &view, &cloud.grant(&id, SUB, &jti(2)), &cloud.point(), &who()).is_ok());
+        let view = open_view_as(&state, &cloud.grant(&id, SUB, &jti(1)), &[cloud.point()], &who(), "agent").unwrap();
+        assert!(renew_view_as(&state, &view, &cloud.grant(&id, SUB, &jti(2)), &[cloud.point()], &who()).is_ok());
         assert_eq!(
-            renew_view_as(&state, &view, &cloud.grant(&id, "someone-else", &jti(3)), &cloud.point(), &who()).err(),
+            renew_view_as(&state, &view, &cloud.grant(&id, "someone-else", &jti(3)), &[cloud.point()], &who()).err(),
             Some(ViewRefused::Grant(GrantRefused::Account))
         );
         set_allowed(&state, false);
-        assert_eq!(renew_view_as(&state, &view, &cloud.grant(&id, SUB, &jti(4)), &cloud.point(), &who()).err(), Some(ViewRefused::Gate(AwayRefused::Off)));
+        assert_eq!(renew_view_as(&state, &view, &cloud.grant(&id, SUB, &jti(4)), &[cloud.point()], &who()).err(), Some(ViewRefused::Gate(AwayRefused::Off)));
         assert!(view.token().is_cancelled(), "no renewal while the setting is off ends the view");
     }
 
@@ -422,7 +433,7 @@ mod tests {
         let id = "q".repeat(32);
         set_allowed(&state, true);
         state.mstore.away_offer_insert(&id, 1).unwrap();
-        let view = open_view_as(&state, &cloud.grant(&id, SUB, &jti(1)), &cloud.point(), &who(), "agent").unwrap();
+        let view = open_view_as(&state, &cloud.grant(&id, SUB, &jti(1)), &[cloud.point()], &who(), "agent").unwrap();
         // The test srv has no cloud sign-in, so the relay call fails: the views must already be over, and the store must say so.
         assert!(revoke(&state, &id).await.is_err());
         assert!(view.token().is_cancelled());
@@ -430,7 +441,7 @@ mod tests {
         // A restart: a new viewer service on the same store. The pairing is refused with a fresh, valid grant.
         let restarted = AppState { viewer: ViewerService::new(None, &state.broker), ..state.clone() };
         assert_eq!(
-            open_view_as(&restarted, &cloud.grant(&id, SUB, &jti(2)), &cloud.point(), &who(), "agent").err(),
+            open_view_as(&restarted, &cloud.grant(&id, SUB, &jti(2)), &[cloud.point()], &who(), "agent").err(),
             Some(ViewRefused::Gate(AwayRefused::NotLive))
         );
     }
@@ -453,7 +464,7 @@ mod tests {
         set_allowed(&state, true);
         let mine = "m".repeat(32);
         state.mstore.away_offer_insert(&mine, 1).unwrap();
-        let view = open_view_as(&state, &cloud.grant(&mine, SUB, &jti(1)), &cloud.point(), &who(), "agent").unwrap();
+        let view = open_view_as(&state, &cloud.grant(&mine, SUB, &jti(1)), &[cloud.point()], &who(), "agent").unwrap();
         let other = "o".repeat(32);
         assert!(revoke(&state, &other).await.unwrap_err().starts_with("NOT_FOUND"));
         assert!(!view.token().is_cancelled());

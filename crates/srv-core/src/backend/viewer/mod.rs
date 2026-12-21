@@ -36,7 +36,7 @@ pub mod terminal;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU16, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use tokio_util::sync::CancellationToken;
@@ -171,6 +171,8 @@ pub struct ViewerService {
     sent_to: parking_lot::Mutex<HashMap<(String, String), i64>>,
     /// The grants AgentMux Away has used lately (see [`away`]).
     away_seen: parking_lot::Mutex<away::SeenGrants>,
+    /// When this viewer service started (unix ms): a grant issued before it is refused (see [`away`]).
+    away_since: AtomicI64,
 }
 
 impl ViewerService {
@@ -203,6 +205,7 @@ impl ViewerService {
             nonces: parking_lot::Mutex::new(signing::NonceLog::default()),
             sent_to: parking_lot::Mutex::new(HashMap::new()),
             away_seen: parking_lot::Mutex::new(away::SeenGrants::default()),
+            away_since: AtomicI64::new(agentmux_common::time::now_ms()),
         })
     }
 
