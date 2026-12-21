@@ -85,6 +85,8 @@ export const PROMPT_CARDS = {
     "pane.service": "allow",
     "pane.service.key-changed": "confirm",
     "jekt.needs-you": "confirm",
+    // A sensitive message waits for the agent's leader first: the person is told, and asked nothing.
+    "jekt.waiting-leader": "notice",
     "ssh.approval": "allow",
     "ssh.approval.secret": "your-turn",
     "agent.question": "question",
