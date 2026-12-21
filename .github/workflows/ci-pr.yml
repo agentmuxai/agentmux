@@ -1985,6 +1985,7 @@ jobs:
         run: node scripts/package-demo.mjs --version 0.0.0 --skip-build --out dist/agentmux-demo-0.0.0.tar.gz
       - name: upload demo tour report
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: landing-demo-tour-report
@@ -2035,7 +2036,7 @@ jobs:
   # evaluateRequiredJobs already treats `failure` as fatal.
   ci-required:
     name: CI required
-    needs: [changes, docs, docs-index, rust, frontend, advisories, cef-windows]
+    needs: [changes, docs, docs-index, rust, frontend, demo, advisories, cef-windows]
     if: always()
     runs-on: ubuntu-latest
     steps:

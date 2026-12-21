@@ -724,7 +724,21 @@ jobs:
           VERSION: ${{ needs.gate.outputs.version }}
         run: node scripts/package-demo.mjs --version "$VERSION" --out "dist/agentmux-demo-${VERSION}.tar.gz"
       - uses: actions/upload-artifact@v4
+        id: upload_landing_demo
+        continue-on-error: true
         with:
+          name: landing-demo
+          path: dist/agentmux-demo-*.tar.gz
+          if-no-files-found: error
+      - name: Wait before retrying the demo artifact upload
+        if: steps.upload_landing_demo.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading the demo artifact
+        uses: actions/upload-artifact@v4
+        if: steps.upload_landing_demo.outcome == 'failure'
+        with:
+          overwrite: true
           name: landing-demo
           path: dist/agentmux-demo-*.tar.gz
           if-no-files-found: error
