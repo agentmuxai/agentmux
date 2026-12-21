@@ -347,10 +347,13 @@ $kanban-narrow: 760px;
 // The stage's dot is beside its name.
 .kanban-column__label {
     @include color-section.label(var(--kanban-stage, var(--border-color)));
-    // Wide heads: one line, ellipsis before the controls (D11). The narrow list restores wrapping below.
+    // Wide heads: one line, ellipsis before the controls (D11). The name gives up room first, down to a
+    // readable minimum (about four characters plus its dot); then the count's extra statistics shrink. The
+    // narrow list restores wrapping below.
     display: block;
     flex: 0 1 auto;
-    min-width: 0;
+    flex-shrink: 1000;
+    min-width: 4em;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

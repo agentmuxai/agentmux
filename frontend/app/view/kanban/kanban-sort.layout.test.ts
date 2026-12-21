@@ -147,9 +147,10 @@ describe.skipIf(!BROWSER)("Kanban section head with the sort button", () => {
             expect(m.overflowEllipsis, `${id}: labels with ellipsis`).toBe(8);
             expect(m.countEllipsis, `${id}: counts with ellipsis`).toBe(8);
             expect(m.truncated, `${id}: truncated labels`).toContain("AwaitingImplementation");
-            expect(m.truncatedCounts, `${id}: truncated Review count`).toContain(REVIEW_COUNT);
+            // Only Review's populated statistics clip; the plain one-digit counts stay whole.
+            expect(m.truncatedCounts, `${id}: truncated counts`).toEqual([REVIEW_COUNT]);
             expect(m.dots, `${id}: stage-colour dots`).toBe(8);
-            expect(m.reviewLabelWidth, `${id}: Review label keeps room`).toBeGreaterThan(15);
+            expect(m.reviewLabelWidth, `${id}: Review label keeps room`).toBeGreaterThanOrEqual(38);
             expect(m.sideways, `${id}: board scrolls sideways`).toBeLessThanOrEqual(1);
         }
         // At 100% the button is the 24px target.
