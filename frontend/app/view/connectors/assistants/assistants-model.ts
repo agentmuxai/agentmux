@@ -20,14 +20,21 @@ const ASSISTANTS_REFRESH_MS = 20_000;
 const ASSISTANTS_WATCH_MS = 3_000;
 
 /** The things a connection can be allowed to do, in the order they are shown, with the words for each. */
-export const ASSISTANT_SCOPES: readonly { id: string; label: () => string; tip: () => string }[] = [
+export const ASSISTANT_SCOPES: readonly { id: string; label: () => string; tip: () => string; only?: readonly string[] }[] = [
     { id: "tasks", label: () => t("connectors.assistants.scope.tasks"), tip: () => t("connectors.assistants.scope.tasks.tip") },
     { id: "tasks:write", label: () => t("connectors.assistants.scope.tasksWrite"), tip: () => t("connectors.assistants.scope.tasksWrite.tip") },
     { id: "memory:own", label: () => t("connectors.assistants.scope.memoryOwn"), tip: () => t("connectors.assistants.scope.memoryOwn.tip") },
     { id: "memory:brief", label: () => t("connectors.assistants.scope.memoryBrief"), tip: () => t("connectors.assistants.scope.memoryBrief.tip") },
     { id: "message:leader", label: () => t("connectors.assistants.scope.messageLeader"), tip: () => t("connectors.assistants.scope.messageLeader.tip") },
     { id: "status", label: () => t("connectors.assistants.scope.status"), tip: () => t("connectors.assistants.scope.status.tip") },
+    // Off until the person switches it on; offered only for the vendors whose terms were checked for it (the same rule AgentMux Cloud applies).
+    { id: "dreams:propose", label: () => t("connectors.assistants.scope.dreams"), tip: () => t("connectors.assistants.scope.dreams.tip"), only: ["claude"] },
 ];
+
+/** The switches a connection of this vendor is offered. */
+export function scopesOfferedTo(vendor: string): typeof ASSISTANT_SCOPES {
+    return ASSISTANT_SCOPES.filter((s) => !s.only || s.only.includes(vendor));
+}
 
 /** The words for a scope id; an id this build does not know is shown as it is. */
 export function scopeLabel(id: string): string {

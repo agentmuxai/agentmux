@@ -17,7 +17,7 @@ import { AssistantActivity, AssistantTally } from "./assistants-activity";
 import { Address, ConnectCard } from "./assistants-connect";
 import {
     ageOf,
-    ASSISTANT_SCOPES,
+    scopesOfferedTo,
     briefStatus,
     clockOf,
     createAssistantsModel,
@@ -39,7 +39,7 @@ function lastOne(row: AssistantRow, id: string): boolean {
 function ScopeSwitches(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
     return (
         <div class="assistants-scopes" role="group" aria-label={t("connectors.assistants.scopes")}>
-            <For each={ASSISTANT_SCOPES}>
+            <For each={scopesOfferedTo(props.row.vendor)}>
                 {(s) => (
                     <Field label={s.label()} description={s.tip()} layout="compact">
                         <Switch
