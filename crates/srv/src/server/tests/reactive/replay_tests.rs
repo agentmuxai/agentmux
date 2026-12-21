@@ -496,8 +496,12 @@ fn other_words_under_the_id_of_a_delivered_message_are_another_message() {
         let mut same = Seen::default();
         let claim = same.reserve(&mut with("the first words"), 1_000).unwrap();
         same.taken_at(&claim, 1_000);
-        assert!(same.reserve(&mut with("other words"), later).is_some_and(|c| c.first && !c.redelivery), "{tier}");
-        assert!(same.reserve(&mut with("the first words"), later).is_some_and(|c| c.redelivery), "{tier}");
+        let other = same.reserve(&mut with("other words"), later).unwrap();
+        assert!(other.first && !other.redelivery, "{tier}");
+        same.taken_at(&other, later);
+        let after = later + WINDOW_SECS + 1;
+        assert!(same.reserve(&mut with("the first words"), after).is_some_and(|c| c.redelivery), "{tier}");
+        assert!(same.reserve(&mut with("other words"), after).is_some_and(|c| c.redelivery), "{tier}");
     }
 }
 
