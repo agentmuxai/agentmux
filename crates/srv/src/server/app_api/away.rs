@@ -348,8 +348,8 @@ mod tests {
         format!("grant-id-number-{n:08}")
     }
 
-    #[test]
-    fn a_browser_is_let_in_only_with_the_setting_on_a_grant_this_computer_verified_and_a_live_pairing() {
+    #[tokio::test]
+    async fn a_browser_is_let_in_only_with_the_setting_on_a_grant_this_computer_verified_and_a_live_pairing() {
         let state = crate::server::tests::test_state();
         let cloud = Cloud::new();
         let id = "p".repeat(32);
@@ -374,8 +374,8 @@ mod tests {
         assert!(view_allowed(&state, &view));
     }
 
-    #[test]
-    fn with_no_grant_key_pinned_for_the_cloud_in_use_nothing_is_let_in() {
+    #[tokio::test]
+    async fn with_no_grant_key_pinned_for_the_cloud_in_use_nothing_is_let_in() {
         let state = crate::server::tests::test_state();
         let cloud = Cloud::new();
         let id = "k".repeat(32);
@@ -385,8 +385,8 @@ mod tests {
         assert_eq!(open_view(&state, &cloud.grant(&id, SUB, &jti(1)), "agent").err(), Some(ViewRefused::Grant(GrantRefused::NoKey)));
     }
 
-    #[test]
-    fn every_frame_asks_the_setting_and_the_store_again() {
+    #[tokio::test]
+    async fn every_frame_asks_the_setting_and_the_store_again() {
         let state = crate::server::tests::test_state();
         let cloud = Cloud::new();
         let id = "f".repeat(32);
@@ -405,8 +405,8 @@ mod tests {
         assert!(view.token().is_cancelled());
     }
 
-    #[test]
-    fn a_renewal_needs_a_verified_fresh_grant_and_the_setting() {
+    #[tokio::test]
+    async fn a_renewal_needs_a_verified_fresh_grant_and_the_setting() {
         let state = crate::server::tests::test_state();
         let cloud = Cloud::new();
         let id = "r".repeat(32);
