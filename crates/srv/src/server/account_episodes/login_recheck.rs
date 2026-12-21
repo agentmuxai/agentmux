@@ -37,7 +37,7 @@ use super::{canonical, AgentState};
 const TRIED_MS: i64 = 6 * 60 * 60 * 1000;
 
 /// The harnesses whose sign-in is a file in the account's folder, read by `probe_oauth_status`.
-const FILE_PROVIDERS: [&str; 4] = ["codex", "grok", "muse", "agy"];
+pub(super) const FILE_PROVIDERS: [&str; 4] = ["codex", "grok", "muse", "agy"];
 
 /// For each pane, the token expiry it was last cleared for and when: the same token is not tried twice
 /// within [`TRIED_MS`].
