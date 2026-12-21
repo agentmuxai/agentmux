@@ -8,9 +8,9 @@
     min-height: 0;
     // The same inset as the Dreams section's content.
     padding-inline: var(--space-3);
-    // Inside the pane zoom, so this width is the width the view lays out at: a 168 px pane at 200% is about
-    // 84 CSS px. A container outside the zoom would still read the pane's own 168 px, and could not tell 200%
-    // from 100%.
+    // Inside the pane zoom, and narrower than the pane. Measured: about 52 CSS px at 168 px and 200%,
+    // about 98 CSS px at 260 px and 200%. A container outside the zoom would still read the pane's own
+    // width, and could not tell 200% from 100%.
     container-type: inline-size;
     container-name: history-manager;
 }
@@ -46,11 +46,10 @@
     }
 }
 
-// 168 px at 200% is about 84 CSS px here, under 7rem. 260 px at 200% is about 130 CSS px, and 168 px at
-// 100% is the pane's own width: neither matches, so those notices stay the size they already fit at.
-// At 84 CSS px the whole word is still wider than the notice (the last letter was clipped at its edge).
-// A step smaller, with less side padding, it fits on one line inside the notice. The word is not broken.
-@container history-manager (max-width: 7rem) {
+// 5rem (80 px) sits between those two widths. The clipped word is the 52 CSS px notice; the 98 CSS px
+// notice already held the ordinary word, so it keeps that size. 168 px at 100% is wider than both.
+// A step smaller, with less side padding, the clipped word fits on one line. The word is not broken.
+@container history-manager (max-width: 5rem) {
     .ui-notice {
         padding-inline: var(--space-0-5);
 
