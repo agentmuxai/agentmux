@@ -1,5 +1,57 @@
 # AgentMux Version History
 
+## 0.60.90 — 2026-12-20
+
+- ci(release): rehearse the real upgrade from the previous release to the signed candidate before a release is published (Linux Headless first; docs/specs/SPEC_PRE_PUBLISH_UPGRADE_REHEARSAL_2026_12_19.md)
+- Factory gates are data: an agent marks a gate passed or failed (a person's gate only with their own quoted words), a new pull request head undoes a mark, and the Factory pane counts a marked gate
+- Factory setup, first part: a board can have a factory record and a ledger of changes, six built-in templates (software, research and reports, docs and content, support and triage, personal knowledge, blank) and a legacy porting preview, and factory.templates, factory.template, factory.create, factory.change, factory.retire, factory.undo, factory.ledger and factory.export make, change, retire, undo and export a factory from a template or an inline plan, refused with reasons when it breaks a rule.
+- Factory operate moves a task when its gates have passed, and a held stage is skipped by a claim.
+- The status bar's backend uptime is the live clock again on every tick (m:ss, h:mm:ss, d:hh:mm:ss), as before the short form
+- test(jekt): Kani proofs and property tests for the trust, tier and stop decision (opt-in CI job)
+- Dreams selection: a harness with no hard tool switch needs a fresh passing runner test before any pass, review mode included
+- Debug observe's state group adds tasks per board, as counts only
+- Headless tray: update line and Restart to update
+- Pollination: a source's pointer note is refreshed when the receiver that holds the handed-over note is renamed
+- A drone's tasks query says who each task is for, its board, the head of its last note and what srv knows of its pull request (merged, released), so a backlog sweep can find a task whose agent quit or whose PR merged
+- Agents and the Factory pane can read a board's line and its bottlenecks: factory.line and factory.bottlenecks, built from the same counts as the Kanban stage counts
+- A test now guards that the status bar's backend uptime clock shows on the browser host (headless and AgentMux Web)
+- ci(release): the pre-publish upgrade rehearsal also covers the Windows Headless package (docs/specs/SPEC_PRE_PUBLISH_UPGRADE_REHEARSAL_2026_12_19.md, slice 2)
+- The Debug attach chip learns of a new or ended attach from a typed event instead of reading every 4 seconds
+- Debug profile: stops and ends the attach when the page's long-frame time rises over its baseline while it runs
+- fix(jekt): ESCALATE now agrees with TRUST: a host signature counts only on the host and channel tiers
+- Docs: Headless tray in the server kinds table
+- A message an agent sends to another agent on the same computer now carries the person's quoted words and the chain it acts on, so the receiver sees QUOTE= and CHAIN= and a sensitive action with a fresh quote is accepted
+- Agents can set up and run a factory through the Factory tool: templates, create, change, retire, undo, ledger and export, recorded as the agent
+- Windows logon task starts Headless with --home
+- Debug observe: the page group lists its big collections (transcript nodes, block caches) by item count
+- Debug profile: not started while the machine is busy, and ended early when it stays busy for 10 s
+- Drone canvas Auto layout: graphs lay out wrapped to the pane from derived positions, with a Manual mode and Tidy up to bake them
+- test(dreams): Kani proofs for the runner privacy floor in dream_select
+- Dreams: a pass walks the proposers of its group, records each one it could not use with the reason, and tries up to three
+- fix(drone): a drone run's message arrives proven (host-verified, naming its drone), at most coord, with no confirm card
+- Debug profile: the fuller call tree (names only) is written to a file in the attach's folder and its path is returned
+- A message that names no sender, or comes from the scheduler, can no longer ask for a person's quote or a sensitive action: it is refused instead of sent as plain words
+- A network message delivered here is remembered for 25 hours, so a copy a sender's own hold or outbox sends again later is dropped and answered as delivered
+- A page left open across a headless upgrade comes back by itself and never stays on Restarting
+- A signed-in headless browser's open WebSocket keeps its session alive across the 12 h idle limit
+- A drone's Message block holds the delivery off the scheduler's stack, so a growing delivery no longer overflows the drone scheduler tests on Windows
+- New Agent panel: the intro is short paragraphs and lists, with the important words in bold
+- Agents set_seat: only the agent itself, its lead, a leader or the super agent may change a seat, and the super seat moves only from its holder
+- Browser close warns when the pane holds the only signed-in session its profile has for a site, and closes it anyway with force: true
+- Agents list and status across machines now say when a machine answered without its facts (partial), per host and on the page
+- Browser pane: the HTTP sign-in card stays inside the pane, and a long address wraps
+- fix(update): a Windows upgrade that fails never waits on a person: the hand-off script shows no message box, starts the version you had, and leaves a record that the update chip and version panel show as a notice with Try again and Dismiss. An upgrade from an older version still runs its own script, so the first upgrade from this version is the first that shows no message box.
+- AgentMux Web: the sign-in window a provider login opens is a waiting page told its URL over a channel, so it no longer stays blank where the browser gives the page no window handle
+- The jump to the last message sits in the composer strip, left of the View eye
+- docs(release skill): read the pre-publish upgrade rehearsal job and its skip variable
+- ci(release): the upgrade rehearsal's case waits fit inside its job's time limit (docs/specs/SPEC_PRE_PUBLISH_UPGRADE_REHEARSAL_2026_12_19.md)
+- One agent selector for every surface that picks agents: Agents list and dream groups share its text, runtime and account matching, and it can now name an agent's state, account and agent group
+- A proven drone message's marker names who made the drone and who saved its newest version
+- Drone canvas Auto: the layout controls sit in a strip above the canvas instead of over the first tile, a one-column drawing fits a narrow pane whole, and the view is framed again when a new layout lands past an edge
+- A Jekt v2 message to a LAN peer that answers it delivered is settled as delivered (probably) and not sent again; a dropped receipt is logged with its reason
+- Factory operate reads the board's factory graph
+- Agents set_seat over LAN: a remote caller's listed role counts only from the LAN entry of its own verified install
+
 ## 0.60.89 — 2026-12-20
 
 - fix(drone): scroll the Drone editor so the trigger and canvas stay reachable, and wrap the kind label in a narrow pane
