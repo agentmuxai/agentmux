@@ -101,7 +101,7 @@ describe("the seeded answers", () => {
         expect(testsCard.state).toBe("claimed");
         expect(testsCard.card.question).toBe("");
         expect(testsCard.card.note).toContain("Stripe");
-        const lines = answerRpc("blockfile:read_range", "seed", { block_id: "b", offset: 0, limit: 20 }, store).data as { lines: string[] };
+        const lines = answerRpc("blockfile:read_range", "seed", { block_id: "demo-agent-endpoint-tests", offset: 0, limit: 20 }, store).data as { lines: string[] };
         expect(lines.lines.join("\n")).toContain("Using Stripe as the test stub");
 
         expect(answerRpc("kanban.act", "seed", { action: "move", id: "demo-task-1", agent: "web-frontend" }, store).notice).toMatch(/Only the cart-total/);
@@ -164,6 +164,26 @@ describe("the seeded answers", () => {
             store
         );
         expect(store.get("layout:demo-layout")?.magnifiednodeid).toBe("");
+        const edgeStore = createStore("seed");
+        answerRpc("layout.applyIntent", "seed", { tab_id: "demo-tab", action_id: "e-1", intent: { type: "insert", node: { id: "n-card", data: { blockId: "demo-welcome" } } }, focused_node_id: "n-card", magnified_node_id: "" }, edgeStore);
+        const edged = answerRpc("layout.applyIntent", "seed", { tab_id: "demo-tab", action_id: "e-2", intent: { type: "movetoedge", nodeId: "n-card", edge: "left" }, focused_node_id: "n-card", magnified_node_id: "" }, edgeStore).data as { applied: boolean };
+        expect(edged.applied).toBe(true);
+        const edgeRoot = edgeStore.get("layout:demo-layout")?.rootnode as { children: Array<{ id: string; children?: unknown[] }> };
+        expect(edgeRoot.children[0].id).toBe("n-card");
+        expect(edgeRoot.children[1].children?.length ?? 0).toBeGreaterThan(0);
+        answerRpc("layout.applyIntent", "seed", { tab_id: "demo-tab", action_id: "e-3", intent: { type: "clear" }, focused_node_id: "demo-welcome", magnified_node_id: "" }, edgeStore);
+        answerRpc("layout.applyIntent", "seed", { tab_id: "demo-tab", action_id: "e-4", intent: { type: "insert", node: { id: "n-first", data: { blockId: "demo-welcome" } } }, focused_node_id: "n-first", magnified_node_id: "" }, edgeStore);
+        answerRpc("layout.applyIntent", "seed", { tab_id: "demo-tab", action_id: "e-5", intent: { type: "insert", node: { id: "n-second", data: { blockId: "demo-welcome" } } }, focused_node_id: "n-second", magnified_node_id: "" }, edgeStore);
+        const grown = edgeStore.get("layout:demo-layout")?.rootnode as { children: Array<{ id: string }> };
+        expect(grown.children.map((c) => c.id)).toEqual(["n-first", "n-second"]);
+    });
+
+    it("shows the pending question only in the endpoint-tests transcript", () => {
+        const store = createStore("seed");
+        const other = answerRpc("blockfile:read_range", "seed", { block_id: "demo-agent-web-frontend", offset: 0, limit: 50 }, store).data as { lines: string[] };
+        expect(other.lines.join("\n")).not.toMatch(/AskUserQuestion/);
+        const tests = answerRpc("blockfile:read_range", "seed", { block_id: "demo-agent-endpoint-tests", offset: 0, limit: 50 }, store).data as { lines: string[] };
+        expect(tests.lines.join("\n")).toMatch(/AskUserQuestion/);
     });
 
     it("does not pick a payment provider from unmatched Kanban answer text", () => {

@@ -12,6 +12,7 @@ import {
     seedAgentLines,
     seedEditorFile,
     seedKanban,
+    seedNeutralAgentLines,
     seedObjects,
     seedStageCounts,
     seededCreatedBlock,
@@ -277,11 +278,16 @@ function answerLayoutIntent(data: Obj, store: DemoStore): { applied: boolean; ve
     let root = (layout.rootnode as Obj | undefined) ?? { id: "demo-root", flexDirection: "row", size: 1, children: [] };
     const newRoot = (node: unknown): Obj => {
         const n = node as Obj;
-        if (!root.children || treeChildren(root).length === 0) root = n;
-        else insertIntoTree(root, undefined, undefined, n);
+        if (!Array.isArray(root.children)) {
+            root = { id: `demo-branch-${String(data.action_id ?? Date.now())}`, flexDirection: "row", size: 1, children: [root, n] };
+        } else if (treeChildren(root).length === 0) {
+            root = { ...root, children: [n] };
+        } else {
+            insertIntoTree(root, undefined, undefined, n);
+        }
         return root;
     };
-    if (type === "insert" || type === "insertatindex" || type === "movetoedge") {
+    if (type === "insert" || type === "insertatindex") {
         const node = intent.node as Obj | undefined;
         if (!node) return { applied: false, version: layout.version as number, error: "missing node" };
         if (type === "insertatindex" && Array.isArray(intent.indexArr)) {
@@ -301,6 +307,21 @@ function answerLayoutIntent(data: Obj, store: DemoStore): { applied: boolean; ve
             root = newRoot(node);
         } else {
             if (!insertIntoTree(root, undefined, undefined, node)) root = newRoot(node);
+        }
+    } else if (type === "movetoedge") {
+        const nodeId = String(intent.nodeId ?? "");
+        const edge = String(intent.edge ?? "right");
+        const found = findInTree(root, nodeId);
+        if (!found.node) return { applied: false, version: layout.version as number, error: "missing node" };
+        if (root.id !== nodeId) {
+            removeFromTree(root, nodeId);
+            const before = edge === "left" || edge === "top";
+            root = {
+                id: `demo-branch-${String(data.action_id ?? Date.now())}`,
+                flexDirection: edge === "left" || edge === "right" ? "row" : "column",
+                size: 1,
+                children: before ? [found.node, root] : [root, found.node],
+            };
         }
     } else if (type === "delete") {
         const nodeId = String(intent.nodeId ?? "");
@@ -388,14 +409,14 @@ function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unkn
         };
     }
     if (command === "blockfile:line_count" || command === "blockfile:read_range") {
-        const lines = seedAgentLines(Date.now(), store?.story);
+        const blockId = typeof data?.block_id === "string" ? data.block_id : DEMO.agentBlock;
+        const lines =
+            blockId === DEMO.agentBlock ? seedAgentLines(Date.now(), store?.story) : seedNeutralAgentLines(Date.now());
         if (command === "blockfile:line_count") {
-            const blockId = typeof data?.block_id === "string" ? data.block_id : DEMO.agentBlock;
             return { data: { count: lines.length, stream: `b:${blockId}`, gen: "demo-gen-1" }, answer: "seed" };
         }
         const offset = typeof data?.offset === "number" ? data.offset : 0;
         const limit = typeof data?.limit === "number" ? data.limit : lines.length;
-        const blockId = typeof data?.block_id === "string" ? data.block_id : DEMO.agentBlock;
         return {
             data: {
                 lines: lines.slice(offset, offset + limit),

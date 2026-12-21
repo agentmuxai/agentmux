@@ -218,6 +218,20 @@ export function seedAgentLines(now = Date.now(), story?: DemoStoryState): string
     return raws.map((raw) => JSON.stringify(raw));
 }
 
+/** A neutral transcript for the other seeded role agents; only endpoint-tests carries the pending question. */
+export function seedNeutralAgentLines(now = Date.now()): string[] {
+    const raws: Obj[] = [
+        {
+            type: "user",
+            message: { role: "user", content: "Can you show the cart total in the header too?" },
+            timestamp: isoAt(now, 60),
+        },
+        { type: "text", content: "I'll keep this lane scoped to the cart-total change and report on the board." },
+        { type: "text", content: "The work is in progress; no decision is waiting on the person in this lane." },
+    ];
+    return raws.map((raw) => JSON.stringify(raw));
+}
+
 /** The invented file the read-only Editor opens during the tour. */
 export function seedEditorFile(): { path: string; content: string } {
     return {
