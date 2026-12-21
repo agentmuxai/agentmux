@@ -102,6 +102,21 @@ describe("AgentMux Away in the host popover", () => {
         expect(screen.queryByTestId("away-code")).not.toBeInTheDocument();
     });
 
+    it("drops a code that comes back after the switch was turned off", async () => {
+        let release: (v: unknown) => void = () => {};
+        rpc.AwayOfferCommand.mockImplementationOnce(() => new Promise((r) => (release = r)));
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        fireEvent.click(await screen.findByTestId("away-pair"));
+        setSettings({});
+        await waitFor(() => expect(screen.queryByTestId("away-pair")).not.toBeInTheDocument());
+        release({ code: "LATE-CODE", expires_at: Date.now() + 120_000 });
+        await Promise.resolve();
+        setSettings({ "away:allow": true });
+        await screen.findByTestId("away-pair");
+        expect(screen.queryByTestId("away-code")).not.toBeInTheDocument();
+    });
+
     it("turning the switch off clears the code and the list at once", async () => {
         rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing("c".repeat(32), 1_700_000_000_000)] }));
         setSettings({ "away:allow": true });

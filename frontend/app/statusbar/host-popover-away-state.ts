@@ -61,7 +61,12 @@ export function createAwayPanel(now: () => number = Date.now) {
         if (tick !== undefined) clearInterval(tick);
         expiry = watch = tick = undefined;
     };
-    onCleanup(stopTimers);
+    // Bumped when AgentMux Away is turned off or the block goes away: an answer that comes after that is dropped.
+    let generation = 0;
+    onCleanup(() => {
+        generation++;
+        stopTimers();
+    });
 
     /** Reads the browsers paired from this computer. A failure is shown; the list stays as it was. */
     const refresh = async (): Promise<void> => {
@@ -84,8 +89,11 @@ export function createAwayPanel(now: () => number = Date.now) {
         if (busy()) return;
         setBusy(true);
         setError(null);
+        const started = generation;
         try {
             const out = await RpcApi.AwayOfferCommand(TabRpcClient);
+            // Turned off, or the panel closed, while the code was being made: nothing is shown and no timer starts.
+            if (started !== generation) return;
             stopTimers();
             setCode({ code: out.code, expiresAt: out.expires_at });
             setLeft(Math.max(0, out.expires_at - now()));
@@ -96,7 +104,7 @@ export function createAwayPanel(now: () => number = Date.now) {
             }, Math.max(0, out.expires_at - now()));
             watch = setInterval(() => void refresh(), WATCH_MS);
         } catch (e) {
-            setError(refusalText(e));
+            if (started === generation) setError(refusalText(e));
         } finally {
             setBusy(false);
         }
@@ -115,6 +123,7 @@ export function createAwayPanel(now: () => number = Date.now) {
 
     /** AgentMux Away was turned off: nothing stays on screen. */
     const reset = () => {
+        generation++;
         clearCode();
         setPairings([]);
         setError(null);
