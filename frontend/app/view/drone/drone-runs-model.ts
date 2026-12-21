@@ -171,8 +171,8 @@ export class DroneRunsModel {
                             this.applyRefreshed(res);
                             this.setError(null);
                         }
-                    } catch (e) {
-                        if (gen === this.filterGen) this.setError(String(e));
+                    } catch {
+                        if (gen === this.filterGen) this.setError(t("drone.runs.loadFailed"));
                     }
                 } while (this.refreshWanted);
             } finally {
@@ -244,8 +244,8 @@ export class DroneRunsModel {
                 this.setRuns([...this.runs(), ...res.runs.filter((r) => !seen.has(r.id))]);
                 this.setHasMore(res.has_more);
                 this.setError(null);
-            } catch (e) {
-                if (gen === this.filterGen) this.setError(String(e));
+            } catch {
+                if (gen === this.filterGen) this.setError(t("drone.runs.loadFailed"));
             }
         });
     }
@@ -332,27 +332,31 @@ export class DroneRunsModel {
     async togglePauseAll(): Promise<void> {
         const paused = this.pausedAll() != null;
         this.setBusyKey("pause-all");
+        // A refusal resolves with ok:false rather than throwing, and the refresh after the action
+        // clears the error on success — so the failure is set only once the refresh has settled.
+        let failure: string | null = null;
         try {
             const res = await RpcApi.JobsActCommand(TabRpcClient, { action: paused ? "resume_all" : "pause_all" });
-            if (!res.ok) this.setError(res.error || t("drone.when.actFailed"));
-        } catch (e) {
-            this.setError(String(e));
-        } finally {
-            this.setBusyKey("");
-            void this.refresh();
+            if (!res.ok) failure = res.error || t("drone.when.actFailed");
+        } catch {
+            failure = t("drone.when.actFailed");
         }
+        this.setBusyKey("");
+        await this.refresh();
+        if (failure) this.setError(failure);
     }
 
     async runNow(triggerId: string): Promise<void> {
         this.setBusyKey(`run:${triggerId}`);
+        let failure: string | null = null;
         try {
             const res = await RpcApi.JobsActCommand(TabRpcClient, { action: "run_now", job_id: triggerId });
-            if (!res.ok) this.setError(res.error || t("drone.when.actFailed"));
-        } catch (e) {
-            this.setError(String(e));
-        } finally {
-            this.setBusyKey("");
-            void this.refresh();
+            if (!res.ok) failure = res.error || t("drone.when.actFailed");
+        } catch {
+            failure = t("drone.when.actFailed");
         }
+        this.setBusyKey("");
+        await this.refresh();
+        if (failure) this.setError(failure);
     }
 }
