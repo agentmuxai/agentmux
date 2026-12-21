@@ -194,6 +194,7 @@ mod host_facts;
 pub(crate) mod desktop;
 pub(crate) mod desktop_group;
 pub(crate) mod viewer;
+pub(crate) mod away;
 mod input_history;
 mod presence;
 pub(crate) mod client_terms;
@@ -265,6 +266,7 @@ pub fn register_app_api_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     connections::register(engine, state);
     crate::server::tmux_mirrors::register(engine, state);
     viewer::register(engine, state);
+    away::register(engine, state);
     input_history::register(engine, state);
     app_update::register(engine, state);
     desktop::register(engine, state);

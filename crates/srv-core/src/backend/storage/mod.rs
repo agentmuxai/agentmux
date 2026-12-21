@@ -116,6 +116,7 @@ pub mod vault_changes;
 pub mod vault_sync;
 pub mod vault_versions;
 pub mod viewer_devices;
+pub mod away_offers;
 pub mod agent_input_history;
 pub mod widget_storage;
 pub mod work_board;

@@ -662,6 +662,10 @@ pub const COMMAND_VIEWER_AGENT_HIDDEN: &str = "viewer.agent-hidden";
 pub const COMMAND_VIEWER_CAN_SEND: &str = "viewer.can-send";
 pub const COMMAND_VIEWER_WATCHING: &str = "viewer.watching";
 pub const COMMAND_VIEWER_STOP_WATCHING: &str = "viewer.stop-watching";
+// AgentMux Away, this computer's side (server/app_api/away.rs): pair a browser, list the paired ones, disconnect one.
+pub const COMMAND_AWAY_OFFER: &str = "away.offer";
+pub const COMMAND_AWAY_PAIRINGS: &str = "away.pairings";
+pub const COMMAND_AWAY_REVOKE: &str = "away.revoke";
 // What the user typed to an agent, kept with it (storage::agent_input_history,
 // SPEC_AGENT_INPUT_HISTORY_2026_10_18.md): the composer's ArrowUp and draft.
 pub const COMMAND_AGENT_INPUT_HISTORY: &str = "agent.input-history";
