@@ -1206,16 +1206,20 @@ fn pane_section_for<'a>(kind: &'a str, section: Option<&'a str>) -> (&'a str, Op
                 None => (None, None),
             };
             if id.is_none() || id == Some("jobs") {
-                return ("drone", Some("jobs"), None);
+                return ("drone", Some("drones"), None);
             }
             match warden_section_pane(id) {
-                None => ("drone", Some("jobs"), None),
+                None => ("drone", Some("drones"), None),
                 Some("vault") => ("vault", None, sub),
                 Some("history") => ("audit", Some("conversations"), None),
                 Some(pane) => (pane, None, None),
             }
         }
         "vault" => ("vault", None, section),
+        "drone" => ("drone", Some(match section {
+            None | Some("jobs") => "drones",
+            Some(section) => section,
+        }), None),
         pane => (pane, section, None),
     }
 }
@@ -1242,14 +1246,18 @@ fn fold_moved_panes(view_type: &mut String, config: &mut Map<String, Value>, met
         let section = meta_str(meta, "warden:section").filter(|s| !s.is_empty());
         if section.is_none() || section == Some("jobs") {
             *view_type = "drone".to_string();
-            config.insert("section".into(), Value::String("jobs".to_string()));
+            config.insert("section".into(), Value::String("drones".to_string()));
         } else if let Some(pane) = section.and_then(|s| warden_section_pane(Some(s))) {
             *view_type = pane.to_string();
         }
     }
-    if view_type == "drone" && !config.contains_key("section") {
-        if let Some(section) = meta_str(meta, "drone:section").filter(|s| matches!(*s, "jobs" | "drones")) {
-            config.insert("section".into(), Value::String(section.to_string()));
+    if view_type == "drone" {
+        if !config.contains_key("section") {
+            if let Some(section) = meta_str(meta, "drone:section").filter(|s| matches!(*s, "jobs" | "drones" | "runs")) {
+                config.insert("section".into(), Value::String(if section == "jobs" { "drones" } else { section }.to_string()));
+            }
+        } else if config.get("section").and_then(Value::as_str) == Some("jobs") {
+            config.insert("section".into(), Value::String("drones".to_string()));
         }
     }
     if view_type == "history" {
