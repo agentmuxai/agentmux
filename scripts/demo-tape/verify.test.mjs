@@ -34,6 +34,8 @@ describe("the demo privacy scan", () => {
         expect(bundleProblems("console.log(1)", "assets/app.js")).toEqual([]);
         expect(bundleProblems("x", "assets/app.js.map").join("\n")).toMatch(/source map shipped/);
         expect(bundleProblems('const p="/home/alice/secret";', "assets/app.js").join("\n")).toMatch(/machine path/);
+        // An upstream licence URL's `/Home/...` is case-sensitive and not a user folder.
+        expect(bundleProblems("https://example.invalid/Home/tablebases-1", "licenses/CREDITS.html")).toEqual([]);
     });
 
     it("scans data files (skipping tests) and a bundle directory, and reads deny lists", () => {
