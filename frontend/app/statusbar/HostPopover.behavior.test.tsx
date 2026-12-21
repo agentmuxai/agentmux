@@ -64,6 +64,8 @@ vi.mock("./LanPeerRow", () => ({
         <ul data-peers={JSON.stringify(props.peers.map((p: any) => p.name))} data-self={props.selfHost} />
     ),
 }));
+// The Away rows have their own tests (host-popover-away.test.tsx); here they add nothing to these snapshots.
+vi.mock("./host-popover-away", () => ({ AwayRows: () => null }));
 vi.mock("./PairDevicePanel", () => ({
     PairDevicePanel: (props: any) => <div data-pair-device="" data-lan={String(props.lanDiscoveryEnabled())} />,
 }));
