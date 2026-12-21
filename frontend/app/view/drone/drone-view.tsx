@@ -566,6 +566,7 @@ const setupAutoLayoutEffects = (s: CanvasState): void => {
     const m = s.m;
     let lastLayoutKey = "";
     let prevStructureKey = "";
+    let prevGeneration = m.layoutGenerationAtom();
     let prevMode = m.layoutModeAtom();
     // The structure a fresh derived layout should fit the view to, once it lands. Keyed by
     // structure (not a consumed flag) so effect ordering cannot lose it: the fit runs when
@@ -585,18 +586,22 @@ const setupAutoLayoutEffects = (s: CanvasState): void => {
             return;
         }
         if (graph.nodes.length === 0 || size.w <= 0) return;
+        const generation = m.layoutGenerationAtom();
         const wrapWidth = size.w;
         const cols = columnsFor(wrapWidth, TILE_W);
-        const key = `${mode}|${cols}|${structureKey}`;
+        const key = `${mode}|${cols}|${generation}|${structureKey}`;
         if (key === lastLayoutKey) return;
         lastLayoutKey = key;
         // Fit once the layout for a new structure (or a fresh switch into Auto) lands:
         // the engine's rows can overshoot the wrap width by its left offset, so without
         // a fit the last tile of each row sits clipped past the edge. A pure resize
         // requantize (same structure, new column count) does not refit — the person's
-        // pan/zoom stands (anchoring proper lands with the live-reflow step).
-        if (structureKey !== prevStructureKey || prevMode !== "auto") fitForStructureKey = structureKey;
+        // pan/zoom stands (anchoring proper lands with the live-reflow step). A new
+        // opening fits like a new structure, even when its ids match the last one.
+        if (structureKey !== prevStructureKey || generation !== prevGeneration || prevMode !== "auto")
+            fitForStructureKey = structureKey;
         prevStructureKey = structureKey;
+        prevGeneration = generation;
         prevMode = mode;
         m.requestAutoLayout(wrapWidth, { width: TILE_W, height: TILE_H });
     });

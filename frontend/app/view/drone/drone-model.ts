@@ -197,6 +197,11 @@ export class DroneViewModel {
     layoutModeAtom: Accessor<DroneLayoutMode> = this._layoutMode[0];
     private _derivedPositions = createSignal<Record<string, LayoutPoint> | null>(null);
     derivedPositionsAtom: Accessor<Record<string, LayoutPoint> | null> = this._derivedPositions[0];
+    // Which opening of a graph this canvas is on: bumped whenever the derived
+    // positions are reset for a newly opened graph, so a reopened graph whose
+    // node/edge ids match the previous one still counts as a new layout subject.
+    private _layoutGeneration = createSignal(0);
+    layoutGenerationAtom: Accessor<number> = this._layoutGeneration[0];
     private layoutRequestSeq = 0;
     // Whether this session's stored positions are not a layout of their own: set when a
     // graph opens in Auto (it stores none), cleared by any bake (which makes the stored
@@ -232,6 +237,7 @@ export class DroneViewModel {
     private clearDerivedPositions(): void {
         this.layoutRequestSeq += 1;
         this._derivedPositions[1](null);
+        this._layoutGeneration[1]((generation) => generation + 1);
     }
 
     /**
