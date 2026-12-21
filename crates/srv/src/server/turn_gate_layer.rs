@@ -51,6 +51,7 @@ pub(crate) fn start(state: &AppState) {
         }),
         Err(_) => tracing::warn!("leader confirm: no runtime to run the 30-minute timer on: a waiting message would not go to the person"),
     }
+    crate::backend::jekt_wait_panel::attach(state.broker.clone());
     let state = state.clone();
     turn_gate_panel::attach(state.broker.clone(), move || mode(&state) != GateMode::Off);
 }

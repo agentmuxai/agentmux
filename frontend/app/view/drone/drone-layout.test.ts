@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 
 import {
     columnsFor,
+    columnsForCanvas,
     columnsWithHysteresis,
     ENGINE_PAD,
     layoutGraph,
@@ -213,6 +214,28 @@ describe("columnsFor and the engine's margin", () => {
         expect(columnsFor(wrapWidthWithinColumns(500, 3, 144), 144)).toBe(3);
         // Inside the band the width passes through untouched.
         expect(wrapWidthWithinColumns(500, 2, 144)).toBe(500);
+    });
+
+    it("raises the column count when a short canvas cannot show the drawing at the minimum zoom", () => {
+        const base = { tileWidth: 144, tileHeight: 76, minZoom: 0.2 };
+        // A 12-chain in a 161x128 canvas (the floor a narrow pane's wrapped trigger strip
+        // leaves): one column is cut in half at zoom 0.2, three rows of four show whole.
+        expect(columnsForCanvas({ ...base, nodeCount: 12, widthCols: 1, canvasWidth: 161, canvasHeight: 128 })).toBe(3);
+        // The same chain in a tall canvas keeps the width-chosen count.
+        expect(columnsForCanvas({ ...base, nodeCount: 12, widthCols: 1, canvasWidth: 161, canvasHeight: 640 })).toBe(1);
+        // Two columns already fit a 163px-tall canvas at the minimum zoom: no raise.
+        expect(columnsForCanvas({ ...base, nodeCount: 12, widthCols: 2, canvasWidth: 373, canvasHeight: 163 })).toBe(2);
+        // At 128px tall they do not: raise to three.
+        expect(columnsForCanvas({ ...base, nodeCount: 12, widthCols: 2, canvasWidth: 373, canvasHeight: 128 })).toBe(3);
+        // A short chain fits one column even in the short canvas.
+        expect(columnsForCanvas({ ...base, nodeCount: 4, widthCols: 1, canvasWidth: 161, canvasHeight: 128 })).toBe(1);
+    });
+
+    it("never raises past what the canvas width fits at the minimum zoom", () => {
+        const base = { tileWidth: 144, tileHeight: 76, minZoom: 0.2 };
+        // 90px wide: three columns (540 flow px) would be 108px at zoom 0.2 — past the
+        // canvas — so the raise stops at two, and the height cut (plus the edge fade) stands.
+        expect(columnsForCanvas({ ...base, nodeCount: 12, widthCols: 1, canvasWidth: 90, canvasHeight: 128 })).toBe(2);
     });
 
     it("still wraps to one column at the top of the one-column band, however tall the chain", async () => {

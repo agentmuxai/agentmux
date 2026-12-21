@@ -41,7 +41,7 @@ fn locate(state: &AppState, entry: &Entry, id: &str) -> Result<String, Answer> {
 
 /// The task, when this connection holds it now. A task that waits for the person's answer is still held, but only a note
 /// may be left on it: the task is not the assistant's to finish, give back or ask about again until it is answered.
-fn held(state: &AppState, entry: &Entry, id: &str, may_wait: bool) -> Result<(String, WorkItem), Answer> {
+pub(super) fn held(state: &AppState, entry: &Entry, id: &str, may_wait: bool) -> Result<(String, WorkItem), Answer> {
     let work_id = locate(state, entry, id)?;
     match state.work_store.work_queue_get(&work_id) {
         Ok(Some(item)) if item.claimed_by == entry.holder() && item.state == work_state::CLAIMED => Ok((work_id, item)),

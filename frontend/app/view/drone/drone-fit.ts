@@ -47,6 +47,18 @@ export function fitViewFor(box: FitBox, canvas: { w: number; h: number }, clamp:
     };
 }
 
+/** Whether `box`, as `view` draws it, extends past the canvas's top or bottom edge (the graph continues there). */
+export function boxBeyondEdges(
+    box: FitBox,
+    view: FitView,
+    canvas: { w: number; h: number },
+): { top: boolean; bottom: boolean } {
+    return {
+        top: box.minY * view.zoom + view.y < 0,
+        bottom: box.maxY * view.zoom + view.y > canvas.h,
+    };
+}
+
 /** Whether any part of `box`, as `view` draws it, lies beyond an edge of the canvas. */
 export function boxOutsideView(box: FitBox, view: FitView, canvas: { w: number; h: number }): boolean {
     const left = box.minX * view.zoom + view.x;

@@ -185,6 +185,37 @@ impl Store {
         Ok(conn.query_row(&sql, params![target.to_lowercase(), msg_id], read).ok())
     }
 
+    /// The messages of the pane `block_id` that were passed to the person at or after `since`, newest first. At most 50.
+    pub fn jekt_waiting_raised_in_block(&self, block_id: &str, since: i64) -> Result<Vec<WaitingRow>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        ready(&conn)?;
+        let sql = format!("SELECT {COLUMNS} FROM db_jekt_waiting WHERE block_id = ?1 AND state = 'raised' AND decided_at >= ?2 ORDER BY decided_at DESC, msg_id LIMIT 50");
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![block_id, since], read)?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// The panes that have a message waiting for a lead, or one passed to the person at or after `since`.
+    pub fn jekt_waiting_open_blocks(&self, since: i64) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        ready(&conn)?;
+        let mut stmt = conn.prepare("SELECT DISTINCT block_id FROM db_jekt_waiting WHERE block_id != '' AND (state = 'waiting' OR (state = 'raised' AND decided_at >= ?1))")?;
+        let blocks = stmt.query_map(params![since], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(blocks)
+    }
+
+    /// Two different messages came under one id for `target`: the row is passed to the person, whatever it was. `true` when it was not
+    /// theirs already. The id is the sender's to choose, so a second message under it must never ride on the first one's answer.
+    pub fn jekt_waiting_collided(&self, target: &str, msg_id: &str, now: i64) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        ready(&conn)?;
+        let changed = conn.execute(
+            "UPDATE db_jekt_waiting SET state = 'raised', decided_by = 'collision', decided_at = ?3 WHERE target = ?1 AND msg_id = ?2 AND state != 'raised'",
+            params![target.to_lowercase(), msg_id, now],
+        )?;
+        Ok(changed == 1)
+    }
+
     /// The person lifted the mark of the pane `block_id` (typed in it, or cleared the mark): every message still waiting there is theirs
     /// now, decided as confirmed by `person`, so the timer and a lead's late answer leave it alone. How many rows.
     pub fn jekt_waiting_released_by_person(&self, block_id: &str, now: i64) -> Result<usize, StoreError> {
@@ -194,6 +225,17 @@ impl Store {
             "UPDATE db_jekt_waiting SET state = 'confirmed', decided_by = 'person', decided_at = ?2 WHERE block_id = ?1 AND state = 'waiting'",
             params![block_id, now],
         )?)
+    }
+
+    /// The messages recorded for the pane `block_id` that its lead has in hand or has answered (not those raised to the person), newest first:
+    /// the person's card is not drawn for them. At most 200.
+    pub fn jekt_waiting_in_block(&self, block_id: &str) -> Result<Vec<WaitingRow>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        ready(&conn)?;
+        let sql = format!("SELECT {COLUMNS} FROM db_jekt_waiting WHERE block_id = ?1 AND state != 'raised' ORDER BY arrived_at DESC, msg_id LIMIT 200");
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![block_id], read)?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     /// Every row for the message id `msg_id`, whoever it waits on and whatever its state.

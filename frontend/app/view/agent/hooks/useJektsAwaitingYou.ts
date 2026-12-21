@@ -15,10 +15,12 @@ import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { DocumentNode, JektMessageNode } from "@/app/agent-model/node-types";
 import { META_AWAITING_CONFIRM } from "@/app/store/agent-status";
 import { getBlockMetaKeyAtom } from "@/app/store/block-atom-cache";
+import { ledByLeader, raisedToPerson } from "@/app/store/jekt-wait-state";
 import { paneRequests, type PaneRequestHandle } from "@/app/store/pane-requests";
 import { JektNeedsYouCard } from "../components/JektNeedsYouCard";
 import { syncAwaitingConfirm } from "./awaiting-user";
 import { dismissalKey, jektsAwaitingYou, WINDOW_STARTED_MS } from "../jekts-awaiting-you";
+import { useJektWaitingForLeader } from "./useJektWaitingForLeader";
 
 /** A pane's card, and the messages it was raised for. */
 const cards = new Map<string, { key: string; handle: PaneRequestHandle }>();
@@ -37,6 +39,8 @@ export interface UseJektsAwaitingYouOptions {
 
 export function useJektsAwaitingYou(opts: UseJektsAwaitingYouOptions): void {
     const { blockId } = opts;
+    // While a message waits for the agent's leader instead, the pane says so and asks nothing of the person.
+    useJektWaitingForLeader(blockId);
     const dismissed = dismissals.get(blockId) ?? new Set<string>();
     dismissals.set(blockId, dismissed);
     jumpers.set(blockId, opts.jumpTo);
@@ -47,7 +51,7 @@ export function useJektsAwaitingYou(opts: UseJektsAwaitingYouOptions): void {
     const waiting = createMemo(
         () => {
             dismissedTick();
-            return jektsAwaitingYou(opts.getDocument(), dismissed, WINDOW_STARTED_MS);
+            return jektsAwaitingYou(opts.getDocument(), dismissed, WINDOW_STARTED_MS, ledByLeader(blockId), raisedToPerson(blockId));
         },
         [],
         { equals: (a, b) => a.length === b.length && a.every((n, i) => n.id === b[i].id) }
@@ -97,7 +101,7 @@ export function useJektsAwaitingYou(opts: UseJektsAwaitingYouOptions): void {
  */
 export function awaitingYou(blockId: string, nodes: readonly DocumentNode[]): JektMessageNode[] {
     dismissedTick();
-    return jektsAwaitingYou(nodes, dismissals.get(blockId) ?? new Set<string>(), WINDOW_STARTED_MS);
+    return jektsAwaitingYou(nodes, dismissals.get(blockId) ?? new Set<string>(), WINDOW_STARTED_MS, ledByLeader(blockId), raisedToPerson(blockId));
 }
 
 /** Dismiss every message waiting in the pane: the card's Dismiss, from the panel. */

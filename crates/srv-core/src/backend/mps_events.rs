@@ -232,6 +232,8 @@ events! {
     PaneConfirm: crate::backend::prompt_events::EVENT_PANE_CONFIRM => crate::backend::prompt_events::PaneConfirmView,
     /// An agent that needs the person (a message AgentMux could not prove reached it) and the calls of it that wait for an answer, and its end (`turn_gate_panel`).
     TurnGate: crate::backend::turn_gate_panel::EVENT_TURN_GATE => crate::backend::turn_gate_panel::TurnGateView,
+    /// What a pane says about the messages in its agent's lead's hands, and its end (`jekt_wait_panel`).
+    JektWaiting: crate::backend::jekt_wait_panel::EVENT_JEKT_WAITING => crate::backend::jekt_wait_panel::JektWaitView,
     /// The agents the person said "Always" to, after a change (`backend::agent_grants`).
     AgentGrants: crate::backend::prompt_events::EVENT_AGENT_GRANTS => crate::backend::prompt_events::GrantsEvent,
     /// Who is one of your people, or what is shared with them, changed (`server::people`).
