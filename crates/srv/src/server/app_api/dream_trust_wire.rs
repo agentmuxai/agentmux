@@ -1,0 +1,96 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! What the trust ladder says about the models of a walked pass (SPEC_DREAMS_ANY_RUNNER §6): which proposer models may apply on
+//! their own, which checker models passed the lab, and what a finished pass adds to a proposer's record. The rules are
+//! `memory::dream_trust`; the counts are kept by `storage::dream_trust_rows`.
+
+use super::dream_run::BEDROCK_PROPOSER;
+use super::dream_walk::Ctx;
+use crate::backend::memory::dream_model::DEFAULT_MODEL;
+use crate::backend::memory::dream_runners::{Kind, RunnerConfig};
+use crate::backend::memory::dream_trust::{Bar, Event, Trust};
+use crate::backend::storage::dreams::verdict;
+use crate::backend::storage::store::Store;
+
+/// The checker model the five-proposal lab measured: it counts as having passed until a result says otherwise.
+const MEASURED_CHECKER: &str = super::dream_run::BEDROCK_CHECKER;
+
+/// The key a model's trust is kept under: (`harness` or `route`, the harness or route, the model).
+pub(crate) type Key = (&'static str, String, String);
+
+pub(crate) fn key_of(cfg: &RunnerConfig) -> Key {
+    match cfg.kind {
+        Kind::Harness => ("harness", cfg.harness.clone(), cfg.model.clone()),
+        Kind::Route => ("route", cfg.route.clone(), cfg.model.clone()),
+    }
+}
+
+/// A model through a route may name a regional profile of the same model (`global.` before the id).
+fn bare(model: &str) -> &str {
+    model.trim().strip_prefix("global.").unwrap_or(model.trim())
+}
+
+/// The state a model starts in when it has no row: the two models the lab measured start trusted, every other one new.
+fn shipped((kind, runner, model): (&str, &str, &str)) -> Trust {
+    let measured = (kind == "harness" && runner == "claude" && model == DEFAULT_MODEL) || (kind == "route" && runner == "bedrock" && bare(model) == BEDROCK_PROPOSER);
+    if measured {
+        Trust::trusted()
+    } else {
+        Trust::new()
+    }
+}
+
+/// A proposer model's trust as kept, or its shipped starting state.
+pub(crate) fn trust_of(store: &Store, key: &Key) -> Trust {
+    let (kind, runner, model) = (key.0, key.1.as_str(), key.2.as_str());
+    match store.dream_trust_get(kind, runner, model) {
+        Ok(Some(row)) => row.trust,
+        Ok(None) => shipped((kind, runner, model)),
+        // A row that cannot be read is no reason to trust a model: it waits for a person.
+        Err(e) => {
+            tracing::warn!("dream trust: {kind} {runner} {model}: {e}");
+            Trust::new()
+        }
+    }
+}
+
+/// Whether a checker model passed the five-proposal lab: the kept result, else whether it is the model the lab measured.
+pub(crate) fn checker_lab(store: &Store, route: &str, model: &str) -> bool {
+    match store.dream_checker_lab_get(route, model) {
+        Ok(Some(passed)) => passed,
+        Ok(None) => route == "bedrock" && bare(model) == MEASURED_CHECKER,
+        Err(e) => {
+            tracing::warn!("dream trust: checker lab {route} {model}: {e}");
+            false
+        }
+    }
+}
+
+/// What the checks of a finished pass say of the model that proposed it: `None` when nothing was checked (no verdicts, so no
+/// agreement to count).
+pub(crate) fn event_of(store: &Store, dream_id: &str) -> Option<Event> {
+    let checks = store.dream_checks(dream_id).ok().filter(|c| !c.is_empty())?;
+    let ops = store.dream_ops(dream_id).ok()?.len();
+    let agreed = checks.iter().filter(|c| c.outcome == verdict::APPROVED).count();
+    // An operation the checker agreed that a rule then refused (an index entry removed, a file emptied).
+    let refused = checks.iter().filter(|c| c.outcome == verdict::REFUSED && c.by == verdict::BY_RULE).count();
+    Some(Event::Pass { ops: u32::try_from(ops).unwrap_or(u32::MAX), agreed: u32::try_from(agreed).unwrap_or(u32::MAX), refused: u32::try_from(refused).unwrap_or(u32::MAX) })
+}
+
+/// Add a finished walked pass to the record of the proposer model that answered, when it was checked.
+pub(crate) fn record_pass(state: &super::AppState, ctx: &Ctx, now_ms: i64) {
+    let (Some(cfg), Some(event)) = (ctx.answered_config(), event_of(&state.id_store, &ctx.dream_id())) else { return };
+    let key = key_of(&cfg);
+    // A route model needs no runner test; a harness runner's test is not kept yet, so a harness model is not trusted by passes alone.
+    let test_ok = cfg.kind == Kind::Route;
+    let start = shipped((key.0, key.1.as_str(), key.2.as_str()));
+    let changed = state.id_store.dream_trust_update((key.0, key.1.as_str(), key.2.as_str()), start, now_ms, |t| t.apply(event, test_ok, &Bar::default()));
+    if let Err(e) = changed {
+        tracing::warn!(dream = %ctx.dream_id(), "dream trust: {e}");
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/dream_trust_wire_tests.rs"]
+mod tests;

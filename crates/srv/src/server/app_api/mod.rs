@@ -139,6 +139,7 @@ pub(crate) mod dream_run;
 pub(crate) mod dream_route_test;
 pub(crate) mod dream_run_record;
 pub(crate) mod dream_scope;
+pub(crate) mod dream_trust_wire;
 pub(crate) mod dream_walk;
 pub(crate) mod dream_triggers;
 pub(crate) mod person_activity;

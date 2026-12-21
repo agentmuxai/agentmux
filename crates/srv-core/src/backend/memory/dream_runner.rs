@@ -131,8 +131,18 @@ pub struct Checker<G> {
     /// is refused. `false` (review first): the verdicts are recorded and the dream waits `ready` for a person; a checker
     /// that cannot be read leaves the operations `unchecked`.
     pub autonomous: bool,
+    /// Set once the proposer has answered: `false` means that model has not earned autonomy, so the pass is checked and waits for
+    /// a person whatever `autonomous` says. `None`: the caller knew before the call.
+    pub proposer_trusted: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Makes the checker's call: the prompt in, the answer out.
     pub call: G,
+}
+
+impl<G> Checker<G> {
+    /// Whether a pass that passes its checks is applied on its own.
+    fn autonomous(&self) -> bool {
+        self.autonomous && self.proposer_trusted.as_ref().is_none_or(|t| t.load(std::sync::atomic::Ordering::Relaxed))
+    }
 }
 
 /// The type of "no checker", for a pass that has none.
@@ -480,7 +490,7 @@ where
         return Err(format!("dream {id} was not running when its proposal was recorded"));
     }
     if all.is_empty() {
-        if checker.autonomous {
+        if checker.autonomous() {
             move_from_checking(store, id, state::APPLIED, "", now_ms)?;
             return Ok(End::Nothing { dropped });
         }
@@ -493,7 +503,7 @@ where
     // it for that person, who is who applies it.
     let mut checks: Vec<OpCheck> = flagged
         .iter()
-        .map(|r| if checker.autonomous { OpCheck::refused(&r.op_id, verdict::BY_FLAG, &r.why, "[]", "") } else { OpCheck::unchecked(&r.op_id, &r.why) })
+        .map(|r| if checker.autonomous() { OpCheck::refused(&r.op_id, verdict::BY_FLAG, &r.why, "[]", "") } else { OpCheck::unchecked(&r.op_id, &r.why) })
         .collect();
     let mut approved = 0;
     // `Some(why)`: the checker could not be read, so none of the clean operations was checked.
@@ -532,7 +542,7 @@ where
     }
     if let Some(why) = &unreadable {
         for o in &clean {
-            checks.push(if checker.autonomous { OpCheck::refused(&o.id, verdict::BY_CHECKER, why, "[]", &checker.model) } else { OpCheck::unchecked(&o.id, why) });
+            checks.push(if checker.autonomous() { OpCheck::refused(&o.id, verdict::BY_CHECKER, why, "[]", &checker.model) } else { OpCheck::unchecked(&o.id, why) });
         }
     }
     // The record keeps the operations in the order they were proposed.
@@ -540,7 +550,7 @@ where
     store.dream_checks_insert(id, &checks).map_err(|e| e.to_string())?;
 
     let refused = all.len() - approved;
-    if !checker.autonomous {
+    if !checker.autonomous() {
         move_from_checking(store, id, state::READY, "", now_ms)?;
         return Ok(End::Ready { ops: all.len(), dropped });
     }

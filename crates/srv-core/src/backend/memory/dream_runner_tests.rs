@@ -361,7 +361,7 @@ fn said(text: String) -> ModelAnswer {
 }
 
 fn second<G>(autonomous: bool, call: G) -> Checker<G> {
-    Checker { proposer_family: "anthropic".into(), checker_family: "openai".into(), model: "gpt-oss".into(), autonomous, call }
+    Checker { proposer_family: "anthropic".into(), checker_family: "openai".into(), model: "gpt-oss".into(), autonomous, proposer_trusted: None, call }
 }
 
 fn two_ops() -> serde_json::Value {
@@ -960,4 +960,16 @@ mod routing {
         run(&s, &p, NOW, |_| async { Ok(said(QUOTE)) }).await.unwrap();
         assert!(s.dream_get("d1-global").unwrap().is_none());
     }
+}
+
+#[test]
+fn a_proposer_that_has_not_earned_autonomy_leaves_an_autonomous_pass_for_a_person() {
+    use std::sync::{atomic::AtomicBool, Arc};
+    let trusted = Arc::new(AtomicBool::new(false));
+    let c = Checker { proposer_trusted: Some(trusted.clone()), ..second(true, |_: String| async { Ok(said("[]".into())) }) };
+    assert!(!c.autonomous(), "an autonomous mode is not enough for a model that is not trusted");
+    trusted.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(c.autonomous());
+    let plain = second(true, |_: String| async { Ok(said("[]".into())) });
+    assert!(plain.autonomous(), "a pass whose caller knew before the call is as it was");
 }

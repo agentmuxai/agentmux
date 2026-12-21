@@ -103,3 +103,37 @@ fn the_runner_row_says_where_a_model_stands() {
     assert_eq!(t.label(&bar), "demoted: a person reverted an operation it proposed (1 of 5 passes since)");
     assert_eq!(Trust::trusted().label(&bar), "trusted");
 }
+
+#[test]
+fn the_lifetime_counts_do_not_overflow_where_a_u32_would() {
+    // 50 million operations is past where `agreed * 100` wraps a u32 (about 42.9 million).
+    let bar = Bar::default();
+    let mut t = Trust::new();
+    for _ in 0..bar.passes {
+        t.apply(Event::Pass { ops: 10_000_000, agreed: 10_000_000, refused: 0 }, true, &bar);
+    }
+    assert_eq!((t.state, t.ops, t.agreed), (State::Trusted, 50_000_000, 50_000_000));
+}
+
+#[test]
+fn the_demoted_label_never_shows_more_passes_than_the_bar() {
+    let bar = Bar::default();
+    let mut t = Trust::trusted();
+    t.apply(Event::Reverted, true, &bar);
+    for _ in 0..9 {
+        t.apply(Event::Pass { ops: 1, agreed: 1, refused: 0 }, false, &bar);
+    }
+    assert_eq!(t.state, State::Demoted, "the runner test never passed, so it is not trusted again");
+    assert!(t.label(&bar).ends_with("(5 of 5 passes since)"), "{}", t.label(&bar));
+}
+
+#[test]
+fn a_state_and_a_demotion_read_back_from_the_word_a_row_keeps() {
+    for s in [State::New, State::Review, State::Trusted, State::Demoted] {
+        assert_eq!(State::parse(s.as_str()), Some(s));
+    }
+    for d in [Demotion::Reverted, Demotion::InvariantRefused, Demotion::PoorAgreement] {
+        assert_eq!(Demotion::parse(d.code()), Some(d));
+    }
+    assert_eq!((State::parse("x"), Demotion::parse("")), (None, None));
+}
