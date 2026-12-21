@@ -8,6 +8,11 @@
     min-height: 0;
     // The same inset as the Dreams section's content.
     padding-inline: var(--space-3);
+    // Inside the pane zoom, so this width is the width the view lays out at: a 168 px pane at 200% is about
+    // 84 CSS px. A container outside the zoom would still read the pane's own 168 px, and could not tell 200%
+    // from 100%.
+    container-type: inline-size;
+    container-name: history-manager;
 }
 
 .history-manager--embedded {
@@ -38,6 +43,20 @@
         flex: 1 1 12em;
         max-width: 100%;
         min-width: 0;
+    }
+}
+
+// 168 px at 200% is about 84 CSS px here, under 7rem. 260 px at 200% is about 130 CSS px, and 168 px at
+// 100% is the pane's own width: neither matches, so those notices stay the size they already fit at.
+// At 84 CSS px the whole word is still wider than the notice (the last letter was clipped at its edge).
+// A step smaller, with less side padding, it fits on one line inside the notice. The word is not broken.
+@container history-manager (max-width: 7rem) {
+    .ui-notice {
+        padding-inline: var(--space-0-5);
+
+        .prompt-frame__label {
+            font-size: var(--text-3xs);
+        }
     }
 }
 
