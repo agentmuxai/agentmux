@@ -422,9 +422,10 @@ mod tests {
         }
         assert_eq!(w.state.viewer.open_feeds(), 1);
         // And what the agent says next.
-        append(&w.state, &w.state.reactive_handler.get_agent(&w.agent).unwrap().block_id, &serde_json::json!({ "type": "assistant", "n": 7 }).to_string());
+        append(&w.state, &w.state.reactive_handler.get_agent(&w.agent).unwrap().block_id, &serde_json::json!({ "type": "assistant", "note": "seventh line said" }).to_string());
         let mut next = String::new();
-        while !next.contains("\"n\":7") {
+        // The feed carries each line as a JSON string, so its quotes arrive escaped: look for words, not for a quoted key.
+        while !next.contains("seventh line said") {
             next.push_str(run.hear().await["sse"].as_str().unwrap());
         }
         run.say(serde_json::json!({ "t": "bye" })).await;
