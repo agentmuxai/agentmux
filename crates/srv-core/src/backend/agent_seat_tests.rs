@@ -388,7 +388,8 @@ fn a_lead_relation_tells_the_primary_lead_from_a_further_one() {
 #[test]
 fn no_direct_reads_of_a_seats_lead() {
     // The files that handle the seat itself (validate, plan, write, show), and the ones whose `.lead` is another struct's field.
-    const OWN: [&str; 5] = ["backend/agent_seat.rs", "agent_handlers/seat.rs", "app_api/agent_seats.rs", "agent_spawn/import.rs", "quiet_remote.rs"];
+    const OWN: [&str; 6] =
+        ["backend/agent_seat.rs", "agent_handlers/seat.rs", "app_api/agent_seats.rs", "agent_spawn/import.rs", "quiet_remote.rs", "storage/jekt_waiting.rs"];
     fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         for entry in entries.flatten() {

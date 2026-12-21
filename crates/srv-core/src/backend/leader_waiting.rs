@@ -254,9 +254,8 @@ pub struct Live<'a>(pub &'a Store);
 impl Env for Live<'_> {
     fn lead_of(&self, target: &str) -> Option<Lead> {
         let store = self.0;
-        let seat_lead = crate::backend::agent_seat::effective_seat_by_id(store, target)
-            .and_then(|seat| seat.lead)
-            .filter(|lead| !crate::backend::agent_seat::is_remote_lead(lead));
+        // Verifying, dismissing or raising what an unproven sender sent is a lead's approval: the primary lead's, not a further lead's.
+        let seat_lead = crate::backend::agent_seat::primary_lead_of(store, target).filter(|lead| !crate::backend::agent_seat::is_remote_lead(lead));
         let find = |id: &str| store.agent_def_get(id).ok().flatten().map(|d| Lead { id: d.id, name: d.name, slug: d.slug });
         let lead = seat_lead.as_deref().and_then(find).or_else(|| {
             let slug = fallback_slug(&store.agent_def_get(target).ok().flatten()?.slug);
