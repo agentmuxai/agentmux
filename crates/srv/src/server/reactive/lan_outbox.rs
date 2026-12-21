@@ -65,9 +65,36 @@ fn end_if_refused(sent: &InjectionRequest, outcome: &ForwardOutcome) {
     }
 }
 
-/// What came of the first attempt of `sent`: it is ended when refused. True when the peer gave no answer.
+/// Whether a peer's answer to an attempt says it delivered the message to its agent: `success`, not held, and for the answer to a
+/// copy (it already had the message) only when it says `delivered`. A refusal, a held message, a receipt and an unsure copy answer
+/// say nothing of the kind.
+fn answered_as_delivered(body: &serde_json::Value) -> bool {
+    let said = |key: &str| body.get(key).and_then(|v| v.as_bool());
+    said("success") == Some(true)
+        && said("held") != Some(true)
+        && said("receipt") != Some(true)
+        && match body.get("copy_answer").and_then(|v| v.as_str()) {
+            None => said("copy") != Some(true),
+            Some(answer) => answer == "delivered",
+        }
+}
+
+/// An attempt of `sent` that its peer answered as delivered settles the message as `delivered (probably)`: the peer that has the
+/// agent said so itself, and a receipt, which a peer may never get back to this machine, would only say it again. Nothing is sent
+/// again after it. A receipt that comes still counts, and a verdict one gave is never replaced.
+fn settle_if_answered_delivered(sent: &InjectionRequest, outcome: &ForwardOutcome) {
+    let (ForwardOutcome::Delivered(body), Some(msg)) = (outcome, sent.request_id.as_deref()) else { return };
+    if answered_as_delivered(body) && crate::backend::jekt_receipts::delivered_here(msg, now_unix_secs()) {
+        tracing::info!(msg, "a Jekt v2 message was answered as delivered by its peer: settled without a receipt");
+        jekt_outbox::changed(msg, now_unix_secs());
+    }
+}
+
+/// What came of the first attempt of `sent`: it is ended when refused, and settled when answered as delivered. True when the peer
+/// gave no answer.
 pub(super) fn first_attempt_ended_or_silent(sent: &InjectionRequest, outcome: &ForwardOutcome) -> bool {
     end_if_refused(sent, outcome);
+    settle_if_answered_delivered(sent, outcome);
     matches!(outcome, ForwardOutcome::NoAnswer)
 }
 
@@ -99,6 +126,7 @@ async fn send_again(state: &AppState, row: &Row, now: i64) {
         match &outcome {
             ForwardOutcome::Stale | ForwardOutcome::NoAnswer => state.lan_discovery.evict_agent(&req.target_agent),
             ForwardOutcome::Refused(_) => end_if_refused(&signed, &outcome),
+            ForwardOutcome::Delivered(_) => settle_if_answered_delivered(&signed, &outcome),
             _ => {}
         }
         unpaired = None;
@@ -145,6 +173,58 @@ mod tests {
         assert_eq!((body["refused_reason"].as_str(), body["request_id"].as_str(), body["success"].as_bool()), (Some("outbox_full"), Some("outbox-full-1"), Some(false)));
         end_if_refused(&req, &ForwardOutcome::Refused(body)); // no row and no ledger entry: nothing to settle
         assert!(jekt_receipts::state_of("outbox-full-1").is_none());
+    }
+
+    #[test]
+    fn a_peers_own_delivered_answer_settles_the_message_as_probably_delivered() {
+        for (msg, body) in [
+            ("answer-ok-1", serde_json::json!({ "success": true, "request_id": "answer-ok-1" })),
+            ("answer-copy-1", serde_json::json!({ "success": true, "copy": true, "copy_answer": "delivered" })),
+        ] {
+            let req = sent(msg);
+            settle_if_answered_delivered(&req, &ForwardOutcome::Delivered(body.clone()));
+            let kept = jekt_receipts::state_of(msg).unwrap();
+            assert_eq!((kept.state, kept.probably), (jekt_receipts::State::Delivered, true), "{body}");
+            assert!(jekt_receipts::schedule_of(msg).is_some_and(|s| s.terminal), "{body}: it is not sent again");
+        }
+    }
+
+    #[test]
+    fn a_held_a_refused_or_an_unsure_answer_settles_nothing() {
+        let bodies = [
+            serde_json::json!({ "success": false, "held": true }),
+            serde_json::json!({ "success": true, "held": true }),
+            serde_json::json!({ "success": true, "copy": true, "copy_answer": "refused" }),
+            serde_json::json!({ "success": true, "copy": true, "copy_answer": "accepted" }),
+            serde_json::json!({ "success": true, "copy": true, "copy_answer": "answered before" }),
+            serde_json::json!({ "success": true, "copy": true, "copy_answer": "in progress" }),
+            serde_json::json!({ "success": true, "copy": true }),
+            serde_json::json!({ "success": true, "receipt": true }),
+            serde_json::json!({ "success": false, "error": "no" }),
+            serde_json::json!({}),
+        ];
+        for (i, body) in bodies.iter().enumerate() {
+            assert!(!answered_as_delivered(body), "{body}");
+            let msg = format!("answer-none-{i}");
+            let req = sent(&msg);
+            settle_if_answered_delivered(&req, &ForwardOutcome::Delivered(body.clone()));
+            assert!(jekt_receipts::state_of(&msg).is_none(), "{body}");
+        }
+        let req = sent("answer-silent-1");
+        for outcome in [ForwardOutcome::NoAnswer, ForwardOutcome::Stale, ForwardOutcome::Inconclusive, ForwardOutcome::Refused(serde_json::json!({ "success": true }))] {
+            settle_if_answered_delivered(&req, &outcome);
+        }
+        assert!(jekt_receipts::state_of("answer-silent-1").is_none(), "only an answer that says delivered counts");
+    }
+
+    #[test]
+    fn an_answer_never_replaces_a_verdict_a_receipt_gave_and_never_settles_another_machines_message() {
+        let _ = sent("answer-refused-1");
+        jekt_receipts::refused_here("answer-refused-1", Some("jekt_v2_not_permitted"), 1_790_000_050);
+        assert!(!jekt_receipts::delivered_here("answer-refused-1", 1_790_000_100), "refused stays refused");
+        assert_eq!(jekt_receipts::state_of("answer-refused-1").unwrap().state, jekt_receipts::State::Refused);
+        assert!(!jekt_receipts::delivered_here("never-sent-1", 1_790_000_100), "a message this machine did not send is left alone");
+        assert!(jekt_receipts::state_of("never-sent-1").is_none());
     }
 
     #[test]
