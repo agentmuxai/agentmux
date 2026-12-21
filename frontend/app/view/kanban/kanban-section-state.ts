@@ -25,13 +25,14 @@ import {
     reviewLimitOf,
     untrackedAgents,
 } from "./kanban-columns";
+import { parseSort, sameSortStore, withSort, type SortChoice, type SortStore } from "./kanban-sort";
 import { parseCollapsedStages, stagesOfBoard, toggleCollapsedStage, type KanbanStage } from "./kanban-stages";
 import { sameStages } from "./kanban-stages-draft";
 import { boardSlugOf, defaultSlugOf, infoOf, needsByBoard, resolveBoard, taskForOpenRequestAnywhere, tasksOnLiveBoards } from "./kanban-boards";
 import { KanbanModel } from "./kanban-model";
 import type { KanbanSectionProps } from "./kanban-props";
 import { reportsTo, seatOf, taskReportsTo, useSeatIndex } from "./kanban-seats";
-import type { KanbanStageCounts, KanbanTask } from "./kanban-types";
+import type { KanbanBoard, KanbanStageCounts, KanbanTask } from "./kanban-types";
 
 /** What the Kanban pane passes (kanban-props.ts); all but `visible` are optional, so the board also mounts alone. */
 export type SectionProps = Pick<KanbanSectionProps, "visible"> & Partial<Omit<KanbanSectionProps, "visible">>;
@@ -117,6 +118,33 @@ function useCollapsedColumns(
         props.onCollapsed(next);
     };
     return { collapsed, toggleColumn };
+}
+
+/**
+ * A section's sort choice (`kanban:sort`; SPEC_KANBAN_SECTION_SORT_2026_12_20.md D9): the pane's, or this
+ * section's own when it mounts alone. A choice shows at once and holds until the pane's meta says the same
+ * (or a few seconds pass), as the collapsed columns do. Entries of other boards and stages are kept.
+ */
+function useSorts(props: SectionProps, board: () => string) {
+    const [own, setOwn] = createSignal<SortStore>({});
+    const [pending, setPending] = createSignal<SortStore | null>(null);
+    const stored = () => pending() ?? (props.onSort ? (props.sorts ?? {}) : own());
+    const stageSorts = createMemo(() => parseSort(stored(), board()));
+    createEffect(() => {
+        const mine = pending();
+        if (mine && sameSortStore(props.sorts, mine)) setPending(null);
+    });
+    let timer: number | undefined;
+    onCleanup(() => window.clearTimeout(timer));
+    const setSort = (stageId: string, choice: SortChoice | null) => {
+        const next = withSort(stored(), board(), stageId, choice);
+        if (!props.onSort) return setOwn(next);
+        setPending(next);
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => setPending(null), 3000);
+        props.onSort(next);
+    };
+    return { stageSorts, setSort };
 }
 
 /** The lanes folded to their head, by repository. */
@@ -236,6 +264,7 @@ export function createKanbanSection(props: SectionProps) {
     const defaultSlug = () => defaultSlugOf(model.everything());
     const selectedSlug = () => resolveBoard(boards(), wanted(), defaultSlug());
     const selectedInfo = () => infoOf(boards(), selectedSlug());
+    const { stageSorts, setSort } = useSorts(props, selectedSlug);
     const stageCounts = useStageCounts(model, selectedSlug, () => props.visible);
     const episodes = useAccountEpisodes();
     const needsOn = createMemo(() => needsByBoard(model.everything(), episodes()));
@@ -252,9 +281,7 @@ export function createKanbanSection(props: SectionProps) {
                 taskReportsTo(seats(), t, lead())
         )
     );
-    const openTask = () => (board()?.tasks ?? []).find((t) => t.id === openId()) ?? null;
-    const holding = (agent: string) =>
-        (board()?.tasks ?? []).find((t) => (t.state === "claimed" || t.state === "blocked") && t.claimed_by === agent);
+    const { openTask, holding } = boardLookups(board, openId);
     const untracked = createMemo(() =>
         showUntracked()
             ? untrackedAgents(agents(), board()?.tasks ?? []).filter((a) =>
@@ -274,10 +301,18 @@ export function createKanbanSection(props: SectionProps) {
         model, bindContainer, narrow, now,
         query, setQuery, repo, setRepo, waits, setWaits, lead, setLead, showUntracked, setShowUntracked,
         boards, defaultSlug, selectedSlug, selectedInfo, selectBoard: select, needsOn, readOnly, managing, setManaging,
-        stages, adding, setAdding, setOpenId, lanes, setLanes, collapsed, toggleColumn, folded, fold, reviewLimit, stageCounts,
+        stages, adding, setAdding, setOpenId, lanes, setLanes, collapsed, toggleColumn, stageSorts, setSort, folded, fold, reviewLimit, stageCounts,
         board, agents, repos, tasks, openTask, holding, untracked, laneList, reviewTotal, open, openAgent,
         linked, setLinked,
     };
+}
+
+/** A board's open task, and the lookup of the task an agent is busy on (claimed or blocked). */
+function boardLookups(board: () => KanbanBoard | null, openId: () => string | null) {
+    const openTask = () => (board()?.tasks ?? []).find((t) => t.id === openId()) ?? null;
+    const holding = (agent: string) =>
+        (board()?.tasks ?? []).find((t) => (t.state === "claimed" || t.state === "blocked") && t.claimed_by === agent);
+    return { openTask, holding };
 }
 
 /** The counted strip's numbers, from srv's short counts answer. Refetched when the followed board

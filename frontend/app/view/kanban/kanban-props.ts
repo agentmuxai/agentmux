@@ -5,6 +5,8 @@
 // (`.kanban-pane`: a flex column with a definite width and height) and measures its own width, so the
 // pane needs no knowledge of it.
 
+import type { SortStore } from "./kanban-sort";
+
 export interface KanbanSectionProps {
     /** The pane is shown: pauses polling when false. */
     visible: boolean;
@@ -21,6 +23,9 @@ export interface KanbanSectionProps {
     /** Pane meta `kanban:collapsed`: the columns folded to a strip, by id. */
     collapsed: string[];
     onCollapsed(ids: string[]): void;
+    /** Pane meta `kanban:sort`: per board, per stage, `<key>:<asc|desc>` (kanban-sort.ts). */
+    sorts?: SortStore;
+    onSort?(sorts: SortStore): void;
     /** Pane meta `kanban:focus-stage`: a stage source to show alone, once (cleared when applied). */
     focusStage?: string | null;
     onFocusStageApplied?(): void;
