@@ -51,6 +51,9 @@ pub(crate) struct Ctx {
     /// What earlier proposer attempts that failed after being billed cost, kept until the pass's result is recorded, which writes the
     /// totals over whatever was added before it: (input tokens, output tokens, cost).
     held: Mutex<Vec<(i64, i64, Option<f64>)>>,
+    /// The task each assistant runner of the group made for this pass on its own connection's board, by connection id, once it
+    /// has: later rounds of the pass use the same one.
+    assistant: tokio::sync::Mutex<HashMap<String, String>>,
     extra: HashMap<String, Value>,
     dream_id: String,
     agent_id: String,
@@ -132,6 +135,7 @@ pub(crate) fn context(state: &AppState, settings: &Settings, dream: &Dream, extr
         answered: Mutex::new(None),
         trusted: Arc::new(AtomicBool::new(false)),
         held: Mutex::new(Vec::new()),
+        assistant: tokio::sync::Mutex::new(HashMap::new()),
         extra: extra.clone(),
         dream_id: dream.id.clone(),
         agent_id: dream.agent_id.clone(),
@@ -184,6 +188,21 @@ pub(crate) fn runner_of(extra: &HashMap<String, Value>, cfg: &RunnerConfig, capp
                 capped,
             }
         }
+        // What it is shown goes to the vendor of the assistant (Claude): its level is that vendor's, and it has no tools, only the text.
+        Kind::Assistant => Runner {
+            id: cfg.id.clone(),
+            maker: harness_maker("claude").to_string(),
+            deepseek: false,
+            level: privacy_of(extra, Subject::Provider("claude")),
+            never_failover: false,
+            own_account: false,
+            test_fresh: None,
+            hard_tool_switch: true,
+            lab_passed: None,
+            quota: Quota::Unknown,
+            spend_down: cfg.spend_down,
+            capped,
+        },
         Kind::Harness => Runner {
             id: cfg.id.clone(),
             maker: harness_maker(&cfg.harness).to_string(),
@@ -224,6 +243,7 @@ fn record_runner(extra: &HashMap<String, Value>, role: &'static str, cfg: &Runne
             extra,
             &rec::RouteRunner { role, id: &cfg.id, route: &cfg.route, model: &cfg.model, key_label: key_label(cfg) },
         ),
+        Kind::Assistant => rec::assistant_runner(extra, role, &cfg.id, &cfg.model),
         Kind::Harness => {
             let credential_kind = match cfg.credential {
                 Credential::Own => credential::OWN,
@@ -321,7 +341,10 @@ async fn try_runners(
         }
         let started = agentmux_common::time::now_ms();
         let call = RouteCall { route: &cfg.route, model: &cfg.model, key_label: key_label(cfg), agent: &ctx.agent_id };
-        let result = ask_route(state, &call, prompt.clone()).await;
+        let result = match cfg.kind {
+            Kind::Assistant => assistant_call(state, ctx, cfg, prompt.clone()).await,
+            _ => ask_route(state, &call, prompt.clone()).await,
+        };
         rec::record(&state.id_store, &ctx.dream_id, attempt, &record_runner(&ctx.extra, which, cfg), started, agentmux_common::time::now_ms(), &result);
         match result {
             Ok(answer) => {
@@ -341,6 +364,55 @@ async fn try_runners(
             e
         },
     ))
+}
+
+/// One round of the pass taken by an assistant: the pass is a task on the connection's board, made with the first round, and the
+/// assistant's proposal is the answer. What an assistant is shown goes to its vendor, so only one agent's own notes are offered.
+async fn assistant_call(state: &AppState, ctx: &Ctx, cfg: &RunnerConfig, prompt: String) -> Result<ModelAnswer, CallFailed> {
+    let skip = |code: &str| CallFailed { reason: code.to_string(), spent: None, skip: true };
+    if ctx.kind != PassKind::Personal {
+        return Err(skip("assistant_personal_notes_only"));
+    }
+    let entry = crate::server::assistant::dream_pass::offer(&cfg.connection).map_err(skip)?;
+    // From here the pass is in an assistant's hands, which the sweep of dead passes leaves alone until it ends.
+    crate::server::assistant::dream_inflight::note_pass(&ctx.dream_id);
+    let work_id = crate::server::assistant::dream_pass::task_in(state, &ctx.assistant, &entry).await?;
+    crate::server::assistant::dream_pass::ask(state, &entry, &work_id, &ctx.dream_id, prompt).await
+}
+
+/// A pass whose task panics or is aborted never reaches `finish_assistant`: the walk going away ends the pass's claim on the sweep too,
+/// so the dream is not left `running` until the next restart.
+impl Drop for Ctx {
+    fn drop(&mut self) {
+        crate::server::assistant::dream_inflight::end_pass(&self.dream_id);
+    }
+}
+
+impl Ctx {
+    /// The pass is over: the assistant that took it is told what became of each operation (the verdict's words only, never a
+    /// checker's reasons, which may quote other memory), and its task is closed.
+    pub(crate) fn finish_assistant(&self, state: &AppState) {
+        crate::server::assistant::dream_inflight::end_pass(&self.dream_id);
+        let Ok(made) = self.assistant.try_lock() else { return };
+        if made.is_empty() {
+            return;
+        }
+        let verdict = verdict_words(state, &self.dream_id);
+        for work_id in made.values() {
+            crate::server::assistant::dream_pass::finish(state, work_id, &verdict);
+        }
+    }
+}
+
+/// What a pass's checks say, as words an assistant may be told: each operation's number and its outcome and who decided it.
+fn verdict_words(state: &AppState, dream_id: &str) -> String {
+    let Ok(checks) = state.id_store.dream_checks(dream_id) else { return String::new() };
+    checks
+        .iter()
+        .enumerate()
+        .map(|(n, c)| if c.by.is_empty() { format!("operation {}: {}", n + 1, c.outcome) } else { format!("operation {}: {} ({})", n + 1, c.outcome, c.by) })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Make `new` the last failure: the one it replaces has cost what it cost, and nobody else will count it.

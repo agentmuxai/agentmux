@@ -58,6 +58,11 @@ fn status_of(connection_id: &str) -> Option<(String, String, i64)> {
     all.iter().find(|(id, ..)| id == connection_id).map(|(_, line, state, at)| (line.clone(), state.clone(), *at))
 }
 
+/// A connection of the last list, by its id.
+pub(crate) fn known(id: &str) -> Option<Entry> {
+    KNOWN.lock().ok().and_then(|k| k.iter().find(|e| e.id == id).cloned())
+}
+
 /// Remembers the connections the loop has just listed.
 pub(super) fn remember(entries: &[Entry]) {
     if let Ok(mut known) = KNOWN.lock() {
