@@ -28,7 +28,7 @@ use crate::backend::storage::filestore::FileStore;
 use crate::backend::blockcontroller;
 use crate::backend::obj;
 
-use super::app_api::agent_attach::{desired_of, stopped_this_run, DESIRED_RUNNING};
+use super::app_api::agent_attach::{desired_of, stopped_this_run, DESIRED_RUNNING, DESIRED_STOPPED};
 use super::AppState;
 
 mod handover;
@@ -59,6 +59,7 @@ static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// (it holds a claimed task) must not be dropped by a restart for having been quiet.
 /// Replaces the last list; none removes it.
 pub(crate) async fn record_running_at_exit(state: &AppState, ids: &[String]) {
+    say_who_was_woken_not_wanted(state).await;
     let st = state.clone();
     let ids: HashSet<String> = ids.iter().cloned().collect();
     let pending = PENDING.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -68,6 +69,34 @@ pub(crate) async fn record_running_at_exit(state: &AppState, ids: &[String]) {
         // And every agent that is up, with or without a pane, for a server of another channel with no windows to take over (the desktop quits, Headless starts).
         let up: Vec<String> = super::agent_lifecycle::live_agents(state).into_iter().map(|l| l.uid).collect();
         handover::record_exit(&paths.state_dir, &crate::backend::reactive::registry::local_channel_id(), agentmux_common::server_kind::server_kind().name(), agentmux_common::time::now_ms_u64(), &up);
+    }
+}
+
+/// The running agents among `blocks` (`(name, block)`) whose block records them as stopped by an earlier run: something woke
+/// them without recording that they were wanted, so the next start does not bring them back.
+fn woken_not_wanted<'a>(blocks: impl IntoIterator<Item = (&'a str, &'a obj::Block)>) -> Vec<String> {
+    blocks
+        .into_iter()
+        .filter(|(_, block)| desired_of(block).as_deref() == Some(DESIRED_STOPPED) && !stopped_this_run(&block.oid))
+        .map(|(name, _)| name.to_string())
+        .collect()
+}
+
+/// At exit, one line naming the agents that are running although they are recorded as stopped, so an agent that was working before
+/// an upgrade and is gone after it is explained by the log: "woken, not wanted".
+async fn say_who_was_woken_not_wanted(state: &AppState) {
+    let st = state.clone();
+    let running = tokio::task::spawn_blocking(move || {
+        super::agent_lifecycle::live_agents(&st)
+            .into_iter()
+            .filter_map(|l| st.mstore.get::<obj::Block>(&l.block_id).ok().flatten().map(|b| (l.agent_id, b)))
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    let names = woken_not_wanted(running.iter().map(|(name, block)| (name.as_str(), block)));
+    if !names.is_empty() {
+        tracing::info!(agents = %names.join(", "), "restart resume: running at exit but recorded as stopped (woken, not wanted); a restart will not start them again");
     }
 }
 
