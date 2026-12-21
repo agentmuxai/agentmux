@@ -4758,3 +4758,20 @@ fn a_message_to_an_assistants_address_reaches_no_local_agent() {
     assert_eq!(req.target_agent, "");
     assert_eq!(handler.list_agents().len(), 1);
 }
+
+// -- Reserved sender names --
+
+#[test]
+fn no_agent_registers_under_a_name_that_reads_as_the_person_or_as_agentmux() {
+    let mut handler = Handler::new();
+    for name in ["operator", "user", "person", "cron", "drone", "system", "Operator", "OPERATOR", "Op3rator", "cron-2", "scheduler", "swarm-3"] {
+        let refused = handler.register_agent(name, "block-r", None).unwrap_err();
+        assert!(refused.contains("reserved"), "{name}: {refused}");
+    }
+    // Nor under a stable alias that is one, whatever the display name.
+    assert!(handler.register_agent_with_nonce("wren", "block-r", None, 1, Some("operator")).is_err());
+    assert!(handler.list_agents().is_empty(), "{:?}", handler.list_agents());
+    // An ordinary nickname registers as before.
+    handler.register_agent("wren", "block-w", None).unwrap();
+    assert!(handler.list_agents().iter().any(|a| a.agent_id == "wren"));
+}

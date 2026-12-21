@@ -100,6 +100,13 @@ pub fn check_all(names: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+/// The registry's own check, whatever path brought a name there: an agent registers under no name that reads as
+/// the person or as AgentMux's own senders, display name or stable alias, so a marker's `FROM` or `EDITED_BY` with
+/// such a name can never be an agent's.
+pub fn check_registration(display: &str, stable: Option<&str>) -> Result<(), String> {
+    check_all(&[display, stable.unwrap_or_default()])
+}
+
 /// The names among `names` that read as reserved, for listing the agents that already have one.
 pub fn reserved_in<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
     names.into_iter().filter(|n| check(n).is_some()).collect()

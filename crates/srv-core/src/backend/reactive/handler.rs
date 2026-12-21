@@ -319,10 +319,9 @@ impl Handler {
     ) -> Result<(), String> {
         // A display name that isn't a valid id ("Loap #3") binds by route name.
         let display = &super::sanitize::registrable_id(display).ok_or_else(|| format!("invalid agent ID: {display}"))?;
+        crate::backend::reserved_names::check_registration(display, stable)?;
         let stable = stable.filter(|s| validate_agent_id(s));
-        let uid = uid
-            .map(str::trim)
-            .filter(|u| !u.is_empty() && validate_agent_id(u));
+        let uid = uid.map(str::trim).filter(|u| !u.is_empty() && validate_agent_id(u));
 
         let mut evicted_block: Option<String> = None;
         let mut evicted_agent: Option<String> = None;
