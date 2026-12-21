@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
-import { FactoryDetail } from "./factory-instance";
+import { FactoryDetail, FactoryGraph } from "./factory-instance";
 import type { FactoryGate, FactoryNode } from "./factory-graph";
 
 afterEach(() => cleanup());
@@ -129,6 +129,41 @@ describe("a marked gate's detail", () => {
     it("names a gate the app has no words for by the graph's label and shows no rule line", () => {
         const { view } = mount({ gate: { ...marked([]), id: "sources-checked", label: "Sources checked" }, node: null });
         expect(view.container.querySelector(".factory-detail h3")?.textContent).toBe("Sources checked");
+    });
+});
+
+describe("the graph canvas (fallback layout, before the worker answers)", () => {
+    const fnode = (id: string, name: string): FactoryNode =>
+        ({ id, sources: [id], stage: { id, name }, count: 2, held: 0, oldestUpdatedAt: null, medianTokens: null, drone: null }) as unknown as FactoryNode;
+
+    it("places stage and gate tiles in flow order with drawn edges between consecutive tiles", () => {
+        const view = createRoot(() =>
+            render(() => (
+                <FactoryGraph
+                    chain={[fnode("a", "Alpha"), fnode("b", "Beta")]}
+                    gates={[gate("g1", 2, { afterNodeId: "a" })]}
+                    needs={null}
+                    narrow={false}
+                    zoom={1}
+                    blockId="board-1"
+                    now={0}
+                    selected={null}
+                    onPickNode={() => undefined}
+                    onPickGate={() => undefined}
+                />
+            )),
+        );
+        const tiles = [...view.container.querySelectorAll(".factory-graph__tile")];
+        expect(tiles).toHaveLength(3);
+        // No measured width in jsdom: the fallback stacks one column at the engine's margin and pitch.
+        expect(tiles[0].getAttribute("style")).toContain("left: 12px");
+        expect(tiles[0].getAttribute("style")).toContain("top: 12px");
+        expect(tiles[1].getAttribute("style")).toContain("top: 124px");
+        expect(view.container.querySelector("[data-factory-gate='g1']")).not.toBeNull();
+        const wires = [...view.container.querySelectorAll(".factory-edge")];
+        expect(wires).toHaveLength(2);
+        expect(wires[0].getAttribute("d")).toMatch(/^M /);
+        cleanup();
     });
 });
 

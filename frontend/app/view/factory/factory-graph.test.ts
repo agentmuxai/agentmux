@@ -7,7 +7,16 @@
 
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_FACTORY_GRAPH, factoryModel } from "./factory-graph";
+import {
+    DEFAULT_FACTORY_GRAPH,
+    FACTORY_TILE,
+    factoryFallbackLayout,
+    factoryFlowEdges,
+    factoryFlowItems,
+    factoryModel,
+    type FactoryGate,
+    type FactoryNode,
+} from "./factory-graph";
 import { defaultStages, type KanbanStage } from "../kanban/kanban-stages";
 import type { KanbanStageCounts } from "../kanban/kanban-types";
 
@@ -120,6 +129,48 @@ describe("factoryModel", () => {
         const model = factoryModel(graph, counts([]), defaultStages());
         expect(model.nodes.find((n) => n.id === "progress")?.drone).toBe("drone-triager");
         expect(model.nodes.find((n) => n.id === "backlog")?.drone).toBeNull();
+    });
+
+    it("interleaves gates after their node in the drawn flow, dropping gates of undrawn nodes", () => {
+        const node = (id: string) => ({ id }) as FactoryNode;
+        const gate = (id: string, afterNodeId: string) => ({ id, afterNodeId }) as FactoryGate;
+        const items = factoryFlowItems(
+            [node("a"), node("b")],
+            [gate("g1", "a"), gate("g2", "a"), gate("g3", "needs"), gate("g4", "b")],
+        );
+        expect(items).toEqual([
+            { kind: "node", id: "a" },
+            { kind: "gate", id: "g1" },
+            { kind: "gate", id: "g2" },
+            { kind: "node", id: "b" },
+            { kind: "gate", id: "g4" },
+        ]);
+        expect(factoryFlowEdges(items)).toEqual([
+            { id: "a>g1", source: "a", target: "g1" },
+            { id: "g1>g2", source: "g1", target: "g2" },
+            { id: "g2>b", source: "g2", target: "b" },
+            { id: "b>g4", source: "b", target: "g4" },
+        ]);
+    });
+
+    it("lays the fallback out in reading order at the given width, one column when narrow", () => {
+        const items = [
+            { kind: "node" as const, id: "a" },
+            { kind: "gate" as const, id: "g" },
+            { kind: "node" as const, id: "b" },
+            { kind: "node" as const, id: "c" },
+        ];
+        const wide = factoryFallbackLayout(items, 800);
+        expect(wide.positions).toEqual({
+            a: { x: 12, y: 12 },
+            g: { x: 12 + FACTORY_TILE.width + 48, y: 12 },
+            b: { x: 12 + 2 * (FACTORY_TILE.width + 48), y: 12 },
+            c: { x: 12, y: 12 + FACTORY_TILE.height + 24 },
+        });
+        expect(wide.height).toBe(24 + 2 * FACTORY_TILE.height + 24);
+        const narrow = factoryFallbackLayout(items, FACTORY_TILE.width);
+        expect(narrow.positions.b).toEqual({ x: 12, y: 12 + 2 * (FACTORY_TILE.height + 24) });
+        expect(factoryFallbackLayout([], 800)).toEqual({ positions: {}, width: 0, height: 0 });
     });
 
     it("moves a gate to the next drawn node when its stage is not on the board", () => {
