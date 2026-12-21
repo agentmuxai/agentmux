@@ -6,12 +6,24 @@
 use super::{now_unix_secs, InjectionRequest, LAN_SIG_MAX_AGE_SECS};
 use crate::backend::storage::wan_identity::pairings::Relation;
 
+/// Whether `req` is a receipt this machine made, on its way to the sender of the message it answers: srv sends it with its own key and
+/// no agent's token (`jekt_receipt_out`, `jekt_receipts::Owed::transmit`), as a message of the agent the message was for. It is not one
+/// to take: it is not for this machine, but for the peer, which checks it there.
+pub(super) fn made_here(auth_via: crate::server::ReactiveAuthVia, caller_uid: &str, req: &InjectionRequest) -> bool {
+    auth_via == crate::server::ReactiveAuthVia::FullAuthKey
+        && caller_uid.is_empty()
+        && req.forward_hops == 0
+        && req.delivery_tier.as_deref() == Some("host")
+        && matches!(req.lan_origin, crate::backend::reactive::types::LanOrigin::NoEnvelope)
+}
+
 /// A message whose text is a Jekt v2 receipt is taken here: checked against what this machine sent, kept, and never delivered.
-/// `Err` carries the answer for the sender when it was one (whether or not it counted).
-pub(super) fn take_receipt(req: &InjectionRequest) -> Result<(), serde_json::Value> {
+/// `Err` carries the answer for the sender when it was one (whether or not it counted). A receipt this machine made itself
+/// ([`made_here`]) goes on to its peer instead.
+pub(super) fn take_receipt(req: &InjectionRequest, made_here: bool) -> Result<(), serde_json::Value> {
     use crate::backend::jekt_receipts::{self, Proof, Taken};
     use crate::backend::reactive::types::LanOrigin;
-    if !req.message.starts_with(jekt_receipts::PREFIX) {
+    if made_here || !req.message.starts_with(jekt_receipts::PREFIX) {
         return Ok(());
     }
     let install = match &req.lan_origin {
