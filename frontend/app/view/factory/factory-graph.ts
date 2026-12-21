@@ -208,6 +208,19 @@ export function factoryWrapWidth(containerWidth: number): number {
 }
 
 /**
+ * How far the drawn stage must scale down to fit the container, below 1 only
+ * when even the one-column stage (304 px with its gutter bends) is wider than
+ * the space the canvas padding leaves — a pane sliver under about 320 px. The
+ * tiles shrink rather than side-scroll: at that width the alternative cuts
+ * every label at the pane edge, and the drawing staying whole matters more
+ * than tile size (the pane, not the user, chose the size). 1 at ordinary widths.
+ */
+export function factoryFitScale(containerWidth: number, stageWidth: number): number {
+    if (containerWidth <= 0 || stageWidth <= 0) return 1;
+    return Math.min(1, (containerWidth - 16) / stageWidth);
+}
+
+/**
  * Where the tiles sit before the layout worker answers (and if it never does):
  * the intended columns at the engine's own gaps and margin, reading left to
  * right like words — the same shape the engine returns, so the swap to its

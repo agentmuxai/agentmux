@@ -36,6 +36,7 @@ import {
     DEFAULT_FACTORY_GRAPH,
     FACTORY_TILE,
     factoryFallbackLayout,
+    factoryFitScale,
     factoryFlowEdges,
     factoryFlowItems,
     factoryModel,
@@ -294,7 +295,7 @@ export function FactoryGraph(props: {
     return (
         <div class="factory-graph" classList={{ "factory-graph--narrow": props.narrow }} aria-label={t("factory.graphLabel")} ref={(el) => (rootEl = el)}>
             <div class="factory-graph__canvas" style={props.narrow ? undefined : { zoom: props.zoom }}>
-                <div class="factory-graph__stage" style={{ width: `${drawn().width}px`, height: `${drawn().height}px` }}>
+                <div class="factory-graph__stage" style={{ width: `${drawn().width}px`, height: `${drawn().height}px`, zoom: factoryFitScale(width(), drawn().width) }}>
                     <svg class="factory-graph__edges" width={drawn().width} height={drawn().height} aria-hidden="true">
                         <For each={edges()}>{(edge) => <path class="factory-edge" d={edgeD(edge)} />}</For>
                     </svg>

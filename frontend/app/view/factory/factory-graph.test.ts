@@ -11,6 +11,7 @@ import {
     DEFAULT_FACTORY_GRAPH,
     FACTORY_TILE,
     factoryFallbackLayout,
+    factoryFitScale,
     factoryFlowEdges,
     factoryFlowItems,
     factoryModel,
@@ -195,6 +196,17 @@ describe("factoryModel", () => {
         expect(factoryWrapWidth(768)).toBe(648);
         expect(factoryWrapWidth(1000)).toBe(872);
         expect(factoryWrapWidth(168)).toBe(200);
+    });
+
+    it("scales the stage down only when even one column is wider than the pane sliver left", () => {
+        // The one-column stage with gutter bends is 304 px: at 320 px of graph it
+        // fits whole, at 168 px it would side-scroll and cut the labels, so the
+        // drawing scales to the space the canvas padding leaves instead.
+        expect(factoryFitScale(320, 304)).toBe(1);
+        expect(factoryFitScale(1000, 752)).toBe(1);
+        expect(factoryFitScale(168, 304)).toBeCloseTo(152 / 304);
+        expect(factoryFitScale(0, 304)).toBe(1);
+        expect(factoryFitScale(168, 0)).toBe(1);
     });
 
     it("moves a gate to the next drawn node when its stage is not on the board", () => {
