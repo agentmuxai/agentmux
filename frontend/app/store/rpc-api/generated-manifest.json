@@ -812,6 +812,10 @@
             "method": "GetDroneCommand"
         },
         {
+            "command": "getdronerun",
+            "method": "GetDroneRunCommand"
+        },
+        {
             "command": "getdronestate",
             "method": "GetDroneStateCommand"
         },

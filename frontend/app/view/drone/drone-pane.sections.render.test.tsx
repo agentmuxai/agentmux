@@ -24,6 +24,7 @@ const rpc = vi.hoisted(() => ({
     drones: vi.fn(),
     cards: vi.fn(),
     getDrone: vi.fn(),
+    getDroneRun: vi.fn(),
 }));
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
@@ -36,6 +37,7 @@ vi.mock("@/app/store/rpc-api", () => ({
         ListDroneCardsCommand: () => rpc.cards(),
         ListDroneRunsCommand: () => Promise.resolve([]),
         GetDroneCommand: (_c: unknown, d: unknown) => rpc.getDrone(d),
+        GetDroneRunCommand: (_c: unknown, d: unknown) => rpc.getDroneRun(d),
         ListBundlesCommand: () => Promise.resolve([]),
     },
 }));
@@ -203,6 +205,7 @@ beforeEach(() => {
     rpc.drones.mockResolvedValue([]);
     rpc.cards.mockResolvedValue([]);
     rpc.getDrone.mockImplementation(async ({ id }: { id: string }) => drone(id, "Say hello"));
+    rpc.getDroneRun.mockResolvedValue(null);
     // The resolver applies the place's focus meta to the pane it reuses, as the real one does.
     openDest.fn.mockImplementation(async (dest: { view: string; place?: string; values?: Record<string, string> }) => {
         if (dest.place === "graph" && dest.values?.drone) hostApply?.({ "drone:section": "drones", "drone:open": dest.values.drone });
@@ -287,6 +290,29 @@ describe("the Drone pane's sections", () => {
         await waitFor(() => expect(m.container.querySelector(".drone-bar")).toBeTruthy());
         expect(screen.getByRole("tab", { name: "Drones" })).toHaveAttribute("aria-selected", "true");
         expect(m.meta()["drone:section"]).toBe("drones");
+    });
+
+    it("loads a run's step trace by id, beyond the newest 200 executions of its drone", async () => {
+        rpc.runsList.mockResolvedValue(
+            runsResult([runRow({ id: "r-old", drone_id: "d1", drone_run_id: "trace-old", has_steps: true })], [])
+        );
+        rpc.getDroneRun.mockResolvedValue({
+            id: "trace-old",
+            drone_id: "d1",
+            status: "done",
+            started_at: Math.floor((NOW - 10_000_000) / 1000),
+            ended_at: Math.floor((NOW - 9_999_000) / 1000),
+            block_states: { collect: { status: "done", output: "42 seeds", error: "" } },
+            output: "",
+            error: "",
+        });
+        mount({ "drone:section": "runs" });
+        await waitFor(() => expect(document.querySelector(".drone-runs-row")).toBeTruthy());
+        fireEvent.click(document.querySelector(".drone-runs-row")!);
+        await waitFor(() => expect(rpc.getDroneRun).toHaveBeenCalledWith({ run_id: "trace-old" }));
+        await waitFor(() => expect(document.querySelector(".drone-runs-step")).toBeTruthy());
+        expect(document.querySelector(".drone-runs-step")?.textContent).toContain("collect");
+        expect(document.querySelector(".drone-runs-step")?.textContent).toContain("42 seeds");
     });
 
     it("resolves a one-shot drone:job request by run id and by trigger id, and clears the meta", async () => {

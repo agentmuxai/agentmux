@@ -466,6 +466,7 @@ pub const COMMAND_GET_DRONE_STATE: &str = "getdronestate";
 pub const COMMAND_UPSERT_DRONE: &str = "upsertdrone";
 pub const COMMAND_DELETE_DRONE: &str = "deletedrone";
 pub const COMMAND_RUN_DRONE: &str = "rundrone";
+pub const COMMAND_GET_DRONE_RUN: &str = "getdronerun";
 pub const COMMAND_LIST_DRONE_RUNS: &str = "listdroneruns";
 pub const COMMAND_LIST_DRONE_APPROVALS: &str = "listdroneapprovals";
 pub const COMMAND_ANSWER_DRONE_APPROVAL: &str = "answerdroneapproval";

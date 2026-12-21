@@ -279,6 +279,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "getdrone",
     "getdroneaccess",
     "getdronepayloadschema",
+    "getdronerun",
     "getdronestate",
     "geteditorhome",
     "geteditorroots",
