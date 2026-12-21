@@ -745,7 +745,7 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             last_seen_ms INTEGER NOT NULL DEFAULT 0
         );
 
-        -- AgentMux Away: the pairing ids this computer's own "Pair a browser" made (storage/away_offers.rs). Additive, applied on
+        -- AgentMux Away: the pairing ids this computer's own Pair a browser made (storage/away_offers.rs). Additive, applied on
         -- every open, so no version bump.
         CREATE TABLE IF NOT EXISTS db_away_offers (
             pairing_id TEXT PRIMARY KEY,
