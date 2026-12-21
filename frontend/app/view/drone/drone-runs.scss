@@ -229,7 +229,7 @@
     display: grid;
     // Flexible minimums, not fixed rails: at 200% pane zoom the layout width halves, and fixed
     // tracks would push Result/Cost (and everything after them) past the pane edge.
-    grid-template-columns: minmax(5.5rem, 8.5rem) minmax(0, 1.3fr) minmax(0, 1.2fr) minmax(3rem, 4rem) minmax(4.5rem, 7.5rem) minmax(2.75rem, 3.5rem);
+    grid-template-columns: minmax(5rem, 8.5rem) minmax(0, 1.3fr) minmax(0, 1.2fr) minmax(2.75rem, 4rem) minmax(4rem, 7.5rem) minmax(2.5rem, 3.5rem);
     gap: 8px;
     align-items: center;
     min-width: 0;
@@ -239,6 +239,15 @@
     color: var(--secondary-text-color);
     font-size: var(--text-xs);
     padding: 0 6px;
+}
+
+// Header cells carry no .drone-runs-cell class: without this, their min-content sets the
+// tracks' minimums and the labels overflow into each other instead of ellipsizing.
+.drone-runs-list-head > span {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
 }
 
 .drone-runs-row {
@@ -281,16 +290,22 @@
     justify-content: center;
 }
 
-@container (max-width: 34rem) {
-    .drone-runs-filters {
-        grid-template-columns: minmax(0, 1fr);
-    }
-
+// Stack the history rows before the fixed floors can crowd the flexible columns out: the
+// floors are in rem and grow with pane zoom while the container width does not, so the table
+// form needs more room than the floors' sum at 100% suggests (at 200% natural width the
+// floors alone overflowed the pane and clipped Cost).
+@container (max-width: 40rem) {
     .drone-runs-list-head {
         display: none;
     }
 
     .drone-runs-row {
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+}
+
+@container (max-width: 34rem) {
+    .drone-runs-filters {
+        grid-template-columns: minmax(0, 1fr);
     }
 }
