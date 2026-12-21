@@ -145,8 +145,14 @@ export function waitsForProof(command: string, data: unknown): boolean {
 /** srv refused one of the window's own keystrokes or resizes (a `bus:error` frame, not an RPC answer) because this
  *  connection's proof had lapsed: prove it again, so the input that follows is held until it has. The refused input
  *  itself is not repeated. Anything else in the frame is not this module's. */
-export function reproveAfterRefusedInput(error: unknown): void {
-    if (isUnproven(error)) void reprove();
+export function reproveAfterRefusedInput(error: unknown): Promise<boolean> | null {
+    return isUnproven(error) ? reprove() : null;
+}
+
+/** How the current connection's proof ends (true if it was given), however long it takes: unlike `operatorProofReady`
+ *  it does not stop waiting after `PROOF_WAIT_MS`. */
+export function operatorProofOutcome(): Promise<boolean> {
+    return current;
 }
 
 function isUnproven(e: unknown): boolean {

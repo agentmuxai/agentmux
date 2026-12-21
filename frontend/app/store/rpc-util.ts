@@ -6,7 +6,7 @@ import { mpsReconnectHandler } from "@/app/store/mps";
 import { TabClient } from "@/app/store/tabrpcclient";
 import { makeTabRouteId, RpcRouter } from "@/app/store/rpc-router";
 import { getWSServerEndpoint } from "@/util/endpoints";
-import { addWSCloseHandler, addWSReconnectHandler, globalWS, initGlobalWS, WSControl } from "./ws";
+import { addWSCloseHandler, addWSReconnectHandler, addWSSubscriptionHandler, globalWS, initGlobalWS, WSControl } from "./ws";
 import { DefaultRouter, setDefaultRouter } from "./rpc-util-base";
 import { getApi } from "./global";
 import { noteSrvConnectionLost, noteSrvConnectionOpened, noteSrvInfoMessage } from "./srv-info";
@@ -64,7 +64,7 @@ function initWshrpc(tabId: string): WSControl {
     addWSReconnectHandler(() => {
         DefaultRouter.reannounceRoutes();
     });
-    addWSReconnectHandler(mpsReconnectHandler);
+    addWSSubscriptionHandler(mpsReconnectHandler);
     // A reconnect may have missed object updates while the socket was closed; fetch what is in use.
     addWSReconnectHandler(noteWSReconnected);
     return globalWS;
