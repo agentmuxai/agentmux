@@ -202,7 +202,7 @@ try {
     Pass "the previous release's Headless runs as $From"
     $check = Ag @('update', '--check')
     if ($check -match [regex]::Escape("$From -> $To")) { Pass "update --check finds $To as the latest release" } else { Fail "update --check did not find $To"; Write-Host $check }
-    $code = Update-Bounded 900 (Join-Path $W 'update.log')
+    $code = Update-Bounded 300 (Join-Path $W 'update.log')
     Show-Log (Join-Path $W 'update.log')
     if ($code -eq 0) { Pass 'update --yes ended well' } else { Fail "update --yes exited $code"; Dump-Logs }
     if (Wait-Version $To 120) { Pass "the candidate answers as $To" } else { Fail "the candidate does not answer as $To" }
@@ -217,7 +217,7 @@ try {
   Write-Host '-- case 2: a changed file is refused'
   if (Install-Previous) {
     New-Item -ItemType File -Path $TamperFlag | Out-Null
-    $code = Update-Bounded 600 (Join-Path $W 'tampered.log')
+    $code = Update-Bounded 120 (Join-Path $W 'tampered.log')
     Remove-Item -Force $TamperFlag -ErrorAction SilentlyContinue
     $text = (Get-Content (Join-Path $W 'tampered.log'), (Join-Path $W 'tampered.log.err') -ErrorAction SilentlyContinue | Out-String)
     if ($code -ne 0 -and $text -match '(?i)larger than|size|hash|sha' -and (Untouched $From)) {
@@ -236,9 +236,9 @@ try {
     Unpack $candidateZip $un
     Move-Item (Get-ChildItem $un -Directory | Select-Object -First 1).FullName (Join-Path $Base $To)
     Copy-Item (Join-Path $env:SystemRoot 'System32\whoami.exe') (Join-Path $Base "$To\bin\agentmux-srv.exe") -Force
-    $code = Update-Bounded 1500 (Join-Path $W 'hang.log')
+    $code = Update-Bounded 600 (Join-Path $W 'hang.log')
     Show-Log (Join-Path $W 'hang.log')
-    if ((Wait-Version $From 900) -and (Current-Is $From) -and (Wait-Result 'rolled_back')) { Pass "a candidate whose server does not come up is rolled back to $From" }
+    if ((Wait-Version $From 420) -and (Current-Is $From) -and (Wait-Result 'rolled_back')) { Pass "a candidate whose server does not come up is rolled back to $From" }
     else { Fail "no rollback to $From"; Dump-Logs }
   } else { Fail "the previous release's Headless did not start as $From" }
 }

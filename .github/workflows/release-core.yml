@@ -1007,7 +1007,7 @@ jobs:
     needs: [gate, sign-release]
     if: ${{ !cancelled() && needs.sign-release.result == 'success' }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     env:

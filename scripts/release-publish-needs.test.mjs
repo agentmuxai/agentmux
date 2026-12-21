@@ -152,6 +152,8 @@ describe("the Linux rehearsal's case waits fit inside its jobs' time limit", () 
         expect(jobBlock("upgrade-rehearsal")).toMatch(/^    timeout-minutes: 45$/m);
         const check = readFileSync(join(ROOT, ".github/workflows/headless-upgrade-check.yml"), "utf8").replace(/\r\n/g, "\n");
         expect(check.slice(check.search(/^  rehearsal:\n/m))).toMatch(/^    timeout-minutes: 45$/m);
+    });
+});
 
 describe("release-core.yml: the Windows upgrade rehearsal before publish", () => {
     const windows = jobBlock("upgrade-rehearsal-windows");
@@ -162,7 +164,11 @@ describe("release-core.yml: the Windows upgrade rehearsal before publish", () =>
         expect(needsOf(windows)).toEqual(expect.arrayContaining(["gate", "sign-release"]));
         expect(windows).toMatch(/^    if: .*needs\.sign-release\.result == 'success'/m);
         expect(windows).toMatch(/^    runs-on: windows-latest$/m);
-        expect(windows).toMatch(/^    timeout-minutes: 30$/m);
+        expect(windows).toMatch(/^    timeout-minutes: 45$/m);
+        // The same case waits as the Linux one (the script's bounded commands and waits sum to about 34 minutes at worst).
+        const ps = readFileSync(join(ROOT, "scripts/upgrade-rehearsal/rehearse.ps1"), "utf8");
+        const waits = [...ps.matchAll(/Update-Bounded (\d+) /g)].reduce((n, m) => n + Number(m[1]), 0) + Number(ps.match(/\(Wait-Version \$From (\d+)\)/)[1]);
+        expect(waits).toBeLessThanOrEqual(1500);
         expect(needsOf(publish)).toContain("upgrade-rehearsal-windows");
         expect(condition(publish)).toContain("(needs.upgrade-rehearsal-windows.result == 'success' || (needs.sign-release.result == 'skipped' && needs.upgrade-rehearsal-windows.result == 'skipped'))");
     });
