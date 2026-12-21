@@ -61,7 +61,12 @@ impl AwayGrant {
 
     #[cfg(test)]
     pub(crate) fn for_test(pairing_id: &str, jti: &str, issued_ms: i64, expires_ms: i64) -> Self {
-        Self { pairing_id: pairing_id.to_string(), jti: jti.to_string(), jkt: "test-thumbprint".to_string(), issued_ms, expires_ms }
+        Self::for_test_jkt(pairing_id, jti, issued_ms, expires_ms, "test-thumbprint")
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test_jkt(pairing_id: &str, jti: &str, issued_ms: i64, expires_ms: i64, jkt: &str) -> Self {
+        Self { pairing_id: pairing_id.to_string(), jti: jti.to_string(), jkt: jkt.to_string(), issued_ms, expires_ms }
     }
 }
 

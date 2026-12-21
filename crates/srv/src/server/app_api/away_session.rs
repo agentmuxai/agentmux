@@ -12,11 +12,11 @@
 //! 2. **challenge**: a fresh random nonce.
 //! 3. **proof**: the browser's signature, with that key, over the nonce, the grant's id and the agent. Only now is the view opened:
 //!    the setting, the pairing and the feed caps are asked, and the grant counts as used.
-//! 4. **ready**, then the agent's conversation feed as \`event\` messages: the same feed a paired phone gets (what srv holds secret is
+//! 4. **ready**, then the agent's conversation feed as `event` messages: the same feed a paired phone gets (what srv holds secret is
 //!    held back from it), and nothing else. There is no message that sends to the agent, opens a terminal or reads anything but this
 //!    feed.
 //!
-//! While it runs, a fresh grant for the same pairing (\`grant\`) keeps it going; without one it ends when its grant does. The view is
+//! While it runs, a fresh grant for the same pairing (`grant`) keeps it going; without one it ends when its grant does. The view is
 //! asked about every second and at every event: the setting, the pairing, the grant's expiry. Disconnect and turning the setting
 //! off end it at once (the feed's own cancel), whatever this loop is doing.
 
@@ -40,6 +40,8 @@ use base64::Engine;
 const STEP_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often a view is asked again, besides at every event.
 const CHECK_EVERY: Duration = Duration::from_secs(1);
+/// How long the carrier may leave a message untaken before the view ends.
+const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 /// The longest message taken from a browser.
 const MAX_MESSAGE: usize = 16 * 1024;
 
@@ -76,11 +78,13 @@ enum Out<'a> {
 pub(crate) struct SessionTiming {
     pub step: Duration,
     pub check: Duration,
+    /// The longest one message waits to be taken by the carrier.
+    pub send: Duration,
 }
 
 impl Default for SessionTiming {
     fn default() -> Self {
-        Self { step: STEP_TIMEOUT, check: CHECK_EVERY }
+        Self { step: STEP_TIMEOUT, check: CHECK_EVERY, send: SEND_TIMEOUT }
     }
 }
 
@@ -97,12 +101,23 @@ impl Held {
     }
 }
 
-async fn say(link: &AwayLink, out: Out<'_>) -> bool {
+/// Say `out`, giving up when the carrier does not take it in time.
+async fn say(link: &AwayLink, out: Out<'_>, wait: Duration) -> bool {
     let Ok(text) = serde_json::to_string(&out) else { return false };
-    link.outgoing.send(text).await.is_ok()
+    matches!(timeout(wait, link.outgoing.send(text)).await, Ok(Ok(())))
 }
 
-/// The browser's next message, or \`None\` when it has gone, was too slow, or sent what is not allowed.
+/// Say `out` for a running view: a carrier that stops taking messages cannot hold the view open, because the wait ends when the
+/// view is cancelled as well as when it times out.
+async fn say_while(link: &AwayLink, out: Out<'_>, view: &AwayView, wait: Duration) -> bool {
+    tokio::select! {
+        biased;
+        _ = view.token().cancelled() => false,
+        sent = say(link, out, wait) => sent,
+    }
+}
+
+/// The browser's next message, or `None` when it has gone, was too slow, or sent what is not allowed.
 async fn next_in(link: &mut AwayLink, step: Duration) -> Option<In> {
     let text = timeout(step, link.incoming.recv()).await.ok()??;
     if text.len() > MAX_MESSAGE {
@@ -111,63 +126,65 @@ async fn next_in(link: &mut AwayLink, step: Duration) -> Option<In> {
     serde_json::from_str(&text).ok()
 }
 
-async fn refuse(link: &AwayLink, why: &str) {
+async fn refuse(link: &AwayLink, why: &str, wait: Duration) {
     tracing::info!(why, "away: a browser was not let in");
-    say(link, Out::End { reason: "refused" }).await;
+    say(link, Out::End { reason: "refused" }, wait).await;
 }
 
 /// Serve one browser until it ends, however it ends.
 pub(crate) async fn run_session(state: &AppState, mut link: AwayLink, held: &Held, timing: SessionTiming) {
     // 1. hello
     let Some(In::Hello { grant, agent, jwk }) = next_in(&mut link, timing.step).await else {
-        return refuse(&link, "no hello").await;
+        return refuse(&link, "no hello", timing.send).await;
     };
     if !crate::server::app_api::away::away_allowed(state) {
-        return refuse(&link, "setting off").await;
+        return refuse(&link, "setting off", timing.send).await;
     }
     let now = agentmux_common::time::now_ms();
     let Ok(grant) = verified(&held.who, &grant, &held.keys, now) else {
-        return refuse(&link, "grant").await;
+        return refuse(&link, "grant", timing.send).await;
     };
     let Some(key) = device_key_from_jwk(&jwk).filter(|k| thumbprints_match(k.thumbprint(), grant.jkt())) else {
-        return refuse(&link, "device key").await;
+        return refuse(&link, "device key", timing.send).await;
     };
-    let Some(found) = state.reactive_handler.get_agent(&agent) else {
-        return refuse(&link, "no such agent").await;
-    };
-    if agent_hidden(state, &found.block_id) {
-        return refuse(&link, "no such agent").await;
-    }
-    let (agent_id, block_id) = (found.agent_id.clone(), found.block_id.clone());
-
     // 2. challenge
     let Some(nonce) = new_nonce() else {
-        return refuse(&link, "no randomness").await;
+        return refuse(&link, "no randomness", timing.send).await;
     };
-    if !say(&link, Out::Challenge { nonce: &URL_SAFE_NO_PAD.encode(nonce) }).await {
+    if !say(&link, Out::Challenge { nonce: &URL_SAFE_NO_PAD.encode(nonce) }, timing.send).await {
         return;
     }
 
     // 3. proof
     let Some(In::Proof { sig }) = next_in(&mut link, timing.step).await else {
-        return refuse(&link, "no proof").await;
+        return refuse(&link, "no proof", timing.send).await;
     };
     let proved = URL_SAFE_NO_PAD.decode(sig.as_bytes()).map(|sig| key.verify(&proof_message(&nonce, grant.jti(), &agent), &sig)).unwrap_or(false);
     if !proved {
-        return refuse(&link, "proof").await;
+        return refuse(&link, "proof", timing.send).await;
     }
+    // Only now is the agent looked up: a hello without the key learns nothing about which agents exist or are hidden.
+    let Some(found) = state.reactive_handler.get_agent(&agent) else {
+        return refuse(&link, "no such agent", timing.send).await;
+    };
+    if agent_hidden(state, &found.block_id) {
+        return refuse(&link, "no such agent", timing.send).await;
+    }
+    let (agent_id, block_id) = (found.agent_id.clone(), found.block_id.clone());
     let mut view = match admit(state, &grant, &agent_id) {
         Ok(view) => view,
-        Err(why) => return refuse(&link, &format!("{why:?}")).await,
+        Err(why) => return refuse(&link, &format!("{why:?}"), timing.send).await,
     };
 
     // 4. ready, then the feed
-    if !say(&link, Out::Ready).await {
+    if !say(&link, Out::Ready, timing.send).await {
         view.token().cancel();
         return;
     }
     let Some(lease) = view.take_lease() else { return };
     tracing::info!(pairing = %view.pairing_id(), agent = %agent_id, "away: a paired browser is watching");
+    // The feed, and with it the view's place under the feed caps, is dropped when the loop ends, before the last word is said.
+    let reason = {
     let stream = feed_stream(
         FeedSource::of(state, &block_id),
         provider_of(state, &block_id),
@@ -179,7 +196,7 @@ pub(crate) async fn run_session(state: &AppState, mut link: AwayLink, held: &Hel
     tokio::pin!(stream);
     let mut tick = tokio::time::interval(timing.check);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let reason = loop {
+    loop {
         tokio::select! {
             biased;
             _ = view.token().cancelled() => break "ended",
@@ -204,16 +221,17 @@ pub(crate) async fn run_session(state: &AppState, mut link: AwayLink, held: &Hel
                         break "ended";
                     }
                     let text = String::from_utf8_lossy(&bytes);
-                    if !say(&link, Out::Event { sse: &text }).await {
+                    if !say_while(&link, Out::Event { sse: &text }, &view, timing.send).await {
                         break "ended";
                     }
                 }
                 Some(Err(never)) => match never {},
             },
         }
+    }
     };
     view.token().cancel();
-    say(&link, Out::End { reason }).await;
+    say(&link, Out::End { reason }, timing.send).await;
     tracing::info!(pairing = %view.pairing_id(), "away: a paired browser's view ended");
 }
 
@@ -256,7 +274,7 @@ mod tests {
             self.0.sign(&SystemRandom::new(), message).unwrap().as_ref().to_vec()
         }
 
-        /// A grant for \`pairing\` bound to \`jkt\`, good for \`ttl_s\` seconds from now.
+        /// A grant for `pairing` bound to `jkt`, good for `ttl_s` seconds from now.
         fn grant(&self, pairing: &str, sub: &str, jti: &str, jkt: &str, ttl_s: i64) -> String {
             let iat = agentmux_common::time::now_ms() / 1000;
             let claims = serde_json::json!({
@@ -273,7 +291,7 @@ mod tests {
     }
 
     fn quick() -> SessionTiming {
-        SessionTiming { step: Duration::from_millis(1000), check: Duration::from_millis(40) }
+        SessionTiming { step: Duration::from_millis(1000), check: Duration::from_millis(40), send: Duration::from_millis(300) }
     }
 
     /// A computer with the setting on, one pairing it made, and an agent with two lines said.
@@ -310,8 +328,13 @@ mod tests {
     }
 
     fn start(w: &World, timing: SessionTiming) -> Run {
+        start_with(w, timing, 256)
+    }
+
+    /// A session whose carrier takes at most `room` messages before it stops taking any.
+    fn start_with(w: &World, timing: SessionTiming, room: usize) -> Run {
         let (to, incoming) = mpsc::channel(16);
-        let (outgoing, from) = mpsc::channel(256);
+        let (outgoing, from) = mpsc::channel(room);
         let (state, held) = (w.state.clone(), Held { keys: w.held.keys.clone(), who: w.held.who.clone() });
         let task = tokio::spawn(async move { run_session(&state, AwayLink { incoming, outgoing }, &held, timing).await });
         Run { to, from, task }
@@ -337,7 +360,7 @@ mod tests {
             }
         }
 
-        /// Nothing but events for \`for_ms\`; the first other message ends the wait and is returned.
+        /// Nothing but events for `for_ms`; the first other message ends the wait and is returned.
         async fn quiet_for(&mut self, for_ms: u64) -> Option<serde_json::Value> {
             let end = tokio::time::Instant::now() + Duration::from_millis(for_ms);
             loop {
@@ -355,7 +378,7 @@ mod tests {
         }
     }
 
-    /// hello, challenge, proof as a browser with \`key\` would, up to what the computer answers after the proof.
+    /// hello, challenge, proof as a browser with `key` would, up to what the computer answers after the proof.
     async fn go(w: &World, run: &mut Run, key: &Key, signer: &Key, grant: String) -> serde_json::Value {
         run.say(serde_json::json!({ "t": "hello", "grant": grant, "agent": w.agent, "jwk": key.jwk() })).await;
         let challenge = run.hear().await;
@@ -459,10 +482,15 @@ mod tests {
         // No hello at all.
         let mut run = start(&w, quick());
         assert_eq!(run.hear().await, serde_json::json!({ "t": "end", "reason": "refused" }));
-        // An agent that does not exist.
+        // An agent that does not exist is not told apart from one that does until the key is proved: the first answer is the same.
         let mut run = start(&w, quick());
-        run.say(serde_json::json!({ "t": "hello", "grant": w.cloud.grant(&w.pairing, SUB, &jti(1), &jkt, 120), "agent": "nobody-here", "jwk": browser.jwk() })).await;
-        assert_eq!(run.hear().await["reason"], "refused");
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(1), &jkt, 120);
+        run.say(serde_json::json!({ "t": "hello", "grant": grant, "agent": "nobody-here", "jwk": browser.jwk() })).await;
+        let challenge = run.hear().await;
+        assert_eq!(challenge["t"], "challenge");
+        let nonce = URL_SAFE_NO_PAD.decode(challenge["nonce"].as_str().unwrap()).unwrap();
+        run.say(serde_json::json!({ "t": "proof", "sig": URL_SAFE_NO_PAD.encode(browser.sign(&proof_message(&nonce, &jti_of(&grant), "nobody-here"))) })).await;
+        assert_eq!(run.hear().await, serde_json::json!({ "t": "end", "reason": "refused" }), "refused only after a proof that verifies");
         // A hello and then silence.
         let mut run = start(&w, quick());
         run.say(serde_json::json!({ "t": "hello", "grant": w.cloud.grant(&w.pairing, SUB, &jti(2), &jkt, 120), "agent": w.agent, "jwk": browser.jwk() })).await;
@@ -519,6 +547,41 @@ mod tests {
         // A renewal that does not verify ends it.
         run.say(serde_json::json!({ "t": "grant", "grant": w.cloud.grant(&w.pairing, "someone-else", &jti(4), &jkt, 120) })).await;
         assert_eq!(run.quiet_for(3000).await, Some(serde_json::json!({ "t": "end", "reason": "ended" })));
+    }
+
+    #[tokio::test]
+    async fn a_renewal_bound_to_another_browser_key_ends_the_view() {
+        let w = world();
+        let browser = Key::new();
+        let other = Key::new();
+        let mut run = start(&w, quick());
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(1), &browser.thumbprint(), 120);
+        assert_eq!(go(&w, &mut run, &browser, &browser, grant).await["t"], "ready");
+        // A real grant for the same pairing and account, bound to a key that never proved itself here.
+        run.say(serde_json::json!({ "t": "grant", "grant": w.cloud.grant(&w.pairing, SUB, &jti(2), &other.thumbprint(), 120) })).await;
+        assert_eq!(run.quiet_for(3000).await, Some(serde_json::json!({ "t": "end", "reason": "ended" })));
+    }
+
+    #[tokio::test]
+    async fn a_carrier_that_stops_taking_messages_does_not_keep_a_view_open_past_a_disconnect() {
+        let w = world();
+        let browser = Key::new();
+        // Room for two messages, and a send wait far longer than the test: only the cancel can end it.
+        let timing = SessionTiming { step: Duration::from_millis(1000), check: Duration::from_millis(40), send: Duration::from_secs(30) };
+        let mut run = start_with(&w, timing, 2);
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(1), &browser.thumbprint(), 120);
+        run.say(serde_json::json!({ "t": "hello", "grant": grant, "agent": w.agent, "jwk": browser.jwk() })).await;
+        let challenge = run.hear().await;
+        let nonce = URL_SAFE_NO_PAD.decode(challenge["nonce"].as_str().unwrap()).unwrap();
+        run.say(serde_json::json!({ "t": "proof", "sig": URL_SAFE_NO_PAD.encode(browser.sign(&proof_message(&nonce, &jti_of(&grant), &w.agent))) })).await;
+        assert_eq!(run.hear().await["t"], "ready");
+        // The carrier now takes nothing more: the feed's events fill the channel and the next send waits.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(w.state.viewer.open_feeds(), 1);
+        w.state.mstore.away_offer_end(&w.pairing, 5).unwrap();
+        w.state.viewer.away_end(&w.pairing);
+        timeout(Duration::from_secs(3), run.task).await.expect("the view was still open").unwrap();
+        assert_eq!(w.state.viewer.open_feeds(), 0, "and its place was given back before the last word");
     }
 
     #[tokio::test]
