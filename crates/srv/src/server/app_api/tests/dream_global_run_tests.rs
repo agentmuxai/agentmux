@@ -47,8 +47,8 @@ fn global_dreams(state: &AppState) -> Vec<Dream> {
     state.id_store.dream_list(Some(memory_kind::GLOBAL), None, None, 50).unwrap()
 }
 
-#[test]
-fn a_pass_reads_only_the_entries_a_global_pass_may_touch_each_as_a_file_named_after_its_id() {
+#[tokio::test]
+async fn a_pass_reads_only_the_entries_a_global_pass_may_touch_each_as_a_file_named_after_its_id() {
     let state = state_with_entries();
     put(&state, "sec-3", "Security rules", "Never print a key.", json!({}));
     put(&state, "seed-4", "A seeded default", "Be brief.", json!({}));
@@ -59,8 +59,8 @@ fn a_pass_reads_only_the_entries_a_global_pass_may_touch_each_as_a_file_named_af
     assert_eq!(files[0].hash, content_hash(&files[0].text));
 }
 
-#[test]
-fn a_tidy_pass_is_queued_once_for_global_memory_and_not_without_an_entry_to_tidy() {
+#[tokio::test]
+async fn a_tidy_pass_is_queued_once_for_global_memory_and_not_without_an_entry_to_tidy() {
     let empty = crate::server::tests::test_state();
     assert!(queue_global(&empty, trigger::PERSON, NOW).unwrap_err().contains("no entry"));
     let state = state_with_entries();
@@ -151,8 +151,8 @@ async fn a_pass_with_no_entry_left_to_read_is_held_with_the_reason() {
     assert!(d.hold_reason.contains("no entry"), "{}", d.hold_reason);
 }
 
-#[test]
-fn a_global_pass_left_running_is_ended_like_an_agents() {
+#[tokio::test]
+async fn a_global_pass_left_running_is_ended_like_an_agents() {
     let state = state_with_entries();
     let id = dream_now_global(&state);
     assert!(state.id_store.dream_move(&id, dstate::QUEUED, dstate::RUNNING, "", "", NOW).unwrap());
