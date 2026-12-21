@@ -403,14 +403,15 @@ $kanban-narrow: 760px;
     position: absolute;
     right: 0;
     bottom: 0;
-    font-size: 7px;
+    font-size: 0.55em;
     line-height: 1;
     color: var(--accent-color);
     pointer-events: none;
 }
 
 .kanban-sort__arrow {
-    margin-left: auto;
+    flex-shrink: 0;
+    margin-left: var(--space-2);
     font-size: 0.8em;
     color: var(--accent-color);
 }
