@@ -405,6 +405,7 @@ function dragApi() {
         tearOffPoolPromote: notInBrowser("Tear-off"),
         tearOffSCMoveHandshake: notInBrowser("Tear-off"),
         closeWindowByLabel: resolved(undefined),
+        hideFloater: resolved(undefined),
         startTabDragTracking: resolved(undefined),
         stopTabDragTracking: resolved(undefined),
         setDragCursor: resolved(undefined),

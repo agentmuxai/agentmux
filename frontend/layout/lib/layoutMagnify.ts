@@ -20,6 +20,7 @@ import { sendViewIntent } from "./layoutIntents";
 import { askBeforeClose, beginClosing, beginLeaving, endClosing, endLeaving } from "./layoutClosing";
 import { afterFrame, closeTraceRing, type CloseTrace } from "./closeTrace";
 import { controlFramePainted, controlPaintPassed, deferToAfterPaint } from "./controls/controlPath";
+import { hideThisFloater } from "@/app/workspace/floater-hide";
 
 /**
  * Toggle magnification of a given node.
@@ -229,6 +230,8 @@ async function closeNodeOnce(
         const now = findNode(model.treeState.rootNode, nodeId);
         if (!now?.data || effectiveStack(now.data).join("\n") !== approvedMembers) return;
     }
+    // The last pane of a floating window: out of the tree, its window is hidden in this task, before an empty frame.
+    const lastPane = model.treeState.rootNode?.id === nodeId;
     // The send and the caret move wait for the paint.
     const hold = <T,>(fn: () => T): T => (opts?.paintFirst ? deferToAfterPaint(fn) : fn());
     if (nodeId === model.magnifiedNodeId) {
@@ -241,7 +244,6 @@ async function closeNodeOnce(
         type: LayoutTreeActionType.DeleteNode,
         nodeId: nodeId,
     };
-
     // The reducer takes the pane out of the tree and then commits the tree, which runs every computation that
     // reads it. One of those throwing leaves the reducer's caller with an error and the tree already changed:
     // stopping here would close the pane on this page and never tell the backend. So the close is judged by where
@@ -256,6 +258,7 @@ async function closeNodeOnce(
         console.error(`[layout] a binding threw while pane ${nodeId.slice(0, 4)} left the tree; closing it in the backend anyway`, err);
     }
     trace.mark("reducer");
+    if (lastPane && !findNode(model.treeState.rootNode, nodeId)) hideThisFloater();
     afterFrame(() => trace.mark("gone"));
     // Drop any leaf reveal-gate bookkeeping keyed on this now-gone node id
     // — otherwise tab-reveal.ts's per-node Maps grow unboundedly over a
