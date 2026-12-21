@@ -427,6 +427,12 @@ mod tests {
         format!("grant-id-number-{n:08}")
     }
 
+    /// A pairing this computer's own offer made, which the person has confirmed for the browser key the test grants carry.
+    fn made_and_confirmed(state: &AppState, id: &str) {
+        state.mstore.away_offer_insert(id, 1).unwrap();
+        assert!(state.mstore.away_confirm(id, "thumb", 2).unwrap());
+    }
+
     #[tokio::test]
     async fn a_browser_is_let_in_only_with_the_setting_on_a_grant_this_computer_verified_and_a_live_pairing() {
         let state = crate::server::tests::test_state();
@@ -449,6 +455,16 @@ mod tests {
             open_view_as(&state, &cloud.grant(&id, SUB, &jti(5)), &[cloud.point()], &(String::new(), COMPUTER.to_string()), "agent").err(),
             Some(ViewRefused::Grant(GrantRefused::NoIdentity))
         );
+        // A live pairing the person has not confirmed lets nobody in; nor does one confirmed for another browser key.
+        assert_eq!(at(7, &state).err(), Some(ViewRefused::Gate(AwayRefused::NotLive)));
+        let elsewhere = "e".repeat(32);
+        state.mstore.away_offer_insert(&elsewhere, 1).unwrap();
+        assert!(state.mstore.away_confirm(&elsewhere, "another-thumb", 2).unwrap());
+        assert_eq!(
+            open_view_as(&state, &cloud.grant(&elsewhere, SUB, &jti(8)), &[cloud.point()], &who(), "agent").err(),
+            Some(ViewRefused::Gate(AwayRefused::NotLive))
+        );
+        assert!(state.mstore.away_confirm(&id, "thumb", 2).unwrap());
         let view = at(6, &state).unwrap();
         assert!(view_allowed(&state, &view));
     }
@@ -470,7 +486,7 @@ mod tests {
         let cloud = Cloud::new();
         let id = "f".repeat(32);
         set_allowed(&state, true);
-        state.mstore.away_offer_insert(&id, 1).unwrap();
+        made_and_confirmed(&state, &id);
         let view = open_view_as(&state, &cloud.grant(&id, SUB, &jti(1)), &[cloud.point()], &who(), "agent").unwrap();
         assert!(view_allowed(&state, &view));
         set_allowed(&state, false);
@@ -490,7 +506,7 @@ mod tests {
         let cloud = Cloud::new();
         let id = "r".repeat(32);
         set_allowed(&state, true);
-        state.mstore.away_offer_insert(&id, 1).unwrap();
+        made_and_confirmed(&state, &id);
         let view = open_view_as(&state, &cloud.grant(&id, SUB, &jti(1)), &[cloud.point()], &who(), "agent").unwrap();
         assert!(renew_view_as(&state, &view, &cloud.grant(&id, SUB, &jti(2)), &[cloud.point()], &who()).is_ok());
         assert_eq!(
@@ -508,7 +524,7 @@ mod tests {
         let cloud = Cloud::new();
         let id = "q".repeat(32);
         set_allowed(&state, true);
-        state.mstore.away_offer_insert(&id, 1).unwrap();
+        made_and_confirmed(&state, &id);
         let view = open_view_as(&state, &cloud.grant(&id, SUB, &jti(1)), &[cloud.point()], &who(), "agent").unwrap();
         // The test srv has no cloud sign-in, so the relay call fails: the views must already be over, and the store must say so.
         assert!(revoke(&state, &id).await.is_err());
@@ -539,7 +555,7 @@ mod tests {
         let cloud = Cloud::new();
         set_allowed(&state, true);
         let mine = "m".repeat(32);
-        state.mstore.away_offer_insert(&mine, 1).unwrap();
+        made_and_confirmed(&state, &mine);
         let view = open_view_as(&state, &cloud.grant(&mine, SUB, &jti(1)), &[cloud.point()], &who(), "agent").unwrap();
         let other = "o".repeat(32);
         assert!(revoke(&state, &other).await.unwrap_err().starts_with("NOT_FOUND"));

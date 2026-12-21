@@ -122,6 +122,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "auth.poll",
     "auth.start",
     "auth.submitcallback",
+    "away.confirm",
     "away.offer",
     "away.pairings",
     "away.revoke",
