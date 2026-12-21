@@ -20,7 +20,8 @@ const ALLOWED_HOST = /^(localhost|127\.0\.0\.1|\[::1\])$/i;
 const ALLOWED_SUFFIX = /\.(example|test)$/i;
 const ALLOWED_EMAIL_DOMAIN = /^(acme\.example|example\.(invalid|test))$/i;
 const SECRET_SHAPE = /AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]+PRIVATE KEY-----/;
-const MACHINE_PATH = /C:\\+Users|\/home\/[a-z0-9_-]+|\/Users\/[A-Za-z0-9_-]+/i;
+// `/home/web_user` is Emscripten's virtual filesystem home in third-party fallback code, not a real user.
+const MACHINE_PATH = /C:\\+Users|\/home\/(?!web_user\b)[a-z0-9_-]+|\/Users\/[A-Za-z0-9_-]+/i;
 const PRODUCT_PATH = /\.agentmux|AGENTMUX_/i;
 const REAL_EMAIL = /[\w.+-]+@([\w-]+(?:\.[\w-]+)*\.[a-z]{2,})/gi;
 const URL_IN_TEXT = /https?:\/\/([a-z0-9.-]+)/gi;
