@@ -787,6 +787,7 @@ pub(crate) const DRONE_TOOL: &str = r#"{
       "kind":     { "type": "string", "description": "schema: a node kind (agent, api, condition, ...), for its fields and an example; none lists them" },
       "graph":    { "type": "object", "description": "validate, create, update: a whole graph { nodes: [{ id, data: { kind, ... } }], edges: [{ id, source, target, sourceHandle? }] }" },
       "trigger_fields": { "type": "array", "description": "validate: the payload fields the trigger carries, as names (outside text) or { path, clean }", "items": {} },
+      "triggers":   { "type": "array", "description": "create, update, validate: the drone's When to run triggers (get shows the stored shape; a new trigger may omit id and name)", "items": { "type": "object" } },
       "version":  { "type": "integer", "description": "versions: one saved version's graph; none lists them" },
       "template": { "type": "string", "description": "templates: one template's id, for its graph; none lists them. create: make the drone from this template" },
       "owned":    { "type": "boolean", "description": "list: only the drones you made" },

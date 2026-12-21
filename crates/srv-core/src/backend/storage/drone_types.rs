@@ -389,6 +389,8 @@ impl DroneTrigger {
         let kind = if job.trigger_kind.is_empty() { trigger_kind::CRON } else { job.trigger_kind.as_str() };
         let mut policy = job.policy.clone();
         policy.catch_up = crate::backend::jobs::definition::CatchUp::from_column(&job.catch_up);
+        // A trigger's action is a Drone now, and a Drone action has no retries; old message/task/spawn jobs may carry them.
+        policy.retries = 0;
         let event = if kind == trigger_kind::EVENT {
             serde_json::from_value::<EventTrigger>(job.trigger_event.clone()).unwrap_or(EventTrigger {
                 source: String::new(),

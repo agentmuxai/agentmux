@@ -1,7 +1,7 @@
 # Spec: Drones own "When to run"; Jobs becomes Runs; prompt-only jobs become one-step drones
 
 **Status:** active — build #50787 in progress: trigger storage, scheduler sync, migration and payload schema (#10822); Schedule and Drone on triggers, the Runs pane and redirects follow.
-**Author:** Sevi. **Date:** 2026-12-20. **Tasks:** Spec #50786; build #50787.
+**Date:** 2026-12-20.
 **Written against:** `origin/main` `c43533f62336e49d61913ea8fa8a4ac166b9a429`, by reading the code and the docs; nothing was run.
 **Changes:** supersedes the job/drone split in `SPEC_JOBS_AND_TEMPLATES_2026_10_24.md` (the Jobs model and UI), the trigger ownership in `SPEC_DRONE_REAL_WORLD_JOBS_2026_11_11.md` (a job owned the trigger and the drone was its action), and sections 3.1–3.2, 5, 9 and 10 of `SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18.md` (the Drone pane's tabs become **Drones** first and **Runs** second, and there is no job editor or new-job flow any more). The approved build updates those specs' change notes when it ships.
 **Neighbours:** `SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18.md` (the one Drone pane and its sections), `SPEC_DRONE_REAL_WORLD_JOBS_2026_11_11.md` (trigger kinds, event sources, caps and catch-up), `SPEC_DRONE_AGENT_FIRST_2026_12_05.md` (the builder and cards), `SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md` (places, aliases and the registry), and tasks #50781 (Drone icons and square tiles) and #50784/#50785 (Factory MuxAPI, templates and first run).
@@ -290,7 +290,7 @@ One docs PR held (`hold` label) until the release that carries the build is depl
 
 ## 12. Look checks
 
-The Drone pane UI changes, so before the UI PRs merge each platform tester checks them on a build from current `origin/main` (macOS: Tilda/Clare; Linux: Maricon; Windows on the build host; look check results go in the PR):
+The Drone pane UI changes, so before the UI PRs merge the platform testers check them on a build from current `origin/main` on macOS, Linux and Windows (look check results go in the PR):
 
 1. The Drone pane opens on **Drones** (first tab); tabs read **Drones | Runs**; Runs (second tab) shows next runs at the top and the unified history below; a run opens its drone and steps; a triggered run's "Started by" matches the trigger kind/icon; skipped/missed entries read clearly.
 2. A drone on the builder: **When to run** shows By hand and each trigger as a square tile/tile row with kind icon, next run and paused state; Add/Edit/Pause/Delete/Run now work; no **Open job**; the payload/reference hints match the trigger.

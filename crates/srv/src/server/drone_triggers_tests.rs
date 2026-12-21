@@ -11,6 +11,15 @@ use crate::drone::versions::revision_of;
 use crate::server::drone_handlers::{delete_drone, upsert_drone, DeleteDroneReq};
 use crate::server::tests::test_state;
 
+#[test]
+fn a_legacy_jobs_retries_do_not_carry_into_its_trigger() {
+    let mut job = CronJob { id: "j".into(), name: "n".into(), trigger_kind: "manual".into(), ..Default::default() };
+    job.policy.retries = 2;
+    let t = DroneTrigger::from_job(&job);
+    assert_eq!(t.policy.retries, 0);
+    assert!(t.validate("d", false, agentmux_common::time::now_ms()).is_ok());
+}
+
 fn trigger(id: &str, name: &str) -> DroneTrigger {
     DroneTrigger {
         id: id.into(),

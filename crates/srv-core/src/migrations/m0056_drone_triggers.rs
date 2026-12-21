@@ -56,7 +56,13 @@ impl Migration for M0056DroneTriggers {
             return VerifyOutcome::Ok("no shared store".into());
         }
         match leftovers(&ctx.shared_store_path) {
-            Ok(0) => VerifyOutcome::Ok("every job is a drone trigger or a drone row; no old job action left".into()),
+            Ok(0) => match invalid_triggers(&ctx.shared_store_path) {
+                Ok(bad) if bad.is_empty() => {
+                    VerifyOutcome::Ok("every job is a drone trigger or a drone row; no old job action left; stored triggers validate".into())
+                }
+                Ok(bad) => VerifyOutcome::Mismatch(format!("{} stored trigger(s) do not validate: {}", bad.len(), bad[0])),
+                Err(e) => VerifyOutcome::Error(e),
+            },
             Ok(n) => VerifyOutcome::Mismatch(format!("{n} job(s) are not moved into a drone's triggers")),
             Err(e) => VerifyOutcome::Error(e),
         }
@@ -68,6 +74,8 @@ fn trigger_from_job(job: &CronJob) -> DroneTrigger {
     let kind = if job.trigger_kind.is_empty() { "cron" } else { job.trigger_kind.as_str() };
     let mut policy = job.policy.clone();
     policy.catch_up = crate::backend::jobs::definition::CatchUp::from_column(&job.catch_up);
+    // A trigger's action is a Drone now, and a Drone action has no retries; old message/task/spawn jobs may carry them.
+    policy.retries = 0;
     let event = if kind == "event" {
         serde_json::from_value::<EventTrigger>(job.trigger_event.clone()).unwrap_or(EventTrigger {
             source: String::new(),
@@ -381,6 +389,22 @@ fn migrate(shared: &std::path::Path, _channel_store: Option<&std::path::Path>) -
     Ok(())
 }
 
+/// Stored drone triggers whose definition does not validate as a trigger of a Drone action (read-only).
+fn invalid_triggers(shared: &std::path::Path) -> Result<Vec<String>, String> {
+    let store = Store::open_shared(shared).map_err(|e| format!("drone_triggers: open: {e}"))?;
+    let drones = store.drone_list().map_err(|e| format!("drone_triggers: drones: {e}"))?;
+    let now = agentmux_common::time::now_ms();
+    let mut bad = Vec::new();
+    for d in &drones {
+        for t in d.triggers() {
+            if let Err(e) = t.validate(&d.id, false, now) {
+                bad.push(format!("{}: {}: {e}", d.name, t.id));
+            }
+        }
+    }
+    Ok(bad)
+}
+
 /// Rows that still look like the old job model (read-only).
 fn leftovers(shared: &std::path::Path) -> Result<usize, String> {
     let store = Store::open_shared(shared).map_err(|e| format!("drone_triggers: open: {e}"))?;
@@ -441,6 +465,15 @@ mod unit_tests {
         assert_eq!(g.nodes[0].data["body"], "say hi");
         assert_eq!(g.nodes[0].data["reply"], "ok");
         assert_eq!(g.nodes[1].data["kind"], "response");
+    }
+
+    #[test]
+    fn a_legacy_jobs_retries_are_clamped_for_its_trigger() {
+        let mut job = CronJob { id: "j1".into(), name: "n".into(), trigger_kind: "manual".into(), enabled: true, ..Default::default() };
+        job.policy.retries = 3;
+        let t = trigger_from_job(&job);
+        assert_eq!(t.policy.retries, 0);
+        assert!(t.validate("d1", false, agentmux_common::time::now_ms()).is_ok());
     }
 
     #[test]
