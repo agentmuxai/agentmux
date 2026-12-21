@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DroneTrigger } from "@/types/rpc/DroneTrigger";
 import { formFromTrigger, triggerFromForm } from "./drone-trigger-editor";
+import { droneContent } from "./drone-model";
 import { manualTriggerConstrained } from "./drone-trigger-kind";
 
 const stored = (over: Partial<DroneTrigger> = {}): DroneTrigger => ({
@@ -24,10 +25,10 @@ const stored = (over: Partial<DroneTrigger> = {}): DroneTrigger => ({
     delay: 30,
     max_per_hour: 4,
     policy: { overlap: "buffer_one", catch_up: "latest", timeout_minutes: 45, retries: 2, max_turns: 9, group: "g1", approval: "none", results: ["r"], caps: { run_usd: 3 } },
-    owner: "deke",
-    created_by: "deke",
+    owner: "owner-1",
+    created_by: "creator-1",
     created_by_uid: "u1",
-    last_written_by: "deke",
+    last_written_by: "writer-1",
     template: { id: "tpl", version: "2", hash: "h" },
     params: { mode: "x" },
     outputs: ["out"],
@@ -65,8 +66,8 @@ describe("the trigger form", () => {
             filter: { path: "src/**" },
             delay: 30,
             max_per_hour: 4,
-            owner: "deke",
-            created_by: "deke",
+            owner: "owner-1",
+            created_by: "creator-1",
             template: { id: "tpl", version: "2", hash: "h" },
             params: { mode: "x" },
             outputs: ["out"],
@@ -152,5 +153,28 @@ describe("manualTriggerConstrained", () => {
         expect(manualTriggerConstrained(manual({ policy: { overlap: "skip", catch_up: "skip", retries: 0, approval: "none", results: [], caps: {} } }))).toBe(false);
         expect(manualTriggerConstrained(manual({ max_fires: 3 }))).toBe(true);
         expect(manualTriggerConstrained(manual({ policy: { overlap: "buffer_one", catch_up: "skip", retries: 0, approval: "none", results: [] } }))).toBe(true);
+    });
+});
+
+describe("droneContent with triggers", () => {
+    const def = (triggers: DroneTrigger[]) => ({ id: "d1", name: "Drone", graph: { nodes: [], edges: [] }, triggers }) as any;
+
+    it("sees a trigger-only edit as a change, so another writer's save cannot silently replace it", () => {
+        const base = def([stored()]);
+        const edited = def([stored({ name: "Renamed" })]);
+        expect(droneContent(edited)).not.toBe(droneContent(base));
+        expect(droneContent(def([]))).not.toBe(droneContent(base));
+    });
+
+    it("does not see a pause landing in the draft as an edit", () => {
+        const base = def([stored()]);
+        const paused = def([stored({ enabled: false, paused_reason: "Paused by you" })]);
+        expect(droneContent(paused)).toBe(droneContent(base));
+    });
+
+    it("reads a not-yet-saved trigger's client-only id as srv's empty one", () => {
+        const unsaved = def([stored({ id: "new:1" })]);
+        const asSent = def([stored({ id: "" })]);
+        expect(droneContent(unsaved)).toBe(droneContent(asSent));
     });
 });

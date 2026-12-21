@@ -1121,14 +1121,22 @@ function inOrder(v: unknown): unknown {
 }
 
 /**
- * What the person edits in a drone: its name, description, and each node's id, position, type and data and each edge's ends. The
- * viewport is not an edit, and neither is what the canvas keeps on a node for itself (selection, measured size) or the order srv
- * and the pane write a node's keys in: an untouched pane must compare equal to what it loaded.
+ * What the person edits in a drone: its name, description, each node's id, position, type and data, each edge's ends, and
+ * its triggers. The viewport is not an edit, and neither is what the canvas keeps on a node for itself (selection, measured
+ * size) or the order srv and the pane write a node's keys in: an untouched pane must compare equal to what it loaded.
  */
 export function droneContent(d: DroneDefinition): string {
     const nodes = (d.graph?.nodes ?? []).map((n) => ({ id: n.id, position: { x: n.position?.x ?? 0, y: n.position?.y ?? 0 }, type: n.type ?? "", data: n.data }));
     const edges = (d.graph?.edges ?? []).map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle ?? "", targetHandle: e.targetHandle ?? "" }));
-    return JSON.stringify(inOrder([d.name ?? "", d.description ?? "", nodes, edges]));
+    // Triggers are edited like the graph, so a trigger-only edit is a change. A pause landing in the draft is srv's
+    // operational state, not an edit, and a not-yet-saved trigger carries a client-only id the stored copy cannot match.
+    const triggers = (d.triggers ?? []).map((trigger) => ({
+        ...trigger,
+        id: trigger.id.startsWith(UNSAVED_TRIGGER_PREFIX) ? "" : trigger.id,
+        enabled: undefined,
+        paused_reason: undefined,
+    }));
+    return JSON.stringify(inOrder([d.name ?? "", d.description ?? "", nodes, edges, triggers]));
 }
 
 /** Who saved: an agent's name, or a plain word for a person's other window. */
