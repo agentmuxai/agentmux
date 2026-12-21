@@ -117,6 +117,7 @@ pub(crate) fn record(store: &Store, dream_id: &str, attempt: u32, runner: &Runne
         harness: runner.harness.to_string(),
         route: runner.route.clone(),
         model: used.map(|a| a.model.clone()).filter(|m| !m.is_empty()).unwrap_or_else(|| runner.model.clone()),
+        asked_model: runner.model.clone(),
         maker: runner.maker.clone(),
         credential_kind: runner.credential_kind.to_string(),
         account_stable_id: used.map(|a| a.account_id.clone()).unwrap_or_default(),

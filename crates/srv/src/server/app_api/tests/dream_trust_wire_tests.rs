@@ -122,3 +122,30 @@ fn a_checker_outage_and_the_proposers_own_flags_say_nothing_of_the_proposer() {
     s.dream_checks_insert("d3", &[OpCheck::unchecked("p1", "waits for a person"), OpCheck::approved("p2", "[]", "m")]).unwrap();
     assert_eq!(event_of(&s, "d3"), Some(Event::Pass { ops: 1, agreed: 1, refused: 0 }), "only the ruled operation counts");
 }
+
+#[tokio::test]
+async fn a_persons_revert_demotes_the_proposer_that_answered_the_pass_and_nobody_else() {
+    use super::super::dream_run_record::{record, route_runner, RouteRunner};
+    use crate::backend::memory::dream_runner::ModelAnswer;
+    use crate::backend::storage::dream_runs::role;
+    let state = crate::server::tests::test_state();
+    let store = &state.id_store;
+    store.dream_insert(&Dream::queued("d1", memory_kind::PERSONAL, "a", trigger::NIGHTLY, NOW)).unwrap();
+    let answer = || Ok(ModelAnswer { text: String::new(), model: "m".into(), account_id: "a".into(), input_tokens: 1, output_tokens: 1, cost_usd: Some(0.0) });
+    let settings = std::collections::HashMap::new();
+    // A first proposer failed, the measured Bedrock proposer answered (padded, as a person may have typed it), a checker looked.
+    let failed = Err(crate::backend::memory::dream_runner::CallFailed { reason: "down".into(), spent: None, skip: false });
+    let runner = |role, id: &str, model: &str| route_runner(&settings, &RouteRunner { role, id, route: "bedrock", model, key_label: None });
+    record(store, "d1", 1, &runner(role::PROPOSER, "p1", "some-other-model"), 1, 2, &failed);
+    record(store, "d1", 2, &runner(role::PROPOSER, "p2", " anthropic.claude-haiku-5-5 "), 3, 4, &answer());
+    record(store, "d1", 1, &runner(role::CHECKER, "c1", "openai.gpt-oss-120b-1:0"), 5, 6, &answer());
+    assert_eq!(trust_of(store, &key("route", "bedrock", BEDROCK_PROPOSER)).state, State::Trusted);
+    record_revert(&state, "d1", NOW);
+    let after = trust_of(store, &key("route", "bedrock", BEDROCK_PROPOSER));
+    assert_eq!(after.state, State::Demoted, "the model that answered is demoted, wherever it was spelled with spaces");
+    assert_eq!(trust_of(store, &key("route", "bedrock", "some-other-model")).state, State::New, "a proposer that failed is not blamed");
+    assert!(store.dream_trust_get("route", "bedrock", "openai.gpt-oss-120b-1:0").unwrap().is_none(), "the checker is not blamed");
+    // A pass with no answering proposer changes nothing.
+    store.dream_insert(&Dream::queued("d2", memory_kind::PERSONAL, "a", trigger::NIGHTLY, NOW)).unwrap();
+    record_revert(&state, "d2", NOW);
+}

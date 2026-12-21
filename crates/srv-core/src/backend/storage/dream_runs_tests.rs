@@ -20,6 +20,7 @@ fn run(id: &str, dream: &str, attempt: u32, role: &str, at: i64) -> DreamRun {
         kind: kind::HARNESS.into(),
         harness: "claude".into(),
         route: String::new(),
+        asked_model: String::new(),
         model: "claude-sonnet-5-5".into(),
         maker: "anthropic".into(),
         credential_kind: credential::OWN.into(),

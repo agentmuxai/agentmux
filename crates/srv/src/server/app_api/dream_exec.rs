@@ -24,7 +24,7 @@ use super::dream_offers;
 use super::dream_target::{target_of, Target};
 use super::AppState;
 use crate::backend::memory::dream_apply::{plan_apply, plan_revert, Change, Expect, Plan, Step};
-use crate::backend::storage::dreams::{memory_kind, state as dstate, verdict, Dream, DreamOp};
+use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, verdict, Dream, DreamOp};
 
 /// The sentinel an operation that only removed files notes as the version it wrote (it wrote none).
 pub(crate) const REMOVED: &str = "removed";
@@ -291,6 +291,9 @@ pub(crate) fn dream_revert_impl(state: &AppState, dream_id: &str, decided_by: &s
     }
     dream_offers::undone(state, dream_id, &standing, now_ms);
     move_to(state, &dream, &dream.state, dstate::REVERTED, decided_by, now_ms, L)?;
+    if decided_by == trigger::PERSON {
+        super::dream_trust_wire::record_revert(state, dream_id, now_ms);
+    }
     Ok(Ran::Done { steps: n })
 }
 
