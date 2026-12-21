@@ -83,13 +83,6 @@ async fn cloud(state: &AppState) -> Result<(String, String), String> {
     Ok((crate::muxbus::gateway::rest_base_url(), token))
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
 async fn offer(state: &AppState) -> Result<AwayOfferResult, String> {
     if !away_allowed(state) {
         return Err(OFF.to_string());
@@ -113,7 +106,7 @@ async fn offer(state: &AppState) -> Result<AwayOfferResult, String> {
     }
     let made: OfferAnswer = res.json().await.map_err(|_| "UNAVAILABLE: AgentMux Cloud did not make a code".to_string())?;
     // Kept before the code is shown: a browser is admitted only on a pairing id this computer made.
-    state.mstore.away_offer_insert(&made.pairing_id, now_ms()).map_err(|e| format!("away.offer: {e}"))?;
+    state.mstore.away_offer_insert(&made.pairing_id, agentmux_common::time::now_ms()).map_err(|e| format!("away.offer: {e}"))?;
     tracing::info!("away: the person made a pairing code");
     Ok(AwayOfferResult { code: made.code, expires_at: made.expires_at })
 }
