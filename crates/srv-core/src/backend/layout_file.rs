@@ -595,9 +595,8 @@ fn view_from_block(store: &Store, meta: &MetaMapType, ctx: &ExportContext, warni
             }
         }
         "connectors" | "memory" | "drone" | "settings" | "vault" => {
-            let own = meta_str(meta, &format!("{view_type}:section"));
+            let own = meta_str(meta, &format!("{view_type}:section")).map(|s| exported_section(&view_type, s));
             if let Some(section) = own {
-                let section = if view_type == "drone" && section == "jobs" { "drones" } else { section };
                 config.insert("section".into(), Value::String(section.to_string()));
             }
         }
@@ -1234,6 +1233,11 @@ fn fold_audit_meta(history: bool, view: &LayoutView, meta: &mut Map<String, Valu
         meta.insert("audit:section".into(), Value::String(section.to_string()));
     }
     summary.push(pane_label("audit"));
+}
+
+/// A Drone block saved on the old jobs section is written as the pane's default, Drones.
+fn exported_section<'a>(view_type: &str, section: &'a str) -> &'a str {
+    if view_type == "drone" && section == "jobs" { "drones" } else { section }
 }
 
 /// A block saved on a pane or section that has moved is written as the pane that holds it now.

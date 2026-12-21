@@ -322,7 +322,7 @@ mod tests {
         jobs.resolve_section();
         assert_eq!(jobs.block_def.meta.get("view").and_then(|v| v.as_str()), Some("drone"));
         assert!(jobs.block_def.meta.get("warden:section").is_none());
-        assert!(jobs.block_def.meta.get("drone:section").is_none(), "Drones is the default");
+        assert_eq!(jobs.block_def.meta.get("drone:section").and_then(|v| v.as_str()), Some("drones"), "Drones is explicit so the pin stays recognized");
         assert!(jobs.section.is_empty());
 
         // No view: nothing to key it by, so the meta is left alone.

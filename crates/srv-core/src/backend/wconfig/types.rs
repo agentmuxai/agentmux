@@ -880,8 +880,11 @@ impl WidgetConfigType {
                     self.block_def.meta.insert("vault:section".to_owned(), Value::String(sub));
                 }
             }
-            // Warden's Jobs and the Drone pane's old jobs section both land on the Drone pane's default (Drones):
-            // no drone:section is written, so the pane opens its first section.
+            // Warden's Jobs and the Drone pane's old jobs section land on the Drone pane's default (Drones), naming it
+            // explicitly so old section entries stay recognizable as that section's pin.
+            if view == "drone" && moved == "jobs" {
+                self.block_def.meta.insert("drone:section".to_owned(), Value::String("drones".to_owned()));
+            }
             self.follow_moved_view();
             return;
         }
@@ -1256,7 +1259,7 @@ mod moved_view_tests {
         let w = resolved(r#"{ "section": "jobs", "blockdef": { "meta": { "view": "warden", "warden:section": "jobs" } } }"#);
         assert_eq!(view_and_section(&w), (Some("drone"), None));
         assert!(!w.block_def.meta.contains_key("warden:section"));
-        assert!(!w.block_def.meta.contains_key("drone:section"), "the old jobs section lands on Drones, the default");
+        assert_eq!(w.block_def.meta.get("drone:section").and_then(|v| v.as_str()), Some("drones"), "the old jobs section lands on Drones explicitly");
         assert!(w.section.is_empty());
     }
 
@@ -1264,7 +1267,7 @@ mod moved_view_tests {
     fn the_drone_jobs_section_lands_on_drones_and_runs_stays() {
         let old = resolved(r#"{ "section": "jobs", "blockdef": { "meta": { "view": "drone", "drone:section": "jobs" } } }"#);
         assert_eq!(view_and_section(&old), (Some("drone"), None));
-        assert!(!old.block_def.meta.contains_key("drone:section"));
+        assert_eq!(old.block_def.meta.get("drone:section").and_then(|v| v.as_str()), Some("drones"));
         assert!(old.section.is_empty());
         let runs = resolved(r#"{ "section": "runs", "blockdef": { "meta": { "view": "drone", "drone:section": "runs" } } }"#);
         assert_eq!(runs.block_def.meta.get("view").and_then(|v| v.as_str()), Some("drone"));

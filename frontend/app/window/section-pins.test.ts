@@ -64,12 +64,12 @@ afterAll(() => {
 });
 
 const doc: WidgetConfigType = { label: "Drone", blockdef: { meta: { view: "drone" } } };
-const jobs: WidgetConfigType = { label: "Runs", section: "jobs", blockdef: { meta: { view: "drone", "drone:section": "jobs" } as any } };
-// An old section@warden-jobs entry as srv resolves it: Drone (Drones default), under its old key.
+const jobs: WidgetConfigType = { label: "Drones", section: "jobs", blockdef: { meta: { view: "drone", "drone:section": "drones" } } };
+// An old section@warden-jobs entry as srv resolves it: Drone on explicit Drones, under its old key.
 const oldJobs: WidgetConfigType = {
-    label: "Runs",
+    label: "Drones",
     section: "jobs",
-    blockdef: { meta: { view: "drone", "drone:section": "jobs" } as any },
+    blockdef: { meta: { view: "drone", "drone:section": "drones" } },
 };
 const cards: WidgetConfigType = {
     label: "Cards",
