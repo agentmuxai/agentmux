@@ -10,7 +10,7 @@
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use ring::rand::{SecureRandom, SystemRandom};
+use ring::rand::SystemRandom;
 use ring::signature::{UnparsedPublicKey, ECDSA_P256_SHA256_FIXED};
 use sha2::{Digest, Sha256};
 
@@ -66,9 +66,9 @@ pub fn thumbprints_match(a: &str, b: &str) -> bool {
 
 /// A fresh random nonce, or `None` when the system has no randomness (nothing is let in then).
 pub fn new_nonce() -> Option<[u8; NONCE_LEN]> {
-    let mut nonce = [0u8; NONCE_LEN];
-    SystemRandom::new().fill(&mut nonce).ok()?;
-    Some(nonce)
+    // Made by the random source whole, not a buffer of zeros that is filled in after.
+    let random: ring::rand::Random<[u8; NONCE_LEN]> = ring::rand::generate(&SystemRandom::new()).ok()?;
+    Some(random.expose())
 }
 
 /// The bytes the browser signs: this protocol's name, the nonce, the grant's id and the agent asked for, so the proof is for this
