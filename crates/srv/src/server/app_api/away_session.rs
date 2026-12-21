@@ -582,8 +582,15 @@ mod tests {
         assert_eq!(w.state.viewer.open_feeds(), 1);
         w.state.mstore.away_offer_end(&w.pairing, 5).unwrap();
         w.state.viewer.away_end(&w.pairing);
-        timeout(Duration::from_secs(3), run.task).await.expect("the view was still open").unwrap();
-        assert_eq!(w.state.viewer.open_feeds(), 0, "and its place was given back before the last word");
+        // The view's place is given back at once, while the carrier still takes nothing: the last word waits for it, not the place.
+        let end = tokio::time::Instant::now() + Duration::from_secs(3);
+        while w.state.viewer.open_feeds() != 0 {
+            assert!(tokio::time::Instant::now() < end, "the view was still open");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        // Now the carrier goes away, so the last word has nowhere to wait and the session returns.
+        drop(run.from);
+        timeout(Duration::from_secs(3), run.task).await.expect("the session did not return").unwrap();
     }
 
     #[tokio::test]
