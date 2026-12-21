@@ -8,28 +8,54 @@
     min-height: 0;
     // The same inset as the Dreams section's content.
     padding-inline: var(--space-3);
+    // Inside the pane zoom, and narrower than the pane. Measured: about 52 CSS px at 168 px and 200%,
+    // about 98 CSS px at 260 px and 200%. A container outside the zoom would still read the pane's own
+    // width, and could not tell 200% from 100%.
+    container-type: inline-size;
+    container-name: history-manager;
 }
 
 .history-manager--embedded {
     padding-inline: 0;
 }
 
-// The layer's own blocker notice (“Blocked”): its shared prompt head is inline with flex: 0 0 auto and
-// nowrap, which pinned the label beside a long body and ran past the notice at 200% zoom in a narrow pane.
-// Inside History only, let the notice itself wrap: the head stays on one line (icon + whole word) whenever
-// it fits, and the body — given a 12em basis — drops whole underneath it at full width when there is no
-// room beside it, instead of being squeezed into a column. At normal widths nothing wraps: exactly as before.
+// The layer's own blocker notice (“Blocked”). The shared head is one nowrap line, wider than this notice
+// at 168 px and 200% zoom, so the word was cut. Inside History only, the head may be no wider than the
+// notice: the icon and the word stack when they do not fit together, and the word itself stays whole.
+// The body still sits beside the head when there is room, and takes the notice's full width when it drops
+// below. At widths where the head fits on one line, nothing else moves.
 .history-manager .ui-notice {
     flex-wrap: wrap;
 
     .prompt-frame__head--inline {
-        flex: 0 0 auto;
-        white-space: nowrap;
+        flex: 0 1 auto;
+        flex-wrap: wrap;
+        max-width: 100%;
+        min-width: 0;
+        white-space: normal;
+
+        .prompt-frame__label {
+            white-space: nowrap;
+        }
     }
 
     .ui-notice-body {
         flex: 1 1 12em;
+        max-width: 100%;
         min-width: 0;
+    }
+}
+
+// 5rem (80 px) sits between those two widths. The clipped word is the 52 CSS px notice; the 98 CSS px
+// notice already held the ordinary word, so it keeps that size. 168 px at 100% is wider than both.
+// A step smaller, with less side padding, the clipped word fits on one line. The word is not broken.
+@container history-manager (max-width: 5rem) {
+    .ui-notice {
+        padding-inline: var(--space-0-5);
+
+        .prompt-frame__label {
+            font-size: var(--text-3xs);
+        }
     }
 }
 
