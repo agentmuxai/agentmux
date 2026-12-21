@@ -306,3 +306,25 @@ fn a_message_the_relay_took_and_that_is_also_held_names_the_machine_it_waits_for
     // Not an object: nothing to add to, nothing lost.
     assert_eq!(with_held_copy(serde_json::Value::Null, "Area54"), serde_json::Value::Null);
 }
+
+/// A sender's own hold, replayed hours later, sends the message with the note that it was sent earlier in front of its words (`late_message`).
+/// Received here past the signature's window, it is the message that was delivered at first, not a second delivery.
+#[test]
+fn a_message_the_senders_hold_sends_hours_later_is_a_copy_of_the_one_delivered_at_first() {
+    let now = agentmux_common::time::now_secs();
+    let sent = InjectionRequest {
+        source_agent: Some("sevi".into()),
+        target_agent: "opaz".into(),
+        request_id: Some("m-held-resend-1".into()),
+        message: "the words as written".into(),
+        delivery_tier: Some("lan".into()),
+        lan_verified: Some(true),
+        ..Default::default()
+    };
+    let row = crate::server::jekt_hold::held_row(&sent, "m-held-resend-1".into(), now * 1000 - 3 * 60 * 60 * 1000);
+    let mut first = sent.clone();
+    super::super::replay::reserve(&mut first, now - 3 * 60 * 60).delivered();
+    let mut resend = InjectionRequest { message: late_message(&row, now * 1000), ..sent };
+    assert!(resend.message.starts_with("(sent "), "{}", resend.message);
+    assert!(super::super::replay::reserve(&mut resend, now).is_redelivery(), "the note is not part of the words");
+}
