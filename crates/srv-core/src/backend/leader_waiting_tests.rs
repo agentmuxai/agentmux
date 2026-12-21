@@ -33,8 +33,8 @@ impl Env for Fake {
     fn lead_of(&self, target: &str) -> Option<Lead> {
         self.lead.clone().filter(|lead| !lead.id.eq_ignore_ascii_case(target))
     }
-    fn sender_tied(&self, _msg_id: &str, _sender: &str, _target: &str) -> bool {
-        self.tied_sender
+    fn sender_tie(&self, _row: &WaitingRow) -> Option<&'static str> {
+        self.tied_sender.then_some("a record srv holds ties this message to it")
     }
     fn tell(&self, block_id: Option<&str>, agent: &str, text: &str) {
         self.told.borrow_mut().push((block_id.map(str::to_string), agent.to_string(), text.to_string()));
@@ -48,8 +48,34 @@ fn store() -> Store {
     Store::open_in_memory().unwrap()
 }
 
+/// A row as the store keeps it, for the live environment's records.
+fn stored_row(msg: &str, sender: &str) -> WaitingRow {
+    WaitingRow {
+        target: "uid-beeb".into(),
+        msg_id: msg.into(),
+        sender: sender.into(),
+        trust: "self-declared".into(),
+        lead: "uid-agenty".into(),
+        state: WaitState::Waiting,
+        arrived_at: NOW - 60,
+        decided_by: String::new(),
+        decided_at: 0,
+        block_id: "block-beeb".into(),
+        action: String::new(),
+        asks_credential: false,
+        origin: String::new(),
+        digest: String::new(),
+    }
+}
+
+fn with_beeb(s: &Store) {
+    let mut beeb = crate::backend::storage::agents::test_agent_def("uid-beeb", "Beeb", "claude", "host", 1, "");
+    beeb.slug = "beeb".into();
+    s.agent_def_insert(&mut beeb).unwrap();
+}
+
 fn waiting<'a>(msg: &'a str, sender: &'a str) -> NewWaiting<'a> {
-    NewWaiting { target: "uid-beeb", msg_id: msg, sender, trust: "self-declared", lead: "", block_id: "block-beeb", action: "", asks_credential: false }
+    NewWaiting { target: "uid-beeb", msg_id: msg, sender, trust: "self-declared", lead: "", block_id: "block-beeb", action: "", asks_credential: false, origin: "", digest: "" }
 }
 
 fn arrive(s: &Store, env: &Fake, new: &NewWaiting<'_>) {
@@ -129,14 +155,69 @@ fn a_lead_cannot_confirm_what_the_person_keeps() {
 
 #[test]
 fn a_name_that_matches_an_agent_running_here_is_no_record_and_a_confirm_is_refused() {
-    // The live environment: the sender's name is an agent srv holds, and no record ties this message to it.
+    // The live environment: the sender's name is an agent srv holds. Even with both records present, the name is a forgery signal.
     let s = store();
     let mut def = crate::backend::storage::agents::test_agent_def("uid-drone", "Drone", "claude", "host", 1, "");
     def.slug = "drone".into();
     s.agent_def_insert(&mut def).unwrap();
+    let mut beeb = crate::backend::storage::agents::test_agent_def("uid-beeb", "Beeb", "claude", "host", 2, "");
+    beeb.slug = "beeb".into();
+    s.agent_def_insert(&mut beeb).unwrap();
+    s.jekt_drone_sent_add("m-1", "beeb", "sweep", "run-1", "d-1", NOW).unwrap();
+    let row = |sender: &str| WaitingRow { origin: "area54~1".into(), digest: "d-1".into(), ..stored_row("m-1", sender) };
     let live = Live(&s);
-    assert!(!live.sender_tied("m-1", "drone", "uid-beeb"), "an agent here is always proven: a message naming one that is not is a forgery signal");
-    assert!(!live.sender_tied("m-1", "Drone", "uid-beeb"));
+    assert!(live.sender_tie(&row("drone")).is_none(), "an agent here is always proven: a message naming one that is not is a forgery signal");
+    assert!(live.sender_tie(&row("Drone")).is_none());
+    assert!(live.sender_tie(&row("uid-drone")).is_none(), "by its id as well");
+}
+
+#[test]
+fn a_run_srv_started_that_sent_this_id_to_this_agent_ties_the_drone_to_its_message() {
+    let s = store();
+    with_beeb(&s);
+    let live = Live(&s);
+    let tied = |sender: &str, msg: &str, target: &str, digest: &str| {
+        live.sender_tie(&WaitingRow { target: target.into(), digest: digest.into(), ..stored_row(msg, sender) }).is_some()
+    };
+    assert!(!tied("drone", "m-1", "uid-beeb", "d-1"), "no run sent it: nothing ties it");
+    s.jekt_drone_sent_add("m-1", "Beeb", "sweep", "run-1", "d-1", NOW).unwrap();
+    assert!(tied("drone", "m-1", "uid-beeb", "d-1"), "the run sent this id, with these words, to this agent");
+    assert!(!tied("drone", "m-1", "uid-beeb", "d-2"), "the same id with other words is not what the run sent");
+    assert!(!tied("drone", "m-1", "uid-beeb", ""), "no digest of the delivered words: nothing to compare");
+    assert!(!tied("drone", "m-2", "uid-beeb", "d-1"), "another message id is not covered");
+    assert!(!tied("drone", "m-1", "uid-other", "d-1"), "another agent's copy is not covered");
+    assert!(!tied("someone", "m-1", "uid-beeb", "d-1"), "the record is of the drone's sends: another name is not tied by it");
+}
+
+#[test]
+fn the_install_a_name_is_pinned_to_ties_a_copy_that_came_from_it_and_no_other_install() {
+    let s = store();
+    s.lan_peer_pubkey_pin_get_or_set_at("agenta", "key-a", 1).unwrap();
+    s.lan_pin_bind("agenta", "key-a", &crate::backend::storage::lan_peer_pin_installs::PinInstall { instance_id: "area54~1".into(), host_hint: "area54".into() }, 1).unwrap();
+    let live = Live(&s);
+    let row = |origin: &str, sender: &str| WaitingRow { origin: origin.into(), ..stored_row("m-1", sender) };
+    assert!(live.sender_tie(&row("area54~1", "agenta")).is_some(), "from the install the name is pinned to");
+    assert!(live.sender_tie(&row("area54~2", "agenta")).is_none(), "from another install");
+    assert!(live.sender_tie(&row("", "agenta")).is_none(), "no install envelope held: nothing says where it came from");
+    assert!(live.sender_tie(&row("area54~1", "agentb")).is_none(), "a name nobody pinned to that install");
+}
+
+#[test]
+fn a_pin_ties_nothing_to_a_name_an_agent_here_has() {
+    let s = store();
+    with_beeb(&s);
+    s.lan_peer_pubkey_pin_get_or_set_at("beeb", "key-b", 1).unwrap();
+    s.lan_pin_bind("beeb", "key-b", &crate::backend::storage::lan_peer_pin_installs::PinInstall { instance_id: "area54~1".into(), host_hint: "area54".into() }, 1).unwrap();
+    assert!(Live(&s).sender_tie(&WaitingRow { origin: "area54~1".into(), ..stored_row("m-1", "beeb") }).is_none(), "an agent here is always proven");
+}
+
+#[test]
+fn a_tied_message_is_confirmable_and_verify_names_the_record() {
+    let (s, env) = (store(), Fake::new());
+    arrive(&s, &env, &waiting("m-1", "drone"));
+    let said = act(&s, &env, "uid-agenty", Act::Verify, "m-1", NOW).unwrap();
+    assert!(said.contains("The sender against what srv holds: a record srv holds ties this message to it."), "{said}");
+    assert!(confirm_as(&s, &env, "uid-agenty", "m-1").is_ok());
 }
 
 #[test]

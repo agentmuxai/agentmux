@@ -542,6 +542,11 @@ pub(super) async fn handle_reactive_inject_files(
     // What the sender's envelope signed is this request, not another one sent under the same envelope.
     if let Some(refused) = super::lan_gate::layer::check_head(bound.as_deref(), &head) { return refused; }
     req.lan_origin = origin.map(|axum::extract::Extension(o)| o.0).unwrap_or_default();
+    // An install the envelope proved is recorded for this jekt only when the first part (the request, with its words) was the one the
+    // envelope signed: checked just above. A request that no signed hash bound has no origin (a lead's confirm reads it).
+    if matches!(req.lan_origin, crate::backend::reactive::types::LanOrigin::Install(_)) && bound.is_none() {
+        req.lan_origin = crate::backend::reactive::types::LanOrigin::NoEnvelope;
+    }
     super::lan_watch::claimed(req.source_agent.as_deref().unwrap_or(""));
     super::lan_watch::stage("delivery");
     super::actor::check_actor(&state, caller.as_deref(), super::actor::ActorSite::Inject, req.source_agent.as_deref());

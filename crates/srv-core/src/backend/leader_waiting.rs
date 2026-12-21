@@ -15,6 +15,7 @@ use std::sync::{Arc, OnceLock};
 use crate::backend::reactive::leader_confirm::{may_confirm, same_agent, Parties, Refused, Waiting};
 use crate::backend::reactive::sanitize::quote_in_system_note;
 use crate::backend::storage::jekt_waiting::{NewWaiting, WaitState, WaitingRow};
+use crate::backend::reactive::types::{LanOrigin, DRONE_SENDER};
 use crate::backend::storage::store::Store;
 
 /// How long a message waits for its lead before it is raised to the person.
@@ -68,10 +69,10 @@ pub trait Env {
     /// The lead of the agent `target` (its uid): its seat's primary lead on this machine, else the fallback agent. `None` when the
     /// agent has no lead and is itself the fallback.
     fn lead_of(&self, target: &str) -> Option<Lead>;
-    /// Whether srv holds a record that ties the message `msg_id` to its `sender`: a drone run srv started that sent it, or a LAN pin and
-    /// the source address it came from. A name that matches an agent running here is not such a record: an agent here is always proven,
-    /// so an unproven message that names one is a forgery signal, never evidence.
-    fn sender_tied(&self, msg_id: &str, sender: &str, target: &str) -> bool;
+    /// The record that ties the message of `row` to the sender it names, in words, when srv holds one: a drone run srv started that
+    /// sent this id to this agent, or the install a LAN name is pinned to sending it. A name that matches an agent defined here is not
+    /// such a record: an agent here is always proven, so an unproven message that names one is a forgery signal, never evidence.
+    fn sender_tie(&self, row: &WaitingRow) -> Option<&'static str>;
     /// Say `text` (an `[AgentMux] ` note) to the agent in the pane `block_id` (`None`: to the agent `agent`, in its first open pane).
     fn tell(&self, block_id: Option<&str>, agent: &str, text: &str);
     /// Lift the turn-gate mark of the pane `block_id` when the message `msg_id` set it, and only that one: a mark carried from it to
@@ -149,8 +150,8 @@ fn parties(row: &WaitingRow, lead: &Lead, caller: &str) -> Parties {
 
 /// The record a lead reads: srv's own facts, none from the message's words.
 fn verify(env: &dyn Env, row: &WaitingRow, lead: &Lead, now: i64) -> String {
-    let known = env.sender_tied(&row.msg_id, &row.sender, &row.target);
-    let message = Waiting { sender_matched: known, ..waiting_of(row) };
+    let tie = env.sender_tie(row);
+    let message = Waiting { sender_matched: tie.is_some(), ..waiting_of(row) };
     let verdict = match may_confirm(&message, &parties(row, lead, &lead.id)) {
         Ok(()) => "allowed".to_string(),
         Err(why) => format!("refused: {}", why.say()),
@@ -169,7 +170,7 @@ fn verify(env: &dyn Env, row: &WaitingRow, lead: &Lead, now: i64) -> String {
         state = row.state.as_str(),
         ago = (now - row.arrived_at).max(0) / 60,
         trust = quote_in_system_note(&row.trust),
-        known = if known { "a record srv holds ties this message to it" } else { "nothing: srv holds no record that ties this message to its sender (a name that matches an agent here is not one)" },
+        known = tie.unwrap_or("nothing: srv holds no record that ties this message to its sender (a name that matches an agent here is not one)"),
         cred = if row.asks_credential { "yes" } else { "no" },
     )
 }
@@ -178,7 +179,7 @@ fn confirm(store: &Store, env: &dyn Env, row: &WaitingRow, lead: &Lead, now: i64
     if row.state != WaitState::Waiting {
         return Err(format!("this message is already {}", row.state.as_str()));
     }
-    let message = Waiting { sender_matched: env.sender_tied(&row.msg_id, &row.sender, &row.target), ..waiting_of(row) };
+    let message = Waiting { sender_matched: env.sender_tie(row).is_some(), ..waiting_of(row) };
     may_confirm(&message, &parties(row, lead, &lead.id)).map_err(Refused::say).map_err(str::to_string)?;
     if !store.jekt_waiting_decide(&row.target, &row.msg_id, WaitState::Confirmed, &lead.id, now).map_err(|e| e.to_string())? {
         return Err("this message was decided just now by someone else".to_string());
@@ -266,10 +267,22 @@ impl Env for Live<'_> {
         (!lead.id.eq_ignore_ascii_case(target)).then_some(lead)
     }
 
-    fn sender_tied(&self, _msg_id: &str, _sender: &str, _target: &str) -> bool {
-        // No record ties an unproven message to its sender yet (a drone run srv started that sent it, or a LAN pin with the source
-        // address). Until one is read here, a confirm is always refused: a lead can still verify, dismiss and raise.
-        false
+    fn sender_tie(&self, row: &WaitingRow) -> Option<&'static str> {
+        let store = self.0;
+        // An agent defined here is always proven when it sends: an unproven message that names one is a forged or replayed claim, and
+        // no record below can make it anything else.
+        let defs = store.agent_def_list().ok()?;
+        let named = |d: &crate::backend::storage::agents::AgentDefinition| [&d.id, &d.slug, &d.name].iter().any(|n| n.eq_ignore_ascii_case(&row.sender));
+        if defs.iter().any(named) {
+            return None;
+        }
+        if drone_run_sent_it(store, row, &defs) {
+            return Some("a drone run of this AgentMux sent this message id to this agent");
+        }
+        if pinned_install_sent_it(store, row) {
+            return Some("it came over the LAN from the install this sender's name is pinned to");
+        }
+        None
     }
 
     fn tell(&self, block_id: Option<&str>, agent: &str, text: &str) {
@@ -289,6 +302,27 @@ impl Env for Live<'_> {
     }
 }
 
+/// Record one: the sender is the drone, and a run srv started sent this id, with these words, to this agent (its record of the send, made when the run sent
+/// it: a copy that comes back without its marks, as a held message replayed, is still that run's).
+fn drone_run_sent_it(store: &Store, row: &WaitingRow, defs: &[crate::backend::storage::agents::AgentDefinition]) -> bool {
+    if !row.sender.eq_ignore_ascii_case(DRONE_SENDER) {
+        return false;
+    }
+    let Some(target) = defs.iter().find(|d| d.id.eq_ignore_ascii_case(&row.target)) else { return false };
+    // The id alone ties nothing: ids are not secret. The run must have sent these words.
+    !row.digest.is_empty()
+        && [&target.id, &target.slug, &target.name]
+            .iter()
+            .any(|name| store.jekt_drone_sent_get(&row.msg_id, name).ok().flatten().is_some_and(|(_, _, sent)| sent == row.digest))
+}
+
+/// Record two: the copy came over the LAN with an install envelope that held, from the install that vouched for the key the sender's name
+/// is pinned to. This is what ties a copy whose key could not be found (a sender that is stopped, whose outbox still sends: no peer lists
+/// the key of an agent that is not running) to the machine that holds the name; it does not say which agent of that machine sent it.
+fn pinned_install_sent_it(store: &Store, row: &WaitingRow) -> bool {
+    !row.origin.is_empty() && store.lan_pin_installed(&row.sender).ok().flatten().is_some_and(|pin| pin.instance_id == row.origin)
+}
+
 /// Whether `mark` is the one the message `msg_id` set itself: not another message's, and not one carried from another agent.
 fn mark_is_of(mark: Option<&crate::backend::turn_gate::Mark>, msg_id: &str) -> bool {
     mark.is_some_and(|mark| mark.msg_id == msg_id && mark.root.is_empty())
@@ -303,6 +337,8 @@ pub struct Arrival {
     pub msg_id: String,
     pub action: String,
     pub asks_credential: bool,
+    pub origin: String,
+    pub digest: String,
 }
 
 /// A message that needs the person was delivered to the pane `arrival.block_id`. The record and the note happen on their own thread:
@@ -326,6 +362,8 @@ pub fn arrived(arrival: Arrival) {
             block_id: &arrival.block_id,
             action: &arrival.action,
             asks_credential: arrival.asks_credential,
+            origin: &arrival.origin,
+            digest: &arrival.digest,
         };
         record(&store, &Live(&store), &new, &name, now);
     });
@@ -343,6 +381,14 @@ pub fn arrived_for(req: &crate::backend::reactive::types::InjectionRequest, sani
         msg_id: msg_id.to_string(),
         action: own.or(received).unwrap_or_default(),
         asks_credential: crate::backend::reactive::sanitize::asks_for_what_the_person_keeps(sanitized),
+        // The install an envelope proved, and the words it covered: `/inject` reads and checks the body against the signed hash before the
+        // origin is set, and `/inject-files` checks its first part (the whole request, with its words) against it before it sets the origin
+        // (`lan_gate::layer::check_head`). Where no envelope held there is no origin.
+        origin: match &req.lan_origin {
+            LanOrigin::Install(id) => id.clone(),
+            _ => String::new(),
+        },
+        digest: crate::backend::storage::jekt_drone_sent::words_digest(&req.message),
     });
 }
 
