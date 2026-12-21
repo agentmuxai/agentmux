@@ -586,6 +586,11 @@
     // applies to open panes.
     // "agent:previewskidnotches": 2,
 
+    // The line height of the tool-call rows in an agent pane, as a multiple of the row's font
+    // size: 1 is the tightest, 2 the roomiest. It follows the pane font and the zoom. Before
+    // this setting the rows took 1.35. A change applies to open panes.
+    // "agent:toolrowlineheight": 1.25,
+
     // The memory limit, in MB, of every container agent that has none of its own: a number, 0
     // for no limit, or "auto" (half of what Docker has, at least 2 GB, never more than Docker
     // has). A change reaches running containers the next time their agent starts a turn,

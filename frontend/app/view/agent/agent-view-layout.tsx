@@ -52,6 +52,7 @@ import { RemotePaneBanner, type RemoteConnectionState } from "./RemotePaneBanner
 import { ShutdownOverlay } from "./shutdown/ShutdownOverlay";
 import { isForcedRow } from "./virtualization/verbosity";
 import { createSearchPaint, SearchPaintContext } from "./search/search-paint";
+import { useToolRowLineHeight } from "./tool-row-line-height";
 import { useAgentWatermark } from "./watermark/use-watermark";
 
 /** The hook groups AgentPresentationView built, handed to the parts that draw them. */
@@ -75,6 +76,8 @@ export function AgentViewLayout({ v }: { v: AgentViewParts }): JSX.Element {
     const { model, found, feed, input, late } = v;
     // The agent's name, faint, as one background image of the pane root (watermark/use-watermark.ts).
     const watermark = useAgentWatermark({ block: found.block, agentName: found.agentName, renderDormant: found.renderDormant });
+    // The line height of the tool-call rows, from Settings (tool-row-line-height.ts); the rows read it as a CSS variable.
+    const toolRowLineHeight = useToolRowLineHeight();
     // The Messages panel's state and what the conversation's rows need from it (messages/messages-state.ts).
     const messages = createMessagesPanelControls(model.blockId, isForcedRow);
     // A context-menu region under the click (the Shell drawer) owns its own menu. This handler runs first, being
@@ -105,7 +108,7 @@ export function AgentViewLayout({ v }: { v: AgentViewParts }): JSX.Element {
             // measures cells in visual px and reclaims width in layout px, and CSS `zoom` makes them disagree
             // (fractional cells, a misplaced link layer; xtermjs/xterm.js #2584). `--agent-pane-zoom` is published
             // here for other consumers (SPEC_AGENT_SHELL_DRAWER_ZOOM_COORDINATE_SPACE_2026_09_20.md).
-            style={{ "--agent-pane-zoom": String(input.zoomFactor()), "--agent-watermark": watermark() }}
+            style={{ "--agent-pane-zoom": String(input.zoomFactor()), "--agent-watermark": watermark(), "--agent-tool-row-line-height": toolRowLineHeight() }}
             onContextMenu={handleContextMenu}
             tabIndex={-1}
         >
