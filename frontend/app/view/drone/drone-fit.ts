@@ -35,6 +35,31 @@ export function boxOf(points: Array<{ x: number; y: number }>, tile: { width: nu
     return box;
 }
 
+/** The box covering bare points (an edge's bend points); null for none. */
+export function pointsBox(points: Array<{ x: number; y: number }>): FitBox | null {
+    if (points.length === 0) return null;
+    const box: FitBox = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+    for (const p of points) {
+        box.minX = Math.min(box.minX, p.x);
+        box.minY = Math.min(box.minY, p.y);
+        box.maxX = Math.max(box.maxX, p.x);
+        box.maxY = Math.max(box.maxY, p.y);
+    }
+    return box;
+}
+
+/** The smallest box covering both of two boxes; either may be null. */
+export function unionBox(a: FitBox | null, b: FitBox | null): FitBox | null {
+    if (!a) return b;
+    if (!b) return a;
+    return {
+        minX: Math.min(a.minX, b.minX),
+        minY: Math.min(a.minY, b.minY),
+        maxX: Math.max(a.maxX, b.maxX),
+        maxY: Math.max(a.maxY, b.maxY),
+    };
+}
+
 /** The view that centres `box` in a canvas of `canvas` size at the largest zoom `clamp` allows that shows it all. */
 export function fitViewFor(box: FitBox, canvas: { w: number; h: number }, clamp: (zoom: number) => number): FitView {
     const w = box.maxX - box.minX || 1;

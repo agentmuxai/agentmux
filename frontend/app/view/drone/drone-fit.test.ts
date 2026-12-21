@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { boxBeyondEdges, boxOf, boxOutsideView, fitPad, fitViewFor } from "./drone-fit";
+import { boxBeyondEdges, boxOf, boxOutsideView, fitPad, fitViewFor, pointsBox, unionBox } from "./drone-fit";
 
 const TILE = { width: 144, height: 76 };
 const clamp = (z: number) => Math.min(2.5, Math.max(0.2, z));
@@ -42,6 +42,20 @@ describe("drone-fit", () => {
         expect(boxBeyondEdges(box, { x: 0, y: -300, zoom: 0.2 }, canvas)).toEqual({ top: true, bottom: false });
         // Fitted whole: neither.
         expect(boxBeyondEdges(box, fitViewFor(box, { w: 161, h: 640 }, clamp), { w: 161, h: 640 })).toEqual({ top: false, bottom: false });
+    });
+
+    it("boxes bare points (an edge's gutter bends) and unions two boxes", () => {
+        const gutter = pointsBox([
+            { x: -46, y: 108 },
+            { x: 598, y: 50 },
+        ])!;
+        expect(gutter).toEqual({ minX: -46, minY: 50, maxX: 598, maxY: 108 });
+        const tiles = boxOf([{ x: 12, y: 12 }], TILE)!;
+        expect(unionBox(tiles, gutter)).toEqual({ minX: -46, minY: 12, maxX: 598, maxY: 108 });
+        expect(unionBox(null, gutter)).toEqual(gutter);
+        expect(unionBox(tiles, null)).toEqual(tiles);
+        expect(pointsBox([])).toBeNull();
+        expect(unionBox(null, null)).toBeNull();
     });
 
     it("sees a tile past the right edge of an unfitted view", () => {

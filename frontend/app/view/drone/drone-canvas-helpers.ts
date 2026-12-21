@@ -11,8 +11,9 @@
 import { t } from "@/app/i18n/i18n";
 import type { CopyMenuEntry } from "@/app/store/contextmenu";
 import { blockMeta } from "./block-registry";
+import { splitLoopEdges, type LayoutPoint } from "./drone-layout";
 import { displayedPosition, type DroneViewModel } from "./drone-model";
-import type { BlockKind, FlowNode } from "./drone-types";
+import type { BlockKind, FlowEdge, FlowNode } from "./drone-types";
 
 /**
  * "Copy …" entries for a node's right-click menu. `.drone-node` is
@@ -120,4 +121,70 @@ export function portFlowPos(
 export function bezierPath(x1: number, y1: number, x2: number, y2: number): string {
     const dx = Math.max(40, Math.abs(x2 - x1) * 0.5);
     return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+}
+
+// ── Drawn edge geometry ───────────────────────────────────────────────
+// What shape an edge takes on the canvas: the layout engine's bend points when a
+// settled Auto layout gave them (a row-turn edge runs in the gutter between rows,
+// full-width, instead of cutting back across the tiles above it), a channel arc for
+// a loop (back) edge in either mode, and the port-to-port bezier everywhere else
+// (Manual positions have no bends, and mid-glide the tiles are moving, so the wire
+// stays attached to their ports and takes the bends when the glide settles).
+
+/** How far a loop edge's channel sits below the lower of its two tiles, and out from their ports. */
+const LOOP_INSET = 28;
+/** Extra inset per additional loop edge, so parallel loop arcs do not share one channel. */
+const LOOP_LANE_STEP = 16;
+
+/** The loop (back) edges of a graph and their lane — the index among loop edges, in model order. */
+export function loopEdgeLanes(graph: { nodes: FlowNode[]; edges: Array<{ id: string; source: string; target: string }> }): Map<string, number> {
+    const { loopEdgeIds } = splitLoopEdges(graph.nodes, graph.edges);
+    return new Map(loopEdgeIds.map((id, i) => [id, i] as const));
+}
+
+function dedupePoints(points: LayoutPoint[]): LayoutPoint[] {
+    return points.filter((p, i) => i === 0 || p.x !== points[i - 1].x || p.y !== points[i - 1].y);
+}
+
+/**
+ * A loop edge's arc: out of the source's port, down in the gap column right of the
+ * source tile, along a channel below both tiles, up in the gap column left of the
+ * target tile, and into its port. The risers sit in the gaps between tile columns,
+ * so the arc crosses no tile; a self-loop takes the same channel under its own tile.
+ */
+function loopArcPoints(a: LayoutPoint, b: LayoutPoint, srcPos: LayoutPoint, dstPos: LayoutPoint, lane: number): LayoutPoint[] {
+    const inset = LOOP_INSET + lane * LOOP_LANE_STEP;
+    const channelY = Math.max(srcPos.y, dstPos.y) + TILE_H + inset;
+    return dedupePoints([
+        a,
+        { x: a.x + inset, y: a.y },
+        { x: a.x + inset, y: channelY },
+        { x: b.x - inset, y: channelY },
+        { x: b.x - inset, y: b.y },
+        b,
+    ]);
+}
+
+/** The points an edge is drawn through, or null when it takes the port-to-port bezier instead. */
+export function edgeDrawPoints(
+    edge: FlowEdge,
+    src: FlowNode,
+    dst: FlowNode,
+    srcPos: LayoutPoint,
+    dstPos: LayoutPoint,
+    opts: { bends?: LayoutPoint[] | null; lane?: number },
+): LayoutPoint[] | null {
+    const a = portFlowPos(src, "out", edge.sourceHandle ?? "out", srcPos);
+    const b = portFlowPos(dst, "in", edge.targetHandle ?? "in", dstPos);
+    if (opts.lane !== undefined) return loopArcPoints(a, b, srcPos, dstPos, opts.lane);
+    const bends = opts.bends;
+    if (!bends || bends.length < 2) return null;
+    // The engine attaches edges at the tile's mid-height; substitute the real ports
+    // (which sit around the header) so the wire meets the rendered port dots.
+    return dedupePoints([a, ...bends.slice(1, -1), b]);
+}
+
+/** An SVG path through drawn points, straight segment by segment. */
+export function polylinePathD(points: LayoutPoint[]): string {
+    return points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
 }
