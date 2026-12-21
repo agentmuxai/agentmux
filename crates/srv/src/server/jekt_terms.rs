@@ -115,11 +115,18 @@ pub(super) fn attach_attested(
     }
 }
 
+/// Whether `req` is a message with the person's words behind a sensitive action: on the sender's machine its own terms say so, and
+/// on the receiver's the envelope it opened does (a received message carries no terms).
+fn asks_for_action(req: &InjectionRequest) -> bool {
+    let Some(delivery) = req.v2.as_ref() else { return false };
+    Terms::of(req).action.is_some() || delivery.chain.as_ref().is_some_and(|chain| chain.action.is_some())
+}
+
 /// The answer for a message that asks for a sensitive action when it would be kept for later (the agent is away, signed out, out of
 /// quota or its API is offline). What the person typed rides the delivery and is not kept with a held message, so a replay would show
 /// the action as plain words: it is refused instead, and the sender sends it again when the agent is working. `None` for any other message.
 pub(super) fn refuse_hold_of_action(req: &InjectionRequest) -> Option<serde_json::Value> {
-    if req.v2.is_none() || Terms::of(req).action.is_none() {
+    if !asks_for_action(req) {
         return None;
     }
     Some(refused_answer(
@@ -264,6 +271,30 @@ mod tests {
         quoting.terms = Some(Box::new(MessageTerms { quote_of: Some("1".into()), ..Default::default() }));
         quoting.v2 = action.v2.clone();
         assert!(refuse_hold_of_action(&quoting).is_none(), "a bare quote is kept as words, as before");
+    }
+
+    #[test]
+    fn a_sensitive_action_a_receiver_opened_from_an_envelope_is_refused_too() {
+        use crate::backend::jekt_v2::{Chained, Delivery};
+        let received = |action: Option<&'static str>| {
+            let mut req = request(None, None);
+            req.v2 = Some(Delivery {
+                kind: "work",
+                reply: "optional",
+                priority: "normal",
+                expires: None,
+                due: None,
+                quote: None,
+                service: None,
+                order: None,
+                chain: Some(Box::new(Chained { status: "verified", path: "mira>agent-a>agenty".into(), raw: serde_json::json!({}), root: None, action })),
+            });
+            req
+        };
+        assert!(received(Some("deploy")).terms.is_none(), "a received message carries no terms of its own");
+        let refused = refuse_hold_of_action(&received(Some("deploy"))).expect("refused");
+        assert_eq!(refused["refused"], true);
+        assert!(refuse_hold_of_action(&received(None)).is_none(), "a chain with no action is kept as before");
     }
 
     #[test]

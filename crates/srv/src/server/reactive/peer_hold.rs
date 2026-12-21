@@ -79,7 +79,7 @@ pub(super) async fn hold_for_down_peer(
     }
     let name = crate::backend::reactive::sanitize::route_name(&req.target_agent)?.to_lowercase();
     let host = down_host(seen_agents::lookup(&name), &state.lan_discovery.get_instances(), now_unix_secs().max(0) as u64)?;
-    hold_for_peer(state, req, resp, &name, host, caller_uid).await
+    hold_for_peer(state, req, resp, &name, host, caller_uid, true).await
 }
 
 /// Hold `req` for an agent of a LAN peer that answers its polls but gave no answer to this message (its
@@ -97,7 +97,7 @@ pub(super) async fn hold_for_silent_peer(
     }
     let name = crate::backend::reactive::sanitize::route_name(&req.target_agent)?.to_lowercase();
     let host = seen_agents::lookup(&name).map_or_else(|| "its machine".to_string(), |seen| seen.hostname);
-    hold_for_peer(state, req, resp, &name, host, caller_uid).await
+    hold_for_peer(state, req, resp, &name, host, caller_uid, false).await
 }
 
 /// The answer for a message that went to the relay at once and is also held here: the relay's own answer (queued), and which
@@ -119,8 +119,9 @@ async fn relay_copy(state: &AppState, req: &InjectionRequest, caller_uid: &str) 
     }
 }
 
-/// The hold itself, for [`hold_for_down_peer`] and [`hold_for_silent_peer`].
-async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &InjectionResponse, name: &str, host: String, caller_uid: &str) -> Option<serde_json::Value> {
+/// The hold itself, for [`hold_for_down_peer`] and [`hold_for_silent_peer`]. `down`: the peer did not answer at all, so nothing reached it;
+/// a silent peer may have taken the message, and it is not told "not sent".
+async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &InjectionResponse, name: &str, host: String, caller_uid: &str, down: bool) -> Option<serde_json::Value> {
     // A message in the outbox that is sent again by its schedule (Jekt 2.1, section 4): a second sender for it would deliver it twice.
     if req.request_id.as_deref().is_some_and(|id| crate::backend::jekt_outbox::row_of(id).is_some_and(|row| row.state.max_attempts > 1)) {
         return None;
@@ -136,6 +137,12 @@ async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &Injectio
     // The relay does not know the agent as running, yet the peer may be up on the cloud: send a copy there at once, and keep the
     // held one for when the peer is back on the LAN (a copy that came by both ways says on the late one that it was sent earlier).
     let relayed = relay_copy(state, req, caller_uid).await;
+    // The person's words ride only a delivery, not a held row: a sensitive action is never held and sent later as plain words. A copy the
+    // relay took is still the answer; with none, a machine that is down is told it was not sent, and a silent one is left to the caller's
+    // own answer, since it may have taken the message.
+    if let Some(refused) = crate::server::jekt_terms::refuse_hold_of_action(req) {
+        return relayed.or(down.then_some(refused));
+    }
     let mut held = crate::server::jekt_hold::held_row(req, resp.request_id.clone(), agentmux_common::time::now_ms());
     held.target_uid = peer_key(name);
     let mstore = state.mstore.clone();
