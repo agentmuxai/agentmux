@@ -14,6 +14,8 @@
 use super::*;
 use crate::backend::viewer::away::{AwayRefused, AwayView};
 use crate::backend::viewer::away_grant::{pinned_grant_keys, verify_grant, AwayGrant, GrantExpect, GrantRefused};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -92,13 +94,16 @@ async fn offer(state: &AppState) -> Result<AwayOfferResult, String> {
         return Err(OFF.to_string());
     }
     let computer = computer_id()?;
+    // The computer's own Away key goes with the offer: the browser that claims it holds this key for the pairing, and checks every
+    // challenge this computer sends against it.
+    let key = super::away_session::computer_key().ok_or("UNAVAILABLE: this computer has no identity yet")?;
     let (base, token) = cloud(state).await?;
     let res = state
         .http_client
         .post(format!("{base}/api/remote/pairings/offer"))
         .bearer_auth(&token)
         .timeout(HTTP_TIMEOUT)
-        .json(&serde_json::json!({ "computerId": computer }))
+        .json(&serde_json::json!({ "computerId": computer, "computerKey": URL_SAFE_NO_PAD.encode(key.public()) }))
         .send()
         .await
         .map_err(|_| "UNAVAILABLE: AgentMux Cloud did not answer; no code was made".to_string())?;
