@@ -325,6 +325,11 @@ describe("the Drone pane's sections", () => {
         fireEvent.click(screen.getByRole("button", { name: "Older runs" }));
         await waitFor(() => expect(rpc.runsList).toHaveBeenCalledWith(expect.objectContaining({ before: NOW - 3_600_000, limit: 50 })));
         await waitFor(() => expect([...document.querySelectorAll(".drone-runs-row")].length).toBe(2));
+        // A refresh (here after Pause all) merges the fresh first page over the loaded older rows.
+        rpc.runsList.mockResolvedValueOnce(runsResult([runRow({ id: "r-new" })], []));
+        fireEvent.click(screen.getByRole("button", { name: "Pause all runs" }));
+        await waitFor(() => expect(rpc.act).toHaveBeenCalledWith({ action: "pause_all" }));
+        await waitFor(() => expect([...document.querySelectorAll(".drone-runs-row")].length).toBe(2));
     });
 
     it("edits a trigger saved with the drone from the builder's When to run card, in place", async () => {

@@ -90,7 +90,7 @@ const reporterModel = {
     forgetReporter: (name: string) => RpcApi.JobsReportersForgetCommand(TabRpcClient, { name }),
 };
 
-function NextStripRow(props: { entry: NextRunEntry; nowMs: number; busy: () => boolean; open: () => void; runNow: () => void }): JSX.Element {
+function NextStripRow(props: { entry: NextRunEntry; nowMs: number; busy: () => boolean; open: () => Promise<void>; runNow: () => void }): JSX.Element {
     const e = () => props.entry;
     const when = () => (e().next_run_ms != null ? inWords(e().next_run_ms!, props.nowMs) : t("drone.runs.eventTrigger"));
     return (
@@ -153,7 +153,7 @@ function stepText(value: unknown): string {
     }
 }
 
-function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => void; close: () => void }): JSX.Element {
+function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Promise<void>; close: () => void }): JSX.Element {
     const row = () => props.runs.selectedRow()!;
     const links = () => Object.entries(row().links ?? {}).filter(([, v]) => typeof v === "string" && v !== "");
     const steps = () => Object.entries(props.runs.steps()?.block_states ?? {});
@@ -229,7 +229,7 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => vo
     );
 }
 
-function NextStrip(props: { runs: DroneRunsModel; openDrone: (droneId: string) => void }): JSX.Element {
+function NextStrip(props: { runs: DroneRunsModel; openDrone: (droneId: string) => Promise<void> }): JSX.Element {
     const runs = props.runs;
     return (
         <Show when={runs.nextRuns().length > 0}>
@@ -301,9 +301,11 @@ export function DroneRunsSection(props: { model: DroneViewModel }): JSX.Element 
         void runs.resolveRequest(req).finally(() => m.clearJobRequest());
     });
 
-    const openDrone = (droneId: string, runId?: string | null): void => {
+    // The builder's Reset (inside openDrone) clears the active run, so select it only once the drone is open;
+    // a run with no drone run id has no step trace to show active there.
+    const openDrone = async (droneId: string, runId?: string | null): Promise<void> => {
         m.selectSection("drones");
-        void m.openDrone(droneId);
+        await m.openDrone(droneId);
         if (runId) m.selectActiveRun(runId);
     };
     const droneOptions = createMemo(() => {
@@ -347,7 +349,7 @@ export function DroneRunsSection(props: { model: DroneViewModel }): JSX.Element 
                 <NextStrip runs={runs} openDrone={(id) => openDrone(id)} />
                 <RunsFilters runs={runs} droneOptions={droneOptions()} />
                 <Show when={runs.selectedRow()}>
-                    <RunDetail runs={runs} openDrone={(row) => openDrone(row.drone_id, row.drone_run_id ?? row.id)} close={() => runs.select(null)} />
+                    <RunDetail runs={runs} openDrone={(row) => openDrone(row.drone_id, row.drone_run_id)} close={() => runs.select(null)} />
                 </Show>
                 <div class="drone-runs-list-head" aria-hidden="true">
                     <span>{t("drone.runs.colWhen")}</span>
