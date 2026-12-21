@@ -84,6 +84,25 @@ export function AtlasLineKey(): JSX.Element {
     );
 }
 
+/** The keys under the bar: the hosts' rings (with more than one host) and the long dash (while the map draws one). */
+export function AtlasKeys(props: {
+    ring: boolean;
+    styles: ReadonlyMap<string, HostStyle>;
+    regions: readonly AtlasRegion[];
+    alsoLines: boolean;
+}): JSX.Element {
+    return (
+        <>
+            <Show when={props.ring}>
+                <AtlasLegend styles={props.styles} regions={props.regions} />
+            </Show>
+            <Show when={props.alsoLines}>
+                <AtlasLineKey />
+            </Show>
+        </>
+    );
+}
+
 /** Each host's ring beside its name and what its machines say about themselves. Not drawn for one host. */
 export function AtlasLegend(props: { styles: ReadonlyMap<string, HostStyle>; regions: readonly AtlasRegion[] }): JSX.Element {
     const details = (host: HostStyle) =>

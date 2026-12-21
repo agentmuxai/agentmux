@@ -10,7 +10,7 @@ import { t } from "@/app/i18n/i18n";
 import { createEffect, createMemo, createSignal } from "solid-js";
 
 import type { SelectOption } from "@/app/element/ui";
-import { RpcApi } from "@/app/store/rpc-api";
+import { RpcApi, type AgentDefinition } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AgentSeat } from "@/types/rpc/AgentSeat";
 import { SEAT_ROLES, type SeatRole } from "../../../agent-model/seat-format";
@@ -63,6 +63,29 @@ export const createSeatForm = () => {
     };
 };
 export type SeatForm = ReturnType<typeof createSeatForm>;
+
+/** The further leads' rows: what each picker offers, and the edits of the list (a row is `""` until an agent is chosen). */
+function createAlsoLeads(form: SeatForm, agentId: string, people: () => AgentDefinition[]) {
+    const { lead, alsoLeads, setAlsoLeads } = form;
+    /** The picker for the further lead in row `index`: the other agents, not itself, the primary lead or a row above or below. */
+    const alsoOptions = (index: number): SelectOption[] => {
+        const mine = alsoLeads()[index] ?? "";
+        const taken = new Set([agentId, lead(), ...alsoLeads().filter((_, i) => i !== index)]);
+        const options = sortByLastUsed(
+            people().filter((a) => !taken.has(a.id)),
+            (a) => a.name
+        ).map((a) => ({ value: a.id, label: a.name }));
+        if (mine && !options.some((o) => o.value === mine)) {
+            // Not an agent of this machine: one on another machine is named as it was set ("Name@host").
+            options.unshift({ value: mine, label: mine.includes("@") ? mine : t("agentSeatPanel.leadElsewhere") });
+        }
+        return [{ value: "", label: t("seatPanel.alsoChoose") }, ...options];
+    };
+    const setAlsoLead = (index: number, id: string) => setAlsoLeads(alsoLeads().map((v, i) => (i === index ? id : v)));
+    const addAlsoLead = () => setAlsoLeads([...alsoLeads(), ""]);
+    const removeAlsoLead = (index: number) => setAlsoLeads(alsoLeads().filter((_, i) => i !== index));
+    return { alsoOptions, setAlsoLead, addAlsoLead, removeAlsoLead };
+}
 
 export interface AgentSeatPanelProps {
     agentId: string;
@@ -118,23 +141,7 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
         return [{ value: "", label: t("agentSeatPanel.operator") }, ...options];
     });
 
-    /** The picker for the further lead in row `index`: the other agents, not itself, the primary lead or a row above or below. */
-    const alsoOptions = (index: number): SelectOption[] => {
-        const mine = alsoLeads()[index] ?? "";
-        const taken = new Set([props.agentId, lead(), ...alsoLeads().filter((_, i) => i !== index)]);
-        const options = sortByLastUsed(
-            people().filter((a) => !taken.has(a.id)),
-            (a) => a.name
-        ).map((a) => ({ value: a.id, label: a.name }));
-        if (mine && !options.some((o) => o.value === mine)) {
-            // Not an agent of this machine: one on another machine is named as it was set ("Name@host").
-            options.unshift({ value: mine, label: mine.includes("@") ? mine : t("agentSeatPanel.leadElsewhere") });
-        }
-        return [{ value: "", label: t("seatPanel.alsoChoose") }, ...options];
-    };
-    const setAlsoLead = (index: number, id: string) => setAlsoLeads(alsoLeads().map((v, i) => (i === index ? id : v)));
-    const addAlsoLead = () => setAlsoLeads([...alsoLeads(), ""]);
-    const removeAlsoLead = (index: number) => setAlsoLeads(alsoLeads().filter((_, i) => i !== index));
+    const also = createAlsoLeads(form, props.agentId, people);
 
     const run = async (kind: "save" | "clear"): Promise<void> => {
         setError(null);
@@ -170,10 +177,7 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
         setImporting,
         roleOptions,
         leadOptions,
-        alsoOptions,
-        setAlsoLead,
-        addAlsoLead,
-        removeAlsoLead,
+        ...also,
         run,
     };
 }
