@@ -59,7 +59,7 @@ Rules:
 
 - A **run** is one row a person sees in Runs: a drone's execution, or a trigger's skipped/missed slot, with:
   - **When:** started time (and scheduled slot for a schedule);
-  - **What started it:** the trigger's name and kind (On a schedule, Webhook, File change, Poll, App event, Expect, By hand, Agent, Replay), with its icon (Deke's #50781 icon map keyed by trigger kind);
+  - **What started it:** the trigger's name and kind (On a schedule, Webhook, File change, Poll, App event, Expect, By hand, Agent, Replay), with its icon (the Drone pane UI's #50781 icon map keyed by trigger kind);
   - **Drone:** name and link to open it;
   - **How long:** start to end;
   - **Result:** running, done, failed, cancelled, waiting, needs attention, or skipped/missed with the existing reason;
@@ -81,7 +81,7 @@ A job whose action was just "do one thing" becomes a one-step drone with the tri
 
 - The one-step drone keeps the job's name, owner/creator, trigger, policy, caps, template reference and params. Its graph is one node laid out on the canvas with no edges; it is edited, run and diagnosed like any other drone (schedule/runs/step output visible), and a person can add more steps to it later.
 - "Prompt-only" here means every existing non-drone action (`message`, `task`, `spawn`), because the rule is that everything that runs by itself is a drone (open question 2 records the narrower reading).
-- A one-step drone is named after the old job ("Send nightly summary to AgentY", or the job's name). The phrase "one-step drone" is a description, not a separate UI type: the card and builder show it as a drone with one step.
+- A one-step drone is named after the old job ("Send nightly summary to an agent", or the job's name). The phrase "one-step drone" is a description, not a separate UI type: the card and builder show it as a drone with one step.
 
 ### 3.4 What "job" means afterwards
 
@@ -115,7 +115,7 @@ The Drone pane keeps two sections (`drone-sections.ts`), reordered. **Decided: t
 
 - The Drones section keeps the cards, filters, templates, blank builder, approvals and canvas unchanged, except the Trigger card becomes the editable **When to run**:
   - **By hand** row with ▶ Run (as today).
-  - One tile/row per stored trigger with the kind icon (Deke's #50781 icon key per kind), name, next run, enabled/paused state, and actions: **Edit** (trigger editor inline in the builder), **Run now**, **Pause**/**Resume**, **Delete**. No **Open job** button.
+  - One tile/row per stored trigger with the kind icon (the #50781 icon key per kind), name, next run, enabled/paused state, and actions: **Edit** (trigger editor inline in the builder), **Run now**, **Pause**/**Resume**, **Delete**. No **Open job** button.
   - **Add trigger** (all existing kinds: schedule, webhook, file change, poll, app event, watch/expect) with the fields, policy, caps and time zone the job editor had for the trigger and policy; event triggers keep their filter, delay and rate limit.
   - **Agents that may fire it** stays, now guarding triggers as well as manual fires.
   - Event trigger filters and payload references keep working in node references (`{{trigger.*}}`), and the payload schema the canvas receives lists the drone's triggers.
@@ -214,13 +214,13 @@ Tool name and actions stay. Changes:
 
 ## 7. Interplay
 
-### 7.1 Drone icons and square tiles (Deke, #50781)
+### 7.1 Drone icons and square tiles (#50781)
 
 - The icon-per-kind work is exactly what the new model needs: one icon per trigger kind, used in **When to run**, the **Runs** top strip and history ("Started by"), the canvas trigger node, and run detail. Keep the same icon keyed by trigger kind everywhere.
 - The square tiles become the drone's own **When to run** triggers, not rows pointing at jobs: a tile edits that trigger inline or opens the trigger editor, shows next run and paused state, and its actions include Run now / Pause / Delete and an **Add trigger** tile. There is no **Open job** action.
-- Deke should coordinate on the tile API and rebase/copy on the trigger model: his task text already says jobs become tiles; this spec changes what a tile opens (the trigger, not a Jobs-pane row) and adds Add/Edit/Delete. The look check (Maricon on Linux, Tilda on macOS) still covers the tiles on the Drone builder and Runs.
+- The Drone pane UI should coordinate on the tile API and rebase/copy on the trigger model: its task text already says jobs become tiles; this spec changes what a tile opens (the trigger, not a Jobs-pane row) and adds Add/Edit/Delete. The platform look checks (Linux and macOS) still cover the tiles on the Drone builder and Runs.
 
-### 7.2 Factory MuxAPI and templates (Deke, #50784/#50785)
+### 7.2 Factory MuxAPI and templates (#50784/#50785)
 
 - Factory templates contain drone definitions; because triggers are saved with the drone, a factory created from a template brings its drones' triggers along automatically. A factory template author can specify triggers (schedule, webhook, event) on each drone in the template, and the Factory tool's create/change summary lists them (drone names, trigger kinds and next runs) in the same "what was made and can be undone" card.
 - Changing a factory template later (re-applying it, updating a factory) uses the same drone/trigger rules: triggers a person changed are not silently overwritten, and an undo restores the previous triggers along with the graph.
@@ -260,9 +260,9 @@ Tool name and actions stay. Changes:
 1. **srv-core: drone triggers and migration.** `DroneDefinition.triggers` storage/validation/versioning, trigger lookup by id, scheduler/event sources running triggers of drones, one-step drone conversion, cloud reporter leftovers, the DB migration with fixtures (idempotent, leftovers verify), ledger/drone-run joined read model, payload schema from triggers, tests for every trigger kind.
 2. **srv/MuxAPI: Schedule and Drone on triggers.** `Schedule` create/list/history/pause/resume/delete/run_now routed to triggers and one-step drones; `Drone` create/update/get/validate/delete/runs with triggers; `AppQuery` runs alias; old id lookups; tests for every action and every old call shape.
 3. **Drone pane: Runs section.** Runs list (top next-run strip, unified history, filters, paging, failing title), run detail + step trace opening into the drone, Cloud reporters panel, Pause all, Run now; remove the old Jobs manager view and JobEditor/JobHistory components; i18n/visible word sweep; render tests. Look check on macOS and Linux before merge.
-4. **Drone pane: When to run editor.** Trigger card editing (all kinds, policy/caps/time zone/event filter), Add/Edit/Pause/Delete/Run now, copied-drone pause rule, templates as one-step drones; coordinate with Deke's #50781 tiles and reuse its kind icons/tiles.
+4. **Drone pane: When to run editor.** Trigger card editing (all kinds, policy/caps/time zone/event filter), Add/Edit/Pause/Delete/Run now, copied-drone pause rule, templates as one-step drones; coordinate with the #50781 tiles and reuse their kind icons/tiles.
 5. **Redirects and links.** Section meta migration (`jobs → runs`), saved pane/pin/layout/widget mappings, command palette label and `open:jobs` alias, deep links (`runs`, `drones`, `run/<id>`, `jobs`/`job/<id>` aliases), generated deeplink files, SDK/srv types, frontend/Rust tests.
-6. **Factory templates and triggers** (with Deke's #50785 work): template triggers, copy semantics, Factory tool read/create summary; may land in #50785's PRs if that is ready first.
+6. **Factory templates and triggers** (with the #50785 work): template triggers, copy semantics, Factory tool read/create summary; may land in #50785's PRs if that is ready first.
 7. **Docs** (agentmux-docs, separate repo, held until the release that ships the code is deployed, per that repo's rules).
 
 Each PR carries a changeset; public-repo hygiene applies (no operator quotes in specs, PRs or docs).
