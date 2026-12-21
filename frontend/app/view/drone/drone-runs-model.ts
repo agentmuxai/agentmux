@@ -256,14 +256,23 @@ export class DroneRunsModel {
                 const res = await RpcApi.RunsListCommand(TabRpcClient, { limit: 200 });
                 const hit = res.runs.find((r) => r.id === value || r.job_id === value);
                 const trigger = res.next_runs.find((n) => n.trigger_id === value);
-                this.setFilters({ droneId: hit?.drone_id || trigger?.drone_id || "", source: "all", result: "all" });
-                this.setNextRuns(res.next_runs);
-                this.setPausedAll(res.paused_all);
-                this.setDropped(res.dropped);
-                this.setNowMs(res.now_ms);
-                this.setHasMore(res.has_more);
-                this.setRuns(res.runs);
-                this.onFailing?.(res.runs.filter((r) => r.failing).length);
+                const droneId = hit?.drone_id || trigger?.drone_id || "";
+                this.setFilters({ droneId, source: "all", result: "all" });
+                if (droneId) {
+                    // The shown history is this drone's own, matching the filter the control now claims;
+                    // keeping the wide page would strand other drones' runs under the filter at the next refresh.
+                    const filtered = await RpcApi.RunsListCommand(TabRpcClient, { drone_id: droneId, limit: PAGE });
+                    this.setRuns([]);
+                    this.applyRefreshed(filtered);
+                } else {
+                    this.setNextRuns(res.next_runs);
+                    this.setPausedAll(res.paused_all);
+                    this.setDropped(res.dropped);
+                    this.setNowMs(res.now_ms);
+                    this.setHasMore(res.has_more);
+                    this.setRuns(res.runs);
+                    this.onFailing?.(res.runs.filter((r) => r.failing).length);
+                }
                 if (hit) this.select(hit);
                 found = hit != null;
             } catch {

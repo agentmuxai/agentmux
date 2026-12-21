@@ -34,6 +34,11 @@
     gap: 6px;
 }
 
+.drone-runs-toolbar .ui-button {
+    max-width: 100%;
+    white-space: normal;
+}
+
 .drone-runs-banner {
     margin: 0;
     padding: 6px 8px;
@@ -77,6 +82,7 @@
 .ui-button.drone-runs-next-main {
     display: flex;
     align-items: center;
+    justify-content: flex-start;
     gap: 6px;
     flex: 1 1 12rem;
     min-width: 0;
@@ -109,6 +115,17 @@
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
+    min-width: 0;
+}
+
+.drone-runs-filters > * {
+    min-width: 0;
+}
+
+// A native select sizes to its widest option; inside a filter cell it takes the cell's width instead.
+.drone-runs-filters select,
+.drone-runs-filters .ui-select {
+    width: 100%;
     min-width: 0;
 }
 
