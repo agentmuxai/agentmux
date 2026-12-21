@@ -29,6 +29,18 @@
             "dataType": "{ provider: string; name?: string; clientId?: string; clientSecret?: string; clientMode?: \"byo\" | \"workspace\"; saveClient?: boolean; scopes?: string[]; accountId?: string; replaceGithubUser?: boolean; useBuiltinClient?: boolean }"
         },
         {
+            "command": "away.offer",
+            "method": "AwayOfferCommand"
+        },
+        {
+            "command": "away.pairings",
+            "method": "AwayPairingsCommand"
+        },
+        {
+            "command": "away.revoke",
+            "method": "AwayRevokeCommand"
+        },
+        {
             "command": "clearcontainercaches",
             "method": "ClearContainerCachesCommand"
         },

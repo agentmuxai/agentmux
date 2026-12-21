@@ -26,8 +26,25 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_jekt_waiting (
         block_id   TEXT NOT NULL DEFAULT '',
         action     TEXT NOT NULL DEFAULT '',
         asks_credential INTEGER NOT NULL DEFAULT 0,
+        origin     TEXT NOT NULL DEFAULT '',
+        digest     TEXT NOT NULL DEFAULT '',
         PRIMARY KEY (target, msg_id)
     );";
+
+/// The table, created if there is none, and brought up to date if an older build made it: a column added later is added here (the
+/// table ships on installs from before `origin` and `digest`).
+fn ready(conn: &rusqlite::Connection) -> Result<(), StoreError> {
+    conn.execute_batch(SCHEMA)?;
+    let has = |column: &str| -> Result<bool, StoreError> {
+        Ok(conn.query_row("SELECT COUNT(*) FROM pragma_table_info('db_jekt_waiting') WHERE name = ?1", params![column], |r| r.get::<_, i64>(0))? > 0)
+    };
+    for column in ["origin", "digest"] {
+        if !has(column)? {
+            conn.execute_batch(&format!("ALTER TABLE db_jekt_waiting ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"))?;
+        }
+    }
+    Ok(())
+}
 
 /// How long a decided row is kept.
 const KEEP_DECIDED_SECS: i64 = 7 * 24 * 3600;
@@ -88,6 +105,12 @@ pub struct WaitingRow {
     pub action: String,
     /// The words asked for a credential (the scan of the delivered text, made once, at delivery).
     pub asks_credential: bool,
+    /// The install the copy came from when it came over the LAN with an install envelope that held (srv's own record of the route, never
+    /// from the message), or empty.
+    pub origin: String,
+    /// The digest of the words delivered (`jekt_drone_sent::words_digest`), made once, at delivery: what a record of what a drone run
+    /// sent is compared with.
+    pub digest: String,
 }
 
 /// A message that has just been delivered and waits on the person.
@@ -101,6 +124,8 @@ pub struct NewWaiting<'a> {
     pub block_id: &'a str,
     pub action: &'a str,
     pub asks_credential: bool,
+    pub origin: &'a str,
+    pub digest: &'a str,
 }
 
 fn read(r: &Row<'_>) -> rusqlite::Result<WaitingRow> {
@@ -117,10 +142,12 @@ fn read(r: &Row<'_>) -> rusqlite::Result<WaitingRow> {
         block_id: r.get(9)?,
         action: r.get(10)?,
         asks_credential: r.get::<_, i64>(11)? != 0,
+        origin: r.get(12)?,
+        digest: r.get(13)?,
     })
 }
 
-const COLUMNS: &str = "target, msg_id, sender, trust, lead, state, arrived_at, decided_by, decided_at, block_id, action, asks_credential";
+const COLUMNS: &str = "target, msg_id, sender, trust, lead, state, arrived_at, decided_by, decided_at, block_id, action, asks_credential, origin, digest";
 
 impl Store {
     /// Record that `msg_id` waits on `target` for `lead`. A message already recorded keeps its row and state: a second delivery of
@@ -128,10 +155,10 @@ impl Store {
     /// recorded (false: there already was one).
     pub fn jekt_waiting_add(&self, new: &NewWaiting<'_>, now: i64) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute_batch(SCHEMA)?;
+        ready(&conn)?;
         let inserted = conn.execute(
-            "INSERT OR IGNORE INTO db_jekt_waiting (target, msg_id, sender, trust, lead, state, arrived_at, block_id, action, asks_credential)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'waiting', ?6, ?7, ?8, ?9)",
+            "INSERT OR IGNORE INTO db_jekt_waiting (target, msg_id, sender, trust, lead, state, arrived_at, block_id, action, asks_credential, origin, digest)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'waiting', ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 new.target.to_lowercase(),
                 new.msg_id,
@@ -141,7 +168,9 @@ impl Store {
                 now,
                 new.block_id,
                 new.action,
-                i64::from(new.asks_credential)
+                i64::from(new.asks_credential),
+                new.origin,
+                new.digest
             ],
         )? == 1;
         conn.execute("DELETE FROM db_jekt_waiting WHERE state != 'waiting' AND decided_at <= ?1", params![now - KEEP_DECIDED_SECS])?;
@@ -151,7 +180,7 @@ impl Store {
     /// The row for a message waiting on `target`, whatever its state.
     pub fn jekt_waiting_get(&self, target: &str, msg_id: &str) -> Result<Option<WaitingRow>, StoreError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute_batch(SCHEMA)?;
+        ready(&conn)?;
         let sql = format!("SELECT {COLUMNS} FROM db_jekt_waiting WHERE target = ?1 AND msg_id = ?2");
         Ok(conn.query_row(&sql, params![target.to_lowercase(), msg_id], read).ok())
     }
@@ -160,7 +189,7 @@ impl Store {
     /// now, decided as confirmed by `person`, so the timer and a lead's late answer leave it alone. How many rows.
     pub fn jekt_waiting_released_by_person(&self, block_id: &str, now: i64) -> Result<usize, StoreError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute_batch(SCHEMA)?;
+        ready(&conn)?;
         Ok(conn.execute(
             "UPDATE db_jekt_waiting SET state = 'confirmed', decided_by = 'person', decided_at = ?2 WHERE block_id = ?1 AND state = 'waiting'",
             params![block_id, now],
@@ -170,7 +199,7 @@ impl Store {
     /// Every row for the message id `msg_id`, whoever it waits on and whatever its state.
     pub fn jekt_waiting_by_msg(&self, msg_id: &str) -> Result<Vec<WaitingRow>, StoreError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute_batch(SCHEMA)?;
+        ready(&conn)?;
         let sql = format!("SELECT {COLUMNS} FROM db_jekt_waiting WHERE msg_id = ?1 ORDER BY arrived_at, target");
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params![msg_id], read)?.collect::<Result<Vec<_>, _>>()?;
@@ -180,7 +209,7 @@ impl Store {
     /// The messages still waiting for `lead`, oldest first.
     pub fn jekt_waiting_for_lead(&self, lead: &str) -> Result<Vec<WaitingRow>, StoreError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute_batch(SCHEMA)?;
+        ready(&conn)?;
         let sql = format!("SELECT {COLUMNS} FROM db_jekt_waiting WHERE lead = ?1 AND state = 'waiting' ORDER BY arrived_at, msg_id");
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params![lead.to_lowercase()], read)?.collect::<Result<Vec<_>, _>>()?;
@@ -190,7 +219,7 @@ impl Store {
     /// The messages that have waited for their lead since `now - wait_secs` or longer, oldest first.
     pub fn jekt_waiting_overdue(&self, now: i64, wait_secs: i64) -> Result<Vec<WaitingRow>, StoreError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute_batch(SCHEMA)?;
+        ready(&conn)?;
         let sql = format!("SELECT {COLUMNS} FROM db_jekt_waiting WHERE state = 'waiting' AND arrived_at <= ?1 ORDER BY arrived_at, msg_id");
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params![now - wait_secs], read)?.collect::<Result<Vec<_>, _>>()?;
@@ -204,7 +233,7 @@ impl Store {
             return Ok(false);
         }
         let conn = self.conn.lock().unwrap();
-        conn.execute_batch(SCHEMA)?;
+        ready(&conn)?;
         let changed = conn.execute(
             "UPDATE db_jekt_waiting SET state = ?3, decided_by = ?4, decided_at = ?5 WHERE target = ?1 AND msg_id = ?2 AND state = 'waiting'",
             params![target.to_lowercase(), msg_id, to.as_str(), by.to_lowercase(), now],
@@ -222,7 +251,7 @@ mod tests {
     }
 
     fn new<'a>(target: &'a str, msg: &'a str, sender: &'a str, lead: &'a str) -> NewWaiting<'a> {
-        NewWaiting { target, msg_id: msg, sender, trust: "self-declared", lead, block_id: "block-1", action: "", asks_credential: false }
+        NewWaiting { target, msg_id: msg, sender, trust: "self-declared", lead, block_id: "block-1", action: "", asks_credential: false, origin: "", digest: "" }
     }
 
     fn add(s: &Store, msg: &str, now: i64) {
@@ -275,6 +304,27 @@ mod tests {
         assert_eq!(s.jekt_waiting_get("beeb", "m-2").unwrap().unwrap().state, WaitState::Waiting, "another pane's message still waits");
         assert_eq!(s.jekt_waiting_get("beeb", "m-3").unwrap().unwrap().state, WaitState::Dismissed, "a decided message keeps its answer");
         assert_eq!(s.jekt_waiting_released_by_person("block-1", 1_200).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_table_an_older_build_made_gets_its_new_columns_and_keeps_its_rows() {
+        let s = store();
+        s.conn
+            .lock()
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE db_jekt_waiting (target TEXT NOT NULL, msg_id TEXT NOT NULL, sender TEXT NOT NULL, trust TEXT NOT NULL, lead TEXT NOT NULL,
+                 state TEXT NOT NULL, arrived_at INTEGER NOT NULL, decided_by TEXT NOT NULL DEFAULT '', decided_at INTEGER NOT NULL DEFAULT 0,
+                 block_id TEXT NOT NULL DEFAULT '', action TEXT NOT NULL DEFAULT '', asks_credential INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (target, msg_id));
+                 INSERT INTO db_jekt_waiting (target, msg_id, sender, trust, lead, state, arrived_at) VALUES ('beeb', 'old', 'drone', 'self-declared', 'agenty', 'waiting', 5);",
+            )
+            .unwrap();
+        let old = s.jekt_waiting_get("beeb", "old").unwrap().unwrap();
+        assert_eq!((old.origin.as_str(), old.digest.as_str(), old.arrived_at), ("", "", 5), "the row from before the columns is still there");
+        let with = NewWaiting { origin: "area54~1", digest: "d", ..new("beeb", "m-1", "drone", "agenty") };
+        assert!(s.jekt_waiting_add(&with, 1_000).unwrap());
+        let row = s.jekt_waiting_get("beeb", "m-1").unwrap().unwrap();
+        assert_eq!((row.origin.as_str(), row.digest.as_str()), ("area54~1", "d"));
     }
 
     #[test]
