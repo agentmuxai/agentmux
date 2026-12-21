@@ -269,6 +269,52 @@ function insertIntoTree(root: Obj, parentId: string | undefined, index: number |
     return true;
 }
 
+function layoutNewRoot(root: Obj, node: Obj, actionId: unknown): Obj {
+    if (!Array.isArray(root.children)) {
+        return { id: `demo-branch-${String(actionId)}`, flexDirection: "row", size: 1, children: [root, node] };
+    }
+    if (treeChildren(root).length === 0) return { ...root, children: [node] };
+    insertIntoTree(root, undefined, undefined, node);
+    return root;
+}
+
+function applyLayoutInsert(root: Obj, intent: Obj, type: string, actionId: unknown): { root: Obj; error?: string } {
+    const node = intent.node as Obj | undefined;
+    if (!node) return { root, error: "missing node" };
+    if (type === "insertatindex" && Array.isArray(intent.indexArr)) {
+        const path = intent.indexArr as number[];
+        let parent: Obj | undefined = root;
+        for (const idx of path.slice(0, -1)) parent = treeChildren(parent!)[idx];
+        if (parent) {
+            if (!Array.isArray(parent.children)) parent.children = [];
+            const at = Number(path[path.length - 1] ?? 0);
+            (parent.children as Obj[]).splice(Number.isFinite(at) ? at : 0, 0, node);
+            return { root };
+        }
+        return { root: layoutNewRoot(root, node, actionId) };
+    }
+    if (type === "insert" && !root.children && root.id === node.id) return { root };
+    if (type === "insert") return { root: layoutNewRoot(root, node, actionId) };
+    if (insertIntoTree(root, undefined, undefined, node)) return { root };
+    return { root: layoutNewRoot(root, node, actionId) };
+}
+
+function moveLayoutToEdge(root: Obj, intent: Obj, actionId: unknown): Obj | null {
+    const nodeId = String(intent.nodeId ?? "");
+    const edge = String(intent.edge ?? "right");
+    const found = findInTree(root, nodeId);
+    if (!found.node) return null;
+    if (root.id === nodeId) return root;
+    removeFromTree(root, nodeId);
+    const before = edge === "left" || edge === "top";
+    return {
+        id: `demo-branch-${String(actionId)}`,
+        flexDirection: edge === "left" || edge === "right" ? "row" : "column",
+        size: 1,
+        children: before ? [found.node, root] : [root, found.node],
+    };
+}
+
 /** The in-memory layout reducer for the demo's closed interactions (open, close, split, move). */
 function answerLayoutIntent(data: Obj, store: DemoStore): { applied: boolean; version: number; error?: string } {
     const layout = store.get(`layout:${DEMO.layout}`);
@@ -276,53 +322,15 @@ function answerLayoutIntent(data: Obj, store: DemoStore): { applied: boolean; ve
     const intent = (data.intent ?? {}) as Obj;
     const type = String(intent.type ?? "");
     let root = (layout.rootnode as Obj | undefined) ?? { id: "demo-root", flexDirection: "row", size: 1, children: [] };
-    const newRoot = (node: unknown): Obj => {
-        const n = node as Obj;
-        if (!Array.isArray(root.children)) {
-            root = { id: `demo-branch-${String(data.action_id ?? Date.now())}`, flexDirection: "row", size: 1, children: [root, n] };
-        } else if (treeChildren(root).length === 0) {
-            root = { ...root, children: [n] };
-        } else {
-            insertIntoTree(root, undefined, undefined, n);
-        }
-        return root;
-    };
+    const actionId = data.action_id ?? Date.now();
     if (type === "insert" || type === "insertatindex") {
-        const node = intent.node as Obj | undefined;
-        if (!node) return { applied: false, version: layout.version as number, error: "missing node" };
-        if (type === "insertatindex" && Array.isArray(intent.indexArr)) {
-            const path = intent.indexArr as number[];
-            let parent: Obj | undefined = root;
-            for (const idx of path.slice(0, -1)) parent = treeChildren(parent!)[idx];
-            if (parent) {
-                if (!Array.isArray(parent.children)) parent.children = [];
-                const at = Number(path[path.length - 1] ?? 0);
-                (parent.children as Obj[]).splice(Number.isFinite(at) ? at : 0, 0, node);
-            } else {
-                root = newRoot(node);
-            }
-        } else if (type === "insert" && !root.children && root.id === node.id) {
-            // already the root
-        } else if (type === "insert") {
-            root = newRoot(node);
-        } else {
-            if (!insertIntoTree(root, undefined, undefined, node)) root = newRoot(node);
-        }
+        const inserted = applyLayoutInsert(root, intent, type, actionId);
+        if (inserted.error) return { applied: false, version: layout.version as number, error: inserted.error };
+        root = inserted.root;
     } else if (type === "movetoedge") {
-        const nodeId = String(intent.nodeId ?? "");
-        const edge = String(intent.edge ?? "right");
-        const found = findInTree(root, nodeId);
-        if (!found.node) return { applied: false, version: layout.version as number, error: "missing node" };
-        if (root.id !== nodeId) {
-            removeFromTree(root, nodeId);
-            const before = edge === "left" || edge === "top";
-            root = {
-                id: `demo-branch-${String(data.action_id ?? Date.now())}`,
-                flexDirection: edge === "left" || edge === "right" ? "row" : "column",
-                size: 1,
-                children: before ? [found.node, root] : [root, found.node],
-            };
-        }
+        const moved = moveLayoutToEdge(root, intent, actionId);
+        if (!moved) return { applied: false, version: layout.version as number, error: "missing node" };
+        root = moved;
     } else if (type === "delete") {
         const nodeId = String(intent.nodeId ?? "");
         if (nodeId === root.id) root = { ...root, children: [] };
