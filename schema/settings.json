@@ -1200,7 +1200,7 @@
           "minimum": 1,
           "maximum": 2,
           "default": 1.25,
-          "description": "The line height of the tool-call rows in an agent pane, as a multiple of the row's font size: 1 is the tightest, 2 the roomiest. It follows the pane font and the zoom. Before this setting the rows took 1.35. A change applies to open panes.",
+          "description": "The line height of the tool-call rows in an agent pane, as a multiple of the row's text size: 1 is the tightest, 2 the roomiest. It follows the pane font and the zoom. Before this setting the rows took 1.35. A change applies to open panes.",
           "x-section": "Agents"
         },
         "agent:container_memory": {

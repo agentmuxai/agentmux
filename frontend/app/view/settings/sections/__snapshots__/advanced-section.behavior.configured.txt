@@ -216,7 +216,7 @@
                 <span data-cb="onChange">
                   "change"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "How tall the tool-call rows in an agent pane are, as a multiple of their font size: 1 is the tightest, 2 the roomiest. It follows the pane font and the zoom. Before this setting the rows took 1.35. Applies to open panes"
+          "How tall the tool-call rows in an agent pane are, as a multiple of the text size: 1 is the tightest, 2 the roomiest. It follows the pane font and the zoom. Before this setting the rows took 1.35. Applies to open panes"
     <div class="setting-row" id="setting-advanced.container_memory">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">

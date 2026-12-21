@@ -4,7 +4,7 @@
 import { createMemo, type Accessor } from "solid-js";
 import { getSettingsKeyAtom } from "@/app/store/block-atom-cache";
 
-/** The setting for the line height of the tool-call rows of an agent pane (a unitless multiple of the row's font size). */
+/** The setting for the line height of the tool-call rows of an agent pane (a unitless multiple of the row's text size). */
 export const TOOL_ROW_LINE_HEIGHT_SETTING = "agent:toolrowlineheight";
 /** The line height when the setting is unset or not a number in range. Before the setting existed the rows took the pane's 1.35. */
 export const TOOL_ROW_LINE_HEIGHT_DEFAULT = 1.25;
