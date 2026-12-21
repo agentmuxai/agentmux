@@ -37,6 +37,29 @@ pub fn minimize_window(state: &Arc<AppState>, args: &serde_json::Value) -> Resul
     Ok(serde_json::Value::Null)
 }
 
+/// Hide a floating window now, ahead of its close: the person has closed its last pane, and the window is gone on the next
+/// frame while its layout save, view teardown and srv calls follow. Args: `{ "label": string }`; only `floating-*` labels, so a
+/// stray call never hides the main window. The close that follows destroys it.
+pub fn hide_floater(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let label = args.get("label").and_then(|v| v.as_str()).unwrap_or_default();
+    if !label.starts_with("floating-") {
+        return Err("hide_floater takes the label of a floating window".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+        let hwnd = resolve_window_hwnd(state, label);
+        if !hwnd.is_null() {
+            ShowWindow(hwnd, SW_HIDE);
+            return Ok(serde_json::Value::Null);
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    crate::ui_tasks::post_hide_window(state, label);
+    let _ = (state, label);
+    Ok(serde_json::Value::Null)
+}
+
 /// Maximize/unmaximize the window (toggle).
 ///
 /// Args: `{ "label": string | null }` — optional window label. When omitted,

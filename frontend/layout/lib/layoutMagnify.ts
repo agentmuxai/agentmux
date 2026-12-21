@@ -20,6 +20,7 @@ import { sendViewIntent } from "./layoutIntents";
 import { askBeforeClose, beginClosing, beginLeaving, endClosing, endLeaving } from "./layoutClosing";
 import { afterFrame, closeTraceRing, type CloseTrace } from "./closeTrace";
 import { controlFramePainted, controlPaintPassed, deferToAfterPaint } from "./controls/controlPath";
+import { hideThisFloater } from "@/app/workspace/floater-hide";
 
 /**
  * Toggle magnification of a given node.
@@ -229,6 +230,8 @@ async function closeNodeOnce(
         const now = findNode(model.treeState.rootNode, nodeId);
         if (!now?.data || effectiveStack(now.data).join("\n") !== approvedMembers) return;
     }
+    // The last pane of a floating window: the window is gone on the next frame, and everything below follows it.
+    if (model.treeState.rootNode?.id === nodeId) hideThisFloater();
     // The send and the caret move wait for the paint.
     const hold = <T,>(fn: () => T): T => (opts?.paintFirst ? deferToAfterPaint(fn) : fn());
     if (nodeId === model.magnifiedNodeId) {
