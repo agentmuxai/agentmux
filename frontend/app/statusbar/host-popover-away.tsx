@@ -87,7 +87,7 @@ export function AwayRows(): JSX.Element {
                     </div>
                 </Show>
                 <Show when={away.pairings().length > 0}>
-                    <div class="status-bar-popover-row" data-testid="away-paired-title">
+                    <div class="status-bar-popover-row" data-testid="away-paired-title" style={{ "padding-top": "8px" }}>
                         <span class="status-bar-popover-label">{t("statusBar.hostPanel.awayPaired")}</span>
                     </div>
                     <For each={away.pairings()}>
