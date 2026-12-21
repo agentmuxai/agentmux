@@ -42,7 +42,11 @@ describe("art asset pipeline", () => {
             const generated = planned.get(join("frontend/app/view/art/use-animations", name));
             expect(generated, name).not.toContain("rgb(0,0,0)");
             expect(generated, name).not.toMatch(/#000000/i);
+            // The root element carries no inline sizing style, or it would outrank the placing stylesheet.
+            const root = generated.slice(generated.indexOf("<svg")).split(">")[0];
+            expect(root, name).not.toContain("style=");
         }
+        expect(transformUseAnimations(`<svg style="width: 100%"><g style="display:block"/></svg>`)).toBe(`<svg><g style="display:block"/></svg>`);
     });
 
     it("maps HwN fills and gradient stops to theme roles", () => {

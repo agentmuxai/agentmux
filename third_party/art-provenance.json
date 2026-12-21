@@ -36,7 +36,7 @@
             "licenceFile": "third_party/useanimations/LICENSE",
             "licenceUrl": "https://useanimations.com/licencing-and-terms",
             "originalsDir": "third_party/useanimations/originals",
-            "transform": "scripts/gen-art-assets.mjs normalises black strokes and fills (rgb(0,0,0), #000000) to currentColor; geometry unchanged.",
+            "transform": "scripts/gen-art-assets.mjs normalises black strokes and fills (rgb(0,0,0), #000000) to currentColor and drops the root svg element's inline sizing style, so stylesheets own the rendered size; geometry unchanged.",
             "outputDir": "frontend/app/view/art/use-animations",
             "pieces": [
                 "check.svg (https://useanimations.com/icons/check/check.svg)",

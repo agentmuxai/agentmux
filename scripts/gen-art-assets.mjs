@@ -113,12 +113,18 @@ export function transformHwn(svg) {
     return out;
 }
 
-/** The useAnimations variant of one SVG: black strokes and fills become `currentColor`. */
+/**
+ * The useAnimations variant of one SVG: black strokes and fills become
+ * `currentColor`, and the root element's inline sizing style (an animation
+ * export's `width: 100%; height: 100%`) is dropped so a stylesheet owns the
+ * rendered size. Inner elements keep their styles; they carry geometry.
+ */
 export function transformUseAnimations(svg) {
     return svg
         .replace(/rgb\(\s*0\s*,\s*0\s*,\s*0\s*\)/gi, "currentColor")
         .replace(/#000000\b/gi, "currentColor")
-        .replace(/#000(?![0-9a-f])/gi, "currentColor");
+        .replace(/#000(?![0-9a-f])/gi, "currentColor")
+        .replace(/(<svg\b[^>]*?)\s+style="[^"]*"/i, "$1");
 }
 
 /** The generated-file header naming the original this variant came from. */
