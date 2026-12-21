@@ -42,6 +42,15 @@ function addWSReconnectHandler(handler: () => void) {
     reconnectHandlers.push(handler);
 }
 
+/** The handlers that only repeat the window's event subscriptions: run on every reconnect (as with `addWSReconnectHandler`)
+ *  and, alone, when a proof lands after the subscriptions went out unproven. */
+const subscriptionHandlers: (() => void)[] = [];
+
+function addWSSubscriptionHandler(handler: () => void) {
+    reconnectHandlers.push(handler);
+    subscriptionHandlers.push(handler);
+}
+
 const closeHandlers: (() => void)[] = [];
 
 /** `handler` runs when an open connection closes, before the reconnect is scheduled. */
@@ -69,6 +78,8 @@ class WSControl {
     waitingForProof: boolean = false;
     /** The proof did not come in time: the window's own input goes out anyway (srv's answer is the refusal). */
     proofGaveUp: boolean = false;
+    /** The proof whose landing already repeats the subscriptions (subscribeAgainOnProof). */
+    subscribedAgainFor: Promise<boolean> | null = null;
 
     holdsForProof(msg: any): boolean {
         return isWindowOnlyWsCommand(msg) && !this.proofGaveUp && !isOperatorProofSettled();
@@ -262,10 +273,10 @@ class WSControl {
         this.runMsgQueue();
     }
 
-    private runReconnectHandlers() {
+    private runReconnectHandlers(handlers: (() => void)[] = reconnectHandlers) {
         this.inReconnectHandlers = true;
         try {
-            for (let handler of reconnectHandlers) {
+            for (let handler of handlers) {
                 handler();
             }
         } finally {
@@ -280,8 +291,11 @@ class WSControl {
      * got its output pushed and fell back on the poll for it.
      */
     private subscribeAgainOnProof(proof: Promise<boolean> | null) {
-        void proof?.then((proven) => {
-            if (proven && this.open) this.runReconnectHandlers();
+        // One repeat per proof: every refused input in a burst hands on the same in-flight promise.
+        if (!proof || proof === this.subscribedAgainFor) return;
+        this.subscribedAgainFor = proof;
+        void proof.then((proven) => {
+            if (proven && this.open) this.runReconnectHandlers(subscriptionHandlers);
         });
     }
 
@@ -440,6 +454,7 @@ export {
     WSControl,
     addWSCloseHandler,
     addWSReconnectHandler,
+    addWSSubscriptionHandler,
     globalWS,
     initGlobalWS,
     reconnectWS,

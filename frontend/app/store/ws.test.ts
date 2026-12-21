@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { expectOperatorProof, proveOperatorConnection, resetOperatorProofForTests } from "./operator-proof";
-import { WSControl, addWSReconnectHandler } from "./ws";
+import { WSControl, addWSReconnectHandler, addWSSubscriptionHandler } from "./ws";
 
 class FakeSocket {
     sent: string[] = [];
@@ -279,7 +279,7 @@ describe("WSControl holds the window's keystrokes until its proof settles", () =
         expectOperatorProof();
         const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {});
         let handlerRuns = 0;
-        addWSReconnectHandler(() => {
+        addWSSubscriptionHandler(() => {
             handlerRuns++;
             ws.pushMessage(cmd({ wscommand: "rpc", message: { command: "eventsub", data: { event: "blockfile", scopes: ["block:late"] } } }));
         });
@@ -310,7 +310,7 @@ describe("WSControl holds the window's keystrokes until its proof settles", () =
         expectOperatorProof();
         const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {});
         let handlerRuns = 0;
-        addWSReconnectHandler(() => {
+        addWSSubscriptionHandler(() => {
             handlerRuns++;
             ws.pushMessage(cmd({ wscommand: "rpc", message: { command: "eventsub", data: { event: "blockfile", scopes: ["block:y"] } } }));
         });
@@ -335,6 +335,34 @@ describe("WSControl holds the window's keystrokes until its proof settles", () =
         await vi.advanceTimersByTimeAsync(16_000);
         await refused;
         expect(handlerRuns).toBe(before);
+    });
+
+    it("repeats only the subscriptions, not the other reconnect handlers (which would prove the connection again), and once per proof", async () => {
+        vi.useFakeTimers();
+        resetOperatorProofForTests();
+        const attest = vi.fn<(nonce: string) => Promise<void>>().mockResolvedValueOnce(undefined);
+        await proveOperatorConnection({ challenge: async () => ({ nonce: "n" }), attest });
+        const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {});
+        let plainRuns = 0;
+        let subscriptionRuns = 0;
+        addWSReconnectHandler(() => void plainRuns++);
+        addWSSubscriptionHandler(() => void subscriptionRuns++);
+        ws.connectNow("test");
+        lastSocket.onopen(new Event("open"));
+        const plainAtOpen = plainRuns;
+        const subscriptionsAtOpen = subscriptionRuns;
+        let finish: () => void = () => {};
+        attest.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+        const refused = JSON.stringify({ type: "bus:error", error: "FORBIDDEN: x (this connection isn't the AgentMux window)" });
+        // A burst of refused inputs during one proof.
+        for (let i = 0; i < 3; i++) lastSocket.onmessage({ data: refused } as MessageEvent);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(attest).toHaveBeenCalledTimes(2);
+        finish();
+        await vi.advanceTimersByTimeAsync(20);
+        expect(plainRuns).toBe(plainAtOpen);
+        // The module's handler list is shared with earlier tests' connections: this connection's repeat is one run of the list.
+        expect(subscriptionRuns).toBe(subscriptionsAtOpen + 1);
     });
 
     it("does not hold anything when there is no host to prove the connection", () => {
