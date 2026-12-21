@@ -309,3 +309,14 @@
         grid-template-columns: minmax(0, 1fr);
     }
 }
+
+// At the narrowest panes (168px at 200% zoom, where the container's layout width halves to
+// ~6.5rem) even the 2-column stack truncates values: the Cost cell is ~43px and "$12.35"
+// does not fit. One column gives every field the full width; rows are taller, but nothing
+// is cut off. The 8rem bound (unzoomed rem) is well above that ~6.5rem container and well
+// below the 168px-at-100% container (10.5rem), whose 2-column stack is clean and unchanged.
+@container (max-width: 8rem) {
+    .drone-runs-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
