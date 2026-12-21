@@ -21,8 +21,9 @@ use crate::backend::memory::dream_runner::{CallFailed, ModelAnswer};
 /// How long one chunk waits for its `submit`.
 pub(crate) const CHUNK_WAIT: Duration = Duration::from_secs(10 * 60);
 
-/// The most characters of a prompt an assistant can be shown whole: AgentMux Cloud cuts an answer at 40 KB, so a larger
-/// prompt would reach the assistant with its end missing.
+/// The most bytes of a prompt an assistant can be shown whole: the answer is cut at 40 KB (`memory_read` counts bytes the
+/// same way), and `next` adds a note of about 400 bytes and a verdict of at most 2000 to the prompt, so a larger prompt
+/// would reach the assistant with its end missing.
 pub(crate) const MAX_PROMPT: usize = 36_000;
 
 /// Who the call is for: the dream task on the connection's board, and the connection that holds it.
@@ -42,8 +43,8 @@ pub(crate) async fn ask_assistant(call: &AssistantCall<'_>, prompt: String) -> R
 }
 
 pub(crate) async fn ask_on(ex: &Exchange, call: &AssistantCall<'_>, prompt: String, wait: Duration) -> Result<ModelAnswer, CallFailed> {
-    if prompt.chars().count() > MAX_PROMPT {
-        return Err(CallFailed::from(format!("the pass's text is longer than an assistant can be shown ({MAX_PROMPT} characters)")));
+    if prompt.len() > MAX_PROMPT {
+        return Err(CallFailed::from(format!("the pass's text is longer than an assistant can be shown ({MAX_PROMPT} bytes)")));
     }
     match ex.ask(call.task, prompt, wait).await {
         Asked::Proposal(text) => Ok(ModelAnswer {
@@ -104,6 +105,9 @@ mod tests {
         let ex = Exchange::default();
         let err = ask_on(&ex, &call(), "x".repeat(MAX_PROMPT + 1), Duration::from_millis(30)).await.unwrap_err();
         assert!(!err.skip);
+        // The bound is bytes: 20000 two-byte letters are 20000 characters and 40000 bytes.
+        let wide = ask_on(&ex, &call(), "é".repeat(MAX_PROMPT / 2 + 1), Duration::from_millis(30)).await.unwrap_err();
+        assert!(!wide.skip);
         assert_eq!(ex.next("task-1"), Next::NoPass);
     }
 }

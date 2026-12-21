@@ -20,7 +20,7 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-/// The most characters a verdict told to the assistant may hold: rule names and short reasons, never note text.
+/// The most bytes a verdict told to the assistant may hold: rule names and short reasons, never note text.
 const MAX_VERDICT: usize = 2_000;
 
 #[derive(Default)]
@@ -167,8 +167,11 @@ impl Exchange {
     /// What the checker said, to be told with the next `next`. Rule names and short reasons only: it is cut at a bound.
     pub(crate) fn set_verdict(&self, task: &str, verdict: &str) {
         let Some(shared) = self.shared(task) else { return };
-        let text: String = verdict.chars().take(MAX_VERDICT).collect();
-        locked(&shared.slot).verdict = Some(text);
+        let mut end = verdict.len().min(MAX_VERDICT);
+        while !verdict.is_char_boundary(end) {
+            end -= 1;
+        }
+        locked(&shared.slot).verdict = Some(verdict[..end].to_string());
     }
 
     /// The walk is over (any outcome): a waiting `ask` returns `Closed`, and the task's slot is dropped once its last
@@ -278,7 +281,13 @@ mod tests {
         locked(&ex.slots).insert("t5".into(), Arc::new(Shared::default()));
         ex.set_verdict("t5", &"x".repeat(MAX_VERDICT + 500));
         match ex.next("t5") {
-            Next::Got { verdict: Some(v), prompt: None } => assert_eq!(v.chars().count(), MAX_VERDICT),
+            Next::Got { verdict: Some(v), prompt: None } => assert_eq!(v.len(), MAX_VERDICT),
+            other => panic!("{other:?}"),
+        }
+        // Counted in bytes, and cut on a letter's edge.
+        ex.set_verdict("t5", &"é".repeat(MAX_VERDICT));
+        match ex.next("t5") {
+            Next::Got { verdict: Some(v), .. } => assert!(v.len() <= MAX_VERDICT && v.chars().all(|c| c == 'é')),
             other => panic!("{other:?}"),
         }
     }
