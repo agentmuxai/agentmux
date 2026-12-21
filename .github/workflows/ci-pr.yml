@@ -1956,6 +1956,41 @@ jobs:
           AGENTMUX_NOTICES_SKIP_RUST: "1"
         run: bash scripts/vite-build.sh --mode production --config vite.config.ts
 
+  demo:
+    name: landing demo tour
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.frontend != 'false' || needs.changes.outputs.rust != 'false') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: demo host unit tests
+        run: npx vitest run frontend/demo-host scripts/lib/demo-bundle.test.mjs scripts/demo-tape --maxWorkers=2
+      - name: typecheck
+        run: npx tsc --noEmit -p tsconfig.citypecheck.json
+      - name: privacy scan (story data)
+        run: node scripts/demo-tape/verify.mjs
+      - name: build demo bundle
+        run: node scripts/build-demo.mjs
+      - name: fixed tour in headless Chromium
+        run: node scripts/demo-spike-run.mjs
+      - name: privacy scan (built bundle)
+        run: node scripts/demo-tape/verify.mjs --bundle dist/demo
+      - name: package release asset smoke test
+        run: node scripts/package-demo.mjs --version 0.0.0 --skip-build --out dist/agentmux-demo-0.0.0.tar.gz
+      - name: upload demo tour report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: landing-demo-tour-report
+          path: dist/demo/spike-report.json
+          if-no-files-found: ignore
+
   # Single context for branch protection to point at, instead of pinning
   # `rust` and `frontend` individually. #3506: `rust` is a matrix job, and a
   # matrix job skipped by a job-level `if:` reports under its UNEXPANDED name
