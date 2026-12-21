@@ -13,7 +13,9 @@
 
 use super::*;
 use crate::backend::viewer::away::{AwayRefused, AwayView};
+use crate::backend::viewer::away_check::{check_code, same_code};
 use crate::backend::viewer::away_grant::{pinned_grant_keys, verify_grant, AwayGrant, GrantExpect, GrantRefused};
+use crate::backend::viewer::away_proof::thumbprints_match;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde::Deserialize;
@@ -57,6 +59,10 @@ struct RelayPairing {
     created_ms: i64,
     #[serde(default)]
     revoked: bool,
+    /// The browser's device key thumbprint, as the cloud reports it. Not trusted: the person's comparison of the check code is what
+    /// says whether it is the browser's.
+    #[serde(default)]
+    jkt: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -67,11 +73,23 @@ struct ListAnswer {
 /// The pairings this computer's own offers made, newest first. Any other is left out.
 /// What the cloud reports is shown as it is: one the person disconnected here that the cloud has not taken yet stays listed, with
 /// its Disconnect, so it can be sent again.
-fn own_pairings(listed: Vec<RelayPairing>, mine: &str, made_here: &dyn Fn(&str) -> bool) -> Vec<AwayPairingInfo> {
+/// `code_of` works out the check code for a pairing id and the browser key the cloud reports; `confirmed` says whether the person has
+/// confirmed the pairing here.
+fn own_pairings(
+    listed: Vec<RelayPairing>,
+    mine: &str,
+    made_here: &dyn Fn(&str) -> bool,
+    code_of: &dyn Fn(&str, &str) -> Option<String>,
+    confirmed: &dyn Fn(&str) -> bool,
+) -> Vec<AwayPairingInfo> {
     let mut out: Vec<AwayPairingInfo> = listed
         .into_iter()
         .filter(|p| p.computer_id == mine && made_here(&p.pairing_id))
-        .map(|p| AwayPairingInfo { pairing_id: p.pairing_id, created_ms: p.created_ms, revoked: p.revoked })
+        .map(|p| {
+            let check_code = p.jkt.as_deref().and_then(|jkt| code_of(&p.pairing_id, jkt));
+            let confirmed = confirmed(&p.pairing_id);
+            AwayPairingInfo { pairing_id: p.pairing_id, created_ms: p.created_ms, revoked: p.revoked, check_code, confirmed }
+        })
         .collect();
     out.sort_by(|a, b| b.created_ms.cmp(&a.created_ms).then_with(|| a.pairing_id.cmp(&b.pairing_id)));
     out
@@ -120,8 +138,8 @@ async fn offer(state: &AppState) -> Result<AwayOfferResult, String> {
     Ok(AwayOfferResult { code: made.code, expires_at: made.expires_at })
 }
 
-async fn pairings(state: &AppState) -> Result<AwayPairingsResult, String> {
-    let computer = computer_id()?;
+/// The account's pairings as the cloud lists them.
+async fn fetch_pairings(state: &AppState) -> Result<Vec<RelayPairing>, String> {
     let (base, token) = cloud(state).await?;
     let res = state
         .http_client
@@ -135,10 +153,49 @@ async fn pairings(state: &AppState) -> Result<AwayPairingsResult, String> {
         return Err("UNAVAILABLE: AgentMux Cloud did not give the list of paired browsers".to_string());
     }
     let listed: ListAnswer = res.json().await.map_err(|_| "UNAVAILABLE: AgentMux Cloud did not give the list of paired browsers".to_string())?;
+    Ok(listed.pairings)
+}
+
+async fn pairings(state: &AppState) -> Result<AwayPairingsResult, String> {
+    let computer = computer_id()?;
+    let listed = fetch_pairings(state).await?;
     let store = state.mstore.clone();
+    let key = super::away_session::computer_key();
     // A read that fails is "not made here": a pairing is never shown on a guess.
     let made_here = |id: &str| store.away_offer_known(id).unwrap_or(false);
-    Ok(AwayPairingsResult { pairings: own_pairings(listed.pairings, &computer, &made_here) })
+    let code_of = |pairing: &str, jkt: &str| key.as_ref().map(|k| check_code(pairing, k.public(), jkt));
+    let confirmed = |id: &str| store.away_confirmed_jkt(id).ok().flatten().is_some();
+    Ok(AwayPairingsResult { pairings: own_pairings(listed, &computer, &made_here, &code_of, &confirmed) })
+}
+
+/// The person compared the check codes and says they match. `typed` is the code the panel showed; it is worked out again from what
+/// the cloud reports now (the key the browser holds is the one the code names), so a key that changed since is refused.
+async fn confirm(state: &AppState, pairing_id: &str, typed: &str) -> Result<(), String> {
+    let computer = computer_id()?;
+    if !state.mstore.away_offer_live(pairing_id).unwrap_or(false) {
+        return Err("NOT_FOUND: that browser was not paired from this computer, or was disconnected".to_string());
+    }
+    let key = super::away_session::computer_key().ok_or("UNAVAILABLE: this computer has no identity yet")?;
+    let listed = fetch_pairings(state).await?;
+    let pairing = listed
+        .into_iter()
+        .find(|p| p.pairing_id == pairing_id && p.computer_id == computer && !p.revoked)
+        .ok_or("NOT_FOUND: AgentMux Cloud has no such paired browser")?;
+    let jkt = pairing.jkt.ok_or("UNAVAILABLE: AgentMux Cloud has no key for that browser yet")?;
+    if !same_code(typed, &check_code(pairing_id, key.public(), &jkt)) {
+        return Err("FORBIDDEN: that is not the check code for this browser now; look at the code again".to_string());
+    }
+    match state.mstore.away_confirm(pairing_id, &jkt, agentmux_common::time::now_ms()) {
+        Ok(true) => {
+            tracing::info!("away: the person confirmed a paired browser's check code");
+            Ok(())
+        }
+        Ok(false) => Err("FORBIDDEN: that pairing is already confirmed for another browser key".to_string()),
+        Err(e) => {
+            tracing::warn!(error = %e, "away: could not record a confirmation");
+            Err("UNAVAILABLE: this computer could not record the confirmation; try again".to_string())
+        }
+    }
 }
 
 async fn revoke(state: &AppState, pairing_id: &str) -> Result<(), String> {
@@ -191,6 +248,11 @@ pub(crate) fn live(state: &AppState, pairing_id: &str) -> bool {
     state.mstore.away_offer_live(pairing_id).unwrap_or(false)
 }
 
+/// Whether the person confirmed this pairing (compared the check codes) for this browser key. A read that fails is "no".
+pub(crate) fn confirmed_for(state: &AppState, pairing_id: &str, jkt: &str) -> bool {
+    state.mstore.away_confirmed_jkt(pairing_id).ok().flatten().is_some_and(|stored| thumbprints_match(&stored, jkt))
+}
+
 /// The account this computer is signed in to AgentMux Cloud as, and its own install id: what a grant is held against.
 pub(crate) fn who_i_am(state: &AppState) -> (String, String) {
     let sub = state.id_store.muxbus_load().ok().flatten().map(|c| c.user_sub).unwrap_or_default();
@@ -206,7 +268,9 @@ pub(crate) fn verified(who: &(String, String), token: &str, keys: &[[u8; 65]], n
 /// own offer made and the person has not disconnected.
 pub(crate) fn admit(state: &AppState, grant: &AwayGrant, agent: &str) -> Result<AwayView, AwayRefused> {
     let allowed = away_allowed(state);
-    state.viewer.away_open_feed(allowed, live(state, grant.pairing_id()), grant, agent, agentmux_common::time::now_ms())
+    // Live, and confirmed by the person for this browser's key: a grant bound to any other key is not let in, whoever signed it.
+    let open = live(state, grant.pairing_id()) && confirmed_for(state, grant.pairing_id(), grant.jkt());
+    state.viewer.away_open_feed(allowed, open, grant, agent, agentmux_common::time::now_ms())
 }
 
 /// A fresh grant keeps an open view going past its old grant's expiry. With the setting off the view ends.
@@ -244,6 +308,14 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         }
     });
     let s = state.clone();
+    engine.register_typed(COMMAND_AWAY_CONFIRM, move |cmd: CommandAwayConfirmData, ctx| {
+        let s = s.clone();
+        async move {
+            ctx.operator_only(PERSON_ONLY)?;
+            confirm(&s, cmd.pairing_id.trim(), &cmd.code).await
+        }
+    });
+    let s = state.clone();
     engine.register_typed(COMMAND_AWAY_REVOKE, move |cmd: CommandAwayRevokeData, ctx| {
         let s = s.clone();
         async move {
@@ -263,7 +335,7 @@ mod tests {
     use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
 
     fn p(id: &str, computer: &str, created: i64, revoked: bool) -> RelayPairing {
-        RelayPairing { pairing_id: id.to_string(), computer_id: computer.to_string(), created_ms: created, revoked }
+        RelayPairing { pairing_id: id.to_string(), computer_id: computer.to_string(), created_ms: created, revoked, jkt: None }
     }
 
     #[test]
@@ -277,21 +349,27 @@ mod tests {
             p("mine3", "me", 50, false),
         ];
         let made_here = |id: &str| id.starts_with("mine");
-        let got = own_pairings(listed, "me", &made_here);
-        assert_eq!(
-            got,
-            vec![
-                AwayPairingInfo { pairing_id: "mine3".into(), created_ms: 50, revoked: false },
-                AwayPairingInfo { pairing_id: "mine2".into(), created_ms: 40, revoked: true },
-                AwayPairingInfo { pairing_id: "mine1".into(), created_ms: 10, revoked: false },
-            ]
-        );
+        let got = own_pairings(listed, "me", &made_here, &|_, _| None, &|_| false);
+        let info = |id: &str, created_ms: i64, revoked: bool| AwayPairingInfo { pairing_id: id.into(), created_ms, revoked, check_code: None, confirmed: false };
+        assert_eq!(got, vec![info("mine3", 50, false), info("mine2", 40, true), info("mine1", 10, false)]);
+    }
+
+    #[test]
+    fn a_pairing_shows_the_check_code_for_the_key_the_cloud_reports_and_whether_it_was_confirmed() {
+        let mut with_key = p("mine1", "me", 10, false);
+        with_key.jkt = Some("browser-key".into());
+        let without_key = p("mine2", "me", 5, false);
+        let code_of = |pairing: &str, jkt: &str| Some(format!("{pairing}/{jkt}"));
+        let got = own_pairings(vec![with_key, without_key], "me", &|_| true, &code_of, &|id| id == "mine1");
+        assert_eq!(got[0].check_code.as_deref(), Some("mine1/browser-key"));
+        assert!(got[0].confirmed);
+        assert_eq!((got[1].check_code.clone(), got[1].confirmed), (None, false), "no key from the cloud, no code to compare");
     }
 
     #[test]
     fn nothing_is_listed_when_no_offer_was_made_here() {
         let listed = vec![p("a", "me", 1, false), p("b", "me", 2, false)];
-        assert!(own_pairings(listed, "me", &|_| false).is_empty());
+        assert!(own_pairings(listed, "me", &|_| false, &|_, _| None, &|_| false).is_empty());
     }
 
     const SUB: &str = "account-sub-1";
@@ -349,6 +427,12 @@ mod tests {
         format!("grant-id-number-{n:08}")
     }
 
+    /// A pairing this computer's own offer made, which the person has confirmed for the browser key the test grants carry.
+    fn made_and_confirmed(state: &AppState, id: &str) {
+        state.mstore.away_offer_insert(id, 1).unwrap();
+        assert!(state.mstore.away_confirm(id, "thumb", 2).unwrap());
+    }
+
     #[tokio::test]
     async fn a_browser_is_let_in_only_with_the_setting_on_a_grant_this_computer_verified_and_a_live_pairing() {
         let state = crate::server::tests::test_state();
@@ -371,6 +455,16 @@ mod tests {
             open_view_as(&state, &cloud.grant(&id, SUB, &jti(5)), &[cloud.point()], &(String::new(), COMPUTER.to_string()), "agent").err(),
             Some(ViewRefused::Grant(GrantRefused::NoIdentity))
         );
+        // A live pairing the person has not confirmed lets nobody in; nor does one confirmed for another browser key.
+        assert_eq!(at(7, &state).err(), Some(ViewRefused::Gate(AwayRefused::NotLive)));
+        let elsewhere = "e".repeat(32);
+        state.mstore.away_offer_insert(&elsewhere, 1).unwrap();
+        assert!(state.mstore.away_confirm(&elsewhere, "another-thumb", 2).unwrap());
+        assert_eq!(
+            open_view_as(&state, &cloud.grant(&elsewhere, SUB, &jti(8)), &[cloud.point()], &who(), "agent").err(),
+            Some(ViewRefused::Gate(AwayRefused::NotLive))
+        );
+        assert!(state.mstore.away_confirm(&id, "thumb", 2).unwrap());
         let view = at(6, &state).unwrap();
         assert!(view_allowed(&state, &view));
     }
@@ -392,7 +486,7 @@ mod tests {
         let cloud = Cloud::new();
         let id = "f".repeat(32);
         set_allowed(&state, true);
-        state.mstore.away_offer_insert(&id, 1).unwrap();
+        made_and_confirmed(&state, &id);
         let view = open_view_as(&state, &cloud.grant(&id, SUB, &jti(1)), &[cloud.point()], &who(), "agent").unwrap();
         assert!(view_allowed(&state, &view));
         set_allowed(&state, false);
@@ -412,7 +506,7 @@ mod tests {
         let cloud = Cloud::new();
         let id = "r".repeat(32);
         set_allowed(&state, true);
-        state.mstore.away_offer_insert(&id, 1).unwrap();
+        made_and_confirmed(&state, &id);
         let view = open_view_as(&state, &cloud.grant(&id, SUB, &jti(1)), &[cloud.point()], &who(), "agent").unwrap();
         assert!(renew_view_as(&state, &view, &cloud.grant(&id, SUB, &jti(2)), &[cloud.point()], &who()).is_ok());
         assert_eq!(
@@ -430,7 +524,7 @@ mod tests {
         let cloud = Cloud::new();
         let id = "q".repeat(32);
         set_allowed(&state, true);
-        state.mstore.away_offer_insert(&id, 1).unwrap();
+        made_and_confirmed(&state, &id);
         let view = open_view_as(&state, &cloud.grant(&id, SUB, &jti(1)), &[cloud.point()], &who(), "agent").unwrap();
         // The test srv has no cloud sign-in, so the relay call fails: the views must already be over, and the store must say so.
         assert!(revoke(&state, &id).await.is_err());
@@ -461,7 +555,7 @@ mod tests {
         let cloud = Cloud::new();
         set_allowed(&state, true);
         let mine = "m".repeat(32);
-        state.mstore.away_offer_insert(&mine, 1).unwrap();
+        made_and_confirmed(&state, &mine);
         let view = open_view_as(&state, &cloud.grant(&mine, SUB, &jti(1)), &[cloud.point()], &who(), "agent").unwrap();
         let other = "o".repeat(32);
         assert!(revoke(&state, &other).await.unwrap_err().starts_with("NOT_FOUND"));
@@ -473,7 +567,8 @@ mod tests {
     fn the_relay_answers_parse() {
         let o: OfferAnswer = serde_json::from_str(r#"{"pairingId":"ab","code":"ABCD-EFGH","expiresAt":5}"#).unwrap();
         assert_eq!((o.pairing_id.as_str(), o.code.as_str(), o.expires_at), ("ab", "ABCD-EFGH", 5));
-        let l: ListAnswer = serde_json::from_str(r#"{"pairings":[{"pairingId":"ab","computerId":"c","createdMs":3,"revoked":true},{"pairingId":"cd","computerId":"c","createdMs":4}]}"#).unwrap();
+        let l: ListAnswer = serde_json::from_str(r#"{"pairings":[{"pairingId":"ab","computerId":"c","createdMs":3,"revoked":true,"jkt":"k"},{"pairingId":"cd","computerId":"c","createdMs":4}]}"#).unwrap();
         assert!(l.pairings[0].revoked && !l.pairings[1].revoked);
+        assert_eq!((l.pairings[0].jkt.as_deref(), l.pairings[1].jkt.as_deref()), (Some("k"), None));
     }
 }

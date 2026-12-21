@@ -24,7 +24,7 @@ import * as global from "@/store/global";
 import { AwayRows } from "./host-popover-away";
 
 const setSettings = (global as unknown as { __setSettings: (s: Record<string, unknown>) => void }).__setSettings;
-const pairing = (id: string, createdMs: number, revoked = false) => ({ pairing_id: id, created_ms: createdMs, revoked });
+const pairing = (id: string, createdMs: number, revoked = false) => ({ pairing_id: id, created_ms: createdMs, revoked, check_code: null, confirmed: false });
 
 describe("AgentMux Away in the host popover", () => {
     beforeEach(() => {

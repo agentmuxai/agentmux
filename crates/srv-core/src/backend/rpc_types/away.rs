@@ -23,6 +23,11 @@ pub struct AwayPairingInfo {
     #[ts(type = "number")]
     pub created_ms: i64,
     pub revoked: bool,
+    /// The check code this computer works out for the pairing (24 digits in six groups): the person compares it with the one the
+    /// browser shows. Absent while the cloud has no browser key for the pairing.
+    pub check_code: Option<String>,
+    /// The person has compared the codes and confirmed: the browser can be let in.
+    pub confirmed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
@@ -36,4 +41,13 @@ pub struct AwayPairingsResult {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct CommandAwayRevokeData {
     pub pairing_id: String,
+}
+
+/// `away.confirm`: the person compared the check codes and says they match. `code` is the code the panel showed; it is worked
+/// out again from what the cloud says now, so a key that changed in between is refused.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandAwayConfirmData {
+    pub pairing_id: String,
+    pub code: String,
 }

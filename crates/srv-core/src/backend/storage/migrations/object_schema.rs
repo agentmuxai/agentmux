@@ -756,6 +756,13 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             pairing_id TEXT PRIMARY KEY,
             ended_ms   INTEGER NOT NULL
         );
+        -- The browser key (its RFC 7638 thumbprint) the person confirmed at pairing by comparing the check code on both screens. A
+        -- browser is let in only with a grant bound to this key. Never changed once written: another browser is another pairing.
+        CREATE TABLE IF NOT EXISTS db_away_confirmed (
+            pairing_id   TEXT PRIMARY KEY,
+            jkt          TEXT NOT NULL,
+            confirmed_ms INTEGER NOT NULL
+        );
 
         -- The bundles picked for an agent, in order; its own bundle
         -- (db_agents.default_memory_id) is not listed here
