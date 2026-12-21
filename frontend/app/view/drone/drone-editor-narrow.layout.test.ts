@@ -6,7 +6,7 @@
  * strip are CSS-zoomed and wrap, and the stage used to be overflow: hidden with no floor, so the
  * strip and the canvas were cut off with no way to scroll to them. The editor scrolls and the
  * stage grows with the strip, so the editor pane is the only scroller. The strip is not
- * height-capped; its starts are square tiles in a grid that wraps to the pane's width. A pane of
+ * height-capped; its starts are tiles in a grid that wraps to the pane's width. A pane of
  * 370px and up at 100% fits the whole strip and the canvas without scrolling.
  *
  * Skips, rather than fails, on a machine with no usable browser (layout-browser.ts findBrowser).
@@ -53,7 +53,7 @@ const tiles = [
 ]
     .map(
         ([name, glyph, kind]) =>
-            `<div class="drone-trigger-tile"><button type="button" class="ui-button drone-trigger-tile-main"><i class="drone-trigger-tile-icon">${glyph}</i><span class="drone-trigger-tile-name">${name}</span><span class="drone-trigger-tile-kind">${kind}</span></button><div class="drone-trigger-tile-actions"><button type="button" class="ui-button">Run now</button><button type="button" class="ui-button">Pause</button><button type="button" class="ui-button">Edit</button><button type="button" class="ui-button">Delete</button></div></div>`
+            `<div class="drone-trigger-tile"><button type="button" class="ui-button drone-trigger-tile-main"><i class="drone-trigger-tile-icon">${glyph}</i><span class="drone-trigger-tile-text"><span class="drone-trigger-tile-name">${name}</span><span class="drone-trigger-tile-kind">${kind}</span></span></button><div class="drone-trigger-tile-actions"><button type="button" class="ui-button">Run now</button><button type="button" class="ui-button">Pause</button><button type="button" class="ui-button">Edit</button><button type="button" class="ui-button">Delete</button></div></div>`
     )
     .join("");
 

@@ -35,10 +35,12 @@ function TriggerTile(props: { model: DroneViewModel; trigger: DroneTrigger; busy
         <div class="drone-trigger-tile">
             <Button tone="quiet" class="drone-trigger-tile-main" aria-label={editLabel()} onClick={() => props.edit(trigger())}>
                 <i class={`drone-trigger-tile-icon ${makeIconClass(triggerKindIcon(trigger().kind, trigger().source), false)}`} aria-hidden="true" />
-                <span class="drone-trigger-tile-name" {...tip(trigger().name)}>
-                    {trigger().name}
+                <span class="drone-trigger-tile-text">
+                    <span class="drone-trigger-tile-name" {...tip(trigger().name)}>
+                        {trigger().name}
+                    </span>
+                    <span class="drone-trigger-tile-kind">{triggerKindLabel(trigger().kind, trigger().source)}</span>
                 </span>
-                <span class="drone-trigger-tile-kind">{triggerKindLabel(trigger().kind, trigger().source)}</span>
             </Button>
             <Show when={paused()}>
                 <span class="drone-trigger-tile-paused">{trigger().paused_reason || t("drone.when.paused")}</span>
