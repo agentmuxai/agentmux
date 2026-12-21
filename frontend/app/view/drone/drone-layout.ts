@@ -84,6 +84,8 @@ interface ElkResult {
 }
 
 const DEFAULT_GAP_X = 48;
+/** The margin the engine keeps around the whole drawing (its own default, written down so the wrap width can count it). */
+export const ENGINE_PAD = 12;
 const DEFAULT_GAP_Y = 24;
 
 /**
@@ -133,12 +135,20 @@ export function splitLoopEdges(
     };
 }
 
+/**
+ * How many tiles a row holds in `wrapWidth`: the engine's margin on both sides comes off first, and a row of n tiles
+ * is n tiles wide with n - 1 gaps (no gap after the last), so one column always fits fully, however narrow the pane.
+ */
+export function columnsFor(wrapWidth: number, tileWidth: number, gapX: number = DEFAULT_GAP_X): number {
+    const usable = wrapWidth - 2 * ENGINE_PAD;
+    return Math.max(1, Math.floor((usable + gapX) / (tileWidth + gapX)));
+}
+
 /** The aspect-ratio target that makes the engine wrap to about the wanted column count. */
 function aspectRatioFor(input: LayoutGraphInput, gapX: number, gapY: number): number {
     const { nodes, tile, wrapWidth } = input;
     if (wrapWidth <= 0 || nodes.length === 0) return 100;
-    const pitchX = tile.width + gapX;
-    const cols = Math.max(1, Math.floor(wrapWidth / pitchX));
+    const cols = columnsFor(wrapWidth, tile.width, gapX);
     const rows = Math.ceil(nodes.length / cols);
     const targetHeight = rows * tile.height + Math.max(0, rows - 1) * gapY;
     const ratio = wrapWidth / Math.max(1, targetHeight);
@@ -156,6 +166,7 @@ export async function layoutGraph(elk: ElkLike, input: LayoutGraphInput): Promis
             "elk.algorithm": "layered",
             "elk.direction": "RIGHT",
             "elk.edgeRouting": "ORTHOGONAL",
+            "elk.padding": `[top=${ENGINE_PAD},left=${ENGINE_PAD},bottom=${ENGINE_PAD},right=${ENGINE_PAD}]`,
             "elk.spacing.nodeNode": String(gapY),
             "elk.layered.spacing.nodeNodeBetweenLayers": String(gapX),
             "elk.layered.wrapping.strategy": "MULTI_EDGE",
@@ -167,9 +178,15 @@ export async function layoutGraph(elk: ElkLike, input: LayoutGraphInput): Promis
         edges: skeleton.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })),
     });
 
+    // The engine leaves room at the left of a wrapped drawing for the edges that turn back to the next row (about 58 px
+    // on top of its margin), which pushed a narrow pane's one column past its right edge. Slide the drawing back to the
+    // margin so the wrap width is the width the tiles take.
+    const children = result.children ?? [];
+    const slideX = children.length ? ENGINE_PAD - Math.min(...children.map((c) => c.x ?? 0)) : 0;
+    const slideY = children.length ? ENGINE_PAD - Math.min(...children.map((c) => c.y ?? 0)) : 0;
     const positions: Record<string, LayoutPoint> = {};
-    for (const c of result.children ?? []) {
-        positions[c.id] = { x: c.x ?? 0, y: c.y ?? 0 };
+    for (const c of children) {
+        positions[c.id] = { x: (c.x ?? 0) + slideX, y: (c.y ?? 0) + slideY };
     }
 
     // Bands are the distinct rows the engine produced, clustered by y (rows share a y).
@@ -191,7 +208,7 @@ export async function layoutGraph(elk: ElkLike, input: LayoutGraphInput): Promis
     for (const e of result.edges ?? []) {
         const section = e.sections?.[0];
         if (!section) continue;
-        bends[e.id] = [section.startPoint, ...(section.bendPoints ?? []), section.endPoint].map((p) => ({ x: p.x, y: p.y }));
+        bends[e.id] = [section.startPoint, ...(section.bendPoints ?? []), section.endPoint].map((p) => ({ x: p.x + slideX, y: p.y + slideY }));
     }
 
     return {
@@ -199,7 +216,7 @@ export async function layoutGraph(elk: ElkLike, input: LayoutGraphInput): Promis
         bands,
         bends,
         loopEdgeIds,
-        width: result.width ?? 0,
-        height: result.height ?? 0,
+        width: Math.max(0, (result.width ?? 0) + slideX),
+        height: Math.max(0, (result.height ?? 0) + slideY),
     };
 }

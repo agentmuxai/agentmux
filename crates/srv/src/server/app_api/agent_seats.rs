@@ -60,6 +60,8 @@ struct Actor {
     uid: String,
     slug: String,
     name: String,
+    /// The verified install id of an agent on another machine; empty for an agent here.
+    install: String,
 }
 
 fn actor_of(state: &AppState, caller: Option<&Caller>) -> Result<Actor, Refusal> {
@@ -74,7 +76,7 @@ fn actor_of(state: &AppState, caller: Option<&Caller>) -> Result<Actor, Refusal>
         .agent_def_get(uid)
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("agent seats: {e}")))?
         .ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "the agent token names no agent on this machine"))?;
-    Ok(Actor { uid: uid.to_string(), slug: def.slug, name: def.name })
+    Ok(Actor { uid: uid.to_string(), slug: def.slug, name: def.name, install: String::new() })
 }
 
 /// The uid of the agent `named` (an id or a slug) on this machine.
@@ -233,18 +235,33 @@ fn also_leads_note(after: &[String], before: &[String]) -> String {
     format!("; also reports to: {} (was {})", list(after), list(before))
 }
 
-/// The role an agent on another machine (`slug@machine`) has on its own machine, as that machine lists it to the LAN.
-/// A machine lists its agents by name, and the caller is known by its slug: an agent renamed since is not found, and then it has
-/// no role here (the check refuses, never guesses).
-fn remote_role(state: &AppState, who: &str) -> Option<String> {
+/// The role an agent on another machine (`slug@machine`) has on its own machine, as that machine lists it to the LAN. Only the LAN
+/// entry of the install that signed the request counts (`install`, its verified id): two installs of one host name and one agent
+/// name never lend each other a role, and an entry that cannot be told from another one gives none. A machine lists its agents by
+/// name and the caller is known by its slug: an agent renamed since is not found, and then it has no role here (the check refuses,
+/// never guesses).
+fn remote_role(state: &AppState, who: &str, install: &str) -> Option<String> {
+    let instances = state.lan_discovery.get_instances();
+    role_among(instances.iter().map(|lan| (lan.hostname.as_str(), lan.install_id.as_str(), &lan.agent_seats)), who, install)
+}
+
+/// [`remote_role`] over `(host name, install id, seats by lower-cased name)` of the LAN's instances.
+fn role_among<'a>(
+    instances: impl IntoIterator<Item = (&'a str, &'a str, &'a std::collections::BTreeMap<String, crate::backend::rpc_types::SeatSummary>)>,
+    who: &str,
+    install: &str,
+) -> Option<String> {
+    if install.is_empty() {
+        return None;
+    }
     let (slug, machine) = who.rsplit_once('@')?;
     let slug = slug.to_lowercase();
-    state
-        .lan_discovery
-        .get_instances()
-        .into_iter()
-        .filter(|lan| lan.hostname.trim().eq_ignore_ascii_case(machine.trim()))
-        .find_map(|lan| lan.agent_seats.get(&slug).map(|seat| seat.role.clone()))
+    let mut found = instances.into_iter().filter(|(host, id, _)| host.trim().eq_ignore_ascii_case(machine.trim()) && *id == install);
+    let (_, _, seats) = found.next()?;
+    if found.next().is_some() {
+        return None;
+    }
+    seats.get(&slug).map(|seat| seat.role.clone())
 }
 
 /// Who may change which seat: the agent itself, the agent's lead, a leader or the super agent; the super seat moves only from its
@@ -252,7 +269,7 @@ fn remote_role(state: &AppState, who: &str) -> Option<String> {
 fn authorize(state: &AppState, mstore: &crate::backend::storage::store::Store, defs: &[crate::backend::storage::AgentDefinition], actor: &Actor, changes: &[SeatChange]) -> Result<(), Refusal> {
     use crate::backend::agent_seat::{may_change_seat, SeatCaller};
     let remote = actor.uid.strip_prefix("remote:");
-    let role = remote.and_then(|who| remote_role(state, who));
+    let role = remote.and_then(|who| remote_role(state, who, &actor.install));
     let caller = match remote {
         Some(who) => SeatCaller::Remote { who, role: role.as_deref() },
         None => SeatCaller::Agent(&actor.uid),
@@ -290,14 +307,14 @@ async fn run(state: &AppState, caller: Option<&Caller>, req: SetSeatsRequest) ->
 
 /// `set_seat` for an agent on another machine (`remote_ops::agent_ops`): the same checks and write a
 /// local call has, recorded under `who` (`slug@machine`).
-pub(crate) async fn run_remote(state: &AppState, who: &str, req: SetSeatsRequest) -> Result<Value, (StatusCode, String)> {
-    let actor = Actor { uid: format!("remote:{who}"), slug: who.to_string(), name: who.to_string() };
+pub(crate) async fn run_remote(state: &AppState, who: &str, install: &str, req: SetSeatsRequest) -> Result<Value, (StatusCode, String)> {
+    let actor = Actor { uid: format!("remote:{who}"), slug: who.to_string(), name: who.to_string(), install: install.to_string() };
     run_as(state, actor, req).await.map_err(|r| (r.status, r.message))
 }
 
 async fn run_as(state: &AppState, actor: Actor, req: SetSeatsRequest) -> Result<Value, Refusal> {
     let outcome = {
-        let (s, a) = (state.clone(), Actor { uid: actor.uid.clone(), slug: actor.slug.clone(), name: actor.name.clone() });
+        let (s, a) = (state.clone(), Actor { uid: actor.uid.clone(), slug: actor.slug.clone(), name: actor.name.clone(), install: actor.install.clone() });
         tokio::task::spawn_blocking(move || changes_of(&s, req).and_then(|(changes, remote)| apply(&s, &a, changes, &remote)))
             .await
             .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("agent seats: {e}")))?

@@ -30,7 +30,7 @@ pub(super) fn take_receipt(req: &InjectionRequest) -> Result<(), serde_json::Val
                 jekt_receipts::tell_sender(&crate::backend::reactive::get_global_handler(), &msg, &kept);
             }
         }
-        Taken::Dropped(why) => tracing::debug!(source = ?req.source_agent, why, "a receipt was dropped"),
+        Taken::Dropped(why) => tracing::info!(source = ?req.source_agent, why, "a receipt was dropped"), // seen, not debug: a sender whose receipts never settle anything must show why
         Taken::NotAReceipt => return Ok(()),
     }
     Err(serde_json::json!({

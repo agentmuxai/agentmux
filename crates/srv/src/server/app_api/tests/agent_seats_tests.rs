@@ -190,7 +190,7 @@ async fn a_lead_on_another_machine_is_accepted_when_the_lan_lists_it_and_shown_a
     let body = json!({ "seats": [{ "agent": a.slug, "seat": { "role": "worker", "lead": "agenty@NARKO" } }] });
     let (changes, remote) = changes_of_with(&state, serde_json::from_value(body).unwrap(), &known).unwrap();
     assert_eq!(remote, vec!["AgentY@narko".to_string()], "kept as the LAN lists it");
-    let actor = Actor { uid: me.id.clone(), slug: me.slug.clone(), name: me.name.clone() };
+    let actor = Actor { uid: me.id.clone(), slug: me.slug.clone(), name: me.name.clone(), install: String::new() };
     apply(&state, &actor, changes, &remote).unwrap();
     assert_eq!(seat_of(&state, &a).unwrap().lead.as_deref(), Some("AgentY@narko"));
     let shown = crate::backend::agent_seat::summary_by_id(&state.mstore, &a.id).unwrap().lead.unwrap();
@@ -524,4 +524,22 @@ async fn a_further_lead_on_another_machine_is_checked_against_the_lan_like_a_lea
     let refused = changes_of_with(&state, serde_json::from_value(ghost).unwrap(), &known).err().expect("refused");
     assert_eq!(refused.status, StatusCode::NOT_FOUND);
     assert!(refused.message.contains("ghost@nowhere") && refused.message.contains("AgentY@narko"), "{}", refused.message);
+}
+
+#[test]
+fn a_remote_callers_role_is_read_only_from_the_lan_entry_of_its_own_install() {
+    use crate::backend::rpc_types::SeatSummary;
+    use std::collections::BTreeMap;
+    let seats = |role: &str| BTreeMap::from([("rop".to_string(), SeatSummary { role: role.into(), qualifier: None, lead: None, also_leads: None, area: None })]);
+    let (leader_seats, worker_seats, none) = (seats("leader"), seats("worker"), BTreeMap::new());
+    // Two installs on one host name list the same agent name: the caller's own install decides, the other one lends nothing.
+    let both = [("narko", "inst-a", &worker_seats), ("NARKO", "inst-b", &leader_seats)];
+    assert_eq!(role_among(both, "rop@narko", "inst-a").as_deref(), Some("worker"));
+    assert_eq!(role_among(both, "rop@narko", "inst-b").as_deref(), Some("leader"));
+    assert_eq!(role_among([("narko", "inst-a", &none), ("narko", "inst-b", &leader_seats)], "rop@narko", "inst-a"), None, "the leader on the other install is not its role");
+    // No verified install id, an unknown one, or two entries for one install: no role.
+    assert_eq!(role_among(both, "rop@narko", ""), None);
+    assert_eq!(role_among(both, "rop@narko", "inst-z"), None);
+    assert_eq!(role_among([("narko", "inst-a", &leader_seats), ("narko", "inst-a", &leader_seats)], "rop@narko", "inst-a"), None);
+    assert_eq!(role_among(both, "rop@elsewhere", "inst-b"), None, "another host name");
 }
