@@ -307,3 +307,123 @@ fn an_exact_repeat_of_a_signed_v2_envelope_is_delivered_once_and_refused_after_t
     assert!(!after_restart(&store).reserve(&mut after, now + 10).unwrap().first);
     assert_eq!(after.lan_verified, Some(false));
 }
+
+// A message from the network that no signature proves (the copy a sender's own hold or outbox sends again after its restart)
+// is delivered once.
+
+/// The copy a sender sends: from `source` over `tier`, with no proof.
+fn unproven(source: &str, target: &str, msgid: &str, tier: &str) -> InjectionRequest {
+    InjectionRequest { sig_verified: None, delivery_tier: Some(tier.to_string()), ..signed(source, target, msgid) }
+}
+
+/// A process that delivered `req` at `at`, then ended: only the store remembers it.
+fn delivered_then_restart(store: &Arc<Store>, mut req: InjectionRequest, at: i64) -> Seen {
+    let mut before = after_restart(store);
+    let claim = before.reserve(&mut req, at).unwrap();
+    before.taken_at(&claim, at);
+    after_restart(store)
+}
+
+#[test]
+fn the_same_message_id_after_the_senders_restart_is_delivered_once() {
+    for tier in ["lan", "wan"] {
+        let store = store();
+        let mut seen = delivered_then_restart(&store, unproven("agentx", "agenty", "m-1", tier), 1_000);
+        // The sender's hold sends it again hours later, unsigned: dropped, and not failed or changed.
+        let mut again = unproven("AgentX", "AgentY", "m-1", tier);
+        let hours = 1_000 + 3 * 60 * 60;
+        assert!(seen.reserve(&mut again, hours).is_some_and(|c| c.redelivery), "{tier}");
+        assert_eq!((again.sig_verified, again.lan_verified), (None, None));
+        // And again an hour later, still the same one.
+        assert!(seen.reserve(&mut unproven("agentx", "agenty", "m-1", tier), hours + 3_600).is_some_and(|c| c.redelivery), "{tier}");
+    }
+}
+
+#[test]
+fn the_same_process_drops_the_copy_too() {
+    let mut seen = Seen::default();
+    let claim = seen.reserve(&mut unproven("agentx", "agenty", "m-1", "lan"), 1_000).unwrap();
+    assert!(claim.first && !claim.redelivery);
+    seen.taken_at(&claim, 1_000);
+    assert!(seen.reserve(&mut unproven("agentx", "agenty", "m-1", "lan"), 1_010).unwrap().redelivery);
+}
+
+#[test]
+fn the_memory_ends_after_the_longest_a_sender_holds_a_message() {
+    let store = store();
+    let mut seen = delivered_then_restart(&store, unproven("agentx", "agenty", "m-1", "lan"), 1_000);
+    let end = 1_000 + DELIVERED_MEMORY_SECS;
+    assert!(seen.reserve(&mut unproven("agentx", "agenty", "m-1", "lan"), end - 1).unwrap().redelivery);
+    assert!(!seen.reserve(&mut unproven("agentx", "agenty", "m-1", "lan"), end).unwrap().redelivery);
+    assert!(DELIVERED_MEMORY_SECS > agentmux_common::jekt_windows::HELD_TTL_MS / 1000, "a hold's last attempt is still inside it");
+}
+
+#[test]
+fn only_a_delivered_message_makes_a_copy_a_duplicate() {
+    // One still on its way, or one that failed and was given back, makes no other a duplicate: it is delivered as before.
+    let mut seen = Seen::default();
+    let in_flight = seen.reserve(&mut unproven("agentx", "agenty", "m-1", "lan"), 1_000).unwrap();
+    let second = seen.reserve(&mut unproven("agentx", "agenty", "m-1", "lan"), 1_001).unwrap();
+    assert!(!second.first && !second.redelivery);
+    seen.release(&in_flight);
+    assert!(seen.reserve(&mut unproven("agentx", "agenty", "m-1", "lan"), 1_002).unwrap().first);
+}
+
+#[test]
+fn another_id_sender_target_or_a_message_with_no_id_is_a_new_message() {
+    let store = store();
+    let mut seen = delivered_then_restart(&store, unproven("agentx", "agenty", "m-1", "lan"), 1_000);
+    for (source, target, msgid) in [("agentx", "agenty", "m-2"), ("agentz", "agenty", "m-1"), ("agentx", "agentz", "m-1")] {
+        assert!(!seen.reserve(&mut unproven(source, target, msgid, "lan"), 1_100).unwrap().redelivery, "{source} {target} {msgid}");
+    }
+    assert!(seen.reserve(&mut unproven("agentx", "agenty", "", "lan"), 1_100).is_none());
+}
+
+#[test]
+fn a_message_from_this_computer_is_never_dropped_for_its_id() {
+    for tier in [None, Some("host"), Some("channel")] {
+        let mut seen = Seen::default();
+        let mut first = InjectionRequest { delivery_tier: tier.map(str::to_string), ..unproven("agentx", "agenty", "m-1", "lan") };
+        assert!(seen.reserve(&mut first, 1_000).is_none(), "{tier:?}");
+        assert!(seen.entries.is_empty());
+    }
+}
+
+#[test]
+fn a_signed_message_delivered_over_the_network_also_makes_its_late_unsigned_copy_a_duplicate() {
+    let store = store();
+    let first = InjectionRequest { delivery_tier: Some("lan".to_string()), ..signed("agentx", "agenty", "m-1") };
+    let mut seen = delivered_then_restart(&store, first, 1_000);
+    // The signed record ends with the signature's window; the long one does not.
+    let mut late = unproven("agentx", "agenty", "m-1", "lan");
+    assert!(seen.reserve(&mut late, 1_000 + WINDOW_SECS + 1).unwrap().redelivery);
+}
+
+#[test]
+fn a_copy_nobody_could_prove_never_changes_what_a_proven_message_is() {
+    // A forged copy delivered under the same id leaves the real, signed message as it is: the two are kept apart.
+    let store = store();
+    let mut seen = delivered_then_restart(&store, unproven("agentx", "agenty", "m-1", "lan"), 1_000);
+    let mut real = InjectionRequest { delivery_tier: Some("lan".to_string()), ..signed("agentx", "agenty", "m-1") };
+    let claim = seen.reserve(&mut real, 1_001).unwrap();
+    assert!(claim.first && !claim.redelivery);
+    assert_eq!(real.sig_verified, Some(true));
+}
+
+#[test]
+fn a_full_memory_claims_nothing_for_an_unproven_message_and_fails_nothing() {
+    let mut seen = Seen::default();
+    for i in 0..MAX_ENTRIES {
+        seen.reserve(&mut signed("agentx", "agenty", &format!("m-{i}")), 1_000);
+    }
+    let mut new = unproven("agentx", "agenty", "m-new", "lan");
+    assert!(seen.reserve(&mut new, 1_001).is_none());
+    assert_eq!(new.sig_verified, None);
+    assert_eq!(seen.entries.len(), MAX_ENTRIES);
+}
+
+#[test]
+fn the_answer_to_a_copy_is_delivered_and_names_its_id() {
+    let answer = crate::server::reactive::already_delivered(&unproven("agentx", "agenty", "m-1", "lan"));
+    assert_eq!((answer["success"].as_bool(), answer["request_id"].as_str(), answer["duplicate"].as_bool()), (Some(true), Some("m-1"), Some(true)));
+}

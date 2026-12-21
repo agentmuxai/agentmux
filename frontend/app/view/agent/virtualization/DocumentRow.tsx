@@ -44,6 +44,8 @@ interface DocumentRowProps {
     node: Accessor<DocumentNode>;
     documentState: Accessor<DocumentState>;
     highlightNodeId?: Accessor<string | null>;
+    /** The person message the jump currently marks, drawn with a yellow border. */
+    jumpTargetId?: Accessor<string | null>;
     onToggleCollapse: (id: string) => void;
     onTogglePin: (id: string) => void;
     /** Hold a tool expanded after it completes live on screen (ToolBlock calls
@@ -194,6 +196,7 @@ function DocumentRowBody(props: DocumentRowProps): JSX.Element {
             class="agent-document-row"
             classList={{
                 "agent-node-search-match": isSearchMatch(),
+                "agent-jump-target": props.jumpTargetId?.() === props.node().id,
             }}
             aria-current={isSearchMatch() ? "location" : undefined}
             data-search-match={isMatch ? String(isMatch()) : undefined}

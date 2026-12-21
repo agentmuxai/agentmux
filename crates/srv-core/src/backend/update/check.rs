@@ -131,6 +131,11 @@ pub struct AppUpdateStatus {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub behind: Vec<String>,
+    /// A Windows upgrade that did not finish, said until the person dismisses it or an upgrade to that version or a newer one
+    /// succeeds (`update::desktop_notice`). Not part of what a check answers: it is merged in whenever the status changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub upgrade_notice: Option<super::desktop_notice::UpgradeNotice>,
     /// Rises with every change srv makes to this status. The answer to a click and the event for a later change
     /// reach a window in either order, so a window keeps the one with the higher `rev`. Unix ms, pushed up when
     /// two changes share a millisecond; 0 from an srv that doesn't say.
@@ -244,6 +249,7 @@ impl AppUpdateStatus {
             download: None,
             install_first: None,
             behind: Vec::new(),
+            upgrade_notice: None,
             rev: 0,
         }
     }
@@ -472,6 +478,7 @@ pub(crate) fn status_for_arch(current: &str, channel: &str, release: &Release, n
         asset,
         download: None,
         behind: Vec::new(),
+        upgrade_notice: None,
         rev: 0,
     }
 }
@@ -549,6 +556,13 @@ fn with_download(cur: &AppUpdateStatus, download: Option<DownloadStatus>) -> Opt
         return None;
     }
     Some(AppUpdateStatus { download, ..cur.clone() })
+}
+
+/// Tell every window the notice of an upgrade that did not finish has changed (`update::desktop_notice`).
+pub(crate) fn notice_changed() {
+    if let Some(bus) = EVENT_BUS.get() {
+        update(bus, |cur| Some(cur.clone()));
+    }
 }
 
 /// What srv knows now (`app.update-status`).
@@ -915,6 +929,8 @@ fn update(
     let next = {
         let mut cur = lock.write();
         let Some(mut next) = change(&cur) else { return false };
+        // The notice of an upgrade that did not finish is the server's own, not a check's: every status carries it.
+        next.upgrade_notice = super::desktop_notice::current();
         // A new check time alone is news to every window: the panel shows
         // when the last check was, whoever asked for it.
         next.rev = cur.rev;

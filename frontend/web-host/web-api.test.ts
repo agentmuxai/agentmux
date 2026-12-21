@@ -193,3 +193,97 @@ describe("the person's own requests from a signed-in tab", () => {
         await expect(api.approvals.decideUpgrade!("r1", "0.60.55", false)).rejects.toThrow("srv did not accept the request");
     });
 });
+
+describe("the window a provider login opens at the click", () => {
+    /** A BroadcastChannel that reaches every other channel of the same name, as a browser's does. */
+    class FakeChannel {
+        static all: FakeChannel[] = [];
+        onmessage: ((e: MessageEvent) => void) | null = null;
+        closed = false;
+        constructor(readonly name: string) {
+            FakeChannel.all.push(this);
+        }
+        postMessage(data: unknown) {
+            for (const c of FakeChannel.all) if (c !== this && c.name === this.name && !c.closed) c.onmessage?.({ data } as MessageEvent);
+        }
+        close() {
+            this.closed = true;
+        }
+    }
+
+    /** The waiting page's side: a channel of the name `window.open` was given, which says it is ready. */
+    function waitingPage(opened: string) {
+        const id = new URL(opened, "http://x.test").searchParams.get("c");
+        const page = new FakeChannel(`agentmux-login-window-${id}`);
+        const heard: unknown[] = [];
+        page.onmessage = (e) => heard.push(e.data);
+        return { page, heard, up: () => page.postMessage({ type: "ready" }) };
+    }
+
+    function opening(handle: unknown) {
+        FakeChannel.all = [];
+        vi.stubGlobal("BroadcastChannel", FakeChannel);
+        return vi.spyOn(window, "open").mockReturnValue(handle as Window | null);
+    }
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("opens the waiting page, never an empty window, that AgentMux's own Browser would leave blank", () => {
+        const open = opening(null);
+        expect(buildWebApi().reserveExternalWindow()).not.toBeNull();
+        const [url, target] = open.mock.calls[0];
+        expect(String(url)).toMatch(/^\/login-wait\.html\?c=[a-z0-9]+$/);
+        expect(target).toBe("_blank");
+    });
+
+    it("sends the URL to the page once it is up, though the browser gave it no handle", () => {
+        const open = opening(null);
+        const win = buildWebApi().reserveExternalWindow()!;
+        const { heard, up } = waitingPage(String(open.mock.calls[0][0]));
+        up();
+        win.navigate("https://claude.ai/oauth/authorize?x=1");
+        expect(heard).toEqual([{ type: "go", url: "https://claude.ai/oauth/authorize?x=1" }]);
+    });
+
+    it("holds a URL that arrives before the page is up, and sends it when the page says it is", () => {
+        const open = opening({ close: vi.fn() });
+        const win = buildWebApi().reserveExternalWindow()!;
+        const { heard, up } = waitingPage(String(open.mock.calls[0][0]));
+        win.navigate("https://example.com/login");
+        expect(heard).toEqual([]);
+        up();
+        expect(heard).toEqual([{ type: "go", url: "https://example.com/login" }]);
+    });
+
+    it("refuses when the browser blocked the window and the page never came up, so the login shows its link", () => {
+        opening(null);
+        const win = buildWebApi().reserveExternalWindow()!;
+        expect(() => win.navigate("https://example.com/login")).toThrow("did not open");
+    });
+
+    it("sends only web addresses", () => {
+        const open = opening({ close: vi.fn() });
+        const win = buildWebApi().reserveExternalWindow()!;
+        const { heard, up } = waitingPage(String(open.mock.calls[0][0]));
+        up();
+        expect(() => win.navigate("javascript:alert(1)")).toThrow("not a web address");
+        expect(heard).toEqual([]);
+    });
+
+    it("tells the page to close when the URL never came", () => {
+        const close = vi.fn();
+        const open = opening({ close });
+        const win = buildWebApi().reserveExternalWindow()!;
+        const { heard } = waitingPage(String(open.mock.calls[0][0]));
+        win.close();
+        expect(heard).toEqual([{ type: "close" }]);
+        expect(close).toHaveBeenCalled();
+    });
+
+    it("is none where the browser has no BroadcastChannel", () => {
+        vi.stubGlobal("BroadcastChannel", undefined);
+        const open = vi.spyOn(window, "open");
+        expect(buildWebApi().reserveExternalWindow()).toBeNull();
+        expect(open).not.toHaveBeenCalled();
+    });
+});

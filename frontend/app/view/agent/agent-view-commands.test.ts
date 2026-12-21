@@ -105,7 +105,13 @@ describe("Jump between person messages (palette)", () => {
         hub.focused = "agent-1";
         expect(isCommandAvailable(entry("agent:message:previous"))).toBe(false);
         expect(isCommandAvailable(entry("agent:message:next"))).toBe(false);
-        const unregister = registerMessageJumpControls("agent-1", { previous, next, canJump: () => true });
+        const unregister = registerMessageJumpControls("agent-1", {
+            previous,
+            next,
+            canJump: () => true,
+            atOldest: () => false,
+            markedId: () => "m",
+        });
         expect(isCommandAvailable(entry("agent:message:previous"))).toBe(true);
         expect(isCommandAvailable(entry("agent:message:next"))).toBe(true);
         void entry("agent:message:previous").execute();

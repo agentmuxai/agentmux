@@ -45,6 +45,8 @@ mod turn_gate_carry_tests;
 #[cfg(test)]
 mod trust_property_tests;
 #[cfg(test)]
+mod drone_run_tests;
+#[cfg(test)]
 mod trust_stop_label_tests;
 #[cfg(kani)]
 mod trust_proofs;

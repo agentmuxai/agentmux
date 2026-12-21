@@ -26,6 +26,7 @@ pub mod migrations;
 pub mod muxbus;
 pub mod persist;
 pub mod persist_subscriber;
+pub mod agent_selector;
 pub mod privacy;
 pub mod reducer;
 pub mod registry;

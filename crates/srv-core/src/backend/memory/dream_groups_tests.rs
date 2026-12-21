@@ -13,6 +13,10 @@ fn agent(id: &str, provider: &str) -> Facts {
         model: String::new(),
         host: "box".to_string(),
         privacy: Privacy::Trusted,
+        state: String::new(),
+        account_id: String::new(),
+        account_label: String::new(),
+        groups: Vec::new(),
         never: false,
     }
 }
@@ -179,4 +183,13 @@ fn a_group_survives_a_round_trip_through_json() {
     let g = group("g", vec![json!({ "provider": "muse", "ids": ["a"] })], vec![json!({ "seat": "release" })]);
     let back: Group = serde_json::from_value(serde_json::to_value(&g).unwrap()).unwrap();
     assert_eq!(back, g);
+}
+
+#[test]
+fn a_group_clause_that_asks_about_state_account_or_group_is_refused_because_dreams_do_not_read_them_yet() {
+    for predicate in [json!({ "state": "running" }), json!({ "account": "a" }), json!({ "group": "g" })] {
+        let value = json!([{ "id": "g1", "selector": { "include": [predicate] } }]);
+        let err = parse_groups(Some(&value)).unwrap_err();
+        assert!(err.contains("not read for dream groups yet"), "{err}");
+    }
 }

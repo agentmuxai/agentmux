@@ -20,21 +20,16 @@ const props = (over: Record<string, unknown> = {}) =>
         readiness: {},
         newActivityVisible: () => false,
         onJumpToNewActivity: () => {},
-        showJumpPrevious: () => false,
-        onJumpPrevious: () => {},
         ...over,
     }) as any;
 
 describe("AgentTranscriptRegion's bottom actions", () => {
-    it("keeps the jump button and the New activity pill in one overlay inside the scroll region", () => {
-        const onJumpPrevious = vi.fn();
+    it("keeps the New activity pill in one overlay inside the scroll region, and not the jump button", () => {
         const onJumpToNewActivity = vi.fn();
         const [visible, setVisible] = createSignal(true);
         const { container } = render(() => (
             <AgentTranscriptRegion
                 {...props({
-                    showJumpPrevious: () => true,
-                    onJumpPrevious,
                     newActivityVisible: visible,
                     onJumpToNewActivity,
                 })}
@@ -44,19 +39,16 @@ describe("AgentTranscriptRegion's bottom actions", () => {
         const cluster = region.querySelector(".agent-transcript-actions")!;
         expect(cluster).not.toBeNull();
         expect(cluster.parentElement).toBe(region);
-        const jump = cluster.querySelector("button.agent-jump-last-message")!;
+        expect(cluster.querySelector("button.agent-jump-last-message")).toBeNull();
         const pill = cluster.querySelector(".agent-new-activity-pill")!;
-        expect(jump).not.toBeNull();
         expect(pill).not.toBeNull();
-        fireEvent.click(jump);
-        expect(onJumpPrevious).toHaveBeenCalledOnce();
         fireEvent.click(pill);
         expect(onJumpToNewActivity).toHaveBeenCalledOnce();
         setVisible(false);
         expect(cluster.querySelector(".agent-new-activity-pill")).toBeNull();
     });
 
-    it("hides the jump button when there is no person message, while the pill can still show", () => {
+    it("keeps the pill when there is activity, with no jump button in the transcript", () => {
         const { container } = render(() => (
             <AgentTranscriptRegion {...props({ newActivityVisible: () => true })} />
         ));

@@ -34,6 +34,9 @@
 import { Show } from "solid-js";
 import { Button } from "@/app/element/ui";
 import { AgentDocumentView } from "../components/AgentDocumentView";
+import { JumpToLastMessageButton } from "../components/JumpToLastMessageButton";
+import { useScrollToNode } from "../hooks/useScrollToNode";
+import { usePersonMessageJump } from "../hooks/usePersonMessageJump";
 import { useHistoryDormancy } from "./history-dormancy";
 import { useHistoryFollowing } from "./history-following";
 import { useHistoryLoading } from "./history-loading";
@@ -61,11 +64,22 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
     useHistoryNavigation(s);
     useHistoryPaging(s);
     useHistoryMount(s);
+    const scroll = useScrollToNode();
+    const messageJump = usePersonMessageJump(
+        props.blockId,
+        s.docNodes,
+        s.following,
+        (id) => scroll.jumpTo(id, undefined, "top"),
+        (reason) => s.scrollToBottom?.(reason),
+    );
 
     return (
         <div class="agent-history-view" ref={(el) => (s.rootEl = el)}>
             <div class="agent-history-header">
                 <div class="agent-history-title">{t("agentHistory.title")}</div>
+                <Show when={messageJump.canJump()}>
+                    <JumpToLastMessageButton atOldest={messageJump.atOldest} onClick={() => messageJump.previous()} />
+                </Show>
                 <HistoryNavigator
                     agentId={props.agentId}
                     readBlockId={s.readBlockId}
@@ -110,6 +124,8 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
                     loadingOlder={s.loadingOlder}
                     blockId={s.layoutKey}
                     layoutView={s.layoutView}
+                    scrollCommand={scroll.command}
+                    jumpTargetId={messageJump.markedId}
                     zoomFactor={props.zoomFactor}
                 />
             </div>
