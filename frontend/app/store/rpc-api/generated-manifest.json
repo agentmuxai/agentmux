@@ -29,6 +29,10 @@
             "dataType": "{ provider: string; name?: string; clientId?: string; clientSecret?: string; clientMode?: \"byo\" | \"workspace\"; saveClient?: boolean; scopes?: string[]; accountId?: string; replaceGithubUser?: boolean; useBuiltinClient?: boolean }"
         },
         {
+            "command": "away.confirm",
+            "method": "AwayConfirmCommand"
+        },
+        {
             "command": "away.offer",
             "method": "AwayOfferCommand"
         },
