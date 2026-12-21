@@ -16,6 +16,11 @@
 //! refused together do not come back together. A message the person sent in the meantime is theirs: the turn is not
 //! repeated over it.
 //!
+//! A pool that stays busy through [`FALLBACK_AFTER`] sends is not waited on any longer by an agent that has a model in
+//! another pool (a Gemini 4 Neon agent has Gemini 4 Carbon, [`FALLBACKS`]): srv moves the running session to that model,
+//! says so in the pane, sends the turn again a moment later and gives it the whole ladder again on the new model. Only the
+//! session moves: the agent's saved model is not changed, so a restart is on its own model again.
+//!
 //! A spent ladder also holds the agent: it is stored with a reset ten minutes ahead (`PROVIDER_BUSY_TITLE`), so it counts as
 //! limited until then and a message to it waits for the provider instead of starting a turn that would be turned away.
 
@@ -38,6 +43,16 @@ const LONGEST_WAIT_SECS: u64 = 600;
 /// The most a wait is stretched by chance, as a fraction of it.
 const JITTER: f64 = 0.2;
 
+/// How many times a busy turn is sent again on the agent's own model before it moves to its fallback model.
+pub(super) const FALLBACK_AFTER: usize = 3;
+
+/// A model whose pool stays busy, and the model in another pool the agent moves to (`gemini-4-neon` shares Google's capacity
+/// with every other Vertex user of it; Carbon has a pool of its own).
+const FALLBACKS: &[(&str, &str)] = &[("gemini-4-neon", "gemini-4-carbon")];
+
+/// The wait before a turn is sent on the fallback model, to let the switch reach the harness first.
+const FALLBACK_PAUSE_SECS: u64 = 3;
+
 /// The longest reply that can be the provider's busy warning and nothing else: a long one is the agent talking.
 const BUSY_REPLY_MAX: usize = 400;
 
@@ -55,6 +70,18 @@ pub(super) fn backoff(attempt: usize, asked: Option<u64>) -> Option<Duration> {
 /// `wait` stretched by up to a fifth, `unit` (0 to 1) being the chance: never shorter, so what the provider asked for still holds.
 pub(super) fn with_jitter(wait: Duration, unit: f64) -> Duration {
     wait.mul_f64(1.0 + JITTER * unit.clamp(0.0, 1.0))
+}
+
+/// The model `select`'s current one falls back to when its pool stays busy, as the harness lists it: `None` when the
+/// current model has no fallback (it is the fallback, or not one of [`FALLBACKS`]) or the harness does not list it.
+pub(super) fn fallback_for(select: &harness_options::Select) -> Option<String> {
+    let (_, to) = FALLBACKS.iter().find(|(from, _)| *from == select.current)?;
+    select.resolve_value(to)
+}
+
+/// What the pane says when the agent moved to its fallback model.
+pub(super) fn fallback_text(from: &str, to: &str, sends: usize) -> String {
+    format!("{from} stayed busy for {sends} tries, so this agent moved to {to} and sends the turn again there. Its saved model is unchanged.")
 }
 
 /// A chance in `[0, 1)`.
@@ -139,12 +166,62 @@ impl AcpStdoutReader {
         }
     }
 
+    /// Move the running session to the fallback model of its current one ([`fallback_for`]) and say so in the pane: the model
+    /// (as the harness lists it) it moved to, or `None` when it has none to move to, has no open session, or the harness's input
+    /// is closed.
+    fn fall_back_model(&self, sends: usize) -> Option<String> {
+        let (tx, request, from, to) = {
+            let mut inner = self.inner_clone.lock().unwrap();
+            let session = inner.session_id.clone()?;
+            let tx = inner.stdin_tx.clone()?;
+            let select = inner.harness.model.clone()?;
+            let to = fallback_for(&select)?;
+            let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
+            let request = harness_options::switch_request(id, &session, &select.config_id, &select.wire_value(&to)).to_string();
+            // A model of the `models` block is answered with no options: the answer's handler shows the one it moved to.
+            if select.config_id == harness_options::MODELS_BLOCK_ID {
+                let (nobody, _) = tokio::sync::oneshot::channel();
+                inner.option_switches.insert(id, (nobody, Some(to.clone())));
+            }
+            let name_of = |value: &str| select.choices.iter().find(|c| c.value == value).map_or_else(|| value.to_string(), |c| c.name.clone());
+            (tx, (id, request), name_of(&select.current), (to.clone(), name_of(&to)))
+        };
+        let (id, request) = request;
+        if tx.try_send(request).is_err() {
+            self.inner_clone.lock().unwrap().option_switches.remove(&id);
+            tracing::warn!(block_id = %self.block_id_stdout, "[acp] the fallback model could not be sent: channel full or closed");
+            return None;
+        }
+        let (value, to_name) = to;
+        tracing::info!(block_id = %self.block_id_stdout, to = %value, sends, "[acp] the provider stayed busy; the agent moves to its fallback model");
+        if let Some(broker) = self.broker_clone.as_ref() {
+            let error = serde_json::json!({ "jsonrpc": "2.0", "id": 0, "error": { "code": -32603, "message": fallback_text(&from, &to_name, sends) } });
+            crate::backend::blockcontroller::shell::handle_append_block_file(
+                broker,
+                &self.block_id_stdout,
+                ACP_OUTPUT_SUBJECT,
+                format!("{error}
+").as_bytes(),
+                self.filestore_clone.as_ref(),
+                self.global_output_zone.as_deref(),
+            );
+        }
+        Some(value)
+    }
+
     fn retry_busy_turn(&self, retry_after: Option<u64>) -> Busy {
-        let attempt = self.watch.lock().unwrap().busy_attempts;
-        let Some(wait) = backoff(attempt, retry_after).map(|w| with_jitter(w, unit_random())) else {
-            // The next turn gets the whole ladder again.
-            self.watch.lock().unwrap().busy_attempts = 0;
-            return Busy::Spent;
+        let sends = self.watch.lock().unwrap().busy_attempts;
+        // A pool that stayed busy through the first sends: the agent moves to its fallback model, and the ladder starts again there.
+        let fell_back = if sends >= FALLBACK_AFTER { self.fall_back_model(sends) } else { None };
+        let (attempt, wait) = if fell_back.is_some() {
+            (0, Duration::from_secs(FALLBACK_PAUSE_SECS))
+        } else {
+            let Some(wait) = backoff(sends, retry_after).map(|w| with_jitter(w, unit_random())) else {
+                // The next turn gets the whole ladder again.
+                self.watch.lock().unwrap().busy_attempts = 0;
+                return Busy::Spent;
+            };
+            (sends, wait)
         };
         let prompt = {
             let inner = self.inner_clone.lock().unwrap();
@@ -231,6 +308,34 @@ mod tests {
         assert_eq!(retry_after_secs(&json!({ "data": { "retry_after_seconds": 2 } })), Some(2));
         assert_eq!(retry_after_secs(&json!({ "data": { "http_status": 429 } })), None);
         assert_eq!(retry_after_secs(&json!({ "message": "busy" })), None);
+    }
+
+    fn models(current: &str, listed: &[&str]) -> harness_options::Select {
+        harness_options::Select {
+            config_id: "model".into(),
+            current: current.into(),
+            choices: listed.iter().map(|m| harness_options::Choice { value: (*m).into(), name: format!("name of {m}") }).collect(),
+        }
+    }
+
+    #[test]
+    fn a_neon_agent_falls_back_to_carbon_when_the_harness_lists_it() {
+        let both = models("gemini-4-neon", &["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"]);
+        assert_eq!(fallback_for(&both).as_deref(), Some("gemini-4-carbon"));
+        assert_eq!(fallback_for(&models("gemini-4-neon", &["gemini-4-neon"])), None, "a model the harness does not list is never moved to");
+    }
+
+    #[test]
+    fn a_model_that_is_the_fallback_or_has_none_stays_where_it_is() {
+        let all = ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"];
+        assert_eq!(fallback_for(&models("gemini-4-carbon", &all)), None, "the fallback has no fallback: no ping-pong");
+        assert_eq!(fallback_for(&models("gemini-4-hydrogen", &all)), None);
+    }
+
+    #[test]
+    fn the_pane_names_both_models_and_the_tries() {
+        let said = fallback_text("Gemini 4 Neon", "Gemini 4 Carbon", 3);
+        assert!(said.contains("Gemini 4 Neon") && said.contains("Gemini 4 Carbon") && said.contains("3 tries"), "{said}");
     }
 
     #[test]

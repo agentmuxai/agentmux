@@ -204,6 +204,15 @@ export class DroneViewModel {
         this._viewport[1]((v) => ({ ...v, ...patch }));
     };
 
+    // Bumped by the view's own pan/zoom handlers (never by a programmatic setViewport):
+    // lets a glide's anchor tracking tell the person's camera move from a refit the
+    // layout effects themselves applied, which must not end the tracking.
+    private _viewportGesture = createSignal(0);
+    viewportGestureAtom: Accessor<number> = this._viewportGesture[0];
+    noteViewportGesture = (): void => {
+        this._viewportGesture[1]((n) => n + 1);
+    };
+
     // --- canvas pixel size, kept current by the Canvas via a
     // ResizeObserver. Used to place a node at the visible center when a
     // top-bar chip is clicked (the no-drag fallback).

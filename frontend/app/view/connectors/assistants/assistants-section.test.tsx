@@ -455,7 +455,9 @@ describe("connecting an assistant", () => {
         render(() => <AssistantsSection visible={() => true} />);
         fireEvent.click(await screen.findByRole("button", { name: "Connect an assistant" }));
         const card = await screen.findByRole("region", { name: "Connect an assistant" });
-        expect(card.textContent).toContain("In Claude, open Connectors");
+        expect(card.textContent).toContain("In Claude, open Plugins");
+        // Each field of Claude's "Add custom connector" dialog is named, so a person can match it to what they see.
+        for (const field of ["Server URL", "Name:", "Sign-in method", "OAuth client", "Other options", "Confirm and add"]) expect(card.textContent).toContain(field);
         expect(card.textContent).toContain("May not work yet");
         expect(card.textContent).toContain("https://cloud.example.test/api/assistant/mcp");
         // Another assistant: its own words, and the public-only mark for the ones whose terms are unread.

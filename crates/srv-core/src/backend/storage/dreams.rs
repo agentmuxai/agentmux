@@ -525,6 +525,13 @@ impl Store {
         Ok(())
     }
 
+    /// Name the checker that read a dream's operations, where their rows carry a placeholder: a pass whose checker was picked
+    /// after its proposer answered knows the model only once the check is over. Returns how many rows changed.
+    pub fn dream_checks_set_model(&self, dream_id: &str, from: &str, to: &str) -> Result<usize, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute("UPDATE db_dream_checks SET checker_model = ?3 WHERE dream_id = ?1 AND checker_model = ?2", params![dream_id, from, to])?)
+    }
+
     /// What the checks decided about a dream's operations. An operation with no row was never checked (a v1 dream).
     pub fn dream_checks(&self, dream_id: &str) -> Result<Vec<OpCheck>, StoreError> {
         let conn = self.conn.lock().unwrap();

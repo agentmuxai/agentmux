@@ -22,6 +22,7 @@ function mount(size0: { w: number; h: number }) {
     const [derived, setDerived] = createSignal<Record<string, { x: number; y: number }> | null>(POSITIONS);
     const [animated, setAnimated] = createSignal<Record<string, { x: number; y: number }> | null>(null);
     const [selected, setSelected] = createSignal<string | null>(null);
+    const [gestures, setGestures] = createSignal(0);
     const requests: number[] = [];
     let rect = { width: size0.w, height: size0.h };
     const m = {
@@ -29,6 +30,8 @@ function mount(size0: { w: number; h: number }) {
         viewportAtom: view,
         // The real model's setViewport patches; mirror it so partial updates keep the zoom.
         setViewport: (patch: { x?: number; y?: number; zoom?: number }) => setView((v) => ({ ...v, ...patch })),
+        viewportGestureAtom: gestures,
+        noteViewportGesture: () => setGestures((n) => n + 1),
         layoutModeAtom: () => "auto" as const,
         layoutOpeningAtom: () => 1,
         derivedPositionsAtom: derived,
@@ -48,7 +51,7 @@ function mount(size0: { w: number; h: number }) {
         rect = { width: w, height: h };
         setSize({ w, h });
     };
-    return { view, setView, resize, dispose, requests, setDerived, setAnimated, setSelected };
+    return { view, setView, resize, dispose, requests, setDerived, setAnimated, setSelected, bumpGesture: () => setGestures((n) => n + 1) };
 }
 
 describe("canvas framing on a resize", () => {
@@ -197,6 +200,125 @@ describe("canvas framing on a resize", () => {
         setAnimated(null);
         await Promise.resolve();
         expect(view()).toEqual({ x: before.x + 8 * before.zoom, y: before.y + 8 * before.zoom, zoom: before.zoom });
+        dispose();
+    });
+
+    it("does not jump when a second re-flow supersedes the anchored glide mid-flight", async () => {
+        const { view, resize, setDerived, setAnimated, setSelected, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        const before = view();
+        setSelected("n5");
+        resize(580);
+        await Promise.resolve();
+        // First re-flow glides n5 (176,204) -> (168,196); tracking follows it.
+        setAnimated(POSITIONS);
+        setDerived({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        await Promise.resolve();
+        setAnimated({ ...POSITIONS, n5: { x: 170, y: 198 } });
+        await Promise.resolve();
+        expect(view()).toEqual({ x: before.x + 6 * before.zoom, y: before.y + 6 * before.zoom, zoom: before.zoom });
+        // A wider resize asks again (anchor captured at (170,198)); the first glide meanwhile
+        // finishes drawing at (168,196) and tracking shifts the viewport the rest of the way.
+        resize(780);
+        await Promise.resolve();
+        setAnimated({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        await Promise.resolve();
+        expect(view()).toEqual({ x: before.x + 8 * before.zoom, y: before.y + 8 * before.zoom, zoom: before.zoom });
+        // The second layout lands and glides from where the node is drawn now (168,196): the
+        // viewport must not jump — the ask-time position (170,198) would double-count by (2,2).
+        setAnimated({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        setDerived({ ...POSITIONS, n5: { x: 160, y: 190 } });
+        await Promise.resolve();
+        expect(view()).toEqual({ x: before.x + 8 * before.zoom, y: before.y + 8 * before.zoom, zoom: before.zoom });
+        // Mid-second-glide and settle: tracking lands on the final shift, anchor spot preserved.
+        setAnimated({ ...POSITIONS, n5: { x: 164, y: 193 } });
+        await Promise.resolve();
+        setAnimated(null);
+        await Promise.resolve();
+        expect(view()).toEqual({ x: before.x + 16 * before.zoom, y: before.y + 14 * before.zoom, zoom: before.zoom });
+        dispose();
+    });
+
+    it("stops anchor tracking when the person pans/zooms mid-glide, and keeps their view at settle", async () => {
+        const { view, setView, bumpGesture, resize, setDerived, setAnimated, setSelected, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        setSelected("n5");
+        resize(580);
+        await Promise.resolve();
+        setAnimated(POSITIONS);
+        setDerived({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        await Promise.resolve();
+        // The person wheel-zooms mid-glide (the view's handler bumps the gesture counter,
+        // then sets the viewport): tracking yields to their camera.
+        bumpGesture();
+        setView({ x: 40, y: 30, zoom: 2 });
+        await Promise.resolve();
+        setAnimated({ ...POSITIONS, n5: { x: 172, y: 200 } });
+        await Promise.resolve();
+        expect(view()).toEqual({ x: 40, y: 30, zoom: 2 });
+        // Settle does not refit over the person's zoomed view either (tiles are past the edge at
+        // zoom 2, so an unanchored settle would fit).
+        setAnimated(null);
+        await Promise.resolve();
+        expect(view()).toEqual({ x: 40, y: 30, zoom: 2 });
+        dispose();
+    });
+
+    it("keeps tracking when a programmatic refit moves the viewport mid-glide (a supersede timed with a refit)", async () => {
+        const { view, setView, resize, setDerived, setAnimated, setSelected, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        const before = view();
+        setSelected("n5");
+        resize(580);
+        await Promise.resolve();
+        // First re-flow glides and is tracked, as in the supersede test above.
+        setAnimated(POSITIONS);
+        setDerived({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        await Promise.resolve();
+        setAnimated({ ...POSITIONS, n5: { x: 170, y: 198 } });
+        await Promise.resolve();
+        resize(780);
+        await Promise.resolve();
+        setAnimated({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        await Promise.resolve();
+        // The second layout lands and rebases the tracking on the current draw and viewport.
+        setAnimated({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        setDerived({ ...POSITIONS, n5: { x: 160, y: 190 } });
+        await Promise.resolve();
+        expect(view()).toEqual({ x: before.x + 8 * before.zoom, y: before.y + 8 * before.zoom, zoom: before.zoom });
+        // A programmatic refit (the size/settle effects) moves the viewport between glide
+        // frames, with no person gesture: tracking must not read that as an interruption —
+        // doing so dropped the settle shift and left the tile off its anchored spot.
+        setView({ x: -50, y: 20, zoom: 0.9 });
+        await Promise.resolve();
+        setAnimated({ ...POSITIONS, n5: { x: 164, y: 193 } });
+        await Promise.resolve();
+        expect(view().x).toBeCloseTo(before.x + 12 * before.zoom, 6);
+        expect(view().y).toBeCloseTo(before.y + 11 * before.zoom, 6);
+        expect(view().zoom).toBeCloseTo(before.zoom, 6);
+        setAnimated(null);
+        await Promise.resolve();
+        expect(view().x).toBeCloseTo(before.x + 16 * before.zoom, 6);
+        expect(view().y).toBeCloseTo(before.y + 14 * before.zoom, 6);
+        expect(view().zoom).toBeCloseTo(before.zoom, 6);
+        dispose();
+    });
+
+    it("drops the anchor when the selection changed since the layout was asked for", async () => {
+        const { view, resize, setDerived, setAnimated, setSelected, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        const before = view();
+        setSelected("n5");
+        resize(580);
+        await Promise.resolve();
+        setSelected("n3");
+        setAnimated(POSITIONS);
+        setDerived({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        await Promise.resolve();
+        expect(view()).toEqual(before);
+        setAnimated(null);
+        await Promise.resolve();
+        expect(view()).toEqual(before);
         dispose();
     });
 });
