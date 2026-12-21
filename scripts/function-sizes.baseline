@@ -327,8 +327,6 @@
 105 frontend/app/view/tower/tower-agents.tsx::Detail
 121 frontend/app/view/tower/tower-model.ts::TowerViewModel::constructor
 133 frontend/app/view/vault/vault-reveal.tsx::VaultRevealDialog
-103 frontend/app/view/warden-jobs/job-dry-run.tsx::JobDryRun
-129 frontend/app/view/warden-jobs/warden-jobs-manager.tsx::WardenJobsManager
 107 frontend/app/window/pane-media-capture-indicator.tsx::PaneMediaCaptureIndicator
 101 frontend/app/window/titlebar-context-menu.tsx::TitleBarContextMenu
 128 frontend/app/window/use-widget-bar-responsive.ts::useWidgetBarResponsive

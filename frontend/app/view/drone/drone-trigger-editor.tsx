@@ -270,7 +270,7 @@ export function triggerFromForm(form: TriggerForm, base: DroneTrigger | null, dr
     const host = form.runOnHost.trim();
     const label = form.runOnLabel.trim();
     if (host && label) errors.push(t("drone.when.errRunOn"));
-    const name = form.name.trim() || [droneName.trim(), triggerKindLabel(kind, form.source)].filter(Boolean).join(" · ") || "Drone";
+    const name = form.name.trim() || [droneName.trim(), triggerKindLabel(kind, form.source)].filter(Boolean).join(" · ") || t("drone.view.untitled");
     const trigger: DroneTrigger = {
         id: base?.id ?? "",
         name,

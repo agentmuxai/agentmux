@@ -48,6 +48,5 @@
     "frontend/app/view/vault/vault-kinds.ts": "A date format and tax id names.",
     "frontend/app/view/vault/vault-source.tsx": "Product name.",
     "frontend/app/view/vault/vault.tsx": "Product name.",
-    "frontend/app/view/warden-jobs/job-editor.tsx": "Product name.",
     "frontend/app/view/warden-jobs/jobs-fixtures.ts": "Test fixture data."
 }
