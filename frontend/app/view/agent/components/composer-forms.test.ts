@@ -10,6 +10,7 @@ import {
     chooseCompactKeys,
     chooseForms,
     chooseMiddleBudget,
+    foldJumpWidth,
     middleTruncate,
     shortContextText,
 } from "./composer-forms";
@@ -91,9 +92,37 @@ describe("chooseCompactKeys", () => {
         expect(same.has("ctx")).toBe(false);
     });
 
-    it("puts the account first and Shell after the context reading", () => {
+    it("puts the account first, Shell after the context reading, and the jump just before the view eye", () => {
         expect(COMPACT_ORDER.indexOf("auth")).toBeLessThan(COMPACT_ORDER.indexOf("ctx"));
         expect(COMPACT_ORDER.indexOf("ctx")).toBeLessThan(COMPACT_ORDER.indexOf("hostShell"));
+        expect(COMPACT_ORDER.indexOf("hostShell")).toBeLessThan(COMPACT_ORDER.indexOf("jump"));
+        expect(COMPACT_ORDER.indexOf("jump")).toBeLessThan(COMPACT_ORDER.indexOf("view"));
+    });
+
+    it("drops the jump before the view eye, and only the jump, when the arrow alone saves the row", () => {
+        // 608 + 5 gaps = 648. The arrow (80, down to nothing) is the only collapse that reaches one row of 620.
+        const full = { runtime: 168, auth: 104, ctx: 160, hostShell: 72, jump: 80, view: 24 };
+        const compact = { auth: 96, ctx: 150, hostShell: 64, jump: 0, view: 24 };
+        expect([...chooseCompactKeys(COMPACT_ORDER, full, compact, rowsAt(620))]).toEqual(["jump"]);
+    });
+});
+
+describe("foldJumpWidth", () => {
+    it("adds the arrow onto Shell and drops the jump slot", () => {
+        expect(foldJumpWidth({ hostShell: 72, runtime: 168 }, 80)).toEqual({ hostShell: 152, runtime: 168, jump: 0 });
+    });
+
+    it("adds nothing once the arrow has left", () => {
+        expect(foldJumpWidth({ hostShell: 72, jump: 0 }, 0)).toEqual({ hostShell: 72, jump: 0 });
+    });
+
+    it("leaves widths alone when the arrow was not measured", () => {
+        const widths = { hostShell: 72 };
+        expect(foldJumpWidth(widths, 0)).toBe(widths);
+    });
+
+    it("does not add the arrow onto a Shell the strip is not drawing", () => {
+        expect(foldJumpWidth({ hostShell: 0, jump: 80 }, 80)).toEqual({ hostShell: 0, jump: 0 });
     });
 });
 
