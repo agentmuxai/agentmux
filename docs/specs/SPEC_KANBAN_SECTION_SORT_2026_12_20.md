@@ -1,6 +1,6 @@
 # Spec: a sort button on each Kanban section (date, agent, task, state)
 
-**Status:** draft for approval (task #50847; the build is #50848).
+**Status:** implemented — PR #10880.
 **Date:** 2026-12-20
 **Author:** Mirin@narko
 **Scope:** one small button and its menu on each section of the Kanban pane. Feature freeze applies: nothing else in the pane changes.
