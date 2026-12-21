@@ -1456,6 +1456,12 @@
     // docs/specs/SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md.
     // "viewer:allowcomputers": false,
 
+    // Allow AgentMux Away: let a browser you pair, signed in to the same AgentMux Cloud account
+    // as this computer, see this computer's agents. Default false (absent means off): while it
+    // is off, this computer makes no pairing code and no paired browser is let in. Only the
+    // person at this computer changes it.
+    // "away:allow": false,
+
     // Publish this computer to my devices: while signed in to MuxBus Cloud, tell the cloud this
     // computer is online so your signed-in devices can list it from anywhere. Default true; set
     // false to stop, which also tells the cloud this computer went offline. Dev builds,
