@@ -54,6 +54,14 @@ pub(super) fn link(state: &AppState, account_id: &str) -> Vec<String> {
     if !done.is_empty() {
         tracing::info!(linked = done.len(), provider = %provider, "sign-in: linked the agents with no account of the provider to the account that signed in");
         state.broker.publish_event::<crate::backend::mps_events::IdentityAccountsChanged>(&(), vec![], 0);
+        // As every other link says so: each agent's own listeners, and the subagent watcher, whose one-shot config-dir resolution
+        // can have run ahead of this binding.
+        for agent in &done {
+            state.broker.publish_event_for::<crate::backend::mps_events::AgentIdentitiesChanged>(agent, &(), vec![], 0);
+        }
+        if let Some(watcher) = crate::backend::subagent_watcher::global() {
+            watcher.recheck_all_watched_agents();
+        }
     }
     done
 }
