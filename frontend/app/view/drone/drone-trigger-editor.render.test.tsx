@@ -84,6 +84,8 @@ describe("the trigger form", () => {
         const { trigger, errors } = triggerFromForm(form, null, "Morning drone");
         expect(errors).toEqual([]);
         expect(trigger.seconds).toBe(900);
+        // A new trigger starts from srv's default results, not an explicit empty list.
+        expect(trigger.policy.results).toEqual(["ledger", "task_on_failure"]);
         expect(trigger.name).toBe("Morning drone · Every");
         expect(trigger.id).toBe("");
     });
@@ -202,7 +204,7 @@ describe("manualTriggerConstrained", () => {
             secrets: [],
             template: undefined,
             params: undefined,
-            policy: { overlap: "skip", catch_up: "skip", retries: 0, approval: "none", results: [] },
+            policy: { overlap: "skip", catch_up: "skip", retries: 0, approval: "none", results: ["ledger", "task_on_failure"] },
             ...over,
         });
 
@@ -211,14 +213,18 @@ describe("manualTriggerConstrained", () => {
     });
 
     it("is true when anything extra rides on it, and false for caps fields left unset", () => {
-        expect(manualTriggerConstrained(manual({ policy: { overlap: "skip", catch_up: "skip", retries: 0, approval: "none", results: [], caps: { run_usd: 5 } } }))).toBe(true);
-        expect(manualTriggerConstrained(manual({ policy: { overlap: "skip", catch_up: "skip", retries: 0, approval: "none", results: [], caps: {} } }))).toBe(false);
+        expect(manualTriggerConstrained(manual({ policy: { overlap: "skip", catch_up: "skip", retries: 0, approval: "none", results: ["ledger", "task_on_failure"], caps: { run_usd: 5 } } }))).toBe(true);
+        expect(manualTriggerConstrained(manual({ policy: { overlap: "skip", catch_up: "skip", retries: 0, approval: "none", results: ["ledger", "task_on_failure"], caps: {} } }))).toBe(false);
         expect(manualTriggerConstrained(manual({ max_fires: 3 }))).toBe(true);
         expect(manualTriggerConstrained(manual({ run_on: { host: "peer-1" } }))).toBe(true);
         expect(manualTriggerConstrained(manual({ outputs: ["o"] }))).toBe(true);
         expect(manualTriggerConstrained(manual({ template: { id: "t", version: "1", hash: "h" } }))).toBe(true);
         expect(manualTriggerConstrained(manual({ params: { mode: "x" } }))).toBe(true);
-        expect(manualTriggerConstrained(manual({ policy: { overlap: "buffer_one", catch_up: "skip", retries: 0, approval: "none", results: [] } }))).toBe(true);
+        expect(manualTriggerConstrained(manual({ policy: { overlap: "buffer_one", catch_up: "skip", retries: 0, approval: "none", results: ["ledger", "task_on_failure"] } }))).toBe(true);
+        // srv's default results are not a constraint, in either order; any other set is.
+        expect(manualTriggerConstrained(manual({ policy: { overlap: "skip", catch_up: "skip", retries: 0, approval: "none", results: ["task_on_failure", "ledger"] } }))).toBe(false);
+        expect(manualTriggerConstrained(manual({ policy: { overlap: "skip", catch_up: "skip", retries: 0, approval: "none", results: [] } }))).toBe(true);
+        expect(manualTriggerConstrained(manual({ policy: { overlap: "skip", catch_up: "skip", retries: 1, approval: "none", results: ["ledger", "task_on_failure"] } }))).toBe(true);
     });
 });
 

@@ -271,7 +271,7 @@ describe("the Drone pane's sections", () => {
             source: "",
             delay: 0,
             max_per_hour: 0,
-            policy: { overlap: "skip", catch_up: "skip", retries: 0, approval: "none", results: [] },
+            policy: { overlap: "skip", catch_up: "skip", retries: 0, approval: "none", results: ["ledger", "task_on_failure"] },
             owner: "",
             created_by: "",
             created_by_uid: "",

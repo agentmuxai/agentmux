@@ -206,7 +206,8 @@ export function triggerFromForm(form: TriggerForm, base: DroneTrigger | null, dr
         max_turns: base?.policy.max_turns ?? null,
         group: form.group.trim() || null,
         approval: base?.policy.approval ?? "none",
-        results: base?.policy.results ?? [],
+        // srv's own default: an explicit [] would store as-is and lose ledger + failure-task recording.
+        results: base?.policy.results ?? ["ledger", "task_on_failure"],
     };
     const caps: TriggerCaps = {};
     const dollars = (text: string, key: "run_usd" | "day_usd", field: string) => {

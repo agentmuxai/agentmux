@@ -116,10 +116,20 @@ export function manualTriggerConstrained(trigger: DroneTrigger): boolean {
         (trigger.params != null && Object.keys(trigger.params).length > 0) ||
         p.timeout_minutes != null ||
         p.max_turns != null ||
+        p.retries !== 0 ||
         (p.group != null && p.group !== "") ||
         p.overlap !== "skip" ||
         p.catch_up !== "skip" ||
-        (p.results?.length ?? 0) > 0 ||
+        !sameResults(p.results) ||
         p.approval !== "none"
     );
+}
+
+/** srv's default `policy.results`; a stored plain trigger carries these, so they are not a constraint. */
+const DEFAULT_RESULTS = ["ledger", "task_on_failure"];
+
+/** Whether a trigger's results are srv's default set, order aside. */
+function sameResults(results: string[] | undefined): boolean {
+    const set = new Set(results ?? []);
+    return set.size === DEFAULT_RESULTS.length && DEFAULT_RESULTS.every((r) => set.has(r));
 }
