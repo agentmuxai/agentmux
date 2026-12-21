@@ -20,6 +20,7 @@
 //!   is never shown from it taken out on the host (`filter`).
 
 pub mod audit;
+pub mod away;
 pub mod cert;
 pub mod client;
 pub mod feed;
@@ -206,6 +207,7 @@ impl ViewerService {
     /// strip and chip.
     pub fn install_global(&self, broker: Arc<crate::backend::mps::Broker>) {
         let _ = ADVERTISED_PORT.set(Arc::clone(&self.advertised_port));
+        self.install_away();
         self.set_watching_hook(Arc::new(move || {
             broker.publish_event::<crate::backend::mps_events::ViewerWatchingChanged>(&(), vec![], 0);
         }));
