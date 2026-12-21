@@ -98,21 +98,34 @@ export function proveOperatorConnection(deps: OperatorProofDeps, isRetry = false
     if (renewTimer) clearTimeout(renewTimer);
     renewTimer = null;
     if (attest) void attempt.then((proven) => proven && current === attempt && scheduleRenewal(deps));
-    if (!isRetry) eventual = proveUntilGiven(deps, attempt);
+    if (!isRetry) eventual = proveUntilGiven(deps, attempt, generation);
     return attempt;
 }
 
+const lateProofListeners = new Set<() => void>();
+
+/** Called when a proof is given on a retry, after the first try failed: whatever was sent while the connection was
+ *  unproven was refused and nothing asked for it again. Returns how to stop listening. */
+export function onOperatorProofAfterFailure(listener: () => void): () => void {
+    lateProofListeners.add(listener);
+    return () => lateProofListeners.delete(listener);
+}
+
 /** Wait for a first proof and, if it failed, try again after growing waits while this connection is still the
- *  current one and no newer proof has taken over (that one has retries of its own). */
-async function proveUntilGiven(deps: OperatorProofDeps, first: Promise<boolean>): Promise<boolean> {
+ *  current one and no newer proof has taken over (that one has retries of its own). `startedAt` is the generation
+ *  of the first try, read when it began: a takeover during an attempt must not be taken for this loop's own. */
+async function proveUntilGiven(deps: OperatorProofDeps, first: Promise<boolean>, startedAt: number): Promise<boolean> {
     if (await first) return true;
     if (!deps.attest) return false;
-    let startedAt = generation;
     for (const delay of PROOF_RETRY_DELAYS_MS) {
         await new Promise<void>((resolve) => setTimeout(resolve, delay));
         if (generation !== startedAt || lastDeps !== deps || deps.connected?.() === false) return false;
-        if (await proveOperatorConnection(deps, true)) return true;
+        const attempt = proveOperatorConnection(deps, true);
         startedAt = generation;
+        if (await attempt) {
+            lateProofListeners.forEach((listener) => listener());
+            return true;
+        }
     }
     return false;
 }
@@ -242,4 +255,5 @@ export function resetOperatorProofForTests(): void {
     if (renewTimer) clearTimeout(renewTimer);
     renewTimer = null;
     refusalHandler = null;
+    lateProofListeners.clear();
 }

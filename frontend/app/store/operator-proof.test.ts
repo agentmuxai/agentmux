@@ -26,6 +26,7 @@ import {
     isOperatorCommand,
     isOperatorProofSettled,
     operatorProofReady,
+    onOperatorProofAfterFailure,
     operatorProofOutcome,
     proveOperatorConnection,
     reproveAfterRefusedInput,
@@ -185,6 +186,41 @@ describe("operator proof", () => {
         await proveOperatorConnection({ challenge: async () => ({ nonce: "c" }), attest: newer });
         await vi.advanceTimersByTimeAsync(10 * 60_000);
         expect(older).toHaveBeenCalledTimes(1);
+        warn.mockRestore();
+    });
+
+    it("tells its listeners when a proof lands on a retry, and not when the first try gives it", async () => {
+        vi.useFakeTimers();
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const heard = vi.fn();
+        const stop = onOperatorProofAfterFailure(heard);
+        await proveOperatorConnection({ challenge: async () => ({ nonce: "a" }), attest: async () => {} });
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(heard).not.toHaveBeenCalled();
+        let fail = 1;
+        const attest = async () => {
+            if (fail-- > 0) throw new Error("not yet");
+        };
+        await proveOperatorConnection({ challenge: async () => ({ nonce: "b" }), attest });
+        await vi.advanceTimersByTimeAsync(5_100);
+        expect(heard).toHaveBeenCalledTimes(1);
+        stop();
+        warn.mockRestore();
+    });
+
+    it("does not run two retry loops when a re-proof takes over while an attempt is in flight", async () => {
+        vi.useFakeTimers();
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const attest = vi.fn(async (_nonce: string) => {
+            throw new Error("refused");
+        });
+        await proveOperatorConnection({ challenge: async () => ({ nonce: "n" }), attest });
+        await vi.advanceTimersByTimeAsync(5_100); // the first retry runs, and fails
+        expect(attest).toHaveBeenCalledTimes(2);
+        void reproveAfterRefusedInput(UNPROVEN); // a takeover with the same deps: a new try and a new loop
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        // The takeover's try, then its own four retries: the old loop stopped instead of running beside it.
+        expect(attest).toHaveBeenCalledTimes(2 + 5);
         warn.mockRestore();
     });
 
