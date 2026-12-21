@@ -42,6 +42,7 @@ export interface TriggerForm {
     filterSecretHash: string;
     filterQuery: string;
     filterEveryMinutes: string;
+    filterUrl: string;
     filterJob: string;
     filterWithinMinutes: string;
     filterExpectEvery: string;
@@ -107,6 +108,7 @@ export function formFromTrigger(trigger: DroneTrigger | null): TriggerForm {
         filterSecretHash: fText("secret_sha256"),
         filterQuery: fText("query") || POLL_QUERIES[0],
         filterEveryMinutes: fNum("every_minutes"),
+        filterUrl: fText("url"),
         filterJob: fText("job"),
         filterWithinMinutes: fNum("within_minutes"),
         filterExpectEvery: fNum("every_minutes"),
@@ -135,6 +137,16 @@ function optionalWhole(text: string, field: string, errors: string[]): number | 
     const n = wholeNumber(text);
     if (n == null) errors.push(t("drone.when.errWhole", { field }));
     return n;
+}
+
+/** The filter keys srv accepts for a poll query: the common ones plus the query's own. */
+function pollAllowedKeys(query: string): string[] {
+    const own: Record<string, string[]> = {
+        tasks: ["holder", "state", "pr", "limit"],
+        jobs: ["job", "limit"],
+        api: ["url", "auth", "headers", "items", "id", "limit"],
+    };
+    return ["query", "every_minutes", "include_existing", ...(own[query] ?? [])];
 }
 
 /**
@@ -171,9 +183,24 @@ function buildEventFilter(form: TriggerForm, base: DroneTrigger | null, errors: 
             else kept.secret_sha256 = form.filterSecretHash.trim();
             break;
         case "poll": {
+            // Another query allows other keys: srv rejects the previous query's leftovers.
+            if (form.filterQuery !== kept.query) {
+                const allowed = pollAllowedKeys(form.filterQuery);
+                for (const k of Object.keys(kept)) if (!allowed.includes(k)) delete kept[k];
+            }
             kept.query = form.filterQuery;
             const every = whole(form.filterEveryMinutes, t("drone.when.errFilterPollEvery"), 1, 1440);
             if (every != null) kept.every_minutes = every;
+            if (form.filterQuery === "jobs") {
+                if (!form.filterJob.trim()) errors.push(t("drone.when.errFilterPollJob"));
+                else kept.job = form.filterJob.trim();
+            }
+            if (form.filterQuery === "api") {
+                const url = form.filterUrl.trim();
+                if (!url || url.includes("{{") || !/^https:\/\//.test(url)) errors.push(t("drone.when.errFilterPollUrl"));
+                else kept.url = url;
+                if (every != null && every < 5) errors.push(t("drone.when.errFilterPollApiEvery"));
+            }
             break;
         }
         case "expect": {
@@ -397,6 +424,8 @@ function EventFilterFields(props: FormProps): JSX.Element {
                         />
                     </Field>
                     {numField(props, "filterEveryMinutes", t("drone.when.filterEvery"))}
+                    <Show when={props.form.filterQuery === "jobs"}>{text("filterJob", t("drone.when.filterJob"))}</Show>
+                    <Show when={props.form.filterQuery === "api"}>{text("filterUrl", t("drone.when.filterUrl"))}</Show>
                 </div>
             </Show>
             <Show when={props.form.source === "expect"}>

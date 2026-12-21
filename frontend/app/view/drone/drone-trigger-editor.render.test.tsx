@@ -184,6 +184,38 @@ describe("the trigger form", () => {
         expect(triggerFromForm(expectForm, null, "D").trigger.filter).toEqual({ job: "nightly", within_minutes: 60 });
     });
 
+    it("collects what a poll of jobs and of api additionally require", () => {
+        const pollForm = (query: string) => {
+            const form = formFromTrigger(null);
+            form.kind = "event";
+            form.source = "poll";
+            form.filterQuery = query;
+            form.filterEveryMinutes = "30";
+            return form;
+        };
+
+        const jobs = pollForm("jobs");
+        expect(triggerFromForm(jobs, null, "D").errors).toEqual(["Poll of jobs: name the job whose runs it watches."]);
+        jobs.filterJob = "nightly";
+        expect(triggerFromForm(jobs, null, "D").trigger.filter).toEqual({ query: "jobs", every_minutes: 30, job: "nightly" });
+
+        const api = pollForm("api");
+        api.filterEveryMinutes = "3";
+        expect(triggerFromForm(api, null, "D").errors).toEqual(["Poll of api: give the https address, written out.", "Poll of api: every_minutes is 5 or more."]);
+        api.filterUrl = "https://example.com/list";
+        api.filterEveryMinutes = "30";
+        expect(triggerFromForm(api, null, "D").trigger.filter).toEqual({ query: "api", every_minutes: 30, url: "https://example.com/list" });
+    });
+
+    it("drops a poll query's own keys when the query changes to one that does not take them", () => {
+        const base = stored({ kind: "event", cron: "", tz: "", source: "poll", filter: { query: "tasks", every_minutes: 15, holder: "alice" } });
+        const form = formFromTrigger(base);
+        form.filterQuery = "agents";
+        const { trigger, errors } = triggerFromForm(form, base, "D");
+        expect(errors).toEqual([]);
+        expect(trigger.filter).toEqual({ query: "agents", every_minutes: 15 });
+    });
+
     it("keeps an app event's own filter fields while the event is unchanged, drops them when it changes", () => {
         const base = stored({ kind: "event", cron: "", tz: "", source: "app_event", filter: { event: "agent.turn_ended", outcome: "failed" } });
         const same = triggerFromForm(formFromTrigger(base), base, "D");
