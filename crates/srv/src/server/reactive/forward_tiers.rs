@@ -510,7 +510,7 @@ impl<'a> Tiers<'a> {
 pub(super) async fn to_install(state: &AppState, auth_via: crate::server::ReactiveAuthVia, caller_uid: &str, req: &InjectionRequest) -> serde_json::Value {
     let install = req.route_install.as_deref().unwrap_or_default();
     let candidates: Vec<(String, String)> = state.lan_discovery.peer_of_install(install).into_iter().collect();
-    let none_here = InjectionResponse { success: false, request_id: req.request_id.clone().unwrap_or_default(), block_id: None, error: Some(format!("agent not found: {}", req.target_agent)), timestamp: now_unix_secs(), effective_tier: None, requires_stop: None, channel_verified: None, deferred: None };
+    let none_here = InjectionResponse { success: false, request_id: req.request_id.clone().unwrap_or_default(), block_id: None, error: Some(format!("agent not found: {}", req.target_agent)), timestamp: agentmux_common::time::now_ms_u64(), effective_tier: None, requires_stop: None, channel_verified: None, deferred: None };
     let mut tiers = Tiers::new(state, auth_via, caller_uid, req, &none_here);
     let sent = Box::pin(tiers.try_peers(candidates)).await;
     sent.unwrap_or_else(|| serde_json::json!({ "success": false, "error": "the install this receipt is for is not on the LAN now", "request_id": req.request_id.clone().unwrap_or_default() }))
