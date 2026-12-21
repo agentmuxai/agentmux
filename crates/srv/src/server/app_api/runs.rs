@@ -456,7 +456,7 @@ mod tests {
     fn source_words_follow_the_ledger() {
         assert_eq!(source_of(&run("d1", "drone", "manual", "running")), "manual");
         let mut by_agent = run("d1", "drone", "manual", "running");
-        by_agent.triggered_by = "opaz".into();
+        by_agent.triggered_by = "agent-b".into();
         assert_eq!(source_of(&by_agent), "agent");
         assert_eq!(source_of(&run("t1", "cron", "schedule", "finished")), "trigger");
         assert_eq!(source_of(&run("t1", "cron", "catch_up", "finished")), "catch_up");
