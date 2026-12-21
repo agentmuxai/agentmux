@@ -12,7 +12,7 @@ fn job(id: &str, name: &str) -> CronJob {
         id: id.into(),
         name: name.into(),
         owner: "uid-owner".into(),
-        created_by: "sevi".into(),
+        created_by: "agent-owner".into(),
         created_by_uid: "uid-owner".into(),
         enabled: true,
         trigger_kind: "cron".into(),
@@ -20,7 +20,7 @@ fn job(id: &str, name: &str) -> CronJob {
         tz: "UTC".into(),
         action_kind: "message".into(),
         prompt: "say hi".into(),
-        target: "agenty".into(),
+        target: "agent-b".into(),
         ..Default::default()
     }
 }
@@ -61,11 +61,11 @@ fn jobs_move_into_drone_triggers_and_one_step_drones_with_nothing_lost() {
         store.cron_create(&job("j3", "say hi")).unwrap();
         let mut j4 = job("j4", "file it");
         j4.action_kind = "task".into();
-        j4.action = json!({ "kind": "task", "title": "T", "payload": "B", "target": "opaz" });
+        j4.action = json!({ "kind": "task", "title": "T", "payload": "B", "target": "agent-c" });
         store.cron_create(&j4).unwrap();
         let mut j5 = job("j5", "spawn it");
         j5.action_kind = "spawn".into();
-        j5.action = json!({ "kind": "spawn", "leader": "agenty", "brief": "do it" });
+        j5.action = json!({ "kind": "spawn", "leader": "agent-b", "brief": "do it" });
         store.cron_create(&j5).unwrap();
         // A job whose drone is missing stays readable, disabled.
         let mut j6 = job("j6", "orphan");
@@ -109,7 +109,7 @@ fn jobs_move_into_drone_triggers_and_one_step_drones_with_nothing_lost() {
                 .unwrap()
                 .query_row("SELECT agent, kind FROM db_drone_access WHERE drone_id = ?1", [&drone_id], |r| Ok((r.get(0)?, r.get(1)?)))
                 .unwrap();
-            assert_eq!((agent.as_str(), access_kind.as_str()), ("sevi", "owner"), "the old job's agent owns its one-step drone");
+            assert_eq!((agent.as_str(), access_kind.as_str()), ("agent-owner", "owner"), "the old job's agent owns its one-step drone");
             let version: (i64, String) = store
                 .conn()
                 .lock()

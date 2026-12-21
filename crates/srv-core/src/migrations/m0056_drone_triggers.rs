@@ -457,11 +457,11 @@ mod unit_tests {
 
     #[test]
     fn a_message_job_becomes_a_message_step_and_response() {
-        let job = CronJob { id: "j1".into(), name: "nightly".into(), prompt: "say hi".into(), target: "agenty".into(), ..Default::default() };
+        let job = CronJob { id: "j1".into(), name: "nightly".into(), prompt: "say hi".into(), target: "agent-b".into(), ..Default::default() };
         let g = one_step_graph(&job);
         assert_eq!(g.nodes.len(), 2);
         assert_eq!(g.nodes[0].data["kind"], "message");
-        assert_eq!(g.nodes[0].data["to"], "agenty");
+        assert_eq!(g.nodes[0].data["to"], "agent-b");
         assert_eq!(g.nodes[0].data["body"], "say hi");
         assert_eq!(g.nodes[0].data["reply"], "ok");
         assert_eq!(g.nodes[1].data["kind"], "response");
@@ -482,7 +482,7 @@ mod unit_tests {
             id: "j1".into(),
             name: "file".into(),
             action_kind: "task".into(),
-            action: json!({ "kind": "task", "title": "T", "payload": "B", "target": "opaz" }),
+            action: json!({ "kind": "task", "title": "T", "payload": "B", "target": "agent-c" }),
             ..Default::default()
         };
         let g = one_step_graph(&job);

@@ -130,9 +130,9 @@ async fn a_prompt_job_is_one_step_drone_with_a_message_step() {
         id: "job-1".into(),
         name: "Say hi".into(),
         prompt: "say hi".into(),
-        target: "agenty".into(),
+        target: "agent-b".into(),
         owner: "uid-owner".into(),
-        created_by: "sevi".into(),
+        created_by: "agent-owner".into(),
         created_by_uid: "uid-owner".into(),
         enabled: true,
         trigger_kind: "cron".into(),
@@ -143,14 +143,14 @@ async fn a_prompt_job_is_one_step_drone_with_a_message_step() {
     };
     job.catch_up = "skip".into();
     store.cron_create(&job).unwrap();
-    let drone_id = make_one_step_from_job(&state, &job, "agent:sevi").unwrap();
+    let drone_id = make_one_step_from_job(&state, &job, "agent:agent-owner").unwrap();
     let made = state.id_store.drone_get(&drone_id).unwrap().unwrap();
     assert_eq!(made.name, "Say hi");
     assert_eq!(made.triggers().len(), 1);
     assert_eq!(made.triggers()[0].id, "job-1");
     let step = made.graph.nodes.iter().find(|n| n.id == "act").unwrap();
     assert_eq!(step.data["kind"], "message");
-    assert_eq!(step.data["to"], "agenty");
+    assert_eq!(step.data["to"], "agent-b");
     assert_eq!(step.data["body"], "say hi");
     assert_eq!(step.data["reply"], "ok");
     assert_eq!(made.graph.nodes.iter().filter(|n| n.data["kind"] == "response").count(), 1);
