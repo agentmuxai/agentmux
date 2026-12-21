@@ -49,6 +49,8 @@ pub struct AssistantRow {
     pub last_used_at: Option<i64>,
     // The lead agent that answers it (its name), or none while no leader is chosen.
     pub leader: Option<String>,
+    // The agents of this computer that may be its leader (those whose seat is leader): the choices the row offers.
+    pub leaders: Vec<String>,
     // `abuse` when AgentMux Cloud paused it for repeated refused calls (it resumes by itself); none for a pause the person made.
     pub paused_for: Option<String>,
     // Seconds since 1970: when that pause ends.
@@ -99,8 +101,12 @@ pub struct ListAssistantsReq {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct AssistantActReq {
     pub id: String,
-    // pause, resume, revoke, or dismiss (the person puts away an agent's request for more scopes)
+    // pause, resume, revoke, or dismiss (the person puts away an agent's request for more scopes), or leader (with `leader`)
     pub action: String,
+    // leader: the agent that receives the assistant's messages and may answer it, one of the row's `leaders`
+    #[serde(default)]
+    #[ts(optional)]
+    pub leader: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ts_rs::TS)]
@@ -399,7 +405,7 @@ fn mint_body(ask: &AssistantMintReq) -> Result<Value, String> {
     Ok(body)
 }
 
-fn row_of(e: &Entry, leader: Option<String>) -> AssistantRow {
+fn row_of(e: &Entry, leader: Option<String>, leaders: Vec<String>) -> AssistantRow {
     AssistantRow {
         id: e.id.clone(),
         name: e.name.clone(),
@@ -409,6 +415,7 @@ fn row_of(e: &Entry, leader: Option<String>) -> AssistantRow {
         created_at: e.created_at,
         last_used_at: e.last_used_at,
         leader,
+        leaders,
         paused_for: e.paused_for.clone(),
         paused_until: e.paused_until,
         board: e.board_slug(),
@@ -436,7 +443,8 @@ pub(crate) async fn list(state: &AppState, refresh: bool) -> Result<AssistantLis
     if refresh {
         crate::muxbus::assistant_wake::notifier().notify_one();
     }
-    let assistants = list_entries(state).await?.iter().map(|e| row_of(e, super::leader::leader_of(state, &e.id))).collect();
+    let leaders = super::leader::leader_ids(state);
+    let assistants = list_entries(state).await?.iter().map(|e| row_of(e, super::leader::leader_of(state, &e.id), leaders.clone())).collect();
     let brief = super::memory_read::brief_status(state);
     Ok(AssistantList { mcp_url: connector_url(&crate::muxbus::gateway::rest_base_url()), assistants, brief })
 }
@@ -536,6 +544,15 @@ pub(crate) async fn act(state: &AppState, who: &Who, id: &str, action: &str) -> 
     outcome.map(|()| AssistantDone { by: who.label().to_string() })
 }
 
+/// Choose which leader agent receives an assistant's messages and may answer it: one of this computer's leader-seat agents.
+/// The person or an agent may; it is recorded as whoever did it.
+pub(crate) async fn set_leader(state: &AppState, who: &Who, id: &str, leader: &str) -> Result<AssistantDone, String> {
+    entry_of(state, id).await?;
+    let outcome = super::leader::set(state, id, leader);
+    audit(state, who, id, "leader", &outcome);
+    outcome.map(|()| AssistantDone { by: who.label().to_string() })
+}
+
 /// Set the connection's scopes: the person any set, an agent only a narrower one.
 pub(crate) async fn set_scopes(state: &AppState, who: &Who, id: &str, wanted_scopes: &[String]) -> Result<AssistantDone, String> {
     let entry = entry_of(state, id).await?;
@@ -620,7 +637,13 @@ pub(crate) fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let s = state.clone();
     engine.register_typed(COMMAND_ASSISTANT_ACT, move |cmd: AssistantActReq, ctx| {
         let s = s.clone();
-        async move { act(&s, &Who::of(&ctx)?, cmd.id.trim(), cmd.action.trim()).await }
+        async move {
+            let who = Who::of(&ctx)?;
+            match cmd.action.trim() {
+                "leader" => set_leader(&s, &who, cmd.id.trim(), cmd.leader.as_deref().unwrap_or("")).await,
+                other => act(&s, &who, cmd.id.trim(), other).await,
+            }
+        }
     });
     let s = state.clone();
     engine.register_typed(COMMAND_ASSISTANT_ACTIVITY, move |cmd: AssistantActivityReq, ctx| {
@@ -713,11 +736,11 @@ mod tests {
     #[test]
     fn a_row_carries_the_leader_and_why_cloud_paused_it() {
         let mut e = Entry { id: "conn_RowTest1234".into(), name: "Claude".into(), vendor: "claude".into(), scopes: vec![], status: "paused".into(), created_at: 1, last_used_at: None, paused_for: Some("abuse".into()), paused_until: Some(900) };
-        let row = row_of(&e, Some("Lead".into()));
+        let row = row_of(&e, Some("Lead".into()), vec![]);
         assert_eq!((row.leader.as_deref(), row.paused_for.as_deref(), row.paused_until), (Some("Lead"), Some("abuse"), Some(900)));
         e.paused_for = None;
         e.paused_until = None;
-        let own = row_of(&e, None);
+        let own = row_of(&e, None, vec![]);
         assert_eq!((own.leader, own.paused_for, own.paused_until), (None, None, None), "a pause the person made says nothing of abuse");
     }
 

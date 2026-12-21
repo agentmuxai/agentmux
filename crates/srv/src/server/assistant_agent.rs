@@ -5,7 +5,7 @@
 //! assistants the person has connected and pauses, resumes or ends one, narrows what one may do, and asks for it to be given
 //! more.
 //!
-//!   POST /api/v1/assistants/{list,pause,resume,revoke,scopes,ask_scopes}  { agent_id, id?, scopes? }
+//!   POST /api/v1/assistants/{list,pause,resume,revoke,scopes,ask_scopes,leader}  { agent_id, id?, scopes?, leader? }
 //!
 //! The agent's token decides who acts and the record names it. What makes a connection do less, an agent may do; what gives it
 //! more is the person's consent, as on the page they connected it from, so `scopes` refuses a wider set (with what to do
@@ -18,12 +18,12 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
 
-use super::assistant::{act, ask_scopes, list, set_scopes, Who};
+use super::assistant::{act, ask_scopes, list, set_leader, set_scopes, Who};
 use super::caller::Caller;
 use super::zoom::refuse;
 use super::AppState;
 
-const ACTIONS: &[&str] = &["list", "pause", "resume", "revoke", "scopes", "ask_scopes"];
+const ACTIONS: &[&str] = &["list", "pause", "resume", "revoke", "scopes", "ask_scopes", "leader"];
 
 /// The connection id a call names, trimmed.
 fn id_of(body: &Value) -> String {
@@ -73,6 +73,7 @@ pub(crate) async fn handle_assistants(
         }
         "scopes" => set_scopes(&state, &who, &id, &scopes_of(&body)).await,
         "ask_scopes" => ask_scopes(&state, &who, &id, &scopes_of(&body)).await,
+        "leader" => set_leader(&state, &who, &id, body.get("leader").and_then(Value::as_str).unwrap_or_default()).await,
         other => act(&state, &who, &id, other).await,
     };
     match done {

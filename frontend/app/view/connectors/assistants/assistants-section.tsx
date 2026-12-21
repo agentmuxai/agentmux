@@ -9,7 +9,7 @@
 import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
 
 import { tip } from "@/app/element/tip";
-import { Button, ConfirmPanel, EmptyState, Field, Notice, Pill, SectionHeader, StatusDot, Switch } from "@/app/element/ui";
+import { Button, ConfirmPanel, EmptyState, Field, Notice, Pill, SectionHeader, Select, StatusDot, Switch } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import "@/app/view/identity/identity-view.scss";
 import type { AssistantRow } from "@/types/rpc/AssistantRow";
@@ -149,8 +149,19 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
             </div>
             <div class="assistants-board">{t("connectors.assistants.board", { name: props.row.name })}</div>
             <p class="assistants-permissions">{permissionsLine(props.row.scopes)}</p>
-            <Show when={props.row.leader}>
-                <p class="assistants-note">{t("connectors.assistants.leader", { name: props.row.leader ?? "" })}</p>
+            <Show when={props.row.leaders.length > 1} fallback={
+                <Show when={props.row.leader}>
+                    <p class="assistants-note">{t("connectors.assistants.leader", { name: props.row.leader ?? "" })}</p>
+                </Show>
+            }>
+                <Field label={t("connectors.assistants.leader.choose")} description={t("connectors.assistants.leader.tip")} layout="compact">
+                    <Select
+                        value={props.row.leader ?? ""}
+                        options={props.row.leaders.map((l) => ({ value: l, label: l }))}
+                        disabled={props.m.busy() === props.row.id}
+                        onChange={(leader) => void props.m.setLeader(props.row.id, leader)}
+                    />
+                </Field>
             </Show>
             <AssistantTally id={props.row.id} visible={props.visible} epoch={props.m.refreshEpoch} />
             <Show when={props.row.status === "paused" && props.row.paused_for === "abuse"}>

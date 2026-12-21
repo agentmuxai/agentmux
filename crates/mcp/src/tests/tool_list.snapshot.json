@@ -3934,7 +3934,7 @@
     "name": "Supervisor"
   },
   {
-    "description": "The assistants the person has connected to their AgentMux (Claude, ChatGPT, Gemini and others, each working on a board of its own): see them, and make one do less. Every call takes an action. list: each connected assistant with its id, name, status (active or paused), the scopes it holds, when it was last used and the scopes an agent has asked for. pause, resume: stop its calls without ending the connection, or let them through again (id). revoke: end the connection at once; any task it held goes back to the board (id). scopes: set what it may do to the list you give, which may only take scopes away (id, scopes: the ones to keep, from tasks, tasks:write, memory:own, memory:brief, message:leader, status); a wider list is refused, because giving an assistant more is the person's consent, as it is on the page they connected it from. ask_scopes: ask for more (id, scopes: the ones it lacks); nothing changes, the request shows on that connection's row in Connectors, Assistants, where the person allows or dismisses it. Each change is recorded as you.",
+    "description": "The assistants the person has connected to their AgentMux (Claude, ChatGPT, Gemini and others, each working on a board of its own): see them, and make one do less. Every call takes an action. list: each connected assistant with its id, name, status (active or paused), the scopes it holds, when it was last used and the scopes an agent has asked for. pause, resume: stop its calls without ending the connection, or let them through again (id). revoke: end the connection at once; any task it held goes back to the board (id). scopes: set what it may do to the list you give, which may only take scopes away (id, scopes: the ones to keep, from tasks, tasks:write, memory:own, memory:brief, message:leader, status); a wider list is refused, because giving an assistant more is the person's consent, as it is on the page they connected it from. ask_scopes: ask for more (id, scopes: the ones it lacks); nothing changes, the request shows on that connection's row in Connectors, Assistants, where the person allows or dismisses it. leader: choose which of this computer's leader agents receives its messages and may answer it (id, leader: that agent's id). Each change is recorded as you.",
     "inputSchema": {
       "properties": {
         "action": {
@@ -3945,12 +3945,17 @@
             "resume",
             "revoke",
             "scopes",
-            "ask_scopes"
+            "ask_scopes",
+            "leader"
           ],
           "type": "string"
         },
         "id": {
-          "description": "The connection's id from list. pause, resume, revoke, scopes, ask_scopes",
+          "description": "The connection's id from list. pause, resume, revoke, scopes, ask_scopes, leader",
+          "type": "string"
+        },
+        "leader": {
+          "description": "leader: the id of the leader agent to choose",
           "type": "string"
         },
         "scopes": {
