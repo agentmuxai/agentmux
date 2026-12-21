@@ -8,6 +8,8 @@
 //!   * `query`   required, one of:
 //!       - `muxbus`  whether cloud messages are reaching this machine.
 //!       - `agents`  every agent this machine has: how many it wants running, and which of them are not.
+//!       - `agents_selected`  the agents a `selector` picks: this machine's agents read against include and exclude
+//!                   clauses by the same engine `Agents list` and the dream groups use. Needs `selector`, written in the graph.
 //!       - `agent`   one agent's availability. Needs `agent`, its name, written in the graph.
 //!       - `tasks`   Kanban tasks, filtered by `holder`, `state` and `pr` (each optional).
 //!       - `lan_peers`  the other machines this one sees on the LAN, and whether each answered lately.
@@ -33,6 +35,10 @@
 //!               "state", "detail"? }], "problem_names": "<name (state), ...>" }`. An agent is `up` when it is wanted
 //!               running and idle, working or waiting on the person; a wanted-running agent that is stopped, starting,
 //!               limited, signed out or in error is a problem (at most 20 listed). `all_up` is true with no problem.
+//!   * `agents_selected`: `{ "count": N, "truncated": bool, "agents": [{ "id", "name", "host", "seat", "provider", "model",
+//!               "runtime", "privacy_level", "matched_by" }], "excluded": [{ "id", "name", "excluded_by" }] }`. `agents` is a
+//!               list a For each can walk. It is resolved when the node runs, so an agent made since the drone was saved
+//!               is in the next run's list.
 //!   * `agent`:  `{ "found": bool, "ambiguous"?: true, "state"?, "would"?, "reason"?, ... }`, the
 //!               availability the Agents tool shows. `found` is false for a name no agent here has.
 //!   * `tasks`:  `{ "count": N, "tasks": [{ "num", "title", "state", "holder", "pr", "branch" }] }`.
@@ -85,6 +91,7 @@ const MAX_PRESENCE: usize = 50;
 pub(crate) enum Query {
     MuxBus,
     Agents,
+    AgentsSelected(agentmux_srv_core::agent_selector::Selector),
     Agent(String),
     Tasks(TaskFilter),
     LanPeers,
@@ -138,6 +145,13 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
             let state = crate::drone::host::state()?.clone();
             let now = agentmux_common::time::now_ms_u64();
             tokio::task::spawn_blocking(move || agents_answer(&crate::server::agent_runtime::list(&state, now)))
+                .await
+                .map_err(|e| format!("app query: {e}"))
+        }
+        Query::AgentsSelected(selector) => {
+            let state = crate::drone::host::state()?.clone();
+            let now = agentmux_common::time::now_ms_u64();
+            tokio::task::spawn_blocking(move || crate::server::app_api::agents_selection::answer(&crate::server::app_api::agents_selection::resolve(&state, &selector, now)))
                 .await
                 .map_err(|e| format!("app query: {e}"))
         }
@@ -208,6 +222,10 @@ pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, Str
     match text("query") {
         "muxbus" => Ok(Query::MuxBus),
         "agents" => Ok(Query::Agents),
+        "agents_selected" => {
+            let raw = node.data.get("selector").ok_or("app query: the `agents_selected` query needs `selector`")?;
+            crate::server::app_api::agents_selection::parse(raw).map(Query::AgentsSelected).map_err(|e| format!("app query: {e}"))
+        }
         "agent" => {
             let name = text("agent");
             if name.is_empty() {
@@ -272,7 +290,7 @@ pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, Str
             Ok(Query::Presence(filter))
         }
         "" => Err("app query block missing `query`".to_string()),
-        other => Err(format!("app query: unknown query {other:?}; this AgentMux has muxbus, agents, agent, tasks, lan_peers, jobs, memory and presence")),
+        other => Err(format!("app query: unknown query {other:?}; this AgentMux has muxbus, agents, agents_selected, agent, tasks, lan_peers, jobs, memory and presence")),
     }
 }
 
@@ -513,8 +531,19 @@ mod tests {
         let s = ExecutionScope::new();
         assert_eq!(plan(&node(json!({ "query": "muxbus" })), &s).unwrap(), Query::MuxBus);
         let err = plan(&node(json!({ "query": "weather" })), &s).unwrap_err();
-        assert!(err.contains("muxbus, agents, agent, tasks, lan_peers, jobs, memory and presence"), "{err}");
+        assert!(err.contains("muxbus, agents, agents_selected, agent, tasks, lan_peers, jobs, memory and presence"), "{err}");
         assert!(plan(&node(json!({})), &s).is_err());
+    }
+
+    #[test]
+    fn the_agents_node_needs_a_selector_written_in_the_graph() {
+        let s = ExecutionScope::new();
+        let q = plan(&node(json!({ "query": "agents_selected", "selector": { "include": [{ "provider": "muse" }] } })), &s).unwrap();
+        let Query::AgentsSelected(selector) = q else { panic!("not the agents node") };
+        assert_eq!(selector.include.len(), 1);
+        assert!(plan(&node(json!({ "query": "agents_selected" })), &s).unwrap_err().contains("needs `selector`"));
+        let err = plan(&node(json!({ "query": "agents_selected", "selector": { "include": [{ "provider": "{{trigger.p}}" }] } })), &s).unwrap_err();
+        assert!(err.contains("fixed in the graph"), "{err}");
     }
 
     #[test]
