@@ -60,13 +60,19 @@ CA_FILE="/usr/local/share/ca-certificates/agentmux-upgrade-rehearsal.crt"
 PORT_SETTING="net.ipv4.ip_unprivileged_port_start"
 PORT_WAS="$([ "$OS" = linux ] && sysctl -n "$PORT_SETTING" 2>/dev/null || echo 1024)"
 
+# macOS has no `timeout`: a perl alarm stands in for it (the alarm outlives the exec).
+bounded() { local limit="$1"; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$limit" "$@"; }
+
 undo() {
     [ -z "$SERVE_PID" ] || kill "$SERVE_PID" 2>/dev/null || true
     # The machine is thrown away after the job, but later steps of this job still talk to GitHub: put its names back.
     sudo -n "${SED_I[@]}" "/$HOSTS_MARK\$/d" /etc/hosts 2>/dev/null || true
     if [ "$OS" = macos ]; then
-        sudo -n dscacheutil -flushcache 2>/dev/null || true
-        [ ! -f "$W/ca.crt" ] || sudo -n security remove-trusted-cert -d "$W/ca.crt" >/dev/null 2>&1 || true
+        # Each step is bounded and says it ran: on the first macOS run this part of the cleanup never ended and held the job to its limit.
+        echo "   (cleanup) the runner's names and trust are put back"
+        bounded 30 sudo -n dscacheutil -flushcache 2>/dev/null || true
+        if [ -f "$W/ca.crt" ]; then bounded 60 sudo -n security remove-trusted-cert -d "$W/ca.crt" >/dev/null 2>&1 || echo "the throwaway CA was not removed from the keychain (the runner is thrown away)"; fi
+        echo "   (cleanup) done"
     else
         if [ -f "$CA_FILE" ]; then sudo -n rm -f "$CA_FILE" && sudo -n update-ca-certificates --fresh >/dev/null 2>&1 || true; fi
         sudo -n sysctl -w "$PORT_SETTING=$PORT_WAS" >/dev/null 2>&1 || true
