@@ -117,6 +117,20 @@ describe("canvas framing on a resize", () => {
         dispose();
     });
 
+    it("asks for more columns in a short canvas, where one column would be cut at the minimum zoom", async () => {
+        // 168x128 (the floor canvas a narrow pane's wrapped trigger strip leaves): the
+        // 12-tile chain fits whole only at three columns, so the ask goes to that band's
+        // low edge (552) instead of the pane width. In a tall canvas it stays one column.
+        const short = mount({ w: 168, h: 128 });
+        await Promise.resolve();
+        expect(short.requests).toEqual([552]);
+        short.dispose();
+        const tall = mount({ w: 168, h: 900 });
+        await Promise.resolve();
+        expect(tall.requests).toEqual([168]);
+        tall.dispose();
+    });
+
     it("anchors the selected node at its screen position across a resize re-flow", async () => {
         const { view, resize, setDerived, setSelected, dispose } = mount({ w: 520, h: 900 });
         await Promise.resolve();

@@ -9,7 +9,7 @@ import { createEffect, untrack } from "solid-js";
 
 import { displayPos, TILE_H, TILE_W } from "./drone-canvas-helpers";
 import { boxOf, boxOutsideView, fitViewFor } from "./drone-fit";
-import { columnsFor, columnsWithHysteresis, wrapWidthWithinColumns, type LayoutPoint } from "./drone-layout";
+import { columnsFor, columnsForCanvas, columnsWithHysteresis, wrapWidthWithinColumns, type LayoutPoint } from "./drone-layout";
 import type { DroneLayoutMode, DroneViewModel } from "./drone-model";
 
 export const ZMIN = 0.2,
@@ -125,9 +125,26 @@ function askForLayout(s: CanvasFitState, w: AutoLayoutWiring): void {
     const structureChanged = structureKey !== w.prevStructureKey || w.prevMode !== "auto";
     // Hysteresis holds the count across a threshold the width only just crossed; a new
     // structure takes the count the width plainly gives.
-    const cols =
+    const widthCols =
         w.appliedCols === 0 || structureChanged ? columnsFor(wrapWidth, TILE_W) : columnsWithHysteresis(wrapWidth, w.appliedCols, TILE_W);
-    w.appliedCols = cols;
+    w.appliedCols = widthCols;
+    // A short canvas (its floor, reached whenever the wrapped trigger strip eats the pane
+    // height) cannot show a tall one-column drawing even at the minimum zoom: raise the
+    // count while the drawing is too tall, width permitting. The raised count is not
+    // stored in appliedCols — hysteresis stays about width thresholds, and the height
+    // raise follows the canvas height each ask.
+    const cols =
+        size.h > 0
+            ? columnsForCanvas({
+                  nodeCount: graph.nodes.length,
+                  widthCols,
+                  canvasWidth: size.w,
+                  canvasHeight: size.h,
+                  tileWidth: TILE_W,
+                  tileHeight: TILE_H,
+                  minZoom: ZMIN,
+              })
+            : widthCols;
     const key = `${mode}|${cols}|${structureKey}`;
     if (key === w.lastLayoutKey) return;
     w.lastLayoutKey = key;
