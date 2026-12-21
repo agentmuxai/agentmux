@@ -33,6 +33,6 @@ mod write;
 mod tests;
 
 pub(crate) use mail::reply_to_assistant;
-pub(crate) use manage::{act, ask_scopes, list, register, set_scopes, Who};
+pub(crate) use manage::{act, ask_scopes, list, register, set_leader, set_scopes, Who};
 pub(crate) use pull::start;
 pub(crate) use roster::discovery_rows;

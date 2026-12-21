@@ -46,6 +46,7 @@ const row = (over: Partial<AssistantRow> = {}): AssistantRow => ({
     created_at: 1_797_000_000,
     last_used_at: null,
     leader: null,
+    leaders: [],
     paused_for: null,
     paused_until: null,
     board: "assistant-ef123456",
@@ -235,6 +236,22 @@ describe("the section", () => {
         fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
         await waitFor(() => expect((screen.getByRole("switch", { name: "Set its status line" }) as HTMLButtonElement).disabled).toBe(true));
         expect(screen.getByText(/keeps at least one thing/)).toBeTruthy();
+    });
+
+    it("lets the person choose the leader when this computer has more than one", async () => {
+        list.mockResolvedValue(answer([row({ leader: "agentx", leaders: ["agentx", "agenty"] })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        const select = (await screen.findByRole("combobox", { name: "Leader" })) as HTMLSelectElement;
+        expect(select.value).toBe("agentx");
+        fireEvent.change(select, { target: { value: "agenty" } });
+        await waitFor(() => expect(act).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", action: "leader", leader: "agenty" }));
+    });
+
+    it("only names the leader when there is one to choose", async () => {
+        list.mockResolvedValue(answer([row({ leader: "agenty", leaders: ["agenty"] })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText("Leader: agenty")).toBeTruthy();
+        expect(screen.queryByRole("combobox", { name: "Leader" })).toBeNull();
     });
 
     it("shows what an agent asked for and widens only when the person allows it", async () => {

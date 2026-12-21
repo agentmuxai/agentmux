@@ -113,6 +113,8 @@ export interface AssistantsModel {
     setScopes: (id: string, scopes: string[]) => Promise<boolean>;
     /** Marks the board of a public-only assistant as holding public work only (the person's), or takes the mark away. */
     setPublic: (id: string, on: boolean) => Promise<boolean>;
+    /** Chooses which of this computer's leader agents receives its messages and may answer it. */
+    setLeader: (id: string, leader: string) => Promise<boolean>;
 }
 
 /**
@@ -176,6 +178,7 @@ export function createAssistantsModel(visible: () => boolean, watching: () => bo
         revoke: act("revoke"),
         dismiss: act("dismiss"),
         setPublic: (id, on) => act(on ? "public" : "private")(id),
+        setLeader: (id, leader) => change(id, () => RpcApi.AssistantActCommand(TabRpcClient, { id, action: "leader", leader })),
         setScopes: (id, scopes) => change(id, () => RpcApi.AssistantScopesCommand(TabRpcClient, { id, scopes })),
     };
 }
