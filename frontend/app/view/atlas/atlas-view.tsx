@@ -5,7 +5,8 @@
  * The Atlas pane: the Swarm's agents as a map (docs/specs/SPEC_ATLAS_AGENT_MAP_2026_11_13.md). Agents are nodes, each
  * saying its host in words and wearing a ring in the host's colour (atlas-hosts.ts); a line runs from a lead to the
  * agent that reports to it. The wheel zooms, a drag on the
- * background pans, Fit shows it all. A node opens a card; the card's Open and Start are the Swarm row's own actions.
+ * background pans, Fit shows it all, and Refit lays the map out again to best fit the pane
+ * (atlas-layout-engine.ts). A node opens a card; the card's Open and Start are the Swarm row's own actions.
  * A box dragged with Shift held (or with Select on) selects the agents it touches, for the Swarm's own Broadcast,
  * Stop and Supervisor mode (atlas-fleet-bar.tsx). A message between two agents draws a line from its sender to its
  * receiver as it happens, and a task one agent hands another a dotted one (atlas-flow-layer.tsx). A container agent
@@ -19,10 +20,9 @@ import { Button, CloseButton, IconButton, SegmentedControl } from "@/app/element
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { openAgentInActiveTab, startAgent } from "@/app/store/agent-runtime-live";
 import { revealBlock } from "@/app/util/reveal-block";
-import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, Show, type Accessor, type JSX } from "solid-js";
 import { ByKey } from "./atlas-by-key";
 import { ByKeyOf } from "@/app/util/by-key";
-import { ShareFaces } from "../people/share/share-faces";
 import { SwarmFilterBar } from "../swarm/swarm-filter-bar";
 import { AtlasAgentIcon } from "./atlas-agent-icon";
 import { CardFacts } from "./atlas-card-facts";
@@ -32,10 +32,11 @@ import { ExtraCard, ExtraNodes } from "./atlas-extras";
 import { AtlasFleetBar } from "./atlas-fleet-bar";
 import { flowEndResolver, labelKeepOut } from "./atlas-flow";
 import { AtlasFlowLayer } from "./atlas-flow-layer";
-import type { AtlasAgent, AtlasEdge, AtlasRegion, AtlasState } from "./atlas-graph";
+import type { AtlasAgent, AtlasEdge, AtlasGraph, AtlasRegion, AtlasState } from "./atlas-graph";
 import { AtlasKeys, HostLabel, hostAttrs, machineDetail, onHost, ringVars } from "./atlas-host-mark";
 import { hostStyles, ringsDrawn, type HostStyle } from "./atlas-hosts";
-import { fitScale, layoutAtlas, layoutBySeat, NODE_H, NODE_W, type AtlasLayout, type NodeHeights } from "./atlas-layout";
+import { fitScale, layoutAtlas, layoutBySeat, NODE_H, NODE_W, type AtlasLayout, type NodeHeights, type PaneShape } from "./atlas-layout";
+import { useAtlasEngineLayout } from "./atlas-layout-engine";
 import type { AtlasData } from "./atlas-model";
 import { ATLAS_LAYOUT_META, readAtlasLayout, type AtlasLayoutMode } from "./atlas-layout-mode";
 import { useAtlasLasso } from "./atlas-lasso";
@@ -407,7 +408,7 @@ function AtlasMap(props: {
     );
 }
 
-/** The bar over the map: the Swarm filter, the layout toggle, Select, zoom and fit. */
+/** The bar over the map: the Swarm filter, the layout toggle, Select, zoom, fit and refit. */
 function AtlasBar(props: {
     data: AtlasData;
     ctx: PaneTabHostContext;
@@ -415,6 +416,7 @@ function AtlasBar(props: {
     zoom: AtlasPanZoom;
     selecting: boolean;
     onSelecting: (on: boolean) => void;
+    onRefit: () => void;
 }): JSX.Element {
     return (
         <div class="atlas-bar">
@@ -436,7 +438,7 @@ function AtlasBar(props: {
             <IconButton icon="magnifying-glass-minus" label={t("atlas.zoom.out")} density="compact" onClick={() => props.zoom.zoomBy(1 / 1.25)} />
             <IconButton icon="magnifying-glass-plus" label={t("atlas.zoom.in")} density="compact" onClick={() => props.zoom.zoomBy(1.25)} />
             <IconButton icon="expand" label={t("atlas.zoom.fit")} density="compact" onClick={props.zoom.fit} />
-            <ShareFaces kind="atlas" thingRef="*" title={t("atlas.share.title")} />
+            <IconButton icon="rotate-right" label={t("atlas.refit")} density="compact" onClick={props.onRefit} />
         </div>
     );
 }
@@ -557,6 +559,61 @@ function machineDetailOf(data: AtlasData, machine: string): string {
     return m ? machineDetail(m) : "";
 }
 
+/** The synchronous layouts (atlas-layout.ts) for a mode, a pane shape and a spread of the gaps. */
+function syncLayout(graph: AtlasGraph, mode: AtlasLayoutMode, shape: PaneShape, spread: number, heights: NodeHeights): AtlasLayout {
+    return mode === "seat" ? layoutBySeat(graph, shape, spread, heights) : layoutAtlas(graph, shape, spread, heights);
+}
+
+/**
+ * The layout drawn: the shared wrapping engine's for the pane's shape (atlas-layout-engine.ts), at the
+ * full gaps of the fitted view. Zoomed in past it, the synchronous spread layout stands (no card
+ * leaves its row under a zoom), as it does until the engine answers or if it never does.
+ * `refit` lays the map out again for the shape now and fits the view to it.
+ */
+function useAtlasLayout(
+    data: AtlasData,
+    ctx: PaneTabHostContext,
+    mode: Accessor<AtlasLayoutMode>,
+    zoom: AtlasPanZoom,
+    lines: Accessor<boolean>,
+    lineHeights: Accessor<NodeHeights>
+) {
+    const [refitNonce, setRefitNonce] = createSignal(0);
+    const engine = useAtlasEngineLayout({
+        graph: data.graph,
+        mode,
+        shape: zoom.shape,
+        heights: () => (lines() ? lineHeights() : NO_NODE_HEIGHTS),
+        scope: `atlas:${ctx.blockId}`,
+        refit: refitNonce,
+    });
+    const layout = createMemo<AtlasLayout>(() => {
+        const laid = engine();
+        return zoom.spread() >= 1 && laid
+            ? laid
+            : syncLayout(data.graph(), mode(), zoom.shape(), zoom.spread(), lines() ? lineHeights() : NO_NODE_HEIGHTS);
+    });
+    const refit = () => {
+        setRefitNonce((n) => n + 1);
+        zoom.fit();
+    };
+    return { layout, refit };
+}
+
+/** A press on the background pans or draws the selection box; a release ends either. */
+function useAtlasBackground(sel: ReturnType<typeof useAtlasSelection>, zoom: AtlasPanZoom, onBackground: () => void) {
+    const onPointerDown = (e: PointerEvent & { currentTarget: HTMLDivElement }) => {
+        if (!sel.lasso.wants(e) || (e.target as HTMLElement).closest(NOT_BACKGROUND)) return zoom.onPointerDown(e);
+        onBackground();
+        sel.lasso.start(e, e.currentTarget);
+    };
+    const onPointerUp = (e: PointerEvent) => {
+        sel.lasso.onPointerUp(e);
+        zoom.onPointerUp(e);
+    };
+    return { onPointerDown, onPointerUp };
+}
+
 export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): JSX.Element {
     const { data, ctx } = props;
     const mode = createMemo<AtlasLayoutMode>(() => readAtlasLayout(ctx.meta()));
@@ -566,29 +623,19 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
     const zoom = useAtlasPanZoom(() => layout(), mode, () => setSelected(null));
     // Zoomed in past the fitted view, the gaps close up (`zoom.spread`), so more of the cards are in the pane.
     const { tasks, nodeTaskLists, lineHeights } = useNodeTasks(data);
-    const layoutFor = (heights: NodeHeights, spread: number) =>
-        mode() === "seat"
-            ? layoutBySeat(data.graph(), zoom.shape(), spread, heights)
-            : layoutAtlas(data.graph(), zoom.shape(), spread, heights);
     // Nodes list their tasks line by line when the fitted map with the lines is big enough to read them, or the person has
     // zoomed in to a scale that is. Otherwise a node says how many it has, and keeps the height every node has.
-    const fitWithLines = createMemo(() => (lineHeights().size === 0 ? 0 : fitScale(layoutFor(lineHeights(), 1), zoom.shape())));
+    const fitWithLines = createMemo(() =>
+        lineHeights().size === 0 ? 0 : fitScale(syncLayout(data.graph(), mode(), zoom.shape(), 1, lineHeights()), zoom.shape())
+    );
     const lines = createMemo(() => lineHeights().size > 0 && showTaskLines(fitWithLines(), zoom.touched(), zoom.view().k));
-    const layout = createMemo<AtlasLayout>(() => layoutFor(lines() ? lineHeights() : NO_NODE_HEIGHTS, zoom.spread()));
+    const { layout, refit } = useAtlasLayout(data, ctx, mode, zoom, lines, lineHeights);
     const sel = useAtlasSelection(data, zoom, layout);
     const { hosts, ring, stopped } = useAtlasHosts(data);
     const shownCount = createMemo(() => data.graph().regions.reduce((n, r) => n + r.shown.length + r.orphans.length, 0));
     const stoppedCount = createMemo(() => data.graph().regions.reduce((n, r) => n + r.folded.length, 0));
     const selectedAgent = () => agentOf(data, selected());
-    const onPointerDown = (e: PointerEvent & { currentTarget: HTMLDivElement }) => {
-        if (!sel.lasso.wants(e) || (e.target as HTMLElement).closest(NOT_BACKGROUND)) return zoom.onPointerDown(e);
-        setSelected(null);
-        sel.lasso.start(e, e.currentTarget);
-    };
-    const onPointerUp = (e: PointerEvent) => {
-        sel.lasso.onPointerUp(e);
-        zoom.onPointerUp(e);
-    };
+    const { onPointerDown, onPointerUp } = useAtlasBackground(sel, zoom, () => setSelected(null));
     // Branch and tasks are this instance's facts: an agent of another instance has no pane here to ask about.
     const work = useAtlasWork(() => {
         const agent = selectedAgent();
@@ -597,7 +644,15 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
     const onEscape = () => (sel.lasso.rect() ? sel.lasso.cancel() : setSelected(null));
     return (
         <div class="atlas" data-testid="atlas" onKeyDown={(e) => e.key === "Escape" && onEscape()}>
-            <AtlasBar data={data} ctx={ctx} mode={mode()} zoom={zoom} selecting={sel.selecting()} onSelecting={sel.setSelecting} />
+            <AtlasBar
+                data={data}
+                ctx={ctx}
+                mode={mode()}
+                zoom={zoom}
+                selecting={sel.selecting()}
+                onSelecting={sel.setSelecting}
+                onRefit={refit}
+            />
             {/* The keys: each host's ring beside its name, and the long dash of a further lead; a row only when there is something to explain. */}
             <AtlasKeys ring={ring()} styles={hosts()} regions={data.graph().regions} alsoLines={data.graph().alsoEdges.length > 0} />
             <div

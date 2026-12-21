@@ -139,6 +139,32 @@ describe("layoutGraph", () => {
         expect(new Set(Object.values(result.bands)).size).toBe(1);
         expect(readingOrder(input, result)).toEqual(input.nodes.map((n) => n.id));
     });
+
+    it("lays a tree downward when DOWN is asked: a lead stands above its reports", async () => {
+        const input: LayoutGraphInput = {
+            nodes: [{ id: "lead" }, { id: "r1" }, { id: "r2" }, { id: "r3" }],
+            edges: [
+                { id: "e0", source: "lead", target: "r1" },
+                { id: "e1", source: "lead", target: "r2" },
+                { id: "e2", source: "lead", target: "r3" },
+            ],
+            tile: TILE,
+            // A bounded width: unbounded, the engine's wide aspect target flows the layer into one
+            // row instead (its wide-pane shape), which is not the downward tree asked for here.
+            wrapWidth: 400,
+            direction: "DOWN",
+        };
+        const result = await layoutGraph(elk, input);
+        const lead = result.positions.lead;
+        for (const id of ["r1", "r2", "r3"]) {
+            expect(result.positions[id].y).toBeGreaterThan(lead.y + TILE.height / 2);
+            expect(result.bands[id]).toBeGreaterThan(result.bands.lead);
+        }
+        // The reports share one layer: one band below the lead's.
+        expect(result.bands.r1).toBe(result.bands.lead + 1);
+        expect(result.bands.r2).toBe(result.bands.r1);
+        expect(result.bands.r3).toBe(result.bands.r1);
+    });
 });
 
 describe("splitLoopEdges", () => {

@@ -1,0 +1,140 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The engine's answers becoming an AtlasLayout (atlas-layout-engine.ts): a region relative to its own
+ * top left, a report the engine wrapped more than one band below its lead taking the wrapped route, a
+ * taller node (one listing its tasks) keeping its height, and the machine picture packing each host's
+ * agents together — a line to a lead on another host placing nothing, as it did in the synchronous layout.
+ */
+
+import { describe, expect, it } from "vitest";
+import { buildAtlasGraph, type AtlasAgent, type AtlasMachine } from "./atlas-graph";
+import { engineMachineLayout, engineRegionLayout, engineSeatLayout, engineTileHeight } from "./atlas-layout-engine";
+import { NODE_H, NODE_W, gapsAt } from "./atlas-layout";
+import type { LayoutGraphResult } from "../drone/drone-layout";
+
+function result(positions: Record<string, { x: number; y: number }>, bands: Record<string, number>): LayoutGraphResult {
+    return { positions, bands, bends: {}, loopEdgeIds: [], width: 0, height: 0 };
+}
+
+const machine = (key: string): AtlasMachine => ({ key, title: key, badge: "LAN", platform: null, stale: false, seenAtMs: null });
+
+function agent(name: string, m: string, leadId: string | null = null): AtlasAgent {
+    return {
+        key: `${m}/${name}`,
+        name,
+        provider: "claude",
+        state: "idle",
+        line: null,
+        machine: m,
+        agentId: `id-${name}`,
+        seat: leadId === null ? null : { role: "specialist", qualifier: null, lead: { id: leadId, name: "" }, area: "" },
+        contextTokens: null,
+        currentTool: null,
+        blockId: null,
+        runtimeId: null,
+        remote: m !== "local",
+        stale: false,
+    };
+}
+
+describe("engineRegionLayout", () => {
+    it("shifts the engine's margin off, sizes to the tiles, and keeps a taller node's height", () => {
+        const laid = engineRegionLayout(
+            result({ lead: { x: 12, y: 30 }, a: { x: 12, y: 120 }, b: { x: 200, y: 120 } }, { lead: 0, a: 1, b: 1 }),
+            [
+                { from: "lead", to: "a", kind: "lead" },
+                { from: "lead", to: "b", kind: "lead" },
+            ],
+            new Map([["a", 90]])
+        );
+        expect(laid.nodes.get("lead")).toEqual({ x: 0, y: 0 });
+        expect(laid.nodes.get("a")).toEqual({ x: 0, y: 90, h: 90 });
+        expect(laid.nodes.get("b")).toEqual({ x: 188, y: 90 });
+        expect(laid.w).toBe(188 + NODE_W);
+        expect(laid.h).toBe(90 + 90);
+        expect(laid.wrapped.size).toBe(0);
+    });
+
+    it("marks a report wrapped past the band under its lead, and one flowed into its lead's own band", () => {
+        const laid = engineRegionLayout(
+            result(
+                { lead: { x: 12, y: 12 }, near: { x: 12, y: 100 }, far: { x: 12, y: 400 }, side: { x: 300, y: 12 } },
+                { lead: 0, near: 1, far: 3, side: 0 }
+            ),
+            [
+                { from: "lead", to: "near", kind: "lead" },
+                { from: "lead", to: "far", kind: "lead" },
+                { from: "lead", to: "side", kind: "lead" },
+            ],
+            new Map()
+        );
+        expect(laid.wrapped.get("far")).toBe("lead");
+        expect(laid.wrapped.get("side")).toBe("lead");
+        expect(laid.wrapped.has("near")).toBe(false);
+    });
+
+    it("is empty for an empty result", () => {
+        const laid = engineRegionLayout(result({}, {}), [], new Map());
+        expect(laid).toEqual({ nodes: new Map(), w: 0, h: 0, wrapped: new Map() });
+    });
+});
+
+describe("engineSeatLayout", () => {
+    it("pads the one picture round", () => {
+        const laid = engineSeatLayout(result({ lead: { x: 12, y: 12 }, a: { x: 12, y: 100 } }, { lead: 0, a: 1 }), [{ from: "lead", to: "a", kind: "lead" }], new Map());
+        const pad = gapsAt(1).pad;
+        expect(laid.nodes.get("lead")).toEqual({ x: pad, y: pad });
+        expect(laid.width).toBe(NODE_W + pad * 2);
+        expect(laid.height).toBe(88 + NODE_H + pad * 2);
+        expect(laid.gaps).toEqual(gapsAt(1));
+    });
+});
+
+describe("engineMachineLayout", () => {
+    it("keeps each host's agents inside its own box, and a cross-host line places and wraps nothing", () => {
+        const graph = buildAtlasGraph(
+            [machine("local"), machine("lab")],
+            [
+                agent("Lead", "local"),
+                agent("Ann", "local", "id-Lead"),
+                agent("Bea", "lab"),
+                agent("Cal", "lab", "id-Bea"),
+                // Cal also reports to a lead on the other host (its seat's primary lead is Bea's id, so
+                // the cross-host line is made with a second graph edge below).
+            ]
+        );
+        graph.edges.push({ from: "local/Lead", to: "lab/Cal", kind: "lead" });
+        const laid = engineMachineLayout(
+            graph,
+            new Map([
+                ["local", result({ "local/Lead": { x: 12, y: 12 }, "local/Ann": { x: 12, y: 100 } }, { "local/Lead": 0, "local/Ann": 1 })],
+                ["lab", result({ "lab/Bea": { x: 12, y: 12 }, "lab/Cal": { x: 12, y: 100 } }, { "lab/Bea": 0, "lab/Cal": 1 })],
+            ]),
+            { w: 1200, h: 800 },
+            new Map()
+        );
+        expect(laid.nodes.size).toBe(4);
+        expect(laid.regions.map((r) => r.key)).toEqual(["local", "lab"]);
+        for (const box of laid.regions) {
+            for (const key of laid.nodes.keys()) {
+                if (!key.startsWith(`${box.key}/`)) continue;
+                const p = laid.nodes.get(key)!;
+                expect(p.x).toBeGreaterThanOrEqual(box.x);
+                expect(p.y).toBeGreaterThanOrEqual(box.y);
+                expect(p.x + NODE_W).toBeLessThanOrEqual(box.x + box.w);
+                expect(p.y + NODE_H).toBeLessThanOrEqual(box.y + box.h);
+            }
+        }
+        expect(laid.wrapped.has("lab/Cal")).toBe(false);
+    });
+});
+
+describe("engineTileHeight", () => {
+    it("is the tallest node's height, and never below the usual one", () => {
+        expect(engineTileHeight(new Map())).toBe(NODE_H);
+        expect(engineTileHeight(new Map([["a", 20]]))).toBe(NODE_H);
+        expect(engineTileHeight(new Map([["a", 90], ["b", 50]]))).toBe(90);
+    });
+});
