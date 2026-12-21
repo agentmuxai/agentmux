@@ -35,6 +35,8 @@ use std::time::{Duration, Instant};
 use agentmux_common::srv_stderr::{UpgradeRequest, UpgradeTarget};
 use tokio::sync::mpsc;
 
+use crate::upgrade_script::installer_script;
+
 /// A confirmed restart that hasn't happened within this long (the host
 /// never quit) no longer restarts into the new version on a later quit.
 pub const CONFIRMED_FOR: Duration = Duration::from_secs(5 * 60);
@@ -105,7 +107,8 @@ pub enum Staged {
     /// `sha256` is the release's digest, checked again as it runs. `version`
     /// is the release, for the "Updating to <version>" window that is on
     /// screen while the installer runs ([`crate::updating_window`]).
-    Installer { installer: PathBuf, sha256: String, own_dir: PathBuf, version: String },
+    /// `record_dir` is where a failed hand-off leaves its record for the next start (`agentmux_common::desktop_upgrade`).
+    Installer { installer: PathBuf, sha256: String, own_dir: PathBuf, version: String, record_dir: PathBuf },
     /// A macOS `.app`: replace it from the release's `.dmg` once this
     /// launcher has exited (`upgrade_macos`).
     MacDmg(crate::upgrade_macos::MacUpgrade),
@@ -210,7 +213,13 @@ pub fn staged(req: &UpgradeRequest, own_dir: &Path, data_dir: &Path, channel_dir
             if !is_sha256_hex(sha256) || file_sha256(installer).as_deref() != Some(sha256.as_str()) {
                 return Err(format!("{} isn't the AgentMux {} release; download it again", installer.display(), req.version));
             }
-            Ok(Staged::Installer { installer: installer.clone(), sha256: sha256.clone(), own_dir: own_dir.to_path_buf(), version: req.version.clone() })
+            Ok(Staged::Installer {
+                installer: installer.clone(),
+                sha256: sha256.clone(),
+                own_dir: own_dir.to_path_buf(),
+                version: req.version.clone(),
+                record_dir: agentmux_common::desktop_upgrade::record_dir(channel_dir),
+            })
         }
     }
 }
@@ -589,7 +598,7 @@ pub fn still_confirmed(at: Instant) -> bool {
 /// (no `$`, no `%VAR%`). Every character PowerShell takes as a single quote
 /// is written twice: `'` and the typographic ones (U+2018 to U+201B), which
 /// a user name can hold.
-fn ps_quote(path: &Path) -> String {
+pub(crate) fn ps_quote(path: &Path) -> String {
     let mut out = String::from("'");
     for c in path.display().to_string().chars() {
         if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
@@ -602,131 +611,20 @@ fn ps_quote(path: &Path) -> String {
 }
 
 /// Where a setup hand-off writes its structured result (`key=value` lines).
-fn handoff_result_path(handoff_dir: &Path) -> PathBuf {
+pub(crate) fn handoff_result_path(handoff_dir: &Path) -> PathBuf {
     handoff_dir.join("result.txt")
-}
-
-/// The hidden PowerShell that upgrades a `setup.exe` install: wait for this
-/// launcher (its pid) to exit so its files can be replaced, run the installer
-/// silently with `/LOG` under the updating folder, verify that the new
-/// `runtime/<version>/agentmux-<version>.exe`, `runtime/<version>/frontend/index.html`
-/// and the root launcher's version exist, write `result.txt`, then start AgentMux again.
-///
-/// The installer sits in the user's own data folder, which any process of
-/// theirs can write, and on an all-users install Windows runs it elevated.
-/// So the script opens it allowing others only to read, which blocks any
-/// write, rename or delete; hashes it through that handle; and runs it only
-/// if it is `sha256`, holding the handle until the installer exits. The file
-/// that runs is the file that was checked.
-///
-/// `result.txt` always records version, parent/script PIDs, hash/start/exit
-/// code, new-host/frontend/root-launcher checks, setup-log path and whether it
-/// started `new`, `old` or `none`. On a failed check it also writes
-/// `failed_marker` for the "Updating to <version>" window
-/// ([`crate::updating_window`]), shows a visible error, and starts the old app
-/// only if its own frontend (`runtime/<its version>/frontend/index.html`, or the
-/// flat `runtime/frontend/index.html` of an install from before the per-version
-/// layout) is still in place; it never starts a known-broken install silently.
-fn installer_script(
-    installer: &Path,
-    sha256: &str,
-    own_dir: &Path,
-    version: &str,
-    handoff_dir: &Path,
-    launcher_pid: u32,
-) -> String {
-    debug_assert!(is_sha256_hex(sha256));
-    debug_assert!(crate::updating_window::valid_version(version));
-    let installer_arg = ps_quote(installer);
-    let restart = ps_quote(&own_dir.join("agentmux.exe"));
-    // A setup install keeps each version in `runtime/<version>/`.
-    let version_dir = own_dir.join("runtime").join(version);
-    let new_host = ps_quote(&version_dir.join(format!("agentmux-{version}.exe")));
-    let frontend = ps_quote(&version_dir.join("frontend").join("index.html"));
-    // The app that is running now keeps its own folder (the per-version layout) or the flat `runtime/frontend` (an install from
-    // before it); either one being whole is what lets it start again after a failed install.
-    let old_frontend = ps_quote(&own_dir.join("runtime").join(env!("CARGO_PKG_VERSION")).join("frontend").join("index.html"));
-    let flat_frontend = ps_quote(&own_dir.join("runtime").join("frontend").join("index.html"));
-    let handoff = ps_quote(handoff_dir);
-    let marker = ps_quote(&crate::updating_window::failed_marker(handoff_dir));
-    let result = ps_quote(&handoff_result_path(handoff_dir));
-    let log_path = handoff_dir.join("setup.log");
-    let log_quote = ps_quote(&log_path);
-    let log_arg = ps_quote(Path::new(&format!("/LOG=\"{}\"", log_path.display())));
-    let version_quote = ps_quote(Path::new(version));
-    r#"try { Wait-Process -Id @PID@ -Timeout 120 -ErrorAction SilentlyContinue } catch { }
-try { New-Item -ItemType Directory -Force -Path @HANDOFF@ | Out-Null } catch { }
-$ok = $false; $hashOk = $false; $started = $false; $exitCode = -1; $f = $null;
-try {
-  $f = [System.IO.File]::Open(@INSTALLER@, 'Open', 'Read', 'Read');
-  $h = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($f)).Replace('-', '');
-  if ($h -eq '@SHA@') {
-    $hashOk = $true;
-    $p = Start-Process -FilePath @INSTALLER@ -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',@LOG_ARG@ -Wait -PassThru;
-    $started = $true;
-    $exitCode = $p.ExitCode;
-  }
-} catch { } finally { if ($f) { $f.Dispose() } }
-$newHostOk = Test-Path -LiteralPath @NEW_HOST@;
-$frontendOk = Test-Path -LiteralPath @FRONTEND@;
-$oldFrontendOk = (Test-Path -LiteralPath @OLD_FRONTEND@) -or (Test-Path -LiteralPath @FLAT_FRONTEND@);
-$rootVersion = '';
-# The version resource of the root launcher, not its `--version` output: the release launcher is a GUI program (no console), and
-# Windows PowerShell hands back nothing from such a program when its error stream is redirected (`2>$null`), so the check failed
-# on a good install. Reading the file starts nothing.
-try { $rootVersion = 'AgentMux ' + (Get-Item -LiteralPath @RESTART@).VersionInfo.FileVersion } catch { }
-$rootOk = ($rootVersion -eq 'AgentMux @VERSION@') -or ($rootVersion -eq 'AgentMux @VERSION@.0') -or $rootVersion.StartsWith('AgentMux @VERSION@ ');
-$ok = ($exitCode -eq 0 -and $newHostOk -and $frontendOk -and $rootOk);
-$starting = 'none';
-if ($ok) { $starting = 'new' } elseif ($oldFrontendOk) { $starting = 'old' }
-$resultText = "version=@VERSION@`nparent_pid=@PID@`nscript_pid=$PID`nhash_ok=$hashOk`nstarted=$started`nexit_code=$exitCode`nnew_host=$newHostOk`nfrontend=$frontendOk`nroot_launcher=$rootOk`nroot_launcher_version=$rootVersion`nsetup_log=" + @LOG_QUOTE@ + "`nstarting=$starting";
-$why = '';
-try { $m = Select-String -LiteralPath @LOG_QUOTE@ -Pattern 'AGENTMUX_RUNNING: (.*)$' -ErrorAction SilentlyContinue | Select-Object -Last 1; if ($m) { $why = [string]$m.Matches[0].Groups[1].Value } } catch { }
-if ($why) { $resultText = $resultText + "`nwhy=" + $why }
-try { Set-Content -LiteralPath @RESULT@ -Value $resultText -Force } catch { }
-if (-not $ok) {
-  try { Set-Content -LiteralPath @MARKER@ -Value $resultText -Force } catch { try { New-Item -ItemType File -Force -Path @MARKER@ | Out-Null } catch { } }
-  # Start the usable app before the blocking dialog below: unattended, nobody clicks OK, and the
-  # agents must not stay offline behind a modal error.
-  $oldStarted = $false;
-  if ($oldFrontendOk) { try { Start-Process -FilePath @RESTART@ -ErrorAction Stop; $oldStarted = $true } catch { } }
-  if ($env:AGENTMUX_UPGRADE_NO_DIALOG -ne '1') {
-    try {
-      Add-Type -AssemblyName System.Windows.Forms;
-      $body = "AgentMux update to " + @VERSION_QUOTE@ + " failed.`n`nExit code: $exitCode`nSetup log: " + @LOG_QUOTE@ + "`n`n" + $(if ($why) { $why + "`n`n" } else { '' }) + $(if ($oldStarted) { "The version you had has been started." } elseif ($oldFrontendOk) { "The version you had could not be started. Start AgentMux again or run the installer again." } else { "The installed files are incomplete, so AgentMux was not started. Run the installer again." });
-      [System.Windows.Forms.MessageBox]::Show($body, 'AgentMux update failed', 'OK', 'Error') | Out-Null
-    } catch { }
-  }
-}
-if ($ok) { Start-Process -FilePath @RESTART@ }
-"#
-    .replace("@PID@", &launcher_pid.to_string())
-    .replace("@HANDOFF@", &handoff)
-    .replace("@INSTALLER@", &installer_arg)
-    .replace("@SHA@", sha256)
-    .replace("@LOG_ARG@", &log_arg)
-    .replace("@NEW_HOST@", &new_host)
-    .replace("@FRONTEND@", &frontend)
-    .replace("@OLD_FRONTEND@", &old_frontend)
-    .replace("@FLAT_FRONTEND@", &flat_frontend)
-    .replace("@MARKER@", &marker)
-    .replace("@RESULT@", &result)
-    .replace("@LOG_QUOTE@", &log_quote)
-    .replace("@VERSION@", version)
-    .replace("@VERSION_QUOTE@", &version_quote)
-    .replace("@RESTART@", &restart)
 }
 
 /// `-EncodedCommand`'s form of `script` (base64 of UTF-16LE): the paths in
 /// it reach PowerShell as they are, through no shell's parsing.
-fn encoded_command(script: &str) -> String {
+pub(crate) fn encoded_command(script: &str) -> String {
     use base64::Engine;
     let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     base64::engine::general_purpose::STANDARD.encode(utf16)
 }
 
 /// Windows PowerShell by its full path, never whatever is first on `PATH`.
-fn powershell_exe() -> PathBuf {
+pub(crate) fn powershell_exe() -> PathBuf {
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     PathBuf::from(root).join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe")
 }
@@ -797,11 +695,11 @@ fn relaunch_with_env(staged: &Staged, inherited: impl IntoIterator<Item = (std::
         }
         // The swap runs after this launcher exits; it opens the new app itself.
         Staged::MacDmg(up) => crate::upgrade_macos::apply_command(up, std::process::id()),
-        Staged::Installer { installer, sha256, own_dir, version } => {
+        Staged::Installer { installer, sha256, own_dir, version, record_dir } => {
             let handoff_dir = crate::updating_window::dir();
             let mut c = std::process::Command::new(powershell_exe());
             c.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand"])
-                .arg(encoded_command(&installer_script(installer, sha256, own_dir, version, &handoff_dir, std::process::id())));
+                .arg(encoded_command(&installer_script(installer, sha256, own_dir, version, &handoff_dir, record_dir, std::process::id())));
             c
         }
         // Already running: the install helper's waiter, started when the user agreed, starts AgentMux.
@@ -1000,12 +898,14 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
         std::fs::create_dir_all(&updates).unwrap();
         let installer = updates.join("AgentMux-0.59.27-x64-setup.exe");
         std::fs::write(&installer, b"").unwrap();
-        let Staged::Installer { installer: got, sha256, own_dir, version } =
+        let Staged::Installer { installer: got, sha256, own_dir, version, record_dir } =
             staged(&setup_req("0.59.27", &installer), &own, &data, &data, "0.59.26").unwrap()
         else {
             panic!("expected the installer")
         };
         assert_eq!((got, sha256.as_str(), own_dir, version.as_str()), (installer.clone(), EMPTY_SHA256, own.clone(), "0.59.27"));
+        // The failure record goes to the channel's own `upgrade/` folder (`channel_dir` is `data` here), never the temp folder.
+        assert_eq!(record_dir, data.join("upgrade"));
 
         // Changed since srv checked it, or no proper digest to check against.
         std::fs::write(&installer, b"not the release").unwrap();
@@ -1048,250 +948,6 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
         assert!(err.contains("isn't a .deb, .rpm or Arch package install"), "{err}");
         // Not newer: refused before anything else.
         assert!(staged(&setup_req("0.59.27", &installer), root.path(), &data, &data, "0.59.27").is_err());
-    }
-
-    #[test]
-    fn the_installer_script_waits_for_the_launcher_verifies_the_install_and_reports_failure() {
-        let path = "C:/Users/A %TEMP% $x/AgentMux-0.59.27-x64-setup.exe";
-        let handoff = Path::new("C:/Users/A %TEMP%/agentmux-updating-1");
-        let own = Path::new("C:/Apps/O'Neil");
-        let script = installer_script(Path::new(path), EMPTY_SHA256, own, "0.59.27", handoff, 4242);
-        let marker_quote = ps_quote(&crate::updating_window::failed_marker(handoff));
-        let result_quote = ps_quote(&handoff_result_path(handoff));
-        let log_quote = ps_quote(&handoff.join("setup.log"));
-        let log_arg = ps_quote(Path::new(&format!("/LOG=\"{}\"", handoff.join("setup.log").display())));
-        let new_host = ps_quote(&own.join("runtime").join("0.59.27").join("agentmux-0.59.27.exe"));
-        let frontend = ps_quote(&own.join("runtime").join("0.59.27").join("frontend").join("index.html"));
-        let restart = ps_quote(&own.join("agentmux.exe"));
-        // Waits for the launcher PID, not a fixed sleep.
-        assert!(script.starts_with("try { Wait-Process -Id 4242 -Timeout 120"), "{script}");
-        assert!(!script.contains("Start-Sleep -Seconds 3"), "{script}");
-        // Opened so nothing else can change it, hashed through that handle,
-        // and run only on a match, with the setup log under the hand-off folder.
-        let open = script.find(&format!("[System.IO.File]::Open('{path}', 'Open', 'Read', 'Read')")).expect(&script);
-        let check = script.find(&format!("if ($h -eq '{EMPTY_SHA256}')")).expect(&script);
-        let run = script
-            .find(&format!("Start-Process -FilePath '{path}' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',{log_arg} -Wait"))
-            .expect(&script);
-        let release = script.find("$f.Dispose()").expect(&script);
-        assert!(open < check && check < run && run < release, "{script}");
-        // After the installer returns, verify new host + frontend + root launcher version,
-        // always write the result file, then the failure marker; on failure the usable app
-        // starts before the blocking dialog, and the success start stays last.
-        let new_host_check = script.find(&format!("$newHostOk = Test-Path -LiteralPath {new_host}")).expect(&script);
-        let frontend_check = script.find(&format!("$frontendOk = Test-Path -LiteralPath {frontend}")).expect(&script);
-        let root_check = script
-            .find(&format!("$rootVersion = 'AgentMux ' + (Get-Item -LiteralPath {restart}).VersionInfo.FileVersion"))
-            .expect(&script);
-        let root_ok = script
-            .find(&format!("$rootOk = ($rootVersion -eq 'AgentMux 0.59.27') -or ($rootVersion -eq 'AgentMux 0.59.27.0') -or $rootVersion.StartsWith('AgentMux 0.59.27 ')"))
-            .expect(&script);
-        let verify = script.find("$ok = ($exitCode -eq 0 -and $newHostOk -and $frontendOk -and $rootOk)").expect(&script);
-        // The old app is restarted on its own frontend (its version folder, or the flat one), never on the new version's.
-        let old_frontend_check = script.find("$oldFrontendOk = (Test-Path -LiteralPath").expect(&script);
-        assert!(frontend_check < old_frontend_check && old_frontend_check < verify, "{script}");
-        let result_write = script
-            .find(&format!("Set-Content -LiteralPath {result_quote} -Value $resultText -Force"))
-            .expect(&script);
-        let leave = script
-            .find(&format!("Set-Content -LiteralPath {marker_quote} -Value $resultText -Force"))
-            .expect(&script);
-        let old_started_init = script.find("$oldStarted = $false;").expect(&script);
-        let failure_start = script
-            .find(&format!("if ($oldFrontendOk) {{ try {{ Start-Process -FilePath {restart} -ErrorAction Stop; $oldStarted = $true }} catch {{ }} }}"))
-            .expect(&script);
-        let dialog = script.find("Add-Type -AssemblyName System.Windows.Forms").expect(&script);
-        let started_text = script.find("if ($oldStarted) { \"The version you had has been started.\" }").expect(&script);
-        let failed_text = script.find("The version you had could not be started.").expect(&script);
-        let incomplete_text = script.find("The installed files are incomplete, so AgentMux was not started.").expect(&script);
-        let final_start = script
-            .find(&format!("if ($ok) {{ Start-Process -FilePath {restart} }}"))
-            .expect(&script);
-        assert!(release < new_host_check && new_host_check < frontend_check, "{script}");
-        assert!(frontend_check < root_check && root_check < root_ok && root_ok < verify, "{script}");
-        assert!(verify < result_write && result_write < leave && leave < old_started_init && old_started_init < failure_start && failure_start < dialog, "{script}");
-        assert!(dialog < started_text && started_text < failed_text && failed_text < incomplete_text && incomplete_text < final_start, "{script}");
-        // The structured result records PIDs, checks, log path and start outcome.
-        for key in [
-            "version=0.59.27",
-            "parent_pid=4242",
-            "script_pid=$PID",
-            "hash_ok=$hashOk",
-            "started=$started",
-            "exit_code=$exitCode",
-            "new_host=$newHostOk",
-            "frontend=$frontendOk",
-            "root_launcher=$rootOk",
-            "root_launcher_version=$rootVersion",
-            "starting=$starting",
-        ] {
-            assert!(script.contains(key), "missing {key}: {script}");
-        }
-        assert!(script.contains(&format!("setup_log=\" + {log_quote}")), "{script}");
-        assert!(script.contains("AGENTMUX_UPGRADE_NO_DIALOG"), "{script}");
-        assert!(script.contains("'AgentMux update failed'"), "{script}");
-        // Typographic quotes close a PowerShell string too: doubled as well.
-        assert_eq!(ps_quote(Path::new("C:/Users/O\u{2019}Neil")), "'C:/Users/O\u{2019}\u{2019}Neil'");
-        assert_eq!(ps_quote(Path::new("a\u{2018}b\u{201A}c\u{201B}")), "'a\u{2018}\u{2018}b\u{201A}\u{201A}c\u{201B}\u{201B}'");
-        // The install keeps its own mode (UsePreviousPrivileges).
-        assert!(!script.contains("ALLUSERS") && !script.contains("CURRENTUSER"));
-    }
-
-    #[cfg(windows)]
-    fn run_handoff_script(script: &str) -> std::process::ExitStatus {
-        use agentmux_common::win32::NoWindow;
-        let mut cmd = std::process::Command::new(powershell_exe());
-        cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand"])
-            .arg(encoded_command(script))
-            .env("AGENTMUX_UPGRADE_NO_DIALOG", "1");
-        cmd.no_window();
-        cmd.status().expect("powershell runs the hand-off")
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_successful_install_handoff_verifies_the_root_launcher_and_starts_the_new_app() {
-        let root = tempfile::tempdir().unwrap();
-        let own = root.path().join("AgentMux");
-        // The app that runs now has the flat layout; the new version's files land in its own folder.
-        let old_frontend = own.join("runtime").join("frontend").join("index.html");
-        std::fs::create_dir_all(old_frontend.parent().unwrap()).unwrap();
-        std::fs::write(&old_frontend, "<html>old</html>").unwrap();
-        let version_dir = own.join("runtime").join("0.60.85");
-        let frontend = version_dir.join("frontend").join("index.html");
-        std::fs::create_dir_all(frontend.parent().unwrap()).unwrap();
-        // A stub root launcher shaped like the real one: a GUI program (no console) with a version resource. The real launcher's
-        // `--version` output cannot be captured by Windows PowerShell with `2>$null` (the failure of 0.60.88's upgrade), so the
-        // script reads the version resource; a console stub that printed its version hid that.
-        let compile = format!(
-            "Add-Type -TypeDefinition '[assembly: System.Reflection.AssemblyFileVersion(\"0.60.85\")] public class Stub {{ public static int Main(string[] args) {{ return 0; }} }}' -OutputAssembly {} -OutputType WindowsApplication",
-            ps_quote(&own.join("agentmux.exe"))
-        );
-        let compiled = run_handoff_script(&compile);
-        assert!(compiled.success(), "stub root launcher compile failed: {compiled}");
-        let args_file = root.path().join("installer-args.txt");
-        let installer = root.path().join("fake-ok-installer.cmd");
-        let body = format!(
-            "@echo off\r\necho %* > \"{}\"\r\necho new> \"{}\"\r\necho host> \"{}\"\r\nexit /b 0\r\n",
-            args_file.display(),
-            frontend.display(),
-            version_dir.join("agentmux-0.60.85.exe").display()
-        );
-        std::fs::write(&installer, body).unwrap();
-        let sha = file_sha256(&installer).unwrap();
-        let handoff = root.path().join("agentmux-updating-ok");
-        let script = installer_script(&installer, &sha, &own, "0.60.85", &handoff, u32::MAX);
-        let status = run_handoff_script(&script);
-        assert!(status.success(), "hand-off exited {status}");
-        let result = std::fs::read_to_string(handoff_result_path(&handoff)).expect("result written");
-        assert!(result.contains("hash_ok=True"), "{result}");
-        assert!(result.contains("started=True"), "{result}");
-        assert!(result.contains("exit_code=0"), "{result}");
-        assert!(result.contains("new_host=True"), "{result}");
-        assert!(result.contains("frontend=True"), "{result}");
-        assert!(result.contains("root_launcher=True"), "{result}");
-        assert!(result.contains("root_launcher_version=AgentMux 0.60.85"), "{result}");
-        assert!(result.contains("starting=new"), "{result}");
-        assert!(!crate::updating_window::failed_marker(&handoff).exists(), "no marker on success");
-        let args = std::fs::read_to_string(&args_file).expect("fake installer ran");
-        assert!(args.contains("/LOG="), "{args}");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_failed_install_handoff_writes_the_reason_and_does_not_start_a_broken_app() {
-        let root = tempfile::tempdir().unwrap();
-        let own = root.path().join("AgentMux");
-        let frontend = own.join("runtime").join("frontend").join("index.html");
-        std::fs::create_dir_all(frontend.parent().unwrap()).unwrap();
-        std::fs::write(&frontend, "<html>old</html>").unwrap();
-        let args_file = root.path().join("installer-args.txt");
-        let installer = root.path().join("fake-installer.cmd");
-        let body = format!(
-            "@echo off\r\necho %* > \"{}\"\r\ndel /q \"{}\"\r\nexit /b 7\r\n",
-            args_file.display(),
-            frontend.display()
-        );
-        std::fs::write(&installer, body).unwrap();
-        let sha = file_sha256(&installer).unwrap();
-        let handoff = root.path().join("agentmux-updating-test");
-        // A PID that cannot exist: Wait-Process returns at once.
-        let script = installer_script(&installer, &sha, &own, "0.60.85", &handoff, u32::MAX);
-        let status = run_handoff_script(&script);
-        assert!(status.success(), "hand-off exited {status}");
-        let result = std::fs::read_to_string(handoff_result_path(&handoff)).expect("result written");
-        assert!(result.contains("hash_ok=True"), "{result}");
-        assert!(result.contains("started=True"), "{result}");
-        assert!(result.contains("exit_code=7"), "{result}");
-        assert!(result.contains("new_host=False"), "{result}");
-        assert!(result.contains("frontend=False"), "{result}");
-        assert!(result.contains("root_launcher=False"), "{result}");
-        assert!(result.contains("starting=none"), "{result}");
-        assert!(result.contains("parent_pid=4294967295"), "{result}");
-        assert!(result.contains("setup.log"), "{result}");
-        let marker = std::fs::read_to_string(crate::updating_window::failed_marker(&handoff)).expect("failed marker written");
-        assert!(marker.contains("exit_code=7"), "{marker}");
-        assert!(marker.contains("setup.log"), "{marker}");
-        assert!(!frontend.exists(), "the fake installer deleted the frontend");
-        let args = std::fs::read_to_string(&args_file).expect("fake installer ran");
-        assert!(args.contains("/LOG="), "{args}");
-        assert!(args.contains("setup.log"), "{args}");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_setup_that_stops_for_a_running_agentmux_hands_its_reason_to_the_result() {
-        let root = tempfile::tempdir().unwrap();
-        // No frontend and no launcher file in the folder: the script has no old app to start again, so it ends without starting anything.
-        let own = root.path().join("AgentMux");
-        std::fs::create_dir_all(&own).unwrap();
-        let handoff = root.path().join("agentmux-updating-running");
-        let log = handoff.join("setup.log");
-        let installer = root.path().join("fake-running-installer.cmd");
-        // What setup's own check leaves in its log when another AgentMux still runs from the folder, then a non-zero exit.
-        let body = format!(
-            "@echo off\r\necho AGENTMUX_RUNNING: AgentMux is running from the folder: agentmux-0.60.85.exe (process 4242) > \"{}\"\r\nexit /b 5\r\n",
-            log.display()
-        );
-        std::fs::write(&installer, body).unwrap();
-        let sha = file_sha256(&installer).unwrap();
-        let script = installer_script(&installer, &sha, &own, "0.60.87", &handoff, u32::MAX);
-        let status = run_handoff_script(&script);
-        assert!(status.success(), "hand-off exited {status}");
-        let result = std::fs::read_to_string(handoff_result_path(&handoff)).expect("result written");
-        assert!(result.contains("exit_code=5"), "{result}");
-        assert!(result.contains("why=AgentMux is running from the folder: agentmux-0.60.85.exe (process 4242)"), "{result}");
-        assert!(result.contains("starting=none"), "{result}");
-        let marker = std::fs::read_to_string(crate::updating_window::failed_marker(&handoff)).expect("failed marker written");
-        assert!(marker.contains("why=AgentMux is running from the folder"), "{marker}");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_zero_exit_install_with_no_files_is_a_failed_handoff() {
-        let root = tempfile::tempdir().unwrap();
-        let own = root.path().join("AgentMux");
-        std::fs::create_dir_all(&own).unwrap();
-        let args_file = root.path().join("installer-args.txt");
-        let installer = root.path().join("fake-zero-installer.cmd");
-        let body = format!("@echo off\r\necho %* > \"{}\"\r\nexit /b 0\r\n", args_file.display());
-        std::fs::write(&installer, body).unwrap();
-        let sha = file_sha256(&installer).unwrap();
-        let handoff = root.path().join("agentmux-updating-zero");
-        let script = installer_script(&installer, &sha, &own, "0.60.85", &handoff, u32::MAX);
-        let status = run_handoff_script(&script);
-        assert!(status.success(), "hand-off exited {status}");
-        let result = std::fs::read_to_string(handoff_result_path(&handoff)).expect("result written");
-        assert!(result.contains("hash_ok=True"), "{result}");
-        assert!(result.contains("started=True"), "{result}");
-        assert!(result.contains("exit_code=0"), "{result}");
-        assert!(result.contains("new_host=False"), "{result}");
-        assert!(result.contains("frontend=False"), "{result}");
-        assert!(result.contains("root_launcher=False"), "{result}");
-        assert!(result.contains("starting=none"), "{result}");
-        assert!(crate::updating_window::failed_marker(&handoff).is_file(), "failure marker written");
-        let args = std::fs::read_to_string(&args_file).expect("fake installer ran");
-        assert!(args.contains("/LOG="), "{args}");
     }
 
     #[test]

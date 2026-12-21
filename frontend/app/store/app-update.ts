@@ -30,6 +30,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AppUpdateStatus } from "@/types/rpc/AppUpdateStatus";
 import type { DownloadStatus } from "@/types/rpc/DownloadStatus";
+import type { UpgradeNotice } from "@/types/rpc/UpgradeNotice";
 import type { WaitingOn } from "@/types/rpc/WaitingOn";
 
 export type { AppUpdateStatus } from "@/types/rpc/AppUpdateStatus";
@@ -496,7 +497,7 @@ export function stagedUrgency(s: AppUpdateStatus | null = appUpdate(), nowMs: nu
  * A click in the version panel, through the host: srv takes these only from
  * it, so an agent holding the instance key can't make them.
  */
-async function hostAction(action: "download" | "restart" | "cancel", now?: boolean): Promise<void> {
+async function hostAction(action: "download" | "restart" | "cancel" | "dismiss_notice", now?: boolean): Promise<void> {
     const relay = getApi()?.approvals?.appUpdate;
     if (typeof relay !== "function") throw new Error(t("storeUpdate.windowCant"));
     acceptAppUpdate(await relay(action, now));
@@ -526,6 +527,16 @@ export async function upgradeAndRestart(now: boolean): Promise<void> {
 /** Stop waiting to restart. */
 export async function cancelUpgrade(): Promise<void> {
     await hostAction("cancel");
+}
+
+/** Take away the notice of an upgrade that did not finish (and the record behind it, so it does not come back at the next start). */
+export async function dismissUpgradeNotice(): Promise<void> {
+    await hostAction("dismiss_notice");
+}
+
+/** The notice of an upgrade that did not finish, when there is one: shown until dismissed or an upgrade to that version or a newer one has worked. */
+export function upgradeNotice(s: AppUpdateStatus | null = appUpdate()): UpgradeNotice | null {
+    return s?.upgrade_notice ?? null;
 }
 
 /** Open the version panel, where the Maintenance section shows the release. */
