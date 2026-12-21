@@ -549,8 +549,8 @@ fn a_remote_callers_role_is_read_only_from_the_lan_entry_of_its_own_install() {
 }
 
 /// One rule decides every power: the primary lead has them, a further lead has the work and nothing else, a stranger nothing.
-#[test]
-fn a_further_lead_has_no_power_of_a_lead_over_the_seat_the_agent_or_its_mutes() {
+#[tokio::test]
+async fn a_further_lead_has_no_power_of_a_lead_over_the_seat_the_agent_or_its_mutes() {
     use crate::backend::agent_seat::{lead_relation, may_change_seat, LeadRelation, SeatCaller};
     let (state, _dir) = seated_state();
     let (boss, also, worker, stranger) = (agent(&state, "host", false), agent(&state, "host", false), agent(&state, "host", false), agent(&state, "host", false));
