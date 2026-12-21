@@ -31,6 +31,9 @@ import { t } from "@/app/i18n/i18n";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import type { DroneCardInfo } from "@/types/rpc/DroneCardInfo";
+import type { DroneTrigger } from "@/types/rpc/DroneTrigger";
+import { UNSAVED_TRIGGER_PREFIX } from "./drone-trigger-kind";
+import type { JobsActResult } from "@/types/rpc/JobsActResult";
 import type { PayloadSchemaResp } from "@/types/rpc/PayloadSchemaResp";
 import type { RunEvent } from "@/types/rpc/RunEvent";
 import { getMuxObjectAtom, makeORef } from "@/app/store/mos";
@@ -155,10 +158,16 @@ export class DroneViewModel {
     // it (`.graph.nodes`) stay fine-grained inside a tracking scope.
     draftAtom: Accessor<DroneDefinition> = () => this.draft;
 
+    // --- draft identity: bumped whenever the whole draft is replaced (open / new / save / reload),
+    // so view state tied to one draft (an open trigger editor) knows it must not outlive it.
+    private _draftGeneration = createSignal(0);
+    draftGenerationAtom: Accessor<number> = this._draftGeneration[0];
+
     /** Replace the entire draft (load / new / post-save normalize).
      *  Uses `reconcile` (keyed on node/edge `id`) so surviving DOM nodes
      *  and edges are diffed in place rather than torn down + rebuilt. */
     private setDraft(next: DroneDefinition): void {
+        this._draftGeneration[1]((n) => n + 1);
         this.setDraftStore(reconcile(next));
     }
 
@@ -579,9 +588,14 @@ export class DroneViewModel {
         // persists with the graph.
         this.setDraftStore("viewport", { ...this.viewportAtom() });
         const wf = this.draftAtom();
+        // A trigger that exists only in this draft goes to srv with no id; it assigns the real one.
+        const toSave =
+            wf.triggers?.some((t) => t.id.startsWith(UNSAVED_TRIGGER_PREFIX)) ?? false
+                ? { ...wf, triggers: wf.triggers!.map((t) => (t.id.startsWith(UNSAVED_TRIGGER_PREFIX) ? { ...t, id: "" } : t)) }
+                : wf;
         this.saving = true;
         try {
-            const saved = await RpcApi.UpsertDroneCommand(TabRpcClient, wf);
+            const saved = await RpcApi.UpsertDroneCommand(TabRpcClient, toSave);
             this.setDraft(saved);
             this._changed[1](null);
             await this.markBase(saved);
@@ -977,6 +991,81 @@ export class DroneViewModel {
         this.setDraftStore("name", name);
     }
 
+    // --- When to run: the drone's triggers, part of the draft like the graph. Editing them
+    // here only changes the draft; the builder's Save persists steps and triggers together
+    // (and the ids srv assigns to new triggers come back with the saved definition).
+    // Pause/resume/run-now are operational instead: jobs.act on the trigger id, no revision
+    // bump; after one lands, the trigger's recorded state is re-read into the draft so the
+    // tiles show it without losing unsaved builder edits.
+
+    /** The draft's triggers ("When to run"), as stored: empty for a drone that has none. */
+    triggersAtom: Accessor<DroneTrigger[]> = () => this.draftAtom().triggers ?? [];
+
+    /** Counts client-only ids minted for triggers srv has not been given yet. */
+    private _unsavedTriggerSeq = 0;
+
+    /**
+     * Add a trigger to the draft, or replace the one with its id. A trigger with no id yet gets a
+     * client-only one (see UNSAVED_TRIGGER_PREFIX) so several new triggers stay distinct tiles
+     * until the save that hands them to srv; srv assigns the real ids then.
+     */
+    upsertTrigger(trigger: DroneTrigger): void {
+        const next = trigger.id ? trigger : { ...trigger, id: `${UNSAVED_TRIGGER_PREFIX}${++this._unsavedTriggerSeq}` };
+        this.setDraftStore(
+            produce((d) => {
+                const list = (d.triggers ??= []);
+                const i = list.findIndex((t) => t.id === next.id);
+                if (i >= 0) list[i] = next;
+                else list.push(next);
+            })
+        );
+    }
+
+    /** Remove a trigger from the draft (the removal is saved with the drone). */
+    removeTrigger(id: string): void {
+        this.setDraftStore(
+            produce((d) => {
+                d.triggers = (d.triggers ?? []).filter((t) => t.id !== id);
+            })
+        );
+    }
+
+    /**
+     * Pause, resume or run one trigger now, through jobs.act (job_id = trigger id). On a
+     * pause/resume the recorded state is re-read into the draft's matching trigger; run-now
+     * only reports its outcome.
+     */
+    async actOnTrigger(id: string, action: "pause" | "resume" | "run_now"): Promise<JobsActResult> {
+        const result = await RpcApi.JobsActCommand(TabRpcClient, { action, job_id: id });
+        if (result.ok && action !== "run_now") await this.refreshTriggerState(id);
+        return result;
+    }
+
+    /** Re-read the saved drone and copy each trigger's operational state (enabled, paused reason) into the draft by id. */
+    private async refreshTriggerState(onlyId?: string): Promise<void> {
+        const droneId = this.draftAtom().id;
+        if (!droneId) return;
+        try {
+            const fresh = await RpcApi.GetDroneCommand(TabRpcClient, { id: droneId });
+            const byId = new Map((fresh.triggers ?? []).map((t) => [t.id, t]));
+            this.setDraftStore(
+                produce((d) => {
+                    for (const t of d.triggers ?? []) {
+                        if (onlyId && t.id !== onlyId) continue;
+                        const saved = byId.get(t.id);
+                        if (saved) {
+                            t.enabled = saved.enabled;
+                            t.paused_reason = saved.paused_reason;
+                        }
+                    }
+                })
+            );
+            void this.refreshPayloadSchema(droneId);
+        } catch {
+            // The tiles re-read on the next open; a failed re-read must not lose the edit in hand.
+        }
+    }
+
     /** Validation surface read by the NodeTypeBar before enabling Run. */
     validate(): { ok: boolean; errors: string[] } {
         const errors: string[] = [];
@@ -1038,14 +1127,22 @@ function inOrder(v: unknown): unknown {
 }
 
 /**
- * What the person edits in a drone: its name, description, and each node's id, position, type and data and each edge's ends. The
- * viewport is not an edit, and neither is what the canvas keeps on a node for itself (selection, measured size) or the order srv
- * and the pane write a node's keys in: an untouched pane must compare equal to what it loaded.
+ * What the person edits in a drone: its name, description, each node's id, position, type and data, each edge's ends, and
+ * its triggers. The viewport is not an edit, and neither is what the canvas keeps on a node for itself (selection, measured
+ * size) or the order srv and the pane write a node's keys in: an untouched pane must compare equal to what it loaded.
  */
 export function droneContent(d: DroneDefinition): string {
     const nodes = (d.graph?.nodes ?? []).map((n) => ({ id: n.id, position: { x: n.position?.x ?? 0, y: n.position?.y ?? 0 }, type: n.type ?? "", data: n.data }));
     const edges = (d.graph?.edges ?? []).map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle ?? "", targetHandle: e.targetHandle ?? "" }));
-    return JSON.stringify(inOrder([d.name ?? "", d.description ?? "", nodes, edges]));
+    // Triggers are edited like the graph, so a trigger-only edit is a change. A pause landing in the draft is srv's
+    // operational state, not an edit, and a not-yet-saved trigger carries a client-only id the stored copy cannot match.
+    const triggers = (d.triggers ?? []).map((trigger) => ({
+        ...trigger,
+        id: trigger.id.startsWith(UNSAVED_TRIGGER_PREFIX) ? "" : trigger.id,
+        enabled: undefined,
+        paused_reason: undefined,
+    }));
+    return JSON.stringify(inOrder([d.name ?? "", d.description ?? "", nodes, edges, triggers]));
 }
 
 /** Who saved: an agent's name, or a plain word for a person's other window. */

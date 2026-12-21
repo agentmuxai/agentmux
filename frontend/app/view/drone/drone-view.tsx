@@ -26,7 +26,7 @@ export { nodeCopyEntries, runCopyEntries, TILE_H, TILE_W } from "./drone-canvas-
 import { DroneChangedNotice } from "./drone-changed-notice";
 import { DroneLanding } from "./drone-landing";
 import { DroneTemplatePicker } from "./drone-template-picker";
-import { TriggerCard } from "./drone-trigger-card";
+import { WhenToRunCard } from "./drone-trigger-card";
 import { DroneApprovals } from "./drone-approval-cards";
 import { ApprovalFields } from "./drone-approval-fields";
 import type { BlockKind, FlowEdge, FlowNode } from "./drone-types";
@@ -85,7 +85,7 @@ export const DroneView = (props: { model: DroneViewModel }): JSX.Element => {
                                 <Show when={templatesOpen()}>
                                     <DroneTemplatePicker model={m} onClose={() => setTemplatesOpen(false)} />
                                 </Show>
-                                <TriggerCard model={m} />
+                                <WhenToRunCard model={m} />
                                 <DroneApprovals droneId={() => m.draftAtom().id} />
                                 <div class="drone-stage-body">
                                     <Canvas model={m} />
