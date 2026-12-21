@@ -219,7 +219,21 @@ $kanban-narrow: 760px;
     // Extra-large section labels, so where one section ends and the next begins reads at a glance
     // while scrolling. Qualified by the board for the same reason as the rules above: the base
     // label and count rules come later in this file.
+    // The narrow head wraps as before; the wide head's one-line rules are undone here.
+    .kanban-board .kanban-column__head {
+        flex-wrap: wrap;
+    }
+
+    .kanban-board .kanban-column__count {
+        flex: 0 1 auto;
+        min-width: 0;
+    }
+
     .kanban-board .kanban-column__label {
+        overflow: visible;
+        text-overflow: clip;
+        flex: 0 1 auto;
+        min-width: auto;
         // The size is a setting (Kanban in Settings; kanban-board.tsx sets the variable on the board).
         // In a 168px pane at 200% the column is 84px and an 18px "Research" was 6px past it.
         // Cap the heading to the column so that word stays whole and inside; a wider pane keeps the setting.
@@ -322,11 +336,28 @@ $kanban-narrow: 760px;
 
 .kanban-column__head {
     @include color-section.head;
+    // The wide head is one line: the name truncates with an ellipsis before the count, the sort button
+    // and the collapse chevron (which never shrink or wrap). The narrow list wraps again (container query).
+    flex-wrap: nowrap;
 }
 
 // The stage's dot is beside its name.
 .kanban-column__label {
     @include color-section.label(var(--kanban-stage, var(--border-color)));
+    // Wide heads: one line, ellipsis before the controls (D11). The narrow list restores wrapping below.
+    display: block;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    // In a block label the dot is an inline-block box, so its mixin width and height apply.
+    &::before {
+        display: inline-block;
+        margin-right: var(--space-1);
+        vertical-align: middle;
+    }
 }
 
 .kanban-column__head--foldable {
@@ -341,9 +372,48 @@ $kanban-narrow: 760px;
     align-self: flex-start;
 }
 
-// The header's collapse control sits beside the count and shrinks to its icon.
-.kanban-column__collapse {
+// The head's count, sort button and collapse chevron keep their width and never wrap; the name gives up
+// the room first (wide heads truncate it with an ellipsis). The controls sit at the end of the head.
+.kanban-column__count {
     margin-left: auto;
+    flex: none;
+}
+
+.kanban-column__collapse {
+    flex: none;
+}
+
+.kanban-column__sort-slot,
+.kanban-column__sort-wrap {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+}
+
+.kanban-column__sort,
+.kanban-column__collapse {
+    width: 24px;
+    height: 24px;
+    min-height: 24px;
+}
+
+// A sort is on: the small arrow shows the direction (up: ascending, down: descending); colour and the
+// label carry it in words too.
+.kanban-column__sort-dir {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    font-size: 0.55em;
+    line-height: 1;
+    color: var(--accent-color);
+    pointer-events: none;
+}
+
+.kanban-sort__arrow {
+    flex-shrink: 0;
+    margin-left: var(--space-2);
+    font-size: 0.8em;
+    color: var(--accent-color);
 }
 
 // A collapsed column: a strip that is one button. Its name and stats run down it, top to bottom.
