@@ -866,6 +866,10 @@ declare global {
         "drone:open"?: string | null;
         /** One-shot run (or old job/trigger id) to open in the Drone pane's Runs view, set by a runs link and cleared once selected. */
         "drone:job"?: string | null;
+        /** The Factory pane's board, by slug; the board's default when absent. Read by the Factory pane. */
+        "factory:board"?: string | null;
+        /** One-shot: open the Factory pane at its template picker ("New factory" in the widget bar's menu), cleared once shown. */
+        "factory:new"?: string | null;
         /** A Kanban task to open in the drawer, set by a link from elsewhere (a Swarm row's task chip) and cleared once opened. Read by the Kanban pane. */
         "kanban:open"?: string | null;
         /** The Kanban pane shows one lane per repository. */

@@ -165,7 +165,7 @@ describe("publisherNote", () => {
 describe("reporterNote", () => {
     it("a new reporter: approving pins its key and accepts its reports", () => {
         expect(reporterNote(pin("new"))).toEqual({
-            text: "New to you. Approving pins its key K7Q2-MZ4D-PX3A-9TWE and accepts the signed run reports it sends for this job at once.",
+            text: "New to you. Approving pins its key K7Q2-MZ4D-PX3A-9TWE and accepts the signed run reports it sends for this template at once.",
             tone: "warn",
             block: false,
         });
@@ -605,7 +605,7 @@ describe("the footnote", () => {
         show(job());
         expect(
             screen.getByText(
-                "Approving runs nothing. It lets you make jobs from exactly this version; a changed version asks again."
+                "Approving runs nothing. It lets you make templates from exactly this version; a changed version asks again."
             )
         ).toBeInTheDocument();
         expect(screen.queryByText(/Approving starts nothing/)).toBeNull();
@@ -615,7 +615,7 @@ describe("the footnote", () => {
         show(cloud());
         expect(
             screen.getByText(
-                /Approving starts nothing: AgentMux holds no cloud credentials\. It pins the reporter's\s+key and lets this job's signed run reports into the Jobs ledger; a changed version asks\s+again\./
+                /Approving starts nothing: AgentMux holds no cloud credentials\. It pins the reporter's\s+key and lets this template's signed run reports into the Runs ledger; a changed version asks\s+again\./
             )
         ).toBeInTheDocument();
         expect(screen.queryByText(/Approving runs nothing/)).toBeNull();

@@ -489,7 +489,7 @@ export interface KanbanFactoryGraph {
         id: string;
         after: string;
         tracked: boolean;
-        /** The gate's own name, for a gate the app has no words for. */
+        /** The gate's own name, for a gate the app has no words for; a stored factory also carries who/needs/resets_on. */
         label?: string;
         /** Who may mark it: the app computes it, any agent, or it needs a person's own quoted words. */
         who?: "computed" | "agent" | "person";

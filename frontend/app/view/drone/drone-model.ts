@@ -329,6 +329,11 @@ export class DroneViewModel {
     private _activeRunId = createSignal<string | null>(null);
     activeRunIdAtom: Accessor<string | null> = this._activeRunId[0];
 
+    /** Mark a run as the open one (from the Runs section), so the builder's run panel shows it active. */
+    selectActiveRun = (runId: string | null): void => {
+        this._activeRunId[1](runId);
+    };
+
     private _blockResults = createSignal<Record<string, AgentBlockResult>>({});
     blockResultsAtom: Accessor<Record<string, AgentBlockResult>> = this._blockResults[0];
 
