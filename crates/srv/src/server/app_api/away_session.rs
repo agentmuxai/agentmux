@@ -30,7 +30,7 @@ use tokio::time::timeout;
 
 use super::away::{admit, renew, verified, view_allowed, who_i_am};
 use crate::backend::viewer::away::AwayView;
-use crate::backend::viewer::away_grant::pinned_grant_keys;
+use crate::backend::viewer::away_grant::{pinned_grant_keys, AwayGrant};
 use crate::backend::viewer::away_proof::{device_key_from_jwk, new_nonce, proof_message, thumbprints_match};
 use crate::server::http_viewer::{agent_hidden, feed_stream, provider_of, AgentProbe, FeedSource, FeedTiming};
 use crate::server::AppState;
@@ -132,6 +132,14 @@ async fn refuse(link: &AwayLink, why: &str, wait: Duration) {
     say(link, Out::End { reason: "refused" }, wait).await;
 }
 
+/// The view for a browser that proved its key: the agent it asked for (not hidden from paired devices) and the gate. The `Err` is for
+/// this computer's log only.
+fn open_view(state: &AppState, grant: &AwayGrant, agent: &str) -> Result<(AwayView, String, String), String> {
+    let found = state.reactive_handler.get_agent(agent).filter(|f| !agent_hidden(state, &f.block_id)).ok_or("no such agent")?;
+    let view = admit(state, grant, &found.agent_id).map_err(|why| format!("{why:?}"))?;
+    Ok((view, found.agent_id.clone(), found.block_id.clone()))
+}
+
 /// Serve one browser until it ends, however it ends.
 pub(crate) async fn run_session(state: &AppState, mut link: AwayLink, held: &Held, timing: SessionTiming) {
     // 1. hello
@@ -165,16 +173,9 @@ pub(crate) async fn run_session(state: &AppState, mut link: AwayLink, held: &Hel
         return refuse(&link, "proof", timing.send).await;
     }
     // Only now is the agent looked up: a hello without the key learns nothing about which agents exist or are hidden.
-    let Some(found) = state.reactive_handler.get_agent(&agent) else {
-        return refuse(&link, "no such agent", timing.send).await;
-    };
-    if agent_hidden(state, &found.block_id) {
-        return refuse(&link, "no such agent", timing.send).await;
-    }
-    let (agent_id, block_id) = (found.agent_id.clone(), found.block_id.clone());
-    let mut view = match admit(state, &grant, &agent_id) {
-        Ok(view) => view,
-        Err(why) => return refuse(&link, &format!("{why:?}"), timing.send).await,
+    let (mut view, agent_id, block_id) = match open_view(state, &grant, &agent) {
+        Ok(opened) => opened,
+        Err(why) => return refuse(&link, &why, timing.send).await,
     };
 
     // 4. ready, then the feed
