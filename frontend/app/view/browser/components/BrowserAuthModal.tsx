@@ -66,8 +66,8 @@ export const BrowserAuthModalPanel = (props: BrowserAuthModalPanelProps): JSX.El
                     {props.isProxy ? t("browserAuth.proxyTitle") : t("browserAuth.title")}
                 </h2>
                 <p class="modal-panel-description">
-                    <strong>{props.origin || t("browserAuth.thisSite")}</strong>
-                    {props.realm ? <> {t("browserAuth.says")} <em>{props.realm}</em></> : null}
+                    <strong class="browser-auth-modal-address">{props.origin || t("browserAuth.thisSite")}</strong>
+                    {props.realm ? <> {t("browserAuth.says")} <em class="browser-auth-modal-realm">{props.realm}</em></> : null}
                 </p>
             </header>
             <div class="modal-panel-body browser-auth-modal-body">

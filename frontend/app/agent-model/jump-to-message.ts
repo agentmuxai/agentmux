@@ -33,19 +33,22 @@ export function initialJumpState(): JumpState {
 }
 
 /**
- * Keep the cursor in step with the loaded document. A newer person message resets it; so does a
- * target that has rolled out of the loaded slice (or disappeared with the history).
+ * Keep the cursor in step with the loaded document. The cursor is the marked message (the yellow
+ * border). With no mark yet, a newer person message, or a target that has rolled out of the loaded
+ * slice, the mark is the newest person message. An empty list clears it.
  */
 export function syncJumpState(state: JumpState, messages: readonly { id: string }[]): JumpState {
     const newest = messages.length > 0 ? messages[messages.length - 1].id : null;
-    if (newest !== state.newest) return { cursor: null, newest };
-    if (state.cursor !== null && !messages.some((m) => m.id === state.cursor)) return { cursor: null, newest };
+    if (newest === null) return { cursor: null, newest: null };
+    const held = state.cursor !== null && messages.some((m) => m.id === state.cursor);
+    if (newest !== state.newest || !held) return { cursor: newest, newest };
     return state;
 }
 
 /**
- * One Up/previous or Down/next press. Up from no target goes to the newest message; Up at the
- * oldest stays; Down from no target or from the newest goes to the bottom and clears the cursor.
+ * One Up/previous or Down/next press. The newest message starts marked, so Up steps to the one
+ * before it (Up never re-selects the message already marked). Up at the oldest stays. Down from
+ * the newest goes to the bottom and clears the cursor; the caller puts the mark back on the newest.
  * With no person message both directions are a no-op.
  */
 export function stepJump(
@@ -55,13 +58,9 @@ export function stepJump(
 ): { state: JumpState; target: string | null; bottom: boolean } {
     const synced = syncJumpState(state, messages);
     if (messages.length === 0) return { state: synced, target: null, bottom: false };
-    const index = synced.cursor === null ? -1 : messages.findIndex((m) => m.id === synced.cursor);
+    const index = messages.findIndex((m) => m.id === synced.cursor);
     if (direction === "previous") {
-        if (index < 0) {
-            const id = messages[messages.length - 1].id;
-            return { state: { ...synced, cursor: id }, target: id, bottom: false };
-        }
-        if (index === 0) return { state: synced, target: null, bottom: false };
+        if (index <= 0) return { state: synced, target: null, bottom: false };
         const id = messages[index - 1].id;
         return { state: { ...synced, cursor: id }, target: id, bottom: false };
     }

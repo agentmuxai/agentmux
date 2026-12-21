@@ -27,6 +27,7 @@ mod data_home;
 pub mod disk_space;
 pub mod mcp_config_path;
 pub mod github_broker_shim;
+pub mod desktop_upgrade;
 pub mod headless_upgrade;
 pub mod credential_prompt;
 pub mod errors;

@@ -86,6 +86,8 @@ enum Ended {
     AgentGone,
     /// The person switched attaches off in Settings (for everyone, or for this agent).
     Switched,
+    /// The page got slower while a profile ran (`debug_attach_profile.rs`): the profile was stopped and the attach ended.
+    Regression,
 }
 
 impl Ended {
@@ -96,6 +98,7 @@ impl Ended {
             Ended::Stopped => "stopped by the person",
             Ended::AgentGone => "the agent's pane closed or the agent stopped",
             Ended::Switched => "attaches were switched off in Settings",
+            Ended::Regression => "the page slowed while it was profiled",
         }
     }
 }
@@ -267,6 +270,8 @@ fn audit(state: &AppState, l: &Lease, ended: Option<Ended>) {
     };
     tracing::info!(agent = %l.slug, attach_id = %l.id, "[debug-attach] {note}");
     state.reactive_handler.log_fleet_action_audit(Some(&l.slug), &l.slug, &block_id, AUDIT_ACTION, true, None, &request_id, Some(&note));
+    // Every attach that begins or ends is audited here, so this is the one place the chip is told the set changed.
+    state.broker.publish_event::<crate::backend::mps_events::DebugAttachChanged>(&(), vec![], 0);
 }
 
 /// Ends and audits what is over (the cap), and what the agent no longer holds a pane for.
@@ -349,6 +354,8 @@ pub(crate) async fn handle_debug(State(state): State<AppState>, caller: Option<a
 
 #[path = "debug_attach_profile.rs"]
 mod profile;
+#[path = "debug_attach_raw.rs"]
+mod raw;
 #[path = "debug_attach_state.rs"]
 mod state_sizes;
 

@@ -102,3 +102,11 @@ fn the_checkers_counts_are_the_operations_it_agreed_refused_and_left_unchecked()
     let v: Value = serde_json::from_str(&s.dream_runs_of("d1").unwrap()[0].verdict).unwrap();
     assert_eq!((v["agreed"].as_u64(), v["refused"].as_u64(), v["unchecked"].as_u64()), (Some(2), Some(0), Some(0)));
 }
+
+#[test]
+fn a_harness_runner_of_a_group_is_recorded_by_name_and_a_harness_the_table_does_not_know_as_other() {
+    let known = harness_runner(&extra(&[]), role::PROPOSER, "muse-own", "muse", "m", credential::OWN);
+    assert_eq!((known.kind, known.harness, known.credential_kind, known.privacy_level, known.maker.as_str()), ("harness", "muse", "own", "limited", "meta"));
+    let unknown = harness_runner(&extra(&[]), role::PROPOSER, "x", "../x", "m", credential::ACCOUNT);
+    assert_eq!((unknown.harness, unknown.maker.as_str()), ("other", ""), "an unknown harness is never written to the record as given");
+}

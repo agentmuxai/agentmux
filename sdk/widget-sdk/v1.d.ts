@@ -41,7 +41,7 @@ export type Visibility = "active" | "dormant" | "windowHidden";
  *  `history`) opens that pane. */
 export interface PaneSections {
     swarm: "supervisor" | "broadcast";
-    drone: "jobs" | "drones";
+    drone: "drones" | "runs";
     vault: "personal" | "cards" | "api-keys" | "logins" | "notes" | "kept" | "activity";
     connectors: "accounts" | "mcp" | "remotes" | "assistants";
     audit: "events" | "conversations" | "typed" | "storage";

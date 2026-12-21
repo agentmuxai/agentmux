@@ -9,7 +9,7 @@ import { usePersonMessageJump } from "./usePersonMessageJump";
 const msg = (id: string) => ({ id, type: "user_message", message: id, timestamp: 1 }) as any;
 
 describe("usePersonMessageJump", () => {
-    it("registers the pane's controls, walks messages top/bottom, and resets on new messages and follow", () => {
+    it("marks the newest, and every Up moves to an earlier message that is not already marked", () => {
         const [nodes, setNodes] = createSignal<any[]>([msg("a"), msg("b"), msg("c")]);
         const [following, setFollowing] = createSignal(true);
         const jumpToTop = vi.fn();
@@ -21,34 +21,51 @@ describe("usePersonMessageJump", () => {
         });
         expect(messageJumpControlsFor("blk")).toBe(controls);
         expect(controls!.canJump()).toBe(true);
+        expect(controls!.markedId()).toBe("c");
+        expect(controls!.atOldest()).toBe(false);
 
-        controls!.previous();
-        expect(jumpToTop).toHaveBeenLastCalledWith("c");
+        // Already on screen: the first click does not re-target the newest message.
         controls!.previous();
         expect(jumpToTop).toHaveBeenLastCalledWith("b");
+        // A second click in the same turn steps again, including when the row is not drawn yet.
+        controls!.previous();
+        expect(jumpToTop).toHaveBeenLastCalledWith("a");
+        expect(controls!.atOldest()).toBe(true);
+        jumpToTop.mockClear();
+        controls!.previous();
+        expect(jumpToTop).not.toHaveBeenCalled();
 
-        // A new person message resets the cursor: Down from no target goes to the bottom.
+        controls!.next();
+        expect(jumpToTop).toHaveBeenLastCalledWith("b");
+
+        // A newer person message during the jump takes the mark, and the scroll follows it.
         setNodes([msg("a"), msg("b"), msg("c"), msg("d")]);
+        expect(controls!.markedId()).toBe("d");
+        expect(jumpToTop).toHaveBeenLastCalledWith("d");
         controls!.next();
         expect(jumpToBottom).toHaveBeenCalledWith("message-next");
+        expect(controls!.markedId()).toBe("d");
 
-        // Detach via an Up jump, then re-engaging follow resets the cursor so Up starts at the newest again.
-        controls!.previous();
-        expect(jumpToTop).toHaveBeenLastCalledWith("d");
-        setFollowing(false);
-        setFollowing(true);
-        controls!.previous();
-        expect(jumpToTop).toHaveBeenLastCalledWith("d");
-
-        // A target that rolls out of the loaded slice resets too.
+        // Re-engaging follow puts the mark back on the newest, so the next Up leaves it.
         controls!.previous();
         expect(jumpToTop).toHaveBeenLastCalledWith("c");
-        setNodes([msg("d")]);
+        setFollowing(false);
+        setFollowing(true);
+        expect(controls!.markedId()).toBe("d");
         controls!.previous();
-        expect(jumpToTop).toHaveBeenLastCalledWith("d");
+        expect(jumpToTop).toHaveBeenLastCalledWith("c");
+
+        // A target that rolls out of the loaded slice marks what remains, then Up leaves it.
+        setNodes([msg("d")]);
+        expect(controls!.markedId()).toBe("d");
+        expect(controls!.atOldest()).toBe(true);
+        jumpToTop.mockClear();
+        controls!.previous();
+        expect(jumpToTop).not.toHaveBeenCalled();
 
         setNodes([]);
         expect(controls!.canJump()).toBe(false);
+        expect(controls!.markedId()).toBeNull();
         jumpToTop.mockClear();
         jumpToBottom.mockClear();
         controls!.previous();

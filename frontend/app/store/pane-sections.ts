@@ -82,6 +82,7 @@ export function sectionOf<Id extends string>(
  *  Vault (`vault/cards`) keeps its own `vault:section`, which the Vault pane reads under the same key. */
 const MOVED_SECTIONS: readonly { from: { view: string; section: string }; to: { view: string; section?: string } }[] = [
     { from: { view: "warden", section: "jobs" }, to: { view: "drone" } },
+    { from: { view: "drone", section: "jobs" }, to: { view: "drone", section: "drones" } },
     { from: { view: "warden", section: "kanban" }, to: { view: "kanban" } },
     { from: { view: "swarm", section: "kanban" }, to: { view: "kanban" } },
     { from: { view: "warden", section: "vault" }, to: { view: "vault" } },
@@ -141,9 +142,11 @@ export function movedMeta(meta: Record<string, unknown> | undefined): Record<str
     }
     const to = movedSection(view, section);
     if (view === "warden" && (!to || to.view === "drone")) {
-        // Warden (and its Jobs section, or a section it no longer knows) is the Drone pane on Jobs.
+        // Warden (and its Jobs section, or a section it no longer knows) is the Drone pane on its default, Drones.
         const { [sectionKeyOf(view)]: _old, ...rest } = meta;
-        return { ...rest, view: "drone", [sectionKeyOf("drone")]: rest[sectionKeyOf("drone")] ?? "jobs" };
+        const existing = rest[sectionKeyOf("drone")];
+        const section = typeof existing === "string" ? (existing === "jobs" ? "drones" : existing) : "drones";
+        return { ...rest, view: "drone", [sectionKeyOf("drone")]: section };
     }
     if (!view || !to) return meta;
     const { [sectionKeyOf(view)]: _old, ...rest } = meta;

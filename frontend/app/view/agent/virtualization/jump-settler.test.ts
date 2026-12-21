@@ -167,6 +167,52 @@ describe("createJumpSettler with a top alignment", () => {
         flush();
         dispose();
     });
+
+    it("follows a row that is not drawn yet when later output moves its estimate", () => {
+        const scroller = document.createElement("div");
+        document.body.append(scroller);
+        Object.defineProperty(scroller, "clientHeight", { value: 400, configurable: true });
+        Object.defineProperty(scroller, "scrollHeight", { value: 4000, configurable: true });
+        let top = 0;
+        Object.defineProperty(scroller, "scrollTop", {
+            get: () => top,
+            set: (v: number) => {
+                top = Math.max(0, Math.min(v, 4000 - 400));
+            },
+            configurable: true,
+        });
+        cleanupDom = () => scroller.remove();
+        let start = 640;
+        let dispose = (): void => {};
+        createRoot((d) => {
+            dispose = d;
+            const s = {
+                scrollRef: scroller,
+                partition: () => ({ splitIndex: 2 }),
+                input: { windowOpen: () => false, pointerHeld: () => false },
+                settleNode: null as never,
+            };
+            const settler = createJumpSettler(
+                {
+                    viewState: { indexOf: () => 0 },
+                    layoutView: () =>
+                        ({
+                            rows: [{ nodeId: "r", start, height: 120 }],
+                            window: { startIndex: 0, endIndex: 0 },
+                        }) as unknown as LayoutView,
+                    zoomFactor: () => 1,
+                },
+                s
+            );
+            settler.start("r", undefined, "top");
+            expect(top).toBe(640);
+            expect(scroller.querySelector("[data-node-id]")).toBeNull();
+            start = 1100;
+        });
+        flush();
+        expect(top).toBe(1100);
+        dispose();
+    });
 });
 
 describe("createJumpSettler with an occurrence", () => {

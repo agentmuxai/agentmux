@@ -707,6 +707,48 @@ describe("AgentComposerStrip — the View eye (SPEC_AGENT_PANE_VERBOSITY_MODES_2
     });
 });
 
+describe("AgentComposerStrip — jump to the last message", () => {
+    it("sits in the strip and runs the same action, and is absent when there is nothing to jump to", async () => {
+        const onJumpPrevious = vi.fn();
+        const shown = render(() => (
+            <AgentComposerStrip {...baseProps} onOpenView={() => {}} showJumpPrevious={() => true} onJumpPrevious={onJumpPrevious} />
+        ));
+        const jump = shown.container.querySelector("button.agent-jump-last-message")!;
+        const eye = shown.container.querySelector("[data-agent-view-chip]")!;
+        expect(jump).not.toBeNull();
+        expect(jump.getAttribute("aria-label")).toBe("Jump to your last message");
+        expect(jump.compareDocumentPosition(eye) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        await userEvent.click(jump);
+        expect(onJumpPrevious).toHaveBeenCalledTimes(1);
+        shown.unmount();
+
+        const hidden = render(() => (
+            <AgentComposerStrip {...baseProps} onOpenView={() => {}} showJumpPrevious={() => false} onJumpPrevious={onJumpPrevious} />
+        ));
+        expect(hidden.container.querySelector("button.agent-jump-last-message")).toBeNull();
+        expect(hidden.container.querySelector("[data-agent-view-chip]")).not.toBeNull();
+    });
+
+    it("stays, disabled, when the marked message is already the oldest", () => {
+        const onJumpPrevious = vi.fn();
+        const shown = render(() => (
+            <AgentComposerStrip
+                {...baseProps}
+                onOpenView={() => {}}
+                showJumpPrevious={() => true}
+                jumpAtOldest={() => true}
+                onJumpPrevious={onJumpPrevious}
+            />
+        ));
+        const jump = shown.container.querySelector("button.agent-jump-last-message") as HTMLButtonElement;
+        const eye = shown.container.querySelector("[data-agent-view-chip]")!;
+        expect(jump.disabled).toBe(true);
+        expect(jump.getAttribute("aria-label")).toBe("No earlier message");
+        expect(jump.compareDocumentPosition(eye) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(eye.isConnected).toBe(true);
+    });
+});
+
 describe("AgentComposerStrip — the reading's hover reports compactions", () => {
     const NOON = new Date(2026, 11, 5, 12, 5).getTime();
     const real = (over: Record<string, unknown> = {}) =>

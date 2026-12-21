@@ -32,6 +32,8 @@ pub struct Handler {
     /// panes, PTY shells), which are then reachable by name only.
     uid_to_block: HashMap<String, String>,
     block_to_uid: HashMap<String, String>,
+    /// A stored agent's UID → the reserved names it had when srv started, which it keeps (`reserved_names::kept_names`).
+    pub(super) reserved_kept: HashMap<String, Vec<String>>,
     /// Lowercased name → every block bound to it. A name may hold several
     /// blocks for the first time: two agents whose names collide both stay
     /// registered (today one silently evicts the other), and delivery to
@@ -170,6 +172,7 @@ impl Handler {
         Self {
             uid_to_block: HashMap::new(),
             block_to_uid: HashMap::new(),
+            reserved_kept: HashMap::new(),
             name_to_blocks: HashMap::new(),
             block_names: HashMap::new(),
             agent_info: HashMap::new(),
@@ -319,10 +322,9 @@ impl Handler {
     ) -> Result<(), String> {
         // A display name that isn't a valid id ("Loap #3") binds by route name.
         let display = &super::sanitize::registrable_id(display).ok_or_else(|| format!("invalid agent ID: {display}"))?;
+        crate::backend::reserved_names::check_registration(display, stable, uid.and_then(|u| self.reserved_kept.get(u)).map_or(&[], Vec::as_slice))?;
         let stable = stable.filter(|s| validate_agent_id(s));
-        let uid = uid
-            .map(str::trim)
-            .filter(|u| !u.is_empty() && validate_agent_id(u));
+        let uid = uid.map(str::trim).filter(|u| !u.is_empty() && validate_agent_id(u));
 
         let mut evicted_block: Option<String> = None;
         let mut evicted_agent: Option<String> = None;
@@ -917,6 +919,7 @@ impl Handler {
             // The mark is set by the decision that rendered the marker, so the two cannot differ (`turn_gate`).
             let trust = Marker::from_request(&req, &body, effective_tier, requires_stop, &delivery.request_id).trust();
             crate::backend::turn_gate::mark(&delivery.block_id, req.source_agent.as_deref().unwrap_or("unknown"), trust.label(), &delivery.request_id, now);
+            crate::backend::leader_waiting::arrived_for(&req, &sanitized, &delivery.block_id, trust.label(), &delivery.request_id);
         }
         if response.success {
             sender.delivered(&req, &delivery.block_id, &delivery.request_id, now);
@@ -1124,6 +1127,11 @@ impl ReactiveHandler {
     /// See the inner [`Handler::set_block_liveness`] (identity M2).
     pub fn set_block_liveness(&self, probe: BlockLivenessProbe) {
         self.inner.lock().set_block_liveness(probe);
+    }
+
+    /// The reserved names stored agents keep, by UID, as found when srv starts.
+    pub fn set_reserved_kept(&self, kept: HashMap<String, Vec<String>>) {
+        self.inner.lock().reserved_kept = kept;
     }
 
     /// See the inner [`Handler::register_agent_full`] (identity M2).

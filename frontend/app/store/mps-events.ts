@@ -162,6 +162,8 @@ export const WpsEvent = {
     AgentReactiveUnregistered: "agent:reactive-unregistered",
     AgentsChanged: "agents:changed",
     DreamsChanged: "dreams:changed",
+    /** A Debug attach began or ended; the status bar's chip reads who is attached again (crates/srv/src/server/debug_attach.rs). */
+    DebugAttachChanged: "debug:attach:changed",
     /** The history of toasts changed; the payload is the unread count (crates/srv/src/server/notifications_handlers.rs). */
     NotificationsChanged: "notifications:changed",
     /** An Audit row was written; the Audit asks `audit.query` for the newest rows (crates/srv-core/src/backend/audit_live.rs). */

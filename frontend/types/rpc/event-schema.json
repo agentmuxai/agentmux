@@ -549,6 +549,13 @@
     }
   },
   {
+    "event": "debug:attach:changed",
+    "payloadTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
     "event": "deeplink:open",
     "payloadTs": {
       "imports": [

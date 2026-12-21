@@ -489,6 +489,87 @@ async fn the_sessions_route_counts_the_browsers_signed_in() {
     assert_eq!(count(open.ask(&router, "/auth/sessions", "{}").await), 1);
 }
 
+/// A keepalive frame on a WebSocket renews the session that connection was upgraded with and no other: two browsers are
+/// signed in, each holds a socket, and a ping (a control frame, then a text one) on A's socket leaves B's session as idle as it
+/// was; a socket that came with the key has no session to renew, so its ping renews neither.
+#[tokio::test]
+async fn a_keepalive_frame_on_one_socket_renews_only_that_sockets_session() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::{Duration, Instant};
+    use tokio_tungstenite::tungstenite::{ClientRequestBuilder, Message};
+
+    let _only = ONE_AT_A_TIME.lock().await;
+    ensure_shape();
+    let state = test_state();
+    let auth_key = state.auth_key.clone();
+    let router = build_router(state);
+    let (cookie_a, token_a) = signed_in_browser(&router).await;
+    let (cookie_b, token_b) = signed_in_browser(&router).await;
+    let id_of = |cookie: &str| SessionId::of_cookie(cookie.split_once('=').unwrap().1);
+    let (a, b) = (id_of(&cookie_a), id_of(&cookie_b));
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = router.clone();
+    tokio::spawn(async move {
+        axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
+    });
+    // The request names the shape's own address (srv checks `Host`); the stream goes to the listener.
+    let open = |headers: Vec<(&'static str, String)>| async move {
+        let uri: tokio_tungstenite::tungstenite::http::Uri = format!("ws://{HOST}/ws").parse().unwrap();
+        let mut req = ClientRequestBuilder::new(uri);
+        for (k, v) in headers {
+            req = if k == "sec-websocket-protocol" { req.with_sub_protocol("amx-session").with_sub_protocol(v) } else { req.with_header(k, v) };
+        }
+        let stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        tokio_tungstenite::client_async(req, stream).await.expect("the upgrade is admitted").0
+    };
+    let browser = |cookie: &str, token: &str| vec![("cookie", cookie.to_string()), ("sec-fetch-site", "same-origin".to_string()), ("sec-websocket-protocol", token.to_string())];
+    let mut ws_a = open(browser(&cookie_a, &token_a)).await;
+    let _ws_b = open(browser(&cookie_b, &token_b)).await;
+    let mut ws_key = open(vec![(AUTH_KEY_HEADER, auth_key)]).await;
+
+    // Both sessions are as idle as the time that passes; the connect itself was their last use.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let idle = |id: SessionId| store().idle_of(id, Instant::now()).expect("the session is live");
+    let (idle_a, idle_b) = (idle(a), idle(b));
+    assert!(idle_a >= Duration::from_millis(500) && idle_b >= Duration::from_millis(500), "idle {idle_a:?} and {idle_b:?}");
+
+    // A control ping on the key's socket renews neither session.
+    ws_key.send(Message::Ping(vec![1].into())).await.unwrap();
+    loop {
+        if let Message::Pong(_) = tokio::time::timeout(Duration::from_secs(5), ws_key.next()).await.expect("a pong").unwrap().unwrap() {
+            break;
+        }
+    }
+    assert!(idle(a) >= Duration::from_millis(500) && idle(b) >= Duration::from_millis(500), "the key's ping renewed a session");
+
+    // A control ping on A's socket renews A and not B.
+    ws_a.send(Message::Ping(vec![2].into())).await.unwrap();
+    loop {
+        if let Message::Pong(_) = tokio::time::timeout(Duration::from_secs(5), ws_a.next()).await.expect("a pong").unwrap().unwrap() {
+            break;
+        }
+    }
+    assert!(idle(a) < Duration::from_millis(400), "A was not renewed: idle {:?}", idle(a));
+    assert!(idle(b) >= Duration::from_millis(600), "B was renewed by A's ping: idle {:?}", idle(b));
+
+    // The same for the page's own ping, a text frame (it names no session either).
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(idle(a) >= Duration::from_millis(500), "A idle {:?}", idle(a));
+    ws_a.send(Message::Text(r#"{"type":"ping","stime":1}"#.into())).await.unwrap();
+    let mut renewed = false;
+    for _ in 0..100 {
+        if idle(a) < Duration::from_millis(400) {
+            renewed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(renewed, "A's text ping did not renew A: idle {:?}", idle(a));
+    assert!(idle(b) >= Duration::from_millis(1200), "B was renewed by A's text ping: idle {:?}", idle(b));
+}
+
 /// `sessions` lists one entry per live session under a label that reaches nothing, and `sessions/end` ends the one a label
 /// names and no other.
 #[tokio::test]
@@ -916,6 +997,7 @@ fn release_status(current: &str, latest: &str) -> crate::backend::update::check:
         download: None,
         install_first: None,
         behind: Vec::new(),
+        upgrade_notice: None,
         rev: 0,
     }
 }

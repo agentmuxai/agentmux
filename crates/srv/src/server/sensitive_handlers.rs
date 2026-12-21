@@ -185,7 +185,7 @@ fn super_uid(state: &AppState) -> Option<String> {
     crate::backend::agent_seat::super_holder(&state.mstore, &defs)
 }
 
-fn is_super(state: &AppState, uid: &str) -> bool {
+pub(crate) fn is_super(state: &AppState, uid: &str) -> bool {
     super_uid(state).as_deref() == Some(uid)
 }
 

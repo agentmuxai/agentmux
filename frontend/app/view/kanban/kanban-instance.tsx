@@ -14,6 +14,7 @@ import { FactoryOfferSlot } from "@/app/view/factory/factory-offer";
 
 import { WAITS_FILTERS } from "./kanban-columns";
 import { KanbanSection } from "./kanban-section";
+import type { SortStore } from "./kanban-sort";
 
 /** The pane's title: the Kanban, and how many tasks need the operator (SPEC_WARDEN_KANBAN_2026_10_20.md §6.1). */
 export function kanbanTitleOf(needs: number): string {
@@ -24,6 +25,11 @@ export function kanbanTitleOf(needs: number): string {
  *  the board shown is the section's to say (a board has its own stages). */
 function storedCollapsed(value: unknown): string[] {
     return Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : [];
+}
+
+/** The pane's `kanban:sort` meta, whatever was written there. Which entries are good is kanban-sort's to say. */
+function storedSort(value: unknown): SortStore {
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as SortStore) : {};
 }
 
 export function create(ctx: PaneTabHostContext): PaneTabInstance {
@@ -59,6 +65,8 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
                     onBoard={(slug) => void ctx.setMeta({ "kanban:board": slug })}
                     collapsed={storedCollapsed(ctx.meta()?.["kanban:collapsed"])}
                     onCollapsed={(ids) => void ctx.setMeta({ "kanban:collapsed": ids })}
+                    sorts={storedSort(ctx.meta()?.["kanban:sort"])}
+                    onSort={(sorts) => void ctx.setMeta({ "kanban:sort": sorts })}
                     focusStage={typeof ctx.meta()?.["kanban:focus-stage"] === "string" ? (ctx.meta()?.["kanban:focus-stage"] as string) : null}
                     onFocusStageApplied={() => void ctx.setMeta({ "kanban:focus-stage": null })}
                 />

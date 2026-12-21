@@ -101,7 +101,7 @@ async fn a_call_must_name_a_template_or_a_plan_and_not_both_and_staff_create_wai
     let unknown = by_template("nope", "X");
     assert!(create(&state, &tess, unknown).unwrap_err().message.contains("no template"));
     let staffed = CreateRequest { staff: Some("create".into()), ..by_template("software", "X") };
-    assert!(create(&state, &tess, staffed).unwrap_err().message.contains("not available yet"));
+    assert!(create(&state, &tess, staffed).unwrap_err().message.contains("not offered"));
     assert_eq!(state.work_store.factory_records_list().unwrap().len(), 0);
 }
 

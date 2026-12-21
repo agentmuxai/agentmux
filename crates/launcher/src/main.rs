@@ -70,6 +70,7 @@ mod host_hang_dump;
 mod upgrade;
 mod updating_window;
 mod upgrade_restart;
+mod upgrade_script;
 mod version_flag;
 // Windows's "Upgrade & restart": the AgentMux window the dialog sits over (upgrade_restart.rs).
 #[cfg(target_os = "windows")]

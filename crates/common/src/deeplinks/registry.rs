@@ -340,15 +340,15 @@ const VIEWS: &[View] = &[
             Place {
                 id: "section",
                 label_key: None,
-                segments: &[Segment::Var(Var { name: "section", kind: Kind::Enum, values: &[EnumValue { id: "jobs", label_key: "deeplinks.places.drone.section.jobs" }, EnumValue { id: "drones", label_key: "deeplinks.places.drone.section.drones" }], min: None, max: None, agent_own: false })],
+                segments: &[Segment::Var(Var { name: "section", kind: Kind::Enum, values: &[EnumValue { id: "drones", label_key: "deeplinks.places.drone.section.drones" }, EnumValue { id: "runs", label_key: "deeplinks.places.drone.section.runs" }], min: None, max: None, agent_own: false })],
                 sections: true,
                 anchor: None,
                 params: &[],
             },
             Place {
-                id: "job",
-                label_key: Some("deeplinks.places.drone.job"),
-                segments: &[Segment::Lit("job"), Segment::Var(Var { name: "job", kind: Kind::Id, values: &[], min: None, max: None, agent_own: false })],
+                id: "run",
+                label_key: Some("deeplinks.places.drone.run"),
+                segments: &[Segment::Lit("run"), Segment::Var(Var { name: "run", kind: Kind::Id, values: &[], min: None, max: None, agent_own: false })],
                 sections: false,
                 anchor: None,
                 params: &[],
@@ -657,10 +657,12 @@ const ALIASES: &[Alias] = &[
     Alias { from: &["task", "{task}"], to: &["kanban", "task", "{task}"] },
     Alias { from: &["reviews"], to: &["kanban", "pulls"] },
     Alias { from: &["history"], to: &["audit", "conversations"] },
-    Alias { from: &["jobs"], to: &["drone", "jobs"] },
-    Alias { from: &["job", "{job}"], to: &["drone", "job", "{job}"] },
-    Alias { from: &["warden"], to: &["drone", "jobs"] },
-    Alias { from: &["warden", "jobs"], to: &["drone", "jobs"] },
+    Alias { from: &["jobs"], to: &["drone", "runs"] },
+    Alias { from: &["job", "{job}"], to: &["drone", "run", "{job}"] },
+    Alias { from: &["warden"], to: &["drone", "runs"] },
+    Alias { from: &["warden", "jobs"], to: &["drone", "runs"] },
+    Alias { from: &["drone", "jobs"], to: &["drone", "runs"] },
+    Alias { from: &["drone", "job", "{job}"], to: &["drone", "run", "{job}"] },
 ];
 
 const UNLINKED: &[Unlinked] = &[

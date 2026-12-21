@@ -145,6 +145,12 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     if req.chat.is_some() {
         return TierDecision { effective_tier: "info", requires_stop: false };
     }
+    // A message of a drone's run in this AgentMux (proven by `prove_drone`): never above `coord` and never `ESCALATE`, whatever its
+    // words say. The drone's graph is the person's own, so its words are not a stranger's; the tier cap keeps a quoted value in it
+    // from raising the message.
+    if req.drone_run.is_some() {
+        return TierDecision { effective_tier: if matches!(req.jekt_tier, Some(crate::backend::reactive::types::JektTier::Info)) { "info" } else { "coord" }, requires_stop: false };
+    }
     if let Some(decision) = service_tier(req) {
         return decision;
     }
@@ -222,8 +228,9 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     TierDecision { effective_tier, requires_stop }
 }
 
-/// Whether this message's sender is verified on some tier, with no failed verdict anywhere.
-pub(in crate::backend::reactive) fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str) -> bool {
+/// Whether this message's sender is verified on some tier, with no failed verdict anywhere. The one reading of it: the stop rule
+/// (`decide_tier`) and the files rule (`srv` `jekt_files::sender_verified`) both ask this.
+pub fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str) -> bool {
     // Whether TIER=sensitive should actually STOP the receiving agent and
     // require human confirmation, vs. just carry the tag for visual
     // indication (SPEC_JEKT_SENSITIVE_TIER_VERIFIED_SENDER_NO_STOP_2026_08_17.md,
@@ -247,8 +254,12 @@ pub(in crate::backend::reactive) fn is_cryptographically_verified(req: &Injectio
     // forcing, above; a WAN verdict with no instance relaxes nothing.
     // (see https://docs.agentmux.ai/internals/jekt-protocol/)
     let any_failed = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified].contains(&Some(false)) || req.wan_check().failed();
+    // A host-tier signature proves the sender only where `jekt_trust` reads it: on the host and channel tiers. On a LAN or WAN
+    // delivery the label ignores it (`network-claimed`), so the stop rule must too, or the marker says nothing was checked
+    // while `ESCALATE=none` says the sender is proven.
+    let host_signature_counts = matches!(delivery_tier, "host" | "channel");
     !any_failed
-        && (req.sig_verified == Some(true)
+        && ((host_signature_counts && req.sig_verified == Some(true))
         || req.reagent_verified == Some(true)
         || req.lan_verified == Some(true)
         || req.channel_verified == Some(true)
@@ -267,6 +278,7 @@ impl Handler {
         downgrade_untrusted_reagent(req);
         req.prove_scheduler_fire(); // the scheduler's own in-process fire: proven (`types.rs`)
         req.prove_chat(); // the chat bridge's own in-process delivery: proven (`types.rs`)
+        req.prove_drone(); // a drone run's own in-process message: proven, at most coord (`types.rs`)
 
         self.refuse_former_slug_sender(req); // never speaks, on any path (`former_slug.rs`)
         // Generate request ID if missing

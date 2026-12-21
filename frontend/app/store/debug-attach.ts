@@ -3,11 +3,13 @@
 //
 // The status bar's copy of "an agent is attached to this instance" (docs/specs/SPEC_ATTACH_TO_LIVE_INSTANCE_2026_12_19.md, section 4):
 // who is attached, at which level, and the time left, with the person's Stop. srv keeps the attach and the lease; this window reads
-// it every few seconds (a small answer from srv, only while the window is in view) and presses Stop for the person. The
-// state routes are the app's own: an agent cannot call them.
+// it when srv says the set changed (`debug:attach:changed`, sent when an attach begins or ends) and presses Stop for the person.
+// The state routes are the app's own: an agent cannot call them.
 
 import { createSignal } from "solid-js";
 import { authHeaders } from "@/app/store/auth-headers";
+import { onMuxEvent } from "@/app/store/mps";
+import { WpsEvent } from "@/app/store/mps-events";
 import { getWebServerEndpoint } from "@/util/endpoints";
 
 export interface AttachLease {
@@ -22,8 +24,8 @@ export interface AttachState {
     readAt: number;
 }
 
-/** How often the window asks while it is in view. */
-export const POLL_MS = 4000;
+/** How often the window asks anyway while it is in view: only so a missed event (a socket that dropped) is put right in a minute. */
+export const FALLBACK_MS = 60_000;
 
 const [state, setState] = createSignal<AttachState>({ leases: [], readAt: 0 });
 
@@ -61,14 +63,15 @@ async function read(): Promise<void> {
 
 let started = false;
 
-/** Starts the reading once for the window. Reads at once, then every `POLL_MS` while the window is in view. */
+/** Starts the reading once for the window. Reads at once and whenever srv says the set changed, and every `FALLBACK_MS` while in view. */
 export function startDebugAttach(): void {
     if (started || typeof document === "undefined") return;
     started = true;
     void read();
+    onMuxEvent(WpsEvent.DebugAttachChanged, () => void read());
     setInterval(() => {
         if (document.visibilityState === "visible") void read();
-    }, POLL_MS);
+    }, FALLBACK_MS);
 }
 
 /** The person's Stop: ends every attach at once, and the chip goes. */

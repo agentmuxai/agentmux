@@ -34,10 +34,12 @@ use crate::backend::jobs;
 use crate::backend::jobs::definition::{Action, Check, JobDefinition, LATER};
 use super::job_caps::{self, Origin};
 use crate::backend::storage::cron::CronJob;
+use crate::backend::storage::drone_store::DroneStore;
 use crate::backend::storage::job_runs::{JobRun, OUTCOMES};
 use crate::backend::storage::store::Store;
 use std::sync::Arc;
 use super::caller::Caller;
+use super::cron_one_step::{one_step_prompt_or_task, one_step_spawn_job, patch_before_definition, patch_targets_one_step_drone, starts_on_the_host, sync_patched_one_step_graph};
 use super::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -121,6 +123,9 @@ pub struct CronJobView {
     pub over_cap: Option<String>,
     /// The whole job definition (§5.1).
     pub definition: JobDefinition,
+    /// The drone whose trigger this row is ("" for a row with no drone, e.g. a missing-drone history row).
+    pub drone_id: String,
+    pub drone_name: String,
 }
 
 fn to_view(job: &CronJob) -> CronJobView {
@@ -154,6 +159,8 @@ fn to_view(job: &CronJob) -> CronJobView {
         last_miss_reason: job.last_miss_reason.clone(),
         over_cap: None,
         definition,
+        drone_id: String::new(),
+        drone_name: String::new(),
     }
 }
 
@@ -299,7 +306,7 @@ fn audit_job_action(state: &AppState, caller: Option<&Caller>, job: &CronJob, ac
 /// What a container agent is told for a job whose runs start things on the
 /// host (§7): the only jobs it can't have, as it can't start or run anything
 /// there. It says why and what to do instead.
-const CONTAINER_HOST_JOB: &str = "a container agent can't schedule a job that starts workers or runs a Drone, because its runs start things on the host: schedule a message or task job instead, or ask your leader to create this one";
+const CONTAINER_HOST_JOB: &str = "a container agent can't schedule a trigger that starts workers or runs a Drone, because its runs start things on the host: schedule a one-step prompt or task drone instead, or ask your leader to create this one";
 
 fn forbidden(why: impl Into<String>) -> Answer {
     (StatusCode::FORBIDDEN, Json(json!({"error": why.into()})))
@@ -309,22 +316,18 @@ fn bad_request(why: impl Into<String>) -> Answer {
     (StatusCode::BAD_REQUEST, Json(json!({"error": why.into()})))
 }
 
-/// Whether a job of this `action_kind` is one a container agent can't run
-/// now or have scheduled: a spawn or Drone job starts things on the host.
-fn starts_on_the_host(action_kind: &str) -> bool {
-    matches!(action_kind, "spawn" | "drone")
+/// Whether `who` may define a job like `def` (§7): the operator any job; an agent, container or not, a `message` or
+/// `task` job it owns; a native agent a Drone job too, which a container agent can't have as its runs start on the host
+/// (except the one-step prompt/task drones it makes with Schedule). A `spawn` job needs the operator's approval once
+/// (the spawn consent rule, made at creation since its runs are unattended), which has no flow yet, so an agent can't
+/// create one. `current_owner` is the job's owner on an edit.
+pub(crate) fn may_define(who: &Who, def: &JobDefinition, current_owner: Option<&str>) -> Result<(), String> {
+    may_define_with(who, def, current_owner, false)
 }
 
-/// Whether `who` may define a job like `def` (§7): the operator any job; an
-/// agent, container or not, a `message` or `task` job it owns; a native agent
-/// a Drone job too, which a container agent can't have as its runs start on
-/// the host. A `spawn` job needs the operator's approval once (the spawn
-/// consent rule, made at creation since its runs are unattended), which has
-/// no flow yet, so an agent can't create one. `current_owner` is the job's
-/// owner on an edit.
-pub(crate) fn may_define(who: &Who, def: &JobDefinition, current_owner: Option<&str>) -> Result<(), String> {
+fn may_define_with(who: &Who, def: &JobDefinition, current_owner: Option<&str>, simple_drone: bool) -> Result<(), String> {
     let Who::Agent { uid, container, .. } = who else { return Ok(()) };
-    if *container && matches!(def.action, Action::Spawn { .. } | Action::Drone { .. }) {
+    if *container && matches!(def.action, Action::Spawn { .. } | Action::Drone { .. }) && !(simple_drone && matches!(def.action, Action::Drone { .. })) {
         return Err(CONTAINER_HOST_JOB.to_string());
     }
     if let Action::Spawn { leader, .. } = &def.action {
@@ -342,6 +345,15 @@ pub(crate) fn may_define(who: &Who, def: &JobDefinition, current_owner: Option<&
         return Err("an agent's job is owned by that agent: leave owner out, or name yourself".to_string());
     }
     Ok(())
+}
+
+/// `may_define` for a job in `state`: a container agent may edit or keep a one-step prompt/task drone it made.
+pub(crate) fn may_define_job(state: &AppState, who: &Who, def: &JobDefinition, current_owner: Option<&str>) -> Result<(), String> {
+    let simple = match &def.action {
+        Action::Drone { drone_id, .. } => one_step_prompt_or_task(state, drone_id),
+        _ => false,
+    };
+    may_define_with(who, def, current_owner, simple)
 }
 
 /// Refuse a drone job an agent makes or enables when its drone could not run: the drone must be there, start nothing
@@ -433,6 +445,68 @@ pub(super) async fn handle_cron_create(
     create_job(&state, caller.as_deref(), body, Origin::default())
 }
 
+/// Attach a new drone job's trigger to its drone, or turn a prompt/task/spawn job into a one-step drone with its
+/// trigger (trigger id = this job id); returns the drone id (or the missing named drone) and updates `job` to the row
+/// as stored now.
+fn attach_or_convert_job(
+    state: &AppState,
+    store: &crate::backend::storage::store::Store,
+    def: &Action,
+    job: &mut CronJob,
+) -> Result<Option<String>, String> {
+    match def {
+        Action::Drone { drone_id, .. } => {
+            let drone_exists = state.id_store.drone_get(drone_id).ok().flatten().is_some();
+            if drone_exists {
+                super::drone_triggers::attach_job_trigger(state, drone_id, job)?;
+            } else if job.enabled {
+                state.cron_scheduler.schedule_job(job);
+            }
+            Ok(Some(drone_id.clone()))
+        }
+        _ => {
+            // Everything that runs by itself is a drone (SPEC_DRONES_OWN_TRIGGERS_RUNS §3.3): a prompt, task or spawn
+            // job becomes a one-step drone with its trigger (trigger id = this job id).
+            let by = if !job.created_by.trim().is_empty() { job.created_by.trim() } else { job.created_by_uid.trim() };
+            let saved_by = if by.is_empty() || by.eq_ignore_ascii_case("operator") || by.eq_ignore_ascii_case("scheduler") {
+                "operator".to_string()
+            } else {
+                format!("agent:{by}")
+            };
+            let id = super::drone_triggers::make_one_step_from_job(state, job, &saved_by)?;
+            if let Ok(Some(updated)) = store.cron_get(&job.id) {
+                *job = updated;
+            }
+            Ok(Some(id))
+        }
+    }
+}
+
+/// Parse a create body: the cron shape (no `jobVersion`) carries its target, creator and limits beside the definition.
+fn parse_create_definition(
+    state: &AppState,
+    caller: Option<&Caller>,
+    body: &Value,
+    check: Check,
+) -> Result<(JobDefinition, Option<CronCreateRequest>), String> {
+    let legacy = match body.get("jobVersion") {
+        Some(_) => None,
+        None => Some(serde_json::from_value::<CronCreateRequest>(body.clone()).map_err(|e| format!("invalid job: {e}"))?),
+    };
+    let def = match &legacy {
+        Some(req) => {
+            super::actor::check_actor(state, caller, super::actor::ActorSite::CronCreate, Some(&req.created_by));
+            legacy_definition(req, check)?
+        }
+        None => {
+            let mut body = body.clone();
+            jobs::from_template::apply(&mut body, None)?;
+            JobDefinition::parse(&body, check)?
+        }
+    };
+    Ok((def, legacy))
+}
+
 /// Create a job from a definition or the cron shape. `origin.from_host`: the
 /// operator's decision, from the host route (`handle_host_jobs`) or the
 /// app's own proven window (`jobs.save`): the only way to create a job that
@@ -443,30 +517,11 @@ pub(crate) fn create_job(state: &AppState, caller: Option<&Caller>, body: Value,
     let from_host = origin.from_host;
     let check = Check { fresh: true, now_ms: agentmux_common::time::now_ms() };
     let who = if from_host { Who::Operator } else { who(state, caller) };
-    // The cron shape (no `jobVersion`) carries its target, creator and limits
-    // beside the definition.
-    let legacy = match body.get("jobVersion") {
-        Some(_) => None,
-        None => match serde_json::from_value::<CronCreateRequest>(body.clone()) {
-            Ok(req) => Some(req),
-            Err(e) => return bad_request(format!("invalid job: {e}")),
-        },
-    };
-    let parsed = match &legacy {
-        Some(req) => {
-            super::actor::check_actor(state, caller, super::actor::ActorSite::CronCreate, Some(&req.created_by));
-            legacy_definition(req, check)
-        }
-        None => {
-            let mut body = body.clone();
-            jobs::from_template::apply(&mut body, None).and_then(|()| JobDefinition::parse(&body, check))
-        }
-    };
-    let mut def = match parsed {
-        Ok(def) => def,
+    let (mut def, legacy) = match parse_create_definition(state, caller, &body, check) {
+        Ok(x) => x,
         Err(e) => return bad_request(e),
     };
-    if let Err(e) = may_define(&who, &def, None) {
+    if let Err(e) = may_define_job(state, &who, &def, None) {
         return forbidden(e);
     }
     if matches!(def.action, Action::Spawn { .. }) && !from_host {
@@ -529,13 +584,25 @@ pub(crate) fn create_job(state: &AppState, caller: Option<&Caller>, body: Value,
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()})));
     }
 
-    // Register the new job with the live scheduler.
-    if job.enabled {
-        state.cron_scheduler.schedule_job(&job);
-    }
+    // The trigger is the drone's own: attach it to the drone it runs, or turn a prompt/task/spawn job into a one-step
+    // drone with its trigger. The scheduler is registered from the synced trigger.
+    let linked_drone = match attach_or_convert_job(state, &store, &def.action, &mut job) {
+        Ok(id) => id,
+        Err(e) => {
+            let _ = store.cron_delete(&job.id);
+            return bad_request(e);
+        }
+    };
     publish_cron_changed(state);
 
-    (StatusCode::CREATED, Json(json!({"job": to_view(&job), "notes": notes})))
+    let mut body = json!({"job": to_view(&job), "notes": notes});
+    if let Some(id) = linked_drone {
+        let name = state.id_store.drone_get(&id).ok().flatten().map(|d| d.name).unwrap_or_default();
+        body["drone_id"] = json!(id);
+        body["drone_name"] = json!(name);
+    }
+    body["trigger_id"] = json!(job.id);
+    (StatusCode::CREATED, Json(body))
 }
 
 pub(super) async fn handle_cron_list(
@@ -548,11 +615,22 @@ pub(super) async fn handle_cron_list(
     match store.cron_list() {
         Ok(jobs) => {
             let ledger = state.cron_scheduler.runs().cloned();
+            let drones: std::collections::HashMap<String, String> = state
+                .id_store
+                .drone_list()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|d| (d.id.clone(), d.name.clone()))
+                .collect();
             let (views, paused_all) = tokio::task::spawn_blocking(move || {
                 let views = jobs
                     .iter()
                     .map(|job| {
                         let mut view = to_view(job);
+                        if let Some(drone_id) = job.action.get("drone_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                            view.drone_id = drone_id.to_string();
+                            view.drone_name = drones.get(drone_id).cloned().unwrap_or_default();
+                        }
                         view.last_run = ledger.as_ref().and_then(|l| l.store().job_run_last(&job.id).ok().flatten());
                         view.over_cap = ledger.as_ref().and_then(|l| l.over_cap_today(job)).map(str::to_string);
                         view
@@ -645,11 +723,45 @@ pub(super) async fn handle_cron_runs(
         Err(e) => return e,
     };
     let limit = q.limit.unwrap_or(20).clamp(1, RUNS_MAX);
-    match tokio::task::spawn_blocking(move || ledger.store().job_runs_for_job(&id, limit, q.before)).await {
+    // A one-step drone's history is its trigger's runs plus its own by-hand/agent runs (ledger job_id = drone id).
+    let one_step_drone = crate::server::cron::jobs_store(&state)
+        .and_then(|store| store.cron_get(&id).ok().flatten())
+        .and_then(|row| row.action.get("drone_id").and_then(Value::as_str).map(str::to_string))
+        .filter(|drone_id| {
+            state
+                .id_store
+                .drone_get(drone_id)
+                .ok()
+                .flatten()
+                .is_some_and(|d| d.triggers().len() == 1 && d.triggers()[0].id == id)
+        });
+    match tokio::task::spawn_blocking(move || {
+        let mut runs = ledger.store().job_runs_for_job(&id, limit, q.before).map_err(|e| e.to_string())?;
+        if let Some(drone_id) = one_step_drone {
+            let more = ledger.store().job_runs_for_job(&drone_id, limit, q.before).unwrap_or_default();
+            runs.extend(more.into_iter().filter(|r| r.job_source == jobs::SOURCE_DRONE));
+            runs.sort_by(|a, b| b.started_at_ms.cmp(&a.started_at_ms));
+            runs.truncate(limit as usize);
+        }
+        Ok::<_, String>(runs)
+    })
+    .await
+    {
         Ok(Ok(runs)) => (StatusCode::OK, Json(json!({"runs": runs}))),
         Ok(Err(e)) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))),
     }
+}
+
+/// Old job id -> (trigger id, drone id) from the migration alias table.
+fn alias_of(state: &AppState, old_id: &str) -> Option<(String, String)> {
+    let conn = state.id_store.conn().lock().unwrap();
+    conn.query_row(
+        "SELECT trigger_id, drone_id FROM db_drone_trigger_aliases WHERE old_job_id = ?1",
+        rusqlite::params![old_id],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+    )
+    .ok()
 }
 
 pub(super) async fn handle_cron_run_now(
@@ -661,21 +773,66 @@ pub(super) async fn handle_cron_run_now(
         Ok(store) => store,
         Err(e) => return e,
     };
+    let mut id = id;
     let job = match store.cron_get(&id) {
         Ok(Some(job)) => job,
-        Ok(None) => return (StatusCode::NOT_FOUND, Json(json!({"error": "job not found"}))),
+        Ok(None) => match alias_of(&state, &id) {
+            Some((trigger_id, _)) if !trigger_id.is_empty() => {
+                id = trigger_id;
+                match store.cron_get(&id) {
+                    Ok(Some(job)) => job,
+                    _ => return (StatusCode::NOT_FOUND, Json(json!({"error": "trigger not found"}))),
+                }
+            }
+            Some((_, drone_id)) if !drone_id.is_empty() => {
+                // A manual job folded into its drone's By hand: Run now runs the drone by hand, with the same caller
+                // checks as the Drone tool's fire (container refusal, ownership and the person's countdown).
+                let Some(drone) = state.id_store.drone_get(&drone_id).ok().flatten() else {
+                    return (StatusCode::NOT_FOUND, Json(json!({"error": "drone not found"})));
+                };
+                let actor = who(&state, caller.as_deref());
+                if let Who::Agent { uid, slug, container } = &actor {
+                    if *container && !one_step_prompt_or_task(&state, &drone_id) {
+                        return forbidden(CONTAINER_HOST_JOB);
+                    }
+                    let who_pair = (uid.as_str(), slug.as_str());
+                    match crate::server::drone_agent::stand(&state, who_pair, &drone) {
+                        Err(e) => {
+                            let message = e.strip_prefix("FORBIDDEN: ").unwrap_or(&e).to_string();
+                            return (StatusCode::FORBIDDEN, Json(json!({"error": message})));
+                        }
+                        Ok(crate::server::drone_agent::Stand::Asks(what)) => {
+                            let input = json!({ "kind": "manual", "run_id": uuid::Uuid::new_v4().to_string(), "fired_at_ms": agentmux_common::time::now_ms() });
+                            return match crate::server::drone_fire::ask(&state, who_pair, &drone, input, what).await {
+                                Ok(asked) => (StatusCode::OK, Json(asked)),
+                                Err(e) => (StatusCode::BAD_REQUEST, Json(json!({"error": e}))),
+                            };
+                        }
+                        Ok(crate::server::drone_agent::Stand::Now) => {}
+                    }
+                }
+                let triggered_by = caller.as_deref().and_then(Caller::uid).map(str::to_string);
+                let input = json!({ "kind": "manual", "run_id": uuid::Uuid::new_v4().to_string(), "fired_at_ms": agentmux_common::time::now_ms() });
+                let cmd = crate::server::drone_handlers::RunDroneReq { drone_id, input: Some(input) };
+                return match crate::server::drone_handlers::start_drone_run_as(&state, cmd, triggered_by.as_deref()).await {
+                    Ok(resp) => (StatusCode::OK, Json(json!({ "run_id": resp.run_id, "outcome": "delivered" }))),
+                    Err(e) => (StatusCode::CONFLICT, Json(json!({ "error": e }))),
+                };
+            }
+            _ => return (StatusCode::NOT_FOUND, Json(json!({"error": "trigger not found"}))),
+        },
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))),
     };
     if !may_act_on(&state, caller.as_deref(), &job) {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({"error": "only the agent that created this job, or the operator, can run it now"})),
+            Json(json!({"error": "only the agent that created this trigger, or the operator, can run it now"})),
         );
     }
-    if starts_on_the_host(&job.action_kind) && matches!(who(&state, caller.as_deref()), Who::Agent { container: true, .. }) {
+    if starts_on_the_host(&state, &job) && matches!(who(&state, caller.as_deref()), Who::Agent { container: true, .. }) {
         return forbidden(CONTAINER_HOST_JOB);
     }
-    if job.action_kind == "spawn" {
+    if one_step_spawn_job(&state, &job) {
         return forbidden(SPAWN_FROM_THE_APP);
     }
     let triggered_by =
@@ -712,7 +869,7 @@ pub(crate) async fn handle_host_jobs(
 ) -> axum::response::Response {
     use axum::response::IntoResponse;
     if !super::ui_handlers::from_host(&state, &headers).await {
-        return forbidden("only the AgentMux host can create, change or run a job that starts workers, or raise a spending cap").into_response();
+        return forbidden("only the AgentMux host can create, change or run a trigger that starts workers, or raise a spending cap").into_response();
     }
     let origin = Origin {
         from_host: true,
@@ -733,7 +890,7 @@ pub(crate) async fn handle_host_jobs(
             };
             match store.cron_get(id) {
                 Ok(Some(job)) => run_job_now(&state, &job, jobs::BY_OPERATOR).await.into_response(),
-                Ok(None) => (StatusCode::NOT_FOUND, Json(json!({"error": "job not found"}))).into_response(),
+                Ok(None) => (StatusCode::NOT_FOUND, Json(json!({"error": "trigger not found"}))).into_response(),
                 Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))).into_response(),
             }
         }
@@ -875,7 +1032,7 @@ fn job_for_change(
     match store.cron_get(id) {
         Ok(Some(job)) if may_change_job(caller, &job) || super::cron_authority::may_change(state, caller, &job) => Ok((store, job)),
         Ok(Some(_)) => Err(forbidden(super::cron_authority::REFUSED)),
-        Ok(None) => Err((StatusCode::NOT_FOUND, Json(json!({"error": "job not found"})))),
+        Ok(None) => Err((StatusCode::NOT_FOUND, Json(json!({"error": "trigger not found"})))),
         Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()})))),
     }
 }
@@ -890,18 +1047,19 @@ pub(super) async fn handle_cron_delete(
         Err(refused) => return refused,
     };
 
-    // Cancel live task first.
+    // Detach from the drone first (upserting the drone also removes its scheduler row through sync); if the drone
+    // refuses, the row and its live timer stay as they were and nothing is deleted.
+    if let Err(e) = super::drone_triggers::detach_row_from_drone(&state, &job) {
+        let message = format!("couldn't remove the trigger from its drone: {e}");
+        audit_job_action(&state, caller.as_deref(), &job, "schedule.delete", false, Some(&message));
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": message})));
+    }
     state.cron_scheduler.cancel_job(&id);
-
     match store.cron_delete(&id) {
-        Ok(true) => {
+        Ok(_) => {
             audit_job_action(&state, caller.as_deref(), &job, "schedule.delete", true, None);
             publish_cron_changed(&state);
             (StatusCode::OK, Json(json!({"ok": true})))
-        }
-        Ok(false) => {
-            audit_job_action(&state, caller.as_deref(), &job, "schedule.delete", false, Some("job not found"));
-            (StatusCode::NOT_FOUND, Json(json!({"error": "job not found"})))
         }
         Err(e) => {
             let message = e.to_string();
@@ -931,6 +1089,52 @@ pub(super) async fn handle_cron_patch(
 /// [`handle_cron_patch`]'s work. `origin.from_host`: the operator's edit,
 /// from the host route or the app's own proven window, which may raise caps,
 /// confirm a job on a provider that reports no cost, and change a spawn job.
+/// A drone job stays on its drone: changing its action or retargeting it is refused here (create a new job instead).
+fn patched_action_stays_on_drone(original: &CronJob, edited: &CronJob) -> Result<(), String> {
+    let old_drone = (original.action_kind == crate::backend::jobs::definition::action_kind::DRONE)
+        .then(|| original.action.get("drone_id").and_then(Value::as_str).unwrap_or("").to_string());
+    let new_drone = (edited.action_kind == crate::backend::jobs::definition::action_kind::DRONE)
+        .then(|| edited.action.get("drone_id").and_then(Value::as_str).unwrap_or("").to_string());
+    if let Some(old) = old_drone.as_deref().filter(|d| !d.is_empty()) {
+        if new_drone.as_deref() != Some(old) {
+            return Err("changing a drone job to another action or drone isn't supported here; create a new job instead".to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Sync a drone-backed Schedule edit into the drone's stored trigger; if the drone refuses, roll the row back so
+/// db_jobs and the drone never disagree.
+fn sync_patched_drone_row(
+    state: &AppState,
+    store: &crate::backend::storage::store::Store,
+    id: &str,
+    original: &CronJob,
+    edited: &CronJob,
+) -> Option<(StatusCode, Json<Value>)> {
+    if edited.action_kind != crate::backend::jobs::definition::action_kind::DRONE {
+        return None;
+    }
+    let Err(e) = super::drone_triggers::sync_row_to_drone(state, edited) else {
+        // An explicit Schedule edit sets the trigger's operational state; normalize keeps the stored state for
+        // ordinary drone saves, so write the requested enabled/paused state here as well.
+        if let Some(drone_id) = edited.action.get("drone_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            if let Err(e) = state.id_store.drone_set_trigger_enabled(drone_id, &edited.id, edited.enabled, &edited.paused_reason) {
+                tracing::warn!(id = %id, error = %e, "schedule edit: couldn't sync the trigger's enabled state");
+            }
+        }
+        return None;
+    };
+    if let Err(rb) = store.cron_update_definition(original) {
+        tracing::error!(id = %id, error = %rb, "schedule edit: rollback failed after the drone refused the edit");
+    }
+    let (status, message) = match e.strip_prefix("FORBIDDEN: ") {
+        Some(rest) => (StatusCode::FORBIDDEN, rest.to_string()),
+        None => (StatusCode::BAD_REQUEST, e),
+    };
+    Some((status, Json(json!({"error": message}))))
+}
+
 pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, body: Value, origin: Origin) -> (StatusCode, Json<Value>) {
     let (store, job) = match job_for_change(state, caller, id) {
         Ok(found) => found,
@@ -940,13 +1144,14 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
         return set_enabled(state, &store, id, action, origin, caller);
     }
     let Some(fields) = body.as_object() else { return bad_request("an edit is a JSON object of job fields") };
-    if job.action_kind == "spawn" && !origin.from_host {
-        return forbidden("a spawn job can be paused, resumed or deleted here; to change it, delete it and create it again from the Jobs tab");
+    if one_step_spawn_job(state, &job) && !origin.from_host {
+        return forbidden("a spawn trigger can be paused, resumed or deleted here; to change it, delete it and create it again from the drone's When to run editor");
     }
     if !may_edit_job(caller, &job) {
         return forbidden("an agent can edit only a job it created or owns");
     }
-    let before = JobDefinition::from_job(&job);
+    let one_step_drone = patch_targets_one_step_drone(state, &job);
+    let before = patch_before_definition(state, &job, one_step_drone.is_some());
     let mut merged = serde_json::to_value(&before).unwrap_or_default();
     for (key, value) in fields {
         if FIXED_FIELDS.contains(&key.as_str()) {
@@ -968,7 +1173,7 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
         Err(e) => return bad_request(e),
     };
     let editor = if origin.from_host { Who::Operator } else { who(state, caller) };
-    if let Err(e) = may_define(&editor, &def, Some(job.owner_uid())) {
+    if let Err(e) = may_define_job(state, &editor, &def, Some(job.owner_uid())) {
         return forbidden(e);
     }
     if matches!(def.action, Action::Spawn { .. }) && !(origin.from_host && job.action_kind == "spawn") {
@@ -1004,9 +1209,20 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
     if edited.enabled {
         edited.paused_reason.clear();
     }
+    if let Some(drone_id) = one_step_drone.as_deref().filter(|_| matches!(def.action, Action::Message { .. } | Action::Task { .. })) {
+        if let Err(refused) = sync_patched_one_step_graph(state, &job, &mut edited, drone_id) {
+            return refused;
+        }
+    }
+    if let Err(why) = patched_action_stays_on_drone(&job, &edited) {
+        return bad_request(why);
+    }
+    if let Some(refused) = sync_patched_drone_row(state, store.as_ref(), id, &job, &edited) {
+        return refused;
+    }
     match store.cron_update_definition(&edited) {
         Ok(true) => {}
-        Ok(false) => return (StatusCode::NOT_FOUND, Json(json!({"error": "job not found"}))),
+        Ok(false) => return (StatusCode::NOT_FOUND, Json(json!({"error": "trigger not found"}))),
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))),
     }
     if edited.enabled {
@@ -1062,6 +1278,7 @@ fn set_enabled(state: &AppState, store: &Store, id: &str, action: &str, origin: 
         }
     }
 
+    super::drone_triggers::set_trigger_enabled(state, id, enabled, "");
     if enabled {
         if let Ok(Some(job)) = store.cron_get(id) {
             state.cron_scheduler.schedule_job(&job);

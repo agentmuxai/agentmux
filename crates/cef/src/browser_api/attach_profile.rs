@@ -26,6 +26,10 @@ const SAMPLE_INTERVAL_US: u64 = 1_000;
 const TOP: usize = 20;
 /// The longest a function or file name is kept.
 const NAME_MAX: usize = 60;
+/// What a stop that returned no profile reduces.
+static NO_PROFILE: Value = Value::Null;
+/// The call-tree nodes the raw profile keeps that spent time themselves, before their callers are added.
+const RAW_NODES: usize = 4_000;
 
 #[derive(Deserialize)]
 pub struct AttachProfileReq {
@@ -73,7 +77,11 @@ async fn run(state: &Arc<AppState>, req: &AttachProfileReq) -> Result<Value, Str
             if req.op == "abort" {
                 return Ok(json!({ "aborted": true }));
             }
-            Ok(reduce(profile.get("profile").unwrap_or(&Value::Null), TOP))
+            let inner = profile.get("profile").unwrap_or(&NO_PROFILE);
+            let mut answer = reduce(inner, TOP);
+            // The fuller call tree, names only. srv writes it to a file in the attach's own folder and answers the path instead.
+            answer["raw"] = raw_tree(inner, RAW_NODES);
+            Ok(answer)
         }
         other => Err(format!("profile: no such op {other:?}")),
     }
@@ -143,6 +151,63 @@ pub(super) fn reduce(profile: &Value, top: usize) -> Value {
     })
 }
 
+/// The call tree of a profile, names only: every node that spent time itself (the `keep` largest by self time) and the callers above
+/// them, each with its parent, its function and file name, its self time and its samples. No line, column, address or argument.
+pub(super) fn raw_tree(profile: &Value, keep: usize) -> Value {
+    let nodes = profile.get("nodes").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let samples = profile.get("samples").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let deltas = profile.get("timeDeltas").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let mut parent: HashMap<i64, i64> = HashMap::new();
+    for n in nodes {
+        let id = n["id"].as_i64().unwrap_or(-1);
+        for child in n["children"].as_array().map(Vec::as_slice).unwrap_or_default() {
+            if let Some(c) = child.as_i64() {
+                parent.insert(c, id);
+            }
+        }
+    }
+    let mut own: HashMap<i64, (u64, u64)> = HashMap::new();
+    for (i, id) in samples.iter().enumerate() {
+        let us = deltas.get(i).and_then(Value::as_i64).unwrap_or(0).max(0) as u64;
+        let row = own.entry(id.as_i64().unwrap_or(-1)).or_default();
+        row.0 += us;
+        row.1 += 1;
+    }
+    let mut spent: Vec<(i64, u64)> = own.iter().filter(|(_, (us, _))| *us > 0).map(|(id, (us, _))| (*id, *us)).collect();
+    spent.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let dropped = spent.len().saturating_sub(keep);
+    let mut wanted: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
+    for (id, _) in spent.iter().take(keep) {
+        let mut at = Some(*id);
+        while let Some(n) = at {
+            if !wanted.insert(n) {
+                break;
+            }
+            at = parent.get(&n).copied();
+        }
+    }
+    let ms = |us: u64| (us as f64 / 10.0).round() / 100.0;
+    let rows: Vec<Value> = nodes
+        .iter()
+        .filter(|n| wanted.contains(&n["id"].as_i64().unwrap_or(-1)))
+        .map(|n| {
+            let id = n["id"].as_i64().unwrap_or(-1);
+            let frame = &n["callFrame"];
+            let function = frame["functionName"].as_str().unwrap_or("");
+            let (us, hits) = own.get(&id).copied().unwrap_or_default();
+            json!({
+                "id": id,
+                "parent": parent.get(&id),
+                "function": if function.is_empty() { "(anonymous)".to_string() } else { tidy_name(function) },
+                "file": file_of(frame["url"].as_str().unwrap_or("")),
+                "self_ms": ms(us),
+                "samples": hits,
+            })
+        })
+        .collect();
+    json!({ "nodes": rows, "nodes_beyond_cap": dropped })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,6 +244,45 @@ mod tests {
         assert_eq!(tidy_name(&"x".repeat(200)).len(), NAME_MAX);
         assert_eq!(file_of("https://h/p/q/file.js?token=secret#frag"), "file.js");
         assert_eq!(file_of(""), "");
+    }
+
+    #[test]
+    fn the_raw_tree_keeps_the_nodes_that_spent_time_and_their_callers_with_names_only() {
+        let profile = json!({
+            "nodes": [
+                { "id": 1, "callFrame": { "functionName": "(root)", "url": "" }, "children": [2, 3] },
+                { "id": 2, "callFrame": { "functionName": "onKey", "url": "https://app.local/a/index-1.js?t=SECRET", "lineNumber": 5, "columnNumber": 9 }, "children": [4] },
+                { "id": 3, "callFrame": { "functionName": "idleThing", "url": "" } },
+                { "id": 4, "callFrame": { "functionName": "render", "url": "https://app.local/a/index-1.js" } },
+            ],
+            "samples": [4, 4, 2, 3],
+            "timeDeltas": [1000, 1000, 500, 0],
+        });
+        let out = raw_tree(&profile, 10);
+        let rows = out["nodes"].as_array().unwrap();
+        let ids: Vec<i64> = rows.iter().map(|r| r["id"].as_i64().unwrap()).collect();
+        assert_eq!(ids, vec![1, 2, 4], "the callers (1, 2) come with the node that spent time (4); node 3 spent none");
+        let render = rows.iter().find(|r| r["id"] == 4).unwrap();
+        assert_eq!((render["parent"].as_i64(), render["function"].as_str(), render["file"].as_str(), render["self_ms"].as_f64(), render["samples"].as_u64()), (Some(2), Some("render"), Some("index-1.js"), Some(2.0), Some(2)));
+        let text = out.to_string();
+        assert!(!text.contains("SECRET") && !text.contains("https") && !text.contains("lineNumber") && !text.contains("columnNumber"), "{text}");
+    }
+
+    #[test]
+    fn the_raw_tree_is_cut_to_the_nodes_with_the_most_self_time() {
+        let profile = json!({
+            "nodes": [
+                { "id": 1, "callFrame": { "functionName": "(root)", "url": "" }, "children": [2, 3] },
+                { "id": 2, "callFrame": { "functionName": "big", "url": "" } },
+                { "id": 3, "callFrame": { "functionName": "small", "url": "" } },
+            ],
+            "samples": [2, 2, 3],
+            "timeDeltas": [1000, 1000, 1000],
+        });
+        let out = raw_tree(&profile, 1);
+        let names: Vec<&str> = out["nodes"].as_array().unwrap().iter().filter_map(|r| r["function"].as_str()).collect();
+        assert_eq!(names, vec!["(root)", "big"]);
+        assert_eq!(out["nodes_beyond_cap"], 1);
     }
 
     #[test]

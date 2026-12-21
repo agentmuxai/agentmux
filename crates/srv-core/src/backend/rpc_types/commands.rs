@@ -529,12 +529,17 @@ pub const COMMAND_FACTORY_RETIRE: &str = "factory.retire";
 pub const COMMAND_FACTORY_UNDO: &str = "factory.undo";
 pub const COMMAND_FACTORY_EXPORT: &str = "factory.export";
 pub const COMMAND_FACTORY_LEDGER: &str = "factory.ledger";
+pub const COMMAND_FACTORY_LINE: &str = "factory.line";
+pub const COMMAND_FACTORY_BOTTLENECKS: &str = "factory.bottlenecks";
 /// The Warden Jobs tab (docs/specs/SPEC_JOBS_AND_TEMPLATES_2026_10_24.md
 /// §3.3): every job, one job's runs, and Run now / Pause / Resume / Delete /
 /// Pause all.
 pub const COMMAND_JOBS_LIST: &str = "jobs.list";
 pub const COMMAND_JOBS_RUNS: &str = "jobs.runs";
 pub const COMMAND_JOBS_ACT: &str = "jobs.act";
+/// Runs (the Drone pane's history, SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md §3.5): the unified run history, the
+/// next runs, and cloud rows. `jobs.list`/`jobs.runs` stay for one release for older callers.
+pub const COMMAND_RUNS_LIST: &str = "runs.list";
 /// The Jobs tab's editor (§5.1, §5.2, §5.4): a job's definition, create or
 /// edit one (the operator's window only), what one would do, and what a
 /// template's newer version would change in a job.

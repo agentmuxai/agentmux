@@ -814,6 +814,7 @@ pub struct WidgetConfigType {
 /// frontend has the same table (`MOVED_SECTIONS` in `frontend/app/store/pane-sections.ts`).
 const MOVED_SECTIONS: &[(&str, &str, &str)] = &[
     ("warden", "jobs", "drone"),
+    ("drone", "jobs", "drone"),
     ("warden", "kanban", "kanban"),
     ("swarm", "kanban", "kanban"),
     ("warden", "vault", "vault"),
@@ -879,10 +880,10 @@ impl WidgetConfigType {
                     self.block_def.meta.insert("vault:section".to_owned(), Value::String(sub));
                 }
             }
-            // Warden's Jobs lands on Drone's Jobs section: say so, so an open Drone pane on Drones
-            // switches to Jobs, and the section@warden-jobs pin still matches Drone on Jobs.
-            if *from == "warden" && *moved == "jobs" {
-                self.block_def.meta.insert("drone:section".to_owned(), Value::String("jobs".to_owned()));
+            // Warden's Jobs and the Drone pane's old jobs section land on the Drone pane's default (Drones), naming it
+            // explicitly so old section entries stay recognizable as that section's pin.
+            if view == "drone" && *moved == "jobs" {
+                self.block_def.meta.insert("drone:section".to_owned(), Value::String("drones".to_owned()));
             }
             self.follow_moved_view();
             return;
@@ -1258,8 +1259,19 @@ mod moved_view_tests {
         let w = resolved(r#"{ "section": "jobs", "blockdef": { "meta": { "view": "warden", "warden:section": "jobs" } } }"#);
         assert_eq!(view_and_section(&w), (Some("drone"), None));
         assert!(!w.block_def.meta.contains_key("warden:section"));
-        assert_eq!(w.block_def.meta.get("drone:section").and_then(|v| v.as_str()), Some("jobs"));
+        assert_eq!(w.block_def.meta.get("drone:section").and_then(|v| v.as_str()), Some("drones"), "the old jobs section lands on Drones explicitly");
         assert!(w.section.is_empty());
+    }
+
+    #[test]
+    fn the_drone_jobs_section_lands_on_drones_and_runs_stays() {
+        let old = resolved(r#"{ "section": "jobs", "blockdef": { "meta": { "view": "drone", "drone:section": "jobs" } } }"#);
+        assert_eq!(view_and_section(&old), (Some("drone"), None));
+        assert_eq!(old.block_def.meta.get("drone:section").and_then(|v| v.as_str()), Some("drones"));
+        assert!(old.section.is_empty());
+        let runs = resolved(r#"{ "section": "runs", "blockdef": { "meta": { "view": "drone", "drone:section": "runs" } } }"#);
+        assert_eq!(runs.block_def.meta.get("view").and_then(|v| v.as_str()), Some("drone"));
+        assert_eq!(runs.block_def.meta.get("drone:section").and_then(|v| v.as_str()), Some("runs"));
     }
 
     #[test]

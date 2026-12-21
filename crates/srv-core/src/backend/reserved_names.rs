@@ -100,6 +100,22 @@ pub fn check_all(names: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+/// The registry's own check, whatever path brought a name there: an agent registers under no name that reads as
+/// the person or as AgentMux's own senders, display name or stable alias, so a marker's `FROM` or `EDITED_BY` with
+/// such a name can never be an agent's. `kept` holds the names the stored agent of this registration already has
+/// (see [`kept_names`]): an agent keeps a reserved name it had, and only a new one is refused. A pane with no
+/// stored agent, a plain shell, has none.
+pub fn check_registration(display: &str, stable: Option<&str>, kept: &[String]) -> Result<(), String> {
+    let new: Vec<&str> = [display, stable.unwrap_or_default()].into_iter().filter(|n| !kept.iter().any(|k| k.eq_ignore_ascii_case(n))).collect();
+    check_all(&new)
+}
+
+/// The names of one stored agent (its slug and name, as route names) that read as reserved: the ones it keeps.
+pub fn kept_names(slug: &str, name: &str) -> Vec<String> {
+    let routed = [slug, name].map(|n| agentmux_common::slug::agent_route_name(n));
+    routed.into_iter().filter(|n| check(n).is_some()).collect()
+}
+
 /// The names among `names` that read as reserved, for listing the agents that already have one.
 pub fn reserved_in<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
     names.into_iter().filter(|n| check(n).is_some()).collect()
@@ -140,6 +156,18 @@ mod tests {
         let e = check_all(&["fine", "Operator"]).unwrap_err();
         assert!(e.contains("reserved") && e.contains("nickname") && e.contains("\"Operator\""), "{e}");
         assert!(check_all(&["Wren", "wren"]).is_ok());
+    }
+
+    #[test]
+    fn a_stored_agent_keeps_the_reserved_names_it_has_and_a_new_one_is_refused() {
+        assert_eq!(kept_names("admin", "Admin"), vec!["admin".to_string(), "Admin".to_string()]);
+        assert_eq!(kept_names("wren", "Wren"), Vec::<String>::new());
+        let kept = kept_names("admin", "Admin");
+        assert!(check_registration("admin", None, &kept).is_ok());
+        assert!(check_registration("ADMIN", Some("admin"), &kept).is_ok());
+        assert!(check_registration("admin", None, &[]).is_err());
+        assert!(check_registration("wren", Some("operator"), &kept).is_err());
+        assert!(check_registration("wren", Some("wren-2"), &[]).is_ok());
     }
 
     #[test]

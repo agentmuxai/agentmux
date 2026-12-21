@@ -168,6 +168,9 @@ struct WsConn {
     /// A window connection's liveness and watchdog (None for agent/other connections).
     window: Option<super::ws_stall::WindowWatch>,
     liveness: Option<Arc<super::ws_stall::WindowLiveness>>,
+    /// The confirmed browser session this connection was upgraded with (None for a connection using the key). Only
+    /// this id can be kept alive by this socket; a ping/keepalive frame carries no session of its own.
+    session: Option<super::local_session::SessionId>,
 }
 
 /// The next message of the agent bus, or never when this connection is not registered as an agent.
@@ -198,12 +201,23 @@ impl WsConn {
         match msg {
             Some(Ok(Message::Close(_))) | None | Some(Err(_)) => true,
             Some(Ok(Message::Ping(data))) => {
+                self.note_session_use();
                 // A control frame is still a write: a peer that pings and then stops reading must not
                 // hold the loop either. A failed Pong ends the connection like any other failed write.
                 !send_message(&mut self.socket, Message::Pong(data), &self.conn_id, self.liveness.as_deref()).await
             }
             Some(Ok(Message::Text(text))) => {
-                match handle_incoming_text(&text, &self.engine, &self.state, &mut self.socket, &self.conn_id, self.liveness.as_deref()).await {
+                match handle_incoming_text(
+                    &text,
+                    &self.engine,
+                    &self.state,
+                    &mut self.socket,
+                    &self.conn_id,
+                    self.liveness.as_deref(),
+                    self.session,
+                )
+                .await
+                {
                     Err(true) => true,
                     Ok(Some((new_rx, agent_id))) => {
                         // bus:register returned a new receiver
@@ -296,6 +310,14 @@ impl WsConn {
             return true;
         }
         self.send_json(&json!({ "type": "ping", "stime": agentmux_common::time::now_ms() })).await
+    }
+
+    /// This connection's own sign-in is in use: refresh its last use. Only the session captured when the socket was
+    /// upgraded is touched, so a keepalive can never renew another session (and an agent-key connection has none).
+    fn note_session_use(&self) {
+        if let Some(id) = self.session {
+            super::local_session_routes::note_session_use(id);
+        }
     }
 
     /// Release everything the connection registered.
@@ -418,7 +440,9 @@ async fn handle_ws_connection(mut socket: WebSocket, state: AppState, session: O
         bus_agent_id: None,
         window,
         liveness,
+        session,
     };
+    conn.note_session_use();
     loop {
         // The other branches' futures are dropped before the winner's handler runs, so a handler
         // may borrow `conn` whole.
@@ -669,6 +693,7 @@ async fn handle_incoming_text(
     socket: &mut WebSocket,
     conn_id: &str,
     liveness: Option<&super::ws_stall::WindowLiveness>,
+    session: Option<super::local_session::SessionId>,
 ) -> Result<Option<Registered>, bool> {
     let incoming: WSIncoming = match serde_json::from_str(text) {
         Ok(v) => v,
@@ -678,7 +703,13 @@ async fn handle_incoming_text(
         }
     };
 
-    // A window's frontend pings every 5 s from its main thread; this is the liveness heartbeat.
+    // A window's frontend pings every 5 s from its main thread; this is the liveness heartbeat. A signed-in
+    // browser's own ping/pong keeps its session in use; the frame names no session, only this connection's.
+    if matches!(incoming.msg_type.as_deref(), Some("ping") | Some("pong")) {
+        if let Some(id) = session {
+            super::local_session_routes::note_session_use(id);
+        }
+    }
     if incoming.msg_type.as_deref() == Some("ping") {
         if let Some(l) = liveness {
             l.note_ping(agentmux_common::time::now_ms_u64());

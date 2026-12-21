@@ -293,7 +293,7 @@ impl Store {
             "UPDATE db_jobs SET name = ?2, expression = ?3, prompt = ?4, target = ?5, target_uid = ?6, enabled = ?7,
                 catch_up = ?8, owner = ?9, trigger_kind = ?10, tz = ?11, every_secs = ?12, once_at_ms = ?13,
                 action_kind = ?14, action = ?15, policy = ?16, template = ?17, params = ?18, outputs = ?19, secrets = ?20, trigger_event = ?21,
-                last_written_by = ?22, paused_reason = ?23
+                last_written_by = ?22, paused_reason = ?23, max_fires = ?24, max_age_secs = ?25
              WHERE id = ?1",
             params![
                 job.id,
@@ -319,6 +319,8 @@ impl Store {
                 json_text(&job.trigger_event),
                 job.last_written_by,
                 job.paused_reason,
+                job.max_fires,
+                job.max_age_secs,
             ],
         )?;
         Ok(n > 0)

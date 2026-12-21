@@ -1,12 +1,34 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Factory: mark and clear the gates of the Factory's flow, and watch them (the Factory MuxAPI spec §1.4, §2). srv holds the
-//! marks and decides what an agent may do; this only carries the call, as the agent its token names.
+//! Factory: set up, change, retire and undo a factory, mark and clear the gates of its flow, watch them, and move a task once
+//! those gates have passed. srv holds the marks and decides what an agent may do; this only carries the call, as the agent its token names.
 
 use super::*;
 
-const ACTIONS: &[&str] = &["gate_mark", "gate_clear", "watch", "unwatch"];
+const ACTIONS: &[&str] = &[
+    "templates",
+    "template",
+    "create",
+    "change",
+    "retire",
+    "undo",
+    "ledger",
+    "export",
+    "line",
+    "bottlenecks",
+    "boards",
+    "staff",
+    "gate_mark",
+    "gate_clear",
+    "watch",
+    "unwatch",
+    "advance",
+    "wip",
+    "hold_stage",
+    "release_stage",
+    "assign_next",
+];
 
 pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     match name {
@@ -28,7 +50,10 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 /// What srv is sent: the caller, and the arguments the actions take.
 fn body_of(self_id: &str, arguments: &Value) -> Value {
     let mut body = json!({ "agent_id": self_id });
-    for key in ["board", "task", "gate", "state", "note", "evidence", "quote_of", "on", "minutes", "wake"] {
+    for key in [
+        "board", "id", "template", "plan", "name", "slug", "agents", "staff", "patch", "stages_rev", "change_set", "task", "gate", "state", "note", "evidence",
+        "quote_of", "on", "minutes", "wake", "stage", "limit", "enforce", "age_limit_s", "reason", "seat", "agent",
+    ] {
         if let Some(v) = arguments.get(key).filter(|v| !v.is_null()) {
             body[key] = v.clone();
         }

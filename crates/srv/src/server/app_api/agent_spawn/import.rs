@@ -264,8 +264,8 @@ fn make_plan_on(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Optio
     if !definition.parent_id.is_empty() {
         warnings.push("it was a fork or a worker of another agent; that link is not carried".to_string());
     }
-    if definition.seat.as_ref().and_then(|s| s.lead.as_ref()).is_some() {
-        warnings.push("its seat's lead is not carried: the lead is another agent, who may not be here".to_string());
+    if definition.seat.as_ref().is_some_and(|s| s.lead.is_some() || !s.also_leads.is_empty()) {
+        warnings.push("its seat's lead and further leads are not carried: a lead is another agent, who may not be here".to_string());
     }
 
     let mut memory = Vec::new();
@@ -428,12 +428,13 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
     Ok((Loaded { manifest: loaded.manifest.clone(), signature: loaded.signature.clone(), parsed: loaded.parsed.clone() }, plan, extra))
 }
 
-/// Gives the agent the seat the archive named, without its lead (a lead is another agent's uid, meaningless here) and
+/// Gives the agent the seat the archive named, without its leads (a lead is another agent's uid, meaningless here) and
 /// only when the role is one this computer has. Whether it was set; a seat that was not set says why in `warnings`.
 fn set_seat(state: &AppState, plan: &Plan, warnings: &mut Vec<String>) -> bool {
     let Some(seat) = &plan.definition.seat else { return false };
     let mut seat = seat.clone();
     seat.lead = None;
+    seat.also_leads.clear();
     if !crate::backend::agent_seat::is_role(&seat.role) {
         warnings.push(format!("its seat role {:?} is not a role here, so it has no seat", seat.role));
         return false;

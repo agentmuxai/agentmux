@@ -694,7 +694,8 @@ fn connectors_and_memory_are_written_with_their_section() {
         (json!({ "view": "knowledge", "memory:section": "bundles", "knowledge:section": "skills" }), "memory", "bundles"),
         // Remotes became a section of Connectors; a block saved before is written as that.
         (json!({ "view": "remotes", "remotes:expand": "db1" }), "connectors", "remotes"),
-        (json!({ "view": "warden", "warden:section": "jobs" }), "drone", "jobs"),
+        (json!({ "view": "warden", "warden:section": "jobs" }), "drone", "drones"),
+        (json!({ "view": "drone", "drone:section": "jobs" }), "drone", "drones"),
         (json!({ "view": "drone", "drone:section": "drones" }), "drone", "drones"),
         (json!({ "view": "settings", "settings:section": "widgets" }), "settings", "widgets"),
         // The Vault is a pane of its own and keeps its own section.
@@ -727,9 +728,9 @@ fn wardens_other_sections_are_written_as_the_panes_that_replaced_them() {
     ] {
         let v = view_from_block(&store, &meta(m.clone()), &ctx(false), &mut Vec::new());
         assert_eq!(v.view_type, kind, "{m}");
-        // Warden's Jobs is the Drone pane's Jobs section, and a file says so.
+        // Warden's Jobs is the Drone pane's default, Drones, and a file says so.
         let want = match (kind, m["view"].as_str(), m.get("warden:section").and_then(|s| s.as_str())) {
-            ("drone", _, _) => json!({ "section": "jobs" }),
+            ("drone", _, _) => json!({ "section": "drones" }),
             ("audit", Some("history"), _) | ("audit", Some("warden"), Some("history")) => json!({ "section": "conversations" }),
             _ => json!({}),
         };
@@ -765,7 +766,10 @@ fn connectors_memory_and_old_armory_or_knowledge_entries_open_the_new_panes() {
         (json!({ "type": "armory" }), "connectors", "connectors:section", "accounts"),
         // Files saved before Remotes became a section of Connectors say "remotes".
         (json!({ "type": "remotes" }), "connectors", "connectors:section", "remotes"),
-        (json!({ "type": "warden", "config": { "section": "jobs" } }), "drone", "drone:section", "jobs"),
+        (json!({ "type": "warden", "config": { "section": "jobs" } }), "drone", "drone:section", "drones"),
+        (json!({ "type": "drone", "config": { "section": "jobs" } }), "drone", "drone:section", "drones"),
+        (json!({ "type": "drone" }), "drone", "drone:section", "drones"),
+        (json!({ "type": "drone", "config": { "section": "runs" } }), "drone", "drone:section", "runs"),
         (json!({ "type": "drone", "config": { "section": "drones" } }), "drone", "drone:section", "drones"),
         (json!({ "type": "settings", "config": { "section": "browser" } }), "settings", "settings:section", "browser"),
         (json!({ "type": "vault", "config": { "section": "cards" } }), "vault", "vault:section", "cards"),
@@ -826,21 +830,26 @@ fn old_warden_files_open_the_panes_that_replaced_its_sections() {
 }
 
 #[test]
-fn a_saved_jobs_file_round_trips_as_the_drone_pane_on_jobs() {
+fn a_saved_jobs_file_round_trips_as_the_drone_pane_on_drones() {
     let store = Store::open_in_memory().unwrap();
     let home = tempfile::tempdir().unwrap();
-    // Exporting: a Warden block (Jobs) is Drone on Jobs; a Drone block writes its own section.
+    // Exporting: a Warden block (Jobs) and the old jobs section are Drones; a Drone block keeps an explicit Runs.
     let exported = view_from_block(&store, &meta(json!({ "view": "warden" })), &ctx(false), &mut Vec::new());
-    assert_eq!((exported.view_type.as_str(), exported.config["section"].as_str()), ("drone", Some("jobs")));
+    assert_eq!((exported.view_type.as_str(), exported.config["section"].as_str()), ("drone", Some("drones")));
     let drums = view_from_block(&store, &meta(json!({ "view": "drone", "drone:section": "drones" })), &ctx(false), &mut Vec::new());
     assert_eq!((drums.view_type.as_str(), drums.config["section"].as_str()), ("drone", Some("drones")));
-    // Importing: the Drone pane keeps its section, and an old Warden file opens Drone on Jobs.
+    let runs = view_from_block(&store, &meta(json!({ "view": "drone", "drone:section": "runs" })), &ctx(false), &mut Vec::new());
+    assert_eq!((runs.view_type.as_str(), runs.config["section"].as_str()), ("drone", Some("runs")));
+    // Importing: the Drone pane keeps its section, and an old Warden file opens Drone on Drones.
     let plan = plan_from_doc(&store, &one_pane(json!({ "type": "drone", "config": { "section": "drones" } })), &opts(home.path(), false));
     let m = block_meta(&plan, 0, 0);
     assert_eq!((m["view"].as_str(), m["drone:section"].as_str()), (Some("drone"), Some("drones")));
+    let plan = plan_from_doc(&store, &one_pane(json!({ "type": "drone", "config": { "section": "runs" } })), &opts(home.path(), false));
+    let m = block_meta(&plan, 0, 0);
+    assert_eq!((m["view"].as_str(), m["drone:section"].as_str()), (Some("drone"), Some("runs")));
     let plan = plan_from_doc(&store, &one_pane(json!({ "type": "warden" })), &opts(home.path(), false));
     let m = block_meta(&plan, 0, 0);
-    assert_eq!((m["view"].as_str(), m["drone:section"].as_str()), (Some("drone"), Some("jobs")));
+    assert_eq!((m["view"].as_str(), m["drone:section"].as_str()), (Some("drone"), Some("drones")));
     assert!(!m.contains_key("warden:section"));
     assert!(plan.notes.is_empty(), "{:?}", plan.notes);
 }

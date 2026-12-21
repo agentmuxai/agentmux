@@ -95,12 +95,12 @@ async fn the_revision_moves_with_what_an_author_wrote_and_not_otherwise() {
     let state = crate::server::tests::test_state();
     let one = saved(&state, "Rev", json!([node("v", json!({ "kind": "variables" }))]));
     let same = saved(&state, "Rev2", json!([node("v", json!({ "kind": "variables" }))]));
-    let a = revision(&one.name, &one.description, &one.graph);
-    assert_eq!(a, revision("Rev", "", &same.graph), "the same content, the same revision");
-    assert_ne!(a, revision("Renamed", "", &one.graph), "a name is part of it");
-    assert_ne!(a, revision(&one.name, "now described", &one.graph), "so is the description");
+    let a = revision_of(&one);
+    assert_eq!(a, revision_of(&DroneDefinition { name: "Rev".into(), ..same.clone() }), "the same content, the same revision");
+    assert_ne!(a, revision_of(&DroneDefinition { name: "Renamed".into(), ..one.clone() }), "a name is part of it");
+    assert_ne!(a, revision_of(&DroneDefinition { description: "now described".into(), ..one.clone() }), "so is the description");
     let other = saved(&state, "Rev", json!([node("v", json!({ "kind": "variables", "entries": [] }))]));
-    assert_ne!(a, revision(&other.name, &other.description, &other.graph));
+    assert_ne!(a, revision_of(&other));
 }
 
 #[tokio::test]
@@ -137,7 +137,7 @@ async fn list_and_get_carry_the_revision_the_owner_and_the_graph() {
     let names: Vec<&str> = only["drones"].as_array().unwrap().iter().filter_map(|d| d["name"].as_str()).collect();
     assert_eq!(names, ["Mine"]);
     assert_eq!(only["drones"][0]["owner"], "opaz");
-    assert_eq!(only["drones"][0]["enabled_jobs"], 0);
+    assert_eq!(only["drones"][0]["enabled_triggers"], 0);
 
     let got = call(&state, "get", json!({ "drone_id": mine.id })).await.unwrap();
     assert_eq!(got["graph"]["nodes"].as_array().unwrap().len(), 1);
