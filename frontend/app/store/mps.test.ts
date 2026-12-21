@@ -176,6 +176,18 @@ describe("a window follows the output of the blocks it reads, and no others", ()
         expect(lastCommand().command).toBe("eventunsub");
     });
 
+    it("asks srv again when a pane reads a block the window already follows, so a reopened pane repairs a refused ask", () => {
+        const first = getFileSubject("blk-r", "output");
+        const asked = sent.length;
+        const second = getFileSubject("blk-r", "output");
+        expect(sent.length).toBe(asked + 1);
+        expect(lastCommand().command).toBe("eventsub");
+        expect(askedFor()).toEqual(["block:blk-r"]);
+        first.release();
+        second.release();
+        expect(lastCommand().command).toBe("eventunsub");
+    });
+
     it("hands an event to the pane that reads that file, and to no other", () => {
         const seen: string[] = [];
         const term = getFileSubject("blk-d", "term");
