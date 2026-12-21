@@ -3,28 +3,25 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Serves dist/demo and dumps two headless pages: ?mode=empty, then
-// ?mode=seed&tour=1. Writes the spike JSON and the gzipped sizes next to the
-// bundle. Does not run on narko.
+// ?mode=seed&tour=1. Writes the tour JSON and the gzipped sizes next to the
+// bundle.
 //
 //   node scripts/demo-spike-run.mjs [--dir dist/demo]
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { demoTourProblems } from "./lib/demo-bundle.mjs";
 
-const host = os.hostname().toLowerCase();
-if (host.includes("narko") && process.env.SPIKE_ALLOW_NARKO !== "1") {
-    console.error("[demo-spike] refusing to run on narko. Run this on gamerlove.");
-    process.exit(2);
-}
-
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dirFlag = process.argv.indexOf("--dir");
+if (dirFlag > 0 && !process.argv[dirFlag + 1]) {
+    console.error("usage: node scripts/demo-spike-run.mjs [--dir <dir>]");
+    process.exit(2);
+}
 const demoDir = path.resolve(root, dirFlag > 0 ? process.argv[dirFlag + 1] : "dist/demo");
 if (!fs.existsSync(path.join(demoDir, "index.html"))) {
     console.error(`[demo-spike] no index.html in ${demoDir}. Build it with scripts/build-demo.mjs first.`);
