@@ -228,6 +228,7 @@ pub(crate) mod factory_operate;
 pub(crate) mod factory_staff;
 mod jobs;
 mod jobs_edit;
+pub(crate) mod runs;
 pub(crate) mod connectivity;
 pub(crate) mod layout_intent;
 
@@ -287,6 +288,7 @@ pub fn register_app_api_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     host_facts::register(engine, state);
     jobs::register(engine, state);
     jobs_edit::register(engine, state);
+    runs::register(engine, state);
     crate::server::account_episodes::register(engine, state);
     crate::server::jekt_held_summary::register(engine, state);
     crate::server::jekt_install_card::register(engine, state);

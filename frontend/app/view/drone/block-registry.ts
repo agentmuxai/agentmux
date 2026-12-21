@@ -128,6 +128,7 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
             holder: "",
             state: "",
             pr: "",
+            trigger: "",
             job: "",
         },
         inputs: [{ id: "in", label: "in", type: "any" }],

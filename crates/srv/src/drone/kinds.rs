@@ -210,7 +210,7 @@ const APP_QUERY: &[Param] = &[
     p("query", Ty::Text, "Query", "What to read of AgentMux's own state.")
         .req()
         .default(r#""muxbus""#)
-        .choices(&["muxbus", "agents", "agents_selected", "agent", "tasks", "lan_peers", "jobs", "memory", "presence"])
+        .choices(&["muxbus", "agents", "agents_selected", "agent", "tasks", "lan_peers", "runs", "memory", "presence"])
         .trimmed(),
     p("agent", Ty::Text, "Agent", "For query agent: the agent's id. Fixed in the graph.").default(r#""""#).fixed(),
     p("selector", Ty::Object, "Selector", "For query agents_selected: { include: [clause], exclude: [clause] }. A clause holds all of: all, ids, provider, model (a leading ! excludes), seat, runtime (native or container), host, privacy, state (running or stopped). Include clauses are united, exclude clauses subtracted. Fixed in the graph.").fixed(),
@@ -219,11 +219,12 @@ const APP_QUERY: &[Param] = &[
     p("path", Ty::Text, "Path", "For query presence: a file or folder."),
     p("branch", Ty::Text, "Branch", "For query presence: a branch."),
     p("holder", Ty::Text, "Held by", "For query tasks: only the tasks this agent holds.").default(r#""""#),
-    p("state", Ty::Text, "State", "For query tasks or jobs: only this state.").default(r#""""#),
+    p("state", Ty::Text, "State", "For query tasks or runs: only this state.").default(r#""""#),
     p("pr", Ty::Text, "Pull request", "For query tasks: only the task with this pull request.").default(r#""""#),
     p("idle_days", Ty::Any, "Idle days", "For query tasks: only tasks nobody has updated for this many days (a number, or text such as {{param.days}}). Each task in the answer says its board, target_agent (who it is for), holder, branch, pr, pr_merged_at and pr_released_in (what srv knows of the PR), note (the head of the holder's last note, 300 characters), updated_at and idle_days."),
-    p("job", Ty::Text, "Job", "For query jobs: only this job's runs. Fixed in the graph.").default(r#""""#).fixed(),
-    p("limit", Ty::Int, "Limit", "For query tasks or jobs: how many to return.").range(1.0, 500.0),
+    p("trigger", Ty::Text, "Trigger", "For query runs: only this drone's or trigger's runs (a name or id). Fixed in the graph.").default(r#""""#).fixed(),
+    p("job", Ty::Text, "Trigger (legacy alias)", "Legacy alias of trigger, kept for existing graphs.").default(r#""""#).fixed(),
+    p("limit", Ty::Int, "Limit", "For query tasks or runs: how many to return.").range(1.0, 500.0),
     p("max_chars", Ty::Int, "Longest answer", "For query memory: the most characters returned.").range(1.0, 100_000.0),
 ];
 const SPAWN: &[Param] = &[

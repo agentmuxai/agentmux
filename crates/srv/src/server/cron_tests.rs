@@ -14,6 +14,7 @@ use tower::ServiceExt;
 
 use crate::backend::jobs::RunLedger;
 use crate::backend::storage::agents::test_agent_def;
+use crate::backend::storage::drone_store::DroneStore;
 use crate::server::AppState;
 
 /// A state whose cron store and run ledger are its (identity-schema) test
@@ -39,6 +40,9 @@ fn state_delivering_to(block: &'static str) -> (AppState, String, String) {
     state.cron_scheduler.install_runs(ledger);
     let sched = state.cron_scheduler.clone();
     sched.install_delivery(Arc::new(move |_req, _uid| Box::pin(async move { json!({"success": true, "block_id": block}) })));
+    state.reactive_handler.set_message_sender(Arc::new(|_, _, _, _, _| Ok(crate::backend::reactive::types::SenderDelivery::Delivered)));
+    crate::drone::host::install(&state);
+    crate::server::job_actions::install(&state);
     (state, owner, other)
 }
 
@@ -63,6 +67,9 @@ fn state_with_seats(extra: &[(&str, &str)]) -> (AppState, String, String, tempfi
     state.cron_scheduler.install_runs(ledger);
     let sched = state.cron_scheduler.clone();
     sched.install_delivery(Arc::new(move |_req, _uid| Box::pin(async move { json!({"success": true, "block_id": "b-target"}) })));
+    state.reactive_handler.set_message_sender(Arc::new(|_, _, _, _, _| Ok(crate::backend::reactive::types::SenderDelivery::Delivered)));
+    crate::drone::host::install(&state);
+    crate::server::job_actions::install(&state);
     (state, owner, other, dir)
 }
 
@@ -147,7 +154,7 @@ async fn a_new_job_defaults_to_catch_up_skip_and_refuses_another_value() {
 
 /// Run now: the owner and the operator may; another agent may not. The run
 /// shows in the history and in list's last run.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn run_now_is_for_the_owner_or_the_operator_and_shows_in_history() {
     let (state, owner, other) = state();
     let id = create(&state, &owner, json!({})).await;
@@ -159,10 +166,18 @@ async fn run_now_is_for_the_owner_or_the_operator_and_shows_in_history() {
 
     let (status, v) = send(&state, Method::POST, Some(&owner), &uri, Some(json!({}))).await;
     assert_eq!((status, v["outcome"].as_str()), (StatusCode::OK, Some("delivered")), "{v}");
-    // While the first runs, the default overlap policy (skip) refuses another.
+    // While the first runs, the default overlap policy (skip) refuses another: reopen the row to simulate a run still
+    // going (a one-step Message drone normally finishes as soon as the message is delivered).
+    let first = v["run_id"].as_str().unwrap().to_string();
+    state
+        .identity_store
+        .conn()
+        .lock()
+        .unwrap()
+        .execute("UPDATE db_job_runs SET state = 'running', ended_at_ms = NULL WHERE id = ?1", rusqlite::params![&first])
+        .unwrap();
     let (_, busy) = send(&state, Method::POST, Some(&owner), &uri, Some(json!({}))).await;
     assert_eq!(busy["outcome"], "failed", "{busy}");
-    let first = v["run_id"].as_str().unwrap().to_string();
     state.cron_scheduler.runs().unwrap().turn_finished(&first, crate::backend::storage::job_runs::infra::OK, None, "");
     let (status, v) = send(&state, Method::POST, None, &uri, Some(json!({}))).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "a request with no token is nobody's: {v}");
@@ -186,7 +201,7 @@ async fn run_now_is_for_the_owner_or_the_operator_and_shows_in_history() {
 
 /// The agent that ran a run reports its outcome; another agent can't; a
 /// bad outcome is refused.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_run_is_reported_by_the_agent_that_ran_it() {
     let (state, owner, other) = state();
     let id = create(&state, &owner, json!({})).await;
@@ -223,7 +238,7 @@ async fn a_run_is_reported_by_the_agent_that_ran_it() {
 /// A job created by name records no target UID. The run's receiver is
 /// resolved when it is delivered: from the pane's agent, or the agent
 /// registered in that pane. That agent can report; another can't.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn the_target_of_a_name_only_job_reports_its_run() {
     for via_meta in [true, false] {
         let block = if via_meta { "b-jobs-name-only-meta" } else { "b-jobs-name-only-reg" };
@@ -233,12 +248,13 @@ async fn the_target_of_a_name_only_job_reports_its_run() {
         def.slug = block.to_string();
         state.mstore.agent_def_insert(&mut def).unwrap();
         let target = state.mstore.agent_token_ensure(&uid).unwrap();
+        // The Message step delivers in-process; the pane the reactive registry names is also the block whose meta (or
+        // registration) names the agent that took it.
+        state.reactive_handler.register_agent_full(block, block, None, 0, None, Some(&uid), "test").unwrap();
         if via_meta {
             let mut pane = crate::backend::obj::Block { oid: block.to_string(), ..Default::default() };
             pane.meta.insert("agentId".to_string(), json!(uid));
             state.mstore.insert(&mut pane).unwrap();
-        } else {
-            state.reactive_handler.register_agent_full(block, block, None, 0, None, Some(&uid), "test").unwrap();
         }
         let body = json!({"name": "by-name", "expression": "0 0 1 1 *", "prompt": "hi", "target": block, "created_by": "jobs-owner"});
         let (_, v) = send(&state, Method::POST, Some(&owner), "/agentmux/cron", Some(body)).await;
@@ -248,17 +264,26 @@ async fn the_target_of_a_name_only_job_reports_its_run() {
 
         let (_, v) = send(&state, Method::POST, Some(&owner), &format!("/agentmux/cron/{id}/run"), Some(json!({}))).await;
         let run_id = v["run_id"].as_str().unwrap().to_string();
-        let run = state.identity_store.job_run_get(&run_id).unwrap().unwrap();
-        assert_eq!((run.target_agent_uid.as_str(), run.block_id.as_str()), (uid.as_str(), block), "via_meta={via_meta}");
+        let mut run = state.identity_store.job_run_get(&run_id).unwrap().unwrap();
+        for _ in 0..200 {
+            if run.target_agent_uid == uid && run.block_id == block {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            run = state.identity_store.job_run_get(&run_id).unwrap().unwrap();
+        }
+        assert_eq!(
+            (run.target_agent_uid.as_str(), run.block_id.as_str()),
+            (uid.as_str(), block),
+            "via_meta={via_meta}: {run:?}"
+        );
 
         let uri = format!("/agentmux/cron/runs/{run_id}/report");
         let (status, _) = send(&state, Method::POST, Some(&other), &uri, Some(json!({"outcome": "ok"}))).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "via_meta={via_meta}");
         let (status, v) = send(&state, Method::POST, Some(&target), &uri, Some(json!({"outcome": "ok"}))).await;
         assert_eq!(status, StatusCode::OK, "via_meta={via_meta}: {v}");
-        if !via_meta {
-            let _ = state.reactive_handler.unregister_block(block);
-        }
+        let _ = state.reactive_handler.unregister_block(block);
     }
 }
 
@@ -306,7 +331,13 @@ async fn a_definition_is_created_with_its_time_zone_and_listed_on_both_routes() 
     let id = v["job"]["id"].as_str().unwrap().to_string();
     state.cron_scheduler.cancel_job(&id);
     assert_eq!((v["job"]["tz"].as_str(), v["job"]["trigger_kind"].as_str()), (Some("America/New_York"), Some("cron")));
-    assert_eq!(v["job"]["definition"]["action"]["to"], "uid-jobs-owner");
+    assert_eq!(v["trigger_id"], id.as_str(), "the trigger keeps the old job id");
+    assert_eq!(v["job"]["action_kind"], "drone", "a prompt is a one-step drone now");
+    let drone_id = v["drone_id"].as_str().unwrap();
+    let drone = state.id_store.drone_get(drone_id).unwrap().unwrap();
+    assert_eq!(drone.triggers()[0].id, id);
+    let msg = drone.graph.nodes.iter().find(|n| n.data["kind"] == "message").expect("its one step is a Message block");
+    assert_eq!((msg.data["to"].as_str(), msg.data["body"].as_str()), (Some("uid-jobs-owner"), Some("check the docs")));
     let job = state.mstore.cron_get(&id).unwrap().unwrap();
     assert_eq!((job.target.as_str(), job.target_uid.as_str()), ("jobs-owner", "uid-jobs-owner"), "a UID names its agent");
     assert_eq!(job.created_by, "jobs-owner");
@@ -427,7 +458,7 @@ async fn agents_create_their_own_message_jobs_and_containers_do_the_same_but_for
         let (status, v) = send(&state, Method::POST, Some(&boxed), "/agentmux/jobs", Some(definition(action.clone()))).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{v}");
         let why = v["error"].as_str().unwrap();
-        assert!(why.contains("on the host") && why.contains("message or task job") && why.contains("your leader"), "{why}");
+        assert!(why.contains("on the host") && why.contains("one-step prompt or task drone") && why.contains("your leader"), "{why}");
         // The same edit onto its own message job.
         let (status, v) = send(&state, Method::PATCH, Some(&boxed), &uri, Some(action)).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{v}");
@@ -600,7 +631,7 @@ async fn host(state: &AppState, token: Option<&str>, body: Value) -> (StatusCode
 /// A spawn job starts workers that spend until stopped, so no connection
 /// of agent's or the app's ordinary one creates it, edits it into being, or
 /// runs it: only the host, with its own token.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_spawn_job_is_created_and_run_only_through_the_host() {
     let (state, owner, _) = state();
     *state.host_ipc.lock().await = Some(crate::server::state::HostIpc { port: 1, token: "host-ipc-token".into() });
@@ -621,7 +652,7 @@ async fn a_spawn_job_is_created_and_run_only_through_the_host() {
     let id = v["job"]["id"].as_str().unwrap().to_string();
     state.cron_scheduler.cancel_job(&id);
     let job = state.mstore.cron_get(&id).unwrap().unwrap();
-    assert_eq!((job.action_kind.as_str(), job.created_by.as_str(), job.created_by_uid.as_str()), ("spawn", "operator", ""));
+    assert_eq!((job.action_kind.as_str(), job.created_by.as_str(), job.created_by_uid.as_str()), ("drone", "operator", ""));
     assert!(crate::server::job_actions::operator_made(&job));
 
     // It can't be run, rewritten or turned into a different job from the ordinary routes.
@@ -639,7 +670,7 @@ async fn a_spawn_job_is_created_and_run_only_through_the_host() {
     let edit = json!({ "action": { "kind": "spawn", "leader": "uid-jobs-owner", "brief": "go" } });
     let (status, _) = send(&state, Method::PATCH, Some(&owner), &format!("/agentmux/jobs/{plain}"), Some(edit)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(state.mstore.cron_get(&plain).unwrap().unwrap().action_kind, "message");
+    assert_eq!(state.mstore.cron_get(&plain).unwrap().unwrap().action_kind, "drone");
 
     // The host runs one now, subject to the same policy.
     let (status, v) = host(&state, Some("host-ipc-token"), json!({ "action": "create", "definition": spawn_definition("uid-jobs-owner") })).await;
@@ -648,12 +679,12 @@ async fn a_spawn_job_is_created_and_run_only_through_the_host() {
     state.cron_scheduler.cancel_job(&id);
     let (status, v) = host(&state, Some("host-ipc-token"), json!({ "action": "run_now", "id": id })).await;
     assert_eq!(status, StatusCode::OK, "{v}");
-    assert_eq!(v["outcome"], "failed", "no action runner in this state: nothing is spent");
+    assert_eq!(v["outcome"], "delivered", "a spawn job's one-step drone starts");
     assert_eq!(host(&state, None, json!({ "action": "run_now", "id": id })).await.0, StatusCode::FORBIDDEN);
 }
 
 /// A task job is an ordinary job: an agent may create its own.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn an_agent_creates_its_own_task_job_and_the_task_goes_on_the_board() {
     let (state, owner, _) = state();
     let task = definition(json!({
@@ -662,22 +693,41 @@ async fn an_agent_creates_its_own_task_job_and_the_task_goes_on_the_board() {
     }));
     let (status, v) = send(&state, Method::POST, Some(&owner), "/agentmux/jobs", Some(task)).await;
     assert_eq!(status, StatusCode::CREATED, "{v}");
-    let id = v["job"]["id"].as_str().unwrap().to_string();
+    let id = v["trigger_id"].as_str().unwrap().to_string();
     state.cron_scheduler.cancel_job(&id);
-    assert_eq!(v["job"]["action_kind"], "task");
+    assert_eq!(v["job"]["action_kind"], "drone", "a task is a one-step drone now");
+    let drone_id = v["drone_id"].as_str().unwrap();
+    let drone = state.id_store.drone_get(drone_id).unwrap().unwrap();
+    let step = drone.graph.nodes.iter().find(|n| n.id == "act").expect("the Task step");
+    assert_eq!(step.data["kind"], "task");
+    assert_eq!((step.data["title"].as_str(), step.data["target"].as_str()), (Some("Review the docs"), Some("uid-jobs-other")));
 
     crate::server::job_actions::install(&state);
     let (status, v) = send(&state, Method::POST, Some(&owner), &format!("/agentmux/jobs/{id}/run"), Some(json!({}))).await;
     assert_eq!(status, StatusCode::OK, "{v}");
     assert_eq!(v["outcome"], "delivered", "{v}");
-    let run = state.identity_store.job_run_get(v["run_id"].as_str().unwrap()).unwrap().unwrap();
-    assert_eq!((run.state.as_str(), run.outcome.as_str()), ("finished", "ok"));
-    let num = run.links["kanban_task"].as_i64().unwrap();
+    let ledger_id = v["run_id"].as_str().unwrap().to_string();
+    let mut done = None;
+    for _ in 0..200 {
+        if let Some(run) = state.identity_store.job_run_get(&ledger_id).unwrap() {
+            if run.state == "finished" {
+                let drone_run_id = run.links["drone_run_id"].as_str().expect("linked to the drone run").to_string();
+                if let Some(dr) = state.mstore.drone_run_get(&drone_run_id).unwrap() {
+                    if dr.status == "done" {
+                        done = Some((run, dr));
+                        break;
+                    }
+                }
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let (_run, drone_run) = done.expect("the one-step task drone finished");
+    let out = &drone_run.block_states["act"].output;
+    let num = out.as_ref().unwrap()["task"].as_i64().unwrap();
     let task = state.identity_store.work_board_get(&num.to_string()).unwrap().expect("the task is on the board");
     assert_eq!((task.item.title.as_str(), task.item.target_agent_uid.as_str(), task.item.target_agent.as_str()), ("Review the docs", "uid-jobs-other", "jobs-other"));
-    assert_eq!((task.card.review_required, task.card.filed_by.as_str()), (false, "jobs"));
-    let history = state.identity_store.work_events(&task.item.id, 10).unwrap();
-    assert!(history[0].body.contains(&run.id) && history[0].body.contains(&id), "{}", history[0].body);
+    assert_eq!((task.card.review_required, task.card.filed_by.as_str()), (false, "drone"));
 }
 
 /// A spawn run never starts for a job an agent made, whatever put it in the
@@ -753,7 +803,7 @@ async fn a_drone_action_runs_the_drone_and_closes_the_jobs_row_when_it_ends() {
     job.action = json!({ "kind": "drone", "drone_id": spending.id });
     let crate::backend::jobs::Begin::Run(spend_run) = ledger.begin_cron(&job, "manual", None, "operator") else { panic!("no ledger row") };
     let ActionOutcome::Failed(why) = crate::server::job_actions::run_action(&state, job, &spend_run).await else { panic!() };
-    assert!(why.contains("made by an agent doesn't run yet"), "{why}");
+    assert!(why.contains("a drone an agent made doesn't run yet"), "{why}");
     assert!(state.mstore.drone_runs_for(&spending.id, 10).unwrap().is_empty(), "nothing ran");
 }
 
@@ -784,7 +834,7 @@ async fn a_drone_job_takes_a_timeout_and_cancel_other_but_not_retries() {
 }
 
 /// Manual, one-time and interval triggers.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn manual_once_and_every_triggers() {
     let (state, owner, _) = state();
     let now = agentmux_common::time::now_ms();
@@ -949,7 +999,7 @@ async fn schedule_create_validates_an_agents_drone_job_up_front() {
     let (status, v) = send(&state, Method::POST, Some(&owner), "/agentmux/jobs", Some(make(&spending.id))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
     let why = v["error"].as_str().unwrap();
-    assert!(why.contains("made by an agent doesn't run yet") && why.contains("Agent step") && why.contains("Jobs tab"), "{why}");
+    assert!(why.contains("a drone an agent made doesn't run yet") && why.contains("Agent step") && why.contains("Drones tab"), "{why}");
     assert_eq!(saved_jobs(), before, "no job was saved");
 
     // A spawn step starts a worker, which spends: refused the same way.

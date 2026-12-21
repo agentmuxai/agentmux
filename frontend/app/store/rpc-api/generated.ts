@@ -685,6 +685,8 @@ import type { ResumeWaitResp } from "@/types/rpc/ResumeWaitResp";
 import type { RunCliLoginResult } from "@/types/rpc/RunCliLoginResult";
 import type { RunDroneReq } from "@/types/rpc/RunDroneReq";
 import type { RunDroneResp } from "@/types/rpc/RunDroneResp";
+import type { RunsListRequest } from "@/types/rpc/RunsListRequest";
+import type { RunsListResult } from "@/types/rpc/RunsListResult";
 import type { SensitiveDecideResult } from "@/types/rpc/SensitiveDecideResult";
 import type { ServicesAskAnswerResult } from "@/types/rpc/ServicesAskAnswerResult";
 import type { ServicesAsksResult } from "@/types/rpc/ServicesAsksResult";
@@ -1947,6 +1949,10 @@ export const GeneratedApi = {
   // command "record.page"
   RecordPageCommand(client: RpcClient, data: RecordPageReq, opts?: RpcOpts): Promise<void> {
     return client.rpcCall("record.page", data, opts);
+  },
+  // command "runs.list"
+  RunsListCommand(client: RpcClient, data: RunsListRequest, opts?: RpcOpts): Promise<RunsListResult> {
+    return client.rpcCall("runs.list", data, opts);
   },
   // command "remotepane.close"
   RemotePaneCloseCommand(client: RpcClient, data: RemotePaneCloseReq, opts?: RpcOpts): Promise<void> {

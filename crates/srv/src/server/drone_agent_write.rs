@@ -110,6 +110,7 @@ fn saved_answer(drone: &DroneDefinition, report: &Report) -> Value {
     v["name"] = json!(drone.name);
     v["revision"] = json!(revision_of(&drone));
     v["nodes"] = json!(drone.graph.nodes.len());
+    v["triggers"] = serde_json::to_value(drone.triggers()).unwrap_or(Value::Array(vec![]));
     v["saved"] = json!(true);
     v
 }
@@ -213,7 +214,7 @@ fn create_with(state: &AppState, who: (&str, &str), body: &Value, templates: Opt
         let graph = graph_of(body)?.ok_or("INVALID_ARG: create needs `graph` (or `template` and `params`)")?;
         DroneDefinition { id: String::new(), name: name_given.clone(), description: text(body, "description"), graph, viewport: Default::default(), triggers: None, created_at: 0, updated_at: 0 }
     } else {
-        let svc = templates.ok_or("the job templates aren't available on this AgentMux")?;
+        let svc = templates.ok_or("the drone templates aren't available on this AgentMux")?;
         let params: Map<String, Value> = match body.get("params") {
             None | Some(Value::Null) => Map::new(),
             Some(Value::Object(m)) => m.clone(),
@@ -397,7 +398,7 @@ pub(super) async fn update(state: &AppState, who: (&str, &str), body: &Value) ->
     crate::server::drone_fire::ask_change(state, who, &drone, (crate::server::drone_fire::Change::Update(Box::new(next)), summary), &base, &proposed).await
 }
 
-/// `delete`: a drone no job that is on runs and no run is going. The answer to a refusal lists what holds it.
+/// `delete`: a drone with no run going. Its triggers are removed with it; the recorded runs stay.
 pub(super) async fn delete(state: &AppState, who: (&str, &str), body: &Value) -> Result<Value, String> {
     let drone = find(state, body)?;
     let owner = may_change(state, who, &drone)?.err();
@@ -411,8 +412,9 @@ pub(super) async fn delete(state: &AppState, who: (&str, &str), body: &Value) ->
         }
         refuse_if_in_use(state, &drone)?;
         if owner.is_none() {
+            let removed: Vec<String> = drone.triggers().iter().map(|t| t.name.clone()).collect();
             let deleted = delete_drone_as(state, DeleteDroneReq { id: drone.id.clone() }, &saved_by(who.1))?;
-            return Ok(json!({ "deleted": deleted.deleted, "drone_id": drone.id, "name": drone.name }));
+            return Ok(json!({ "deleted": deleted.deleted, "drone_id": drone.id, "name": drone.name, "triggers_removed": removed }));
         }
         drone
     };
