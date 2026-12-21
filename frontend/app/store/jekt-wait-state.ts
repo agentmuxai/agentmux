@@ -19,15 +19,21 @@ interface PaneWait {
     led: ReadonlySet<string>;
     waiting: number;
     lead: string;
+    raised: ReadonlySet<string>;
 }
 
-const NONE: PaneWait = { led: new Set<string>(), waiting: 0, lead: "" };
+const NONE: PaneWait = { led: new Set<string>(), waiting: 0, lead: "", raised: new Set<string>() };
 
 const [panes, setPanes] = createSignal<ReadonlyMap<string, PaneWait>>(new Map());
 
 /** The messages in pane `blockId` that the person's card leaves alone. Tracked. */
 export function ledByLeader(blockId: string): ReadonlySet<string> {
     return (panes().get(blockId) ?? NONE).led;
+}
+
+/** The messages in pane `blockId` that were passed to the person lately: their card is drawn whenever they arrived. Tracked. */
+export function raisedToPerson(blockId: string): ReadonlySet<string> {
+    return (panes().get(blockId) ?? NONE).raised;
 }
 
 /** How many messages in pane `blockId` still wait for the agent's lead, and the lead's name. Tracked. */
@@ -41,8 +47,8 @@ export function noteJektWait(view: JektWaitView): void {
     if (!view.block_id) return;
     setPanes((cur) => {
         const next = new Map(cur);
-        if (view.led.length === 0 && view.waiting === 0) next.delete(view.block_id);
-        else next.set(view.block_id, { led: new Set(view.led), waiting: view.waiting, lead: view.lead });
+        if (view.led.length === 0 && view.waiting === 0 && view.raised.length === 0) next.delete(view.block_id);
+        else next.set(view.block_id, { led: new Set(view.led), waiting: view.waiting, lead: view.lead, raised: new Set(view.raised) });
         return next;
     });
 }

@@ -3,4 +3,4 @@
 /**
  * What one pane says about the messages in the hands of its agent's lead.
  */
-export type JektWaitView = { block_id: string, led: Array<string>, waiting: number, lead: string, };
+export type JektWaitView = { block_id: string, led: Array<string>, waiting: number, lead: string, raised: Array<string>, };

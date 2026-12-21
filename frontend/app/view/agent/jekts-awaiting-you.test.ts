@@ -43,6 +43,15 @@ describe("jektsAwaitingYou", () => {
         expect(jektsAwaitingYou([text(), waiting], none, 0, none)).toEqual([waiting]);
     });
 
+    it("takes a message srv passed to the person even from before the window opened, but not a replayed history it did not name", () => {
+        const old = jekt({ timestamp: 1_000 });
+        const raised = new Set([dismissalKey(old)]);
+        expect(jektsAwaitingYou([text(), old], none, 5_000)).toEqual([]);
+        expect(jektsAwaitingYou([text(), old], none, 5_000, none, raised)).toEqual([old]);
+        expect(jektsAwaitingYou([text(), old, user()], none, 5_000, none, raised)).toEqual([]);
+        expect(jektsAwaitingYou([text(), old], new Set(raised), 5_000, none, raised)).toEqual([]);
+    });
+
     it("keeps waiting through a turn the pane wrote itself, and ends on a Swarm broadcast copy", () => {
         const waiting = jekt();
         const turn = (over: object): DocumentNode => ({ ...user(), ...over }) as DocumentNode;

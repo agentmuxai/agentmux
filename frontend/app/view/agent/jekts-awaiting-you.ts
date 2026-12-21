@@ -42,6 +42,12 @@ export const dismissalKey = (node: JektMessageNode): string => node.msgId || nod
 const isFromPerson = (node: DocumentNode): boolean =>
     node.type === "user_message" && !node.supervisor && !node.system && !node.isStartup;
 
+const isNewlyWaiting = (node: DocumentNode, since: number): node is JektMessageNode => needsConfirmation(node) && deliveredAt(node) >= since;
+
+/** A message srv passed to the person (the lead's Raise, or the timer's) waits on them even if it came before this window opened. */
+const isRaised = (node: DocumentNode, raised: ReadonlySet<string>): node is JektMessageNode =>
+    node.type === "jekt_message" && node.direction === "incoming" && node.tier === "sensitive" && node.escalate === "required" && raised.has(dismissalKey(node));
+
 /**
  * The jekts waiting on the person, oldest first: those after the person's last message in `nodes`, delivered since
  * `since`, not dismissed. Reads from the end and stops at the person's message, so a long transcript costs the
@@ -52,13 +58,16 @@ export function jektsAwaitingYou(
     nodes: readonly DocumentNode[],
     dismissed: ReadonlySet<string>,
     since: number,
-    held: ReadonlySet<string> = NO_MESSAGES
+    held: ReadonlySet<string> = NO_MESSAGES,
+    raised: ReadonlySet<string> = NO_MESSAGES
 ): JektMessageNode[] {
     const out: JektMessageNode[] = [];
     for (let i = nodes.length - 1; i >= 0; i--) {
         const node = nodes[i];
         if (isFromPerson(node)) break;
-        if (needsConfirmation(node) && deliveredAt(node) >= since && !dismissed.has(dismissalKey(node)) && !held.has(dismissalKey(node))) out.push(node);
+        if (!(isNewlyWaiting(node, since) || isRaised(node, raised))) continue;
+        const key = dismissalKey(node);
+        if (!dismissed.has(key) && !held.has(key)) out.push(node);
     }
     return out.reverse();
 }

@@ -85,6 +85,27 @@ fn who(name: &str) -> String {
     quote_in_system_note(name)
 }
 
+/// A message came under an id already recorded for the same agent. The id is the sender's to choose, so the same sender and words
+/// is a repeat of the one the lead has, and anything else is another message: the record is passed to the person (the pane's card is
+/// drawn for the id again, which covers both), and the agent is told so.
+fn collide(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, now: i64) {
+    let Ok(Some(row)) = store.jekt_waiting_get(new.target, new.msg_id) else { return };
+    if row.sender == new.sender.to_lowercase() && row.digest == new.digest {
+        return;
+    }
+    if !matches!(store.jekt_waiting_collided(new.target, new.msg_id, now), Ok(true)) {
+        return;
+    }
+    super::jekt_wait_panel::announce(store, new.block_id);
+    let text = format!(
+        "[AgentMux] Two different messages arrived under the id {} (from {} and from {}): both are passed to the person, and your leader does not decide either. Keep waiting for them.",
+        quote_in_system_note(new.msg_id),
+        who(&row.sender),
+        who(new.sender)
+    );
+    env.tell(Some(new.block_id), new.target, &text);
+}
+
 /// Record a message that has just been delivered and waits on the person, and tell its lead. Nothing is recorded when the agent has
 /// no lead to ask (the person's card is then the only reader, as before).
 pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &str, now: i64) -> Option<Lead> {
@@ -92,8 +113,12 @@ pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &
     let new = NewWaiting { lead: &lead.id, ..*new };
     match store.jekt_waiting_add(&new, now) {
         Ok(true) => {}
-        // A second delivery of a message already recorded (waiting or decided): its lead was told the first time.
-        Ok(false) => return None,
+        // A second delivery of a message already recorded (waiting or decided): its lead was told the first time. A different message
+        // under the same id is not that: it goes to the person.
+        Ok(false) => {
+            collide(store, env, &new, now);
+            return None;
+        }
         Err(e) => {
             tracing::warn!(error = %e, "leader confirm: could not record a waiting message");
             return None;
@@ -406,8 +431,12 @@ pub fn person_released(block_id: &str) {
     super::jekt_wait_panel::announce(&store, block_id);
 }
 
-/// One pass of the timer.
+/// One pass of the timer. The first one also tells the windows how the panes stand, for a window that opens after a restart.
 pub fn tick(store: &Store) -> usize {
+    static ANNOUNCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !ANNOUNCED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        super::jekt_wait_panel::announce_open(store);
+    }
     raise_overdue(store, &Live(store), agentmux_common::time::now_secs() as i64)
 }
 

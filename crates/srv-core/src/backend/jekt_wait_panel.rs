@@ -5,7 +5,8 @@
 //! lead has it in hand, or has answered it, the pane says "waiting for your leader" and the person's card is not drawn for it; the card
 //! comes only with a Raise (the lead's, or the timer's).
 //!
-//! srv announces, per pane, which messages the card leaves alone and how many still wait. A window that has not heard of a message draws
+//! srv announces, per pane, which messages the card leaves alone, which were passed to the person (their card is drawn for those even when
+//! they came before this window opened), and how many still wait. A window that has not heard of a message draws
 //! the card as before, so the person is never left without it.
 
 use std::sync::{Arc, OnceLock};
@@ -22,6 +23,9 @@ pub const EVENT_JEKT_WAITING: &str = "jekt:waiting";
 /// How many events are kept for a window that opens while a message waits for its lead.
 const REPLAY_EVENTS: usize = 64;
 
+/// How long a message passed to the person keeps its card for a window that opened after it arrived.
+pub const RAISED_FOR_SECS: i64 = 24 * 3600;
+
 /// What one pane says about the messages in the hands of its agent's lead.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -33,17 +37,34 @@ pub struct JektWaitView {
     pub waiting: u32,
     // The lead of the newest one that waits, by name; empty when none waits.
     pub lead: String,
+    // The messages passed to the person in the last day (the lead's Raise, or the timer's): their card is drawn for these, whenever they arrived.
+    pub raised: Vec<String>,
 }
 
 /// The view of the pane `block_id` as the record stands. Fails open: a record that cannot be read leaves nothing to the lead.
 pub fn view(store: &Store, block_id: &str) -> JektWaitView {
+    view_at(store, block_id, agentmux_common::time::now_secs() as i64)
+}
+
+/// [`view`] as it stood at `now`.
+pub fn view_at(store: &Store, block_id: &str, now: i64) -> JektWaitView {
     let rows = store.jekt_waiting_in_block(block_id).unwrap_or_default();
     let waiting: Vec<_> = rows.iter().filter(|r| r.state == WaitState::Waiting).collect();
     let lead = waiting
         .first()
         .map(|r| store.agent_def_get(&r.lead).ok().flatten().map(|d| d.name).filter(|n| !n.is_empty()).unwrap_or_else(|| r.lead.clone()))
         .unwrap_or_default();
-    JektWaitView { block_id: block_id.to_string(), led: rows.iter().map(|r| r.msg_id.clone()).collect(), waiting: waiting.len() as u32, lead }
+    let raised = store.jekt_waiting_raised_in_block(block_id, now - RAISED_FOR_SECS).unwrap_or_default().into_iter().map(|r| r.msg_id).collect();
+    JektWaitView { block_id: block_id.to_string(), led: rows.iter().map(|r| r.msg_id.clone()).collect(), waiting: waiting.len() as u32, lead, raised }
+}
+
+/// Tell the windows how every pane with something open stands: once at start, for a window that opens after srv restarted and has
+/// heard nothing.
+pub fn announce_open(store: &Store) {
+    let since = agentmux_common::time::now_secs() as i64 - RAISED_FOR_SECS;
+    for block_id in store.jekt_waiting_open_blocks(since).unwrap_or_default() {
+        announce(store, &block_id);
+    }
 }
 
 static BROKER: OnceLock<Arc<Broker>> = OnceLock::new();

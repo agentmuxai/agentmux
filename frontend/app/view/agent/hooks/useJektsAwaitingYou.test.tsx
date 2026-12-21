@@ -88,17 +88,27 @@ describe("useJektsAwaitingYou", () => {
     it("draws no card for a message in its leader's hands, and draws it after a Raise", () => {
         const waiting = jekt();
         const person = () => paneRequests.of("p10").filter((r) => r.source === "jekt-needs-you");
-        noteJektWait({ block_id: "p10", led: [waiting.msgId], waiting: 1, lead: "AgentY" });
+        noteJektWait({ block_id: "p10", led: [waiting.msgId], waiting: 1, lead: "AgentY", raised: [] });
         mount("p10", () => [waiting]);
         expect(person()).toEqual([]);
         expect(started).not.toHaveBeenCalled();
         // The lead answered it: still not the person's.
-        noteJektWait({ block_id: "p10", led: [waiting.msgId], waiting: 0, lead: "" });
+        noteJektWait({ block_id: "p10", led: [waiting.msgId], waiting: 0, lead: "", raised: [] });
         expect(person()).toEqual([]);
         // Raised: srv stops naming it, and the person's card comes.
-        noteJektWait({ block_id: "p10", led: [], waiting: 0, lead: "" });
+        noteJektWait({ block_id: "p10", led: [], waiting: 0, lead: "", raised: [] });
         expect(person()).toHaveLength(1);
         expect(started).toHaveBeenCalledTimes(1);
+    });
+
+    it("draws the card for a message passed to the person even if it came before this window opened", () => {
+        const old = jekt({ timestamp: 1_000, msgId: "old-1" });
+        const person = () => paneRequests.of("p11").filter((r) => r.source === "jekt-needs-you");
+        mount("p11", () => [old]);
+        // History, as before: nothing waits on the person.
+        expect(person()).toEqual([]);
+        noteJektWait({ block_id: "p11", led: [], waiting: 0, lead: "", raised: ["old-1"] });
+        expect(person()).toHaveLength(1);
     });
 
     it("clears a flag a closed window left behind when it mounts with nothing waiting", () => {

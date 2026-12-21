@@ -15,7 +15,7 @@ import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { DocumentNode, JektMessageNode } from "@/app/agent-model/node-types";
 import { META_AWAITING_CONFIRM } from "@/app/store/agent-status";
 import { getBlockMetaKeyAtom } from "@/app/store/block-atom-cache";
-import { ledByLeader } from "@/app/store/jekt-wait-state";
+import { ledByLeader, raisedToPerson } from "@/app/store/jekt-wait-state";
 import { paneRequests, type PaneRequestHandle } from "@/app/store/pane-requests";
 import { JektNeedsYouCard } from "../components/JektNeedsYouCard";
 import { syncAwaitingConfirm } from "./awaiting-user";
@@ -51,7 +51,7 @@ export function useJektsAwaitingYou(opts: UseJektsAwaitingYouOptions): void {
     const waiting = createMemo(
         () => {
             dismissedTick();
-            return jektsAwaitingYou(opts.getDocument(), dismissed, WINDOW_STARTED_MS, ledByLeader(blockId));
+            return jektsAwaitingYou(opts.getDocument(), dismissed, WINDOW_STARTED_MS, ledByLeader(blockId), raisedToPerson(blockId));
         },
         [],
         { equals: (a, b) => a.length === b.length && a.every((n, i) => n.id === b[i].id) }
@@ -101,7 +101,7 @@ export function useJektsAwaitingYou(opts: UseJektsAwaitingYouOptions): void {
  */
 export function awaitingYou(blockId: string, nodes: readonly DocumentNode[]): JektMessageNode[] {
     dismissedTick();
-    return jektsAwaitingYou(nodes, dismissals.get(blockId) ?? new Set<string>(), WINDOW_STARTED_MS, ledByLeader(blockId));
+    return jektsAwaitingYou(nodes, dismissals.get(blockId) ?? new Set<string>(), WINDOW_STARTED_MS, ledByLeader(blockId), raisedToPerson(blockId));
 }
 
 /** Dismiss every message waiting in the pane: the card's Dismiss, from the panel. */
