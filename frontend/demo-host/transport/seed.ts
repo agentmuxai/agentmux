@@ -147,7 +147,7 @@ export function seedObjects(): Map<string, Obj> {
 export function seededCreatedBlock(def: unknown): { oid: string; meta: Obj } | null {
     const meta = (def as { meta?: Obj } | null)?.meta ?? {};
     if (meta.view !== "agent") return null;
-    const agent = AGENTS.find((a) => a.slug === "endpoint-tests") ?? AGENTS[0];
+    const agent = AGENTS[0];
     return { oid: agent.blockId, meta: { ...meta, ...agentMeta(agent) } };
 }
 
