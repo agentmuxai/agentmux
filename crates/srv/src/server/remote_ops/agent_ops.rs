@@ -68,10 +68,10 @@ pub(super) async fn rename(state: &AppState, caller: &RemoteCaller, params: Valu
 
 /// The agent `agent` (an id or slug on this machine) has its definition, model or effort changed, as a local `Agents update` does.
 pub(super) async fn update(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
-    // From another machine only what the pane's own picker sets: the rest of an update (a spend cap, leaving a model
+    // From another machine only what the pane's own picker sets, and how long the agent may sit idle: the rest of an update (a spend cap, leaving a model
     // route, how the agent is listed) is for this machine's agents and its person.
-    if let Some(other) = params.as_object().and_then(|m| m.keys().find(|k| !matches!(k.as_str(), "agent" | "model" | "effort"))) {
-        return Err(RemoteRefusal::new("invalid_arg", format!("update over host takes agent, model and effort; {other} is changed on that machine")));
+    if let Some(other) = params.as_object().and_then(|m| m.keys().find(|k| !matches!(k.as_str(), "agent" | "model" | "effort" | "idle_timeout_minutes"))) {
+        return Err(RemoteRefusal::new("invalid_arg", format!("update over host takes agent, model, effort and idle_timeout_minutes; {other} is changed on that machine")));
     }
     let req: agent_definition::UpdateRequest =
         serde_json::from_value(params).map_err(|e| RemoteRefusal::new("invalid_arg", format!("update: {e}")))?;
