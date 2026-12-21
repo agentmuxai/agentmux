@@ -507,8 +507,16 @@ where
     let walked = super::dream_walk::context(state, settings, dream, &extra, !sessions.is_empty(), now_ms).map(std::sync::Arc::new);
     let second = second.filter(|_| walked.is_none());
     let route = Call { model, config_dir, via, agent_id: dream.agent_id.clone() };
-    let checker = checker_of(state, settings, dream, &extra, second, walked.clone());
-    let has_checker = checker.is_some();
+    let parts = checker_parts(settings, dream, &extra, state, (second, walked.as_deref()));
+    let has_checker = parts.is_some();
+    let walked_check = walked.clone();
+    let checker = parts.map(|p| Checker {
+        proposer_family: p.proposer_family,
+        checker_family: p.checker_family,
+        model: p.model,
+        autonomous: p.autonomous,
+        call: move |prompt: String| check_call(state, walked_check, p.ask, prompt),
+    });
     let (store, dream_id) = (state.id_store.clone(), dream.id.clone());
     let end = run_with(
         &state.id_store,
@@ -526,45 +534,63 @@ where
     Ok(end)
 }
 
-type CheckFuture<'a> = std::pin::Pin<Box<dyn Future<Output = Result<ModelAnswer, CallFailed>> + 'a>>;
-type CheckCall<'a> = Box<dyn FnOnce(String) -> CheckFuture<'a> + 'a>;
+/// What makes a pass's second check: the makers and model its verdicts carry, whether it applies on its own, and the pass's own
+/// second model when the pass is not walked.
+struct CheckerParts<K> {
+    proposer_family: String,
+    checker_family: String,
+    model: String,
+    autonomous: bool,
+    ask: Option<Ask<K>>,
+}
+
+/// The pass's own second model and where its call is kept on record.
+struct Ask<K> {
+    call: K,
+    runner: super::dream_run_record::Runner,
+    store: Store,
+    dream_id: String,
+    agent: String,
+}
 
 /// The second check of a pass: the group's checkers, walked once the proposer has answered, when the pass is walked and its group
 /// lists one; otherwise the pass's own second model. `None`: the pass has no second check and waits for a person.
-fn checker_of<'a, K, KFut>(
-    state: &'a AppState,
+fn checker_parts<K>(
     settings: &Settings,
     dream: &Dream,
     extra: &std::collections::HashMap<String, serde_json::Value>,
-    second: Option<Second<K>>,
-    walked: Option<std::sync::Arc<super::dream_walk::Ctx>>,
-) -> Option<Checker<CheckCall<'a>>>
-where
-    K: FnOnce(String, String) -> KFut + 'a,
-    KFut: Future<Output = Result<ModelAnswer, CallFailed>> + 'a,
-{
-    use super::dream_walk::{walk_check, WALKED_CHECKER, WALKED_MODEL, WALKED_PROPOSER};
+    state: &AppState,
+    (second, walked): (Option<Second<K>>, Option<&super::dream_walk::Ctx>),
+) -> Option<CheckerParts<K>> {
+    use super::dream_walk::{WALKED_CHECKER, WALKED_MODEL, WALKED_PROPOSER};
     if let Some(w) = walked.filter(|w| w.checks()) {
         // The makers are known when the proposer has answered: the walk holds the pass itself when no checker of another one can be called.
-        let (proposer_family, checker_family, model, autonomous) = (WALKED_PROPOSER.to_string(), WALKED_CHECKER.to_string(), WALKED_MODEL.to_string(), w.autonomous());
-        let call: CheckCall<'a> = Box::new(move |prompt| Box::pin(async move { walk_check(state, &w, prompt).await }));
-        return Some(Checker { proposer_family, checker_family, model, autonomous, call });
+        return Some(CheckerParts { proposer_family: WALKED_PROPOSER.into(), checker_family: WALKED_CHECKER.into(), model: WALKED_MODEL.into(), autonomous: w.autonomous(), ask: None });
     }
     let s = second?;
-    let (store, dream_id, agent) = (state.id_store.clone(), dream.id.clone(), dream.agent_id.clone());
-    let runner = super::dream_run_record::checker(extra, &s.model);
+    let ask = Ask { call: s.call, runner: super::dream_run_record::checker(extra, &s.model), store: state.id_store.clone(), dream_id: dream.id.clone(), agent: dream.agent_id.clone() };
     // A memory the person put back on review first still gets both checks, and then waits for them.
     let autonomous = s.autonomous && !settings.review_first.iter().any(|id| *id == dream.agent_id);
-    let ask = s.call;
-    let call: CheckCall<'a> = Box::new(move |prompt| {
-        Box::pin(async move {
+    Some(CheckerParts { proposer_family: s.proposer_family, checker_family: s.checker_family, model: s.model, autonomous, ask: Some(ask) })
+}
+
+/// The second check's call: the walk of the group's checkers for a walked pass, otherwise the pass's own second model with its
+/// attempt kept on record.
+async fn check_call<K, KFut>(state: &AppState, walked: Option<std::sync::Arc<super::dream_walk::Ctx>>, ask: Option<Ask<K>>, prompt: String) -> Result<ModelAnswer, CallFailed>
+where
+    K: FnOnce(String, String) -> KFut,
+    KFut: Future<Output = Result<ModelAnswer, CallFailed>>,
+{
+    match (walked.filter(|w| w.checks()), ask) {
+        (Some(w), _) => super::dream_walk::walk_check(state, &w, prompt).await,
+        (None, Some(a)) => {
             let started = agentmux_common::time::now_ms();
-            let result = ask(agent, prompt).await;
-            super::dream_run_record::record(&store, &dream_id, 1, &runner, started, agentmux_common::time::now_ms(), &result);
+            let result = (a.call)(a.agent, prompt).await;
+            super::dream_run_record::record(&a.store, &a.dream_id, 1, &a.runner, started, agentmux_common::time::now_ms(), &result);
             result
-        })
-    });
-    Some(Checker { proposer_family: s.proposer_family, checker_family: s.checker_family, model: s.model, autonomous, call })
+        }
+        (None, None) => Err(CallFailed { reason: "the pass has no second check".to_string(), spent: None, skip: true }),
+    }
 }
 
 /// A pass that passed both checks, with no person to approve it, is applied now.
