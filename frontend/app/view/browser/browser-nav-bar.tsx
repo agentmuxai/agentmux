@@ -14,7 +14,7 @@ import { useBookmarkList, useBookmarkMenuItems, useStartPage } from "./browser-b
 import { useAddressBarState, useAddressNavigation, type BrowserNavBarProps } from "./browser-nav-address";
 import { useBrowserPaneShortcuts } from "./browser-nav-shortcuts";
 import { AddressInput, BookmarksButton, LoadMark, NavButtons } from "./browser-nav-parts";
-import { watchToolbarOrder } from "./browser-nav-order";
+import { toolbarOrderBinding } from "./browser-nav-order";
 
 /**
  * Address bar + nav buttons (back/forward/reload/go). Owns the address-bar
@@ -45,24 +45,8 @@ export function BrowserNavBar(props: BrowserNavBarProps): JSX.Element {
     const bookmarkMenuItems = useBookmarkMenuItems(model, list, startPage, nav.navigateTo);
 
     // Re-armed each time the bar is created (controls can be hidden and shown).
-    let releaseOrder = () => {};
-    onCleanup(() => releaseOrder());
-    const bindToolbarOrder = (grid: HTMLDivElement) => {
-        // The ref can run before the grid is in the bar or before its rows exist.
-        let current = () => {};
-        let cancelled = false;
-        releaseOrder();
-        releaseOrder = () => {
-            cancelled = true;
-            current();
-        };
-        queueMicrotask(() => {
-            if (cancelled || !grid.isConnected) return;
-            const bar = grid.closest(".browser-nav-bar");
-            if (!(bar instanceof HTMLElement)) return;
-            current = watchToolbarOrder(bar, grid);
-        });
-    };
+    const toolbarOrder = toolbarOrderBinding();
+    onCleanup(toolbarOrder.release);
 
     return (
         <Show when={model.showControlsAtom()}>
@@ -95,7 +79,7 @@ export function BrowserNavBar(props: BrowserNavBarProps): JSX.Element {
                     end of a wide bar.
                     SPEC_BROWSER_PANE_NAV_BAR_RESPONSIVE_AND_CHROME_ZOOM_2026_10_14.md §3,
                     SPEC_BROWSER_PANE_THIN_BAR_AND_MENUS_IN_PANE_2026_10_18.md §3-§4. */}
-                <div class="browser-nav-bar-grid" ref={(grid) => bindToolbarOrder(grid)}>
+                <div class="browser-nav-bar-grid" ref={toolbarOrder.bind}>
                     <NavButtons
                         model={model}
                         home={home}

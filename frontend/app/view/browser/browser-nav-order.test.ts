@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { placeToolbarChildren, TOOLBAR_STACK_BELOW_PX, toolbarSlotOrder, watchToolbarOrder } from "./browser-nav-order";
+import { placeToolbarChildren, TOOLBAR_STACK_BELOW_PX, toolbarOrderBinding, toolbarSlotOrder, watchToolbarOrder } from "./browser-nav-order";
 
 const CLASSES = [
     "browser-nav-group browser-nav-group--nav",
@@ -85,6 +85,37 @@ describe("toolbar tab order", () => {
         } finally {
             window.ResizeObserver = original;
             root.remove();
+        }
+    });
+
+    it("starts the watch once the grid is in the bar, and a release before that starts nothing", async () => {
+        const { root } = grid();
+        const bar = document.createElement("div");
+        bar.className = "browser-nav-bar";
+        root.replaceWith(bar);
+        bar.appendChild(root);
+        Object.defineProperty(bar, "clientWidth", { get: () => TOOLBAR_STACK_BELOW_PX - 1 });
+        const original = window.ResizeObserver;
+        window.ResizeObserver = class {
+            observe() {}
+            disconnect() {}
+            unobserve() {}
+        } as unknown as typeof ResizeObserver;
+        try {
+            const early = toolbarOrderBinding();
+            early.bind(root);
+            early.release();
+            await Promise.resolve();
+            expect(names(root)[0]).toBe("browser-nav-group--nav");
+
+            const order = toolbarOrderBinding();
+            order.bind(root);
+            await Promise.resolve();
+            expect(names(root)[0]).toBe("browser-address-wrap");
+            order.release();
+        } finally {
+            window.ResizeObserver = original;
+            bar.remove();
         }
     });
 });

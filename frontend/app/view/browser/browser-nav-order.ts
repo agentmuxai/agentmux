@@ -53,3 +53,25 @@ export function watchToolbarOrder(bar: HTMLElement, grid: HTMLElement): () => vo
     observer.observe(bar);
     return () => observer.disconnect();
 }
+
+/** One bar's tab-order watch. The ref can run before the grid is in the bar, so the watch starts on a microtask.
+ *  `release` drops a watch that has not started yet, and the one that has. */
+export function toolbarOrderBinding(): { bind: (grid: HTMLDivElement) => void; release: () => void } {
+    let stop = () => {};
+    const bind = (grid: HTMLDivElement) => {
+        let current = () => {};
+        let cancelled = false;
+        stop();
+        stop = () => {
+            cancelled = true;
+            current();
+        };
+        queueMicrotask(() => {
+            if (cancelled || !grid.isConnected) return;
+            const bar = grid.closest(".browser-nav-bar");
+            if (!(bar instanceof HTMLElement)) return;
+            current = watchToolbarOrder(bar, grid);
+        });
+    };
+    return { bind, release: () => stop() };
+}
