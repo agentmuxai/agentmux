@@ -374,6 +374,46 @@ pub(super) async fn handle_agent_memory_history(
 }
 
 #[derive(serde::Deserialize)]
+pub(super) struct AgentMemoryHistorySearchQuery {
+    pub(super) agent_id: String,
+    pub(super) query: String,
+    pub(super) kind: Option<String>,
+    pub(super) topic: Option<String>,
+    pub(super) limit: Option<usize>,
+}
+
+/// The most entries one history-layer search returns; `total` still counts every match.
+const HISTORY_SEARCH_LIMIT: usize = 50;
+const HISTORY_SEARCH_LIMIT_CAP: usize = 200;
+
+/// `GET /api/v1/agent/memory/history/search?agent_id=<slug>&query=<text>` — search the caller's own
+/// history layer (SPEC_DREAMS_V2 §5.7). The token proves the caller; `agent_id` is only the actor
+/// name the counters see, so an agent cannot name another agent's layer by writing its id.
+pub(super) async fn handle_agent_memory_history_search(
+    State(state): State<AppState>,
+    caller: Option<Extension<caller::Caller>>,
+    Query(q): Query<AgentMemoryHistorySearchQuery>,
+) -> impl IntoResponse {
+    if let Err(e) = actor::require_token(
+        &state,
+        caller.as_deref(),
+        actor::ActorSite::MemoryHistorySearch,
+        &q.agent_id,
+    ) {
+        return app_api_response::<()>(Err(e));
+    }
+    let limit = q.limit.unwrap_or(HISTORY_SEARCH_LIMIT).clamp(1, HISTORY_SEARCH_LIMIT_CAP);
+    app_api_response(app_api::memory_history_search_impl(
+        &state,
+        app_api::SelfOwner::of(caller.as_deref(), &q.agent_id, "m4c.memory_owner_by_name"),
+        &q.query,
+        q.kind.as_deref().filter(|s| !s.is_empty()),
+        q.topic.as_deref().filter(|s| !s.is_empty()),
+        limit,
+    ))
+}
+
+#[derive(serde::Deserialize)]
 pub(super) struct AgentMemoryDiffQuery {
     pub(super) agent_id: String,
     pub(super) from_version_id: String,

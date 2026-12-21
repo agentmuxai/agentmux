@@ -14,6 +14,7 @@ use crate::backend::wconfig;
 mod agent_move_here_tests;
 mod container_listener_tests;
 mod listener_itest;
+mod memory_history_search_tests;
 mod tower_peers_tests;
 mod turn_itest;
 pub(crate) mod two_srv;
@@ -6230,6 +6231,12 @@ fn m4a2_actor_requests(actor: &str) -> Vec<(&'static str, Method, String, serde_
             "memory_history",
             Method::GET,
             q("/api/v1/agent/memory/history", "&filename=..%2Fm4a2"),
+            json!(null),
+        ),
+        (
+            "memory_history_search",
+            Method::GET,
+            q("/api/v1/agent/memory/history/search", "&query=m4a2"),
             json!(null),
         ),
         (
