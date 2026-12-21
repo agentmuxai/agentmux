@@ -98,13 +98,7 @@ pub(crate) fn context(state: &AppState, settings: &Settings, dream: &Dream, extr
     if group.proposers.is_empty() {
         return None;
     }
-    let mode = match group.mode.as_deref() {
-        Some("autonomous") => Some(Mode::Autonomous),
-        Some("review") => Some(Mode::Review),
-        Some(_) => None,
-        // Not chosen for the group: the setting, and where that is not set either, a group that lists a checker is autonomous.
-        None => settings.mode.or_else(|| mode_unset(extra).then_some(Mode::Autonomous)),
-    };
+    let mode = mode_of(group.mode.as_deref(), settings.mode, mode_unset(extra));
     Some(Ctx {
         proposers: group.proposers,
         checkers: group.checkers,
@@ -119,6 +113,19 @@ pub(crate) fn context(state: &AppState, settings: &Settings, dream: &Dream, extr
         autonomous: mode == Some(Mode::Autonomous) && !settings.review_first.iter().any(|id| *id == dream.agent_id),
         now_ms,
     })
+}
+
+/// What a walked pass's second check does: the group's mode, else the setting, and where the person chose neither, a check for a
+/// person to read. An autonomous pass needs a checker with a lab result on record, and none has one yet (the per-model trust table
+/// comes later), so until then a walked pass is checked and waits for a person: its verdicts are shown, nothing applies on its own.
+fn mode_of(group: Option<&str>, setting: Option<Mode>, unset: bool) -> Option<Mode> {
+    let chosen = match group {
+        Some("autonomous") => Some(Mode::Autonomous),
+        Some("review") => Some(Mode::Review),
+        Some(_) => None,
+        None => setting.or_else(|| unset.then_some(Mode::Review)),
+    };
+    chosen.map(|_| Mode::Review)
 }
 
 /// Whether the person has not chosen a `dreams:mode` (an explicit `off` is a choice).

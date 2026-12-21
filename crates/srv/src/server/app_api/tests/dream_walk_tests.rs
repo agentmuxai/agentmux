@@ -173,3 +173,26 @@ fn a_pass_checks_only_when_its_group_lists_a_checker_and_its_mode_asks_for_one()
     c.checkers.clear();
     assert!(!c.checks(), "a mode with no checker to read the pass is not a check");
 }
+
+#[test]
+fn until_a_checker_has_a_lab_result_a_walked_pass_is_checked_for_a_person_and_never_applies_on_its_own() {
+    assert_eq!(mode_of(Some("autonomous"), None, true), Some(Mode::Review));
+    assert_eq!(mode_of(None, Some(Mode::Autonomous), false), Some(Mode::Review));
+    assert_eq!(mode_of(Some("review"), None, true), Some(Mode::Review));
+    assert_eq!(mode_of(None, None, true), Some(Mode::Review), "nothing chosen and a checker listed: a check for a person");
+}
+
+#[test]
+fn a_group_that_waits_for_the_person_and_a_setting_turned_off_have_no_second_check() {
+    assert_eq!(mode_of(Some("wait"), Some(Mode::Autonomous), true), None);
+    assert_eq!(mode_of(None, None, false), None, "an explicit off is a choice");
+}
+
+#[test]
+fn a_checker_with_no_lab_result_is_kept_in_for_a_pass_that_waits_for_a_person_and_out_of_an_autonomous_one() {
+    let model = crate::backend::model_gateway::catalog::route("bedrock").unwrap().default_model;
+    let runners = [runner_of(&extra(&[]), &route_cfg("bedrock", model), false)];
+    let asked = |autonomous| plan(&runners, Role::Checker, &Need { proposer_maker: Some("openai"), autonomous, ..need(Privacy::Private) }, Order::Fixed).steps[0].refused;
+    assert_eq!(asked(false), None);
+    assert_eq!(asked(true), Some(reason::TRUST_REVIEW_ONLY));
+}
