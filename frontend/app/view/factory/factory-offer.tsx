@@ -7,7 +7,7 @@
 //
 // reactive-coverage: one-shot the open agent panes are read when the offer mounts, after Start, and when a type is picked.
 
-import { createSignal, onMount, Show } from "solid-js";
+import { createSignal, onCleanup, onMount, Show } from "solid-js";
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -68,6 +68,9 @@ function FactoryOfferTypes(props: { templates: FactoryTemplateOption[]; failed: 
 }
 
 /** Inline offer. `card` is the one-time card. `reach` is the empty state and the palette place. */
+/** Below this pane height (CSS px) the offer drops its explanatory line so its controls fit in 60%. */
+export const COMPACT_OFFER_PANE_HEIGHT = 280;
+
 export function FactoryOfferCard(props: {
     mode: "card" | "reach";
     templates: FactoryTemplateOption[];
@@ -79,8 +82,27 @@ export function FactoryOfferCard(props: {
     onDocs: () => void;
     sendError?: boolean;
 }) {
+    const [compact, setCompact] = createSignal(false);
+    let root: HTMLElement | undefined;
+    onMount(() => {
+        const parent = root?.parentElement;
+        if (!parent || typeof ResizeObserver === "undefined") return;
+        const update = (height: number) => setCompact(height > 0 && height < COMPACT_OFFER_PANE_HEIGHT);
+        const observer = new ResizeObserver((entries) => {
+            update(entries[0]?.contentRect.height ?? parent.clientHeight);
+        });
+        observer.observe(parent);
+        onCleanup(() => observer.disconnect());
+    });
     return (
-        <section class="factory-offer" data-agent={props.agent} data-mode={props.mode} aria-label={t("factory.offer.title")}>
+        <section
+            ref={root}
+            class="factory-offer"
+            data-agent={props.agent}
+            data-mode={props.mode}
+            data-compact={compact() ? "true" : undefined}
+            aria-label={t("factory.offer.title")}
+        >
             <Show when={props.mode === "card"}>
                 <h3 class="factory-offer__title">{t("factory.offer.title")}</h3>
                 <p class="factory-offer__line">{t("factory.offer.line")}</p>

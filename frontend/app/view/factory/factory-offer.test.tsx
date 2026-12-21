@@ -57,6 +57,7 @@ import type { FactoryTemplateOption } from "./factory-templates";
 
 afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
     h.stored = undefined;
     h.about = { version: "0.60.90", buildLabel: "0.60.90" };
     h.set.mockClear();
@@ -180,6 +181,30 @@ describe("the offer card", () => {
     it("links to the docs page", () => {
         const view = card("unseen");
         expect(view.container.querySelector(".factory-offer__docs")?.getAttribute("href")).toBe(FACTORY_DOCS_URL);
+    });
+
+    it("goes compact when its pane is short and full again when the pane grows", async () => {
+        let notify: ((entries: { contentRect: { height: number } }[]) => void) | null = null;
+        const disconnect = vi.fn();
+        vi.stubGlobal(
+            "ResizeObserver",
+            class {
+                constructor(cb: (entries: { contentRect: { height: number } }[]) => void) {
+                    notify = cb;
+                }
+                observe = vi.fn();
+                disconnect = disconnect;
+            }
+        );
+        const view = card("unseen");
+        const offer = () => view.container.querySelector(".factory-offer");
+        expect(offer()?.hasAttribute("data-compact")).toBe(false);
+        notify?.([{ contentRect: { height: 200 } }]);
+        await vi.waitFor(() => expect(offer()?.getAttribute("data-compact")).toBe("true"));
+        notify?.([{ contentRect: { height: 387 } }]);
+        await vi.waitFor(() => expect(offer()?.hasAttribute("data-compact")).toBe(false));
+        cleanup();
+        expect(disconnect).toHaveBeenCalled();
     });
 });
 

@@ -1,8 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The first-run factory card. It keeps its title, the type list and the links, and the list
-// scrolls on its own. It does not shrink to a cap: at a larger zoom that cap hid the list.
+// The first-run factory card. It stays within 60% of its pane so the board or the New-tab
+// tiles under it keep the rest; the title and the links stay in view and the type list
+// absorbs the remaining height and scrolls on its own. In a short pane the line goes first.
 
 .factory-offer {
     flex: 0 0 auto;
@@ -11,13 +12,25 @@
     gap: var(--space-2);
     min-width: 0;
     max-width: 100%;
-    max-height: 100%;
+    max-height: 60%;
     box-sizing: border-box;
     padding: var(--space-2);
     border-bottom: 1px solid var(--border-color);
     background: var(--main-bg-color);
-    overflow-x: hidden;
-    overflow-y: auto;
+    overflow: hidden;
+}
+
+.factory-offer[data-compact] {
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-2);
+}
+
+.factory-offer[data-compact] .factory-offer__line {
+    display: none;
+}
+
+.factory-offer[data-compact] .factory-offer__links {
+    gap: var(--space-2);
 }
 
 .factory-offer > * {
@@ -41,9 +54,19 @@
     color: var(--secondary-text-color);
 }
 
-.factory-offer__types {
-    min-height: 4.5rem;
-    overflow: auto;
+.factory-offer > .factory-offer__types {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+// The outer wrapper is the list's one scroller here; the reusable list keeps its own cap
+// where a panel embeds it without the offer wrapper.
+.factory-offer__types .factory-template-options {
+    max-height: none;
+    overflow: visible;
 }
 
 .factory-offer__links {
