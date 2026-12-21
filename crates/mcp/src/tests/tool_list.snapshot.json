@@ -417,6 +417,10 @@
           "description": "handoff: float the pane first (see handoff; the page is made again in the new window, so it reloads and loses form input, pass it before filling anything). open: a floating window over the app instead of a docked pane (default false, unless the person turned on Settings > Agents > Agent browsers float, which floats every browser you open when you say nothing; floating: false keeps one docked). It shows without taking the user's focus and is 1040 x 760 flush right unless you give a size or place; at most 4 floating panes at a time; the answer says where it went (placed)",
           "type": "boolean"
         },
+        "force": {
+          "description": "close: close the pane although it holds the only signed-in session its profile has for a site, which signs you out of that site. Without it, such a close is refused with a warning",
+          "type": "boolean"
+        },
         "handoff_id": {
           "description": "handoff_status: the id the hand-off's answer gave (or pass pane for the newest one on it)",
           "type": "string"

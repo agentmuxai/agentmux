@@ -30,6 +30,11 @@ pub(crate) async fn handle_ui_browser_close(
         }
         Err((code, e)) => return err_response(code, e),
     };
+    // Closing the profile's last signed-in pane for a site ends that session: say so first, unless the agent insists.
+    let at_stake = crate::server::browser_signed_in::only_session_sites(&block_id);
+    if !at_stake.is_empty() && req.force != Some(true) {
+        return err_response(StatusCode::CONFLICT, crate::server::browser_signed_in::warning(&at_stake));
+    }
     let reason = "the agent is done with its browser tab";
     let (code, body) = crate::server::app_api::pane::close_pane_as(&state, &req.auth.agent_id, &block_id, Some(reason), "Browser close").await;
     (code, Json(body)).into_response()
@@ -81,7 +86,7 @@ mod tests {
         let (tab, own, other) = two_blocks(&state).await;
         let agent = format!("close-browser-{}", uuid::Uuid::new_v4());
         state.reactive_handler.register_agent(&agent, &own, Some(&tab)).unwrap();
-        let ask = |pane: Option<&str>| UiBrowserCloseRequest { auth: auth(&state, &agent), pane: pane.map(str::to_string) };
+        let ask = |pane: Option<&str>| UiBrowserCloseRequest { auth: auth(&state, &agent), pane: pane.map(str::to_string), force: None };
 
         assert_eq!(status_of(&state, ask(None)).await, StatusCode::BAD_REQUEST, "no pane would mean the caller's own");
         assert_eq!(status_of(&state, ask(Some("  "))).await, StatusCode::BAD_REQUEST);
@@ -119,7 +124,7 @@ mod tests {
     }
 
     async fn close_and_settle(state: &AppState, agent: &str, pane: &str) -> serde_json::Value {
-        let resp = handle_ui_browser_close(State(state.clone()), None, Json(UiBrowserCloseRequest { auth: auth(state, agent), pane: Some(pane.to_string()) }))
+        let resp = handle_ui_browser_close(State(state.clone()), None, Json(UiBrowserCloseRequest { auth: auth(state, agent), pane: Some(pane.to_string()), force: None }))
             .await
             .into_response();
         assert_eq!(resp.status(), StatusCode::ACCEPTED);
@@ -177,12 +182,53 @@ mod tests {
         let theirs = browser_block(&state, &tab, "somebody-else").await;
         stack_in_one_pane(&state, &tab, &[&mine, &theirs]).await;
 
-        let resp = handle_ui_browser_close(State(state.clone()), None, Json(UiBrowserCloseRequest { auth: auth(&state, &agent), pane: Some(theirs.clone()) }))
+        let resp = handle_ui_browser_close(State(state.clone()), None, Json(UiBrowserCloseRequest { auth: auth(&state, &agent), pane: Some(theirs.clone()), force: None }))
             .await
             .into_response();
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
         assert!(String::from_utf8_lossy(&bytes).contains("not a browser pane you own"));
         assert!(state.srv_state.lock().await.blocks.contains_key(&theirs));
+    }
+
+    async fn close_status(state: &AppState, agent: &str, pane: &str, force: Option<bool>) -> (StatusCode, String) {
+        let resp = handle_ui_browser_close(State(state.clone()), None, Json(UiBrowserCloseRequest { auth: auth(state, agent), pane: Some(pane.to_string()), force }))
+            .await
+            .into_response();
+        let code = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        (code, String::from_utf8_lossy(&bytes).to_string())
+    }
+
+    #[tokio::test]
+    async fn the_only_signed_in_pane_of_a_profile_is_not_closed_without_force() {
+        let state = test_state();
+        let (tab, caller, _) = two_blocks(&state).await;
+        let agent = format!("close-signed-{}", uuid::Uuid::new_v4());
+        state.reactive_handler.register_agent(&agent, &caller, Some(&tab)).unwrap();
+        let first = browser_block(&state, &tab, &agent).await;
+        let second = browser_block(&state, &tab, &agent).await;
+        let (jar, site) = (format!("profile:{agent}"), "https://site.example");
+        crate::server::browser_signed_in::record(&first, &jar, site);
+
+        // Alone, it warns and nothing closes; `force: false` is no force.
+        for force in [None, Some(false)] {
+            let (code, text) = close_status(&state, &agent, &first, force).await;
+            assert_eq!(code, StatusCode::CONFLICT, "{text}");
+            assert!(text.contains("only signed-in session for https://site.example") && text.contains("force: true"), "{text}");
+        }
+        assert!(state.srv_state.lock().await.blocks.contains_key(&first), "nothing closed");
+        // A pane that signed in nowhere closes as ever.
+        assert_ne!(close_status(&state, &agent, &second, None).await.0, StatusCode::CONFLICT);
+
+        // With another signed-in pane of the profile for the same site, the session stays: no warning.
+        crate::server::browser_signed_in::record(&second, &jar, site);
+        assert_ne!(close_status(&state, &agent, &first, None).await.0, StatusCode::CONFLICT);
+        crate::server::browser_signed_in::forget(&second);
+
+        // And with force it goes to the close path (which asks the pane's user), warning or not.
+        let (code, text) = close_status(&state, &agent, &first, Some(true)).await;
+        assert_eq!(code, StatusCode::ACCEPTED, "{text}");
+        crate::server::browser_signed_in::forget(&first);
     }
 }

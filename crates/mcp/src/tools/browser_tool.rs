@@ -159,7 +159,7 @@ async fn close(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     };
     let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
-    let req = agentmux_common::api_types::UiBrowserCloseRequest { auth: sign_ui_automation_auth()?, pane: Some(pane.to_string()) };
+    let req = agentmux_common::api_types::UiBrowserCloseRequest { auth: sign_ui_automation_auth()?, pane: Some(pane.to_string()), force: arguments.get("force").and_then(Value::as_bool) };
     let url = format!("{}/api/v1/ui/browser/close", local_url.trim_end_matches('/'));
     let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&req).send().await.map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
     let status = resp.status();

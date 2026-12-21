@@ -256,6 +256,7 @@ pub(crate) mod browser_open_size;
 pub(crate) mod browser_host_sync;
 pub(crate) mod browser_identity;
 pub(crate) mod browser_owner;
+pub(crate) mod browser_signed_in;
 pub(crate) mod browser_same_site;
 pub(crate) mod browser_pane_gone;
 pub(crate) mod pane_openers;
