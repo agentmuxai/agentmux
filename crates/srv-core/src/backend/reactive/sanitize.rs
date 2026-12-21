@@ -342,6 +342,18 @@ pub fn post_refusal_reason(msg: &str) -> Option<String> {
     Some(shown)
 }
 
+/// Whether a message's words ask for what only the person may confirm: a credential or a destructive step (the scan a post is refused
+/// by), or a release, a deploy, spending money. Wide on purpose: a lead may confirm a waiting message only when this is false, so a
+/// doubt keeps it with the person (`reactive::leader_confirm`).
+pub fn asks_for_what_the_person_keeps(msg: &str) -> bool {
+    const WORDS: [&str; 7] = ["release", "deploy", "deployment", "spend", "spending", "purchase", "payment"];
+    if post_refusal(msg).is_some() {
+        return true;
+    }
+    let lower = as_read(msg);
+    WORDS.iter().any(|word| contains_whole_word(&lower, word, true))
+}
+
 /// [`post_refusal_reason`] without the counting: the rule as a fixed name, and the word as it stands in the text.
 fn post_refusal(msg: &str) -> Option<(&'static str, String)> {
     if let Some(rule) = super::post_secrets::refusal_rule(msg) {

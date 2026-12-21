@@ -99,6 +99,9 @@ pub fn may_confirm(message: &Waiting<'_>, who: &Parties) -> Result<(), Refused> 
 
 /// Whether two agent names are the same agent: equal in lower case, the host part of a `Name@host` form ignored on either side. A
 /// name that is empty is no agent, so it is never the same as anything.
+///
+/// For the direction of refusal only (`caller_is_sender`, `lead_is_sender`: a doubt makes a confirm refused). Never use it to establish
+/// that the caller is the lead: that comes from srv's seat data, by agent id or uid, because the name match ignores the host.
 pub fn same_agent(a: &str, b: &str) -> bool {
     let bare = |name: &str| name.split('@').next().unwrap_or("").trim().to_lowercase();
     let (a, b) = (bare(a), bare(b));

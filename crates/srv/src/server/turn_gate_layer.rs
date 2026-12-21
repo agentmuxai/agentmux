@@ -35,6 +35,18 @@ pub(super) fn mode(state: &AppState) -> GateMode {
 /// (the panel itself is drawn only under `enforce`).
 pub(crate) fn start(state: &AppState) {
     turn_gate::open(crate::backend::base::get_mux_data_dir().join("turn_gate_marks.json"));
+    // The messages that wait on the person go to the receiving agent's lead first, and to the person when it does not answer.
+    crate::backend::leader_waiting::install(state.mstore.clone());
+    if tokio::runtime::Handle::try_current().is_ok() {
+        let store = state.mstore.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                let store = store.clone();
+                let _ = tokio::task::spawn_blocking(move || crate::backend::leader_waiting::tick(&store)).await;
+            }
+        });
+    }
     let state = state.clone();
     turn_gate_panel::attach(state.broker.clone(), move || mode(&state) != GateMode::Off);
 }
