@@ -177,8 +177,8 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // exactly what users saw — a row reading "Fable 5.1" above the text
         // "Claude Fable 5". Keep version numbers in `label` only.
         models: [
-            { value: "opus", label: "Opus 5.5", get description() { return t("providerCatalog.highestQuality"); }, aliases: ["claude-opus"] },
-            { value: "sonnet", label: "Sonnet 5.5", default: true, get description() { return t("providerCatalog.balanced"); }, aliases: ["claude-sonnet"] },
+            { value: "opus", label: "Opus 5.6", get description() { return t("providerCatalog.highestQuality"); }, aliases: ["claude-opus"] },
+            { value: "sonnet", label: "Sonnet 5.6", default: true, get description() { return t("providerCatalog.balanced"); }, aliases: ["claude-sonnet"] },
             { value: "haiku", label: "Haiku 5.5", get description() { return t("providerCatalog.fastest"); }, aliases: ["claude-haiku"] },
             // No confirmed generic "fable" alias (unlike opus/sonnet/haiku above) —
             // `claude --help` documents `--model` as taking "an alias for the latest
