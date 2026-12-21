@@ -471,6 +471,7 @@ import type { FsWatchReq } from "@/types/rpc/FsWatchReq";
 import type { FsWatchResult } from "@/types/rpc/FsWatchResult";
 import type { GetDroneAccessReq } from "@/types/rpc/GetDroneAccessReq";
 import type { GetDroneReq } from "@/types/rpc/GetDroneReq";
+import type { GetDroneRunReq } from "@/types/rpc/GetDroneRunReq";
 import type { GetEditorHomeResult } from "@/types/rpc/GetEditorHomeResult";
 import type { GetEditorRootsResult } from "@/types/rpc/GetEditorRootsResult";
 import type { GetToolStatusResult } from "@/types/rpc/GetToolStatusResult";
@@ -1923,6 +1924,10 @@ export const GeneratedApi = {
   // command "getdrone"
   GetDroneCommand(client: RpcClient, data: GetDroneReq, opts?: RpcOpts): Promise<DroneDefinition | null> {
     return client.rpcCall("getdrone", data, opts);
+  },
+  // command "getdronerun"
+  GetDroneRunCommand(client: RpcClient, data: GetDroneRunReq, opts?: RpcOpts): Promise<DroneRun | null> {
+    return client.rpcCall("getdronerun", data, opts);
   },
   // command "getdronestate"
   GetDroneStateCommand(client: RpcClient, data: GetDroneReq, opts?: RpcOpts): Promise<DroneStateInfo> {

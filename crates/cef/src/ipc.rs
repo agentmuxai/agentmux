@@ -269,7 +269,7 @@ async fn route_command(
         "get_backend_info" => Ok(commands::backend::get_backend_info(state)),
         "get_health_signals" => Ok(crate::health_signals::snapshot(state)),
         "restart_backend" => commands::backend::restart_backend(state.clone()).await,
-        "close_window" | "close_request_seen" => commands::window::close_command(cmd, state, args),
+        "close_window" | "close_request_seen" | "hide_floater" => commands::window::close_command(cmd, state, args),
         // Stalled-frontend acceptance hook (env-gated; client/frontend_stalled.rs).
         "debug_freeze_renderer" => crate::client::frontend_stalled::debug_freeze_renderer(state, args).await,
         // Tray "Quit AgentMux": explicit, user-initiated, bypasses the background-service gate (#2977).

@@ -178,11 +178,14 @@ pub fn quit_app(state: &Arc<AppState>) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({ "closing": labels.len() }))
 }
 
-/// `close_window`, and `close_request_seen`: the page's word that it got an OS close's request
+/// `close_window`, `hide_floater` (a closing floater is hidden before its teardown), and `close_request_seen`: the page's word that it got an OS close's request
 /// ([`super::close_ask`]). Its own close, when it makes one, is a `close_window`.
 pub fn close_command(cmd: &str, state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     if cmd == "close_request_seen" {
         return Ok(super::close_ask::seen(args));
+    }
+    if cmd == "hide_floater" {
+        return super::hide_floater(state, args);
     }
     close_window(state, args)
 }

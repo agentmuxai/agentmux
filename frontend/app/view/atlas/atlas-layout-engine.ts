@@ -29,6 +29,7 @@ import {
     gapsAt,
     layoutAtlas,
     layoutBySeat,
+    layoutBySeatStacked,
     MIN_SPREAD,
     pickBest,
     shelfPack,
@@ -283,6 +284,9 @@ export function useAtlasEngineLayout(opts: {
         const tile = { width: NODE_W, height: engineTileHeight(heights) };
         const crossingsOf = (l: AtlasLayout) => countLineCrossings(graph, l);
         const sync = seat ? layoutBySeat(graph, shape, bucket, heights, crossingsOf) : layoutAtlas(graph, shape, bucket, heights, crossingsOf);
+        // By seat in a tall pane can also stack its trees downward (atlas-layout.ts): one more
+        // candidate, kept only where it fits better than the side-by-side picture.
+        const stacked = seat ? layoutBySeatStacked(graph, shape, bucket, heights, crossingsOf) : null;
         const ask = (ids: string[], edges: readonly AtlasEdge[], wrapWidth: number, scope: string) =>
             layoutGraphInWorker(
                 { nodes: ids.map((id) => ({ id })), edges: engineEdges(edges), tile, wrapWidth, gapX: gaps.x, gapY: gaps.level, direction: "DOWN" },
@@ -316,7 +320,7 @@ export function useAtlasEngineLayout(opts: {
                 }
             }
             if (signature !== asked) return;
-            setLaid(pickAtlasCandidate([sync, ...engineCandidates], shape, graph, seat));
+            setLaid(pickAtlasCandidate(stacked ? [sync, stacked, ...engineCandidates] : [sync, ...engineCandidates], shape, graph, seat));
         })();
     });
     return laid;
