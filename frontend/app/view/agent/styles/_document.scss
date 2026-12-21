@@ -291,7 +291,7 @@
             inset: 0;
             pointer-events: none;
             box-shadow: inset 0 0 0 2px var(--warning-color);
-            z-index: 1;
+            z-index: var(--z-over-content);
         }
     }
 
