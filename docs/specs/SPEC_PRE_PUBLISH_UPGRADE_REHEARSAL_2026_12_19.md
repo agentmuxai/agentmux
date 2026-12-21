@@ -1,6 +1,6 @@
 # Spec: Rehearse the real upgrade to the signed candidate before the release is published
 
-**Status:** active (slice 1, Linux Headless: PR #10790; slice 2, Windows Headless: PR #10808; remaining: slice 3 macOS Headless; follows the release skill's step 6a)
+**Status:** active (slice 1, Linux Headless: PR #10790; slice 2, Windows Headless: PR #10808; slice 3, macOS Headless: PR #10831; follows the release skill's step 6a)
 **Date:** 2026-12-19. Repository: agentmux. Workflow: `release-core.yml`.
 **Related:** `SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md` (the apply and its rollback), `SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md`
 (item 8, the release rehearsal), `SPEC_UPGRADE_FLOOR_IN_SIGNED_MANIFEST_2026_11_20.md`, `scripts/headless-upgrade-harness/`,
@@ -186,7 +186,7 @@ compares.
 
 1. Slice 1 (Linux Headless): the host-named server mode, the job, the digest hand-off, the `publish` `needs` change, the two refusal
    cases, the PR-time run. The release workflow change gets a second review.
-2. Slice 2 (Windows Headless; built in PR #10808), then slice 3 (macOS Headless when macOS changed).
+2. Slice 2 (Windows Headless; built in PR #10808), then slice 3 (macOS Headless; built in PR #10831. The macOS package is built in every release, so the job runs whenever the release is signed, in parallel with the others).
 3. The release skill: step 6a notes that the mechanics are proved before publish, and the testbed step is for the desktop and
    service paths. (The skill owner updates it when slice 1 ships.)
 4. A platform this cannot rehearse stays on the testbed step after publish (option B is not available: immutable releases).

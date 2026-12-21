@@ -200,7 +200,7 @@ describe("release-core.yml: the macOS upgrade rehearsal before publish", () => {
         expect(needsOf(macos)).toEqual(expect.arrayContaining(["gate", "sign-release"]));
         expect(macos).toMatch(/^    if: .*needs\.sign-release\.result == 'success'/m);
         expect(macos).toMatch(/^    runs-on: macos-latest$/m);
-        expect(macos).toMatch(/^    timeout-minutes: 30$/m);
+        expect(macos).toMatch(/^    timeout-minutes: 45$/m);
         expect(needsOf(publish)).toContain("upgrade-rehearsal-macos");
         expect(condition(publish)).toContain("(needs.upgrade-rehearsal-macos.result == 'success' || (needs.sign-release.result == 'skipped' && needs.upgrade-rehearsal-macos.result == 'skipped'))");
     });
