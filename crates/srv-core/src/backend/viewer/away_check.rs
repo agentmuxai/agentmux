@@ -12,6 +12,7 @@
 //! look for a pair of keys of its own that make the two codes agree, and that search costs about the square root of the number of
 //! codes, so a code of ten digits is found in seconds and one of 24 digits is not found in the time a pairing code lives.
 
+use super::away_proof::push_part;
 use sha2::{Digest, Sha256};
 
 const LABEL: &[u8] = b"agentmux-away-v1 check";
@@ -19,15 +20,14 @@ const LABEL: &[u8] = b"agentmux-away-v1 check";
 pub const CODE_DIGITS: usize = 24;
 
 /// The check code for a pairing: SHA-256 over the label, the pairing's id, this computer's key (the 65-byte point) and the
-/// browser's key thumbprint (the 43 characters of RFC 7638), each followed by a zero byte; the first 16 bytes as a number, its
-/// last 24 digits, in six groups of four.
+/// browser's key thumbprint (the 43 characters of RFC 7638), each after its length (four bytes, big-endian; `away_proof::push_part`);
+/// the first 16 bytes as a number, its last 24 digits, in six groups of four.
 pub fn check_code(pairing_id: &str, computer_key: &[u8], browser_jkt: &str) -> String {
-    let mut hash = Sha256::new();
+    let mut message = Vec::with_capacity(LABEL.len() + pairing_id.len() + computer_key.len() + browser_jkt.len() + 16);
     for part in [LABEL, pairing_id.as_bytes(), computer_key, browser_jkt.as_bytes()] {
-        hash.update(part);
-        hash.update([0u8]);
+        push_part(&mut message, part);
     }
-    let digest = hash.finalize();
+    let digest = Sha256::digest(&message);
     let mut first = [0u8; 16];
     first.copy_from_slice(&digest[..16]);
     let digits = format!("{:024}", u128::from_be_bytes(first) % 10u128.pow(CODE_DIGITS as u32));
@@ -61,6 +61,12 @@ mod tests {
         assert_ne!(code, check_code("pairing-2", &KEY, "jkt-1"));
         assert_ne!(code, check_code("pairing-1", &[5u8; 65], "jkt-1"));
         assert_ne!(code, check_code("pairing-1", &KEY, "jkt-2"));
+    }
+
+    #[test]
+    fn moving_bytes_between_the_inputs_changes_the_code() {
+        // With a zero byte between the inputs these two would be the same code.
+        assert_ne!(check_code("a", &KEY, "b\u{0}c"), check_code("a\u{0}b", &KEY, "c"));
     }
 
     #[test]
