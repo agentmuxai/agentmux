@@ -38,17 +38,18 @@ describe("palette commands for panes that left the ☰ menu", () => {
         expect(h.openOrFocusPaneByView).toHaveBeenCalledWith(view);
     });
 
-    it("open:jobs opens the Drone pane on Jobs; Shift+Enter opens a new pane", async () => {
+    it("open:jobs (labeled Open Runs) opens the Drone pane on Runs; Shift+Enter opens a new pane", async () => {
         h.openSectionForPerson.mockClear();
         h.openPane.mockClear();
         expect(commandRegistry.run("open:jobs")).toBe(true);
         await Promise.resolve();
-        expect(h.openSectionForPerson).toHaveBeenCalledWith("drone", "jobs", "palette");
+        expect(h.openSectionForPerson).toHaveBeenCalledWith("drone", "runs", "palette");
         await commandRegistry.get("open:jobs")!.execute({ forceNew: true });
-        expect(h.openPane).toHaveBeenCalledWith({ meta: { view: "drone", "drone:section": "jobs" } }, true);
+        expect(h.openPane).toHaveBeenCalledWith({ meta: { view: "drone", "drone:section": "runs" } }, true);
+        expect(commandRegistry.get("open:jobs")!.label).toBe("Open Runs");
     });
 
-    it("lists Open Jobs in the palette (kept from the Jobs pane), and Open Drone comes from the widget bar", () => {
+    it("lists Open Runs in the palette (same open:jobs id), and Open Drone comes from the widget bar", () => {
         const jobs = commandRegistry.get("open:jobs")!;
         expect(jobs.hidden).not.toBe(true);
         expect(jobs.category).toBe("Open");
@@ -57,12 +58,12 @@ describe("palette commands for panes that left the ☰ menu", () => {
         expect(commandRegistry.get("open:drone")).toBeDefined();
     });
 
-    it("Open Drone opens the Drone pane on Jobs; Shift+Enter opens a new pane on Jobs", async () => {
+    it("Open Drone opens the Drone pane on Drones; Shift+Enter opens a new pane on Drones", async () => {
         h.openViewForPerson.mockClear();
         h.openPane.mockClear();
         await commandRegistry.get("open:drone")!.execute();
         expect(h.openViewForPerson).toHaveBeenCalledWith("drone", "palette");
         await commandRegistry.get("open:drone")!.execute({ forceNew: true });
-        expect(h.openPane).toHaveBeenCalledWith({ meta: { view: "drone", "drone:section": "jobs" } }, true);
+        expect(h.openPane).toHaveBeenCalledWith({ meta: { view: "drone", "drone:section": "drones" } }, true);
     });
 });

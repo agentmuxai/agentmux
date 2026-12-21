@@ -13,16 +13,17 @@ import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element
 import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX, type Setter } from "solid-js";
 
 import { kanbanCardItemType } from "@/app/drag/drag-types";
-import { Button, IconButton } from "@/app/element/ui";
+import { Button, IconButton, MenuTrigger, type MenuEntry } from "@/app/element/ui";
 import { t as tr } from "@/app/i18n/i18n";
 import { settingsAtom } from "@/app/store/global";
 import { formatAge } from "@/app/view/warden-shared/warden-shared";
 
 import { tip } from "@/app/element/tip";
 import { AgentChip, agentStateWords, KanbanCard, UntrackedCard } from "./kanban-card";
-import { backlogGroups, columnStats, headingSizeOf, rankBetween, rankOf, reviewLoad, type BacklogGroup, type ColumnStats } from "./kanban-columns";
+import { backlogGroups, backlogOrder, columnStats, headingSizeOf, rankBetween, rankOf, reviewLoad, type BacklogGroup, type ColumnStats } from "./kanban-columns";
 import type { KanbanModel } from "./kanban-model";
 import { KanbanSectionBar, sectionOrder, useSectionBar, type SectionBarEntry } from "./kanban-section-bar";
+import { DEFAULT_SORT_DIR, flipSortDir, SORT_KEYS, sortKeyLabel, sortTip, type SortChoice } from "./kanban-sort";
 import { stageNameBreaks } from "./kanban-stage-name";
 import {
     defaultStages,
@@ -80,7 +81,8 @@ function BacklogGroupView(props: {
     const hover = useCardDrop(
         () => el,
         (id) => {
-            const last = props.group.tasks[props.group.tasks.length - 1];
+            // The end of the group's manual order, whatever sort the section shows (D10).
+            const last = [...props.group.tasks].sort(backlogOrder).pop();
             void props.model.act({
                 action: "move",
                 id,
@@ -210,6 +212,10 @@ interface BoardProps {
     collapsed?: readonly string[];
     /** Collapse or expand a stage; without it the board has no collapse control. */
     onToggleCollapsed?: (id: string) => void;
+    /** Per-stage sort choices for the board shown (kanban-sort.ts); absent: Manual order everywhere. */
+    sorts?: Readonly<Record<string, SortChoice>>;
+    /** Set or clear (Manual) one stage's sort. */
+    onSort?: (stageId: string, choice: SortChoice | null) => void;
     /** Per-stage counts (`kanban.stage-counts`) for the counted strip above the board; absent: no strip. */
     stageCounts?: KanbanStageCounts | null;
 }
@@ -219,6 +225,8 @@ interface BoardProps {
 interface BoardState {
     props: BoardProps;
     groups: (stage: KanbanStage) => BacklogGroup[];
+    /** One stage's sort, or null for Manual order. */
+    sort: (stageId: string) => SortChoice | null;
     foldable: (stage: KanbanStage) => boolean;
     folded: (stage: KanbanStage) => boolean;
     toggle: (id: string) => void;
@@ -241,7 +249,8 @@ const DEFAULT_STAGES = defaultStages();
 const stagesOf = (props: BoardProps): readonly KanbanStage[] => props.stages ?? DEFAULT_STAGES;
 
 function createBoardState(props: BoardProps): BoardState {
-    const groups = (stage: KanbanStage) => backlogGroups(props.tasks, props.agents, stage.takes);
+    const sort = (stageId: string) => props.sorts?.[stageId] ?? null;
+    const groups = (stage: KanbanStage) => backlogGroups(props.tasks, props.agents, stage.takes, sort(stage.id));
     // In the narrow list every section can fold, and the finished stages (Merged and Released by default) start
     // folded: one header line each. What the person set is kept by stage; a stage with no entry has its default.
     const [folds, setFolds] = createSignal<ReadonlyMap<string, boolean>>(new Map());
@@ -270,6 +279,7 @@ function createBoardState(props: BoardProps): BoardState {
     return {
         props,
         groups,
+        sort,
         foldable,
         folded,
         toggle,
@@ -359,7 +369,7 @@ export function KanbanBoard(props: BoardProps): JSX.Element {
 
 function ColumnSection({ s, stage }: { s: BoardState; stage: KanbanStage }) {
     const { props, folded, stripped } = s;
-    const tasks = () => stageTasks(props.tasks, stage);
+    const tasks = () => stageTasks(props.tasks, stage, s.sort(stage.id));
     const holdsMerged = stage.takes.includes("merged");
     const holdsProgress = stage.takes.includes("progress");
     const finished = () => (holdsMerged ? tasks().filter((t) => t.state !== "cancelled") : tasks());
@@ -403,8 +413,8 @@ function ColumnStrip({ s, stage, tasks }: { s: BoardState; stage: KanbanStage; t
             onExpand={() => props.onToggleCollapsed?.(stage.id)}
             onDrop={(id) => {
                 // Dropped on a waiting stage's strip: the task waits for anyone, at
-                // the end of the column.
-                const last = tasks()[tasks().length - 1];
+                // the end of the column's manual order (D10).
+                const last = [...tasks()].sort(backlogOrder).pop();
                 void props.model.act({
                     action: "move",
                     id,
@@ -443,6 +453,13 @@ function ColumnHead(head: { s: BoardState; stage: KanbanStage; count: number }) 
                 </Show>
                 {stage.name}
             </span>
+            <ColumnCount s={s} stage={stage} count={head.count} />
+            <ColumnSortButton
+                stageId={stage.id}
+                stageName={stage.name}
+                sort={s.sort(stage.id)}
+                onSort={(choice) => props.onSort?.(stage.id, choice)}
+            />
             <Show when={!props.narrow && props.onToggleCollapsed}>
                 {(toggleCollapsed) => (
                     <IconButton
@@ -457,8 +474,79 @@ function ColumnHead(head: { s: BoardState; stage: KanbanStage; count: number }) 
                     />
                 )}
             </Show>
-            <ColumnCount s={s} stage={stage} count={head.count} />
         </div>
+    );
+}
+
+/** The sort menu's rows (D4): Manual order, then each key; choosing the chosen key flips its direction. */
+function sortEntries(stageName: string, sort: SortChoice | null, onSort: (choice: SortChoice | null) => void): MenuEntry[] {
+    const entries: MenuEntry[] = [
+        {
+            label: tr("kanbanBoard.sort.manual"),
+            type: "radio",
+            checked: !sort,
+            onSelect: () => onSort(null),
+            testId: "kanban-sort-manual",
+        },
+    ];
+    for (const key of SORT_KEYS) {
+        const active = sort?.key === key;
+        entries.push({
+            label: sortKeyLabel(key),
+            type: "radio",
+            checked: active,
+            trailing:
+                active && sort ? (
+                    <i class={`fa-solid fa-arrow-${sort.dir === "asc" ? "up" : "down"} kanban-sort__arrow`} aria-hidden="true" />
+                ) : undefined,
+            onSelect: () => onSort(active && sort ? { key, dir: flipSortDir(sort.dir) } : { key, dir: DEFAULT_SORT_DIR[key] }),
+            testId: `kanban-sort-${key}`,
+        });
+    }
+    return entries;
+}
+
+/** The section head's sort control (D1–D4): a quiet icon button opening the sort menu; when a sort is on
+ *  it takes the accent tone and shows the direction arrow, and its label names the current sort. */
+function ColumnSortButton(props: {
+    stageId: string;
+    stageName: string;
+    sort: SortChoice | null;
+    onSort: (choice: SortChoice | null) => void;
+}): JSX.Element {
+    return (
+        <span
+            class="kanban-column__sort-slot"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+                // In the narrow list the head is a fold button: the sort button's keys never fold it (D11).
+                if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+            }}
+        >
+            <MenuTrigger
+                items={sortEntries(props.stageName, props.sort, props.onSort)}
+                aria-label={tr("kanbanBoard.sort.button", { name: props.stageName })}
+                placement="bottom-end"
+                testId={`kanban-sort-menu-${props.stageId}`}
+            >
+                <span class="kanban-column__sort-wrap">
+                    <IconButton
+                        icon="sort"
+                        label={sortTip(props.stageName, props.sort)}
+                        tone={props.sort ? "accent" : "quiet"}
+                        class="kanban-column__sort"
+                    />
+                    <Show when={props.sort}>
+                        {(sort) => (
+                            <i
+                                class={`fa-solid fa-arrow-${sort().dir === "asc" ? "up" : "down"} kanban-column__sort-dir`}
+                                aria-hidden="true"
+                            />
+                        )}
+                    </Show>
+                </span>
+            </MenuTrigger>
+        </span>
     );
 }
 

@@ -8,7 +8,7 @@
 import ELK from "elkjs/lib/elk.bundled.js";
 import { describe, expect, it } from "vitest";
 
-import { layoutGraph, splitLoopEdges, type LayoutGraphInput } from "./drone-layout";
+import { columnsFor, ENGINE_PAD, layoutGraph, splitLoopEdges, type LayoutGraphInput } from "./drone-layout";
 
 const elk = new ELK();
 
@@ -157,5 +157,27 @@ describe("splitLoopEdges", () => {
         const { skeleton, loopEdgeIds } = splitLoopEdges(nodes, edges);
         expect(loopEdgeIds).toEqual([]);
         expect(skeleton.map((e) => e.id)).toEqual(["p1", "p2"]);
+    });
+});
+
+describe("columnsFor and the engine's margin", () => {
+    it("counts n tiles and n - 1 gaps, inside the margin on both sides", () => {
+        expect(columnsFor(168, 144)).toBe(1);
+        expect(columnsFor(100, 144)).toBe(1);
+        expect(columnsFor(2 * ENGINE_PAD + 2 * 144 + 48, 144)).toBe(2);
+        expect(columnsFor(2 * ENGINE_PAD + 2 * 144 + 47, 144)).toBe(1);
+    });
+
+    it("lays one column inside a 168 px pane, margin included", async () => {
+        const nodes = ["a", "b", "c"].map((id) => ({ id }));
+        const edges = [
+            { id: "e1", source: "a", target: "b" },
+            { id: "e2", source: "b", target: "c" },
+        ];
+        const out = await layoutGraph(new ELK(), { nodes, edges, tile: { width: 144, height: 76 }, wrapWidth: 168 });
+        for (const p of Object.values(out.positions)) {
+            expect(p.x).toBeGreaterThanOrEqual(ENGINE_PAD);
+            expect(p.x + 144 + ENGINE_PAD).toBeLessThanOrEqual(168);
+        }
     });
 });

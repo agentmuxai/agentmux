@@ -7,10 +7,26 @@
 #                                 passes, a package changed after it was signed is refused, a release signed by another key is
 #                                 refused, a program that will not start is refused, and a new version that never answers is
 #                                 rolled back
+#   run.sh rehearsal <from> <to> <from package> <release folder>
+#                                 the pre-publish rehearsal (scripts/upgrade-rehearsal/rehearse.sh runs it, and sets the
+#                                 network up first): the previous release's unmodified package <from package> upgrades to the
+#                                 real signed candidate <to>, whose files are in <release folder> and are served under GitHub's own
+#                                 host names, so the program under test is the one people run. Three cases: the upgrade passes, a
+#                                 changed file is refused, and a candidate whose server never answers is rolled back. It needs
+#                                 REHEARSAL_TAMPER_FLAG: the file whose existence makes that server change the candidate's package.
 #
-# Needs Linux x64, curl, tar and (for `built`) node. Everything runs in a temporary HOME; nothing outside it is touched. It prints
+# Needs Linux x64 or macOS arm64 (the rehearsal only; the other modes Linux x64), curl, tar and (for `built`) node. Everything runs in a temporary HOME; nothing outside it is touched. It prints
 # `PASS`/`FAIL` lines and exits 1 when a case fails. `HARNESS_PORT` (default 7391) is the server's web port.
 set -uo pipefail
+
+# macOS has no `timeout`: a perl alarm stands in for it (the alarm outlives the exec).
+if ! command -v timeout >/dev/null 2>&1; then
+    timeout() { local limit="$1"; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$limit" "$@"; }
+fi
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) PLATFORM="macos-arm64" ;;
+    *) PLATFORM="linux-x64" ;;
+esac
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -26,9 +42,19 @@ B="$HOME/.agentmux/headless"
 H=(--channel ci --home "$T/data")
 SERVE_PID=""
 
+# The program the rollback case stages in place of the candidate's server: it never answers. Its sleep has a length no other process
+# uses, so the cleanup can find it by its command line.
+HANG_SECONDS=100017
+
 cleanup() {
     "$B/current/bin/agentmux" "${H[@]}" stop --force >/dev/null 2>&1 || true
     [ -z "$SERVE_PID" ] || kill "$SERVE_PID" 2>/dev/null || true
+    # What is still running from this run (a server the helper started, the stand-in that never answers) would hold the job's output
+    # open and keep the step from ending: list it, then stop it.
+    local left; left="$(ps -axo pid,command 2>/dev/null | grep -F -e "$T/" -e "sleep $HANG_SECONDS" | grep -v grep || true)"
+    if [ -n "$left" ]; then echo "left running at the end, stopped now:"; echo "$left" | cut -c1-200; fi
+    pkill -f "$T/" 2>/dev/null || true
+    pkill -f "sleep $HANG_SECONDS" 2>/dev/null || true
     rm -rf "$T"
 }
 trap cleanup EXIT
@@ -177,10 +203,75 @@ built() {
     [ "$code" -eq 0 ] && wait_version "$w" 60 && current_is "$w" && wait_result ok && pass "the upgrade to $w passes" || { fail "the upgrade to $w did not pass"; cat "$B/upgrade/helper.log" 2>/dev/null; }
 }
 
+# The pre-publish rehearsal: the previous release's program, unmodified, against the real signed candidate that a server (started by
+# scripts/upgrade-rehearsal/rehearse.sh) answers for as GitHub. Each case starts from a clean install of the previous release.
+# The waits below add up, in the worst case (every case failing at its limit), to about 34 minutes with the server starts and result waits; the
+# jobs that run this have a 45-minute limit, so a failing run ends here with its case table and not at the job's limit. A healthy run takes
+# about 6 minutes, 5 of them case 3, whose wait is longer than the helper's grace period (about 5 minutes) before it rolls back.
+rehearsal() { # from to from-package release-folder
+    local from="$1" to="$2" prev="$3" rel="$4"
+    local pkg="agentmux-headless-$to-$PLATFORM.tar.gz"
+    echo "== rehearsal: $from -> $to"
+    [ -f "$prev" ] && [ -f "$rel/$pkg" ] && [ -n "${REHEARSAL_TAMPER_FLAG:-}" ] || { fail "the rehearsal needs the previous package, $rel/$pkg and REHEARSAL_TAMPER_FLAG"; return; }
+
+    # A clean install of the previous release, running as $from.
+    clean_install() {
+        ag stop --force >/dev/null 2>&1
+        rm -rf "$B" "$T/data" "$REHEARSAL_TAMPER_FLAG"
+        install_package "$prev" "$from" || { fail "unpack the previous release's package"; return 1; }
+        start_server "$from" || { fail "the previous release's Headless did not start as $from"; return 1; }
+    }
+
+    # 1. The upgrade: the previous release finds the candidate, verifies its signed manifest and every file it uses, stages it, hands
+    #    over, and the candidate answers.
+    echo "-- case 1: the upgrade"
+    if clean_install; then
+        pass "the previous release's Headless runs as $from"
+        ag update --check 2>&1 | tee "$T/check.log" | grep -q "$from -> $to" && pass "update --check finds $to as the latest release" || { fail "update --check did not find $to"; cat "$T/check.log"; }
+        upd 300 --version "$to" >"$T/update.log" 2>&1
+        local code=$?
+        cat "$T/update.log"
+        [ "$code" -eq 0 ] && pass "update --yes ended well" || { fail "update --yes exited $code"; dump_logs; }
+        wait_version "$to" 120 && pass "the candidate answers as $to" || fail "the candidate does not answer as $to"
+        current_is "$to" && pass "current leads to $to" || fail "current does not lead to $to"
+        wait_result ok && pass "the result says ok" || fail "the result does not say ok"
+        [ "$(cat "$B/upgrade/previous" 2>/dev/null)" = "$from" ] && pass "the previous version is recorded" || fail "the previous version is not $from"
+        ls "$B" | grep -q '\.new$' && fail "a half-unpacked folder remains" || pass "no half-unpacked folder remains"
+    fi
+
+    # 2. A changed file is refused (the case that shows the rehearsal can fail): the server adds a byte to the package it serves, the
+    #    release's own answer still names the real size and digest.
+    echo "-- case 2: a changed file is refused"
+    if clean_install; then
+        touch "$REHEARSAL_TAMPER_FLAG"
+        upd 120 --version "$to" >"$T/tampered.log" 2>&1; local code=$?
+        rm -f "$REHEARSAL_TAMPER_FLAG"
+        if [ "$code" -ne 0 ] && grep -qiE "larger than|size|hash|sha" "$T/tampered.log" && untouched "$from"; then
+            pass "a changed file is refused, $from keeps answering and nothing is left half-unpacked"
+            echo "    the refusal: $(grep -iE 'larger than|size|hash|sha' "$T/tampered.log" | head -n 1 | cut -c1-240)"
+        else
+            fail "a changed file was not refused as one"; cat "$T/tampered.log"; dump_logs
+        fi
+    fi
+
+    # 3. Rollback: the candidate's server program is replaced in the staged copy only (a staged folder is used as it is), so the helper
+    #    starts a candidate that never answers and puts the previous version back. The helper waits several minutes.
+    echo "-- case 3: a candidate whose server never answers is rolled back"
+    if clean_install; then
+        rm -rf "$T/hang" && mkdir -p "$T/hang" && tar -xzf "$rel/$pkg" -C "$T/hang" || { fail "unpack the candidate's package"; return; }
+        mv "$T/hang"/agentmux-headless-* "$B/$to" || { fail "stage the candidate"; return; }
+        printf '#!/bin/sh\nexec /bin/sleep %s\n' "$HANG_SECONDS" >"$B/$to/bin/agentmux-srv" && chmod +x "$B/$to/bin/agentmux-srv"
+        upd 600 --version "$to" >"$T/hang.log" 2>&1
+        cat "$T/hang.log"
+        wait_version "$from" 420 && current_is "$from" && wait_result rolled_back && pass "a candidate whose server never answers is rolled back to $from" || { fail "no rollback to $from"; cat "$B/upgrade/helper.log" 2>/dev/null; }
+    fi
+}
+
 case "$MODE" in
     real) [ $# -eq 3 ] || { echo "usage: run.sh real <from> <to>" >&2; exit 2; }; real "$2" "$3" ;;
     built) [ $# -eq 2 ] && [ -s "$2/versions" ] || { echo "usage: run.sh built <folder made by build-test-packages.sh>" >&2; exit 2; }; built "$2" ;;
-    *) echo "usage: run.sh real <from> <to> | run.sh built <folder>" >&2; exit 2 ;;
+    rehearsal) [ $# -eq 5 ] || { echo "usage: run.sh rehearsal <from> <to> <from package> <release folder>" >&2; exit 2; }; rehearsal "$2" "$3" "$4" "$5" ;;
+    *) echo "usage: run.sh real <from> <to> | run.sh built <folder> | run.sh rehearsal <from> <to> <from package> <release folder>" >&2; exit 2 ;;
 esac
 
 echo

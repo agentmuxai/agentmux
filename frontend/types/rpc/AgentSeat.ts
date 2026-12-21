@@ -17,6 +17,12 @@ qualifier?: string,
  */
 lead?: string, 
 /**
+ * Further leads (at most 4): each a local agent's uid, or `Name@host` for an agent on another machine. They assign and
+ * unblock the agent's work and show in the Atlas; only `lead` (the primary lead) has a lead's powers over the seat
+ * (`SPEC_AGENTS_WITH_MORE_THAN_ONE_LEAD_2026_12_20.md`). Left out when empty, so an older record reads as it did.
+ */
+also_leads?: Array<string>, 
+/**
  * One line: what the agent owns.
  */
 area?: string, 

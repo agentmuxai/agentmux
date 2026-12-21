@@ -33,7 +33,7 @@ import { AtlasFleetBar } from "./atlas-fleet-bar";
 import { flowEndResolver, labelKeepOut } from "./atlas-flow";
 import { AtlasFlowLayer } from "./atlas-flow-layer";
 import type { AtlasAgent, AtlasEdge, AtlasRegion, AtlasState } from "./atlas-graph";
-import { AtlasLegend, HostLabel, hostAttrs, machineDetail, onHost, ringVars } from "./atlas-host-mark";
+import { AtlasKeys, HostLabel, hostAttrs, machineDetail, onHost, ringVars } from "./atlas-host-mark";
 import { hostStyles, ringsDrawn, type HostStyle } from "./atlas-hosts";
 import { fitScale, layoutAtlas, layoutBySeat, NODE_H, NODE_W, type AtlasLayout, type NodeHeights } from "./atlas-layout";
 import type { AtlasData } from "./atlas-model";
@@ -288,6 +288,44 @@ function reportLinePaths(data: AtlasData, layout: AtlasLayout): Pt[][] {
     });
 }
 
+/** The map's lines: a further lead's long dash first, so the reports-to lines lie over it. */
+function AtlasEdgeLines(props: { data: AtlasData; layout: AtlasLayout }): JSX.Element {
+    return (
+        <svg class="atlas-edges" width={props.layout.width} height={props.layout.height} aria-hidden="true">
+            {/* A further lead's long-dash line, drawn first so the reports-to lines lie over it. It places nothing: the layout is
+                made from the reports-to lines only. */}
+            <ByKeyOf each={props.data.graph().alsoEdges} keyOf={edgeKey} same={sameEdge}>
+                {(edge) => {
+                    const from = () => props.layout.nodes.get(edge().from);
+                    const to = () => props.layout.nodes.get(edge().to);
+                    return (
+                        <Show when={from() && to()}>
+                            <path class="atlas-edge atlas-edge--also" d={edgePath(from()!, to()!, false, props.layout.gaps)} />
+                        </Show>
+                    );
+                }}
+            </ByKeyOf>
+            {/* By the line's ends, not by the edge object: the graph is made again on each change and its edges are new
+                objects, which <For> takes for new lines and made again, a few hundred DOM changes a second on a busy map. */}
+            <ByKeyOf each={props.data.graph().edges} keyOf={edgeKey} same={sameEdge}>
+                {(edge) => {
+                    const from = () => props.layout.nodes.get(edge().from);
+                    const to = () => props.layout.nodes.get(edge().to);
+                    return (
+                        <Show when={from() && to()}>
+                            <path
+                                class="atlas-edge"
+                                classList={{ "atlas-edge--spawned": edge().kind === "spawned" }}
+                                d={edgePath(from()!, to()!, props.layout.wrapped.get(edge().to) === edge().from, props.layout.gaps)}
+                            />
+                        </Show>
+                    );
+                }}
+            </ByKeyOf>
+        </svg>
+    );
+}
+
 /** The map itself: the lines and a node per running agent, in map pixels. */
 function AtlasMap(props: {
     data: AtlasData;
@@ -323,25 +361,7 @@ function AtlasMap(props: {
                 ...ringVars(props.layout.gaps),
             }}
         >
-            <svg class="atlas-edges" width={props.layout.width} height={props.layout.height} aria-hidden="true">
-                {/* By the line's ends, not by the edge object: the graph is made again on each change and its edges are new
-                    objects, which <For> takes for new lines and made again, a few hundred DOM changes a second on a busy map. */}
-                <ByKeyOf each={props.data.graph().edges} keyOf={edgeKey} same={sameEdge}>
-                    {(edge) => {
-                        const from = () => props.layout.nodes.get(edge().from);
-                        const to = () => props.layout.nodes.get(edge().to);
-                        return (
-                            <Show when={from() && to()}>
-                                <path
-                                    class="atlas-edge"
-                                    classList={{ "atlas-edge--spawned": edge().kind === "spawned" }}
-                                    d={edgePath(from()!, to()!, props.layout.wrapped.get(edge().to) === edge().from, props.layout.gaps)}
-                                />
-                            </Show>
-                        );
-                    }}
-                </ByKeyOf>
-            </svg>
+            <AtlasEdgeLines data={props.data} layout={props.layout} />
             <AtlasFlowLayer
                 flows={props.data.flows()}
                 resolve={flowEnd()}
@@ -578,10 +598,8 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
     return (
         <div class="atlas" data-testid="atlas" onKeyDown={(e) => e.key === "Escape" && onEscape()}>
             <AtlasBar data={data} ctx={ctx} mode={mode()} zoom={zoom} selecting={sel.selecting()} onSelecting={sel.setSelecting} />
-            {/* Each host's ring beside its name: a row only when there is a ring to explain. */}
-            <Show when={ring()}>
-                <AtlasLegend styles={hosts()} regions={data.graph().regions} />
-            </Show>
+            {/* The keys: each host's ring beside its name, and the long dash of a further lead; a row only when there is something to explain. */}
+            <AtlasKeys ring={ring()} styles={hosts()} regions={data.graph().regions} alsoLines={data.graph().alsoEdges.length > 0} />
             <div
                 class="atlas-viewport"
                 classList={{ "atlas-viewport--selecting": sel.selecting() }}

@@ -30,7 +30,7 @@ use super::factory_gates;
 use super::AppState;
 
 /// The stage sources, in flow order: the columns a board's stage set takes from.
-const SOURCES: [&str; 8] = ["backlog", "research", "specd", "progress", "needs", "review", "merged", "released"];
+pub(super) const SOURCES: [&str; 8] = ["backlog", "research", "specd", "progress", "needs", "review", "merged", "released"];
 
 /// Tasks counted per board, mirroring `kanban.list`'s population: the pane follows the board with
 /// `board: "all"`, whose limit is this per board times the board count (clamped), and filters locally —
@@ -69,7 +69,7 @@ fn claimed_needs_holder(holder: Option<&str>) -> bool {
 }
 
 /// The column a task belongs in: the port of the frontend's `columnOf`.
-fn column_of(t: &BoardTask, holder: Option<&str>) -> &'static str {
+pub(super) fn column_of(t: &BoardTask, holder: Option<&str>) -> &'static str {
     match t.item.state.as_str() {
         work_state::OPEN | work_state::HELD => {
             if is_specd(t) {
@@ -107,10 +107,10 @@ fn column_of(t: &BoardTask, holder: Option<&str>) -> &'static str {
 
 /// One stage source's counts.
 #[derive(Debug, Default, PartialEq)]
-struct StageCount {
-    count: i64,
-    held: i64,
-    oldest_updated_at: Option<i64>,
+pub(super) struct StageCount {
+    pub(super) count: i64,
+    pub(super) held: i64,
+    pub(super) oldest_updated_at: Option<i64>,
     tokens: Vec<u64>,
 }
 
@@ -144,7 +144,7 @@ fn median(values: &[u64]) -> Option<u64> {
 /// Counts per stage source for `tasks`, whose holder states (parallel to `tasks`) decide the claimed
 /// arm. Cancelled tasks sit under Merged folded away, so the merged count excludes them, as the
 /// column header's does.
-fn aggregate(tasks: &[BoardTask], holders: &[Option<&str>]) -> Vec<(&'static str, StageCount)> {
+pub(super) fn aggregate(tasks: &[BoardTask], holders: &[Option<&str>]) -> Vec<(&'static str, StageCount)> {
     let mut out: Vec<(&str, StageCount)> = SOURCES.iter().map(|s| (*s, StageCount::default())).collect();
     for (t, holder) in tasks.iter().zip(holders) {
         let source = column_of(t, *holder);
@@ -162,7 +162,7 @@ fn aggregate(tasks: &[BoardTask], holders: &[Option<&str>]) -> Vec<(&'static str
 /// Review waits on the operator's word; a task whose blocking pull request waits on CI, a reviewer
 /// or the merge queue waits at that gate (any open pull request, as the board's waits-on filter).
 /// The look-check and operator-word gates are rules with no record today, so they carry no count.
-fn gate_counts(tasks: &[BoardTask]) -> Vec<(&'static str, i64)> {
+pub(super) fn gate_counts(tasks: &[BoardTask]) -> Vec<(&'static str, i64)> {
     let mut out: Vec<(&str, i64)> = [("spec-approval", 0), ("checks", 0), ("review", 0), ("merge-queue", 0)]
         .into_iter()
         .collect();
@@ -193,7 +193,7 @@ fn gate_counts(tasks: &[BoardTask]) -> Vec<(&'static str, i64)> {
 /// the stage sources in flow order, the edges the flow between them (the spec-to-build edge is the
 /// spec-fed build starting), and the gates work waits at, each after the node it follows. A
 /// fleet-as-code blueprint replaces this definition when one exists; until then this is the graph.
-fn graph_json() -> Value {
+pub(super) fn graph_json() -> Value {
     let nodes: Vec<Value> = SOURCES.iter().map(|s| json!({ "id": s, "stage": s })).collect();
     let flow = |from: &'static str, to: &'static str| json!({ "from": from, "to": to, "kind": "flow" });
     let edges = vec![
@@ -233,29 +233,39 @@ pub(crate) fn graph_of(store: &crate::backend::storage::store::Store, board: &Bo
 }
 
 /// The holder state `agent_json` would carry for `item`: its registration's live state, or gone.
-fn holder_state(regs: &[crate::backend::reactive::types::AgentRegistration], mstore: &crate::backend::storage::store::Store, item: &WorkItem) -> Option<&'static str> {
+pub(super) fn holder_state(regs: &[crate::backend::reactive::types::AgentRegistration], mstore: &crate::backend::storage::store::Store, item: &WorkItem) -> Option<&'static str> {
     let reg = holder_of(regs, item)?;
     Some(agent_state::current_state(mstore, &reg.block_id).map_or("gone", |s| s.as_str()))
 }
 
-async fn stage_counts(state: &AppState, data: &Value) -> Result<Value, String> {
+/// What the stage counts and the Factory's `line` and `bottlenecks` all read: the tasks of one board (or of
+/// every board) and each holder's live state, so the three answers cannot disagree.
+pub(super) struct Counted {
+    pub(super) board: Option<Board>,
+    pub(super) now: i64,
+    pub(super) tasks: Vec<BoardTask>,
+    pub(super) holders: Vec<Option<&'static str>>,
+}
+
+/// Load the tasks the counts cover for `board_key` (`all` for every board; none for the default). Blocking.
+pub(super) fn counted(state: &AppState, board_key: Option<&str>) -> Result<Counted, String> {
+    let (work, mstore) = (&state.work_store, &state.mstore);
     let regs = state.reactive_handler.list_agents();
+    let now = now_ms();
+    let all = board_key.is_some_and(|k| k.eq_ignore_ascii_case("all"));
+    let board = if all { None } else { Some(work.work_board_resolve(board_key, now).map_err(|e| e.to_string())?) };
+    let boards = work.work_boards_list(true, now).map_err(|e| e.to_string())?;
+    let limit = COUNTS_LIMIT * boards.len().clamp(1, 8);
+    let tasks = work.work_board_list_in(board.as_ref().map(|b| b.id.as_str()), now - FINISHED_WINDOW_MS, limit, now).map_err(|e| e.to_string())?;
+    let holders = tasks.iter().map(|t| holder_state(&regs, mstore, &t.item)).collect();
+    Ok(Counted { board, now, tasks, holders })
+}
+
+async fn stage_counts(state: &AppState, data: &Value) -> Result<Value, String> {
     let board_key = data.get("board").and_then(Value::as_str).map(str::trim).filter(|b| !b.is_empty()).map(str::to_string);
-    let (work, mstore) = (state.work_store.clone(), state.mstore.clone());
+    let state = state.clone();
     tokio::task::spawn_blocking(move || {
-        let now = now_ms();
-        let all = board_key.as_deref().is_some_and(|k| k.eq_ignore_ascii_case("all"));
-        let board = if all {
-            None
-        } else {
-            Some(work.work_board_resolve(board_key.as_deref(), now).map_err(|e| e.to_string())?)
-        };
-        let boards = work.work_boards_list(true, now).map_err(|e| e.to_string())?;
-        let limit = COUNTS_LIMIT * boards.len().clamp(1, 8);
-        let tasks = work
-            .work_board_list_in(board.as_ref().map(|b| b.id.as_str()), now - FINISHED_WINDOW_MS, limit, now)
-            .map_err(|e| e.to_string())?;
-        let holders: Vec<Option<&str>> = tasks.iter().map(|t| holder_state(&regs, &mstore, &t.item)).collect();
+        let Counted { board, now, tasks, holders } = counted(&state, board_key.as_deref())?;
         let stages: Vec<Value> = aggregate(&tasks, &holders)
             .iter()
             .map(|(stage, c)| {
@@ -269,7 +279,7 @@ async fn stage_counts(state: &AppState, data: &Value) -> Result<Value, String> {
             })
             .collect();
         // A board with a factory record shows its own graph; every other board keeps the built-in software flow.
-        let graph = board.as_ref().map_or_else(graph_json, |b| graph_of(&work, b));
+        let graph = board.as_ref().map_or_else(graph_json, |b| graph_of(&state.work_store, b));
         let mut gates: Vec<Value> = gate_counts(&tasks).iter().map(|(id, count)| json!({ "id": id, "count": count })).collect();
         // The gates that need marks: tracked once an agent has marked one, counting the tasks at the stage with no counted pass.
         let placed: Vec<(&BoardTask, &'static str)> = tasks
@@ -278,7 +288,7 @@ async fn stage_counts(state: &AppState, data: &Value) -> Result<Value, String> {
             .map(|(t, h)| (t, column_of(t, *h)))
             .filter(|(t, source)| !(*source == "merged" && t.item.state == work_state::CANCELLED))
             .collect();
-        let marks = work.factory_gate_marks(board.as_ref().map(|b| b.id.as_str()), None).map_err(|e| e.to_string())?;
+        let marks = state.work_store.factory_gate_marks(board.as_ref().map(|b| b.id.as_str()), None).map_err(|e| e.to_string())?;
         let marked = factory_gates::marked_gate_entries(&factory_gates::rules_of(&graph), &marks, &placed, now);
         gates.retain(|g| !marked.iter().any(|m| m["id"] == g["id"]));
         gates.extend(marked);

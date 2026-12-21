@@ -105,15 +105,54 @@
         margin-top: var(--space-3);
     }
 
-    // Harness-vs-model explanation (#2594 follow-up) — a quiet subtitle
-    // under the section header, not another heading of its own. Muted +
-    // no letter-spacing/uppercase so it reads as clarifying prose, not a
-    // second label competing with the header above it.
+    // Omarchy's hint and default note. The New Agent intro has its own block;
+    // these two paragraphs keep the quiet one-line style.
     .agent-picker-templates-hint {
         width: 100%;
         font-size: var(--text-xs);
         color: color-mix(in srgb, var(--main-text-color) 55%, transparent);
         margin: 0;
+    }
+
+    // The intro under the New Agent header (#2594): the same quiet size as the
+    // old one-line hint, in short paragraphs and lists. Words wrap at spaces.
+    .agent-picker-templates-intro {
+        width: 100%;
+        min-width: 0;
+        font-size: var(--text-xs);
+        color: color-mix(in srgb, var(--main-text-color) 55%, transparent);
+        margin: 0;
+
+        // The first list and the paragraph after it sit in different elements,
+        // so a sibling rule never separates them.
+        > * + * {
+            margin-top: var(--space-2);
+        }
+
+        p,
+        ul {
+            margin: 0;
+        }
+
+        p + p,
+        p + ul,
+        ul + p {
+            margin-top: var(--space-2);
+        }
+
+        ul {
+            padding-left: var(--space-4);
+            list-style: disc;
+        }
+
+        li + li {
+            margin-top: var(--space-1);
+        }
+
+        strong {
+            font-weight: 600;
+            color: var(--main-text-color);
+        }
     }
 
     // Templates tier — a responsive tile grid that fills the pane width

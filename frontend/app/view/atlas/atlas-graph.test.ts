@@ -146,3 +146,61 @@ describe("what is not an agent", () => {
         ]);
     });
 });
+
+describe("further leads", () => {
+    const lead = (name: string) => ({ id: `id-${name}`, name });
+    const tester = (also: SeatSummary["lead"][], primary: SeatSummary["lead"] = lead("qa")) =>
+        agent("clare", "a", { seat: { ...seat(primary), also_leads: also.filter((l): l is NonNullable<typeof l> => l !== null) } });
+
+    it("draws one reports-to line and a long-dash line to each further lead", () => {
+        const g = buildAtlasGraph(
+            [machine("a")],
+            [agent("qa", "a"), agent("steward", "a"), agent("host-lead", "a"), tester([lead("steward"), lead("host-lead")])]
+        );
+        expect(g.edges).toEqual([{ from: "a/qa", to: "a/clare", kind: "lead" }]);
+        expect(g.alsoEdges).toEqual([
+            { from: "a/steward", to: "a/clare", kind: "also_lead" },
+            { from: "a/host-lead", to: "a/clare", kind: "also_lead" },
+        ]);
+    });
+
+    it("places nothing for them: the layout is the same with and without the further lines", async () => {
+        const { layoutAtlas } = await import("./atlas-layout");
+        const g = buildAtlasGraph([machine("a")], [agent("qa", "a"), agent("steward", "a"), tester([lead("steward")])]);
+        expect(g.alsoEdges).toHaveLength(1);
+        expect(layoutAtlas(g)).toEqual(layoutAtlas({ ...g, alsoEdges: [] }));
+    });
+
+    it("draws a further lead on another machine, across regions, by name", () => {
+        const g = buildAtlasGraph(
+            [machine("a", "desk"), machine("b", "lab-1")],
+            [agent("qa", "a"), agent("steward", "b", { agentId: null, remote: true }), tester([{ id: "Steward@lab-1", name: "Steward@lab-1" }])]
+        );
+        expect(g.alsoEdges).toEqual([{ from: "b/steward", to: "a/clare", kind: "also_lead" }]);
+    });
+
+    it("draws no line for one it cannot find or tell apart, and one line when it is named twice or is the primary lead", () => {
+        const g = buildAtlasGraph(
+            [machine("a")],
+            [agent("qa", "a"), agent("steward", "a"), tester([lead("ghost"), lead("steward"), lead("steward"), lead("qa")])]
+        );
+        expect(g.alsoEdges).toEqual([{ from: "a/steward", to: "a/clare", kind: "also_lead" }]);
+    });
+
+    it("lets an agent that reports to another also lead it: two lines, no cycle in the tree", () => {
+        const g = buildAtlasGraph(
+            [machine("a")],
+            [
+                agent("qa", "a", { seat: { ...seat(null), also_leads: [lead("clare")] } }),
+                agent("clare", "a", { seat: seat(lead("qa")) }),
+            ]
+        );
+        expect(g.edges).toEqual([{ from: "a/qa", to: "a/clare", kind: "lead" }]);
+        expect(g.alsoEdges).toEqual([{ from: "a/clare", to: "a/qa", kind: "also_lead" }]);
+    });
+
+    it("leaves a stopped further lead out, like a stopped primary lead", () => {
+        const g = buildAtlasGraph([machine("a")], [agent("steward", "a", { state: "stopped" }), tester([lead("steward")], null)]);
+        expect(g.alsoEdges).toEqual([]);
+    });
+});

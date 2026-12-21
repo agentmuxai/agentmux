@@ -92,6 +92,24 @@ fn only_the_persons_own_input_in_the_pane_lifts_the_mark() {
 }
 
 #[test]
+fn clearing_only_its_own_mark_leaves_the_marks_carried_from_it() {
+    proven_not("gate-test-own-root");
+    mark_carried("gate-test-own-carried", "someone", "network-claimed", "msg-2", 2, "gate-test-own-root");
+    assert!(mark_of("gate-test-own-carried").is_some());
+    assert!(clear_own("gate-test-own-root"));
+    assert!(mark_of("gate-test-own-root").is_none());
+    assert!(mark_of("gate-test-own-carried").is_some(), "a mark carried from it stays: another message's STOP is not this one's to lift");
+    assert!(!clear_own("gate-test-own-root"), "nothing to lift the second time");
+    assert_eq!(root_of("gate-test-own-carried").as_deref(), Some("gate-test-own-carried"), "it has no lifted root to name: the person's Clear still finds it");
+    // The person's Clear still lifts the whole line.
+    proven_not("gate-test-line-root");
+    mark_carried("gate-test-line-carried", "someone", "network-claimed", "msg-3", 3, "gate-test-line-root");
+    assert!(clear("gate-test-line-root"));
+    assert!(mark_of("gate-test-line-carried").is_none());
+    clear("gate-test-own-carried");
+}
+
+#[test]
 fn clearing_an_agent_that_is_not_marked_is_not_an_error() {
     assert!(!clear("gate-test-never-marked"));
 }

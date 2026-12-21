@@ -2,7 +2,7 @@
 import type { PayloadField } from "./PayloadField";
 
 /**
- * One job that runs the drone, and the fields its trigger gives a run.
+ * The legacy shape of [`TriggerPayload`], kept for an older canvas until the When-to-run editor ships.
  */
 export type JobPayload = { job_id: string, job_name: string, 
 /**

@@ -4110,6 +4110,25 @@
     }
   },
   {
+    "command": "factory.bottlenecks",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
     "command": "factory.change",
     "request": "serde_json::value::Value",
     "requestName": "Value",
@@ -4168,6 +4187,25 @@
   },
   {
     "command": "factory.ledger",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.line",
     "request": "serde_json::value::Value",
     "requestName": "Value",
     "requestTs": {
@@ -8943,6 +8981,25 @@
         "RunDroneResp"
       ],
       "name": "RunDroneResp"
+    }
+  },
+  {
+    "command": "runs.list",
+    "request": "agentmux_srv::server::app_api::runs::RunsListRequest",
+    "requestName": "RunsListRequest",
+    "requestTs": {
+      "imports": [
+        "RunsListRequest"
+      ],
+      "name": "RunsListRequest"
+    },
+    "response": "agentmux_srv::server::app_api::runs::RunsListResult",
+    "responseName": "RunsListResult",
+    "responseTs": {
+      "imports": [
+        "RunsListResult"
+      ],
+      "name": "RunsListResult"
     }
   },
   {

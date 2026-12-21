@@ -45,17 +45,19 @@ describe("a link's place is the pane's own meta (R14)", () => {
         ["agentmux://audit/typed", { view: "audit", "audit:section": "typed" }],
         // The History pane is the Audit pane's Conversations section: its link is an alias.
         ["agentmux://history", { view: "audit", "audit:section": "conversations" }],
-        // The Drone pane's Jobs and Drones sections, one job, and the graph.
-        ["agentmux://drone", { view: "drone", "drone:section": "jobs" }],
-        ["agentmux://drone/jobs", { view: "drone", "drone:section": "jobs" }],
+        // The Drone pane's Drones (default) and Runs sections, one run (or old job id), and the graph.
+        ["agentmux://drone", { view: "drone", "drone:section": "drones" }],
         ["agentmux://drone/drones", { view: "drone", "drone:section": "drones" }],
-        ["agentmux://drone/job/job-1", { view: "drone", "drone:section": "jobs", "drone:job": "job-1", "deeplink:claim": expect.any(Number) }],
+        ["agentmux://drone/runs", { view: "drone", "drone:section": "runs" }],
+        ["agentmux://drone/run/job-1", { view: "drone", "drone:section": "runs", "drone:job": "job-1", "deeplink:claim": expect.any(Number) }],
         ["agentmux://drone/graph/d-7", { view: "drone", "drone:section": "drones", "drone:open": "d-7" }],
-        // The written-form aliases of the Jobs view and one job.
-        ["agentmux://jobs", { view: "drone", "drone:section": "jobs" }],
-        ["agentmux://job/job-1", { view: "drone", "drone:section": "jobs", "drone:job": "job-1", "deeplink:claim": expect.any(Number) }],
-        ["agentmux://warden", { view: "drone", "drone:section": "jobs" }],
-        ["agentmux://warden/jobs", { view: "drone", "drone:section": "jobs" }],
+        // The written-form aliases of Runs and one run (old job links).
+        ["agentmux://drone/jobs", { view: "drone", "drone:section": "runs" }],
+        ["agentmux://drone/job/job-1", { view: "drone", "drone:section": "runs", "drone:job": "job-1", "deeplink:claim": expect.any(Number) }],
+        ["agentmux://jobs", { view: "drone", "drone:section": "runs" }],
+        ["agentmux://job/job-1", { view: "drone", "drone:section": "runs", "drone:job": "job-1", "deeplink:claim": expect.any(Number) }],
+        ["agentmux://warden", { view: "drone", "drone:section": "runs" }],
+        ["agentmux://warden/jobs", { view: "drone", "drone:section": "runs" }],
         // The Factory pane's board, and its template picker (the widget bar's "New factory").
         ["agentmux://factory/board/work", { view: "factory", "factory:board": "work" }],
         ["agentmux://factory/new", { view: "factory", "factory:new": "1" }],
@@ -69,8 +71,8 @@ describe("a link's place is the pane's own meta (R14)", () => {
         expect(plan("agentmux://vault/cards").focusMeta).toEqual({ "vault:section": "cards" });
         expect(plan("agentmux://history").focusMeta).toEqual({ "audit:section": "conversations" });
         expect(plan("agentmux://drone/drones").focusMeta).toEqual({ "drone:section": "drones" });
-        expect(plan("agentmux://drone/job/job-1").focusMeta).toEqual({
-            "drone:section": "jobs",
+        expect(plan("agentmux://drone/run/job-1").focusMeta).toEqual({
+            "drone:section": "runs",
             "drone:job": "job-1",
             "deeplink:claim": expect.any(Number),
         });

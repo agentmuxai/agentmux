@@ -598,6 +598,12 @@ pub(crate) async fn session_ended(session: Option<SessionId>) {
     }
 }
 
+/// The connection of session `id` (the one its upgrade was admitted with) is open and in use: refresh its last use.
+/// Only that session is touched; a keepalive frame carries no session of its own.
+pub(crate) fn note_session_use(id: SessionId) {
+    store().keep_alive(id, Instant::now());
+}
+
 // ---- The served UI ----
 
 /// The policy of the served UI and the sign-in page. `'unsafe-inline'` for styles only: the

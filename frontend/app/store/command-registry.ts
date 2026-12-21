@@ -229,9 +229,9 @@ function registerOpenViewCommands(): void {
         get label() { return t("cmd.open.jobs"); },
         category: "Open",
         icon: "calendar-check",
-        // The Drone pane's Jobs section; an open Drone pane switches to Jobs, Shift opens a new pane.
+        // Label Open Runs (same command id): opens the Drone pane on Runs; Shift opens a new pane on Runs.
         execute: (opts) =>
-            opts?.forceNew ? openPane({ meta: { view: "drone", ...sectionMetaOf("drone", "jobs") } }, true) : openSectionForPerson("drone", "jobs", "palette"),
+            opts?.forceNew ? openPane({ meta: { view: "drone", ...sectionMetaOf("drone", "runs") } }, true) : openSectionForPerson("drone", "runs", "palette"),
     });
     commandRegistry.register({
         id: "open:help",

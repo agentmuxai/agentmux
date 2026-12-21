@@ -381,16 +381,25 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         expect(hint.textContent).toContain("software factory");
         expect(hint.textContent).toContain("the brain that drives it");
         expect(hint.textContent).not.toMatch(/model[a-z]/i);
+        expect(hint.querySelectorAll("li")).toHaveLength(2);
+        expect(hint.querySelector("strong")?.textContent).toBe("software factory");
+        expect(hint.textContent).not.toContain("**");
     });
 
     it("says AgentMux keeps its own copy of every harness, with no exceptions to link", async () => {
         render(() => <AgentPicker model={makeMockModel() as any} />);
         const note = await screen.findByTestId("agent-templates-managed-note");
         expect(note.textContent).toContain("its own copy of each harness");
-        expect(note.textContent).toContain("a native agent works with your account's permissions");
-        expect(note.textContent).toContain('"Use my own installed harness"');
+        expect(note.textContent).toContain('switch on "Use my own installed harness" for it in Toolchain.');
+        expect(note.textContent).toContain("login and settings are kept");
+        expect(note.textContent).toContain("a start-at-login entry, if you switch it on");
+        expect(note.textContent).toContain("A native agent works with your account's permissions");
+        expect(note.textContent).toContain("on Windows, a small");
         expect(note.textContent).not.toContain("exceptions");
         expect(note.querySelectorAll("a")).toHaveLength(0);
+        expect(note.querySelectorAll("ul")).toHaveLength(2);
+        expect(note.querySelectorAll("li")).toHaveLength(6);
+        expect(note.textContent).not.toContain("**");
     });
 
     it("a click on a template opens its panel below it, and a second click closes it", async () => {

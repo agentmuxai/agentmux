@@ -35,6 +35,8 @@ pub(crate) struct SpawnSpec {
     pub brief: String,
     pub model: Option<String>,
     pub account: Option<String>,
+    /// Keep the worker running after the run ends (an old spawn job's keep_worker).
+    pub keep_worker: bool,
 }
 
 pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, String> {
@@ -53,6 +55,7 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
         "message_to": worker.message_to,
         "block_id": worker.block_id,
         "asked_user": worker.asked_user,
+        "keep": spec.keep_worker,
     }))
 }
 
@@ -79,7 +82,8 @@ pub(crate) fn compose(node: &FlowNode, scope: &ExecutionScope) -> Result<SpawnSp
     }
     let model = Some(fixed(node, "model")?).filter(|m| !m.is_empty());
     let account = Some(fixed(node, "account")?).filter(|a| !a.is_empty());
-    Ok(SpawnSpec { leader, brief, model, account })
+    let keep_worker = node.data.get("keep_worker").and_then(Value::as_bool).unwrap_or(false);
+    Ok(SpawnSpec { leader, brief, model, account, keep_worker })
 }
 
 /// The agent `name` means: its id, else its slug or its name (not minding case). More than one by name is
@@ -113,9 +117,9 @@ mod tests {
 
     #[test]
     fn a_plain_brief_is_kept_as_written() {
-        let n = node(json!({ "kind": "spawn", "leader": "agenty", "brief": "Look at the failed run.", "model": " sonnet ", "account": "" }));
+        let n = node(json!({ "kind": "spawn", "leader": "agent-b", "brief": "Look at the failed run.", "model": " sonnet ", "account": "" }));
         let spec = compose(&n, &ExecutionScope::new()).unwrap();
-        assert_eq!(spec, SpawnSpec { leader: "agenty".to_string(), brief: "Look at the failed run.".to_string(), model: Some("sonnet".to_string()), account: None });
+        assert_eq!(spec, SpawnSpec { leader: "agent-b".to_string(), brief: "Look at the failed run.".to_string(), model: Some("sonnet".to_string()), account: None, keep_worker: false });
     }
 
     #[test]

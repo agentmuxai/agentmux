@@ -685,6 +685,8 @@ import type { ResumeWaitResp } from "@/types/rpc/ResumeWaitResp";
 import type { RunCliLoginResult } from "@/types/rpc/RunCliLoginResult";
 import type { RunDroneReq } from "@/types/rpc/RunDroneReq";
 import type { RunDroneResp } from "@/types/rpc/RunDroneResp";
+import type { RunsListRequest } from "@/types/rpc/RunsListRequest";
+import type { RunsListResult } from "@/types/rpc/RunsListResult";
 import type { SensitiveDecideResult } from "@/types/rpc/SensitiveDecideResult";
 import type { ServicesAskAnswerResult } from "@/types/rpc/ServicesAskAnswerResult";
 import type { ServicesAsksResult } from "@/types/rpc/ServicesAsksResult";
@@ -1948,6 +1950,10 @@ export const GeneratedApi = {
   RecordPageCommand(client: RpcClient, data: RecordPageReq, opts?: RpcOpts): Promise<void> {
     return client.rpcCall("record.page", data, opts);
   },
+  // command "runs.list"
+  RunsListCommand(client: RpcClient, data: RunsListRequest, opts?: RpcOpts): Promise<RunsListResult> {
+    return client.rpcCall("runs.list", data, opts);
+  },
   // command "remotepane.close"
   RemotePaneCloseCommand(client: RpcClient, data: RemotePaneCloseReq, opts?: RpcOpts): Promise<void> {
     return client.rpcCall("remotepane.close", data, opts);
@@ -2305,6 +2311,45 @@ export const GeneratedApi = {
     }[];
   }> {
     return client.rpcCall("factory.ledger", data, opts);
+  },
+  // command "factory.line"
+  FactoryLineCommand(
+    client: RpcClient,
+    data: { board?: string },
+    opts?: RpcOpts
+  ): Promise<{
+    board: string;
+    template: string | null;
+    rev: number | null;
+    stages: {
+      id: string;
+      name: string;
+      count: number;
+      held: number;
+      state: string;
+      oldest_age_s?: number;
+      wip?: number;
+      age_limit_s?: number;
+      others?: number;
+      seat?: string;
+      holders?: { agent: string; count: number }[];
+    }[];
+    gates: { id: string; label: string; after: string; tracked: boolean; waiting: number; failing: number }[];
+    over: string[];
+    failing_gates: string[];
+  }> {
+    return client.rpcCall("factory.line", data, opts);
+  },
+  // command "factory.bottlenecks"
+  FactoryBottlenecksCommand(
+    client: RpcClient,
+    data: { board?: string; limit?: number },
+    opts?: RpcOpts
+  ): Promise<{
+    over: string[];
+    stuck: { task: string; stage: string | null; age_s: number; holder: string | null; why: string }[];
+  }> {
+    return client.rpcCall("factory.bottlenecks", data, opts);
   },
   // command "factory.change"
   FactoryChangeCommand(

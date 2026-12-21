@@ -32,6 +32,7 @@ pub(crate) mod agent_lifecycle;
 pub(crate) mod agent_mute_quiet;
 pub(crate) mod agent_supervisor;
 pub(crate) mod agent_watch;
+pub(crate) mod agents_selection;
 #[cfg(test)]
 mod agent_attach_tests;
 #[cfg(test)]
@@ -139,6 +140,7 @@ pub(crate) mod dream_run;
 pub(crate) mod dream_route_test;
 pub(crate) mod dream_run_record;
 pub(crate) mod dream_scope;
+pub(crate) mod dream_walk;
 pub(crate) mod dream_triggers;
 pub(crate) mod person_activity;
 mod global_memory;
@@ -217,11 +219,16 @@ mod kanban_audit;
 mod kanban_tokens;
 mod kanban_rollup;
 mod kanban_counts;
+pub(crate) mod factory_actions;
 pub(crate) mod factory_edit;
 pub(crate) mod factory_gates;
+pub(crate) mod factory_line;
 pub(crate) mod factory_setup;
+pub(crate) mod factory_operate;
+pub(crate) mod factory_staff;
 mod jobs;
 mod jobs_edit;
+pub(crate) mod runs;
 pub(crate) mod connectivity;
 pub(crate) mod layout_intent;
 
@@ -277,9 +284,11 @@ pub fn register_app_api_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     shells::register(engine, state);
     kanban::register(engine, state);
     factory_setup::register(engine, state);
+    factory_line::register(engine, state);
     host_facts::register(engine, state);
     jobs::register(engine, state);
     jobs_edit::register(engine, state);
+    runs::register(engine, state);
     crate::server::account_episodes::register(engine, state);
     crate::server::jekt_held_summary::register(engine, state);
     crate::server::jekt_install_card::register(engine, state);

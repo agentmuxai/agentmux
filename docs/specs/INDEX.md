@@ -287,12 +287,19 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_AGENTS_WITH_MORE_THAN_ONE_LEAD_2026_12_20`](SPEC_AGENTS_WITH_MORE_THAN_ONE_LEAD_2026_12_20.md) | Spec: an agent can report to more than one lead | active | 2026-12-20 |  |
 | [`SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL_2026_12_20`](SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL_2026_12_20.md) | SPEC: Dreams on any harness, model and credential, as drones: an Agents node, a Dream template and a Pollination template, recorded per pass | active | 2026-12-20 |  |
+| [`SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20`](SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md) | Spec: Drones own "When to run"; Jobs becomes Runs; prompt-only jobs become one-step drones | active | 2026-12-20 |  |
 | [`SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20`](SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md) | SPEC: Factories that agents set up and run: a Factory MuxAPI, factory templates, and a first-run offer | active | 2026-12-20 |  |
+| [`SPEC_FACTORY_UPGRADES_CEF_LINE_2026_12_20`](SPEC_FACTORY_UPGRADES_CEF_LINE_2026_12_20.md) | Spec: the "Upgrades" factory, with CEF upgrades as its first line | active | 2026-12-20 |  |
+| [`SPEC_KANBAN_SECTION_SORT_2026_12_20`](SPEC_KANBAN_SECTION_SORT_2026_12_20.md) | Spec: a sort button on each Kanban section (date, agent, task, state) | implemented | 2026-12-20 |  |
+| [`SPEC_SENSITIVE_CONFIRM_TO_LEADER_2026_12_20`](SPEC_SENSITIVE_CONFIRM_TO_LEADER_2026_12_20.md) | Spec: a sensitive message from an unproven sender goes to the receiving agent's leader first | active | 2026-12-20 |  |
+| [`SPEC_UNATTENDED_UPGRADES_NEVER_WAIT_ON_A_PERSON_2026_12_20`](SPEC_UNATTENDED_UPGRADES_NEVER_WAIT_ON_A_PERSON_2026_12_20.md) | Spec: an in-app upgrade on Windows never waits on a person | active | 2026-12-20 |  |
 | [`SPEC_UNVOUCHED_PIN_CHANGES_REVIEWED_BY_THE_SUPER_AGENT_2026_12_20`](SPEC_UNVOUCHED_PIN_CHANGES_REVIEWED_BY_THE_SUPER_AGENT_2026_12_20.md) | Spec: a pin change nobody vouched for goes to the super agent, with a countdown and a veto for the person | active | 2026-12-20 |  |
 | [`SPEC_ATTACH_TO_LIVE_INSTANCE_2026_12_19`](SPEC_ATTACH_TO_LIVE_INSTANCE_2026_12_19.md) | Spec: Attach to a live instance: agents safely observe, profile and benchmark the running AgentMux | active | 2026-12-19 |  |
 | [`SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19`](SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md) | Spec: Factory flow — the whole workflow as a live, read-only graph | active | 2026-12-19 |  |
 | [`SPEC_HEADLESS_TRAY_2026_12_19`](SPEC_HEADLESS_TRAY_2026_12_19.md) | Spec: Headless shows a system tray icon on every platform, with "Open in browser" | active | 2026-12-19 |  |
+| [`SPEC_PRE_PUBLISH_UPGRADE_REHEARSAL_2026_12_19`](SPEC_PRE_PUBLISH_UPGRADE_REHEARSAL_2026_12_19.md) | Spec: Rehearse the real upgrade to the signed candidate before the release is published | active | 2026-12-19 |  |
 | [`SPEC_RUNTIME_FOLDER_PER_VERSION_2026_12_19`](SPEC_RUNTIME_FOLDER_PER_VERSION_2026_12_19.md) | Spec: A setup.exe install keeps a program folder per version, so a running version's files are never replaced | implemented | 2026-12-19 |  |
 | [`SPEC_ACCOUNT_MENU_ON_EVERY_HARNESS_2026_12_18`](SPEC_ACCOUNT_MENU_ON_EVERY_HARNESS_2026_12_18.md) | SPEC: one account menu on the agent pane's login chip for every harness that has accounts (Copilot first) | active | 2026-12-18 |  |
 | [`SPEC_COMMAND_PALETTE_REACH_ANYTHING_2026_12_18`](SPEC_COMMAND_PALETTE_REACH_ANYTHING_2026_12_18.md) | SPEC: Command palette reaches anything — every menu item, settings, and global search | implemented | 2026-12-18 |  |

@@ -342,6 +342,18 @@ pub fn post_refusal_reason(msg: &str) -> Option<String> {
     Some(shown)
 }
 
+/// Whether a message's words ask for what only the person may confirm: a credential or a destructive step (the scan a post is refused
+/// by), or a release, a deploy, spending money. Wide on purpose: a lead may confirm a waiting message only when this is false, so a
+/// doubt keeps it with the person (`reactive::leader_confirm`).
+pub fn asks_for_what_the_person_keeps(msg: &str) -> bool {
+    const WORDS: [&str; 7] = ["release", "deploy", "deployment", "spend", "spending", "purchase", "payment"];
+    if post_refusal(msg).is_some() {
+        return true;
+    }
+    let lower = as_read(msg);
+    WORDS.iter().any(|word| contains_whole_word(&lower, word, true))
+}
+
 /// [`post_refusal_reason`] without the counting: the rule as a fixed name, and the word as it stands in the text.
 fn post_refusal(msg: &str) -> Option<(&'static str, String)> {
     if let Some(rule) = super::post_secrets::refusal_rule(msg) {
@@ -764,6 +776,7 @@ pub struct Marker<'a> {
     pub files: Option<&'a super::types::FilesDelivery>,
     pub reply_none: bool,
     pub scheduler: Option<&'a super::types::SchedulerFire>,
+    pub drone: Option<&'a super::types::DroneRun>,
     pub unproven: bool,
     pub person: Option<&'a super::types::LanPerson>,
     pub chat: Option<&'a super::types::ChatVia>,
@@ -794,6 +807,7 @@ impl<'a> Marker<'a> {
             files: req.files_delivery.as_ref(),
             reply_none: req.reply.as_deref() == Some("none"),
             scheduler: req.scheduler_fire.as_ref(),
+            drone: req.drone_run.as_deref(),
             unproven: req.unproven,
             person: req.lan_person.as_ref(),
             chat: req.chat.as_ref(),
@@ -826,7 +840,7 @@ impl<'a> Marker<'a> {
 
     /// The `[JEKT:...]` block: structured tag, human-readable header, body (quoted), files, the quote and the reply hint.
     pub fn wrap(&self) -> String {
-        let Marker { msg, source_agent, target_agent, effective_tier, delivery_tier, sig_verified, reagent_verified, reagent_expired, lan_verified: _, channel_verified: _, wan_instance, wan_failed: _, requires_stop, msg_id, priority, held_sent_at_ms, files, reply_none, scheduler, unproven, person, chat, v2 } = *self;
+        let Marker { msg, source_agent, target_agent, effective_tier, delivery_tier, sig_verified, reagent_verified, reagent_expired, lan_verified: _, channel_verified: _, wan_instance, wan_failed: _, requires_stop, msg_id, priority, held_sent_at_ms, files, reply_none, scheduler, drone, unproven, person, chat, v2 } = *self;
     let now_secs = agentmux_common::time::now_secs_u64();
     // A held message shows when it was sent, and how long it waited — never
     // the replay time as if it were current (durable jekt spec §2.4).
@@ -874,7 +888,9 @@ impl<'a> Marker<'a> {
 
     // Only a proven fire says what proved it: the verdict is the one `TRUST=` reads, never the fact alone.
     let scheduler = scheduler.filter(|_| sig_verified == Some(true) && delivery_tier == "host");
-    let job_field = scheduler.map(scheduler_fields).unwrap_or_default();
+    // Only a proven drone run names its drone, as only a proven fire names its job.
+    let drone = drone.filter(|_| sig_verified == Some(true) && delivery_tier == "host");
+    let job_field = scheduler.map(scheduler_fields).or_else(|| drone.map(drone_fields)).unwrap_or_default();
     let chat = chat.filter(|_| sig_verified == Some(true) && delivery_tier == "host"); // only a proven chat delivery names its conversation
     let chat_field = chat.map(|via| format!(" VIA=chat CHAT={}", marker_field(&via.conversation))).unwrap_or_default();
     let files_field = files.map(|f| format!(" FILES={}", f.delivered)).unwrap_or_default();
@@ -1057,6 +1073,22 @@ fn capped_field(value: &str, max: usize) -> String {
 fn job_field(fire: &super::types::SchedulerFire) -> String {
     let id: String = fire.job_id.chars().take(8).collect();
     capped_field(&format!("{id}~{}", fire.job), MARKER_JOB_MAX)
+}
+
+/// The marker's `JOB=` field of a proven drone run: the drone's id, then the first characters of the run's id. Then `FOR=`, the
+/// agent that made the drone, and `EDITED_BY=`, whoever saved its newest version when that is not the maker: agents can build
+/// drones, so a reader can tell whose words the drone sends. Each is left out when it is empty.
+fn drone_fields(run: &super::types::DroneRun) -> String {
+    let run_id: String = run.run_id.chars().take(8).collect();
+    let job = if run_id.is_empty() { format!("drone:{}", run.drone_id) } else { format!("drone:{}~{run_id}", run.drone_id) };
+    let mut fields = format!(" JOB={}", capped_field(&job, MARKER_JOB_MAX));
+    for (key, who) in [("FOR", &run.owner), ("EDITED_BY", &run.editor)] {
+        // Checked before cleaning: a cleaned empty value reads `unknown`, which would name someone who is not there.
+        if !who.trim().is_empty() {
+            fields.push_str(&format!(" {key}={}", capped_field(who, MARKER_FOR_MAX)));
+        }
+    }
+    fields
 }
 
 /// The marker's `JOB=` and `FOR=` fields of a proven scheduler fire.

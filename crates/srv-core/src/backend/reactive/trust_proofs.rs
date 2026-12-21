@@ -181,3 +181,31 @@ fn trust_label_is_proven_only_when_a_check_held() {
         assert!(trust != OriginTrust::Unverified);
     }
 }
+
+/// The stop rule and the label agree: a sensitive message that does not stop its receiver (`ESCALATE=none`) carries a
+/// proven `TRUST=` label, or `SIG=verified` (a review notice signed by the production key, which has no `TRUST=` label of
+/// its own).
+///
+/// Bounds on the inputs, each a fact about where a check is made: a LAN check exists only on the LAN tier, a channel check
+/// only on the channel tier, a WAN check and a reagent signature only on the WAN tier.
+#[kani::proof]
+#[kani::stub(super::sanitize::is_sensitive_message, any_scan)]
+#[kani::unwind(10)]
+fn a_sensitive_message_that_does_not_stop_has_a_proven_label() {
+    let req = any_request();
+    let tier = req.delivery_tier.clone().unwrap_or_else(|| "host".to_string());
+    kani::assume(!req.unproven);
+    kani::assume(req.lan_verified.is_none() || tier == "lan");
+    kani::assume(req.channel_verified.is_none() || tier == "channel");
+    kani::assume((req.wan_verified.is_none() && req.wan_instance.is_none() && req.reagent_verified.is_none()) || tier == "wan");
+    let decision = decide_tier(&req, "");
+    if decision.effective_tier == "sensitive" && !decision.requires_stop {
+        let marker = super::sanitize::Marker::from_request(&req, "", decision.effective_tier, decision.requires_stop, "");
+        let trust = marker.trust();
+        let proven = !matches!(trust, OriginTrust::SelfDeclared | OriginTrust::NetworkClaimed | OriginTrust::Unverified);
+        kani::cover!(trust == OriginTrust::HostVerified);
+        kani::cover!(trust == OriginTrust::WanVerified);
+        kani::cover!(req.reagent_verified == Some(true) && !proven);
+        assert!(proven || req.reagent_verified == Some(true));
+    }
+}

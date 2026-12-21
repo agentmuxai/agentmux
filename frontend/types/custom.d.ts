@@ -196,7 +196,7 @@ declare global {
         /** The version panel's Download, Upgrade & restart (`now`: Restart now)
          *  and Cancel. Relayed by the host, which srv trusts and agents can't
          *  impersonate; answers srv's update status after the action. */
-        appUpdate?(action: "download" | "restart" | "cancel", now?: boolean): Promise<unknown>;
+        appUpdate?(action: "download" | "restart" | "cancel" | "dismiss_notice", now?: boolean): Promise<unknown>;
         /** A Microsoft Store install: ask the Store to download the update (nothing is installed or asked of the person);
          *  `fallback` means open the Store page instead; `downloaded` means it is here and `storeUpdateRestart` installs it.
          *  While it runs the host sends `store-update-progress` events (`AppApi.listen`). */

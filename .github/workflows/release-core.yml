@@ -889,6 +889,294 @@ jobs:
           path: release-manifest/
           if-no-files-found: error
 
+  # ── Phase 2b: Rehearse the upgrade to the signed candidate ───────────────
+  # Before anything is published: the previous release's own, unmodified Headless program upgrades itself to THIS release's real signed
+  # files, which exist only in this run. The program reads GitHub's addresses and nothing else, so the job makes those names point at a
+  # local server that holds the candidate (and trusts a CA made here for them): in this hosted runner only, which is thrown away. No
+  # second release, prerelease or tag appears, no updater outside this job can see the candidate, and no shipped code is changed
+  # (docs/specs/SPEC_PRE_PUBLISH_UPGRADE_REHEARSAL_2026_12_19.md, scripts/upgrade-rehearsal/).
+  #
+  # It collects the candidate exactly as `publish` does (the same artifacts, the same release-flatten.sh, the same check of the signed
+  # manifest) and writes the SHA-256 of every file to its output: `publish` compares that list with the files it uploads, so what was
+  # rehearsed is what goes out. It runs only after a successful `sign-release` (the manifest exists only then); `publish` needs it to have
+  # succeeded, or to have been skipped together with `sign-release` (no signing, nothing to rehearse). It reads, and writes nothing: no
+  # `environment: release-signing`, no `id-token`, no secret, and it is not in `sign-release`'s needs, so the signing role is out of its
+  # reach. A release with nothing to upgrade from (no previous release, or one before 0.60.58) or one published on purpose without it (the
+  # repository variable UPGRADE_REHEARSAL_SKIP, read here from main's copy of this file and never an input, and recorded in the summary)
+  # ends this job green after the digests, which `publish` still compares.
+  upgrade-rehearsal:
+    name: Rehearse the upgrade to the candidate
+    needs: [gate, build-macos, sign-release]
+    if: ${{ !cancelled() && needs.sign-release.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      digests: ${{ steps.digests.outputs.digests }}
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      # The trust store and the hosts file of this runner are changed below: a runner somebody keeps is not for that.
+      - name: This is a hosted runner
+        run: |
+          [ "$RUNNER_ENVIRONMENT" = "github-hosted" ] || { echo "::error::the upgrade rehearsal runs on a GitHub-hosted runner only (RUNNER_ENVIRONMENT is '$RUNNER_ENVIRONMENT')"; exit 1; }
+
+      # The same collection as `publish` ("Download all artifacts", "Flatten artifact tree", "Check the files that are published").
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+      - name: Flatten artifact tree
+        env:
+          MACOS_DMG_SHA256: ${{ needs.build-macos.outputs.dmg-sha256 }}
+        run: |
+          bash scripts/release-flatten.sh release-artifacts dist-flat
+      - name: Download the signed manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: release-manifest
+          path: release-manifest
+      - name: Check the files that are rehearsed
+        run: |
+          TAG="v${VERSION}"
+          KEY_ID=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("crates/common/update-keys.json","utf8")).keys[0].id)')
+          node scripts/release-manifest.mjs verify --dir release-manifest --tag "$TAG" --id "$KEY_ID" --keys-file crates/common/update-keys.json --files dist-flat
+          cp release-manifest/* dist-flat/
+
+      # What `publish` compares with the files it uploads.
+      - name: The digests of the files
+        id: digests
+        run: |
+          node scripts/release-digests.mjs dist-flat > "$RUNNER_TEMP/digests.txt"
+          { echo 'digests<<DIGESTS_END'; cat "$RUNNER_TEMP/digests.txt"; echo 'DIGESTS_END'; } >> "$GITHUB_OUTPUT"
+          { echo "### Files rehearsed (SHA-256)"; echo '```'; cat "$RUNNER_TEMP/digests.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Rehearse the upgrade
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPGRADE_REHEARSAL_SKIP: ${{ vars.UPGRADE_REHEARSAL_SKIP }}
+        run: bash scripts/upgrade-rehearsal/run-in-ci.sh "v${VERSION}" dist-flat
+      - name: Upload the rehearsal log
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: upgrade-rehearsal-log
+          path: ${{ runner.temp }}/upgrade-rehearsal.log
+          if-no-files-found: ignore
+
+  # The same rehearsal for the Windows Headless package (slice 2 of the spec), on a hosted Windows runner: the previous release's own
+  # Windows program upgrades itself to this run's real signed Windows package, which a local server answers for under GitHub's host names
+  # (the machine's certificate store and hosts file, a throwaway CA). It takes only the Windows package of this run (from its own artifact,
+  # as release-collect-files.sh does) and the signed manifest, checks the package against that manifest, and `publish` checks every file it
+  # uploads against the same manifest, so the rehearsed package is the published one. Same permissions and the same place in the order as
+  # `upgrade-rehearsal`: read-only, after `sign-release`, and `publish` needs it.
+  upgrade-rehearsal-windows:
+    name: Rehearse the upgrade to the candidate (Windows Headless)
+    needs: [gate, sign-release]
+    if: ${{ !cancelled() && needs.sign-release.result == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: This is a hosted runner
+        shell: bash
+        run: |
+          [ "$RUNNER_ENVIRONMENT" = "github-hosted" ] || { echo "::error::the upgrade rehearsal runs on a GitHub-hosted runner only (RUNNER_ENVIRONMENT is '$RUNNER_ENVIRONMENT')"; exit 1; }
+
+      # Only the Windows Headless package, from the artifact that makes it, and the signed manifest.
+      - name: Download the Windows Headless package
+        uses: actions/download-artifact@v4
+        with:
+          pattern: server-package-windows-*
+          path: release-artifacts
+      - name: Download the signed manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: release-manifest
+          path: release-manifest
+      - name: The package is the one the signed manifest names
+        shell: bash
+        run: |
+          TAG="v${VERSION}"
+          KEY_ID=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("crates/common/update-keys.json","utf8")).keys[0].id)')
+          node scripts/release-manifest.mjs verify --dir release-manifest --tag "$TAG" --id "$KEY_ID" --keys-file crates/common/update-keys.json
+          mkdir candidate
+          mapfile -t zips < <(find release-artifacts -type f -name "agentmux-headless-${VERSION}-windows-x64.zip")
+          [ "${#zips[@]}" -eq 1 ] || { echo "::error::expected one Windows Headless package of ${VERSION} in the run's artifacts, found ${#zips[@]}"; exit 1; }
+          cp "${zips[0]}" candidate/
+          node scripts/upgrade-rehearsal/check-package.mjs release-manifest "candidate/$(basename "${zips[0]}")"
+          cp release-manifest/* candidate/
+
+      - name: Rehearse the upgrade
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPGRADE_REHEARSAL_SKIP: ${{ vars.UPGRADE_REHEARSAL_SKIP }}
+        run: bash scripts/upgrade-rehearsal/run-in-ci.sh "v${VERSION}" candidate
+      - name: Upload the rehearsal log
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: upgrade-rehearsal-windows-log
+          path: ${{ runner.temp }}/upgrade-rehearsal.log
+          if-no-files-found: ignore
+
+  # The same rehearsal for the macOS Headless package (slice 3 of the spec), on a hosted macOS runner: the previous release's own macOS
+  # program upgrades itself to this run's real signed macOS package, which a local server answers for under GitHub's host names (the
+  # system keychain and the hosts file of the runner, a throwaway CA). Taken and checked like the Windows one: only the macOS package of
+  # this run and the signed manifest, which `publish` checks every file against. Same permissions and place in the order.
+  upgrade-rehearsal-macos:
+    name: Rehearse the upgrade to the candidate (macOS Headless)
+    needs: [gate, sign-release]
+    if: ${{ !cancelled() && needs.sign-release.result == 'success' }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: This is a hosted runner
+        shell: bash
+        run: |
+          [ "$RUNNER_ENVIRONMENT" = "github-hosted" ] || { echo "::error::the upgrade rehearsal runs on a GitHub-hosted runner only (RUNNER_ENVIRONMENT is '$RUNNER_ENVIRONMENT')"; exit 1; }
+
+      # Only the macOS Headless package, from the artifact that makes it, and the signed manifest.
+      - name: Download the macOS Headless package
+        uses: actions/download-artifact@v4
+        with:
+          pattern: server-package-macos-*
+          path: release-artifacts
+      - name: Download the signed manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: release-manifest
+          path: release-manifest
+      - name: The package is the one the signed manifest names
+        shell: bash
+        run: |
+          TAG="v${VERSION}"
+          KEY_ID=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("crates/common/update-keys.json","utf8")).keys[0].id)')
+          node scripts/release-manifest.mjs verify --dir release-manifest --tag "$TAG" --id "$KEY_ID" --keys-file crates/common/update-keys.json
+          mkdir candidate
+          # bash 3.2 on the runner has no mapfile
+          pkgs=$(find release-artifacts -type f -name "agentmux-headless-${VERSION}-macos-arm64.tar.gz")
+          [ "$(printf '%s\n' "$pkgs" | grep -c .)" -eq 1 ] || { echo "::error::expected one macOS Headless package of ${VERSION} in the run's artifacts, found: $pkgs"; exit 1; }
+          cp "$pkgs" candidate/
+          node scripts/upgrade-rehearsal/check-package.mjs release-manifest "candidate/$(basename "$pkgs")"
+          cp release-manifest/* candidate/
+
+      - name: Rehearse the upgrade
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPGRADE_REHEARSAL_SKIP: ${{ vars.UPGRADE_REHEARSAL_SKIP }}
+        run: bash scripts/upgrade-rehearsal/run-in-ci.sh "v${VERSION}" candidate
+      - name: Upload the rehearsal log
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: upgrade-rehearsal-macos-log
+          path: ${{ runner.temp }}/upgrade-rehearsal.log
+          if-no-files-found: ignore
+
   # ── Phase 3: Publish GitHub Release ───────────────────────────────────────
   # GitHub Releases is the single source of truth for distribution. The landing
   # page reads this release, mirrors the assets into its own storage, and
@@ -921,11 +1209,15 @@ jobs:
   #     it by digest when there is one, and without one the app pulls the image's version tag (see sign-release).
   #   - linux-upgrade-check, headless-upgrade-check, publish-linux-repo, publish-aur, winget, ms-store: they run after publish and need it, so they can't hold it.
   # Skipped is accepted only where a switch turns the job off on purpose: gate (a run that is not a release), check-macos,
-  # cef-runtime-pins, build-macos (no Apple identity set up) and sign-release (RELEASE_SIGNING_ENABLED is not 'true').
+  # cef-runtime-pins, build-macos (no Apple identity set up) and sign-release (RELEASE_SIGNING_ENABLED is not 'true'), with
+  # upgrade-rehearsal, upgrade-rehearsal-windows and upgrade-rehearsal-macos skipped alongside it (nothing signed, nothing to rehearse). The rehearsals must
+  # otherwise have succeeded, and the files this job uploads must be exactly the ones the Linux one rehearsed ("Check the files are the
+  # ones that were rehearsed"); the Windows and macOS ones checked their packages against the signed manifest that "Check the files that are published"
+  # checks every file against.
   # scripts/release-publish-needs.test.mjs fails when a package job stops being required here.
   publish:
     name: Publish release
-    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, check-signed-windows, check-signed-macos, sign-release]
+    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, check-signed-windows, check-signed-macos, sign-release, upgrade-rehearsal, upgrade-rehearsal-windows, upgrade-rehearsal-macos]
     if: >-
       ${{ !cancelled()
       && needs.suite.result == 'success'
@@ -938,6 +1230,9 @@ jobs:
       && needs.check-signed-windows.result == 'success'
       && needs.check-signed-macos.result == 'success'
       && contains(fromJSON('["success","skipped"]'), needs.sign-release.result)
+      && (needs.upgrade-rehearsal.result == 'success' || (needs.sign-release.result == 'skipped' && needs.upgrade-rehearsal.result == 'skipped'))
+      && (needs.upgrade-rehearsal-windows.result == 'success' || (needs.sign-release.result == 'skipped' && needs.upgrade-rehearsal-windows.result == 'skipped'))
+      && (needs.upgrade-rehearsal-macos.result == 'success' || (needs.sign-release.result == 'skipped' && needs.upgrade-rehearsal-macos.result == 'skipped'))
       && (needs.build-macos.result == 'success' || (needs.build-macos.result == 'skipped' && needs.check-macos.outputs.available != 'true')) }}
     runs-on: ubuntu-latest
     permissions:
@@ -1020,6 +1315,17 @@ jobs:
           node scripts/release-manifest.mjs verify --dir release-manifest --tag "$TAG" --id "$KEY_ID" --keys-file crates/common/update-keys.json --files dist-flat
           cp release-manifest/* dist-flat/
           ls -l dist-flat/
+
+      # The files about to be uploaded are the very files the upgrade rehearsal ran with (upgrade-rehearsal's list, made from its own
+      # collection of this run's artifacts): one byte different, a file added or one missing, and nothing is published.
+      - name: Check the files are the ones that were rehearsed
+        if: ${{ needs.sign-release.result == 'success' }}
+        env:
+          REHEARSED: ${{ needs.upgrade-rehearsal.outputs.digests }}
+        run: |
+          [ -n "$REHEARSED" ] || { echo "::error::the upgrade rehearsal handed over no list of files"; exit 1; }
+          printf '%s\n' "$REHEARSED" > "$RUNNER_TEMP/rehearsed.txt"
+          node scripts/release-digests.mjs dist-flat --expect "$RUNNER_TEMP/rehearsed.txt"
 
       - name: Extract changelog for this version
         id: changelog
