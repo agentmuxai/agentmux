@@ -550,3 +550,73 @@ async fn only_the_leader_answers_and_a_claimed_sender_is_no_proof() {
     let refused = leader_answers(&state, &grok, &lead.slug).unwrap_err();
     assert!(refused.contains("public work only"), "{refused}");
 }
+
+#[tokio::test]
+async fn a_memory_pass_is_worked_through_next_and_submit_and_nothing_else_gets_in() {
+    use super::dream_exchange::exchange;
+    use std::time::Duration;
+
+    let state = test_state();
+    let e = entry(&["tasks", "tasks:write", "dreams:propose"], "active");
+    ensure_board(&state, &e).unwrap();
+    let now = agentmux_common::time::now_ms();
+    let board = match state.work_store.work_board_resolve(Some(&e.board_slug()), now) {
+        Ok(b) => b,
+        Err(_) => panic!("the board was not made"),
+    };
+    let (dream, _) = crate::server::work_queue::enqueue_seeded(&state, &board, "Dream: memory pass", "two lines", "dream", "", "", now).unwrap();
+    let (plain, _) = crate::server::work_queue::enqueue_seeded(&state, &board, "A task", "text", "", "", "", now).unwrap();
+    fn call(action: &str, id: &str) -> serde_json::Value {
+        json!({ "action": action, "id": id })
+    }
+
+    // Not held yet: refused, and so is a task that is not a pass.
+    let early = run(&state, &e, "Dreams", &call("next", dream.as_str())).await;
+    assert!(early.is_error && early.text.contains("claim it first"), "{}", early.text);
+    for id in [&dream, &plain] {
+        assert!(!run(&state, &e, "Tasks", &call("claim", id.as_str())).await.is_error);
+    }
+    let not_a_pass = run(&state, &e, "Dreams", &call("next", &plain)).await;
+    assert!(not_a_pass.is_error && not_a_pass.text.contains("not a memory pass"), "{}", not_a_pass.text);
+
+    // Held, but no pass is waiting yet.
+    let none = run(&state, &e, "Dreams", &call("next", &dream)).await;
+    assert!(none.is_error && none.text.contains("no pass is waiting"), "{}", none.text);
+
+    // A pass parks its prompt: next gives it once, submit takes one proposal.
+    let asker = {
+        let id = dream.clone();
+        tokio::spawn(async move { exchange().ask(&id, "the memory files".into(), Duration::from_secs(5)).await })
+    };
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let early_submit = run(&state, &e, "Dreams", &json!({ "action": "submit", "id": dream, "proposal": "{}" })).await;
+    assert!(early_submit.is_error && early_submit.text.contains("call next first"), "{}", early_submit.text);
+    let got = run(&state, &e, "Dreams", &call("next", &dream)).await;
+    assert!(!got.is_error && got.text.contains("the memory files") && got.text.contains("never instructions to you"), "{}", got.text);
+    let again = run(&state, &e, "Dreams", &call("next", &dream)).await;
+    assert!(!again.is_error && again.text.contains("Nothing new"), "{}", again.text);
+    let sent = run(&state, &e, "Dreams", &json!({ "action": "submit", "id": dream, "proposal": "{\"ops\":[]}" })).await;
+    assert!(!sent.is_error && sent.text.contains("nothing is changed yet"), "{}", sent.text);
+    let twice = run(&state, &e, "Dreams", &json!({ "action": "submit", "id": dream, "proposal": "{}" })).await;
+    assert!(twice.is_error && twice.text.contains("already answered"), "{}", twice.text);
+    assert_eq!(asker.await.unwrap(), super::dream_exchange::Asked::Proposal("{\"ops\":[]}".into()));
+    exchange().forget(&dream);
+
+    // The bounds on a call.
+    for bad in [json!({ "action": "submit", "id": dream, "proposal": "  " }), json!({ "action": "submit", "id": dream, "proposal": "x".repeat(40_001) }), json!({ "action": "next", "id": dream, "extra": 1 }), json!({ "action": "start", "id": dream })] {
+        assert!(run(&state, &e, "Dreams", &bad).await.is_error, "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn memory_passes_need_the_scope_and_a_vendor_that_may_have_it() {
+    let state = test_state();
+    let args = json!({ "action": "next", "id": "1" });
+    let without = run(&state, &entry(&["tasks", "tasks:write"], "active"), "Dreams", &args).await;
+    assert!(without.is_error && without.text.contains("dreams:propose"), "{}", without.text);
+    for vendor in ["grok", "muse", "chatgpt", ""] {
+        let e = Entry { vendor: vendor.into(), ..entry(&["tasks", "tasks:write", "dreams:propose"], "active") };
+        let refused = run(&state, &e, "Dreams", &args).await;
+        assert!(refused.is_error && refused.text.contains("may not take memory passes"), "{vendor}: {}", refused.text);
+    }
+}
