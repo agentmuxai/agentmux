@@ -1,0 +1,104 @@
+// @vitest-environment jsdom
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+import { afterEach, describe, expect, it } from "vitest";
+import { answerRpc, answerService, createStore } from "./answer";
+import { commandOp } from "./classify";
+import { installDemoTransport } from "./fake-transport";
+
+const realFetch = globalThis.fetch;
+const RealWS = globalThis.WebSocket;
+const realLog = console.log;
+const realError = console.error;
+
+afterEach(() => {
+    globalThis.fetch = realFetch;
+    globalThis.WebSocket = RealWS;
+    console.log = realLog;
+    console.error = realError;
+});
+
+describe("command names", () => {
+    it("reads a service by its method, and keeps HTTP off the RPC list", () => {
+        expect(commandOp("service", "object.GetObject")).toBe("read");
+        expect(commandOp("service", "object.CreateBlock")).toBe("write");
+        expect(commandOp("rpc", "getfullconfig")).toBe("read");
+        expect(commandOp("rpc", "operator.challenge")).toBe("read");
+        expect(commandOp("ws", "blockinput")).toBe("write");
+        expect(commandOp("http", "http /assets/app.js")).toBe("read");
+    });
+});
+
+describe("the seeded answers", () => {
+    it("returns the client in seed mode and nothing in empty mode", () => {
+        const seed = createStore("seed");
+        const empty = createStore("empty");
+        const seeded = answerService({ service: "client", method: "GetClientData", args: [] }, seed, "seed");
+        const missing = answerService({ service: "client", method: "GetClientData", args: [] }, empty, "empty");
+        expect(seeded.answer).toBe("seed");
+        expect((seeded.body.data as { windowids: string[] }).windowids).toEqual(["demo-window"]);
+        expect(missing.body.data).toBeNull();
+        expect(missing.answer).toBe("empty");
+    });
+
+    it("mints a block id and echoes a missing object as not found", () => {
+        const store = createStore("seed");
+        const made = answerService({ service: "object", method: "CreateBlock", args: [{ meta: { view: "term" } }] }, store, "seed");
+        expect(made.answer).toBe("shape");
+        expect(made.body.data).toBe("block-made-1");
+        expect(made.body.updates).toHaveLength(1);
+        const again = answerService({ service: "object", method: "CreateBlock", args: [{}] }, store, "seed");
+        expect(again.body.data).toBe("block-made-2");
+        const miss = answerService({ service: "object", method: "GetObject", args: ["block:nope"] }, store, "seed");
+        expect(miss.body.error).toBe("not found: block:nope");
+        expect(miss.answer).toBe("empty");
+    });
+
+    it("answers the operator challenge and the two widgets the tour clicks", () => {
+        expect(answerRpc("operator.challenge", "empty")).toEqual({ data: { nonce: "demo-nonce" }, answer: "shape" });
+        const config = answerRpc("getfullconfig", "seed");
+        expect(config.answer).toBe("shape");
+        expect(Object.keys((config.data as { widgets: object }).widgets).sort()).toEqual(["defwidget@editor", "defwidget@memory"]);
+        expect(answerRpc("getfullconfig", "empty").data).toBeNull();
+    });
+});
+
+describe("the fake transport", () => {
+    it("logs a service read, a socket command, and a stray fetch under its own kind", async () => {
+        const log = installDemoTransport("seed");
+        const res = await fetch("http://demo.local/agentmux/service?service=object&method=GetObject", {
+            method: "POST",
+            body: JSON.stringify({ service: "object", method: "GetObject", args: ["client:demo-client"] }),
+        });
+        expect((await res.json()).data.oid).toBe("demo-client");
+
+        await fetch("http://demo.local/assets/app.js");
+
+        const messages: { data?: { resid?: string; data?: { nonce?: string } } }[] = [];
+        const ws = new WebSocket("ws://demo.local/ws");
+        ws.onmessage = (event) => messages.push(JSON.parse(String(event.data)));
+        await Promise.resolve();
+        ws.send(JSON.stringify({ wscommand: "rpc", message: { command: "operator.challenge", reqid: "r1" } }));
+        ws.send(JSON.stringify({ wscommand: "blockinput", blockid: "b" }));
+
+        const report = log.report();
+        expect(report.commands.find((row) => row.name === "object.GetObject")?.op).toBe("read");
+        expect(report.commands.some((row) => row.kind === "http" && row.name === "http /assets/app.js")).toBe(true);
+        expect(report.commands.some((row) => row.kind === "rpc" && row.name.startsWith("http"))).toBe(false);
+        expect(report.commands.find((row) => row.name === "operator.challenge")?.kind).toBe("rpc");
+        expect(report.commands.find((row) => row.name === "blockinput")?.kind).toBe("ws");
+        expect(messages[0]?.data?.resid).toBe("r1");
+        expect(messages[0]?.data?.data?.nonce).toBe("demo-nonce");
+        expect(report.distinct).toBe(3);
+        expect(report.http).toBe(1);
+    });
+
+    it("marks a console error that names the command", () => {
+        const log = installDemoTransport("empty");
+        log.note("service", "client.GetClientData", "empty");
+        console.error("call client.GetClientData error: boom");
+        expect(log.calls.at(-1)?.broke).toBe(true);
+        expect(log.report().commands[0]?.broke).toBe(true);
+    });
+});
