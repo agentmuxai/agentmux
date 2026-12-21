@@ -296,7 +296,7 @@ async fn a_bad_seat_the_same_size_and_shape_limits_as_the_windows_are_refused() 
 #[test]
 fn the_audit_summary_of_a_seat_change_says_when_an_agent_changed_its_own() {
     use crate::registry::AgentSeat;
-    let planned = |seat| PlannedSeat { agent_id: "uid-1".into(), name: "Tansy".into(), slug: "tansy".into(), seat };
+    let planned = |seat| PlannedSeat { agent_id: "uid-1".into(), name: "Tansy".into(), slug: "tansy".into(), seat, also_leads_before: Vec::new() };
     let seat = Some(AgentSeat { role: "worker".into(), qualifier: Some("docs".into()), ..Default::default() });
     assert_eq!(summary_of(&planned(seat.clone()), "uid-2"), "set the seat of Tansy (uid-1) to worker / docs, reports to the operator");
     assert_eq!(summary_of(&planned(seat), "uid-1"), "set its own seat to worker / docs, reports to the operator");
@@ -412,11 +412,125 @@ async fn an_agent_on_another_machine_changes_a_seat_only_as_its_lead_or_with_a_l
     assert!(may_change_seat(&state.mstore, &defs, remote("someone@narko", None), &target.id, Some("worker")).is_err(), "a role this machine can't confirm is no role");
 }
 
+#[tokio::test]
+async fn further_leads_are_set_kept_replaced_and_cleared_with_the_seat() {
+    let (state, _dir) = seated_state();
+    let me = leader(&state, "host");
+    let (worker, lead, one, two) = (agent(&state, "host", false), agent(&state, "host", false), agent(&state, "host", false), agent(&state, "host", false));
+    let set = |seat: Value| json!({ "seats": [{ "agent": worker.slug, "seat": seat }] });
+    let also = |state: &AppState| seat_of(state, &worker).map(|s| s.also_leads).unwrap_or_default();
+
+    // Named by slug or id, stored by id, in the order given.
+    let (status, body) = call(&state, Some(&me), set(json!({ "role": "worker", "lead": lead.slug, "also_leads": [one.slug, two.id] }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(also(&state), [one.id.clone(), two.id.clone()]);
+    assert_eq!(seat_of(&state, &worker).and_then(|s| s.lead), Some(lead.id.clone()));
+    let note = audited(&me).into_iter().find_map(|e| e.reason.filter(|r| r.contains("also reports to"))).expect("the audit line lists them");
+    assert!(note.contains(&one.id) && note.contains("was none"), "{note}");
+
+    // Absent leaves the list as it is: a change of the area, then one that leaves the primary lead.
+    call(&state, Some(&me), set(json!({ "role": "worker", "lead": lead.slug, "area": "docs" }))).await;
+    assert_eq!(also(&state), [one.id.clone(), two.id.clone()]);
+    call(&state, Some(&me), set(json!({ "role": "worker" }))).await;
+    assert_eq!(seat_of(&state, &worker).and_then(|s| s.lead), None, "no lead: it reports to the operator");
+    assert_eq!(also(&state), [one.id.clone(), two.id.clone()], "the further leads stay");
+
+    // A kept lead that becomes the primary lead leaves the list.
+    call(&state, Some(&me), set(json!({ "role": "worker", "lead": one.slug }))).await;
+    assert_eq!((seat_of(&state, &worker).and_then(|s| s.lead), also(&state)), (Some(one.id.clone()), vec![two.id.clone()]));
+
+    // A list replaces it, `[]` clears it.
+    call(&state, Some(&me), set(json!({ "role": "worker", "lead": lead.slug, "also_leads": [one.slug] }))).await;
+    assert_eq!(also(&state), [one.id.clone()]);
+    call(&state, Some(&me), set(json!({ "role": "worker", "lead": lead.slug, "also_leads": [] }))).await;
+    assert!(also(&state).is_empty());
+
+    // Clearing the seat clears the list with it.
+    call(&state, Some(&me), set(json!({ "role": "worker", "also_leads": [one.slug] }))).await;
+    let (status, _) = call(&state, Some(&me), set(Value::Null)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(seat_of(&state, &worker).is_none());
+    call(&state, Some(&me), set(json!({ "role": "worker" }))).await;
+    assert!(also(&state).is_empty(), "a new seat starts with none");
+}
+
+#[tokio::test]
+async fn a_list_of_further_leads_that_is_wrong_is_refused_whole() {
+    let (state, _dir) = seated_state();
+    let me = leader(&state, "host");
+    let (worker, lead) = (agent(&state, "host", false), agent(&state, "host", false));
+    let five: Vec<String> = (0..5).map(|_| agent(&state, "host", false).slug).collect();
+    let try_set = |also: Value, primary: Option<&str>| {
+        let mut seat = json!({ "role": "worker", "also_leads": also });
+        if let Some(p) = primary {
+            seat["lead"] = json!(p);
+        }
+        json!({ "seats": [{ "agent": worker.slug, "seat": seat }] })
+    };
+    for (what, also, primary, status, want) in [
+        ("five", json!(five), None, StatusCode::BAD_REQUEST, "at most 4"),
+        ("a duplicate", json!([lead.slug, lead.id]), None, StatusCode::BAD_REQUEST, "twice"),
+        ("itself", json!([worker.slug]), None, StatusCode::BAD_REQUEST, "itself"),
+        ("the primary", json!([lead.slug]), Some(lead.slug.as_str()), StatusCode::BAD_REQUEST, "already the primary lead"),
+        ("a template", json!([agent(&state, "host", true).slug]), None, StatusCode::BAD_REQUEST, "not an agent on this machine"),
+        ("nobody", json!(["no-such-agent"]), None, StatusCode::NOT_FOUND, "also lead"),
+        ("another machine's agent that is not on the LAN", json!(["Ghost@nowhere"]), None, StatusCode::NOT_FOUND, "no agent 'Ghost@nowhere' on the LAN"),
+    ] {
+        let (got, body) = call(&state, Some(&me), try_set(also, primary)).await;
+        assert_eq!(got, status, "{what}: {body}");
+        assert!(body["error"].as_str().unwrap_or_default().contains(want), "{what}: {body}");
+        assert!(seat_of(&state, &worker).is_none(), "{what}: nothing is written");
+    }
+}
+
+/// An also-lead assigns work; it does not change the agent's seat, so it cannot write the list either, and the refusal is recorded.
+#[tokio::test]
+async fn only_those_who_may_change_a_seat_write_its_further_leads() {
+    let (state, _dir) = seated_state();
+    let (boss, worker, also, stranger) = (leader(&state, "host"), agent(&state, "host", false), agent(&state, "host", false), agent(&state, "host", false));
+    let seated = json!({ "seats": [{ "agent": worker.slug, "seat": { "role": "worker", "lead": boss.slug, "also_leads": [also.slug] } }] });
+    assert_eq!(call(&state, Some(&boss), seated).await.0, StatusCode::OK);
+
+    let rewrite = |who: &str| json!({ "seats": [{ "agent": worker.slug, "seat": { "role": "worker", "lead": boss.slug, "also_leads": [who] } }] });
+    // The also-lead and a stranger are refused, and it is in the audit trail under their names.
+    for caller in [&also, &stranger] {
+        let (status, body) = call(&state, Some(caller), rewrite(&caller.slug)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(audited(caller).iter().any(|e| !e.success), "the refusal is recorded");
+    }
+    assert_eq!(seat_of(&state, &worker).map(|s| s.also_leads), Some(vec![also.id.clone()]), "unchanged");
+    // The primary lead and the agent itself may.
+    let (status, body) = call(&state, Some(&boss), rewrite(&stranger.slug)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(&state, Some(&worker), rewrite(&also.slug)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(seat_of(&state, &worker).map(|s| s.also_leads), Some(vec![also.id.clone()]));
+}
+
+/// A further lead may be an agent on another machine too, checked against the LAN like the primary lead and kept as it lists it.
+#[tokio::test]
+async fn a_further_lead_on_another_machine_is_checked_against_the_lan_like_a_lead() {
+    let (state, _dir) = seated_state();
+    let (a, lead) = (agent(&state, "host", false), agent(&state, "host", false));
+    let known = vec!["AgentY@narko".to_string()];
+    let body = json!({ "seats": [{ "agent": a.slug, "seat": { "role": "worker", "lead": lead.slug, "also_leads": ["agenty@NARKO", lead.slug] } }] });
+    // The second entry is the primary lead again: the seat check refuses it later; here each name only resolves.
+    let (changes, remote) = changes_of_with(&state, serde_json::from_value(body).unwrap(), &known).unwrap();
+    assert_eq!(remote, vec!["AgentY@narko".to_string()]);
+    let also = changes[0].seat.as_ref().unwrap().also_leads.clone().unwrap();
+    assert_eq!(also, vec!["AgentY@narko".to_string(), lead.id.clone()], "the LAN's spelling and a uid");
+
+    let ghost = json!({ "seats": [{ "agent": a.slug, "seat": { "role": "worker", "also_leads": ["ghost@nowhere"] } }] });
+    let refused = changes_of_with(&state, serde_json::from_value(ghost).unwrap(), &known).err().expect("refused");
+    assert_eq!(refused.status, StatusCode::NOT_FOUND);
+    assert!(refused.message.contains("ghost@nowhere") && refused.message.contains("AgentY@narko"), "{}", refused.message);
+}
+
 #[test]
 fn a_remote_callers_role_is_read_only_from_the_lan_entry_of_its_own_install() {
     use crate::backend::rpc_types::SeatSummary;
     use std::collections::BTreeMap;
-    let seats = |role: &str| BTreeMap::from([("rop".to_string(), SeatSummary { role: role.into(), qualifier: None, lead: None, area: None })]);
+    let seats = |role: &str| BTreeMap::from([("rop".to_string(), SeatSummary { role: role.into(), qualifier: None, lead: None, also_leads: None, area: None })]);
     let (leader_seats, worker_seats, none) = (seats("leader"), seats("worker"), BTreeMap::new());
     // Two installs on one host name list the same agent name: the caller's own install decides, the other one lends nothing.
     let both = [("narko", "inst-a", &worker_seats), ("NARKO", "inst-b", &leader_seats)];

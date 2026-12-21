@@ -128,7 +128,10 @@ fn remote_lead(known: &[String], named: &str) -> Result<String, Refusal> {
 /// The changes `req` asks for, with every agent and lead named by id, and the leads on other machines
 /// among them.
 fn changes_of(state: &AppState, req: SetSeatsRequest) -> Result<(Vec<SeatChange>, Vec<String>), Refusal> {
-    let known = if req.seats.iter().any(|e| e.seat.as_ref().and_then(|s| s.lead.as_deref()).is_some_and(crate::backend::agent_seat::is_remote_lead)) {
+    let names_remote = |s: &SeatInput| {
+        s.lead.iter().chain(s.also_leads.iter().flatten()).any(|l| crate::backend::agent_seat::is_remote_lead(l.trim()))
+    };
+    let known = if req.seats.iter().any(|e| e.seat.as_ref().is_some_and(names_remote)) {
         known_remote_agents(state)
     } else {
         Vec::new()
@@ -165,6 +168,22 @@ fn changes_of_with(state: &AppState, req: SetSeatsRequest, known: &[String]) -> 
                     uid_of(state, lead, "lead")?
                 });
             }
+            // Each further lead the same way. Blanks are left for the check, which drops them.
+            if let Some(list) = input.also_leads.as_mut() {
+                for entry in list.iter_mut() {
+                    let named = entry.trim().to_string();
+                    if named.is_empty() {
+                        continue;
+                    }
+                    *entry = if crate::backend::agent_seat::is_remote_lead(&named) {
+                        let canonical = remote_lead(known, &named)?;
+                        remote.push(canonical.clone());
+                        canonical
+                    } else {
+                        uid_of(state, &named, "also lead")?
+                    };
+                }
+            }
         }
         changes.push(SeatChange { agent_id, seat });
     }
@@ -200,11 +219,20 @@ fn summary_of(p: &PlannedSeat, actor_uid: &str) -> String {
                 s.role,
                 s.qualifier.as_deref().map(|q| format!(" / {q}")).unwrap_or_default(),
                 s.lead.as_deref().map(|l| format!(", reports to {l}")).unwrap_or_else(|| ", reports to the operator".to_string()),
-            )
+            ) + &also_leads_note(&s.also_leads, &p.also_leads_before)
         }
         None if itself => "cleared its own seat".to_string(),
         None => format!("cleared the seat of {} ({})", p.name, p.agent_id),
     }
+}
+
+/// What the audit line says of the further leads when they changed: the list before and after. Nothing when they did not.
+fn also_leads_note(after: &[String], before: &[String]) -> String {
+    if after == before {
+        return String::new();
+    }
+    let list = |l: &[String]| if l.is_empty() { "none".to_string() } else { l.join(", ") };
+    format!("; also reports to: {} (was {})", list(after), list(before))
 }
 
 /// The role an agent on another machine (`slug@machine`) has on its own machine, as that machine lists it to the LAN. Only the LAN
