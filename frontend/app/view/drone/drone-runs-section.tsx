@@ -17,6 +17,9 @@ import type { NextRunEntry } from "@/types/rpc/NextRunEntry";
 import type { RunRow } from "@/types/rpc/RunRow";
 import type { DroneViewModel } from "./drone-model";
 import { DroneRunsModel } from "./drone-runs-model";
+import { openLink } from "@/app/store/global";
+import { revealBlock } from "@/app/util/reveal-block";
+import { openDestination } from "@/app/deeplinks/open";
 import { triggerKindIcon, triggerKindLabel } from "./drone-trigger-kind";
 import { costText, droppedText, inWords, reasonText } from "../warden-jobs/jobs-format";
 import { CloudReporters } from "../warden-jobs/cloud-reporters";
@@ -153,9 +156,38 @@ function stepText(value: unknown): string {
     }
 }
 
+/** A reported link: a URL, or `{ label, url }` (srv keeps only https ones). */
+function reportedLinks(row: RunRow): { label: string; url: string }[] {
+    const reported = (row.links as { reported?: unknown } | undefined)?.reported;
+    if (!Array.isArray(reported)) return [];
+    return reported
+        .flatMap((l) => {
+            if (typeof l === "string") return [{ label: l, url: l }];
+            if (l && typeof l === "object" && typeof (l as { url?: unknown }).url === "string") {
+                const { url, label } = l as { url: string; label?: unknown };
+                return [{ label: typeof label === "string" && label ? label : url, url }];
+            }
+            return [];
+        })
+        .filter((l) => l.url.startsWith("https://"));
+}
+
+function kanbanTaskOf(row: RunRow): { id: string; num: number } | null {
+    const task = (row.links as { kanban_task?: { id?: unknown; num?: unknown } } | undefined)?.kanban_task;
+    return typeof task?.num === "number" && typeof task.id === "string" ? { id: task.id, num: task.num } : null;
+}
+
+function transcriptBlock(row: RunRow): string | null {
+    const transcript = (row.links as { transcript?: { block_id?: unknown } } | undefined)?.transcript;
+    return typeof transcript?.block_id === "string" && transcript.block_id ? transcript.block_id : null;
+}
+
 function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Promise<void>; close: () => void }): JSX.Element {
     const row = () => props.runs.selectedRow()!;
-    const links = () => Object.entries(row().links ?? {}).filter(([, v]) => typeof v === "string" && v !== "");
+    const reported = () => reportedLinks(row());
+    const transcript = () => transcriptBlock(row());
+    const kanban = () => kanbanTaskOf(row());
+    const cloudLink = () => (row().cloud_run_now_link?.startsWith("https://") ? row().cloud_run_now_link : null);
     const steps = () => Object.entries(props.runs.steps()?.block_states ?? {});
     const field = (label: string, value: JSX.Element) => (
         <div class="drone-runs-detail-field">
@@ -190,23 +222,44 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
             </div>
             <Show when={row().source === "cloud"}>
                 <p class="drone-runs-note">
-                    <Show when={row().cloud_run_now_link} fallback={row().cloud_run_now_ask_owner ? `${t("drone.runs.askOwner")} ${row().cloud_run_now_ask_owner}` : null}>
-                        <a href={row().cloud_run_now_link ?? undefined} target="_blank" rel="noreferrer">
-                            {t("drone.when.runNow")}
-                        </a>
+                    <Show when={cloudLink()} fallback={row().cloud_run_now_ask_owner ? `${t("drone.runs.askOwner")} ${row().cloud_run_now_ask_owner}` : null}>
+                        {(href) => (
+                            <a href={href()} target="_blank" rel="noreferrer">
+                                {t("drone.when.runNow")}
+                            </a>
+                        )}
                     </Show>
                 </p>
             </Show>
-            <Show when={links().length > 0}>
+            <Show when={reported().length > 0 || transcript() || kanban()}>
                 <div class="drone-runs-links">
                     <span class="drone-runs-detail-label">{t("drone.runs.links")}</span>{" "}
-                    <For each={links()}>
-                        {([label, href]) => (
-                            <a class="drone-runs-link" href={href as string} target="_blank" rel="noreferrer">
-                                {label}
-                            </a>
+                    <For each={reported()}>
+                        {(l) => (
+                            <Button density="compact" tone="quiet" icon="arrow-up-right-from-square" onClick={() => openLink(l.url)} {...tip(l.url)}>
+                                {l.label.length > 24 ? `${l.label.slice(0, 23)}…` : l.label}
+                            </Button>
                         )}
                     </For>
+                    <Show when={transcript()}>
+                        {(b) => (
+                            <Button density="compact" tone="quiet" icon="message" onClick={() => revealBlock(b(), { source: "runs" })}>
+                                {t("drone.runs.transcript")}
+                            </Button>
+                        )}
+                    </Show>
+                    <Show when={kanban()}>
+                        {(task) => (
+                            <Button
+                                density="compact"
+                                tone="quiet"
+                                icon="table-columns"
+                                onClick={() => openDestination({ view: "kanban" }, { source: { kind: "person", via: "click" } })}
+                            >
+                                {t("drone.runs.kanbanTask", { num: task().num })}
+                            </Button>
+                        )}
+                    </Show>
                 </div>
             </Show>
             <Show when={steps().length > 0}>

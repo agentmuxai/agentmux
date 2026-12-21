@@ -6017,6 +6017,8 @@
     "drone.runs.summary": "Summary",
     "drone.runs.steps": "Steps",
     "drone.runs.links": "Links",
+    "drone.runs.transcript": "Agent transcript",
+    "drone.runs.kanbanTask": "Kanban task {{num}}",
     "drone.runs.account": "Account",
     "drone.runs.runningNow": "Running",
     "drone.runs.idle": "Idle",
