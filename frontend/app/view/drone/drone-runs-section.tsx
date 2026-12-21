@@ -141,7 +141,7 @@ function RunHistoryRow(props: { row: RunRow; nowMs: number; selected: boolean; s
             <span class="drone-runs-cell drone-runs-took">{fmtTook(row(), props.nowMs)}</span>
             <span class="drone-runs-cell">
                 <Pill tone={RESULT_TONES[row().result] ?? "neutral"}>
-                    <OutcomeGlyph result={row().result} />
+                    <OutcomeGlyph result={row().result} animateKey={`run:${row().id}:${row().result}`} />
                     {RESULT_LABELS[row().result]?.() ?? row().result}
                 </Pill>
             </span>
@@ -274,7 +274,7 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
                             <div class="drone-runs-step">
                                 <span class="drone-runs-step-id">{blockId}</span>
                                 <Pill tone={RESULT_TONES[st.status === "done" ? "done" : st.status === "error" ? "failed" : st.status === "skipped" ? "skipped" : "running"] ?? "neutral"}>
-                                    <OutcomeGlyph result={st.status} />
+                                    <OutcomeGlyph result={st.status} animateKey={`step:${row().id}:${blockId}:${st.status}`} />
                                     {st.status}
                                 </Pill>
                                 <span class="drone-runs-step-text">{st.error || stepText(st.output)}</span>

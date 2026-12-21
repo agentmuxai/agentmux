@@ -18,7 +18,7 @@
 }
 
 // A small state glyph in a pill: currentColor, so it takes the pill's text
-// colour. It plays in once when its outcome arrives.
+// colour. The --in form (first sight of an outcome) plays in once.
 .art-glyph {
     display: inline-flex;
     vertical-align: -2px;
@@ -27,6 +27,9 @@
     svg {
         width: 12px;
         height: 12px;
+    }
+
+    &--in svg {
         animation: am-art-in var(--duration-quick) ease-out;
 
         @include mixins.when-motion-reduced(feedback) {

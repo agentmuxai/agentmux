@@ -28,12 +28,26 @@ const OUTCOME_ART: Record<string, string> = {
     error: errorSvg,
 };
 
+/**
+ * Outcomes whose glyph has already played in this session, by the caller's
+ * animateKey (a run or step id plus its outcome). The Runs list refreshes by
+ * polling with fresh row objects, so its rows remount on every refresh; the
+ * key is what keeps the play-in to the outcome's arrival, not each remount.
+ */
+const PLAYED_IN: Set<string> = new Set();
+
 /** The outcome glyph for a run result or step status, or nothing when the outcome has no picture. */
-export function OutcomeGlyph(props: { result: string }): JSX.Element {
+export function OutcomeGlyph(props: { result: string; animateKey: string }): JSX.Element {
+    const playIn = !PLAYED_IN.has(props.animateKey);
+    if (playIn) {
+        // Bounded: an old outcome replaying after a reset is harmless, a growing set is not.
+        if (PLAYED_IN.size >= 1000) PLAYED_IN.clear();
+        PLAYED_IN.add(props.animateKey);
+    }
     return (
         <Show when={OUTCOME_ART[props.result]}>
             {(svg) => (
-                <span class="art-glyph" aria-hidden="true" innerHTML={svg()} />
+                <span class={`art-glyph${playIn ? " art-glyph--in" : ""}`} aria-hidden="true" innerHTML={svg()} />
             )}
         </Show>
     );

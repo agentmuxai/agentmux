@@ -23,14 +23,27 @@ describe("vendored art glyphs", () => {
 
     it("gives done and the failed outcomes a glyph, and the rest none", () => {
         for (const result of ["done", "failed", "missed", "error"]) {
-            const { container } = render(() => <OutcomeGlyph result={result} />);
+            const { container } = render(() => <OutcomeGlyph result={result} animateKey={`t:${result}`} />);
             expect(container.querySelector(".art-glyph svg"), result).toBeTruthy();
             cleanup();
         }
         for (const result of ["running", "waiting", "needs_attention", "skipped", "cancelled", "pending", "lost"]) {
-            const { container } = render(() => <OutcomeGlyph result={result} />);
+            const { container } = render(() => <OutcomeGlyph result={result} animateKey={`t:${result}`} />);
             expect(container.querySelector(".art-glyph svg"), result).toBeNull();
             cleanup();
         }
+    });
+
+    it("plays in on an outcome's first sight only, not on a refresh remount", () => {
+        const key = "t:refresh-remount";
+        const first = render(() => <OutcomeGlyph result="done" animateKey={key} />);
+        expect(first.container.querySelector(".art-glyph--in svg")).toBeTruthy();
+        cleanup();
+        const remount = render(() => <OutcomeGlyph result="done" animateKey={key} />);
+        expect(remount.container.querySelector(".art-glyph svg")).toBeTruthy();
+        expect(remount.container.querySelector(".art-glyph--in")).toBeNull();
+        cleanup();
+        const changed = render(() => <OutcomeGlyph result="failed" animateKey={`${key}:failed`} />);
+        expect(changed.container.querySelector(".art-glyph--in svg")).toBeTruthy();
     });
 });
