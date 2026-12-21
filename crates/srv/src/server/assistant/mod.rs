@@ -18,7 +18,7 @@ mod dream_exchange;
 pub(crate) mod dream_inflight;
 pub(crate) mod dream_pass;
 mod dreams;
-mod entry;
+pub(crate) mod entry;
 mod gate;
 mod leader;
 mod mail;

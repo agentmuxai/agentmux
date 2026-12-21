@@ -980,15 +980,21 @@ pub(crate) async fn tick(state: &AppState) {
     }
     scan_for_nightly(state, now);
     // The round of passes runs on a task of its own: a pass that waits for an assistant to claim its task (hours, at most)
-    // must not hold the sweep, the nightly scan or the history dream, and the next round starts a pass again at once.
+    // must not hold the sweep or the nightly scan, and the next round starts a pass again at once.
     // One round holds the loop's slot while it is busy (a round hands it on when its pass starts to wait for an assistant), so a
-    // slow round is not overtaken by the next tick's, and two ordinary passes never run at once.
+    // slow round is not overtaken by the next tick's, and two ordinary passes never run at once. The history dream (off unless
+    // the person turned it on) comes after the memory dream's round, in the same slot, so it never runs beside another pass.
     if let Some(round) = crate::server::assistant::dream_inflight::rounds().begin() {
         let (st, settings_now) = (state.clone(), settings.clone());
-        tokio::spawn(async move { round.run(run_round(&st, &settings_now, now)).await });
+        tokio::spawn(async move {
+            round
+                .run(async {
+                    run_round(&st, &settings_now, now).await;
+                    super::dream_history::tick(&st, &settings_now, now).await;
+                })
+                .await
+        });
     }
-    // The history dream (off unless the person turned it on) comes after the memory dream's round.
-    super::dream_history::tick(state, &settings, now).await;
 }
 
 /// Start the loop once per srv: a round a minute. Without a runtime (a test that registers every handler) it starts

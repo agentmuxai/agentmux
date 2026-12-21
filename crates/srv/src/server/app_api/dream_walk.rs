@@ -54,6 +54,8 @@ pub(crate) struct Ctx {
     /// The task each assistant runner of the group made for this pass on its own connection's board, by connection id, once it
     /// has: later rounds of the pass use the same one.
     assistant: tokio::sync::Mutex<HashMap<String, String>>,
+    /// The server the pass runs in, so a walk that goes away without finishing can still close its assistant tasks. `None` in tests.
+    state: Option<AppState>,
     extra: HashMap<String, Value>,
     dream_id: String,
     agent_id: String,
@@ -136,6 +138,7 @@ pub(crate) fn context(state: &AppState, settings: &Settings, dream: &Dream, extr
         trusted: Arc::new(AtomicBool::new(false)),
         held: Mutex::new(Vec::new()),
         assistant: tokio::sync::Mutex::new(HashMap::new()),
+        state: Some(state.clone()),
         extra: extra.clone(),
         dream_id: dream.id.clone(),
         agent_id: dream.agent_id.clone(),
@@ -380,11 +383,14 @@ async fn assistant_call(state: &AppState, ctx: &Ctx, cfg: &RunnerConfig, prompt:
     crate::server::assistant::dream_pass::ask(state, &entry, &work_id, &ctx.dream_id, prompt).await
 }
 
-/// A pass whose task panics or is aborted never reaches `finish_assistant`: the walk going away ends the pass's claim on the sweep too,
-/// so the dream is not left `running` until the next restart.
+/// A pass whose task panics or is aborted never reaches `finish_assistant`: the walk going away finishes it, so the assistant's tasks
+/// are closed and the dream is not held back from the sweep until the next restart.
 impl Drop for Ctx {
     fn drop(&mut self) {
-        crate::server::assistant::dream_inflight::end_pass(&self.dream_id);
+        match &self.state {
+            Some(state) => self.finish_assistant(state),
+            None => crate::server::assistant::dream_inflight::end_pass(&self.dream_id),
+        }
     }
 }
 
@@ -393,7 +399,7 @@ impl Ctx {
     /// checker's reasons, which may quote other memory), and its task is closed.
     pub(crate) fn finish_assistant(&self, state: &AppState) {
         crate::server::assistant::dream_inflight::end_pass(&self.dream_id);
-        let Ok(made) = self.assistant.try_lock() else { return };
+        let Ok(mut made) = self.assistant.try_lock() else { return };
         if made.is_empty() {
             return;
         }
@@ -401,6 +407,8 @@ impl Ctx {
         for work_id in made.values() {
             crate::server::assistant::dream_pass::finish(state, work_id, &verdict);
         }
+        // Finishing twice (the pass ends, then the walk is dropped) closes each task once.
+        made.clear();
     }
 }
 

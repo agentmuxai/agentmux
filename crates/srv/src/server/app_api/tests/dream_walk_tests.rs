@@ -108,6 +108,7 @@ fn ctx(checkers: Vec<RunnerConfig>, answered_by: &str, level: Privacy) -> Ctx {
         trusted: Arc::new(AtomicBool::new(true)),
         held: Mutex::new(Vec::new()),
         assistant: tokio::sync::Mutex::new(HashMap::new()),
+        state: None,
         extra: extra(&[]),
         dream_id: "d1".into(),
         agent_id: "agent-a".into(),
@@ -128,6 +129,32 @@ fn a_walk_that_goes_away_without_finishing_ends_its_passs_hold_on_the_sweep() {
     assert!(is_assistant_pass("d-walk-dropped"));
     drop(walk);
     assert!(!is_assistant_pass("d-walk-dropped"), "a panic or an abort drops the walk, and the sweep may take the dream");
+}
+
+#[tokio::test]
+async fn a_walk_that_goes_away_closes_the_tasks_its_pass_made_for_assistants() {
+    use crate::backend::storage::work_queue::work_state;
+    use crate::server::assistant::entry::Entry;
+    let state = crate::server::tests::test_state();
+    let entry = Entry {
+        id: "conn_abcd1234".into(),
+        name: "Claude".into(),
+        vendor: "claude".into(),
+        scopes: vec!["dreams:propose".into()],
+        status: "active".into(),
+        created_at: 0,
+        last_used_at: None,
+        paused_for: None,
+        paused_until: None,
+    };
+    let work_id = crate::server::assistant::dream_pass::make_task(&state, &entry).unwrap();
+    let mut walk = ctx(Vec::new(), "", Privacy::Private);
+    walk.dream_id = "d-walk-dropped-tasks".into();
+    walk.state = Some(state.clone());
+    walk.assistant.lock().await.insert(entry.id.clone(), work_id.clone());
+    drop(walk);
+    let item = state.work_store.work_queue_get(&work_id).unwrap().unwrap();
+    assert_eq!(item.state, work_state::CANCELLED, "a panic or an abort leaves no open task for the assistant to claim");
 }
 
 fn runs(state: &AppState) -> Vec<crate::backend::storage::dream_runs::DreamRun> {
