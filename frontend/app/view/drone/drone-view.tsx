@@ -1,13 +1,13 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, type Accessor, type JSX, type Setter } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, untrack, type Accessor, type JSX, type Setter } from "solid-js";
 import { beginDrag, endDrag, session, type DragEndReason } from "@/app/drag/drag-session";
 
 import { RpcApi } from "@/app/store/rpc-api";
 import { NodeStatusBadge } from "./drone-node-status";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { showCopyContextMenu, showTextInputContextMenu, type CopyMenuEntry } from "@/app/store/contextmenu";
+import { showCopyContextMenu, showTextInputContextMenu } from "@/app/store/contextmenu";
 import { t } from "@/app/i18n/i18n";
 import { BLOCK_KINDS, blockMeta } from "./block-registry";
 import { DRONE_SECTIONS, type DroneSection } from "./drone-sections";
@@ -16,9 +16,14 @@ import { MoreFields } from "./drone-more-fields";
 import { AgentPicker } from "./drone-agent-picker";
 import { nodeLabel, nodeSummary, readAgentRef, truncate, type AgentRefShape } from "./drone-node-summary";
 import { EDITOR_W, editorOverlayStyle } from "./drone-node-editor-placement";
+import { boxOf, boxOutsideView, fitViewFor } from "./drone-fit";
+import { columnsFor } from "./drone-layout";
 
 export { nodeSummary };
 import type { DroneViewModel } from "./drone-model";
+import { bezierPath, displayPos, nodeCopyEntries, portFlowPos, portOffsetY, runCopyEntries, TILE_H, TILE_W } from "./drone-canvas-helpers";
+
+export { nodeCopyEntries, runCopyEntries, TILE_H, TILE_W } from "./drone-canvas-helpers";
 import { DroneChangedNotice } from "./drone-changed-notice";
 import { DroneLanding } from "./drone-landing";
 import { DroneTemplatePicker } from "./drone-template-picker";
@@ -312,34 +317,20 @@ function zoomByCenter(s: CanvasState, factor: number) {
     m.setViewport({ zoom, x: cx - fx * zoom, y: cy - fy * zoom });
 }
 
+/** The box the drawn tiles cover: in Auto the derived positions, in Manual the stored ones. */
+function drawnBox(s: CanvasState) {
+    return boxOf(s.m.draftAtom().graph.nodes.map((n) => displayPos(s.m, n)), { width: TILE_W, height: TILE_H });
+}
+
 function fitView(s: CanvasState) {
     const { m } = s;
-    const nodes = m.draftAtom().graph.nodes;
-    const rect = s.el.getBoundingClientRect();
-    if (nodes.length === 0) {
+    const box = drawnBox(s);
+    if (!box) {
         m.setViewport({ x: 0, y: 0, zoom: 1 });
         return;
     }
-    const NH = 76,
-        pad = 80;
-    let minX = Infinity,
-        minY = Infinity,
-        maxX = -Infinity,
-        maxY = -Infinity;
-    for (const n of nodes) {
-        minX = Math.min(minX, n.position.x);
-        minY = Math.min(minY, n.position.y);
-        maxX = Math.max(maxX, n.position.x + TILE_W);
-        maxY = Math.max(maxY, n.position.y + NH);
-    }
-    const w = maxX - minX || 1,
-        h = maxY - minY || 1;
-    const zoom = clampZoom(Math.min((rect.width - pad) / w, (rect.height - pad) / h));
-    m.setViewport({
-        zoom,
-        x: rect.width / 2 - (minX + w / 2) * zoom,
-        y: rect.height / 2 - (minY + h / 2) * zoom,
-    });
+    const rect = s.el.getBoundingClientRect();
+    m.setViewport(fitViewFor(box, { w: rect.width, h: rect.height }, clampZoom));
 }
 
 // ── node drag (zoom-aware: divide client delta by zoom) ─────────
@@ -365,6 +356,9 @@ function onNodePointerDown(s: CanvasState, e: PointerEvent, n: FlowNode) {
     e.stopPropagation(); // don't let the canvas start a pan
     m.setSelected(n.id);
     m.setSelectedEdge(null);
+    // In Auto the positions are derived, not the person's to drag: selecting still works
+    // (the editor overlay opens), and "Tidy up" hands the placements over to Manual.
+    if (m.layoutModeAtom() === "auto") return;
     s.drag = {
         id: n.id,
         sx: e.clientX,
@@ -512,7 +506,7 @@ function startConn(s: CanvasState, e: PointerEvent, nodeId: string, handleId: st
     e.stopPropagation(); // don't start a node drag
     const node = s.m.draftAtom().graph.nodes.find((n) => n.id === nodeId);
     if (!node) return;
-    const sp = portFlowPos(node, "out", handleId);
+    const sp = portFlowPos(node, "out", handleId, displayPos(s.m, node));
     s.setConn({ sourceId: nodeId, sourceHandle: handleId, x1: sp.x, y1: sp.y, x2: sp.x, y2: sp.y });
     window.addEventListener("pointermove", s.connMove);
     window.addEventListener("pointerup", s.connUp, { once: true });
@@ -546,6 +540,85 @@ function onKey(s: CanvasState, e: KeyboardEvent) {
     }
 }
 
+/**
+ * The canvas's Auto-layout wiring: ask the worker for derived positions when the mode, the
+ * graph's shape, or the wrap width's column count changes — quantized by column count, so a
+ * resize inside the same count asks nothing (the worker also supersedes stale asks);
+ * hysteresis and animation land with the live-reflow step. And fit the view once a fresh
+ * layout for a new structure (or a switch into Auto) lands.
+ *
+ * The wrap width is the pane's pixel width alone — deliberately NOT divided by the graph
+ * zoom. Fit-view sets that zoom from the laid-out bounds, so feeding it back into the wrap
+ * width loops: fit shrinks the zoom, the wrap widens, more tiles fit per row, fit shrinks
+ * again, until a long chain collapses into the single-row sliver Auto exists to prevent
+ * (seen at 200% in a wide, short pane). Graph zoom (fit, pan, wheel) therefore never
+ * triggers a relayout; pane resizes and pane zoom-change-driven width changes still
+ * requantize by column count.
+ */
+/** Whether the drawn tiles reach past an edge of the canvas as it is panned and zoomed now. */
+const layoutOutsideView = (s: CanvasState): boolean => {
+    const box = drawnBox(s);
+    const size = s.m.canvasSizeAtom();
+    return box !== null && size.w > 0 && size.h > 0 && boxOutsideView(box, s.m.viewportAtom(), size);
+};
+
+const setupAutoLayoutEffects = (s: CanvasState): void => {
+    const m = s.m;
+    let lastLayoutKey = "";
+    let prevStructureKey = "";
+    let prevMode = m.layoutModeAtom();
+    // The structure a fresh derived layout should fit the view to, once it lands. Keyed by
+    // structure (not a consumed flag) so effect ordering cannot lose it: the fit runs when
+    // derived positions are present for exactly this structure, whenever that happens.
+    let fitForStructureKey = "";
+    createEffect(() => {
+        const mode = m.layoutModeAtom();
+        const graph = m.draftAtom().graph;
+        const nodeIds = graph.nodes.map((n) => n.id).join(",");
+        const edgeIds = graph.edges.map((e) => `${e.id}:${e.source}>${e.target}`).join(",");
+        const size = m.canvasSizeAtom();
+        const structureKey = `${nodeIds}|${edgeIds}`;
+        if (mode !== "auto") {
+            lastLayoutKey = "";
+            prevMode = mode;
+            fitForStructureKey = "";
+            return;
+        }
+        if (graph.nodes.length === 0 || size.w <= 0) return;
+        const wrapWidth = size.w;
+        const cols = columnsFor(wrapWidth, TILE_W);
+        const key = `${mode}|${cols}|${structureKey}`;
+        if (key === lastLayoutKey) return;
+        lastLayoutKey = key;
+        // Fit once the layout for a new structure (or a fresh switch into Auto) lands:
+        // the engine's rows can overshoot the wrap width by its left offset, so without
+        // a fit the last tile of each row sits clipped past the edge. A pure resize
+        // requantize (same structure, new column count) does not refit — the person's
+        // pan/zoom stands (anchoring proper lands with the live-reflow step).
+        if (structureKey !== prevStructureKey || prevMode !== "auto") fitForStructureKey = structureKey;
+        prevStructureKey = structureKey;
+        prevMode = mode;
+        m.requestAutoLayout(wrapWidth, { width: TILE_W, height: TILE_H });
+    });
+    createEffect(() => {
+        // Read both signals before any guard: short-circuiting past them leaves this effect
+        // subscribed to nothing (plain variables are not tracked) and it never runs again —
+        // which is why Manual -> Auto switches in an already-mounted canvas did not fit,
+        // while opening in Auto (where the layout effect set the flag first) did.
+        const derived = m.derivedPositionsAtom();
+        const mode = m.layoutModeAtom();
+        if (!derived || mode !== "auto") return;
+        const graph = untrack(() => m.draftAtom().graph);
+        const currentKey = `${graph.nodes.map((n) => n.id).join(",")}|${graph.edges.map((e) => `${e.id}:${e.source}>${e.target}`).join(",")}`;
+        if (fitForStructureKey && currentKey !== fitForStructureKey) return;
+        // A layout that lands with tiles past an edge (steps added live, a pane narrowed to fewer columns) is framed
+        // again; one that lands inside the view leaves the person's pan and zoom alone.
+        if (!fitForStructureKey && !untrack(() => layoutOutsideView(s))) return;
+        fitForStructureKey = "";
+        fitView(s);
+    });
+};
+
 const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
     const s = createCanvasState(p.model);
     const m = s.m;
@@ -560,27 +633,31 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
         window.removeEventListener("pointerup", s.connUp);
     });
 
+    setupAutoLayoutEffects(s);
+
     return (
-        <div
-            class="drone-canvas"
-            ref={(el) => (s.el = el)}
-            tabindex={-1}
-            onWheel={(e) => onWheel(s, e)}
-            onPointerDown={(e) => onCanvasPointerDown(s, e)}
-            onKeyDown={(e) => onKey(s, e)}
-            onDragOver={onDragOver}
-            onDrop={(e) => onDrop(s, e)}
-        >
-            <div class="drone-viewport" style={vpStyle(m)}>
-                <EdgesLayer model={m} conn={s.conn} />
-                <For each={m.draftAtom().graph.nodes}>{(n) => <CanvasNode s={s} n={n} />}</For>
-            </div>
-            <Show when={m.draftAtom().graph.nodes.length === 0}>
-                <div class="drone-canvas-hint" style={{ zoom: m.zoom() }}>
-                    {t("drone.view.hint")}
-                </div>
-            </Show>
+        <div class="drone-canvas-frame">
             <CanvasControls s={s} />
+            <div
+                class="drone-canvas"
+                ref={(el) => (s.el = el)}
+                tabindex={-1}
+                onWheel={(e) => onWheel(s, e)}
+                onPointerDown={(e) => onCanvasPointerDown(s, e)}
+                onKeyDown={(e) => onKey(s, e)}
+                onDragOver={onDragOver}
+                onDrop={(e) => onDrop(s, e)}
+            >
+                <div class="drone-viewport" style={vpStyle(m)}>
+                    <EdgesLayer model={m} conn={s.conn} />
+                    <For each={m.draftAtom().graph.nodes}>{(n) => <CanvasNode s={s} n={n} />}</For>
+                </div>
+                <Show when={m.draftAtom().graph.nodes.length === 0}>
+                    <div class="drone-canvas-hint" style={{ zoom: m.zoom() }}>
+                        {t("drone.view.hint")}
+                    </div>
+                </Show>
+            </div>
         </div>
     );
 };
@@ -600,8 +677,8 @@ const DroneEdge = (p: { model: DroneViewModel; edge: FlowEdge }): JSX.Element =>
     const src = () => m.draftAtom().graph.nodes.find((n) => n.id === edge.source);
     const dst = () => m.draftAtom().graph.nodes.find((n) => n.id === edge.target);
     const d = () => {
-        const a = portFlowPos(src()!, "out", edge.sourceHandle ?? "out");
-        const b = portFlowPos(dst()!, "in", edge.targetHandle ?? "in");
+        const a = portFlowPos(src()!, "out", edge.sourceHandle ?? "out", displayPos(m, src()!));
+        const b = portFlowPos(dst()!, "in", edge.targetHandle ?? "in", displayPos(m, dst()!));
         return bezierPath(a.x, a.y, b.x, b.y);
     };
     return (
@@ -632,10 +709,12 @@ const CanvasNode = (p: { s: CanvasState; n: FlowNode }): JSX.Element => {
     const selected = () => m.selectedAtom() === n.id;
     const runStatus = () => m.blockStatusAtom()[n.id];
     const loopIteration = () => m.loopIterationsAtom()[n.id];
+    // Where the tile is drawn: its derived position in Auto, its stored one in Manual.
+    const pos = () => displayPos(m, n);
     // The editor overlay's place: beside the tile, clamped into the visible canvas
     // (docked full-width at its bottom in a narrow pane) — see drone-node-editor-placement.ts.
     const editorStyle = () =>
-        editorOverlayStyle({ node: n.position, tileW: TILE_W, editorW: EDITOR_W, canvas: m.canvasSizeAtom(), viewport: m.viewportAtom() });
+        editorOverlayStyle({ node: pos(), tileW: TILE_W, editorW: EDITOR_W, canvas: m.canvasSizeAtom(), viewport: m.viewportAtom() });
     return (
         <div
             class="drone-node"
@@ -643,8 +722,8 @@ const CanvasNode = (p: { s: CanvasState; n: FlowNode }): JSX.Element => {
                 "drone-node--selected": selected(),
             }}
             style={{
-                left: `${n.position.x}px`,
-                top: `${n.position.y}px`,
+                left: `${pos().x}px`,
+                top: `${pos().y}px`,
                 "--block-color": meta.color,
             }}
             onPointerDown={(e) => onNodePointerDown(s, e, n)}
@@ -719,6 +798,39 @@ const NodePorts = (p: { s: CanvasState; n: FlowNode }): JSX.Element => {
 
 const CanvasControls = (p: { s: CanvasState }): JSX.Element => (
     <div class="drone-controls" style={{ zoom: p.s.m.zoom() }}>
+        <div class="drone-layout-controls" role="group" aria-label={t("drone.view.layoutMode")}>
+            <Button
+                class="drone-layout-btn"
+                density="compact"
+                pressed={p.s.m.layoutModeAtom() === "auto"}
+                onClick={() => p.s.m.setLayoutMode("auto")}
+            >
+                {t("drone.view.layoutAuto")}
+            </Button>
+            <Button
+                class="drone-layout-btn"
+                density="compact"
+                pressed={p.s.m.layoutModeAtom() === "manual"}
+                onClick={() => p.s.m.setLayoutMode("manual")}
+            >
+                {t("drone.view.layoutManual")}
+            </Button>
+            <Show when={p.s.m.layoutModeAtom() === "manual"}>
+                <Button class="drone-layout-btn" density="compact" onClick={() => p.s.m.setLayoutMode("auto")}>
+                    {t("drone.view.arrangeToFit")}
+                </Button>
+            </Show>
+            <Show when={p.s.m.layoutModeAtom() === "auto"}>
+                <Button
+                    class="drone-layout-btn"
+                    density="compact"
+                    disabled={!p.s.m.derivedPositionsAtom()}
+                    onClick={() => p.s.m.tidyUpLayout()}
+                >
+                    {t("drone.view.tidyUp")}
+                </Button>
+            </Show>
+        </div>
         <Button class="ui-icon-button drone-ctrl" density="compact" title={t("drone.view.zoomIn")} onClick={() => zoomByCenter(p.s, 1.2)}>
             +
         </Button>
@@ -731,107 +843,6 @@ const CanvasControls = (p: { s: CanvasState }): JSX.Element => (
     </div>
 );
 
-
-/**
- * "Copy …" entries for a node's right-click menu. `.drone-node` is
- * `user-select: none` and the collapsed summary is `truncate`d, so the full
- * task / URL / expression / template is otherwise uncopyable until the node is
- * selected and its editor inputs open. The inputs carry their own text menu
- * (`showTextInputContextMenu` stops propagation), so this only fires on the
- * header, summary, and padding. The header label is just the kind name
- * ("Agent", "API"), so nothing there is worth copying.
- */
-export function nodeCopyEntries(n: FlowNode): CopyMenuEntry[] {
-    const str = (key: string): string => {
-        const v = n.data[key];
-        return typeof v === "string" ? v : "";
-    };
-    const entries: CopyMenuEntry[] = [];
-    switch (n.data.kind) {
-        case "agent":
-            entries.push({ label: t("drone.copy.task"), value: str("task") });
-            break;
-        case "message":
-            entries.push({ label: t("drone.copy.message"), value: str("body") });
-            break;
-        case "task":
-            entries.push({ label: t("drone.copy.title"), value: str("title") }, { label: t("drone.copy.taskText"), value: str("body") });
-            break;
-        case "notify":
-            entries.push({ label: t("drone.copy.title"), value: str("title") }, { label: t("drone.copy.text"), value: str("body") });
-            break;
-        case "app_query":
-            entries.push({ label: t("drone.copy.query"), value: str("query") });
-            break;
-        case "spawn":
-            entries.push({ label: t("drone.copy.brief"), value: str("brief") });
-            break;
-        case "api":
-            entries.push({ label: t("drone.copy.url"), value: str("url") }, { label: t("drone.copy.requestBody"), value: str("body") });
-            break;
-        case "condition":
-            entries.push({ label: t("drone.copy.expression"), value: str("expr") });
-            break;
-        case "response":
-            entries.push({ label: t("drone.copy.template"), value: str("template") });
-            break;
-        case "variables": {
-            const vars = (n.data["entries"] as Array<{ name: string; value: string }> | undefined) ?? [];
-            entries.push({ label: t("drone.copy.variables"), value: vars.map((v) => `${v.name}=${v.value}`).join("\n") });
-            break;
-        }
-    }
-    entries.push({ label: t("drone.copy.nodeId"), value: n.id });
-    return entries;
-}
-
-/** "Copy …" entries for a run-panel row: the id is displayed truncated to 8 chars. */
-export function runCopyEntries(r: { id: string; output: string; error?: string | null }): CopyMenuEntry[] {
-    return [
-        { label: t("drone.copy.runId"), value: r.id },
-        { label: t("drone.copy.error"), value: r.error },
-        { label: t("drone.copy.output"), value: r.output },
-    ];
-}
-
-
-
-// ── Port + edge geometry ──────────────────────────────────────────────
-// Every node is the same fixed tile (TILE_W wide, `.drone-node`); ports sit on the left
-// (inputs) and right (outputs) edges, distributed vertically around the header. These
-// helpers are the single source of truth for where a wire attaches, used by both the
-// rendered ports and the edge paths so they always line up. Nothing measures a node:
-// the tile size is the layout footprint, and a selected node's editor is an overlay
-// beside the tile, so wires never move when a node is selected.
-
-// The one tile width, in flow pixels; `.drone-node`'s CSS width is this same value.
-export const TILE_W = 144;
-
-/** Vertical offset (px, node-relative) of port `idx` of `count`. */
-function portOffsetY(count: number, idx: number): number {
-    return 26 + (idx - (count - 1) / 2) * 20;
-}
-
-/** Flow-space center of a node's port. */
-function portFlowPos(
-    node: FlowNode,
-    side: "in" | "out",
-    handleId: string,
-): { x: number; y: number } {
-    const meta = blockMeta(node.data.kind as BlockKind);
-    const list = side === "out" ? meta.outputs : meta.inputs;
-    const idx = Math.max(0, list.findIndex((h) => h.id === handleId));
-    return {
-        x: side === "out" ? node.position.x + TILE_W : node.position.x,
-        y: node.position.y + portOffsetY(list.length, idx),
-    };
-}
-
-/** Horizontal cubic bezier between two points (left→right flow). */
-function bezierPath(x1: number, y1: number, x2: number, y2: number): string {
-    const dx = Math.max(40, Math.abs(x2 - x1) * 0.5);
-    return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
-}
 
 // ── NodeFields — the selected node's parameter editing ───────────────
 //
