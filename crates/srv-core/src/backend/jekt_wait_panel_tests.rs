@@ -156,3 +156,19 @@ fn an_expected_message_that_was_never_settled_stops_counting() {
     assert_eq!(view_at(&s, "block-stuck", now).led, vec!["m1".to_string()]);
     assert!(view_at(&s, "block-stuck", now + EXPECTED_FOR_SECS + 1).led.is_empty());
 }
+
+/// Two different messages under one id: the person's view says where the first stood, until they put it away.
+#[test]
+fn the_view_names_a_collision_and_where_the_first_message_stood() {
+    let s = store();
+    let now = agentmux_common::time::now_secs() as i64;
+    add(&s, "m1", "block-1", now - 100);
+    assert!(s.jekt_waiting_decide("beeb", "m1", WaitState::Dismissed, "agenty", now - 50).unwrap());
+    assert!(view(&s, "block-1").collided.is_empty());
+    assert!(s.jekt_waiting_collided("beeb", "m1", now - 10).unwrap());
+    let v = view(&s, "block-1");
+    assert_eq!(v.raised, vec!["m1".to_string()]);
+    assert_eq!(v.collided, vec![JektWaitCollision { msg_id: "m1".into(), first: "dismissed".into(), at: now - 10 }]);
+    seen(&s, "block-1", &["m1".to_string()]);
+    assert!(view(&s, "block-1").collided.is_empty());
+}

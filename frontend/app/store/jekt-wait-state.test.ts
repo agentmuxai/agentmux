@@ -10,7 +10,7 @@ vi.mock("@/app/store/mps", () => ({ onMuxEvent: vi.fn() }));
 
 import { __resetJektWaitState, ledByLeader, noteJektWait, putAwayRaised, raisedToPerson, syncJektWait, waitingForLeader } from "./jekt-wait-state";
 
-const view = (block_id: string, over: Partial<Parameters<typeof noteJektWait>[0]> = {}) => ({ block_id, led: [], waiting: 0, lead: "", raised: [], ...over });
+const view = (block_id: string, over: Partial<Parameters<typeof noteJektWait>[0]> = {}) => ({ block_id, led: [], waiting: 0, lead: "", raised: [], collided: [], ...over });
 
 beforeEach(() => {
     sync.mockReset();
