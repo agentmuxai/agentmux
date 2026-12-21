@@ -4775,3 +4775,17 @@ fn no_agent_registers_under_a_name_that_reads_as_the_person_or_as_agentmux() {
     handler.register_agent("wren", "block-w", None).unwrap();
     assert!(handler.list_agents().iter().any(|a| a.agent_id == "wren"));
 }
+
+#[test]
+fn a_stored_agent_keeps_a_reserved_name_it_had_and_nothing_else_registers_under_one() {
+    let mut handler = Handler::new();
+    handler.reserved_kept = std::collections::HashMap::from([("uid-old".to_string(), vec!["Admin".to_string()])]);
+    // The agent whose stored row has the name registers under it, in any case.
+    handler.register_agent_full("admin", "block-old", None, 0, None, Some("uid-old"), "test").unwrap();
+    assert!(handler.list_agents().iter().any(|a| a.agent_id == "admin"));
+    // A pane of another agent, and a pane with no stored agent (a plain shell), are refused the same name,
+    // and the agent that keeps one is refused every other reserved name.
+    assert!(handler.register_agent_full("admin", "block-2", None, 0, None, Some("uid-new"), "test").is_err());
+    assert!(handler.register_agent_full("Admin", "block-3", None, 0, None, None, "test").is_err());
+    assert!(handler.register_agent_full("operator", "block-4", None, 0, None, Some("uid-old"), "test").is_err());
+}
