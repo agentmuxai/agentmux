@@ -10,7 +10,7 @@
 
 import { describe, expect, it } from "vitest";
 import { buildAtlasGraph, type AtlasAgent, type AtlasMachine } from "./atlas-graph";
-import { engineMachineLayout, engineRegionLayout, engineSeatLayout, engineTileHeight } from "./atlas-layout-engine";
+import { engineMachineLayout, engineRegionLayout, engineSeatLayout, engineTileHeight, heightsDigest } from "./atlas-layout-engine";
 import { NODE_H, NODE_W, gapsAt } from "./atlas-layout";
 import type { LayoutGraphResult } from "../drone/drone-layout";
 
@@ -128,6 +128,22 @@ describe("engineMachineLayout", () => {
             }
         }
         expect(laid.wrapped.has("lab/Cal")).toBe(false);
+    });
+});
+
+describe("heightsDigest", () => {
+    it("changes when a node that is not the tallest gains or loses a line, whatever the map's order", () => {
+        const before = new Map([
+            ["b", 90],
+            ["a", 50],
+        ]) as Map<string, number>;
+        const gained = new Map([
+            ["a", 64],
+            ["b", 90],
+        ]) as Map<string, number>;
+        expect(heightsDigest(before)).not.toBe(heightsDigest(gained));
+        expect(heightsDigest(before)).toBe(heightsDigest(new Map([...before].reverse()) as Map<string, number>));
+        expect(heightsDigest(new Map())).toBe("");
     });
 });
 

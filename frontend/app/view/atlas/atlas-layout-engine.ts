@@ -141,6 +141,19 @@ export function engineMachineLayout(
     return pickBest(candidates, shape);
 }
 
+/**
+ * Every node's height in one string, sorted by key: the heights a standing layout drew its nodes at.
+ * A node that is not the tallest gaining a task line changes nothing the engine positions, but the
+ * standing layout's own heights go stale, so the map must be laid out again (the positions come back
+ * the same; only the heights the layout carries are new).
+ */
+export function heightsDigest(heights: NodeHeights): string {
+    return [...heights.entries()]
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([k, v]) => `${k}:${v}`)
+        .join(",");
+}
+
 /** Every key the seat picture lays out, in the order the synchronous one lays them. */
 function seatKeys(graph: AtlasGraph): string[] {
     return graph.regions.flatMap((r) => [...r.shown, ...r.orphans].map((n) => n.key));
@@ -162,7 +175,7 @@ export function useAtlasEngineLayout(opts: {
 }): Accessor<AtlasLayout | null> {
     const [laid, setLaid] = createSignal<AtlasLayout | null>(null);
     let asked = "";
-    let storedKey = "";
+    let storedLayoutKey = "";
     let heldCols = 0;
     let lastRefit = opts.refit();
     createEffect(() => {
@@ -182,21 +195,16 @@ export function useAtlasEngineLayout(opts: {
         const seat = mode === "seat";
         const keys = seat ? seatKeys(graph) : graph.regions.flatMap((r) => [...r.shown.map((a) => a.key), ...r.orphans.map((o) => o.key)]);
         if (keys.length === 0) return;
-        const signature = [
-            mode,
-            shape.w,
-            shape.h,
-            tileH,
-            heldCols,
-            refit,
-            keys.join(","),
-            graph.edges.map((e) => `${e.from}>${e.to}`).join(";"),
-        ].join("|");
+        // The position-defining part of the ask, and the whole signature with the heights the standing
+        // layout drew at and the refit count: a heights-only change re-asks (new heights to draw at)
+        // but the standing layout's positions are still this map's, so it stands until the answer.
+        const layoutKey = [mode, shape.w, shape.h, tileH, heldCols, keys.join(","), graph.edges.map((e) => `${e.from}>${e.to}`).join(";")].join("|");
+        const signature = `${layoutKey}|${heightsDigest(heights)}|${refit}`;
         if (signature === asked) return;
         asked = signature;
         // The standing layout was made for another map or shape: it comes down now, and the
         // synchronous layout stands until this ask answers.
-        if (storedKey !== signature) setLaid(null);
+        if (storedLayoutKey !== layoutKey) setLaid(null);
         const tile = { width: NODE_W, height: tileH };
         const ask = (ids: string[], edges: readonly AtlasEdge[], scope: string) =>
             layoutGraphInWorker({ nodes: ids.map((id) => ({ id })), edges: engineEdges(edges), tile, wrapWidth, gapX: GAP_X, gapY: GAP_Y, direction: "DOWN" }, scope);
@@ -206,7 +214,7 @@ export function useAtlasEngineLayout(opts: {
                 const edges = graph.edges.filter((e) => known.has(e.from) && known.has(e.to));
                 const result = await ask(keys, edges, opts.scope);
                 if (result && signature === asked) {
-                    storedKey = signature;
+                    storedLayoutKey = layoutKey;
                     setLaid(engineSeatLayout(result, edges, heights));
                 }
                 return;
@@ -220,7 +228,7 @@ export function useAtlasEngineLayout(opts: {
                 })
             );
             if (signature !== asked || results.some(([, r]) => !r)) return;
-            storedKey = signature;
+            storedLayoutKey = layoutKey;
             setLaid(engineMachineLayout(graph, new Map(results as [string, LayoutGraphResult][]), shape, heights));
         })();
     });
