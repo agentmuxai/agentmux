@@ -8,7 +8,17 @@
 import ELK from "elkjs/lib/elk.bundled.js";
 import { describe, expect, it } from "vitest";
 
-import { columnsFor, ENGINE_PAD, layoutGraph, splitLoopEdges, type LayoutGraphInput } from "./drone-layout";
+import {
+    columnsFor,
+    columnsWithHysteresis,
+    ENGINE_PAD,
+    layoutGraph,
+    splitLoopEdges,
+    WRAP_HYSTERESIS_PX,
+    wrapWidthForColumns,
+    wrapWidthWithinColumns,
+    type LayoutGraphInput,
+} from "./drone-layout";
 
 const elk = new ELK();
 
@@ -166,6 +176,36 @@ describe("columnsFor and the engine's margin", () => {
         expect(columnsFor(100, 144)).toBe(1);
         expect(columnsFor(2 * ENGINE_PAD + 2 * 144 + 48, 144)).toBe(2);
         expect(columnsFor(2 * ENGINE_PAD + 2 * 144 + 47, 144)).toBe(1);
+    });
+
+    it("holds the column count until the width moves a margin past the threshold, both ways", () => {
+        // 144px tiles, 48px gap: 3 columns plainly start at wrapWidthForColumns(3).
+        const threshold3 = wrapWidthForColumns(3, 144);
+        expect(columnsFor(threshold3, 144)).toBe(3);
+        expect(columnsFor(threshold3 - 1, 144)).toBe(2);
+        // Growing: inside the margin past the threshold the count holds at 2.
+        expect(columnsWithHysteresis(threshold3, 2, 144)).toBe(2);
+        expect(columnsWithHysteresis(threshold3 + WRAP_HYSTERESIS_PX - 1, 2, 144)).toBe(2);
+        expect(columnsWithHysteresis(threshold3 + WRAP_HYSTERESIS_PX, 2, 144)).toBe(3);
+        // Shrinking: the count holds at 3 until the width is a margin below its band's low edge.
+        expect(columnsWithHysteresis(threshold3 - 1, 3, 144)).toBe(3);
+        expect(columnsWithHysteresis(threshold3 - WRAP_HYSTERESIS_PX, 3, 144)).toBe(3);
+        expect(columnsWithHysteresis(threshold3 - WRAP_HYSTERESIS_PX - 1, 3, 144)).toBe(2);
+        // No count held yet: the plain count.
+        expect(columnsWithHysteresis(threshold3, 0, 144)).toBe(3);
+        // A width inside the held count's band never changes it.
+        expect(columnsWithHysteresis(wrapWidthForColumns(2, 144) + 10, 2, 144)).toBe(2);
+    });
+
+    it("clamps the engine's wrap width into the held count's band", () => {
+        // Held at 2 while the pane is already wide enough for 3 plainly: ask at the band's top.
+        expect(wrapWidthWithinColumns(600, 2, 144)).toBe(wrapWidthForColumns(3, 144) - 1);
+        expect(columnsFor(wrapWidthWithinColumns(600, 2, 144), 144)).toBe(2);
+        // Held at 3 while the pane dipped below: ask at the band's bottom.
+        expect(wrapWidthWithinColumns(500, 3, 144)).toBe(wrapWidthForColumns(3, 144));
+        expect(columnsFor(wrapWidthWithinColumns(500, 3, 144), 144)).toBe(3);
+        // Inside the band the width passes through untouched.
+        expect(wrapWidthWithinColumns(500, 2, 144)).toBe(500);
     });
 
     it("lays one column inside a 168 px pane, margin included", async () => {

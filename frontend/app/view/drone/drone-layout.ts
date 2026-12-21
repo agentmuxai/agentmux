@@ -144,6 +144,47 @@ export function columnsFor(wrapWidth: number, tileWidth: number, gapX: number = 
     return Math.max(1, Math.floor((usable + gapX) / (tileWidth + gapX)));
 }
 
+/**
+ * How far past a column-count threshold the width must move before the count changes
+ * (live reflow, report §6): about a scrollbar's width, so a scrollbar appearing or
+ * disappearing at the threshold cannot flap the layout back and forth.
+ */
+export const WRAP_HYSTERESIS_PX = 20;
+
+/** The smallest wrap width that yields `cols` columns (the inverse of `columnsFor`). */
+export function wrapWidthForColumns(cols: number, tileWidth: number, gapX: number = DEFAULT_GAP_X): number {
+    return 2 * ENGINE_PAD - gapX + cols * (tileWidth + gapX);
+}
+
+/**
+ * The column count to lay out at: `columnsFor`, held at `current` until the width has
+ * moved `margin` past the threshold into the new count (`current` 0 means no count held yet).
+ */
+export function columnsWithHysteresis(
+    wrapWidth: number,
+    current: number,
+    tileWidth: number,
+    gapX: number = DEFAULT_GAP_X,
+    margin: number = WRAP_HYSTERESIS_PX,
+): number {
+    const target = columnsFor(wrapWidth, tileWidth, gapX);
+    if (current <= 0 || target === current) return target;
+    if (target > current) return wrapWidth >= wrapWidthForColumns(target, tileWidth, gapX) + margin ? target : current;
+    return wrapWidth < wrapWidthForColumns(current, tileWidth, gapX) - margin ? target : current;
+}
+
+/** The width to hand the engine so it wraps to `cols` columns: the actual width clamped into that count's band. */
+export function wrapWidthWithinColumns(
+    wrapWidth: number,
+    cols: number,
+    tileWidth: number,
+    gapX: number = DEFAULT_GAP_X,
+): number {
+    const lo = wrapWidthForColumns(cols, tileWidth, gapX);
+    const hi = wrapWidthForColumns(cols + 1, tileWidth, gapX) - 1;
+    return Math.min(hi, Math.max(lo, wrapWidth));
+}
+
 /** The aspect-ratio target that makes the engine wrap to about the wanted column count. */
 function aspectRatioFor(input: LayoutGraphInput, gapX: number, gapY: number): number {
     const { nodes, tile, wrapWidth } = input;

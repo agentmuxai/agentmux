@@ -247,3 +247,86 @@ describe("switching Auto to Manual", () => {
         ]);
     });
 });
+
+describe("the re-flow glide", () => {
+    /** Capture animation frames instead of running them: the test steps time itself. */
+    function fakeFrames() {
+        let now = 1000;
+        let pending: FrameRequestCallback | null = null;
+        vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+            pending = cb;
+            return 1;
+        });
+        vi.stubGlobal("cancelAnimationFrame", () => {
+            pending = null;
+        });
+        const spy = vi.spyOn(performance, "now").mockImplementation(() => now);
+        return {
+            step(ms: number) {
+                now += ms;
+                const cb = pending;
+                pending = null;
+                cb?.(now);
+            },
+            cleanup() {
+                spy.mockRestore();
+                vi.unstubAllGlobals();
+            },
+        };
+    }
+
+    it("glides the drawn positions from the old layout to the new one, then settles on the derived ones", async () => {
+        const frames = fakeFrames();
+        try {
+            model.requestAutoLayout(800, { width: 144, height: 76 });
+            await flush();
+            // The first layout has nothing to glide from: it snaps.
+            expect(model.animatedPositionsAtom()).toBeNull();
+            rpc.layout.mockImplementation(async (input: LayoutGraphInput) => rowLayout(input, 192));
+            model.requestAutoLayout(800, { width: 144, height: 76 });
+            await flush();
+            expect(model.derivedPositionsAtom()?.n1).toEqual({ x: 384, y: 0 });
+            expect(model.animatedPositionsAtom()).toEqual({ n0: { x: 0, y: 0 }, n1: { x: 192, y: 0 }, n2: { x: 384, y: 0 } });
+            frames.step(75);
+            // Half the time, ease-out cubic at 0.875: most of the way there.
+            expect(model.animatedPositionsAtom()?.n1.x).toBeCloseTo(192 + 192 * 0.875);
+            frames.step(75);
+            expect(model.animatedPositionsAtom()).toBeNull();
+            expect(model.derivedPositionsAtom()?.n1).toEqual({ x: 384, y: 0 });
+        } finally {
+            frames.cleanup();
+        }
+    });
+
+    it("cancelLayoutAnimation settles the tiles at their derived positions", async () => {
+        const frames = fakeFrames();
+        try {
+            model.requestAutoLayout(800, { width: 144, height: 76 });
+            await flush();
+            rpc.layout.mockImplementation(async (input: LayoutGraphInput) => rowLayout(input, 192));
+            model.requestAutoLayout(800, { width: 144, height: 76 });
+            await flush();
+            expect(model.animatedPositionsAtom()).not.toBeNull();
+            model.cancelLayoutAnimation();
+            expect(model.animatedPositionsAtom()).toBeNull();
+            expect(model.derivedPositionsAtom()?.n1).toEqual({ x: 384, y: 0 });
+        } finally {
+            frames.cleanup();
+        }
+    });
+
+    it("snaps instead of gliding when the person prefers reduced motion", async () => {
+        vi.stubGlobal("matchMedia", () => ({ matches: true }));
+        try {
+            model.requestAutoLayout(800, { width: 144, height: 76 });
+            await flush();
+            rpc.layout.mockImplementation(async (input: LayoutGraphInput) => rowLayout(input, 192));
+            model.requestAutoLayout(800, { width: 144, height: 76 });
+            await flush();
+            expect(model.animatedPositionsAtom()).toBeNull();
+            expect(model.derivedPositionsAtom()?.n1).toEqual({ x: 384, y: 0 });
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+});

@@ -19,27 +19,35 @@ const BOX = { minX: 12, minY: 12, maxX: 12 + 164 + 144, maxY: 12 + 5 * 96 + 76 }
 function mount(size0: { w: number; h: number }) {
     const [size, setSize] = createSignal(size0);
     const [view, setView] = createSignal({ x: 0, y: 0, zoom: 1 });
+    const [derived, setDerived] = createSignal<Record<string, { x: number; y: number }> | null>(POSITIONS);
+    const [selected, setSelected] = createSignal<string | null>(null);
+    const requests: number[] = [];
     let rect = { width: size0.w, height: size0.h };
     const m = {
         canvasSizeAtom: size,
         viewportAtom: view,
-        setViewport: setView,
+        // The real model's setViewport patches; mirror it so partial updates keep the zoom.
+        setViewport: (patch: { x?: number; y?: number; zoom?: number }) => setView((v) => ({ ...v, ...patch })),
         layoutModeAtom: () => "auto" as const,
         layoutOpeningAtom: () => 1,
-        derivedPositionsAtom: () => POSITIONS,
+        derivedPositionsAtom: derived,
+        animatedPositionsAtom: () => null,
+        selectedAtom: selected,
         draftAtom: () => ({ graph: { nodes: NODES, edges: [] } }),
-        requestAutoLayout: () => {},
+        requestAutoLayout: (wrapWidth: number) => {
+            requests.push(wrapWidth);
+        },
     };
     const s = { m, el: { getBoundingClientRect: () => rect } } as never;
     const dispose = createRoot((d) => {
         setupAutoLayoutEffects(s);
         return d;
     });
-    const resize = (w: number, h: number) => {
+    const resize = (w: number, h: number = size0.h) => {
         rect = { width: w, height: h };
         setSize({ w, h });
     };
-    return { view, resize, dispose };
+    return { view, resize, dispose, requests, setDerived, setSelected };
 }
 
 describe("canvas framing on a resize", () => {
@@ -60,6 +68,36 @@ describe("canvas framing on a resize", () => {
         resize(690, 890);
         await Promise.resolve();
         expect(view()).toEqual(before);
+        dispose();
+    });
+
+    it("holds the column count inside the hysteresis margin, then re-flows past it", async () => {
+        const { requests, resize, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        // 520px wraps to 2 columns. 3 columns plainly start at 552px, but the count holds
+        // until the width is a margin (20px) past the threshold.
+        expect(requests).toEqual([520]);
+        resize(560);
+        await Promise.resolve();
+        expect(requests).toEqual([520]);
+        resize(580);
+        await Promise.resolve();
+        expect(requests).toEqual([520, 580]);
+        dispose();
+    });
+
+    it("anchors the selected node at its screen position across a resize re-flow", async () => {
+        const { view, resize, setDerived, setSelected, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        const before = view();
+        setSelected("n5");
+        resize(580);
+        await Promise.resolve();
+        // The re-flowed layout moves n5 from (176, 204) to (168, 196): the viewport shifts
+        // by that move, so n5 stays where it was on screen.
+        setDerived({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        await Promise.resolve();
+        expect(view()).toEqual({ x: before.x + 8 * before.zoom, y: before.y + 8 * before.zoom, zoom: before.zoom });
         dispose();
     });
 });
