@@ -148,6 +148,7 @@ describe("layoutAtlas", () => {
                 { from: "m/a2", to: "m/a1", kind: "lead" },
                 { from: "m/a1", to: "m/a2", kind: "lead" },
             ],
+            alsoEdges: [],
         });
         expect(l.nodes.size).toBe(2);
     });

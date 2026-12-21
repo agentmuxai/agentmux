@@ -70,6 +70,39 @@ export function machineDetail(r: Pick<AtlasRegion, "badge" | "platform" | "stale
     return [channel, r.badge, r.platform, r.stale ? "stale" : "", r.note].filter(Boolean).join(" · ");
 }
 
+/** The key to the map's lines that need one: the long dash of "also reports to" (a seat's further leads). */
+export function AtlasLineKey(): JSX.Element {
+    return (
+        <ul class="atlas-legend atlas-legend--lines" data-testid="atlas-line-key" aria-label={t("atlas.legend.lines")}>
+            <li class="atlas-legend__host">
+                <svg class="atlas-legend__line" width="28" height="8" aria-hidden="true">
+                    <line class="atlas-edge atlas-edge--also" x1="1" y1="4" x2="27" y2="4" />
+                </svg>
+                <span class="atlas-legend__name">{t("atlas.legend.alsoReportsTo")}</span>
+            </li>
+        </ul>
+    );
+}
+
+/** The keys under the bar: the hosts' rings (with more than one host) and the long dash (while the map draws one). */
+export function AtlasKeys(props: {
+    ring: boolean;
+    styles: ReadonlyMap<string, HostStyle>;
+    regions: readonly AtlasRegion[];
+    alsoLines: boolean;
+}): JSX.Element {
+    return (
+        <>
+            <Show when={props.ring}>
+                <AtlasLegend styles={props.styles} regions={props.regions} />
+            </Show>
+            <Show when={props.alsoLines}>
+                <AtlasLineKey />
+            </Show>
+        </>
+    );
+}
+
 /** Each host's ring beside its name and what its machines say about themselves. Not drawn for one host. */
 export function AtlasLegend(props: { styles: ReadonlyMap<string, HostStyle>; regions: readonly AtlasRegion[] }): JSX.Element {
     const details = (host: HostStyle) =>
