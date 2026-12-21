@@ -368,6 +368,9 @@ export function fitScale(layout: { width: number; height: number }, pane: PaneSh
 /** Two pictures whose cards fill their box within this share of each other count as equally full. */
 const DENSE_EPS = 0.01;
 
+/** A crossing-free picture fitting at this share of a crossing picture's scale still wins over it. */
+const CROSSING_FREE_SHARE = 0.85;
+
 const rowsOf = (l: AtlasLayout): number => new Set(l.regions.map((r) => r.y)).size;
 
 /**
@@ -394,12 +397,13 @@ function inversionsOf(layout: AtlasLayout, edges: readonly AtlasEdge[]): number 
 }
 
 /**
- * The candidate that fits `pane` best, in tiers: the largest scale (no larger than a fit enlarges to,
- * and no smaller than a card reads at, where the overflow is then what counts); then no inverted line
- * over an inverted one and fewer lines through cards over more; then the least empty room inside the
- * picture (cards over its bounding box: a taller, narrower grid under wide trees has the same scale
- * and covers more of the pane, but half of its box is empty), then the most of the pane covered, then
- * the fewest rows.
+ * The candidate that fits `pane` best, in tiers: a picture whose lines cross no card, fitting at a
+ * readable scale within a close share of the largest scale, over a merely larger crossing one; then
+ * the largest scale (no larger than a fit enlarges to, and no smaller than a card reads at, where the
+ * overflow is then what counts); then no inverted line over an inverted one and fewer lines through
+ * cards over more; then the least empty room inside the picture (cards over its bounding box: a
+ * taller, narrower grid under wide trees has the same scale and covers more of the pane, but half of
+ * its box is empty), then the most of the pane covered, then the fewest rows.
  */
 export function pickBest(candidates: readonly AtlasLayout[], pane: PaneShape, scoring: PickScore = {}): AtlasLayout {
     const edges = scoring.edges ?? [];
@@ -424,19 +428,28 @@ export function pickBest(candidates: readonly AtlasLayout[], pane: PaneShape, sc
     let bs = score(best);
     for (const c of candidates.slice(1)) {
         const s = score(c);
+        // A crossing-free picture fitting readably at a close share of the scale is not passed over
+        // for a barely larger crossing one; a far larger fit still wins on scale below.
+        const cleanClose = (a: ReturnType<typeof score>, b: ReturnType<typeof score>) =>
+            a.crossings === 0 && b.crossings > 0 && a.raw >= MIN_READABLE_K && a.k >= b.k * CROSSING_FREE_SHARE;
         // Under the floor every candidate shows at the floor, and the one that overflows least is the best.
-        const better =
-            s.k > bs.k + 1e-6 ||
-            (Math.abs(s.k - bs.k) <= 1e-6 && s.k <= MIN_READABLE_K + 1e-6 && s.raw > bs.raw + 1e-6) ||
-            (Math.abs(s.k - bs.k) <= 1e-6 &&
-                Math.abs(s.raw - bs.raw) <= 1e-6 &&
-                (s.inversions < bs.inversions ||
-                    (s.inversions === bs.inversions &&
-                        (s.crossings < bs.crossings ||
-                            (s.crossings === bs.crossings &&
-                                (s.dense > bs.dense + DENSE_EPS ||
-                                    (Math.abs(s.dense - bs.dense) <= DENSE_EPS &&
-                                        (s.cover > bs.cover + 1 || (Math.abs(s.cover - bs.cover) <= 1 && s.rows < bs.rows)))))))));
+        let better = cleanClose(s, bs);
+        if (!better && !cleanClose(bs, s)) {
+            const sameScale = Math.abs(s.k - bs.k) <= 1e-6;
+            if (s.k > bs.k + 1e-6) {
+                better = true;
+            } else if (sameScale && s.k <= MIN_READABLE_K + 1e-6 && s.raw > bs.raw + 1e-6) {
+                better = true;
+            } else if (sameScale && Math.abs(s.raw - bs.raw) <= 1e-6) {
+                if (s.inversions !== bs.inversions) better = s.inversions < bs.inversions;
+                else if (s.crossings !== bs.crossings) better = s.crossings < bs.crossings;
+                else if (s.dense > bs.dense + DENSE_EPS) better = true;
+                else if (Math.abs(s.dense - bs.dense) <= DENSE_EPS) {
+                    if (s.cover > bs.cover + 1) better = true;
+                    else if (Math.abs(s.cover - bs.cover) <= 1) better = s.rows < bs.rows;
+                }
+            }
+        }
         if (better) {
             best = c;
             bs = s;
@@ -565,10 +578,12 @@ export function layoutBySeatStacked(
 }
 
 /**
- * One tree as a block, its root centred over its reports: each report heads its own block, and the
- * blocks stand in rows of `reportCols`, so a lead's widest layer wraps into rows even when some of
- * its reports have reports of their own (the synchronous region layout wraps only leaf reports).
- * A report standing in a later row is wrapped, as in `layoutRegion`.
+ * One tree as a block: each report heads its own block, and the blocks stand in rows of
+ * `reportCols` in aligned columns, so a lead's widest layer wraps into rows even when some of its
+ * reports have reports of their own (the synchronous region layout wraps only leaf reports). The
+ * columns are as wide as their widest block and each report stands at its block's left edge, so a
+ * wrapped report's line, which runs down the gap left of its card, passes no card above it. The
+ * block's root stands over its columns' middle; a nested block's root is its left edge.
  */
 function treeBlock(
     root: string,
@@ -576,39 +591,33 @@ function treeBlock(
     reportCols: number,
     gaps: Gaps,
     heights: NodeHeights,
-    seen: Set<string>
+    seen: Set<string>,
+    rootAtLeft: boolean
 ): RegionLayout {
     seen.add(root);
     const heightOf = (k: string) => heights.get(k) ?? NODE_H;
     const kids = (children.get(root) ?? []).filter((c) => !seen.has(c));
     if (kids.length === 0) return { nodes: new Map([[root, placed(0, 0, heightOf(root))]]), w: NODE_W, h: heightOf(root), wrapped: new Map() };
-    const blocks = kids.map((c) => treeBlock(c, children, reportCols, gaps, heights, seen));
+    const blocks = kids.map((c) => treeBlock(c, children, reportCols, gaps, heights, seen, true));
     const perRow = kids.length > reportCols ? reportCols : kids.length;
-    const rows: { blocks: RegionLayout[]; w: number; h: number }[] = [];
-    for (let i = 0; i < blocks.length; i += perRow) {
-        const rowBlocks = blocks.slice(i, i + perRow);
-        rows.push({
-            blocks: rowBlocks,
-            w: rowBlocks.reduce((sum, b) => sum + b.w, 0) + gaps.x * (rowBlocks.length - 1),
-            h: Math.max(...rowBlocks.map((b) => b.h)),
-        });
-    }
-    const w = Math.max(NODE_W, ...rows.map((r) => r.w));
+    const colW = Array.from({ length: perRow }, (_, j) => Math.max(...blocks.filter((_, i) => i % perRow === j).map((b) => b.w)));
+    const colX: number[] = [];
+    colW.forEach((wCol, j) => colX.push(j === 0 ? 0 : colX[j - 1] + colW[j - 1] + gaps.x));
+    const w = Math.max(NODE_W, colX[perRow - 1] + colW[perRow - 1]);
     const nodes = new Map<string, Placed>();
     const wrapped = new Map<string, string>();
-    nodes.set(root, placed((w - NODE_W) / 2, 0, heightOf(root)));
+    nodes.set(root, placed(rootAtLeft ? 0 : (w - NODE_W) / 2, 0, heightOf(root)));
     let y = heightOf(root) + gaps.level;
-    rows.forEach((row, rowIdx) => {
-        let x = (w - row.w) / 2;
-        row.blocks.forEach((block, j) => {
-            const kid = kids[rowIdx * perRow + j];
-            if (rowIdx > 0) wrapped.set(kid, root);
-            for (const [key, p] of block.nodes) nodes.set(key, placed(p.x + x, p.y + y, heightOf(key)));
+    for (let start = 0; start < blocks.length; start += perRow) {
+        const rowBlocks = blocks.slice(start, start + perRow);
+        const rowIdx = start / perRow;
+        rowBlocks.forEach((block, j) => {
+            if (rowIdx > 0) wrapped.set(kids[start + j], root);
+            for (const [key, p] of block.nodes) nodes.set(key, placed(p.x + colX[j], p.y + y, heightOf(key)));
             for (const [report, lead] of block.wrapped) wrapped.set(report, lead);
-            x += block.w + gaps.x;
         });
-        y += row.h + gaps.level;
-    });
+        y += Math.max(...rowBlocks.map((b) => b.h)) + gaps.level;
+    }
     return { nodes, w, h: y - gaps.level, wrapped };
 }
 
@@ -630,7 +639,7 @@ function stackedWithCols(
     let y = 0;
     let w = 0;
     for (const root of roots) {
-        const inner = treeBlock(root, children, reportCols, gaps, heights, new Set());
+        const inner = treeBlock(root, children, reportCols, gaps, heights, new Set(), false);
         for (const [key, p] of inner.nodes) nodes.set(key, { ...p, x: gaps.pad + p.x, y: gaps.pad + y + p.y });
         for (const [report, lead] of inner.wrapped) wrapped.set(report, lead);
         w = Math.max(w, inner.w);

@@ -175,6 +175,16 @@ describe("pickAtlasCandidate", () => {
         expect(countLineCrossings(lineGraph, small)).toBe(1);
         expect(pickAtlasCandidate([clean, small], pane, lineGraph)).toBe(small);
     });
+
+    it("does not pass over a crossing-free readable fit for a barely larger crossing one", () => {
+        const cleanClose = laidOut({ lead: { x: 0, y: 0 }, blocker: { x: 0, y: 100 }, report: { x: 400, y: 200 } }, 1400, 300);
+        const crossingBigger = laidOut({ lead: { x: 0, y: 0 }, blocker: { x: 0, y: 100 }, report: { x: 0, y: 200 } }, 1250, 300);
+        expect(countLineCrossings(lineGraph, cleanClose)).toBe(0);
+        expect(countLineCrossings(lineGraph, crossingBigger)).toBe(1);
+        expect(fitScale(crossingBigger, pane)).toBeGreaterThan(fitScale(cleanClose, pane));
+        expect(pickAtlasCandidate([crossingBigger, cleanClose], pane, lineGraph)).toBe(cleanClose);
+        expect(pickAtlasCandidate([cleanClose, crossingBigger], pane, lineGraph)).toBe(cleanClose);
+    });
 });
 
 describe("layoutBySeatStacked", () => {
@@ -251,6 +261,7 @@ describe("layoutBySeatStacked", () => {
         expect(fitScale(laid, tall)).toBeGreaterThan(0.6);
         expect(laid.width * fitScale(laid, tall)).toBeLessThanOrEqual(tall.w);
         expect(fitScale(laid, tall)).toBeGreaterThan(fitScale(layoutBySeat(graph, tall), tall));
+        expect(countLineCrossings(graph, laid)).toBe(0);
     });
 
     it("never cuts a single wide tree off on the right in a tall pane: its reports wrap into rows", () => {
@@ -263,6 +274,7 @@ describe("layoutBySeatStacked", () => {
         expect(laid.nodes.size).toBe(15);
         expect(fitScale(laid, tall)).toBeGreaterThan(0.6);
         expect(laid.width * fitScale(laid, tall)).toBeLessThanOrEqual(tall.w);
+        expect(countLineCrossings(graph, laid)).toBe(0);
     });
 
     it("is empty for an empty graph", () => {
