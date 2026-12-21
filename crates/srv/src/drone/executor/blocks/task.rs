@@ -180,10 +180,12 @@ fn file_or_repeat(state: &crate::server::AppState, spec: &TaskSpec, drone_id: &s
     let board_id = if spec.board.is_empty() {
         String::new()
     } else {
-        store
-            .work_board_resolve(Some(&spec.board), agentmux_common::time::now_ms())
-            .map_err(|e| format!("task block: board \"{}\": {e}", spec.board))?
-            .id
+        let board = store.work_board_resolve(Some(&spec.board), agentmux_common::time::now_ms()).map_err(|e| format!("task block: {e}"))?;
+        // The same rule as filing by hand: an archived board takes no new tasks.
+        if board.archived {
+            return Err(format!("task block: the board \"{}\" is archived and takes no new tasks", spec.board));
+        }
+        board.id
     };
     let (work_id, num) =
         crate::server::job_actions::file_task_by(&store, FILED_BY, &owner_tag(drone_id), TASK_KIND, &spec.title, &text, target, "Filed by a drone.", &board_id)
