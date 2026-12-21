@@ -56,6 +56,37 @@ describe("toolbar tab order", () => {
         root.remove();
     });
 
+    it("reorders around a focused address field, so a completion and the caret survive", () => {
+        const { root, address } = grid();
+        const input = document.createElement("input");
+        address.appendChild(input);
+        input.value = "typed.example";
+        input.focus();
+        input.setSelectionRange(5, 9);
+        let blurred = 0;
+        let focused = 0;
+        // What the address bar's own blur and focus do: drop a showing completion, then select everything.
+        input.addEventListener("blur", () => {
+            blurred += 1;
+            input.value = "https://page.example/";
+        });
+        input.addEventListener("focus", () => {
+            focused += 1;
+            input.select();
+        });
+
+        placeToolbarChildren(root, true);
+        placeToolbarChildren(root, false);
+        expect(names(root)[0]).toBe("browser-nav-group--nav");
+        expect(blurred).toBe(0);
+        expect(focused).toBe(0);
+        expect(document.activeElement).toBe(input);
+        expect(input.value).toBe("typed.example");
+        expect(input.selectionStart).toBe(5);
+        expect(input.selectionEnd).toBe(9);
+        root.remove();
+    });
+
     it("follows the bar's width, and waits while the bar has no width yet", () => {
         const { root } = grid();
         const bar = document.createElement("div");

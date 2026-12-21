@@ -99,10 +99,10 @@ $browser-nav-stack-below: 388px;
 // then a line, then the control buttons (navigation on the left, Profile and
 // its neighbours on the right). Bookmarks belongs to the address bar, so it
 // stays on that row. The child order is moved to match while wrapped
-// (browser-nav-order.ts), so Tab starts at the address field. The property
-// inside this query does the same where the engine follows the rows. A wide
-// pane keeps the source order. The nodes are not recreated, so a focused
-// field stays focused.
+// (browser-nav-order.ts), so Tab starts at the address field. The child that
+// holds focus is not moved, so a resize keeps the caret, the IME and the
+// suggestions. The property inside this query does the same where the engine
+// follows the rows. A wide pane keeps the source order.
 // There is no Go button: Enter submits.
 @container browser-nav (max-width: #{$browser-nav-stack-below - 0.02px}) {
     .browser-nav-bar-grid {

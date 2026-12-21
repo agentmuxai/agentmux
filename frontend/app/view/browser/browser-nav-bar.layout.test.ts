@@ -48,12 +48,30 @@ const reorderSource = `(() => {
   for (const bar of document.querySelectorAll(".browser-nav-bar")) {
     const grid = bar.querySelector(".browser-nav-bar-grid");
     const stacked = bar.clientWidth > 0 && bar.clientWidth < below;
-    const nodes = (stacked ? order.stacked : order.wide).map((sel) => grid.querySelector(":scope > " + sel));
-    if (nodes.some((node) => !node)) continue;
-    const active = document.activeElement;
-    for (const node of nodes) grid.appendChild(node);
-    if (active instanceof HTMLElement && grid.contains(active) && document.activeElement !== active) active.focus();
+    place(grid, stacked ? order.stacked : order.wide);
   }
+  function place(grid, sels) {
+    const nodes = sels.map((sel) => grid.querySelector(":scope > " + sel));
+    if (nodes.some((node) => !node)) return;
+    if (nodes.every((node, index) => grid.children[index] === node)) return;
+    const active = document.activeElement;
+    const anchor = nodes.find((node) => node === active || node.contains(active));
+    if (!anchor) {
+      for (const node of nodes) grid.appendChild(node);
+      return;
+    }
+    const at = nodes.indexOf(anchor);
+    for (const node of nodes.slice(0, at)) grid.insertBefore(node, anchor);
+    let after = anchor.nextSibling;
+    for (const node of nodes.slice(at + 1)) {
+      if (node === after) { after = node.nextSibling; continue; }
+      grid.insertBefore(node, after);
+    }
+  }
+  const narrowGrid = document.querySelector("#narrow .browser-nav-bar-grid");
+  const input = document.getElementById("narrow-address");
+  place(narrowGrid, order.wide);
+  place(narrowGrid, order.stacked);
 })()`;
 
 const bar = (name: string, width: number, zoom: number) =>
@@ -80,7 +98,7 @@ type Row = {
 };
 
 let rows: Record<"narrow" | "wide" | "mid" | "zoomed", Row>;
-let focusKept = false;
+let typing: { blurred: string; focused: string; value: string; start: number; end: number; active: string };
 
 beforeAll(async () => {
     if (!BROWSER) return;
@@ -99,9 +117,30 @@ beforeAll(async () => {
         const { send, close } = await connectPage(await handle.port);
         try {
             await waitForDrawnPage(send);
-            await evaluate(send, `document.getElementById("narrow-address").focus()`);
+            await evaluate(
+                send,
+                `(() => {
+                  const input = document.getElementById("narrow-address");
+                  input.value = "typed.example";
+                  input.focus();
+                  input.setSelectionRange(5, 9);
+                  input.dataset.blurred = "0";
+                  input.dataset.focused = "0";
+                  input.addEventListener("blur", () => {
+                    input.dataset.blurred = String(Number(input.dataset.blurred) + 1);
+                    input.value = "https://page.example/";
+                  });
+                  input.addEventListener("focus", () => {
+                    input.dataset.focused = String(Number(input.dataset.focused) + 1);
+                    input.select();
+                  });
+                })()`
+            );
             await evaluate(send, reorderSource);
-            focusKept = await evaluate<boolean>(send, `document.activeElement.id === "narrow-address"`);
+            typing = await evaluate(send, `(() => {
+              const input = document.getElementById("narrow-address");
+              return { blurred: input.dataset.blurred, focused: input.dataset.focused, value: input.value, start: input.selectionStart, end: input.selectionEnd, active: document.activeElement.id };
+            })()`);
             const pressTab = async () => {
                 const ev = { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9, modifiers: 0 };
                 await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...ev });
@@ -167,7 +206,7 @@ describe("the browser toolbar when it wraps", () => {
         expect(rows.narrow.controlsPast).toBe(false);
         expect(rows.narrow.addressShare).toBeGreaterThan(0.5);
         expect(rows.narrow.tabs).toEqual(["narrow-address", "narrow-bookmarks", "narrow-back", "narrow-profile"]);
-        expect(focusKept).toBe(true);
+        expect(typing).toEqual({ blurred: "0", focused: "0", value: "typed.example", start: 5, end: 9, active: "narrow-address" });
     });
 
     it("keeps a wide pane on one row, with the DOM's tab order", () => {

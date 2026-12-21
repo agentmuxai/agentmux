@@ -22,7 +22,8 @@ export function toolbarSlotOrder(stacked: boolean): readonly Slot[] {
         : ["nav", "bookmarks", "break", "address", "profile"];
 }
 
-/** Move the grid's own children into tab order. The same nodes are kept, so a focused address field stays focused.
+/** Move the grid's own children into tab order. The child that holds focus stays put: moving it would blur the
+ *  address field, drop an IME composition, close suggestions and select the whole value on the way back.
  *  False when the row has not been built yet. */
 export function placeToolbarChildren(grid: HTMLElement, stacked: boolean): boolean {
     const order = toolbarSlotOrder(stacked).map((slot) => grid.querySelector(`:scope > ${SLOTS[slot]}`));
@@ -30,9 +31,21 @@ export function placeToolbarChildren(grid: HTMLElement, stacked: boolean): boole
     const nodes = order as HTMLElement[];
     if (nodes.every((node, index) => grid.children[index] === node)) return true;
     const active = document.activeElement;
-    for (const node of nodes) grid.appendChild(node);
-    // Moving a node can blur it. Put the focus back on the same control.
-    if (active instanceof HTMLElement && grid.contains(active) && document.activeElement !== active) active.focus();
+    const anchor = active instanceof Node ? nodes.find((node) => node === active || node.contains(active)) : undefined;
+    if (!anchor) {
+        for (const node of nodes) grid.appendChild(node);
+        return true;
+    }
+    const at = nodes.indexOf(anchor);
+    for (const node of nodes.slice(0, at)) grid.insertBefore(node, anchor);
+    let after: ChildNode | null = anchor.nextSibling;
+    for (const node of nodes.slice(at + 1)) {
+        if (node === after) {
+            after = node.nextSibling;
+            continue;
+        }
+        grid.insertBefore(node, after);
+    }
     return true;
 }
 

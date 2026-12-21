@@ -73,9 +73,9 @@ export function BrowserNavBar(props: BrowserNavBarProps): JSX.Element {
                 {/* One row in a wide pane. In a thin one the address bar, with Bookmarks
                     at its right, is the first row and the control buttons are the row
                     below. The grid areas do the visual move (browser-view.scss). The
-                    child order is moved to match, without recreating the nodes, so Tab
-                    starts at the address field while wrapped and a focused field stays
-                    focused. Bookmarks is its own cell, just left of Profile at the right
+                    child order is moved to match, except the child that holds focus, so
+                    Tab starts at the address field while wrapped and a resize keeps the
+                    caret, the IME and the suggestions. Bookmarks is its own cell, just left of Profile at the right
                     end of a wide bar.
                     SPEC_BROWSER_PANE_NAV_BAR_RESPONSIVE_AND_CHROME_ZOOM_2026_10_14.md §3,
                     SPEC_BROWSER_PANE_THIN_BAR_AND_MENUS_IN_PANE_2026_10_18.md §3-§4. */}
