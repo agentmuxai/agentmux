@@ -302,14 +302,18 @@ impl Env for Live<'_> {
     }
 }
 
-/// Record one: the sender is the drone, and a run srv started sent this id to this agent (its record of the send, made when the run sent
+/// Record one: the sender is the drone, and a run srv started sent this id, with these words, to this agent (its record of the send, made when the run sent
 /// it: a copy that comes back without its marks, as a held message replayed, is still that run's).
 fn drone_run_sent_it(store: &Store, row: &WaitingRow, defs: &[crate::backend::storage::agents::AgentDefinition]) -> bool {
     if !row.sender.eq_ignore_ascii_case(DRONE_SENDER) {
         return false;
     }
     let Some(target) = defs.iter().find(|d| d.id.eq_ignore_ascii_case(&row.target)) else { return false };
-    [&target.id, &target.slug, &target.name].iter().any(|name| store.jekt_drone_sent_get(&row.msg_id, name).ok().flatten().is_some())
+    // The id alone ties nothing: ids are not secret. The run must have sent these words.
+    !row.digest.is_empty()
+        && [&target.id, &target.slug, &target.name]
+            .iter()
+            .any(|name| store.jekt_drone_sent_get(&row.msg_id, name).ok().flatten().is_some_and(|(_, _, sent)| sent == row.digest))
 }
 
 /// Record two: the copy came over the LAN with an install envelope that held, from the install that vouched for the key the sender's name
@@ -334,6 +338,7 @@ pub struct Arrival {
     pub action: String,
     pub asks_credential: bool,
     pub origin: String,
+    pub digest: String,
 }
 
 /// A message that needs the person was delivered to the pane `arrival.block_id`. The record and the note happen on their own thread:
@@ -358,6 +363,7 @@ pub fn arrived(arrival: Arrival) {
             action: &arrival.action,
             asks_credential: arrival.asks_credential,
             origin: &arrival.origin,
+            digest: &arrival.digest,
         };
         record(&store, &Live(&store), &new, &name, now);
     });
@@ -375,10 +381,14 @@ pub fn arrived_for(req: &crate::backend::reactive::types::InjectionRequest, sani
         msg_id: msg_id.to_string(),
         action: own.or(received).unwrap_or_default(),
         asks_credential: crate::backend::reactive::sanitize::asks_for_what_the_person_keeps(sanitized),
+        // The install an envelope proved, and the words it covered: `/inject` reads and checks the body against the signed hash before the
+        // origin is set, and `/inject-files` checks its first part (the whole request, with its words) against it before it sets the origin
+        // (`lan_gate::layer::check_head`). Where no envelope held there is no origin.
         origin: match &req.lan_origin {
             LanOrigin::Install(id) => id.clone(),
             _ => String::new(),
         },
+        digest: crate::backend::storage::jekt_drone_sent::words_digest(&req.message),
     });
 }
 

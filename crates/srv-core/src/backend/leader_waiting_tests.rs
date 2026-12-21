@@ -64,6 +64,7 @@ fn stored_row(msg: &str, sender: &str) -> WaitingRow {
         action: String::new(),
         asks_credential: false,
         origin: String::new(),
+        digest: String::new(),
     }
 }
 
@@ -74,7 +75,7 @@ fn with_beeb(s: &Store) {
 }
 
 fn waiting<'a>(msg: &'a str, sender: &'a str) -> NewWaiting<'a> {
-    NewWaiting { target: "uid-beeb", msg_id: msg, sender, trust: "self-declared", lead: "", block_id: "block-beeb", action: "", asks_credential: false, origin: "" }
+    NewWaiting { target: "uid-beeb", msg_id: msg, sender, trust: "self-declared", lead: "", block_id: "block-beeb", action: "", asks_credential: false, origin: "", digest: "" }
 }
 
 fn arrive(s: &Store, env: &Fake, new: &NewWaiting<'_>) {
@@ -162,8 +163,8 @@ fn a_name_that_matches_an_agent_running_here_is_no_record_and_a_confirm_is_refus
     let mut beeb = crate::backend::storage::agents::test_agent_def("uid-beeb", "Beeb", "claude", "host", 2, "");
     beeb.slug = "beeb".into();
     s.agent_def_insert(&mut beeb).unwrap();
-    s.jekt_drone_sent_add("m-1", "beeb", "sweep", "run-1", NOW).unwrap();
-    let row = |sender: &str| WaitingRow { origin: "area54~1".into(), ..stored_row("m-1", sender) };
+    s.jekt_drone_sent_add("m-1", "beeb", "sweep", "run-1", "d-1", NOW).unwrap();
+    let row = |sender: &str| WaitingRow { origin: "area54~1".into(), digest: "d-1".into(), ..stored_row("m-1", sender) };
     let live = Live(&s);
     assert!(live.sender_tie(&row("drone")).is_none(), "an agent here is always proven: a message naming one that is not is a forgery signal");
     assert!(live.sender_tie(&row("Drone")).is_none());
@@ -175,13 +176,17 @@ fn a_run_srv_started_that_sent_this_id_to_this_agent_ties_the_drone_to_its_messa
     let s = store();
     with_beeb(&s);
     let live = Live(&s);
-    let tied = |sender: &str, msg: &str, target: &str| live.sender_tie(&WaitingRow { target: target.into(), ..stored_row(msg, sender) }).is_some();
-    assert!(!tied("drone", "m-1", "uid-beeb"), "no run sent it: nothing ties it");
-    s.jekt_drone_sent_add("m-1", "Beeb", "sweep", "run-1", NOW).unwrap();
-    assert!(tied("drone", "m-1", "uid-beeb"), "the run sent this id to this agent");
-    assert!(!tied("drone", "m-2", "uid-beeb"), "another message id is not covered");
-    assert!(!tied("drone", "m-1", "uid-other"), "another agent's copy is not covered");
-    assert!(!tied("someone", "m-1", "uid-beeb"), "the record is of the drone's sends: another name is not tied by it");
+    let tied = |sender: &str, msg: &str, target: &str, digest: &str| {
+        live.sender_tie(&WaitingRow { target: target.into(), digest: digest.into(), ..stored_row(msg, sender) }).is_some()
+    };
+    assert!(!tied("drone", "m-1", "uid-beeb", "d-1"), "no run sent it: nothing ties it");
+    s.jekt_drone_sent_add("m-1", "Beeb", "sweep", "run-1", "d-1", NOW).unwrap();
+    assert!(tied("drone", "m-1", "uid-beeb", "d-1"), "the run sent this id, with these words, to this agent");
+    assert!(!tied("drone", "m-1", "uid-beeb", "d-2"), "the same id with other words is not what the run sent");
+    assert!(!tied("drone", "m-1", "uid-beeb", ""), "no digest of the delivered words: nothing to compare");
+    assert!(!tied("drone", "m-2", "uid-beeb", "d-1"), "another message id is not covered");
+    assert!(!tied("drone", "m-1", "uid-other", "d-1"), "another agent's copy is not covered");
+    assert!(!tied("someone", "m-1", "uid-beeb", "d-1"), "the record is of the drone's sends: another name is not tied by it");
 }
 
 #[test]

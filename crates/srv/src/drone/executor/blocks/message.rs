@@ -43,7 +43,7 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
         (run.owner, run.editor) = authors(&*state.id_store, &scope.drone_id);
     }
     // srv's own record that this run sent this id: what ties a copy of it that comes back unproven to its sender (a lead's confirm).
-    if let Err(e) = state.mstore.jekt_drone_sent_add(&id, &to, &scope.drone_id, &scope.run_id, agentmux_common::time::now_secs() as i64) {
+    if let Err(e) = state.mstore.jekt_drone_sent_add(&id, &to, &scope.drone_id, &scope.run_id, &crate::backend::storage::jekt_drone_sent::words_digest(&req.message), agentmux_common::time::now_secs() as i64) {
         tracing::warn!(error = %e, "drone message: could not record the send");
     }
     // Unattributed: no agent sent it, the drone did (the request's source is "drone").
