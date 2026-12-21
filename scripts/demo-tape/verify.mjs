@@ -21,7 +21,8 @@ const ALLOWED_SUFFIX = /\.(example|test)$/i;
 const ALLOWED_EMAIL_DOMAIN = /^(acme\.example|example\.(invalid|test))$/i;
 const SECRET_SHAPE = /AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]+PRIVATE KEY-----/;
 // `/home/web_user` is Emscripten's virtual filesystem home in third-party fallback code, not a real user.
-const MACHINE_PATH = /C:\\+Users|\/home\/(?!web_user\b)[a-z0-9_-]+|\/Users\/[A-Za-z0-9_-]+/i;
+// Case-sensitive on purpose: a URL path such as `/Home/...` in the upstream Chromium credits is not a user folder.
+const MACHINE_PATH = /[A-Za-z]:\\+Users|\/home\/(?!web_user\b)[a-z0-9_-]+|\/Users\/[A-Za-z0-9_-]+/;
 const PRODUCT_PATH = /\.agentmux|AGENTMUX_/i;
 const REAL_EMAIL = /[\w.+-]+@([\w-]+(?:\.[\w-]+)*\.[a-z]{2,})/gi;
 const URL_IN_TEXT = /https?:\/\/([a-z0-9.-]+)/gi;

@@ -131,6 +131,7 @@ const CONTROLS: Record<string, string> = {
     "app/view/audit/conversations/history-sessions.ts": READ,
     "app/view/audit/storage/history-storage.tsx": OWN_VIEW,
     "app/view/factory/factory-offer-state.ts": "sends a factory brief into the open agent pane; no prompt",
+    "demo-host/tour.ts": "the fixed demo tour moves one seeded card on the in-memory demo copy; no person prompt",
     "app/view/drone/drone-model.ts": OWN_VIEW,
     "app/view/drone/drone-runs-model.ts": OWN_VIEW,
     "app/view/kanban/kanban-model.ts": OWN_VIEW,
@@ -241,6 +242,7 @@ const RELAYED_PROMPTS: Record<string, string[]> = {
 
 const RELAYED_CONTROLS: Record<string, string> = {
     "app/store/rpc-util.ts": "proves the window's own connection; no prompt",
+    "demo-host/demo-host-module.ts": "the demo host replaces the update approval relay with a local demo notice; nothing is approved",
     "app/view/accounts/google-services.ts": OWN_VIEW,
     "app/view/agent/components/DesktopDrivingBar.tsx": "ends the agent's own desktop grants",
     "app/view/settings/sections/widgets-section-parts.tsx": SETTING,
