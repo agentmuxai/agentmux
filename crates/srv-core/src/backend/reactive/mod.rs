@@ -20,6 +20,7 @@ pub mod handler;
 mod handler_lock;
 pub mod held_notes;
 pub mod held_request;
+pub mod leader_confirm;
 pub mod progress_watcher;
 pub mod poller;
 pub mod rate_limiter;
