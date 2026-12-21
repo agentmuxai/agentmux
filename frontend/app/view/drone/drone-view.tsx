@@ -333,6 +333,7 @@ function onNodePointerDown(s: CanvasState, e: PointerEvent, n: FlowNode) {
     const t = e.target as HTMLElement;
     if (t.closest(".nodrag") || t.closest(".drone-node-close")) return;
     e.stopPropagation(); // don't let the canvas start a pan
+    m.cancelLayoutAnimation();
     m.setSelected(n.id);
     m.setSelectedEdge(null);
     // In Auto the positions are derived, not the person's to drag: selecting still works

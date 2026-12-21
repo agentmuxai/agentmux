@@ -86,8 +86,12 @@ export const TILE_W = 144;
 /** The tile height layout assumes (a node's resting height; its editor is an overlay, never part of the tile). */
 export const TILE_H = 76;
 
-/** The position a node is drawn at in the current layout mode: derived in Auto, stored in Manual. */
+/** The position a node is drawn at in the current layout mode: derived in Auto, stored in Manual; mid-glide, the animated one. */
 export function displayPos(m: DroneViewModel, n: FlowNode): { x: number; y: number } {
+    if (m.layoutModeAtom() === "auto") {
+        const animated = m.animatedPositionsAtom()?.[n.id];
+        if (animated) return animated;
+    }
     return displayedPosition(m.layoutModeAtom(), m.derivedPositionsAtom(), n);
 }
 

@@ -28,6 +28,7 @@ import {
     type BlockRunStatus,
 } from "@/app/store/drone-run-state-store";
 import { t } from "@/app/i18n/i18n";
+import { scaledMs, shouldReduceMotion } from "@/app/motion/motion";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import type { DroneCardInfo } from "@/types/rpc/DroneCardInfo";
@@ -66,6 +67,23 @@ export type DroneLayoutMode = "auto" | "manual";
  */
 export function defaultLayoutMode(nodes: readonly { position: LayoutPoint }[]): DroneLayoutMode {
     return nodes.every((n) => n.position.x === 0 && n.position.y === 0) ? "auto" : "manual";
+}
+
+/** How long a re-flow glides tiles to their new positions (live reflow, report §6: about 150 ms). */
+export const LAYOUT_ANIM_MS = 150;
+
+/** Every position in `to` moved from `from` by fraction `t` (ids `from` lacks snap straight to `to`). */
+export function interpolatePositions(
+    from: Record<string, LayoutPoint>,
+    to: Record<string, LayoutPoint>,
+    t: number,
+): Record<string, LayoutPoint> {
+    const out: Record<string, LayoutPoint> = {};
+    for (const [id, p] of Object.entries(to)) {
+        const f = from[id];
+        out[id] = f ? { x: f.x + (p.x - f.x) * t, y: f.y + (p.y - f.y) * t } : p;
+    }
+    return out;
 }
 
 /** The position a node is drawn at: its derived one in Auto (when the engine has answered for it), else the stored one. */
@@ -206,6 +224,16 @@ export class DroneViewModel {
     layoutModeAtom: Accessor<DroneLayoutMode> = this._layoutMode[0];
     private _derivedPositions = createSignal<Record<string, LayoutPoint> | null>(null);
     derivedPositionsAtom: Accessor<Record<string, LayoutPoint> | null> = this._derivedPositions[0];
+    // While a re-flow glides, the positions actually drawn: they move from the previous layout
+    // to the derived one over LAYOUT_ANIM_MS, so tiles (and the edges attached to them, which
+    // read the same positions) travel together. Null when settled; displayPos prefers them.
+    private _animatedPositions = createSignal<Record<string, LayoutPoint> | null>(null);
+    animatedPositionsAtom: Accessor<Record<string, LayoutPoint> | null> = this._animatedPositions[0];
+    private animRaf: number | null = null;
+    private animFrom: Record<string, LayoutPoint> | null = null;
+    private animTo: Record<string, LayoutPoint> | null = null;
+    private animStart = 0;
+    private animDuration = LAYOUT_ANIM_MS;
     // Bumped whenever a graph opens and its derived positions are cleared. Two position-less
     // graphs can share node/edge ids and topology (the same template, or one drone opened
     // again), so the canvas's layout cache key and fit-once key fold this in to treat a new
@@ -240,6 +268,7 @@ export class DroneViewModel {
             // positions back while Manual (they would greet the next Auto, Tidy-ready).
             this.layoutRequestSeq += 1;
             this._derivedPositions[1](null);
+            this.cancelLayoutAnimation();
         }
     };
 
@@ -247,7 +276,58 @@ export class DroneViewModel {
     private clearDerivedPositions(): void {
         this.layoutRequestSeq += 1;
         this._derivedPositions[1](null);
+        this.cancelLayoutAnimation();
         this._layoutOpening[1]((n) => n + 1);
+    }
+
+    /**
+     * Stop a re-flow glide where it stands — a drag, a mode switch, a new opening: tiles draw
+     * at their derived positions from here (the glide's targets), never stranded mid-way.
+     */
+    cancelLayoutAnimation = (): void => {
+        this.stopGlide();
+        this._animatedPositions[1](null);
+    };
+
+    /** Tear the glide's frame loop down without clearing the drawn positions (a superseding glide replaces them in the same breath). */
+    private stopGlide(): void {
+        if (this.animRaf !== null) cancelAnimationFrame(this.animRaf);
+        this.animRaf = null;
+        this.animFrom = null;
+        this.animTo = null;
+    }
+
+    /** Glide the drawn positions from `prev` (wherever the tiles are now) to a fresh layout, frame by frame. */
+    private glideTo(to: Record<string, LayoutPoint>, prev: Record<string, LayoutPoint> | null): void {
+        // The motion policy decides: a reduced transition (or Animations off, scale 0) snaps.
+        const duration = shouldReduceMotion("transition") ? 0 : scaledMs(LAYOUT_ANIM_MS);
+        const ids = Object.keys(to);
+        // A changed node set is a new structure, not a re-flow: it snaps (the fit effect frames it).
+        const glides =
+            prev !== null &&
+            duration > 0 &&
+            ids.length === Object.keys(prev).length &&
+            ids.every((id) => id in prev) &&
+            ids.some((id) => prev[id].x !== to[id].x || prev[id].y !== to[id].y);
+        this.stopGlide();
+        if (!glides || !prev) {
+            this._animatedPositions[1](null);
+            return;
+        }
+        this.animFrom = prev;
+        this.animTo = to;
+        this.animDuration = duration;
+        this.animStart = performance.now();
+        this._animatedPositions[1](interpolatePositions(prev, to, 0));
+        const step = () => {
+            if (!this.animFrom || !this.animTo) return;
+            const t = Math.min(1, (performance.now() - this.animStart) / this.animDuration);
+            const eased = 1 - Math.pow(1 - t, 3);
+            this._animatedPositions[1](interpolatePositions(this.animFrom, this.animTo, eased));
+            if (t < 1) this.animRaf = requestAnimationFrame(step);
+            else this.cancelLayoutAnimation();
+        };
+        this.animRaf = requestAnimationFrame(step);
     }
 
     /**
@@ -269,7 +349,13 @@ export class DroneViewModel {
             },
             this.blockId
         ).then((result) => {
-            if (seq === this.layoutRequestSeq && result) this._derivedPositions[1](result.positions);
+            if (seq !== this.layoutRequestSeq || !result) return;
+            // Where the tiles are drawn now (mid-glide if one is running), so a newer re-flow glides on from there.
+            const prev = this._animatedPositions[0]() ?? this._derivedPositions[0]();
+            // Glide first, publish derived second: the canvas's landing effect reads the animated
+            // positions to tell a glide from a snap, and effects flush between the two sets.
+            this.glideTo(result.positions, prev);
+            this._derivedPositions[1](result.positions);
         });
     }
 
