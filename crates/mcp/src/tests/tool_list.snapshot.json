@@ -2466,7 +2466,7 @@
           "type": "string"
         },
         "idle_timeout_minutes": {
-          "description": "update: stop it after this many idle minutes (0: never; at most 10080)",
+          "description": "update: stop it after this many idle minutes when no pane shows it (-1: never; 0: the host setting, the default; at most 10080)",
           "type": "integer"
         },
         "include": {

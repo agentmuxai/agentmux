@@ -148,6 +148,17 @@ export function loopChannelY(drawingBottomY: number, lane: number): number {
     return drawingBottomY + LOOP_INSET + lane * LOOP_LANE_STEP;
 }
 
+/**
+ * The lowest tile bottom over a drawing's drawn positions — the `drawingBottomY` loop channels run
+ * below. Shared by the edge render and by Fit's drawn box so the two can never disagree: each takes
+ * the true maximum, even when every tile sits above y = 0 (Manual positions can), and 0 only when
+ * the drawing has no tiles at all.
+ */
+export function lowestTileBottom(positions: readonly LayoutPoint[], tileHeight: number): number {
+    if (positions.length === 0) return 0;
+    return positions.reduce((b, p) => Math.max(b, p.y + tileHeight), -Infinity);
+}
+
 /** The loop (back) edges of a graph and their lane — the index among loop edges, in model order. */
 export function loopEdgeLanes(graph: { nodes: FlowNode[]; edges: Array<{ id: string; source: string; target: string }> }): Map<string, number> {
     const { loopEdgeIds } = splitLoopEdges(graph.nodes, graph.edges);

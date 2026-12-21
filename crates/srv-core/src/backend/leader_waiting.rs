@@ -370,16 +370,28 @@ pub struct Arrival {
     pub digest: String,
 }
 
+/// The agent of the pane `block_id`, by id.
+fn agent_of(store: &Store, block_id: &str) -> Option<String> {
+    let block = store.get::<crate::backend::obj::Block>(block_id).ok().flatten()?;
+    Some(crate::backend::obj::meta_get_string(&block.meta, "agentId", "")).filter(|id| !id.is_empty())
+}
+
+/// A message that needs the person is about to be delivered to the pane `block_id`: when its agent has a lead, the pane's view counts it
+/// among the messages the lead has from now on, so the person's card is not drawn for it between the delivery and its record
+/// ([`arrived`], which settles it). Held until [`arrived`] has recorded it, or dropped when the delivery failed.
+pub fn expect(block_id: &str, msg_id: &str) -> Option<super::jekt_wait_panel::Expected> {
+    let store = store()?;
+    Live(&store).lead_of(&agent_of(&store, block_id)?)?;
+    Some(super::jekt_wait_panel::Expected::new(&store, block_id, msg_id))
+}
+
 /// A message that needs the person was delivered to the pane `arrival.block_id`. The record and the note happen on their own thread:
-/// the delivery holds the handler, and the note goes through it.
-pub fn arrived(arrival: Arrival) {
+/// the delivery holds the handler, and the note goes through it. `expected` is let go once the record is made (or could not be).
+pub fn arrived(arrival: Arrival, expected: Option<super::jekt_wait_panel::Expected>) {
     let Some(store) = store() else { return };
     std::thread::spawn(move || {
-        let Some(block) = store.get::<crate::backend::obj::Block>(&arrival.block_id).ok().flatten() else { return };
-        let target = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
-        if target.is_empty() {
-            return;
-        }
+        let _expected = expected;
+        let Some(target) = agent_of(&store, &arrival.block_id) else { return };
         let name = store.agent_def_get(&target).ok().flatten().map(|d| d.name).unwrap_or_else(|| target.clone());
         let now = agentmux_common::time::now_secs() as i64;
         let new = NewWaiting {
@@ -400,7 +412,7 @@ pub fn arrived(arrival: Arrival) {
 
 /// A message that needs the person was delivered (`handler.rs`): what it declared and what its words ask are read here, once, and
 /// kept with the row; the words themselves are not.
-pub fn arrived_for(req: &crate::backend::reactive::types::InjectionRequest, sanitized: &str, block_id: &str, trust: &str, msg_id: &str) {
+pub fn arrived_for(req: &crate::backend::reactive::types::InjectionRequest, sanitized: &str, block_id: &str, trust: &str, msg_id: &str, expected: Option<super::jekt_wait_panel::Expected>) {
     let own = crate::backend::jekt_v2::Terms::of(req).action.map(str::to_string);
     let received = req.v2.as_ref().and_then(|delivery| delivery.chain.as_ref()).and_then(|chain| chain.action).map(str::to_string);
     arrived(Arrival {
@@ -418,7 +430,7 @@ pub fn arrived_for(req: &crate::backend::reactive::types::InjectionRequest, sani
             _ => String::new(),
         },
         digest: crate::backend::storage::jekt_drone_sent::words_digest(&req.message),
-    });
+    }, expected);
 }
 
 /// The person lifted the mark of the pane `block_id` (typed in it, or cleared the mark): what waited there is theirs, and neither the

@@ -308,6 +308,23 @@ describe("the Auto/Manual layout switch", () => {
         click(layoutButton(qa, "Arrange to fit")!);
         expect(m.layoutModeAtom()).toBe("auto");
     });
+
+    it("draws a loop channel below the true bottom when every tile sits above y = -76", () => {
+        const { m, qa } = mount();
+        m.setLayoutMode("manual");
+        const a = m.addNode("agent", { x: 0, y: -300 });
+        const b = m.addNode("agent", { x: 200, y: -260 });
+        // addEdge, not connect: a loop graph arrives from a saved drone; the
+        // canvas must still draw it (connect's cycle check is for new wires).
+        m.addEdge({ source: a.id, target: b.id });
+        m.addEdge({ source: b.id, target: a.id });
+        // Tile bottoms are -224 and -184; the lane-0 channel runs 28 below the
+        // lowest (-184), at y = -156 — not clamped to y = 28 as a 0-based
+        // reduce would draw it, which Fit (unclamped) would leave off-canvas.
+        const maxY = (d: string) => Math.max(...d.match(/-?\d+(\.\d+)?/g)!.map(Number).filter((_, i) => i % 2 === 1));
+        const loopMaxY = Math.max(...qa(".drone-edge").map((el) => maxY(el.getAttribute("d")!)));
+        expect(loopMaxY).toBe(-156);
+    });
 });
 
 describe("dragging a node", () => {
