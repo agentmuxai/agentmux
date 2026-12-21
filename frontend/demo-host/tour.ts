@@ -85,8 +85,11 @@ function clickWidget(label: string): boolean {
         slot = find();
     }
     if (!(slot instanceof HTMLElement)) return false;
+    // The click handler is on the Tooltip's div, around the widget icon; the slot itself has only
+    // drag handlers, and a widget bar entry is not always a <button>.
     const button = slot.querySelector("button");
-    (button ?? slot).click();
+    const target = button ?? slot.querySelector(".widget-icon")?.parentElement ?? slot;
+    target.click();
     return true;
 }
 
