@@ -123,6 +123,32 @@ describe("canvas framing on a resize", () => {
         dispose();
     });
 
+    it("keeps the anchor on its screen spot when the settle reframes (tiles past an edge)", async () => {
+        const { view, resize, setDerived, setAnimated, setSelected, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        const before = view();
+        setSelected("n5");
+        resize(580);
+        await Promise.resolve();
+        // The re-flow glides n5 from (176, 204) to (168, 196) and drops every other tile 400px:
+        // at settle the layout is past the bottom edge, so it reframes — with a zoom change.
+        const lowered = Object.fromEntries(
+            Object.entries(POSITIONS).map(([id, p]) => [id, id === "n5" ? { x: 168, y: 196 } : { x: p.x, y: p.y + 400 }]),
+        );
+        setAnimated(POSITIONS);
+        setDerived(lowered);
+        await Promise.resolve();
+        setAnimated({ ...POSITIONS, n5: { x: 172, y: 200 } });
+        await Promise.resolve();
+        setAnimated(null);
+        await Promise.resolve();
+        const after = view();
+        // n5's screen spot is unchanged from before the re-flow, zoom change notwithstanding.
+        expect(after.x + 168 * after.zoom).toBeCloseTo(before.x + 176 * before.zoom, 6);
+        expect(after.y + 196 * after.zoom).toBeCloseTo(before.y + 204 * before.zoom, 6);
+        dispose();
+    });
+
     it("tracks the anchor node on screen frame by frame while the re-flow glides", async () => {
         const { view, resize, setDerived, setAnimated, setSelected, dispose } = mount({ w: 520, h: 900 });
         await Promise.resolve();

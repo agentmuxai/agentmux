@@ -77,6 +77,9 @@ interface AutoLayoutWiring {
     /** While that re-flow glides, the node whose screen position the viewport tracks frame by
      * frame from `base` (the viewport when the glide started); null when settled or snapping. */
     anchorGlide: { id: string; from: LayoutPoint; base: { x: number; y: number; zoom: number } } | null;
+    /** Set when the anchor finalizer handled a settle (shift + possible reframe-with-anchor);
+     * the settle effect then stands down for that landing instead of re-fitting over it. */
+    anchorSettled: boolean;
 }
 
 /** The selected node's drawn position to anchor across a resize re-flow, if it has one. */
@@ -203,11 +206,22 @@ function trackAnchorGlide(s: CanvasFitState, w: AutoLayoutWiring): void {
     };
     if (!animated) {
         w.anchorGlide = null;
+        w.anchorSettled = true;
         if (untrack(() => s.m.layoutModeAtom()) !== "auto") return;
         const to = untrack(() => s.m.derivedPositionsAtom())?.[glide.id];
         if (!to) return;
         shift(to);
-        if (untrack(() => layoutOutsideView(s))) fitView(s);
+        if (untrack(() => layoutOutsideView(s))) {
+            fitView(s);
+            // Fitting moved the camera (zoom included); put the anchor back on the screen spot
+            // the glide held it at, so the reframe does not throw the selected node across.
+            const vf = untrack(() => s.m.viewportAtom());
+            s.m.setViewport({
+                x: glide.base.x + glide.from.x * glide.base.zoom - to.x * vf.zoom,
+                y: glide.base.y + glide.from.y * glide.base.zoom - to.y * vf.zoom,
+                zoom: vf.zoom,
+            });
+        }
         return;
     }
     const pos = animated[glide.id];
@@ -223,6 +237,7 @@ export const setupAutoLayoutEffects = (s: CanvasFitState): void => {
         appliedCols: 0,
         anchorPending: null,
         anchorGlide: null,
+        anchorSettled: false,
     };
     createEffect(() => askForLayout(s, w));
     createEffect(() => landDerivedLayout(s, w));
@@ -233,6 +248,10 @@ export const setupAutoLayoutEffects = (s: CanvasFitState): void => {
     // landing check already fitted, and fitting again to the same view changes nothing.
     createEffect(() => {
         if (s.m.animatedPositionsAtom()) return;
+        if (w.anchorSettled) {
+            w.anchorSettled = false;
+            return;
+        }
         untrack(() => {
             if (s.m.layoutModeAtom() !== "auto" || !s.m.derivedPositionsAtom()) return;
             if (layoutOutsideView(s)) fitView(s);
