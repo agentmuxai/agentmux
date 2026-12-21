@@ -10,8 +10,17 @@
 
 import { describe, expect, it } from "vitest";
 import { buildAtlasGraph, type AtlasAgent, type AtlasMachine } from "./atlas-graph";
-import { engineMachineLayout, engineRegionLayout, engineSeatLayout, engineTileHeight, heightsDigest } from "./atlas-layout-engine";
-import { NODE_H, NODE_W, gapsAt } from "./atlas-layout";
+import {
+    countLineCrossings,
+    engineMachineLayout,
+    engineRegionLayout,
+    engineSeatLayout,
+    engineTileHeight,
+    heightsDigest,
+    pickAtlasCandidate,
+} from "./atlas-layout-engine";
+import { NODE_H, NODE_W, gapsAt, type AtlasLayout } from "./atlas-layout";
+import type { AtlasGraph } from "./atlas-graph";
 import type { LayoutGraphResult } from "../drone/drone-layout";
 
 function result(positions: Record<string, { x: number; y: number }>, bands: Record<string, number>): LayoutGraphResult {
@@ -128,6 +137,43 @@ describe("engineMachineLayout", () => {
             }
         }
         expect(laid.wrapped.has("lab/Cal")).toBe(false);
+    });
+});
+
+const lineGraph: AtlasGraph = { regions: [], edges: [{ from: "lead", to: "report", kind: "lead" }], alsoEdges: [] };
+
+function laidOut(nodes: Record<string, { x: number; y: number }>, width: number, height: number): AtlasLayout {
+    return { regions: [], nodes: new Map(Object.entries(nodes)), width, height, wrapped: new Map(), gaps: gapsAt(1) };
+}
+
+describe("countLineCrossings", () => {
+    it("counts a line over a third card's face, and none beside it", () => {
+        const through = laidOut({ lead: { x: 0, y: 0 }, blocker: { x: 0, y: 100 }, report: { x: 0, y: 200 } }, 200, 300);
+        expect(countLineCrossings(lineGraph, through)).toBe(1);
+        const beside = laidOut({ lead: { x: 0, y: 0 }, blocker: { x: 0, y: 100 }, report: { x: 400, y: 200 } }, 600, 300);
+        expect(countLineCrossings(lineGraph, beside)).toBe(0);
+    });
+});
+
+describe("pickAtlasCandidate", () => {
+    const pane = { w: 1000, h: 1000 };
+    const clean = laidOut({ lead: { x: 0, y: 0 }, blocker: { x: 0, y: 100 }, report: { x: 400, y: 200 } }, 900, 300);
+    const crossing = laidOut({ lead: { x: 0, y: 0 }, blocker: { x: 0, y: 100 }, report: { x: 0, y: 200 } }, 900, 300);
+    const inverted = laidOut({ lead: { x: 0, y: 200 }, blocker: { x: 400, y: 100 }, report: { x: 400, y: 0 } }, 900, 300);
+
+    it("prefers the crossing-free layout at equal fit", () => {
+        expect(pickAtlasCandidate([crossing, clean], pane, lineGraph)).toBe(clean);
+    });
+
+    it("prefers no report above its lead over a crossing-free inverted one", () => {
+        expect(countLineCrossings(lineGraph, inverted)).toBe(0);
+        expect(pickAtlasCandidate([inverted, clean], pane, lineGraph)).toBe(clean);
+    });
+
+    it("still picks the better fit over a crossing-free worse fit", () => {
+        const small = laidOut({ lead: { x: 0, y: 0 }, blocker: { x: 0, y: 100 }, report: { x: 0, y: 200 } }, 200, 300);
+        expect(countLineCrossings(lineGraph, small)).toBe(1);
+        expect(pickAtlasCandidate([clean, small], pane, lineGraph)).toBe(small);
     });
 });
 

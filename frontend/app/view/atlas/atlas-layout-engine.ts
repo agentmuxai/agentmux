@@ -2,18 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Atlas map laid out by the shared wrapping engine (drone-layout.ts `layoutGraph`, the engine the
- * Drone canvas and the Factory use): the map fills the pane's shape — wide or tall — instead of being
- * packed by the fixed rules in atlas-layout.ts. Leads stand above their reports (the engine's DOWN
- * direction); a host's agents stay together in machine mode (one engine ask per region, the regions
- * then shelf-packed by atlas-layout.ts's own packer and picker, as the synchronous layout packs them),
- * and the By seat picture is one ask over the whole map. Further-lead lines place nothing, exactly as
- * before: only a primary lead's line is an engine edge.
+ * The Atlas map laid out to best fit the pane's shape — wide or tall — by candidates of two kinds
+ * competing in atlas-layout.ts's `pickBest`: the synchronous layouts of atlas-layout.ts itself, and
+ * the shared wrapping engine (drone-layout.ts `layoutGraph`, the engine the Drone canvas and the
+ * Factory use) asked at several wrap widths. Leads stand above their reports in both (the engine's
+ * DOWN direction for its candidates); a host's agents stay together in machine mode (one engine ask
+ * per region, the regions then shelf-packed by atlas-layout.ts's own packer). Further-lead lines
+ * place nothing, exactly as before: only a primary lead's line is an engine edge.
  *
- * The synchronous layouts in atlas-layout.ts stand until the worker answers, when it fails, and while
- * the person has zoomed in past the fitted view (their spread layout, which no card may leave its row
- * under). The asks are superseded per scope by the runner, so a resize drag asks often and only the
- * newest answer lands; the pane shape already settles (atlas-pan-zoom.ts) before an ask is made.
+ * Fit is scored first, then a layout with a report above its lead loses to one without, then fewer
+ * lines through cards wins (`pickAtlasCandidate`). The asks are superseded per scope by the runner,
+ * the pane shape settles before an ask is made (atlas-pan-zoom.ts), and the gap spread is bucketed:
+ * a standing layout is kept until the new competition answers, so neither a resize nor a zoom ever
+ * jumps the cards between two layouts mid-gesture.
  */
 
 import {
@@ -26,6 +27,9 @@ import { layoutGraphInWorker } from "../drone/drone-layout-runner";
 import type { AtlasEdge, AtlasGraph } from "./atlas-graph";
 import {
     gapsAt,
+    layoutAtlas,
+    layoutBySeat,
+    MIN_SPREAD,
     pickBest,
     shelfPack,
     wrapWidths,
@@ -34,12 +38,14 @@ import {
     NODE_H,
     NODE_W,
     type AtlasLayout,
+    type Gaps,
     type NodeHeights,
     type PaneShape,
     type Placed,
     type RegionLayout,
     type Slot,
 } from "./atlas-layout";
+import { edgePoints } from "./atlas-edge-path";
 import type { AtlasLayoutMode } from "./atlas-layout-mode";
 import { createEffect, createSignal, type Accessor } from "solid-js";
 
@@ -102,8 +108,12 @@ export function engineRegionLayout(result: LayoutGraphResult, edges: readonly At
 }
 
 /** The By seat picture as the engine placed the whole map: one picture, the pad round it. */
-export function engineSeatLayout(result: LayoutGraphResult, edges: readonly AtlasEdge[], heights: NodeHeights): AtlasLayout {
-    const gaps = gapsAt(1);
+export function engineSeatLayout(
+    result: LayoutGraphResult,
+    edges: readonly AtlasEdge[],
+    heights: NodeHeights,
+    gaps: Gaps = gapsAt(1)
+): AtlasLayout {
     const inner = engineRegionLayout(result, edges, heights);
     const nodes = new Map<string, Placed>();
     for (const [key, p] of inner.nodes) nodes.set(key, { ...p, x: gaps.pad + p.x, y: gaps.pad + p.y });
@@ -126,7 +136,8 @@ export function engineMachineLayout(
     graph: AtlasGraph,
     byRegion: ReadonlyMap<string, LayoutGraphResult>,
     shape: PaneShape,
-    heights: NodeHeights
+    heights: NodeHeights,
+    gaps: Gaps = gapsAt(1)
 ): AtlasLayout {
     const slots: Slot[] = graph.regions.map((r) => {
         const keys = [...r.shown, ...r.orphans].map((n) => n.key);
@@ -136,9 +147,9 @@ export function engineMachineLayout(
             : { nodes: new Map(), w: 0, h: 0, wrapped: new Map() };
         return keys.length === 0 ? { key: r.key, inner, w: 0, h: 0 } : { key: r.key, inner, w: inner.w, h: inner.h };
     });
-    if (slots.length === 0) return shelfPack(slots, 0);
-    const candidates = wrapWidths(slots).map((wrapW) => shelfPack(slots, wrapW));
-    return pickBest(candidates, shape);
+    if (slots.length === 0) return shelfPack(slots, 0, gaps);
+    const candidates = wrapWidths(slots).map((wrapW) => shelfPack(slots, wrapW, gaps));
+    return pickBest(candidates, shape, { edges: graph.edges });
 }
 
 /**
@@ -159,15 +170,76 @@ function seatKeys(graph: AtlasGraph): string[] {
     return graph.regions.flatMap((r) => [...r.shown, ...r.orphans].map((n) => n.key));
 }
 
+/** How many of the map's lines pass over a third card's face: one per (line, card) pair it crosses. */
+export function countLineCrossings(graph: AtlasGraph, layout: AtlasLayout): number {
+    const cards = [...layout.nodes.entries()];
+    let crossings = 0;
+    for (const e of [...graph.edges, ...graph.alsoEdges]) {
+        const from = layout.nodes.get(e.from);
+        const to = layout.nodes.get(e.to);
+        if (!from || !to) continue;
+        const pts = edgePoints(from, to, layout.wrapped.get(e.to) === e.from, layout.gaps);
+        let minX = Number.POSITIVE_INFINITY;
+        let maxX = Number.NEGATIVE_INFINITY;
+        let minY = Number.POSITIVE_INFINITY;
+        let maxY = Number.NEGATIVE_INFINITY;
+        for (const p of pts) {
+            minX = Math.min(minX, p.x);
+            maxX = Math.max(maxX, p.x);
+            minY = Math.min(minY, p.y);
+            maxY = Math.max(maxY, p.y);
+        }
+        for (const [key, card] of cards) {
+            if (key === e.from || key === e.to) continue;
+            const h = card.h ?? NODE_H;
+            if (card.x + NODE_W < minX || card.x > maxX || card.y + h < minY || card.y > maxY) continue;
+            let hit = false;
+            for (let i = 0; i < pts.length - 1 && !hit; i++) {
+                const a = pts[i];
+                const b = pts[i + 1];
+                const steps = Math.min(40, Math.max(2, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 4)));
+                for (let s = 0; s <= steps && !hit; s++) {
+                    const x = a.x + ((b.x - a.x) * s) / steps;
+                    const y = a.y + ((b.y - a.y) * s) / steps;
+                    hit = x > card.x + 1 && x < card.x + NODE_W - 1 && y > card.y + 1 && y < card.y + h - 1;
+                }
+            }
+            if (hit) crossings++;
+        }
+    }
+    return crossings;
+}
+
+/** The candidates for one picture, best first by fit, then inversions, then lines through cards. */
+export function pickAtlasCandidate(candidates: readonly AtlasLayout[], pane: PaneShape, graph: AtlasGraph, preferFull = false): AtlasLayout {
+    return pickBest(candidates, pane, {
+        edges: [...graph.edges, ...graph.alsoEdges],
+        crossingsOf: (l) => countLineCrossings(graph, l),
+        preferFull,
+    });
+}
+
+/** The gap spread laid out at: round steps, so a zoom asks at most a handful of layouts, not one per wheel tick. */
+function spreadBucket(spread: number): number {
+    return spread >= 1 ? 1 : Math.max(MIN_SPREAD, Math.round(spread * 10) / 10);
+}
+
 /**
- * The map as the engine lays it for the pane's shape, or null while no engine answer stands for the
- * shape now asked: the caller draws the synchronous layout then. `refit` is bumped by the Refit button
- * to lay the map out again now, columns held by nothing.
+ * The best-fitting layout for the pane's shape now, from candidates of both kinds competing (see
+ * `pickAtlasCandidate`): the synchronous layout (atlas-layout.ts) and the engine's at several wrap
+ * widths — the engine's aspect target is soft for trees, so one ask overshoots or undershoots the pane
+ * the next ask nails. Null until the first competition lands; the caller draws the synchronous layout
+ * then (and while zoomed, at the spread now). Once a layout stands it is never taken down for a new
+ * ask: a resize or zoom keeps it until the new competition answers, so no card ever jumps between two
+ * layouts mid-gesture. `refit` is bumped by the Refit button to lay the map out again now, columns
+ * held by nothing.
  */
 export function useAtlasEngineLayout(opts: {
     graph: Accessor<AtlasGraph>;
     mode: Accessor<AtlasLayoutMode>;
     shape: Accessor<PaneShape>;
+    /** The share of the gaps the view is at now (atlas-pan-zoom.ts `spread`): bucketed before asking. */
+    spread: Accessor<number>;
     heights: Accessor<NodeHeights>;
     /** Names this pane's asks (`atlas:<block id>`), so panes never answer each other's asks. */
     scope: string;
@@ -175,7 +247,6 @@ export function useAtlasEngineLayout(opts: {
 }): Accessor<AtlasLayout | null> {
     const [laid, setLaid] = createSignal<AtlasLayout | null>(null);
     let asked = "";
-    let storedLayoutKey = "";
     let heldCols = 0;
     let lastRefit = opts.refit();
     createEffect(() => {
@@ -189,47 +260,63 @@ export function useAtlasEngineLayout(opts: {
             heldCols = 0;
         }
         if (shape.w <= 0 || shape.h <= 0) return;
-        const tileH = engineTileHeight(heights);
-        heldCols = columnsWithHysteresis(shape.w, heldCols, NODE_W, GAP_X);
-        const wrapWidth = wrapWidthWithinColumns(shape.w, heldCols, NODE_W, GAP_X);
         const seat = mode === "seat";
         const keys = seat ? seatKeys(graph) : graph.regions.flatMap((r) => [...r.shown.map((a) => a.key), ...r.orphans.map((o) => o.key)]);
         if (keys.length === 0) return;
-        // The position-defining part of the ask, and the whole signature with the heights the standing
-        // layout drew at and the refit count: a heights-only change re-asks (new heights to draw at)
-        // but the standing layout's positions are still this map's, so it stands until the answer.
-        const layoutKey = [mode, shape.w, shape.h, tileH, heldCols, keys.join(","), graph.edges.map((e) => `${e.from}>${e.to}`).join(";")].join("|");
-        const signature = `${layoutKey}|${heightsDigest(heights)}|${refit}`;
+        const bucket = spreadBucket(opts.spread());
+        heldCols = columnsWithHysteresis(shape.w, heldCols, NODE_W, GAP_X);
+        const signature = [
+            mode,
+            shape.w,
+            shape.h,
+            bucket,
+            engineTileHeight(heights),
+            heightsDigest(heights),
+            heldCols,
+            refit,
+            keys.join(","),
+            graph.edges.map((e) => `${e.from}>${e.to}`).join(";"),
+        ].join("|");
         if (signature === asked) return;
         asked = signature;
-        // The standing layout was made for another map or shape: it comes down now, and the
-        // synchronous layout stands until this ask answers.
-        if (storedLayoutKey !== layoutKey) setLaid(null);
-        const tile = { width: NODE_W, height: tileH };
-        const ask = (ids: string[], edges: readonly AtlasEdge[], scope: string) =>
-            layoutGraphInWorker({ nodes: ids.map((id) => ({ id })), edges: engineEdges(edges), tile, wrapWidth, gapX: GAP_X, gapY: GAP_Y, direction: "DOWN" }, scope);
+        const gaps = gapsAt(bucket);
+        const tile = { width: NODE_W, height: engineTileHeight(heights) };
+        const crossingsOf = (l: AtlasLayout) => countLineCrossings(graph, l);
+        const sync = seat ? layoutBySeat(graph, shape, bucket, heights, crossingsOf) : layoutAtlas(graph, shape, bucket, heights, crossingsOf);
+        const ask = (ids: string[], edges: readonly AtlasEdge[], wrapWidth: number, scope: string) =>
+            layoutGraphInWorker(
+                { nodes: ids.map((id) => ({ id })), edges: engineEdges(edges), tile, wrapWidth, gapX: gaps.x, gapY: gaps.level, direction: "DOWN" },
+                scope
+            );
+        /** The column counts asked at: the pane's own, and narrower ones (the engine overshoots at the pane's width). */
+        const colsChoices = [...new Set([heldCols, Math.ceil(heldCols * 0.6), Math.ceil(heldCols * 0.35), 2, 1].map((c) => Math.max(1, c)))];
         void (async () => {
+            const engineCandidates: AtlasLayout[] = [];
             if (seat) {
                 const known = new Set(keys);
                 const edges = graph.edges.filter((e) => known.has(e.from) && known.has(e.to));
-                const result = await ask(keys, edges, opts.scope);
-                if (result && signature === asked) {
-                    storedLayoutKey = layoutKey;
-                    setLaid(engineSeatLayout(result, edges, heights));
+                const results = await Promise.all(
+                    colsChoices.map((cols) => ask(keys, edges, wrapWidthWithinColumns(shape.w, cols, NODE_W, gaps.x), `${opts.scope}:s${cols}`))
+                );
+                for (const r of results) if (r) engineCandidates.push(engineSeatLayout(r, edges, heights, gaps));
+            } else {
+                const regions = graph.regions.filter((r) => r.shown.length + r.orphans.length > 0);
+                for (const cols of colsChoices.slice(0, 3)) {
+                    const wrapWidth = wrapWidthWithinColumns(shape.w, cols, NODE_W, gaps.x);
+                    const results = await Promise.all(
+                        regions.map(async (r) => {
+                            const ids = [...r.shown, ...r.orphans].map((n) => n.key);
+                            const result = await ask(ids, intraEdges(graph, new Set(ids)), wrapWidth, `${opts.scope}:${r.key}`);
+                            return [r.key, result] as const;
+                        })
+                    );
+                    if (!results.some(([, r]) => !r)) {
+                        engineCandidates.push(engineMachineLayout(graph, new Map(results as [string, LayoutGraphResult][]), shape, heights, gaps));
+                    }
                 }
-                return;
             }
-            const regions = graph.regions.filter((r) => r.shown.length + r.orphans.length > 0);
-            const results = await Promise.all(
-                regions.map(async (r) => {
-                    const ids = [...r.shown, ...r.orphans].map((n) => n.key);
-                    const result = await ask(ids, intraEdges(graph, new Set(ids)), `${opts.scope}:${r.key}`);
-                    return [r.key, result] as const;
-                })
-            );
-            if (signature !== asked || results.some(([, r]) => !r)) return;
-            storedLayoutKey = layoutKey;
-            setLaid(engineMachineLayout(graph, new Map(results as [string, LayoutGraphResult][]), shape, heights));
+            if (signature !== asked) return;
+            setLaid(pickAtlasCandidate([sync, ...engineCandidates], shape, graph, seat));
         })();
     });
     return laid;

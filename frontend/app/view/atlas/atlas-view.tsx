@@ -565,10 +565,10 @@ function syncLayout(graph: AtlasGraph, mode: AtlasLayoutMode, shape: PaneShape, 
 }
 
 /**
- * The layout drawn: the shared wrapping engine's for the pane's shape (atlas-layout-engine.ts), at the
- * full gaps of the fitted view. Zoomed in past it, the synchronous spread layout stands (no card
- * leaves its row under a zoom), as it does until the engine answers or if it never does.
- * `refit` lays the map out again for the shape now and fits the view to it.
+ * The layout drawn: the best-fitting candidate for the pane's shape now (atlas-layout-engine.ts:
+ * synchronous and engine candidates competing, at the view's gap spread bucketed). Until the first
+ * competition lands, the synchronous layout at the spread now stands. `refit` lays the map out again
+ * for the shape now and fits the view to it.
  */
 function useAtlasLayout(
     data: AtlasData,
@@ -583,15 +583,14 @@ function useAtlasLayout(
         graph: data.graph,
         mode,
         shape: zoom.shape,
+        spread: zoom.spread,
         heights: () => (lines() ? lineHeights() : NO_NODE_HEIGHTS),
         scope: `atlas:${ctx.blockId}`,
         refit: refitNonce,
     });
     const layout = createMemo<AtlasLayout>(() => {
         const laid = engine();
-        return zoom.spread() >= 1 && laid
-            ? laid
-            : syncLayout(data.graph(), mode(), zoom.shape(), zoom.spread(), lines() ? lineHeights() : NO_NODE_HEIGHTS);
+        return laid ?? syncLayout(data.graph(), mode(), zoom.shape(), zoom.spread(), lines() ? lineHeights() : NO_NODE_HEIGHTS);
     });
     const refit = () => {
         setRefitNonce((n) => n + 1);
