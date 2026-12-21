@@ -8,10 +8,10 @@
 //! and this code derive the same bytes:
 //!
 //! - **Keys**: a public key is the 65-byte uncompressed point. `key` = HKDF-SHA256(ikm = the ECDH secret's X coordinate, salt = the
-//!   32-byte nonce the computer gave in its challenge, info = `"agentmux-away-v1 key"` ‖ 0x00 ‖ the browser's public key ‖ the computer's
-//!   public key), 32 bytes. Both keys and the nonce are in the derivation, and the browser's proof signs them again (see `away_proof`),
+//!   32-byte value the computer gave in its challenge, info = `"agentmux-away-v1 key"` ‖ 0x00 ‖ the browser's public key ‖ the computer's
+//!   public key), 32 bytes. Both keys and that value are in the derivation, and the browser's proof signs them again (see `away_proof`),
 //!   so a carrier that swaps a key ends up with sides that do not agree, and cannot be made to agree by signing.
-//! - **Frames**: AES-256-GCM. The 12-byte nonce is the direction (`0x01` browser to computer, `0x02` computer to browser), three zero
+//! - **Frames**: AES-256-GCM. The 12-byte frame nonce is the direction (`0x01` browser to computer, `0x02` computer to browser), three zero
 //!   bytes, and a 64-bit big-endian counter that starts at 0 and goes up by one for each frame in that direction; it is never sent. The
 //!   associated data is `"agentmux-away-v1 frame"`. A frame that is repeated, dropped, reordered or changed does not open, and a frame
 //!   that does not open ends the session: the counter moves only for a frame that opened.
@@ -80,9 +80,9 @@ impl Ephemeral {
         &self.public
     }
 
-    /// The channel with the other side, whose public key is `peer`, for the session `nonce` was made for. `None` when `peer` is not an
+    /// The channel with the other side, whose public key is `peer`, for the session `salt` was made for. `None` when `peer` is not an
     /// uncompressed point on the curve.
-    pub fn agree(self, side: Side, peer: &[u8], nonce: &[u8]) -> Option<Channel> {
+    pub fn agree(self, side: Side, peer: &[u8], salt: &[u8]) -> Option<Channel> {
         if peer.len() != POINT_LEN || peer[0] != 0x04 {
             return None;
         }
@@ -100,7 +100,7 @@ impl Ephemeral {
         // The key is filled by HKDF below; it starts as the type's default, never as a value written here.
         let mut key = aes_gcm::Key::<Aes256Gcm>::default();
         // 32 bytes is far below HKDF-SHA256's limit: expand cannot fail.
-        Hkdf::<Sha256>::new(Some(nonce), shared.raw_secret_bytes().as_slice()).expand(&info, key.as_mut_slice()).expect("32 bytes is a valid HKDF length");
+        Hkdf::<Sha256>::new(Some(salt), shared.raw_secret_bytes().as_slice()).expand(&info, key.as_mut_slice()).expect("32 bytes is a valid HKDF length");
         Some(Channel { cipher: Aes256Gcm::new(&key), send: side.sends(), recv: side.other().sends(), sent: 0, got: 0 })
     }
 }
@@ -121,10 +121,11 @@ pub struct Channel {
 }
 
 fn frame_nonce(direction: u8, counter: u64) -> Nonce<Aes256Gcm> {
-    let mut n = [0u8; 12];
+    // The direction and a counter that goes up by one for each frame: never reused, never repeated by chance.
+    let mut n = Nonce::<Aes256Gcm>::default();
     n[0] = direction;
     n[4..].copy_from_slice(&counter.to_be_bytes());
-    Nonce::<Aes256Gcm>::clone_from_slice(&n)
+    n
 }
 
 impl Channel {
@@ -154,11 +155,11 @@ mod tests {
     fn pair() -> (Channel, Channel, [u8; POINT_LEN], [u8; POINT_LEN], [u8; 32]) {
         let (b, c) = (Ephemeral::new(), Ephemeral::new());
         let (bp, cp) = (*b.public(), *c.public());
-        let mut nonce = [0u8; 32];
-        OsRng.fill_bytes(&mut nonce);
-        let browser = b.agree(Side::Browser, &cp, &nonce).unwrap();
-        let computer = c.agree(Side::Computer, &bp, &nonce).unwrap();
-        (browser, computer, bp, cp, nonce)
+        let mut salt = [0u8; 32];
+        OsRng.fill_bytes(&mut salt);
+        let browser = b.agree(Side::Browser, &cp, &salt).unwrap();
+        let computer = c.agree(Side::Computer, &bp, &salt).unwrap();
+        (browser, computer, bp, cp, salt)
     }
 
     #[test]
@@ -171,7 +172,7 @@ mod tests {
         // And the other way.
         let g0 = computer.seal(b"back").unwrap();
         assert_eq!(browser.open(&g0).unwrap(), b"back");
-        // Ciphertext is not the text, and the same text seals differently each time (the counter is in the nonce).
+        // Ciphertext is not the text, and the same text seals differently each time (the counter is in the frame nonce).
         let (a, b) = (browser.seal(b"same").unwrap(), browser.seal(b"same").unwrap());
         assert_ne!(a, b);
         assert!(!a.windows(4).any(|w| w == b"same"));
@@ -202,13 +203,13 @@ mod tests {
     fn a_carrier_that_swaps_a_public_key_or_the_nonce_gets_ends_that_do_not_agree() {
         let (b, c) = (Ephemeral::new(), Ephemeral::new());
         let cp = *c.public();
-        let nonce = [7u8; 32];
-        let mut browser = b.agree(Side::Browser, &cp, &nonce).unwrap();
+        let salt = [7u8; 32];
+        let mut browser = b.agree(Side::Browser, &cp, &salt).unwrap();
         // The carrier gives the computer its own key in place of the browser's: the computer's key is not the browser's.
         let carrier = Ephemeral::new();
-        let mut computer = c.agree(Side::Computer, carrier.public(), &nonce).unwrap();
+        let mut computer = c.agree(Side::Computer, carrier.public(), &salt).unwrap();
         assert!(computer.open(&browser.seal(b"hello").unwrap()).is_none());
-        // Or another nonce.
+        // Or another salt.
         let (b, c) = (Ephemeral::new(), Ephemeral::new());
         let (bp2, cp2) = (*b.public(), *c.public());
         let mut browser = b.agree(Side::Browser, &cp2, &[1u8; 32]).unwrap();
@@ -218,17 +219,17 @@ mod tests {
 
     #[test]
     fn a_peer_key_that_is_not_an_uncompressed_point_on_the_curve_is_refused() {
-        let nonce = [0u8; 32];
+        let salt = [0u8; 32];
         let good = *Ephemeral::new().public();
-        assert!(Ephemeral::new().agree(Side::Computer, &good, &nonce).is_some());
-        assert!(Ephemeral::new().agree(Side::Computer, &good[..64], &nonce).is_none(), "short");
-        assert!(Ephemeral::new().agree(Side::Computer, &[], &nonce).is_none(), "empty");
+        assert!(Ephemeral::new().agree(Side::Computer, &good, &salt).is_some());
+        assert!(Ephemeral::new().agree(Side::Computer, &good[..64], &salt).is_none(), "short");
+        assert!(Ephemeral::new().agree(Side::Computer, &[], &salt).is_none(), "empty");
         let mut off = good;
         off[64] ^= 1;
-        assert!(Ephemeral::new().agree(Side::Computer, &off, &nonce).is_none(), "off the curve");
+        assert!(Ephemeral::new().agree(Side::Computer, &off, &salt).is_none(), "off the curve");
         let mut compressed = good;
         compressed[0] = 0x02;
-        assert!(Ephemeral::new().agree(Side::Computer, &compressed, &nonce).is_none(), "not the uncompressed form");
+        assert!(Ephemeral::new().agree(Side::Computer, &compressed, &salt).is_none(), "not the uncompressed form");
     }
 
     #[test]
