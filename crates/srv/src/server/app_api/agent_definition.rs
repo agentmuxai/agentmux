@@ -187,7 +187,7 @@ struct SpendPlan {
 fn spend_plan(state: &AppState, actor_uid: &str, target_uid: &str, req: &UpdateRequest) -> Result<SpendPlan, Refusal> {
     use crate::backend::model_gateway::cap;
     let own = actor_uid == target_uid;
-    let led = crate::backend::agent_seat::effective_seat_by_id(&state.mstore, target_uid).and_then(|s| s.lead).is_some_and(|lead| lead == actor_uid);
+    let led = crate::backend::agent_seat::lead_relation(&state.mstore, actor_uid, target_uid).is_primary();
     let mut plan = SpendPlan { cap: None, reset: false };
     if let Some(value) = req.spend_cap_usd.as_ref().filter(|v| !v.is_null()) {
         let to = cap::parse_request(value).map_err(bad)?;

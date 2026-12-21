@@ -23,8 +23,16 @@ const LABELS: [&str; 12] = [
     "other",
 ];
 
+/// One label out of `LABELS[from..]`. An index bounded by an assumption, not by a remainder: the checker solves a 64-bit division of an
+/// unconstrained number very slowly (a proof that needed it ran past the hour a pull request may take).
+fn label_from(from: usize) -> &'static str {
+    let at: u8 = kani::any();
+    kani::assume(from + (at as usize) < LABELS.len());
+    LABELS[from + at as usize]
+}
+
 fn any_waiting() -> Waiting<'static> {
-    let trust = LABELS[kani::any::<usize>() % LABELS.len()];
+    let trust = label_from(0);
     let action = match kani::any::<u8>() % 3 {
         0 => None,
         1 => Some(""),
@@ -68,6 +76,6 @@ fn a_confirm_is_refused_only_when_a_rule_fails() {
 #[kani::proof]
 fn a_proven_or_failed_sender_is_never_confirmed() {
     let (mut message, who) = (any_waiting(), any_parties());
-    message.trust = LABELS[2 + kani::any::<usize>() % (LABELS.len() - 2)];
+    message.trust = label_from(2);
     assert!(may_confirm(&message, &who).is_err());
 }

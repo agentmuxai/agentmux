@@ -216,7 +216,8 @@
         "kind": "app_query",
         "pr": "",
         "query": "muxbus",
-        "state": ""
+        "state": "",
+        "trigger": ""
       },
       "kind": "app_query",
       "params": [
@@ -228,7 +229,7 @@
             "agent",
             "tasks",
             "lan_peers",
-            "jobs",
+            "runs",
             "memory",
             "presence"
           ],
@@ -296,7 +297,7 @@
         },
         {
           "choices": [],
-          "description": "For query tasks or jobs: only this state.",
+          "description": "For query tasks or runs: only this state.",
           "fixed": false,
           "name": "state",
           "required": false,
@@ -320,15 +321,23 @@
         },
         {
           "choices": [],
-          "description": "For query jobs: only this job's runs. Fixed in the graph.",
+          "description": "For query runs: only this drone's or trigger's runs (a name or id). Fixed in the graph.",
           "fixed": true,
-          "name": "job",
+          "name": "trigger",
           "required": false,
-          "title": "Job"
+          "title": "Trigger"
         },
         {
           "choices": [],
-          "description": "For query tasks or jobs: how many to return.",
+          "description": "Legacy alias of trigger, kept for existing graphs.",
+          "fixed": true,
+          "name": "job",
+          "required": false,
+          "title": "Trigger (legacy alias)"
+        },
+        {
+          "choices": [],
+          "description": "For query tasks or runs: how many to return.",
           "fixed": false,
           "name": "limit",
           "required": false,

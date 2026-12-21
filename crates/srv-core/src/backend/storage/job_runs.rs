@@ -404,6 +404,33 @@ impl Store {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// The newest runs across every job/source (the Runs history), newest first, at most `limit`, before `before`
+    /// (ms epoch, exclusive) when given. `job_ids`: only runs of these ids (trigger ids, drone ids or aliases), when
+    /// Some; an empty list returns no runs.
+    pub fn job_runs_recent(&self, limit: i64, before: Option<i64>, job_ids: Option<&[String]>) -> Result<Vec<JobRun>, StoreError> {
+        use rusqlite::types::Value;
+        let conn = self.conn().lock().unwrap();
+        let mut sql = format!(
+            "SELECT {COLS} FROM db_job_runs WHERE collapsed_into = '' AND (?1 IS NULL OR started_at_ms < ?1)"
+        );
+        let mut values: Vec<Value> = vec![
+            before.map(Value::Integer).unwrap_or(Value::Null),
+            Value::Integer(limit.max(0)),
+        ];
+        if let Some(ids) = job_ids {
+            if ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            let marks = (0..ids.len()).map(|i| format!("?{}", i + 3)).collect::<Vec<_>>().join(",");
+            sql.push_str(&format!(" AND job_id IN ({marks})"));
+            values.extend(ids.iter().map(|id| Value::Text(id.clone())));
+        }
+        sql.push_str(" ORDER BY started_at_ms DESC, rowid DESC LIMIT ?2");
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(values), row_to_run)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// The newest run of `job_id` that finished and did its work (outcome `ok` or `findings`), however many newer runs
     /// did not: a listing cut to the newest few can miss it.
     pub fn job_run_last_good(&self, job_id: &str) -> Result<Option<JobRun>, StoreError> {
@@ -582,6 +609,20 @@ impl Store {
                   WHERE id = ?1 AND {OPEN_NOT_ENDED}"
             ),
             params![id, state::RUNNING, block_id, account_id, provider, target_agent_uid, now_ms],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Record the pane and agent that received a run's message, without changing its state or arming a turn follow: a
+    /// one-step Message drone delivers once and ends, but the agent that took it can still report the run.
+    pub fn job_run_set_receiver(&self, id: &str, target_agent_uid: &str, block_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let n = conn.execute(
+            "UPDATE db_job_runs
+                SET block_id = CASE WHEN ?2 <> '' THEN ?2 ELSE block_id END,
+                    target_agent_uid = CASE WHEN ?3 <> '' THEN ?3 ELSE target_agent_uid END
+              WHERE id = ?1",
+            params![id, block_id, target_agent_uid],
         )?;
         Ok(n > 0)
     }

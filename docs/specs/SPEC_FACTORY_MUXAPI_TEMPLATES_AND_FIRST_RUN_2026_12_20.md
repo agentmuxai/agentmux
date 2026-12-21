@@ -1,6 +1,6 @@
 # SPEC: Factories that agents set up and run: a Factory MuxAPI, factory templates, and a first-run offer
 
-**Status:** active, 2026-12-20. Task #50784. Approved. Shipped with this file: PR 4, the setup backend (section 8 item 4) as window RPCs. Left: PRs 1 to 3 and 5 of section 8, and the agent route, staffing and seats of PR 4. Builds on the Factory pane spec
+**Status:** active, 2026-12-20. Task #50784. Approved. Shipped: PR 4, the setup backend (section 8 item 4) as window RPCs and as the Factory tool's actions (templates, create, change, retire, undo, ledger, export, staff), and the read half of PR 1 (line, bottlenecks, boards). Left: PRs 2, 3 and 5 of section 8. Builds on the Factory pane spec
 (`docs/specs/SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md`, shipped: counts endpoint, counted strip, Factory pane,
 Drone per-block status).
 
@@ -178,10 +178,16 @@ template shape inline, as JSON), plus `name`, `slug`, `agents` (who sees the boa
 
 1. validate the plan (stage rules, graph, gates, seat names) before anything is written;
 2. create the board (`board_create`), set its stages (`board_edit`), and write the factory record;
-3. set the seats named by the plan on agents the caller names (`seats` in the call; `Agents set_seat` rules apply);
-4. with `staff: create`, create the plan's missing agents from seeded templates (`Agents create`, one card for the
-   person with the existing countdown, never started), with suggested models recorded on the record and not forced
-   (a billed route still asks the person, as every route does);
+3. **Seats** are set with the `staff` action (`board`, `seat`, `agent`), one agent at a time, after `create`: it seats an
+   agent in one of the factory's seats (the plan's stage and staffing seats) by writing the agent's own seat with `Agents
+   set_seat`'s rules, as the caller. The seat name goes in the agent's qualifier when that is empty, else its area, so what
+   the agent already owns is never overwritten; an agent with no seat becomes a specialist under the caller. It is one change
+   set: undo puts the agent's seat back unless it was changed since, and `retire` clears the seats the factory set (undoing
+   the retire gives them back);
+4. **Staffing** with `staff: create` is not offered by the call: the agents are made with `Agents create` (a card for the
+   person with the existing countdown for each, never started; the suggested models are in `create`'s answer and never
+   forced), because a Factory call does not act from the caller's pane, which that card needs. `create` answers with the
+   suggested seats and `staff: "create"` is refused with that instruction;
 5. return the **change set** id and a short summary the agent can explain.
 
 **From a description.** The server does not interpret prose. An agent that is given a description ("a factory for

@@ -46,9 +46,10 @@
 //!               "last_seen_ms", "last_answered_ms"?, "answered" }] }`. `answered` is true when the peer
 //!               answered this machine's own poll (asked every 30 s) in the last two minutes: it is up and
 //!               reachable from here. It is not a signature check.
-//!   * `jobs`:   (scheduled, Drone and cloud jobs alike, as the run ledger holds them) `{ "found": bool, "count": N, "runs": [{ "id", "job_id", "job", "state", "outcome", "trigger",
-//!               "summary", "started_ms", "ended_ms"?, "cost_usd"? }], "last_ok"? }`; `found` is false for a `job` that
-//!               matches none. With a `job`, `last_ok` is that job's newest run that finished with outcome `ok` or
+//!   * `runs` (legacy alias `jobs`): (scheduled, Drone and cloud runs alike, as the run ledger holds them) `{ "found": bool, "count": N, "runs": [{ "id", "job_id", "job", "drone_id", "drone", "state", "result", "outcome", "source", "trigger",
+//!               "summary", "started_ms", "ended_ms"?, "cost_usd"? }], "last_ok"? }`; `found` is false for a `trigger`/`job`
+//!               that matches none. `job_id`/`job` are kept for existing graphs; `drone_id`/`drone` name the owning drone.
+//!               With a filter, `last_ok` is that trigger's newest run that finished with outcome `ok` or
 //!               `findings` (a run row, or null when there is none), found whatever `limit` cuts `runs` to.
 //!   * `memory`: `{ "found": bool, "id"?, "name"?, "content"?, "chars"?, "truncated"? }`; `found` is false for
 //!               an entry nobody has (or the system tier), with `ambiguous` when two entries share the name.
@@ -57,9 +58,13 @@
 //! Every answer of this block is outside text to the run (the taint bits): what an entry or an agent's
 //! branch says is not the graph's own.
 
+use std::collections::{HashMap, HashSet};
+
 use serde_json::{json, Value};
 
 use crate::backend::rpc_types::{MuxBusDeliveryState, MuxBusDeliveryStatus};
+use crate::backend::storage::drone_store::DroneStore;
+use crate::backend::storage::store::Store;
 use crate::backend::storage::work_board::BoardTask;
 use crate::drone::data_flow::ExecutionScope;
 use crate::drone::types::FlowNode;
@@ -256,16 +261,20 @@ pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, Str
             Ok(Query::Tasks(TaskFilter { holder: resolved("holder"), state: resolved("state"), pr: resolved("pr"), idle_days, limit }))
         }
         "lan_peers" => Ok(Query::LanPeers),
-        "jobs" => {
-            let job = text("job");
-            if job.contains("{{") {
-                return Err("app query: `job` must name a job, not a {{reference}}".to_string());
+        "runs" | "jobs" => {
+            // `runs` is the name now; `jobs` keeps working silently for existing graphs.
+            let name = match text("trigger") {
+                "" => text("job"),
+                t => t,
+            };
+            if name.contains("{{") {
+                return Err("app query: `trigger` must name a drone or trigger, not a {{reference}}".to_string());
             }
             let limit = match node.data.get("limit").and_then(|v| v.as_u64()) {
                 Some(n) => (n as usize).clamp(1, MAX_RUNS),
                 None => DEFAULT_RUNS,
             };
-            Ok(Query::Jobs(JobsFilter { job: job.to_string(), limit }))
+            Ok(Query::Jobs(JobsFilter { job: name.to_string(), limit }))
         }
         "memory" => {
             let entry = text("entry");
@@ -290,7 +299,7 @@ pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, Str
             Ok(Query::Presence(filter))
         }
         "" => Err("app query block missing `query`".to_string()),
-        other => Err(format!("app query: unknown query {other:?}; this AgentMux has muxbus, agents, agents_selected, agent, tasks, lan_peers, jobs, memory and presence")),
+        other => Err(format!("app query: unknown query {other:?}; this AgentMux has muxbus, agents, agents_selected, agent, tasks, lan_peers, runs, memory and presence")),
     }
 }
 
@@ -418,18 +427,88 @@ pub(crate) fn lan_peers_answer(peers: &[crate::backend::lan::discovery::LanInsta
     json!({ "count": rows.len(), "answered": answered, "peers": rows.into_iter().map(|r| r.1).collect::<Vec<_>>() })
 }
 
+/// Trigger id / old job id -> drone id, and old job alias -> drone id, from the scheduler rows and the migration table.
+fn drone_lookup(jobs: &Store) -> (HashMap<String, String>, HashMap<String, String>) {
+    let mut triggers: HashMap<String, String> = HashMap::new();
+    if let Ok(rows) = jobs.cron_list() {
+        for row in rows {
+            if let Some(drone_id) = row.action.get("drone_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                triggers.insert(row.id, drone_id.to_string());
+            }
+        }
+    }
+    let mut aliases: HashMap<String, String> = HashMap::new();
+    {
+        let conn = jobs.conn().lock().unwrap();
+        let found: Vec<(String, String)> = match conn.prepare("SELECT old_job_id, drone_id FROM db_drone_trigger_aliases WHERE drone_id <> ''") {
+            Ok(mut stmt) => match stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+                Ok(rows) => rows.flatten().collect(),
+                Err(_) => Vec::new(),
+            },
+            Err(_) => Vec::new(),
+        };
+        for (old_id, drone_id) in found {
+            aliases.insert(old_id, drone_id);
+        }
+    }
+    (triggers, aliases)
+}
+
+/// Resolve the real owning drone id and name of a run; a direct drone run without a definition keeps its own id.
+fn run_drone(
+    r: &crate::backend::storage::job_runs::JobRun,
+    jobs: &Store,
+    triggers: &HashMap<String, String>,
+    aliases: &HashMap<String, String>,
+) -> (String, String) {
+    let direct = r.job_source == crate::backend::jobs::SOURCE_DRONE;
+    let mapped = triggers.get(&r.job_id).or_else(|| aliases.get(&r.job_id)).cloned();
+    let Some(id) = mapped.or_else(|| direct.then(|| r.job_id.clone())).filter(|id| !id.is_empty()) else {
+        return (String::new(), String::new());
+    };
+    if let Ok(Some(drone)) = jobs.drone_get(&id) {
+        return (id, drone.name);
+    }
+    (id, if direct { r.job_name.clone() } else { String::new() })
+}
+
 /// One run, for the graph: what happened and when, with the summary cut.
-fn run_row(r: &crate::backend::storage::job_runs::JobRun) -> Value {
+fn run_row(
+    r: &crate::backend::storage::job_runs::JobRun,
+    jobs: &Store,
+    triggers: &HashMap<String, String>,
+    aliases: &HashMap<String, String>,
+) -> Value {
+    let source = crate::server::app_api::runs::source_of(r);
+    let result = match r.state.as_str() {
+        "skipped" | "missed" | "pending" | "lost" => r.state.as_str(),
+        "scheduled" | "running" => "running",
+        "finished" if r.outcome == "failed" || (!r.infra.is_empty() && r.infra != "ok") => "failed",
+        "finished" => "done",
+        _ => r.state.as_str(),
+    };
+    let (drone_id, drone) = run_drone(r, jobs, triggers, aliases);
+    let drone_run_id = r.links.get("drone_run_id").and_then(Value::as_str).filter(|s| !s.is_empty());
     let mut row = json!({
         "id": r.id,
         "job_id": r.job_id,
         "job": r.job_name,
+        "drone_id": drone_id,
+        "drone": drone,
         "state": r.state,
+        "result": result,
         "outcome": r.outcome,
+        "source": source,
         "trigger": r.trigger,
         "summary": r.summary.chars().take(RUN_SUMMARY_CHARS).collect::<String>(),
         "started_ms": r.started_at_ms,
     });
+    if let Some(id) = drone_run_id {
+        row["drone_run_id"] = json!(id);
+    }
+    if r.links.is_object() && r.links.as_object().is_some_and(|m| !m.is_empty()) {
+        row["links"] = r.links.clone();
+    }
     if let Some(end) = r.ended_at_ms {
         row["ended_ms"] = json!(end);
     }
@@ -439,16 +518,79 @@ fn run_row(r: &crate::backend::storage::job_runs::JobRun) -> Value {
     row
 }
 
-/// `jobs`: the named job's newest runs, or the newest run of every job, newest first, cut to the limit. A job is
-/// whatever the run ledger has runs of (scheduled, Drone and cloud jobs alike), and a scheduled job with no run yet.
+/// The runs of a drone's own id, its triggers and its old job-id aliases, merged newest first, with its newest good run.
+fn drone_runs_answer(
+    jobs: &Store,
+    ledger: &Store,
+    ids: &[String],
+    f: &JobsFilter,
+    triggers: &HashMap<String, String>,
+    aliases: &HashMap<String, String>,
+) -> Result<Value, String> {
+    let read = |e: crate::backend::storage::StoreError| format!("app query: couldn't read the runs: {e}");
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut rows: Vec<(i64, Value)> = Vec::new();
+    let mut last_ok: Option<(i64, Value)> = None;
+    for id in ids {
+        for r in ledger.job_runs_for_job(id, f.limit as i64, None).map_err(read)? {
+            if seen.insert(r.id.clone()) {
+                rows.push((r.started_at_ms, run_row(&r, jobs, triggers, aliases)));
+            }
+        }
+        if let Some(r) = ledger.job_run_last_good(id).map_err(read)? {
+            if last_ok.as_ref().map(|(at, _)| r.started_at_ms > *at).unwrap_or(true) {
+                last_ok = Some((r.started_at_ms, run_row(&r, jobs, triggers, aliases)));
+            }
+        }
+    }
+    rows.sort_by(|a, b| b.0.cmp(&a.0));
+    rows.truncate(f.limit as usize);
+    let runs: Vec<Value> = rows.into_iter().map(|(_, row)| row).collect();
+    let last_ok = last_ok.map(|(_, row)| row).unwrap_or(Value::Null);
+    Ok(json!({ "found": true, "count": runs.len(), "runs": runs, "last_ok": last_ok }))
+}
+
+/// `runs`: the named drone's/trigger's newest runs, or the newest run of every drone, newest first, cut to the limit.
+/// `jobs` is the legacy alias of the query and its filter. A run can be from a trigger, a drone by hand or an agent,
+/// or a cloud reporter.
 pub(crate) fn jobs_answer(jobs: &crate::backend::storage::store::Store, ledger: &crate::backend::storage::store::Store, f: &JobsFilter) -> Result<Value, String> {
     let read = |e: crate::backend::storage::StoreError| format!("app query: couldn't read the runs: {e}");
+    let (triggers, aliases) = drone_lookup(jobs);
     if f.job.is_empty() {
-        let rows: Vec<Value> = ledger.job_runs_latest_per_job(f.limit as i64).map_err(read)?.iter().map(run_row).collect();
+        let rows: Vec<Value> = ledger
+            .job_runs_latest_per_job(f.limit as i64)
+            .map_err(read)?
+            .iter()
+            .map(|r| run_row(r, jobs, &triggers, &aliases))
+            .collect();
         return Ok(json!({ "found": true, "count": rows.len(), "runs": rows }));
     }
     let mut ids = ledger.job_ids_named(&f.job).map_err(read)?;
-    for job in jobs.cron_list().map_err(|e| format!("app query: couldn't read the jobs: {e}"))? {
+    let drones = jobs.drone_list().map_err(|e| format!("app query: couldn't read the drones: {e}"))?;
+    let mut matched_drone = false;
+    for d in &drones {
+        if d.id != f.job && d.name != f.job {
+            continue;
+        }
+        matched_drone = true;
+        if !ids.contains(&d.id) {
+            ids.push(d.id.clone());
+        }
+        for trigger in d.triggers() {
+            if !ids.contains(&trigger.id) {
+                ids.push(trigger.id.clone());
+            }
+        }
+        for (old_id, drone_id) in &aliases {
+            if drone_id == &d.id && !ids.contains(old_id) {
+                ids.push(old_id.clone());
+            }
+        }
+    }
+    if matched_drone {
+        return drone_runs_answer(jobs, ledger, &ids, f, &triggers, &aliases);
+    }
+    for job in jobs.cron_list().map_err(|e| format!("app query: couldn't read the triggers: {e}"))? {
         if (job.id == f.job || job.name == f.job) && !ids.contains(&job.id) {
             ids.push(job.id);
         }
@@ -456,8 +598,17 @@ pub(crate) fn jobs_answer(jobs: &crate::backend::storage::store::Store, ledger: 
     match ids.as_slice() {
         [] => Ok(json!({ "found": false, "count": 0, "runs": [] })),
         [id] => {
-            let rows: Vec<Value> = ledger.job_runs_for_job(id, f.limit as i64, None).map_err(read)?.iter().map(run_row).collect();
-            let last_ok = ledger.job_run_last_good(id).map_err(read)?.map(|r| run_row(&r)).unwrap_or(Value::Null);
+            let rows: Vec<Value> = ledger
+                .job_runs_for_job(id, f.limit as i64, None)
+                .map_err(read)?
+                .iter()
+                .map(|r| run_row(r, jobs, &triggers, &aliases))
+                .collect();
+            let last_ok = ledger
+                .job_run_last_good(id)
+                .map_err(read)?
+                .map(|r| run_row(&r, jobs, &triggers, &aliases))
+                .unwrap_or(Value::Null);
             Ok(json!({ "found": true, "count": rows.len(), "runs": rows, "last_ok": last_ok }))
         }
         _ => Ok(json!({ "found": false, "ambiguous": true, "count": 0, "runs": [] })),
@@ -531,7 +682,7 @@ mod tests {
         let s = ExecutionScope::new();
         assert_eq!(plan(&node(json!({ "query": "muxbus" })), &s).unwrap(), Query::MuxBus);
         let err = plan(&node(json!({ "query": "weather" })), &s).unwrap_err();
-        assert!(err.contains("muxbus, agents, agents_selected, agent, tasks, lan_peers, jobs, memory and presence"), "{err}");
+        assert!(err.contains("muxbus, agents, agents_selected, agent, tasks, lan_peers, runs, memory and presence"), "{err}");
         assert!(plan(&node(json!({})), &s).is_err());
     }
 
@@ -794,6 +945,14 @@ mod tests {
         let all = jobs_answer(&state.mstore, &state.mstore, &JobsFilter { job: String::new(), limit: 20 }).unwrap();
         let ids: Vec<&str> = all["runs"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
         assert_eq!(ids, vec!["d1", "c1", "r1"], "the Drone and cloud jobs' newest runs are in, newest first");
+        let drone_row = all["runs"].as_array().unwrap().iter().find(|r| r["id"] == "d1").unwrap();
+        assert_eq!(
+            (drone_row["job_id"].as_str(), drone_row["job"].as_str(), drone_row["drone_id"].as_str(), drone_row["drone"].as_str()),
+            (Some("drone-1"), Some("Report drone"), Some("drone-1"), Some("Report drone")),
+            "legacy job_id/job stay and the Drone run's drone fields are its own"
+        );
+        let cloud_row = all["runs"].as_array().unwrap().iter().find(|r| r["id"] == "c1").unwrap();
+        assert_eq!((cloud_row["job_id"].as_str(), cloud_row["job"].as_str()), (Some("tpl.cloud"), Some("Cloud check")));
         for who in ["Report drone", "drone-1", "Cloud check", "tpl.cloud"] {
             let a = jobs_answer(&state.mstore, &state.mstore, &JobsFilter { job: who.to_string(), limit: 20 }).unwrap();
             assert_eq!((a["found"].clone(), a["count"].clone()), (json!(true), json!(1)), "{who}");
@@ -841,6 +1000,8 @@ mod tests {
     fn the_job_is_named_in_the_graph_and_never_by_a_reference_and_the_run_limit_is_capped() {
         let s = ExecutionScope::new();
         assert_eq!(plan(&node(json!({ "query": "jobs", "job": " Nightly ", "limit": 9999 })), &s).unwrap(), Query::Jobs(JobsFilter { job: "Nightly".to_string(), limit: MAX_RUNS }));
+        assert_eq!(plan(&node(json!({ "query": "runs", "trigger": " Nightly ", "limit": 9999 })), &s).unwrap(), Query::Jobs(JobsFilter { job: "Nightly".to_string(), limit: MAX_RUNS }));
+        assert_eq!(plan(&node(json!({ "query": "runs" })), &s).unwrap(), Query::Jobs(JobsFilter { job: String::new(), limit: DEFAULT_RUNS }));
         assert_eq!(plan(&node(json!({ "query": "jobs" })), &s).unwrap(), Query::Jobs(JobsFilter { job: String::new(), limit: DEFAULT_RUNS }));
         assert!(plan(&node(json!({ "query": "jobs", "job": "{{trigger.job}}" })), &s).unwrap_err().contains("not a {{reference}}"));
         assert_eq!(plan(&node(json!({ "query": "lan_peers" })), &s).unwrap(), Query::LanPeers);

@@ -469,6 +469,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "resumedronewait",
     "runclilogin",
     "rundrone",
+    "runs.list",
     "searchagenthistory",
     "sensitive.decide",
     "services.ask.answer",
