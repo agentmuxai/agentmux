@@ -81,14 +81,35 @@ pub(crate) async fn ask(state: &AppState, entry: &Entry, work_id: &str, prompt: 
     ask_assistant(&AssistantCall { task: work_id, connection: &entry.id, label: &entry.label() }, prompt).await
 }
 
-/// The pass is over: tell the assistant the verdict (rule names only) on its next `next`, close the exchange, and close the task.
+/// How long a closed pass keeps its task and its slot so the assistant can read the verdict with `Dreams next` (which needs the
+/// task still claimed by it).
+const VERDICT_GRACE: Duration = Duration::from_secs(10 * 60);
+
+/// The pass is over: close the exchange so a waiting round ends, and tell the assistant the verdict (rule names only) on its next
+/// `next`. The task and the slot stay for a grace period so the verdict can be read, then both are closed.
 pub(crate) fn finish(state: &AppState, work_id: &str, verdict: &str) {
+    finish_after(state, work_id, verdict, VERDICT_GRACE);
+}
+
+fn finish_after(state: &AppState, work_id: &str, verdict: &str, grace: Duration) {
     let ex = exchange();
     if !verdict.is_empty() {
         ex.set_verdict(work_id, verdict);
     }
     ex.close(work_id);
-    ex.forget(work_id);
+    if verdict.is_empty() {
+        return close_task(state, work_id);
+    }
+    let (state, work_id) = (state.clone(), work_id.to_string());
+    tokio::spawn(async move {
+        tokio::time::sleep(grace).await;
+        close_task(&state, &work_id);
+    });
+}
+
+/// Drop the pass's slot and close its task: done when the assistant still holds it, else cancelled.
+fn close_task(state: &AppState, work_id: &str) {
+    exchange().forget(work_id);
     let now = agentmux_common::time::now_ms();
     match state.work_store.work_queue_get(work_id) {
         Ok(Some(item)) if item.state == work_state::CLAIMED => {
@@ -152,11 +173,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn finishing_a_pass_closes_its_task() {
+    async fn the_verdict_can_be_read_after_the_pass_is_finished_and_then_the_task_and_slot_are_closed() {
+        use crate::server::assistant::dream_exchange::Next;
         let state = crate::server::tests::test_state();
         let e = entry(&["dreams:propose"]);
         let work_id = make_task(&state, &e).unwrap();
-        finish(&state, &work_id, "operation 1: approved (checker)");
+        // A round is parked, then the pass ends with a verdict.
+        let id = work_id.clone();
+        let asker = tokio::spawn(async move { exchange().ask(&id, "prompt".into(), Duration::from_secs(5)).await });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        finish_after(&state, &work_id, "operation 1: approved (checker)", Duration::from_millis(150));
+        assert_eq!(asker.await.unwrap(), crate::server::assistant::dream_exchange::Asked::Closed, "the waiting round ends when the pass does");
+        assert!(matches!(exchange().next(&work_id), Next::Got { verdict: Some(v), .. } if v.contains("operation 1")), "the verdict is told after the pass ended");
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(exchange().next(&work_id), Next::NoPass, "the slot is dropped after the grace");
+        assert_eq!(state.work_store.work_queue_get(&work_id).unwrap().unwrap().state, work_state::CANCELLED);
+    }
+
+    #[tokio::test]
+    async fn a_pass_with_nothing_to_tell_closes_its_task_at_once() {
+        let state = crate::server::tests::test_state();
+        let work_id = make_task(&state, &entry(&["dreams:propose"])).unwrap();
+        finish(&state, &work_id, "");
         assert_eq!(state.work_store.work_queue_get(&work_id).unwrap().unwrap().state, work_state::CANCELLED);
     }
 }
