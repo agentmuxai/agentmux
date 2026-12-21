@@ -406,6 +406,57 @@ describe("the Drone pane's sections", () => {
         expect(drones()).not.toContain("Older two pages down");
     });
 
+    it("keeps a deep-linked run's detail open across a refresh when the run is outside the loaded page", async () => {
+        const newest1 = runRow({ id: "r-new1", job_id: "j-new1", drone_name: "Newest one", started_at_ms: NOW - 1_000, ended_at_ms: NOW - 900 });
+        const newest2 = runRow({ id: "r-new2", job_id: "j-new2", drone_name: "Newest two", started_at_ms: NOW - 2_000, ended_at_ms: NOW - 1_900 });
+        const deep = runRow({
+            id: "r-deep",
+            job_id: "c-deep",
+            source: "cloud",
+            drone_id: "",
+            drone_name: "",
+            job_name: "Cloud deep",
+            reporter: "nightly-bot",
+            summary: "deep hit summary",
+            started_at_ms: NOW - 3_000,
+            ended_at_ms: NOW - 2_900,
+        });
+        const fresh0 = runRow({ id: "r-fresh0", job_id: "j-fresh0", drone_name: "Fresh zero", started_at_ms: NOW, ended_at_ms: NOW + 100 });
+        const fresh1 = runRow({ id: "r-fresh1", job_id: "j-fresh1", drone_name: "Fresh one", started_at_ms: NOW - 500, ended_at_ms: NOW - 400 });
+        rpc.runsList
+            .mockResolvedValueOnce(runsResult([], []))
+            .mockResolvedValueOnce({ ...runsResult([newest1, newest2], []), has_more: true })
+            .mockResolvedValueOnce({ ...runsResult([deep], []), has_more: false })
+            // A complete poll page: the deep run is older than this page, so it is not in the history.
+            .mockResolvedValueOnce(runsResult([fresh0, fresh1, newest1, newest2], []));
+
+        mount({ "drone:section": "runs", "drone:job": "r-deep" });
+        await waitFor(() => expect(document.querySelector(".drone-runs-detail")).toBeTruthy());
+        expect(document.querySelector(".drone-runs-detail")?.textContent).toContain("deep hit summary");
+
+        // The poll refresh lands: the hit was never in the loaded history, so its detail stays open.
+        fireEvent.click(screen.getByRole("button", { name: "Pause all runs" }));
+        await waitFor(() => expect(rpc.act).toHaveBeenCalledWith({ action: "pause_all" }));
+        await waitFor(() => expect(document.querySelector(".drone-runs-detail")?.textContent).toContain("deep hit summary"));
+    });
+
+    it("closes the open detail when a filter change leaves the selected run out of the new history", async () => {
+        const newer = runRow({ id: "r-newer", result: "running", state: "running", ended_at_ms: null, started_at_ms: NOW - 1_000_000 });
+        const older = runRow({ id: "r-older", result: "running", state: "running", ended_at_ms: null, started_at_ms: NOW - 2_000_000 });
+        // The server honors the result filter: under Failed, neither running run matches.
+        rpc.runsList.mockImplementation(async (req: { result?: string }) =>
+            req.result === "failed" ? runsResult([], []) : runsResult([newer, older]),
+        );
+        mount({ "drone:section": "runs" });
+        await waitFor(() => expect([...document.querySelectorAll(".drone-runs-row")].length).toBe(2));
+        fireEvent.click(document.querySelectorAll(".drone-runs-row")[1]);
+        await waitFor(() => expect(document.querySelector(".drone-runs-detail")).toBeTruthy());
+        // setFilter clears the loaded history before refreshing: the detail must still close.
+        const resultSelect = [...document.querySelectorAll("select")].find((s) => [...s.options].some((o) => o.value === "failed"))!;
+        fireEvent.change(resultSelect, { target: { value: "failed" } });
+        await waitFor(() => expect(document.querySelector(".drone-runs-detail")).toBeNull());
+    });
+
     it("keeps the loaded history contiguous across a refresh that spans more than one page", async () => {
         const old1 = runRow({ id: "r-a", job_id: "j-a", drone_name: "Run A", started_at_ms: NOW - 1_000, ended_at_ms: NOW - 900 });
         const old2 = runRow({ id: "r-b", job_id: "j-b", drone_name: "Run B", started_at_ms: NOW - 2_000, ended_at_ms: NOW - 1_900 });

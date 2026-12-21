@@ -297,6 +297,7 @@ function onWheel(s: CanvasState, e: WheelEvent) {
     // Anchor the flow-point under the cursor so zoom feels natural.
     const fx = (mx - v.x) / v.zoom;
     const fy = (my - v.y) / v.zoom;
+    m.noteViewportGesture();
     m.setViewport({ zoom, x: mx - fx * zoom, y: my - fy * zoom });
 }
 
@@ -309,6 +310,7 @@ function zoomByCenter(s: CanvasState, factor: number) {
     const zoom = clampZoom(v.zoom * factor);
     const fx = (cx - v.x) / v.zoom;
     const fy = (cy - v.y) / v.zoom;
+    m.noteViewportGesture();
     m.setViewport({ zoom, x: cx - fx * zoom, y: cy - fy * zoom });
 }
 
@@ -359,6 +361,7 @@ function onPanMove(s: CanvasState, e: PointerEvent) {
     const dx = e.clientX - pan.sx,
         dy = e.clientY - pan.sy;
     if (Math.abs(dx) > 2 || Math.abs(dy) > 2) pan.moved = true;
+    m.noteViewportGesture();
     m.setViewport({ x: pan.ox + dx, y: pan.oy + dy });
 }
 
@@ -741,7 +744,15 @@ const CanvasControls = (p: { s: CanvasState }): JSX.Element => (
         <Button class="ui-icon-button drone-ctrl" density="compact" title={t("drone.view.zoomOut")} onClick={() => zoomByCenter(p.s, 1 / 1.2)}>
             −
         </Button>
-        <Button class="ui-icon-button drone-ctrl" density="compact" title={t("drone.view.fit")} onClick={() => fitView(p.s)}>
+        <Button
+            class="ui-icon-button drone-ctrl"
+            density="compact"
+            title={t("drone.view.fit")}
+            onClick={() => {
+                p.s.m.noteViewportGesture();
+                fitView(p.s);
+            }}
+        >
             ⤢
         </Button>
     </div>

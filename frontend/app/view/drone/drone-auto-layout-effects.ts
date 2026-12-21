@@ -75,8 +75,16 @@ interface AutoLayoutWiring {
     /** Across a resize re-flow, the node to anchor: its drawn position before the re-flow. */
     anchorPending: { id: string; from: LayoutPoint } | null;
     /** While that re-flow glides, the node whose screen position the viewport tracks frame by
-     * frame from `base` (the viewport when the glide started); null when settled or snapping. */
-    anchorGlide: { id: string; from: LayoutPoint; base: { x: number; y: number; zoom: number } } | null;
+     * frame from `base` (the viewport when the glide started). `gestures` is the model's
+     * viewport-gesture counter when the glide started: a pan/zoom by the person (the counter
+     * moves) ends the tracking, a programmatic refit (it does not) does not.
+     * Null when settled, snapping, or interrupted. */
+    anchorGlide: {
+        id: string;
+        from: LayoutPoint;
+        base: { x: number; y: number; zoom: number };
+        gestures: number;
+    } | null;
     /** Set when the anchor finalizer handled a settle (shift + possible reframe-with-anchor);
      * the settle effect then stands down for that landing instead of re-fitting over it. */
     anchorSettled: boolean;
@@ -171,9 +179,19 @@ function landDerivedLayout(s: CanvasFitState, w: AutoLayoutWiring): void {
         const anchor = w.anchorPending;
         w.anchorPending = null;
         const to = derived[anchor.id];
-        if (to && untrack(() => m.animatedPositionsAtom())) {
-            w.anchorGlide = { id: anchor.id, from: anchor.from, base: untrack(() => m.viewportAtom()) };
-        } else if (to) {
+        // A selection change since the ask drops the anchor: the person is looking at something else now.
+        if (!to || untrack(() => m.selectedAtom()) !== anchor.id) {
+            w.anchorGlide = null;
+            return;
+        }
+        const animated = untrack(() => m.animatedPositionsAtom());
+        if (animated) {
+            // Recapture `from` from where the node is drawn right now, not where it was drawn when
+            // the layout was asked for: a superseded glide kept moving it (and the viewport tracked
+            // that), so the ask-time position would count the offset twice and jump on screen.
+            const base = untrack(() => m.viewportAtom());
+            w.anchorGlide = { id: anchor.id, from: animated[anchor.id] ?? anchor.from, base, gestures: untrack(() => m.viewportGestureAtom()) };
+        } else {
             w.anchorGlide = null;
             const v = m.viewportAtom();
             m.setViewport({ x: v.x + (anchor.from.x - to.x) * v.zoom, y: v.y + (anchor.from.y - to.y) * v.zoom });
@@ -197,6 +215,17 @@ function trackAnchorGlide(s: CanvasFitState, w: AutoLayoutWiring): void {
     const animated = s.m.animatedPositionsAtom();
     const glide = w.anchorGlide;
     if (!glide) return;
+    // The person panned or zoomed since the glide started: their camera wins. Stop tracking
+    // (the tiles keep gliding) and stand the settle effect down for this landing, so it does
+    // not refit over the person's view when the glide settles. A refit these effects applied
+    // themselves (the size/settle effects) does not bump the counter and does not end the
+    // tracking — comparing viewports cannot tell the two apart, and at a supersede timed
+    // with a refit that false alarm dropped the tracking and lost the settle shift.
+    if (untrack(() => s.m.viewportGestureAtom()) !== glide.gestures) {
+        w.anchorGlide = null;
+        w.anchorSettled = true;
+        return;
+    }
     const shift = (pos: LayoutPoint): void => {
         s.m.setViewport({
             x: glide.base.x + (glide.from.x - pos.x) * glide.base.zoom,

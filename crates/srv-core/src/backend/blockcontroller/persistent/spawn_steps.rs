@@ -403,6 +403,7 @@ impl PersistentSubprocessController {
             &agent_id_for_muxbus,
             &agent_uid_for_registry,
             my_registration_nonce,
+            launch.my_generation,
         );
         Registered {
             agent_id_for_muxbus,
