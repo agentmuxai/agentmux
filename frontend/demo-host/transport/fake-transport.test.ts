@@ -120,6 +120,7 @@ describe("the fake transport", () => {
         await Promise.resolve();
         ws.send(JSON.stringify({ wscommand: "rpc", message: { command: "operator.challenge", reqid: "r1" } }));
         ws.send(JSON.stringify({ wscommand: "blockinput", blockid: "b" }));
+        await Promise.resolve();
 
         const report = log.report();
         expect(report.commands.find((row) => row.name === "object.GetObject")?.op).toBe("read");
