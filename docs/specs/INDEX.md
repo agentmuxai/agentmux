@@ -287,6 +287,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_AGENTS_WITH_MORE_THAN_ONE_LEAD_2026_12_20`](SPEC_AGENTS_WITH_MORE_THAN_ONE_LEAD_2026_12_20.md) | Spec: an agent can report to more than one lead | active | 2026-12-20 |  |
 | [`SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL_2026_12_20`](SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL_2026_12_20.md) | SPEC: Dreams on any harness, model and credential, as drones: an Agents node, a Dream template and a Pollination template, recorded per pass | active | 2026-12-20 |  |
 | [`SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20`](SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md) | SPEC: Factories that agents set up and run: a Factory MuxAPI, factory templates, and a first-run offer | active | 2026-12-20 |  |
 | [`SPEC_UNATTENDED_UPGRADES_NEVER_WAIT_ON_A_PERSON_2026_12_20`](SPEC_UNATTENDED_UPGRADES_NEVER_WAIT_ON_A_PERSON_2026_12_20.md) | Spec: an in-app upgrade on Windows never waits on a person | active | 2026-12-20 |  |
