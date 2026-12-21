@@ -11,11 +11,13 @@ const elk = new ELK();
 
 interface LayoutRequest {
     id: number;
+    scope: string;
     input: LayoutGraphInput;
 }
 
 interface LayoutResponse {
     id: number;
+    scope: string;
     result?: LayoutGraphResult;
     error?: string;
 }
@@ -28,9 +30,9 @@ const ctx = self as unknown as {
 };
 
 ctx.onmessage = (e) => {
-    const { id, input } = e.data;
+    const { id, scope, input } = e.data;
     layoutGraph(elk, input).then(
-        (result) => ctx.postMessage({ id, result }),
-        (err: unknown) => ctx.postMessage({ id, error: err instanceof Error ? err.message : String(err) }),
+        (result) => ctx.postMessage({ id, scope, result }),
+        (err: unknown) => ctx.postMessage({ id, scope, error: err instanceof Error ? err.message : String(err) }),
     );
 };

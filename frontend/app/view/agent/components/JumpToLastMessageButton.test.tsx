@@ -57,4 +57,15 @@ describe("JumpToLastMessageButton", () => {
         fireEvent.click(button);
         expect(onClick).toHaveBeenCalledTimes(1);
     });
+
+    it("stays and says there is no earlier message when the marked one is the oldest", () => {
+        const onClick = vi.fn();
+        const { container } = render(() => <JumpToLastMessageButton atOldest={() => true} onClick={onClick} />);
+        const button = container.querySelector("button.agent-jump-last-message") as HTMLButtonElement;
+        expect(button.disabled).toBe(true);
+        expect(button.getAttribute("aria-label")).toBe("No earlier message");
+        expect(button.getAttribute("data-hover-tip")).toBe("No earlier message");
+        fireEvent.click(button);
+        expect(onClick).not.toHaveBeenCalled();
+    });
 });

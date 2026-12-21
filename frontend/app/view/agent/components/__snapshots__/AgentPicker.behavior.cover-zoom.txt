@@ -47,16 +47,77 @@ createPickerLaunch blk-1
       <div class="agent-picker-templates-header" data-testid="agent-templates-header">
         <span>
           "New Agent"
-      <p class="agent-picker-templates-hint" data-testid="agent-templates-hint">
-        "Your agents work in a software factory. Each card is a"
-        <strong>
-          "harness"
-        ", the machine that does the work (Claude Code, Codex and others). Next you pick the"
-        <strong>
-          "model"
-        ", the brain that drives it."
-      <p class="agent-picker-templates-hint" data-testid="agent-templates-managed-note">
-        "AgentMux sets up and keeps its own copy of each harness, apart from any you installed yourself (to use yours instead, switch on "Use my own installed harness" for it in Toolchain), and keeps each agent's login and settings in its own folders. AgentMux keeps its files in its own folders. What it does outside them is what you choose or what the installer sets up: its folder on your PATH, a start-at-login entry you switch on, optional pairing with your other computers (your system may ask about it), and, on Windows, a small service that guards the Vault key. Agents are the one thing to know about: a native agent works with your account's permissions, like any program you run, while a container agent stays inside its fence and cannot leave it."
+      <div class="agent-picker-templates-intro">
+        <div data-testid="agent-templates-hint">
+          <p>
+            "Your agents work in a"
+            <strong>
+              "software factory"
+            "."
+          <ul>
+            <li>
+              "Each card is a"
+              <strong>
+                "harness"
+              ": the machine that does the work (Claude Code, Codex and others)."
+            <li>
+              "Next, you pick the"
+              <strong>
+                "model"
+              ": the brain that drives it."
+        <div data-testid="agent-templates-managed-note">
+          <p>
+            <strong>
+              "AgentMux sets up and keeps its own copy of each harness"
+            ", apart from any you installed yourself. To use yours instead, switch on"
+            <strong>
+              ""Use my own installed harness""
+            "for it in"
+            <strong>
+              "Toolchain"
+            "."
+          <p>
+            "Each agent's"
+            <strong>
+              "login and settings"
+            "are kept in its own folders."
+          <p>
+            <strong>
+              "AgentMux keeps its files in its own folders."
+            "What it does outside them is what you choose or what the installer sets up:"
+          <ul>
+            <li>
+              "its folder on your"
+              <strong>
+                "PATH"
+            <li>
+              "a"
+              <strong>
+                "start-at-login"
+              "entry, if you switch it on"
+            <li>
+              "optional"
+              <strong>
+                "pairing"
+              "with your other computers (your system may ask about it)"
+            <li>
+              "on Windows, a small"
+              <strong>
+                "service that guards the Vault key"
+          <p>
+            <strong>
+              "Agents are the one thing to know about:"
+          <ul>
+            <li>
+              "A"
+              <strong>
+                "native agent"
+              "works with your account's permissions, like any program you run."
+            <li>
+              "A"
+              <strong>
+                "container agent"
+              "stays inside its fence and cannot leave it."
       <div data-stand="AgentCardFilters" data-props="{\"cards\":\"[\\\"fc\\\"]\",\"disabled\":\"false\",\"installedKnown\":\"true\",\"onChange\":\"<fn>\",\"selected\":\"[\\\"f1\\\"]\",\"shown\":\"0\"}">
         <span data-cb="onChange">
           "onChange"

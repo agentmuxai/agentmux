@@ -287,9 +287,34 @@ describe("the viewport", () => {
     });
 });
 
+describe("the Auto/Manual layout switch", () => {
+    const layoutButton = (qa: (sel: string) => HTMLElement[], label: string) =>
+        qa(".drone-layout-btn").find((b) => b.textContent?.trim() === label);
+
+    it("switches modes, and offers Arrange to fit in Manual and Tidy up in Auto", () => {
+        const { m, qa } = mount();
+        m.addNode("api", { x: 100, y: 100 });
+        // A fresh model defaults to Auto: Auto pressed, Tidy up offered (disabled until the
+        // engine has answered — in this harness there is no worker, so it stays disabled).
+        expect(layoutButton(qa, "Auto")?.getAttribute("aria-pressed")).toBe("true");
+        expect(layoutButton(qa, "Manual")?.getAttribute("aria-pressed")).toBe("false");
+        expect(layoutButton(qa, "Tidy up")).toBeTruthy();
+        expect(layoutButton(qa, "Arrange to fit")).toBeUndefined();
+        click(layoutButton(qa, "Manual")!);
+        expect(m.layoutModeAtom()).toBe("manual");
+        expect(layoutButton(qa, "Manual")?.getAttribute("aria-pressed")).toBe("true");
+        expect(layoutButton(qa, "Arrange to fit")).toBeTruthy();
+        expect(layoutButton(qa, "Tidy up")).toBeUndefined();
+        click(layoutButton(qa, "Arrange to fit")!);
+        expect(m.layoutModeAtom()).toBe("auto");
+    });
+});
+
 describe("dragging a node", () => {
     it("moves it by the pointer's travel divided by the zoom at the start", () => {
         const { m, q } = mount();
+        // Dragging places nodes by hand: Manual mode (in Auto the positions are derived).
+        m.setLayoutMode("manual");
         const n = m.addNode("api", { x: 100, y: 100 });
         m.setViewport({ zoom: 2 });
         down(q(".drone-node-header"), 200, 200);
@@ -316,6 +341,7 @@ describe("dragging a node", () => {
 
     it("stops following the pointer on release", () => {
         const { m, q } = mount();
+        m.setLayoutMode("manual");
         const n = m.addNode("api", { x: 100, y: 100 });
         down(q(".drone-node-header"), 200, 200);
         move(210, 210);

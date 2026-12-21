@@ -354,6 +354,8 @@ pub(crate) async fn handle_debug(State(state): State<AppState>, caller: Option<a
 
 #[path = "debug_attach_profile.rs"]
 mod profile;
+#[path = "debug_attach_raw.rs"]
+mod raw;
 #[path = "debug_attach_state.rs"]
 mod state_sizes;
 

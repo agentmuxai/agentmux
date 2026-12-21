@@ -59,7 +59,8 @@ import { compactionCountdownText, contextTitle, ctxBand } from "./context-bandwi
 import { edgeOrderer, fallbackLayout, measuredLayout, rowCountFor, type ComposerRow } from "./composer-row-layout";
 import { useBlockStats } from "@/app/hook/useBlockStats";
 import { BlockStatsBadge } from "@/element/blockstats";
-import { ACCOUNT_BUDGETS, accountInitial, shortContextText } from "./composer-forms";
+import { ACCOUNT_BUDGETS, accountInitial, foldJumpWidth, shortContextText } from "./composer-forms";
+import { JumpToLastMessageButton } from "./JumpToLastMessageButton";
 import { useSlotForms } from "./composer-forms-probes";
 import { latchLayout, SETTLE_MS, type Latch } from "./composer-row-latch";
 import { useStatsZone } from "./composer-stats-zone";
@@ -182,6 +183,12 @@ interface AgentComposerStripProps {
     /** The View popover is open, for the eye's expanded state. */
     viewOpen?: boolean;
     onOpenView?: () => void;
+    /** Shown while the loaded document has a message of the person's. */
+    showJumpPrevious?: Accessor<boolean>;
+    /** The marked message is the oldest, so the arrow stays and says there is no earlier one. */
+    jumpAtOldest?: Accessor<boolean>;
+    /** Jump to the person message before the one marked: the same action as Alt+Up. */
+    onJumpPrevious?: () => void;
 }
 
 type Side = "left" | "right";
@@ -193,7 +200,7 @@ type Slot = {
     compact?: boolean;
     /** Character budgets between the full and compact forms, widest first (composer-forms.ts `ACCOUNT_BUDGETS`). */
     budgets?: readonly number[];
-    render: (rowSide: Side, compact: Accessor<boolean>, budget?: Accessor<number | undefined>) => JSX.Element;
+    render: (rowSide: Side, compact: Accessor<boolean>, budget?: Accessor<number | undefined>, forProbe?: boolean) => JSX.Element;
 };
 
 /** The pieces of the props the slots and the layout both read. */
@@ -572,7 +579,34 @@ function viewEye(props: AgentComposerStripProps): JSX.Element {
     );
 }
 
-function hostShellSlot(props: AgentComposerStripProps): Slot {
+/** The jump arrow, drawn in Shell and left of the eye. A probe omits it, so Shell's probed width does not count it twice. */
+function jumpInStrip(props: AgentComposerStripProps, shed: Accessor<boolean>, forProbe: boolean | undefined): JSX.Element {
+    return (
+        <Show when={!forProbe && props.onJumpPrevious && props.showJumpPrevious?.() && !shed()}>
+            <JumpToLastMessageButton atOldest={props.jumpAtOldest} onClick={() => props.onJumpPrevious?.()} />
+        </Show>
+    );
+}
+
+/**
+ * Measures the jump arrow. The live control is drawn inside Shell; this slot is not placed in a row.
+ * Its compact form is an empty shed mark, so the measured compact width is 0 and the arrow can leave.
+ */
+function jumpProbeSlot(props: AgentComposerStripProps): Slot {
+    return {
+        key: "jump",
+        side: "right",
+        interactive: true,
+        compact: true,
+        render: (_rowSide, compact, _budget, forProbe) => {
+            if (!forProbe) return null;
+            if (compact()) return <span data-shed="" />;
+            return <JumpToLastMessageButton atOldest={props.jumpAtOldest} onClick={() => props.onJumpPrevious?.()} />;
+        },
+    };
+}
+
+function hostShellSlot(props: AgentComposerStripProps, jumpShed: Accessor<boolean>): Slot {
     return {
         key: "hostShell",
         side: "right",
@@ -593,7 +627,7 @@ function hostShellSlot(props: AgentComposerStripProps): Slot {
         // allowed. The user explicitly chose this over the older
         // "NATIVE just left of Shell" pairing when the two directives
         // collided (see _composer-strip.scss's removal note).
-        render: (rowSide, compact) => {
+        render: (rowSide, compact, _budget, forProbe) => {
             const hostBadge = () => (
                 <Show when={parseRuntimeKind(props.agentMode) !== undefined}>
                     <RuntimeBadge runtime={props.agentMode!} size="tag" />
@@ -613,11 +647,13 @@ function hostShellSlot(props: AgentComposerStripProps): Slot {
                     {compact() ? undefined : t("composerStrip.shell")}
                 </Button>
             );
-            // The eye sits right of the NATIVE / CONTAINER label, on the Compact and Shell side.
+            // The jump arrow, then the eye, sit right of the NATIVE / CONTAINER label. The arrow leaves
+            // before the eye (composer-forms.ts); the eye never does.
             return (
                 <>
                     {rowSide === "left" && shellBtn()}
                     {hostBadge()}
+                    {jumpInStrip(props, jumpShed, forProbe)}
                     {viewEye(props)}
                     {rowSide === "right" && shellBtn()}
                 </>
@@ -747,7 +783,9 @@ function useSlotWidths(slots: Accessor<Slot[]>, stripWidth: Accessor<number>, re
         for (const key of keys) {
             const el = refs.measureRefs[key];
             if (!el) continue;
-            const children = Array.from(el.children);
+            // The jump arrow is drawn inside Shell and its width is added back from its own probe
+            // (`foldJumpWidth`). Counting it here as well would double it once that probe lands.
+            const children = Array.from(el.children).filter((child) => key !== "hostShell" || !child.classList.contains("agent-jump-last-message"));
             let total = 0;
             for (const child of children) {
                 total += child.getBoundingClientRect().width;
@@ -1005,7 +1043,7 @@ function StripView(view: StripViewParts): JSX.Element {
 
 // ── Component ──────────────────────────────────────────────────────────────
 
-function createSlots(props: AgentComposerStripProps, d: StripDerived): Accessor<Slot[]> {
+function createSlots(props: AgentComposerStripProps, d: StripDerived, jumpShed: Accessor<boolean>): Accessor<Slot[]> {
     // Dynamic left/right pooling — see the file-header comment for why a
     // static per-item zone assignment left the controls zone empty for
     // non-Claude/no-process/unknown-auth panes. Each slot's `render`
@@ -1049,10 +1087,14 @@ function createSlots(props: AgentComposerStripProps, d: StripDerived): Accessor<
         // The CPU and memory readout, after the context reading (the last of the forms to give way).
         if (hasStats()) out.push(statsSlot(props));
 
+        // The jump probe is not a row of its own (filtered out before the layout). It exists so the arrow's
+        // width is measured, and so it can leave just before the eye.
+        if (props.onJumpPrevious && props.showJumpPrevious?.()) out.push(jumpProbeSlot(props));
+
         // Always present (Shell has no visibility gate) and always last
         // in pool order — see `createLayout` for why that keeps it on the
         // right except in the fully degenerate one-slot-total case.
-        out.push(hostShellSlot(props));
+        out.push(hostShellSlot(props, jumpShed));
 
         return out;
     });
@@ -1062,17 +1104,24 @@ function createSlots(props: AgentComposerStripProps, d: StripDerived): Accessor<
 export const AgentComposerStrip = (props: AgentComposerStripProps): JSX.Element => {
     const d = createStripDerived(props);
 
-    const slots = createSlots(props, d);
+    // Assigned once the forms exist, before the first paint, so the arrow's first draw already knows if it left.
+    const jumpShed = { current: (() => false) as Accessor<boolean> };
+    const slots = createSlots(props, d, () => jumpShed.current());
+    // The jump probe is measured, then folded into Shell. It is not a slot the balancer can move.
+    const layoutSlots = createMemo(() => slots().filter((s) => s.key !== "jump"));
 
     const refs: StripRefs = { stripRef: undefined, rowsRef: undefined, measureRefs: {} };
     const stripWidth = useStripWidth(refs);
     const slotWidths = useSlotWidths(slots, stripWidth, refs);
     // Which slots show their compact form, from hidden probes of both forms (composer-forms-probes.tsx).
-    const forms = useSlotForms(slots, stripWidth, slotWidths, (widths) => rowCountFor(slots(), widths, stripWidth(), stripGap(refs)));
+    const forms = useSlotForms(slots, stripWidth, slotWidths, (widths) =>
+        rowCountFor(layoutSlots(), foldJumpWidth(widths, widths.jump ?? 0), stripWidth(), stripGap(refs)),
+    );
+    jumpShed.current = () => forms.compactKeys().has("jump");
     // The stats zone and its measured footprint (composer-stats-zone.tsx).
     const { statsWidth, statsZone } = useStatsZone(stripWidth, slotWidths);
     const slotByKey = createSlotMap(slots);
-    const layout = createLayout(slots, forms.layoutWidths, stripWidth, statsWidth, refs);
+    const layout = createLayout(layoutSlots, forms.layoutWidths, stripWidth, statsWidth, refs);
 
     const rows = (): ComposerRow[] => layout().rows;
     const statsInline = (): boolean => layout().statsInline;

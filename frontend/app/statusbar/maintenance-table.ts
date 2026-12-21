@@ -204,8 +204,15 @@ const downloadBlocked = (m: MaintenanceState): RowSpec[] => (m.downloadBlocked()
 
 const startError = (m: MaintenanceState): RowSpec[] => (m.startError() ? one({ tone: "error", text: m.startError()!, actions: [] }) : none);
 
+/** An upgrade that did not finish: what happened, with Try again (or the installer's download link) and Dismiss. */
+const upgradeNoticeRow = (m: MaintenanceState): RowSpec[] => {
+    const view = m.upgradeNotice();
+    return view ? one({ tone: "warn", text: view.text, actions: view.actions }) : none;
+};
+
 /** Why the update can't go ahead, a failed action, what a restart does. */
 export const NOTICE_ROWS: RowDef[] = [
+    { id: "upgrade-notice", rows: upgradeNoticeRow },
     { id: "stopping", rows: stopping },
     { id: "ready-error", rows: readyError },
     { id: "install-first", rows: installFirst },

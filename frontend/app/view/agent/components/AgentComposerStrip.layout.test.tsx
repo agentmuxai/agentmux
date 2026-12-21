@@ -572,6 +572,40 @@ describe("AgentComposerStrip — the view eye", () => {
         expect(layout(container).flatMap((r) => r.right)).toContain("hostShell");
     });
 
+    const childKind = (el: Element): string =>
+        el.matches(".runtime-badge") ? "badge"
+        : el.matches(".agent-jump-last-message") ? "jump"
+        : el.matches(".agent-composer-strip-view") ? "eye"
+        : el.matches(".agent-composer-strip-log-btn") ? "shell"
+        : "other";
+    const liveJump = (container: HTMLElement): HTMLElement | undefined =>
+        [...container.querySelectorAll<HTMLElement>(".agent-jump-last-message")].find((el) => !el.closest(".agent-composer-strip-probes"));
+
+    it("draws the arrow directly left of the eye, and drops it before the eye or Shell leave a narrow row", () => {
+        widths.view = 24;
+        Object.assign(probeWidths, PROBES, { "jump:full": 200, "jump:compact": 0 });
+        const onJumpPrevious = vi.fn();
+        const { container } = renderStrip({
+            authEmail: "alice@example.com",
+            ...eyeProps,
+            showJumpPrevious: () => true,
+            onJumpPrevious,
+        });
+        resizeTo(container, 1000);
+        const slot = () => real(container, ".agent-composer-strip-log-btn").parentElement!;
+        expect([...slot().children].map(childKind)).toEqual(["badge", "jump", "eye", "shell"]);
+        expect(liveJump(container)).toBeTruthy();
+        liveJump(container)!.click();
+        expect(onJumpPrevious).toHaveBeenCalledOnce();
+        // One row without the arrow is 520. The arrow's 200 makes that two rows, so it leaves and the eye stays.
+        resizeTo(container, 520);
+        expect(liveJump(container)).toBeUndefined();
+        expect([...slot().children].map(childKind)).toEqual(["badge", "eye", "shell"]);
+        expect(real(container, ".agent-composer-strip-view").isConnected).toBe(true);
+        expect(real(container, ".agent-composer-strip-log-btn").textContent).toBe("Shell");
+        expect(container.querySelector(".agent-composer-strip-probes [data-shed]")).not.toBeNull();
+    });
+
     it("is an eye with no text at every width, named by the view", () => {
         widths.view = 24;
         Object.assign(probeWidths, PROBES);

@@ -145,6 +145,12 @@ pub fn decide_tier(req: &InjectionRequest, sanitized: &str) -> TierDecision {
     if req.chat.is_some() {
         return TierDecision { effective_tier: "info", requires_stop: false };
     }
+    // A message of a drone's run in this AgentMux (proven by `prove_drone`): never above `coord` and never `ESCALATE`, whatever its
+    // words say. The drone's graph is the person's own, so its words are not a stranger's; the tier cap keeps a quoted value in it
+    // from raising the message.
+    if req.drone_run.is_some() {
+        return TierDecision { effective_tier: if matches!(req.jekt_tier, Some(crate::backend::reactive::types::JektTier::Info)) { "info" } else { "coord" }, requires_stop: false };
+    }
     if let Some(decision) = service_tier(req) {
         return decision;
     }
@@ -272,6 +278,7 @@ impl Handler {
         downgrade_untrusted_reagent(req);
         req.prove_scheduler_fire(); // the scheduler's own in-process fire: proven (`types.rs`)
         req.prove_chat(); // the chat bridge's own in-process delivery: proven (`types.rs`)
+        req.prove_drone(); // a drone run's own in-process message: proven, at most coord (`types.rs`)
 
         self.refuse_former_slug_sender(req); // never speaks, on any path (`former_slug.rs`)
         // Generate request ID if missing

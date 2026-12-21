@@ -404,6 +404,12 @@
     }
 }
 
+// The jump to the person's last message, directly left of the View eye. It leaves the row before the eye
+// does (composer-forms.ts); the narrow form is absent, so it never pushes the eye or Shell out.
+.agent-composer-strip .agent-jump-last-message {
+    flex: 0 0 auto;
+}
+
 // Shell toggle: the kit's accent Button (compact density, pressed while the shell is open). Accent at
 // rest, not just when open, so it reads as the strip's one always-reachable action beside the
 // neutral Mode/Model/Effort pills. Kept as a class for the edge-priority ordering below.

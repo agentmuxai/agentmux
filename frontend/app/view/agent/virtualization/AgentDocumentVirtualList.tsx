@@ -105,6 +105,8 @@ export interface AgentDocumentVirtualListProps {
      *  there may be. */
     hasOlderHistory?: Accessor<boolean>;
     highlightNodeId?: Accessor<string | null>;
+    /** The person message the jump currently marks. */
+    jumpTargetId?: Accessor<string | null>;
     scrollCommand?: Accessor<ScrollCommand | null>;
     /** Wire-up callback so the parent (AgentFooter via AgentDocumentView)
      *  can invoke jumpToBottom on user keystroke. */
@@ -1231,6 +1233,7 @@ function VirtualizedHead(list: { props: AgentDocumentVirtualListProps; s: ListSt
                                     node={n}
                                     documentState={props.documentState}
                                     highlightNodeId={props.highlightNodeId}
+                                    jumpTargetId={props.jumpTargetId}
                                     onToggleCollapse={props.onToggleCollapse}
                                     onTogglePin={props.onTogglePin}
                                     onHoldNodeOpen={props.onHoldNodeOpen}
@@ -1301,6 +1304,7 @@ function StreamingBuffer(list: { props: AgentDocumentVirtualListProps; s: ListSt
                                     node={nodeAccessor}
                                     documentState={props.documentState}
                                     highlightNodeId={props.highlightNodeId}
+                                    jumpTargetId={props.jumpTargetId}
                                     onToggleCollapse={props.onToggleCollapse}
                                     onTogglePin={props.onTogglePin}
                                     onHoldNodeOpen={props.onHoldNodeOpen}

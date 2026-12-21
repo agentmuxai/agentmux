@@ -298,6 +298,8 @@ impl<'a> Scheduler<'a> {
         tx: &'a mpsc::UnboundedSender<RunEvent>,
         states: &'a States,
     ) -> Self {
+        let mut scope = scope;
+        scope.run_id = run_id.to_string();
         let mut incoming: HashMap<&str, Vec<&FlowEdge>> = HashMap::new();
         let mut outgoing: HashMap<&str, Vec<&FlowEdge>> = HashMap::new();
         for e in &graph.edges {

@@ -52,6 +52,82 @@ pub(super) fn settle_terms(auth_via: super::auth::ReactiveAuthVia, req: &mut Inj
     }
 }
 
+/// The answer to send back for a message that is not sent: nothing reaches the receiver, and a quote or a sensitive action is never
+/// sent as plain words.
+fn refused_answer(req: &InjectionRequest, why: &str) -> serde_json::Value {
+    serde_json::json!({
+        "success": false,
+        "refused": true,
+        "error": format!("Not sent: {why}."),
+        "request_id": req.request_id.clone().unwrap_or_default(),
+    })
+}
+
+/// What a message made here carries to its receiver (`backend::jekt_local`): the person's words it quotes and the chain it acts on,
+/// signed with this install's key and checked as an envelope's are, so a receiver on this machine sees `QUOTE=` and `CHAIN=` as a
+/// receiver on another machine does. A message to another machine is made over again for it (`lan_v2`, `jekt_body`) from the same
+/// terms.
+///
+/// Only the agent the caller's token names may ask for them: the words are this machine's record of what the person typed to
+/// `source_agent`, and a name the caller merely wrote in the message (`actor::uid_owns_name`, as for `wan_signer`) must not be able to
+/// borrow another agent's. A message that asks for a quote, a chain or a sensitive action from a caller that does not own its sender
+/// is refused, never sent as plain words. `Some` is the answer to send back.
+pub(super) fn attach_attested(
+    store: &crate::backend::storage::store::Store,
+    caller_uid: &str,
+    auth_via: super::auth::ReactiveAuthVia,
+    req: &mut InjectionRequest,
+) -> Option<serde_json::Value> {
+    if !made_here(auth_via, req) {
+        return None;
+    }
+    let terms = Terms::of(req);
+    if terms.quote_of.is_none() && terms.act_on.is_none() && terms.action.is_none() {
+        return None;
+    }
+    // A message that names no sender, or a fire of the scheduler, owns no name: it carries no person's words either.
+    let source = req.source_agent.clone().unwrap_or_default();
+    if caller_uid.is_empty() || !super::actor::uid_owns_name(store, caller_uid, &source) {
+        tracing::info!(target = %req.target_agent, "reactive inject: refusing a quote or sensitive action from a caller that is not the sender it names");
+        return Some(refused_answer(req, "a quote or a sensitive action goes only from the agent your token names, and the sender is not this caller"));
+    }
+    let msgid = match req.request_id.as_deref() {
+        Some(id) if !id.is_empty() => id.to_string(),
+        _ => {
+            let id = uuid::Uuid::new_v4().to_string();
+            req.request_id = Some(id.clone());
+            id
+        }
+    };
+    let seed = crate::backend::storage::wan_identity::global()
+        .and_then(|w| w.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok())
+        .map(|instance| instance.private_key);
+    match crate::backend::jekt_local::delivery_for(req, &msgid, seed.as_ref().map(|s| s.as_slice()), agentmux_common::time::now_secs()) {
+        Ok(Some(delivery)) => {
+            req.v2 = Some(delivery);
+            None
+        }
+        Ok(None) => None,
+        Err(why) => {
+            tracing::info!(target = %req.target_agent, "reactive inject: refusing a message whose quote or chain cannot be attested");
+            Some(refused_answer(req, &why))
+        }
+    }
+}
+
+/// The answer for a message that asks for a sensitive action when it would be kept for later (the agent is away, signed out, out of
+/// quota or its API is offline). What the person typed rides the delivery and is not kept with a held message, so a replay would show
+/// the action as plain words: it is refused instead, and the sender sends it again when the agent is working. `None` for any other message.
+pub(super) fn refuse_hold_of_action(req: &InjectionRequest) -> Option<serde_json::Value> {
+    if req.v2.is_none() || Terms::of(req).action.is_none() {
+        return None;
+    }
+    Some(refused_answer(
+        req,
+        "the agent cannot take it now, and a message that asks for a sensitive action is not kept for later because the person's words would not go with it: send it again when the agent is working",
+    ))
+}
+
 /// Whether `req` asks a question that needs an answer: such a message may be sent in reply to one that wanted no reply (draft 7.3 item 1).
 pub(super) fn needs_an_answer(req: &InjectionRequest) -> bool {
     req.terms.as_deref().and_then(|t| t.kind.as_deref()) == Some("question") && req.reply.as_deref() == Some("required")
@@ -120,6 +196,86 @@ mod tests {
         for (unfounded, why) in [((now - 31).to_string(), "no message your person typed to you"), ("ship it".to_string(), "number after TS=")] {
             let refused = apply(&mut asked(unfounded)).unwrap_err();
             assert!(refused.contains(why), "{refused}");
+        }
+    }
+
+    fn store_with_sender_a() -> crate::backend::storage::store::Store {
+        let store = crate::backend::storage::store::Store::open_in_memory().unwrap();
+        for (uid, slug) in [("uid-quote-a", "quote-agent-a"), ("uid-quote-b", "quote-agent-b")] {
+            let mut def = crate::backend::storage::agents::test_agent_def(uid, slug, "claude", "agent", 1, "");
+            def.slug = slug.into();
+            store.agent_def_insert(&mut def).unwrap();
+        }
+        store
+    }
+
+    fn quoting(source: &str, action: Option<&str>) -> InjectionRequest {
+        let now = agentmux_common::time::now_secs();
+        crate::backend::jekt_quotes::record("quote-agent-b", "person", "release it", now - 30);
+        let mut req = request(None, None);
+        req.source_agent = Some(source.into());
+        req.terms = Some(Box::new(MessageTerms { quote_of: Some((now - 30).to_string()), action: action.map(str::to_string), ..Default::default() }));
+        req
+    }
+
+    #[test]
+    fn a_caller_cannot_quote_the_words_a_person_typed_to_another_agent() {
+        let store = store_with_sender_a();
+        let via = super::super::auth::ReactiveAuthVia::FullAuthKey;
+        // The caller is agent A, the message names agent B (who has the person's words on record), with and without an action.
+        for action in [Some("release"), None] {
+            let mut req = quoting("quote-agent-b", action);
+            let refused = attach_attested(&store, "uid-quote-a", via, &mut req).expect("refused");
+            assert_eq!(refused["refused"], true);
+            assert!(refused["error"].as_str().unwrap().contains("not this caller"), "{refused}");
+            assert!(req.v2.is_none(), "nothing was attested");
+        }
+        // A caller with no agent token (a full key alone) names no sender it owns.
+        let mut anon = quoting("quote-agent-b", Some("release"));
+        assert!(attach_attested(&store, "", via, &mut anon).is_some());
+        assert!(anon.v2.is_none());
+    }
+
+    #[test]
+    fn the_agent_the_token_names_is_not_refused_for_owning_its_name() {
+        let store = store_with_sender_a();
+        let mut req = quoting("quote-agent-b", None);
+        // Owner: it passes the owner check (this test host has no instance key, so a bare quote goes as words, unrefused).
+        assert!(attach_attested(&store, "uid-quote-b", super::super::auth::ReactiveAuthVia::FullAuthKey, &mut req).is_none());
+    }
+
+    #[test]
+    fn a_message_with_no_quote_or_chain_needs_no_owner() {
+        let store = store_with_sender_a();
+        let mut plain = request(None, None);
+        assert!(attach_attested(&store, "", super::super::auth::ReactiveAuthVia::FullAuthKey, &mut plain).is_none());
+    }
+
+    #[test]
+    fn a_sensitive_action_is_refused_rather_than_kept_for_later_without_its_words() {
+        let mut action = request(None, None);
+        action.terms = Some(Box::new(MessageTerms { action: Some("release".into()), ..Default::default() }));
+        assert!(refuse_hold_of_action(&action).is_none(), "nothing was attested: the send itself was refused earlier");
+        action.v2 = Some(crate::backend::jekt_v2::Delivery { kind: "work", reply: "optional", priority: "normal", expires: None, due: None, quote: None, service: None, order: None, chain: None });
+        let refused = refuse_hold_of_action(&action).expect("refused");
+        assert_eq!(refused["refused"], true);
+        assert!(refused["error"].as_str().unwrap().contains("not kept for later"), "{refused}");
+        let mut quoting = request(None, None);
+        quoting.terms = Some(Box::new(MessageTerms { quote_of: Some("1".into()), ..Default::default() }));
+        quoting.v2 = action.v2.clone();
+        assert!(refuse_hold_of_action(&quoting).is_none(), "a bare quote is kept as words, as before");
+    }
+
+    #[test]
+    fn a_message_that_names_no_sender_cannot_ask_for_a_quote_or_a_sensitive_action() {
+        let store = store_with_sender_a();
+        let via = super::super::auth::ReactiveAuthVia::FullAuthKey;
+        for (source, caller) in [(None, "uid-quote-a"), (Some("cron"), "uid-quote-a"), (None, "")] {
+            let mut req = quoting("quote-agent-b", Some("release"));
+            req.source_agent = source.map(str::to_string);
+            let refused = attach_attested(&store, caller, via, &mut req).expect("refused");
+            assert_eq!(refused["refused"], true, "{source:?} {caller}");
+            assert!(req.v2.is_none());
         }
     }
 }

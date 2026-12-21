@@ -22,10 +22,24 @@ import { API_MARK } from "../failure/key-accounts";
 
 /**
  * Collapse order, first to collapse first: the account (to its dot and initial), the context reading (to
- * "392k/1m", Compact to an icon), Shell (to an icon), the view chip (to an eye), then the CPU readout, last,
- * because its compact form is almost as wide as its full one.
+ * "392k/1m", Compact to an icon), Shell (to an icon), the jump to the last message (it leaves the row; its
+ * width counts with Shell, `foldJumpWidth`), the view chip (to an eye), then the CPU readout, last, because
+ * its compact form is almost as wide as its full one.
  */
-export const COMPACT_ORDER = ["auth", "ctx", "hostShell", "view", "stats"] as const;
+export const COMPACT_ORDER = ["auth", "ctx", "hostShell", "jump", "view", "stats"] as const;
+
+/**
+ * The jump arrow is drawn inside Shell, left of the eye, so the row layout must not also give it a slot.
+ * Its measured width is added to Shell while it is showing, and the jump key is set to 0 so it takes no row
+ * of its own. A Shell the strip is not drawing (0) does not gain the arrow. Widths with no jump measurement
+ * are returned as they are.
+ */
+export function foldJumpWidth(widths: Record<string, number>, jumpWidth: number): Record<string, number> {
+    const host = widths.hostShell ?? 0;
+    const add = jumpWidth > 0 && host > 0 ? jumpWidth : 0;
+    if (add === 0 && widths.jump === undefined) return widths;
+    return { ...widths, jump: 0, ...(add > 0 ? { hostShell: host + add } : {}) };
+}
 
 /**
  * The keys that show their compact form. `full` holds every slot's width in its full form and `compact` the width

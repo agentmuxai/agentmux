@@ -271,6 +271,7 @@ mod tests {
             download: None,
             install_first: None,
             behind: Vec::new(),
+            upgrade_notice: None,
             rev: 0,
         }
     }

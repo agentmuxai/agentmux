@@ -83,6 +83,23 @@ pub(crate) fn route_runner(settings: &HashMap<String, Value>, r: &RouteRunner<'_
     }
 }
 
+/// A harness runner of a group: the harness's own CLI on a login, named by what the group says.
+pub(crate) fn harness_runner(settings: &HashMap<String, Value>, role: &'static str, id: &str, harness: &str, model: &str, credential_kind: &'static str) -> Runner {
+    Runner {
+        role,
+        runner_id: id.to_string(),
+        kind: kind::HARNESS,
+        // The harness id is kept as a name, never a path; one the table does not know is kept as "other".
+        harness: ["claude", "muse"].into_iter().find(|h| *h == harness).unwrap_or("other"),
+        route: String::new(),
+        model: model.to_string(),
+        maker: super::dream_walk::harness_maker(harness).to_string(),
+        credential_kind,
+        vault_label: String::new(),
+        privacy_level: privacy_of(settings, Subject::Provider(harness)).as_str(),
+    }
+}
+
 /// Keep the row of one attempt. A store failure is logged: the record never stops a pass.
 pub(crate) fn record(store: &Store, dream_id: &str, attempt: u32, runner: &Runner, started_ms: i64, ended_ms: i64, result: &Result<ModelAnswer, CallFailed>) {
     let (state, reason, used) = match result {

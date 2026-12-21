@@ -29,14 +29,19 @@ export function noteSrvConnectionOpened(): void {
     connSentInfo = false;
     connAnswered = false;
     setSrvInfoFresh(false);
+    setSrvLinkDownAt(null);
     setSrvLinkDown(false);
 }
 
 const [srvInfoFresh, setSrvInfoFresh] = createSignal(false);
 const [srvLinkDown, setSrvLinkDown] = createSignal(false);
+const [srvLinkDownAt, setSrvLinkDownAt] = createSignal<number | null>(null);
 
 /** The connection to srv is closed and not yet opened again. */
 export { srvLinkDown };
+
+/** When the current connection went down (epoch ms), or null while it is open; a reconnect grace is judged by it. */
+export { srvLinkDownAt };
 
 /**
  * srv's version as the *current* connection reported it: undefined from the moment a connection opens until its `srvinfo`
@@ -58,6 +63,7 @@ export function freshSrvInfo(): SrvInfo | null {
 
 /** Called when the WebSocket connection closes. */
 export function noteSrvConnectionLost(): void {
+    setSrvLinkDownAt((at) => at ?? Date.now());
     setSrvLinkDown(true);
 }
 

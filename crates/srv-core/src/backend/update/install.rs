@@ -182,7 +182,7 @@ fn headless_package(version: &str, os: &str, arch: &str) -> Option<String> {
 /// `<base>/<version>/bin/agentmux-srv` beside `bin/agentmux` and `web/index.html`, with a `current` link (on Windows a
 /// junction) in `<base>`. `None` for a program anywhere else, so nothing is moved that the command did not make.
 /// The same shape `agentmux uninstall` finds (`agentmux_cli::uninstall::install_of`).
-fn headless_base_of(exe: &Path, os: &str) -> Option<PathBuf> {
+pub(crate) fn headless_base_of(exe: &Path, os: &str) -> Option<PathBuf> {
     let bin = exe.parent()?;
     if bin.file_name()? != "bin" {
         return None;

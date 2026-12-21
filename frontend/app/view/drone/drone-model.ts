@@ -38,6 +38,8 @@ import { createMemo, createSignal, type Accessor } from "solid-js";
 import { createStore, produce, reconcile, type SetStoreFunction } from "solid-js/store";
 
 import { blockMeta } from "./block-registry";
+import { layoutGraphInWorker } from "./drone-layout-runner";
+import type { LayoutPoint, LayoutTile } from "./drone-layout";
 import {
     defaultViewport,
     emptyGraph,
@@ -49,6 +51,28 @@ import {
     type DroneRun,
     type DroneViewport,
 } from "./drone-types";
+
+/** How the canvas gets node positions: derived by the layout engine each time (auto), or the stored ones the person placed (manual). */
+export type DroneLayoutMode = "auto" | "manual";
+
+/**
+ * The mode a freshly opened graph starts in. A graph with no positions of its own (a blank
+ * drone, or one an agent wrote position-less) opens in Auto, where the engine derives them;
+ * a graph carrying stored positions opens in Manual exactly as its author left it, with
+ * "Arrange to fit" one click away — nothing hand-placed is ever silently reshuffled.
+ */
+export function defaultLayoutMode(nodes: readonly { position: LayoutPoint }[]): DroneLayoutMode {
+    return nodes.every((n) => n.position.x === 0 && n.position.y === 0) ? "auto" : "manual";
+}
+
+/** The position a node is drawn at: its derived one in Auto (when the engine has answered for it), else the stored one. */
+export function displayedPosition(
+    mode: DroneLayoutMode,
+    derived: Record<string, LayoutPoint> | null,
+    node: { id: string; position: LayoutPoint }
+): LayoutPoint {
+    return mode === "auto" ? (derived?.[node.id] ?? node.position) : node.position;
+}
 
 const BLANK_DRONE = (): DroneDefinition => ({
     id: "",
@@ -162,7 +186,101 @@ export class DroneViewModel {
         this._canvasSize[1](size);
     };
 
-    // Node footprint is one fixed tile size (see TILE_W in drone-view.tsx): layout never
+    // --- Auto/Manual layout (the wrapping-layout order, PR3): in Auto the canvas draws
+    // positions derived by the layout engine (drone-layout-runner) instead of the stored
+    // ones. Derived positions are view state only — never written into the draft, so a
+    // resize or zoom re-flow cannot churn the saved graph's content hash. "Tidy up" bakes
+    // them into the draft and switches to Manual, like n8n's tidy; and switching to Manual
+    // on a graph that opened in Auto bakes too, so the toggle cannot pile every tile at
+    // the origin (see setLayoutMode).
+    private _layoutMode = createSignal<DroneLayoutMode>("auto");
+    layoutModeAtom: Accessor<DroneLayoutMode> = this._layoutMode[0];
+    private _derivedPositions = createSignal<Record<string, LayoutPoint> | null>(null);
+    derivedPositionsAtom: Accessor<Record<string, LayoutPoint> | null> = this._derivedPositions[0];
+    private layoutRequestSeq = 0;
+    // Whether this session's stored positions are not a layout of their own: set when a
+    // graph opens in Auto (it stores none), cleared by any bake (which makes the stored
+    // positions the layout) or when a graph opens in Manual. Gates the bake on the
+    // Auto -> Manual switch. Session state, because stored positions change under it
+    // (a node added in Auto carries a drop position) without changing what Manual falls
+    // back to — re-deriving it from the nodes would lose exactly that case.
+    private _openedInAuto = false;
+
+    setLayoutMode = (mode: DroneLayoutMode): void => {
+        if (
+            mode === "manual" &&
+            this._layoutMode[0]() === "auto" &&
+            this._derivedPositions[0]() &&
+            this._openedInAuto
+        ) {
+            // A graph that opened in Auto has no stored layout of its own to fall back
+            // to, so Manual without a bake would redraw its tiles stacked at the origin
+            // and lose the layout on screen. Bake the derived positions first. A graph
+            // that opened in Manual is left untouched: Manual restores its stored layout.
+            this.bakeDerivedPositions();
+        }
+        this._layoutMode[1](mode);
+        if (mode === "manual") {
+            // Bump the sequence so a layout still in flight cannot write stale derived
+            // positions back while Manual (they would greet the next Auto, Tidy-ready).
+            this.layoutRequestSeq += 1;
+            this._derivedPositions[1](null);
+        }
+    };
+
+    /** Forget the derived positions (a different drone was opened): the next Auto request starts clean. */
+    private clearDerivedPositions(): void {
+        this.layoutRequestSeq += 1;
+        this._derivedPositions[1](null);
+    }
+
+    /**
+     * Ask the layout worker for derived positions for the current draft at this wrap width
+     * (pane width / zoom, in flow units). Only the newest request applies; a null answer
+     * (worker failed or superseded) leaves the previous derived positions — and any node
+     * they do not cover — on their stored positions.
+     */
+    requestAutoLayout(wrapWidth: number, tile: LayoutTile): void {
+        const graph = this.draftAtom().graph;
+        if (graph.nodes.length === 0 || wrapWidth <= 0) return;
+        const seq = ++this.layoutRequestSeq;
+        void layoutGraphInWorker(
+            {
+                nodes: graph.nodes.map((n) => ({ id: n.id })),
+                edges: graph.edges.map((e) => ({ id: e.id, source: e.source, target: e.target })),
+                tile,
+                wrapWidth,
+            },
+            this.blockId
+        ).then((result) => {
+            if (seq === this.layoutRequestSeq && result) this._derivedPositions[1](result.positions);
+        });
+    }
+
+    /** Write the derived positions into the draft as stored ones (nodes the engine has not placed keep theirs). */
+    private bakeDerivedPositions(): void {
+        const derived = this._derivedPositions[0]();
+        if (!derived) return;
+        this.setDraftStore(
+            produce((d) => {
+                for (const n of d.graph.nodes) {
+                    const p = derived[n.id];
+                    if (p) n.position = { x: p.x, y: p.y };
+                }
+            })
+        );
+        // The stored positions are the layout now; Manual can fall back to them.
+        this._openedInAuto = false;
+    }
+
+    /** Bake the derived positions into the draft as stored ones and switch to Manual (n8n's "Tidy up"). */
+    tidyUpLayout(): void {
+        if (!this._derivedPositions[0]()) return;
+        this.bakeDerivedPositions();
+        this.setLayoutMode("manual");
+    }
+
+    // Node footprint is one fixed tile size (see TILE_W in drone-canvas-helpers.ts): layout never
     // measures a node, and selecting a node opens its editor as an overlay that leaves
     // the tile — and so every wire and neighbour — where it was.
 
@@ -394,6 +512,13 @@ export class DroneViewModel {
         try {
             const wf = await RpcApi.GetDroneCommand(TabRpcClient, { id });
             if (wf) {
+                // Reset the layout state before publishing the graph: setDraft can rerun the
+                // canvas's layout effect synchronously, and that ask must not be invalidated
+                // by a clear landing after it.
+                this.clearDerivedPositions();
+                const openingMode = defaultLayoutMode(wf.graph.nodes);
+                this._openedInAuto = openingMode === "auto";
+                this.setLayoutMode(openingMode);
                 this.setDraft(wf);
                 this._changed[1](null);
                 void this.markBase(wf);
@@ -414,6 +539,9 @@ export class DroneViewModel {
         this.showCanvas();
         this.base = null;
         this._changed[1](null);
+        this.clearDerivedPositions();
+        this._openedInAuto = true;
+        this.setLayoutMode("auto");
         this.setDraft(BLANK_DRONE());
         this.setSelected(null);
         this.setViewport(defaultViewport());
@@ -429,6 +557,12 @@ export class DroneViewModel {
 
     /** Persist the current draft. Returns the saved id. */
     async save(): Promise<string | null> {
+        // In Auto, bake the current derived positions in as the stored ones before saving:
+        // derived positions are view state, but a node added in Auto carries a viewport/drop
+        // position, and saving position-less nodes at (0,0) beside it would reopen the graph
+        // in Manual as an overlap — not the layout the person saw. Baking at save (never on
+        // resize) keeps the saved graph the layout on screen; the session stays in Auto.
+        if (this._layoutMode[0]() === "auto") this.bakeDerivedPositions();
         // Fold the live canvas viewport into the draft store so it
         // persists with the graph.
         this.setDraftStore("viewport", { ...this.viewportAtom() });

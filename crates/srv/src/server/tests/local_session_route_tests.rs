@@ -916,6 +916,7 @@ fn release_status(current: &str, latest: &str) -> crate::backend::update::check:
         download: None,
         install_first: None,
         behind: Vec::new(),
+        upgrade_notice: None,
         rev: 0,
     }
 }
