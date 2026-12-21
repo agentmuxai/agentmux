@@ -3,11 +3,11 @@
 
 /** The Seat panel's views, over a state from AgentSeatPanelState.ts: the notes, the form and the roster import. */
 
-import { Show, type JSX } from "solid-js";
+import { Index, Show, type JSX } from "solid-js";
 
 import { Button, Field, Select, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
-import { MAX_AREA_CHARS, MAX_QUALIFIER_CHARS, type SeatRole } from "../../../agent-model/seat-format";
+import { MAX_ALSO_LEADS, MAX_AREA_CHARS, MAX_QUALIFIER_CHARS, type SeatRole } from "../../../agent-model/seat-format";
 import type { AgentSeatState } from "./AgentSeatPanelState";
 import { SeatRosterImport } from "./SeatRosterImport";
 
@@ -46,6 +46,21 @@ function SeatFields(props: { s: AgentSeatState }): JSX.Element {
             </Field>
             <Field label={t("seatPanel.reportsTo")} layout="stacked">
                 <Select options={s.leadOptions()} value={f.lead()} onChange={f.setLead} />
+            </Field>
+            <Field label={t("seatPanel.alsoReportsTo")} layout="stacked" hint={t("seatPanel.alsoReportsToHint")}>
+                <div class="agent-seat-also" data-testid="agent-seat-also">
+                    <Index each={f.alsoLeads()}>
+                        {(id, index) => (
+                            <div class="agent-seat-also__row">
+                                <Select options={s.alsoOptions(index)} value={id()} onChange={(v) => s.setAlsoLead(index, v)} />
+                                <Button onClick={() => s.removeAlsoLead(index)}>{t("seatPanel.alsoRemove")}</Button>
+                            </div>
+                        )}
+                    </Index>
+                    <Show when={f.alsoLeads().length < MAX_ALSO_LEADS}>
+                        <Button onClick={s.addAlsoLead}>{t("seatPanel.alsoAdd")}</Button>
+                    </Show>
+                </div>
             </Field>
             <Field label={t("seatPanel.area")} layout="stacked" hint={t("seatPanel.areaHint")}>
                 <TextInput

@@ -275,6 +275,31 @@ describe("AtlasView", () => {
         expect(line()!.classList.contains("atlas-edge--spawned")).toBe(true);
     });
 
+    it("draws a further lead's line as a long dash, behind the reports-to line, with a key that appears with it", async () => {
+        const lead = () => agent("Lea", "local");
+        const steward = () => agent("Sol", "local");
+        const seatOf = (also: { id: string; name: string }[]) => ({
+            role: "worker" as const,
+            qualifier: null,
+            lead: { id: "id-Lea", name: "Lea" },
+            also_leads: also,
+            area: null,
+        });
+        const { container, queryByTestId, getByTestId, setAgents } = rig([lead(), steward(), agent("Wim", "local", { seat: seatOf([]) })]);
+        expect(container.querySelectorAll("path.atlas-edge--also")).toHaveLength(0);
+        expect(queryByTestId("atlas-line-key")).toBeNull();
+        setAgents([lead(), steward(), agent("Wim", "local", { seat: seatOf([{ id: "id-Sol", name: "Sol" }]) })]);
+        await Promise.resolve();
+        const paths = [...container.querySelectorAll("path.atlas-edge")];
+        expect(paths.map((p) => p.classList.contains("atlas-edge--also"))).toEqual([true, false]);
+        expect(getByTestId("atlas-line-key").textContent).toContain("also reports to");
+        // The map has the same nodes where it had them: the further line places nothing.
+        setAgents([lead(), steward(), agent("Wim", "local", { seat: seatOf([]) })]);
+        await Promise.resolve();
+        expect(container.querySelectorAll("path.atlas-edge--also")).toHaveLength(0);
+        expect(queryByTestId("atlas-line-key")).toBeNull();
+    });
+
     it("redraws an agent node's pair when its harness changes live", async () => {
         const { getAllByTestId, setAgents } = rig([agent("Ann", "local", { provider: "claude" })]);
         const artwork = () => getAllByTestId("atlas-node")[0].querySelector(".dual-provider-logo > .provider-logo")!.innerHTML;

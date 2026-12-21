@@ -35,6 +35,10 @@ SeatRosterImport agents=[{"id":"uid-x","name":"AgentX"},{"id":"uid-c","name":"Ca
               "Camper"
             <span data-option="uid-a" data-disabled="false">
               "AgentA"
+        <div data-stand="Field" data-label="Also reports to" data-layout="stacked" data-hint="Up to 4 more agents it works for. They assign and unblock its work; only the agent it reports to changes its seat.">
+          <div class="agent-seat-also" data-testid="agent-seat-also">
+            <span data-stand="Button" data-busy="undefined" data-disabled="undefined">
+              "Add"
         <div data-stand="Field" data-label="Area" data-layout="stacked" data-hint="One line: what it owns.">
           <input data-stand="TextInput" data-value="agent pane" maxlength="120" placeholder="panes, layout, tabs">
       <div class="agent-primitive-modal-actions">
@@ -82,6 +86,10 @@ SeatRosterImport agents=[{"id":"uid-x","name":"AgentX"},{"id":"uid-c","name":"Ca
               "Camper"
             <span data-option="uid-a" data-disabled="false">
               "AgentA"
+        <div data-stand="Field" data-label="Also reports to" data-layout="stacked" data-hint="Up to 4 more agents it works for. They assign and unblock its work; only the agent it reports to changes its seat.">
+          <div class="agent-seat-also" data-testid="agent-seat-also">
+            <span data-stand="Button" data-busy="undefined" data-disabled="undefined">
+              "Add"
         <div data-stand="Field" data-label="Area" data-layout="stacked" data-hint="One line: what it owns.">
           <input data-stand="TextInput" data-value="agent pane" maxlength="120" placeholder="panes, layout, tabs">
       <div class="agent-primitive-modal-actions">

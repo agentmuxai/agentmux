@@ -568,6 +568,9 @@ async fn a_further_lead_has_no_power_of_a_lead_over_the_seat_the_agent_or_its_mu
     // A mute (and the supervisor's reach, which it is the same check as): the primary lead only.
     assert!(crate::backend::quiet_watch::leads(&state.mstore, &boss.id, &worker.id));
     assert!(!crate::backend::quiet_watch::leads(&state.mstore, &also.id, &worker.id));
+    // Clearing the agent's stale sign-in or limit: the primary lead, not a further lead.
+    let may_clear = |who: &AgentDefinition| crate::server::account_episodes::clear_stale::may_clear(&state, &who.id, &worker.id);
+    assert!(may_clear(&boss) && !may_clear(&also) && !may_clear(&stranger));
     // A lead on another machine, by name, as a further lead: it is a lead of the work there, and never of the seat here.
     let far = crate::registry::AgentSeat { role: "worker".into(), lead: Some(boss.id.clone()), also_leads: vec!["Tester@lab".into()], ..Default::default() };
     state.mstore.agent_seat_set(&worker.id, Some(&far)).unwrap();

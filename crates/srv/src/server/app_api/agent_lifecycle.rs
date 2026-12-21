@@ -171,6 +171,29 @@ pub(super) fn row_json(state: &AppState, agent_id: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// An agent that is running but shown `signed_out` or `limited`: its lead or the super seat clears the stale state with a start (#50884).
+/// What is cleared, and what the answer says about it.
+async fn clear_stale_state(state: &AppState, actor: &Actor, target: &AgentRuntime) -> (Option<&'static str>, String) {
+    use AgentRuntimeState as S;
+    if !matches!(target.state, S::Limited | S::SignedOut) {
+        return (None, "already running".to_string());
+    }
+    let shown = if target.state == S::Limited { "limited" } else { "signed_out" };
+    let Some(block_id) = target.block_id.clone() else { return (None, format!("already running, shown {shown}, with no pane of its own to clear")) };
+    if !actor.person && !crate::server::account_episodes::clear_stale::may_clear(state, &actor.uid, &target.agent_id) {
+        return (None, format!("already running, shown {shown}: only its lead or the super seat clears that with a start"));
+    }
+    let blocking = state.clone();
+    let cleared = tokio::task::spawn_blocking(move || crate::server::account_episodes::clear_stale::clear(&blocking, &block_id)).await.ok().flatten();
+    match cleared {
+        Some(c) => {
+            audit(state, actor, "clear_stale_state", &target.name, target.block_id.as_deref().unwrap_or(""), true, None, &format!("cleared a stale {} state", c.word()));
+            (Some(c.word()), format!("cleared a stale {} state: held messages are replayed and its next turn finds out whether the cause is still there (if it is, the state comes back)", c.word()))
+        }
+        None => (None, format!("already running, shown {shown}: it holds no failure of its own to clear (a pane waiting for a sign-in clears when the sign-in completes)")),
+    }
+}
+
 async fn start(state: &AppState, actor: &Actor, req: &LifecycleRequest) -> Result<Value, Refusal> {
     let blocking = state.clone();
     let named = req.agent.clone();
@@ -179,9 +202,10 @@ async fn start(state: &AppState, actor: &Actor, req: &LifecycleRequest) -> Resul
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents start: {e}")))??;
     // Running already is not a start: it costs nothing, so it does not use the sender's minute.
     if is_running(&target) {
+        let (cleared, note) = clear_stale_state(state, actor, &target).await;
         return Ok(json!({
-            "agent": target.name, "agent_id": target.agent_id, "started": false,
-            "note": "already running", "runtime": { "state": target.state, "desired": target.desired, "block_id": target.block_id },
+            "agent": target.name, "agent_id": target.agent_id, "started": false, "cleared": cleared,
+            "note": note, "runtime": { "state": target.state, "desired": target.desired, "block_id": target.block_id },
         }));
     }
     crate::server::start_rate::allow(state, &actor.uid).map_err(|e| refuse(StatusCode::TOO_MANY_REQUESTS, e))?;
