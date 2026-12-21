@@ -147,7 +147,7 @@ export function seedObjects(): Map<string, Obj> {
 export function seededCreatedBlock(def: unknown): { oid: string; meta: Obj } | null {
     const meta = (def as { meta?: Obj } | null)?.meta ?? {};
     if (meta.view !== "agent") return null;
-    const agent = AGENTS[0];
+    const agent = AGENTS.find((a) => a.slug === "endpoint-tests") ?? AGENTS[0];
     return { oid: agent.blockId, meta: { ...meta, ...agentMeta(agent) } };
 }
 
@@ -175,6 +175,10 @@ export function seedAgentLines(now = Date.now(), story?: DemoStoryState): string
             params: { file_path: "/acme-web/tests/cart.test.ts" },
         },
         { type: "tool_result", tool: "Write", id: "demo-tool-tests", status: "success", duration: 0.2 },
+        {
+            type: "text",
+            content: "The header test is ready. One decision blocks the stub tests before I can finish.",
+        },
         {
             type: "tool_call",
             tool: "AskUserQuestion",
@@ -210,11 +214,6 @@ export function seedAgentLines(now = Date.now(), story?: DemoStoryState): string
                 content: `Using ${story.paymentProvider} as the test stub. I'll finish the cart total tests and report back on the board.`,
             }
         );
-    } else {
-        raws.push({
-            type: "text",
-            content: "I'm ready to run the tests once the payment-provider choice is made.",
-        });
     }
     return raws.map((raw) => JSON.stringify(raw));
 }
