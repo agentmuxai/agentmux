@@ -24,9 +24,18 @@
 
 .agent-seat-also__row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-1);
     width: 100%;
+    min-width: 0;
+
+    // The picker takes what the row has and may shrink; at the narrowest panel the Remove button drops under it
+    // instead of running out of the panel.
+    > :first-child {
+        flex: 1 1 8rem;
+        min-width: 0;
+    }
 }
 
 .agent-seat-panel-from-spawn {
