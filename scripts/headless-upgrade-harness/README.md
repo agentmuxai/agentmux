@@ -32,7 +32,8 @@ scripts/headless-upgrade-harness/run.sh built /tmp/pk             # test builds 
 (`gh workflow run headless-upgrade-check.yml -f to-version=0.60.58`), and can be called after a release publishes. It reports and never
 blocks a release; on a pull request a failed case fails the check.
 
-The rehearsal is a third job of the same workflow (`rehearsal`) on a pull request or a by-hand run, against the latest published release; the
+The rehearsal is a third and fourth job of the same workflow (`rehearsal`, and `rehearsal-windows` for the Windows Headless package, run by
+`scripts/upgrade-rehearsal/rehearse.ps1`) on a pull request or a by-hand run, against the latest published release; the
 release itself runs it before publishing, as the `upgrade-rehearsal` job of `release-core.yml`, and a failed rehearsal stops the publish.
 
 Not covered here (the service managers, which a runner has none of): `systemd --user`, `launchd` and the Windows service are proved on

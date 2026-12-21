@@ -50,10 +50,15 @@ if [ -z "$FROM" ] || [ "$(printf '%s\n%s\n' 0.60.58 "$FROM" | sort -V | head -n 
     say "Nothing to rehearse: the previous release is '${FROM:-none}', older than 0.60.58, the first release to upgrade from."
     exit 0
 fi
-say "Rehearsing the upgrade from v$FROM to $TAG (Linux Headless, the previous release's own program against the candidate's signed files)."
+say "Rehearsing the upgrade from v$FROM to $TAG (the previous release's own Headless program against the candidate's signed files)."
 
+# Linux runs the shell script; a Windows runner (Git Bash) runs the PowerShell one, with Windows paths.
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) REHEARSE=(pwsh -NoProfile -File "$(cygpath -w "$HERE/rehearse.ps1")" "$FROM" "$TAG" "$(cygpath -w "$REL")" "$(cygpath -w "$ROOT/UPGRADE_FLOOR")") ;;
+    *) REHEARSE=("$HERE/rehearse.sh" "$FROM" "$TAG" "$REL" "$ROOT/UPGRADE_FLOOR") ;;
+esac
 set +e
-"$HERE/rehearse.sh" "$FROM" "$TAG" "$REL" "$ROOT/UPGRADE_FLOOR" 2>&1 | tee -a "$LOG"
+"${REHEARSE[@]}" 2>&1 | tee -a "$LOG"
 status=${PIPESTATUS[0]}
 set -e
 
