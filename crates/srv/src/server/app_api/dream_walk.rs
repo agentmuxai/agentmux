@@ -139,14 +139,15 @@ pub(crate) fn context(state: &AppState, settings: &Settings, dream: &Dream, extr
     })
 }
 
-/// What a walked pass's second check does: the group's mode, else the setting, and where the person chose neither, an autonomous pass
-/// (a group that lists a checker). A model that has not earned autonomy still waits for a person: see `Ctx::proposer_trusted`.
+/// What a walked pass's second check does: the group's mode, else the setting, and where the person chose neither, review: a pass is
+/// applied on its own only when the person asked for that (`dreams:mode` or a group's mode). Even then a model that has not earned
+/// autonomy waits for a person: see `Ctx::proposer_trusted`.
 fn mode_of(group: Option<&str>, setting: Option<Mode>, unset: bool) -> Option<Mode> {
     match group {
         Some("autonomous") => Some(Mode::Autonomous),
         Some("review") => Some(Mode::Review),
         Some(_) => None,
-        None => setting.or_else(|| unset.then_some(Mode::Autonomous)),
+        None => setting.or_else(|| unset.then_some(Mode::Review)),
     }
 }
 
@@ -304,6 +305,12 @@ async fn try_runners(
         if cfg.kind == Kind::Harness {
             record_skipped(state, ctx, which, attempt, cfg, HARNESS_NOT_WALKED);
             replace_last(state, ctx, &mut last, CallFailed { reason: HARNESS_NOT_WALKED.to_string(), spent: None, skip: true });
+            continue;
+        }
+        // A step before this one may have spent what brings this runner to its cap: read the runs on record again.
+        if !runner.capped && capped(state, cfg, &ctx.agent_id, agentmux_common::time::now_ms()) {
+            record_skipped(state, ctx, which, attempt, cfg, "cap_reached");
+            replace_last(state, ctx, &mut last, CallFailed { reason: "cap_reached".to_string(), spent: None, skip: true });
             continue;
         }
         let started = agentmux_common::time::now_ms();
