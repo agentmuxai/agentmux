@@ -683,24 +683,24 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                             kind: "enum",
                             values: [
                                 {
-                                    id: "jobs",
-                                    labelKey: "deeplinks.places.drone.section.jobs"
-                                },
-                                {
                                     id: "drones",
                                     labelKey: "deeplinks.places.drone.section.drones"
+                                },
+                                {
+                                    id: "runs",
+                                    labelKey: "deeplinks.places.drone.section.runs"
                                 }
                             ]
                         }
                     ]
                 },
                 {
-                    id: "job",
-                    labelKey: "deeplinks.places.drone.job",
+                    id: "run",
+                    labelKey: "deeplinks.places.drone.run",
                     segments: [
-                        "job",
+                        "run",
                         {
-                            var: "job",
+                            var: "run",
                             kind: "id"
                         }
                     ]
@@ -1108,8 +1108,9 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             ],
             to: [
                 "drone",
-                "jobs"
-            ]
+                "runs"
+            ],
+            hidden: true
         },
         {
             from: [
@@ -1118,9 +1119,10 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             ],
             to: [
                 "drone",
-                "job",
+                "run",
                 "{job}"
-            ]
+            ],
+            hidden: true
         },
         {
             from: [
@@ -1128,8 +1130,9 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             ],
             to: [
                 "drone",
-                "jobs"
-            ]
+                "runs"
+            ],
+            hidden: true
         },
         {
             from: [
@@ -1138,8 +1141,33 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             ],
             to: [
                 "drone",
+                "runs"
+            ],
+            hidden: true
+        },
+        {
+            from: [
+                "drone",
                 "jobs"
-            ]
+            ],
+            to: [
+                "drone",
+                "runs"
+            ],
+            hidden: true
+        },
+        {
+            from: [
+                "drone",
+                "job",
+                "{job}"
+            ],
+            to: [
+                "drone",
+                "run",
+                "{job}"
+            ],
+            hidden: true
         }
     ],
     unlinked: [
