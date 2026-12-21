@@ -191,13 +191,13 @@ pub(crate) fn second_model_ready(state: &AppState) -> bool {
 
 /// What the last day cost, on the calls whose price is known: all agents' together, and each queued agent's own. A read that
 /// fails ends the round (logged by the caller) rather than guess zero.
-struct Spend {
-    fleet: u64,
+pub(super) struct Spend {
+    pub(super) fleet: u64,
     by_agent: std::collections::HashMap<String, u64>,
 }
 
 impl Spend {
-    fn read<'a>(state: &AppState, now_ms: i64, agents: impl Iterator<Item = &'a str>) -> Result<Self, crate::backend::storage::StoreError> {
+    pub(super) fn read<'a>(state: &AppState, now_ms: i64, agents: impl Iterator<Item = &'a str>) -> Result<Self, crate::backend::storage::StoreError> {
         let since = now_ms - dream_budget::WINDOW_MS;
         // Memory and history share one budget (SPEC_DREAMS_V2 §7.2): a history pass's spend counts here as well.
         let fleet = state.id_store.dream_spent_micro_usd(None, since)? + state.id_store.history_fleet_spent_micro_usd_since(since)?;
@@ -211,7 +211,7 @@ impl Spend {
         Ok(Self { fleet, by_agent })
     }
 
-    fn of(&self, agent: &str) -> u64 {
+    pub(super) fn of(&self, agent: &str) -> u64 {
         self.by_agent.get(agent).copied().unwrap_or(0)
     }
 }
@@ -292,6 +292,7 @@ pub(crate) struct Call {
 }
 
 /// The second model of a pass, as `run_next_with` takes it: `call` gets the dreamed agent's id and the prompt.
+#[derive(Clone)]
 pub(crate) struct Second<K> {
     pub proposer_family: String,
     pub checker_family: String,
@@ -344,7 +345,7 @@ where
     let spend = Spend::read(state, now_ms, queued.iter().map(|d| d.agent_id.as_str())).map_err(|e| format!("{L}: store: {e}"))?;
     let signals = Signals {
         paused: !settings.enabled,
-        pass_running: pass_running(&all),
+        pass_running: any_pass_running(state),
         person_active: settings.live.person_active,
         host_under_load: settings.live.host_under_load,
         daily_cap_micro_usd: Some(dream_budget::AGENT_DAY_MICRO_USD),
@@ -443,7 +444,7 @@ fn read_scope_sessions(state: &AppState, dream: &Dream) -> ScopedSessions {
 /// One pass over `files` and `sessions`: resolves the agent's account, builds the pass and the second check, runs it
 /// and applies an autonomous pass that passed both checks. `run_next_with` and the Move in runner share this core.
 #[allow(clippy::too_many_arguments)]
-async fn run_core<A, C, Fut, K, KFut>(
+pub(super) async fn run_core<A, C, Fut, K, KFut>(
     state: &AppState,
     settings: &Settings,
     now_ms: i64,
@@ -782,10 +783,9 @@ pub(crate) fn has_queued_move_in(state: &AppState) -> bool {
 fn move_in_hold_reason(state: &AppState, dream: &Dream, files: &[MemoryFile], now_ms: i64) -> Result<Option<&'static str>, String> {
     const L: &str = "dream.move_in";
     let spend = Spend::read(state, now_ms, std::iter::once(dream.agent_id.as_str())).map_err(|e| format!("{L}: store: {e}"))?;
-    let all = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, 50).map_err(|e| format!("{L}: store: {e}"))?;
     let signals = Signals {
         paused: false,
-        pass_running: pass_running(&all),
+        pass_running: any_pass_running(state),
         daily_cap_micro_usd: Some(dream_budget::AGENT_DAY_MICRO_USD),
         fleet_cap_micro_usd: Some(dream_budget::FLEET_DAY_MICRO_USD),
         fleet_spent_micro_usd: spend.fleet,
@@ -812,6 +812,15 @@ fn pass_running(all: &[Dream]) -> bool {
     all.iter().any(|d| (d.state == dstate::RUNNING || d.state == dstate::CHECKING) && !crate::server::assistant::dream_inflight::waiting_for_claim(&d.id))
 }
 
+/// Whether a pass of any memory runs now, an agent's (a Move in pass included) or Global Memory's: each holds back the others. A
+/// store that cannot be read says yes, so a fault never lets two run at once.
+pub(super) fn any_pass_running(state: &AppState) -> bool {
+    [memory_kind::PERSONAL, memory_kind::GLOBAL].iter().any(|kind| match state.id_store.dream_list(Some(kind), None, None, RECENT_DREAMS) {
+        Ok(all) => pass_running(&all),
+        Err(_) => true,
+    })
+}
+
 /// How long a pass may be `running` before it is taken for dead: the gate and the call each have the call limit, and a
 /// minute is left for reading the notes and writing the record.
 const STALE_AFTER_MS: i64 = 2 * dream_model::CALL_TIMEOUT.as_millis() as i64 + 60_000;
@@ -820,7 +829,8 @@ const STALE_AFTER_MS: i64 = 2 * dream_model::CALL_TIMEOUT.as_millis() as i64 + 6
 /// `running` dream blocks every later pass and its agent's next dream. A dream running for `older_than_ms` or more is
 /// moved to `failed`; `0` at startup takes them all, since no pass of this srv has begun. Returns how many it ended.
 pub(crate) fn sweep_interrupted(state: &AppState, now_ms: i64, older_than_ms: i64) -> usize {
-    let Ok(all) = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, 200) else { return 0 };
+    // Every kind: a Global Memory pass left running blocks the next one as a personal pass does.
+    let Ok(all) = state.id_store.dream_list(None, None, None, 200) else { return 0 };
     let mut ended = 0;
     for d in all.iter().filter(|d| d.state == dstate::RUNNING || d.state == dstate::CHECKING) {
         let since = d.started_at_ms.unwrap_or(d.created_at_ms);
@@ -959,9 +969,15 @@ async fn run_round(state: &AppState, settings: &Settings, now: i64) {
     });
     let called = state.clone();
     let call = move |c: Call, prompt: String| async move { call_model(&called, c, prompt).await };
+    // Global Memory's pass takes the round only when no agent's pass did; it is never applied on its own (step 5d is not built).
+    let for_global = (call.clone(), second.clone().map(|s| Second { autonomous: false, ..s }));
     match run_next_with(state, settings, now, |id| agent_dream_account(&state.mstore, id), call, second).await {
         Ok(Some((id, end))) => tracing::info!(dream = %id, ?end, "dream pass ended"),
-        Ok(None) => {}
+        Ok(None) => match super::dream_global_run::run_next_global(state, settings, now, for_global.0, for_global.1).await {
+            Ok(Some((id, end))) => tracing::info!(dream = %id, ?end, "global dream pass ended"),
+            Ok(None) => {}
+            Err(e) => tracing::warn!("global dream pass: {e}"),
+        },
         Err(e) => tracing::warn!("dream pass: {e}"),
     }
 }
@@ -1032,6 +1048,9 @@ pub(crate) fn start_loop(state: &AppState) {
 
 /// A pass the person asked for: queued as a `person` dream, which the loop runs at its next round.
 pub(crate) fn dream_now(state: &AppState, agent_id: &str, now_ms: i64) -> Result<String, String> {
+    if agent_id == super::dream_global_run::GLOBAL_ID {
+        return super::dream_global_run::queue_global(state, trigger::PERSON, now_ms);
+    }
     queue_dream(state, agent_id, trigger::PERSON, now_ms)
 }
 
