@@ -1,6 +1,6 @@
 # Spec: an agent can report to more than one lead
 
-Status: approved; built in slices (task #50834).
+**Status:** active. Approved 2026-12-20; built in three slices.
 Author: Rafe. Date: 2026-12-20.
 Builds on: `docs/specs/SPEC_AGENT_SEATS_IN_THE_UI_2026_10_23.md` (seats), `docs/specs/SPEC_ATLAS_AGENT_MAP_2026_11_13.md` (the map).
 Scope: seats, the Atlas and authorization only (a freeze exception; nothing else changes).
