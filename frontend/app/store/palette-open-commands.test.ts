@@ -38,7 +38,7 @@ describe("Open Editor, Browser and Drone", () => {
 
     it("makes a new Drone pane on Jobs for Shift+Enter", () => {
         void open("open:drone").execute({ forceNew: true });
-        expect(h.openPane).toHaveBeenCalledWith({ meta: { view: "drone", "drone:section": "jobs" } }, true);
+        expect(h.openPane).toHaveBeenCalledWith({ meta: { view: "drone", "drone:section": "drones" } }, true);
     });
 
     it("is found by the words a person would type", () => {

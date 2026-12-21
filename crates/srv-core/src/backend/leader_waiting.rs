@@ -255,8 +255,7 @@ pub struct Live<'a>(pub &'a Store);
 impl Env for Live<'_> {
     fn lead_of(&self, target: &str) -> Option<Lead> {
         let store = self.0;
-        let seat_lead = crate::backend::agent_seat::effective_seat_by_id(store, target)
-            .and_then(|seat| seat.lead)
+        let seat_lead = crate::backend::agent_seat::primary_lead_of(store, target)
             .filter(|lead| !crate::backend::agent_seat::is_remote_lead(lead));
         let find = |id: &str| store.agent_def_get(id).ok().flatten().map(|d| Lead { id: d.id, name: d.name, slug: d.slug });
         let lead = seat_lead.as_deref().and_then(find).or_else(|| {
