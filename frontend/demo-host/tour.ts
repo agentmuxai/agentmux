@@ -41,7 +41,7 @@ export function scheduleTour(log: DemoLog, mode: string): void {
     // A watchdog: even when a step throws or hangs, the tour writes a report for the runner.
     setTimeout(() => {
         if (!finished) publish({ mode, tour: true, timeout: true, views: [], interactions: null, bootResources: [] });
-    }, 45000);
+    }, 80000);
     const start = () => {
         if (!window.api) {
             setTimeout(start, 50);
