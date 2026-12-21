@@ -16,7 +16,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { injectDemoHead, pruneDemoBundle, verifyDemoBundle } from "./lib/demo-bundle.mjs";
+import { injectDemoHead, pruneDemoBundle, rebaseDemoHtml, verifyDemoBundle } from "./lib/demo-bundle.mjs";
 
 const host = os.hostname().toLowerCase();
 if (host.includes("narko") && process.env.SPIKE_ALLOW_NARKO !== "1") {
@@ -40,6 +40,7 @@ const result = spawnSync(process.execPath, [vite, "build", "--mode", "production
         ...process.env,
         NODE_OPTIONS: process.env.NODE_OPTIONS ?? "--max-old-space-size=6144",
         AGENTMUX_DEMO: "1",
+        VITE_DEMO: "1",
         AGENTMUX_HOST_MODULE: path.join(root, "frontend", "demo-host", "demo-host-module.ts"),
         VITE_MUXBUS_CLIENT_ID: process.env.VITE_MUXBUS_CLIENT_ID ?? "agentmux-web-unset",
     },
@@ -47,7 +48,7 @@ const result = spawnSync(process.execPath, [vite, "build", "--mode", "production
 if (result.status !== 0) process.exit(result.status ?? 1);
 const indexPath = path.join(outDir, "index.html");
 const html = fs.readFileSync(indexPath, "utf8");
-fs.writeFileSync(indexPath, injectDemoHead(html));
+fs.writeFileSync(indexPath, injectDemoHead(rebaseDemoHtml(html)));
 const removed = pruneDemoBundle(outDir);
 const checked = verifyDemoBundle(outDir);
 console.log(`[build-demo] built ${outDir}: ${checked.files} files, pruned ${removed.length} unused file(s)`);

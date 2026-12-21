@@ -56,6 +56,7 @@ export function answerService(call: ServiceCall, store: DemoStore, mode: "empty"
     if (service === "object" && method === "GetObject") return answerGet(String(args[0] ?? ""), store);
     if (service === "object" && method === "CreateBlock") return answerCreateBlock(args[0], store, mode);
     if (service === "object" && method === "UpdateObject") return answerUpdate(args[0], store);
+    if (service === "object" && method === "UpdateObjectMeta") return answerUpdateMeta(args[0], args[1], store);
     if (service === "client" && method === "GetClientData") return answerRow(store, `client:${DEMO.client}`);
     if (service === "window" && method === "GetWindow") return answerRow(store, `window:${String(args[0] ?? DEMO.window)}`);
     if (service === "window" && method === "CreateWindow") return answerRow(store, `window:${DEMO.window}`);
@@ -108,12 +109,29 @@ function answerController(blockId: string, mode: "empty" | "seed"): ServiceAnswe
 }
 
 function answerUpdate(value: unknown, store: DemoStore): ServiceAnswer {
-    if (value && typeof value === "object" && "otype" in value && "oid" in value) store.put(value as Obj);
+    if (value && typeof value === "object" && "otype" in value && "oid" in value) {
+        const obj = value as Obj;
+        store.put(obj);
+        return { body: { data: null }, answer: "copy", target: `${String(obj.otype)}:${String(obj.oid)}` };
+    }
     return { body: { data: null }, answer: "empty" };
 }
 
+function answerUpdateMeta(oref: unknown, meta: unknown, store: DemoStore): ServiceAnswer {
+    const key = typeof oref === "string" ? oref : "";
+    const existing = key ? store.get(key) : undefined;
+    if (!existing || !meta || typeof meta !== "object") return { body: { data: null }, answer: "empty" };
+    const nextMeta: Obj = { ...((existing.meta as Obj | undefined) ?? {}) };
+    for (const [name, value] of Object.entries(meta as Obj)) {
+        if (value === null) delete nextMeta[name];
+        else nextMeta[name] = value;
+    }
+    store.put({ ...existing, meta: nextMeta });
+    return { body: { data: null }, answer: "copy", target: key };
+}
+
 /** One RPC's `data`. A challenge needs a nonce; the full config needs the two widgets the tour clicks. */
-export function answerRpc(command: string, mode: "empty" | "seed", data?: unknown): { data: unknown; answer: AnswerKind } {
+export function answerRpc(command: string, mode: "empty" | "seed", data?: unknown, store?: DemoStore): { data: unknown; answer: AnswerKind } {
     if (command === "operator.challenge") return { data: { nonce: "demo-nonce" }, answer: "shape" };
     if (command === "getfullconfig" && mode === "seed") {
         return { data: { settings: {}, widgets: spikeWidgets(), connections: {} }, answer: "shape" };
@@ -123,6 +141,11 @@ export function answerRpc(command: string, mode: "empty" | "seed", data?: unknow
             return { data: emptyRead(command), answer: "empty" };
         }
         return { data: null, answer: "empty" };
+    }
+    if (command === "setmeta" && store && data && typeof data === "object") {
+        const { oref, meta } = data as { oref?: unknown; meta?: unknown };
+        const updated = answerUpdateMeta(oref, meta, store);
+        if (updated.answer === "copy") return { data: null, answer: "copy" };
     }
     const seeded = seededRpc(command, data as Obj | undefined);
     if (seeded) return seeded;

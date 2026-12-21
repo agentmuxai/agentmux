@@ -18,7 +18,8 @@ const STEPS: { phase: string; label: string; command?: string }[] = [
 /** Write the log where a headless browser's dumped DOM can be read. */
 export function publishReport(log: DemoLog, extra: Record<string, unknown>): void {
     const resources = performance.getEntriesByType("resource").map((entry) => entry.name);
-    const report = { ...log.report(), ...extra, resources };
+    const banner = document.getElementById("agentmux-demo-banner")?.textContent ?? null;
+    const report = { ...log.report(), ...extra, banner, resources };
     let node = document.getElementById("demo-spike-report");
     if (!node) {
         node = document.createElement("pre");

@@ -117,7 +117,7 @@ class DemoSocket {
         if (msg.wscommand === "rpc") {
             const command = msg.message?.command;
             if (!command) return;
-            const answered = answerRpc(command, active.mode, msg.message?.data);
+            const answered = answerRpc(command, active.mode, msg.message?.data, active.store);
             active.log.note("rpc", command, answered.answer);
             if (msg.message?.reqid) {
                 // Answer on the next microtask: the app registers its open request after it sends,

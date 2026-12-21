@@ -4,8 +4,10 @@
 import { describe, expect, it } from "vitest";
 import {
     demoContentSecurityPolicy,
+    demoTourProblems,
     injectDemoHead,
     isPrunedDemoFile,
+    rebaseDemoHtml,
     verifyDemoBundle,
 } from "./demo-bundle.mjs";
 import fs from "node:fs";
@@ -23,6 +25,43 @@ describe("the demo bundle's page head", () => {
         expect(once.indexOf("Content-Security-Policy")).toBeLessThan(once.indexOf("assets/app.js"));
         expect(injectDemoHead(once)).toBe(once);
         expect(demoContentSecurityPolicy()).toContain("connect-src 'none'");
+    });
+
+    it("moves root-relative favicon and public links under /demo/", () => {
+        const html = '<head><link rel="icon" href="/favicon.svg" /><script src="/demo/early-boot.js"></script></head>';
+        expect(rebaseDemoHtml(html)).toBe(
+            '<head><link rel="icon" href="/demo/favicon.svg" /><script src="/demo/early-boot.js"></script></head>'
+        );
+        expect(rebaseDemoHtml(rebaseDemoHtml(html))).toBe(rebaseDemoHtml(html));
+    });
+});
+
+describe("the demo tour gate", () => {
+    it("passes a booted tour with all views, the banner, no errors and a count under the limit", () => {
+        expect(
+            demoTourProblems({
+                marker: "booted",
+                distinct: 103,
+                errors: [],
+                banner: "DEMO DATA — preview only",
+                views: [{ label: "Agent", opened: true }],
+            })
+        ).toEqual([]);
+    });
+
+    it("names a missing banner, an error, a closed view and too many commands", () => {
+        const problems = demoTourProblems({
+            marker: "failed",
+            distinct: 151,
+            errors: ["blocked request: connect-src https://example.com"],
+            banner: null,
+            views: [{ label: "Swarm", opened: false }],
+        });
+        expect(problems.join("\n")).toMatch(/did not boot/);
+        expect(problems.join("\n")).toMatch(/blocked request/);
+        expect(problems.join("\n")).toMatch(/banner is missing/);
+        expect(problems.join("\n")).toMatch(/view did not open: Swarm/);
+        expect(problems.join("\n")).toMatch(/exceed the limit 150/);
     });
 });
 
@@ -58,6 +97,12 @@ describe("the demo bundle's pruned files", () => {
             const html = injectDemoHead(fs.readFileSync(path.join(dir, "index.html"), "utf8"));
             fs.writeFileSync(path.join(dir, "index.html"), html);
             expect(verifyDemoBundle(dir).files).toBe(1);
+            fs.writeFileSync(
+                path.join(dir, "index.html"),
+                html.replace("</head>", '<link rel="icon" href="/favicon.svg" /></head>')
+            );
+            expect(() => verifyDemoBundle(dir)).toThrow(/root URLs/);
+            fs.writeFileSync(path.join(dir, "index.html"), html);
             fs.writeFileSync(path.join(dir, "app.js.map"), "{}");
             expect(() => verifyDemoBundle(dir)).toThrow(/source maps/);
         } finally {

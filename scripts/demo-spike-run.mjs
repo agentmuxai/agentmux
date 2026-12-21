@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
+import { demoTourProblems } from "./lib/demo-bundle.mjs";
 
 const host = os.hostname().toLowerCase();
 if (host.includes("narko") && process.env.SPIKE_ALLOW_NARKO !== "1") {
@@ -30,14 +31,18 @@ if (!fs.existsSync(path.join(demoDir, "index.html"))) {
     process.exit(2);
 }
 
+const DEMO_BASE = "/demo/";
+
 const MIME = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript",
+    ".mjs": "text/javascript",
     ".css": "text/css",
     ".json": "application/json",
     ".svg": "image/svg+xml",
     ".png": "image/png",
     ".woff2": "font/woff2",
+    ".wasm": "application/wasm",
     ".map": "application/json",
 };
 
@@ -45,7 +50,18 @@ function serve(dir) {
     return new Promise((resolve) => {
         const server = http.createServer((req, res) => {
             const url = new URL(req.url ?? "/", "http://127.0.0.1");
-            const rel = decodeURIComponent(url.pathname).replace(/^\/+/, "") || "index.html";
+            const pathname = decodeURIComponent(url.pathname);
+            if (pathname === "/" || pathname === "/demo") {
+                res.writeHead(302, { Location: DEMO_BASE });
+                res.end();
+                return;
+            }
+            if (!pathname.startsWith(DEMO_BASE)) {
+                res.writeHead(404);
+                res.end("not found");
+                return;
+            }
+            const rel = pathname.slice(DEMO_BASE.length) || "index.html";
             const file = path.normalize(path.join(dir, rel));
             const inside = file === dir || file.startsWith(dir + path.sep);
             if (!inside || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
@@ -164,7 +180,9 @@ function bootFiles(resources) {
     const names = new Set();
     for (const resource of resources ?? []) {
         try {
-            const pathname = new URL(resource).pathname.replace(/^\//, "");
+            let pathname = new URL(resource).pathname;
+            if (pathname.startsWith(DEMO_BASE)) pathname = pathname.slice(DEMO_BASE.length);
+            pathname = pathname.replace(/^\//, "");
             if (pathname) names.add(decodeURIComponent(pathname));
         } catch {
             // A resource that is not a URL is not a file in the bundle.
@@ -176,8 +194,8 @@ function bootFiles(resources) {
 const { server, port } = await serve(demoDir);
 const chrome = findChrome();
 try {
-    const emptyDom = await dump(chrome, `http://127.0.0.1:${port}/?mode=empty`, 30000);
-    const tourDom = await dump(chrome, `http://127.0.0.1:${port}/?mode=seed&tour=1`, 90000);
+    const emptyDom = await dump(chrome, `http://127.0.0.1:${port}${DEMO_BASE}?mode=empty`, 30000);
+    const tourDom = await dump(chrome, `http://127.0.0.1:${port}${DEMO_BASE}?mode=seed&tour=1`, 90000);
     const empty = reportFrom(emptyDom);
     const tour = reportFrom(tourDom);
     const boot = bootFiles(tour.bootResources);
@@ -196,6 +214,11 @@ try {
         distinct: tour.distinct,
         views: tour.views,
     }, null, 2));
+    const problems = demoTourProblems(tour);
+    if (problems.length) {
+        console.error(`[demo-spike] tour gate failed:\n- ${problems.join("\n- ")}`);
+        process.exitCode = 1;
+    }
 } finally {
     server.close();
 }

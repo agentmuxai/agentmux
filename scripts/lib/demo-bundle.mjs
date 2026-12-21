@@ -9,6 +9,22 @@ import path from "node:path";
 
 export const DEMO_BASE = "/demo/";
 export const DEMO_ROBOTS_META = '<meta name="robots" content="noindex">';
+export const DEMO_COMMAND_LIMIT = 150;
+
+/** What a finished seed-mode tour must satisfy; an empty list means the tour passed. */
+export function demoTourProblems(tour) {
+    const problems = [];
+    if (!tour || tour.marker !== "booted") problems.push(`tour did not boot (marker ${tour?.marker ?? "missing"})`);
+    for (const error of tour?.errors ?? []) problems.push(`console/page error: ${error}`);
+    if (typeof tour?.distinct !== "number" || tour.distinct > DEMO_COMMAND_LIMIT) {
+        problems.push(`distinct commands ${tour?.distinct ?? "missing"} exceed the limit ${DEMO_COMMAND_LIMIT}`);
+    }
+    if (!String(tour?.banner ?? "").includes("DEMO DATA")) problems.push("DEMO DATA banner is missing");
+    for (const view of tour?.views ?? []) {
+        if (!view.opened) problems.push(`view did not open: ${view.label}`);
+    }
+    return problems;
+}
 
 /** The CSP meta the demo page carries: every resource local, and no network connection possible. */
 export function demoContentSecurityPolicy() {
@@ -26,6 +42,11 @@ export function demoContentSecurityPolicy() {
         "base-uri 'self'",
         "form-action 'none'",
     ].join("; ");
+}
+
+/** Move every root-relative asset URL in the page to the demo base (/demo/). */
+export function rebaseDemoHtml(html) {
+    return html.replace(/(\b(?:src|href)=["'])\/(?!\/|demo\/)/gi, "$1/demo/");
 }
 
 /** Add the demo page's robots and CSP metas, before any script in the head. Idempotent. */
@@ -99,6 +120,8 @@ export function verifyDemoBundle(dir) {
     if (!/connect-src\s+'none'/.test(csp[2])) throw new Error("CSP meta does not carry connect-src 'none'");
     if (!/default-src\s+'self'/.test(csp[2])) throw new Error("CSP meta does not carry default-src 'self'");
     if (!/(?:src|href)=["']\/demo\//.test(html)) throw new Error(`index.html assets are not under ${DEMO_BASE}`);
+    const stray = [...html.matchAll(/\b(?:src|href)=["']\/(?!\/|demo\/)[^"']*/gi)].map((m) => m[0]);
+    if (stray.length) throw new Error(`index.html has root URLs outside ${DEMO_BASE}: ${stray.slice(0, 3).join(", ")}`);
     const files = walk(dir).map((full) => path.relative(dir, full).replaceAll("\\", "/"));
     const maps = files.filter((name) => name.endsWith(".map"));
     if (maps.length) throw new Error(`source maps are in the bundle: ${maps.slice(0, 3).join(", ")}`);

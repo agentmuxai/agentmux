@@ -55,6 +55,24 @@ describe("the seeded answers", () => {
         expect(miss.answer).toBe("empty");
     });
 
+    it("keeps meta writes in the object copy for UpdateObjectMeta and setmeta", () => {
+        const store = createStore("seed");
+        const meta = answerService(
+            {
+                service: "object",
+                method: "UpdateObjectMeta",
+                args: ["block:demo-agent-marlowe", { "term:live_phrase": "A new invented line" }],
+            },
+            store,
+            "seed"
+        );
+        expect(meta.answer).toBe("copy");
+        expect((store.get("block:demo-agent-marlowe")?.meta as Record<string, unknown>)["term:live_phrase"]).toBe("A new invented line");
+        const rpc = answerRpc("setmeta", "seed", { oref: "block:demo-agent-marlowe", meta: { "term:live_phrase": "Changed again" } }, store);
+        expect(rpc.answer).toBe("copy");
+        expect((store.get("block:demo-agent-marlowe")?.meta as Record<string, unknown>)["term:live_phrase"]).toBe("Changed again");
+    });
+
     it("answers the operator challenge and the two widgets the tour clicks", () => {
         expect(answerRpc("operator.challenge", "empty")).toEqual({ data: { nonce: "demo-nonce" }, answer: "shape" });
         const config = answerRpc("getfullconfig", "seed");
