@@ -267,7 +267,7 @@ export class DroneRunsModel {
                 this.setSelectedRow(row);
                 // A run that finished (or gained its drone run) while open gets its trace re-read.
                 if (prev && (prev.drone_run_id !== row.drone_run_id || (prev.ended_at_ms == null) !== (row.ended_at_ms == null))) {
-                    if (row.drone_run_id && row.drone_id) void this.loadSteps(row);
+                    if (row.drone_run_id) void this.loadSteps(row, row.drone_run_id);
                 }
             } else if (!this.selectionOutOfPage) {
                 // The selected run left the history (it stopped matching the filters, or a filter
@@ -330,14 +330,15 @@ export class DroneRunsModel {
         this.setSelectedId(row?.id ?? null);
         this.setSelectedRow(row);
         this.setSteps(null);
-        if (row?.drone_run_id && row.drone_id) void this.loadSteps(row);
+        if (row?.drone_run_id) void this.loadSteps(row, row.drone_run_id);
     }
 
-    private async loadSteps(row: RunRow): Promise<void> {
+    private async loadSteps(row: RunRow, runId: string): Promise<void> {
         try {
-            const list = await RpcApi.ListDroneRunsCommand(TabRpcClient, { drone_id: row.drone_id, limit: 200 });
+            // One trace row by id: the list command only returns the newest 200 runs of a drone.
+            const trace = await RpcApi.GetDroneRunCommand(TabRpcClient, { run_id: runId });
             if (this.selectedId() === row.id) {
-                this.setSteps(list.find((r) => r.id === row.drone_run_id) ?? null);
+                this.setSteps(trace ?? null);
             }
         } catch {
             // No steps shown; the detail's other fields still read.
