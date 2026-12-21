@@ -9,20 +9,13 @@
 //
 //   node scripts/build-demo.mjs [--out <dir>]     default: dist/demo
 //
-// The production Vite build needs about a 6 GB heap and does not run on narko.
+// The production Vite build needs about a 6 GB heap.
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { injectDemoHead, pruneDemoBundle, rebaseDemoHtml, verifyDemoBundle } from "./lib/demo-bundle.mjs";
-
-const host = os.hostname().toLowerCase();
-if (host.includes("narko") && process.env.SPIKE_ALLOW_NARKO !== "1") {
-    console.error("[build-demo] refusing to build on narko. Run this on gamerlove.");
-    process.exit(2);
-}
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const outFlag = process.argv.indexOf("--out");
