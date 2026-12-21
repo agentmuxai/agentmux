@@ -25,7 +25,8 @@
     padding: var(--space-1) var(--space-2);
 }
 
-.factory-offer[data-compact] .factory-offer__line {
+.factory-offer[data-compact] .factory-offer__line,
+.factory-offer[data-compact] .factory-offer__stopped {
     display: none;
 }
 

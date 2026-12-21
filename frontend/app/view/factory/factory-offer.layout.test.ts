@@ -48,11 +48,16 @@ function typesMarkup(): string {
     }).join("");
 }
 
-function cardMarkup(): string {
-    return `<section class="factory-offer" data-agent="ready" data-mode="card" aria-label="Set up a factory">
+function cardMarkup(agent: "ready" | "stopped" = "ready"): string {
+    const stopped = agent === "stopped"
+        ? `<p class="factory-offer__stopped">No agent is running. Start one, then pick a type.</p>
+  <button class="ui-button ui-button--link">Start an agent</button>`
+        : "";
+    return `<section class="factory-offer" data-agent="${agent}" data-mode="card" aria-label="Set up a factory">
   <h3 class="factory-offer__title">Set up a factory</h3>
   <p class="factory-offer__line">A factory is a board where agents hand work from idea to done, with checks along the way</p>
   <div class="factory-offer__types"><div class="factory-template-options" role="group">${typesMarkup()}</div></div>
+  ${stopped}
   <div class="factory-offer__links">
     <a class="factory-offer__docs" href="#docs">What's a factory?</a>
     <button class="ui-button ui-button--link">Not now</button>
@@ -60,26 +65,28 @@ function cardMarkup(): string {
 </section>`;
 }
 
-function kanbanCase(id: string, width: number, height: number, zoom = 1): string {
+function kanbanCase(id: string, width: number, height: number, zoom = 1, agent: "ready" | "stopped" = "ready"): string {
     return `<div class="pane" id="${id}" style="width:${width}px;height:${height}px;position:relative">
-  <div class="kanban-pane" style="zoom:${zoom}">${cardMarkup()}<div class="kanban-container" data-board></div></div>
+  <div class="kanban-pane" style="zoom:${zoom}">${cardMarkup(agent)}<div class="kanban-container" data-board></div></div>
 </div>`;
 }
 
-function shortcutsCase(id: string, width: number, height: number, zoom = 1): string {
+function shortcutsCase(id: string, width: number, height: number, zoom = 1, agent: "ready" | "stopped" = "ready"): string {
     return `<div class="pane" id="${id}" style="width:${width}px;height:${height}px;position:relative">
-  <div class="shortcuts-view" style="zoom:${zoom}"><div class="shortcuts-body">${cardMarkup()}<div class="shortcuts-top"></div><div class="shortcuts-scroll" data-board></div></div></div>
+  <div class="shortcuts-view" style="zoom:${zoom}"><div class="shortcuts-body">${cardMarkup(agent)}<div class="shortcuts-top"></div><div class="shortcuts-scroll" data-board></div></div></div>
 </div>`;
 }
 
 const CASES = {
-    normal: { w: 900, h: 640, kind: "kanban", zoom: 1 },
-    short: { w: 347, h: 387, kind: "kanban", zoom: 1 },
-    narrow: { w: 168, h: 640, kind: "kanban", zoom: 1 },
-    tiny: { w: 173, h: 193, kind: "kanban", zoom: 1 },
-    zoom2: { w: 347, h: 387, kind: "kanban", zoom: 2 },
-    shortcuts: { w: 347, h: 387, kind: "shortcuts", zoom: 1 },
-    shortcutsTiny: { w: 173, h: 193, kind: "shortcuts", zoom: 1 },
+    normal: { w: 900, h: 640, kind: "kanban", zoom: 1, agent: "ready" },
+    short: { w: 347, h: 387, kind: "kanban", zoom: 1, agent: "ready" },
+    narrow: { w: 168, h: 640, kind: "kanban", zoom: 1, agent: "ready" },
+    tiny: { w: 173, h: 193, kind: "kanban", zoom: 1, agent: "ready" },
+    zoom2: { w: 347, h: 387, kind: "kanban", zoom: 2, agent: "ready" },
+    stoppedTiny: { w: 173, h: 193, kind: "kanban", zoom: 1, agent: "stopped" },
+    stoppedShort: { w: 347, h: 387, kind: "kanban", zoom: 1, agent: "stopped" },
+    shortcuts: { w: 347, h: 387, kind: "shortcuts", zoom: 1, agent: "ready" },
+    shortcutsTiny: { w: 173, h: 193, kind: "shortcuts", zoom: 1, agent: "ready" },
 } as const;
 
 type CaseName = keyof typeof CASES;
@@ -89,6 +96,7 @@ type Measured = {
     titleIn: boolean;
     docsIn: boolean;
     notNowIn: boolean;
+    startIn: boolean;
     typesHeight: number;
     typesScrolls: boolean;
     cardScrolls: boolean;
@@ -113,7 +121,8 @@ const measure = (id) => {
   const line = card.querySelector(".factory-offer__line");
   const types = card.querySelector(".factory-offer__types");
   const docs = card.querySelector(".factory-offer__docs");
-  const notNow = card.querySelector(".ui-button--link");
+  const notNow = card.querySelector(".factory-offer__links .ui-button--link");
+  const start = card.querySelector(":scope > .ui-button--link");
   const board = pane.querySelector("[data-board]");
   const tr = types.getBoundingClientRect();
   const lr = card.querySelector(".factory-offer__links").getBoundingClientRect();
@@ -123,6 +132,7 @@ const measure = (id) => {
     titleIn: within(title.getBoundingClientRect(), cr),
     docsIn: within(docs.getBoundingClientRect(), cr),
     notNowIn: within(notNow.getBoundingClientRect(), cr),
+    startIn: start ? within(start.getBoundingClientRect(), cr) : true,
     typesHeight: tr.height,
     typesScrolls: types.scrollHeight > types.clientHeight + 1,
     cardScrolls: card.scrollHeight > card.clientHeight + 1,
@@ -147,7 +157,7 @@ let measured: Record<CaseName, Measured>;
 beforeAll(async () => {
     if (!BROWSER) return;
     const panes = Object.entries(CASES)
-        .map(([name, c]) => (c.kind === "kanban" ? kanbanCase(`case-${name}`, c.w, c.h, c.zoom) : shortcutsCase(`case-${name}`, c.w, c.h, c.zoom)))
+        .map(([name, c]) => (c.kind === "kanban" ? kanbanCase(`case-${name}`, c.w, c.h, c.zoom, c.agent) : shortcutsCase(`case-${name}`, c.w, c.h, c.zoom, c.agent)))
         .join("\n");
     const html = `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${offerCss}\n${optionsCss}</style>${panes}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`;
     measured = await measureInBrowser(BROWSER, html, { width: 1100, height: 900 });
@@ -170,6 +180,7 @@ describe("the factory offer inside its pane", () => {
             expect(m.titleIn, `${name} title`).toBe(true);
             expect(m.docsIn, `${name} docs`).toBe(true);
             expect(m.notNowIn, `${name} Not now`).toBe(true);
+            expect(m.startIn, `${name} Start an agent`).toBe(true);
             expect(m.cardScrolls, `${name} card scrolls`).toBe(false);
             expect(m.overlap, `${name} overlap`).toBe(false);
             expect(m.typesHeight, `${name} list height`).toBeGreaterThan(0);
@@ -181,6 +192,8 @@ describe("the factory offer inside its pane", () => {
         if (!BROWSER) return;
         expect(measured.tiny.compact).toBe(true);
         expect(measured.tiny.lineShown).toBe(false);
+        expect(measured.stoppedTiny.compact).toBe(true);
+        expect(measured.stoppedShort.lineShown).toBe(true);
         expect(measured.shortcutsTiny.compact).toBe(true);
         expect(measured.shortcutsTiny.lineShown).toBe(false);
         expect(measured.short.lineShown).toBe(true);
