@@ -344,7 +344,7 @@ where
     let spend = Spend::read(state, now_ms, queued.iter().map(|d| d.agent_id.as_str())).map_err(|e| format!("{L}: store: {e}"))?;
     let signals = Signals {
         paused: !settings.enabled,
-        pass_running: all.iter().any(|d| d.state == dstate::RUNNING || d.state == dstate::CHECKING),
+        pass_running: pass_running(&all),
         person_active: settings.live.person_active,
         host_under_load: settings.live.host_under_load,
         daily_cap_micro_usd: Some(dream_budget::AGENT_DAY_MICRO_USD),
@@ -785,7 +785,7 @@ fn move_in_hold_reason(state: &AppState, dream: &Dream, files: &[MemoryFile], no
     let all = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, 50).map_err(|e| format!("{L}: store: {e}"))?;
     let signals = Signals {
         paused: false,
-        pass_running: all.iter().any(|d| d.state == dstate::RUNNING || d.state == dstate::CHECKING),
+        pass_running: pass_running(&all),
         daily_cap_micro_usd: Some(dream_budget::AGENT_DAY_MICRO_USD),
         fleet_cap_micro_usd: Some(dream_budget::FLEET_DAY_MICRO_USD),
         fleet_spent_micro_usd: spend.fleet,
@@ -806,6 +806,12 @@ fn move_in_hold_reason(state: &AppState, dream: &Dream, files: &[MemoryFile], no
     })
 }
 
+/// Whether a pass is running now: one that is only waiting for its assistant to claim the task does not count, so the other
+/// agents' dreams go on while it waits (`assistant::dream_inflight`).
+fn pass_running(all: &[Dream]) -> bool {
+    all.iter().any(|d| (d.state == dstate::RUNNING || d.state == dstate::CHECKING) && !crate::server::assistant::dream_inflight::waiting_for_claim(&d.id))
+}
+
 /// How long a pass may be `running` before it is taken for dead: the gate and the call each have the call limit, and a
 /// minute is left for reading the notes and writing the record.
 const STALE_AFTER_MS: i64 = 2 * dream_model::CALL_TIMEOUT.as_millis() as i64 + 60_000;
@@ -819,6 +825,10 @@ pub(crate) fn sweep_interrupted(state: &AppState, now_ms: i64, older_than_ms: i6
     for d in all.iter().filter(|d| d.state == dstate::RUNNING || d.state == dstate::CHECKING) {
         let since = d.started_at_ms.unwrap_or(d.created_at_ms);
         if now_ms.saturating_sub(since) < older_than_ms {
+            continue;
+        }
+        // A pass in an assistant's hands may be hours old and well; the sweep at startup (`0`) takes every one.
+        if older_than_ms > 0 && crate::server::assistant::dream_inflight::is_assistant_pass(&d.id) {
             continue;
         }
         const WHY: &str = "interrupted: the pass did not end (srv quit or the pass stopped)";
@@ -931,19 +941,8 @@ fn scan_for_nightly(state: &AppState, now_ms: i64) {
     }
 }
 
-/// One round of the loop: nothing happens while Dreams are off.
-pub(crate) async fn tick(state: &AppState) {
-    let mut settings = settings(state);
-    if !settings.enabled {
-        return;
-    }
-    let now = agentmux_common::time::now_ms();
-    settings.live = read_live(now);
-    let ended = sweep_interrupted(state, now, STALE_AFTER_MS);
-    if ended > 0 {
-        tracing::warn!(ended, "dream pass: ended passes that ran past the limit");
-    }
-    scan_for_nightly(state, now);
+/// One round of passes: the queued dream the schedule allows now, if any, run by the route and the second check the person set.
+async fn run_round(state: &AppState, settings: &Settings, now: i64) {
     let proposer_family = match settings.via {
         Via::Cli => "anthropic".to_string(),
         Via::Bedrock => family_of("bedrock", &settings.model).unwrap_or_default().to_string(),
@@ -960,10 +959,33 @@ pub(crate) async fn tick(state: &AppState) {
     });
     let called = state.clone();
     let call = move |c: Call, prompt: String| async move { call_model(&called, c, prompt).await };
-    match run_next_with(state, &settings, now, |id| agent_dream_account(&state.mstore, id), call, second).await {
+    match run_next_with(state, settings, now, |id| agent_dream_account(&state.mstore, id), call, second).await {
         Ok(Some((id, end))) => tracing::info!(dream = %id, ?end, "dream pass ended"),
         Ok(None) => {}
         Err(e) => tracing::warn!("dream pass: {e}"),
+    }
+}
+
+/// One round of the loop: nothing happens while Dreams are off.
+pub(crate) async fn tick(state: &AppState) {
+    let mut settings = settings(state);
+    if !settings.enabled {
+        return;
+    }
+    let now = agentmux_common::time::now_ms();
+    settings.live = read_live(now);
+    let ended = sweep_interrupted(state, now, STALE_AFTER_MS);
+    if ended > 0 {
+        tracing::warn!(ended, "dream pass: ended passes that ran past the limit");
+    }
+    scan_for_nightly(state, now);
+    // The round of passes runs on a task of its own: a pass that waits for an assistant to claim its task (hours, at most)
+    // must not hold the sweep, the nightly scan or the history dream, and the next round starts a pass again at once.
+    // One round holds the loop's slot while it is busy (a round hands it on when its pass starts to wait for an assistant), so a
+    // slow round is not overtaken by the next tick's, and two ordinary passes never run at once.
+    if let Some(round) = crate::server::assistant::dream_inflight::rounds().begin() {
+        let (st, settings_now) = (state.clone(), settings.clone());
+        tokio::spawn(async move { round.run(run_round(&st, &settings_now, now)).await });
     }
     // The history dream (off unless the person turned it on) comes after the memory dream's round.
     super::dream_history::tick(state, &settings, now).await;

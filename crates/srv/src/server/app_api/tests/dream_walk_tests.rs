@@ -119,6 +119,17 @@ fn ctx(checkers: Vec<RunnerConfig>, answered_by: &str, level: Privacy) -> Ctx {
     }
 }
 
+#[test]
+fn a_walk_that_goes_away_without_finishing_ends_its_passs_hold_on_the_sweep() {
+    use crate::server::assistant::dream_inflight::{is_assistant_pass, note_pass};
+    let mut walk = ctx(Vec::new(), "", Privacy::Private);
+    walk.dream_id = "d-walk-dropped".into();
+    note_pass("d-walk-dropped");
+    assert!(is_assistant_pass("d-walk-dropped"));
+    drop(walk);
+    assert!(!is_assistant_pass("d-walk-dropped"), "a panic or an abort drops the walk, and the sweep may take the dream");
+}
+
 fn runs(state: &AppState) -> Vec<crate::backend::storage::dream_runs::DreamRun> {
     state.id_store.dream_runs_of("d1").unwrap()
 }
