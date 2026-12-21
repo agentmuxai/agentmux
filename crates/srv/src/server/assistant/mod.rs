@@ -13,6 +13,9 @@
 //! Nothing here listens on the network and nothing an assistant sends is trusted: a call's tool, action and arguments are
 //! checked as if no one had checked them.
 
+mod dream_ask;
+mod dream_exchange;
+mod dreams;
 mod entry;
 mod gate;
 mod leader;
