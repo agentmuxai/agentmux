@@ -74,6 +74,9 @@ interface AutoLayoutWiring {
     appliedCols: number;
     /** Across a resize re-flow, the node to anchor: its drawn position before the re-flow. */
     anchorPending: { id: string; from: LayoutPoint } | null;
+    /** While that re-flow glides, the node whose screen position the viewport tracks frame by
+     * frame from `base` (the viewport when the glide started); null when settled or snapping. */
+    anchorGlide: { id: string; from: LayoutPoint; base: { x: number; y: number; zoom: number } } | null;
 }
 
 /** The selected node's drawn position to anchor across a resize re-flow, if it has one. */
@@ -103,6 +106,7 @@ function askForLayout(s: CanvasFitState, w: AutoLayoutWiring): void {
         w.fitForStructureKey = "";
         w.appliedCols = 0;
         w.anchorPending = null;
+        w.anchorGlide = null;
         return;
     }
     if (graph.nodes.length === 0 || size.w <= 0) return;
@@ -124,6 +128,7 @@ function askForLayout(s: CanvasFitState, w: AutoLayoutWiring): void {
     if (structureChanged) {
         w.fitForStructureKey = structureKey;
         w.anchorPending = null;
+        w.anchorGlide = null;
     } else {
         w.anchorPending = anchorCandidate(m);
     }
@@ -151,27 +156,62 @@ function landDerivedLayout(s: CanvasFitState, w: AutoLayoutWiring): void {
     if (w.fitForStructureKey) {
         w.fitForStructureKey = "";
         w.anchorPending = null;
+        w.anchorGlide = null;
         fitView(s);
         return;
     }
     if (w.anchorPending) {
-        // A resize re-flow landed: keep the anchored node at its screen position by
-        // shifting the viewport by its flow-space move (screen = x + flow * zoom).
-        // Anchoring to the final layout; the glide animates the tiles to it.
+        // A resize re-flow landed: keep the anchored node at its screen position
+        // (screen = x + flow * zoom). Snapping: shift the viewport by the node's full
+        // move now. Gliding: the tracking effect below shifts frame by frame instead —
+        // shifting up front would throw the node to the far side and slide it back.
         const anchor = w.anchorPending;
         w.anchorPending = null;
         const to = derived[anchor.id];
-        if (to) {
+        if (to && untrack(() => m.animatedPositionsAtom())) {
+            w.anchorGlide = { id: anchor.id, from: anchor.from, base: untrack(() => m.viewportAtom()) };
+        } else if (to) {
+            w.anchorGlide = null;
             const v = m.viewportAtom();
             m.setViewport({ x: v.x + (anchor.from.x - to.x) * v.zoom, y: v.y + (anchor.from.y - to.y) * v.zoom });
+            if (untrack(() => layoutOutsideView(s))) fitView(s);
         }
-        if (untrack(() => layoutOutsideView(s))) fitView(s);
         return;
     }
     // A layout that lands with tiles past an edge (steps added live, a pane narrowed to fewer columns) is framed
     // again; one that lands inside the view leaves the person's pan and zoom alone.
     if (!untrack(() => layoutOutsideView(s))) return;
     fitView(s);
+}
+
+/**
+ * While an anchored re-flow glides, keep the viewport tracking the anchor node's animated
+ * position, so the node never leaves its screen spot. When the glide settles (or is
+ * cancelled), land the viewport on the derived position's shift. Subscribes only to the
+ * animated positions; the viewport itself is read untracked from the glide's base.
+ */
+function trackAnchorGlide(s: CanvasFitState, w: AutoLayoutWiring): void {
+    const animated = s.m.animatedPositionsAtom();
+    const glide = w.anchorGlide;
+    if (!glide) return;
+    const shift = (pos: LayoutPoint): void => {
+        s.m.setViewport({
+            x: glide.base.x + (glide.from.x - pos.x) * glide.base.zoom,
+            y: glide.base.y + (glide.from.y - pos.y) * glide.base.zoom,
+            zoom: glide.base.zoom,
+        });
+    };
+    if (!animated) {
+        w.anchorGlide = null;
+        if (untrack(() => s.m.layoutModeAtom()) !== "auto") return;
+        const to = untrack(() => s.m.derivedPositionsAtom())?.[glide.id];
+        if (!to) return;
+        shift(to);
+        if (untrack(() => layoutOutsideView(s))) fitView(s);
+        return;
+    }
+    const pos = animated[glide.id];
+    if (pos) shift(pos);
 }
 
 export const setupAutoLayoutEffects = (s: CanvasFitState): void => {
@@ -182,9 +222,11 @@ export const setupAutoLayoutEffects = (s: CanvasFitState): void => {
         fitForStructureKey: "",
         appliedCols: 0,
         anchorPending: null,
+        anchorGlide: null,
     };
     createEffect(() => askForLayout(s, w));
     createEffect(() => landDerivedLayout(s, w));
+    createEffect(() => trackAnchorGlide(s, w));
     // A pane narrowed (or zoomed) so the tiles now reach past an edge, with the column count unchanged: no new layout
     // lands, so the landing effect above never runs. Frame the same layout again. A canvas that still holds the tiles keeps the
     // person's pan and zoom. Fit-view moves the view only, never the canvas's size, so this cannot loop.

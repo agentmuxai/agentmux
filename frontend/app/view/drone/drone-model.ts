@@ -285,23 +285,35 @@ export class DroneViewModel {
      * at their derived positions from here (the glide's targets), never stranded mid-way.
      */
     cancelLayoutAnimation = (): void => {
+        this.stopGlide();
+        this._animatedPositions[1](null);
+    };
+
+    /** Tear the glide's frame loop down without clearing the drawn positions (a superseding glide replaces them in the same breath). */
+    private stopGlide(): void {
         if (this.animRaf !== null) cancelAnimationFrame(this.animRaf);
         this.animRaf = null;
         this.animFrom = null;
         this.animTo = null;
-        this._animatedPositions[1](null);
-    };
+    }
 
     /** Glide the drawn positions from `prev` (wherever the tiles are now) to a fresh layout, frame by frame. */
     private glideTo(to: Record<string, LayoutPoint>, prev: Record<string, LayoutPoint> | null): void {
-        this.cancelLayoutAnimation();
         // The motion policy decides: a reduced transition (or Animations off, scale 0) snaps.
         const duration = shouldReduceMotion("transition") ? 0 : scaledMs(LAYOUT_ANIM_MS);
-        if (!prev || duration <= 0) return;
         const ids = Object.keys(to);
         // A changed node set is a new structure, not a re-flow: it snaps (the fit effect frames it).
-        if (ids.length !== Object.keys(prev).length || !ids.every((id) => id in prev)) return;
-        if (!ids.some((id) => prev[id].x !== to[id].x || prev[id].y !== to[id].y)) return;
+        const glides =
+            prev !== null &&
+            duration > 0 &&
+            ids.length === Object.keys(prev).length &&
+            ids.every((id) => id in prev) &&
+            ids.some((id) => prev[id].x !== to[id].x || prev[id].y !== to[id].y);
+        this.stopGlide();
+        if (!glides || !prev) {
+            this._animatedPositions[1](null);
+            return;
+        }
         this.animFrom = prev;
         this.animTo = to;
         this.animDuration = duration;
@@ -340,8 +352,10 @@ export class DroneViewModel {
             if (seq !== this.layoutRequestSeq || !result) return;
             // Where the tiles are drawn now (mid-glide if one is running), so a newer re-flow glides on from there.
             const prev = this._animatedPositions[0]() ?? this._derivedPositions[0]();
-            this._derivedPositions[1](result.positions);
+            // Glide first, publish derived second: the canvas's landing effect reads the animated
+            // positions to tell a glide from a snap, and effects flush between the two sets.
             this.glideTo(result.positions, prev);
+            this._derivedPositions[1](result.positions);
         });
     }
 

@@ -20,6 +20,7 @@ function mount(size0: { w: number; h: number }) {
     const [size, setSize] = createSignal(size0);
     const [view, setView] = createSignal({ x: 0, y: 0, zoom: 1 });
     const [derived, setDerived] = createSignal<Record<string, { x: number; y: number }> | null>(POSITIONS);
+    const [animated, setAnimated] = createSignal<Record<string, { x: number; y: number }> | null>(null);
     const [selected, setSelected] = createSignal<string | null>(null);
     const requests: number[] = [];
     let rect = { width: size0.w, height: size0.h };
@@ -31,7 +32,7 @@ function mount(size0: { w: number; h: number }) {
         layoutModeAtom: () => "auto" as const,
         layoutOpeningAtom: () => 1,
         derivedPositionsAtom: derived,
-        animatedPositionsAtom: () => null,
+        animatedPositionsAtom: animated,
         selectedAtom: selected,
         draftAtom: () => ({ graph: { nodes: NODES, edges: [] } }),
         requestAutoLayout: (wrapWidth: number) => {
@@ -47,7 +48,7 @@ function mount(size0: { w: number; h: number }) {
         rect = { width: w, height: h };
         setSize({ w, h });
     };
-    return { view, resize, dispose, requests, setDerived, setSelected };
+    return { view, resize, dispose, requests, setDerived, setAnimated, setSelected };
 }
 
 describe("canvas framing on a resize", () => {
@@ -96,6 +97,30 @@ describe("canvas framing on a resize", () => {
         // The re-flowed layout moves n5 from (176, 204) to (168, 196): the viewport shifts
         // by that move, so n5 stays where it was on screen.
         setDerived({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        await Promise.resolve();
+        expect(view()).toEqual({ x: before.x + 8 * before.zoom, y: before.y + 8 * before.zoom, zoom: before.zoom });
+        dispose();
+    });
+
+    it("tracks the anchor node on screen frame by frame while the re-flow glides", async () => {
+        const { view, resize, setDerived, setAnimated, setSelected, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        const before = view();
+        setSelected("n5");
+        resize(580);
+        await Promise.resolve();
+        // The re-flow lands and glides: derived targets are the new layout, drawn positions
+        // still the old. The viewport must not jump — the node has not moved on screen yet.
+        setAnimated(POSITIONS);
+        setDerived({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        await Promise.resolve();
+        expect(view()).toEqual(before);
+        // Mid-glide the node is drawn halfway (172, 200): the viewport follows by that much.
+        setAnimated({ ...POSITIONS, n5: { x: 172, y: 200 } });
+        await Promise.resolve();
+        expect(view()).toEqual({ x: before.x + 4 * before.zoom, y: before.y + 4 * before.zoom, zoom: before.zoom });
+        // Settled: the animated positions clear and the viewport lands on the full shift.
+        setAnimated(null);
         await Promise.resolve();
         expect(view()).toEqual({ x: before.x + 8 * before.zoom, y: before.y + 8 * before.zoom, zoom: before.zoom });
         dispose();

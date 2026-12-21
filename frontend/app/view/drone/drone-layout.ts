@@ -158,7 +158,9 @@ export function wrapWidthForColumns(cols: number, tileWidth: number, gapX: numbe
 
 /**
  * The column count to lay out at: `columnsFor`, held at `current` until the width has
- * moved `margin` past the threshold into the new count (`current` 0 means no count held yet).
+ * moved `margin` past a threshold — stepped only as far as the margins honestly allow:
+ * up to the largest count whose threshold the width has passed by `margin`, down to the
+ * smallest count whose band the width is within `margin` of (`current` 0: no count held yet).
  */
 export function columnsWithHysteresis(
     wrapWidth: number,
@@ -169,8 +171,13 @@ export function columnsWithHysteresis(
 ): number {
     const target = columnsFor(wrapWidth, tileWidth, gapX);
     if (current <= 0 || target === current) return target;
-    if (target > current) return wrapWidth >= wrapWidthForColumns(target, tileWidth, gapX) + margin ? target : current;
-    return wrapWidth < wrapWidthForColumns(current, tileWidth, gapX) - margin ? target : current;
+    let cols = current;
+    if (target > current) {
+        while (cols < target && wrapWidth >= wrapWidthForColumns(cols + 1, tileWidth, gapX) + margin) cols++;
+    } else {
+        while (cols > target && wrapWidth < wrapWidthForColumns(cols, tileWidth, gapX) - margin) cols--;
+    }
+    return cols;
 }
 
 /** The width to hand the engine so it wraps to `cols` columns: the actual width clamped into that count's band. */

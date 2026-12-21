@@ -193,6 +193,13 @@ describe("columnsFor and the engine's margin", () => {
         expect(columnsWithHysteresis(threshold3 - WRAP_HYSTERESIS_PX - 1, 3, 144)).toBe(2);
         // No count held yet: the plain count.
         expect(columnsWithHysteresis(threshold3, 0, 144)).toBe(3);
+        // A jump across several thresholds steps only as far as the margins allow: past
+        // 3 columns' margin but not 4's, the count is 3 — not held at 2, not jumped to 4.
+        expect(columnsWithHysteresis(wrapWidthForColumns(4, 144) + WRAP_HYSTERESIS_PX - 1, 2, 144)).toBe(3);
+        expect(columnsWithHysteresis(wrapWidthForColumns(4, 144) + WRAP_HYSTERESIS_PX, 2, 144)).toBe(4);
+        // Shrinking across several: within a margin of 3's band, the count stops at 3.
+        expect(columnsWithHysteresis(threshold3 - 1, 4, 144)).toBe(3);
+        expect(columnsWithHysteresis(threshold3 - WRAP_HYSTERESIS_PX - 1, 4, 144)).toBe(2);
         // A width inside the held count's band never changes it.
         expect(columnsWithHysteresis(wrapWidthForColumns(2, 144) + 10, 2, 144)).toBe(2);
     });
