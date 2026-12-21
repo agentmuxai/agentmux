@@ -19,8 +19,8 @@ import type { FactoryGate, FactoryNode } from "./factory-graph";
 
 afterEach(() => cleanup());
 
-function gate(id: string, count: number | null): FactoryGate {
-    return { id, afterNodeId: "specd", count, tracked: count !== null, marked: false, failing: 0, recent: [], label: null };
+function gate(id: string, count: number | null, stored: Partial<FactoryGate> = {}): FactoryGate {
+    return { id, afterNodeId: "specd", count, tracked: count !== null, marked: false, failing: 0, recent: [], label: null, who: "", needs: "", resetsOn: "", ...stored };
 }
 
 function node(sources: string[], medianTokens: number): FactoryNode {
@@ -61,6 +61,15 @@ describe("the gate detail panel", () => {
         expect(view.container.textContent).toContain("5 waiting");
     });
 
+    it("speaks a stored-graph gate in its own label and who/needs, never raw keys", () => {
+        const stored = gate("outline-approval", null, { label: "Outline approval", who: "person", needs: "marks", resetsOn: "new_head" });
+        const { view } = mount({ gate: stored, node: null });
+        expect(view.container.querySelector(".factory-detail h3")?.textContent).toBe("Outline approval");
+        expect(view.container.textContent).toContain("marked by hand");
+        expect(view.container.textContent).toContain("clears on a new pull request head");
+        expect(view.container.textContent).not.toContain("factory.gate.");
+    });
+
     it("names the following stage its button opens", () => {
         const { view } = mount({ gate: gate("spec-approval", 2), node: null });
         expect(view.container.textContent).toContain("Open Waiting in Kanban");
@@ -77,6 +86,9 @@ describe("a marked gate's detail", () => {
         failing,
         recent,
         label: null,
+        who: "",
+        needs: "",
+        resetsOn: "",
     });
 
     it("lists who marked what and how long ago, and the person's words only as the quote the machine heard", () => {

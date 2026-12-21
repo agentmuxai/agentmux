@@ -42,6 +42,8 @@ export const DEST_META = {
     /** One-shot: a stage source to show alone in the Kanban (the Factory pane's stage click). */
     kanbanFocusStage: "kanban:focus-stage",
     factoryBoard: "factory:board",
+    /** One-shot: open the Factory pane at its template picker. */
+    factoryNew: "factory:new",
     auditAgent: "audit:agent",
     auditSound: "audit:sound",
     auditMessage: "audit:message",
@@ -133,6 +135,7 @@ function boardViewMeta(link: ParsedDeepLink, focus: Record<string, unknown>): vo
     const v = link.values;
     if (link.view === "factory") {
         if (link.place === "board") focus[DEST_META.factoryBoard] = str(v.board);
+        if (link.place === "new") focus[DEST_META.factoryNew] = "1";
         return;
     }
     if (link.place === "task") focus[DEST_META.kanbanOpen] = str(v.task);

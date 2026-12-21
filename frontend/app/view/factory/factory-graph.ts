@@ -59,6 +59,10 @@ export interface FactoryGate {
     recent: KanbanGateMark[];
     /** The graph's own name for the gate, for one the app has no words for. */
     label: string | null;
+    /** A stored factory's own who/needs/resets_on words, empty on the built-in (translated) gates. */
+    who: string;
+    needs: string;
+    resetsOn: string;
 }
 
 export interface FactoryModel {
@@ -131,6 +135,9 @@ export function factoryGates(graph: KanbanFactoryGraph, counts: KanbanStageCount
             failing: marked ? (entry?.failing ?? 0) : 0,
             recent: marked ? (entry?.recent ?? []) : [],
             label: gate.label ?? null,
+            who: gate.who ?? "",
+            needs: gate.needs ?? "",
+            resetsOn: gate.resets_on ?? "",
         });
     }
     return out;
