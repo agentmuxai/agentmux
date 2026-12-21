@@ -36,6 +36,10 @@ POST /agentmux/reactive/inject-files	Handler
 POST /agentmux/reactive/poller/config	Always
 POST /agentmux/reactive/register	Always
 POST /agentmux/reactive/unregister	Always
+POST /agentmux/reactive/waiting/confirm	Always
+POST /agentmux/reactive/waiting/dismiss	Always
+POST /agentmux/reactive/waiting/raise	Always
+POST /agentmux/reactive/waiting/verify	Always
 POST /agentmux/remote/op	Always
 POST /agentmux/service	Plumbing
 POST /agentmux/service/notice	Always

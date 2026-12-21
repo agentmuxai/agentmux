@@ -64,6 +64,10 @@
 /agentmux/reactive/register	open
 /agentmux/reactive/transcript	open
 /agentmux/reactive/unregister	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/waiting/confirm	open
+/agentmux/reactive/waiting/dismiss	open
+/agentmux/reactive/waiting/raise	open
+/agentmux/reactive/waiting/verify	open
 /agentmux/remote/op	open
 /agentmux/service	refused: this is the generic gateway that writes any object, so a host agent's credential is not accepted on it. Use the specific tool for what you need.
 /agentmux/service/notice	refused: this route is for the AgentMux app itself, not for agents.

@@ -64,6 +64,10 @@
 /agentmux/reactive/register	app only	refused: srv does this for container agents itself.
 /agentmux/reactive/transcript	everyone	open
 /agentmux/reactive/unregister	app only	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/waiting/confirm	everyone	open
+/agentmux/reactive/waiting/dismiss	everyone	open
+/agentmux/reactive/waiting/raise	everyone	open
+/agentmux/reactive/waiting/verify	everyone	open
 /agentmux/remote/op	everyone	open
 /agentmux/service	native only (host_exec)	refused: this is a generic gateway to the host that container agents can't use. Use the specific tool for what you need.
 /agentmux/service/notice	app only	refused: this route is for the AgentMux app itself, not for agents.
