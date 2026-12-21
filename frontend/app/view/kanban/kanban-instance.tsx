@@ -10,6 +10,8 @@ import { createMemo, createSignal } from "solid-js";
 import type { PaneTabHostContext, PaneTabInstance } from "@/app/store/pane-tab-registry";
 import { paneZoom } from "@/app/store/pane-zoom-local";
 
+import { FactoryOfferSlot } from "@/app/view/factory/factory-offer";
+
 import { WAITS_FILTERS } from "./kanban-columns";
 import { KanbanSection } from "./kanban-section";
 import type { SortStore } from "./kanban-sort";
@@ -47,6 +49,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     return {
         component: () => (
             <div class="kanban-pane" style={{ zoom: paneZoom(ctx.blockId, ctx.meta()) }}>
+                <FactoryOfferSlot />
                 <KanbanSection
                     visible={ctx.visibility() === "active"}
                     openRequest={open()}

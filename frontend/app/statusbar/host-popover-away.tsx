@@ -1,0 +1,112 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The host popover's AgentMux Away block (HostPopover.tsx): the switch "Allow AgentMux Away" (off until the person turns it
+ * on), "Pair a browser" and the browsers paired from this computer, each with Disconnect. A browser is paired only by the
+ * person here: nothing is offered while the switch is off.
+ */
+
+import { settingsAtom } from "@/store/global";
+import { Button, Switch } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
+import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
+import { AWAY_SETTING, countdownText, createAwayPanel, setAwayAllowed } from "./host-popover-away-state";
+
+/** Whether the person turned AgentMux Away on. Absent means off. */
+const awayAllowed = (): boolean => settingsAtom()?.[AWAY_SETTING] === true;
+
+const when = (ms: number): string => new Date(ms).toLocaleString();
+
+export function AwayRows(): JSX.Element {
+    const away = createAwayPanel();
+    // The switch's own failure shows under it, apart from a pairing's.
+    const [switchError, setSwitchError] = createSignal<string | null>(null);
+
+    // Reads the list when the switch comes on; clears everything when it goes off.
+    createEffect(
+        on(awayAllowed, (allowed) => {
+            if (allowed) void away.refresh();
+            else away.reset();
+        }),
+    );
+
+    const toggle = async (next: boolean) => {
+        setSwitchError(null);
+        setSwitchError(await setAwayAllowed(next));
+    };
+
+    return (
+        <>
+            <div class="status-bar-popover-row" data-testid="away-allow">
+                <span class="status-bar-popover-label">{t("statusBar.hostPanel.away")}</span>
+                <span class="status-bar-toggle" data-tip={t("statusBar.hostPanel.awayTip")} style={{ "margin-left": "auto" }}>
+                    <Switch
+                        density="compact"
+                        ariaLabel={t("statusBar.hostPanel.away")}
+                        checked={awayAllowed()}
+                        onChange={(on) => void toggle(on)}
+                    />
+                </span>
+            </div>
+            <Show when={switchError()}>
+                <div
+                    class="status-bar-popover-row"
+                    data-testid="away-switch-error"
+                    style={{ "padding-left": "12px", "font-size": "0.85em", color: "var(--warning-text-color)" }}
+                >
+                    <span>⚠ {switchError()}</span>
+                </div>
+            </Show>
+            <Show when={awayAllowed()}>
+                <div class="status-bar-popover-row" data-testid="away-pair-row" style={{ "justify-content": "flex-end" }}>
+                    <Button variant="link" data-testid="away-pair" disabled={away.busy()} onClick={() => away.pair()}>
+                        {t("statusBar.hostPanel.awayPair")}
+                    </Button>
+                </div>
+                <Show when={away.code()}>
+                    {(shown) => (
+                        <div class="status-bar-popover-row" data-testid="away-code" style={{ "flex-direction": "column", "align-items": "flex-start" }}>
+                            <span style={{ "font-size": "0.85em" }}>{t("statusBar.hostPanel.awayCodeHelp")}</span>
+                            <span class="status-bar-popover-mono" style={{ "font-size": "1.4em", "letter-spacing": "0.12em" }}>
+                                {shown().code}
+                            </span>
+                            <span class="status-bar-popover-label" style={{ "font-size": "0.85em" }}>
+                                {t("statusBar.hostPanel.awayCodeNote", { left: countdownText(away.left()) })}
+                            </span>
+                        </div>
+                    )}
+                </Show>
+                <Show when={away.error()}>
+                    <div
+                        class="status-bar-popover-row"
+                        data-testid="away-error"
+                        style={{ "padding-left": "12px", "font-size": "0.85em", color: "var(--warning-text-color)" }}
+                    >
+                        <span>⚠ {away.error()}</span>
+                    </div>
+                </Show>
+                <Show when={away.pairings().length > 0}>
+                    <div class="status-bar-popover-row" data-testid="away-paired-title" style={{ "padding-top": "8px" }}>
+                        <span class="status-bar-popover-label">{t("statusBar.hostPanel.awayPaired")}</span>
+                    </div>
+                    <For each={away.pairings()}>
+                        {(pairing) => (
+                            <div class="status-bar-popover-row" data-testid="away-paired">
+                                <span>{t("statusBar.hostPanel.awayPairedAt", { when: when(pairing.created_ms) })}</span>
+                                <Button
+                                    variant="link"
+                                    data-testid="away-disconnect"
+                                    style={{ "margin-left": "auto" }}
+                                    onClick={() => away.disconnect(pairing.pairing_id)}
+                                >
+                                    {t("statusBar.hostPanel.awayDisconnect")}
+                                </Button>
+                            </div>
+                        )}
+                    </For>
+                </Show>
+            </Show>
+        </>
+    );
+}

@@ -18,6 +18,8 @@ import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 
+import "./factory-template-options.scss";
+
 /** One template as `factory.templates` lists it (the generated stub's row shape). */
 export type FactoryTemplateOption = Awaited<ReturnType<typeof RpcApi.FactoryTemplatesCommand>>["templates"][number];
 

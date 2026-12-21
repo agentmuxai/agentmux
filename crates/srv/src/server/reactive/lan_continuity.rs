@@ -135,7 +135,7 @@ pub(super) fn add_cert(state: &AppState, agent: &str, public_key_b64: &str, answ
 }
 
 /// Whether the agent named `agent` was moved to another computer from this one (its record carries the `moved` mark).
-fn moved_off(state: &AppState, agent: &str) -> bool {
+pub(super) fn moved_off(state: &AppState, agent: &str) -> bool {
     let Ok(uid) = crate::backend::agent_resolve::resolve_agent_named(&state.mstore, agent) else { return false };
     matches!(state.mstore.agent_handover_get(&uid), Ok(Some(mark)) if mark.state == crate::registry::Handover::MOVED)
 }

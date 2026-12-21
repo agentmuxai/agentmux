@@ -1,0 +1,60 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The first-run factory card. It keeps its title, the type list and the links, and the list
+// scrolls on its own. It does not shrink to a cap: at a larger zoom that cap hid the list.
+
+.factory-offer {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+    max-width: 100%;
+    max-height: 100%;
+    box-sizing: border-box;
+    padding: var(--space-2);
+    border-bottom: 1px solid var(--border-color);
+    background: var(--main-bg-color);
+    overflow-x: hidden;
+    overflow-y: auto;
+}
+
+.factory-offer > * {
+    flex: 0 0 auto;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.factory-offer__title {
+    margin: 0;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.factory-offer__line,
+.factory-offer__stopped,
+.factory-offer__error {
+    margin: 0;
+    min-width: 0;
+    max-width: 100%;
+    color: var(--secondary-text-color);
+}
+
+.factory-offer__types {
+    min-height: 4.5rem;
+    overflow: auto;
+}
+
+.factory-offer__links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.factory-offer__docs {
+    color: var(--accent-color);
+    min-width: 0;
+}

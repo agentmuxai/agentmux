@@ -30,6 +30,7 @@ import type { KanbanBoardInfo, KanbanGateMark, KanbanGateMarkEffect, KanbanStage
 
 import { DEFAULT_FACTORY_GRAPH, factoryModel, type FactoryGate, type FactoryNode } from "./factory-graph";
 import { FactoryLedgerList, FactoryNewPanel, type FactoryLedgerData } from "./factory-templates";
+import { FactoryOfferReach } from "./factory-offer";
 
 import "./factory.scss";
 
@@ -414,6 +415,24 @@ function useFactoryNewMeta(ctx: PaneTabHostContext, setShowNew: (show: boolean) 
     });
 }
 
+/** Follows a one-shot `factory:setup` in the pane's meta (the palette's "Set up a factory"): clears it, then shows the types. A later board hides that list. */
+function useFactorySetupMeta(ctx: PaneTabHostContext, slug: () => string | null, setShowSetup: (show: boolean) => void): void {
+    createEffect(() => {
+        if (ctx.meta()?.["factory:setup"]) {
+            void ctx.setMeta({ "factory:setup": null });
+            setShowSetup(true);
+        }
+    });
+    // The first board, filled in when the list arrives, is not a switch. The next one is.
+    let board = untrack(slug);
+    createEffect(() => {
+        const next = slug();
+        const prev = board;
+        board = next;
+        if (prev !== null && next !== prev) setShowSetup(false);
+    });
+}
+
 /** Recount when the queue moves, or when an agent marks a gate (so the gate's count and its recent marks move). */
 function useFactoryRecount(setChanged: (pick: (n: number) => number) => void): void {
     onMount(() => onCleanup(onMuxEvent(WpsEvent.WorkQueueChanged, () => setChanged((n) => n + 1))));
@@ -493,6 +512,7 @@ function useFactoryActions(deps: {
     setBoards: (boards: KanbanBoardInfo[]) => void;
     setSelected: (selected: Selection | null) => void;
     setShowNew: (show: boolean) => void;
+    setShowSetup: (show: boolean) => void;
     setCreatedNote: (note: string | null) => void;
     setLedger: (ledger: FactoryLedgerData | null) => void;
     setLedgerTick: (pick: (n: number) => number) => void;
@@ -521,6 +541,7 @@ function useFactoryActions(deps: {
     // one-line summary where the person can read it before the ledger section below explains more.
     const onFactoryCreated = (boardSlug: string, summary: string) => {
         deps.setShowNew(false);
+        deps.setShowSetup(false);
         setUndoError(null);
         deps.setLedger(null);
         deps.setCreatedNote(summary);
@@ -593,6 +614,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const [narrow, setNarrow] = createSignal(false);
     const [changed, setChanged] = createSignal(0);
     const [showNew, setShowNew] = createSignal(false);
+    const [showSetup, setShowSetup] = createSignal(false);
     const [ledger, setLedger] = createSignal<FactoryLedgerData | null>(null);
     const [ledgerTick, setLedgerTick] = createSignal(0);
     const [createdNote, setCreatedNote] = createSignal<string | null>(null);
@@ -606,6 +628,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
 
     useFactoryBoardMeta(ctx, slug, setSlug, setSelected);
     useFactoryNewMeta(ctx, setShowNew);
+    useFactorySetupMeta(ctx, slug, setShowSetup);
 
     const { stages, model, now, chain, needsNode, selectedNode, selectedGate, gateAfterNode } = useFactorySelection(boards, slug, counts, selected);
     const { openStageInKanban, onFactoryCreated, onUndoChange, undoError, switchBoard } = useFactoryActions({
@@ -615,6 +638,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
         setBoards,
         setSelected,
         setShowNew,
+        setShowSetup,
         setCreatedNote,
         setLedger,
         setLedgerTick,
@@ -641,6 +665,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
             <Show when={showNew()}>
                 <FactoryNewPanel onCreated={onFactoryCreated} onClose={() => setShowNew(false)} />
             </Show>
+            <FactoryOfferReach ledger={ledger()} creating={showNew()} forced={showSetup()} />
             <FactoryCreatedNote note={createdNote()} onDismiss={() => setCreatedNote(null)} />
             <KanbanStageStrip
                 stages={stages()}

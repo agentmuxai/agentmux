@@ -1,0 +1,141 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/** The host popover's AgentMux Away block: off until the person turns it on, a code only from "Pair a browser", Disconnect per browser. */
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/store/global", async () => {
+    const { createSignal } = await import("solid-js");
+    const [settings, setSettings] = createSignal<Record<string, unknown>>({});
+    return { settingsAtom: settings, __setSettings: setSettings };
+});
+const rpc = vi.hoisted(() => ({
+    SetConfigCommand: vi.fn(async (_c: unknown, _d: unknown): Promise<unknown> => ({})),
+    AwayOfferCommand: vi.fn(async (_c: unknown): Promise<unknown> => ({ code: "ABCD-EFGH", expires_at: Date.now() + 120_000 })),
+    AwayPairingsCommand: vi.fn(async (_c: unknown): Promise<unknown> => ({ pairings: [] })),
+    AwayRevokeCommand: vi.fn(async (_c: unknown, _d: unknown): Promise<unknown> => undefined),
+}));
+vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: { tab: true } }));
+
+import * as global from "@/store/global";
+import { AwayRows } from "./host-popover-away";
+
+const setSettings = (global as unknown as { __setSettings: (s: Record<string, unknown>) => void }).__setSettings;
+const pairing = (id: string, createdMs: number, revoked = false) => ({ pairing_id: id, created_ms: createdMs, revoked });
+
+describe("AgentMux Away in the host popover", () => {
+    beforeEach(() => {
+        setSettings({});
+        for (const fn of Object.values(rpc)) fn.mockClear();
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [] }));
+    });
+    afterEach(cleanup);
+
+    it("is off by default: the switch is there and nothing can be paired", () => {
+        render(() => <AwayRows />);
+        expect(screen.getByRole("switch", { name: "Allow AgentMux Away" })).toBeInTheDocument();
+        expect(screen.queryByTestId("away-pair")).not.toBeInTheDocument();
+        expect(rpc.AwayPairingsCommand).not.toHaveBeenCalled();
+        expect(rpc.AwayOfferCommand).not.toHaveBeenCalled();
+    });
+
+    it("turning the switch on writes the setting, and shows what the person can do next", async () => {
+        render(() => <AwayRows />);
+        fireEvent.click(screen.getByRole("switch", { name: "Allow AgentMux Away" }));
+        await waitFor(() => expect(rpc.SetConfigCommand).toHaveBeenCalledWith({ tab: true }, { "away:allow": true }));
+        setSettings({ "away:allow": true });
+        expect(await screen.findByTestId("away-pair")).toBeInTheDocument();
+        await waitFor(() => expect(rpc.AwayPairingsCommand).toHaveBeenCalled());
+    });
+
+    it("shows the code only after Pair a browser, and no code is made before", async () => {
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        expect(screen.queryByTestId("away-code")).not.toBeInTheDocument();
+        expect(rpc.AwayOfferCommand).not.toHaveBeenCalled();
+        fireEvent.click(await screen.findByTestId("away-pair"));
+        const shown = await screen.findByTestId("away-code");
+        expect(shown).toHaveTextContent("ABCD-EFGH");
+        expect(rpc.AwayOfferCommand).toHaveBeenCalledTimes(1);
+    });
+
+    it("counts down the code's time, and drops it when the time is up", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            rpc.AwayOfferCommand.mockImplementationOnce(async () => ({ code: "WXYZ-2345", expires_at: Date.now() + 1000 }));
+            setSettings({ "away:allow": true });
+            render(() => <AwayRows />);
+            fireEvent.click(await screen.findByTestId("away-pair"));
+            expect(await screen.findByTestId("away-code")).toHaveTextContent("Time left: 0:01");
+            await vi.advanceTimersByTimeAsync(1500);
+            await waitFor(() => expect(screen.queryByTestId("away-code")).not.toBeInTheDocument());
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("lists the paired browsers (not a disconnected one), and Disconnect ends that one and reads the list again", async () => {
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing("a".repeat(32), 1_700_000_000_000), pairing("b".repeat(32), 1_700_000_100_000, true)] }));
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        const rows = await screen.findAllByTestId("away-paired");
+        expect(rows).toHaveLength(1);
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [] }));
+        fireEvent.click(screen.getByTestId("away-disconnect"));
+        await waitFor(() => expect(rpc.AwayRevokeCommand).toHaveBeenCalledWith({ tab: true }, { pairing_id: "a".repeat(32) }));
+        await waitFor(() => expect(screen.queryByTestId("away-paired")).not.toBeInTheDocument());
+    });
+
+    it("shows a refusal in plain words, without the class prefix", async () => {
+        rpc.AwayOfferCommand.mockImplementationOnce(async () => {
+            throw new Error("FORBIDDEN: this computer is not signed in to AgentMux Cloud as you, so it cannot pair a browser");
+        });
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        fireEvent.click(await screen.findByTestId("away-pair"));
+        const error = await screen.findByTestId("away-error");
+        expect(error).toHaveTextContent("this computer is not signed in to AgentMux Cloud as you");
+        expect(error).not.toHaveTextContent("FORBIDDEN");
+        expect(screen.queryByTestId("away-code")).not.toBeInTheDocument();
+    });
+
+    it("drops a code that comes back after the switch was turned off", async () => {
+        let release: (v: unknown) => void = () => {};
+        rpc.AwayOfferCommand.mockImplementationOnce(() => new Promise((r) => (release = r)));
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        fireEvent.click(await screen.findByTestId("away-pair"));
+        setSettings({});
+        await waitFor(() => expect(screen.queryByTestId("away-pair")).not.toBeInTheDocument());
+        release({ code: "LATE-CODE", expires_at: Date.now() + 120_000 });
+        await Promise.resolve();
+        setSettings({ "away:allow": true });
+        await screen.findByTestId("away-pair");
+        expect(screen.queryByTestId("away-code")).not.toBeInTheDocument();
+    });
+
+    it("turning the switch off clears the code and the list at once", async () => {
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing("c".repeat(32), 1_700_000_000_000)] }));
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        fireEvent.click(await screen.findByTestId("away-pair"));
+        expect(await screen.findByTestId("away-code")).toBeInTheDocument();
+        expect(await screen.findByTestId("away-paired")).toBeInTheDocument();
+        setSettings({});
+        await waitFor(() => expect(screen.queryByTestId("away-code")).not.toBeInTheDocument());
+        expect(screen.queryByTestId("away-paired")).not.toBeInTheDocument();
+        expect(screen.queryByTestId("away-pair")).not.toBeInTheDocument();
+    });
+
+    it("shows why the switch failed under it", async () => {
+        rpc.SetConfigCommand.mockImplementationOnce(async () => {
+            throw new Error("FORBIDDEN: only the person at this computer can change this");
+        });
+        render(() => <AwayRows />);
+        fireEvent.click(screen.getByRole("switch", { name: "Allow AgentMux Away" }));
+        expect(await screen.findByTestId("away-switch-error")).toHaveTextContent("only the person at this computer can change this");
+    });
+});

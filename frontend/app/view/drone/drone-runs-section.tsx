@@ -393,7 +393,7 @@ export function DroneRunsSection(props: { model: DroneViewModel }): JSX.Element 
                 </Show>
                 <Show when={runs.error()}>
                     <p class="drone-runs-note drone-runs-note-error" role="alert">
-                        {t("drone.runs.loadFailed")}
+                        {runs.error()}
                     </p>
                 </Show>
                 <Show when={reportersOpen()}>
