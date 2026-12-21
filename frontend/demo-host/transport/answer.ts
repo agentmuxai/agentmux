@@ -303,13 +303,13 @@ function applyLayoutInsert(root: Obj, intent: Obj, type: string, actionId: unkno
         for (const idx of path.slice(0, -1)) parent = treeChildren(parent!)[idx];
         if (parent) {
             const at = Number(path[path.length - 1] ?? 0);
-            return { root: insertIntoTree(root, parent.id, Number.isFinite(at) ? at : 0, node, actionId).root };
+            return { root: insertIntoTree(root, String(parent.id), Number.isFinite(at) ? at : 0, node, actionId).root };
         }
         return { root: layoutNewRoot(root, node, actionId) };
     }
     if (type === "insert" && !root.children && root.id === node.id) return { root };
     if (type === "insert") return { root: layoutNewRoot(root, node, actionId) };
-    const placed = insertIntoTree(root, root.id, undefined, node, actionId);
+    const placed = insertIntoTree(root, String(root.id), undefined, node, actionId);
     return placed.ok ? { root: placed.root } : { root: layoutNewRoot(root, node, actionId) };
 }
 
