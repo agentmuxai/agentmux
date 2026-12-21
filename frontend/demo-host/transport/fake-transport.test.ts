@@ -73,6 +73,62 @@ describe("the seeded answers", () => {
         expect((store.get("block:demo-agent-web-frontend")?.meta as Record<string, unknown>)["term:live_phrase"]).toBe("Changed again");
     });
 
+    it("answers the tests agent's question once, moving its card, and lets only the named card move", () => {
+        const store = createStore("seed");
+        const initial = answerRpc("kanban.list", "seed", undefined, store).data as {
+            tasks: Array<{ id: string; state: string; card: { question: string; note: string } }>;
+        };
+        expect(initial.tasks.find((t) => t.id === "demo-task-5")?.state).toBe("blocked");
+        expect(initial.tasks.find((t) => t.id === "demo-task-5")?.card.question).toContain("payment provider");
+
+        const answer = answerRpc(
+            "agentanswer",
+            "seed",
+            {
+                blockid: "demo-agent-endpoint-tests",
+                tool_use_id: "demo-tool-ask",
+                answers: { "Which payment provider should the tests stub?": "Stripe" },
+            },
+            store
+        );
+        expect(answer.answer).toBe("copy");
+        expect(store.story.paymentProvider).toBe("Stripe");
+        const afterAnswer = answerRpc("kanban.list", "seed", undefined, store).data as {
+            tasks: Array<{ id: string; state: string; card: { question: string; note: string } }>;
+            now: number;
+        };
+        const testsCard = afterAnswer.tasks.find((t) => t.id === "demo-task-5")!;
+        expect(testsCard.state).toBe("claimed");
+        expect(testsCard.card.question).toBe("");
+        expect(testsCard.card.note).toContain("Stripe");
+        const lines = answerRpc("blockfile:read_range", "seed", { block_id: "b", offset: 0, limit: 20 }, store).data as { lines: string[] };
+        expect(lines.lines.join("\n")).toContain("Using Stripe as the test stub");
+
+        expect(answerRpc("kanban.act", "seed", { action: "move", id: "demo-task-1", agent: "web-frontend" }, store).notice).toMatch(/Only the cart-total/);
+        const moved = answerRpc("kanban.act", "seed", { action: "move", id: "demo-task-2", agent: "web-frontend" }, store);
+        expect(moved.answer).toBe("copy");
+        const afterMove = answerRpc("kanban.list", "seed", undefined, store).data as {
+            tasks: Array<{ id: string; state: string }>;
+        };
+        expect(afterMove.tasks.find((t) => t.id === "demo-task-2")?.state).toBe("claimed");
+        const typed = answerRpc("agentinput", "seed", { blockid: "demo-agent-endpoint-tests", message: "secret typed text" }, store);
+        expect(typed.notice).toBe("This is a demo — nothing you type leaves the page.");
+        expect(JSON.stringify(store.story)).not.toContain("secret typed text");
+    });
+
+    it("gives a left-out view the plain Not in the demo card and keeps the offered views", () => {
+        const store = createStore("seed");
+        const leftOut = answerService({ service: "object", method: "CreateBlock", args: [{ meta: { view: "vault" } }] }, store, "seed");
+        expect(leftOut.answer).toBe("shape");
+        const oid = leftOut.body.data as string;
+        const made = store.get(`block:${oid}`);
+        expect(made?.meta).toEqual({ view: "demo-unavailable", "demo-unavailable:view": "vault" });
+        const allowed = answerService({ service: "object", method: "CreateBlock", args: [{ meta: { view: "swarm" } }] }, store, "seed");
+        expect((store.get(`block:${allowed.body.data as string}`)?.meta as { view?: string }).view).toBe("swarm");
+        const noView = answerService({ service: "object", method: "CreateBlock", args: [{ meta: {} }] }, store, "seed");
+        expect((store.get(`block:${noView.body.data as string}`)?.meta as { view?: string }).view).toBeUndefined();
+    });
+
     it("answers the operator challenge and the two widgets the tour clicks", () => {
         expect(answerRpc("operator.challenge", "empty")).toEqual({ data: { nonce: "demo-nonce" }, answer: "shape" });
         const config = answerRpc("getfullconfig", "seed");
@@ -117,8 +173,8 @@ describe("the seeded answers", () => {
         const store = createStore("seed");
         const made = answerService({ service: "object", method: "CreateBlock", args: [{ meta: { view: "agent" } }] }, store, "seed");
         expect(made.answer).toBe("seed");
-        expect((made.body.updates?.[0] as { obj: { meta: { agentName: string } } }).obj.meta.agentName).toBe("web-frontend");
-        const seededBlock = answerService({ service: "object", method: "GetObject", args: ["block:demo-agent-web-frontend"] }, store, "seed");
+        expect((made.body.updates?.[0] as { obj: { meta: { agentName: string } } }).obj.meta.agentName).toBe("endpoint-tests");
+        const seededBlock = answerService({ service: "object", method: "GetObject", args: ["block:demo-agent-endpoint-tests"] }, store, "seed");
         expect(seededBlock.answer).toBe("seed");
 
         const count = answerRpc("blockfile:line_count", "seed", { block_id: "b", filename: "output" });
@@ -135,7 +191,7 @@ describe("the seeded answers", () => {
         expect(file.answer).toBe("seed");
         expect((file.data as { read_only: boolean }).read_only).toBe(true);
 
-        const status = answerService({ service: "block", method: "GetControllerStatus", args: ["demo-agent-web-frontend"] }, store, "seed");
+        const status = answerService({ service: "block", method: "GetControllerStatus", args: ["demo-agent-endpoint-tests"] }, store, "seed");
         expect(status.answer).toBe("seed");
         expect((status.body.data as { turn_active: boolean }).turn_active).toBe(true);
     });

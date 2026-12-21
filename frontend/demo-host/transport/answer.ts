@@ -1,12 +1,14 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { DEMO_ALLOWED_VIEWS, DEMO_UNAVAILABLE_VIEW } from "../demo-views";
 import { emptyRead } from "./classify";
 import type { AnswerKind } from "./log";
 import {
     AGENT_BLOCK_IDS,
     AGENTS,
     DEMO,
+    type DemoStoryState,
     seedAgentLines,
     seedEditorFile,
     seedKanban,
@@ -32,6 +34,7 @@ export function createStore(mode: "empty" | "seed"): {
     put: (obj: Obj) => void;
     seeded: (oref: string) => boolean;
     nextBlockId: () => string;
+    story: DemoStoryState;
 } {
     const seed = mode === "seed" ? seedObjects() : new Map<string, Obj>();
     const copy = new Map<string, Obj>(seed);
@@ -45,6 +48,7 @@ export function createStore(mode: "empty" | "seed"): {
         },
         seeded: (oref) => seeded.has(oref),
         nextBlockId: () => `block-made-${++blockSeq}`,
+        story: { paymentProvider: null, movedCard: false },
     };
 }
 
@@ -85,9 +89,14 @@ function answerRow(store: DemoStore, oref: string): ServiceAnswer {
 
 function answerCreateBlock(def: unknown, store: DemoStore, mode: "empty" | "seed"): ServiceAnswer {
     if (mode === "empty") return { body: { data: null }, answer: "empty" };
+    const requestedMeta = (def as { meta?: Obj } | null)?.meta ?? {};
+    const requestedView = typeof requestedMeta.view === "string" ? requestedMeta.view : "";
     const seeded = seededCreatedBlock(def);
-    const meta = seeded?.meta ?? (def as { meta?: Obj } | null)?.meta ?? {};
-    const oid = seeded?.oid ?? store.nextBlockId();
+    const leftOut = Boolean(requestedView) && !DEMO_ALLOWED_VIEWS.has(requestedView);
+    const meta: Obj = leftOut
+        ? { view: DEMO_UNAVAILABLE_VIEW, "demo-unavailable:view": requestedView }
+        : seeded?.meta ?? requestedMeta;
+    const oid = seeded?.oid ?? (leftOut ? `block-left-out-${store.nextBlockId()}` : store.nextBlockId());
     const obj: Obj = { otype: "block", oid, version: 1, meta, parentoref: `tab:${DEMO.tab}` };
     store.put(obj);
     return {
@@ -131,7 +140,12 @@ function answerUpdateMeta(oref: unknown, meta: unknown, store: DemoStore): Servi
 }
 
 /** One RPC's `data`. A challenge needs a nonce; the full config needs the two widgets the tour clicks. */
-export function answerRpc(command: string, mode: "empty" | "seed", data?: unknown, store?: DemoStore): { data: unknown; answer: AnswerKind } {
+export function answerRpc(
+    command: string,
+    mode: "empty" | "seed",
+    data?: unknown,
+    store?: DemoStore
+): { data: unknown; answer: AnswerKind; notice?: string } {
     if (command === "operator.challenge") return { data: { nonce: "demo-nonce" }, answer: "shape" };
     if (command === "getfullconfig" && mode === "seed") {
         return { data: { settings: {}, widgets: spikeWidgets(), connections: {} }, answer: "shape" };
@@ -147,7 +161,47 @@ export function answerRpc(command: string, mode: "empty" | "seed", data?: unknow
         const updated = answerUpdateMeta(oref, meta, store);
         if (updated.answer === "copy") return { data: null, answer: "copy" };
     }
-    const seeded = seededRpc(command, data as Obj | undefined);
+    if (command === "agentinput" && data && typeof data === "object") {
+        return { data: null, answer: "empty", notice: "This is a demo — nothing you type leaves the page." };
+    }
+    if (command === "agentanswer" && store && data && typeof data === "object") {
+        const answers = (data as { answers?: Record<string, unknown> }).answers ?? {};
+        const selected = Object.values(answers)[0];
+        const provider = Array.isArray(selected) ? selected[0] : selected;
+        if (typeof provider === "string" && provider.trim()) {
+            store.story.paymentProvider = provider.trim();
+            return { data: null, answer: "copy" };
+        }
+        return { data: null, answer: "empty" };
+    }
+    if (command === "kanban.act" && store && data && typeof data === "object") {
+        const req = data as { action?: string; id?: string; agent?: string; text?: string };
+        if (req.action === "move" && req.id === "demo-task-2" && req.agent === "web-frontend") {
+            store.story.movedCard = true;
+            return { data: { ok: true, id: "demo-task-2" }, answer: "copy" };
+        }
+        if (req.action === "answer" && req.id === "demo-task-5" && typeof req.text === "string") {
+            const lower = req.text.toLowerCase();
+            const provider = lower.includes("stripe")
+                ? "Stripe"
+                : lower.includes("paypal")
+                  ? "PayPal"
+                  : lower.includes("manual") || lower.includes("double")
+                    ? "Manual test double"
+                    : "Manual test double";
+            store.story.paymentProvider = provider;
+            return { data: { ok: true, id: "demo-task-5" }, answer: "copy" };
+        }
+        if (req.action === "move") {
+            return {
+                data: { ok: false },
+                answer: "empty",
+                notice: "Only the cart-total build card moves in this demo; the other cards snap back.",
+            };
+        }
+        return { data: { ok: false }, answer: "empty", notice: "Changes are off in the demo." };
+    }
+    const seeded = seededRpc(command, data as Obj | undefined, store);
     if (seeded) return seeded;
     if (commandLooksLikeRead(command) || command.includes(".") || command.includes(":")) {
         return { data: emptyRead(command), answer: "empty" };
@@ -155,11 +209,11 @@ export function answerRpc(command: string, mode: "empty" | "seed", data?: unknow
     return { data: null, answer: "empty" };
 }
 
-function seededRpc(command: string, data?: Obj): { data: unknown; answer: AnswerKind } | null {
+function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unknown; answer: AnswerKind } | null {
     if (command === "agent.tracked-blocks") return { data: { block_ids: AGENT_BLOCK_IDS }, answer: "seed" };
     if (command === "swarm.other-instances") return { data: { hostname: "acme-web", channel: "demo", hosts: [], cloud: "off" }, answer: "shape" };
-    if (command === "kanban.list") return { data: seedKanban(), answer: "seed" };
-    if (command === "kanban.stage-counts") return { data: seedStageCounts(), answer: "seed" };
+    if (command === "kanban.list") return { data: seedKanban(Date.now(), store?.story), answer: "seed" };
+    if (command === "kanban.stage-counts") return { data: seedStageCounts(Date.now(), store?.story), answer: "seed" };
     if (command === "skill.catalog.list") return { data: [], answer: "empty" };
     if (command === "app_skills.here") return { data: { skill_id: "", found: false, version: null }, answer: "empty" };
     if (command === "geteditorroots") return { data: { home: "/acme-web", drives: [] }, answer: "shape" };
@@ -184,12 +238,12 @@ function seededRpc(command: string, data?: Obj): { data: unknown; answer: Answer
         };
     }
     if (command === "blockfile:line_count") {
-        const lines = seedAgentLines();
+        const lines = seedAgentLines(Date.now(), store?.story);
         const blockId = typeof data?.block_id === "string" ? data.block_id : DEMO.agentBlock;
         return { data: { count: lines.length, stream: `b:${blockId}`, gen: "demo-gen-1" }, answer: "seed" };
     }
     if (command === "blockfile:read_range") {
-        const lines = seedAgentLines();
+        const lines = seedAgentLines(Date.now(), store?.story);
         const offset = typeof data?.offset === "number" ? data.offset : 0;
         const limit = typeof data?.limit === "number" ? data.limit : lines.length;
         const blockId = typeof data?.block_id === "string" ? data.block_id : DEMO.agentBlock;
