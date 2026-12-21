@@ -35,6 +35,7 @@ pub mod pollination_offers;
 pub mod notice_state;
 pub mod notification_history;
 pub mod dream_runs;
+pub mod dream_trust_rows;
 pub mod dreams;
 pub mod dreams_spend;
 pub mod job_cloud;

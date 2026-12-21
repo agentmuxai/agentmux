@@ -102,7 +102,8 @@ fn ctx(checkers: Vec<RunnerConfig>, answered_by: &str, level: Privacy) -> Ctx {
         proposers: Vec::new(),
         checkers,
         mode: Some(Mode::Autonomous),
-        answered_by: Mutex::new(answered_by.to_string()),
+        answered: Mutex::new((!answered_by.is_empty()).then(|| Answered { maker: answered_by.to_string(), cfg: route_cfg("bedrock", "m") })),
+        trusted: Arc::new(AtomicBool::new(true)),
         extra: extra(&[]),
         dream_id: "d1".into(),
         agent_id: "agent-a".into(),
@@ -177,11 +178,11 @@ fn a_pass_checks_only_when_its_group_lists_a_checker_and_its_mode_asks_for_one()
 }
 
 #[test]
-fn until_a_checker_has_a_lab_result_a_walked_pass_is_checked_for_a_person_and_never_applies_on_its_own() {
-    assert_eq!(mode_of(Some("autonomous"), None, true), Some(Mode::Review));
-    assert_eq!(mode_of(None, Some(Mode::Autonomous), false), Some(Mode::Review));
-    assert_eq!(mode_of(Some("review"), None, true), Some(Mode::Review));
-    assert_eq!(mode_of(None, None, true), Some(Mode::Review), "nothing chosen and a checker listed: a check for a person");
+fn the_groups_mode_wins_then_the_setting_and_with_neither_a_group_that_lists_a_checker_is_autonomous() {
+    assert_eq!(mode_of(Some("review"), Some(Mode::Autonomous), true), Some(Mode::Review));
+    assert_eq!(mode_of(Some("autonomous"), None, false), Some(Mode::Autonomous));
+    assert_eq!(mode_of(None, Some(Mode::Review), false), Some(Mode::Review));
+    assert_eq!(mode_of(None, None, true), Some(Mode::Autonomous), "nothing chosen and a checker listed");
 }
 
 #[test]
