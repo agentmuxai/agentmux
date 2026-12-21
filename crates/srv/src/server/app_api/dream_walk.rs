@@ -151,7 +151,9 @@ fn mode_of(group: Option<&str>, setting: Option<Mode>, unset: bool) -> Option<Mo
         Some("autonomous") => Some(Mode::Autonomous),
         Some("review") => Some(Mode::Review),
         Some(_) => None,
-        None => setting.or_else(|| unset.then_some(Mode::Review)),
+        // The setting resolves a missing `dreams:mode` to a default of its own: where the person chose nothing, review comes first.
+        None if unset => Some(Mode::Review),
+        None => setting,
     }
 }
 

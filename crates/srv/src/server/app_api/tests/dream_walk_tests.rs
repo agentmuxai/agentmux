@@ -184,6 +184,8 @@ fn the_groups_mode_wins_then_the_setting_and_with_neither_a_pass_waits_for_revie
     assert_eq!(mode_of(Some("autonomous"), None, false), Some(Mode::Autonomous));
     assert_eq!(mode_of(None, Some(Mode::Review), false), Some(Mode::Review));
     assert_eq!(mode_of(None, None, true), Some(Mode::Review), "nothing chosen: the person reviews, nothing is applied on its own");
+    assert_eq!(mode_of(None, Some(Mode::Autonomous), true), Some(Mode::Review), "a default the setting resolved is not a choice");
+    assert_eq!(mode_of(None, Some(Mode::Autonomous), false), Some(Mode::Autonomous), "a chosen mode stands");
 }
 
 #[test]
