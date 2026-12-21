@@ -22,7 +22,12 @@ impl ReactiveHandler {
         no_uid_counter: &'static str,
     ) -> Result<bool, String> {
         let mut guard = self.try_lock_bounded()?;
-        if guard.get_agent_by_block(block_id).is_some() || uid.is_some_and(|u| guard.has_uid_registration(u)) {
+        // The block, the uid on any block, or the name (a spawn with no uid is bound by name) is already taken: nothing is evicted.
+        let taken = guard.get_agent_by_block(block_id).is_some()
+            || uid.is_some_and(|u| guard.has_uid_registration(u))
+            || guard.has_live_name(display)
+            || stable.is_some_and(|s| guard.has_live_name(s));
+        if taken {
             return Ok(false);
         }
         guard.register_agent_full(display, block_id, tab_id, registration_nonce, stable, uid, no_uid_counter).map(|()| true)
@@ -57,6 +62,17 @@ mod tests {
         assert!(h.get_agent_by_block("block-1").is_none());
         // Another agent is not in its way.
         assert_eq!(register(&h, "maricon", "block-3", 6, "uid-maricon"), Ok(true));
+    }
+
+    /// A spawn with no uid is bound by name: a name another block holds is not taken from it.
+    #[test]
+    fn a_name_held_by_another_block_is_not_taken() {
+        let h = ReactiveHandler::new();
+        h.try_register_agent_full("lanza", "block-2", Some("tab"), 5, Some("lanza"), None, "test.no_uid").unwrap();
+        let late = h.try_register_agent_full_if_absent("lanza", "block-1", Some("tab"), 9, Some("lanza"), None, "test.no_uid");
+        assert_eq!(late, Ok(false));
+        assert_eq!(h.get_agent_by_block("block-2").map(|a| a.registration_nonce), Some(5));
+        assert!(h.get_agent_by_block("block-1").is_none());
     }
 
     /// A busy lock is an error to try again, not a registration and not a wait.

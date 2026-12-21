@@ -507,7 +507,10 @@ impl PersistentSubprocessController {
     fn register_again_later(&self, agent_id: &str, uid: Option<String>, nonce: u64, generation: u64) {
         let (block_id, tab_id, agent_id, inner) = (self.block_id.clone(), self.tab_id.clone(), agent_id.to_string(), self.inner.clone());
         let name = format!("register-again-{}", &block_id[..block_id.len().min(8)]);
+        // Registering runs hooks that spawn tasks (the upgrade notice, background work): the thread enters this runtime.
+        let runtime = tokio::runtime::Handle::try_current().ok();
         let run = move || {
+            let _in_runtime = runtime.as_ref().map(|r| r.enter());
             let handler = crate::backend::reactive::get_global_handler();
             let outcome = registration_retry::heal(registration_retry::ATTEMPTS, || std::thread::sleep(registration_retry::DELAY), || {
                 // The process check, the registration and its files are made with the controller's lock held: the exit takes it to
