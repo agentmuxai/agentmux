@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { edgeDrawPoints, loopEdgeLanes, polylinePathD } from "./drone-canvas-helpers";
+import { edgeDrawPoints, loopEdgeLanes, lowestTileBottom, polylinePathD } from "./drone-canvas-helpers";
 import type { FlowEdge, FlowNode } from "./drone-types";
 
 const node = (id: string): FlowNode => ({ id, position: { x: 0, y: 0 }, data: { kind: "agent" } });
@@ -57,6 +57,16 @@ describe("edgeDrawPoints with bends", () => {
             { x: 156, y: 38 },
             { x: 204, y: 38 },
         ]);
+    });
+});
+
+describe("lowestTileBottom", () => {
+    it("is the true maximum tile bottom, even when every tile sits above y = 0", () => {
+        // Shared by the render and by Fit: a clamp at 0 here would frame a loop
+        // channel the render draws below a negative bottom (Manual at negative y).
+        expect(lowestTileBottom([{ x: 0, y: -200 }, { x: 0, y: -120 }], 76)).toBe(-44);
+        expect(lowestTileBottom([{ x: 0, y: 12 }, { x: 0, y: -5 }], 76)).toBe(88);
+        expect(lowestTileBottom([], 76)).toBe(0);
     });
 });
 

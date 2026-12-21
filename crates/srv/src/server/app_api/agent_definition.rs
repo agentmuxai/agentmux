@@ -276,8 +276,8 @@ fn update(state: &AppState, actor_uid: &str, req: &UpdateRequest) -> Result<Upda
         changed.push("restart_on_crash");
     }
     if let Some(minutes) = req.idle_timeout_minutes {
-        if !(0..=MAX_IDLE_MINUTES).contains(&minutes) {
-            return Err(bad(format!("idle_timeout_minutes is 0 (never) to {MAX_IDLE_MINUTES}")));
+        if !(-1..=MAX_IDLE_MINUTES).contains(&minutes) {
+            return Err(bad(format!("idle_timeout_minutes is -1 (never stop it when idle), 0 (the host's setting) or 1 to {MAX_IDLE_MINUTES}")));
         }
         agent.idle_timeout_minutes = minutes;
         changed.push("idle_timeout_minutes");

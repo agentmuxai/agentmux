@@ -204,14 +204,16 @@ export class ClaudeTranslator implements OutputTranslator {
     // (Anthropic API does not include tool_name on tool_result blocks)
     private toolNameById: Map<string, string> = new Map();
     /**
-     * The id of the message whose fragments are streaming now, and the ids whose text or thinking arrived as
-     * fragments. A replay of a stored conversation reads the compact form, which keeps a finished reply only as
-     * its complete `assistant` lines, so a replayed message with no fragments is drawn from those lines.
+     * The id of the message whose fragments are streaming now, and the ids whose text, and whose thinking, arrived as
+     * fragments. A reply read from the transcript (a replay, or a pane that fills from the transcript poll) has its
+     * finished text only as the complete `assistant` lines, so a message with no fragments is drawn from those lines.
      */
     private streamingMessageId: string | null = null;
-    private readonly streamedMessageIds: Set<string> = new Set();
-    /** Text or thinking fragments arrived since the last complete line that ended a message's text or tool call. */
-    private fragmentsPending = false;
+    private readonly streamedText: Set<string> = new Set();
+    private readonly streamedThinking: Set<string> = new Set();
+    /** Text, or thinking, fragments arrived since the last complete line that ended a message's text or tool call. */
+    private textPending = false;
+    private thinkingPending = false;
 
     translate(rawEvent: any): StreamEvent[] {
         if (!rawEvent || typeof rawEvent !== "object") return [];
@@ -343,8 +345,10 @@ export class ClaudeTranslator implements OutputTranslator {
 
     reset(): void {
         this.streamingMessageId = null;
-        this.streamedMessageIds.clear();
-        this.fragmentsPending = false;
+        this.streamedText.clear();
+        this.streamedThinking.clear();
+        this.textPending = false;
+        this.thinkingPending = false;
         this.currentToolCallId = null;
         this.currentToolName = null;
         this.toolInputBuffer = "";
@@ -368,7 +372,8 @@ export class ClaudeTranslator implements OutputTranslator {
     /** A turn boundary: fragments of an interrupted reply kept from an earlier turn must not hide the next reply. */
     private noteTurnBoundary(rawEvent: any): void {
         if (rawEvent.type === "result" || (rawEvent.type === "user" && typeof rawEvent.message?.content === "string")) {
-            this.fragmentsPending = false;
+            this.textPending = false;
+            this.thinkingPending = false;
             this.streamingMessageId = null;
         }
     }
@@ -427,15 +432,13 @@ export class ClaudeTranslator implements OutputTranslator {
     /**
      * Top-level "assistant" event contains the complete message.
      *
-     * text/thinking blocks are NOT emitted here — they always arrive
-     * incrementally via stream_event → content_block_delta before the
-     * final assistant event lands, so processing them here would produce
-     * duplicate document nodes (one from the streaming, one from this).
+     * Text and thinking are drawn here only when no fragments of that kind arrived for the message: a live feed that
+     * streams them has already drawn them (drawing again would duplicate the nodes), but a pane that fills from the
+     * transcript poll, and a replay, never get fragments, and the complete line is the only place the reply is.
      *
-     * Only tool_use blocks are extracted: they carry the final parsed
-     * params that content_block_start + content_block_stop may not have
-     * fully resolved yet. Node-ID deduplication in useAgentStream handles
-     * the case where the tool node was already added via streaming.
+     * Tool_use blocks are always extracted: they carry the final parsed params that content_block_start +
+     * content_block_stop may not have fully resolved yet. Node-ID deduplication in useAgentStream handles the case
+     * where the tool node was already added via streaming.
      */
     private handleAssistantMessage(message: any, mainThread = true): StreamEvent[] {
         if (!message || !Array.isArray(message.content)) return [];
@@ -443,16 +446,23 @@ export class ClaudeTranslator implements OutputTranslator {
         const events: StreamEvent[] = [];
         let hasToolUse = false;
         let hasText = false;
-        // A replay's stored reply has no fragments (the compact form drops them once the complete lines exist), so
-        // its text and thinking come from the complete line, unless fragments of this message were just replayed.
-        const streamed = this.fragmentsPending || (typeof message.id === "string" && this.streamedMessageIds.has(message.id));
-        const drawText = this.opts.replay === true && mainThread && !streamed;
+        const id = typeof message.id === "string" ? message.id : null;
+        const textStreamed = this.textPending || (id !== null && this.streamedText.has(id));
+        const thinkingStreamed = this.thinkingPending || (id !== null && this.streamedThinking.has(id));
         for (const block of message.content) {
-            if (drawText && block.type === "text" && typeof block.text === "string" && block.text.length > 0) {
-                events.push({ type: "text", content: block.text });
+            if (block.type === "text" && mainThread && !textStreamed) {
+                if (typeof block.text === "string") {
+                    if (block.text.length > 0) events.push({ type: "text", content: block.text });
+                } else {
+                    console.warn("[claude-translator] a reply's text block has no text and was not drawn", id);
+                }
             }
-            if (drawText && block.type === "thinking" && typeof block.thinking === "string" && block.thinking.length > 0) {
-                events.push({ type: "thinking", content: block.thinking });
+            if (block.type === "thinking" && mainThread && !thinkingStreamed) {
+                if (typeof block.thinking === "string") {
+                    if (block.thinking.length > 0) events.push({ type: "thinking", content: block.thinking });
+                } else {
+                    console.warn("[claude-translator] a reply's thinking block has no text and was not drawn", id);
+                }
             }
             if (block.type === "tool_use") {
                 hasToolUse = true;
@@ -474,7 +484,10 @@ export class ClaudeTranslator implements OutputTranslator {
                 hasText = true;
             }
         }
-        if (hasToolUse || hasText) this.fragmentsPending = false;
+        if (hasToolUse || hasText) {
+            this.textPending = false;
+            this.thinkingPending = false;
+        }
         // In persistent/interactive mode the process never exits between turns,
         // so "result" is only emitted at session teardown. Detect per-turn
         // completion here instead. A message only counts as the real final
@@ -718,9 +731,12 @@ export class ClaudeTranslator implements OutputTranslator {
         const delta = event.delta;
         if (!delta) return [];
 
-        if (delta.type === "text_delta" || delta.type === "thinking_delta") {
-            this.fragmentsPending = true;
-            if (this.streamingMessageId) this.streamedMessageIds.add(this.streamingMessageId);
+        if (delta.type === "text_delta") {
+            this.textPending = true;
+            if (this.streamingMessageId) this.streamedText.add(this.streamingMessageId);
+        } else if (delta.type === "thinking_delta") {
+            this.thinkingPending = true;
+            if (this.streamingMessageId) this.streamedThinking.add(this.streamingMessageId);
         }
         switch (delta.type) {
             case "text_delta":
