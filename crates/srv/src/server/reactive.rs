@@ -264,6 +264,7 @@ mod forward_tiers;
 pub(super) mod peer_hold;
 pub(crate) mod lan_signer;
 mod registration_flags;
+mod stopped_key;
 pub(crate) mod former_slug;
 mod lan_v2;
 mod lan_v2_open; mod lan_v2_copy; mod lan_order; pub(crate) mod lan_outbox;
@@ -817,10 +818,12 @@ pub(super) async fn handle_reactive_agent(
         None => {
             // An agent defined here that is not running: this instance holds its messages, so a sender on another
             // machine is told it is here (and the message is kept for it) rather than that it is nowhere.
-            let mstore = state.mstore.clone();
+            // It is also asked for its key (a stopped sender's copies are still resent and must verify): see `stopped_key`.
+            let st = state.clone();
             let name = id.to_string();
-            if tokio::task::spawn_blocking(move || defined_here(&mstore, &name)).await.ok().flatten().is_some() {
-                return Json(json!({ "agent_id": id, "stopped": true, "jekt_features": crate::backend::jekt_v2::features(), "jekt_versions": crate::backend::jekt_v2::VERSIONS })).into_response();
+            let stopped = tokio::task::spawn_blocking(move || defined_here(&st.mstore, &name).map(|(uid, slug)| stopped_key::answer(&st, &name, &uid, &slug))).await.ok().flatten();
+            if let Some(value) = stopped {
+                return Json(value).into_response();
             }
             (StatusCode::NOT_FOUND, Json(json!({"error": "agent not found"}))).into_response()
         }
