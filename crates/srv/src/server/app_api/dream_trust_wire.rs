@@ -27,6 +27,7 @@ pub(crate) fn key_of(cfg: &RunnerConfig) -> Key {
     match cfg.kind {
         Kind::Harness => ("harness", cfg.harness.clone(), cfg.model.trim().to_string()),
         Kind::Route => ("route", cfg.route.clone(), cfg.model.trim().to_string()),
+        Kind::Assistant => ("assistant", cfg.connection.clone(), cfg.model.trim().to_string()),
     }
 }
 
@@ -109,7 +110,8 @@ fn apply_event(state: &super::AppState, (kind, runner, model): (&str, &str, &str
 pub(crate) fn record_pass(state: &super::AppState, ctx: &Ctx, now_ms: i64) {
     let (Some(cfg), Some(event)) = (ctx.answered_config(), event_of(&state.id_store, &ctx.dream_id())) else { return };
     let key = key_of(&cfg);
-    // A route model needs no runner test; a harness runner's test is not kept yet, so a harness model is not trusted by passes alone.
+    // A route model needs no runner test; a harness runner's test is not kept yet, so a harness model is not trusted by passes alone,
+    // and an assistant never earns autonomy from passes: what it is shown goes to a vendor, so the person reviews what it proposes.
     apply_event(state, (key.0, key.1.as_str(), key.2.as_str()), event, cfg.kind == Kind::Route, now_ms);
 }
 

@@ -37,7 +37,6 @@ pub(crate) struct AssistantCall<'a> {
 }
 
 /// Makes the call on the srv's own exchange.
-#[allow(dead_code)] // taken by the runner list when it walks assistants
 pub(crate) async fn ask_assistant(call: &AssistantCall<'_>, prompt: String) -> Result<ModelAnswer, CallFailed> {
     ask_on(exchange(), call, prompt, CHUNK_WAIT).await
 }

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::dream_harness::adapter_for;
 use crate::backend::model_gateway::catalog;
 
-/// Which of the two kinds of runner it is.
+/// Which of the three kinds of runner it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -19,6 +19,8 @@ pub enum Kind {
     Harness,
     /// A model through the gateway, on a Vault key.
     Route,
+    /// An outside assistant the person connected (Connectors, Assistants), taking the pass as a task on its own board.
+    Assistant,
 }
 
 /// Whose credential a runner uses.
@@ -90,6 +92,9 @@ pub struct RunnerConfig {
     pub harness: String,
     #[serde(default)]
     pub route: String,
+    /// An assistant runner: the connection's id. Empty for the other kinds.
+    #[serde(default)]
+    pub connection: String,
     pub model: String,
     #[serde(default)]
     pub credential: Credential,
@@ -116,6 +121,7 @@ impl RunnerConfig {
         match self.kind {
             Kind::Harness => self.validate_harness()?,
             Kind::Route => self.validate_route()?,
+            Kind::Assistant => self.validate_assistant()?,
         }
         self.validate_caps()
     }
@@ -131,6 +137,20 @@ impl RunnerConfig {
             Credential::Account { id: account } if !account.trim().is_empty() => Ok(()),
             Credential::Account { .. } => Err(format!("runner {id}: an account credential names no account")),
             Credential::Vault { .. } => Err(format!("runner {id}: a harness runner runs on a login, not a Vault key")),
+        }
+    }
+
+    fn validate_assistant(&self) -> Result<(), String> {
+        let id = self.id.as_str();
+        if !self.harness.is_empty() || !self.route.is_empty() {
+            return Err(format!("runner {id}: an assistant runner names no harness or route"));
+        }
+        if self.connection.trim().is_empty() {
+            return Err(format!("runner {id}: an assistant runner names its connection"));
+        }
+        match self.credential {
+            Credential::Own => Ok(()),
+            _ => Err(format!("runner {id}: an assistant runs on its own connection: leave the credential out")),
         }
     }
 
@@ -181,8 +201,8 @@ pub fn validate_lists(group: &str, proposers: &[RunnerConfig], checkers: &[Runne
         seen.push(r.id.as_str());
     }
     for r in checkers {
-        if r.kind == Kind::Harness {
-            return Err(format!("group {group:?}: checker {:?} is a harness: a checker is asked for a verdict on a route", r.id));
+        if r.kind != Kind::Route {
+            return Err(format!("group {group:?}: checker {:?} is not a route: a checker is asked for a verdict on a route", r.id));
         }
     }
     Ok(())
