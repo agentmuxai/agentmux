@@ -95,19 +95,23 @@ $browser-nav-stack-below: 388px;
     grid-area: break;
 }
 
-// Thin pane: the buttons on top (navigation on the left, Profile and its
-// neighbours on the right), a line, then the address bar with Bookmarks at its
-// right: Bookmarks belongs to the address bar, so it goes with it when the bar
-// drops to its own row. There is no Go button: Enter submits.
+// Thin pane: the address bar on the first row, with Bookmarks at its right,
+// then a line, then the control buttons (navigation on the left, Profile and
+// its neighbours on the right). Bookmarks belongs to the address bar, so it
+// stays on that row. Tab follows the rows (address first) only while wrapped;
+// a wide pane keeps the DOM's tab order. The DOM itself does not move, so a
+// resize while typing keeps focus. There is no Go button: Enter submits.
 @container browser-nav (max-width: #{$browser-nav-stack-below - 0.02px}) {
     .browser-nav-bar-grid {
         grid-template-columns: auto minmax(0, 1fr) auto auto;
+        // Follow the rows: the address field, then Bookmarks, then the buttons.
+        reading-flow: grid-rows;
         // Profile spans the last two columns, so the last one is only as wide as
-        // Bookmarks, which sits under Profile's right edge; the address bar reaches it.
+        // Bookmarks, which sits above Profile's right edge; the address bar reaches it.
         grid-template-areas:
-            "nav     .       profile profile"
+            "address address address bookmarks"
             "break   break   break   break"
-            "address address address bookmarks";
+            "nav     .       profile profile";
     }
 
     // Full width, the bar's own border colour and weight: the rows read as two

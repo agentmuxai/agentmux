@@ -65,11 +65,12 @@ export function BrowserNavBar(props: BrowserNavBarProps): JSX.Element {
                     e.stopPropagation();
                 }}
             >
-                {/* One row in a wide pane, two in a thin one (buttons, a line, then the
-                    address bar): only the grid's areas change (browser-view.scss), never
-                    the DOM, so a resize while typing keeps focus, the IME and the
+                {/* One row in a wide pane. In a thin one the address bar, with Bookmarks
+                    at its right, is the first row and the control buttons are the row
+                    below: only the grid's areas change (browser-view.scss), never the
+                    DOM, so a resize while typing keeps focus, the IME and the
                     suggestions. Bookmarks is its own cell, just left of Profile at the right
-                    end at every width.
+                    end of a wide bar.
                     SPEC_BROWSER_PANE_NAV_BAR_RESPONSIVE_AND_CHROME_ZOOM_2026_10_14.md §3,
                     SPEC_BROWSER_PANE_THIN_BAR_AND_MENUS_IN_PANE_2026_10_18.md §3-§4. */}
                 <div class="browser-nav-bar-grid">
