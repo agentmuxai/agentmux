@@ -88,10 +88,14 @@ describe("reverseRoute", () => {
         }
     });
 
-    it("is how an upward line is drawn, while a downward one keeps the curve", () => {
+    it("is how an upward line in one column is drawn, while downward and cross-column lines keep the curve", () => {
         expect(edgePath(lower, upper)).not.toMatch(/ C/);
         expect(edgePath(lower, upper)).toContain("Q");
         expect(edgePath(upper, lower)).toMatch(/^M\S+ C/);
+        const beside: Pt = { x: 300, y: 0 };
+        expect(edgePath(lower, beside)).toMatch(/^M\S+ C/);
+        expect(edgePoints(lower, beside)).toHaveLength(13);
+        expect(edgePoints(lower, beside)).not.toEqual(reverseRoute(lower, upper));
         expect(edgePoints(lower, upper)).toEqual(reverseRoute(lower, upper));
     });
 });
