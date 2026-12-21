@@ -192,7 +192,7 @@ fn live(state: &AppState, pairing_id: &str) -> bool {
 
 /// The account this computer is signed in to AgentMux Cloud as, and its own install id: what a grant is held against.
 fn who_i_am(state: &AppState) -> (String, String) {
-    let sub = state.mstore.muxbus_load().ok().flatten().map(|c| c.user_sub).unwrap_or_default();
+    let sub = state.id_store.muxbus_load().ok().flatten().map(|c| c.user_sub).unwrap_or_default();
     (sub, computer_id().unwrap_or_default())
 }
 
