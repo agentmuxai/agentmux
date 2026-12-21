@@ -241,6 +241,7 @@ const RELAYED_PROMPTS: Record<string, string[]> = {
 
 const RELAYED_CONTROLS: Record<string, string> = {
     "app/store/rpc-util.ts": "proves the window's own connection; no prompt",
+    "demo-host/demo-host-module.ts": "the demo host replaces the update approval relay with a local demo notice; nothing is approved",
     "app/view/accounts/google-services.ts": OWN_VIEW,
     "app/view/agent/components/DesktopDrivingBar.tsx": "ends the agent's own desktop grants",
     "app/view/settings/sections/widgets-section-parts.tsx": SETTING,

@@ -35,7 +35,7 @@ export const AGENTS = [
         slug: "web-frontend",
         name: "web-frontend",
         blockId: "demo-agent-web-frontend",
-        color: "#7c9ee8",
+        color: "#7c9ee8", // colour: fixed
         provider: "claude",
         state: "working",
         line: "Editing Header.tsx to show the cart total",
@@ -44,7 +44,7 @@ export const AGENTS = [
         slug: "totals-service",
         name: "totals-service",
         blockId: "demo-agent-totals-service",
-        color: "#d89161",
+        color: "#d89161", // colour: fixed
         provider: "codex",
         state: "working",
         line: "Adding GET /cart/total with tax",
@@ -53,7 +53,7 @@ export const AGENTS = [
         slug: "endpoint-tests",
         name: "endpoint-tests",
         blockId: "demo-agent-endpoint-tests",
-        color: "#67b58c",
+        color: "#67b58c", // colour: fixed
         provider: "claude",
         state: "working",
         line: "Writing cart total tests and waiting on the payment stub choice",
@@ -62,7 +62,7 @@ export const AGENTS = [
         slug: "readme-writer",
         name: "readme-writer",
         blockId: "demo-agent-readme-writer",
-        color: "#c68bd4",
+        color: "#c68bd4", // colour: fixed
         provider: "claude",
         state: "idle",
         line: "Updating README with the cart total endpoint",
@@ -71,7 +71,7 @@ export const AGENTS = [
         slug: "delivery-lead",
         name: "delivery-lead",
         blockId: "demo-agent-delivery-lead",
-        color: "#d6c168",
+        color: "#d6c168", // colour: fixed
         provider: "gemini",
         state: "working",
         line: "Writing the cart total build card",
@@ -210,10 +210,8 @@ function kanbanAgent(slug: string, state: string): Obj {
 }
 
 /** The seeded acme-web Kanban: eight cards across the default columns, one waiting on the person. */
-export function seedKanban(now = Date.now()): Obj {
-    const agents = AGENTS.map((a) => kanbanAgent(a.slug, a.state));
-    const agentOf = (slug: string) => agents.find((a) => a.name === slug)!;
-    const baseCard = (num: number, repo: string): Obj => ({
+function kanbanCardBase(now: number, num: number, repo: string): Obj {
+    return {
         num,
         board_id: DEMO.board,
         board: DEMO.boardSlug,
@@ -232,54 +230,62 @@ export function seedKanban(now = Date.now()): Obj {
         request_text: "",
         filed_by: "operator",
         updated_at: now - num * 60_000,
-    });
-    const task = (
-        id: string,
-        num: number,
-        title: string,
-        kind: string,
-        state: string,
-        target: string | null,
-        claimed: string | null,
-        card: Obj = {},
-        extra: Obj = {}
-    ): Obj => {
-        const targetAgent = target ? agentOf(target) : null;
-        const holder = claimed ? agentOf(claimed) : null;
-        return {
-            id,
-            v: `v${num}`,
-            title,
-            payload: `Work for the acme-web cart total: ${title}`,
-            kind,
-            target_agent: targetAgent?.name ?? "",
-            target_agent_uid: (targetAgent?.uid as string) ?? "",
-            target_agent_name: (targetAgent?.display as string) ?? "",
-            priority: 0,
-            state,
-            claimed_by: holder?.name ?? "",
-            claimed_by_uid: (holder?.uid as string) ?? "",
-            claimed_by_name: (holder?.display as string) ?? null,
-            claim_expires: null,
-            attempts: state === "open" ? 0 : 1,
-            max_attempts: 3,
-            created_by: "operator",
-            created_at: now - (40 - num) * 60_000,
-            updated_at: now - num * 60_000,
-            result: state === "done" ? "Merged and checked on the demo board." : "",
-            card: {
-                ...baseCard(num, DEMO.product),
-                ...(claimed ? { branch: `team/card-${num}` } : {}),
-                ...card,
-                updated_at: now - num * 60_000,
-            },
-            holder,
-            holder_unavailable: null,
-            accepted_by: null,
-            ...extra,
-        };
     };
-    const tasks = [
+}
+
+function kanbanTask(
+    now: number,
+    agentOf: (slug: string) => Obj,
+    id: string,
+    num: number,
+    title: string,
+    kind: string,
+    state: string,
+    target: string | null,
+    claimed: string | null,
+    card: Obj = {},
+    extra: Obj = {}
+): Obj {
+    const targetAgent = target ? agentOf(target) : null;
+    const holder = claimed ? agentOf(claimed) : null;
+    return {
+        id,
+        v: `v${num}`,
+        title,
+        payload: `Work for the acme-web cart total: ${title}`,
+        kind,
+        target_agent: targetAgent?.name ?? "",
+        target_agent_uid: (targetAgent?.uid as string) ?? "",
+        target_agent_name: (targetAgent?.display as string) ?? "",
+        priority: 0,
+        state,
+        claimed_by: holder?.name ?? "",
+        claimed_by_uid: (holder?.uid as string) ?? "",
+        claimed_by_name: (holder?.display as string) ?? null,
+        claim_expires: null,
+        attempts: state === "open" ? 0 : 1,
+        max_attempts: 3,
+        created_by: "operator",
+        created_at: now - (40 - num) * 60_000,
+        updated_at: now - num * 60_000,
+        result: state === "done" ? "Merged and checked on the demo board." : "",
+        card: {
+            ...kanbanCardBase(now, num, DEMO.product),
+            ...(claimed ? { branch: `team/card-${num}` } : {}),
+            ...card,
+            updated_at: now - num * 60_000,
+        },
+        holder,
+        holder_unavailable: null,
+        accepted_by: null,
+        ...extra,
+    };
+}
+
+function seedTaskListEarly(now: number, agentOf: (slug: string) => Obj): Obj[] {
+    const task = (id: string, num: number, title: string, kind: string, state: string, target: string | null, claimed: string | null, card: Obj = {}, extra: Obj = {}): Obj =>
+        kanbanTask(now, agentOf, id, num, title, kind, state, target, claimed, card, extra);
+    return [
         task(
             "demo-task-1",
             1,
@@ -306,6 +312,13 @@ export function seedKanban(now = Date.now()): Obj {
             requested_by_kind: "person",
             request_text: "Can you show the cart total in the header too?",
         }),
+    ];
+}
+
+function seedTaskListLate(now: number, agentOf: (slug: string) => Obj): Obj[] {
+    const task = (id: string, num: number, title: string, kind: string, state: string, target: string | null, claimed: string | null, card: Obj = {}, extra: Obj = {}): Obj =>
+        kanbanTask(now, agentOf, id, num, title, kind, state, target, claimed, card, extra);
+    return [
         task(
             "demo-task-5",
             5,
@@ -385,6 +398,12 @@ export function seedKanban(now = Date.now()): Obj {
             ],
         }),
     ];
+}
+
+export function seedKanban(now = Date.now()): Obj {
+    const agents = AGENTS.map((a) => kanbanAgent(a.slug, a.state));
+    const agentOf = (slug: string) => agents.find((a) => a.name === slug)!;
+    const tasks = [...seedTaskListEarly(now, agentOf), ...seedTaskListLate(now, agentOf)];
     const boardInfo = {
         id: DEMO.board,
         slug: DEMO.boardSlug,
