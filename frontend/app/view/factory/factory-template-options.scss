@@ -52,7 +52,7 @@
     min-width: 0;
     max-width: 100%;
     white-space: normal;
-    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
 }
 
 // The Preview pill stays one line. In a pane too narrow for it whole, it shrinks instead of widening the row.
@@ -65,12 +65,12 @@
     color: var(--secondary-text-color);
     min-width: 0;
     white-space: normal;
-    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
 }
 
 .factory-template-option__meta {
     color: var(--secondary-text-color);
     min-width: 0;
     white-space: normal;
-    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
 }
