@@ -96,19 +96,24 @@ export function triggerKindIcon(kind: string, source?: string): string {
 }
 
 /**
- * Whether a stored manual trigger does more than the By hand tile already does: a cap, a limit,
- * a timeout or turn bound, a group, a non-default overlap/catch-up, results saved, or an approval
- * asked. An unconstrained manual trigger is the by-hand run under another name, so the card shows
- * only the one By hand tile for it; a constrained one keeps its own tile, editable like the rest.
+ * Whether a stored manual trigger does more than the By hand tile already does — srv's own
+ * `is_constrained_manual`: a non-default policy, a fire/age limit, a run-on target, or anything
+ * carried (outputs, secrets, a template, params). An unconstrained manual trigger is the by-hand
+ * run under another name, so the card shows only the one By hand tile for it; a constrained one
+ * keeps its own tile, editable like the rest.
  */
 export function manualTriggerConstrained(trigger: DroneTrigger): boolean {
     const p = trigger.policy;
     const caps = p.caps;
     return (
-        caps != null &&
-        (caps.run_usd != null || caps.day_usd != null || caps.messages_per_day != null) ||
+        (caps != null && (caps.run_usd != null || caps.day_usd != null || caps.messages_per_day != null)) ||
         trigger.max_fires != null ||
         trigger.max_age_secs != null ||
+        trigger.run_on != null ||
+        trigger.outputs.length > 0 ||
+        trigger.secrets.length > 0 ||
+        trigger.template != null ||
+        (trigger.params != null && Object.keys(trigger.params).length > 0) ||
         p.timeout_minutes != null ||
         p.max_turns != null ||
         (p.group != null && p.group !== "") ||

@@ -130,19 +130,81 @@ describe("the trigger form", () => {
     });
 
     it("reads an event form's source, delay and hourly bound", () => {
-        const base = stored({ kind: "event", cron: "", tz: "", source: "poll" });
+        const base = stored({ kind: "event", cron: "", tz: "", source: "poll", filter: { query: "tasks", every_minutes: 15, holder: "x" } });
         const form = formFromTrigger(base);
         form.delay = "10";
         form.maxPerHour = "2";
         const { trigger, errors } = triggerFromForm(form, base, "D");
         expect(errors).toEqual([]);
         expect(trigger).toMatchObject({ kind: "event", source: "poll", delay: 10, max_per_hour: 2 });
+        // Filter keys the editor does not collect ride through while the source is unchanged.
+        expect(trigger.filter).toMatchObject({ query: "tasks", every_minutes: 15, holder: "x" });
+    });
+
+    it("collects the filter srv requires for a new event trigger, per source", () => {
+        const fresh = (source: string) => {
+            const form = formFromTrigger(null);
+            form.kind = "event";
+            form.source = source;
+            return form;
+        };
+
+        const appEvent = triggerFromForm(fresh("app_event"), null, "D");
+        expect(appEvent.errors).toEqual([]);
+        expect(appEvent.trigger.filter).toEqual({ event: "agent.turn_ended" });
+
+        const watch = fresh("file_watch");
+        expect(triggerFromForm(watch, null, "D").errors).toEqual(["File watch: give the folder to watch (an absolute path)."]);
+        watch.filterPath = "/home/user/project";
+        watch.filterChange = "modified";
+        const watched = triggerFromForm(watch, null, "D");
+        expect(watched.errors).toEqual([]);
+        expect(watched.trigger.filter).toEqual({ path: "/home/user/project", change: "modified" });
+
+        const hook = fresh("webhook_local");
+        hook.filterSecretHash = "nope";
+        expect(triggerFromForm(hook, null, "D").errors).toEqual(["Webhook: give the secret's SHA-256 as 64 lowercase hex characters."]);
+        hook.filterSecretHash = "a".repeat(64);
+        expect(triggerFromForm(hook, null, "D").trigger.filter).toEqual({ secret_sha256: "a".repeat(64) });
+
+        const poll = fresh("poll");
+        expect(triggerFromForm(poll, null, "D").errors).toEqual(["Poll: every_minutes, a whole number of minutes from 1 to 1440."]);
+        poll.filterEveryMinutes = "30";
+        expect(triggerFromForm(poll, null, "D").trigger.filter).toEqual({ query: "tasks", every_minutes: 30 });
+
+        const expectForm = fresh("expect");
+        expect(triggerFromForm(expectForm, null, "D").errors).toEqual([
+            "Expect: name the job it watches.",
+            "Expect: within_minutes, a whole number of minutes from 1 to 43200.",
+        ]);
+        expectForm.filterJob = "nightly";
+        expectForm.filterWithinMinutes = "60";
+        expect(triggerFromForm(expectForm, null, "D").trigger.filter).toEqual({ job: "nightly", within_minutes: 60 });
+    });
+
+    it("drops the old source's filter when the source changes", () => {
+        const base = stored({ kind: "event", cron: "", tz: "", source: "file_watch" });
+        const form = formFromTrigger(base);
+        form.source = "app_event";
+        const { trigger, errors } = triggerFromForm(form, base, "D");
+        expect(errors).toEqual([]);
+        expect(trigger.filter).toEqual({ event: "agent.turn_ended" });
     });
 });
 
 describe("manualTriggerConstrained", () => {
     const manual = (over: Partial<DroneTrigger> = {}): DroneTrigger =>
-        stored({ kind: "manual", cron: "", tz: "", policy: { overlap: "skip", catch_up: "skip", retries: 0, approval: "none", results: [] }, ...over });
+        stored({
+            kind: "manual",
+            cron: "",
+            tz: "",
+            outputs: [],
+            secrets: [],
+            template: undefined,
+            params: undefined,
+            policy: { overlap: "skip", catch_up: "skip", retries: 0, approval: "none", results: [] },
+            ...over,
+        });
 
     it("is false for a plain manual trigger: the by-hand run under another name", () => {
         expect(manualTriggerConstrained(manual())).toBe(false);
@@ -152,6 +214,10 @@ describe("manualTriggerConstrained", () => {
         expect(manualTriggerConstrained(manual({ policy: { overlap: "skip", catch_up: "skip", retries: 0, approval: "none", results: [], caps: { run_usd: 5 } } }))).toBe(true);
         expect(manualTriggerConstrained(manual({ policy: { overlap: "skip", catch_up: "skip", retries: 0, approval: "none", results: [], caps: {} } }))).toBe(false);
         expect(manualTriggerConstrained(manual({ max_fires: 3 }))).toBe(true);
+        expect(manualTriggerConstrained(manual({ run_on: { host: "peer-1" } }))).toBe(true);
+        expect(manualTriggerConstrained(manual({ outputs: ["o"] }))).toBe(true);
+        expect(manualTriggerConstrained(manual({ template: { id: "t", version: "1", hash: "h" } }))).toBe(true);
+        expect(manualTriggerConstrained(manual({ params: { mode: "x" } }))).toBe(true);
         expect(manualTriggerConstrained(manual({ policy: { overlap: "buffer_one", catch_up: "skip", retries: 0, approval: "none", results: [] } }))).toBe(true);
     });
 });

@@ -4,8 +4,8 @@
 // The When-to-run editor: one trigger of the drone being built, edited inline under its tiles
 // (docs/specs/SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md §4.3). It edits the draft only — the
 // builder's Save persists steps and triggers together, and srv assigns a new trigger its id then.
-// Fields the editor does not show (a template, its params, outputs, secrets, an event's filter,
-// retries, approval, results) are carried through from the stored trigger untouched.
+// Fields the editor does not show (a template, its params, outputs, secrets, retries, approval,
+// results, and filter keys it does not collect) are carried through from the stored trigger untouched.
 
 import { For, Show, createSignal, type JSX } from "solid-js";
 import { createStore, type SetStoreFunction } from "solid-js/store";
@@ -34,6 +34,17 @@ export interface TriggerForm {
     source: string;
     delay: string;
     maxPerHour: string;
+    /** The event filter's own fields, by source; srv requires some of them per source, the rest are optional. */
+    filterEvent: string;
+    filterPath: string;
+    filterGlob: string;
+    filterChange: string;
+    filterSecretHash: string;
+    filterQuery: string;
+    filterEveryMinutes: string;
+    filterJob: string;
+    filterWithinMinutes: string;
+    filterExpectEvery: string;
     overlap: string;
     catchUp: string;
     timeoutMinutes: string;
@@ -69,10 +80,17 @@ function toLocalInput(ms: number): string {
 
 const num = (n: number | null | undefined): string => (n == null ? "" : String(n));
 
+const APP_EVENTS = ["agent.turn_ended", "agent.crashed", "app.started", "peer.online", "peer.offline"];
+const FILE_CHANGES = ["created", "modified", "removed"];
+const POLL_QUERIES = ["tasks", "jobs", "agents", "lan_peers", "api"];
+
 /** The form for a trigger, or the blanks a new one starts from. */
 export function formFromTrigger(trigger: DroneTrigger | null): TriggerForm {
     const p = trigger?.policy;
     const caps = p?.caps ?? undefined;
+    const filter = trigger?.filter ?? {};
+    const fText = (key: string): string => (typeof filter[key] === "string" ? (filter[key] as string) : "");
+    const fNum = (key: string): string => (typeof filter[key] === "number" ? String(filter[key]) : "");
     return {
         name: trigger?.name ?? "",
         kind: trigger?.kind ?? "cron",
@@ -85,6 +103,16 @@ export function formFromTrigger(trigger: DroneTrigger | null): TriggerForm {
         source: trigger?.source || "app_event",
         delay: trigger && trigger.delay > 0 ? String(trigger.delay) : "",
         maxPerHour: trigger && trigger.max_per_hour > 0 ? String(trigger.max_per_hour) : "",
+        filterEvent: fText("event") || APP_EVENTS[0],
+        filterPath: fText("path"),
+        filterGlob: fText("glob"),
+        filterChange: fText("change"),
+        filterSecretHash: fText("secret_sha256"),
+        filterQuery: fText("query") || POLL_QUERIES[0],
+        filterEveryMinutes: fNum("every_minutes"),
+        filterJob: fText("job"),
+        filterWithinMinutes: fNum("within_minutes"),
+        filterExpectEvery: fNum("every_minutes"),
         overlap: p?.overlap ?? "skip",
         catchUp: p?.catch_up ?? "skip",
         timeoutMinutes: num(p?.timeout_minutes),
@@ -110,6 +138,60 @@ function optionalWhole(text: string, field: string, errors: string[]): number | 
     const n = wholeNumber(text);
     if (n == null) errors.push(t("drone.when.errWhole", { field }));
     return n;
+}
+
+/**
+ * An event trigger's filter, collected here (srv requires fields per source, see EventFilterFields).
+ * Keys the editor does not collect ride through from the stored filter while the source is unchanged.
+ */
+function buildEventFilter(form: TriggerForm, base: DroneTrigger | null, errors: string[]): Record<string, unknown> {
+    const kept: Record<string, unknown> = base && base.kind === "event" && base.source === form.source ? { ...(base.filter ?? {}) } : {};
+    const whole = (text: string, field: string, min: number, max: number): number | undefined => {
+        const n = wholeNumber(text);
+        if (n == null || n < min || n > max) {
+            errors.push(field);
+            return undefined;
+        }
+        return n;
+    };
+    switch (form.source) {
+        case "app_event":
+            if (!APP_EVENTS.includes(form.filterEvent) && form.filterEvent !== kept.event) errors.push(t("drone.when.errFilterEvent"));
+            if (form.filterEvent) kept.event = form.filterEvent;
+            break;
+        case "file_watch":
+            if (!form.filterPath.trim()) errors.push(t("drone.when.errFilterPath"));
+            else kept.path = form.filterPath.trim();
+            if (form.filterGlob.trim()) kept.glob = form.filterGlob.trim();
+            else delete kept.glob;
+            if (form.filterChange) kept.change = form.filterChange;
+            else delete kept.change;
+            break;
+        case "webhook_local":
+            if (!/^[0-9a-f]{64}$/.test(form.filterSecretHash.trim())) errors.push(t("drone.when.errFilterSecret"));
+            else kept.secret_sha256 = form.filterSecretHash.trim();
+            break;
+        case "poll": {
+            kept.query = form.filterQuery;
+            const every = whole(form.filterEveryMinutes, t("drone.when.errFilterPollEvery"), 1, 1440);
+            if (every != null) kept.every_minutes = every;
+            break;
+        }
+        case "expect": {
+            if (!form.filterJob.trim()) errors.push(t("drone.when.errFilterJob"));
+            else kept.job = form.filterJob.trim();
+            const within = whole(form.filterWithinMinutes, t("drone.when.errFilterWithin"), 1, 43200);
+            if (within != null) kept.within_minutes = within;
+            if (form.filterExpectEvery.trim()) {
+                const every = whole(form.filterExpectEvery, t("drone.when.errFilterExpectEvery"), 1, 1440);
+                if (every != null) kept.every_minutes = every;
+            } else delete kept.every_minutes;
+            break;
+        }
+        default:
+            break;
+    }
+    return kept;
 }
 
 /** The trigger the form describes, over the stored one's carried-through fields, with what stops it being kept. */
@@ -155,6 +237,7 @@ export function triggerFromForm(form: TriggerForm, base: DroneTrigger | null, dr
         delay = optionalWhole(form.delay, t("drone.when.delay"), errors) ?? 0;
         maxPerHour = optionalWhole(form.maxPerHour, t("drone.when.maxPerHour"), errors) ?? 0;
     }
+    const filter = kind === "event" ? buildEventFilter(form, base, errors) : base?.filter;
     if (kind === "cron" && !form.cron.trim()) errors.push(t("drone.when.errCron"));
 
     const host = form.runOnHost.trim();
@@ -172,7 +255,7 @@ export function triggerFromForm(form: TriggerForm, base: DroneTrigger | null, dr
         seconds,
         at,
         source: kind === "event" ? form.source : "",
-        filter: base?.filter,
+        filter,
         delay,
         max_per_hour: maxPerHour,
         policy,
@@ -254,8 +337,67 @@ function WhenFields(props: FormProps): JSX.Element {
                             ]}
                         />
                     </Field>
-                    {numField(props, "delay", `${t("drone.when.delay")} (${t("drone.when.seconds")})`)}
+                    {numField(props, "delay", `${t("drone.when.delay")} (${t("drone.when.minutes")})`)}
                     {numField(props, "maxPerHour", t("drone.when.maxPerHour"))}
+                </div>
+                <EventFilterFields form={props.form} set={props.set} />
+            </Show>
+        </>
+    );
+}
+
+/** The fields srv requires in an event trigger's filter, by source (its per-source validators name them). */
+function EventFilterFields(props: FormProps): JSX.Element {
+    const text = (key: keyof TriggerForm, label: string, help?: string) => (
+        <Field label={label} layout="compact" description={help}>
+            <TextInput value={props.form[key] as string} onInput={(e) => props.set(key, e.currentTarget.value)} spellcheck={false} />
+        </Field>
+    );
+    return (
+        <>
+            <Show when={props.form.source === "app_event"}>
+                <Field label={t("drone.when.filterEvent")} layout="compact">
+                    <Select
+                        value={props.form.filterEvent}
+                        onChange={(v) => props.set("filterEvent", v)}
+                        options={[
+                            ...APP_EVENTS.map((e) => ({ value: e, label: e })),
+                            ...(!APP_EVENTS.includes(props.form.filterEvent) && props.form.filterEvent ? [{ value: props.form.filterEvent, label: props.form.filterEvent }] : []),
+                        ]}
+                    />
+                </Field>
+            </Show>
+            <Show when={props.form.source === "file_watch"}>
+                <div class="drone-when-grid">
+                    {text("filterPath", t("drone.when.filterPath"), t("drone.when.filterPathHelp"))}
+                    {text("filterGlob", t("drone.when.filterGlob"))}
+                    <Field label={t("drone.when.filterChange")} layout="compact">
+                        <Select
+                            value={props.form.filterChange}
+                            onChange={(v) => props.set("filterChange", v)}
+                            options={[{ value: "", label: "" }, ...FILE_CHANGES.map((c) => ({ value: c, label: c })), ...(!FILE_CHANGES.includes(props.form.filterChange) && props.form.filterChange ? [{ value: props.form.filterChange, label: props.form.filterChange }] : [])]}
+                        />
+                    </Field>
+                </div>
+            </Show>
+            <Show when={props.form.source === "webhook_local"}>{text("filterSecretHash", t("drone.when.filterSecret"), t("drone.when.filterSecretHelp"))}</Show>
+            <Show when={props.form.source === "poll"}>
+                <div class="drone-when-grid">
+                    <Field label={t("drone.when.filterQuery")} layout="compact">
+                        <Select
+                            value={props.form.filterQuery}
+                            onChange={(v) => props.set("filterQuery", v)}
+                            options={[...POLL_QUERIES.map((q) => ({ value: q, label: q })), ...(!POLL_QUERIES.includes(props.form.filterQuery) && props.form.filterQuery ? [{ value: props.form.filterQuery, label: props.form.filterQuery }] : [])]}
+                        />
+                    </Field>
+                    {numField(props, "filterEveryMinutes", t("drone.when.filterEvery"))}
+                </div>
+            </Show>
+            <Show when={props.form.source === "expect"}>
+                <div class="drone-when-grid">
+                    {text("filterJob", t("drone.when.filterJob"))}
+                    {numField(props, "filterWithinMinutes", t("drone.when.filterWithin"))}
+                    {numField(props, "filterExpectEvery", t("drone.when.filterExpectEvery"))}
                 </div>
             </Show>
         </>
