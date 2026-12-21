@@ -21,12 +21,12 @@ use crate::backend::memory::dream_runner::{CallFailed, ModelAnswer};
 use crate::backend::storage::work_queue::work_state;
 use crate::server::AppState;
 
-/// How long a pass waits for the assistant to claim its task before it moves to the next runner of the group. A pass runs
-/// inside the Dreams loop's round, which does nothing else while it waits (the sweep of dead passes, the nightly scan, the
-/// history dream), so the claim is a bounded call like the answer after it (`CHUNK_WAIT`), not a night.
-pub(crate) const CLAIM_WAIT: Duration = Duration::from_secs(10 * 60);
+/// How long a pass waits for the assistant to claim its task before it moves to the next runner of the group. A connected
+/// assistant claims when someone or something runs it, which can be hours after the task is filed; the pass waits on a task
+/// of its own (the loop runs each round of passes on one), so the loop and the other agents' dreams go on meanwhile.
+pub(crate) const CLAIM_WAIT: Duration = Duration::from_secs(6 * 60 * 60);
 /// How often the task is looked at while it waits for a claim.
-const CLAIM_POLL: Duration = Duration::from_secs(5);
+const CLAIM_POLL: Duration = Duration::from_secs(15);
 
 /// The connection a runner names, when it may be offered a pass: the reason code when it may not.
 pub(crate) fn offer(connection_id: &str) -> Result<Entry, &'static str> {
@@ -59,6 +59,16 @@ pub(crate) fn make_task(state: &AppState, entry: &Entry) -> Result<String, Strin
     Ok(work_id)
 }
 
+/// A wait in words: whole hours from an hour on, else minutes.
+fn span_words(d: Duration) -> String {
+    let secs = d.as_secs();
+    if secs >= 3600 {
+        format!("{} hours", secs.div_ceil(3600))
+    } else {
+        format!("{} minutes", secs.div_ceil(60))
+    }
+}
+
 /// The task of a pass on a connection's board, from the pass's own list of them (by connection id): made with the first round that
 /// connection takes, the same one after. Each assistant runner of the group has its own, on its own board.
 pub(crate) async fn task_in(state: &AppState, made: &tokio::sync::Mutex<HashMap<String, String>>, entry: &Entry) -> Result<String, CallFailed> {
@@ -84,15 +94,19 @@ pub(crate) async fn wait_claimed(state: &AppState, entry: &Entry, work_id: &str,
         if started.elapsed() >= limit {
             let _ = state.work_store.work_queue_cancel(work_id, "Nobody took this memory pass in time.", agentmux_common::time::now_ms());
             crate::server::work_queue::publish_changed(state);
-            return Err(CallFailed::from(format!("{} did not claim the pass within {} minutes", entry.label(), limit.as_secs().div_ceil(60))));
+            return Err(CallFailed::from(format!("{} did not claim the pass within {}", entry.label(), span_words(limit))));
         }
         tokio::time::sleep(every).await;
     }
 }
 
 /// Ask the assistant for one round of the pass: its prompt is handed out by `Dreams next`, its proposal is the answer.
-pub(crate) async fn ask(state: &AppState, entry: &Entry, work_id: &str, prompt: String) -> Result<ModelAnswer, CallFailed> {
-    wait_claimed(state, entry, work_id, (CLAIM_WAIT, CLAIM_POLL)).await?;
+pub(crate) async fn ask(state: &AppState, entry: &Entry, work_id: &str, dream_id: &str, prompt: String) -> Result<ModelAnswer, CallFailed> {
+    {
+        // While the task waits for its claim the pass is not busy: the loop's one-pass rule does not count it.
+        let _waiting = super::dream_inflight::wait_for_claim(dream_id);
+        wait_claimed(state, entry, work_id, (CLAIM_WAIT, CLAIM_POLL)).await?;
+    }
     ask_assistant(&AssistantCall { task: work_id, connection: &entry.id, label: &entry.label() }, prompt).await
 }
 
@@ -203,6 +217,12 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(400)).await;
         assert_eq!(exchange().next(&work_id), Next::NoPass, "the slot is dropped after the grace");
         assert_eq!(state.work_store.work_queue_get(&work_id).unwrap().unwrap().state, work_state::CANCELLED);
+    }
+
+    #[test]
+    fn a_wait_is_said_in_hours_from_an_hour_on_and_in_minutes_below() {
+        assert_eq!(span_words(Duration::from_secs(6 * 3600)), "6 hours");
+        assert_eq!(span_words(Duration::from_secs(10 * 60)), "10 minutes");
     }
 
     #[tokio::test]

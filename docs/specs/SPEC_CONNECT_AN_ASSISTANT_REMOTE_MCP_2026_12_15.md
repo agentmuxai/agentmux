@@ -336,7 +336,7 @@ srv before both (§3.1). An assistant can fill the proposer's seat without chang
     count toward the driver's three-failures-in-a-row stop. A proposal the checker refuses is an ordinary refusal,
     not a call failure. A malformed submit is `skip: false` (it counts).
   One pass is then one task with several `next`/`submit` rounds (one per chunk), not one task per chunk.
-- **Fallback.** If no assistant claims the task within 10 minutes (the pass runs inside the Dreams loop's round, which waits for it), if the desktop is offline when it would be
+- **Fallback.** If no assistant claims the task within 6 hours, if the desktop is offline when it would be
   offered, if the connection is revoked or over its cap, or if the task fails, the pass runs on the default route
   (Bedrock) as today. A person's memory is never left undreamt because a connection was away.
 
@@ -397,7 +397,7 @@ as a failed claim or a lapsed lease, and the fallback covers it.
 - **Dreams (the optional slice):** one dream task is offered, claimed, its packed input fetched once, a proposal
   submitted and **passed through the checker** (a fake checker of another provider); a proposal that deletes a file
   without merging is refused by the hard rules before the checker; a history dream on this route is refused in code;
-  no claim in 10 minutes falls back to the default route.
+  no claim in 6 hours falls back to the default route.
 - **Vendor profiles:** a registration from an unlisted redirect host is refused; the hosted-app callback and loopback
   match as the table says; a public-only vendor's connection sees only public boards, no memory but the brief and no
   dream offer; a profile with no data-policy link cannot be shown as enabled.

@@ -374,14 +374,17 @@ async fn assistant_call(state: &AppState, ctx: &Ctx, cfg: &RunnerConfig, prompt:
         return Err(skip("assistant_personal_notes_only"));
     }
     let entry = crate::server::assistant::dream_pass::offer(&cfg.connection).map_err(skip)?;
+    // From here the pass is in an assistant's hands, which the sweep of dead passes leaves alone until it ends.
+    crate::server::assistant::dream_inflight::note_pass(&ctx.dream_id);
     let work_id = crate::server::assistant::dream_pass::task_in(state, &ctx.assistant, &entry).await?;
-    crate::server::assistant::dream_pass::ask(state, &entry, &work_id, prompt).await
+    crate::server::assistant::dream_pass::ask(state, &entry, &work_id, &ctx.dream_id, prompt).await
 }
 
 impl Ctx {
     /// The pass is over: the assistant that took it is told what became of each operation (the verdict's words only, never a
     /// checker's reasons, which may quote other memory), and its task is closed.
     pub(crate) fn finish_assistant(&self, state: &AppState) {
+        crate::server::assistant::dream_inflight::end_pass(&self.dream_id);
         let Ok(made) = self.assistant.try_lock() else { return };
         if made.is_empty() {
             return;
