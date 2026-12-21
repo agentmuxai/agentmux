@@ -211,7 +211,7 @@ fn the_record_a_lead_reads_says_what_srv_knows_and_whether_a_confirm_is_allowed(
     let (s, env) = (store(), Fake::new());
     arrive(&s, &env, &NewWaiting { action: "deploy", ..waiting("m-1", "drone") });
     let record = act(&s, &env, "uid-agenty", Act::Verify, "m-1", NOW).unwrap();
-    assert!(record.contains("a sensitive action: deploy") && record.contains("Confirm by you: refused"), "{record}");
+    assert!(record.contains("a sensitive action it declared: deploy") && record.contains("Confirm by you: refused"), "{record}");
 }
 
 #[test]
@@ -289,6 +289,38 @@ fn the_two_top_leaders_read_each_others_messages_and_every_other_agent_falls_to_
     assert_eq!(fallback_slug("AgentY"), "agentx");
     for slug in ["agentx", "beeb", "", "agenty2"] {
         assert_eq!(fallback_slug(slug), "agenty", "{slug:?}");
+    }
+}
+
+#[test]
+fn a_late_answer_from_the_lead_after_the_person_released_the_message_changes_nothing() {
+    let (s, env) = (store(), Fake::new());
+    arrive(&s, &env, &waiting("m-1", "drone"));
+    // The person typed in the agent's pane: the pane's rows are decided as theirs.
+    assert_eq!(s.jekt_waiting_released_by_person("block-beeb", NOW).unwrap(), 1);
+    let told = env.told.borrow().len();
+    for what in [Act::Confirm, Act::Dismiss, Act::Raise] {
+        assert_eq!(act(&s, &env, "uid-agenty", what, "m-1", NOW + 1), Err("this message is already confirmed".to_string()), "{what:?}");
+    }
+    assert_eq!(raise_overdue(&s, &env, NOW + 10 * WAIT_SECS), 0, "the timer does not tell the agent to keep waiting");
+    assert_eq!(env.told.borrow().len(), told, "no note after the person's answer");
+    assert_eq!(s.jekt_waiting_get("uid-beeb", "m-1").unwrap().unwrap().decided_by, "person");
+}
+
+#[test]
+fn clearing_the_mark_decides_the_rows_of_that_pane_and_of_the_panes_carried_from_it() {
+    use crate::backend::turn_gate::{clear, mark, mark_carried};
+    let s = std::sync::Arc::new(store());
+    crate::backend::leader_waiting::install(s.clone());
+    let env = Fake::new();
+    mark("lw-release-root", "drone", "self-declared", "m-1", 1);
+    mark_carried("lw-release-carried", "beeb", "self-declared", "m-2", 2, "lw-release-root");
+    let new = |msg: &'static str, block: &'static str| NewWaiting { block_id: block, ..waiting(msg, "drone") };
+    record(&s, &env, &new("m-1", "lw-release-root"), "Beeb", NOW).unwrap();
+    record(&s, &env, &new("m-2", "lw-release-carried"), "Beeb", NOW).unwrap();
+    assert!(clear("lw-release-root"));
+    for msg in ["m-1", "m-2"] {
+        assert_eq!(s.jekt_waiting_get("uid-beeb", msg).unwrap().unwrap().state, WaitState::Confirmed, "{msg}");
     }
 }
 

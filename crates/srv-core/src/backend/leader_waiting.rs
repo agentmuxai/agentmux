@@ -155,7 +155,7 @@ fn verify(env: &dyn Env, row: &WaitingRow, lead: &Lead, now: i64) -> String {
         "Message {id} to {target}, from {sender}: {state}, arrived {ago} minutes ago.\n\
          How it arrived: trust {trust} (nothing about the sender was proven unless the trust says so).\n\
          The sender against what srv holds: {known}.\n\
-         Asks for: a sensitive action: {asked}; a credential in its words: {cred}.\n\
+         Asks for: a sensitive action it declared: {asked}; in its words, a credential, a release, a deploy or spending: {cred}.\n\
          Confirm by you: {verdict}.",
         id = row.msg_id,
         target = row.target,
@@ -339,6 +339,15 @@ pub fn arrived_for(req: &crate::backend::reactive::types::InjectionRequest, sani
         action: own.or(received).unwrap_or_default(),
         asks_credential: crate::backend::reactive::sanitize::asks_for_what_the_person_keeps(sanitized),
     });
+}
+
+/// The person lifted the mark of the pane `block_id` (typed in it, or cleared the mark): what waited there is theirs, and neither the
+/// timer nor a lead's late answer says otherwise.
+pub fn person_released(block_id: &str) {
+    let Some(store) = store() else { return };
+    if let Err(e) = store.jekt_waiting_released_by_person(block_id, agentmux_common::time::now_secs() as i64) {
+        tracing::warn!(error = %e, "leader confirm: could not record the person's release");
+    }
 }
 
 /// One pass of the timer.

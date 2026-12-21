@@ -195,6 +195,10 @@ pub fn clear(block_id: &str) -> bool {
     if let Some(snapshot) = snapshot {
         snapshot.write();
     }
+    // The person's release (their typing, or the panel's Clear) is the answer to every message that waited in these panes.
+    for block in std::iter::once(block_id.to_string()).chain(carried.iter().cloned()) {
+        super::leader_waiting::person_released(&block);
+    }
     if was {
         // Its panel and the Allows it was given go with the mark.
         super::turn_gate_panel::forget(block_id);

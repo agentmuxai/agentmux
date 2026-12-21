@@ -155,6 +155,17 @@ impl Store {
         Ok(conn.query_row(&sql, params![target.to_lowercase(), msg_id], read).ok())
     }
 
+    /// The person lifted the mark of the pane `block_id` (typed in it, or cleared the mark): every message still waiting there is theirs
+    /// now, decided as confirmed by `person`, so the timer and a lead's late answer leave it alone. How many rows.
+    pub fn jekt_waiting_released_by_person(&self, block_id: &str, now: i64) -> Result<usize, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute_batch(SCHEMA)?;
+        Ok(conn.execute(
+            "UPDATE db_jekt_waiting SET state = 'confirmed', decided_by = 'person', decided_at = ?2 WHERE block_id = ?1 AND state = 'waiting'",
+            params![block_id, now],
+        )?)
+    }
+
     /// Every row for the message id `msg_id`, whoever it waits on and whatever its state.
     pub fn jekt_waiting_by_msg(&self, msg_id: &str) -> Result<Vec<WaitingRow>, StoreError> {
         let conn = self.conn.lock().unwrap();
@@ -248,6 +259,21 @@ mod tests {
         assert!(!s.jekt_waiting_decide("beeb", "nothing", WaitState::Raised, "agenty", 1_300).unwrap(), "an unknown message is not decided");
         add(&s, "m-2", 1_000);
         assert!(!s.jekt_waiting_decide("beeb", "m-2", WaitState::Waiting, "agenty", 1_300).unwrap(), "a message is not decided back to waiting");
+    }
+
+    #[test]
+    fn the_person_releasing_a_pane_decides_what_waits_there_and_nothing_else() {
+        let s = store();
+        add(&s, "m-1", 1_000);
+        s.jekt_waiting_add(&NewWaiting { block_id: "block-2", ..new("beeb", "m-2", "drone", "agenty") }, 1_000).unwrap();
+        add(&s, "m-3", 1_000);
+        s.jekt_waiting_decide("beeb", "m-3", WaitState::Dismissed, "agenty", 1_050).unwrap();
+        assert_eq!(s.jekt_waiting_released_by_person("block-1", 1_100).unwrap(), 1);
+        let row = s.jekt_waiting_get("beeb", "m-1").unwrap().unwrap();
+        assert_eq!((row.state, row.decided_by.as_str(), row.decided_at), (WaitState::Confirmed, "person", 1_100));
+        assert_eq!(s.jekt_waiting_get("beeb", "m-2").unwrap().unwrap().state, WaitState::Waiting, "another pane's message still waits");
+        assert_eq!(s.jekt_waiting_get("beeb", "m-3").unwrap().unwrap().state, WaitState::Dismissed, "a decided message keeps its answer");
+        assert_eq!(s.jekt_waiting_released_by_person("block-1", 1_200).unwrap(), 0);
     }
 
     #[test]
