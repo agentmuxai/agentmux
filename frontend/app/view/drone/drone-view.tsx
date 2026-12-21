@@ -796,8 +796,7 @@ const NodePorts = (p: { s: CanvasState; n: FlowNode }): JSX.Element => {
     );
 };
 
-// The strip grows with pane zoom for reach, but no further than this: at pane zoom 2 a full-size strip wraps to rows
-// that take the pane's height and overflow a narrow pane.
+// The strip grows with pane zoom, but no further than this: a full-size one at pane zoom 2 overflows a narrow pane.
 const CONTROLS_MAX_ZOOM = 1.5;
 
 const CanvasControls = (p: { s: CanvasState }): JSX.Element => (
