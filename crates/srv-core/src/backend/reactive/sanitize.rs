@@ -1063,11 +1063,20 @@ fn job_field(fire: &super::types::SchedulerFire) -> String {
     capped_field(&format!("{id}~{}", fire.job), MARKER_JOB_MAX)
 }
 
-/// The marker's `JOB=` field of a proven drone run: the drone's id, then the first characters of the run's id.
+/// The marker's `JOB=` field of a proven drone run: the drone's id, then the first characters of the run's id. Then `FOR=`, the
+/// agent that made the drone, and `EDITED_BY=`, whoever saved its newest version when that is not the maker: agents can build
+/// drones, so a reader can tell whose words the drone sends. Each is left out when it is empty.
 fn drone_fields(run: &super::types::DroneRun) -> String {
     let run_id: String = run.run_id.chars().take(8).collect();
     let job = if run_id.is_empty() { format!("drone:{}", run.drone_id) } else { format!("drone:{}~{run_id}", run.drone_id) };
-    format!(" JOB={}", capped_field(&job, MARKER_JOB_MAX))
+    let mut fields = format!(" JOB={}", capped_field(&job, MARKER_JOB_MAX));
+    for (key, who) in [("FOR", &run.owner), ("EDITED_BY", &run.editor)] {
+        // Checked before cleaning: a cleaned empty value reads `unknown`, which would name someone who is not there.
+        if !who.trim().is_empty() {
+            fields.push_str(&format!(" {key}={}", capped_field(who, MARKER_FOR_MAX)));
+        }
+    }
+    fields
 }
 
 /// The marker's `JOB=` and `FOR=` fields of a proven scheduler fire.
