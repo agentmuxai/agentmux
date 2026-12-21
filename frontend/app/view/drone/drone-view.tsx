@@ -796,8 +796,12 @@ const NodePorts = (p: { s: CanvasState; n: FlowNode }): JSX.Element => {
     );
 };
 
+// The strip grows with pane zoom for reach, but no further than this: at pane zoom 2 a full-size strip wraps to rows
+// that take the pane's height and overflow a narrow pane.
+const CONTROLS_MAX_ZOOM = 1.5;
+
 const CanvasControls = (p: { s: CanvasState }): JSX.Element => (
-    <div class="drone-controls" style={{ zoom: p.s.m.zoom() }}>
+    <div class="drone-controls" style={{ zoom: Math.min(p.s.m.zoom(), CONTROLS_MAX_ZOOM) }}>
         <div class="drone-layout-controls" role="group" aria-label={t("drone.view.layoutMode")}>
             <Button
                 class="drone-layout-btn"

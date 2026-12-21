@@ -267,23 +267,29 @@
 // fill the stage, as before.
 .drone-stage-body {
     position: relative;
-    flex: 1 0 8rem;
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
     min-height: 8rem;
 }
 
 // The canvas and its controls share one frame: the controls are a strip above the canvas, never over a tile, and
-// at the top where a short window or a high pane zoom cannot push them under the status bar.
+// at the top where a short window or a high pane zoom cannot push them under the status bar. The frame takes the
+// room the strip needs on top of the canvas's floor, so the strip's height (it wraps in a narrow pane and grows with
+// pane zoom) comes out of the editor's scroll and never out of the canvas.
 .drone-canvas-frame {
-    @include mixins.abs-fill;
+    position: relative;
     display: flex;
     flex-direction: column;
+    flex: 1 0 auto;
+    min-width: 0;
 }
 
 .drone-canvas {
     position: relative;
-    flex: 1 1 0;
+    flex: 1 0 8rem;
     min-width: 0;
-    min-height: 0;
+    min-height: 8rem;
     overflow: clip; // clip, not hidden: a focused field inside cannot scroll the canvas sideways
     touch-action: none; // we own pan/zoom via pointer + wheel
     cursor: grab;
@@ -682,6 +688,9 @@
 .drone-controls {
     position: relative;
     flex: none;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
