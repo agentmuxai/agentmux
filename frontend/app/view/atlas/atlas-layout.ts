@@ -537,6 +537,71 @@ export function layoutBySeat(
     return seatWithCols(graph, chosen.cols, chosen.reportCols, gaps, heights);
 }
 
+/**
+ * The By seat picture with its trees stacked downward, one block under another, instead of side by
+ * side: a tall pane gets a tall picture from several trees, where the side-by-side one spills past
+ * its right edge at the readable floor with most of the pane empty below. The agents with no lead
+ * keep their grid, under the trees. A candidate beside `layoutBySeat`, never instead of it: the
+ * picker keeps whichever fits the pane's shape better. One tree alone stacks to itself.
+ */
+export function layoutBySeatStacked(
+    graph: AtlasGraph,
+    pane?: PaneShape,
+    spread = 1,
+    heights: NodeHeights = NO_HEIGHTS,
+    crossingsOf?: (layout: AtlasLayout) => number
+): AtlasLayout {
+    const gaps = gapsAt(spread);
+    if (!pane || pane.w <= 0 || pane.h <= 0) return stackedWithCols(graph, GRID_COLS, gaps, heights);
+    const colsChoices = [2, 3, 4, 5, 6, 8];
+    const candidates = colsChoices.map((cols) => stackedWithCols(graph, cols, FULL_GAPS, heights));
+    const best = pickBest(candidates, pane, { edges: graph.edges, crossingsOf, preferFull: true });
+    if (gaps === FULL_GAPS) return best;
+    return stackedWithCols(graph, colsChoices[candidates.indexOf(best)], gaps, heights);
+}
+
+function stackedWithCols(graph: AtlasGraph, lonerCols: number, gaps: Gaps, heights: NodeHeights): AtlasLayout {
+    const keys = [
+        ...graph.regions.flatMap((r) => r.shown.map((a) => a.key)),
+        ...graph.regions.flatMap((r) => r.orphans.map((o) => o.key)),
+    ];
+    const { roots, loners, children } = treesOf(keys, graph.edges);
+    const nodes = new Map<string, Placed>();
+    const wrapped = new Map<string, string>();
+    const heightOf = (k: string) => heights.get(k) ?? NODE_H;
+    let y = 0;
+    let w = 0;
+    for (const root of roots) {
+        const subtree: string[] = [];
+        const seen = new Set<string>();
+        const walk = (k: string): void => {
+            if (seen.has(k)) return;
+            seen.add(k);
+            subtree.push(k);
+            for (const c of children.get(k) ?? []) walk(c);
+        };
+        walk(root);
+        const inner = layoutRegion(subtree, graph.edges, GRID_COLS, Number.POSITIVE_INFINITY, gaps, heights);
+        for (const [key, p] of inner.nodes) nodes.set(key, { ...p, x: gaps.pad + p.x, y: gaps.pad + y + p.y });
+        for (const [report, lead] of inner.wrapped) wrapped.set(report, lead);
+        w = Math.max(w, inner.w);
+        y += inner.h;
+        if (inner.h > 0) y += gaps.level;
+    }
+    // The level after the last tree is the grid's gap; with no grid it comes back off.
+    if (loners.length === 0) y = Math.max(0, y - gaps.level);
+    const cols = Math.min(lonerCols, Math.max(loners.length, 1));
+    let gridY = y;
+    for (let first = 0; first < loners.length; first += cols) {
+        const row = loners.slice(first, first + cols);
+        row.forEach((k, i) => nodes.set(k, placed(gaps.pad + i * (NODE_W + gaps.x), gaps.pad + gridY, heightOf(k))));
+        w = Math.max(w, row.length * (NODE_W + gaps.x) - gaps.x);
+        gridY += Math.max(...row.map(heightOf)) + gaps.x;
+    }
+    if (nodes.size === 0) return { regions: [], nodes, width: 0, height: 0, wrapped: new Map(), gaps };
+    return { regions: [], nodes, width: w + gaps.pad * 2, height: (loners.length > 0 ? gridY - gaps.x : y) + gaps.pad * 2, wrapped, gaps };
+}
+
 function seatWithCols(
     graph: AtlasGraph,
     cols: number,

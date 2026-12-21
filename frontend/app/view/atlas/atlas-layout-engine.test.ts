@@ -19,7 +19,7 @@ import {
     heightsDigest,
     pickAtlasCandidate,
 } from "./atlas-layout-engine";
-import { NODE_H, NODE_W, gapsAt, type AtlasLayout } from "./atlas-layout";
+import { fitScale, layoutBySeat, layoutBySeatStacked, NODE_H, NODE_W, gapsAt, type AtlasLayout } from "./atlas-layout";
 import type { AtlasGraph } from "./atlas-graph";
 import type { LayoutGraphResult } from "../drone/drone-layout";
 
@@ -174,6 +174,41 @@ describe("pickAtlasCandidate", () => {
         const small = laidOut({ lead: { x: 0, y: 0 }, blocker: { x: 0, y: 100 }, report: { x: 0, y: 200 } }, 200, 300);
         expect(countLineCrossings(lineGraph, small)).toBe(1);
         expect(pickAtlasCandidate([clean, small], pane, lineGraph)).toBe(small);
+    });
+});
+
+describe("layoutBySeatStacked", () => {
+    const graph = buildAtlasGraph(
+        [machine("local")],
+        [
+            agent("RootA", "local"),
+            agent("A1", "local", "id-RootA"),
+            agent("A2", "local", "id-RootA"),
+            agent("RootB", "local"),
+            agent("B1", "local", "id-RootB"),
+            agent("Loner", "local"),
+        ]
+    );
+
+    it("stacks one tree under another, loners last, every node placed once", () => {
+        const laid = layoutBySeatStacked(graph, { w: 640, h: 1200 });
+        expect(laid.nodes.size).toBe(6);
+        const rootB = laid.nodes.get("local/RootB")!;
+        const aBottom = Math.max(laid.nodes.get("local/A1")!.y, laid.nodes.get("local/A2")!.y) + NODE_H;
+        expect(rootB.y).toBeGreaterThanOrEqual(aBottom);
+        expect(laid.nodes.get("local/Loner")!.y).toBeGreaterThan(rootB.y);
+        expect(laid.width).toBeLessThan(laid.height);
+    });
+
+    it("fits a tall pane better than the side-by-side picture", () => {
+        const tall = { w: 640, h: 1200 };
+        expect(fitScale(layoutBySeatStacked(graph, tall), tall)).toBeGreaterThan(fitScale(layoutBySeat(graph, tall), tall));
+    });
+
+    it("is empty for an empty graph", () => {
+        const laid = layoutBySeatStacked(buildAtlasGraph([], []), { w: 640, h: 1200 });
+        expect(laid.nodes.size).toBe(0);
+        expect(laid.width).toBe(0);
     });
 });
 
