@@ -167,11 +167,11 @@ fn one_step_graph(job: &CronJob) -> DroneGraph {
             },
             "{{act.task}}",
         ),
-        Some(Action::Spawn { leader, brief, model, account, .. }) => response(
+        Some(Action::Spawn { leader, brief, model, account, keep_worker }) => response(
             FlowNode {
                 id: "act".into(),
                 position: NodePosition { x: 0.0, y: 0.0 },
-                data: json!({ "kind": "spawn", "leader": leader, "brief": brief, "model": model, "account": account }),
+                data: json!({ "kind": "spawn", "leader": leader, "brief": brief, "model": model, "account": account, "keep_worker": keep_worker }),
                 node_type: None,
             },
             "{{act.block_id}}",

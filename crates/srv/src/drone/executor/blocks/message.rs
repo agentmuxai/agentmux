@@ -49,6 +49,9 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
 pub(crate) fn outcome(answer: &Value, to: &str, id: &str) -> Result<Value, String> {
     if answer.get("success").and_then(Value::as_bool) == Some(true) {
         let mut out = json!({ "delivered": true, "held": false, "to": to, "id": id });
+        if let Some(block_id) = answer.get("block_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            out["block_id"] = json!(block_id);
+        }
         if let Some(tier) = answer.get("tier").and_then(Value::as_str) {
             out["tier"] = json!(tier);
         }
@@ -80,7 +83,15 @@ pub(crate) fn build_request(node: &FlowNode, scope: &ExecutionScope) -> Result<(
         Some("ok") => "ok",
         _ => "none",
     };
-    let id = uuid::Uuid::new_v4().to_string();
+    // A message a job-triggered drone sends carries the job run's id as its request id, as the old message action
+    // did, so the receiver's report and the ledger row name the same run.
+    let id = scope
+        .trigger
+        .get("run_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let req = InjectionRequest {
         target_agent: to.to_string(),
         message: body,

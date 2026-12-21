@@ -360,6 +360,46 @@ async fn note_attention(
 
 /// Drain a run's events on a background task; on completion, UPDATE the
 /// placeholder row in place and close the run ledger's row.
+/// Close the job ledger row of a Drone run, preserving an old message job's turn following and an old spawn job's
+/// worker cleanup: a one-step Message drone hands completion to the receiver's turn; a Spawn step records its worker so
+/// closing the run reaps it unless it is kept.
+fn close_ledger_run(
+    ledger_run: &Option<(Arc<crate::backend::jobs::RunLedger>, String)>,
+    row: &DroneRun,
+    last_status: RunStatus,
+    one_step_message: bool,
+) {
+    let Some((ledger, ledger_id)) = ledger_run else { return };
+    // A spawn step records its worker so closing the run reaps it unless keep_worker is set.
+    if let Some(out) =
+        row.block_states.values().find_map(|b| b.output.as_ref().filter(|o| o.get("spawned").and_then(serde_json::Value::as_bool) == Some(true)))
+    {
+        if let Some(block_id) = out.get("block_id").and_then(serde_json::Value::as_str).filter(|s| !s.is_empty()) {
+            let def_id = out.get("agent_id").and_then(serde_json::Value::as_str).unwrap_or("");
+            let keep = out.get("keep").and_then(serde_json::Value::as_bool).unwrap_or(false);
+            ledger.note_worker(ledger_id, block_id, def_id, keep);
+        }
+    }
+    // A one-step Message drone hands completion to the receiver's turn, as the old message action did.
+    if last_status == RunStatus::Done && one_step_message {
+        if let Some(block_id) = row
+            .block_states
+            .values()
+            .find_map(|b| b.output.as_ref().and_then(|o| o.get("block_id")).and_then(serde_json::Value::as_str))
+            .filter(|s| !s.is_empty())
+        {
+            let target_uid = ledger.store().job_run_get(ledger_id).ok().flatten().map(|r| r.target_agent_uid).unwrap_or_default();
+            ledger.follow_message_delivery(ledger_id, &target_uid, block_id, now_ms());
+            return;
+        }
+    }
+    if last_status == RunStatus::Cancelled {
+        ledger.drone_stopped(ledger_id, &row.block_states, &row.error);
+    } else {
+        ledger.drone_finished(ledger_id, last_status == RunStatus::Done, &row.block_states, &row.error);
+    }
+}
+
 pub(crate) fn spawn_run_drain(
     state: &AppState,
     mut handle: crate::drone::executor::engine::RunHandle,
@@ -373,6 +413,18 @@ pub(crate) fn spawn_run_drain(
     let state_for_chat = state.clone();
     let run_id_for_drain = handle.run_id.clone();
     let drone_id_for_drain = drone_id;
+    let one_step_message = state
+        .id_store
+        .drone_get(&drone_id_for_drain)
+        .ok()
+        .flatten()
+        .is_some_and(|d| {
+            d.graph.nodes.len() == 2
+                && d.graph
+                    .nodes
+                    .iter()
+                    .any(|n| n.id == "act" && n.data.get("kind").and_then(serde_json::Value::as_str) == Some("message"))
+        });
     tokio::spawn(async move {
         let mut last_status;
         let mut on_row = (RunStatus::Running, String::new());
@@ -439,13 +491,7 @@ pub(crate) fn spawn_run_drain(
                 }
                 // A drone that is a member of a chat conversation says there how the run ended.
                 crate::server::chat_drones::run_ended(&state_for_chat, &drone_id_for_drain, &run_id_for_drain, last_status, &output, &error, reads_vault);
-                if let Some((ledger, ledger_id)) = &ledger_run {
-                    if last_status == RunStatus::Cancelled {
-                        ledger.drone_stopped(ledger_id, &row.block_states, &row.error);
-                    } else {
-                        ledger.drone_finished(ledger_id, last_status == RunStatus::Done, &row.block_states, &row.error);
-                    }
-                }
+                close_ledger_run(&ledger_run, &row, last_status, one_step_message);
             }
             // A run that needs attention shows it in its row, and shows it is going again when answered.
             note_attention(&mstore_for_drain, (&run_id_for_drain, &drone_id_for_drain, started_at), &ev, &handle.final_states, &mut on_row).await;

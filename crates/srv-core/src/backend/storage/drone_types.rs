@@ -565,7 +565,7 @@ pub fn one_step_graph(job: &CronJob) -> DroneGraph {
             };
             graph_with_step(act, "{{act.task}}")
         }
-        Some(Action::Spawn { leader, brief, model, account, .. }) => {
+        Some(Action::Spawn { leader, brief, model, account, keep_worker }) => {
             let act = FlowNode {
                 id: "act".into(),
                 position: NodePosition { x: 0.0, y: 0.0 },
@@ -575,6 +575,7 @@ pub fn one_step_graph(job: &CronJob) -> DroneGraph {
                     "brief": brief,
                     "model": model,
                     "account": account,
+                    "keep_worker": keep_worker,
                 }),
                 node_type: None,
             };

@@ -621,6 +621,26 @@ impl RunLedger {
         self.run_changed(run_id);
     }
 
+    /// A one-step Message drone delivered to a pane: follow the receiver's turn to finish the job's ledger row, as the
+    /// old message action did, recording the receiver so it can report the run and counting the turn's cost on it.
+    pub fn follow_message_delivery(&self, run_id: &str, target_uid: &str, block_id: &str, now: i64) {
+        self.mark_running(run_id, target_uid, block_id, now);
+        self.run_changed(run_id);
+    }
+
+    /// Note the worker a Drone run's Spawn step opened, so closing the run reaps it unless it is kept.
+    pub fn note_worker(&self, run_id: &str, block_id: &str, def_id: &str, keep: bool) {
+        if block_id.is_empty() {
+            return;
+        }
+        if let Err(e) = self.store.job_run_add_links(
+            run_id,
+            &json!({ "worker": { "block_id": block_id, "def_id": def_id, "keep": keep } }),
+        ) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't note a Drone run's worker");
+        }
+    }
+
     /// A job's `drone` action with `run_on` started a run on another machine: the job's row runs from `now` (so its timeout
     /// applies) and links to the remote run. The row is closed by whoever follows that run.
     pub fn run_on_attached(&self, run_id: &str, host: &str, remote_run: &str, now: i64) {
