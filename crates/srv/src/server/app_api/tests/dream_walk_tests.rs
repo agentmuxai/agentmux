@@ -13,6 +13,7 @@ fn route_cfg(route: &str, model: &str) -> RunnerConfig {
         kind: Kind::Route,
         harness: String::new(),
         route: route.into(),
+        connection: String::new(),
         model: model.into(),
         credential: Credential::Vault { label: None },
         caps: Caps::default(),
@@ -26,6 +27,7 @@ fn harness_cfg(harness: &str) -> RunnerConfig {
         kind: Kind::Harness,
         harness: harness.into(),
         route: String::new(),
+        connection: String::new(),
         model: "m".into(),
         credential: Credential::Own,
         caps: Caps::default(),
@@ -105,6 +107,7 @@ fn ctx(checkers: Vec<RunnerConfig>, answered_by: &str, level: Privacy) -> Ctx {
         answered: Mutex::new((!answered_by.is_empty()).then(|| Answered { maker: answered_by.to_string(), cfg: route_cfg("bedrock", "m") })),
         trusted: Arc::new(AtomicBool::new(true)),
         held: Mutex::new(Vec::new()),
+        assistant: tokio::sync::Mutex::new(None),
         extra: extra(&[]),
         dream_id: "d1".into(),
         agent_id: "agent-a".into(),
@@ -223,4 +226,47 @@ async fn what_a_failed_proposer_attempt_cost_is_kept_until_the_result_is_recorde
     assert!((got.cost_usd - 0.75).abs() < 1e-9 && got.cost_known);
     c.add_held_spend(&state);
     assert_eq!(store.dream_get("d1").unwrap().unwrap().input_tokens, 110, "added once");
+}
+
+fn assistant_cfg(connection: &str) -> RunnerConfig {
+    RunnerConfig {
+        id: "a1".into(),
+        kind: Kind::Assistant,
+        harness: String::new(),
+        route: String::new(),
+        connection: connection.into(),
+        model: "assistant".into(),
+        credential: Credential::Own,
+        caps: Caps::default(),
+        spend_down: false,
+    }
+}
+
+#[tokio::test]
+async fn an_assistant_that_is_not_a_live_connection_is_recorded_as_kept_out_and_the_pass_waits() {
+    let state = crate::server::tests::test_state();
+    let mut c = ctx(Vec::new(), "", Privacy::Limited);
+    c.proposers = vec![assistant_cfg("conn_nobody")];
+    let failed = walk(&state, &c, "prompt".into()).await.unwrap_err();
+    assert!(failed.skip, "{}", failed.reason);
+    let rows = runs(&state);
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].role.as_str(), rows[0].kind.as_str(), rows[0].outcome.as_str(), rows[0].reason.as_str()), ("proposer", "assistant", "skipped", "assistant_not_connected"));
+    assert!(c.assistant.lock().await.is_none(), "no task was made for a connection that is not there");
+}
+
+#[tokio::test]
+async fn a_conversation_history_or_global_pass_is_never_offered_to_an_assistant() {
+    let state = crate::server::tests::test_state();
+    for kind in [PassKind::History, PassKind::Global] {
+        let mut c = ctx(Vec::new(), "", Privacy::Limited);
+        c.kind = kind;
+        c.proposers = vec![assistant_cfg("conn_x")];
+        let failed = walk(&state, &c, "prompt".into()).await.unwrap_err();
+        assert!(failed.skip);
+        assert_eq!(failed.reason, reason::PRIVACY_REFUSED, "the floor for a pass that is not one agent's own notes keeps it out");
+        // And if the rules were ever bypassed, the call itself refuses.
+        let direct = assistant_call(&state, &c, &c.proposers[0], "prompt".into()).await.unwrap_err();
+        assert_eq!(direct.reason, "assistant_personal_notes_only");
+    }
 }

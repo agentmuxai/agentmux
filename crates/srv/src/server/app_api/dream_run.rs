@@ -530,6 +530,7 @@ where
     // The result is recorded now: add what earlier failed proposer attempts cost, whether the pass ended well or not.
     if let Some(w) = &walked_trust {
         w.add_held_spend(state);
+        w.finish_assistant(state);
     }
     let end = ended?;
     if has_checker {

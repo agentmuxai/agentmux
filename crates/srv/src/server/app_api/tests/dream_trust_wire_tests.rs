@@ -15,7 +15,7 @@ fn store() -> (tempfile::TempDir, Store) {
 }
 
 fn route(route: &str, model: &str) -> RunnerConfig {
-    RunnerConfig { id: "r".into(), kind: Kind::Route, harness: String::new(), route: route.into(), model: model.into(), credential: Credential::Vault { label: None }, caps: Caps::default(), spend_down: false }
+    RunnerConfig { id: "r".into(), kind: Kind::Route, harness: String::new(), route: route.into(), connection: String::new(), model: model.into(), credential: Credential::Vault { label: None }, caps: Caps::default(), spend_down: false }
 }
 
 fn key(kind: &'static str, runner: &str, model: &str) -> Key {

@@ -26,6 +26,7 @@ pub(crate) fn key_of(cfg: &RunnerConfig) -> Key {
     match cfg.kind {
         Kind::Harness => ("harness", cfg.harness.clone(), cfg.model.trim().to_string()),
         Kind::Route => ("route", cfg.route.clone(), cfg.model.trim().to_string()),
+        Kind::Assistant => ("assistant", cfg.connection.clone(), cfg.model.trim().to_string()),
     }
 }
 
@@ -99,7 +100,8 @@ pub(crate) fn event_of(store: &Store, dream_id: &str) -> Option<Event> {
 pub(crate) fn record_pass(state: &super::AppState, ctx: &Ctx, now_ms: i64) {
     let (Some(cfg), Some(event)) = (ctx.answered_config(), event_of(&state.id_store, &ctx.dream_id())) else { return };
     let key = key_of(&cfg);
-    // A route model needs no runner test; a harness runner's test is not kept yet, so a harness model is not trusted by passes alone.
+    // A route model needs no runner test; a harness runner's test is not kept yet, so a harness model is not trusted by passes alone,
+    // and an assistant never earns autonomy from passes: what it is shown goes to a vendor, so the person reviews what it proposes.
     let test_ok = cfg.kind == Kind::Route;
     let start = shipped((key.0, key.1.as_str(), key.2.as_str()));
     let changed = state.id_store.dream_trust_update((key.0, key.1.as_str(), key.2.as_str()), start, now_ms, |t| t.apply(event, test_ok, &Bar::default()));

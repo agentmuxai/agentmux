@@ -15,6 +15,7 @@
 
 mod dream_ask;
 mod dream_exchange;
+pub(crate) mod dream_pass;
 mod dreams;
 mod entry;
 mod gate;
