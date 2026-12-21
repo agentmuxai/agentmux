@@ -176,7 +176,7 @@ describe("the trigger form", () => {
 
         const expectForm = fresh("expect");
         expect(triggerFromForm(expectForm, null, "D").errors).toEqual([
-            "Expect: name the job it watches.",
+            "Expect: name the trigger it watches.",
             "Expect: within_minutes, a whole number of minutes from 1 to 43200.",
         ]);
         expectForm.filterJob = "nightly";
@@ -195,7 +195,7 @@ describe("the trigger form", () => {
         };
 
         const jobs = pollForm("jobs");
-        expect(triggerFromForm(jobs, null, "D").errors).toEqual(["Poll of jobs: name the job whose runs it watches."]);
+        expect(triggerFromForm(jobs, null, "D").errors).toEqual(["Poll of triggers: name the trigger whose runs it watches."]);
         jobs.filterJob = "nightly";
         expect(triggerFromForm(jobs, null, "D").trigger.filter).toEqual({ query: "jobs", every_minutes: 30, job: "nightly" });
 

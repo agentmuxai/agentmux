@@ -105,7 +105,7 @@ describe("the pane's opening view", () => {
         const { container } = render(() => <DroneView model={model!} />);
         expect(container.querySelector('[data-testid="drone-landing"]')).toBeTruthy();
         expect(container.querySelector(".drone-bar")).toBeNull();
-        await waitFor(() => expect(container.querySelector('[data-testid="drone-landing-empty"]')?.textContent).toContain("A drone is a saved job"));
+        await waitFor(() => expect(container.querySelector('[data-testid="drone-landing-empty"]')?.textContent).toContain("A drone is a saved set of steps"));
         expect(text(container)).toContain("My drones");
         expect(text(container)).toContain("Templates");
     });

@@ -83,6 +83,8 @@ import type { AttachmentsInfoResult } from "@/types/rpc/AttachmentsInfoResult";
 import type { AttachmentsIngestResult } from "@/types/rpc/AttachmentsIngestResult";
 import type { AuditQueryReq } from "@/types/rpc/AuditQueryReq";
 import type { AuditQueryResult } from "@/types/rpc/AuditQueryResult";
+import type { AwayOfferResult } from "@/types/rpc/AwayOfferResult";
+import type { AwayPairingsResult } from "@/types/rpc/AwayPairingsResult";
 import type { BackgroundTaskView } from "@/types/rpc/BackgroundTaskView";
 import type { BlockRevealParams } from "@/types/rpc/BlockRevealParams";
 import type { BlockRevealResult } from "@/types/rpc/BlockRevealResult";
@@ -163,6 +165,7 @@ import type { CommandAttachmentsCancelData } from "@/types/rpc/CommandAttachment
 import type { CommandAttachmentsCopyToWorkdirData } from "@/types/rpc/CommandAttachmentsCopyToWorkdirData";
 import type { CommandAttachmentsInfoData } from "@/types/rpc/CommandAttachmentsInfoData";
 import type { CommandAttachmentsIngestData } from "@/types/rpc/CommandAttachmentsIngestData";
+import type { CommandAwayRevokeData } from "@/types/rpc/CommandAwayRevokeData";
 import type { CommandBackgroundTaskCompletionData } from "@/types/rpc/CommandBackgroundTaskCompletionData";
 import type { CommandBackgroundTaskPidData } from "@/types/rpc/CommandBackgroundTaskPidData";
 import type { CommandBlockInputData } from "@/types/rpc/CommandBlockInputData";
@@ -852,6 +855,18 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<AccountOAuthStartResult> {
     return client.rpcCall("account.oauth.start", data, opts);
+  },
+  // command "away.offer"
+  AwayOfferCommand(client: RpcClient, opts?: RpcOpts): Promise<AwayOfferResult> {
+    return client.rpcCall("away.offer", {}, opts);
+  },
+  // command "away.pairings"
+  AwayPairingsCommand(client: RpcClient, opts?: RpcOpts): Promise<AwayPairingsResult> {
+    return client.rpcCall("away.pairings", {}, opts);
+  },
+  // command "away.revoke"
+  AwayRevokeCommand(client: RpcClient, data: CommandAwayRevokeData, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("away.revoke", data, opts);
   },
   // command "clearcontainercaches"
   ClearContainerCachesCommand(
