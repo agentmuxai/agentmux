@@ -62,14 +62,14 @@ describe("AgentMux Away in the host popover", () => {
         expect(rpc.AwayOfferCommand).toHaveBeenCalledTimes(1);
     });
 
-    it("drops the code when its time is up", async () => {
+    it("counts down the code's time, and drops it when the time is up", async () => {
         vi.useFakeTimers({ shouldAdvanceTime: true });
         try {
             rpc.AwayOfferCommand.mockImplementationOnce(async () => ({ code: "WXYZ-2345", expires_at: Date.now() + 1000 }));
             setSettings({ "away:allow": true });
             render(() => <AwayRows />);
             fireEvent.click(await screen.findByTestId("away-pair"));
-            expect(await screen.findByTestId("away-code")).toBeInTheDocument();
+            expect(await screen.findByTestId("away-code")).toHaveTextContent("Time left: 0:01");
             await vi.advanceTimersByTimeAsync(1500);
             await waitFor(() => expect(screen.queryByTestId("away-code")).not.toBeInTheDocument());
         } finally {

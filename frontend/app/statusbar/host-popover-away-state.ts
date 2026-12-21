@@ -21,6 +21,12 @@ export const WATCH_MS = 4000;
 /** A pairing code on screen: what to type, and the unix ms its time is up. */
 export type AwayCode = { code: string; expiresAt: number };
 
+/** Minutes and seconds left, as `1:42`. */
+export function countdownText(ms: number): string {
+    const total = Math.max(0, Math.ceil(ms / 1000));
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
 /** The words of a refusal, without srv's class prefix (`FORBIDDEN: …`). */
 export function refusalText(e: unknown): string {
     const text = e instanceof Error ? e.message : String(e);
@@ -43,13 +49,17 @@ export function createAwayPanel(now: () => number = Date.now) {
     const [pairings, setPairings] = createSignal<AwayPairingInfo[]>([]);
     const [error, setError] = createSignal<string | null>(null);
     const [busy, setBusy] = createSignal(false);
+    // Milliseconds left on the code on screen; ticks each second.
+    const [left, setLeft] = createSignal(0);
+    let tick: ReturnType<typeof setInterval> | undefined;
     let expiry: ReturnType<typeof setTimeout> | undefined;
     let watch: ReturnType<typeof setInterval> | undefined;
 
     const stopTimers = () => {
         if (expiry !== undefined) clearTimeout(expiry);
         if (watch !== undefined) clearInterval(watch);
-        expiry = watch = undefined;
+        if (tick !== undefined) clearInterval(tick);
+        expiry = watch = tick = undefined;
     };
     onCleanup(stopTimers);
 
@@ -78,6 +88,8 @@ export function createAwayPanel(now: () => number = Date.now) {
             const out = await RpcApi.AwayOfferCommand(TabRpcClient);
             stopTimers();
             setCode({ code: out.code, expiresAt: out.expires_at });
+            setLeft(Math.max(0, out.expires_at - now()));
+            tick = setInterval(() => setLeft(Math.max(0, out.expires_at - now())), 1000);
             expiry = setTimeout(() => {
                 clearCode();
                 void refresh();
@@ -108,7 +120,7 @@ export function createAwayPanel(now: () => number = Date.now) {
         setError(null);
     };
 
-    return { code, pairings, error, busy, refresh, pair, disconnect, reset, setError };
+    return { code, left, pairings, error, busy, refresh, pair, disconnect, reset, setError };
 }
 
 /** What `createAwayPanel` returns. */

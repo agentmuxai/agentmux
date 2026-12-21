@@ -1979,7 +1979,7 @@
     "statusBar.hostPanel.awayTip": "Lets a browser signed in to the same AgentMux Cloud account see this computer's agents. Nothing is offered until you pair one here.",
     "statusBar.hostPanel.awayPair": "Pair a browser",
     "statusBar.hostPanel.awayCodeHelp": "Type this code in AgentMux Cloud",
-    "statusBar.hostPanel.awayCodeNote": "It works once, for two minutes",
+    "statusBar.hostPanel.awayCodeNote": "It works once. Time left: {{left}}",
     "statusBar.hostPanel.awayPaired": "Paired browsers",
     "statusBar.hostPanel.awayPairedAt": "Paired {{when}}",
     "statusBar.hostPanel.awayDisconnect": "Disconnect",

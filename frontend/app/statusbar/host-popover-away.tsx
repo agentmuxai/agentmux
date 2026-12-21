@@ -11,7 +11,7 @@ import { settingsAtom } from "@/store/global";
 import { Button, Switch } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
-import { AWAY_SETTING, createAwayPanel, setAwayAllowed } from "./host-popover-away-state";
+import { AWAY_SETTING, countdownText, createAwayPanel, setAwayAllowed } from "./host-popover-away-state";
 
 /** Whether the person turned AgentMux Away on. Absent means off. */
 const awayAllowed = (): boolean => settingsAtom()?.[AWAY_SETTING] === true;
@@ -72,7 +72,7 @@ export function AwayRows(): JSX.Element {
                                 {shown().code}
                             </span>
                             <span class="status-bar-popover-label" style={{ "font-size": "0.85em" }}>
-                                {t("statusBar.hostPanel.awayCodeNote")}
+                                {t("statusBar.hostPanel.awayCodeNote", { left: countdownText(away.left()) })}
                             </span>
                         </div>
                     )}
