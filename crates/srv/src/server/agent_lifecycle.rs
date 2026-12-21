@@ -8,7 +8,8 @@
 //!
 //! - **Idle stop (D5).** An agent with no view (its block is parked) that has been idle for the window
 //!   (`agents:idle_stop_minutes`, default 60, 0 = never; `agent:idle_stop_minutes` on its block
-//!   overrides it) is stopped by a sweep once a minute. It stays addressable: a message starts it and
+//!   overrides it; the agent definition's `idle_timeout_minutes` comes first: -1 never, a number its own
+//!   minutes, 0 the host's) is stopped by a sweep once a minute. It stays addressable: a message starts it and
 //!   resumes its session (`jekt_start`). Never stopped: an agent in a turn, one waiting on the user, one
 //!   that holds a claimed Kanban task or has a held message, or one that holds the build slot.
 //! - **Cap (D6).** A start (`agent_attach::start_agent`: `agent.start`, a message, a Job) is admitted
@@ -113,9 +114,31 @@ pub(crate) fn idle_override_of(block: &obj::Block) -> Option<Option<u64>> {
     block.meta.get(META_IDLE_STOP_MINUTES).and_then(|v| v.as_f64()).map(|m| (m > 0.0).then(|| (m * 60_000.0) as u64))
 }
 
+/// The window a definition's `idle_timeout_minutes` sets: `-1` never stops the agent, a positive number is its own
+/// minutes, and `0` (every definition's default) leaves it to the block's setting and the host's.
+pub(crate) fn definition_idle_override(minutes: i64) -> Option<Option<u64>> {
+    match minutes {
+        m if m < 0 => Some(None),
+        0 => None,
+        m => Some(Some(m as u64 * 60_000)),
+    }
+}
+
+/// The agent's own idle window, from its definition and else its block: `Some(None)` never stop it, `Some(Some(ms))` its
+/// own window, `None` the host's.
+fn own_idle_override(state: &AppState, uid: &str, block: &obj::Block) -> Option<Option<u64>> {
+    let from_definition = state.mstore.agent_def_get(uid).ok().flatten().and_then(|d| definition_idle_override(d.idle_timeout_minutes));
+    from_definition.or_else(|| idle_override_of(block))
+}
+
 /// The idle window that applies to `block`: its own, else the default (`None`: no window).
 pub(crate) fn idle_window_of(state: &AppState, block: &obj::Block) -> Option<u64> {
-    idle_override_of(block).unwrap_or(policy(state).idle_stop_ms)
+    let uid = crate::sagas::park_agents::agent_of_block(state, &block.oid, block).map(|a| a.id);
+    let own = match uid {
+        Some(uid) => own_idle_override(state, &uid, block),
+        None => idle_override_of(block),
+    };
+    own.unwrap_or(policy(state).idle_stop_ms)
 }
 
 /// The agent processes running now, one per agent block that has a live controller.
@@ -135,7 +158,7 @@ pub(crate) fn live_agents(state: &AppState) -> Vec<Live> {
             let agent = crate::sagas::park_agents::agent_of_block(state, &block.oid, &block)?;
             let slug = mstore.agent_def_get(&agent.id).ok().flatten().map(|d| d.slug).filter(|s| !s.is_empty());
             let status = agent_status_of_block(mstore, &block.oid);
-            let idle_override = idle_override_of(&block);
+            let idle_override = own_idle_override(state, &agent.id, &block);
             Some(Live {
                 block_id: block.oid.clone(),
                 agent_id: slug.unwrap_or_else(|| agent.id.clone()),
