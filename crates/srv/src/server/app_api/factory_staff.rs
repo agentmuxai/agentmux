@@ -127,7 +127,7 @@ fn prepare(state: &AppState, actor: &Actor, req: &StaffRequest) -> Result<Prepar
 /// `field`; an agent with none is made a specialist under the caller.
 fn input_for(base: Option<&AgentSeat>, id: &str, seat: &str, field: &str, caller_uid: &str) -> SeatInput {
     let lead = match base {
-        Some(b) => b.lead.clone(),
+        Some(b) => crate::backend::agent_seat::primary_lead(b).map(str::to_string),
         None => Some(caller_uid.to_string()).filter(|c| c != id),
     };
     let mut input = SeatInput {
