@@ -33,7 +33,7 @@ export const AGENTS = [
         slug: "marlowe",
         name: "Marlowe",
         blockId: "demo-agent-marlowe",
-        color: "#7c9ee8",
+        color: "#7c9ee8", // colour: fixed
         provider: "claude",
         state: "working",
         line: "Planning the Pocket Orchard beta checklist",
@@ -42,7 +42,7 @@ export const AGENTS = [
         slug: "juniper",
         name: "Juniper",
         blockId: "demo-agent-juniper",
-        color: "#d89161",
+        color: "#d89161", // colour: fixed
         provider: "claude",
         state: "working",
         line: "Sketching the seed packet illustrations",
@@ -51,7 +51,7 @@ export const AGENTS = [
         slug: "tobin",
         name: "Tobin",
         blockId: "demo-agent-tobin",
-        color: "#67b58c",
+        color: "#67b58c", // colour: fixed
         provider: "codex",
         state: "working",
         line: "Wiring the planting calendar reminders",
@@ -60,7 +60,7 @@ export const AGENTS = [
         slug: "saffron",
         name: "Saffron",
         blockId: "demo-agent-saffron",
-        color: "#c68bd4",
+        color: "#c68bd4", // colour: fixed
         provider: "claude",
         state: "idle",
         line: "Reviewing the garden sharing pull request",
@@ -69,7 +69,7 @@ export const AGENTS = [
         slug: "oleander",
         name: "Oleander",
         blockId: "demo-agent-oleander",
-        color: "#d6c168",
+        color: "#d6c168", // colour: fixed
         provider: "gemini",
         state: "working",
         line: "Testing the frost alert wording",
@@ -204,10 +204,8 @@ function kanbanAgent(slug: string, state: string): Obj {
 }
 
 /** The seeded Pocket Orchard Kanban: eight cards across the default columns, one waiting on the person. */
-export function seedKanban(now = Date.now()): Obj {
-    const agents = AGENTS.map((a) => kanbanAgent(a.slug, a.state));
-    const agentOf = (slug: string) => agents.find((a) => a.name === slug)!;
-    const baseCard = (num: number, repo: string): Obj => ({
+function kanbanCardBase(now: number, num: number, repo: string): Obj {
+    return {
         num,
         board_id: DEMO.board,
         board: DEMO.boardSlug,
@@ -225,54 +223,62 @@ export function seedKanban(now = Date.now()): Obj {
         request_text: "",
         filed_by: "operator",
         updated_at: now - num * 60_000,
-    });
-    const task = (
-        id: string,
-        num: number,
-        title: string,
-        kind: string,
-        state: string,
-        target: string | null,
-        claimed: string | null,
-        card: Obj = {},
-        extra: Obj = {}
-    ): Obj => {
-        const targetAgent = target ? agentOf(target) : null;
-        const holder = claimed ? agentOf(claimed) : null;
-        return {
-            id,
-            v: `v${num}`,
-            title,
-            payload: `Work for the Pocket Orchard beta: ${title}`,
-            kind,
-            target_agent: targetAgent?.name ?? "",
-            target_agent_uid: (targetAgent?.uid as string) ?? "",
-            target_agent_name: (targetAgent?.display as string) ?? "",
-            priority: 0,
-            state,
-            claimed_by: holder?.name ?? "",
-            claimed_by_uid: (holder?.uid as string) ?? "",
-            claimed_by_name: (holder?.display as string) ?? null,
-            claim_expires: null,
-            attempts: state === "open" ? 0 : 1,
-            max_attempts: 3,
-            created_by: "operator",
-            created_at: now - (40 - num) * 60_000,
-            updated_at: now - num * 60_000,
-            result: state === "done" ? "Merged and checked on the demo board." : "",
-            card: {
-                ...baseCard(num, "pocket-orchard/app"),
-                ...(claimed ? { branch: `team/card-${num}` } : {}),
-                ...card,
-                updated_at: now - num * 60_000,
-            },
-            holder,
-            holder_unavailable: null,
-            accepted_by: null,
-            ...extra,
-        };
     };
-    const tasks = [
+}
+
+function kanbanTask(
+    now: number,
+    agentOf: (slug: string) => Obj,
+    id: string,
+    num: number,
+    title: string,
+    kind: string,
+    state: string,
+    target: string | null,
+    claimed: string | null,
+    card: Obj = {},
+    extra: Obj = {}
+): Obj {
+    const targetAgent = target ? agentOf(target) : null;
+    const holder = claimed ? agentOf(claimed) : null;
+    return {
+        id,
+        v: `v${num}`,
+        title,
+        payload: `Work for the Pocket Orchard beta: ${title}`,
+        kind,
+        target_agent: targetAgent?.name ?? "",
+        target_agent_uid: (targetAgent?.uid as string) ?? "",
+        target_agent_name: (targetAgent?.display as string) ?? "",
+        priority: 0,
+        state,
+        claimed_by: holder?.name ?? "",
+        claimed_by_uid: (holder?.uid as string) ?? "",
+        claimed_by_name: (holder?.display as string) ?? null,
+        claim_expires: null,
+        attempts: state === "open" ? 0 : 1,
+        max_attempts: 3,
+        created_by: "operator",
+        created_at: now - (40 - num) * 60_000,
+        updated_at: now - num * 60_000,
+        result: state === "done" ? "Merged and checked on the demo board." : "",
+        card: {
+            ...kanbanCardBase(now, num, "pocket-orchard/app"),
+            ...(claimed ? { branch: `team/card-${num}` } : {}),
+            ...card,
+            updated_at: now - num * 60_000,
+        },
+        holder,
+        holder_unavailable: null,
+        accepted_by: null,
+        ...extra,
+    };
+}
+
+function seedTaskListEarly(now: number, agentOf: (slug: string) => Obj): Obj[] {
+    const task = (id: string, num: number, title: string, kind: string, state: string, target: string | null, claimed: string | null, card: Obj = {}, extra: Obj = {}): Obj =>
+        kanbanTask(now, agentOf, id, num, title, kind, state, target, claimed, card, extra);
+    return [
         task("demo-task-1", 1, "Spec: Pocket Orchard planting calendar", "spec", "open", "marlowe", null, { requested_by_kind: "operator", request_text: "Plan the first beta slice." }),
         task("demo-task-2", 2, "Build: Seed catalog import", "build", "open", "tobin", null),
         task("demo-task-3", 3, "Research: Drought-tolerant herbs", "research", "claimed", "saffron", "saffron", {
@@ -299,6 +305,13 @@ export function seedKanban(now = Date.now()): Obj {
                 },
             ],
         }),
+    ];
+}
+
+function seedTaskListLate(now: number, agentOf: (slug: string) => Obj): Obj[] {
+    const task = (id: string, num: number, title: string, kind: string, state: string, target: string | null, claimed: string | null, card: Obj = {}, extra: Obj = {}): Obj =>
+        kanbanTask(now, agentOf, id, num, title, kind, state, target, claimed, card, extra);
+    return [
         task(
             "demo-task-5",
             5,
@@ -378,6 +391,12 @@ export function seedKanban(now = Date.now()): Obj {
             ],
         }),
     ];
+}
+
+export function seedKanban(now = Date.now()): Obj {
+    const agents = AGENTS.map((a) => kanbanAgent(a.slug, a.state));
+    const agentOf = (slug: string) => agents.find((a) => a.name === slug)!;
+    const tasks = [...seedTaskListEarly(now, agentOf), ...seedTaskListLate(now, agentOf)];
     const boardInfo = {
         id: DEMO.board,
         slug: DEMO.boardSlug,

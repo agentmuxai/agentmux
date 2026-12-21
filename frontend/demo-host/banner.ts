@@ -41,8 +41,8 @@ export function installDemoBanner(doc: Document = document): () => void {
         bar.style.bottom = "8px";
         bar.style.padding = "5px 14px";
         bar.style.borderRadius = "999px";
-        bar.style.background = "#f5b942";
-        bar.style.color = "#1b1b1b";
+        bar.style.background = "#f5b942"; // colour: fixed
+        bar.style.color = "#1b1b1b"; // colour: fixed
         bar.style.boxShadow = "0 2px 10px rgba(0, 0, 0, 0.35)";
         (doc.body ?? doc.documentElement).appendChild(bar);
     };
@@ -69,8 +69,8 @@ export function showDemoNotice(text: string, doc: Document = document, holdMs = 
         node.style.bottom = "52px";
         node.style.padding = "6px 12px";
         node.style.borderRadius = "6px";
-        node.style.background = "#20242c";
-        node.style.color = "#f7f7f7";
+        node.style.background = "#20242c"; // colour: fixed
+        node.style.color = "#f7f7f7"; // colour: fixed
         node.style.border = "1px solid rgba(255, 255, 255, 0.22)";
         node.style.boxShadow = "0 2px 10px rgba(0, 0, 0, 0.35)";
         (doc.body ?? doc.documentElement).appendChild(node);
