@@ -102,6 +102,27 @@ describe("canvas framing on a resize", () => {
         dispose();
     });
 
+    it("reframes when a glide settles with tiles past an edge (no node anchored)", async () => {
+        const { view, resize, setDerived, setAnimated, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        const before = view();
+        resize(580);
+        await Promise.resolve();
+        // A re-flow lands lower than the view holds, and glides: while gliding the drawn tiles
+        // are still the old layout (inside), so nothing reframes yet.
+        const lowered = Object.fromEntries(Object.entries(POSITIONS).map(([id, p]) => [id, { x: p.x, y: p.y + 400 }]));
+        setAnimated(POSITIONS);
+        setDerived(lowered);
+        await Promise.resolve();
+        expect(view()).toEqual(before);
+        // Settled: the derived layout is drawn and reaches past the bottom edge — frame it.
+        setAnimated(null);
+        await Promise.resolve();
+        const box = { minX: 12, minY: 412, maxX: 320, maxY: 968 };
+        expect(boxOutsideView(box, view(), { w: 580, h: 900 })).toBe(false);
+        dispose();
+    });
+
     it("tracks the anchor node on screen frame by frame while the re-flow glides", async () => {
         const { view, resize, setDerived, setAnimated, setSelected, dispose } = mount({ w: 520, h: 900 });
         await Promise.resolve();

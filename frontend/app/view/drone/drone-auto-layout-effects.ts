@@ -227,6 +227,17 @@ export const setupAutoLayoutEffects = (s: CanvasFitState): void => {
     createEffect(() => askForLayout(s, w));
     createEffect(() => landDerivedLayout(s, w));
     createEffect(() => trackAnchorGlide(s, w));
+    // A glide settles: the landing check ran against the old layout's drawn tiles, so a re-flow
+    // that lands tiles past an edge (a narrower pane's taller layout) is framed only now, once
+    // the drawn positions are the derived ones. Snaps pass through here too, harmlessly: the
+    // landing check already fitted, and fitting again to the same view changes nothing.
+    createEffect(() => {
+        if (s.m.animatedPositionsAtom()) return;
+        untrack(() => {
+            if (s.m.layoutModeAtom() !== "auto" || !s.m.derivedPositionsAtom()) return;
+            if (layoutOutsideView(s)) fitView(s);
+        });
+    });
     // A pane narrowed (or zoomed) so the tiles now reach past an edge, with the column count unchanged: no new layout
     // lands, so the landing effect above never runs. Frame the same layout again. A canvas that still holds the tiles keeps the
     // person's pan and zoom. Fit-view moves the view only, never the canvas's size, so this cannot loop.
