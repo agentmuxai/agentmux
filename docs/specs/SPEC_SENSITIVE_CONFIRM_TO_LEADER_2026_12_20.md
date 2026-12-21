@@ -16,17 +16,12 @@ That is right for the few things only the person may decide, and wasteful for th
 ## 3. What changes
 
 1. **The first reader is the receiving agent's lead.** The lead is the lead of the receiving agent's seat (`Agents` seat data); an agent with no seat, or a seat with no lead, falls to AgentY.
-   The two top leaders (AgentY and AgentX), whose lead is the person, read each other's: the lead of AgentY's messages is AgentX and the lead of AgentX's is AgentY. The person sees a message only after a Raise, a leader's own messages included. (The operator's direction of 12-21.)
 2. **The lead can Dismiss, Confirm, or Raise.**
    - *Dismiss*: the message is not acted on. The receiving agent is told so.
    - *Confirm*: the lead has checked the sender against a record srv holds (section 4) and the action is one the lead may release (section 5). The receiving agent may act.
    - *Raise*: the lead passes it to the person, who sees the card as today.
 3. **The confirm is recorded as the lead's**, with its id and time, never as the person's, and shown in the receiving pane's history.
 4. **The receiving agent's own pane** shows "waiting for your leader (name)" instead of the person's card, and the person's card appears only after a Raise. The agent's wait registration (tone, badge, notification) follows the card: it starts at the Raise, not at the arrival.
-
-## 3A. A known duplicate makes no card
-
-A copy of a message id that was already delivered here, arriving later with no signature that holds, is dropped silently and answered as delivered: it is not injected, it is not recorded as waiting, and it never reaches the lead or the person. This is the one-delivery memory of network messages (25 hours, kept across a restart); it applies to every receiver. (The operator's direction of 12-21.)
 
 ## 4. The record a lead confirms from
 
