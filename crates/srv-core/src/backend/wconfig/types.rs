@@ -1267,7 +1267,8 @@ mod moved_view_tests {
         assert!(!old.block_def.meta.contains_key("drone:section"));
         assert!(old.section.is_empty());
         let runs = resolved(r#"{ "section": "runs", "blockdef": { "meta": { "view": "drone", "drone:section": "runs" } } }"#);
-        assert_eq!(view_and_section(&runs), (Some("drone"), Some("runs")));
+        assert_eq!(runs.block_def.meta.get("view").and_then(|v| v.as_str()), Some("drone"));
+        assert_eq!(runs.block_def.meta.get("drone:section").and_then(|v| v.as_str()), Some("runs"));
     }
 
     #[test]

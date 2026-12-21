@@ -597,6 +597,7 @@ fn view_from_block(store: &Store, meta: &MetaMapType, ctx: &ExportContext, warni
         "connectors" | "memory" | "drone" | "settings" | "vault" => {
             let own = meta_str(meta, &format!("{view_type}:section"));
             if let Some(section) = own {
+                let section = if view_type == "drone" && section == "jobs" { "drones" } else { section };
                 config.insert("section".into(), Value::String(section.to_string()));
             }
         }
