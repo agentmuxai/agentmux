@@ -655,8 +655,8 @@ fn the_install_a_message_came_from_is_kept_for_its_receipt_and_never_set_by_a_bo
     assert_eq!(serde_json::from_value::<InjectionRequest>(body).unwrap().route_install, None);
 }
 
-#[test]
-fn an_install_is_found_by_what_its_peer_announces_and_only_with_an_address_and_a_key() {
+#[tokio::test]
+async fn an_install_is_found_by_what_its_peer_announces_and_only_with_an_address_and_a_key() {
     let state = test_state();
     let mut keyless = announced_install("192.0.2.9", "install-keyless");
     keyless.auth_key = String::new();
