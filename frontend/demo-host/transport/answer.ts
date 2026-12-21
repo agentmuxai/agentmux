@@ -174,6 +174,10 @@ export function answerRpc(
         }
         return { data: null, answer: "empty" };
     }
+    if (command === "layout.applyIntent" && store && data && typeof data === "object") {
+        const result = answerLayoutIntent(data as Obj, store);
+        return { data: result, answer: "copy" };
+    }
     if (command === "kanban.act" && store && data && typeof data === "object") {
         const req = data as { action?: string; id?: string; agent?: string; text?: string };
         if (req.action === "move" && req.id === "demo-task-2" && req.agent === "web-frontend") {
@@ -207,6 +211,151 @@ export function answerRpc(
         return { data: emptyRead(command), answer: "empty" };
     }
     return { data: null, answer: "empty" };
+}
+
+function treeChildren(node: Obj): Obj[] {
+    return Array.isArray(node.children) ? (node.children as Obj[]) : [];
+}
+
+function removeFromTree(node: Obj, nodeId: string): boolean {
+    const children = treeChildren(node);
+    const at = children.findIndex((child) => child.id === nodeId);
+    if (at >= 0) {
+        children.splice(at, 1);
+        node.children = children;
+        return true;
+    }
+    for (const child of children) {
+        if (removeFromTree(child, nodeId)) return true;
+    }
+    return false;
+}
+
+function findInTree(node: Obj, nodeId: string): { parent?: Obj; node?: Obj; index?: number } {
+    if (node.id === nodeId) return { node };
+    const children = treeChildren(node);
+    for (let i = 0; i < children.length; i++) {
+        if (children[i].id === nodeId) return { parent: node, node: children[i], index: i };
+        const found = findInTree(children[i], nodeId);
+        if (found.node) return found;
+    }
+    return {};
+}
+
+function replaceInTree(node: Obj, nodeId: string, next: Obj): boolean {
+    if (node.id === nodeId) return false;
+    const children = treeChildren(node);
+    const at = children.findIndex((child) => child.id === nodeId);
+    if (at >= 0) {
+        children.splice(at, 1, next);
+        node.children = children;
+        return true;
+    }
+    for (const child of children) {
+        if (replaceInTree(child, nodeId, next)) return true;
+    }
+    return false;
+}
+
+function insertIntoTree(root: Obj, parentId: string | undefined, index: number | undefined, node: Obj): boolean {
+    const parent = parentId ? findInTree(root, parentId).node : root;
+    if (!parent) return false;
+    if (!Array.isArray(parent.children)) parent.children = [];
+    const children = parent.children as Obj[];
+    const at = typeof index === "number" && index >= 0 && index <= children.length ? index : children.length;
+    children.splice(at, 0, node);
+    return true;
+}
+
+/** The in-memory layout reducer for the demo's closed interactions (open, close, split, move). */
+function answerLayoutIntent(data: Obj, store: DemoStore): { applied: boolean; version: number; error?: string } {
+    const layout = store.get(`layout:${DEMO.layout}`);
+    if (!layout) return { applied: false, version: 0, error: "layout not found" };
+    const intent = (data.intent ?? {}) as Obj;
+    const type = String(intent.type ?? "");
+    let root = (layout.rootnode as Obj | undefined) ?? { id: "demo-root", flexDirection: "row", size: 1, children: [] };
+    const newRoot = (node: unknown): Obj => {
+        const n = node as Obj;
+        if (!root.children || treeChildren(root).length === 0) root = n;
+        else insertIntoTree(root, undefined, undefined, n);
+        return root;
+    };
+    if (type === "insert" || type === "insertatindex" || type === "movetoedge") {
+        const node = intent.node as Obj | undefined;
+        if (!node) return { applied: false, version: layout.version as number, error: "missing node" };
+        if (type === "insertatindex" && Array.isArray(intent.indexArr)) {
+            const path = intent.indexArr as number[];
+            let parent: Obj | undefined = root;
+            for (const idx of path.slice(0, -1)) parent = treeChildren(parent!)[idx];
+            if (parent) {
+                if (!Array.isArray(parent.children)) parent.children = [];
+                const at = Number(path[path.length - 1] ?? 0);
+                (parent.children as Obj[]).splice(Number.isFinite(at) ? at : 0, 0, node);
+            } else {
+                root = newRoot(node);
+            }
+        } else if (type === "insert" && !root.children && root.id === node.id) {
+            // already the root
+        } else if (type === "insert") {
+            root = newRoot(node);
+        } else {
+            if (!insertIntoTree(root, undefined, undefined, node)) root = newRoot(node);
+        }
+    } else if (type === "delete") {
+        const nodeId = String(intent.nodeId ?? "");
+        if (nodeId === root.id) root = { ...root, children: [] };
+        else removeFromTree(root, nodeId);
+    } else if (type === "replace") {
+        const targetId = String(intent.targetNodeId ?? "");
+        const next = intent.newNode as Obj | undefined;
+        if (next) {
+            if (root.id === targetId) root = next;
+            else replaceInTree(root, targetId, next);
+        }
+    } else if (type === "splithorizontal" || type === "splitvertical") {
+        const targetId = String(intent.targetNodeId ?? "");
+        const added = intent.newNode as Obj | undefined;
+        const target = findInTree(root, targetId).node;
+        if (target && added) {
+            const branch: Obj = {
+                id: `demo-branch-${String(data.action_id ?? Date.now())}`,
+                flexDirection: type === "splithorizontal" ? "row" : "column",
+                size: 1,
+                children: intent.position === "before" ? [added, target] : [target, added],
+            };
+            if (root.id === targetId) root = branch;
+            else replaceInTree(root, targetId, branch);
+        }
+    } else if (type === "move") {
+        const nodeId = String(intent.nodeId ?? "");
+        const found = findInTree(root, nodeId);
+        if (found.node) {
+            const node = found.node;
+            removeFromTree(root, nodeId);
+            if (!insertIntoTree(root, intent.parentId ? String(intent.parentId) : undefined, typeof intent.index === "number" ? intent.index : undefined, node)) {
+                insertIntoTree(root, undefined, undefined, node);
+            }
+        }
+    } else if (type === "swap") {
+        const a = findInTree(root, String(intent.node1Id ?? ""));
+        const b = findInTree(root, String(intent.node2Id ?? ""));
+        if (a.node && b.node && a.parent && b.parent && a.index != null && b.index != null) {
+            const aChildren = treeChildren(a.parent);
+            const bChildren = treeChildren(b.parent);
+            [aChildren[a.index], bChildren[b.index]] = [bChildren[b.index], aChildren[a.index]];
+        }
+    } else if (type === "view") {
+        // focus/magnify only
+    } else if (type === "clear") {
+        root = { ...root, children: [] };
+    }
+    layout.rootnode = root;
+    layout.version = (Number(layout.version) || 1) + 1;
+    const focused = typeof data.focused_node_id === "string" && data.focused_node_id ? data.focused_node_id : layout.focusednodeid;
+    layout.focusednodeid = focused;
+    if (typeof data.magnified_node_id === "string" && data.magnified_node_id) layout.magnifiednodeid = data.magnified_node_id;
+    store.put(layout);
+    return { applied: true, version: layout.version as number };
 }
 
 function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unknown; answer: AnswerKind } | null {
