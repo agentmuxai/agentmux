@@ -125,7 +125,7 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
     let target = target.ok_or_else(|| refuse(StatusCode::NOT_FOUND, "no such agent on this machine"))?;
     let caller_def = caller_def.ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "the agent token names no agent on this machine"))?;
 
-    if !actor.is_person() && target.id != caller_def.id && crate::backend::agent_seat::effective_seat_by_id(&state.mstore, &target.id).and_then(|s| s.lead).as_deref() != Some(caller_def.id.as_str()) {
+    if !actor.is_person() && target.id != caller_def.id && !crate::backend::agent_seat::lead_relation(&state.mstore, &caller_def.id, &target.id).is_primary() {
         return Err(refuse(
             StatusCode::FORBIDDEN,
             format!("Agents export saves your own conversation, or that of an agent you lead; {} is neither. Its conversation is shared through its own visibility setting.", target.name),

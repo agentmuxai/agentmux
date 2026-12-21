@@ -36,9 +36,9 @@ impl Cleared {
     }
 }
 
-/// Whether `caller` may clear the state of `target`: the super seat, or the seat lead of `target`.
+/// Whether `caller` may clear the state of `target`: the super seat, or the primary lead of `target` (a further lead has the work, not the agent's account).
 pub(crate) fn may_clear(state: &AppState, caller_uid: &str, target_uid: &str) -> bool {
-    crate::server::sensitive_handlers::is_super(state, caller_uid) || crate::server::jekt_exchange::leads(state, caller_uid, target_uid)
+    crate::server::sensitive_handlers::is_super(state, caller_uid) || crate::backend::agent_seat::lead_relation(&state.mstore, caller_uid, target_uid).is_primary()
 }
 
 /// The state a clearing is for: only `signed_out` and `limited` are.

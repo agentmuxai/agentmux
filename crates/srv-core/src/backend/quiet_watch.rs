@@ -263,8 +263,8 @@ fn mute_for_clock(def_id: &str, now_ms: u64) -> Option<Mute> {
 /// Whether `caller` leads `target` (both agent uids): it is the lead of the target's seat, which for a spawned worker is
 /// the agent that spawned it. Only a lead may mute.
 pub fn leads(mstore: &Store, caller: &str, target: &str) -> bool {
-    let seat_lead = crate::backend::agent_seat::effective_seat_by_id(mstore, target).and_then(|seat| seat.lead);
-    seat_lead.as_deref() == Some(caller) || crate::backend::agent_seat::worker_of(mstore, target).as_deref() == Some(caller)
+    // Only the primary lead mutes.
+    crate::backend::agent_seat::lead_relation(mstore, caller, target).is_primary() || crate::backend::agent_seat::worker_of(mstore, target).as_deref() == Some(caller)
 }
 
 /// When the newest of the tasks the agent holds moved (unix ms; 0 for none). An urgent message sent to it is not
@@ -625,7 +625,7 @@ fn background_label(block_id: &str, now_ms: u64) -> String {
 fn tell(mstore: &Store, filestore: &FileStore, config: &ConfigState, def: &AgentDefinition, block_id: &str, tasks: &[OwedTask], running: bool, cancelled: bool, idle_minutes: u64, now_ms: u64) -> bool {
     let filers: Vec<String> = tasks.iter().map(|t| t.filer_uid.clone()).collect();
     let watchers = watcher_panes(mstore, &def.id, &filers);
-    let remote_lead = crate::backend::agent_seat::effective_seat_by_id(mstore, &def.id).and_then(|seat| seat.lead).filter(|lead| crate::backend::agent_seat::is_remote_lead(lead));
+    let remote_lead = crate::backend::agent_seat::primary_lead_of(mstore, &def.id).filter(|lead| crate::backend::agent_seat::is_remote_lead(lead));
     if watchers.is_empty() && remote_lead.is_none() {
         return false;
     }

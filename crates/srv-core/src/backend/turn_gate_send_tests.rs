@@ -74,16 +74,23 @@ fn a_marked_agent_may_send_work_to_ten_agents_a_minute_and_no_more() {
 #[test]
 fn the_lead_is_found_up_the_seats_and_a_lead_on_another_computer_ends_the_walk() {
     let lead_of = |id: &str| match id {
-        "worker" => Some("lead-uid".to_string()),
-        "lead-uid" => Some("top-uid".to_string()),
-        "remote-worker" => Some("Boss@elsewhere".to_string()),
-        _ => None,
+        "worker" => vec!["lead-uid".to_string()],
+        "lead-uid" => vec!["top-uid".to_string()],
+        "remote-worker" => vec!["Boss@elsewhere".to_string()],
+        // A further lead counts like the primary one, and so does the lead above it; a ring of leads ends the walk.
+        "tester" => vec!["testing-lead".to_string(), "steward".to_string()],
+        "steward" => vec!["tester".to_string(), "host-lead".to_string()],
+        _ => Vec::new(),
     };
     assert!(leads_include("worker", "Lead-Name", Some("lead-uid"), lead_of), "its lead, by uid");
     assert!(leads_include("worker", "top-uid", None, lead_of), "its lead's lead");
     assert!(!leads_include("worker", "stranger", Some("stranger-uid"), lead_of));
     assert!(leads_include("remote-worker", "boss@elsewhere", None, lead_of), "a lead on another computer, by the name it is shown");
     assert!(!leads_include("nobody", "lead-uid", Some("lead-uid"), lead_of), "an agent with no seat has no lead");
+    assert!(leads_include("tester", "steward", None, lead_of), "a further lead");
+    assert!(leads_include("tester", "testing-lead", None, lead_of), "the primary one");
+    assert!(leads_include("tester", "host-lead", None, lead_of), "a lead above a further lead");
+    assert!(!leads_include("tester", "stranger", None, lead_of), "and the ring of leads ends");
 }
 
 fn request(kind: Option<&str>) -> InjectionRequest {
