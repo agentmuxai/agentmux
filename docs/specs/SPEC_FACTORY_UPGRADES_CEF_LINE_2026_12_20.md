@@ -1,6 +1,6 @@
 # Spec: the "Upgrades" factory, with CEF upgrades as its first line
 
-**Status:** active, approved 2026-12-20. The plan is saved in `docs/cef-build/upgrades-factory-plan.json`, and the Factory is made from it with `Factory create` (`plan`); the build uses the Factory as it is.
+**Status:** active, approved 2026-12-20. Shipped in PR #10876: the plan, saved in `docs/cef-build/upgrades-factory-plan.json`, and its test. Remains: make the Factory from it with `Factory create` (`plan`), seat it with `Factory staff`, build the watcher drone, and run the acceptance on the next CEF release.
 **Owner:** Factory and Drone module lead.
 **Builds on:** `docs/cef-build/CEF_FORK_MAINTENANCE.md` (the upgrade practice: branch rules R1-R5, the 33-probe gate, the runbook §6, artifact checks §7, pinning §8), `docs/specs/SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md` (the Factory's plan, gates and tool), and the Factory tool's `create`, `change`, `staff`, `line`, `bottlenecks`, `gate_mark`, `gate_clear` and `watch` actions.
 
