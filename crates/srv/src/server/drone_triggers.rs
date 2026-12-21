@@ -229,6 +229,7 @@ pub(crate) fn sync(state: &AppState, drone: &DroneDefinition) -> Result<(), Stri
     for t in drone.triggers() {
         let found = existing.iter().find(|j| j.id == t.id);
         let job = t.to_cron_job(&drone.id, found, now);
+        let mut reschedule = false;
         match found {
             Some(prev) => {
                 if prev.name != job.name
@@ -254,17 +255,21 @@ pub(crate) fn sync(state: &AppState, drone: &DroneDefinition) -> Result<(), Stri
                 {
                     store.cron_update_definition(&job).map_err(|e| format!("drone triggers: {e}"))?;
                     changed = true;
+                    reschedule = true;
                 }
             }
             None => {
                 store.cron_create(&job).map_err(|e| format!("drone triggers: {e}"))?;
                 changed = true;
+                reschedule = true;
             }
         }
-        // Always (re)register the timer for an enabled trigger: an edit can change the schedule without touching the
-        // saved definition, and schedule_job replaces any existing handle. A disabled trigger's timer is cancelled.
+        // Reschedule only a new/changed trigger or one with no live timer: rescheduling an unchanged trigger would
+        // cancel a fire already sleeping through its jitter and drop that slot. A disabled trigger's timer is cancelled.
         if job.enabled {
-            state.cron_scheduler.schedule_job(&job);
+            if reschedule || !state.cron_scheduler.is_scheduled(&job.id) {
+                state.cron_scheduler.schedule_job(&job);
+            }
         } else {
             state.cron_scheduler.cancel_job(&job.id);
         }

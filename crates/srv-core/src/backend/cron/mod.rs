@@ -442,7 +442,6 @@ impl CronScheduler {
     }
 
     /// Whether a job has a live scheduled task.
-    #[cfg(any(test, feature = "test-support"))]
     pub fn is_scheduled(&self, id: &str) -> bool {
         self.handles.lock().unwrap().contains_key(id)
     }

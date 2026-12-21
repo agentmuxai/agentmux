@@ -1026,19 +1026,26 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
     if edited.enabled {
         edited.paused_reason.clear();
     }
+    if edited.action_kind == crate::backend::jobs::definition::action_kind::DRONE {
+        // Sync the drone's stored trigger first; if the drone refuses the edit, put the row back as it was so
+        // db_jobs and the drone's trigger list never disagree.
+        if let Err(e) = super::drone_triggers::sync_row_to_drone(state, &edited) {
+            if let Err(rb) = store.cron_update_definition(&job) {
+                tracing::error!(id = %id, error = %rb, "schedule edit: rollback failed after the drone refused the edit");
+            }
+            let (status, message) = match e.strip_prefix("FORBIDDEN: ") {
+                Some(rest) => (StatusCode::FORBIDDEN, rest.to_string()),
+                None => (StatusCode::BAD_REQUEST, e),
+            };
+            return (status, Json(json!({"error": message})));
+        }
+    }
     match store.cron_update_definition(&edited) {
         Ok(true) => {}
         Ok(false) => return (StatusCode::NOT_FOUND, Json(json!({"error": "job not found"}))),
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))),
     }
-    if edited.action_kind == crate::backend::jobs::definition::action_kind::DRONE {
-        if let Err(e) = super::drone_triggers::sync_row_to_drone(state, &edited) {
-            tracing::warn!(id = %id, error = %e, "schedule edit: the row was saved, but its drone's trigger list was not updated");
-        }
-        if !edited.enabled {
-            state.cron_scheduler.cancel_job(id);
-        }
-    } else if edited.enabled {
+    if edited.enabled {
         state.cron_scheduler.schedule_job(&edited);
     } else {
         state.cron_scheduler.cancel_job(id);
