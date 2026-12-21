@@ -56,7 +56,7 @@ pub(super) async fn stop(state: &AppState, caller: &RemoteCaller, params: Value)
 pub(super) async fn set_seat(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
     let req: agent_seats::SetSeatsRequest =
         serde_json::from_value(params).map_err(|e| RemoteRefusal::new("invalid_arg", format!("seats: {e}")))?;
-    agent_seats::run_remote(state, &caller.actor(), req).await.map_err(refused)
+    agent_seats::run_remote(state, &caller.actor(), &caller.instance_id, req).await.map_err(refused)
 }
 
 /// The agent `agent` (an id or slug on this machine) gets the displayed name `name`, as a local `Agents rename` does.
