@@ -788,7 +788,6 @@ pub(crate) const DRONE_TOOL: &str = r#"{
       "graph":    { "type": "object", "description": "validate, create, update: a whole graph { nodes: [{ id, data: { kind, ... } }], edges: [{ id, source, target, sourceHandle? }] }" },
       "triggers": { "type": "array", "description": "create, update: the drone's When to run triggers, replacing the stored list (omit on update to keep it): [{ id?, name?, enabled?, kind: cron|every|once|manual|event, cron, tz, seconds?, at?, source?, filter?, delay?, max_per_hour?, policy?, max_fires?, max_age_secs?, run_on? }]. A new trigger may send no id (the server mints trg-<uuid>); a copied drone's trigger ids are re-minted and start paused", "items": {} },
       "trigger_fields": { "type": "array", "description": "validate: the payload fields the trigger carries, as names (outside text) or { path, clean }", "items": {} },
-      "triggers":   { "type": "array", "description": "create, update, validate: the drone's When to run triggers (get shows the stored shape; a new trigger may omit id and name)", "items": { "type": "object" } },
       "version":  { "type": "integer", "description": "versions: one saved version's graph; none lists them" },
       "template": { "type": "string", "description": "templates: one template's id, for its graph; none lists them. create: make the drone from this template" },
       "owned":    { "type": "boolean", "description": "list: only the drones you made" },
