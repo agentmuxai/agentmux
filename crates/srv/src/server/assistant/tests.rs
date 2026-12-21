@@ -482,7 +482,7 @@ async fn messaging_needs_its_scope_takes_only_its_arguments_and_reaches_only_the
         assert!(run(&state, &e, "Message", &bad).await.is_error, "{bad}");
     }
     let none = run(&state, &e, "Message", &send(json!({}))).await;
-    assert!(none.is_error && none.text.contains("no leader"), "{}", none.text);
+    assert!(none.is_error && none.text.contains("no leader") && none.text.contains("leader seat") && none.text.contains("with ask"), "{}", none.text);
     // With a leader on this computer, a leader that is not running is a clear refusal, and the choice is the leader seat's.
     let lead = agent_of(&state, "Mail-lead", "leader");
     let _worker = agent_of(&state, "Mail-worker", "worker");
