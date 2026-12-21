@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, type Accessor, type JSX, type Setter } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, untrack, type Accessor, type JSX, type Setter } from "solid-js";
 import { beginDrag, endDrag, session, type DragEndReason } from "@/app/drag/drag-session";
 
 import { RpcApi } from "@/app/store/rpc-api";
@@ -16,6 +16,8 @@ import { MoreFields } from "./drone-more-fields";
 import { AgentPicker } from "./drone-agent-picker";
 import { nodeLabel, nodeSummary, readAgentRef, truncate, type AgentRefShape } from "./drone-node-summary";
 import { EDITOR_W, editorOverlayStyle } from "./drone-node-editor-placement";
+import { boxOf, boxOutsideView, fitViewFor } from "./drone-fit";
+import { columnsFor } from "./drone-layout";
 
 export { nodeSummary };
 import type { DroneViewModel } from "./drone-model";
@@ -315,35 +317,20 @@ function zoomByCenter(s: CanvasState, factor: number) {
     m.setViewport({ zoom, x: cx - fx * zoom, y: cy - fy * zoom });
 }
 
+/** The box the drawn tiles cover: in Auto the derived positions, in Manual the stored ones. */
+function drawnBox(s: CanvasState) {
+    return boxOf(s.m.draftAtom().graph.nodes.map((n) => displayPos(s.m, n)), { width: TILE_W, height: TILE_H });
+}
+
 function fitView(s: CanvasState) {
     const { m } = s;
-    const nodes = m.draftAtom().graph.nodes;
-    const rect = s.el.getBoundingClientRect();
-    if (nodes.length === 0) {
+    const box = drawnBox(s);
+    if (!box) {
         m.setViewport({ x: 0, y: 0, zoom: 1 });
         return;
     }
-    const pad = 80;
-    let minX = Infinity,
-        minY = Infinity,
-        maxX = -Infinity,
-        maxY = -Infinity;
-    for (const n of nodes) {
-        // Fit what is drawn: in Auto the derived positions, in Manual the stored ones.
-        const p = displayPos(s.m, n);
-        minX = Math.min(minX, p.x);
-        minY = Math.min(minY, p.y);
-        maxX = Math.max(maxX, p.x + TILE_W);
-        maxY = Math.max(maxY, p.y + TILE_H);
-    }
-    const w = maxX - minX || 1,
-        h = maxY - minY || 1;
-    const zoom = clampZoom(Math.min((rect.width - pad) / w, (rect.height - pad) / h));
-    m.setViewport({
-        zoom,
-        x: rect.width / 2 - (minX + w / 2) * zoom,
-        y: rect.height / 2 - (minY + h / 2) * zoom,
-    });
+    const rect = s.el.getBoundingClientRect();
+    m.setViewport(fitViewFor(box, { w: rect.width, h: rect.height }, clampZoom));
 }
 
 // ── node drag (zoom-aware: divide client delta by zoom) ─────────
@@ -568,6 +555,13 @@ function onKey(s: CanvasState, e: KeyboardEvent) {
  * triggers a relayout; pane resizes and pane zoom-change-driven width changes still
  * requantize by column count.
  */
+/** Whether the drawn tiles reach past an edge of the canvas as it is panned and zoomed now. */
+const layoutOutsideView = (s: CanvasState): boolean => {
+    const box = drawnBox(s);
+    const size = s.m.canvasSizeAtom();
+    return box !== null && size.w > 0 && size.h > 0 && boxOutsideView(box, s.m.viewportAtom(), size);
+};
+
 const setupAutoLayoutEffects = (s: CanvasState): void => {
     const m = s.m;
     let lastLayoutKey = "";
@@ -592,7 +586,7 @@ const setupAutoLayoutEffects = (s: CanvasState): void => {
         }
         if (graph.nodes.length === 0 || size.w <= 0) return;
         const wrapWidth = size.w;
-        const cols = Math.max(1, Math.floor(wrapWidth / (TILE_W + 48)));
+        const cols = columnsFor(wrapWidth, TILE_W);
         const key = `${mode}|${cols}|${structureKey}`;
         if (key === lastLayoutKey) return;
         lastLayoutKey = key;
@@ -613,10 +607,13 @@ const setupAutoLayoutEffects = (s: CanvasState): void => {
         // while opening in Auto (where the layout effect set the flag first) did.
         const derived = m.derivedPositionsAtom();
         const mode = m.layoutModeAtom();
-        if (!fitForStructureKey || !derived || mode !== "auto") return;
-        const graph = m.draftAtom().graph;
+        if (!derived || mode !== "auto") return;
+        const graph = untrack(() => m.draftAtom().graph);
         const currentKey = `${graph.nodes.map((n) => n.id).join(",")}|${graph.edges.map((e) => `${e.id}:${e.source}>${e.target}`).join(",")}`;
-        if (currentKey !== fitForStructureKey) return;
+        if (fitForStructureKey && currentKey !== fitForStructureKey) return;
+        // A layout that lands with tiles past an edge (steps added live, a pane narrowed to fewer columns) is framed
+        // again; one that lands inside the view leaves the person's pan and zoom alone.
+        if (!fitForStructureKey && !untrack(() => layoutOutsideView(s))) return;
         fitForStructureKey = "";
         fitView(s);
     });
@@ -639,26 +636,28 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
     setupAutoLayoutEffects(s);
 
     return (
-        <div
-            class="drone-canvas"
-            ref={(el) => (s.el = el)}
-            tabindex={-1}
-            onWheel={(e) => onWheel(s, e)}
-            onPointerDown={(e) => onCanvasPointerDown(s, e)}
-            onKeyDown={(e) => onKey(s, e)}
-            onDragOver={onDragOver}
-            onDrop={(e) => onDrop(s, e)}
-        >
-            <div class="drone-viewport" style={vpStyle(m)}>
-                <EdgesLayer model={m} conn={s.conn} />
-                <For each={m.draftAtom().graph.nodes}>{(n) => <CanvasNode s={s} n={n} />}</For>
-            </div>
-            <Show when={m.draftAtom().graph.nodes.length === 0}>
-                <div class="drone-canvas-hint" style={{ zoom: m.zoom() }}>
-                    {t("drone.view.hint")}
-                </div>
-            </Show>
+        <div class="drone-canvas-frame">
             <CanvasControls s={s} />
+            <div
+                class="drone-canvas"
+                ref={(el) => (s.el = el)}
+                tabindex={-1}
+                onWheel={(e) => onWheel(s, e)}
+                onPointerDown={(e) => onCanvasPointerDown(s, e)}
+                onKeyDown={(e) => onKey(s, e)}
+                onDragOver={onDragOver}
+                onDrop={(e) => onDrop(s, e)}
+            >
+                <div class="drone-viewport" style={vpStyle(m)}>
+                    <EdgesLayer model={m} conn={s.conn} />
+                    <For each={m.draftAtom().graph.nodes}>{(n) => <CanvasNode s={s} n={n} />}</For>
+                </div>
+                <Show when={m.draftAtom().graph.nodes.length === 0}>
+                    <div class="drone-canvas-hint" style={{ zoom: m.zoom() }}>
+                        {t("drone.view.hint")}
+                    </div>
+                </Show>
+            </div>
         </div>
     );
 };
