@@ -42,6 +42,10 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
     if let Some(run) = req.drone_run.as_mut() {
         (run.owner, run.editor) = authors(&*state.id_store, &scope.drone_id);
     }
+    // srv's own record that this run sent this id: what ties a copy of it that comes back unproven to its sender (a lead's confirm).
+    if let Err(e) = state.mstore.jekt_drone_sent_add(&id, &to, &scope.drone_id, &scope.run_id, agentmux_common::time::now_secs() as i64) {
+        tracing::warn!(error = %e, "drone message: could not record the send");
+    }
     // Unattributed: no agent sent it, the drone did (the request's source is "drone").
     // Boxed: the delivery's state is large (every step `deliver` gains grows it), and the scheduler's dispatch holds this block's
     // future inline in each frame of its recursion (a for-each body). Held here, it would carry the delivery's size into every

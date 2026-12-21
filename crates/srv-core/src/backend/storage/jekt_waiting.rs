@@ -26,6 +26,7 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_jekt_waiting (
         block_id   TEXT NOT NULL DEFAULT '',
         action     TEXT NOT NULL DEFAULT '',
         asks_credential INTEGER NOT NULL DEFAULT 0,
+        origin     TEXT NOT NULL DEFAULT '',
         PRIMARY KEY (target, msg_id)
     );";
 
@@ -88,6 +89,9 @@ pub struct WaitingRow {
     pub action: String,
     /// The words asked for a credential (the scan of the delivered text, made once, at delivery).
     pub asks_credential: bool,
+    /// The install the copy came from when it came over the LAN with an install envelope that held (srv's own record of the route, never
+    /// from the message), or empty.
+    pub origin: String,
 }
 
 /// A message that has just been delivered and waits on the person.
@@ -101,6 +105,7 @@ pub struct NewWaiting<'a> {
     pub block_id: &'a str,
     pub action: &'a str,
     pub asks_credential: bool,
+    pub origin: &'a str,
 }
 
 fn read(r: &Row<'_>) -> rusqlite::Result<WaitingRow> {
@@ -117,10 +122,11 @@ fn read(r: &Row<'_>) -> rusqlite::Result<WaitingRow> {
         block_id: r.get(9)?,
         action: r.get(10)?,
         asks_credential: r.get::<_, i64>(11)? != 0,
+        origin: r.get(12)?,
     })
 }
 
-const COLUMNS: &str = "target, msg_id, sender, trust, lead, state, arrived_at, decided_by, decided_at, block_id, action, asks_credential";
+const COLUMNS: &str = "target, msg_id, sender, trust, lead, state, arrived_at, decided_by, decided_at, block_id, action, asks_credential, origin";
 
 impl Store {
     /// Record that `msg_id` waits on `target` for `lead`. A message already recorded keeps its row and state: a second delivery of
@@ -130,8 +136,8 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         conn.execute_batch(SCHEMA)?;
         let inserted = conn.execute(
-            "INSERT OR IGNORE INTO db_jekt_waiting (target, msg_id, sender, trust, lead, state, arrived_at, block_id, action, asks_credential)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'waiting', ?6, ?7, ?8, ?9)",
+            "INSERT OR IGNORE INTO db_jekt_waiting (target, msg_id, sender, trust, lead, state, arrived_at, block_id, action, asks_credential, origin)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'waiting', ?6, ?7, ?8, ?9, ?10)",
             params![
                 new.target.to_lowercase(),
                 new.msg_id,
@@ -141,7 +147,8 @@ impl Store {
                 now,
                 new.block_id,
                 new.action,
-                i64::from(new.asks_credential)
+                i64::from(new.asks_credential),
+                new.origin
             ],
         )? == 1;
         conn.execute("DELETE FROM db_jekt_waiting WHERE state != 'waiting' AND decided_at <= ?1", params![now - KEEP_DECIDED_SECS])?;
@@ -222,7 +229,7 @@ mod tests {
     }
 
     fn new<'a>(target: &'a str, msg: &'a str, sender: &'a str, lead: &'a str) -> NewWaiting<'a> {
-        NewWaiting { target, msg_id: msg, sender, trust: "self-declared", lead, block_id: "block-1", action: "", asks_credential: false }
+        NewWaiting { target, msg_id: msg, sender, trust: "self-declared", lead, block_id: "block-1", action: "", asks_credential: false, origin: "" }
     }
 
     fn add(s: &Store, msg: &str, now: i64) {
