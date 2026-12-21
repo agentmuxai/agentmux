@@ -638,14 +638,14 @@ fn target_of(state: &AppState, regs: &[AgentRegistration], typed: &str) -> (Stri
 }
 
 /// Whether this agent's process runs, so a message reaches it.
-fn alive(reg: &AgentRegistration) -> bool {
+pub(super) fn alive(reg: &AgentRegistration) -> bool {
     crate::backend::blockcontroller::get_block_controller_status(&reg.block_id)
         .is_some_and(|s| s.shellprocstatus == crate::backend::blockcontroller::STATUS_RUNNING)
 }
 
 /// A message to an agent from `from`. The operator's, clicked in the Kanban, is a turn of theirs; an agent's
 /// is an automated turn that names the agent, so it can't pass for the operator's.
-async fn tell(state: &AppState, reg: &AgentRegistration, from: &Actor, text: String) -> Result<(), String> {
+pub(super) async fn tell(state: &AppState, reg: &AgentRegistration, from: &Actor, text: String) -> Result<(), String> {
     let deps = AgentTurnDeps::from_state(state);
     if from.is_operator {
         return super::fleet::deliver_broadcast_turn(&deps, reg.block_id.clone(), text, MessageOrigin::user()).await;
@@ -659,8 +659,8 @@ fn quoted(text: &str) -> String {
     neutralize_markers(&sanitize_message(text)).lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n")
 }
 
-/// What an agent receives when the operator starts a task on it.
-fn start_text(t: &BoardTask, attempt: i64, by: &Actor) -> String {
+/// What an agent receives when a task is started on it.
+pub(super) fn start_text(t: &BoardTask, attempt: i64, by: &Actor) -> String {
     let (name, n) = (t.card.name(), t.card.id_arg());
     let title = quote_in_system_note(&t.item.title);
     // A message holds less than a brief can: say where the rest is rather than hand over half without a word.

@@ -32,7 +32,7 @@ use super::local_session_file::{self as file, KeyBinding, Record};
 pub(crate) const CODE_LIFE: Duration = Duration::from_secs(60);
 /// A pending session waits this long, from the moment its code was entered, for the person's answer.
 pub(crate) const PENDING_LIFE: Duration = Duration::from_secs(60);
-/// A session ends after this long without a request.
+/// A session ends after this long without a request or a keepalive from its own open signed-in socket.
 pub(crate) const SESSION_IDLE_LIFE: Duration = Duration::from_secs(12 * 60 * 60);
 /// A session ends this long after it was confirmed, however much it is used: a browser that is
 /// always open signs in again (with `agentmux-srv open`) once a week.
@@ -483,8 +483,18 @@ impl SessionStore {
         was_live
     }
 
-    /// Is this session still live? A socket that asks is in use, so it slides the idle limit.
+    /// Is this session still live? This is only a check: it does not count as a use, so a socket's
+    /// re-check cannot keep its own session alive.
     pub(crate) fn is_live(&self, id: SessionId, now: Instant) -> bool {
+        let mut inner = self.lock();
+        prune(&mut inner, now);
+        inner.sessions.contains_key(&id.0)
+    }
+
+    /// The session's own authenticated socket says it is in use (upgrade connect, ping/keepalive): refresh its last
+    /// use. It never changes when the session was confirmed (`SESSION_MAX_LIFE` stays absolute), never revives a
+    /// session that ended, expired or was revoked, and writes the session file at most every `SAVE_EVERY`.
+    pub(crate) fn keep_alive(&self, id: SessionId, now: Instant) -> bool {
         let mut inner = self.lock();
         prune(&mut inner, now);
         let live = inner.sessions.get_mut(&id.0).map(|s| s.touch(now)).is_some();
@@ -495,7 +505,8 @@ impl SessionStore {
     }
 
     /// Completes when the session has ended: at a logout, and at the first re-check after it
-    /// expired. A WebSocket is authenticated once, when it is upgraded, so it waits on this.
+    /// expired. A WebSocket is authenticated once, when it is upgraded, so it waits on this. The
+    /// re-check only asks (see [`SessionStore::is_live`]); the connection's own keepalive touches it.
     pub(crate) async fn ended(&self, id: SessionId) {
         let mut logouts = self.revoked.subscribe();
         while self.is_live(id, Instant::now()) {

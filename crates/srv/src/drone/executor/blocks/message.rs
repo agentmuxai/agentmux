@@ -40,7 +40,10 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
     let to = req.target_agent.clone();
     let state = crate::drone::host::state()?;
     // Unattributed: no agent sent it, the drone did (the request's source is "drone").
-    let answer = crate::server::reactive::deliver(state, crate::server::ReactiveAuthVia::FullAuthKey, "", req).await;
+    // Boxed: the delivery's state is large (every step `deliver` gains grows it), and the scheduler's dispatch holds this block's
+    // future inline in each frame of its recursion (a for-each body). Held here, it would carry the delivery's size into every
+    // frame, and a test thread's stack on Windows is close to what the deepest scheduler test uses.
+    let answer = Box::pin(crate::server::reactive::deliver(state, crate::server::ReactiveAuthVia::FullAuthKey, "", req)).await;
     outcome(&answer, &to, &id)
 }
 
