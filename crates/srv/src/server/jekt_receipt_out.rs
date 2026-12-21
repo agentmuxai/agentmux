@@ -12,7 +12,11 @@ use crate::backend::reactive::types::InjectionRequest;
 /// is not one that is owed a receipt: no sender is named.
 fn receipt_request(req: &InjectionRequest, line: String) -> Option<InjectionRequest> {
     let sender = req.source_agent.as_deref().filter(|s| !s.is_empty() && *s != "cron")?;
-    Some(jekt_receipts::request(&req.target_agent, sender, line))
+    let install = match &req.lan_origin {
+        crate::backend::reactive::types::LanOrigin::Install(id) => id.as_str(),
+        _ => "",
+    };
+    Some(jekt_receipts::request_to(&req.target_agent, sender, install, line))
 }
 
 /// Whether `req` was delivered here and its signed envelope asked for a receipt: the receipt it is owed.

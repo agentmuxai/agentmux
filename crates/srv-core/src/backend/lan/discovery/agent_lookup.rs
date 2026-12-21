@@ -49,6 +49,16 @@ impl LanDiscoveryController {
         self.find_agent_on_peers(agent_id, http).await
     }
 
+    /// The address and LAN key of every peer that announces itself as install `install_id` (one install can be announced at more than one
+    /// address), none when no peer does or the install is empty. A peer with no address or key is left out. An announced id is an
+    /// identifier, never proof: this only says where to send what a request that already proved the install is owed.
+    pub fn peers_of_install(&self, install_id: &str) -> Vec<(String, String)> {
+        if install_id.is_empty() {
+            return Vec::new();
+        }
+        self.peers_to_ask().into_iter().filter(|p| p.install_id == install_id && !p.address.is_empty() && !p.auth_key.is_empty()).map(|p| (peer_base_url(&p.address, p.port), p.auth_key)).collect()
+    }
+
     /// The peers that run `agent_id`, asked afresh (the cache was checked by the caller), and what was learned remembered.
     pub(super) async fn find_agent_on_peers(&self, agent_id: &str, http: &reqwest::Client) -> Vec<(String, String)> {
         let peers = self.peers_to_ask();

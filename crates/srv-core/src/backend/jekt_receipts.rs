@@ -149,12 +149,19 @@ pub fn make(seed: &[u8; 32], msg: &str, env: &str, state: State, refusal: Option
 /// The message that carries a receipt `line` from the agent the message was for (`from`) to the agent that sent it (`to`). It
 /// asks for no answer (a receipt for a receipt is never wanted) and is never held or counted.
 pub fn request(from: &str, to: &str, line: String) -> crate::backend::reactive::types::InjectionRequest {
+    request_to(from, to, "", line)
+}
+
+/// [`request`] for a message that came from `install` on the LAN (empty when none is known): the receipt goes to that install, not to
+/// whichever agent of the sender's name is found first.
+pub fn request_to(from: &str, to: &str, install: &str, line: String) -> crate::backend::reactive::types::InjectionRequest {
     crate::backend::reactive::types::InjectionRequest {
         target_agent: to.to_string(),
         source_agent: Some(from.to_string()),
         message: line,
         reply: Some("none".to_string()),
         delivery_tier: Some("host".to_string()),
+        route_install: Some(install).filter(|i| !i.is_empty()).map(Box::from),
         ..Default::default()
     }
 }
@@ -175,6 +182,10 @@ pub struct Owed {
     /// The message's `expires`, when the envelope had one.
     #[serde(default)]
     pub expires: Option<i64>,
+    /// The install the message came from over the LAN, when its envelope held; empty otherwise (and for a row kept before this was
+    /// recorded). The receipt goes there.
+    #[serde(default)]
+    pub install: String,
 }
 
 impl Owed {
@@ -185,7 +196,11 @@ impl Owed {
         }
         let due = req.v2.as_ref()?.due.as_deref()?;
         let to = req.source_agent.clone().filter(|s| !s.is_empty())?;
-        Some(Owed { msg: due.msg.clone(), env: due.env.clone(), from: req.target_agent.clone(), to, digest: due.digest.clone(), expires: req.v2.as_ref()?.expires })
+        let install = match &req.lan_origin {
+            crate::backend::reactive::types::LanOrigin::Install(id) => id.clone(),
+            _ => String::new(),
+        };
+        Some(Owed { msg: due.msg.clone(), env: due.env.clone(), from: req.target_agent.clone(), to, digest: due.digest.clone(), expires: req.v2.as_ref()?.expires, install })
     }
 
     /// The receipt for `state`, signed with this install's key (`seed`) and carried as text (`make`).
@@ -212,7 +227,7 @@ impl Owed {
         let Some(wan) = crate::backend::storage::wan_identity::global() else { return };
         let Ok(me) = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()) else { return };
         let Some(line) = make(&me.private_key, &self.msg, &self.env, state, refusal, agentmux_common::time::now_secs()) else { return };
-        crate::muxbus::server_hooks::hooks().send_receipt(request(&self.from, &self.to, line));
+        crate::muxbus::server_hooks::hooks().send_receipt(request_to(&self.from, &self.to, &self.install, line));
     }
 }
 
