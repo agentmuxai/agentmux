@@ -552,14 +552,24 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
         );
         if (!box) return { top: false, bottom: false };
         const edges = boxBeyondEdges(box, m.viewportAtom(), size);
-        // The selected node's editor docks across the canvas bottom in a narrow pane
-        // (editorOverlayStyle's rule), inside the viewport's stacking context — the
-        // bottom fade would wash over its fields. Where the editor docks, it wins.
+        // The selected node's editor lives inside the viewport's stacking context, so
+        // no fade z-index can stay below it: where the editor sits, it wins instead.
+        // Bottom: it docks across the canvas bottom in a narrow pane
+        // (editorDocksAtBottom). Top: beside the tile, clamped to the canvas top when
+        // the tile is cut above — the fade band is 1.75rem (28px) tall (drone-view.scss).
         const selectedId = m.selectedAtom();
-        if (selectedId && edges.bottom) {
+        if (selectedId && (edges.bottom || edges.top)) {
             const node = m.draftAtom().graph.nodes.find((n) => n.id === selectedId);
-            const zoom = m.viewportAtom().zoom;
-            if (node && editorDocksAtBottom(size.w, zoom, TILE_W, EDITOR_W)) edges.bottom = false;
+            if (node) {
+                const vp = m.viewportAtom();
+                if (edges.bottom && editorDocksAtBottom(size.w, vp.zoom, TILE_W, EDITOR_W)) edges.bottom = false;
+                if (edges.top && vp.zoom > 0) {
+                    const pos = displayPos(m, node);
+                    const style = editorOverlayStyle({ node: pos, tileW: TILE_W, editorW: EDITOR_W, canvas: size, viewport: vp });
+                    const editorTop = (pos.y + parseFloat(style.top)) * vp.zoom + vp.y;
+                    if (editorTop < 28) edges.top = false;
+                }
+            }
         }
         return edges;
     };
