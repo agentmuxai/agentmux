@@ -24,8 +24,8 @@ pub(crate) type Key = (&'static str, String, String);
 
 pub(crate) fn key_of(cfg: &RunnerConfig) -> Key {
     match cfg.kind {
-        Kind::Harness => ("harness", cfg.harness.clone(), cfg.model.clone()),
-        Kind::Route => ("route", cfg.route.clone(), cfg.model.clone()),
+        Kind::Harness => ("harness", cfg.harness.clone(), cfg.model.trim().to_string()),
+        Kind::Route => ("route", cfg.route.clone(), cfg.model.trim().to_string()),
     }
 }
 

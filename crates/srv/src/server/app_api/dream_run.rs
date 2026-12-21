@@ -519,14 +519,19 @@ where
         call: move |prompt: String| check_call(state, walked_check, p.ask, prompt),
     });
     let (store, dream_id) = (state.id_store.clone(), dream.id.clone());
-    let end = run_with(
+    let ended = run_with(
         &state.id_store,
         &pass,
         now_ms,
         move |prompt| async move { propose(state, walked.as_deref(), (&store, &dream_id, &proposer_runner), unusable, (call, route), prompt).await },
         checker,
     )
-    .await?;
+    .await;
+    // The result is recorded now: add what earlier failed proposer attempts cost, whether the pass ended well or not.
+    if let Some(w) = &walked_trust {
+        w.add_held_spend(state);
+    }
+    let end = ended?;
     if has_checker {
         super::dream_run_record::set_checker_verdict(&state.id_store, &dream.id);
         super::dream_run_record::name_walked_checker(&state.id_store, &dream.id, super::dream_walk::WALKED_MODEL);

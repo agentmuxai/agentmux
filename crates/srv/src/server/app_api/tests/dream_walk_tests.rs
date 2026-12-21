@@ -104,6 +104,7 @@ fn ctx(checkers: Vec<RunnerConfig>, answered_by: &str, level: Privacy) -> Ctx {
         mode: Some(Mode::Autonomous),
         answered: Mutex::new((!answered_by.is_empty()).then(|| Answered { maker: answered_by.to_string(), cfg: route_cfg("bedrock", "m") })),
         trusted: Arc::new(AtomicBool::new(true)),
+        held: Mutex::new(Vec::new()),
         extra: extra(&[]),
         dream_id: "d1".into(),
         agent_id: "agent-a".into(),
@@ -198,4 +199,26 @@ fn a_checker_with_no_lab_result_is_kept_in_for_a_pass_that_waits_for_a_person_an
     let asked = |autonomous| plan(&runners, Role::Checker, &Need { proposer_maker: Some("openai"), autonomous, ..need(Privacy::Private) }, Order::Fixed).steps[0].refused;
     assert_eq!(asked(false), None);
     assert_eq!(asked(true), Some(reason::TRUST_REVIEW_ONLY));
+}
+
+#[test]
+fn what_a_failed_proposer_attempt_cost_is_kept_until_the_result_is_recorded_then_added_to_it() {
+    use crate::backend::storage::dreams::DreamResult;
+    let state = crate::server::tests::test_state();
+    let store = &state.id_store;
+    store.dream_insert(&Dream::queued("d1", memory_kind::PERSONAL, "agent-a", trigger::NIGHTLY, 1)).unwrap();
+    let c = ctx(Vec::new(), "", Privacy::Private);
+    let spent = ModelAnswer { text: String::new(), model: "m".into(), account_id: "a".into(), input_tokens: 100, output_tokens: 20, cost_usd: Some(0.5) };
+    let mut failed = CallFailed { reason: "cut off".into(), spent: Some(spent), skip: false };
+    count_spent(&state, &c, &mut failed);
+    assert!(failed.spent.is_none(), "the failure no longer carries what is counted");
+    assert_eq!(store.dream_get("d1").unwrap().unwrap().input_tokens, 0, "held while no proposer has answered");
+    // The answering call's result is recorded over the totals, then the held cost is added.
+    store.dream_set_result("d1", &DreamResult { model: "m".into(), input_tokens: 10, output_tokens: 5, cost: Some(0.25), ..Default::default() }).unwrap();
+    c.add_held_spend(&state);
+    let got = store.dream_get("d1").unwrap().unwrap();
+    assert_eq!((got.input_tokens, got.output_tokens), (110, 25));
+    assert!((got.cost_usd - 0.75).abs() < 1e-9 && got.cost_known);
+    c.add_held_spend(&state);
+    assert_eq!(store.dream_get("d1").unwrap().unwrap().input_tokens, 110, "added once");
 }

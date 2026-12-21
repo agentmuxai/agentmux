@@ -48,6 +48,9 @@ pub(crate) struct Ctx {
     answered: Mutex<Option<Answered>>,
     /// Whether that proposer model has earned autonomy; read by the pass's second check once the proposer has answered.
     trusted: Arc<AtomicBool>,
+    /// What earlier proposer attempts that failed after being billed cost, kept until the pass's result is recorded, which writes the
+    /// totals over whatever was added before it: (input tokens, output tokens, cost).
+    held: Mutex<Vec<(i64, i64, Option<f64>)>>,
     extra: HashMap<String, Value>,
     dream_id: String,
     agent_id: String,
@@ -128,6 +131,7 @@ pub(crate) fn context(state: &AppState, settings: &Settings, dream: &Dream, extr
         mode,
         answered: Mutex::new(None),
         trusted: Arc::new(AtomicBool::new(false)),
+        held: Mutex::new(Vec::new()),
         extra: extra.clone(),
         dream_id: dream.id.clone(),
         agent_id: dream.agent_id.clone(),
@@ -346,12 +350,31 @@ fn replace_last(state: &AppState, ctx: &Ctx, last: &mut Option<CallFailed>, new:
 }
 
 /// A call that failed after it was billed (an answer cut off at the token limit) still cost: add it to the dream's totals, which the
-/// caps read, and take it off the failure so the pass does not add it a second time.
+/// caps read, and take it off the failure so the pass does not add it a second time. Before a proposer has answered the pass's result
+/// is not recorded yet and would write over the totals, so the cost is held for `add_held_spend`.
 fn count_spent(state: &AppState, ctx: &Ctx, failed: &mut CallFailed) {
     let Some(spent) = failed.spent.take() else { return };
     let (input, output) = (i64::try_from(spent.input_tokens).unwrap_or(i64::MAX), i64::try_from(spent.output_tokens).unwrap_or(i64::MAX));
-    if let Err(e) = state.id_store.dream_add_usage(&ctx.dream_id, input, output, spent.cost_usd) {
+    if ctx.answered.lock().unwrap().is_none() {
+        ctx.held.lock().unwrap().push((input, output, spent.cost_usd));
+        return;
+    }
+    add_usage(state, ctx, (input, output, spent.cost_usd));
+}
+
+fn add_usage(state: &AppState, ctx: &Ctx, (input, output, cost): (i64, i64, Option<f64>)) {
+    if let Err(e) = state.id_store.dream_add_usage(&ctx.dream_id, input, output, cost) {
         tracing::warn!(dream = %ctx.dream_id, "dream walk: the cost of a failed attempt was not kept: {e}");
+    }
+}
+
+impl Ctx {
+    /// Add what the failed proposer attempts cost, once the pass has ended and its result is recorded.
+    pub(crate) fn add_held_spend(&self, state: &AppState) {
+        let held = std::mem::take(&mut *self.held.lock().unwrap());
+        for usage in held {
+            add_usage(state, self, usage);
+        }
     }
 }
 
