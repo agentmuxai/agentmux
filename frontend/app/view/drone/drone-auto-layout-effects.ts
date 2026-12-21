@@ -7,8 +7,8 @@
 
 import { createEffect, untrack } from "solid-js";
 
-import { displayPos, TILE_H, TILE_W } from "./drone-canvas-helpers";
-import { boxOf, boxOutsideView, fitViewFor } from "./drone-fit";
+import { displayPos, edgeDrawPoints, loopEdgeLanes, TILE_H, TILE_W } from "./drone-canvas-helpers";
+import { boxOf, boxOutsideView, fitViewFor, pointsBox, unionBox } from "./drone-fit";
 import { columnsFor, columnsForCanvas, columnsWithHysteresis, wrapWidthWithinColumns, type LayoutPoint } from "./drone-layout";
 import type { DroneLayoutMode, DroneViewModel } from "./drone-model";
 
@@ -22,9 +22,39 @@ export interface CanvasFitState {
     el: HTMLDivElement;
 }
 
-/** The box the drawn tiles cover: in Auto the derived positions, in Manual the stored ones. */
+/**
+ * The box the drawn graph covers: in Auto the derived positions, in Manual the stored
+ * ones, plus the extents of the edges as drawn — a settled Auto layout's bends run in
+ * the gutter between rows past the tiles, and a loop edge's arc drops below its tiles,
+ * so framing the tiles alone would leave those wires clipped at the canvas edge.
+ * Bend extents count only once settled (mid-glide the wires follow the moving tiles).
+ */
 function drawnBox(s: CanvasFitState) {
-    return boxOf(s.m.draftAtom().graph.nodes.map((n) => displayPos(s.m, n)), { width: TILE_W, height: TILE_H });
+    const m = s.m;
+    const graph = m.draftAtom().graph;
+    const drawnPos = new Map(graph.nodes.map((n) => [n.id, displayPos(m, n)] as const));
+    let box = boxOf([...drawnPos.values()], { width: TILE_W, height: TILE_H });
+    const settled = untrack(() => m.layoutModeAtom() === "auto" && !m.animatedPositionsAtom());
+    const bends = settled ? untrack(() => m.derivedBendsAtom()) : null;
+    const lanes = loopEdgeLanes(graph);
+    if (box && (bends || lanes.size > 0)) {
+        const byId = new Map(graph.nodes.map((n) => [n.id, n] as const));
+        const drawingBottomY = Math.max(...[...drawnPos.values()].map((p) => p.y + TILE_H));
+        const points: LayoutPoint[] = [];
+        for (const e of graph.edges) {
+            const src = byId.get(e.source);
+            const dst = byId.get(e.target);
+            if (!src || !dst) continue;
+            const drawn = edgeDrawPoints(e, src, dst, drawnPos.get(src.id)!, drawnPos.get(dst.id)!, {
+                bends: bends?.[e.id],
+                lane: lanes.get(e.id),
+                drawingBottomY,
+            });
+            if (drawn) points.push(...drawn);
+        }
+        box = unionBox(box, pointsBox(points));
+    }
+    return box;
 }
 
 export function fitView(s: CanvasFitState): void {

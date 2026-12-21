@@ -20,7 +20,19 @@ import { clampZoom, fitView, setupAutoLayoutEffects } from "./drone-auto-layout-
 
 export { nodeSummary };
 import type { DroneViewModel } from "./drone-model";
-import { bezierPath, displayPos, nodeCopyEntries, portFlowPos, portOffsetY, runCopyEntries, TILE_H, TILE_W } from "./drone-canvas-helpers";
+import {
+    bezierPath,
+    displayPos,
+    edgeDrawPoints,
+    loopEdgeLanes,
+    nodeCopyEntries,
+    polylinePathD,
+    portFlowPos,
+    portOffsetY,
+    runCopyEntries,
+    TILE_H,
+    TILE_W,
+} from "./drone-canvas-helpers";
 import { boxBeyondEdges, boxOf } from "./drone-fit";
 
 export { nodeCopyEntries, runCopyEntries, TILE_H, TILE_W } from "./drone-canvas-helpers";
@@ -607,23 +619,53 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
     );
 };
 
-const EdgesLayer = (p: { model: DroneViewModel; conn: Accessor<ConnDrag | null> }): JSX.Element => (
-    <svg class="drone-canvas-edges">
-        <For each={p.model.draftAtom().graph.edges}>{(edge) => <DroneEdge model={p.model} edge={edge} />}</For>
-        <Show when={p.conn()}>
-            {(c) => <path class="drone-edge-preview" d={bezierPath(c().x1, c().y1, c().x2, c().y2)} />}
-        </Show>
-    </svg>
-);
+const EdgesLayer = (p: { model: DroneViewModel; conn: Accessor<ConnDrag | null> }): JSX.Element => {
+    // Loop (back) edges by lane, from the graph's shape alone: loop classification
+    // needs no layout, so their arcs draw in Manual too, and before the first
+    // Auto layout lands.
+    const lanes = createMemo(() => loopEdgeLanes(p.model.draftAtom().graph));
+    // The lowest tile bottom as drawn: loop arcs channel below it.
+    const drawingBottomY = createMemo(() =>
+        p.model
+            .draftAtom()
+            .graph.nodes.reduce((b, n) => Math.max(b, displayPos(p.model, n).y + TILE_H), 0),
+    );
+    return (
+        <svg class="drone-canvas-edges">
+            <For each={p.model.draftAtom().graph.edges}>
+                {(edge) => <DroneEdge model={p.model} edge={edge} laneOf={(id) => lanes().get(id)} drawingBottomY={drawingBottomY} />}
+            </For>
+            <Show when={p.conn()}>
+                {(c) => <path class="drone-edge-preview" d={bezierPath(c().x1, c().y1, c().x2, c().y2)} />}
+            </Show>
+        </svg>
+    );
+};
 
-const DroneEdge = (p: { model: DroneViewModel; edge: FlowEdge }): JSX.Element => {
+const DroneEdge = (p: {
+    model: DroneViewModel;
+    edge: FlowEdge;
+    laneOf: (edgeId: string) => number | undefined;
+    drawingBottomY: Accessor<number>;
+}): JSX.Element => {
     const m = p.model;
     const edge = p.edge;
     const src = () => m.draftAtom().graph.nodes.find((n) => n.id === edge.source);
     const dst = () => m.draftAtom().graph.nodes.find((n) => n.id === edge.target);
     const d = () => {
-        const a = portFlowPos(src()!, "out", edge.sourceHandle ?? "out", displayPos(m, src()!));
-        const b = portFlowPos(dst()!, "in", edge.targetHandle ?? "in", displayPos(m, dst()!));
+        const s = src()!;
+        const t = dst()!;
+        const sp = displayPos(m, s);
+        const tp = displayPos(m, t);
+        // Settled Auto layouts draw through the engine's bends; while a glide runs
+        // (animated positions non-null) or in Manual, the wire follows the ports.
+        const lane = p.laneOf(edge.id);
+        const bends =
+            lane === undefined && m.layoutModeAtom() === "auto" && !m.animatedPositionsAtom() ? m.derivedBendsAtom()?.[edge.id] : undefined;
+        const drawn = edgeDrawPoints(edge, s, t, sp, tp, { bends, lane, drawingBottomY: p.drawingBottomY() });
+        if (drawn) return polylinePathD(drawn);
+        const a = portFlowPos(s, "out", edge.sourceHandle ?? "out", sp);
+        const b = portFlowPos(t, "in", edge.targetHandle ?? "in", tp);
         return bezierPath(a.x, a.y, b.x, b.y);
     };
     return (

@@ -233,6 +233,11 @@ export class DroneViewModel {
     layoutModeAtom: Accessor<DroneLayoutMode> = this._layoutMode[0];
     private _derivedPositions = createSignal<Record<string, LayoutPoint> | null>(null);
     derivedPositionsAtom: Accessor<Record<string, LayoutPoint> | null> = this._derivedPositions[0];
+    // The landed layout's edge bend points, sharing the derived positions' lifetime: the
+    // canvas draws settled Auto edges through them (a row-turn edge runs in the gutter
+    // between rows). Cleared with the positions so a stale routing never outlives them.
+    private _derivedBends = createSignal<Record<string, LayoutPoint[]> | null>(null);
+    derivedBendsAtom: Accessor<Record<string, LayoutPoint[]> | null> = this._derivedBends[0];
     // While a re-flow glides, the positions actually drawn: they move from the previous layout
     // to the derived one over LAYOUT_ANIM_MS, so tiles (and the edges attached to them, which
     // read the same positions) travel together. Null when settled; displayPos prefers them.
@@ -277,6 +282,7 @@ export class DroneViewModel {
             // positions back while Manual (they would greet the next Auto, Tidy-ready).
             this.layoutRequestSeq += 1;
             this._derivedPositions[1](null);
+            this._derivedBends[1](null);
             this.cancelLayoutAnimation();
         }
     };
@@ -285,6 +291,7 @@ export class DroneViewModel {
     private clearDerivedPositions(): void {
         this.layoutRequestSeq += 1;
         this._derivedPositions[1](null);
+        this._derivedBends[1](null);
         this.cancelLayoutAnimation();
         this._layoutOpening[1]((n) => n + 1);
     }
@@ -363,7 +370,10 @@ export class DroneViewModel {
             const prev = this._animatedPositions[0]() ?? this._derivedPositions[0]();
             // Glide first, publish derived second: the canvas's landing effect reads the animated
             // positions to tell a glide from a snap, and effects flush between the two sets.
+            // Bends publish with the positions, just before them, for the same reason: the
+            // landing effect frames the drawn box, bends included.
             this.glideTo(result.positions, prev);
+            this._derivedBends[1](result.bends);
             this._derivedPositions[1](result.positions);
         });
     }
