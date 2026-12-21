@@ -125,9 +125,32 @@ fn cancel(how: &ConfirmHow) -> UpdateAnswer {
 }
 
 async fn upgrade(state: &AppState, how: &ConfirmHow, wanted: Option<&str>, now: bool) -> UpdateAnswer {
+    let cached = crate::backend::update::check::current_status();
+    // The tray's Restart to update names the staged release it was just shown as ready. That release is
+    // already verified and on offer in the cached status, so start it without asking GitHub again: the
+    // check can outlast the tray's loopback request limit and a slow or offline network would otherwise
+    // clear the tray's updating state while the server goes on to start the upgrade.
+    if let Some(status) = cached_ready_status(&cached, wanted) {
+        return decide(state, how, &status, wanted, now).await;
+    }
     // Ask GitHub first: nothing checks on its own.
-    let status = crate::backend::update::check::check_now().await.unwrap_or_else(|_| crate::backend::update::check::current_status());
+    let status = crate::backend::update::check::check_now().await.unwrap_or(cached);
     decide(state, how, &status, wanted, now).await
+}
+
+/// The cached status when it already holds `wanted` as a staged, ready release that may be installed.
+fn cached_ready_status(
+    status: &crate::backend::update::check::AppUpdateStatus,
+    wanted: Option<&str>,
+) -> Option<crate::backend::update::check::AppUpdateStatus> {
+    let wanted = wanted?;
+    let version = wanted.trim().trim_start_matches('v');
+    let download = status.download.as_ref()?;
+    if download.state != "ready" || download.version != version {
+        return None;
+    }
+    upgrade_request::installable(status, Some(version)).ok()?;
+    Some(status.clone())
 }
 
 /// What the run comes to, given the release status. The same rule decides what may be installed (only the latest release, newer
@@ -227,5 +250,61 @@ mod tests {
     fn the_answers_are_tagged_for_the_command() {
         let v = serde_json::to_value(UpdateAnswer::Requested { version: "0.60.55".into() }).unwrap();
         assert_eq!(v, json!({ "result": "requested", "version": "0.60.55" }));
+    }
+
+    fn staged_status(current: &str, latest: &str, download_state: &str) -> crate::backend::update::check::AppUpdateStatus {
+        use crate::backend::update::check::{AppUpdateStatus, DownloadStatus};
+        AppUpdateStatus {
+            state: if current == latest { "up-to-date".into() } else { "available".into() },
+            current: current.into(),
+            latest: Some(latest.into()),
+            url: None,
+            notes: None,
+            published_at: None,
+            checked_ms: 0,
+            install: "headless-user".into(),
+            asset: None,
+            can_download: true,
+            download_blocked: None,
+            download: Some(DownloadStatus {
+                version: latest.into(),
+                state: download_state.into(),
+                received: 1,
+                total: 1,
+                error: None,
+                folder: None,
+                installer: None,
+                waiting_for: 0,
+                waiting_on: Vec::new(),
+                stopping: Vec::new(),
+                not_confirmed_at: None,
+                not_confirmed: None,
+                ready_at: None,
+            }),
+            install_first: None,
+            behind: Vec::new(),
+            upgrade_notice: None,
+            rev: 0,
+        }
+    }
+
+    #[test]
+    fn a_staged_ready_release_uses_the_cached_status_without_asking_again() {
+        let ready = staged_status("0.60.88", "0.60.89", "ready");
+        for wanted in ["0.60.89", "v0.60.89"] {
+            let got = cached_ready_status(&ready, Some(wanted)).expect("staged ready release");
+            assert_eq!(got.latest.as_deref(), Some("0.60.89"));
+            assert_eq!(got.download.as_ref().map(|d| d.state.as_str()), Some("ready"));
+        }
+        assert!(cached_ready_status(&ready, None).is_none(), "no named release");
+        assert!(cached_ready_status(&ready, Some("0.60.90")).is_none(), "another release");
+        assert!(cached_ready_status(&staged_status("0.60.88", "0.60.89", "downloading"), Some("0.60.89")).is_none());
+        assert!(cached_ready_status(&staged_status("0.60.88", "0.60.89", "waiting"), Some("0.60.89")).is_none());
+        assert!(cached_ready_status(&staged_status("0.60.88", "0.60.89", "failed"), Some("0.60.89")).is_none());
+        let mut blocked = ready.clone();
+        blocked.can_download = false;
+        assert!(cached_ready_status(&blocked, Some("0.60.89")).is_none(), "cannot install here");
+        let up_to_date = staged_status("0.60.89", "0.60.89", "ready");
+        assert!(cached_ready_status(&up_to_date, Some("0.60.89")).is_none(), "not newer");
     }
 }
