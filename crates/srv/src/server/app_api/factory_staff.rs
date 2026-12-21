@@ -140,6 +140,7 @@ fn input_for(p: &Prepared, caller_uid: &str) -> SeatInput {
         role: p.base.as_ref().map_or_else(|| "specialist".to_string(), |b| b.role.clone()),
         qualifier: p.base.as_ref().and_then(|b| b.qualifier.clone()),
         lead,
+        also_leads: None,
         area: p.base.as_ref().and_then(|b| b.area.clone()),
         lane: p.base.as_ref().and_then(|b| b.lane.clone()),
     };
