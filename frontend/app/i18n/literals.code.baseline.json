@@ -12,7 +12,6 @@
     "frontend/app/view/agent/defaults/provider-access-model.ts": 3,
     "frontend/app/view/agent/memory-reinjection-fetch.ts": 1,
     "frontend/app/view/agent/providers/catalog.ts": 10,
-    "frontend/app/view/agent/providers/widget-catalog.ts": 9,
     "frontend/app/view/audit/audit-shared.ts": 1,
     "frontend/app/view/drone/block-registry.ts": 1,
     "frontend/app/view/editor/viewers/hex/hex-find.ts": 2,

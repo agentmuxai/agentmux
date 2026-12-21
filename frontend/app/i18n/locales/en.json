@@ -2605,7 +2605,6 @@
     "providerCatalog.olderWorkhorse": "Older generation workhorse",
     "providerCatalog.olderBalanced": "Older, balanced",
     "providerCatalog.olderFast": "Older, fast and efficient",
-    "externalWidgets.n8n": "Workflow automation with 400+ integrations. Self-hosted.",
     "agentPrereqs.update": "Update {{name}}",
     "failureRow.accounts": "Connectors → Accounts",
     "failureRow.openAccounts": "Open Connectors → Accounts",
