@@ -543,3 +543,30 @@ fn a_remote_callers_role_is_read_only_from_the_lan_entry_of_its_own_install() {
     assert_eq!(role_among([("narko", "inst-a", &leader_seats), ("narko", "inst-a", &leader_seats)], "rop@narko", "inst-a"), None);
     assert_eq!(role_among(both, "rop@elsewhere", "inst-b"), None, "another host name");
 }
+
+/// One rule decides every power: the primary lead has them, a further lead has the work and nothing else, a stranger nothing.
+#[test]
+fn a_further_lead_has_no_power_of_a_lead_over_the_seat_the_agent_or_its_mutes() {
+    use crate::backend::agent_seat::{lead_relation, may_change_seat, LeadRelation, SeatCaller};
+    let (state, _dir) = seated_state();
+    let (boss, also, worker, stranger) = (agent(&state, "host", false), agent(&state, "host", false), agent(&state, "host", false), agent(&state, "host", false));
+    let seat = crate::registry::AgentSeat { role: "worker".into(), lead: Some(boss.id.clone()), also_leads: vec![also.id.clone()], ..Default::default() };
+    state.mstore.agent_seat_set(&worker.id, Some(&seat)).unwrap();
+    let defs = state.mstore.agent_def_list().unwrap();
+
+    let relation = |who: &AgentDefinition| lead_relation(&state.mstore, &who.id, &worker.id);
+    assert_eq!((relation(&boss), relation(&also), relation(&stranger)), (LeadRelation::Primary, LeadRelation::Also, LeadRelation::NotALead));
+    // The seat: only the primary lead (a stranger and a further lead are refused, and told whom to ask).
+    let may = |who: &AgentDefinition| may_change_seat(&state.mstore, &defs, SeatCaller::Agent(&who.id), &worker.id, Some("worker"));
+    assert!(may(&boss).is_ok());
+    assert!(may(&also).unwrap_err().contains("its lead"), "{:?}", may(&also));
+    assert!(may(&stranger).is_err());
+    // A mute (and the supervisor's reach, which it is the same check as): the primary lead only.
+    assert!(crate::backend::quiet_watch::leads(&state.mstore, &boss.id, &worker.id));
+    assert!(!crate::backend::quiet_watch::leads(&state.mstore, &also.id, &worker.id));
+    // A lead on another machine, by name, as a further lead: it is a lead of the work there, and never of the seat here.
+    let far = crate::registry::AgentSeat { role: "worker".into(), lead: Some(boss.id.clone()), also_leads: vec!["Tester@lab".into()], ..Default::default() };
+    state.mstore.agent_seat_set(&worker.id, Some(&far)).unwrap();
+    let remote = |who: &str| may_change_seat(&state.mstore, &defs, SeatCaller::Remote { who, role: None }, &worker.id, Some("worker"));
+    assert!(remote("tester@lab").is_err(), "a further lead on another machine does not change the seat");
+}

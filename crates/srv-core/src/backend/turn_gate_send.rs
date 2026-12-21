@@ -154,20 +154,29 @@ pub fn task_reached(task_id: &str, block_id: &str, by_block: Option<&str>, by_na
     turn_gate::mark_carried(block_id, &from, &trust, task_id, at_ms, &root);
 }
 
-/// Whether `target` (as the sender wrote it, and as the agent it names here, when it names one) is the lead of the agent `sender_uid`, or a lead
-/// above it, following the seats `lead_of` reads. A lead on another computer is only named, so the walk ends there.
-pub fn leads_include(sender_uid: &str, target: &str, target_uid: Option<&str>, lead_of: impl Fn(&str) -> Option<String>) -> bool {
+/// Whether `target` (as the sender wrote it, and as the agent it names here, when it names one) is a lead of the agent `sender_uid`, primary or
+/// further, or a lead above one, following the seats `leads_of` reads (every lead of an agent). A lead on another computer is only named, so
+/// the walk does not go on from it.
+pub fn leads_include(sender_uid: &str, target: &str, target_uid: Option<&str>, leads_of: impl Fn(&str) -> Vec<String>) -> bool {
     let named = name_of(target);
-    let mut at = sender_uid.to_string();
+    let mut seen = std::collections::HashSet::from([sender_uid.to_string()]);
+    let mut frontier = vec![sender_uid.to_string()];
     for _ in 0..MAX_LEADS {
-        let Some(lead) = lead_of(&at) else { return false };
-        if name_of(&lead) == named || target_uid == Some(lead.as_str()) {
-            return true;
+        let mut next = Vec::new();
+        for at in &frontier {
+            for lead in leads_of(at) {
+                if name_of(&lead) == named || target_uid == Some(lead.as_str()) {
+                    return true;
+                }
+                if !super::agent_seat::is_remote_lead(&lead) && seen.insert(lead.clone()) {
+                    next.push(lead);
+                }
+            }
         }
-        if super::agent_seat::is_remote_lead(&lead) {
+        if next.is_empty() {
             return false;
         }
-        at = lead;
+        frontier = next;
     }
     false
 }

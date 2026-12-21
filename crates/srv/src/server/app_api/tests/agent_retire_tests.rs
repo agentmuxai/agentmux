@@ -263,3 +263,25 @@ async fn the_rules_propose_only_agents_idle_long_enough_and_a_second_look_adds_n
     assert!(state.id_store.retirement_latest(&fresh.id).unwrap().is_none());
     assert_eq!(scan(&state, now), 0, "the countdown is already running");
 }
+
+/// A further lead is a lead for the work, not for the agent's life: it cannot end its countdown at once, but an agent that only
+/// someone's further lead is not retired for being idle.
+#[tokio::test]
+async fn a_further_lead_cannot_retire_the_agent_but_is_kept_from_an_idle_retire() {
+    let (state, _keep) = seated_state();
+    let (boss, also, worker) = (agent(&state, "Boss", "host", 1), agent(&state, "Also", "host", 1), agent(&state, "Worker", "host", 1));
+    seat(&state, &boss, "leader", None);
+    state
+        .mstore
+        .agent_seat_set(&worker.id, Some(&AgentSeat { role: "specialist".into(), lead: Some(boss.id.clone()), also_leads: vec![also.id.clone()], ..AgentSeat::default() }))
+        .unwrap();
+    let (status, body) = call(&state, Some(&also), json!({ "step": "retire_now", "agent": worker.slug, "reason": "lost" })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = call(&state, Some(&boss), json!({ "step": "retire_now", "agent": worker.slug, "reason": "lost" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let defs = state.mstore.agent_def_list().unwrap();
+    let facts = facts_of(&state, &defs, agentmux_common::time::now_ms());
+    let is_lead = |who: &AgentDefinition| facts.iter().find(|(d, _)| d.id == who.id).map(|(_, f)| f.is_lead);
+    assert_eq!((is_lead(&boss), is_lead(&also), is_lead(&worker)), (Some(true), Some(true), Some(false)), "the primary and the further lead both lead someone");
+}

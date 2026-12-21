@@ -113,7 +113,7 @@ pub(super) fn acting(state: &AppState, caller: Option<&Caller>, action: &str, na
     let named = named.map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: agent is empty; a person names the agent to {action}")))?;
     let uid = crate::backend::agent_resolve::resolve_agent_named(&state.mstore, named)
         .map_err(|e| refuse(StatusCode::NOT_FOUND, format!("no agent '{named}' on this machine: {e}")))?;
-    let lead = crate::backend::agent_seat::effective_seat_by_id(&state.mstore, &uid).and_then(|s| s.lead);
+    let lead = crate::backend::agent_seat::primary_lead_of(&state.mstore, &uid);
     let through = lead.as_deref().and_then(|l| state.mstore.agent_def_get(l).ok().flatten()).or_else(|| state.mstore.agent_def_get(&uid).ok().flatten());
     let def = through.ok_or_else(|| refuse(StatusCode::NOT_FOUND, "no such agent on this machine"))?;
     Ok(Actor { uid: def.id, slug: def.slug, person: true })

@@ -157,8 +157,7 @@ fn may_retire_now(state: &AppState, actor: &Actor, target: &AgentDefinition) -> 
     if actor.is_person() {
         return true;
     }
-    let lead = crate::backend::agent_seat::effective_seat_by_id(&state.mstore, &target.id).and_then(|s| s.lead);
-    if lead.as_deref() == Some(actor.uid()) {
+    if crate::backend::agent_seat::lead_relation(&state.mstore, actor.uid(), &target.id).is_primary() {
         return true;
     }
     crate::backend::agent_seat::effective_seat_by_id(&state.mstore, actor.uid()).is_some_and(|s| s.role == "leader" || s.role == crate::backend::agent_seat::SUPER_ROLE)
@@ -175,7 +174,8 @@ pub(crate) fn facts_of(state: &AppState, defs: &[AgentDefinition], now_ms: i64) 
         .unwrap_or_default();
     let all = state.mstore.agent_def_list().unwrap_or_default();
     let seats: HashMap<String, crate::registry::AgentSeat> = all.iter().filter_map(|d| crate::backend::agent_seat::effective_seat_by_id(&state.mstore, &d.id).map(|s| (d.id.clone(), s))).collect();
-    let leads: HashSet<String> = seats.values().filter_map(|s| s.lead.clone()).collect();
+    // Anyone's lead, primary or further, is kept from an idle retire.
+    let leads: HashSet<String> = seats.values().flat_map(crate::backend::agent_seat::all_leads).map(str::to_string).collect();
     defs.iter()
         .map(|d| {
             let seat = seats.get(&d.id);

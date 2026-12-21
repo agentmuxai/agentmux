@@ -228,6 +228,63 @@ pub fn super_holder(mstore: &Store, defs: &[AgentDefinition]) -> Option<String> 
 /// The role of a leader.
 pub const LEADER_ROLE: &str = "leader";
 
+/// How one agent stands to another's seat: its primary lead (`lead`, which holds a lead's powers over the seat), one of its further
+/// leads (`also_leads`, which assign and unblock its work and are given nothing more), or neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeadRelation {
+    Primary,
+    Also,
+    NotALead,
+}
+
+impl LeadRelation {
+    /// A primary lead: the only relation that changes the seat, retires or exports the agent, reads its history, changes its
+    /// scheduled jobs, mutes it, or approves what needs a lead's approval.
+    pub fn is_primary(self) -> bool {
+        self == Self::Primary
+    }
+
+    /// Primary or further: what assigns and unblocks its work.
+    pub fn is_lead(self) -> bool {
+        self != Self::NotALead
+    }
+}
+
+/// The primary lead of `seat`, as written: an agent's uid, or `Name@host` for one on another machine. Every reader of a seat's lead
+/// comes through here, [`all_leads`] or [`lead_relation`], and so says which one it means (`no_direct_reads_of_a_seats_lead`).
+pub fn primary_lead(seat: &AgentSeat) -> Option<&str> {
+    seat.lead.as_deref().filter(|l| !l.is_empty())
+}
+
+/// The primary lead of the agent `id` (its effective seat's), as written.
+pub fn primary_lead_of(mstore: &Store, id: &str) -> Option<String> {
+    effective_seat_by_id(mstore, id).and_then(|seat| primary_lead(&seat).map(str::to_string))
+}
+
+/// Every lead of `seat`, the primary one first: for the question "does anyone report to this agent".
+pub fn all_leads(seat: &AgentSeat) -> impl Iterator<Item = &str> {
+    primary_lead(seat).into_iter().chain(seat.also_leads.iter().map(String::as_str))
+}
+
+/// How `actor` (an agent's uid) stands to the agent whose effective seat is `seat`, `same` saying whether two names are one agent.
+pub fn lead_relation_in(seat: Option<&AgentSeat>, actor: &str, same: impl Fn(&str, &str) -> bool) -> LeadRelation {
+    let Some(seat) = seat else { return LeadRelation::NotALead };
+    if primary_lead(seat).is_some_and(|lead| same(lead, actor)) {
+        LeadRelation::Primary
+    } else if seat.also_leads.iter().any(|lead| same(lead, actor)) {
+        LeadRelation::Also
+    } else {
+        LeadRelation::NotALead
+    }
+}
+
+/// How `actor` (an agent's uid) stands to the agent `target_id`: the one rule behind every power a lead has (the spec's section 4).
+pub fn lead_relation(mstore: &Store, actor: &str, target_id: &str) -> LeadRelation {
+    let seat = effective_seat_by_id(mstore, target_id);
+    let canon = |name: &str| crate::backend::ack_policy::canon(mstore, name);
+    lead_relation_in(seat.as_ref(), actor, |a, b| a == b || canon(a) == canon(b))
+}
+
 /// Who asks to change a seat through `Agents set_seat`.
 #[derive(Debug, Clone, Copy)]
 pub enum SeatCaller<'a> {
@@ -280,11 +337,10 @@ pub fn may_change_seat(mstore: &Store, defs: &[AgentDefinition], caller: SeatCal
         }
         return Ok(());
     }
-    let target_lead = effective_seat_by_id(mstore, target_id).and_then(|s| s.lead);
-    let led = match (caller, target_lead.as_deref()) {
-        (SeatCaller::Agent(uid), Some(lead)) => crate::backend::ack_policy::canon(mstore, lead) == crate::backend::ack_policy::canon(mstore, uid),
-        (SeatCaller::Remote { who, .. }, Some(lead)) => lead.eq_ignore_ascii_case(who),
-        _ => false,
+    // Only the primary lead changes a seat: a further lead assigns work and nothing more.
+    let led = match caller {
+        SeatCaller::Agent(uid) => lead_relation(mstore, uid, target_id).is_primary(),
+        SeatCaller::Remote { who, .. } => effective_seat_by_id(mstore, target_id).is_some_and(|s| primary_lead(&s).is_some_and(|lead| lead.eq_ignore_ascii_case(who))),
     };
     if led || leads {
         return Ok(());
