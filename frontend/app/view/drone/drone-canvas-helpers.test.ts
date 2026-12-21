@@ -79,14 +79,23 @@ describe("edgeDrawPoints for a loop edge", () => {
 
     it("runs each further lane's channel deeper, risers stepping out inside the column gap", () => {
         const points = edgeDrawPoints(edge("loop", "c", "a"), node("c"), node("a"), { x: 396, y: 12 }, { x: 12, y: 12 }, { lane: 1, drawingBottomY: BOTTOM })!;
-        expect(points[2]).toEqual({ x: 576, y: 132 });
-        expect(points[3]).toEqual({ x: -24, y: 132 });
+        expect(points[2]).toEqual({ x: 572, y: 132 });
+        expect(points[3]).toEqual({ x: -20, y: 132 });
+        const lane2 = edgeDrawPoints(edge("loop", "c", "a"), node("c"), node("a"), { x: 396, y: 12 }, { x: 12, y: 12 }, { lane: 2, drawingBottomY: BOTTOM })!;
+        expect(lane2[2]).toEqual({ x: 576, y: 148 });
+        expect(lane2[3]).toEqual({ x: -24, y: 148 });
+        const lane3 = edgeDrawPoints(edge("loop", "c", "a"), node("c"), node("a"), { x: 396, y: 12 }, { x: 12, y: 12 }, { lane: 3, drawingBottomY: BOTTOM })!;
+        expect(lane3[2]).toEqual({ x: 580, y: 164 });
+        expect(lane3[3]).toEqual({ x: -28, y: 164 });
     });
 
-    it("caps the riser inset inside the gap from lane 2 on", () => {
-        const points = edgeDrawPoints(edge("loop", "c", "a"), node("c"), node("a"), { x: 396, y: 12 }, { x: 12, y: 12 }, { lane: 2, drawingBottomY: BOTTOM })!;
-        expect(points[2]).toEqual({ x: 584, y: 148 });
-        expect(points[3]).toEqual({ x: -32, y: 148 });
+    it("caps the riser inset inside the gap at lane 4, lanes beyond sharing that riser x", () => {
+        const lane4 = edgeDrawPoints(edge("loop", "c", "a"), node("c"), node("a"), { x: 396, y: 12 }, { x: 12, y: 12 }, { lane: 4, drawingBottomY: BOTTOM })!;
+        expect(lane4[2]).toEqual({ x: 584, y: 180 });
+        expect(lane4[3]).toEqual({ x: -32, y: 180 });
+        const lane5 = edgeDrawPoints(edge("loop", "c", "a"), node("c"), node("a"), { x: 396, y: 12 }, { x: 12, y: 12 }, { lane: 5, drawingBottomY: BOTTOM })!;
+        expect(lane5[2]).toEqual({ x: 584, y: 196 });
+        expect(lane5[3]).toEqual({ x: -32, y: 196 });
     });
 
     it("loops a self-edge under its own tile", () => {

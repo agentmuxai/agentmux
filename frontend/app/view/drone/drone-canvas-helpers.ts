@@ -135,8 +135,12 @@ export function bezierPath(x1: number, y1: number, x2: number, y2: number): stri
 const LOOP_INSET = 28;
 /** Extra channel depth per additional loop edge, so parallel loop arcs do not share one channel. */
 const LOOP_LANE_STEP = 16;
-/** How far a loop arc's risers step out per lane, capped inside the 48 px gap between tile columns. */
-const LOOP_RISER_STEP = 8;
+/**
+ * How far a loop arc's risers step out per lane, capped inside the 48 px gap between tile columns.
+ * At 4 px a lane, lanes 0–4 land on distinct risers and the cap is reached at lane 4; lanes beyond
+ * that share lane 4's riser x (their channels still sit deeper, so the arcs stay apart).
+ */
+const LOOP_RISER_STEP = 4;
 const LOOP_RISER_CAP = 44;
 
 /** The y of a loop edge's channel: below every tile, one lane deeper per additional loop edge. */
