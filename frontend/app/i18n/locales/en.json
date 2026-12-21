@@ -2682,6 +2682,7 @@
     "viewing.chipDriving": "{{n}} viewing · driving",
     "viewing.tip": "Other computers or phones are watching agents here. Click to see who, and to stop them.",
     "viewing.title": "Watching agents here",
+    "viewing.kind.away": "Browser",
     "viewing.kind.computer": "Computer",
     "viewing.kind.phone": "Phone",
     "viewing.driving": "driving",

@@ -1,0 +1,573 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! One browser's session of AgentMux Away on this computer: what it must show before it sees anything, and what it can see.
+//!
+//! The session does not carry bytes itself. A link (two channels of text messages) joins it to whatever does: the relay's stream
+//! route hands in what the browser sent and takes out what this computer says. By the time a message arrives here the carrier has
+//! done its own part; this computer trusts none of it:
+//!
+//! 1. **hello**: the browser's grant, the agent it asks for, and its public device key. The grant is checked here (signature against
+//!    the keys pinned in this build, account, computer, expiry), and the key must be the one the grant is bound to.
+//! 2. **challenge**: a fresh random nonce.
+//! 3. **proof**: the browser's signature, with that key, over the nonce, the grant's id and the agent. Only now is the view opened:
+//!    the setting, the pairing and the feed caps are asked, and the grant counts as used.
+//! 4. **ready**, then the agent's conversation feed as \`event\` messages: the same feed a paired phone gets (what srv holds secret is
+//!    held back from it), and nothing else. There is no message that sends to the agent, opens a terminal or reads anything but this
+//!    feed.
+//!
+//! While it runs, a fresh grant for the same pairing (\`grant\`) keeps it going; without one it ends when its grant does. The view is
+//! asked about every second and at every event: the setting, the pairing, the grant's expiry. Disconnect and turning the setting
+//! off end it at once (the feed's own cancel), whatever this loop is doing.
+
+#![allow(dead_code)] // the relay's stream carrier calls `run_session`; until it lands only the tests do
+
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+use tokio::sync::mpsc;
+use tokio::time::timeout;
+
+use super::away::{admit, renew, verified, view_allowed, who_i_am};
+use crate::backend::viewer::away_grant::pinned_grant_keys;
+use crate::backend::viewer::away_proof::{device_key_from_jwk, new_nonce, proof_message, thumbprints_match};
+use crate::server::http_viewer::{agent_hidden, feed_stream, provider_of, AgentProbe, FeedSource, FeedTiming};
+use crate::server::AppState;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+
+/// How long a browser has to say hello, and then to prove its key.
+const STEP_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often a view is asked again, besides at every event.
+const CHECK_EVERY: Duration = Duration::from_secs(1);
+/// The longest message taken from a browser.
+const MAX_MESSAGE: usize = 16 * 1024;
+
+/// The two ends of a session as this computer holds them.
+pub(crate) struct AwayLink {
+    /// What the browser sent, one message per item, as the carrier received it. Closed when the browser is gone.
+    pub incoming: mpsc::Receiver<String>,
+    /// What this computer says to the browser.
+    pub outgoing: mpsc::Sender<String>,
+}
+
+/// What a browser may say.
+#[derive(Deserialize)]
+#[serde(tag = "t", rename_all = "lowercase", deny_unknown_fields)]
+enum In {
+    Hello { grant: String, agent: String, jwk: serde_json::Value },
+    Proof { sig: String },
+    Grant { grant: String },
+    Bye,
+}
+
+/// What this computer says. Nothing about why a browser was refused beyond the one word.
+#[derive(Serialize)]
+#[serde(tag = "t", rename_all = "lowercase")]
+enum Out<'a> {
+    Challenge { nonce: &'a str },
+    Ready,
+    Event { sse: &'a str },
+    End { reason: &'static str },
+}
+
+/// The clocks, so a test need not wait for them.
+#[derive(Clone, Copy)]
+pub(crate) struct SessionTiming {
+    pub step: Duration,
+    pub check: Duration,
+}
+
+impl Default for SessionTiming {
+    fn default() -> Self {
+        Self { step: STEP_TIMEOUT, check: CHECK_EVERY }
+    }
+}
+
+/// What a session is held against: the keys pinned in this build and who this computer is.
+pub(crate) struct Held {
+    pub keys: Vec<[u8; 65]>,
+    pub who: (String, String),
+}
+
+impl Held {
+    /// This build's pinned keys and this computer's own account and install id.
+    pub(crate) fn of(state: &AppState) -> Self {
+        Self { keys: pinned_grant_keys(), who: who_i_am(state) }
+    }
+}
+
+async fn say(link: &AwayLink, out: Out<'_>) -> bool {
+    let Ok(text) = serde_json::to_string(&out) else { return false };
+    link.outgoing.send(text).await.is_ok()
+}
+
+/// The browser's next message, or \`None\` when it has gone, was too slow, or sent what is not allowed.
+async fn next_in(link: &mut AwayLink, step: Duration) -> Option<In> {
+    let text = timeout(step, link.incoming.recv()).await.ok()??;
+    if text.len() > MAX_MESSAGE {
+        return None;
+    }
+    serde_json::from_str(&text).ok()
+}
+
+async fn refuse(link: &AwayLink, why: &str) {
+    tracing::info!(why, "away: a browser was not let in");
+    say(link, Out::End { reason: "refused" }).await;
+}
+
+/// Serve one browser until it ends, however it ends.
+pub(crate) async fn run_session(state: &AppState, mut link: AwayLink, held: &Held, timing: SessionTiming) {
+    // 1. hello
+    let Some(In::Hello { grant, agent, jwk }) = next_in(&mut link, timing.step).await else {
+        return refuse(&link, "no hello").await;
+    };
+    if !crate::server::app_api::away::away_allowed(state) {
+        return refuse(&link, "setting off").await;
+    }
+    let now = agentmux_common::time::now_ms();
+    let Ok(grant) = verified(&held.who, &grant, &held.keys, now) else {
+        return refuse(&link, "grant").await;
+    };
+    let Some(key) = device_key_from_jwk(&jwk).filter(|k| thumbprints_match(k.thumbprint(), grant.jkt())) else {
+        return refuse(&link, "device key").await;
+    };
+    let Some(found) = state.reactive_handler.get_agent(&agent) else {
+        return refuse(&link, "no such agent").await;
+    };
+    if agent_hidden(state, &found.block_id) {
+        return refuse(&link, "no such agent").await;
+    }
+    let (agent_id, block_id) = (found.agent_id.clone(), found.block_id.clone());
+
+    // 2. challenge
+    let Some(nonce) = new_nonce() else {
+        return refuse(&link, "no randomness").await;
+    };
+    if !say(&link, Out::Challenge { nonce: &URL_SAFE_NO_PAD.encode(nonce) }).await {
+        return;
+    }
+
+    // 3. proof
+    let Some(In::Proof { sig }) = next_in(&mut link, timing.step).await else {
+        return refuse(&link, "no proof").await;
+    };
+    let proved = URL_SAFE_NO_PAD.decode(sig.as_bytes()).map(|sig| key.verify(&proof_message(&nonce, grant.jti(), &agent), &sig)).unwrap_or(false);
+    if !proved {
+        return refuse(&link, "proof").await;
+    }
+    let mut view = match admit(state, &grant, &agent_id) {
+        Ok(view) => view,
+        Err(why) => return refuse(&link, &format!("{why:?}")).await,
+    };
+
+    // 4. ready, then the feed
+    if !say(&link, Out::Ready).await {
+        view.token().cancel();
+        return;
+    }
+    let Some(lease) = view.take_lease() else { return };
+    tracing::info!(pairing = %view.pairing_id(), agent = %agent_id, "away: a paired browser is watching");
+    let stream = feed_stream(
+        FeedSource::of(state, &block_id),
+        provider_of(state, &block_id),
+        None,
+        lease,
+        FeedTiming::default(),
+        AgentProbe::of(state, &agent_id),
+    );
+    tokio::pin!(stream);
+    let mut tick = tokio::time::interval(timing.check);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let reason = loop {
+        tokio::select! {
+            biased;
+            _ = view.token().cancelled() => break "ended",
+            _ = tick.tick() => {
+                if !view_allowed(state, &view) {
+                    break "ended";
+                }
+            }
+            sent = link.incoming.recv() => match sent.filter(|t| t.len() <= MAX_MESSAGE).and_then(|t| serde_json::from_str::<In>(&t).ok()) {
+                Some(In::Grant { grant }) => {
+                    if renew(state, &view, &grant, &held.keys, &held.who).is_err() {
+                        break "ended";
+                    }
+                }
+                // Anything else, a hello or proof again, or a browser that has gone, ends it.
+                _ => break "ended",
+            },
+            chunk = stream.next() => match chunk {
+                None => break "ended",
+                Some(Ok(bytes)) => {
+                    if !view_allowed(state, &view) {
+                        break "ended";
+                    }
+                    let text = String::from_utf8_lossy(&bytes);
+                    if !say(&link, Out::Event { sse: &text }).await {
+                        break "ended";
+                    }
+                }
+                Some(Err(never)) => match never {},
+            },
+        }
+    };
+    view.token().cancel();
+    say(&link, Out::End { reason }).await;
+    tracing::info!(pairing = %view.pairing_id(), "away: a paired browser's view ended");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::viewer::away_proof::device_key_from_jwk;
+    use crate::server::http_viewer::tests::{append, register_defined};
+    use base64::Engine;
+    use ring::rand::SystemRandom;
+    use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+
+    const SUB: &str = "account-sub-1";
+    const COMPUTER: &str = "install-1";
+
+    /// A P-256 key: the cloud's grant key in one test, a browser's device key in another.
+    struct Key(EcdsaKeyPair);
+
+    impl Key {
+        fn new() -> Self {
+            let rng = SystemRandom::new();
+            let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+            Self(EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref(), &rng).unwrap())
+        }
+
+        fn point(&self) -> [u8; 65] {
+            self.0.public_key().as_ref().try_into().unwrap()
+        }
+
+        fn jwk(&self) -> serde_json::Value {
+            let p = self.0.public_key().as_ref().to_vec();
+            serde_json::json!({ "kty": "EC", "crv": "P-256", "x": URL_SAFE_NO_PAD.encode(&p[1..33]), "y": URL_SAFE_NO_PAD.encode(&p[33..]) })
+        }
+
+        fn thumbprint(&self) -> String {
+            device_key_from_jwk(&self.jwk()).unwrap().thumbprint().to_string()
+        }
+
+        fn sign(&self, message: &[u8]) -> Vec<u8> {
+            self.0.sign(&SystemRandom::new(), message).unwrap().as_ref().to_vec()
+        }
+
+        /// A grant for \`pairing\` bound to \`jkt\`, good for \`ttl_s\` seconds from now.
+        fn grant(&self, pairing: &str, sub: &str, jti: &str, jkt: &str, ttl_s: i64) -> String {
+            let iat = agentmux_common::time::now_ms() / 1000;
+            let claims = serde_json::json!({
+                "aud": "agentmux-remote", "sub": sub, "computerId": COMPUTER, "pairingId": pairing,
+                "jti": jti, "cnf": { "jkt": jkt }, "iat": iat, "exp": iat + ttl_s,
+            });
+            let input = format!("{}.{}", URL_SAFE_NO_PAD.encode(br#"{"alg":"ES256","typ":"JWT"}"#), URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap()));
+            format!("{input}.{}", URL_SAFE_NO_PAD.encode(self.sign(input.as_bytes())))
+        }
+    }
+
+    fn jti(n: u32) -> String {
+        format!("grant-id-number-{n:08}")
+    }
+
+    fn quick() -> SessionTiming {
+        SessionTiming { step: Duration::from_millis(1000), check: Duration::from_millis(40) }
+    }
+
+    /// A computer with the setting on, one pairing it made, and an agent with two lines said.
+    struct World {
+        state: AppState,
+        cloud: Key,
+        held: Held,
+        agent: String,
+        pairing: String,
+    }
+
+    fn set_allowed(state: &AppState, on: bool) {
+        state.config_watcher.update_settings(serde_json::from_value(serde_json::json!({ "away:allow": on })).unwrap());
+    }
+
+    fn world() -> World {
+        let state = crate::server::tests::test_state();
+        let cloud = Key::new();
+        set_allowed(&state, true);
+        let pairing = "w".repeat(32);
+        state.mstore.away_offer_insert(&pairing, 1).unwrap();
+        let (agent, block, _) = register_defined(&state, "away-session");
+        for text in ["first line said", "second line said"] {
+            append(&state, &block, &serde_json::json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string());
+        }
+        let held = Held { keys: vec![cloud.point()], who: (SUB.to_string(), COMPUTER.to_string()) };
+        World { state, cloud, held, agent, pairing }
+    }
+
+    struct Run {
+        to: mpsc::Sender<String>,
+        from: mpsc::Receiver<String>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    fn start(w: &World, timing: SessionTiming) -> Run {
+        let (to, incoming) = mpsc::channel(16);
+        let (outgoing, from) = mpsc::channel(256);
+        let (state, held) = (w.state.clone(), Held { keys: w.held.keys.clone(), who: w.held.who.clone() });
+        let task = tokio::spawn(async move { run_session(&state, AwayLink { incoming, outgoing }, &held, timing).await });
+        Run { to, from, task }
+    }
+
+    impl Run {
+        async fn say(&self, v: serde_json::Value) {
+            let _ = self.to.send(v.to_string()).await;
+        }
+
+        async fn hear(&mut self) -> serde_json::Value {
+            let text = timeout(Duration::from_secs(5), self.from.recv()).await.expect("nothing heard in 5 s").expect("session ended without a word");
+            serde_json::from_str(&text).unwrap()
+        }
+
+        /// The next message that is not an event.
+        async fn hear_control(&mut self) -> serde_json::Value {
+            loop {
+                let m = self.hear().await;
+                if m["t"] != "event" {
+                    return m;
+                }
+            }
+        }
+
+        /// Nothing but events for \`for_ms\`; the first other message ends the wait and is returned.
+        async fn quiet_for(&mut self, for_ms: u64) -> Option<serde_json::Value> {
+            let end = tokio::time::Instant::now() + Duration::from_millis(for_ms);
+            loop {
+                match timeout(end - tokio::time::Instant::now(), self.from.recv()).await {
+                    Err(_) => return None,
+                    Ok(None) => return Some(serde_json::json!({ "t": "closed" })),
+                    Ok(Some(text)) => {
+                        let m: serde_json::Value = serde_json::from_str(&text).unwrap();
+                        if m["t"] != "event" {
+                            return Some(m);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// hello, challenge, proof as a browser with \`key\` would, up to what the computer answers after the proof.
+    async fn go(w: &World, run: &mut Run, key: &Key, signer: &Key, grant: String) -> serde_json::Value {
+        run.say(serde_json::json!({ "t": "hello", "grant": grant, "agent": w.agent, "jwk": key.jwk() })).await;
+        let challenge = run.hear().await;
+        assert_eq!(challenge["t"], "challenge", "{challenge}");
+        let nonce = URL_SAFE_NO_PAD.decode(challenge["nonce"].as_str().unwrap()).unwrap();
+        let sig = signer.sign(&proof_message(&nonce, &jti_of(&grant), &w.agent));
+        run.say(serde_json::json!({ "t": "proof", "sig": URL_SAFE_NO_PAD.encode(sig) })).await;
+        run.hear_control().await
+    }
+
+    /// The grant's id, read back out of its own token.
+    fn jti_of(token: &str) -> String {
+        let body = URL_SAFE_NO_PAD.decode(token.split('.').nth(1).unwrap()).unwrap();
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap()["jti"].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn a_browser_that_proves_its_key_is_shown_the_agents_conversation() {
+        let w = world();
+        let browser = Key::new();
+        let mut run = start(&w, quick());
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(1), &browser.thumbprint(), 120);
+        let answer = go(&w, &mut run, &browser, &browser, grant).await;
+        assert_eq!(answer["t"], "ready", "{answer}");
+        // The snapshot carries the two lines.
+        let mut seen = String::new();
+        while !(seen.contains("first line said") && seen.contains("second line said")) {
+            let m = run.hear().await;
+            assert_eq!(m["t"], "event");
+            seen.push_str(m["sse"].as_str().unwrap());
+        }
+        assert_eq!(w.state.viewer.open_feeds(), 1);
+        // And what the agent says next.
+        append(&w.state, &w.state.reactive_handler.get_agent(&w.agent).unwrap().block_id, &serde_json::json!({ "type": "assistant", "n": 7 }).to_string());
+        let mut next = String::new();
+        while !next.contains("\"n\":7") {
+            next.push_str(run.hear().await["sse"].as_str().unwrap());
+        }
+        run.say(serde_json::json!({ "t": "bye" })).await;
+        assert_eq!(run.hear_control().await["t"], "end");
+        run.task.await.unwrap();
+        assert_eq!(w.state.viewer.open_feeds(), 0, "the view's place is given back");
+    }
+
+    #[tokio::test]
+    async fn a_browser_that_cannot_sign_with_the_key_its_grant_names_sees_nothing_and_takes_no_place() {
+        let w = world();
+        let browser = Key::new();
+        let thief = Key::new();
+        let mut run = start(&w, quick());
+        // It holds the real grant (and the real public key) but signs with another key.
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(1), &browser.thumbprint(), 120);
+        let answer = go(&w, &mut run, &browser, &thief, grant).await;
+        assert_eq!(answer, serde_json::json!({ "t": "end", "reason": "refused" }));
+        run.task.await.unwrap();
+        assert_eq!(w.state.viewer.open_feeds(), 0);
+        // The grant was not spent by that: the real browser can still use it.
+        let mut again = start(&w, quick());
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(1), &browser.thumbprint(), 120);
+        assert_eq!(go(&w, &mut again, &browser, &browser, grant).await["t"], "ready");
+    }
+
+    #[tokio::test]
+    async fn a_public_key_that_is_not_the_one_in_the_grant_is_refused_before_any_challenge() {
+        let w = world();
+        let browser = Key::new();
+        let other = Key::new();
+        let mut run = start(&w, quick());
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(1), &browser.thumbprint(), 120);
+        run.say(serde_json::json!({ "t": "hello", "grant": grant, "agent": w.agent, "jwk": other.jwk() })).await;
+        assert_eq!(run.hear().await, serde_json::json!({ "t": "end", "reason": "refused" }));
+    }
+
+    #[tokio::test]
+    async fn a_grant_from_another_key_account_or_for_a_pairing_made_elsewhere_is_refused() {
+        let w = world();
+        let browser = Key::new();
+        let jkt = browser.thumbprint();
+        let hello = |grant: String| serde_json::json!({ "t": "hello", "grant": grant, "agent": w.agent, "jwk": browser.jwk() });
+        for (n, grant) in [
+            (1, Key::new().grant(&w.pairing, SUB, &jti(1), &jkt, 120)),
+            (2, w.cloud.grant(&w.pairing, "someone-else", &jti(2), &jkt, 120)),
+            (3, "not-a-grant".to_string()),
+        ] {
+            let mut run = start(&w, quick());
+            run.say(hello(grant)).await;
+            assert_eq!(run.hear().await, serde_json::json!({ "t": "end", "reason": "refused" }), "case {n}");
+        }
+        // A grant that verifies, for a pairing this computer's own offer never made: refused after the proof, with no place taken.
+        let mut run = start(&w, quick());
+        let grant = w.cloud.grant(&"x".repeat(32), SUB, &jti(4), &jkt, 120);
+        assert_eq!(go(&w, &mut run, &browser, &browser, grant).await, serde_json::json!({ "t": "end", "reason": "refused" }));
+        assert_eq!(w.state.viewer.open_feeds(), 0);
+    }
+
+    #[tokio::test]
+    async fn nothing_is_let_in_with_the_setting_off_or_for_an_unknown_agent_or_without_a_hello_or_a_proof_in_time() {
+        let w = world();
+        let browser = Key::new();
+        let jkt = browser.thumbprint();
+        // No hello at all.
+        let mut run = start(&w, quick());
+        assert_eq!(run.hear().await, serde_json::json!({ "t": "end", "reason": "refused" }));
+        // An agent that does not exist.
+        let mut run = start(&w, quick());
+        run.say(serde_json::json!({ "t": "hello", "grant": w.cloud.grant(&w.pairing, SUB, &jti(1), &jkt, 120), "agent": "nobody-here", "jwk": browser.jwk() })).await;
+        assert_eq!(run.hear().await["reason"], "refused");
+        // A hello and then silence.
+        let mut run = start(&w, quick());
+        run.say(serde_json::json!({ "t": "hello", "grant": w.cloud.grant(&w.pairing, SUB, &jti(2), &jkt, 120), "agent": w.agent, "jwk": browser.jwk() })).await;
+        assert_eq!(run.hear().await["t"], "challenge");
+        assert_eq!(run.hear().await["reason"], "refused");
+        // The setting off.
+        set_allowed(&w.state, false);
+        let mut run = start(&w, quick());
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(3), &jkt, 120);
+        run.say(serde_json::json!({ "t": "hello", "grant": grant, "agent": w.agent, "jwk": browser.jwk() })).await;
+        assert_eq!(run.hear().await["reason"], "refused");
+        assert_eq!(w.state.viewer.open_feeds(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_setting_turned_off_or_a_disconnect_ends_a_view_that_is_running() {
+        let w = world();
+        let browser = Key::new();
+        for (n, how) in ["setting", "disconnect"].into_iter().enumerate() {
+            set_allowed(&w.state, true);
+            let mut run = start(&w, quick());
+            let grant = w.cloud.grant(&w.pairing, SUB, &jti(10 + n as u32), &browser.thumbprint(), 120);
+            assert_eq!(go(&w, &mut run, &browser, &browser, grant).await["t"], "ready", "{how}");
+            if how == "setting" {
+                set_allowed(&w.state, false);
+            } else {
+                w.state.mstore.away_offer_end(&w.pairing, 5).unwrap();
+                w.state.viewer.away_end(&w.pairing);
+            }
+            let end = run.quiet_for(3000).await.expect("the view did not end");
+            assert_eq!(end, serde_json::json!({ "t": "end", "reason": "ended" }), "{how}");
+            run.task.await.unwrap();
+            assert_eq!(w.state.viewer.open_feeds(), 0, "{how}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_grant_that_runs_out_ends_the_view_unless_a_fresh_one_arrives() {
+        let w = world();
+        let browser = Key::new();
+        let jkt = browser.thumbprint();
+        // No renewal: it ends with its grant.
+        let mut run = start(&w, quick());
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(1), &jkt, 2);
+        assert_eq!(go(&w, &mut run, &browser, &browser, grant).await["t"], "ready");
+        let end = run.quiet_for(4000).await.expect("the view outlived its grant");
+        assert_eq!(end, serde_json::json!({ "t": "end", "reason": "ended" }));
+        // A fresh grant for the same pairing keeps it going past the first one's end.
+        let mut run = start(&w, quick());
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(2), &jkt, 2);
+        assert_eq!(go(&w, &mut run, &browser, &browser, grant).await["t"], "ready");
+        run.say(serde_json::json!({ "t": "grant", "grant": w.cloud.grant(&w.pairing, SUB, &jti(3), &jkt, 120) })).await;
+        assert_eq!(run.quiet_for(3000).await, None, "renewed, it goes on");
+        // A renewal that does not verify ends it.
+        run.say(serde_json::json!({ "t": "grant", "grant": w.cloud.grant(&w.pairing, "someone-else", &jti(4), &jkt, 120) })).await;
+        assert_eq!(run.quiet_for(3000).await, Some(serde_json::json!({ "t": "end", "reason": "ended" })));
+    }
+
+    #[tokio::test]
+    async fn one_grant_opens_one_view_and_another_message_from_the_browser_ends_it() {
+        let w = world();
+        let browser = Key::new();
+        let jkt = browser.thumbprint();
+        let mut first = start(&w, quick());
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(1), &jkt, 120);
+        assert_eq!(go(&w, &mut first, &browser, &browser, grant.clone()).await["t"], "ready");
+        // The same grant, proved again by a second session: refused.
+        let mut second = start(&w, quick());
+        assert_eq!(go(&w, &mut second, &browser, &browser, grant).await, serde_json::json!({ "t": "end", "reason": "refused" }));
+        // Anything but a fresh grant, from a browser already watching, ends the view: there is no way to ask for more.
+        first.say(serde_json::json!({ "t": "hello", "grant": "x", "agent": "y", "jwk": {} })).await;
+        assert_eq!(first.quiet_for(3000).await, Some(serde_json::json!({ "t": "end", "reason": "ended" })));
+        let mut third = start(&w, quick());
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(2), &jkt, 120);
+        assert_eq!(go(&w, &mut third, &browser, &browser, grant).await["t"], "ready");
+        third.say(serde_json::json!({ "t": "send", "text": "run this" })).await;
+        assert_eq!(third.quiet_for(3000).await, Some(serde_json::json!({ "t": "end", "reason": "ended" })), "no message sends to the agent");
+    }
+    #[tokio::test]
+    async fn a_watching_browser_is_in_the_hosts_strip_and_stop_viewing_ends_it_and_keeps_it_out_until_allowed_again() {
+        use crate::server::app_api::viewer::{stop_watching_impl, watching_impl};
+        let w = world();
+        let browser = Key::new();
+        let jkt = browser.thumbprint();
+        let mut run = start(&w, quick());
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(1), &jkt, 120);
+        assert_eq!(go(&w, &mut run, &browser, &browser, grant).await["t"], "ready");
+        let watching = watching_impl(&w.state).unwrap().watching;
+        assert_eq!(watching.len(), 1, "{watching:?}");
+        let device_id = format!("away:{}", w.pairing);
+        assert_eq!((watching[0].device_id.as_str(), watching[0].device_kind.as_str()), (device_id.as_str(), "away"));
+        assert_eq!(watching[0].agent, w.state.reactive_handler.get_agent(&w.agent).unwrap().agent_id);
+
+        // Stop viewing: the view ends now, and the next one is refused.
+        assert_eq!(stop_watching_impl(&w.state, &device_id, false).unwrap().feeds_closed, 1);
+        assert_eq!(run.quiet_for(3000).await, Some(serde_json::json!({ "t": "end", "reason": "ended" })));
+        let mut again = start(&w, quick());
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(2), &jkt, 120);
+        assert_eq!(go(&w, &mut again, &browser, &browser, grant).await, serde_json::json!({ "t": "end", "reason": "refused" }));
+        // Allowed again: it can watch.
+        stop_watching_impl(&w.state, &device_id, true).unwrap();
+        let mut back = start(&w, quick());
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(3), &jkt, 120);
+        assert_eq!(go(&w, &mut back, &browser, &browser, grant).await["t"], "ready");
+        // A pairing this computer did not make is neither listed nor stopped.
+        assert!(stop_watching_impl(&w.state, &format!("away:{}", "z".repeat(32)), false).is_err());
+    }
+}
