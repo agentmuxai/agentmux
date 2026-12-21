@@ -37,6 +37,8 @@ struct Slot {
     over: bool,
     /// What the checker said of the last proposal, told with the next `next`.
     verdict: Option<String>,
+    /// The number of the current round, counted from 1 across the task's pass: `next` tells it and `submit` must give it back.
+    round: u64,
 }
 
 #[derive(Default)]
@@ -63,7 +65,7 @@ pub(crate) enum Asked {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Next {
     /// The checker's verdict on the last proposal and/or the prompt of the new round, each once.
-    Got { verdict: Option<String>, prompt: Option<String> },
+    Got { verdict: Option<String>, prompt: Option<String>, round: u64 },
     /// A prompt is parked but nothing is new: the previous round's is still being checked, or this round's prompt was taken.
     Nothing,
     /// No pass is waiting on this task.
@@ -78,6 +80,8 @@ pub(crate) enum Submitted {
     NotHanded,
     /// This round already has its answer.
     AlreadyAnswered,
+    /// The proposal names another round than the current one: a late or repeated submit of an earlier round.
+    Stale,
     /// The wait for this round ran out, or the pass is over.
     Over,
     NoPass,
@@ -99,7 +103,8 @@ impl Exchange {
         {
             let mut slot = locked(&shared.slot);
             let verdict = slot.verdict.take();
-            *slot = Slot { prompt: Some(prompt), verdict, ..Slot::default() };
+            let round = slot.round + 1;
+            *slot = Slot { prompt: Some(prompt), verdict, round, ..Slot::default() };
         }
         let deadline = Instant::now() + wait;
         loop {
@@ -141,15 +146,18 @@ impl Exchange {
         if verdict.is_none() && prompt.is_none() {
             return Next::Nothing;
         }
-        Next::Got { verdict, prompt }
+        Next::Got { verdict, prompt, round: slot.round }
     }
 
-    /// The assistant hands in its proposal for the round.
-    pub(crate) fn submit(&self, task: &str, proposal: String) -> Submitted {
+    /// The assistant hands in its proposal for `round`, the number `next` told it.
+    pub(crate) fn submit(&self, task: &str, round: u64, proposal: String) -> Submitted {
         let Some(shared) = self.shared(task) else { return Submitted::NoPass };
         let mut slot = locked(&shared.slot);
         if slot.over {
             return Submitted::Over;
+        }
+        if round != slot.round {
+            return Submitted::Stale;
         }
         if slot.answered {
             return Submitted::AlreadyAnswered;
@@ -220,10 +228,10 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        assert_eq!(got, Next::Got { verdict: None, prompt: Some("the pass".into()) });
+        assert_eq!(got, Next::Got { verdict: None, prompt: Some("the pass".into()), round: 1 });
         assert_eq!(ex.next("t1"), Next::Nothing, "the prompt is returned once");
-        assert_eq!(ex.submit("t1", "{\"ops\":[]}".into()), Submitted::Taken);
-        assert_eq!(ex.submit("t1", "again".into()), Submitted::AlreadyAnswered);
+        assert_eq!(ex.submit("t1", 1, "{\"ops\":[]}".into()), Submitted::Taken);
+        assert_eq!(ex.submit("t1", 1, "again".into()), Submitted::AlreadyAnswered);
         assert_eq!(asker.await.unwrap(), Asked::Proposal("{\"ops\":[]}".into()));
     }
 
@@ -235,7 +243,7 @@ mod tests {
             tokio::spawn(async move { ex.ask("t2", "p".into(), SHORT).await })
         };
         tokio::time::sleep(Duration::from_millis(10)).await;
-        assert_eq!(ex.submit("t2", "x".into()), Submitted::NotHanded);
+        assert_eq!(ex.submit("t2", 1, "x".into()), Submitted::NotHanded);
         assert_eq!(asker.await.unwrap(), Asked::TimedOut);
     }
 
@@ -243,9 +251,9 @@ mod tests {
     async fn a_silent_assistant_times_out_and_a_late_submit_finds_the_pass_gone() {
         let ex = Exchange::default();
         assert_eq!(ex.ask("t3", "p".into(), SHORT).await, Asked::TimedOut);
-        assert_eq!(ex.submit("t3", "late".into()), Submitted::Over);
+        assert_eq!(ex.submit("t3", 1, "late".into()), Submitted::Over);
         assert_eq!(ex.next("t3"), Next::NoPass);
-        assert_eq!(ex.submit("nobody", "x".into()), Submitted::NoPass);
+        assert_eq!(ex.submit("nobody", 1, "x".into()), Submitted::NoPass);
         assert_eq!(ex.next("nobody"), Next::NoPass);
     }
 
@@ -258,7 +266,7 @@ mod tests {
         };
         tokio::time::sleep(Duration::from_millis(10)).await;
         assert!(matches!(ex.next("t4"), Next::Got { prompt: Some(_), .. }));
-        assert_eq!(ex.submit("t4", "p1".into()), Submitted::Taken);
+        assert_eq!(ex.submit("t4", 1, "p1".into()), Submitted::Taken);
         assert_eq!(first.await.unwrap(), Asked::Proposal("p1".into()));
         ex.set_verdict("t4", "refused by rule: no deletes");
         // The next chunk: the verdict first, with the new prompt, then nothing.
@@ -267,12 +275,36 @@ mod tests {
             tokio::spawn(async move { ex.ask("t4", "two".into(), Duration::from_secs(5)).await })
         };
         tokio::time::sleep(Duration::from_millis(10)).await;
-        assert_eq!(ex.next("t4"), Next::Got { verdict: Some("refused by rule: no deletes".into()), prompt: Some("two".into()) });
+        assert_eq!(ex.next("t4"), Next::Got { verdict: Some("refused by rule: no deletes".into()), prompt: Some("two".into()), round: 2 });
         ex.close("t4");
         assert_eq!(second.await.unwrap(), Asked::Closed);
-        assert_eq!(ex.submit("t4", "x".into()), Submitted::Over);
+        assert_eq!(ex.submit("t4", 2, "x".into()), Submitted::Over);
         ex.forget("t4");
         assert_eq!(ex.next("t4"), Next::NoPass);
+    }
+
+    #[tokio::test]
+    async fn a_submit_of_an_earlier_round_is_stale_and_never_answers_the_current_one() {
+        let ex = Arc::new(Exchange::default());
+        let first = {
+            let ex = ex.clone();
+            tokio::spawn(async move { ex.ask("t6", "one".into(), Duration::from_secs(5)).await })
+        };
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(matches!(ex.next("t6"), Next::Got { round: 1, .. }));
+        assert_eq!(ex.submit("t6", 1, "p1".into()), Submitted::Taken);
+        assert_eq!(first.await.unwrap(), Asked::Proposal("p1".into()));
+        let second = {
+            let ex = ex.clone();
+            tokio::spawn(async move { ex.ask("t6", "two".into(), Duration::from_secs(5)).await })
+        };
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert!(matches!(ex.next("t6"), Next::Got { round: 2, .. }));
+        // A retried submit of round 1 arrives now: refused, and round 2 is still waiting for its own answer.
+        assert_eq!(ex.submit("t6", 1, "p1 again".into()), Submitted::Stale);
+        assert_eq!(ex.submit("t6", 3, "from the future".into()), Submitted::Stale);
+        assert_eq!(ex.submit("t6", 2, "p2".into()), Submitted::Taken);
+        assert_eq!(second.await.unwrap(), Asked::Proposal("p2".into()));
     }
 
     #[test]
@@ -281,7 +313,7 @@ mod tests {
         locked(&ex.slots).insert("t5".into(), Arc::new(Shared::default()));
         ex.set_verdict("t5", &"x".repeat(MAX_VERDICT + 500));
         match ex.next("t5") {
-            Next::Got { verdict: Some(v), prompt: None } => assert_eq!(v.len(), MAX_VERDICT),
+            Next::Got { verdict: Some(v), prompt: None, .. } => assert_eq!(v.len(), MAX_VERDICT),
             other => panic!("{other:?}"),
         }
         // Counted in bytes, and cut on a letter's edge.
