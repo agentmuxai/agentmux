@@ -130,7 +130,7 @@ async fn the_operator_creates_a_job_with_a_zone_a_spawn_action_and_caps_above_th
 
     let spawn = definition(json!({ "action": { "kind": "spawn", "leader": "uid-edit-owner", "brief": "Do the thing." } }));
     let id = created(&state, spawn);
-    assert_eq!(state.mstore.cron_get(&id).unwrap().unwrap().action_kind, "spawn");
+    assert_eq!(state.mstore.cron_get(&id).unwrap().unwrap().action_kind, "drone", "the spawn action is one step of a drone now");
 
     let err = save(&state, req(None, definition(json!({ "trigger": { "kind": "cron", "cron": "*/5 * * * *" } }))), &operator()).unwrap_err();
     assert!(err.contains("at most every 15 minutes"), "the definition's rules still apply: {err}");
