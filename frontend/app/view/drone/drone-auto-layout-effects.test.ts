@@ -19,27 +19,36 @@ const BOX = { minX: 12, minY: 12, maxX: 12 + 164 + 144, maxY: 12 + 5 * 96 + 76 }
 function mount(size0: { w: number; h: number }) {
     const [size, setSize] = createSignal(size0);
     const [view, setView] = createSignal({ x: 0, y: 0, zoom: 1 });
+    const [derived, setDerived] = createSignal<Record<string, { x: number; y: number }> | null>(POSITIONS);
+    const [animated, setAnimated] = createSignal<Record<string, { x: number; y: number }> | null>(null);
+    const [selected, setSelected] = createSignal<string | null>(null);
+    const requests: number[] = [];
     let rect = { width: size0.w, height: size0.h };
     const m = {
         canvasSizeAtom: size,
         viewportAtom: view,
-        setViewport: setView,
+        // The real model's setViewport patches; mirror it so partial updates keep the zoom.
+        setViewport: (patch: { x?: number; y?: number; zoom?: number }) => setView((v) => ({ ...v, ...patch })),
         layoutModeAtom: () => "auto" as const,
         layoutOpeningAtom: () => 1,
-        derivedPositionsAtom: () => POSITIONS,
+        derivedPositionsAtom: derived,
+        animatedPositionsAtom: animated,
+        selectedAtom: selected,
         draftAtom: () => ({ graph: { nodes: NODES, edges: [] } }),
-        requestAutoLayout: () => {},
+        requestAutoLayout: (wrapWidth: number) => {
+            requests.push(wrapWidth);
+        },
     };
     const s = { m, el: { getBoundingClientRect: () => rect } } as never;
     const dispose = createRoot((d) => {
         setupAutoLayoutEffects(s);
         return d;
     });
-    const resize = (w: number, h: number) => {
+    const resize = (w: number, h: number = size0.h) => {
         rect = { width: w, height: h };
         setSize({ w, h });
     };
-    return { view, resize, dispose };
+    return { view, setView, resize, dispose, requests, setDerived, setAnimated, setSelected };
 }
 
 describe("canvas framing on a resize", () => {
@@ -53,6 +62,33 @@ describe("canvas framing on a resize", () => {
         dispose();
     });
 
+    it("leaves a zoomed-in view alone when the pane only widens (tiles past the edge by choice)", async () => {
+        const { view, setView, resize, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        // Zoomed in: the laid-out box (320px wide in flow) reaches past the 520px pane's
+        // visible flow width (520 / 2 = 260), so a refit check would fire if it ran.
+        setView({ x: 0, y: 0, zoom: 2 });
+        await Promise.resolve();
+        const before = view();
+        resize(528);
+        await Promise.resolve();
+        expect(view()).toEqual(before);
+        dispose();
+    });
+
+    it("leaves a zoomed-in view alone when a widen costs a few px of height (area still grew)", async () => {
+        const { view, setView, resize, dispose } = mount({ w: 300, h: 809 });
+        await Promise.resolve();
+        setView({ x: 85, y: -129, zoom: 2 });
+        await Promise.resolve();
+        const before = view();
+        // Wider by 40px, shorter by 9px (a reflowing header): the pane's area grew, so no refit.
+        resize(340, 800);
+        await Promise.resolve();
+        expect(view()).toEqual(before);
+        dispose();
+    });
+
     it("leaves the person's pan and zoom while the tiles are still inside", async () => {
         const { view, resize, dispose } = mount({ w: 700, h: 900 });
         await Promise.resolve();
@@ -60,6 +96,107 @@ describe("canvas framing on a resize", () => {
         resize(690, 890);
         await Promise.resolve();
         expect(view()).toEqual(before);
+        dispose();
+    });
+
+    it("holds the column count inside the hysteresis margin, then re-flows past it", async () => {
+        const { requests, resize, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        // 520px wraps to 2 columns. 3 columns plainly start at 552px, but the count holds
+        // until the width is a margin (20px) past the threshold.
+        expect(requests).toEqual([520]);
+        resize(560);
+        await Promise.resolve();
+        expect(requests).toEqual([520]);
+        resize(580);
+        await Promise.resolve();
+        expect(requests).toEqual([520, 580]);
+        dispose();
+    });
+
+    it("anchors the selected node at its screen position across a resize re-flow", async () => {
+        const { view, resize, setDerived, setSelected, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        const before = view();
+        setSelected("n5");
+        resize(580);
+        await Promise.resolve();
+        // The re-flowed layout moves n5 from (176, 204) to (168, 196): the viewport shifts
+        // by that move, so n5 stays where it was on screen.
+        setDerived({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        await Promise.resolve();
+        expect(view()).toEqual({ x: before.x + 8 * before.zoom, y: before.y + 8 * before.zoom, zoom: before.zoom });
+        dispose();
+    });
+
+    it("reframes when a glide settles with tiles past an edge (no node anchored)", async () => {
+        const { view, resize, setDerived, setAnimated, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        const before = view();
+        resize(580);
+        await Promise.resolve();
+        // A re-flow lands lower than the view holds, and glides: while gliding the drawn tiles
+        // are still the old layout (inside), so nothing reframes yet.
+        const lowered = Object.fromEntries(Object.entries(POSITIONS).map(([id, p]) => [id, { x: p.x, y: p.y + 400 }]));
+        setAnimated(POSITIONS);
+        setDerived(lowered);
+        await Promise.resolve();
+        expect(view()).toEqual(before);
+        // Settled: the derived layout is drawn and reaches past the bottom edge — frame it.
+        setAnimated(null);
+        await Promise.resolve();
+        const box = { minX: 12, minY: 412, maxX: 320, maxY: 968 };
+        expect(boxOutsideView(box, view(), { w: 580, h: 900 })).toBe(false);
+        dispose();
+    });
+
+    it("keeps the anchor on its screen spot when the settle reframes (tiles past an edge)", async () => {
+        const { view, resize, setDerived, setAnimated, setSelected, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        const before = view();
+        setSelected("n5");
+        resize(580);
+        await Promise.resolve();
+        // The re-flow glides n5 from (176, 204) to (168, 196) and drops every other tile 400px:
+        // at settle the layout is past the bottom edge, so it reframes — with a zoom change.
+        const lowered = Object.fromEntries(
+            Object.entries(POSITIONS).map(([id, p]) => [id, id === "n5" ? { x: 168, y: 196 } : { x: p.x, y: p.y + 400 }]),
+        );
+        setAnimated(POSITIONS);
+        setDerived(lowered);
+        await Promise.resolve();
+        setAnimated({ ...POSITIONS, n5: { x: 172, y: 200 } });
+        await Promise.resolve();
+        setAnimated(null);
+        await Promise.resolve();
+        const after = view();
+        // n5's screen spot is unchanged from before the re-flow, zoom change notwithstanding.
+        expect(after.x + 168 * after.zoom).toBeCloseTo(before.x + 176 * before.zoom, 6);
+        expect(after.y + 196 * after.zoom).toBeCloseTo(before.y + 204 * before.zoom, 6);
+        dispose();
+    });
+
+    it("tracks the anchor node on screen frame by frame while the re-flow glides", async () => {
+        const { view, resize, setDerived, setAnimated, setSelected, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        const before = view();
+        setSelected("n5");
+        resize(580);
+        await Promise.resolve();
+        // The re-flow lands and glides: derived targets are the new layout, drawn positions
+        // still the old. The viewport must not jump — the node has not moved on screen yet.
+        setAnimated(POSITIONS);
+        setDerived({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        await Promise.resolve();
+        expect(view()).toEqual(before);
+        // Mid-glide the node is drawn halfway (172, 200): the viewport follows by that much.
+        setAnimated({ ...POSITIONS, n5: { x: 172, y: 200 } });
+        await Promise.resolve();
+        expect(view()).toEqual({ x: before.x + 4 * before.zoom, y: before.y + 4 * before.zoom, zoom: before.zoom });
+        // Settled: the animated positions clear and the viewport lands on the full shift.
+        setAnimated(null);
+        await Promise.resolve();
+        expect(view()).toEqual({ x: before.x + 8 * before.zoom, y: before.y + 8 * before.zoom, zoom: before.zoom });
         dispose();
     });
 });

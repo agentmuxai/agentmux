@@ -9,8 +9,8 @@ import { createEffect, untrack } from "solid-js";
 
 import { displayPos, TILE_H, TILE_W } from "./drone-canvas-helpers";
 import { boxOf, boxOutsideView, fitViewFor } from "./drone-fit";
-import { columnsFor } from "./drone-layout";
-import type { DroneViewModel } from "./drone-model";
+import { columnsFor, columnsWithHysteresis, wrapWidthWithinColumns, type LayoutPoint } from "./drone-layout";
+import type { DroneLayoutMode, DroneViewModel } from "./drone-model";
 
 export const ZMIN = 0.2,
     ZMAX = 2.5;
@@ -40,10 +40,11 @@ export function fitView(s: CanvasFitState): void {
 
 /**
  * The canvas's Auto-layout wiring: ask the worker for derived positions when the mode, the
- * graph's shape, or the wrap width's column count changes — quantized by column count, so a
- * resize inside the same count asks nothing (the worker also supersedes stale asks);
- * hysteresis and animation land with the live-reflow step. And fit the view once a fresh
- * layout for a new structure (or a switch into Auto) lands.
+ * graph's shape, or the wrap width's column count changes — quantized by column count with
+ * hysteresis (a scrollbar appearing at the threshold cannot flap the count), so a resize
+ * inside the same count asks nothing (the worker also supersedes stale asks). And fit the
+ * view once a fresh layout for a new structure (or a switch into Auto) lands; a pure resize
+ * re-flow instead anchors the selected node at its screen position.
  *
  * The wrap width is the pane's pixel width alone — deliberately NOT divided by the graph
  * zoom. Fit-view sets that zoom from the laid-out bounds, so feeding it back into the wrap
@@ -60,71 +61,215 @@ const layoutOutsideView = (s: CanvasFitState): boolean => {
     return box !== null && size.w > 0 && size.h > 0 && boxOutsideView(box, s.m.viewportAtom(), size);
 };
 
-export const setupAutoLayoutEffects = (s: CanvasFitState): void => {
+/** The wiring's memory across effect runs (plain closure state, not signals). */
+interface AutoLayoutWiring {
+    lastLayoutKey: string;
+    prevStructureKey: string;
+    prevMode: DroneLayoutMode;
+    /** The structure a fresh derived layout should fit the view to, once it lands. Keyed by
+     * structure (not a consumed flag) so effect ordering cannot lose it: the fit runs when
+     * derived positions are present for exactly this structure, whenever that happens. */
+    fitForStructureKey: string;
+    /** The column count the held layout wraps to. */
+    appliedCols: number;
+    /** Across a resize re-flow, the node to anchor: its drawn position before the re-flow. */
+    anchorPending: { id: string; from: LayoutPoint } | null;
+    /** While that re-flow glides, the node whose screen position the viewport tracks frame by
+     * frame from `base` (the viewport when the glide started); null when settled or snapping. */
+    anchorGlide: { id: string; from: LayoutPoint; base: { x: number; y: number; zoom: number } } | null;
+    /** Set when the anchor finalizer handled a settle (shift + possible reframe-with-anchor);
+     * the settle effect then stands down for that landing instead of re-fitting over it. */
+    anchorSettled: boolean;
+}
+
+/** The selected node's drawn position to anchor across a resize re-flow, if it has one. */
+function anchorCandidate(m: DroneViewModel): { id: string; from: LayoutPoint } | null {
+    const selectedId = m.selectedAtom();
+    if (!selectedId) return null;
+    const drawn = untrack(() => m.animatedPositionsAtom()?.[selectedId] ?? m.derivedPositionsAtom()?.[selectedId]);
+    return drawn ? { id: selectedId, from: drawn } : null;
+}
+
+/** Ask the worker when the mode, the graph's shape, or the held column count changes. */
+function askForLayout(s: CanvasFitState, w: AutoLayoutWiring): void {
     const m = s.m;
-    let lastLayoutKey = "";
-    let prevStructureKey = "";
-    let prevMode = m.layoutModeAtom();
-    // The structure a fresh derived layout should fit the view to, once it lands. Keyed by
-    // structure (not a consumed flag) so effect ordering cannot lose it: the fit runs when
-    // derived positions are present for exactly this structure, whenever that happens.
-    let fitForStructureKey = "";
+    const mode = m.layoutModeAtom();
+    const opening = m.layoutOpeningAtom();
+    const graph = m.draftAtom().graph;
+    const nodeIds = graph.nodes.map((n) => n.id).join(",");
+    const edgeIds = graph.edges.map((e) => `${e.id}:${e.source}>${e.target}`).join(",");
+    const size = m.canvasSizeAtom();
+    // The opening generation separates two graphs that share ids and topology (made from
+    // the same template, or the same drone opened again): the new opening still asks for
+    // a layout and fits when it lands.
+    const structureKey = `${opening}|${nodeIds}|${edgeIds}`;
+    if (mode !== "auto") {
+        w.lastLayoutKey = "";
+        w.prevMode = mode;
+        w.fitForStructureKey = "";
+        w.appliedCols = 0;
+        w.anchorPending = null;
+        w.anchorGlide = null;
+        return;
+    }
+    if (graph.nodes.length === 0 || size.w <= 0) return;
+    const wrapWidth = size.w;
+    const structureChanged = structureKey !== w.prevStructureKey || w.prevMode !== "auto";
+    // Hysteresis holds the count across a threshold the width only just crossed; a new
+    // structure takes the count the width plainly gives.
+    const cols =
+        w.appliedCols === 0 || structureChanged ? columnsFor(wrapWidth, TILE_W) : columnsWithHysteresis(wrapWidth, w.appliedCols, TILE_W);
+    w.appliedCols = cols;
+    const key = `${mode}|${cols}|${structureKey}`;
+    if (key === w.lastLayoutKey) return;
+    w.lastLayoutKey = key;
+    // Fit once the layout for a new structure (or a fresh switch into Auto) lands:
+    // the engine's rows can overshoot the wrap width by its left offset, so without
+    // a fit the last tile of each row sits clipped past the edge. A pure resize
+    // requantize (same structure, new column count) does not refit — the person's
+    // pan/zoom stands and the selected node is anchored instead (below).
+    if (structureChanged) {
+        w.fitForStructureKey = structureKey;
+        w.anchorPending = null;
+        w.anchorGlide = null;
+    } else {
+        w.anchorPending = anchorCandidate(m);
+    }
+    w.prevStructureKey = structureKey;
+    w.prevMode = mode;
+    // Ask at a width inside the held count's band, so the engine wraps to the count
+    // hysteresis chose, not the one the unclamped width plainly gives.
+    m.requestAutoLayout(wrapWidthWithinColumns(wrapWidth, cols, TILE_W), { width: TILE_W, height: TILE_H });
+}
+
+/** Frame a landed layout (new structure), anchor it (resize re-flow), or leave the view alone. */
+function landDerivedLayout(s: CanvasFitState, w: AutoLayoutWiring): void {
+    const m = s.m;
+    // Read both signals before any guard: short-circuiting past them leaves this effect
+    // subscribed to nothing (plain variables are not tracked) and it never runs again —
+    // which is why Manual -> Auto switches in an already-mounted canvas did not fit,
+    // while opening in Auto (where the layout effect set the flag first) did.
+    const derived = m.derivedPositionsAtom();
+    const mode = m.layoutModeAtom();
+    const opening = m.layoutOpeningAtom();
+    if (!derived || mode !== "auto") return;
+    const graph = untrack(() => m.draftAtom().graph);
+    const currentKey = `${opening}|${graph.nodes.map((n) => n.id).join(",")}|${graph.edges.map((e) => `${e.id}:${e.source}>${e.target}`).join(",")}`;
+    if (w.fitForStructureKey && currentKey !== w.fitForStructureKey) return;
+    if (w.fitForStructureKey) {
+        w.fitForStructureKey = "";
+        w.anchorPending = null;
+        w.anchorGlide = null;
+        fitView(s);
+        return;
+    }
+    if (w.anchorPending) {
+        // A resize re-flow landed: keep the anchored node at its screen position
+        // (screen = x + flow * zoom). Snapping: shift the viewport by the node's full
+        // move now. Gliding: the tracking effect below shifts frame by frame instead —
+        // shifting up front would throw the node to the far side and slide it back.
+        const anchor = w.anchorPending;
+        w.anchorPending = null;
+        const to = derived[anchor.id];
+        if (to && untrack(() => m.animatedPositionsAtom())) {
+            w.anchorGlide = { id: anchor.id, from: anchor.from, base: untrack(() => m.viewportAtom()) };
+        } else if (to) {
+            w.anchorGlide = null;
+            const v = m.viewportAtom();
+            m.setViewport({ x: v.x + (anchor.from.x - to.x) * v.zoom, y: v.y + (anchor.from.y - to.y) * v.zoom });
+            if (untrack(() => layoutOutsideView(s))) fitView(s);
+        }
+        return;
+    }
+    // A layout that lands with tiles past an edge (steps added live, a pane narrowed to fewer columns) is framed
+    // again; one that lands inside the view leaves the person's pan and zoom alone.
+    if (!untrack(() => layoutOutsideView(s))) return;
+    fitView(s);
+}
+
+/**
+ * While an anchored re-flow glides, keep the viewport tracking the anchor node's animated
+ * position, so the node never leaves its screen spot. When the glide settles (or is
+ * cancelled), land the viewport on the derived position's shift. Subscribes only to the
+ * animated positions; the viewport itself is read untracked from the glide's base.
+ */
+function trackAnchorGlide(s: CanvasFitState, w: AutoLayoutWiring): void {
+    const animated = s.m.animatedPositionsAtom();
+    const glide = w.anchorGlide;
+    if (!glide) return;
+    const shift = (pos: LayoutPoint): void => {
+        s.m.setViewport({
+            x: glide.base.x + (glide.from.x - pos.x) * glide.base.zoom,
+            y: glide.base.y + (glide.from.y - pos.y) * glide.base.zoom,
+            zoom: glide.base.zoom,
+        });
+    };
+    if (!animated) {
+        w.anchorGlide = null;
+        w.anchorSettled = true;
+        if (untrack(() => s.m.layoutModeAtom()) !== "auto") return;
+        const to = untrack(() => s.m.derivedPositionsAtom())?.[glide.id];
+        if (!to) return;
+        shift(to);
+        if (untrack(() => layoutOutsideView(s))) {
+            fitView(s);
+            // Fitting moved the camera (zoom included); put the anchor back on the screen spot
+            // the glide held it at, so the reframe does not throw the selected node across.
+            const vf = untrack(() => s.m.viewportAtom());
+            s.m.setViewport({
+                x: glide.base.x + glide.from.x * glide.base.zoom - to.x * vf.zoom,
+                y: glide.base.y + glide.from.y * glide.base.zoom - to.y * vf.zoom,
+                zoom: vf.zoom,
+            });
+        }
+        return;
+    }
+    const pos = animated[glide.id];
+    if (pos) shift(pos);
+}
+
+export const setupAutoLayoutEffects = (s: CanvasFitState): void => {
+    const w: AutoLayoutWiring = {
+        lastLayoutKey: "",
+        prevStructureKey: "",
+        prevMode: s.m.layoutModeAtom(),
+        fitForStructureKey: "",
+        appliedCols: 0,
+        anchorPending: null,
+        anchorGlide: null,
+        anchorSettled: false,
+    };
+    createEffect(() => askForLayout(s, w));
+    createEffect(() => landDerivedLayout(s, w));
+    createEffect(() => trackAnchorGlide(s, w));
+    // A glide settles: the landing check ran against the old layout's drawn tiles, so a re-flow
+    // that lands tiles past an edge (a narrower pane's taller layout) is framed only now, once
+    // the drawn positions are the derived ones. Snaps pass through here too, harmlessly: the
+    // landing check already fitted, and fitting again to the same view changes nothing.
     createEffect(() => {
-        const mode = m.layoutModeAtom();
-        const opening = m.layoutOpeningAtom();
-        const graph = m.draftAtom().graph;
-        const nodeIds = graph.nodes.map((n) => n.id).join(",");
-        const edgeIds = graph.edges.map((e) => `${e.id}:${e.source}>${e.target}`).join(",");
-        const size = m.canvasSizeAtom();
-        // The opening generation separates two graphs that share ids and topology (made from
-        // the same template, or the same drone opened again): the new opening still asks for
-        // a layout and fits when it lands.
-        const structureKey = `${opening}|${nodeIds}|${edgeIds}`;
-        if (mode !== "auto") {
-            lastLayoutKey = "";
-            prevMode = mode;
-            fitForStructureKey = "";
+        if (s.m.animatedPositionsAtom()) return;
+        if (w.anchorSettled) {
+            w.anchorSettled = false;
             return;
         }
-        if (graph.nodes.length === 0 || size.w <= 0) return;
-        const wrapWidth = size.w;
-        const cols = columnsFor(wrapWidth, TILE_W);
-        const key = `${mode}|${cols}|${structureKey}`;
-        if (key === lastLayoutKey) return;
-        lastLayoutKey = key;
-        // Fit once the layout for a new structure (or a fresh switch into Auto) lands:
-        // the engine's rows can overshoot the wrap width by its left offset, so without
-        // a fit the last tile of each row sits clipped past the edge. A pure resize
-        // requantize (same structure, new column count) does not refit — the person's
-        // pan/zoom stands (anchoring proper lands with the live-reflow step).
-        if (structureKey !== prevStructureKey || prevMode !== "auto") fitForStructureKey = structureKey;
-        prevStructureKey = structureKey;
-        prevMode = mode;
-        m.requestAutoLayout(wrapWidth, { width: TILE_W, height: TILE_H });
+        untrack(() => {
+            if (s.m.layoutModeAtom() !== "auto" || !s.m.derivedPositionsAtom()) return;
+            if (layoutOutsideView(s)) fitView(s);
+        });
     });
+    // A pane narrowed so the tiles now reach past an edge, with the column count unchanged: no new layout
+    // lands, so the landing effect above never runs. Frame the same layout again. A canvas that still holds the tiles keeps the
+    // person's pan and zoom, and a pane whose area grew never refits (more room cannot push tiles out;
+    // a zoomed-in view is past the edges by the person's choice — a widen that costs a few px of height
+    // to a reflowing header still grew). Fit-view moves the view only, never the canvas's size, so this
+    // cannot loop.
+    let prevCanvasSize: { w: number; h: number } | null = null;
     createEffect(() => {
-        // Read both signals before any guard: short-circuiting past them leaves this effect
-        // subscribed to nothing (plain variables are not tracked) and it never runs again —
-        // which is why Manual -> Auto switches in an already-mounted canvas did not fit,
-        // while opening in Auto (where the layout effect set the flag first) did.
-        const derived = m.derivedPositionsAtom();
-        const mode = m.layoutModeAtom();
-        const opening = m.layoutOpeningAtom();
-        if (!derived || mode !== "auto") return;
-        const graph = untrack(() => m.draftAtom().graph);
-        const currentKey = `${opening}|${graph.nodes.map((n) => n.id).join(",")}|${graph.edges.map((e) => `${e.id}:${e.source}>${e.target}`).join(",")}`;
-        if (fitForStructureKey && currentKey !== fitForStructureKey) return;
-        // A layout that lands with tiles past an edge (steps added live, a pane narrowed to fewer columns) is framed
-        // again; one that lands inside the view leaves the person's pan and zoom alone.
-        if (!fitForStructureKey && !untrack(() => layoutOutsideView(s))) return;
-        fitForStructureKey = "";
-        fitView(s);
-    });
-    // A pane narrowed (or zoomed) so the tiles now reach past an edge, with the column count unchanged: no new layout
-    // lands, so the effect above never runs. Frame the same layout again. A canvas that still holds the tiles keeps the
-    // person's pan and zoom. Fit-view moves the view only, never the canvas's size, so this cannot loop.
-    createEffect(() => {
+        const m = s.m;
         const size = m.canvasSizeAtom();
+        const shrank = prevCanvasSize !== null && size.w * size.h < prevCanvasSize.w * prevCanvasSize.h;
+        prevCanvasSize = size;
+        if (!shrank) return;
         if (m.layoutModeAtom() !== "auto" || !m.derivedPositionsAtom() || size.w <= 0 || size.h <= 0) return;
         untrack(() => {
             if (layoutOutsideView(s)) fitView(s);

@@ -144,15 +144,68 @@ export function columnsFor(wrapWidth: number, tileWidth: number, gapX: number = 
     return Math.max(1, Math.floor((usable + gapX) / (tileWidth + gapX)));
 }
 
-/** The aspect-ratio target that makes the engine wrap to about the wanted column count. */
+/**
+ * How far past a column-count threshold the width must move before the count changes
+ * (live reflow, report §6): about a scrollbar's width, so a scrollbar appearing or
+ * disappearing at the threshold cannot flap the layout back and forth.
+ */
+export const WRAP_HYSTERESIS_PX = 20;
+
+/** The smallest wrap width that yields `cols` columns (the inverse of `columnsFor`). */
+export function wrapWidthForColumns(cols: number, tileWidth: number, gapX: number = DEFAULT_GAP_X): number {
+    return 2 * ENGINE_PAD - gapX + cols * (tileWidth + gapX);
+}
+
+/**
+ * The column count to lay out at: `columnsFor`, held at `current` until the width has
+ * moved `margin` past a threshold — stepped only as far as the margins honestly allow:
+ * up to the largest count whose threshold the width has passed by `margin`, down to the
+ * smallest count whose band the width is within `margin` of (`current` 0: no count held yet).
+ */
+export function columnsWithHysteresis(
+    wrapWidth: number,
+    current: number,
+    tileWidth: number,
+    gapX: number = DEFAULT_GAP_X,
+    margin: number = WRAP_HYSTERESIS_PX,
+): number {
+    const target = columnsFor(wrapWidth, tileWidth, gapX);
+    if (current <= 0 || target === current) return target;
+    let cols = current;
+    if (target > current) {
+        while (cols < target && wrapWidth >= wrapWidthForColumns(cols + 1, tileWidth, gapX) + margin) cols++;
+    } else {
+        while (cols > target && wrapWidth < wrapWidthForColumns(cols, tileWidth, gapX) - margin) cols--;
+    }
+    return cols;
+}
+
+/** The width to hand the engine so it wraps to `cols` columns: the actual width clamped into that count's band. */
+export function wrapWidthWithinColumns(
+    wrapWidth: number,
+    cols: number,
+    tileWidth: number,
+    gapX: number = DEFAULT_GAP_X,
+): number {
+    const lo = wrapWidthForColumns(cols, tileWidth, gapX);
+    const hi = wrapWidthForColumns(cols + 1, tileWidth, gapX) - 1;
+    return Math.min(hi, Math.max(lo, wrapWidth));
+}
+
+/**
+ * The aspect-ratio target that makes the engine wrap to about the wanted column count:
+ * the intended drawing's own ratio (intended columns by rows, pads and gaps included),
+ * so the target does not drift with where the pane sits inside the count's band.
+ */
 function aspectRatioFor(input: LayoutGraphInput, gapX: number, gapY: number): number {
     const { nodes, tile, wrapWidth } = input;
     if (wrapWidth <= 0 || nodes.length === 0) return 100;
     const cols = columnsFor(wrapWidth, tile.width, gapX);
     const rows = Math.ceil(nodes.length / cols);
-    const targetHeight = rows * tile.height + Math.max(0, rows - 1) * gapY;
-    const ratio = wrapWidth / Math.max(1, targetHeight);
-    return Math.min(100, Math.max(0.2, ratio));
+    const intendedWidth = cols * tile.width + Math.max(0, cols - 1) * gapX + 2 * ENGINE_PAD;
+    const intendedHeight = rows * tile.height + Math.max(0, rows - 1) * gapY + 2 * ENGINE_PAD;
+    const ratio = intendedWidth / Math.max(1, intendedHeight);
+    return Math.min(100, Math.max(0.05, ratio));
 }
 
 /** Lay out one acyclic skeleton with ELK and map the result back to ids. */
