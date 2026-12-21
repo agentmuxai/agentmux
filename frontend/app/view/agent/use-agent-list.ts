@@ -44,6 +44,9 @@ export function useAgentList(): [() => AgentDefinition[] | undefined, () => stri
     const [agents, setAgents] = createSignal<AgentDefinition[] | undefined>(undefined);
     const [error, setError] = createSignal<string | null>(null);
     onMount(() => {
+        if (typeof location !== "undefined" && location.search.includes("debug=1")) {
+            console.log(`[demo-debug] useAgentList mount\n${new Error("stack").stack?.split("\n").slice(1, 8).join("\n")}`);
+        }
         const stop = watchAgentList((list) => {
             setAgents(list);
             setError(null);
