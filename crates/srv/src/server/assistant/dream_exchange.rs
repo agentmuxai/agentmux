@@ -300,7 +300,7 @@ mod tests {
         };
         tokio::time::sleep(Duration::from_millis(10)).await;
         assert!(matches!(ex.next("t6"), Next::Got { round: 2, .. }));
-        // A retried submit of round 1 arrives now: refused, and round 2 is still waiting for its own answer.
+        // A retried submit of the first round arrives now: refused, and the current round still waits for its own answer.
         assert_eq!(ex.submit("t6", 1, "p1 again".into()), Submitted::Stale);
         assert_eq!(ex.submit("t6", 3, "from the future".into()), Submitted::Stale);
         assert_eq!(ex.submit("t6", 2, "p2".into()), Submitted::Taken);
