@@ -11,14 +11,14 @@ const NOW: i64 = 10_000;
 struct Fake {
     /// The lead of every agent but the lead itself.
     lead: Option<Lead>,
-    known_sender: bool,
+    tied_sender: bool,
     gate_mark_of: Option<String>,
     told: RefCell<Vec<(Option<String>, String, String)>>,
 }
 
 impl Fake {
     fn new() -> Fake {
-        Fake { lead: Some(agenty()), known_sender: true, gate_mark_of: Some("m-1".into()), told: RefCell::new(Vec::new()) }
+        Fake { lead: Some(agenty()), tied_sender: true, gate_mark_of: Some("m-1".into()), told: RefCell::new(Vec::new()) }
     }
     fn texts(&self) -> Vec<String> {
         self.told.borrow().iter().map(|(_, _, t)| t.clone()).collect()
@@ -33,8 +33,8 @@ impl Env for Fake {
     fn lead_of(&self, target: &str) -> Option<Lead> {
         self.lead.clone().filter(|lead| !lead.id.eq_ignore_ascii_case(target))
     }
-    fn sender_known(&self, _sender: &str, _target: &str) -> bool {
-        self.known_sender
+    fn sender_tied(&self, _msg_id: &str, _sender: &str, _target: &str) -> bool {
+        self.tied_sender
     }
     fn tell(&self, block_id: Option<&str>, agent: &str, text: &str) {
         self.told.borrow_mut().push((block_id.map(str::to_string), agent.to_string(), text.to_string()));
@@ -128,9 +128,32 @@ fn a_lead_cannot_confirm_what_the_person_keeps() {
 }
 
 #[test]
+fn a_name_that_matches_an_agent_running_here_is_no_record_and_a_confirm_is_refused() {
+    // The live environment: the sender's name is an agent srv holds, and no record ties this message to it.
+    let s = store();
+    let mut def = crate::backend::storage::agents::test_agent_def("uid-drone", "Drone", "claude", "host", 1, "");
+    def.slug = "drone".into();
+    s.agent_def_insert(&mut def).unwrap();
+    let live = Live(&s);
+    assert!(!live.sender_tied("m-1", "drone", "uid-beeb"), "an agent here is always proven: a message naming one that is not is a forgery signal");
+    assert!(!live.sender_tied("m-1", "Drone", "uid-beeb"));
+}
+
+#[test]
+fn a_network_claimed_message_naming_a_local_agent_is_refused_by_the_confirm_and_says_so_in_verify() {
+    let (s, mut env) = (store(), Fake::new());
+    env.tied_sender = false;
+    arrive(&s, &env, &NewWaiting { trust: "network-claimed", ..waiting("m-1", "drone") });
+    let said = act(&s, &env, "uid-agenty", Act::Verify, "m-1", NOW).unwrap();
+    assert!(said.contains("holds no record that ties this message to its sender") && said.contains("Confirm by you: refused"), "{said}");
+    assert!(confirm_as(&s, &env, "uid-agenty", "m-1").unwrap_err().contains("no record of this sender"));
+    assert_eq!(s.jekt_waiting_get("uid-beeb", "m-1").unwrap().unwrap().state, WaitState::Waiting);
+}
+
+#[test]
 fn a_sender_srv_has_no_record_of_is_not_confirmable_but_can_be_dismissed_or_raised() {
     let (s, mut env) = (store(), Fake::new());
-    env.known_sender = false;
+    env.tied_sender = false;
     arrive(&s, &env, &waiting("m-1", "stranger"));
     assert!(confirm_as(&s, &env, "uid-agenty", "m-1").unwrap_err().contains("no record of this sender"));
     assert!(act(&s, &env, "uid-agenty", Act::Dismiss, "m-1", NOW).is_ok());
@@ -182,7 +205,7 @@ fn the_record_a_lead_reads_says_what_srv_knows_and_whether_a_confirm_is_allowed(
     let (s, env) = (store(), Fake::new());
     arrive(&s, &env, &waiting("m-1", "drone"));
     let record = act(&s, &env, "uid-agenty", Act::Verify, "m-1", NOW).unwrap();
-    for line in ["from drone: waiting, arrived 1 minutes ago", "trust self-declared", "an agent running on this machine", "Confirm by you: allowed"] {
+    for line in ["from drone: waiting, arrived 1 minutes ago", "trust self-declared", "a record srv holds ties this message to it", "Confirm by you: allowed"] {
         assert!(record.contains(line), "{line}: {record}");
     }
     let (s, env) = (store(), Fake::new());
@@ -267,4 +290,19 @@ fn the_two_top_leaders_read_each_others_messages_and_every_other_agent_falls_to_
     for slug in ["agentx", "beeb", "", "agenty2"] {
         assert_eq!(fallback_slug(slug), "agenty", "{slug:?}");
     }
+}
+
+#[test]
+fn a_leaders_confirm_lifts_the_mark_of_that_message_and_leaves_a_mark_carried_from_it() {
+    use crate::backend::turn_gate::{mark, mark_carried, mark_of};
+    let s = store();
+    let live = Live(&s);
+    mark("lw-root", "drone", "self-declared", "m-1", 1);
+    mark_carried("lw-carried", "beeb", "self-declared", "m-9", 2, "lw-root");
+    assert!(!live.clear_gate("lw-root", "m-other"), "another message's mark stays");
+    assert!(mark_of("lw-root").is_some());
+    assert!(live.clear_gate("lw-root", "m-1"));
+    assert!(mark_of("lw-root").is_none());
+    assert!(mark_of("lw-carried").is_some(), "the mark carried from it is another message's STOP: the lead never saw that message");
+    crate::backend::turn_gate::clear("lw-carried");
 }

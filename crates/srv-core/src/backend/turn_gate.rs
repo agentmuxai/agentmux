@@ -115,6 +115,16 @@ impl Marks {
         (was, if was { self.snapshot() } else { None })
     }
 
+    /// Lift the mark on `block_id` alone: the marks carried from it stay, each now its own root (so the person's Clear on it still
+    /// finds it, with no root left to name).
+    fn clear_own(&mut self, block_id: &str) -> (bool, Option<Snapshot>) {
+        let was = self.held.remove(block_id).is_some();
+        if was {
+            self.held.values_mut().filter(|carried| carried.root == block_id).for_each(|carried| carried.root.clear());
+        }
+        (was, if was { self.snapshot() } else { None })
+    }
+
     /// The agents marked by a mark carried from the one on `block_id`.
     fn carried_from(&self, block_id: &str) -> Vec<String> {
         self.held.iter().filter(|(_, m)| m.root == block_id).map(|(b, _)| b.clone()).collect()
@@ -193,6 +203,20 @@ pub fn clear(block_id: &str) -> bool {
             super::turn_gate_panel::forget(&block);
             super::turn_gate_send::forget(&block);
         }
+    }
+    was
+}
+
+/// Lift the mark on the agent in `block_id` and only that one: a mark carried from it to another agent stays (the person's Clear lifts
+/// both, since they come from one root; a leader's confirm of a single message does not). Whether it had one.
+pub fn clear_own(block_id: &str) -> bool {
+    let (was, snapshot) = with_marks(|marks| marks.clear_own(block_id));
+    if let Some(snapshot) = snapshot {
+        snapshot.write();
+    }
+    if was {
+        super::turn_gate_panel::forget(block_id);
+        super::turn_gate_send::forget(block_id);
     }
     was
 }

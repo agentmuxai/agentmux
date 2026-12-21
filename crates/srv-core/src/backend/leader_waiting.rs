@@ -68,11 +68,14 @@ pub trait Env {
     /// The lead of the agent `target` (its uid): its seat's primary lead on this machine, else the fallback agent. `None` when the
     /// agent has no lead and is itself the fallback.
     fn lead_of(&self, target: &str) -> Option<Lead>;
-    /// Whether `sender` is an agent srv knows here and finds running: a record of its own to check the message against.
-    fn sender_known(&self, sender: &str, target: &str) -> bool;
+    /// Whether srv holds a record that ties the message `msg_id` to its `sender`: a drone run srv started that sent it, or a LAN pin and
+    /// the source address it came from. A name that matches an agent running here is not such a record: an agent here is always proven,
+    /// so an unproven message that names one is a forgery signal, never evidence.
+    fn sender_tied(&self, msg_id: &str, sender: &str, target: &str) -> bool;
     /// Say `text` (an `[AgentMux] ` note) to the agent in the pane `block_id` (`None`: to the agent `agent`, in its first open pane).
     fn tell(&self, block_id: Option<&str>, agent: &str, text: &str);
-    /// Lift the turn-gate mark of the pane `block_id` when the message `msg_id` set it. Whether it was lifted.
+    /// Lift the turn-gate mark of the pane `block_id` when the message `msg_id` set it, and only that one: a mark carried from it to
+    /// another agent stays. Whether it was lifted.
     fn clear_gate(&self, block_id: &str, msg_id: &str) -> bool;
 }
 
@@ -141,7 +144,7 @@ fn parties(row: &WaitingRow, lead: &Lead, caller: &str) -> Parties {
 
 /// The record a lead reads: srv's own facts, none from the message's words.
 fn verify(env: &dyn Env, row: &WaitingRow, lead: &Lead, now: i64) -> String {
-    let known = env.sender_known(&row.sender, &row.target);
+    let known = env.sender_tied(&row.msg_id, &row.sender, &row.target);
     let message = Waiting { sender_matched: known, ..waiting_of(row) };
     let verdict = match may_confirm(&message, &parties(row, lead, &lead.id)) {
         Ok(()) => "allowed".to_string(),
@@ -160,7 +163,7 @@ fn verify(env: &dyn Env, row: &WaitingRow, lead: &Lead, now: i64) -> String {
         state = row.state.as_str(),
         ago = (now - row.arrived_at).max(0) / 60,
         trust = row.trust,
-        known = if known { "an agent running on this machine" } else { "nothing: srv has no record of this sender" },
+        known = if known { "a record srv holds ties this message to it" } else { "nothing: srv holds no record that ties this message to its sender (a name that matches an agent here is not one)" },
         cred = if row.asks_credential { "yes" } else { "no" },
     )
 }
@@ -169,7 +172,7 @@ fn confirm(store: &Store, env: &dyn Env, row: &WaitingRow, lead: &Lead, now: i64
     if row.state != WaitState::Waiting {
         return Err(format!("this message is already {}", row.state.as_str()));
     }
-    let message = Waiting { sender_matched: env.sender_known(&row.sender, &row.target), ..waiting_of(row) };
+    let message = Waiting { sender_matched: env.sender_tied(&row.msg_id, &row.sender, &row.target), ..waiting_of(row) };
     may_confirm(&message, &parties(row, lead, &lead.id)).map_err(Refused::say).map_err(str::to_string)?;
     if !store.jekt_waiting_decide(&row.target, &row.msg_id, WaitState::Confirmed, &lead.id, now).map_err(|e| e.to_string())? {
         return Err("this message was decided just now by someone else".to_string());
@@ -258,11 +261,10 @@ impl Env for Live<'_> {
         (!lead.id.eq_ignore_ascii_case(target)).then_some(lead)
     }
 
-    fn sender_known(&self, sender: &str, target: &str) -> bool {
-        let Ok(defs) = self.0.agent_def_list() else { return false };
-        defs.into_iter()
-            .filter(|d| d.slug.eq_ignore_ascii_case(sender) && !d.id.eq_ignore_ascii_case(target))
-            .any(|d| !crate::backend::worker_notes::live_panes_of(self.0, &d.id).is_empty())
+    fn sender_tied(&self, _msg_id: &str, _sender: &str, _target: &str) -> bool {
+        // No record ties an unproven message to its sender yet (a drone run srv started that sent it, or a LAN pin with the source
+        // address). Until one is read here, a confirm is always refused: a lead can still verify, dismiss and raise.
+        false
     }
 
     fn tell(&self, block_id: Option<&str>, agent: &str, text: &str) {
@@ -277,8 +279,8 @@ impl Env for Live<'_> {
     }
 
     fn clear_gate(&self, block_id: &str, msg_id: &str) -> bool {
-        // Only the mark this very message set, and never one carried from another agent.
-        mark_is_of(crate::backend::turn_gate::mark_of(block_id).as_ref(), msg_id) && crate::backend::turn_gate::clear(block_id)
+        // Only the mark this very message set, and never one carried from another agent; and what was carried from it stays.
+        mark_is_of(crate::backend::turn_gate::mark_of(block_id).as_ref(), msg_id) && crate::backend::turn_gate::clear_own(block_id)
     }
 }
 

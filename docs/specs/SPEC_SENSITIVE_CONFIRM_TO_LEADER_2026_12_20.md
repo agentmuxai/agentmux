@@ -32,7 +32,7 @@ A copy of a message id that was already delivered here, arriving later with no s
 
 A lead never confirms from the message's own words. srv gives the lead, for each waiting message, a record it composed itself from facts it holds, in a new action `Message verify <msgid>` (the lead only, for a message waiting on an agent it leads):
 - how the message arrived (delivery tier, the checks that were made and their outcome, who the marker names);
-- what srv knows about the named sender that does not come from the message: for a drone, the drone's id, its run and whether that run is live; for an agent, whether that agent is running here, and a pointer to its own transcript at the time the message was sent; for a task, the task's number, its owner and state;
+- what srv knows about the named sender that does not come from the message: for a drone, the drone's id, its run and whether that run is live; for an agent, and a pointer to its own transcript at the time the message was sent (a name that matches an agent running here is never a match: an agent here is always proven, so an unproven message naming one is a forgery signal); for a task, the task's number, its owner and state;
 - whether the body asks for something in the classes of section 5.
 
 `Message confirm <msgid>` is refused unless the caller is the receiving agent's lead by srv's seat data, the message is waiting, the record shows a sender srv can match to a fact it holds, and the message is not in a class of section 5. A message whose sender srv cannot match to anything is not confirmable: only Dismiss and Raise are open.
