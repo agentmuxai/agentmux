@@ -19,7 +19,7 @@ import { makeIconClass } from "@/util/util";
 import type { DroneTrigger } from "@/types/rpc/DroneTrigger";
 import type { DroneViewModel } from "./drone-model";
 import { DroneFireAgents } from "./drone-fire-agents";
-import { manualTriggerConstrained, triggerKindIcon, triggerKindLabel } from "./drone-trigger-kind";
+import { isUnsavedTrigger, manualTriggerConstrained, triggerKindIcon, triggerKindLabel } from "./drone-trigger-kind";
 import { TriggerEditor } from "./drone-trigger-editor";
 
 const isPaused = (trigger: DroneTrigger): boolean => !trigger.enabled || trigger.paused_reason !== "";
@@ -28,12 +28,12 @@ const isPaused = (trigger: DroneTrigger): boolean => !trigger.enabled || trigger
 function TriggerTile(props: { model: DroneViewModel; trigger: DroneTrigger; busy: () => boolean; act: (trigger: DroneTrigger, action: "pause" | "resume" | "run_now") => Promise<void>; edit: (trigger: DroneTrigger) => void }): JSX.Element {
     // Read the draft's trigger by id each time, so a pause/resume landing in the draft shows here.
     const trigger = () => props.model.triggersAtom().find((t) => t.id === props.trigger.id) ?? props.trigger;
-    const saved = () => trigger().id !== "";
+    const saved = () => !isUnsavedTrigger(trigger());
     const paused = () => isPaused(trigger());
-    const editLabel = `${t("drone.when.edit")} ${trigger().name}`;
+    const editLabel = () => `${t("drone.when.edit")} ${trigger().name}`;
     return (
         <div class="drone-trigger-tile">
-            <Button tone="quiet" class="drone-trigger-tile-main" aria-label={editLabel} onClick={() => props.edit(trigger())}>
+            <Button tone="quiet" class="drone-trigger-tile-main" aria-label={editLabel()} onClick={() => props.edit(trigger())}>
                 <i class={`drone-trigger-tile-icon ${makeIconClass(triggerKindIcon(trigger().kind, trigger().source), false)}`} aria-hidden="true" />
                 <span class="drone-trigger-tile-name" {...tip(trigger().name)}>
                     {trigger().name}
@@ -125,8 +125,9 @@ export const WhenToRunCard = (p: { model: DroneViewModel }): JSX.Element => {
             <Show when={editing() === "new"}>
                 <TriggerEditor model={m} trigger={null} onClose={() => setEditing(null)} />
             </Show>
-            <Show when={editing() != null && editing() !== "new"}>
-                <TriggerEditor model={m} trigger={editing() as DroneTrigger} onClose={() => setEditing(null)} />
+            {/* Keyed: moving straight from one trigger's editor to another's builds it afresh for the new trigger. */}
+            <Show when={editing() != null && editing() !== "new" ? (editing() as DroneTrigger) : undefined} keyed>
+                {(trigger) => <TriggerEditor model={m} trigger={trigger} onClose={() => setEditing(null)} />}
             </Show>
             <Show when={m.draftAtom().id}>
                 <DroneFireAgents droneId={() => m.draftAtom().id} />

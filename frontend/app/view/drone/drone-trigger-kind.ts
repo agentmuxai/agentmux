@@ -12,6 +12,18 @@ import type { DroneTrigger } from "@/types/rpc/DroneTrigger";
 /** The event sources a trigger can wait for: an app event, a file change, a local webhook, a poll, an expectation. */
 export const EVENT_SOURCES = ["app_event", "file_watch", "webhook_local", "poll", "expect"] as const;
 
+/**
+ * A trigger added in the builder carries a client-only id until the drone is saved and srv assigns
+ * the real one. The prefix marks it as not srv's, so tiles can tell it apart, look it up uniquely,
+ * and the save can send "" in its place.
+ */
+export const UNSAVED_TRIGGER_PREFIX = "new:";
+
+/** Whether a trigger exists only in the draft so far: srv has no row for it, so jobs.act cannot act on it. */
+export function isUnsavedTrigger(trigger: DroneTrigger): boolean {
+    return trigger.id === "" || trigger.id.startsWith(UNSAVED_TRIGGER_PREFIX);
+}
+
 /** What an event source reads as; a source this build does not know shows as it is named. */
 export function eventSourceLabel(source: string): string {
     switch (source) {

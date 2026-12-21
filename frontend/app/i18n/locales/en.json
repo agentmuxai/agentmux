@@ -6050,6 +6050,7 @@
     "drone.when.errCron": "Give the cron expression: minute hour day month weekday.",
     "drone.when.errEvery": "Every: a number of minutes above 0.",
     "drone.when.errOnce": "Once: pick the date and time.",
+    "drone.when.errRunOn": "Run on: set a host or a run-on label, not both.",
     "drone.when.errWhole": "{{field}}: a whole number.",
     "drone.when.errDollars": "{{field}}: dollars, 0 or more.",
     "drone.when.draftHint": "Saving the drone saves this trigger with it.",

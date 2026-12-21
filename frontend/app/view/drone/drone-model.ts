@@ -32,6 +32,7 @@ import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import type { DroneCardInfo } from "@/types/rpc/DroneCardInfo";
 import type { DroneTrigger } from "@/types/rpc/DroneTrigger";
+import { UNSAVED_TRIGGER_PREFIX } from "./drone-trigger-kind";
 import type { JobsActResult } from "@/types/rpc/JobsActResult";
 import type { PayloadSchemaResp } from "@/types/rpc/PayloadSchemaResp";
 import type { RunEvent } from "@/types/rpc/RunEvent";
@@ -581,9 +582,14 @@ export class DroneViewModel {
         // persists with the graph.
         this.setDraftStore("viewport", { ...this.viewportAtom() });
         const wf = this.draftAtom();
+        // A trigger that exists only in this draft goes to srv with no id; it assigns the real one.
+        const toSave =
+            wf.triggers?.some((t) => t.id.startsWith(UNSAVED_TRIGGER_PREFIX)) ?? false
+                ? { ...wf, triggers: wf.triggers!.map((t) => (t.id.startsWith(UNSAVED_TRIGGER_PREFIX) ? { ...t, id: "" } : t)) }
+                : wf;
         this.saving = true;
         try {
-            const saved = await RpcApi.UpsertDroneCommand(TabRpcClient, wf);
+            const saved = await RpcApi.UpsertDroneCommand(TabRpcClient, toSave);
             this.setDraft(saved);
             this._changed[1](null);
             await this.markBase(saved);
@@ -989,14 +995,22 @@ export class DroneViewModel {
     /** The draft's triggers ("When to run"), as stored: empty for a drone that has none. */
     triggersAtom: Accessor<DroneTrigger[]> = () => this.draftAtom().triggers ?? [];
 
-    /** Add a trigger to the draft, or replace the one with its id (a new trigger's id is "" until srv assigns one on save). */
+    /** Counts client-only ids minted for triggers srv has not been given yet. */
+    private _unsavedTriggerSeq = 0;
+
+    /**
+     * Add a trigger to the draft, or replace the one with its id. A trigger with no id yet gets a
+     * client-only one (see UNSAVED_TRIGGER_PREFIX) so several new triggers stay distinct tiles
+     * until the save that hands them to srv; srv assigns the real ids then.
+     */
     upsertTrigger(trigger: DroneTrigger): void {
+        const next = trigger.id ? trigger : { ...trigger, id: `${UNSAVED_TRIGGER_PREFIX}${++this._unsavedTriggerSeq}` };
         this.setDraftStore(
             produce((d) => {
                 const list = (d.triggers ??= []);
-                const i = trigger.id ? list.findIndex((t) => t.id === trigger.id) : -1;
-                if (i >= 0) list[i] = trigger;
-                else list.push(trigger);
+                const i = list.findIndex((t) => t.id === next.id);
+                if (i >= 0) list[i] = next;
+                else list.push(next);
             })
         );
     }

@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 let savedTriggers: unknown[] = [];
 const jobsAct = vi.fn((_req: unknown) => Promise.resolve({ ok: true, run_id: null, outcome: null, error: null }));
+const upsertDrone = vi.fn((_req: unknown) => Promise.resolve({ id: "drone-1", name: "", graph: { nodes: [], edges: [] }, triggers: [] }));
 
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
@@ -17,6 +18,8 @@ vi.mock("@/app/store/rpc-api", () => ({
         ListDroneRunsCommand: () => Promise.resolve([]),
         ListBundlesCommand: () => Promise.resolve([]),
         GetDroneCommand: () => Promise.resolve({ id: "drone-1", triggers: savedTriggers }),
+        GetDroneStateCommand: () => Promise.resolve({ revision: 1 }),
+        UpsertDroneCommand: (_client: unknown, req: unknown) => upsertDrone(req),
         JobsActCommand: (_client: unknown, req: unknown) => jobsAct(req),
     },
 }));
@@ -45,6 +48,7 @@ afterEach(() => {
     savedTriggers = [];
     jobsAct.mockClear();
     jobsAct.mockResolvedValue({ ok: true, run_id: null, outcome: null, error: null });
+    upsertDrone.mockClear();
 });
 
 const trigger = (over: Partial<DroneTrigger>): DroneTrigger => ({
@@ -152,7 +156,45 @@ describe("the When-to-run card", () => {
         const save = [...container.querySelectorAll(".drone-when-actions button")].find((b) => b.textContent?.includes("Save trigger"))!;
         fireEvent.click(save);
         await waitFor(() => expect(model!.triggersAtom()).toHaveLength(1));
-        expect(model!.triggersAtom()[0]).toMatchObject({ id: "", name: "Weekday mornings", kind: "cron" });
+        expect(model!.triggersAtom()[0]).toMatchObject({ name: "Weekday mornings", kind: "cron" });
+        // Client-only until the drone is saved; srv's id space starts elsewhere.
+        expect(model!.triggersAtom()[0].id).toMatch(/^new:/);
+    });
+
+    it("keeps two unsaved triggers distinct, and deleting one leaves the other", async () => {
+        const { container } = mount([]);
+        model!.upsertTrigger(trigger({ id: "", name: "First", kind: "cron" }));
+        model!.upsertTrigger(trigger({ id: "", name: "Second", kind: "every", cron: "", tz: "", seconds: 600 }));
+        await waitFor(() => expect(model!.triggersAtom()).toHaveLength(2));
+        const ids = model!.triggersAtom().map((t) => t.id);
+        expect(ids[0]).not.toBe(ids[1]);
+        const del = [...tileNamed(container, "First").querySelectorAll("button")].find((b) => b.textContent?.trim() === "Delete")!;
+        fireEvent.click(del);
+        await waitFor(() => expect(model!.triggersAtom().map((t) => t.name)).toEqual(["Second"]));
+    });
+
+    it("rebuilds the editor when Edit moves from one trigger to another", async () => {
+        const { container } = mount([trigger({ id: "a", name: "Alpha" }), trigger({ id: "b", name: "Beta" })]);
+        fireEvent.click(tileNamed(container, "Alpha").querySelector(".drone-trigger-tile-main")!);
+        const nameInput = () => container.querySelector(".drone-when-editor input") as HTMLInputElement;
+        await waitFor(() => expect(nameInput().value).toBe("Alpha"));
+        fireEvent.click(tileNamed(container, "Beta").querySelector(".drone-trigger-tile-main")!);
+        await waitFor(() => expect(nameInput().value).toBe("Beta"));
+        fireEvent.input(nameInput(), { target: { value: "Beta renamed" } });
+        const save = [...container.querySelectorAll(".drone-when-actions button")].find((b) => b.textContent?.includes("Save trigger"))!;
+        fireEvent.click(save);
+        await waitFor(() => expect(model!.triggersAtom().find((t) => t.id === "b")?.name).toBe("Beta renamed"));
+        expect(model!.triggersAtom().find((t) => t.id === "a")?.name).toBe("Alpha");
+    });
+
+    it("sends an unsaved trigger to srv with no id, so it assigns one", async () => {
+        mount([trigger({ id: "", name: "Fresh", kind: "cron" })]);
+        await model!.save();
+        expect(upsertDrone).toHaveBeenCalled();
+        const def = upsertDrone.mock.calls[0][0] as { triggers: { id: string; name: string }[] };
+        expect(def.triggers).toHaveLength(1);
+        expect(def.triggers[0].id).toBe("");
+        expect(def.triggers[0].name).toBe("Fresh");
     });
 
     it("pauses through jobs.act and shows the recorded pause on the tile", async () => {

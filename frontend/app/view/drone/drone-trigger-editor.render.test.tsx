@@ -103,6 +103,22 @@ describe("the trigger form", () => {
         expect(triggerFromForm(onceForm, null, "D").errors).toEqual(["Once: pick the date and time."]);
     });
 
+    it("keeps a stored every interval exactly when the field is untouched, even off whole minutes", () => {
+        const base = stored({ kind: "every", cron: "", tz: "", seconds: 20 });
+        const form = formFromTrigger(base);
+        const { trigger, errors } = triggerFromForm(form, base, "D");
+        expect(errors).toEqual([]);
+        expect(trigger.seconds).toBe(20);
+    });
+
+    it("refuses a run-on that sets both a host and a label", () => {
+        const form = formFromTrigger(null);
+        form.runOnHost = "peer-1";
+        form.runOnLabel = "os:linux";
+        const { errors } = triggerFromForm(form, null, "D");
+        expect(errors).toContain("Run on: set a host or a run-on label, not both.");
+    });
+
     it("keeps a stored once time exactly when the field is untouched", () => {
         const at = new Date(2026, 11, 25, 8, 30).getTime();
         const base = stored({ kind: "once", cron: "", tz: "", at });
