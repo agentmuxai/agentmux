@@ -69,9 +69,9 @@ export function watchToolbarOrder(bar: HTMLElement, grid: HTMLElement): () => vo
 
 /** One bar's tab-order watch. The ref can run before the grid is in the bar, so the watch starts on a microtask.
  *  `release` drops a watch that has not started yet, and the one that has. */
-export function toolbarOrderBinding(): { bind: (grid: HTMLDivElement) => void; release: () => void } {
+export function toolbarOrderBinding(): { bind: (grid: HTMLElement) => void; release: () => void } {
     let stop = () => {};
-    const bind = (grid: HTMLDivElement) => {
+    const bind = (grid: HTMLElement) => {
         let current = () => {};
         let cancelled = false;
         stop();
