@@ -255,24 +255,37 @@ describe("the Drone pane's sections", () => {
         expect(m.meta()["drone:section"]).toBeUndefined();
     });
 
-    it("opens a job in this pane's Jobs view from the builder's Trigger card", async () => {
+    it("edits a trigger saved with the drone from the builder's When to run card, in place", async () => {
         const h = hostFor({ "drone:section": "drones" });
         const model = new DroneViewModel(h.host());
         cleanupView = () => model.dispose();
         model.showCanvas();
-        model.setPayloadSchema({
-            by_hand: [{ path: "*", kind: "text", clean: false, note: "" }],
-            triggers: [{ trigger_id: "j-task", trigger_name: "File the report", kind: "cron", trigger: "timer", fields: [{ path: "*", kind: "text", clean: false, note: "" }] }],
-            jobs: [{ job_id: "j-task", job_name: "File the report", trigger: "timer", fields: [{ path: "*", kind: "text", clean: false, note: "" }] }],
+        model.upsertTrigger({
+            id: "j-task",
+            name: "File the report",
+            enabled: true,
+            paused_reason: "",
+            kind: "cron",
+            cron: "0 9 * * *",
+            tz: "UTC",
+            source: "",
+            delay: 0,
+            max_per_hour: 0,
+            policy: { overlap: "skip", catch_up: "skip", retries: 0, approval: "none", results: ["ledger", "task_on_failure"] },
+            owner: "",
+            created_by: "",
+            created_by_uid: "",
+            last_written_by: "",
+            outputs: [],
+            secrets: [],
         });
         hostApply = (patch) => void h.setMeta(patch);
         const { container } = render(() => <DroneView model={model} />);
         await waitFor(() => expect(container.querySelector(".drone-trigger")).toBeTruthy());
-        const open = [...container.querySelectorAll(".drone-trigger-tile")].find((b) => b.textContent?.includes("File the report")) as HTMLButtonElement;
-        fireEvent.click(open);
-        await waitFor(() => expect(openDest.fn).toHaveBeenCalledWith({ view: "drone", place: "job", values: { job: "j-task" } }, expect.anything()));
-        await waitFor(() => expect(h.meta()["drone:section"]).toBe("jobs"));
-        await waitFor(() => expect(rpc.runs).toHaveBeenCalledWith({ job_id: "j-task", limit: 50 }));
-        expect(screen.getByRole("tab", { name: "Jobs" })).toHaveAttribute("aria-selected", "true");
+        const tile = [...container.querySelectorAll(".drone-trigger-tile")].find((b) => b.textContent?.includes("File the report"))!;
+        fireEvent.click(tile.querySelector(".drone-trigger-tile-main")!);
+        await waitFor(() => expect(container.querySelector(".drone-when-editor")).toBeTruthy());
+        expect(openDest.fn).not.toHaveBeenCalled();
+        expect(h.meta()["drone:section"]).toBe("drones");
     });
 });

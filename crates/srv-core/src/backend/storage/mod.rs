@@ -99,6 +99,7 @@ pub mod jekt_outbox;
 pub mod relay_watch;
 pub mod jekt_seq;
 pub mod jekt_seen;
+pub mod jekt_waiting;
 pub mod skill_optout;
 pub mod skill_reach;
 pub mod skill_source;

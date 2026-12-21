@@ -131,6 +131,30 @@ async fn nothing_is_held_for_a_name_no_peer_listed() {
 }
 
 #[tokio::test]
+async fn a_sensitive_action_is_refused_and_never_held_for_a_machine_that_is_down() {
+    let state = test_state();
+    listed("Pholdaction", "charlie");
+    let (mut req, resp) = request("Pholdaction", "req-peer-action-1");
+    req.terms = Some(Box::new(agentmux_common::message_terms::MessageTerms { action: Some("deploy".into()), ..Default::default() }));
+    req.v2 = Some(crate::backend::jekt_v2::Delivery { kind: "work", reply: "optional", priority: "normal", expires: None, due: None, quote: None, service: None, order: None, chain: None });
+    let answer = hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.expect("answered");
+    assert_eq!(answer["refused"], true, "{answer}");
+    assert!(answer["error"].as_str().unwrap().contains("not kept for later"), "{answer}");
+    assert!(state.mstore.jekt_held_for_target("peer:pholdaction", 10).unwrap().is_empty(), "nothing was held");
+    // A machine that answers its polls but not this message may have taken it: it is not told "not sent", and nothing is held either.
+    let (mut silent, resp) = request("Pholdaction", "req-peer-action-3");
+    silent.terms = req.terms.clone();
+    silent.v2 = req.v2.clone();
+    assert_eq!(hold_for_silent_peer(&state, ReactiveAuthVia::FullAuthKey, &silent, &resp, "").await, None);
+    assert!(state.mstore.jekt_held_for_target("peer:pholdaction", 10).unwrap().is_empty(), "nothing was held for the silent one");
+    // A quote alone is held as words, as before.
+    let (mut quoting, resp) = request("Pholdaction", "req-peer-action-2");
+    quoting.terms = Some(Box::new(agentmux_common::message_terms::MessageTerms { quote_of: Some("1".into()), ..Default::default() }));
+    quoting.v2 = req.v2.clone();
+    assert_eq!(hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &quoting, &resp, "").await.unwrap()["held"], true);
+}
+
+#[tokio::test]
 async fn the_hold_follows_the_rules_of_any_hold() {
     let state = test_state();
     listed("Pholdthree", "charlie");

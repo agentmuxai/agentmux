@@ -267,23 +267,29 @@
 // fill the stage, as before.
 .drone-stage-body {
     position: relative;
-    flex: 1 0 8rem;
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
     min-height: 8rem;
 }
 
 // The canvas and its controls share one frame: the controls are a strip above the canvas, never over a tile, and
-// at the top where a short window or a high pane zoom cannot push them under the status bar.
+// at the top where a short window or a high pane zoom cannot push them under the status bar. The frame takes the
+// room the strip needs on top of the canvas's floor, so the strip's height (it wraps in a narrow pane and grows with
+// pane zoom) comes out of the editor's scroll and never out of the canvas.
 .drone-canvas-frame {
-    @include mixins.abs-fill;
+    position: relative;
     display: flex;
     flex-direction: column;
+    flex: 1 0 auto;
+    min-width: 0;
 }
 
 .drone-canvas {
     position: relative;
-    flex: 1 1 0;
+    flex: 1 0 8rem;
     min-width: 0;
-    min-height: 0;
+    min-height: 8rem;
     overflow: clip; // clip, not hidden: a focused field inside cannot scroll the canvas sideways
     touch-action: none; // we own pan/zoom via pointer + wheel
     cursor: grab;
@@ -458,9 +464,11 @@
     container-type: inline-size;
 }
 
-// One start as a roughly square tile: its kind's icon on top, its name under that wrapping at spaces (never mid-word),
-// then how it triggers. The whole tile is the click target that opens its settings.
-.ui-button.drone-trigger-tile {
+// One start as a tile: its name wraps at spaces (never mid-word), then how it triggers. The by-hand
+// tile is a square button (icon on top); a trigger's tile is a content-height div whose name area is
+// the button that opens its editor, with its actions under it.
+.ui-button.drone-trigger-tile,
+div.drone-trigger-tile {
     --ui-fg: inherit;
     --ui-fg-hover: inherit;
     --ui-bg: var(--main-bg-color);
@@ -488,7 +496,16 @@
     text-align: center;
 }
 
+// A trigger's tile carries its actions under the main area, taller than the by-hand tile's square:
+// it takes its content's height, top-aligned, instead of centring overflow past a square box.
+div.drone-trigger-tile {
+    aspect-ratio: auto;
+    justify-content: flex-start;
+    padding: 6px;
+}
+
 .drone-trigger-tile-icon {
+    flex: none;
     line-height: 1;
 }
 
@@ -508,14 +525,143 @@
 }
 
 .drone-trigger-tile-kind {
+    min-width: 0;
+    overflow: hidden;
     color: var(--secondary-text-color);
     font-size: var(--text-xs);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+// The tile's main area (icon beside its name and kind) is the button that opens the trigger's
+// editor; the actions sit under it. Beside, not above: the tile is content-height now, and the
+// icon over the name made each row a line taller than the pane could spare.
+.ui-button.drone-trigger-tile-main {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.drone-trigger-tile-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.drone-trigger-tile-paused {
+    color: var(--warning-text-color);
+    font-size: var(--text-xs);
+}
+
+.drone-trigger-tile-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+    max-width: 100%;
+}
+
+.drone-trigger-note-error {
+    color: var(--error-text-color);
+}
+
+.drone-trigger-add {
+    flex: none;
+}
+
+// The inline trigger editor under the tiles: the fields in two columns where the pane allows.
+.drone-when-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: none;
+    max-width: 100%;
+    min-width: 0;
+    padding: 8px;
+    border: 1px solid var(--border-color);
+    background: var(--main-bg-color);
+
+    // At a narrow pane (168 px at 200% zoom is 84 CSS px) a text box's intrinsic width and the
+    // kind picker's one-line width would hold the editor at ~142 px, past the pane's edge. Every
+    // control shrinks to the editor instead; the kind options share the row and wrap their words.
+    .ui-input {
+        min-width: 0;
+        width: 100%;
+    }
+
+    .ui-segmented {
+        display: flex;
+        flex-wrap: wrap;
+        width: 100%;
+        min-width: 0;
+    }
+
+    // A basis, not an equal share: at a narrow pane the options wrap onto a second row whole
+    // instead of squeezing until their words spill over the neighbouring option.
+    .ui-segmented-option {
+        flex: 1 1 5em;
+        min-width: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+}
+
+.drone-when-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    min-width: 0;
+}
+
+@container (max-width: 30rem) {
+    .drone-when-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    // One line for the name in a narrow pane (its full text is the hover tip): the strip stays
+    // short enough that a 370 px pane still fits the canvas without scrolling.
+    .drone-trigger-tile-name {
+        -webkit-line-clamp: 1;
+    }
+}
+
+.drone-when-errors {
+    margin: 0;
+    padding-left: 1.2em;
+    color: var(--error-text-color);
+    font-size: var(--text-sm);
+}
+
+.drone-when-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+// At the narrowest pane an action label ("Save trigger", ~109 px) is wider than the editor
+// (~65 px): the button takes the editor's width and its label wraps instead of running past.
+.drone-when-actions .ui-button,
+.drone-trigger-add .ui-button {
+    max-width: 100%;
+    white-space: normal;
 }
 
 // Very thin (168 px at 200% zoom is 84 CSS px): the square tile is only ~61 px tall, so the
 // icon shrinks and the name takes one line, keeping all three inside the tile.
 @container (max-width: 7rem) {
-    .ui-button.drone-trigger-tile {
+    .ui-button.drone-trigger-tile,
+    div.drone-trigger-tile {
         --ui-icon-size: 1.25em;
         padding: 4px 2px;
     }
@@ -588,7 +734,8 @@
     flex: none;
     margin: 0;
     color: var(--secondary-text-color);
-    white-space: nowrap;
+    // Wraps at spaces: as one nowrap line the empty-state note alone held the card at its
+    // full sentence width (~504 px) in a 370 px pane.
 }
 
 @container (max-width: 340px) {
@@ -682,6 +829,9 @@
 .drone-controls {
     position: relative;
     flex: none;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
     display: flex;
     flex-wrap: wrap;
     align-items: center;

@@ -43,6 +43,8 @@ pub const MAX_QUALIFIER_CHARS: usize = 40;
 pub const MAX_AREA_CHARS: usize = 120;
 /// The spec gives `lane` no limit; it's a short name, like the qualifier.
 pub const MAX_LANE_CHARS: usize = 40;
+/// The most further leads (`also_leads`) a seat names.
+pub const MAX_ALSO_LEADS: usize = 4;
 /// A lead uid longer than this can't be one srv minted; it's cut, not kept,
 /// when it arrives from a LAN peer.
 const MAX_LEAD_ID_CHARS: usize = 128;
@@ -122,7 +124,45 @@ pub fn validate(
         }
         no_cycle(agent_id, lead, lead_of)?;
     }
-    Ok(AgentSeat { role: role.to_string(), qualifier, lead, area, lane, prior_role: None, set_at_ms: now_ms })
+    // Absent leaves the agent's list as it is: the caller that holds the stored seat keeps it (`kept_also_leads`).
+    let also_leads = match &input.also_leads {
+        Some(list) => also_leads_of(agent_id, lead.as_deref(), list, &is_agent)?,
+        None => Vec::new(),
+    };
+    Ok(AgentSeat { role: role.to_string(), qualifier, lead, also_leads, area, lane, prior_role: None, set_at_ms: now_ms })
+}
+
+/// The further leads `list` asks for, checked: at most [`MAX_ALSO_LEADS`] once blanks are dropped, no duplicate, never the agent
+/// itself or its primary lead, each an agent on this machine (or one on another machine the caller has checked, as for `lead`).
+/// They add no cycle: the tree is built from the primary lead only.
+fn also_leads_of(agent_id: &str, primary: Option<&str>, list: &[String], is_agent: &impl Fn(&str) -> bool) -> Result<Vec<String>, String> {
+    let named: Vec<&str> = list.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+    if named.len() > MAX_ALSO_LEADS {
+        return Err(format!("INVALID_ARG: also_leads is at most {MAX_ALSO_LEADS} (got {})", named.len()));
+    }
+    let mut out: Vec<String> = Vec::with_capacity(named.len());
+    for lead in named {
+        if lead == agent_id {
+            return Err("INVALID_ARG: an agent can't also report to itself".to_string());
+        }
+        if primary.is_some_and(|p| p.eq_ignore_ascii_case(lead)) {
+            return Err(format!("INVALID_ARG: {lead} is already the primary lead, so it is not also a lead"));
+        }
+        if out.iter().any(|o| o.eq_ignore_ascii_case(lead)) {
+            return Err(format!("INVALID_ARG: {lead} appears twice in also_leads"));
+        }
+        if !is_agent(lead) {
+            return Err(format!("INVALID_ARG: also lead {lead} is not an agent on this machine"));
+        }
+        out.push(lead.to_string());
+    }
+    Ok(out)
+}
+
+/// The further leads a seat keeps when a change names none (`also_leads` absent): the stored ones, less any that became the
+/// primary lead in the same change.
+pub fn kept_also_leads(stored: &[String], primary: Option<&str>) -> Vec<String> {
+    stored.iter().filter(|l| !primary.is_some_and(|p| p.eq_ignore_ascii_case(l))).cloned().collect()
 }
 
 /// Refuse `lead` as `agent_id`'s lead when following leads from it comes
@@ -265,11 +305,13 @@ pub fn apply_effective_seats(mstore: &Store, defs: &mut [AgentDefinition]) {
 
 /// A seat as shown, with its lead's name from `name_of` (§4).
 pub fn summarize(seat: &AgentSeat, name_of: impl Fn(&str) -> Option<String>) -> SeatSummary {
+    // A lead on another machine is named as it was set: "AgentY@narko".
+    let lead_of = |id: &String| SeatLead { id: id.clone(), name: name_of(id).or_else(|| is_remote_lead(id).then(|| id.clone())) };
     SeatSummary {
         role: seat.role.clone(),
         qualifier: seat.qualifier.clone(),
-        // A lead on another machine is named as it was set: "AgentY@narko".
-        lead: seat.lead.as_ref().map(|id| SeatLead { id: id.clone(), name: name_of(id).or_else(|| is_remote_lead(id).then(|| id.clone())) }),
+        lead: seat.lead.as_ref().map(lead_of),
+        also_leads: (!seat.also_leads.is_empty()).then(|| seat.also_leads.iter().map(lead_of).collect()),
         area: seat.area.clone(),
     }
 }
@@ -356,6 +398,18 @@ pub fn sanitize_peer_summary(value: &serde_json::Value, max_name_chars: usize) -
             let id = cut(Some(&l.id), MAX_LEAD_ID_CHARS)?;
             Some(SeatLead { id, name: cut(l.name.as_deref(), max_name_chars) })
         }),
+        also_leads: summary
+            .also_leads
+            .map(|list| {
+                list.into_iter()
+                    .take(MAX_ALSO_LEADS)
+                    .filter_map(|l| {
+                        let id = cut(Some(&l.id), MAX_LEAD_ID_CHARS)?;
+                        Some(SeatLead { id, name: cut(l.name.as_deref(), max_name_chars) })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|list| !list.is_empty()),
         area: cut(summary.area.as_deref(), MAX_AREA_CHARS),
     })
 }

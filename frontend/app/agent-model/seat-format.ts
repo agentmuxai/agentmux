@@ -29,6 +29,8 @@ export const SEAT_ROLES: { value: SeatRole; label: string }[] = [
 /** srv's limits (`backend::agent_seat`), so the tab stops at the same place. */
 export const MAX_QUALIFIER_CHARS = 40;
 export const MAX_AREA_CHARS = 120;
+/** The most further leads a seat names (srv `agent_seat::MAX_ALSO_LEADS`). */
+export const MAX_ALSO_LEADS = 4;
 
 /** The block meta key an agent pane holds its agent's seat under (srv `agent_seat::SEAT_META_KEY`). */
 export const SEAT_META_KEY = "agent:seat";
@@ -114,10 +116,18 @@ export function seatReportsLine(seat: Pick<SeatSummary, "lead" | "area">): strin
     return area ? `${reports} · ${area}` : reports;
 }
 
-/** The header tooltip's line: "Leader · product — reports to the operator — agent pane, identity, …". */
+/** "also reports to Masty, QTest": the further leads, or null when there are none. */
+export function alsoReportsLine(seat: Pick<SeatSummary, "also_leads">): string | null {
+    const names = (seat.also_leads ?? []).map((l) => leadName(l));
+    return names.length > 0 ? t("seatFormat.alsoReportsTo", { names: names.join(", ") }) : null;
+}
+
+/** The header tooltip's line: "Leader · product — reports to the operator — also reports to Masty — agent pane, identity, …". */
 export function seatTooltipLine(seat: SeatSummary): string {
     const area = seat.area?.trim();
     const parts = [seatBadgeText(seat), t("seatFormat.reportsTo", { name: leadName(seat.lead) })];
+    const also = alsoReportsLine(seat);
+    if (also) parts.push(also);
     if (area) parts.push(area);
     return parts.join(" — ");
 }
@@ -137,11 +147,14 @@ export function seatsByAgent(
     for (const d of defs) {
         if (!d.seat || !isSeatRole(d.seat.role)) continue;
         const leadId = d.seat.lead?.trim();
+        const named = (id: string): SeatLead => ({ id, name: optionalText(names.get(id)) ?? (id.includes("@") ? id : null) });
+        const alsoIds = (d.seat.also_leads ?? []).map((id) => id.trim()).filter(Boolean);
         seats.set(d.id, {
             role: d.seat.role,
             qualifier: optionalText(d.seat.qualifier),
             // A lead on another machine is named as it was set ("AgentY@narko"), like srv's own summaries.
-            lead: leadId ? { id: leadId, name: optionalText(names.get(leadId)) ?? (leadId.includes("@") ? leadId : null) } : null,
+            lead: leadId ? named(leadId) : null,
+            ...(alsoIds.length > 0 ? { also_leads: alsoIds.map(named) } : {}),
             area: optionalText(d.seat.area),
         });
     }
@@ -162,5 +175,12 @@ export function readSeatMeta(meta: Record<string, unknown> | undefined): SeatSum
         const l = v.lead as Record<string, unknown>;
         if (typeof l.id === "string" && l.id) lead = { id: l.id, name: optionalText(l.name) };
     }
-    return { role: v.role, qualifier: optionalText(v.qualifier), lead, area: optionalText(v.area) };
+    const also: SeatLead[] = [];
+    if (Array.isArray(v.also_leads)) {
+        for (const item of v.also_leads.slice(0, MAX_ALSO_LEADS)) {
+            const l = item as Record<string, unknown> | null;
+            if (l && typeof l.id === "string" && l.id) also.push({ id: l.id, name: optionalText(l.name) });
+        }
+    }
+    return { role: v.role, qualifier: optionalText(v.qualifier), lead, ...(also.length > 0 ? { also_leads: also } : {}), area: optionalText(v.area) };
 }
