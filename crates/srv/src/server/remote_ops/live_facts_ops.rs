@@ -53,7 +53,8 @@ fn without_local_places(row: &mut Value) {
 }
 
 /// `agents.status`: `{host, version, as_of_ms, view, answer}`; the answer is the compact status for `view: status`,
-/// else `{agents, page}`.
+/// else `{agents, page}`. When the facts were not read in time, either answer also has `partial` (what is missing and
+/// why), so the asker does not take the unfiltered rows for a full answer.
 pub(super) async fn status(state: &AppState, _caller: &RemoteCaller, params: Value) -> RemoteResult {
     let mut query = query_of(&params).map_err(bad)?;
     query.entry("limit".to_string()).or_insert_with(|| DEFAULT_LIMIT.to_string());
@@ -64,7 +65,11 @@ pub(super) async fn status(state: &AppState, _caller: &RemoteCaller, params: Val
     } else {
         let mut agents = body.pointer("/host/agents").cloned().unwrap_or_else(|| json!([]));
         agents.as_array_mut().into_iter().flatten().for_each(without_local_places);
-        json!({ "agents": agents, "page": body.pointer("/host/page").cloned().unwrap_or(Value::Null) })
+        let mut list = json!({ "agents": agents, "page": body.pointer("/host/page").cloned().unwrap_or(Value::Null) });
+        if let Some(partial) = body.get("partial") {
+            list["partial"] = partial.clone();
+        }
+        list
     };
     Ok(json!({
         "host": state.hostname,
