@@ -450,6 +450,10 @@ async fn further_leads_are_set_kept_replaced_and_cleared_with_the_seat() {
     let (status, _) = call(&state, Some(&me), set(Value::Null)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(seat_of(&state, &worker).is_none());
+    assert!(
+        audited(&me).iter().any(|e| e.reason.as_deref().is_some_and(|r| r.contains("cleared the seat") && r.contains("also reports to: none (was"))),
+        "clearing the seat records the list it had"
+    );
     call(&state, Some(&me), set(json!({ "role": "worker" }))).await;
     assert!(also(&state).is_empty(), "a new seat starts with none");
 }

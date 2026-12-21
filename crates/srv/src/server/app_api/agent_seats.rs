@@ -221,8 +221,8 @@ fn summary_of(p: &PlannedSeat, actor_uid: &str) -> String {
                 s.lead.as_deref().map(|l| format!(", reports to {l}")).unwrap_or_else(|| ", reports to the operator".to_string()),
             ) + &also_leads_note(&s.also_leads, &p.also_leads_before)
         }
-        None if itself => "cleared its own seat".to_string(),
-        None => format!("cleared the seat of {} ({})", p.name, p.agent_id),
+        None if itself => "cleared its own seat".to_string() + &also_leads_note(&[], &p.also_leads_before),
+        None => format!("cleared the seat of {} ({})", p.name, p.agent_id) + &also_leads_note(&[], &p.also_leads_before),
     }
 }
 
