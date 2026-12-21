@@ -230,9 +230,7 @@ async function closeNodeOnce(
         const now = findNode(model.treeState.rootNode, nodeId);
         if (!now?.data || effectiveStack(now.data).join("\n") !== approvedMembers) return;
     }
-    // The last pane of a floating window: once it is out of the tree the window is hidden, in this same task (before the
-    // frame that would show it empty), and everything below follows. A reducer that throws with the pane still in the
-    // tree hides nothing: the pane stays, and so does its window.
+    // The last pane of a floating window: out of the tree, its window is hidden in this task, before an empty frame.
     const lastPane = model.treeState.rootNode?.id === nodeId;
     // The send and the caret move wait for the paint.
     const hold = <T,>(fn: () => T): T => (opts?.paintFirst ? deferToAfterPaint(fn) : fn());
@@ -246,7 +244,6 @@ async function closeNodeOnce(
         type: LayoutTreeActionType.DeleteNode,
         nodeId: nodeId,
     };
-
     // The reducer takes the pane out of the tree and then commits the tree, which runs every computation that
     // reads it. One of those throwing leaves the reducer's caller with an error and the tree already changed:
     // stopping here would close the pane on this page and never tell the backend. So the close is judged by where
