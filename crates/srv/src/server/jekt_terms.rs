@@ -78,13 +78,14 @@ pub(super) fn attach_attested(
     auth_via: super::auth::ReactiveAuthVia,
     req: &mut InjectionRequest,
 ) -> Option<serde_json::Value> {
-    if !req.source_agent.as_deref().is_some_and(|s| !s.is_empty() && s != "cron") || !made_here(auth_via, req) {
+    if !made_here(auth_via, req) {
         return None;
     }
     let terms = Terms::of(req);
     if terms.quote_of.is_none() && terms.act_on.is_none() && terms.action.is_none() {
         return None;
     }
+    // A message that names no sender, or a fire of the scheduler, owns no name: it carries no person's words either.
     let source = req.source_agent.clone().unwrap_or_default();
     if caller_uid.is_empty() || !super::actor::uid_owns_name(store, caller_uid, &source) {
         tracing::info!(target = %req.target_agent, "reactive inject: refusing a quote or sensitive action from a caller that is not the sender it names");
@@ -263,5 +264,18 @@ mod tests {
         quoting.terms = Some(Box::new(MessageTerms { quote_of: Some("1".into()), ..Default::default() }));
         quoting.v2 = action.v2.clone();
         assert!(refuse_hold_of_action(&quoting).is_none(), "a bare quote is kept as words, as before");
+    }
+
+    #[test]
+    fn a_message_that_names_no_sender_cannot_ask_for_a_quote_or_a_sensitive_action() {
+        let store = store_with_sender_a();
+        let via = super::super::auth::ReactiveAuthVia::FullAuthKey;
+        for (source, caller) in [(None, "uid-quote-a"), (Some("cron"), "uid-quote-a"), (None, "")] {
+            let mut req = quoting("quote-agent-b", Some("release"));
+            req.source_agent = source.map(str::to_string);
+            let refused = attach_attested(&store, caller, via, &mut req).expect("refused");
+            assert_eq!(refused["refused"], true, "{source:?} {caller}");
+            assert!(req.v2.is_none());
+        }
     }
 }
