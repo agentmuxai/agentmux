@@ -9,6 +9,17 @@ use rusqlite::params;
 use super::error::StoreError;
 use super::store::Store;
 
+/// What `away_reveal` decided.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reveal {
+    /// The nonce may be shown to this pair: the first time, or the same pair again.
+    Shown(Vec<u8>),
+    /// Already shown to another pair: nothing more is shown for this offer.
+    Refused,
+    /// Not an offer made here that is still live, or its nonce is gone.
+    NoOffer,
+}
+
 impl Store {
     /// Remember a pairing id this computer's person just offered. Offering again is not an error.
     pub fn away_offer_insert(&self, pairing_id: &str, created_ms: i64) -> Result<(), StoreError> {
@@ -77,6 +88,84 @@ impl Store {
         })
     }
 
+    /// Keep the nonce an offer was committed to. Never replaced: an offer has one nonce for its whole life.
+    pub fn away_commit_put(&self, pairing_id: &str, nonce: &[u8], created_ms: i64) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO db_away_commit (pairing_id, nonce, created_ms) SELECT pairing_id, ?2, ?3 FROM db_away_offers WHERE pairing_id = ?1",
+            params![pairing_id, nonce, created_ms],
+        )?;
+        Ok(())
+    }
+
+    /// The nonce an offer was committed to, while it is kept. `None` for an offer that has none or whose nonce was deleted.
+    pub fn away_commit_nonce(&self, pairing_id: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT nonce FROM db_away_commit WHERE pairing_id = ?1")?;
+        let mut rows = stmt.query(params![pairing_id])?;
+        Ok(match rows.next()? {
+            Some(row) => Some(row.get(0)?),
+            None => None,
+        })
+    }
+
+    /// The browser key and nonce the nonce of this offer was shown to, once it was.
+    pub fn away_revealed_to(&self, pairing_id: &str) -> Result<Option<(String, String)>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT revealed_jkt, revealed_bnonce FROM db_away_commit WHERE pairing_id = ?1 AND revealed_jkt IS NOT NULL")?;
+        let mut rows = stmt.query(params![pairing_id])?;
+        Ok(match rows.next()? {
+            Some(row) => Some((row.get(0)?, row.get(1)?)),
+            None => None,
+        })
+    }
+
+    /// Show this offer's nonce to one browser key and nonce, once. The first pair asked for is the pair it is shown to; the same pair
+    /// again (a retry) gets the same answer; any other pair is refused for good, so a party that has seen the nonce cannot pick a
+    /// second pair of its own after it. Only for an offer that is live here.
+    pub fn away_reveal(&self, pairing_id: &str, jkt: &str, browser_nonce: &str, now_ms: i64) -> Result<Reveal, StoreError> {
+        if !self.away_offer_live(pairing_id)? {
+            return Ok(Reveal::NoOffer);
+        }
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let row: Option<(Vec<u8>, Option<String>, Option<String>)> = {
+            let mut stmt = tx.prepare("SELECT nonce, revealed_jkt, revealed_bnonce FROM db_away_commit WHERE pairing_id = ?1")?;
+            let mut rows = stmt.query(params![pairing_id])?;
+            match rows.next()? {
+                Some(r) => Some((r.get(0)?, r.get(1)?, r.get(2)?)),
+                None => None,
+            }
+        };
+        let out = match row {
+            None => Reveal::NoOffer,
+            Some((nonce, None, _)) => {
+                tx.execute(
+                    "UPDATE db_away_commit SET revealed_jkt = ?2, revealed_bnonce = ?3, revealed_ms = ?4 WHERE pairing_id = ?1 AND revealed_jkt IS NULL",
+                    params![pairing_id, jkt, browser_nonce, now_ms],
+                )?;
+                Reveal::Shown(nonce)
+            }
+            Some((nonce, Some(j), Some(b))) if j == jkt && b == browser_nonce => Reveal::Shown(nonce),
+            Some(_) => Reveal::Refused,
+        };
+        tx.commit()?;
+        Ok(out)
+    }
+
+    /// Delete this offer's nonce: it is confirmed, disconnected or no longer wanted.
+    pub fn away_commit_drop(&self, pairing_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM db_away_commit WHERE pairing_id = ?1", params![pairing_id])?;
+        Ok(())
+    }
+
+    /// Delete the nonces of offers made before `before_ms` and never shown to anyone: the code expired unclaimed. Returns how many.
+    pub fn away_commit_sweep(&self, before_ms: i64) -> Result<usize, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute("DELETE FROM db_away_commit WHERE revealed_jkt IS NULL AND created_ms < ?1", params![before_ms])?)
+    }
+
     /// Whether a browser may be let in on this pairing: this computer made the offer and the person has not disconnected it.
     pub fn away_offer_live(&self, pairing_id: &str) -> Result<bool, StoreError> {
         Ok(self.away_offer_known(pairing_id)? && !self.away_offer_ended(pairing_id)?)
@@ -86,6 +175,11 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A nonce as the offer makes one: from the random source.
+    fn fresh() -> [u8; 32] {
+        crate::backend::viewer::away_proof::new_nonce().unwrap()
+    }
 
     #[test]
     fn an_offer_is_known_only_after_this_computer_made_it() {
@@ -118,6 +212,52 @@ mod tests {
         store.away_offer_end(&ended, 2).unwrap();
         assert!(!store.away_confirm(&ended, "key-a", 3).unwrap());
         assert_eq!(store.away_confirmed_jkt(&ended).unwrap(), None);
+    }
+
+    #[test]
+    fn a_nonce_is_shown_to_one_pair_once_and_a_retry_gets_the_same_answer_and_no_other_pair_gets_it() {
+        let store = Store::open_in_memory().unwrap();
+        let id = "n".repeat(32);
+        let nonce = fresh().to_vec();
+        // Nothing is kept for an offer that was not made here.
+        store.away_commit_put(&id, &nonce, 1).unwrap();
+        assert_eq!(store.away_commit_nonce(&id).unwrap(), None);
+        assert_eq!(store.away_reveal(&id, "jkt-a", "nonce-a", 2).unwrap(), Reveal::NoOffer);
+        store.away_offer_insert(&id, 1).unwrap();
+        store.away_commit_put(&id, &nonce, 1).unwrap();
+        // A second put does not replace it.
+        store.away_commit_put(&id, &fresh(), 5).unwrap();
+        assert_eq!(store.away_commit_nonce(&id).unwrap(), Some(nonce.clone()));
+        assert_eq!(store.away_revealed_to(&id).unwrap(), None);
+        assert_eq!(store.away_reveal(&id, "jkt-a", "nonce-a", 2).unwrap(), Reveal::Shown(nonce.clone()));
+        assert_eq!(store.away_revealed_to(&id).unwrap(), Some(("jkt-a".to_string(), "nonce-a".to_string())));
+        // The same pair again: the same answer. Any other pair, in either part: refused, and what was shown stays.
+        assert_eq!(store.away_reveal(&id, "jkt-a", "nonce-a", 3).unwrap(), Reveal::Shown(nonce.clone()));
+        assert_eq!(store.away_reveal(&id, "jkt-b", "nonce-a", 4).unwrap(), Reveal::Refused);
+        assert_eq!(store.away_reveal(&id, "jkt-a", "nonce-b", 4).unwrap(), Reveal::Refused);
+        assert_eq!(store.away_revealed_to(&id).unwrap(), Some(("jkt-a".to_string(), "nonce-a".to_string())));
+    }
+
+    #[test]
+    fn a_nonce_is_deleted_when_dropped_when_the_offer_is_disconnected_it_is_not_shown_and_when_swept_unclaimed() {
+        let store = Store::open_in_memory().unwrap();
+        let (dropped, ended, old, shown) = ("d".repeat(32), "e".repeat(32), "o".repeat(32), "s".repeat(32));
+        for id in [&dropped, &ended, &old, &shown] {
+            store.away_offer_insert(id, 1).unwrap();
+            store.away_commit_put(id, &fresh(), 100).unwrap();
+        }
+        store.away_commit_drop(&dropped).unwrap();
+        assert_eq!(store.away_commit_nonce(&dropped).unwrap(), None);
+        assert_eq!(store.away_reveal(&dropped, "j", "n", 2).unwrap(), Reveal::NoOffer);
+        // Disconnected: nothing more is shown, whatever is kept.
+        store.away_offer_end(&ended, 2).unwrap();
+        assert_eq!(store.away_reveal(&ended, "j", "n", 3).unwrap(), Reveal::NoOffer);
+        // An unclaimed offer's nonce goes when the offer is old; one already shown is not the sweep's.
+        assert!(matches!(store.away_reveal(&shown, "j", "n", 4).unwrap(), Reveal::Shown(_)));
+        assert_eq!(store.away_commit_sweep(50).unwrap(), 0, "nothing is that old yet");
+        assert_eq!(store.away_commit_sweep(1_000).unwrap(), 2, "the two that were never shown (the dropped one is already gone)");
+        assert_eq!(store.away_commit_nonce(&shown).unwrap().is_some(), true);
+        assert_eq!(store.away_commit_nonce(&old).unwrap(), None);
     }
 
     #[test]

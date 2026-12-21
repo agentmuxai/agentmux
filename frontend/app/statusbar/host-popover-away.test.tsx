@@ -129,8 +129,7 @@ describe("AgentMux Away in the host popover", () => {
         expect(screen.getByTestId("away-paired")).toBeInTheDocument();
     });
 
-    it("It doesn't match disconnects the pairing without confirming it, says what it does, and logs a warning", async () => {
-        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    it("It doesn't match disconnects the pairing as a mismatch without confirming it, and says what it does", async () => {
         const id = "g".repeat(32);
         rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing(id, 1_700_000_000_000, false, { check_code: CODE })] }));
         setSettings({ "away:allow": true });
@@ -138,11 +137,9 @@ describe("AgentMux Away in the host popover", () => {
         rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [] }));
         expect(await screen.findByTestId("away-check")).toHaveTextContent("the pairing is disconnected and you can pair again");
         fireEvent.click(await screen.findByTestId("away-no-match"));
-        await waitFor(() => expect(rpc.AwayRevokeCommand).toHaveBeenCalledWith({ tab: true }, { pairing_id: id }));
+        await waitFor(() => expect(rpc.AwayRevokeCommand).toHaveBeenCalledWith({ tab: true }, { pairing_id: id, mismatch: true }));
         expect(rpc.AwayConfirmCommand).not.toHaveBeenCalled();
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining("do not match"), id);
         await waitFor(() => expect(screen.queryByTestId("away-check")).not.toBeInTheDocument());
-        warn.mockRestore();
     });
 
     it("shows no check panel for a disconnected pairing, whatever it holds", async () => {

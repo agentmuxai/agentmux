@@ -36,11 +36,14 @@ pub struct AwayPairingsResult {
     pub pairings: Vec<AwayPairingInfo>,
 }
 
-/// `away.revoke`: end one pairing for good.
+/// `away.revoke`: end one pairing for good. `mismatch` says the person ended it because the check codes did not match.
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct CommandAwayRevokeData {
     pub pairing_id: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub mismatch: Option<bool>,
 }
 
 /// `away.confirm`: the person compared the check codes and says they match. `code` is the code the panel showed; it is worked

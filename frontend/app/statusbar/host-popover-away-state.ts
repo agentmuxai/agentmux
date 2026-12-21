@@ -121,17 +121,15 @@ export function createAwayPanel(now: () => number = Date.now) {
         await refresh();
     };
 
-    /** "Disconnect": ends one pairing, then reads the list again. */
-    const disconnect = (pairingId: string) => act(() => RpcApi.AwayRevokeCommand(TabRpcClient, { pairing_id: pairingId }));
+    /** "Disconnect": ends one pairing, then reads the list again. `mismatch` says the codes did not match, which srv logs as such. */
+    const disconnect = (pairingId: string, mismatch?: boolean) =>
+        act(() => RpcApi.AwayRevokeCommand(TabRpcClient, mismatch ? { pairing_id: pairingId, mismatch } : { pairing_id: pairingId }));
 
     /** "It matches": the person compared the check codes. srv works the code out again from the cloud's list before it confirms. */
     const confirm = (pairingId: string, shown: string) => act(() => RpcApi.AwayConfirmCommand(TabRpcClient, { pairing_id: pairingId, code: shown }));
 
-    /** "It doesn't match": the codes differ, so this pairing is ended and a line is logged for whoever looks at this computer. */
-    const noMatch = async (pairingId: string): Promise<void> => {
-        console.warn("[away] the person says the check codes do not match; disconnecting the pairing", pairingId);
-        await disconnect(pairingId);
-    };
+    /** "It doesn't match": the codes differ, so this pairing is ended for good (srv logs it as a possible interception). */
+    const noMatch = (pairingId: string) => disconnect(pairingId, true);
 
     /** AgentMux Away was turned off: nothing stays on screen. */
     const reset = () => {
