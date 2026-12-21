@@ -39,6 +39,7 @@ mod login_expiry;
 mod login_recheck;
 mod fresh;
 mod key_account;
+mod link_unlinked;
 mod machine;
 mod merge;
 mod moves;
@@ -734,9 +735,13 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             if req.account_id.is_empty() {
                 return Err("identity.account.signed_in: account_id is required".to_string());
             }
-            let cleared = tokio::task::spawn_blocking(move || clear_signed_out_panes(&s.mstore, &s.identity_store, &s.event_bus, &req.account_id))
-                .await
-                .map_err(|e| e.to_string())?;
+            // The agents of the account's provider that have no account are linked to it first, so the clearing reaches them (#50889).
+            let cleared = tokio::task::spawn_blocking(move || {
+                link_unlinked::link(&s, &req.account_id);
+                clear_signed_out_panes(&s.mstore, &s.identity_store, &s.event_bus, &req.account_id)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
             let count = cleared.len();
             resume::start(cleared, agentmux_common::time::now_ms());
             Ok(IdentityAccountSignedInResult { cleared: u32::try_from(count).unwrap_or(u32::MAX) })

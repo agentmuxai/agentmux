@@ -97,6 +97,12 @@ pub struct AgentSeat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub lead: Option<String>,
+    /// Further leads (at most 4): each a local agent's uid, or `Name@host` for an agent on another machine. They assign and
+    /// unblock the agent's work and show in the Atlas; only `lead` (the primary lead) has a lead's powers over the seat
+    /// (`SPEC_AGENTS_WITH_MORE_THAN_ONE_LEAD_2026_12_20.md`). Left out when empty, so an older record reads as it did.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(skip)]
+    pub also_leads: Vec<String>,
     /// One line: what the agent owns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -365,6 +371,7 @@ mod tests {
             role: "leader".into(),
             qualifier: Some("product".into()),
             lead: None,
+            also_leads: vec!["lead-2".into()],
             area: Some("agent pane".into()),
             lane: None,
             prior_role: None,
@@ -373,6 +380,7 @@ mod tests {
         let written = serde_json::to_value(&r).unwrap();
         assert_eq!(written.pointer("/data/seat/role"), Some(&serde_json::json!("leader")));
         assert!(written.pointer("/data/seat/lead").is_none(), "an absent lead is not written");
+        assert_eq!(written.pointer("/data/seat/also_leads"), Some(&serde_json::json!(["lead-2"])));
         let back: DefinitionRecord = serde_json::from_value(written).unwrap();
         assert_eq!(back, r);
 

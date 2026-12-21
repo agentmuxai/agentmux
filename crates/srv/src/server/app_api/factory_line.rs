@@ -12,6 +12,8 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use agentmux_common::time::now_ms;
+
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::*;
 use crate::backend::storage::work_board::BoardTask;
@@ -19,6 +21,7 @@ use crate::backend::storage::work_board_stages::{self as stages, StageSet};
 use crate::backend::storage::work_factory::FactoryRecord;
 use crate::backend::storage::work_queue::work_state;
 
+use super::factory_gates;
 use super::factory_setup::{board_of, Refused};
 use super::kanban::Actor;
 use super::kanban_counts::{aggregate, column_of, counted, gate_counts, graph_json};
@@ -70,21 +73,22 @@ pub(super) struct View<'a> {
 
 /// A board's line: its stages with counts, limits and state, and its gates with what waits at them.
 pub(crate) fn line(state: &AppState, actor: &Actor, board_key: &str) -> Result<Value, Refused> {
-    let (slug, rec, graph, c, set) = load(state, actor, board_key)?;
+    let (slug, rec, graph, c, set, marked) = load(state, actor, board_key)?;
     let limits = limits_of(rec.as_ref());
     let view = View { set: &set, limits: &limits, tasks: &c.tasks, holders: &c.holders, now: c.now };
-    Ok(line_json(&slug, rec.as_ref(), &view, &graph))
+    Ok(line_json(&slug, rec.as_ref(), &view, &graph, &marked))
 }
 
 /// The stages over a limit and the longest stuck tasks, at most `limit` of them (10 unless asked, 50 at most).
 pub(crate) fn bottlenecks(state: &AppState, actor: &Actor, board_key: &str, limit: Option<usize>) -> Result<Value, Refused> {
-    let (_, rec, _, c, set) = load(state, actor, board_key)?;
+    let (_, rec, _, c, set, _) = load(state, actor, board_key)?;
     let limits = limits_of(rec.as_ref());
     let view = View { set: &set, limits: &limits, tasks: &c.tasks, holders: &c.holders, now: c.now };
     Ok(bottlenecks_json(&view, limit.unwrap_or(DEFAULT_STUCK).clamp(1, MAX_STUCK)))
 }
 
-type Loaded = (String, Option<FactoryRecord>, Value, super::kanban_counts::Counted, StageSet);
+/// A board's slug, record, graph, counted tasks, stage set and the entries of its gates that carry marks.
+type Loaded = (String, Option<FactoryRecord>, Value, super::kanban_counts::Counted, StageSet, Vec<Value>);
 
 fn load(state: &AppState, actor: &Actor, board_key: &str) -> Result<Loaded, Refused> {
     let board = board_of(state, actor, board_key)?;
@@ -92,7 +96,37 @@ fn load(state: &AppState, actor: &Actor, board_key: &str) -> Result<Loaded, Refu
     let set = stages::parse_stored(&board.stages).unwrap_or_else(|_| stages::default_set());
     let rec = state.work_store.factory_record_get(&board.id).map_err(|e| Refused::new(e.to_string()))?;
     let graph = crate::backend::factory::graph_for_board(&state.work_store, &board.id).unwrap_or_else(graph_json);
-    Ok((board.slug, rec, graph, c, set))
+    let marked = marked_gates(state, &board.id, &graph, &c)?;
+    Ok((board.slug, rec, graph, c, set, marked))
+}
+
+/// The gates that need marks, counted the way `kanban.stage-counts` counts them, so the two cannot disagree.
+fn marked_gates(state: &AppState, board_id: &str, graph: &Value, c: &super::kanban_counts::Counted) -> Result<Vec<Value>, Refused> {
+    let placed: Vec<(&BoardTask, &'static str)> = c
+        .tasks
+        .iter()
+        .zip(&c.holders)
+        .map(|(t, h)| (t, column_of(t, *h)))
+        .filter(|(t, source)| !(*source == "merged" && t.item.state == work_state::CANCELLED))
+        .collect();
+    let marks = state.work_store.factory_gate_marks(Some(board_id), None).map_err(|e| Refused::new(e.to_string()))?;
+    Ok(factory_gates::marked_gate_entries(&factory_gates::rules_of(graph), &marks, &placed, c.now))
+}
+
+/// The boards the caller sees, and which of them are factories.
+pub(crate) fn boards(state: &AppState, actor: &Actor) -> Result<Value, Refused> {
+    let all = state.work_store.work_boards_list(false, now_ms()).map_err(|e| Refused::new(e.to_string()))?;
+    let mut out = Vec::new();
+    for b in all.iter().filter(|b| actor.is_operator || b.visible_to(&actor.name, &actor.uid)) {
+        let rec = state.work_store.factory_record_get(&b.id).map_err(|e| Refused::new(e.to_string()))?;
+        let mut o = json!({ "slug": b.slug, "name": b.name, "default": b.is_default, "open": b.open, "factory": rec.is_some() });
+        if let Some(r) = &rec {
+            o["template"] = json!(format!("{}@{}", r.template, r.template_version));
+            o["rev"] = json!(r.rev);
+        }
+        out.push(o);
+    }
+    Ok(json!({ "boards": out }))
 }
 
 fn limits_of(rec: Option<&FactoryRecord>) -> Value {
@@ -202,24 +236,26 @@ fn failing_checks(tasks: &[BoardTask]) -> i64 {
 }
 
 /// The graph's gates, each with how many tasks wait at it (the Kanban counts the computed ones).
-fn gates_json(graph: &Value, tasks: &[BoardTask]) -> Vec<Value> {
+fn gates_json(graph: &Value, tasks: &[BoardTask], marked: &[Value]) -> Vec<Value> {
     let counts = gate_counts(tasks);
     let gates = graph["gates"].as_array().cloned().unwrap_or_default();
     gates
         .iter()
         .map(|g| {
             let id = g["id"].as_str().unwrap_or_default();
-            let waiting = counts.iter().find(|(c, _)| *c == id).map_or(0, |(_, n)| *n);
-            let failing = if id == "checks" { failing_checks(tasks) } else { 0 };
+            let mark = marked.iter().find(|m| m["id"] == id);
+            let waiting = mark.map_or_else(|| counts.iter().find(|(c, _)| *c == id).map_or(0, |(_, n)| *n), |m| m["waiting"].as_i64().unwrap_or(0));
+            let failing = mark.map_or_else(|| if id == "checks" { failing_checks(tasks) } else { 0 }, |m| m["failing"].as_i64().unwrap_or(0));
+            let tracked = if mark.is_some() { json!(true) } else { g["tracked"].clone() };
             let label = g["label"].as_str().filter(|l| !l.is_empty()).unwrap_or(id);
-            json!({ "id": id, "label": label, "after": g["after"], "tracked": g["tracked"], "waiting": waiting, "failing": failing })
+            json!({ "id": id, "label": label, "after": g["after"], "tracked": tracked, "waiting": waiting, "failing": failing })
         })
         .collect()
 }
 
-pub(super) fn line_json(slug: &str, rec: Option<&FactoryRecord>, v: &View, graph: &Value) -> Value {
+pub(super) fn line_json(slug: &str, rec: Option<&FactoryRecord>, v: &View, graph: &Value, marked: &[Value]) -> Value {
     let rows = rows(v);
-    let gates = gates_json(graph, v.tasks);
+    let gates = gates_json(graph, v.tasks, marked);
     let over: Vec<&str> = rows.iter().filter(|r| r.state == "over").map(|r| r.id.as_str()).collect();
     let failing: Vec<Value> = gates.iter().filter(|g| g["failing"].as_i64().unwrap_or(0) > 0).map(|g| g["id"].clone()).collect();
     json!({
@@ -238,18 +274,21 @@ fn task_ref(t: &BoardTask) -> String {
     if t.card.task_ref.is_empty() { format!("#{}", t.card.num) } else { t.card.task_ref.clone() }
 }
 
-/// The gate a task's open pull request waits at, from the fixed set.
+/// The gate a task's open pull requests wait at, from the fixed set. Every open one is read, a failing check first, then
+/// checks, review and the merge queue, so a later pull request's gate is never hidden by an earlier one.
 fn gate_wait(t: &BoardTask) -> Option<String> {
-    let p = t.card.prs.iter().find(|p| p.state == "open")?;
-    let (gate, how) = if p.checks == "failing" {
+    let open: Vec<_> = t.card.prs.iter().filter(|p| p.state == "open").collect();
+    let wait = |on: &str| open.iter().any(|p| p.waits_on == on);
+    let (gate, how) = if open.iter().any(|p| p.checks == "failing") {
         ("checks", "failing")
+    } else if wait("ci") {
+        ("checks", "waiting")
+    } else if wait("reviewer") {
+        ("review", "waiting")
+    } else if wait("queue") {
+        ("merge-queue", "waiting")
     } else {
-        match p.waits_on.as_str() {
-            "ci" => ("checks", "waiting"),
-            "reviewer" => ("review", "waiting"),
-            "queue" => ("merge-queue", "waiting"),
-            _ => return None,
-        }
+        return None;
     };
     Some(format!("waiting on gate {gate} ({how})"))
 }

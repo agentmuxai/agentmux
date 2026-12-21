@@ -529,6 +529,11 @@ pub struct SeatInput {
     #[serde(default)]
     #[ts(optional)]
     pub lead: Option<String>,
+    /// Further leads, at most 4: agents on this machine (by uid, or slug through `Agents set_seat`) or `Name@host`. Absent leaves
+    /// the agent's list as it is, `[]` clears it, a list replaces it.
+    #[serde(default)]
+    #[ts(optional)]
+    pub also_leads: Option<Vec<String>>,
     /// One line, at most 120 characters; blank means none.
     #[serde(default)]
     #[ts(optional)]
@@ -667,6 +672,10 @@ pub struct SeatSummary {
     pub qualifier: Option<String>,
     /// `null`: the agent reports to the operator.
     pub lead: Option<SeatLead>,
+    /// The further leads, in the order they were set; left out when there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub also_leads: Option<Vec<SeatLead>>,
     pub area: Option<String>,
 }
 

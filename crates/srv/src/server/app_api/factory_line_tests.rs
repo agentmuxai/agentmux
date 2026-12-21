@@ -6,7 +6,7 @@
 
 use serde_json::{json, Value};
 
-use super::{bottlenecks, bottlenecks_json, line, line_json, View};
+use super::{bottlenecks, bottlenecks_json, boards, line, line_json, View};
 use crate::backend::storage::work_board::{BoardTask, WorkCard};
 use crate::backend::storage::work_board_stages as stages;
 use crate::backend::storage::work_card_prs::WorkCardPr;
@@ -77,7 +77,7 @@ async fn line_agrees_with_the_stage_counts_on_a_board_with_held_tasks_and_a_spec
     let tasks = fixture();
     let holders: Vec<Option<&'static str>> = tasks.iter().map(|t| (t.item.state == "claimed").then_some("working")).collect();
     let set = stages::default_set();
-    let out = line_json("main", None, &view(&set, &Value::Null, &tasks, &holders), &graph_json());
+    let out = line_json("main", None, &view(&set, &Value::Null, &tasks, &holders), &graph_json(), &[]);
     for (source, c) in aggregate(&tasks, &holders) {
         let stage = out["stages"].as_array().unwrap().iter().find(|s| s["id"] == source).unwrap();
         assert_eq!(stage["count"], c.count, "{source} count");
@@ -95,17 +95,17 @@ async fn a_stage_is_over_near_or_ok_by_its_limits_and_a_record_names_the_seat() 
     let holders = vec![Some("working"); 5];
     let set = stages::default_set();
     let limits = json!([{ "id": "progress", "seat": "builder", "wip": 4, "age_limit_s": 1000 }]);
-    let out = line_json("main", None, &view(&set, &limits, &tasks, &holders), &graph_json());
+    let out = line_json("main", None, &view(&set, &limits, &tasks, &holders), &graph_json(), &[]);
     let progress = out["stages"].as_array().unwrap().iter().find(|s| s["id"] == "progress").unwrap();
     assert_eq!((progress["count"].clone(), progress["state"].clone(), progress["seat"].clone()), (json!(5), json!("over"), json!("builder")));
     assert_eq!(progress["holders"], json!([{ "agent": "ann", "count": 3 }, { "agent": "bo", "count": 2 }]));
     assert_eq!(out["over"], json!(["progress"]));
     // Four of four is near, and an old oldest task is over by age.
     let four = &tasks[..4];
-    let near = line_json("main", None, &view(&set, &limits, four, &holders[..4]), &graph_json());
+    let near = line_json("main", None, &view(&set, &limits, four, &holders[..4]), &graph_json(), &[]);
     assert_eq!(near["stages"][3]["state"], "near");
     let aged = json!([{ "id": "progress", "wip": 9, "age_limit_s": 99 }]);
-    let old = line_json("main", None, &view(&set, &aged, four, &holders[..4]), &graph_json());
+    let old = line_json("main", None, &view(&set, &aged, four, &holders[..4]), &graph_json(), &[]);
     assert_eq!(old["stages"][3]["state"], "over");
 }
 
@@ -115,7 +115,7 @@ async fn the_answer_stays_small_with_eight_stages_and_fifty_tasks_and_shows_no_t
     let tasks: Vec<BoardTask> = (1..=50).map(|n| task(n, "claimed", names[(n % 7) as usize], n * 60)).collect();
     let holders = vec![Some("working"); 50];
     let set = stages::default_set();
-    let out = line_json("main", None, &view(&set, &Value::Null, &tasks, &holders), &graph_json());
+    let out = line_json("main", None, &view(&set, &Value::Null, &tasks, &holders), &graph_json(), &[]);
     let text = out.to_string();
     assert!(text.len() < 2800, "the line is {} bytes", text.len());
     assert_eq!(out["stages"].as_array().unwrap().len(), 8);
@@ -134,7 +134,7 @@ async fn the_checks_gate_counts_what_waits_and_what_fails() {
     let tasks = vec![waiting, failing];
     let holders = vec![Some("working"); 2];
     let set = stages::default_set();
-    let out = line_json("main", None, &view(&set, &Value::Null, &tasks, &holders), &graph_json());
+    let out = line_json("main", None, &view(&set, &Value::Null, &tasks, &holders), &graph_json(), &[]);
     let checks = out["gates"].as_array().unwrap().iter().find(|g| g["id"] == "checks").unwrap();
     assert_eq!((checks["waiting"].clone(), checks["failing"].clone()), (json!(1), json!(1)));
     assert_eq!(out["failing_gates"], json!(["checks"]));
@@ -199,4 +199,57 @@ async fn the_line_of_a_real_board_is_read_for_its_slug_and_a_hidden_board_is_ref
     assert!(stuck["stuck"].as_array().unwrap().is_empty());
     let err = line(&state, &Actor::agent("other"), &slug).unwrap_err().text();
     assert!(err.contains("no board named"), "{err}");
+}
+
+#[tokio::test]
+async fn a_gate_with_marks_counts_what_waits_and_fails_and_shows_no_mark_text() {
+    let tasks = vec![task(1, "claimed", "ann", 10), task(2, "claimed", "bo", 10)];
+    let holders = vec![Some("working"); 2];
+    let set = stages::default_set();
+    let marked = vec![json!({
+        "id": "look-check", "count": 3, "tracked": true, "source": "marked", "waiting": 2, "failing": 1, "passed_recent": 0,
+        "recent": [{ "task": "#1", "state": "failed", "by": "ann", "note": "a note that stays out of the line" }],
+    })];
+    let out = line_json("main", None, &view(&set, &Value::Null, &tasks, &holders), &graph_json(), &marked);
+    let gate = out["gates"].as_array().unwrap().iter().find(|g| g["id"] == "look-check").unwrap();
+    assert_eq!((gate["waiting"].clone(), gate["failing"].clone(), gate["tracked"].clone()), (json!(2), json!(1), json!(true)));
+    assert_eq!(out["failing_gates"], json!(["look-check"]));
+    assert!(!out.to_string().contains("a note that stays out"), "counts only, never a mark's text");
+    // A gate with no marks keeps what the graph says of it.
+    let rule_only = out["gates"].as_array().unwrap().iter().find(|g| g["id"] == "operator-word").unwrap();
+    assert_eq!((rule_only["waiting"].clone(), rule_only["failing"].clone()), (json!(0), json!(0)));
+}
+
+#[tokio::test]
+async fn a_later_open_pull_request_that_is_failing_is_not_hidden_by_an_earlier_one() {
+    let mut two = task(1, "claimed", "ann", 100);
+    two.card.prs = vec![pr("open", "passing", ""), pr("open", "failing", "author")];
+    let mut reviewing = task(2, "claimed", "bo", 90);
+    reviewing.card.prs = vec![pr("merged", "passing", ""), pr("open", "passing", "reviewer"), pr("open", "pending", "ci")];
+    let tasks = vec![two, reviewing];
+    let holders = vec![Some("working"); 2];
+    let set = stages::default_set();
+    let out = bottlenecks_json(&view(&set, &Value::Null, &tasks, &holders), 10);
+    let why: Vec<&str> = out["stuck"].as_array().unwrap().iter().map(|s| s["why"].as_str().unwrap()).collect();
+    assert_eq!(why, vec!["waiting on gate checks (failing)", "waiting on gate checks (waiting)"]);
+}
+
+#[tokio::test]
+async fn boards_lists_what_the_caller_sees_and_which_boards_are_factories() {
+    let state = test_state();
+    let made = crate::server::app_api::factory_setup::create(
+        &state,
+        &Actor::agent("tess"),
+        crate::server::app_api::factory_setup::CreateRequest { template: Some("research".into()), name: Some("Reports".into()), agents: Some(vec!["tess".into()]), staff: Some("none".into()), ..Default::default() },
+    )
+    .unwrap();
+    let slug = made["board"]["slug"].as_str().unwrap().to_string();
+    let mine = boards(&state, &Actor::agent("tess")).unwrap();
+    let row = mine["boards"].as_array().unwrap().iter().find(|b| b["slug"] == slug.as_str()).unwrap();
+    assert_eq!((row["factory"].clone(), row["template"].clone()), (json!(true), json!("research@1")));
+    let main = mine["boards"].as_array().unwrap().iter().find(|b| b["default"] == true).unwrap();
+    assert_eq!(main["factory"], false);
+    let other = boards(&state, &Actor::agent("other")).unwrap();
+    assert!(other["boards"].as_array().unwrap().iter().all(|b| b["slug"] != slug.as_str()), "a board it is not named on is left out");
+    assert!(boards(&state, &Actor::operator()).unwrap()["boards"].as_array().unwrap().iter().any(|b| b["slug"] == slug.as_str()));
 }

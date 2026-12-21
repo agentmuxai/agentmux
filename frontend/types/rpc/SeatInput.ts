@@ -19,6 +19,11 @@ qualifier?: string,
  */
 lead?: string, 
 /**
+ * Further leads, at most 4: agents on this machine (by uid, or slug through `Agents set_seat`) or `Name@host`. Absent leaves
+ * the agent's list as it is, `[]` clears it, a list replaces it.
+ */
+also_leads?: Array<string>, 
+/**
  * One line, at most 120 characters; blank means none.
  */
 area?: string, 

@@ -504,6 +504,13 @@ impl SessionStore {
         live
     }
 
+    /// How long the session has been idle (the age of its last use); None when it is not in the store. For tests that
+    /// check which session a frame renewed.
+    #[cfg(test)]
+    pub(crate) fn idle_of(&self, id: SessionId, now: Instant) -> Option<Duration> {
+        self.lock().sessions.get(&id.0).map(|s| s.idle(now))
+    }
+
     /// Completes when the session has ended: at a logout, and at the first re-check after it
     /// expired. A WebSocket is authenticated once, when it is upgraded, so it waits on this. The
     /// re-check only asks (see [`SessionStore::is_live`]); the connection's own keepalive touches it.
