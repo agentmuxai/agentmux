@@ -355,13 +355,6 @@
           "x-section": "Remembered choices",
           "default": []
         },
-        "toolchain:widgetports": {
-          "type": "object",
-          "additionalProperties": { "type": "number" },
-          "description": "The port you chose for each widget in the Toolchain view, by widget id. Kept by AgentMux.",
-          "x-section": "Remembered choices",
-          "default": {}
-        },
         "blockheader:*": {
           "type": "boolean",
           "x-section": "Panes and tabs"

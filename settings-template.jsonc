@@ -1582,9 +1582,6 @@
     // last event, so they stay dismissed. Kept by AgentMux.
     // "swarm:retiredrows": [],
 
-    // The port you chose for each widget in the Toolchain view, by widget id. Kept by AgentMux.
-    // "toolchain:widgetports": {},
-
     // -- Without a default --
     // These settings have no value to show: unset means the app decides.
 
