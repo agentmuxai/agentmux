@@ -199,4 +199,81 @@ describe("canvas framing on a resize", () => {
         expect(view()).toEqual({ x: before.x + 8 * before.zoom, y: before.y + 8 * before.zoom, zoom: before.zoom });
         dispose();
     });
+
+    it("does not jump when a second re-flow supersedes the anchored glide mid-flight", async () => {
+        const { view, resize, setDerived, setAnimated, setSelected, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        const before = view();
+        setSelected("n5");
+        resize(580);
+        await Promise.resolve();
+        // First re-flow glides n5 (176,204) -> (168,196); tracking follows it.
+        setAnimated(POSITIONS);
+        setDerived({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        await Promise.resolve();
+        setAnimated({ ...POSITIONS, n5: { x: 170, y: 198 } });
+        await Promise.resolve();
+        expect(view()).toEqual({ x: before.x + 6 * before.zoom, y: before.y + 6 * before.zoom, zoom: before.zoom });
+        // A wider resize asks again (anchor captured at (170,198)); the first glide meanwhile
+        // finishes drawing at (168,196) and tracking shifts the viewport the rest of the way.
+        resize(780);
+        await Promise.resolve();
+        setAnimated({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        await Promise.resolve();
+        expect(view()).toEqual({ x: before.x + 8 * before.zoom, y: before.y + 8 * before.zoom, zoom: before.zoom });
+        // The second layout lands and glides from where the node is drawn now (168,196): the
+        // viewport must not jump — the ask-time position (170,198) would double-count by (2,2).
+        setAnimated({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        setDerived({ ...POSITIONS, n5: { x: 160, y: 190 } });
+        await Promise.resolve();
+        expect(view()).toEqual({ x: before.x + 8 * before.zoom, y: before.y + 8 * before.zoom, zoom: before.zoom });
+        // Mid-second-glide and settle: tracking lands on the final shift, anchor spot preserved.
+        setAnimated({ ...POSITIONS, n5: { x: 164, y: 193 } });
+        await Promise.resolve();
+        setAnimated(null);
+        await Promise.resolve();
+        expect(view()).toEqual({ x: before.x + 16 * before.zoom, y: before.y + 14 * before.zoom, zoom: before.zoom });
+        dispose();
+    });
+
+    it("stops anchor tracking when the person pans/zooms mid-glide, and keeps their view at settle", async () => {
+        const { view, setView, resize, setDerived, setAnimated, setSelected, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        setSelected("n5");
+        resize(580);
+        await Promise.resolve();
+        setAnimated(POSITIONS);
+        setDerived({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        await Promise.resolve();
+        // The person wheel-zooms mid-glide (a view the tracking never set): tracking yields.
+        setView({ x: 40, y: 30, zoom: 2 });
+        await Promise.resolve();
+        setAnimated({ ...POSITIONS, n5: { x: 172, y: 200 } });
+        await Promise.resolve();
+        expect(view()).toEqual({ x: 40, y: 30, zoom: 2 });
+        // Settle does not refit over the person's zoomed view either (tiles are past the edge at
+        // zoom 2, so an unanchored settle would fit).
+        setAnimated(null);
+        await Promise.resolve();
+        expect(view()).toEqual({ x: 40, y: 30, zoom: 2 });
+        dispose();
+    });
+
+    it("drops the anchor when the selection changed since the layout was asked for", async () => {
+        const { view, resize, setDerived, setAnimated, setSelected, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        const before = view();
+        setSelected("n5");
+        resize(580);
+        await Promise.resolve();
+        setSelected("n3");
+        setAnimated(POSITIONS);
+        setDerived({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        await Promise.resolve();
+        expect(view()).toEqual(before);
+        setAnimated(null);
+        await Promise.resolve();
+        expect(view()).toEqual(before);
+        dispose();
+    });
 });
