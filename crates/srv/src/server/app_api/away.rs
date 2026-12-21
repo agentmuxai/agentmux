@@ -230,6 +230,11 @@ async fn pairings(state: &AppState) -> Result<AwayPairingsResult, String> {
     Ok(AwayPairingsResult { pairings: own_pairings(listed, &computer, &made_here, &code_of, &confirmed) })
 }
 
+/// Whether the cloud's answer to a reveal says another write got there first (a 409: its values for the pairing are not this computer's).
+fn reveal_was_overtaken(status: u16) -> bool {
+    status == 409
+}
+
 /// Shows this computer's key and nonce to the cloud, for the browsers that sent theirs (once each, see `nonce_to_show`). A failure is
 /// tried again at the next read: the same pair gets the same answer.
 async fn show_to_browsers(state: &AppState, mine: &str, key: &ComputerKey, listed: &[RelayPairing]) {
@@ -247,8 +252,14 @@ async fn show_to_browsers(state: &AppState, mine: &str, key: &ComputerKey, liste
             .json(&serde_json::json!({ "pairingId": p.pairing_id, "computerKey": URL_SAFE_NO_PAD.encode(key.public()), "nonce": URL_SAFE_NO_PAD.encode(&nonce) }))
             .send()
             .await;
-        if !matches!(sent, Ok(ref r) if r.status().is_success()) {
-            tracing::warn!("away: AgentMux Cloud did not take this computer's key for a paired browser; it is tried again");
+        match sent {
+            Ok(r) if r.status().is_success() => {}
+            // The cloud already holds other values for this pairing than the ones this computer showed: something else wrote them
+            // first. Treated as a possible interception, like a mismatch the person reports: the offer is ended.
+            Ok(r) if reveal_was_overtaken(r.status().as_u16()) => {
+                let _ = revoke(state, &p.pairing_id, true).await;
+            }
+            _ => tracing::warn!("away: AgentMux Cloud did not take this computer's key for a paired browser; it is tried again"),
         }
     }
 }
@@ -671,6 +682,14 @@ mod tests {
         assert!(revoke(&state, &other, false).await.unwrap_err().starts_with("NOT_FOUND"));
         assert!(!view.token().is_cancelled());
         assert!(!state.mstore.away_offer_ended(&other).unwrap());
+    }
+
+    #[test]
+    fn only_a_conflict_answer_to_the_reveal_ends_the_offer() {
+        assert!(reveal_was_overtaken(409));
+        for status in [200, 404, 429, 500, 503] {
+            assert!(!reveal_was_overtaken(status), "{status} is a try again, not an interception");
+        }
     }
 
     fn listed(id: &str, jkt: &str, nonce: &str) -> RelayPairing {
