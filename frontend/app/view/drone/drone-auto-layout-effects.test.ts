@@ -82,6 +82,22 @@ describe("canvas framing on a resize", () => {
         dispose();
     });
 
+    it("frames a loop channel below a drawing whose tiles all sit above y = 0", async () => {
+        // Manual positions can drag every tile above y = -76; the loop channel then
+        // runs below a negative bottom, and Fit must frame that same channel the
+        // render draws (one shared lowestTileBottom), not one clamped at y = 0.
+        const { view, setDerived, dispose } = mount({ w: 380, h: 216 }, { edges: [{ id: "loop", source: "n11", target: "n0" }] });
+        await Promise.resolve();
+        const shifted = Object.fromEntries(Object.entries(POSITIONS).map(([id, p]) => [id, { x: p.x, y: p.y - 600 }]));
+        setDerived(shifted);
+        await Promise.resolve();
+        await Promise.resolve();
+        // Tiles span y -588..-32; the lane-0 channel runs at -32 + 28 = -4.
+        const drawn = { minX: 12, minY: -588, maxX: 320, maxY: -4 };
+        expect(boxOutsideView(drawn, view(), { w: 380, h: 216 })).toBe(false);
+        dispose();
+    });
+
     it("leaves a zoomed-in view alone when the pane only widens (tiles past the edge by choice)", async () => {
         const { view, setView, resize, dispose } = mount({ w: 520, h: 900 });
         await Promise.resolve();
