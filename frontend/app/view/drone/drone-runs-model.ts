@@ -7,6 +7,7 @@
 
 import { createSignal, type Accessor } from "solid-js";
 
+import { t } from "@/app/i18n/i18n";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -189,7 +190,17 @@ export class DroneRunsModel {
         this.setHasMore(res.has_more);
         const fresh = new Set(res.runs.map((r) => r.id));
         const oldest = res.runs.at(-1)?.started_at_ms;
-        const kept = oldest == null ? [] : this.runs().filter((r) => !fresh.has(r.id) && r.started_at_ms <= oldest);
+        // Older pages stay under the fresh one only while the fresh page is partial: a complete page
+        // (has_more false) holds every row matching the filters, so a cached row missing from it has
+        // stopped matching (an older running row that finished). While partial, keep rows that still
+        // match the result filter by their last seen state.
+        const resultFilter = this.filters().result;
+        const kept =
+            oldest == null || !res.has_more
+                ? []
+                : this.runs().filter(
+                      (r) => !fresh.has(r.id) && r.started_at_ms <= oldest && DroneRunsModel.matchesResult(resultFilter, r),
+                  );
         this.setRuns([...res.runs, ...kept]);
         this.onFailing?.(this.runs().filter((r) => r.failing).length);
         const id = this.selectedId();
@@ -202,8 +213,21 @@ export class DroneRunsModel {
                 if (prev && (prev.drone_run_id !== row.drone_run_id || (prev.ended_at_ms == null) !== (row.ended_at_ms == null))) {
                     if (row.drone_run_id && row.drone_id) void this.loadSteps(row);
                 }
+            } else {
+                // The selected run left the history (it stopped matching the result filter): close its detail.
+                this.setSelectedId(null);
+                this.setSelectedRow(null);
+                this.setSteps(null);
             }
         }
+    }
+
+    /** Whether a cached row still matches the result filter, with the server's own buckets (runs.rs). */
+    private static matchesResult(filter: string, row: RunRow): boolean {
+        if (filter === "all") return true;
+        if (filter === "failing") return row.failing;
+        if (filter === "running") return row.result === "running" || row.result === "pending" || row.result === "waiting";
+        return row.result === filter;
     }
 
     /** The next page of history, appended after the runs already shown (behind any refresh in flight). */
@@ -309,7 +333,8 @@ export class DroneRunsModel {
         const paused = this.pausedAll() != null;
         this.setBusyKey("pause-all");
         try {
-            await RpcApi.JobsActCommand(TabRpcClient, { action: paused ? "resume_all" : "pause_all" });
+            const res = await RpcApi.JobsActCommand(TabRpcClient, { action: paused ? "resume_all" : "pause_all" });
+            if (!res.ok) this.setError(res.error || t("drone.when.actFailed"));
         } catch (e) {
             this.setError(String(e));
         } finally {
@@ -321,7 +346,8 @@ export class DroneRunsModel {
     async runNow(triggerId: string): Promise<void> {
         this.setBusyKey(`run:${triggerId}`);
         try {
-            await RpcApi.JobsActCommand(TabRpcClient, { action: "run_now", job_id: triggerId });
+            const res = await RpcApi.JobsActCommand(TabRpcClient, { action: "run_now", job_id: triggerId });
+            if (!res.ok) this.setError(res.error || t("drone.when.actFailed"));
         } catch (e) {
             this.setError(String(e));
         } finally {
