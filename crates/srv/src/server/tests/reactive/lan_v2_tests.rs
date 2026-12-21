@@ -660,11 +660,12 @@ async fn an_install_is_found_by_what_its_peer_announces_and_only_with_an_address
     let state = test_state();
     let mut keyless = announced_install("192.0.2.9", "install-keyless");
     keyless.auth_key = String::new();
-    state.lan_discovery.seed_peers_for_test(vec![announced_install("192.0.2.7", "install-a"), announced_install("192.0.2.8", "install-b"), keyless]);
-    assert_eq!(state.lan_discovery.peer_of_install("install-b"), Some(("http://192.0.2.8:29700".to_string(), "k".to_string())));
-    assert_eq!(state.lan_discovery.peer_of_install("install-keyless"), None);
-    assert_eq!(state.lan_discovery.peer_of_install("install-nobody"), None);
-    assert_eq!(state.lan_discovery.peer_of_install(""), None, "no install named: nothing is found by it");
+    state.lan_discovery.seed_peers_for_test(vec![announced_install("192.0.2.7", "install-a"), announced_install("192.0.2.8", "install-b"), announced_install("192.0.2.18", "install-b"), keyless]);
+    let both = state.lan_discovery.peers_of_install("install-b");
+    assert_eq!(both, vec![("http://192.0.2.8:29700".to_string(), "k".to_string()), ("http://192.0.2.18:29700".to_string(), "k".to_string())], "every address it is announced at");
+    assert!(state.lan_discovery.peers_of_install("install-keyless").is_empty());
+    assert!(state.lan_discovery.peers_of_install("install-nobody").is_empty());
+    assert!(state.lan_discovery.peers_of_install("").is_empty(), "no install named: nothing is found by it");
 }
 
 /// A name a peer's sender shares with an agent defined here: its receipt goes to the install the message came from, and is neither

@@ -503,19 +503,19 @@ impl<'a> Tiers<'a> {
     }
 }
 
-/// The answer to a send that was refused, with the reason for the sender in plain words.
 /// A receipt srv made for a message that came over the LAN from `req.route_install`: sent to that install and nowhere else. Never to
 /// an agent here, another channel's entry, the relay or a hold, whatever the sender is called: a name that is the sender's name here is
 /// not the sender. It is best-effort: when the install is not announced now, the answer says so and nothing is kept.
 pub(super) async fn to_install(state: &AppState, auth_via: crate::server::ReactiveAuthVia, caller_uid: &str, req: &InjectionRequest) -> serde_json::Value {
     let install = req.route_install.as_deref().unwrap_or_default();
-    let candidates: Vec<(String, String)> = state.lan_discovery.peer_of_install(install).into_iter().collect();
+    let candidates: Vec<(String, String)> = state.lan_discovery.peers_of_install(install);
     let none_here = InjectionResponse { success: false, request_id: req.request_id.clone().unwrap_or_default(), block_id: None, error: Some(format!("agent not found: {}", req.target_agent)), timestamp: agentmux_common::time::now_ms_u64(), effective_tier: None, requires_stop: None, channel_verified: None, deferred: None };
     let mut tiers = Tiers::new(state, auth_via, caller_uid, req, &none_here);
     let sent = Box::pin(tiers.try_peers(candidates)).await;
     sent.unwrap_or_else(|| serde_json::json!({ "success": false, "error": "the install this receipt is for is not on the LAN now", "request_id": req.request_id.clone().unwrap_or_default() }))
 }
 
+/// The answer to a send that was refused, with the reason for the sender in plain words.
 fn refused_answer(req: &InjectionRequest, plain: String) -> serde_json::Value {
     serde_json::json!({ "success": false, "refused": true, "request_id": req.request_id, "error": plain })
 }
