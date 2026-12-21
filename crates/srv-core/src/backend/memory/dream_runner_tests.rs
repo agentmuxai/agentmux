@@ -966,10 +966,10 @@ mod routing {
 fn a_proposer_that_has_not_earned_autonomy_leaves_an_autonomous_pass_for_a_person() {
     use std::sync::{atomic::AtomicBool, Arc};
     let trusted = Arc::new(AtomicBool::new(false));
-    let c = Checker { proposer_trusted: Some(trusted.clone()), ..second(true, |_: String| async { Ok(said("[]".into())) }) };
+    let c = Checker { proposer_trusted: Some(trusted.clone()), ..second(true, ()) };
     assert!(!c.autonomous(), "an autonomous mode is not enough for a model that is not trusted");
     trusted.store(true, std::sync::atomic::Ordering::Relaxed);
     assert!(c.autonomous());
-    let plain = second(true, |_: String| async { Ok(said("[]".into())) });
+    let plain = second(true, ());
     assert!(plain.autonomous(), "a pass whose caller knew before the call is as it was");
 }
