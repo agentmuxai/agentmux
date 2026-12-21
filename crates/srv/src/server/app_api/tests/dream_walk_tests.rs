@@ -155,7 +155,9 @@ async fn a_checker_that_would_see_more_than_its_level_allows_is_kept_out_with_th
 #[tokio::test]
 async fn a_harness_checker_of_another_maker_is_recorded_as_not_walked_yet_and_approves_nothing() {
     let state = crate::server::tests::test_state();
-    let c = ctx(vec![harness_cfg("claude")], "meta", Privacy::Limited);
+    let mut c = ctx(vec![harness_cfg("claude")], "meta", Privacy::Limited);
+    // A pass that waits for a person needs no lab result, so the harness step is the one that stops it.
+    c.autonomous = false;
     let failed = walk_check(&state, &c, "prompt".into()).await.unwrap_err();
     assert!(failed.skip);
     assert_eq!(failed.reason, HARNESS_NOT_WALKED);
