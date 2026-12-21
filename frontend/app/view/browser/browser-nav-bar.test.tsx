@@ -78,7 +78,8 @@ describe("BrowserNavBar layout structure", () => {
         const grid = bar.querySelector(":scope > .browser-nav-bar-grid")!;
         expect(grid).toBeTruthy();
         const children = [...grid.children].map((c) => c.classList[c.classList.length - 1]);
-        // DOM order, and the Tab order of a wide bar. A thin bar tabs by row, address first.
+        // Source order, the Tab order of a wide bar. jsdom gives the bar no width, so the
+        // reorder waits. A thin bar moves the address field first (browser-nav-order.ts).
         expect(children).toEqual([
             "browser-nav-group--nav",
             "browser-nav-group--bookmarks",

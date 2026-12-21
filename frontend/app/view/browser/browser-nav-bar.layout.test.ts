@@ -3,8 +3,9 @@
 
 /**
  * A thin browser toolbar puts the address bar on the first row and the control
- * buttons on the row below, and Tab follows that. A wide bar stays one row, and
- * its Tab order stays the DOM order. Skips with no usable browser.
+ * buttons on the row below. Tab follows the nodes browser-nav-order.ts moves,
+ * with reading-flow turned off, because the app's engine tabs in DOM order.
+ * A wide bar stays one row and tabs Back first. Skips with no usable browser.
  */
 
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -14,6 +15,7 @@ import * as sass from "sass";
 import { beforeAll, describe, expect, it } from "vitest";
 import { connectPage, evaluate, startBrowser, waitForDrawnPage } from "@/app/view/agent/components/layout-browser-cdp";
 import { findBrowser, NO_BROWSER_HINT } from "@/app/view/agent/components/layout-browser";
+import { TOOLBAR_STACK_BELOW_PX, toolbarSlotOrder } from "./browser-nav-order";
 
 const BROWSER = findBrowser();
 if (!BROWSER) console.info(NO_BROWSER_HINT);
@@ -23,7 +25,36 @@ const TOKENS = `:root{--space-1:4px;--space-2:8px;--text-sm:12px;--text-md:14px;
 --border-color:#444;--main-bg-color:#111;--main-text-color:#eee;--form-element-bg-color:#1b1b1b;
 --font-mono:ui-monospace,monospace;--highlight-bg-color:#333;--z-pane-overlay:5}
 *{box-sizing:border-box}body{margin:0;background:#111;color:#eee}
-.case{margin:0 0 24px;overflow:hidden}`;
+.case{margin:0 0 24px;overflow:hidden}
+.browser-nav-bar-grid{reading-flow:normal !important}`;
+
+const SLOT_SELECTOR = {
+    nav: ".browser-nav-group--nav",
+    bookmarks: ".browser-nav-group--bookmarks",
+    break: ".browser-nav-break",
+    address: ".browser-address-wrap",
+    profile: ".browser-nav-group--profile",
+} as const;
+
+/** The product moves these nodes (browser-nav-order.ts). reading-flow is forced off,
+ *  so Tab follows that order the way the app's engine does. Run after layout:
+ *  clientWidth is 0 until the page is drawn. */
+const reorderSource = `(() => {
+  const below = ${TOOLBAR_STACK_BELOW_PX};
+  const order = ${JSON.stringify({
+      stacked: toolbarSlotOrder(true).map((slot) => SLOT_SELECTOR[slot]),
+      wide: toolbarSlotOrder(false).map((slot) => SLOT_SELECTOR[slot]),
+  })};
+  for (const bar of document.querySelectorAll(".browser-nav-bar")) {
+    const grid = bar.querySelector(".browser-nav-bar-grid");
+    const stacked = bar.clientWidth > 0 && bar.clientWidth < below;
+    const nodes = (stacked ? order.stacked : order.wide).map((sel) => grid.querySelector(":scope > " + sel));
+    if (nodes.some((node) => !node)) continue;
+    const active = document.activeElement;
+    for (const node of nodes) grid.appendChild(node);
+    if (active instanceof HTMLElement && grid.contains(active) && document.activeElement !== active) active.focus();
+  }
+})()`;
 
 const bar = (name: string, width: number, zoom: number) =>
     `<div class="case" id="${name}" style="width:${width}px;--zoomfactor:${zoom}">` +
@@ -37,7 +68,8 @@ const bar = (name: string, width: number, zoom: number) =>
     `</div></div></div>`;
 
 type Row = {
-    readingFlow: string;
+    width: number;
+    order: string[];
     addressAbove: boolean;
     sameRow: boolean;
     bookmarksWithAddress: boolean;
@@ -48,6 +80,7 @@ type Row = {
 };
 
 let rows: Record<"narrow" | "wide" | "mid" | "zoomed", Row>;
+let focusKept = false;
 
 beforeAll(async () => {
     if (!BROWSER) return;
@@ -66,6 +99,9 @@ beforeAll(async () => {
         const { send, close } = await connectPage(await handle.port);
         try {
             await waitForDrawnPage(send);
+            await evaluate(send, `document.getElementById("narrow-address").focus()`);
+            await evaluate(send, reorderSource);
+            focusKept = await evaluate<boolean>(send, `document.activeElement.id === "narrow-address"`);
             const pressTab = async () => {
                 const ev = { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9, modifiers: 0 };
                 await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...ev });
@@ -93,7 +129,8 @@ beforeAll(async () => {
                       const barBox = bar.getBoundingClientRect();
                       const past = [address, bookmarks, nav, profile].some((box) => box.right > barBox.right + 1 || box.left < barBox.left - 1);
                       return {
-                        readingFlow: getComputedStyle(grid).readingFlow || "",
+                        width: bar.clientWidth,
+                        order: [...grid.children].map((child) => child.className.split(" ").pop()),
                         addressAbove: address.bottom <= nav.top + 1,
                         sameRow: Math.abs(address.top - nav.top) < 8,
                         bookmarksWithAddress: Math.abs(bookmarks.top - address.top) < 8,
@@ -121,7 +158,8 @@ beforeAll(async () => {
 describe("the browser toolbar when it wraps", () => {
     it("puts the address bar above the buttons in a thin pane, and Tab starts there", () => {
         if (!BROWSER) return;
-        expect(rows.narrow.readingFlow).toBe("grid-rows");
+        expect(rows.narrow.width).toBeLessThan(TOOLBAR_STACK_BELOW_PX);
+        expect(rows.narrow.order).toEqual(["browser-address-wrap", "browser-nav-group--bookmarks", "browser-nav-break", "browser-nav-group--nav", "browser-nav-group--profile"]);
         expect(rows.narrow.addressAbove).toBe(true);
         expect(rows.narrow.sameRow).toBe(false);
         expect(rows.narrow.bookmarksWithAddress).toBe(true);
@@ -129,12 +167,14 @@ describe("the browser toolbar when it wraps", () => {
         expect(rows.narrow.controlsPast).toBe(false);
         expect(rows.narrow.addressShare).toBeGreaterThan(0.5);
         expect(rows.narrow.tabs).toEqual(["narrow-address", "narrow-bookmarks", "narrow-back", "narrow-profile"]);
+        expect(focusKept).toBe(true);
     });
 
     it("keeps a wide pane on one row, with the DOM's tab order", () => {
         if (!BROWSER) return;
         for (const name of ["wide", "mid"] as const) {
-            expect(rows[name].readingFlow).not.toBe("grid-rows");
+            expect(rows[name].width).toBeGreaterThanOrEqual(TOOLBAR_STACK_BELOW_PX);
+            expect(rows[name].order[0]).toBe("browser-nav-group--nav");
             expect(rows[name].sameRow).toBe(true);
             expect(rows[name].bookmarksWithAddress).toBe(true);
             expect(rows[name].profileWithNav).toBe(true);
@@ -145,7 +185,8 @@ describe("the browser toolbar when it wraps", () => {
 
     it("wraps a 500px pane at 200% zoom, where the bar's own width is under the breakpoint", () => {
         if (!BROWSER) return;
-        expect(rows.zoomed.readingFlow).toBe("grid-rows");
+        expect(rows.zoomed.width).toBeLessThan(TOOLBAR_STACK_BELOW_PX);
+        expect(rows.zoomed.order[0]).toBe("browser-address-wrap");
         expect(rows.zoomed.addressAbove).toBe(true);
         expect(rows.zoomed.bookmarksWithAddress).toBe(true);
         expect(rows.zoomed.profileWithNav).toBe(true);
