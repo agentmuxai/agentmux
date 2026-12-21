@@ -104,6 +104,9 @@ async fn a_new_board_says_what_it_is_in_its_first_task_and_only_once() {
     assert!(answer.text.contains("Start here: how this board works") && answer.text.contains("may work from"), "{}", answer.text);
     // It names the connection, and it is a task the assistant can read like any other.
     assert!(answer.text.contains(&e.label()));
+    // The board's own first card is AgentMux's, not Move in's.
+    assert!(answer.text.contains("\"created_by\":\"AgentMux\""), "{}", answer.text);
+    assert!(!answer.text.contains("Move in"), "{}", answer.text);
 }
 
 #[tokio::test]

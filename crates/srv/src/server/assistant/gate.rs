@@ -73,7 +73,7 @@ pub(crate) fn seed_first_task(state: &AppState, entry: &Entry) -> Result<(), Str
     let now = agentmux_common::time::now_ms();
     let board = state.work_store.work_board_resolve(Some(&entry.board_slug()), now).map_err(|e| format!("could not read the board: {e}"))?;
     let (title, payload) = first_task(entry);
-    crate::server::work_queue::enqueue_seeded(state, &board, &title, &payload, "", "", "", now).map(|_| ())
+    crate::server::work_queue::enqueue_board_card(state, &board, &title, &payload, now).map(|_| ())
 }
 
 /// Runs one call. `tool` and `args` are the assistant's, unchecked.
