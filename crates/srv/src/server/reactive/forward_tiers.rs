@@ -378,7 +378,7 @@ impl<'a> Tiers<'a> {
                 // held. Only an inconclusive answer leaves the target
                 // possibly alive there.
                 ForwardOutcome::Stale | ForwardOutcome::NoAnswer => {
-                    state.lan_discovery.evict_agent(&req.target_agent);
+                    if req.route_install.is_none() { state.lan_discovery.evict_agent(&req.target_agent); } // a receipt for an install says nothing of where the sender's name is
                 }
                 ForwardOutcome::Inconclusive => self.candidate_seen = true,
             }
