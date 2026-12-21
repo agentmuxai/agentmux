@@ -33,7 +33,7 @@ import { AtlasFleetBar } from "./atlas-fleet-bar";
 import { flowEndResolver, labelKeepOut } from "./atlas-flow";
 import { AtlasFlowLayer } from "./atlas-flow-layer";
 import type { AtlasAgent, AtlasEdge, AtlasRegion, AtlasState } from "./atlas-graph";
-import { AtlasLegend, HostLabel, hostAttrs, machineDetail, onHost, ringVars } from "./atlas-host-mark";
+import { AtlasLegend, AtlasLineKey, HostLabel, hostAttrs, machineDetail, onHost, ringVars } from "./atlas-host-mark";
 import { hostStyles, ringsDrawn, type HostStyle } from "./atlas-hosts";
 import { fitScale, layoutAtlas, layoutBySeat, NODE_H, NODE_W, type AtlasLayout, type NodeHeights } from "./atlas-layout";
 import type { AtlasData } from "./atlas-model";
@@ -324,6 +324,19 @@ function AtlasMap(props: {
             }}
         >
             <svg class="atlas-edges" width={props.layout.width} height={props.layout.height} aria-hidden="true">
+                {/* A further lead's long-dash line, drawn first so the reports-to lines lie over it. It places nothing: the layout is
+                    made from the reports-to lines only. */}
+                <ByKeyOf each={props.data.graph().alsoEdges} keyOf={edgeKey} same={sameEdge}>
+                    {(edge) => {
+                        const from = () => props.layout.nodes.get(edge().from);
+                        const to = () => props.layout.nodes.get(edge().to);
+                        return (
+                            <Show when={from() && to()}>
+                                <path class="atlas-edge atlas-edge--also" d={edgePath(from()!, to()!, false, props.layout.gaps)} />
+                            </Show>
+                        );
+                    }}
+                </ByKeyOf>
                 {/* By the line's ends, not by the edge object: the graph is made again on each change and its edges are new
                     objects, which <For> takes for new lines and made again, a few hundred DOM changes a second on a busy map. */}
                 <ByKeyOf each={props.data.graph().edges} keyOf={edgeKey} same={sameEdge}>
@@ -581,6 +594,10 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
             {/* Each host's ring beside its name: a row only when there is a ring to explain. */}
             <Show when={ring()}>
                 <AtlasLegend styles={hosts()} regions={data.graph().regions} />
+            </Show>
+            {/* The key to the long-dash line: a row only when the map draws one. */}
+            <Show when={data.graph().alsoEdges.length > 0}>
+                <AtlasLineKey />
             </Show>
             <div
                 class="atlas-viewport"

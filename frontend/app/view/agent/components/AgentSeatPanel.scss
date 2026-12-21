@@ -13,6 +13,22 @@
     margin-bottom: var(--space-2);
 }
 
+// The further leads: one picker per row, then the button that adds a row.
+.agent-seat-also {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
+    width: 100%;
+}
+
+.agent-seat-also__row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    width: 100%;
+}
+
 .agent-seat-panel-from-spawn {
     margin: 0 0 var(--space-2) 0;
     padding: var(--space-1) var(--space-2);

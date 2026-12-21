@@ -31,6 +31,8 @@ export const createSeatForm = () => {
     const [role, setRole] = createSignal<SeatRole | "">("");
     const [qualifier, setQualifier] = createSignal("");
     const [lead, setLead] = createSignal("");
+    // The further leads, one picker each ("" is a row not yet chosen).
+    const [alsoLeads, setAlsoLeads] = createSignal<string[]>([]);
     const [area, setArea] = createSignal("");
     const [busy, setBusy] = createSignal<"save" | "clear" | null>(null);
     const [error, setError] = createSignal<string | null>(null);
@@ -44,6 +46,8 @@ export const createSeatForm = () => {
         setQualifier,
         lead,
         setLead,
+        alsoLeads,
+        setAlsoLeads,
         area,
         setArea,
         busy,
@@ -79,7 +83,7 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
     const seat = createMemo<AgentSeat | undefined>(() => self()?.seat);
 
     const form = props.form ?? createSeatForm();
-    const { role, setRole, qualifier, setQualifier, lead, setLead, area, setArea } = form;
+    const { role, setRole, qualifier, setQualifier, lead, setLead, alsoLeads, setAlsoLeads, area, setArea } = form;
     const { setBusy, setError, setSaved, filledFrom, setFilledFrom } = form;
     const [importing, setImporting] = createSignal(false);
 
@@ -94,6 +98,7 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
         setRole(s?.role ?? "");
         setQualifier(s?.qualifier ?? "");
         setLead(s?.lead ?? "");
+        setAlsoLeads(s?.also_leads ?? []);
         setArea(s?.area ?? "");
     });
 
@@ -113,16 +118,37 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
         return [{ value: "", label: t("agentSeatPanel.operator") }, ...options];
     });
 
+    /** The picker for the further lead in row `index`: the other agents, not itself, the primary lead or a row above or below. */
+    const alsoOptions = (index: number): SelectOption[] => {
+        const mine = alsoLeads()[index] ?? "";
+        const taken = new Set([props.agentId, lead(), ...alsoLeads().filter((_, i) => i !== index)]);
+        const options = sortByLastUsed(
+            people().filter((a) => !taken.has(a.id)),
+            (a) => a.name
+        ).map((a) => ({ value: a.id, label: a.name }));
+        if (mine && !options.some((o) => o.value === mine)) {
+            // Not an agent of this machine: one on another machine is named as it was set ("Name@host").
+            options.unshift({ value: mine, label: mine.includes("@") ? mine : t("agentSeatPanel.leadElsewhere") });
+        }
+        return [{ value: "", label: t("seatPanel.alsoChoose") }, ...options];
+    };
+    const setAlsoLead = (index: number, id: string) => setAlsoLeads(alsoLeads().map((v, i) => (i === index ? id : v)));
+    const addAlsoLead = () => setAlsoLeads([...alsoLeads(), ""]);
+    const removeAlsoLead = (index: number) => setAlsoLeads(alsoLeads().filter((_, i) => i !== index));
+
     const run = async (kind: "save" | "clear"): Promise<void> => {
         setError(null);
         setSaved(null);
         setBusy(kind);
         try {
             const r = role();
+            // The list goes only when it changed: absent leaves it as it is, so an edit of another field never touches it.
+            const also = alsoLeads().filter((id) => id !== "" && id !== lead());
+            const alsoChanged = JSON.stringify(also) !== JSON.stringify(seat()?.also_leads ?? []);
             const input =
                 kind === "clear" || r === ""
                     ? null
-                    : { role: r, qualifier: qualifier().trim(), lead: lead(), area: area().trim() };
+                    : { role: r, qualifier: qualifier().trim(), lead: lead(), area: area().trim(), ...(alsoChanged ? { also_leads: also } : {}) };
             await RpcApi.AgentSetSeatCommand(TabRpcClient, { agent_id: props.agentId, seat: input });
             setSaved(kind === "save" ? t("agentSeatPanel.saved") : t("agentSeatPanel.cleared"));
         } catch (e) {
@@ -144,6 +170,10 @@ export function createAgentSeat(props: AgentSeatPanelProps) {
         setImporting,
         roleOptions,
         leadOptions,
+        alsoOptions,
+        setAlsoLead,
+        addAlsoLead,
+        removeAlsoLead,
         run,
     };
 }
