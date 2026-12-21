@@ -20,6 +20,10 @@ export function installDemoTransport(mode: Mode): DemoLog {
     return log;
 }
 
+function debugLog(text: string): void {
+    if (typeof location !== "undefined" && location.search.includes("debug=1")) console.log(`[demo-debug] ${text}`);
+}
+
 function showNotice(text: string): void {
     if (typeof document !== "undefined") showDemoNotice(text);
 }
@@ -59,6 +63,7 @@ function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
         return Promise.resolve(json({ data: null }));
     }
     const call = readCall(init?.body);
+    debugLog(`service ${call.service}.${call.method}`);
     const answered = answerService(call, session.store, session.mode);
     session.log.note("service", `${call.service}.${call.method}`, answered.answer, answered.target);
     return Promise.resolve(json(answered.body));
@@ -122,6 +127,7 @@ class DemoSocket {
         if (msg.wscommand === "rpc") {
             const command = msg.message?.command;
             if (!command) return;
+            debugLog(`rpc ${command} ${JSON.stringify(msg.message?.data ?? null).slice(0, 120)}`);
             const answered = answerRpc(command, active.mode, msg.message?.data, active.store);
             active.log.note("rpc", command, answered.answer);
             if (answered.notice) showNotice(answered.notice);
