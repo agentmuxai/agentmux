@@ -574,7 +574,10 @@ export function seedStageCounts(now = Date.now(), story?: DemoStoryState): Obj {
     // A card is in Spec'd only after a research card it followed is done; otherwise a waiting card is Backlog.
     const isSpecd = (t: { card: Obj }) => {
         const after = Array.isArray(t.card.after) ? (t.card.after as Array<{ kind?: string; state?: string }>) : [];
-        const research = after.filter((a) => a && typeof a === "object" && String(a.kind ?? "").toLowerCase().includes("research"));
+        const research = after.filter((a) => {
+            const kind = String(a?.kind ?? "").toLowerCase();
+            return kind === "spec" || kind === "research";
+        });
         return research.length > 0 && after.every((a) => a?.state === "done" || a?.state === "cancelled") && research.some((a) => a?.state === "done");
     };
     const count = (source: string) => {
