@@ -476,6 +476,41 @@ fn a_signed_copy_after_the_window_is_dropped_in_the_same_process_too() {
     assert_eq!(later.lan_verified, Some(true));
 }
 
+/// The id is the sender's to choose: other words under the id of a message delivered before are another message, delivered as it is (the
+/// lead's record of a message that waits on the person sees two under one id), not dropped as that one. The same words stay a copy.
+#[test]
+fn other_words_under_the_id_of_a_delivered_message_are_another_message() {
+    for tier in ["lan", "wan"] {
+        let with = |words: &str| InjectionRequest { delivery_tier: Some(tier.to_string()), message: words.to_string(), ..lan_signed("sevi", "opaz", "m-1") };
+        let store = store();
+        let mut seen = delivered_then_restart(&store, with("the first words"), 1_000);
+        let later = 1_000 + WINDOW_SECS + 1;
+        assert!(seen.reserve(&mut with("the first words"), later).is_some_and(|c| c.redelivery), "{tier}: the same words are a copy");
+        let other = seen.reserve(&mut with("other words"), later).unwrap();
+        assert!(other.first && !other.redelivery, "{tier}: other words are delivered");
+        // Once delivered, the other words are remembered under the id too, apart from the first.
+        seen.taken_at(&other, later);
+        assert!(seen.reserve(&mut with("other words"), later + WINDOW_SECS + 1).is_some_and(|c| c.redelivery), "{tier}");
+        assert!(seen.reserve(&mut with("the first words"), later + WINDOW_SECS + 1).is_some_and(|c| c.redelivery), "{tier}");
+        // In the same process, with no restart between.
+        let mut same = Seen::default();
+        let claim = same.reserve(&mut with("the first words"), 1_000).unwrap();
+        same.taken_at(&claim, 1_000);
+        assert!(same.reserve(&mut with("other words"), later).is_some_and(|c| c.first && !c.redelivery), "{tier}");
+        assert!(same.reserve(&mut with("the first words"), later).is_some_and(|c| c.redelivery), "{tier}");
+    }
+}
+
+/// A delivery recorded before the words were kept cannot say what was said: it stays a record of the id alone until it ends.
+#[test]
+fn a_record_made_before_the_words_were_kept_still_drops_a_copy_under_its_id() {
+    let store = store();
+    store.jekt_seen_record("^sevi", "opaz", "m-1", 1_000 + agentmux_common::jekt_windows::DELIVERED_MEMORY_SECS, 1_000).unwrap();
+    let mut seen = after_restart(&store);
+    let mut copy = InjectionRequest { message: "any words".to_string(), ..lan_signed("sevi", "opaz", "m-1") };
+    assert!(seen.reserve(&mut copy, 1_000 + WINDOW_SECS + 1).is_some_and(|c| c.redelivery));
+}
+
 /// A copy nobody could prove, delivered under an id, does not make the real signed message a copy of it.
 #[test]
 fn an_unproven_delivery_never_makes_a_later_signed_message_a_copy() {
