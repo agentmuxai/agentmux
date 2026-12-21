@@ -17,8 +17,13 @@ const store = createDomainStore<AgentDefinition[]>({
     load: () => RpcApi.ListAgentDefinitionsCommand(TabRpcClient, { is_seeded: 0 }),
 });
 
+let debugFollowCount = 0;
+
 /** In a component that shows an agent's name: the list of agents is loaded, and kept current while it is mounted. */
 export function followAgentNames(): void {
+    if (typeof location !== "undefined" && location.search.includes("debug=1") && debugFollowCount++ < 3) {
+        console.log(`[demo-debug] followAgentNames\n${new Error("stack").stack?.split("\n").slice(1, 14).join("\n")}`);
+    }
     store.follow();
 }
 
