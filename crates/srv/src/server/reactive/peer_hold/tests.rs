@@ -141,6 +141,12 @@ async fn a_sensitive_action_is_refused_and_never_held_for_a_machine_that_is_down
     assert_eq!(answer["refused"], true, "{answer}");
     assert!(answer["error"].as_str().unwrap().contains("not kept for later"), "{answer}");
     assert!(state.mstore.jekt_held_for_target("peer:pholdaction", 10).unwrap().is_empty(), "nothing was held");
+    // A machine that answers its polls but not this message may have taken it: it is not told "not sent", and nothing is held either.
+    let (mut silent, resp) = request("Pholdaction", "req-peer-action-3");
+    silent.terms = req.terms.clone();
+    silent.v2 = req.v2.clone();
+    assert_eq!(hold_for_silent_peer(&state, ReactiveAuthVia::FullAuthKey, &silent, &resp, "").await, None);
+    assert!(state.mstore.jekt_held_for_target("peer:pholdaction", 10).unwrap().is_empty(), "nothing was held for the silent one");
     // A quote alone is held as words, as before.
     let (mut quoting, resp) = request("Pholdaction", "req-peer-action-2");
     quoting.terms = Some(Box::new(agentmux_common::message_terms::MessageTerms { quote_of: Some("1".into()), ..Default::default() }));
