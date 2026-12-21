@@ -485,12 +485,14 @@ where
     let id = pass.dream_id;
     let dropped = outcome.dropped.len();
     let all = outcome.ops;
+    // Read once, before the checker's call takes `checker.call`: the proposer has answered, so the flag is final.
+    let autonomous = checker.autonomous();
     store.dream_ops_insert(id, &all).map_err(|e| e.to_string())?;
     if !store.dream_move(id, state::RUNNING, state::CHECKING, "", "", now_ms).map_err(|e| e.to_string())? {
         return Err(format!("dream {id} was not running when its proposal was recorded"));
     }
     if all.is_empty() {
-        if checker.autonomous() {
+        if autonomous {
             move_from_checking(store, id, state::APPLIED, "", now_ms)?;
             return Ok(End::Nothing { dropped });
         }
@@ -503,7 +505,7 @@ where
     // it for that person, who is who applies it.
     let mut checks: Vec<OpCheck> = flagged
         .iter()
-        .map(|r| if checker.autonomous() { OpCheck::refused(&r.op_id, verdict::BY_FLAG, &r.why, "[]", "") } else { OpCheck::unchecked(&r.op_id, &r.why) })
+        .map(|r| if autonomous { OpCheck::refused(&r.op_id, verdict::BY_FLAG, &r.why, "[]", "") } else { OpCheck::unchecked(&r.op_id, &r.why) })
         .collect();
     let mut approved = 0;
     // `Some(why)`: the checker could not be read, so none of the clean operations was checked.
@@ -542,7 +544,7 @@ where
     }
     if let Some(why) = &unreadable {
         for o in &clean {
-            checks.push(if checker.autonomous() { OpCheck::refused(&o.id, verdict::BY_CHECKER, why, "[]", &checker.model) } else { OpCheck::unchecked(&o.id, why) });
+            checks.push(if autonomous { OpCheck::refused(&o.id, verdict::BY_CHECKER, why, "[]", &checker.model) } else { OpCheck::unchecked(&o.id, why) });
         }
     }
     // The record keeps the operations in the order they were proposed.
@@ -550,7 +552,7 @@ where
     store.dream_checks_insert(id, &checks).map_err(|e| e.to_string())?;
 
     let refused = all.len() - approved;
-    if !checker.autonomous() {
+    if !autonomous {
         move_from_checking(store, id, state::READY, "", now_ms)?;
         return Ok(End::Ready { ops: all.len(), dropped });
     }
