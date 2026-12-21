@@ -203,8 +203,8 @@ fn a_checker_with_no_lab_result_is_kept_in_for_a_pass_that_waits_for_a_person_an
     assert_eq!(asked(true), Some(reason::TRUST_REVIEW_ONLY));
 }
 
-#[test]
-fn what_a_failed_proposer_attempt_cost_is_kept_until_the_result_is_recorded_then_added_to_it() {
+#[tokio::test]
+async fn what_a_failed_proposer_attempt_cost_is_kept_until_the_result_is_recorded_then_added_to_it() {
     use crate::backend::storage::dreams::DreamResult;
     let state = crate::server::tests::test_state();
     let store = &state.id_store;
