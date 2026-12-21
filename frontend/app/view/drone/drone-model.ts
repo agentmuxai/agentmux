@@ -28,6 +28,7 @@ import {
     type BlockRunStatus,
 } from "@/app/store/drone-run-state-store";
 import { t } from "@/app/i18n/i18n";
+import { scaledMs, shouldReduceMotion } from "@/app/motion/motion";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import type { DroneCardInfo } from "@/types/rpc/DroneCardInfo";
@@ -70,11 +71,6 @@ export function defaultLayoutMode(nodes: readonly { position: LayoutPoint }[]): 
 
 /** How long a re-flow glides tiles to their new positions (live reflow, report §6: about 150 ms). */
 export const LAYOUT_ANIM_MS = 150;
-
-/** Whether the person asked the system to reduce motion: a re-flow then snaps instead of gliding. */
-export function prefersReducedMotion(): boolean {
-    return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
 
 /** Every position in `to` moved from `from` by fraction `t` (ids `from` lacks snap straight to `to`). */
 export function interpolatePositions(
@@ -237,6 +233,7 @@ export class DroneViewModel {
     private animFrom: Record<string, LayoutPoint> | null = null;
     private animTo: Record<string, LayoutPoint> | null = null;
     private animStart = 0;
+    private animDuration = LAYOUT_ANIM_MS;
     // Bumped whenever a graph opens and its derived positions are cleared. Two position-less
     // graphs can share node/edge ids and topology (the same template, or one drone opened
     // again), so the canvas's layout cache key and fit-once key fold this in to treat a new
@@ -298,18 +295,21 @@ export class DroneViewModel {
     /** Glide the drawn positions from `prev` (wherever the tiles are now) to a fresh layout, frame by frame. */
     private glideTo(to: Record<string, LayoutPoint>, prev: Record<string, LayoutPoint> | null): void {
         this.cancelLayoutAnimation();
-        if (!prev || prefersReducedMotion()) return;
+        // The motion policy decides: a reduced transition (or Animations off, scale 0) snaps.
+        const duration = shouldReduceMotion("transition") ? 0 : scaledMs(LAYOUT_ANIM_MS);
+        if (!prev || duration <= 0) return;
         const ids = Object.keys(to);
         // A changed node set is a new structure, not a re-flow: it snaps (the fit effect frames it).
         if (ids.length !== Object.keys(prev).length || !ids.every((id) => id in prev)) return;
         if (!ids.some((id) => prev[id].x !== to[id].x || prev[id].y !== to[id].y)) return;
         this.animFrom = prev;
         this.animTo = to;
+        this.animDuration = duration;
         this.animStart = performance.now();
         this._animatedPositions[1](interpolatePositions(prev, to, 0));
         const step = () => {
             if (!this.animFrom || !this.animTo) return;
-            const t = Math.min(1, (performance.now() - this.animStart) / LAYOUT_ANIM_MS);
+            const t = Math.min(1, (performance.now() - this.animStart) / this.animDuration);
             const eased = 1 - Math.pow(1 - t, 3);
             this._animatedPositions[1](interpolatePositions(this.animFrom, this.animTo, eased));
             if (t < 1) this.animRaf = requestAnimationFrame(step);

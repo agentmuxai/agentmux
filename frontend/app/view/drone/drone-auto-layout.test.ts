@@ -28,6 +28,11 @@ vi.mock("@/app/store/rpc-api", () => ({
         UpsertDroneCommand: (_c: unknown, d: unknown) => rpc.upsert(d),
     },
 }));
+const motion = vi.hoisted(() => ({ reduced: false }));
+vi.mock("@/app/motion/motion", () => ({
+    shouldReduceMotion: () => motion.reduced,
+    scaledMs: (ms: number) => ms,
+}));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => undefined }));
 vi.mock("./drone-layout-runner", () => ({ layoutGraphInWorker: (input: unknown) => rpc.layout(input) }));
@@ -315,8 +320,8 @@ describe("the re-flow glide", () => {
         }
     });
 
-    it("snaps instead of gliding when the person prefers reduced motion", async () => {
-        vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    it("snaps instead of gliding when the motion policy reduces transitions", async () => {
+        motion.reduced = true;
         try {
             model.requestAutoLayout(800, { width: 144, height: 76 });
             await flush();
@@ -326,7 +331,7 @@ describe("the re-flow glide", () => {
             expect(model.animatedPositionsAtom()).toBeNull();
             expect(model.derivedPositionsAtom()?.n1).toEqual({ x: 384, y: 0 });
         } finally {
-            vi.unstubAllGlobals();
+            motion.reduced = false;
         }
     });
 });
