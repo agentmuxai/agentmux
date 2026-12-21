@@ -156,6 +156,21 @@ pub(crate) fn set_checker_verdict(store: &Store, dream_id: &str) {
     }
 }
 
+/// A walked pass's verdicts carry `placeholder` as their checker until the walk has said which checker answered: put that
+/// checker's model in its place. A pass whose checker never answered keeps the placeholder, which is true: nobody read it.
+pub(crate) fn name_walked_checker(store: &Store, dream_id: &str, placeholder: &str) {
+    let runs = match store.dream_runs_of(dream_id) {
+        Ok(runs) => runs,
+        Err(e) => return tracing::warn!(dream = %dream_id, "dream run record: {e}"),
+    };
+    let answered = runs.iter().rev().find(|r| r.role == role::CHECKER && r.outcome == outcome::OK && !r.model.is_empty());
+    if let Some(run) = answered {
+        if let Err(e) = store.dream_checks_set_model(dream_id, placeholder, &run.model) {
+            tracing::warn!(dream = %dream_id, "dream run record: {e}");
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "tests/dream_run_record_tests.rs"]
 mod tests;
