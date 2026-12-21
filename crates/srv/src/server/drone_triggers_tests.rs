@@ -123,6 +123,30 @@ async fn deleting_a_drone_removes_its_trigger_rows_and_keeps_its_runs() {
 }
 
 #[tokio::test]
+async fn a_resent_trigger_with_only_authorship_changes_is_not_fresh() {
+    let state = state_with_jobs();
+    let drone = DroneDefinition {
+        id: "d-past".into(),
+        name: "past".into(),
+        triggers: Some(vec![DroneTrigger {
+            id: "t-once".into(),
+            name: "once".into(),
+            enabled: false,
+            paused_reason: "once fired".into(),
+            kind: "once".into(),
+            at: Some(1),
+            ..Default::default()
+        }]),
+        ..Default::default()
+    };
+    state.id_store.drone_upsert(&drone).unwrap();
+    let mut resent = state.id_store.drone_get("d-past").unwrap().unwrap();
+    resent.triggers.as_mut().unwrap()[0].last_written_by = "agent:other".into();
+    let saved = upsert_drone(&state, resent).expect("an unchanged past once trigger is not revalidated as fresh");
+    assert_eq!(saved.triggers()[0].last_written_by, "agent:other");
+}
+
+#[tokio::test]
 async fn a_prompt_job_is_one_step_drone_with_a_message_step() {
     let state = state_with_jobs();
     let store = crate::server::cron::jobs_store(&state).unwrap();

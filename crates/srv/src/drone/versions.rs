@@ -99,8 +99,9 @@ fn write_canonical(v: &serde_json::Value, out: &mut String) {
 
 /// A drone's revision: its graph's hash joined with its name, description and trigger definitions, so any change to what
 /// an author wrote moves it, and two saves of the same content do not differ (docs/specs/SPEC_DRONE_AGENT_FIRST_2026_12_05.md
-/// §3.5). The triggers' operational state (`enabled`, `paused_reason`) is left out on purpose: pausing a trigger is not a
-/// graph edit and does not move the revision. Sixteen hex characters: a name to compare, not a security boundary.
+/// §3.5). The triggers' operational state (`enabled`, `paused_reason`) and authorship metadata are left out on purpose:
+/// pausing a trigger or saving the same trigger again is not a graph edit and does not move the revision. Sixteen hex
+/// characters: a name to compare, not a security boundary.
 pub fn revision(name: &str, description: &str, graph: &DroneGraph) -> String {
     revision_with_triggers(name, description, graph, &[])
 }

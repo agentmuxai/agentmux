@@ -501,8 +501,14 @@ impl DroneTrigger {
     /// part of it, so pausing or resuming a trigger does not move the graph revision.
     pub fn revision_value(&self) -> Value {
         let mut copy = self.clone();
+        // Operational state and authorship metadata are not the trigger's definition: pausing, resuming, or the same
+        // trigger being saved again must not move the revision or make it look like a fresh trigger to validation.
         copy.enabled = true;
         copy.paused_reason.clear();
+        copy.owner.clear();
+        copy.created_by.clear();
+        copy.created_by_uid.clear();
+        copy.last_written_by.clear();
         serde_json::to_value(copy).unwrap_or(Value::Null)
     }
 }
