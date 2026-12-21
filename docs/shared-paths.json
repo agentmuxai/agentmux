@@ -73,6 +73,7 @@
         "crates/srv-core/src/backend/swarm_remote.rs",
         "crates/srv-core/src/backend/slug_migration/home.rs",
         "crates/srv-core/src/backend/session_backfill.rs",
+        "crates/srv/src/server/app_api/factory_operate.rs",
         "crates/srv/src/server/reactive/former_slug.rs"
       ],
       "scope": "state"

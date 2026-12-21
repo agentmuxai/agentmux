@@ -208,14 +208,14 @@ pub(super) fn apply(state: &AppState, item: &WorkItem, agent: &str, uid: &str, c
 
 /// What `submit` asks of a UI task that waits for the operator (§5): media from this attempt, or a reason
 /// there is none. `None` lets it through.
-pub(super) fn submit_refusal(state: &AppState, id: &str, attempt: i64) -> Option<String> {
-    let review = state.work_store.work_board_get(id).ok().flatten().is_some_and(|t| t.card.review_required);
-    let (ui, reason, reason_attempt) = state.work_store.work_ui_get(id).unwrap_or_default();
+pub(super) fn submit_refusal(store: &crate::backend::storage::store::Store, id: &str, attempt: i64) -> Option<String> {
+    let review = store.work_board_get(id).ok().flatten().is_some_and(|t| t.card.review_required);
+    let (ui, reason, reason_attempt) = store.work_ui_get(id).unwrap_or_default();
     // A reason holds for the attempt that gave it: after a send-back the requirement is back.
     if !(review && ui) || (!reason.trim().is_empty() && reason_attempt == attempt) {
         return None;
     }
-    let has = state.work_store.work_media_in_attempt(id, attempt).unwrap_or(false);
+    let has = store.work_media_in_attempt(id, attempt).unwrap_or(false);
     (!has).then(|| refusal_text().to_string())
 }
 
