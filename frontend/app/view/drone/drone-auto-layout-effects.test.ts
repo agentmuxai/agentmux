@@ -76,6 +76,19 @@ describe("canvas framing on a resize", () => {
         dispose();
     });
 
+    it("leaves a zoomed-in view alone when a widen costs a few px of height (area still grew)", async () => {
+        const { view, setView, resize, dispose } = mount({ w: 300, h: 809 });
+        await Promise.resolve();
+        setView({ x: 85, y: -129, zoom: 2 });
+        await Promise.resolve();
+        const before = view();
+        // Wider by 40px, shorter by 9px (a reflowing header): the pane's area grew, so no refit.
+        resize(340, 800);
+        await Promise.resolve();
+        expect(view()).toEqual(before);
+        dispose();
+    });
+
     it("leaves the person's pan and zoom while the tiles are still inside", async () => {
         const { view, resize, dispose } = mount({ w: 700, h: 900 });
         await Promise.resolve();
