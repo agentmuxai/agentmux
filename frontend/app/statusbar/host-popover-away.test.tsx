@@ -16,6 +16,7 @@ const rpc = vi.hoisted(() => ({
     AwayOfferCommand: vi.fn(async (_c: unknown): Promise<unknown> => ({ code: "ABCD-EFGH", expires_at: Date.now() + 120_000 })),
     AwayPairingsCommand: vi.fn(async (_c: unknown): Promise<unknown> => ({ pairings: [] })),
     AwayRevokeCommand: vi.fn(async (_c: unknown, _d: unknown): Promise<unknown> => undefined),
+    AwayConfirmCommand: vi.fn(async (_c: unknown, _d: unknown): Promise<unknown> => undefined),
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: { tab: true } }));
@@ -24,7 +25,14 @@ import * as global from "@/store/global";
 import { AwayRows } from "./host-popover-away";
 
 const setSettings = (global as unknown as { __setSettings: (s: Record<string, unknown>) => void }).__setSettings;
-const pairing = (id: string, createdMs: number, revoked = false) => ({ pairing_id: id, created_ms: createdMs, revoked, check_code: null, confirmed: false });
+const pairing = (id: string, createdMs: number, revoked = false, rest: { check_code?: string | null; confirmed?: boolean } = {}) => ({
+    pairing_id: id,
+    created_ms: createdMs,
+    revoked,
+    check_code: rest.check_code ?? null,
+    confirmed: rest.confirmed ?? false,
+});
+const CODE = "0123 4567 8901 2345 6789 0123";
 
 describe("AgentMux Away in the host popover", () => {
     beforeEach(() => {
@@ -87,6 +95,78 @@ describe("AgentMux Away in the host popover", () => {
         fireEvent.click(screen.getByTestId("away-disconnect"));
         await waitFor(() => expect(rpc.AwayRevokeCommand).toHaveBeenCalledWith({ tab: true }, { pairing_id: "a".repeat(32) }));
         await waitFor(() => expect(screen.queryByTestId("away-paired")).not.toBeInTheDocument());
+    });
+
+    it("shows an unconfirmed pairing's check code in six groups, and nothing to confirm until the browser has a key", async () => {
+        const id = "d".repeat(32);
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing(id, 1_700_000_000_000)] }));
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        expect(await screen.findByTestId("away-check")).toHaveTextContent("Waiting for the browser to finish pairing");
+        expect(screen.queryByTestId("away-matches")).not.toBeInTheDocument();
+    });
+
+    it("shows an unconfirmed pairing's check code in six groups with what to do about it", async () => {
+        const id = "k".repeat(32);
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing(id, 1_700_000_000_000, false, { check_code: CODE })] }));
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        expect(await screen.findByTestId("away-check-code")).toHaveTextContent(CODE);
+        expect(screen.getByTestId("away-check")).toHaveTextContent("Compare all six groups");
+        expect(screen.getByTestId("away-check")).toHaveTextContent("can't see your agents yet");
+    });
+
+    it("It matches confirms the code the panel showed, and a confirmed pairing shows no check panel", async () => {
+        const id = "e".repeat(32);
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing(id, 1_700_000_000_000, false, { check_code: CODE })] }));
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        const matches = await screen.findByTestId("away-matches");
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing(id, 1_700_000_000_000, false, { check_code: CODE, confirmed: true })] }));
+        fireEvent.click(matches);
+        await waitFor(() => expect(rpc.AwayConfirmCommand).toHaveBeenCalledWith({ tab: true }, { pairing_id: id, code: CODE }));
+        await waitFor(() => expect(screen.queryByTestId("away-check")).not.toBeInTheDocument());
+        expect(screen.getByTestId("away-paired")).toBeInTheDocument();
+    });
+
+    it("It doesn't match disconnects the pairing without confirming it, says what it does, and logs a warning", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const id = "g".repeat(32);
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing(id, 1_700_000_000_000, false, { check_code: CODE })] }));
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [] }));
+        expect(await screen.findByTestId("away-check")).toHaveTextContent("the pairing is disconnected and you can pair again");
+        fireEvent.click(await screen.findByTestId("away-no-match"));
+        await waitFor(() => expect(rpc.AwayRevokeCommand).toHaveBeenCalledWith({ tab: true }, { pairing_id: id }));
+        expect(rpc.AwayConfirmCommand).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining("do not match"), id);
+        await waitFor(() => expect(screen.queryByTestId("away-check")).not.toBeInTheDocument());
+        warn.mockRestore();
+    });
+
+    it("shows no check panel for a disconnected pairing, whatever it holds", async () => {
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing("m".repeat(32), 1_700_000_000_000, true, { check_code: CODE })] }));
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        await waitFor(() => expect(rpc.AwayPairingsCommand).toHaveBeenCalled());
+        expect(screen.queryByTestId("away-check")).not.toBeInTheDocument();
+        expect(screen.queryByTestId("away-matches")).not.toBeInTheDocument();
+    });
+
+    it("shows a refused confirmation in plain words and keeps the panel", async () => {
+        const id = "h".repeat(32);
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing(id, 1_700_000_000_000, false, { check_code: CODE })] }));
+        rpc.AwayConfirmCommand.mockImplementationOnce(async () => {
+            throw new Error("FORBIDDEN: the code changed; compare the new one");
+        });
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        fireEvent.click(await screen.findByTestId("away-matches"));
+        const error = await screen.findByTestId("away-error");
+        expect(error).toHaveTextContent("the code changed; compare the new one");
+        expect(error).not.toHaveTextContent("FORBIDDEN");
+        expect(screen.getByTestId("away-check")).toBeInTheDocument();
     });
 
     it("shows a refusal in plain words, without the class prefix", async () => {
