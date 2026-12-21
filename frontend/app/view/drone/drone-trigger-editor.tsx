@@ -58,9 +58,6 @@ export interface TriggerForm {
     runOnLabel: string;
 }
 
-const OVERLAPS = ["skip", "buffer_one", "cancel_other"];
-const CATCH_UPS = ["skip", "latest"];
-
 /** The viewer's own time zone, the default for a new cron trigger. */
 function localZone(): string {
     try {
@@ -378,7 +375,13 @@ function EventFilterFields(props: FormProps): JSX.Element {
                         <Select
                             value={props.form.filterChange}
                             onChange={(v) => props.set("filterChange", v)}
-                            options={[{ value: "", label: "" }, ...FILE_CHANGES.map((c) => ({ value: c, label: c })), ...(!FILE_CHANGES.includes(props.form.filterChange) && props.form.filterChange ? [{ value: props.form.filterChange, label: props.form.filterChange }] : [])]}
+                            options={[
+                                { value: "", label: "" },
+                                { value: "created", label: t("drone.when.changeCreated") },
+                                { value: "modified", label: t("drone.when.changeModified") },
+                                { value: "removed", label: t("drone.when.changeRemoved") },
+                                ...(!FILE_CHANGES.includes(props.form.filterChange) && props.form.filterChange ? [{ value: props.form.filterChange, label: props.form.filterChange }] : []),
+                            ]}
                         />
                     </Field>
                 </div>
@@ -413,10 +416,25 @@ function PolicyFields(props: FormProps): JSX.Element {
         <>
             <div class="drone-when-grid">
                 <Field label={t("jobs.fields.overlap")} layout="compact">
-                    <Select value={props.form.overlap} onChange={(v) => props.set("overlap", v)} options={OVERLAPS.map((o) => ({ value: o, label: o.replace("_", " ") }))} />
+                    <Select
+                        value={props.form.overlap}
+                        onChange={(v) => props.set("overlap", v)}
+                        options={[
+                            { value: "skip", label: t("drone.when.overlapSkip") },
+                            { value: "buffer_one", label: t("drone.when.overlapBufferOne") },
+                            { value: "cancel_other", label: t("drone.when.overlapCancelOther") },
+                        ]}
+                    />
                 </Field>
                 <Field label={t("jobs.fields.catchUp")} layout="compact" description={t("jobs.fields.catchUpHelp")}>
-                    <Select value={props.form.catchUp} onChange={(v) => props.set("catchUp", v)} options={CATCH_UPS.map((o) => ({ value: o, label: o }))} />
+                    <Select
+                        value={props.form.catchUp}
+                        onChange={(v) => props.set("catchUp", v)}
+                        options={[
+                            { value: "skip", label: t("drone.when.catchUpSkip") },
+                            { value: "latest", label: t("drone.when.catchUpLatest") },
+                        ]}
+                    />
                 </Field>
                 {numField(props, "timeoutMinutes", t("jobs.fields.timeout"))}
                 <Field label={t("jobs.fields.group")} layout="compact" description={t("jobs.fields.groupHelp")}>
@@ -435,7 +453,7 @@ function PolicyFields(props: FormProps): JSX.Element {
                     <TextInput value={props.form.runOnHost} onInput={(e) => props.set("runOnHost", e.currentTarget.value)} spellcheck={false} placeholder={t("drone.when.runOnNone")} />
                 </Field>
                 <Field label={t("drone.when.runOnLabel")} layout="compact">
-                    <TextInput value={props.form.runOnLabel} onInput={(e) => props.set("runOnLabel", e.currentTarget.value)} spellcheck={false} placeholder="os:linux" />
+                    <TextInput value={props.form.runOnLabel} onInput={(e) => props.set("runOnLabel", e.currentTarget.value)} spellcheck={false} placeholder={t("drone.when.runOnLabelExample")} />
                 </Field>
             </div>
         </>
