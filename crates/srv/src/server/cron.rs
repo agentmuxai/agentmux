@@ -1176,6 +1176,14 @@ fn sync_patched_drone_row(
     Some((status, Json(json!({"error": message}))))
 }
 
+fn patch_before_definition(state: &AppState, job: &CronJob, one_step: bool) -> JobDefinition {
+    let mut before = JobDefinition::from_job(job);
+    if one_step {
+        before.action = super::job_caps::job_action(state, job);
+    }
+    before
+}
+
 fn patch_targets_one_step_drone(state: &AppState, job: &CronJob) -> Option<String> {
     (job.action_kind == crate::backend::jobs::definition::action_kind::DRONE)
         .then(|| job.action.get("drone_id").and_then(Value::as_str).unwrap_or("").to_string())
@@ -1219,8 +1227,8 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
     if !may_edit_job(caller, &job) {
         return forbidden("an agent can edit only a job it created or owns");
     }
-    let before = JobDefinition::from_job(&job);
     let one_step_drone = patch_targets_one_step_drone(state, &job);
+    let before = patch_before_definition(state, &job, one_step_drone.is_some());
     let mut merged = serde_json::to_value(&before).unwrap_or_default();
     for (key, value) in fields {
         if FIXED_FIELDS.contains(&key.as_str()) {

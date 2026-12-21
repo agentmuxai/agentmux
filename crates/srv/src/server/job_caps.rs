@@ -30,6 +30,7 @@ use crate::backend::obj::{self, Block};
 use crate::backend::providers::resolve_provider_alias;
 use crate::backend::storage::agents::AgentDefinition;
 use crate::backend::storage::cron::CronJob;
+use crate::backend::storage::drone_store::DroneStore;
 
 use super::app_api::agent_spawn::{self, RUN_ACCOUNT_META_KEY};
 use super::AppState;
@@ -94,9 +95,33 @@ pub(crate) fn action_provider(state: &AppState, action: &Action) -> Option<Strin
     agent_named(state, agent_of(action)?).map(|def| provider_of(state, &def))
 }
 
+/// The action a job takes: a one-step drone's own step as its message/task/spawn action, any other job's stored action.
+pub(crate) fn job_action(state: &AppState, job: &CronJob) -> Action {
+    let action = JobDefinition::from_job(job).action;
+    let Action::Drone { drone_id, .. } = &action else { return action };
+    let Some(drone) = state.id_store.drone_get(drone_id).ok().flatten() else { return action };
+    if drone.graph.nodes.len() != 2 {
+        return action;
+    }
+    let Some(data) = drone.graph.nodes.iter().find(|n| n.id == "act").map(|n| &n.data) else { return action };
+    let text = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    match text("kind").as_str() {
+        "message" => Action::Message { to: text("to"), brief: text("body") },
+        "task" => Action::Task { title: text("title"), payload: text("body"), target: text("target") },
+        "spawn" => Action::Spawn {
+            leader: text("leader"),
+            brief: text("brief"),
+            model: text("model"),
+            account: text("account"),
+            keep_worker: data.get("keep_worker").and_then(Value::as_bool).unwrap_or(false),
+        },
+        _ => action,
+    }
+}
+
 /// The provider of `job`'s agent when its runs report no cost.
 pub(crate) fn no_cost_provider(state: &AppState, job: &CronJob) -> Option<String> {
-    let action = JobDefinition::from_job(job).action;
+    let action = job_action(state, job);
     action_provider(state, &action).filter(|p| !p.is_empty() && !caps::reports_cost(p))
 }
 
