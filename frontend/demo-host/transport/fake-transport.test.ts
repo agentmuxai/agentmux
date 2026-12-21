@@ -62,6 +62,45 @@ describe("the seeded answers", () => {
         expect(Object.keys((config.data as { widgets: object }).widgets).sort()).toEqual(["defwidget@editor", "defwidget@memory"]);
         expect(answerRpc("getfullconfig", "empty").data).toBeNull();
     });
+
+    it("seeds the Swarm, Kanban, one agent's transcript, and a read-only editor file", () => {
+        const tracked = answerRpc("agent.tracked-blocks", "seed");
+        expect(tracked.answer).toBe("seed");
+        expect((tracked.data as { block_ids: string[] }).block_ids).toHaveLength(5);
+
+        const board = answerRpc("kanban.list", "seed").data as {
+            tasks: Array<{ state: string; question?: string; card: { question: string } }>;
+            agents: unknown[];
+        };
+        expect(board.tasks).toHaveLength(8);
+        expect(board.agents).toHaveLength(5);
+        expect(board.tasks.filter((t) => t.state === "blocked" && t.card.question)).toHaveLength(1);
+
+        const store = createStore("seed");
+        const made = answerService({ service: "object", method: "CreateBlock", args: [{ meta: { view: "agent" } }] }, store, "seed");
+        expect(made.answer).toBe("seed");
+        expect((made.body.updates?.[0] as { obj: { meta: { agentName: string } } }).obj.meta.agentName).toBe("Marlowe");
+        const seededBlock = answerService({ service: "object", method: "GetObject", args: ["block:demo-agent-marlowe"] }, store, "seed");
+        expect(seededBlock.answer).toBe("seed");
+
+        const count = answerRpc("blockfile:line_count", "seed", { block_id: "b", filename: "output" });
+        expect(count.answer).toBe("seed");
+        expect((count.data as { count: number }).count).toBeGreaterThan(1);
+        const range = answerRpc("blockfile:read_range", "seed", { block_id: "b", filename: "output", offset: 0, limit: 2 });
+        expect((range.data as { lines: string[] }).lines).toHaveLength(2);
+
+        const probe = answerRpc("fileprobe", "seed", { path: "/pocket-orchard/brief.md" });
+        expect(probe.answer).toBe("seed");
+        expect((probe.data as { read_only: boolean; kind: string }).read_only).toBe(true);
+        expect((probe.data as { kind: string }).kind).toBe("text");
+        const file = answerRpc("readeditorfile", "seed", { path: "/pocket-orchard/brief.md" });
+        expect(file.answer).toBe("seed");
+        expect((file.data as { read_only: boolean }).read_only).toBe(true);
+
+        const status = answerService({ service: "block", method: "GetControllerStatus", args: ["demo-agent-marlowe"] }, store, "seed");
+        expect(status.answer).toBe("seed");
+        expect((status.body.data as { turn_active: boolean }).turn_active).toBe(true);
+    });
 });
 
 describe("the fake transport", () => {

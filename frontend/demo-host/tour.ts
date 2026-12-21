@@ -6,9 +6,11 @@ import type { DemoLog } from "./transport/log";
 
 const STEPS: { phase: string; label: string; command?: string }[] = [
     { phase: "agent", label: "Agent", command: "open:agent" },
+    { phase: "swarm", label: "Swarm", command: "open:swarm" },
+    { phase: "kanban", label: "Kanban", command: "open:kanban" },
     { phase: "atlas", label: "Atlas", command: "open:atlas" },
     { phase: "drone", label: "Drone", command: "open:jobs" },
-    { phase: "memory", label: "Memory" },
+    { phase: "memory", label: "Memory", command: "app:memory" },
     { phase: "editor", label: "Editor" },
     { phase: "terminal", label: "Terminal", command: "open:terminal" },
 ];

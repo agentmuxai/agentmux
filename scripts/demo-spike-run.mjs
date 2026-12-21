@@ -143,13 +143,20 @@ function sizes(dir, bootNames) {
     });
     const sum = (pred) => rows.filter(pred).reduce((n, row) => n + row.gz, 0);
     const boot = new Set(bootNames);
+    const other = rows
+        .filter((row) => !row.map && !row.js && !row.css)
+        .sort((a, b) => b.gz - a.gz)
+        .map((row) => ({ rel: row.rel, gz: row.gz }));
     return {
         gzipTotal: sum((row) => !row.map),
         gzipJs: sum((row) => row.js),
         gzipCss: sum((row) => row.css),
+        gzipOther: sum((row) => !row.map && !row.js && !row.css),
         gzipMaps: sum((row) => row.map),
         gzipBoot: sum((row) => !row.map && boot.has(row.rel)),
         files: rows.length,
+        otherCount: other.length,
+        otherFiles: other,
     };
 }
 
@@ -179,7 +186,16 @@ try {
     const outFile = path.join(demoDir, "spike-report.json");
     fs.writeFileSync(outFile, JSON.stringify(out, null, 2));
     console.log(`[demo-spike] wrote ${outFile}`);
-    console.log(JSON.stringify({ measured, bootFiles: boot, emptyMarker: empty.marker, tourMarker: tour.marker, distinct: tour.distinct, views: tour.views }, null, 2));
+    const { otherFiles, ...sizeSummary } = measured;
+    console.log(JSON.stringify({
+        measured: sizeSummary,
+        otherTop: otherFiles.slice(0, 30),
+        bootFiles: boot,
+        emptyMarker: empty.marker,
+        tourMarker: tour.marker,
+        distinct: tour.distinct,
+        views: tour.views,
+    }, null, 2));
 } finally {
     server.close();
 }
