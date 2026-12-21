@@ -31,7 +31,8 @@ export const hostModule: HostModule = {
         window.__WAVE_SERVER_WEB_ENDPOINT__ = web;
         window.__WAVE_SERVER_WS_ENDPOINT__ = ws;
         const api = buildWebApi({ streamedBrowserPane: false });
-        (api.approvals as { attestOperator?: (nonce: string) => Promise<void> }).attestOperator = async () => {};
+        // No host to attest for the operator proof: leaving it absent keeps the app from holding
+        // boot RPCs (GetFullConfig, eventsub) behind a proof that a browser tab cannot give.
         window.api = api;
     },
 };

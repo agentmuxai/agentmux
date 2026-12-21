@@ -103,7 +103,7 @@ class DemoSocket {
     }
 
     send(data: string): void {
-        let msg: { type?: string; wscommand?: string; message?: { command?: string; reqid?: string } };
+        let msg: { type?: string; wscommand?: string; message?: { command?: string; reqid?: string; data?: unknown } };
         try {
             msg = JSON.parse(data);
         } catch {
@@ -117,7 +117,7 @@ class DemoSocket {
         if (msg.wscommand === "rpc") {
             const command = msg.message?.command;
             if (!command) return;
-            const answered = answerRpc(command, active.mode);
+            const answered = answerRpc(command, active.mode, msg.message?.data);
             active.log.note("rpc", command, answered.answer);
             if (msg.message?.reqid) {
                 this.deliver({ eventtype: "rpc", data: { resid: msg.message.reqid, data: answered.data } });
