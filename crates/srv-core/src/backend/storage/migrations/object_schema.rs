@@ -751,6 +751,11 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             pairing_id TEXT PRIMARY KEY,
             created_ms INTEGER NOT NULL
         );
+        -- The ones the person disconnected. Kept, not deleted: a Disconnect that the cloud did not take can be tried again.
+        CREATE TABLE IF NOT EXISTS db_away_ended (
+            pairing_id TEXT PRIMARY KEY,
+            ended_ms   INTEGER NOT NULL
+        );
 
         -- The bundles picked for an agent, in order; its own bundle
         -- (db_agents.default_memory_id) is not listed here
