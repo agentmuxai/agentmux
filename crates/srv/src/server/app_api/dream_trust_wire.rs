@@ -10,6 +10,7 @@ use super::dream_walk::Ctx;
 use crate::backend::memory::dream_model::DEFAULT_MODEL;
 use crate::backend::memory::dream_runners::{Kind, RunnerConfig};
 use crate::backend::memory::dream_trust::{Bar, Event, Trust};
+use crate::backend::storage::dream_runs::{kind as run_kind, outcome as run_outcome, role as run_role};
 use crate::backend::storage::dreams::{verdict, OpCheck};
 use crate::backend::storage::store::Store;
 
@@ -95,17 +96,33 @@ pub(crate) fn event_of(store: &Store, dream_id: &str) -> Option<Event> {
     Some(Event::Pass { ops: count(ruled.len()), agreed: count(agreed), refused: count(refused) })
 }
 
+/// Move one model's trust on an event, keeping the result; a failure is logged and never stops the pass or the revert that caused it.
+fn apply_event(state: &super::AppState, (kind, runner, model): (&str, &str, &str), event: Event, test_ok: bool, now_ms: i64) {
+    let model = model.trim();
+    let changed = state.id_store.dream_trust_update((kind, runner, model), shipped((kind, runner, model)), now_ms, |t| t.apply(event, test_ok, &Bar::default()));
+    if let Err(e) = changed {
+        tracing::warn!("dream trust: {kind} {runner} {model}: {e}");
+    }
+}
+
 /// Add a finished walked pass to the record of the proposer model that answered, when it was checked.
 pub(crate) fn record_pass(state: &super::AppState, ctx: &Ctx, now_ms: i64) {
     let (Some(cfg), Some(event)) = (ctx.answered_config(), event_of(&state.id_store, &ctx.dream_id())) else { return };
     let key = key_of(&cfg);
     // A route model needs no runner test; a harness runner's test is not kept yet, so a harness model is not trusted by passes alone.
-    let test_ok = cfg.kind == Kind::Route;
-    let start = shipped((key.0, key.1.as_str(), key.2.as_str()));
-    let changed = state.id_store.dream_trust_update((key.0, key.1.as_str(), key.2.as_str()), start, now_ms, |t| t.apply(event, test_ok, &Bar::default()));
-    if let Err(e) = changed {
-        tracing::warn!(dream = %ctx.dream_id(), "dream trust: {e}");
+    apply_event(state, (key.0, key.1.as_str(), key.2.as_str()), event, cfg.kind == Kind::Route, now_ms);
+}
+
+/// A person reverted a pass (or one operation of it): the proposer model that answered it is demoted, so it asks for review again
+/// until it earns autonomy back. A pass with no answering proposer on record (nothing to blame) changes nothing.
+pub(crate) fn record_revert(state: &super::AppState, dream_id: &str, now_ms: i64) {
+    let Ok(runs) = state.id_store.dream_runs_of(dream_id) else { return };
+    let Some(run) = runs.iter().rev().find(|r| r.role == run_role::PROPOSER && r.outcome == run_outcome::OK) else { return };
+    let (kind, runner) = if run.kind == run_kind::HARNESS { ("harness", run.harness.as_str()) } else { ("route", run.route.as_str()) };
+    if runner.is_empty() || run.model.trim().is_empty() {
+        return;
     }
+    apply_event(state, (kind, runner, run.model.as_str()), Event::Reverted, kind == "route", now_ms);
 }
 
 #[cfg(test)]
