@@ -303,11 +303,11 @@ fn the_route_is_listed_under_openrouter_with_what_a_row_needs() {
     assert_eq!(ids, ["openrouter", "bedrock"], "the panel lists routes in catalog order: Bedrock is the second row");
     let route = catalog::route("bedrock").unwrap();
     assert_eq!((route.harnesses(), route.key_label), (vec!["claude", "grok", "opencode", "pi", "hermes"], "Bedrock API key"));
-    assert_eq!(route.models.len(), 6);
+    assert_eq!(route.models.len(), 8);
     assert_eq!(route.models[0].id, "amazon.ergo-1.0", "Ergo is first in the list");
     assert!(route.models.iter().all(|m| m.tools));
     let claude: Vec<_> = route.models.iter().filter(|m| m.id.starts_with("anthropic.")).collect();
-    assert_eq!(claude.len(), 4);
+    assert_eq!(claude.len(), 6);
     assert!(claude.iter().all(|m| m.context == 1_000_000 && m.images));
     let last = route.models.last().unwrap();
     assert_eq!((last.id, last.context, last.images, last.thinking), ("deepseek.v3.2", 164_000, false, false), "DeepSeek V3.2 is the last row");
@@ -549,7 +549,7 @@ async fn the_models_list_and_the_count_are_answered_by_the_gateway_for_every_mod
         let (status, answer) = call(&state, Some(&token), "/api/v1/model/bedrock/v1/models", json!({})).await;
         assert_eq!(status, StatusCode::OK, "{answer}");
         let list: Value = serde_json::from_str(&answer).unwrap();
-        assert_eq!(list["data"].as_array().unwrap().len(), 6, "{answer}");
+        assert_eq!(list["data"].as_array().unwrap().len(), 8, "{answer}");
         let (status, answer) = call(&state, Some(&token), "/api/v1/model/bedrock/v1/messages/count_tokens", json!({ "messages": [{ "role": "user", "content": "How long is this?" }] })).await;
         assert_eq!(status, StatusCode::OK, "{answer}");
         assert!(serde_json::from_str::<Value>(&answer).unwrap()["input_tokens"].as_u64().unwrap() >= 1);
