@@ -455,7 +455,7 @@ describe("connecting an assistant", () => {
         render(() => <AssistantsSection visible={() => true} />);
         fireEvent.click(await screen.findByRole("button", { name: "Connect an assistant" }));
         const card = await screen.findByRole("region", { name: "Connect an assistant" });
-        expect(card.textContent).toContain("In Claude, open Settings");
+        expect(card.textContent).toContain("In Claude, open Connectors");
         expect(card.textContent).toContain("May not work yet");
         expect(card.textContent).toContain("https://cloud.example.test/api/assistant/mcp");
         // Another assistant: its own words, and the public-only mark for the ones whose terms are unread.
