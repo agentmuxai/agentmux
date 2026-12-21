@@ -480,6 +480,7 @@ function applyStoryToTasks(tasks: Obj[], agentOf: (slug: string) => Obj, story?:
         const moved = tasks.find((t) => t.id === "demo-task-2");
         if (moved) {
             const holder = agentOf("web-frontend");
+            moved.v = "v2-moved";
             moved.state = "claimed";
             moved.attempts = 1;
             moved.claimed_by = holder.name as string;
@@ -497,6 +498,7 @@ function applyStoryToTasks(tasks: Obj[], agentOf: (slug: string) => Obj, story?:
         const answered = tasks.find((t) => t.id === "demo-task-5");
         if (answered) {
             const holder = agentOf("endpoint-tests");
+            answered.v = "v5-answered";
             answered.state = "claimed";
             answered.attempts = 1;
             answered.question = "";
