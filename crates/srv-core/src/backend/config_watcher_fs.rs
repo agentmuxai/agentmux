@@ -397,6 +397,8 @@ pub fn broadcast_full_config(config_watcher: &Arc<ConfigState>, event_bus: &Arc<
     // Every settings change passes here: the presence publisher reads
     // "Publish this computer to my devices" again.
     crate::muxbus::wan_presence::settings_changed();
+    // Turning "Allow AgentMux Away" off ends every live view of a paired browser at once.
+    crate::backend::viewer::away::away_setting_changed(config_watcher.extra_bool(crate::backend::viewer::away::SETTING_ALLOW_AWAY).unwrap_or(false));
     // The AgentMux Cloud gateway named in the file: noted, and applied when srv starts again.
     crate::muxbus::gateway::settings_changed(config_watcher.extra_str(crate::muxbus::gateway::SETTING_KEY).as_deref());
     let config = config_watcher.get_full_config();
