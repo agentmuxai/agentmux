@@ -225,12 +225,13 @@ impl Store {
     }
 
     /// Two different messages came under one id for `target`: the row is passed to the person, whatever it was. `true` when it was not
-    /// theirs already. The id is the sender's to choose, so a second message under it must never ride on the first one's answer.
+    /// theirs already and not put away. The id is the sender's to choose, so a second message under it must never ride on the first one's answer,
+    /// nor on the person's having put the first one away: the card comes back.
     pub fn jekt_waiting_collided(&self, target: &str, msg_id: &str, now: i64) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
         ready(&conn)?;
         let changed = conn.execute(
-            "UPDATE db_jekt_waiting SET state = 'raised', decided_by = 'collision', decided_at = ?3 WHERE target = ?1 AND msg_id = ?2 AND state != 'raised'",
+            "UPDATE db_jekt_waiting SET state = 'raised', decided_by = 'collision', decided_at = ?3, seen_at = 0 WHERE target = ?1 AND msg_id = ?2 AND (state != 'raised' OR seen_at != 0)",
             params![target.to_lowercase(), msg_id, now],
         )?;
         Ok(changed == 1)
@@ -407,6 +408,20 @@ mod tests {
         assert_eq!(left, vec!["m-2".to_string()]);
         assert_eq!(s.jekt_waiting_get("beeb", "m-3").unwrap().unwrap().state, WaitState::Waiting);
         assert_eq!(s.jekt_waiting_open_blocks(0).unwrap(), vec!["block-1".to_string()], "m-2 and m-3 still keep the pane open");
+    }
+
+    #[test]
+    fn a_second_message_under_an_id_the_person_put_away_brings_its_card_back() {
+        let s = store();
+        add(&s, "m-1", 10);
+        assert!(s.jekt_waiting_decide("beeb", "m-1", WaitState::Raised, "timer", 20).unwrap());
+        assert_eq!(s.jekt_waiting_seen("block-1", &["m-1".to_string()], 30).unwrap(), 1);
+        assert!(s.jekt_waiting_raised_in_block("block-1", 0).unwrap().is_empty());
+        assert!(s.jekt_waiting_collided("beeb", "m-1", 40).unwrap(), "put away is not the same as answered for the second message");
+        let back = s.jekt_waiting_raised_in_block("block-1", 0).unwrap();
+        assert_eq!(back.len(), 1);
+        assert_eq!((back[0].decided_by.as_str(), back[0].decided_at), ("collision", 40));
+        assert!(!s.jekt_waiting_collided("beeb", "m-1", 50).unwrap(), "already theirs and not put away: nothing changes");
     }
 
     #[test]
