@@ -304,6 +304,35 @@ describe("WSControl holds the window's keystrokes until its proof settles", () =
         expect(subscriptions()).toBeGreaterThan(1);
     });
 
+    it("repeats the subscriptions when a proof that failed at once lands on a retry", async () => {
+        vi.useFakeTimers();
+        resetOperatorProofForTests();
+        expectOperatorProof();
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {});
+        let handlerRuns = 0;
+        addWSSubscriptionHandler(() => {
+            handlerRuns++;
+            ws.pushMessage(cmd({ wscommand: "rpc", message: { command: "eventsub", data: { event: "blockfile", scopes: ["block:fast"] } } }));
+        });
+        ws.connectNow("test");
+        lastSocket.onopen(new Event("open"));
+        const runsAtOpen = handlerRuns;
+        let fail = 1;
+        const proven = await proveOperatorConnection({
+            challenge: async () => ({ nonce: "n" }),
+            attest: async () => {
+                if (fail-- > 0) throw new Error("the host is not ready");
+            },
+        });
+        // Refused at once: the proof has settled, so nothing waited for it and nothing repeats yet.
+        expect(proven).toBe(false);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(handlerRuns).toBe(runsAtOpen);
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(handlerRuns).toBeGreaterThan(runsAtOpen);
+    });
+
     it("does not repeat them when the proof came in time, or never comes", async () => {
         vi.useFakeTimers();
         resetOperatorProofForTests();

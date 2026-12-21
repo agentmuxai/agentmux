@@ -10,7 +10,14 @@ import { flightRecorder } from "@/perf/flight-recorder";
 import { commandForResponse, createSlowHandlerWatch } from "./ws-slow-handler";
 import { layoutReadProbe } from "./layout-read-probe";
 import { createHandlerCostTally } from "./ws-handler-cost";
-import { isOperatorProofSettled, operatorProofOutcome, operatorProofReady, reproveAfterRefusedInput, waitsForProof } from "./operator-proof";
+import {
+    isOperatorProofSettled,
+    onOperatorProofAfterFailure,
+    operatorProofOutcome,
+    operatorProofReady,
+    reproveAfterRefusedInput,
+    waitsForProof,
+} from "./operator-proof";
 
 const dlog = debugLog("wave:ws");
 
@@ -80,6 +87,7 @@ class WSControl {
     proofGaveUp: boolean = false;
     /** The proof whose landing already repeats the subscriptions (subscribeAgainOnProof). */
     subscribedAgainFor: Promise<boolean> | null = null;
+    stopListeningForProof: (() => void) | null = null;
 
     holdsForProof(msg: any): boolean {
         return isWindowOnlyWsCommand(msg) && !this.proofGaveUp && !isOperatorProofSettled();
@@ -113,9 +121,12 @@ class WSControl {
         this.open = false;
         this.authOpts = wsAuthOpts;
         setInterval(this.sendPing.bind(this), 5000);
+        // A proof that failed at once (not only one that timed out) and landed on a retry: what was sent unproven was refused.
+        this.stopListeningForProof = onOperatorProofAfterFailure(() => this.subscribeAgainOnProof(operatorProofOutcome()));
     }
 
     shutdown() {
+        this.stopListeningForProof?.();
         this.noReconnect = true;
         this.wsConn.close();
     }
