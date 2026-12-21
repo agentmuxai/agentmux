@@ -11,9 +11,10 @@
 //!
 //! On every tick, a signed-out pane whose account holds a token that is still good has its failure
 //! cleared and is told, as after a sign-in. For a harness that keeps its sign-in in a file of the account's
-//! folder (Codex, Grok, Muse, Antigravity), the sign-in counts when the file reads as signed in and was written
-//! after the pane's turn failed: a CLI may write it after the window that watched its login has closed. An access token that expired is no longer good, so the
-//! token a turn was refused on for that reason cannot pass. A token the provider refuses for another
+//! folder (Codex, Grok, Muse, Antigravity), the sign-in counts when the file reads as signed in, whenever it was written: a CLI may
+//! write it after the window that watched its login has closed, and a login that was never bad (a turn refused once by the
+//! provider) has a file older than the failure and would otherwise keep its panes signed out for good (#50884). An access token that
+//! expired is no longer good, so the token a turn was refused on for that reason cannot pass. A token the provider refuses for another
 //! reason (revoked, say) can: it is tried once for a pane per [`TRIED_MS`] and not again, so such a
 //! login costs one turn, not one a tick.
 
@@ -50,21 +51,19 @@ pub(super) fn is_good_token(expiry_ms: Option<i64>, now_ms: i64) -> bool {
     expiry_ms.is_some_and(|expiry| expiry > now_ms)
 }
 
-/// The stamp of a sign-in file that is a new login for a pane whose turn failed at `failed_at_ms`: when it was last written
-/// (unix ms), if it reads as signed in and that is after the failure. A file written before the failure is the one the turn
-/// was refused on.
-pub(super) fn new_file_login(written_ms: Option<i64>, signed_in: bool, failed_at_ms: Option<u64>) -> Option<i64> {
-    let written = written_ms.filter(|_| signed_in)?;
-    let failed = i64::try_from(failed_at_ms?).ok()?;
-    (written > failed).then_some(written)
+/// The stamp of a sign-in file that reads as signed in: when it was last written (unix ms). A file written before the pane's turn
+/// failed counts too: the failure may have been one refused call on a login that was never bad, and [`first_try`] keeps a login the
+/// provider really refuses to one turn per [`TRIED_MS`].
+pub(super) fn new_file_login(written_ms: Option<i64>, signed_in: bool) -> Option<i64> {
+    written_ms.filter(|_| signed_in)
 }
 
-/// The stamp of a new login in config dir `dir` of `provider`, as [`new_file_login`] reads it from the provider's sign-in file.
-fn file_login_stamp(provider: &str, dir: &str, failed_at_ms: Option<u64>, now_ms: i64) -> Option<i64> {
+/// The stamp of a signed-in login in config dir `dir` of `provider`, as [`new_file_login`] reads it from the provider's sign-in file.
+fn file_login_stamp(provider: &str, dir: &str, now_ms: i64) -> Option<i64> {
     let path = sign_in_file(provider, std::path::Path::new(dir))?;
     let written = std::fs::metadata(path).and_then(|m| m.modified()).ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
     let signed_in = probe_oauth_status(provider, dir, now_ms) == Some(OAuthProbeStatus::Valid);
-    new_file_login(i64::try_from(written.as_millis()).ok(), signed_in, failed_at_ms)
+    new_file_login(i64::try_from(written.as_millis()).ok(), signed_in)
 }
 
 /// Records that `expiry_ms` is tried for `block_id` at `now_ms`; `false` when it already was within
@@ -98,7 +97,7 @@ pub(super) fn run(state: &AppState, panes: &[BlockedPane]) {
         let stamp = if provider == "claude" {
             claude_token_expiry_ms(dir).filter(|e| is_good_token(Some(*e), now_ms))
         } else {
-            file_login_stamp(&provider, dir, failure.at_ms, now_ms)
+            file_login_stamp(&provider, dir, now_ms)
         };
         let Some(expiry) = stamp else { continue };
         if !first_try(&mut tried, &pane.block_id, expiry, now_ms) {
@@ -132,17 +131,16 @@ mod tests {
     }
 
     #[test]
-    fn a_sign_in_file_written_after_the_failure_is_a_new_login() {
-        // Muse: the turn failed at 9:06:00, the file landed at 9:07:06.
-        assert_eq!(new_file_login(Some(9_070_600), true, Some(9_060_000)), Some(9_070_600));
+    fn a_sign_in_file_that_reads_as_signed_in_counts_whenever_it_was_written() {
+        // Muse: the turn failed at 9:06:00; the file landed at 9:07:06 (a new login) or was there since 8:00 (a login never bad).
+        assert_eq!(new_file_login(Some(9_070_600), true), Some(9_070_600));
+        assert_eq!(new_file_login(Some(8_000_000), true), Some(8_000_000), "older than the failure: tried once, not every tick");
     }
 
     #[test]
-    fn a_sign_in_file_older_than_the_failure_or_not_signed_in_or_unknown_is_not() {
-        assert_eq!(new_file_login(Some(9_050_000), true, Some(9_060_000)), None, "the file the turn was refused on");
-        assert_eq!(new_file_login(Some(9_070_600), false, Some(9_060_000)), None, "written but not signed in");
-        assert_eq!(new_file_login(None, true, Some(9_060_000)), None, "no file");
-        assert_eq!(new_file_login(Some(9_070_600), true, None), None, "a failure with no time cannot be compared");
+    fn a_sign_in_file_not_signed_in_or_missing_does_not() {
+        assert_eq!(new_file_login(Some(9_070_600), false), None, "written but not signed in");
+        assert_eq!(new_file_login(None, true), None, "no file");
     }
 
     #[test]
