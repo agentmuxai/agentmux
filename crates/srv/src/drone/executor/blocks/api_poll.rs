@@ -84,7 +84,7 @@ pub(crate) async fn ask(filter: Map<String, Value>) -> Result<Value, String> {
     }
     let drone_id = text("drone_id");
     if has_auth && drone_id.is_empty() {
-        return Err("a poll with a Vault credential belongs to a drone job: the credential is the drone's".to_string());
+        return Err("a poll with a Vault credential belongs to a drone trigger: the credential is the drone's".to_string());
     }
     let mut scope = ExecutionScope::new();
     scope.drone_id = drone_id;

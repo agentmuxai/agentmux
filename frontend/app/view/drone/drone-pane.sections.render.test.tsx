@@ -135,7 +135,7 @@ beforeEach(() => {
     // The resolver applies the place's focus meta to the pane it reuses, as the real one does.
     openDest.fn.mockImplementation(async (dest: { view: string; place?: string; values?: Record<string, string> }) => {
         if (dest.place === "graph" && dest.values?.drone) hostApply?.({ "drone:section": "drones", "drone:open": dest.values.drone });
-        if (dest.place === "job" && dest.values?.job) hostApply?.({ "drone:section": "jobs", "drone:job": dest.values.job });
+        if (dest.place === "run" && dest.values?.run) hostApply?.({ "drone:section": "runs", "drone:job": dest.values.run });
         return { outcome: "opened", label: "" };
     });
 });
@@ -149,40 +149,40 @@ afterEach(() => {
 });
 
 describe("the Drone pane's sections", () => {
-    it("opens on Jobs (its default) with the Jobs | Drones tab row and the exact naming sentence", async () => {
+    it("opens on Drones (its default) with the Drones | Runs tab row", async () => {
         const { container } = mount();
-        expect(screen.getByRole("tab", { name: "Jobs" })).toHaveAttribute("aria-selected", "true");
-        expect(screen.getByRole("tab", { name: "Drones" })).toHaveAttribute("aria-selected", "false");
+        expect(screen.getByRole("tab", { name: "Drones" })).toHaveAttribute("aria-selected", "true");
+        expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "false");
         expect(container.querySelector(".drone-trigger-title")).toBeNull();
-        await waitFor(() => expect(screen.getByText("Nightly build")).toBeInTheDocument());
-        expect(screen.getByText("Everything that runs by itself is a job: a job is when it runs, a drone is what runs. A schedule is read in its own time zone.")).toBeInTheDocument();
+        await waitFor(() => expect(container.querySelector('[data-testid="drone-landing"]')).toBeTruthy());
     });
 
-    it("switches to Drones with the cards, keeping the section row", async () => {
+    it("switches to Runs with the run history (old manager), keeping the section row", async () => {
         const { container } = mount();
-        fireEvent.click(screen.getByRole("tab", { name: "Drones" }));
-        await waitFor(() => expect(screen.getByRole("tab", { name: "Drones" })).toHaveAttribute("aria-selected", "true"));
-        expect(container.querySelector('[data-testid="drone-landing"]')).toBeTruthy();
-        expect(screen.getByRole("tab", { name: "Jobs" })).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("tab", { name: "Runs" }));
+        await waitFor(() => expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "true"));
+        await waitFor(() => expect(screen.getByText("Nightly build")).toBeInTheDocument());
+        expect(screen.getByText("Everything that runs by itself is a job: a job is when it runs, a drone is what runs. A schedule is read in its own time zone.")).toBeInTheDocument();
+        expect(screen.getByRole("tab", { name: "Drones" })).toBeInTheDocument();
     });
 
     it("keeps the section row on the builder as well", async () => {
         const { container } = mount({ "drone:section": "drones", "drone:open": "d1" });
         await waitFor(() => expect(container.querySelector(".drone-bar")).toBeTruthy());
-        expect(screen.getByRole("tab", { name: "Jobs" })).toBeInTheDocument();
+        expect(screen.getByRole("tab", { name: "Runs" })).toBeInTheDocument();
         expect(screen.getByRole("tab", { name: "Drones" })).toHaveAttribute("aria-selected", "true");
     });
 
-    it("titles the pane Jobs, Jobs · N failing, Drones and the open drone's name", async () => {
+    it("titles the pane Drones, Runs, Runs · N failing, Drones and the open drone's name", async () => {
         const plain = mount();
-        expect(plain.instance.liveTitle!().text).toBe("Jobs");
+        expect(plain.instance.liveTitle!().text).toBe("Drones");
         cleanupView?.();
         cleanupView = null;
         cleanup();
 
         rpc.jobs.mockResolvedValue(listOf([mkJob({ failing: true, recent: [mkRun({ failed: true, infra: "error" })] })]));
-        const failing = mount();
-        await waitFor(() => expect(failing.instance.liveTitle!().text).toBe("Jobs · 1 failing"));
+        const failing = mount({ "drone:section": "runs" });
+        await waitFor(() => expect(failing.instance.liveTitle!().text).toBe("Runs · 1 failing"));
 
         fireEvent.click(screen.getByRole("tab", { name: "Drones" }));
         await waitFor(() => expect(failing.instance.liveTitle!().text).toBe("Drones"));
@@ -196,7 +196,7 @@ describe("the Drone pane's sections", () => {
     });
 
     it("shows all three job kinds and what each does in words, with the Drone pill only on a drone action", async () => {
-        mount();
+        mount({ "drone:section": "runs" });
         await waitFor(() => expect(screen.getByText("Nightly build")).toBeInTheDocument());
         expect(screen.getByText("Messages Builder")).toBeInTheDocument();
         expect(screen.getByText("Files a task")).toBeInTheDocument();
@@ -213,7 +213,7 @@ describe("the Drone pane's sections", () => {
     });
 
     it("opens a drone job's graph in this pane's Drones section", async () => {
-        const m = mount();
+        const m = mount({ "drone:section": "runs" });
         hostApply = (patch) => void m.setMeta(patch);
         await waitFor(() => expect(screen.getByText("Say hello")).toBeInTheDocument());
         fireEvent.click(screen.getByText("Say hello"));
@@ -225,7 +225,7 @@ describe("the Drone pane's sections", () => {
     });
 
     it("opens a job's history from a one-shot drone:job request, marks it, and clears the meta; an unknown id says so", async () => {
-        const m = mount({ "drone:section": "jobs", "drone:job": "j-task" });
+        const m = mount({ "drone:section": "runs", "drone:job": "j-task" });
         await waitFor(() => expect(rpc.runs).toHaveBeenCalledWith({ job_id: "j-task", limit: 50 }));
         const row = m.container.querySelector('tr[data-job-id="j-task"]') as HTMLElement;
         await waitFor(() => expect(row.dataset.selected).toBe("true"));
@@ -235,14 +235,14 @@ describe("the Drone pane's sections", () => {
         cleanupView = null;
         cleanup();
 
-        const unknown = mount({ "drone:section": "jobs", "drone:job": "ghost" });
+        const unknown = mount({ "drone:section": "runs", "drone:job": "ghost" });
         await waitFor(() => expect(screen.getByText(/That job is not on this computer any more\./)).toBeInTheDocument());
         expect(screen.getByText("Nightly build")).toBeInTheDocument();
         await waitFor(() => expect(unknown.meta()["drone:job"]).toBeUndefined());
     });
 
     it("runs the same jobs actions from the moved view: Run now, Pause all, New job", async () => {
-        const m = mount();
+        const m = mount({ "drone:section": "runs" });
         await waitFor(() => expect(screen.getByText("Nightly build")).toBeInTheDocument());
         fireEvent.click(screen.getByText("Nightly build"));
         const run = await screen.findByRole("button", { name: /Run now/ });
@@ -252,27 +252,40 @@ describe("the Drone pane's sections", () => {
         await waitFor(() => expect(rpc.act).toHaveBeenCalledWith({ action: "pause_all" }));
         fireEvent.click(screen.getByRole("button", { name: /New job/ }));
         await waitFor(() => expect(screen.getByRole("heading", { name: "New job" })).toBeInTheDocument());
-        expect(m.meta()["drone:section"]).toBeUndefined();
+        expect(m.meta()["drone:section"]).toBe("runs");
     });
 
-    it("opens a job in this pane's Jobs view from the builder's Trigger card", async () => {
+    it("edits a trigger saved with the drone from the builder's When to run card, in place", async () => {
         const h = hostFor({ "drone:section": "drones" });
         const model = new DroneViewModel(h.host());
         cleanupView = () => model.dispose();
         model.showCanvas();
-        model.setPayloadSchema({
-            by_hand: [{ path: "*", kind: "text", clean: false, note: "" }],
-            triggers: [{ trigger_id: "j-task", trigger_name: "File the report", kind: "cron", trigger: "timer", fields: [{ path: "*", kind: "text", clean: false, note: "" }] }],
-            jobs: [{ job_id: "j-task", job_name: "File the report", trigger: "timer", fields: [{ path: "*", kind: "text", clean: false, note: "" }] }],
+        model.upsertTrigger({
+            id: "j-task",
+            name: "File the report",
+            enabled: true,
+            paused_reason: "",
+            kind: "cron",
+            cron: "0 9 * * *",
+            tz: "UTC",
+            source: "",
+            delay: 0,
+            max_per_hour: 0,
+            policy: { overlap: "skip", catch_up: "skip", retries: 0, approval: "none", results: ["ledger", "task_on_failure"] },
+            owner: "",
+            created_by: "",
+            created_by_uid: "",
+            last_written_by: "",
+            outputs: [],
+            secrets: [],
         });
         hostApply = (patch) => void h.setMeta(patch);
         const { container } = render(() => <DroneView model={model} />);
         await waitFor(() => expect(container.querySelector(".drone-trigger")).toBeTruthy());
-        const open = [...container.querySelectorAll(".drone-trigger-tile")].find((b) => b.textContent?.includes("File the report")) as HTMLButtonElement;
-        fireEvent.click(open);
-        await waitFor(() => expect(openDest.fn).toHaveBeenCalledWith({ view: "drone", place: "job", values: { job: "j-task" } }, expect.anything()));
-        await waitFor(() => expect(h.meta()["drone:section"]).toBe("jobs"));
-        await waitFor(() => expect(rpc.runs).toHaveBeenCalledWith({ job_id: "j-task", limit: 50 }));
-        expect(screen.getByRole("tab", { name: "Jobs" })).toHaveAttribute("aria-selected", "true");
+        const tile = [...container.querySelectorAll(".drone-trigger-tile")].find((b) => b.textContent?.includes("File the report"))!;
+        fireEvent.click(tile.querySelector(".drone-trigger-tile-main")!);
+        await waitFor(() => expect(container.querySelector(".drone-when-editor")).toBeTruthy());
+        expect(openDest.fn).not.toHaveBeenCalled();
+        expect(h.meta()["drone:section"]).toBe("drones");
     });
 });

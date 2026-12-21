@@ -338,11 +338,11 @@ fn further_leads_add_no_cycle_and_a_stored_list_is_kept_less_the_new_primary() {
 #[test]
 fn further_leads_are_shown_with_their_names_and_left_out_when_there_are_none() {
     let seat = AgentSeat { role: "worker".into(), also_leads: vec!["lead-2".into(), "AgentY@narko".into(), "gone".into()], ..Default::default() };
-    let got = summarize(&seat, |id| (id == "lead-2").then(|| "Masty".to_string())).also_leads.unwrap();
+    let got = summarize(&seat, |id| (id == "lead-2").then(|| "Camper".to_string())).also_leads.unwrap();
     assert_eq!(
         got,
         [
-            SeatLead { id: "lead-2".into(), name: Some("Masty".into()) },
+            SeatLead { id: "lead-2".into(), name: Some("Camper".into()) },
             SeatLead { id: "AgentY@narko".into(), name: Some("AgentY@narko".into()) },
             SeatLead { id: "gone".into(), name: None },
         ]
@@ -364,4 +364,71 @@ fn a_peers_further_leads_are_bounded() {
     assert_eq!(sanitize_peer_summary(&blank, 64).unwrap().also_leads, None);
     let old = serde_json::json!({ "role": "worker", "qualifier": null, "lead": null, "area": null });
     assert_eq!(sanitize_peer_summary(&old, 64).unwrap().also_leads, None);
+}
+
+#[test]
+fn a_lead_relation_tells_the_primary_lead_from_a_further_one() {
+    let seat = AgentSeat { role: "worker".into(), lead: Some("boss".into()), also_leads: vec!["steward".into(), "Far@host".into()], ..Default::default() };
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    let of = |who: &str| lead_relation_in(Some(&seat), who, same);
+    assert_eq!((of("boss"), of("steward"), of("far@HOST"), of("stranger")), (LeadRelation::Primary, LeadRelation::Also, LeadRelation::Also, LeadRelation::NotALead));
+    assert_eq!(lead_relation_in(None, "boss", same), LeadRelation::NotALead, "an agent with no seat has no lead");
+    let alone = AgentSeat { role: "worker".into(), also_leads: vec!["steward".into()], ..Default::default() };
+    assert_eq!(lead_relation_in(Some(&alone), "steward", same), LeadRelation::Also, "further leads with no primary lead");
+    assert!(LeadRelation::Primary.is_primary() && LeadRelation::Primary.is_lead());
+    assert!(!LeadRelation::Also.is_primary() && LeadRelation::Also.is_lead());
+    assert!(!LeadRelation::NotALead.is_primary() && !LeadRelation::NotALead.is_lead());
+    assert_eq!(all_leads(&seat).collect::<Vec<_>>(), ["boss", "steward", "Far@host"], "the primary lead first");
+    assert_eq!(primary_lead(&AgentSeat { lead: Some(String::new()), ..Default::default() }), None, "a blank lead is none");
+}
+
+/// Every reader of a seat's lead says which one it means: the primary lead by `primary_lead`, `primary_lead_of` or `lead_relation`, or
+/// every lead by `all_leads`. A new `.lead` read in server code fails here until it does, so a new power is never given to a further
+/// lead by accident (or withheld by one).
+#[test]
+fn no_direct_reads_of_a_seats_lead() {
+    // The files that handle the seat itself (validate, plan, write, show), and the ones whose `.lead` is another struct's field.
+    const OWN: [&str; 5] = ["backend/agent_seat.rs", "agent_handlers/seat.rs", "app_api/agent_seats.rs", "agent_spawn/import.rs", "quiet_remote.rs"];
+    fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                rust_files(&path, out);
+            } else if path.extension().is_some_and(|x| x == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crates folder");
+    let mut files = Vec::new();
+    for krate in ["srv-core", "srv"] {
+        rust_files(&crates.join(krate).join("src"), &mut files);
+    }
+    assert!(files.len() > 100, "the source was found ({} files)", files.len());
+    let mut offenders = Vec::new();
+    for path in files {
+        let name = path.to_string_lossy().replace('\\', "/");
+        let is_test_file = name.ends_with("_test.rs") || name.ends_with("_tests.rs") || name.ends_with("/tests.rs") || name.contains("/tests/");
+        if is_test_file || OWN.iter().any(|own| name.ends_with(own)) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let code = text.split("#[cfg(test)]").next().unwrap_or_default();
+        for (n, line) in code.lines().enumerate() {
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            for (at, _) in line.match_indices(".lead") {
+                let before = line[..at].chars().next_back();
+                let after = line[at + ".lead".len()..].chars().next();
+                let a_field_read = before.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | ')' | ']'));
+                let a_longer_name = after.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '(');
+                if a_field_read && !a_longer_name {
+                    offenders.push(format!("{}:{}: {}", name, n + 1, line.trim()));
+                }
+            }
+        }
+    }
+    assert!(offenders.is_empty(), "read a seat's lead through agent_seat::{{primary_lead_of, lead_relation, all_leads}}:\n{}", offenders.join("\n"));
 }

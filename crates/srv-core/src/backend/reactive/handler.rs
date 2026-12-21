@@ -919,6 +919,7 @@ impl Handler {
             // The mark is set by the decision that rendered the marker, so the two cannot differ (`turn_gate`).
             let trust = Marker::from_request(&req, &body, effective_tier, requires_stop, &delivery.request_id).trust();
             crate::backend::turn_gate::mark(&delivery.block_id, req.source_agent.as_deref().unwrap_or("unknown"), trust.label(), &delivery.request_id, now);
+            crate::backend::leader_waiting::arrived_for(&req, &sanitized, &delivery.block_id, trust.label(), &delivery.request_id);
         }
         if response.success {
             sender.delivered(&req, &delivery.block_id, &delivery.request_id, now);

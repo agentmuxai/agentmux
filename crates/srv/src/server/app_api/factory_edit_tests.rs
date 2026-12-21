@@ -242,3 +242,25 @@ async fn an_agent_the_board_hides_from_it_cannot_change_the_factory() {
     assert!(retire(&state, &other, &slug).is_err());
     assert!(export(&state, &other, &slug).is_err());
 }
+
+#[tokio::test]
+async fn undoing_a_limits_only_change_leaves_a_stage_edit_made_after_it() {
+    let state = test_state();
+    let tess = Actor::agent("tess");
+    let (slug, _) = make(&state, &tess, "blank", "Plain");
+    let limits = change(&state, &tess, patch(&slug, json!({ "limits": { "doing": { "wip": 4 } } }))).unwrap()["change_set"].as_str().unwrap().to_string();
+
+    // A stage is renamed afterwards, as the person does in the pane.
+    let b = board(&state, &slug);
+    let mut set = stages::parse_stored(&b.stages).unwrap();
+    set.stages[0].name = "Edited".to_string();
+    let edit = crate::backend::storage::work_boards::BoardEdit { stages: Some(serde_json::to_value(&set).unwrap()), stages_rev: Some(b.stages_rev), ..Default::default() };
+    state.work_store.work_board_edit(&b.id, &edit, now_ms()).unwrap();
+
+    undo(&state, &tess, undo_req(&slug, &limits)).unwrap_or_else(|e| panic!("{}", e.text()));
+    let after = stages::parse_stored(&board(&state, &slug).stages).unwrap();
+    assert_eq!(after.stages[0].name, "Edited", "the change set touched only the limits, so the stage edit stays");
+    let rec = state.work_store.factory_record_get(&b.id).unwrap().unwrap();
+    let doing = rec.record["stages"].as_array().unwrap().iter().find(|s| s["id"] == "doing").unwrap().clone();
+    assert!(doing["wip"].is_null(), "the limit is back to what it was");
+}

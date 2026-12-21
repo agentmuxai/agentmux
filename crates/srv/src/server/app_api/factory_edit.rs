@@ -24,6 +24,7 @@ use crate::backend::storage::work_factory::{FactoryChange, FactoryRecord, LEDGER
 use crate::backend::storage::store::Store;
 
 use super::factory_setup::{actor_kind, board_of, Refused};
+use super::factory_staff;
 use super::kanban::Actor;
 use super::AppState;
 
@@ -79,7 +80,7 @@ fn event(actor: &Actor, body: String, detail: Value, now: i64) -> BoardEvent {
 }
 
 /// Write a change set and the board's history line.
-fn record_change(state: &AppState, actor: &Actor, board: &Board, what: (&str, String), patch: Value, previous: Value, now: i64) -> Result<String, Refused> {
+pub(super) fn record_change(state: &AppState, actor: &Actor, board: &Board, what: (&str, String), patch: Value, previous: Value, now: i64) -> Result<String, Refused> {
     let (kind, summary) = what;
     let id = uuid::Uuid::new_v4().to_string();
     let change = FactoryChange {
@@ -159,7 +160,7 @@ pub(crate) fn change(state: &AppState, actor: &Actor, req: ChangeRequest) -> Res
     }
     let parts: Vec<&str> = req.patch.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
     let summary = format!("Changed by {}: {}", actor.name, parts.join(", "));
-    let previous = json!({ "stages": old_set_json, "record": rec.record, "rev": rec.rev, "name": board.name });
+    let previous = json!({ "stages": old_set_json, "record": rec.record, "rev": rec.rev, "name": board.name, "stages_changed": stages_changed, "renamed": renamed });
     let change_id = match record_change(state, actor, &board_now, ("change", summary.clone()), req.patch.clone(), previous, now) {
         Ok(id) => id,
         Err(e) => {
@@ -187,17 +188,20 @@ pub(crate) fn change(state: &AppState, actor: &Actor, req: ChangeRequest) -> Res
 
 /// Retire a factory: the board is archived (read-only), and nothing is deleted.
 pub(crate) fn retire(state: &AppState, actor: &Actor, key: &str) -> Result<Value, Refused> {
-    let (board, _rec) = factory_of(state, actor, key)?;
+    let (board, rec) = factory_of(state, actor, key)?;
     if board.archived {
         return Err(Refused::new(format!("board {} is already retired", board.slug)));
     }
     let now = now_ms();
     state.work_store.work_board_archive(&board.id, true, now).map_err(|e| Refused::new(e.to_string()))?;
-    let summary = format!("Retired by {}: board {}, its {} tasks stay where they are", actor.name, board.slug, board.total);
-    let change_id = match record_change(state, actor, &board, ("retire", summary.clone()), json!({}), json!({ "archived": false }), now) {
+    let (cleared, kept) = factory_staff::clear_for_retire(state, actor, &rec);
+    let left = if kept > 0 { format!(", {kept} left as they are (not yours to change)") } else { String::new() };
+    let summary = format!("Retired by {}: board {}, its {} tasks stay where they are, {} seats cleared{left}", actor.name, board.slug, board.total, cleared.len());
+    let change_id = match record_change(state, actor, &board, ("retire", summary.clone()), json!({}), json!({ "archived": false, "seats": cleared }), now) {
         Ok(id) => id,
         Err(e) => {
             let _ = state.work_store.work_board_archive(&board.id, false, now);
+            factory_staff::reseat(state, actor, &cleared);
             return Err(e);
         }
     };
@@ -254,7 +258,7 @@ pub(crate) fn undo(state: &AppState, actor: &Actor, req: UndoRequest) -> Result<
     let mut reversed: Vec<String> = Vec::new();
     let mut stopped: Option<Refused> = None;
     for c in &chain {
-        match reverse_one(state, &board, &rec, c, now) {
+        match reverse_one(state, actor, &board, &rec, c, now) {
             Ok(()) => reversed.push(c.id.clone()),
             Err(e) => {
                 stopped = Some(e);
@@ -295,25 +299,33 @@ pub(crate) fn undo(state: &AppState, actor: &Actor, req: UndoRequest) -> Result<
 }
 
 /// Reverse one change set of a factory: what it replaced goes back.
-fn reverse_one(state: &AppState, board: &Board, rec: &FactoryRecord, c: &FactoryChange, now: i64) -> Result<(), Refused> {
+fn reverse_one(state: &AppState, actor: &Actor, board: &Board, rec: &FactoryRecord, c: &FactoryChange, now: i64) -> Result<(), Refused> {
     let store = &state.work_store;
     match c.kind.as_str() {
         "change" => {
             let kept = || Refused::new("that change set did not keep what it replaced");
             let prev_stages = c.previous.get("stages").cloned().ok_or_else(kept)?;
             let prev_record = c.previous.get("record").cloned().ok_or_else(kept)?;
-            restore_stages(store, &board.id, &prev_stages, now)?;
+            // Only what the change set touched goes back: a limits-only change must not roll back stage edits made after it.
+            let touched = |key: &str| c.previous.get(key).and_then(Value::as_bool).unwrap_or(true);
+            if touched("stages_changed") {
+                restore_stages(store, &board.id, &prev_stages, now)?;
+            }
             let current = store.factory_record_get(&board.id).map_err(|e| Refused::new(e.to_string()))?.unwrap_or_else(|| rec.clone());
             let back = FactoryRecord { record: prev_record, rev: current.rev + 1, updated_at: now, ..current };
             store.factory_record_put(&back).map_err(|e| Refused::new(e.to_string()))?;
-            if let Some(name) = c.previous.get("name").and_then(Value::as_str) {
+            if let Some(name) = c.previous.get("name").and_then(Value::as_str).filter(|_| touched("renamed")) {
                 let edit = BoardEdit { name: Some(name.to_string()), ..Default::default() };
                 store.work_board_edit(&board.id, &edit, now).map_err(|e| Refused::new(e.to_string()))?;
             }
         }
         "retire" => {
             store.work_board_archive(&board.id, false, now).map_err(|e| Refused::new(e.to_string()))?;
+            if let Some(seats) = c.previous.get("seats").and_then(Value::as_array) {
+                factory_staff::reseat(state, actor, seats);
+            }
         }
+        "staff" => factory_staff::restore(state, actor, board, c, now)?,
         "create" => {
             let default = serde_json::to_value(stages::default_set()).unwrap_or(Value::Null);
             restore_stages(store, &board.id, c.previous.get("stages").unwrap_or(&default), now)?;

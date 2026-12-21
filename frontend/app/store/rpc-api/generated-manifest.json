@@ -853,6 +853,10 @@
             "method": "RecordPageCommand"
         },
         {
+            "command": "runs.list",
+            "method": "RunsListCommand"
+        },
+        {
             "command": "remotepane.close",
             "method": "RemotePaneCloseCommand"
         },

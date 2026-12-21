@@ -87,6 +87,18 @@ describe("a node's label", () => {
         expect(header()).toBe("Task");
         expect(model!.draftAtom().graph.nodes[0].data["label"]).toBeUndefined();
     });
+
+    it("keeps the full label in the hover tip when the fixed tile ellipsises it", () => {
+        const view = mountSelected("task");
+        const long = "A very long label that cannot fit on one line inside the fixed drone tile";
+        const label = view.getByLabelText("Label") as HTMLInputElement;
+        fireEvent.input(label, { target: { value: long } });
+        const span = view.container.querySelector(".drone-node-label")!;
+        expect(span.textContent?.trim()).toBe(long);
+        expect(span.getAttribute("data-hover-tip")).toBe(`${long} · Task`);
+        expect(span.getAttribute("aria-description")).toBe(`${long} · Task`);
+        expect(label.value).toBe(long);
+    });
 });
 
 describe("a node's run status", () => {

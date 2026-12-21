@@ -587,6 +587,7 @@ pub const READ_ONLY: &[&str] = &[
     "remotesshlocate",
     "resolve.prereqs",
     "resolvecli",
+    "runs.list",
     "searchagenthistory",
     "services.asks",
     "session:activity_summary",

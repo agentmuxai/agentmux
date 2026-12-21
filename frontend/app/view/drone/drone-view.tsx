@@ -26,7 +26,7 @@ export { nodeCopyEntries, runCopyEntries, TILE_H, TILE_W } from "./drone-canvas-
 import { DroneChangedNotice } from "./drone-changed-notice";
 import { DroneLanding } from "./drone-landing";
 import { DroneTemplatePicker } from "./drone-template-picker";
-import { TriggerCard } from "./drone-trigger-card";
+import { WhenToRunCard } from "./drone-trigger-card";
 import { DroneApprovals } from "./drone-approval-cards";
 import { ApprovalFields } from "./drone-approval-fields";
 import type { BlockKind, FlowEdge, FlowNode } from "./drone-types";
@@ -54,11 +54,11 @@ export const DroneView = (props: { model: DroneViewModel }): JSX.Element => {
     const m = props.model;
     const [templatesOpen, setTemplatesOpen] = createSignal(false);
     const section = m.sectionAtom;
-    // The Jobs view mounts the first time its section is shown, then stays mounted (as the other section panes do),
-    // so switching back keeps its selection and an open panel. A pane opened on Drones never touches the Jobs model.
-    const [jobsShown, setJobsShown] = createSignal(section() === "jobs");
+    // The Runs section mounts the first time it is shown, then stays mounted (as the other section panes do),
+    // so switching back keeps its selection and an open panel. A pane opened on Drones never touches the Runs model.
+    const [runsShown, setRunsShown] = createSignal(section() === "runs");
     createEffect(() => {
-        if (section() === "jobs") setJobsShown(true);
+        if (section() === "runs") setRunsShown(true);
     });
 
     return (
@@ -71,8 +71,8 @@ export const DroneView = (props: { model: DroneViewModel }): JSX.Element => {
                 ariaLabel={t("drone.sections.aria")}
                 panelClass="drone-tab-panel"
             >
-                <div class="drone-section-pane" classList={{ "is-hidden": section() !== "jobs" }}>
-                    <Show when={jobsShown()}>
+                <div class="drone-section-pane" classList={{ "is-hidden": section() !== "runs" }}>
+                    <Show when={runsShown()}>
                         <DroneJobsSection model={m} />
                     </Show>
                 </div>
@@ -85,7 +85,7 @@ export const DroneView = (props: { model: DroneViewModel }): JSX.Element => {
                                 <Show when={templatesOpen()}>
                                     <DroneTemplatePicker model={m} onClose={() => setTemplatesOpen(false)} />
                                 </Show>
-                                <TriggerCard model={m} />
+                                <WhenToRunCard model={m} />
                                 <DroneApprovals droneId={() => m.draftAtom().id} />
                                 <div class="drone-stage-body">
                                     <Canvas model={m} />
@@ -631,7 +631,7 @@ const CanvasNode = (p: { s: CanvasState; n: FlowNode }): JSX.Element => {
         >
             <header class="drone-node-header">
                 <span class="drone-node-emoji">{meta.emoji}</span>
-                <span class="drone-node-label" {...(nodeLabel(n) ? tip(meta.label, { label: true }) : {})}>
+                <span class="drone-node-label" {...tip(nodeLabel(n) ? `${nodeLabel(n)} · ${meta.label}` : meta.label)}>
                     {nodeLabel(n) || meta.label}
                 </span>
                 <CloseButton

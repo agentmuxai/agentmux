@@ -6,7 +6,7 @@
  * strip are CSS-zoomed and wrap, and the stage used to be overflow: hidden with no floor, so the
  * strip and the canvas were cut off with no way to scroll to them. The editor scrolls and the
  * stage grows with the strip, so the editor pane is the only scroller. The strip is not
- * height-capped; its starts are square tiles in a grid that wraps to the pane's width. A pane of
+ * height-capped; its starts are tiles in a grid that wraps to the pane's width. A pane of
  * 370px and up at 100% fits the whole strip and the canvas without scrolling.
  *
  * Skips, rather than fails, on a machine with no usable browser (layout-browser.ts findBrowser).
@@ -53,14 +53,14 @@ const tiles = [
 ]
     .map(
         ([name, glyph, kind]) =>
-            `<button type="button" class="ui-button drone-trigger-tile"><i class="drone-trigger-tile-icon">${glyph}</i><span class="drone-trigger-tile-name">${name}</span><span class="drone-trigger-tile-kind">${kind}</span></button>`
+            `<div class="drone-trigger-tile"><button type="button" class="ui-button drone-trigger-tile-main"><i class="drone-trigger-tile-icon">${glyph}</i><span class="drone-trigger-tile-text"><span class="drone-trigger-tile-name">${name}</span><span class="drone-trigger-tile-kind">${kind}</span></span></button><div class="drone-trigger-tile-actions"><button type="button" class="ui-button">Run now</button><button type="button" class="ui-button">Pause</button><button type="button" class="ui-button">Edit</button><button type="button" class="ui-button">Delete</button></div></div>`
     )
     .join("");
 
 function editor(id: string, width: number, height: number, zoom: number): string {
     return `<div class="case" id="${id}" style="width:${width}px;height:${height}px"><div class="drone-pane"><div class="ui-tabbed-pane-panel drone-tab-panel" style="flex:1 1 auto;min-height:0"><div class="drone-section-pane"><div class="drone-drones-pane" data-editor>
 <header class="drone-bar" style="zoom:${zoom}"><input class="drone-bar-name" value="Nightly digest"><div class="drone-bar-types">${chips}</div><div class="drone-bar-actions">${actions}</div></header>
-<div class="drone-stage"><section class="drone-trigger" style="zoom:${zoom}"><h3 class="drone-trigger-title">Trigger</h3><div class="drone-trigger-tiles"><button type="button" class="ui-button drone-trigger-tile"><i class="drone-trigger-tile-icon">◆</i><span class="drone-trigger-tile-name">By hand</span><span class="drone-trigger-tile-kind">Run</span></button>${tiles}</div><div class="drone-trigger-agents"><span class="drone-trigger-name">Agents</span><select><option>Choose an agent</option></select><button type="button" class="ui-button drone-btn">Run</button></div><p class="drone-trigger-note">No job runs this drone on its own.</p></section><div class="drone-stage-body"><div class="drone-canvas-frame"><div class="drone-controls" style="zoom:${Math.min(zoom, 1.5)}"><div class="drone-layout-controls"><button type="button" class="ui-button drone-layout-btn">Auto</button><button type="button" class="ui-button drone-layout-btn">Manual</button><button type="button" class="ui-button drone-layout-btn">Tidy up</button></div><button type="button" class="ui-button ui-icon-button drone-ctrl">+</button><button type="button" class="ui-button ui-icon-button drone-ctrl">−</button><button type="button" class="ui-button ui-icon-button drone-ctrl">⤢</button></div><div class="drone-canvas"></div></div></div></div>
+<div class="drone-stage"><section class="drone-trigger" style="zoom:${zoom}"><h3 class="drone-trigger-title">When to run</h3><div class="drone-trigger-tiles"><button type="button" class="ui-button drone-trigger-tile"><i class="drone-trigger-tile-icon">◆</i><span class="drone-trigger-tile-name">By hand</span><span class="drone-trigger-tile-kind">Run</span></button>${tiles}</div><div class="drone-trigger-add"><button type="button" class="ui-button">Add trigger</button></div><div class="drone-trigger-agents"><span class="drone-trigger-name">Agents</span><select><option>Choose an agent</option></select><button type="button" class="ui-button drone-btn">Run</button></div></section><div class="drone-stage-body"><div class="drone-canvas-frame"><div class="drone-controls" style="zoom:${Math.min(zoom, 1.5)}"><div class="drone-layout-controls"><button type="button" class="ui-button drone-layout-btn">Auto</button><button type="button" class="ui-button drone-layout-btn">Manual</button><button type="button" class="ui-button drone-layout-btn">Tidy up</button></div><button type="button" class="ui-button ui-icon-button drone-ctrl">+</button><button type="button" class="ui-button ui-icon-button drone-ctrl">−</button><button type="button" class="ui-button ui-icon-button drone-ctrl">⤢</button></div><div class="drone-canvas"></div></div></div></div>
 </div></div></div></div></div>`;
 }
 

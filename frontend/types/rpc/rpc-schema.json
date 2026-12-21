@@ -9039,6 +9039,25 @@
     }
   },
   {
+    "command": "runs.list",
+    "request": "agentmux_srv::server::app_api::runs::RunsListRequest",
+    "requestName": "RunsListRequest",
+    "requestTs": {
+      "imports": [
+        "RunsListRequest"
+      ],
+      "name": "RunsListRequest"
+    },
+    "response": "agentmux_srv::server::app_api::runs::RunsListResult",
+    "responseName": "RunsListResult",
+    "responseTs": {
+      "imports": [
+        "RunsListResult"
+      ],
+      "name": "RunsListResult"
+    }
+  },
+  {
     "command": "searchagenthistory",
     "request": "agentmux_srv_core::backend::rpc_types::agent::CommandSearchAgentHistoryData",
     "requestName": "CommandSearchAgentHistoryData",
