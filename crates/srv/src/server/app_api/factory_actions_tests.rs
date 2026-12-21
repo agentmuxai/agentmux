@@ -64,6 +64,16 @@ async fn a_container_agent_makes_a_factory_changes_it_and_undoes_it_by_its_own_t
     let (status, out) = call(&state, &boxed, "export", json!({ "board": slug })).await;
     assert_eq!(status, StatusCode::OK, "{out}");
 
+    // It reads the line it made, what is stuck on it, and the boards it sees.
+    let (status, line) = call(&state, &boxed, "line", json!({ "board": slug })).await;
+    assert_eq!(status, StatusCode::OK, "{line}");
+    assert_eq!((line["stages"].as_array().unwrap().len(), line["template"].clone()), (8, json!("software@1")));
+    let (status, stuck) = call(&state, &boxed, "bottlenecks", json!({ "board": slug, "limit": 3 })).await;
+    assert_eq!((status, stuck["stuck"].clone()), (StatusCode::OK, json!([])), "{stuck}");
+    let (status, boards) = call(&state, &boxed, "boards", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{boards}");
+    assert!(boards["boards"].as_array().unwrap().iter().any(|b| b["slug"] == slug.as_str() && b["factory"] == true), "{boards}");
+
     let (status, undone) = call(&state, &boxed, "undo", json!({ "board": slug, "change_set": created })).await;
     assert_eq!(status, StatusCode::OK, "{undone}");
     assert_eq!(undone["archived"], true);
