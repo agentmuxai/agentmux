@@ -210,9 +210,10 @@ const APP_QUERY: &[Param] = &[
     p("query", Ty::Text, "Query", "What to read of AgentMux's own state.")
         .req()
         .default(r#""muxbus""#)
-        .choices(&["muxbus", "agents", "agent", "tasks", "lan_peers", "jobs", "memory", "presence"])
+        .choices(&["muxbus", "agents", "agents_selected", "agent", "tasks", "lan_peers", "jobs", "memory", "presence"])
         .trimmed(),
     p("agent", Ty::Text, "Agent", "For query agent: the agent's id. Fixed in the graph.").default(r#""""#).fixed(),
+    p("selector", Ty::Object, "Selector", "For query agents_selected: { include: [clause], exclude: [clause] }. A clause holds all of: all, ids, provider, model (a leading ! excludes), seat, runtime (native or container), host, privacy, state (running or stopped). Include clauses are united, exclude clauses subtracted. Fixed in the graph.").fixed(),
     p("entry", Ty::Text, "Memory entry", "For query memory: the Global Memory entry. Fixed in the graph.").fixed(),
     p("repo", Ty::Text, "Repository", "For query presence: owner/repo to look at."),
     p("path", Ty::Text, "Path", "For query presence: a file or folder."),
