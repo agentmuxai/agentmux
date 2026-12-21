@@ -229,7 +229,7 @@
     display: grid;
     // Flexible minimums, not fixed rails: at 200% pane zoom the layout width halves, and fixed
     // tracks would push Result/Cost (and everything after them) past the pane edge.
-    grid-template-columns: minmax(5rem, 8.5rem) minmax(0, 1.3fr) minmax(0, 1.2fr) minmax(2.75rem, 4rem) minmax(4rem, 7.5rem) minmax(2.5rem, 3.5rem);
+    grid-template-columns: minmax(5rem, 7.5rem) minmax(4rem, 1.3fr) minmax(4rem, 1.2fr) minmax(2.75rem, 3.5rem) minmax(4rem, 6.5rem) minmax(2.5rem, 3.5rem);
     gap: 8px;
     align-items: center;
     min-width: 0;
@@ -290,11 +290,11 @@
     justify-content: center;
 }
 
-// Stack the history rows before the fixed floors can crowd the flexible columns out: the
-// floors are in rem and grow with pane zoom while the container width does not, so the table
-// form needs more room than the floors' sum at 100% suggests (at 200% natural width the
-// floors alone overflowed the pane and clipped Cost).
-@container (max-width: 40rem) {
+// Stack the history rows before the fixed tracks can crowd the flexible columns out: the
+// floors are in rem and grow with pane zoom while the container width (and this query's rem)
+// does not, so at 200% the table form needs roughly double the container the floors' 100%
+// sum suggests — below this width Drone/Started by collapse to nothing beside the floors.
+@container (max-width: 62rem) {
     .drone-runs-list-head {
         display: none;
     }
