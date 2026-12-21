@@ -440,12 +440,15 @@ fn drone_lookup(jobs: &Store) -> (HashMap<String, String>, HashMap<String, Strin
     let mut aliases: HashMap<String, String> = HashMap::new();
     {
         let conn = jobs.conn().lock().unwrap();
-        if let Ok(mut stmt) = conn.prepare("SELECT old_job_id, drone_id FROM db_drone_trigger_aliases WHERE drone_id <> ''") {
-            if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
-                for (old_id, drone_id) in rows.flatten() {
-                    aliases.insert(old_id, drone_id);
-                }
-            }
+        let found: Vec<(String, String)> = match conn.prepare("SELECT old_job_id, drone_id FROM db_drone_trigger_aliases WHERE drone_id <> ''") {
+            Ok(mut stmt) => match stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+                Ok(rows) => rows.flatten().collect(),
+                Err(_) => Vec::new(),
+            },
+            Err(_) => Vec::new(),
+        };
+        for (old_id, drone_id) in found {
+            aliases.insert(old_id, drone_id);
         }
     }
     (triggers, aliases)
