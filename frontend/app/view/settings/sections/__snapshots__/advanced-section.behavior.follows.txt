@@ -200,6 +200,23 @@
                   "change"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Wheel notches a tool preview absorbs at its top or bottom edge, once the wheel has scrolled it there, before the scroll passes to the pane, so its end is not overshot. A preview the wheel only passes over never holds it. 0 passes it on at once. Applies to open panes"
+    <div class="setting-row" id="setting-advanced.tool_row_line_height">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Tool row line"
+                <span class="ui-field-label-tail">
+                  "height"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number\\\"\",\"max\":\"2\",\"min\":\"1\",\"step\":\"0.05\",\"value\":\"1.25\"}">
+                <span data-cb="onChange">
+                  "change"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How tall the tool-call rows in an agent pane are, as a multiple of the text size: 1 is the tightest, 2 the roomiest. It follows the pane font and the zoom. Before this setting the rows took 1.35. Applies to open panes"
     <div class="setting-row" id="setting-advanced.container_memory">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -1002,6 +1019,23 @@
                   "change"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "Wheel notches a tool preview absorbs at its top or bottom edge, once the wheel has scrolled it there, before the scroll passes to the pane, so its end is not overshot. A preview the wheel only passes over never holds it. 0 passes it on at once. Applies to open panes"
+    <div class="setting-row" id="setting-advanced.tool_row_line_height">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Tool row line"
+                <span class="ui-field-label-tail">
+                  "height"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+              <span class="setting-saved" role="status" aria-live="polite">
+            <div class="ui-field-control">
+              <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number\\\"\",\"max\":\"2\",\"min\":\"1\",\"step\":\"0.05\",\"value\":\"1.25\"}">
+                <span data-cb="onChange">
+                  "change"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "How tall the tool-call rows in an agent pane are, as a multiple of the text size: 1 is the tightest, 2 the roomiest. It follows the pane font and the zoom. Before this setting the rows took 1.35. Applies to open panes"
     <div class="setting-row" id="setting-advanced.container_memory">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">

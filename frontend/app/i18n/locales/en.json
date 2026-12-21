@@ -1039,6 +1039,8 @@
     "settings.saveFailed": "Not saved: the setting could not be written",
     "settings.advanced.previewSkidNotches.label": "Preview scroll skid",
     "settings.advanced.previewSkidNotches.description": "Wheel notches a tool preview absorbs at its top or bottom edge, once the wheel has scrolled it there, before the scroll passes to the pane, so its end is not overshot. A preview the wheel only passes over never holds it. 0 passes it on at once. Applies to open panes",
+    "settings.advanced.toolRowLineHeight.label": "Tool row line height",
+    "settings.advanced.toolRowLineHeight.description": "How tall the tool-call rows in an agent pane are, as a multiple of the text size: 1 is the tightest, 2 the roomiest. It follows the pane font and the zoom. Before this setting the rows took 1.35. Applies to open panes",
     "settings.advanced.containerMemory.label": "Container agents' memory",
     "settings.advanced.containerMemory.description": "Megabytes of memory each container agent may use, unless the agent has its own limit. <value>auto</value> is half of what Docker has (at least 2 GB). <value>0</value> is no limit. Reaches running containers without restarting them",
     "settings.advanced.containerCpus.label": "Container agents' CPUs",

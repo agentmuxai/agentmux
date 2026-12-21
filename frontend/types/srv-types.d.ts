@@ -1238,6 +1238,7 @@ declare global {
         "agent:livefeed"?: boolean;
         "agent:livefeedturns"?: number;
         "agent:previewskidnotches"?: number;
+        "agent:toolrowlineheight"?: number;
         "agent:container_memory"?: string | number;
         "agent:container_cpus"?: string | number;
         "agent:view"?: string | { thinking?: string; tools?: string; jekts?: string; notes?: string; context?: string };

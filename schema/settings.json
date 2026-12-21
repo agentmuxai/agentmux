@@ -1195,6 +1195,14 @@
           "description": "How many wheel notches a tool preview or other capped box in an agent pane absorbs at its top or bottom edge, once the wheel has scrolled it there, before the scroll passes to the pane, so the end of a preview is felt and not overshot. A box the wheel only passes over hands the scroll straight on. 0 passes the scroll on at once, with no edge line. A change applies to open panes.",
           "x-section": "Agents"
         },
+        "agent:toolrowlineheight": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 2,
+          "default": 1.25,
+          "description": "The line height of the tool-call rows in an agent pane, as a multiple of the row's text size: 1 is the tightest, 2 the roomiest. It follows the pane font and the zoom. Before this setting the rows took 1.35. A change applies to open panes.",
+          "x-section": "Agents"
+        },
         "agent:container_memory": {
           "type": [
             "string",
