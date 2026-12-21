@@ -22,6 +22,7 @@ function mount(size0: { w: number; h: number }) {
     const [derived, setDerived] = createSignal<Record<string, { x: number; y: number }> | null>(POSITIONS);
     const [animated, setAnimated] = createSignal<Record<string, { x: number; y: number }> | null>(null);
     const [selected, setSelected] = createSignal<string | null>(null);
+    const [gestures, setGestures] = createSignal(0);
     const requests: number[] = [];
     let rect = { width: size0.w, height: size0.h };
     const m = {
@@ -29,6 +30,8 @@ function mount(size0: { w: number; h: number }) {
         viewportAtom: view,
         // The real model's setViewport patches; mirror it so partial updates keep the zoom.
         setViewport: (patch: { x?: number; y?: number; zoom?: number }) => setView((v) => ({ ...v, ...patch })),
+        viewportGestureAtom: gestures,
+        noteViewportGesture: () => setGestures((n) => n + 1),
         layoutModeAtom: () => "auto" as const,
         layoutOpeningAtom: () => 1,
         derivedPositionsAtom: derived,
@@ -48,7 +51,7 @@ function mount(size0: { w: number; h: number }) {
         rect = { width: w, height: h };
         setSize({ w, h });
     };
-    return { view, setView, resize, dispose, requests, setDerived, setAnimated, setSelected };
+    return { view, setView, resize, dispose, requests, setDerived, setAnimated, setSelected, bumpGesture: () => setGestures((n) => n + 1) };
 }
 
 describe("canvas framing on a resize", () => {
@@ -237,7 +240,7 @@ describe("canvas framing on a resize", () => {
     });
 
     it("stops anchor tracking when the person pans/zooms mid-glide, and keeps their view at settle", async () => {
-        const { view, setView, resize, setDerived, setAnimated, setSelected, dispose } = mount({ w: 520, h: 900 });
+        const { view, setView, bumpGesture, resize, setDerived, setAnimated, setSelected, dispose } = mount({ w: 520, h: 900 });
         await Promise.resolve();
         setSelected("n5");
         resize(580);
@@ -245,7 +248,9 @@ describe("canvas framing on a resize", () => {
         setAnimated(POSITIONS);
         setDerived({ ...POSITIONS, n5: { x: 168, y: 196 } });
         await Promise.resolve();
-        // The person wheel-zooms mid-glide (a view the tracking never set): tracking yields.
+        // The person wheel-zooms mid-glide (the view's handler bumps the gesture counter,
+        // then sets the viewport): tracking yields to their camera.
+        bumpGesture();
         setView({ x: 40, y: 30, zoom: 2 });
         await Promise.resolve();
         setAnimated({ ...POSITIONS, n5: { x: 172, y: 200 } });
@@ -256,6 +261,46 @@ describe("canvas framing on a resize", () => {
         setAnimated(null);
         await Promise.resolve();
         expect(view()).toEqual({ x: 40, y: 30, zoom: 2 });
+        dispose();
+    });
+
+    it("keeps tracking when a programmatic refit moves the viewport mid-glide (a supersede timed with a refit)", async () => {
+        const { view, setView, resize, setDerived, setAnimated, setSelected, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        const before = view();
+        setSelected("n5");
+        resize(580);
+        await Promise.resolve();
+        // First re-flow glides and is tracked, as in the supersede test above.
+        setAnimated(POSITIONS);
+        setDerived({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        await Promise.resolve();
+        setAnimated({ ...POSITIONS, n5: { x: 170, y: 198 } });
+        await Promise.resolve();
+        resize(780);
+        await Promise.resolve();
+        setAnimated({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        await Promise.resolve();
+        // The second layout lands and rebases the tracking on the current draw and viewport.
+        setAnimated({ ...POSITIONS, n5: { x: 168, y: 196 } });
+        setDerived({ ...POSITIONS, n5: { x: 160, y: 190 } });
+        await Promise.resolve();
+        expect(view()).toEqual({ x: before.x + 8 * before.zoom, y: before.y + 8 * before.zoom, zoom: before.zoom });
+        // A programmatic refit (the size/settle effects) moves the viewport between glide
+        // frames, with no person gesture: tracking must not read that as an interruption —
+        // doing so dropped the settle shift and left the tile off its anchored spot.
+        setView({ x: -50, y: 20, zoom: 0.9 });
+        await Promise.resolve();
+        setAnimated({ ...POSITIONS, n5: { x: 164, y: 193 } });
+        await Promise.resolve();
+        expect(view().x).toBeCloseTo(before.x + 12 * before.zoom, 6);
+        expect(view().y).toBeCloseTo(before.y + 11 * before.zoom, 6);
+        expect(view().zoom).toBeCloseTo(before.zoom, 6);
+        setAnimated(null);
+        await Promise.resolve();
+        expect(view().x).toBeCloseTo(before.x + 16 * before.zoom, 6);
+        expect(view().y).toBeCloseTo(before.y + 14 * before.zoom, 6);
+        expect(view().zoom).toBeCloseTo(before.zoom, 6);
         dispose();
     });
 

@@ -302,10 +302,29 @@
     .drone-runs-row {
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     }
+
+    // Cost spans the row: at 200% zoom its text is twice as wide in the same container,
+    // and a half-width cell truncates money values ("$12.35" -> "$…") long before the
+    // other fields (which ellipsise gracefully) run out of room.
+    .drone-runs-row .drone-runs-cost {
+        grid-column: 1 / -1;
+    }
 }
 
 @container (max-width: 34rem) {
     .drone-runs-filters {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+// At the narrowest panes even the 2-column stack truncates: at 200% zoom the rem-sized
+// padding, gaps and text double inside a container whose query width (unzoomed rem) is
+// ~10rem at a 168px pane — the same at 100%, where the stack fits. A width query cannot
+// tell the zooms apart, so the single-column form covers 168px at both: rows are taller
+// at 100% than the 2-column stack, but every field keeps the full width and nothing is
+// cut off. Above this bound the 2-column stack (with Cost spanning, above) is clean.
+@container (max-width: 11rem) {
+    .drone-runs-row {
         grid-template-columns: minmax(0, 1fr);
     }
 }
