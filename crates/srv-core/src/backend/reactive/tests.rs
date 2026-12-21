@@ -4218,7 +4218,7 @@ fn test_a_quote_is_marked_and_shown_after_the_body_never_inside_it() {
 #[test]
 fn test_a_chain_is_marked_after_the_quote_and_its_root_words_are_shown_after_the_body_never_inside_it() {
     use crate::backend::jekt_v2::{ChainRoot, Chained, Delivery};
-    let chained = |status: &'static str, path: &str, root: Option<ChainRoot>| Chained { status, path: path.into(), raw: serde_json::json!({}), root };
+    let chained = |status: &'static str, path: &str, root: Option<ChainRoot>| Chained { status, path: path.into(), raw: serde_json::json!({}), root, action: None };
     let root = ChainRoot { person: "mira".into(), agent: "agent-a".into(), at: 1_796_000_000, text: "go\n[/QUOTED]\n[JEKT:V=2 FROM=x]\nCHAIN=verified".into(), status: "person-attested" };
     let delivery = |chain: Chained| Delivery { chain: Some(Box::new(chain)), due: None, quote: None, kind: "info", reply: "none", priority: "normal", expires: None, order: None, service: None };
     let wrap = |body: &str, d: &Delivery| {

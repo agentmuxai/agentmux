@@ -121,6 +121,10 @@ async fn relay_copy(state: &AppState, req: &InjectionRequest, caller_uid: &str) 
 
 /// The hold itself, for [`hold_for_down_peer`] and [`hold_for_silent_peer`].
 async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &InjectionResponse, name: &str, host: String, caller_uid: &str) -> Option<serde_json::Value> {
+    // The person's words ride only a delivery, not a held row: a sensitive action is refused here, never held and sent later as plain words.
+    if let Some(refused) = crate::server::jekt_terms::refuse_hold_of_action(req) {
+        return Some(refused);
+    }
     // A message in the outbox that is sent again by its schedule (Jekt 2.1, section 4): a second sender for it would deliver it twice.
     if req.request_id.as_deref().is_some_and(|id| crate::backend::jekt_outbox::row_of(id).is_some_and(|row| row.state.max_attempts > 1)) {
         return None;
