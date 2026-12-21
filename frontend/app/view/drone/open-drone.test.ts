@@ -26,23 +26,23 @@ describe("open-drone", () => {
         expect(!isPlanProblem(plan) && plan.meta["drone:section"]).toBe("drones");
     });
 
-    it("switches the Drone pane to Jobs and asks for that job once, through the resolver", async () => {
+    it("switches the Drone pane to Runs and asks for that run (or old job id) once, through the resolver", async () => {
         resolve.mockClear();
         await openDroneJob("j-9");
         const [req, opts] = resolve.mock.calls[0] as [DestinationRequest, unknown];
         expect(opts).toEqual(PERSON);
         const read = parseLink(formatLink({ ...req, values: req.values ?? {}, params: req.params ?? {} }));
         if (read.ok === false) throw new Error(read.code);
-        expect(read.link.canonical).toBe("agentmux://drone/job/j-9");
+        expect(read.link.canonical).toBe("agentmux://drone/run/j-9");
         const plan = planDestination(read.link);
         expect(isPlanProblem(plan)).toBe(false);
         if (isPlanProblem(plan)) return;
-        expect(plan.meta[DRONE_SECTION_META_KEY]).toBe("jobs");
+        expect(plan.meta[DRONE_SECTION_META_KEY]).toBe("runs");
         expect(droneJobRequest(plan.meta)).toBe("j-9");
         expect(plan.meta[DRONE_JOB_META_KEY]).toBe("j-9");
     });
 
-    it("names the Drone pane it was clicked in, so a second Drone pane keeps the job", async () => {
+    it("names the Drone pane it was clicked in, so a second Drone pane keeps the run", async () => {
         resolve.mockClear();
         await openDroneJob("j-9", "drone-2");
         expect(resolve.mock.calls[0][1]).toEqual({

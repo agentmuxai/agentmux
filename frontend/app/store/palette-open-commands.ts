@@ -96,12 +96,11 @@ export function openWidgetCommands(): CommandEntry[] {
         category: "Open",
         icon: spec.icon,
         keywords: spec.keywords,
-        // Open Drone opens the Drone pane on its default Jobs section: a bare drone link (which
-        // switches an open Drone pane left on Drones); Shift+Enter opens a new pane on Jobs.
+        // Open Drone opens the Drone pane on its default Drones section; Shift+Enter opens a new pane on Drones.
         execute: (opts) =>
             spec.view === "drone"
                 ? opts?.forceNew
-                    ? openPane({ meta: { view: "drone", ...sectionMetaOf("drone", "jobs") } }, true)
+                    ? openPane({ meta: { view: "drone", ...sectionMetaOf("drone", "drones") } }, true)
                     : openViewForPerson("drone", "palette")
                 : openPane(blockdefFor(spec), opts?.forceNew),
     }));

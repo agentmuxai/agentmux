@@ -100,7 +100,7 @@ export class DroneViewModel {
     /** Whether the pane is on screen (its tab active, its window shown). */
     shown: Accessor<boolean>;
     private setMeta: (patch: Record<string, unknown>) => void;
-    /** The selected section: Jobs (default) or Drones. */
+    /** The selected section: Drones (default) or Runs. */
     sectionAtom: Accessor<DroneSection>;
     selectSection = (section: DroneSection): void => {
         this.setMeta({ [sectionKeyOf("drone")]: section });
@@ -394,11 +394,11 @@ export class DroneViewModel {
         this.shown = createMemo(() => (ctx.visibility?.() ?? "active") === "active");
         this.sectionAtom = createMemo<DroneSection>(() => sectionOf(DRONE_SECTIONS, "drone", this.meta() as Record<string, unknown> | undefined));
         this.viewName = createMemo(() => {
-            if (this.sectionAtom() === "jobs") {
+            if (this.sectionAtom() === "runs") {
                 const failing = this.jobsFailing();
                 return failing > 0
-                    ? t("wardenTitle.failing", { name: t("drone.section.jobs"), n: String(failing) })
-                    : t("drone.section.jobs");
+                    ? t("wardenTitle.failing", { name: t("drone.section.runs"), n: String(failing) })
+                    : t("drone.section.runs");
             }
             // On Drones: the cards read Drones; a drone open on the builder reads its name, as today.
             if (this.screenAtom() === "cards") return t("drone.section.drones");

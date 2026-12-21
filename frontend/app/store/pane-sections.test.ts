@@ -119,8 +119,9 @@ describe("pane sections", () => {
         expect(movedSection("warden", "history")).toEqual({ view: "audit", section: "conversations" });
         expect(movedSection("warden", "audit")).toEqual({ view: "audit" });
         expect(movedSection("warden", "host")).toEqual({ view: "swarm" });
-        // The Jobs pane is the Drone pane's Jobs section now.
+        // The Jobs pane is the Drone pane's default, Drones, now; the old Drone jobs section maps there too.
         expect(movedSection("warden", "jobs")).toEqual({ view: "drone" });
+        expect(movedSection("drone", "jobs")).toEqual({ view: "drone", section: "drones" });
         expect(movedSection("swarm", "broadcast")).toBeNull();
         // The Vault's own section carries over under the key the Vault pane reads.
         expect(movedMeta({ view: "warden", "warden:section": "vault", "vault:section": "cards" })).toEqual({
@@ -137,14 +138,21 @@ describe("pane sections", () => {
         });
         expect(movedMeta({ view: "warden", "warden:section": "jobs", "term:zoom": 1.2 })).toEqual({
             view: "drone",
-            "drone:section": "jobs",
+            "drone:section": "drones",
             "term:zoom": 1.2,
         });
-        // A bare Warden pane (and a warden section it no longer knows) is the Drone pane on Jobs.
-        expect(movedMeta({ view: "warden" })).toEqual({ view: "drone", "drone:section": "jobs" });
+        // Saved Drone panes on the old jobs section land on Drones; an explicit drones stays.
+        expect(movedMeta({ view: "drone", "drone:section": "jobs", "term:zoom": 1.2 })).toEqual({
+            view: "drone",
+            "drone:section": "drones",
+            "term:zoom": 1.2,
+        });
+        expect(movedMeta({ view: "drone", "drone:section": "runs" })).toEqual({ view: "drone", "drone:section": "runs" });
+        // A bare Warden pane (and a warden section it no longer knows) is the Drone pane on Drones.
+        expect(movedMeta({ view: "warden" })).toEqual({ view: "drone", "drone:section": "drones" });
         expect(movedMeta({ view: "warden", "warden:section": "nope", "term:zoom": 1.2 })).toEqual({
             view: "drone",
-            "drone:section": "jobs",
+            "drone:section": "drones",
             "term:zoom": 1.2,
         });
         expect(movedMeta(undefined)).toBeUndefined();
@@ -160,6 +168,8 @@ describe("pane sections", () => {
         expect(sectionProblem("warden", "history")).toBeNull();
         expect(sectionProblem("warden", "jobs")).toBe(`"warden" is now the drone pane: use "view": "drone"`);
         expect(sectionProblem("warden", "nope")).toBe(`"warden" is now the drone pane: use "view": "drone"`);
+        expect(sectionProblem("drone", "jobs")).toBeNull();
+        expect(sectionProblem("drone", "runs")).toBeNull();
     });
 
     it("says where a retired section went, and opens the pane with no section", () => {
