@@ -273,6 +273,70 @@ describe("WSControl holds the window's keystrokes until its proof settles", () =
         expect(events()).toEqual(["blockfile", "notification"]);
     });
 
+    it("repeats the subscriptions when the proof lands after the wait gave up, since srv refused the first ones", async () => {
+        vi.useFakeTimers();
+        resetOperatorProofForTests();
+        expectOperatorProof();
+        const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {});
+        let handlerRuns = 0;
+        addWSReconnectHandler(() => {
+            handlerRuns++;
+            ws.pushMessage(cmd({ wscommand: "rpc", message: { command: "eventsub", data: { event: "blockfile", scopes: ["block:late"] } } }));
+        });
+        ws.connectNow("test");
+        lastSocket.onopen(new Event("open"));
+        const runsAtOpen = handlerRuns;
+        let finish: () => void = () => {};
+        const proving = proveOperatorConnection({
+            challenge: async () => ({ nonce: "n" }),
+            attest: () => new Promise<void>((resolve) => (finish = resolve)),
+        });
+        // Past the wait: the subscription went out unproven.
+        await vi.advanceTimersByTimeAsync(10_100);
+        expect(handlerRuns).toBe(runsAtOpen);
+        const subscriptions = () => lastSocket.sent.filter((m) => JSON.parse(m).message?.data?.scopes?.[0] === "block:late").length;
+        expect(subscriptions()).toBe(1);
+        finish();
+        await proving;
+        await vi.advanceTimersByTimeAsync(20);
+        // The handler list is the module's, so an earlier test's connection whose proof settles now may run it too: at least once.
+        expect(handlerRuns).toBeGreaterThan(runsAtOpen);
+        expect(subscriptions()).toBeGreaterThan(1);
+    });
+
+    it("does not repeat them when the proof came in time, or never comes", async () => {
+        vi.useFakeTimers();
+        resetOperatorProofForTests();
+        expectOperatorProof();
+        const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {});
+        let handlerRuns = 0;
+        addWSReconnectHandler(() => {
+            handlerRuns++;
+            ws.pushMessage(cmd({ wscommand: "rpc", message: { command: "eventsub", data: { event: "blockfile", scopes: ["block:y"] } } }));
+        });
+        ws.connectNow("test");
+        lastSocket.onopen(new Event("open"));
+        const runsAtOpen = handlerRuns;
+        await proveOperatorConnection({ challenge: async () => ({ nonce: "n" }), attest: async () => {} });
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(handlerRuns).toBe(runsAtOpen);
+        // A proof that is refused leaves nothing to repeat.
+        resetOperatorProofForTests();
+        expectOperatorProof();
+        const ws2 = new WSControl("ws://127.0.0.1:1", "tab", () => {});
+        ws2.connectNow("test");
+        lastSocket.onopen(new Event("open"));
+        const before = handlerRuns;
+        const refused = proveOperatorConnection({
+            challenge: async () => ({ nonce: "n" }),
+            attest: () => new Promise<void>((_, reject) => setTimeout(() => reject(new Error("no")), 15_000)),
+        });
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        await vi.advanceTimersByTimeAsync(16_000);
+        await refused;
+        expect(handlerRuns).toBe(before);
+    });
+
     it("does not hold anything when there is no host to prove the connection", () => {
         resetOperatorProofForTests();
         const ws = new WSControl("ws://127.0.0.1:1", "tab", () => {});
