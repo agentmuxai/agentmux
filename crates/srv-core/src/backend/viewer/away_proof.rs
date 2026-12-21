@@ -73,16 +73,22 @@ pub fn new_nonce() -> Option<[u8; NONCE_LEN]> {
     Some(random.expose())
 }
 
+/// Adds `part` to the bytes being signed after its length (four bytes, big-endian): two different lists of parts never make the same
+/// bytes, whatever the parts hold.
+pub fn push_part(message: &mut Vec<u8>, part: &[u8]) {
+    message.extend_from_slice(&(part.len() as u32).to_be_bytes());
+    message.extend_from_slice(part);
+}
+
 /// The bytes the browser signs: this protocol's name, the nonce, the grant's id, the browser's and the computer's ephemeral public keys
-/// for the session, and the SHA-256 of the agent asked for, each followed by a zero byte, so the proof is for this session, this grant,
-/// these two ends and this agent only.
+/// for the session, and the SHA-256 of the agent asked for, each after its length (`push_part`), so the proof is for this session,
+/// this grant, these two ends and this agent only.
 pub fn proof_message(nonce: &[u8], jti: &str, browser_epk: &[u8], computer_epk: &[u8], agent: &str) -> Vec<u8> {
-    let mut m = Vec::with_capacity(PROOF_CONTEXT.len() + nonce.len() + jti.len() + browser_epk.len() + computer_epk.len() + 32 + 5);
-    for part in [PROOF_CONTEXT, nonce, jti.as_bytes(), browser_epk, computer_epk] {
-        m.extend_from_slice(part);
-        m.push(0);
+    let mut m = Vec::with_capacity(PROOF_CONTEXT.len() + nonce.len() + jti.len() + browser_epk.len() + computer_epk.len() + 32 + 24);
+    let agent_hash = Sha256::digest(agent.as_bytes());
+    for part in [PROOF_CONTEXT, nonce, jti.as_bytes(), browser_epk, computer_epk, agent_hash.as_slice()] {
+        push_part(&mut m, part);
     }
-    m.extend_from_slice(&Sha256::digest(agent.as_bytes()));
     m
 }
 
@@ -137,6 +143,15 @@ pub(crate) mod tests {
         assert!(!device_key_from_jwk(&Browser::new().jwk()).unwrap().verify(&msg, &sig));
         assert!(!key.verify(&msg, &sig[..63]));
         assert!(!key.verify(&msg, &[]));
+    }
+
+    #[test]
+    fn moving_bytes_between_the_parts_changes_the_message() {
+        // With a zero byte between the parts these two would be the same bytes.
+        let (bk, ck) = ([4u8; 65], [5u8; 65]);
+        let a = proof_message(&[1, 0, 2], "3", &bk, &ck, "agent");
+        let b = proof_message(&[1], "2\u{0}3", &bk, &ck, "agent");
+        assert_ne!(a, b);
     }
 
     #[test]

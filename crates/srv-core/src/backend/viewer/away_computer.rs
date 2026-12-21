@@ -9,13 +9,14 @@
 //! itself cannot sign, so it learns nothing the sealed proof carries and cannot show the browser a conversation of its own.
 //!
 //! The signature is ECDSA P-256 with SHA-256 (the 64-byte fixed form WebCrypto verifies), over: the protocol's name for this
-//! signature, the challenge's value, the grant's id, the browser's ephemeral public key and the computer's, each followed by a zero byte.
+//! signature, the challenge's value, the grant's id, the browser's ephemeral public key and the computer's, each after its length (four bytes, big-endian; `away_proof::push_part`).
 //!
 //! The key belongs to the install and stays as long as the install's identity does: it is derived from the install's own signing
 //! seed (HKDF-SHA256 over a label that names this use, retried with a counter on the one in 2^32 chance that a result is not a valid
 //! scalar), so nothing more is stored and a reset of the install's identity is a new computer key, which the browser sees as a
 //! computer it has not paired with.
 
+use super::away_proof::push_part;
 use hkdf::Hkdf;
 use p256::elliptic_curve::sec1::ToSec1Point;
 use p256::SecretKey;
@@ -66,10 +67,9 @@ impl ComputerKey {
 
 /// The bytes the computer signs.
 pub fn challenge_message(value: &[u8], jti: &str, browser_epk: &[u8], computer_epk: &[u8]) -> Vec<u8> {
-    let mut m = Vec::with_capacity(CHALLENGE_CONTEXT.len() + value.len() + jti.len() + browser_epk.len() + computer_epk.len() + 5);
+    let mut m = Vec::with_capacity(CHALLENGE_CONTEXT.len() + value.len() + jti.len() + browser_epk.len() + computer_epk.len() + 20);
     for part in [CHALLENGE_CONTEXT, value, jti.as_bytes(), browser_epk, computer_epk] {
-        m.extend_from_slice(part);
-        m.push(0);
+        push_part(&mut m, part);
     }
     m
 }
@@ -97,6 +97,13 @@ mod tests {
         assert_eq!(a.public()[0], 0x04);
         assert_ne!(a.public(), ComputerKey::from_seed(&fresh_seed()).unwrap().public());
         assert!(ComputerKey::from_seed(&seed[..31]).is_none(), "a seed that is too short makes no key");
+    }
+
+    #[test]
+    fn moving_bytes_between_the_parts_changes_the_message() {
+        // With a zero byte between the parts these two would be the same bytes.
+        let (bk, ck) = ([4u8; 65], [5u8; 65]);
+        assert_ne!(challenge_message(&[1, 0, 2], "3", &bk, &ck), challenge_message(&[1], "2\u{0}3", &bk, &ck));
     }
 
     #[test]
