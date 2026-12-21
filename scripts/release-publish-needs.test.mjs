@@ -95,7 +95,7 @@ describe("release-core.yml: the upgrade rehearsal before publish", () => {
         expect(rehearsal).not.toContain("secrets.");
         expect(needsOf(jobBlock("sign-release"))).not.toContain("upgrade-rehearsal");
         expect(rehearsal).toMatch(/^    runs-on: ubuntu-latest$/m);
-        expect(rehearsal).toMatch(/^    timeout-minutes: 30$/m);
+        expect(rehearsal).toMatch(/^    timeout-minutes: 45$/m);
     });
 
     it("collects the candidate the way publish does and hands the digests of those files to publish", () => {
@@ -129,6 +129,29 @@ describe("release-core.yml: the upgrade rehearsal before publish", () => {
         expect(rehearsal).toContain("UPGRADE_REHEARSAL_SKIP: ${{ vars.UPGRADE_REHEARSAL_SKIP }}");
         expect(source.match(/UPGRADE_REHEARSAL_SKIP/g).length).toBeGreaterThan(0);
         expect(publish).not.toContain("UPGRADE_REHEARSAL_SKIP");
+    });
+});
+
+describe("the Linux rehearsal's case waits fit inside its jobs' time limit", () => {
+    const run = readFileSync(join(ROOT, "scripts/headless-upgrade-harness/run.sh"), "utf8").replace(/\r\n/g, "\n");
+    const body = run.slice(run.search(/^rehearsal\(\) \{/m), run.search(/^case "\$MODE" in/m));
+    const sum = (re) => [...body.matchAll(re)].reduce((n, m) => n + Number(m[1]), 0);
+
+    it("sums, in the worst case, to less than the job limit with room for the checkout and the downloads", () => {
+        // The bounded commands and waits of the three cases, the starts of a clean install (120 s each) and the result waits (60 s each).
+        const waits = sum(/\bupd (\d+)/g) + sum(/\bwait_version "[^"]+" (\d+)/g);
+        const starts = 3 * 120 + 4 * 60;
+        const limit = 45 * 60;
+        expect(waits + starts).toBeLessThanOrEqual(limit - 5 * 60);
+        // Case 3 waits for the helper's grace period (about 5 minutes) and then the rollback, so its limits stay above that.
+        expect(Number(body.match(/upd (\d+) --version "\$to" >"\$T\/hang\.log"/)[1])).toBeGreaterThanOrEqual(480);
+        expect(Number(body.match(/wait_version "\$from" (\d+) && current_is/)[1])).toBeGreaterThanOrEqual(360);
+    });
+
+    it("is run by jobs whose limit is 45 minutes", () => {
+        expect(jobBlock("upgrade-rehearsal")).toMatch(/^    timeout-minutes: 45$/m);
+        const check = readFileSync(join(ROOT, ".github/workflows/headless-upgrade-check.yml"), "utf8").replace(/\r\n/g, "\n");
+        expect(check.slice(check.search(/^  rehearsal:\n/m))).toMatch(/^    timeout-minutes: 45$/m);
     });
 });
 
