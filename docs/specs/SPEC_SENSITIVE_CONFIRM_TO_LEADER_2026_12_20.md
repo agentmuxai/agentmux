@@ -1,6 +1,6 @@
 # Spec: a sensitive message from an unproven sender goes to the receiving agent's leader first
 
-Status: approved. Author: Beeb@narko, 2026-12-20.
+**Status:** active. Approved 2026-12-20. Built in slices of task #50853 (the rule and its record, then the wiring, then the pane, then the agent rules). Author: Beeb@narko, 2026-12-20.
 Part 1 (a drone's messages arrive proven) is a separate fix and its own PR; this spec does not depend on it, and removes only what part 1 leaves.
 
 ## 1. The requirement
