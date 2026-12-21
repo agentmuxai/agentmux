@@ -22,6 +22,11 @@ function row(otype: string, oid: string, extra: Obj): Obj {
     return { otype, oid, version: 1, meta: {}, ...extra };
 }
 
+function leaf(id: string, blockId: string): Obj {
+    // A child of a row is a column, the same way a stored layout tree is.
+    return { id, flexDirection: "column", size: 1, data: { blockId } };
+}
+
 /** The five invented agents of the Pocket Orchard team. Their state feeds Swarm and the Kanban. */
 export const AGENTS = [
     {
@@ -91,11 +96,12 @@ function agentMeta(agent: (typeof AGENTS)[number]): Obj {
 /** The objects a window needs before any view can mount: client, window, workspace, tab, layout, Swarm, Kanban. */
 export function seedObjects(): Map<string, Obj> {
     const layout = row("layout", DEMO.layout, {
+        focusednodeid: "demo-n-welcome",
         rootnode: {
             id: "demo-root",
             flexDirection: "row",
             size: 1,
-            children: [],
+            children: [leaf("demo-n-welcome", "demo-welcome")],
         },
     });
     const objects: Obj[] = [
@@ -115,9 +121,13 @@ export function seedObjects(): Map<string, Obj> {
         row("tab", DEMO.tab, {
             name: "Pocket Orchard",
             layoutstate: DEMO.layout,
-            blockids: [],
+            blockids: ["demo-welcome"],
         }),
         layout,
+        row("block", "demo-welcome", {
+            parentoref: `tab:${DEMO.tab}`,
+            meta: { view: "help", "help:title": "Pocket Orchard demo" },
+        }),
         ...AGENTS.map((agent) => row("block", agent.blockId, { parentoref: `tab:${DEMO.tab}`, meta: agentMeta(agent) })),
     ];
     return new Map(objects.map((obj) => [`${obj.otype}:${obj.oid}`, obj]));
