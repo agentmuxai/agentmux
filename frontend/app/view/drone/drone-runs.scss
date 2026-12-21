@@ -156,6 +156,16 @@
     gap: 6px;
 }
 
+.drone-runs-detail-head strong {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.drone-runs-detail-head .ui-button {
+    max-width: 100%;
+    white-space: normal;
+}
+
 .drone-runs-detail-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));
@@ -217,7 +227,9 @@
 .drone-runs-list-head,
 .drone-runs-row {
     display: grid;
-    grid-template-columns: 8.5rem minmax(0, 1.3fr) minmax(0, 1.2fr) 4rem 7.5rem 3.5rem;
+    // Flexible minimums, not fixed rails: at 200% pane zoom the layout width halves, and fixed
+    // tracks would push Result/Cost (and everything after them) past the pane edge.
+    grid-template-columns: minmax(5.5rem, 8.5rem) minmax(0, 1.3fr) minmax(0, 1.2fr) minmax(3rem, 4rem) minmax(4.5rem, 7.5rem) minmax(2.75rem, 3.5rem);
     gap: 8px;
     align-items: center;
     min-width: 0;
