@@ -34,7 +34,7 @@ import type { DroneCardInfo } from "@/types/rpc/DroneCardInfo";
 import type { PayloadSchemaResp } from "@/types/rpc/PayloadSchemaResp";
 import type { RunEvent } from "@/types/rpc/RunEvent";
 import { getMuxObjectAtom, makeORef } from "@/app/store/mos";
-import { createMemo, createSignal, type Accessor } from "solid-js";
+import { batch, createMemo, createSignal, type Accessor } from "solid-js";
 import { createStore, produce, reconcile, type SetStoreFunction } from "solid-js/store";
 
 import { blockMeta } from "./block-registry";
@@ -197,6 +197,12 @@ export class DroneViewModel {
     layoutModeAtom: Accessor<DroneLayoutMode> = this._layoutMode[0];
     private _derivedPositions = createSignal<Record<string, LayoutPoint> | null>(null);
     derivedPositionsAtom: Accessor<Record<string, LayoutPoint> | null> = this._derivedPositions[0];
+    // Bumped whenever a graph opens and its derived positions are cleared. Two position-less
+    // graphs can share node/edge ids and topology (the same template, or one drone opened
+    // again), so the canvas's layout cache key and fit-once key fold this in to treat a new
+    // opening like a new structure.
+    private _layoutOpening = createSignal(0);
+    layoutOpeningAtom: Accessor<number> = this._layoutOpening[0];
     private layoutRequestSeq = 0;
     // Whether this session's stored positions are not a layout of their own: set when a
     // graph opens in Auto (it stores none), cleared by any bake (which makes the stored
@@ -232,6 +238,7 @@ export class DroneViewModel {
     private clearDerivedPositions(): void {
         this.layoutRequestSeq += 1;
         this._derivedPositions[1](null);
+        this._layoutOpening[1]((n) => n + 1);
     }
 
     /**
@@ -512,14 +519,17 @@ export class DroneViewModel {
         try {
             const wf = await RpcApi.GetDroneCommand(TabRpcClient, { id });
             if (wf) {
-                // Reset the layout state before publishing the graph: setDraft can rerun the
-                // canvas's layout effect synchronously, and that ask must not be invalidated
-                // by a clear landing after it.
-                this.clearDerivedPositions();
-                const openingMode = defaultLayoutMode(wf.graph.nodes);
-                this._openedInAuto = openingMode === "auto";
-                this.setLayoutMode(openingMode);
-                this.setDraft(wf);
+                // Reset the layout state in the same batch as the draft swap: the canvas's
+                // layout effect must see the new opening with the new graph, never request
+                // a layout for the graph being replaced, and never have its new ask
+                // invalidated by a clear landing after it.
+                batch(() => {
+                    this.clearDerivedPositions();
+                    const openingMode = defaultLayoutMode(wf.graph.nodes);
+                    this._openedInAuto = openingMode === "auto";
+                    this.setLayoutMode(openingMode);
+                    this.setDraft(wf);
+                });
                 this._changed[1](null);
                 void this.markBase(wf);
                 this.setSelected(null);
@@ -539,12 +549,14 @@ export class DroneViewModel {
         this.showCanvas();
         this.base = null;
         this._changed[1](null);
-        this.clearDerivedPositions();
-        this._openedInAuto = true;
-        this.setLayoutMode("auto");
-        this.setDraft(BLANK_DRONE());
-        this.setSelected(null);
-        this.setViewport(defaultViewport());
+        batch(() => {
+            this.clearDerivedPositions();
+            this._openedInAuto = true;
+            this.setLayoutMode("auto");
+            this.setDraft(BLANK_DRONE());
+            this.setSelected(null);
+            this.setViewport(defaultViewport());
+        });
         this.setRuns([]);
         this.payloadSchemaAsk++;
         this.setPayloadSchema(null);

@@ -62,6 +62,10 @@ pub trait ServerHooks: Send + Sync {
 
     /// Send `req`, a Jekt v2 receipt made here, as a message. Never waits and never fails the delivery it answers.
     fn send_receipt(&self, req: InjectionRequest);
+
+    /// The relay delivered, or held for its agent, the message `msg` from `source` to `target`: remember it as delivered, so a copy
+    /// that comes over the network later is not delivered again.
+    fn taken_from_relay(&self, source: &str, target: &str, msg: &str);
 }
 
 static HOOKS: OnceLock<&'static dyn ServerHooks> = OnceLock::new();
@@ -125,6 +129,7 @@ impl ServerHooks for NotReady {
         Box::pin(async {})
     }
     fn send_receipt(&self, _: InjectionRequest) {}
+    fn taken_from_relay(&self, _: &str, _: &str, _: &str) {}
 }
 
 /// The agents a delivery test declares out of quota: the plain steps give their messages back to the relay.
@@ -168,6 +173,7 @@ impl ServerHooks for PlainSteps {
         Box::pin(async {})
     }
     fn send_receipt(&self, _: InjectionRequest) {}
+    fn taken_from_relay(&self, _: &str, _: &str, _: &str) {}
 }
 
 #[cfg(test)]
