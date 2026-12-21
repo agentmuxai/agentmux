@@ -41,7 +41,7 @@ use super::StoreError;
 
 /// The shape this build writes, and the newest `db_kanban_schema.version` it opens. Add a
 /// [`Step`] for every change from now on; a released shape already written is never edited.
-pub const KANBAN_SCHEMA_VERSION: i64 = 15;
+pub const KANBAN_SCHEMA_VERSION: i64 = 16;
 
 /// The one-row table holding the shape a file was last brought to.
 const VERSION_TABLE: &str = "
@@ -432,6 +432,26 @@ const STEPS: &[Step] = &[
                  undone_by  TEXT
              );
              CREATE INDEX IF NOT EXISTS idx_factory_changes_board ON db_factory_changes (board_id, at);",
+        )],
+    },
+    // A stage's hold flag and work-in-progress limit (Factory operate). Empty `held_reason` means
+    // the stage is not held. Claims and Tasks start read the flag; they do not rewrite each task.
+    Step {
+        version: 16,
+        release: "0.60.90",
+        actions: &[Action::Sql(
+            "CREATE TABLE IF NOT EXISTS db_factory_stage_ops (
+                 board        TEXT NOT NULL,
+                 stage        TEXT NOT NULL,
+                 held_reason  TEXT NOT NULL DEFAULT '',
+                 wip          INTEGER,
+                 age_limit_s  INTEGER,
+                 enforce      INTEGER NOT NULL DEFAULT 0,
+                 seat         TEXT NOT NULL DEFAULT '',
+                 by_agent     TEXT NOT NULL DEFAULT '',
+                 at           INTEGER NOT NULL DEFAULT 0,
+                 PRIMARY KEY (board, stage)
+             );",
         )],
     },
 ];
