@@ -476,6 +476,60 @@ fn a_signed_copy_after_the_window_is_dropped_in_the_same_process_too() {
     assert_eq!(later.lan_verified, Some(true));
 }
 
+/// The id is the sender's to choose: other words under the id of a message delivered before are another message, delivered as it is (the
+/// lead's record of a message that waits on the person sees two under one id), not dropped as that one. The same words stay a copy.
+#[test]
+fn other_words_under_the_id_of_a_delivered_message_are_another_message() {
+    for tier in ["lan", "wan"] {
+        let with = |words: &str| InjectionRequest { delivery_tier: Some(tier.to_string()), message: words.to_string(), ..lan_signed("sevi", "opaz", "m-1") };
+        let store = store();
+        let mut seen = delivered_then_restart(&store, with("the first words"), 1_000);
+        let later = 1_000 + WINDOW_SECS + 1;
+        assert!(seen.reserve(&mut with("the first words"), later).is_some_and(|c| c.redelivery), "{tier}: the same words are a copy");
+        let other = seen.reserve(&mut with("other words"), later).unwrap();
+        assert!(other.first && !other.redelivery, "{tier}: other words are delivered");
+        // Once delivered, the other words are remembered under the id too, apart from the first.
+        seen.taken_at(&other, later);
+        assert!(seen.reserve(&mut with("other words"), later + WINDOW_SECS + 1).is_some_and(|c| c.redelivery), "{tier}");
+        assert!(seen.reserve(&mut with("the first words"), later + WINDOW_SECS + 1).is_some_and(|c| c.redelivery), "{tier}");
+        // In the same process, with no restart between.
+        let mut same = Seen::default();
+        let claim = same.reserve(&mut with("the first words"), 1_000).unwrap();
+        same.taken_at(&claim, 1_000);
+        let other = same.reserve(&mut with("other words"), later).unwrap();
+        assert!(other.first && !other.redelivery, "{tier}");
+        same.taken_at(&other, later);
+        let after = later + WINDOW_SECS + 1;
+        assert!(same.reserve(&mut with("the first words"), after).is_some_and(|c| c.redelivery), "{tier}");
+        assert!(same.reserve(&mut with("other words"), after).is_some_and(|c| c.redelivery), "{tier}");
+    }
+}
+
+/// A sender's own hold sends a message again with the note that it was sent earlier in front of its words (`peer_hold::late_message`): the
+/// words are the same, so the late resend is a copy of the message delivered, never a second delivery.
+#[test]
+fn a_late_resend_with_the_delay_note_in_front_is_a_copy_of_the_message_delivered() {
+    let with = |words: String| InjectionRequest { delivery_tier: Some("lan".to_string()), message: words, ..lan_signed("sevi", "opaz", "m-1") };
+    let store = store();
+    let mut seen = delivered_then_restart(&store, with("the words as written".to_string()), 1_000);
+    let (sent_ms, now_ms) = (1_000_000, 1_000_000 + 3 * 60 * 60 * 1000);
+    let note = crate::muxbus::delivery_status::notes::delayed_prefix(Some(sent_ms), now_ms);
+    assert!(note.starts_with("(sent "), "{note}");
+    let later = 1_000 + WINDOW_SECS + 1;
+    assert!(seen.reserve(&mut with(format!("{note}the words as written")), later).is_some_and(|c| c.redelivery), "the note is not part of the words");
+    assert!(seen.reserve(&mut with(format!("{note}other words")), later).is_some_and(|c| c.first && !c.redelivery), "other words are still other words");
+}
+
+/// A delivery recorded before the words were kept cannot say what was said: it stays a record of the id alone until it ends.
+#[test]
+fn a_record_made_before_the_words_were_kept_still_drops_a_copy_under_its_id() {
+    let store = store();
+    store.jekt_seen_record("^sevi", "opaz", "m-1", 1_000 + agentmux_common::jekt_windows::DELIVERED_MEMORY_SECS, 1_000).unwrap();
+    let mut seen = after_restart(&store);
+    let mut copy = InjectionRequest { message: "any words".to_string(), ..lan_signed("sevi", "opaz", "m-1") };
+    assert!(seen.reserve(&mut copy, 1_000 + WINDOW_SECS + 1).is_some_and(|c| c.redelivery));
+}
+
 /// A copy nobody could prove, delivered under an id, does not make the real signed message a copy of it.
 #[test]
 fn an_unproven_delivery_never_makes_a_later_signed_message_a_copy() {
