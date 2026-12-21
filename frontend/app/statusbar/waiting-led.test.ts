@@ -3,7 +3,8 @@
 
 import { describe, expect, it } from "vitest";
 import type { WaitingApp, WaitingPane } from "@/app/notification/waiting-for-you";
-import { ledTip, ledWaits, nextWait } from "./waiting-led";
+import type { AttentionItem } from "@/app/notification/attention-list";
+import { ledTip, ledWaits, nextWait, otherWindowWaits } from "./waiting-led";
 
 const pane = (blockId: string, since: number, what = "asks you a question"): WaitingPane => ({ blockId, what, since, kinds: ["own"] });
 const app = (key: string, since: number): WaitingApp => ({ key, kind: "consent", what: "asks for your consent", since });
@@ -63,5 +64,30 @@ describe("the hover", () => {
         const lines = ledTip(ledWaits(many, [], who)).split("\n");
         expect(lines).toHaveLength(1 + 1 + 6 + 1 + 1);
         expect(lines[8]).toBe("and 3 more");
+    });
+});
+
+describe("the waits of other windows", () => {
+    const item = (blockId: string, since: number, local = false): AttentionItem => ({ blockId, name: "Korp", what: "needs you", since, local });
+
+    it("lists a pane only srv's rows report, a floating pane's or another window's, after this window's own", () => {
+        const others = otherWindowWaits([pane("b1", 10)], [item("b1", 10, true), item("bf", 5)], [], who);
+        expect(others.map((o) => o.blockId)).toEqual(["bf"]);
+        const waits = ledWaits([pane("b1", 10)], [], who, others);
+        expect(waits.map((w) => w.key)).toEqual(["pane:bf", "pane:b1"]);
+        expect(waits[0].click).toMatchObject({ to: "pane", item: { blockId: "bf", local: false } });
+    });
+
+    it("lists a wait srv announced for another window, once, named by who owns the pane", () => {
+        const e = { blockId: "b1", kind: "consent", what: "asks for your consent", since: 7 };
+        const others = otherWindowWaits([], [item("b1", 9)], [e, { ...e, since: 8 }], who);
+        expect(others).toHaveLength(1);
+        const fromAnnouncement = otherWindowWaits([], [], [e], who);
+        expect(fromAnnouncement).toMatchObject([{ blockId: "b1", name: "Korp", agentId: "korp", what: "asks for your consent", since: 7, local: false, kinds: ["consent"] }]);
+    });
+
+    it("shows the LED whenever any window's wait exists, and nothing when none does", () => {
+        expect(ledWaits([], [], who, otherWindowWaits([], [], [], who))).toEqual([]);
+        expect(ledWaits([], [], who, [item("bf", 5)])).toHaveLength(1);
     });
 });

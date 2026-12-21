@@ -443,6 +443,7 @@ function startWaiting(blockId: string): void {
         // Pane is currently focused — mark as suspended so the reactive
         // focus-leave effect can restart the tone when focus moves away.
         suspendedByFocus.add(blockId);
+        console.info(`[waiting] tone held window=${windowLabel()} key=${blockId} (the pane or window is in front)`);
         return;
     }
 
@@ -450,6 +451,7 @@ function startWaiting(blockId: string): void {
         (getSettingsKeyAtom("notify:sounds:waiting:volume")() as number | undefined) ?? DEFAULT_WAITING_VOLUME;
     wp.start(vol);
     startWaitingFlash(blockId);
+    console.info(`[waiting] tone start window=${windowLabel()} key=${blockId} volume=${vol}`);
 }
 
 /**
@@ -507,6 +509,7 @@ function stopWaiting(blockId: string): void {
     if (wp) {
         void wp.stop();
         waitingTones.delete(blockId);
+        console.info(`[waiting] tone stop window=${windowLabel()} key=${blockId}`);
     }
 }
 
