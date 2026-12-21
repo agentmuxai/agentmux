@@ -28,7 +28,7 @@ function CheckPanel(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.E
         <div
             class="status-bar-popover-row"
             data-testid="away-check"
-            style={{ "flex-direction": "column", "align-items": "flex-start", "padding-left": "12px" }}
+            style={{ "flex-direction": "column", "align-items": "flex-start", "padding-left": "12px", "padding-top": "4px" }}
         >
             <Show
                 when={props.pairing.check_code}
@@ -40,10 +40,10 @@ function CheckPanel(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.E
                         <span class="status-bar-popover-mono" data-testid="away-check-code" style={{ "font-size": "1.1em", "letter-spacing": "0.08em" }}>
                             {code()}
                         </span>
-                        <span class="status-bar-popover-label" style={{ "font-size": "0.85em" }}>
+                        <span data-testid="away-unconfirmed" style={{ "font-size": "0.85em" }}>
                             {t("statusBar.hostPanel.awayUnconfirmed")}
                         </span>
-                        <span class="status-bar-popover-label" style={{ "font-size": "0.85em" }}>
+                        <span data-testid="away-no-match-help" style={{ "font-size": "0.85em" }}>
                             {t("statusBar.hostPanel.awayNoMatchHelp")}
                         </span>
                         <div style={{ display: "flex", gap: "12px" }}>
