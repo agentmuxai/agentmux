@@ -103,7 +103,9 @@ mod tests {
     fn moving_bytes_between_the_parts_changes_the_message() {
         // With a zero byte between the parts these two would be the same bytes.
         let (bk, ck) = ([4u8; 65], [5u8; 65]);
-        assert_ne!(challenge_message(&[1, 0, 2], "3", &bk, &ck), challenge_message(&[1], "2\u{0}3", &bk, &ck));
+        let (n, m) = (fresh_seed(), "ab");
+        let moved = [n.as_slice(), &[0], m.as_bytes()].concat();
+        assert_ne!(challenge_message(&moved, "3", &bk, &ck), challenge_message(&n, &format!("{m}\u{0}3"), &bk, &ck));
     }
 
     #[test]

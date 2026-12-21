@@ -149,8 +149,10 @@ pub(crate) mod tests {
     fn moving_bytes_between_the_parts_changes_the_message() {
         // With a zero byte between the parts these two would be the same bytes.
         let (bk, ck) = ([4u8; 65], [5u8; 65]);
-        let a = proof_message(&[1, 0, 2], "3", &bk, &ck, "agent");
-        let b = proof_message(&[1], "2\u{0}3", &bk, &ck, "agent");
+        let (n, m) = (new_nonce().unwrap(), "ab");
+        let moved = [n.as_slice(), &[0], m.as_bytes()].concat();
+        let a = proof_message(&moved, "3", &bk, &ck, "agent");
+        let b = proof_message(&n, &format!("{m}\u{0}3"), &bk, &ck, "agent");
         assert_ne!(a, b);
     }
 
