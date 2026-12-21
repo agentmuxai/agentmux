@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import { buildAtlasGraph, type AtlasAgent, type AtlasMachine } from "./atlas-graph";
-import { edgePath, edgePoints, wrappedRoute, type Pt } from "./atlas-edge-path";
+import { edgePath, edgePoints, reverseRoute, wrappedRoute, type Pt } from "./atlas-edge-path";
 import { GAP_X, GAP_Y, layoutAtlas, layoutBySeat, NODE_H, NODE_W, type PaneShape } from "./atlas-layout";
 
 const machine = (key: string): AtlasMachine => ({ key, title: key, badge: "LAN", platform: null, stale: false, seenAtMs: null });
@@ -69,6 +69,32 @@ function along(route: readonly Pt[]): Pt[] {
     }
     return out;
 }
+
+describe("reverseRoute", () => {
+    const upper: Pt = { x: 100, y: 0 };
+    const lower: Pt = { x: 100, y: NODE_H + GAP_Y };
+
+    it("runs from the lower card's right side up the gap right of the column into the upper card's right side", () => {
+        const route = reverseRoute(lower, upper);
+        expect(route[0]).toEqual({ x: lower.x + NODE_W, y: lower.y + NODE_H / 2 });
+        expect(route.at(-1)).toEqual({ x: upper.x + NODE_W, y: upper.y + NODE_H / 2 });
+        const railX = lower.x + NODE_W + GAP_X / 2;
+        expect(route.filter((p) => p.x === railX)).toHaveLength(2);
+        for (const p of along(route)) {
+            for (const n of [upper, lower]) {
+                const inside = p.x > n.x + 1 && p.x < n.x + NODE_W - 1 && p.y > n.y + 1 && p.y < n.y + NODE_H - 1;
+                expect(inside).toBe(false);
+            }
+        }
+    });
+
+    it("is how an upward line is drawn, while a downward one keeps the curve", () => {
+        expect(edgePath(lower, upper)).not.toMatch(/ C/);
+        expect(edgePath(lower, upper)).toContain("Q");
+        expect(edgePath(upper, lower)).toMatch(/^M\S+ C/);
+        expect(edgePoints(lower, upper)).toEqual(reverseRoute(lower, upper));
+    });
+});
 
 describe("the lines of a wrapped fleet", () => {
     const wideLeaders = () => {
