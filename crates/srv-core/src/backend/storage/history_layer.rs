@@ -342,17 +342,33 @@ impl Store {
         Ok(n.max(0) as u64)
     }
 
-    /// Undo a pass: mark every version it wrote as undone at `now_ms`. Returns how many. Nothing is deleted; an entry the pass
-    /// changed shows its earlier version again, and one it created is no longer current. Undoing a pass twice changes nothing.
-    pub fn history_undo_pass(&self, pass_id: &str, now_ms: i64) -> Result<usize, StoreError> {
+    /// Undo a pass of one agent: mark every version it wrote as undone at `now_ms`. Returns how many. Nothing is deleted;
+    /// an entry the pass changed shows its earlier version again, and one it created is no longer current. Undoing a pass
+    /// twice changes nothing. `agent_id` is part of the condition, so a pass id of another agent can't be undone here.
+    pub fn history_undo_pass(&self, agent_id: &str, pass_id: &str, now_ms: i64) -> Result<usize, StoreError> {
         if pass_id.is_empty() {
             return Ok(0);
         }
         let conn = self.conn.lock().unwrap();
         Ok(conn.execute(
-            "UPDATE db_history_entries SET undone_at_ms = ?2 WHERE pass_id = ?1 AND undone_at_ms IS NULL",
-            params![pass_id, now_ms],
+            "UPDATE db_history_entries SET undone_at_ms = ?3 WHERE pass_id = ?1 AND agent_id = ?2 AND undone_at_ms IS NULL",
+            params![pass_id, agent_id, now_ms],
         )?)
+    }
+
+    /// The passes of an agent whose versions are all marked undone: the pass-level undo state for the History view.
+    pub fn history_undone_passes(&self, agent_id: &str) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT pass_id FROM db_history_entries
+             WHERE agent_id = ?1 AND pass_id <> ''
+             GROUP BY pass_id
+             HAVING MIN(undone_at_ms IS NOT NULL) = 1",
+        )?;
+        let rows = stmt
+            .query_map(params![agent_id], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 }
 

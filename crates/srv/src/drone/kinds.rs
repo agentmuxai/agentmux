@@ -210,9 +210,10 @@ const APP_QUERY: &[Param] = &[
     p("query", Ty::Text, "Query", "What to read of AgentMux's own state.")
         .req()
         .default(r#""muxbus""#)
-        .choices(&["muxbus", "agents", "agent", "tasks", "lan_peers", "jobs", "memory", "presence"])
+        .choices(&["muxbus", "agents", "agents_selected", "agent", "tasks", "lan_peers", "jobs", "memory", "presence"])
         .trimmed(),
     p("agent", Ty::Text, "Agent", "For query agent: the agent's id. Fixed in the graph.").default(r#""""#).fixed(),
+    p("selector", Ty::Object, "Selector", "For query agents_selected: { include: [clause], exclude: [clause] }. A clause holds all of: all, ids, provider, model (a leading ! excludes), seat, runtime (native or container), host, privacy, state (running or stopped). Include clauses are united, exclude clauses subtracted. Fixed in the graph.").fixed(),
     p("entry", Ty::Text, "Memory entry", "For query memory: the Global Memory entry. Fixed in the graph.").fixed(),
     p("repo", Ty::Text, "Repository", "For query presence: owner/repo to look at."),
     p("path", Ty::Text, "Path", "For query presence: a file or folder."),
@@ -230,6 +231,7 @@ const SPAWN: &[Param] = &[
     p("brief", Ty::Text, "Brief", "What the worker is asked to do. Every {{reference}} is put in as quoted data.").req().default(r#""""#),
     p("model", Ty::Text, "Model", "The model to use; the leader's own when empty. Fixed in the graph.").default(r#""""#).fixed(),
     p("account", Ty::Text, "Account", "The account to run under; the leader's own when empty. Fixed in the graph.").default(r#""""#).fixed(),
+    p("keep_worker", Ty::Any, "Keep worker", "Keep the worker running after the run ends (an old spawn job's keep_worker).").default("false"),
 ];
 const API: &[Param] = &[
     p("url", Ty::Text, "URL", "The address, https. {{references}} are filled in. Text from outside may not choose the scheme or host of a call that carries a credential or changes something.").req().default(r#""""#),

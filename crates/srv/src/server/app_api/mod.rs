@@ -32,6 +32,7 @@ pub(crate) mod agent_lifecycle;
 pub(crate) mod agent_mute_quiet;
 pub(crate) mod agent_supervisor;
 pub(crate) mod agent_watch;
+pub(crate) mod agents_selection;
 #[cfg(test)]
 mod agent_attach_tests;
 #[cfg(test)]

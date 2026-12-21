@@ -8107,6 +8107,7 @@
     "memory.history.pass.failed": "{{count}} failed",
     "memory.history.pass.held": "{{count}} waiting",
     "memory.history.pass.undo": "Undo this pass",
+    "memory.history.pass.undone": "Undone",
     "memory.history.pass.undoTitle": "Undo this pass?",
     "memory.history.pass.undoConfirm": "Undo pass",
     "memory.history.pass.undoCancel": "Keep it",

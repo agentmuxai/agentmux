@@ -74,13 +74,19 @@ fn undoing_a_pass_brings_back_the_earlier_version_and_removes_what_it_created() 
     s.history_entry_put(&entry("a", "e1", "t1", "kept wording", "p1", 10)).unwrap();
     s.history_entry_put(&entry("a", "e1", "t1", "rewritten wording", "p2", 20)).unwrap();
     s.history_entry_put(&entry("a", "e3", "t1", "made by the second pass", "p2", 21)).unwrap();
-    assert_eq!(s.history_undo_pass("p2", 99).unwrap(), 2);
+    // The same pass id under another agent is a different pass: undoing one must not touch the other.
+    s.history_entry_put(&entry("b", "e9", "t1", "the other agent's", "p2", 22)).unwrap();
+    assert!(s.history_undone_passes("a").unwrap().is_empty(), "nothing is undone yet");
+    assert_eq!(s.history_undo_pass("a", "p2", 99).unwrap(), 2);
+    assert_eq!(s.history_undone_passes("a").unwrap(), vec!["p2".to_string()], "the pass stays undone for a reload");
+    assert_eq!(s.history_undone_passes("b").unwrap(), Vec::<String>::new(), "another agent's pass is not affected");
     assert_eq!(texts(&s.history_entries("a", None).unwrap()), ["kept wording"]);
+    assert_eq!(texts(&s.history_entries("b", None).unwrap()), ["the other agent's"]);
     // Nothing is deleted: every version is still there, with when it was undone.
     let versions = s.history_entry_versions("a", "e1").unwrap();
     assert_eq!(versions.iter().map(|v| v.undone_at_ms).collect::<Vec<_>>(), [None, Some(99)]);
     // A second undo changes nothing, and a later pass takes the next number, never the undone one's.
-    assert_eq!(s.history_undo_pass("p2", 100).unwrap(), 0);
+    assert_eq!(s.history_undo_pass("a", "p2", 100).unwrap(), 0);
     assert_eq!(s.history_entry_put(&entry("a", "e1", "t1", "third wording", "p3", 30)).unwrap(), 3);
     assert_eq!(texts(&s.history_entries("a", None).unwrap()), ["third wording"]);
 }
@@ -90,8 +96,8 @@ fn an_unnamed_pass_undoes_nothing_and_an_unknown_one_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let s = store_at(&dir);
     s.history_entry_put(&entry("a", "e1", "t1", "an entry", "", 10)).unwrap();
-    assert_eq!(s.history_undo_pass("", 5).unwrap(), 0);
-    assert_eq!(s.history_undo_pass("nope", 5).unwrap(), 0);
+    assert_eq!(s.history_undo_pass("a", "", 5).unwrap(), 0);
+    assert_eq!(s.history_undo_pass("a", "nope", 5).unwrap(), 0);
     assert_eq!(texts(&s.history_entries("a", None).unwrap()), ["an entry"]);
 }
 

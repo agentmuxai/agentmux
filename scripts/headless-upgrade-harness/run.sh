@@ -15,9 +15,18 @@
 #                                 changed file is refused, and a candidate whose server never answers is rolled back. It needs
 #                                 REHEARSAL_TAMPER_FLAG: the file whose existence makes that server change the candidate's package.
 #
-# Needs Linux x64, curl, tar and (for `built`) node. Everything runs in a temporary HOME; nothing outside it is touched. It prints
+# Needs Linux x64 or macOS arm64 (the rehearsal only; the other modes Linux x64), curl, tar and (for `built`) node. Everything runs in a temporary HOME; nothing outside it is touched. It prints
 # `PASS`/`FAIL` lines and exits 1 when a case fails. `HARNESS_PORT` (default 7391) is the server's web port.
 set -uo pipefail
+
+# macOS has no `timeout`: a perl alarm stands in for it (the alarm outlives the exec).
+if ! command -v timeout >/dev/null 2>&1; then
+    timeout() { local limit="$1"; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$limit" "$@"; }
+fi
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) PLATFORM="macos-arm64" ;;
+    *) PLATFORM="linux-x64" ;;
+esac
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -33,9 +42,19 @@ B="$HOME/.agentmux/headless"
 H=(--channel ci --home "$T/data")
 SERVE_PID=""
 
+# The program the rollback case stages in place of the candidate's server: it never answers. Its sleep has a length no other process
+# uses, so the cleanup can find it by its command line.
+HANG_SECONDS=100017
+
 cleanup() {
     "$B/current/bin/agentmux" "${H[@]}" stop --force >/dev/null 2>&1 || true
     [ -z "$SERVE_PID" ] || kill "$SERVE_PID" 2>/dev/null || true
+    # What is still running from this run (a server the helper started, the stand-in that never answers) would hold the job's output
+    # open and keep the step from ending: list it, then stop it.
+    local left; left="$(ps -axo pid,command 2>/dev/null | grep -F -e "$T/" -e "sleep $HANG_SECONDS" | grep -v grep || true)"
+    if [ -n "$left" ]; then echo "left running at the end, stopped now:"; echo "$left" | cut -c1-200; fi
+    pkill -f "$T/" 2>/dev/null || true
+    pkill -f "sleep $HANG_SECONDS" 2>/dev/null || true
     rm -rf "$T"
 }
 trap cleanup EXIT
@@ -191,7 +210,7 @@ built() {
 # about 6 minutes, 5 of them case 3, whose wait is longer than the helper's grace period (about 5 minutes) before it rolls back.
 rehearsal() { # from to from-package release-folder
     local from="$1" to="$2" prev="$3" rel="$4"
-    local pkg="agentmux-headless-$to-linux-x64.tar.gz"
+    local pkg="agentmux-headless-$to-$PLATFORM.tar.gz"
     echo "== rehearsal: $from -> $to"
     [ -f "$prev" ] && [ -f "$rel/$pkg" ] && [ -n "${REHEARSAL_TAMPER_FLAG:-}" ] || { fail "the rehearsal needs the previous package, $rel/$pkg and REHEARSAL_TAMPER_FLAG"; return; }
 
@@ -241,7 +260,7 @@ rehearsal() { # from to from-package release-folder
     if clean_install; then
         rm -rf "$T/hang" && mkdir -p "$T/hang" && tar -xzf "$rel/$pkg" -C "$T/hang" || { fail "unpack the candidate's package"; return; }
         mv "$T/hang"/agentmux-headless-* "$B/$to" || { fail "stage the candidate"; return; }
-        printf '#!/bin/sh\nexec /bin/sleep 100000\n' >"$B/$to/bin/agentmux-srv" && chmod +x "$B/$to/bin/agentmux-srv"
+        printf '#!/bin/sh\nexec /bin/sleep %s\n' "$HANG_SECONDS" >"$B/$to/bin/agentmux-srv" && chmod +x "$B/$to/bin/agentmux-srv"
         upd 600 --version "$to" >"$T/hang.log" 2>&1
         cat "$T/hang.log"
         wait_version "$from" 420 && current_is "$from" && wait_result rolled_back && pass "a candidate whose server never answers is rolled back to $from" || { fail "no rollback to $from"; cat "$B/upgrade/helper.log" 2>/dev/null; }

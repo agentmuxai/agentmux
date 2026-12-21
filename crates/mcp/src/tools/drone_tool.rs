@@ -54,7 +54,7 @@ async fn remote_fire(arguments: &Value, cx: &ToolCtx<'_>, host: &str) -> Result<
 /// What srv is sent: the caller, and the arguments the actions take.
 fn body_of(self_id: &str, arguments: &Value) -> Value {
     let mut body = json!({ "agent_id": self_id });
-    for key in ["drone_id", "input", "limit", "status", "run_id", "kind", "graph", "trigger_fields", "version", "template", "owned", "name", "description", "expected_revision", "params", "reason", "key", "node", "payload", "output", "from_step", "do_it_for_real"] {
+    for key in ["drone_id", "input", "limit", "status", "run_id", "kind", "graph", "triggers", "trigger_fields", "version", "template", "owned", "name", "description", "expected_revision", "params", "reason", "key", "node", "payload", "output", "from_step", "do_it_for_real"] {
         if let Some(v) = arguments.get(key).filter(|v| !v.is_null()) {
             body[key] = v.clone();
         }

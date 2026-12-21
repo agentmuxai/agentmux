@@ -426,6 +426,7 @@ fn brief(d: &DroneDefinition) -> Value {
         "description": d.description,
         "nodes": d.graph.nodes.len(),
         "fireable": why.is_none(),
+        "triggers": serde_json::to_value(d.triggers()).unwrap_or(Value::Array(vec![])),
     });
     if let Some(why) = why {
         v["why_not"] = json!(why);
