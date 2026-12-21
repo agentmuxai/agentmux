@@ -78,9 +78,11 @@ export function useJektsAwaitingYou(opts: UseJektsAwaitingYouOptions): void {
 
     createEffect(() => {
         const list = waiting();
+        // Tracked: a collision srv names after the card is up changes the card, though the list of messages does not.
+        const collided = collidedIn(blockId);
         untrack(() => {
             const last = list[list.length - 1];
-            const collision = last ? collidedIn(blockId).get(dismissalKey(last)) : undefined;
+            const collision = last ? collided.get(dismissalKey(last)) : undefined;
             const key = list.map(dismissalKey).join("\0") + (collision ? `\0${collision.first}@${collision.at}` : "");
             const card = cards.get(blockId);
             if (card?.key === key) return;

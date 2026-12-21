@@ -150,6 +150,21 @@ describe("useJektsAwaitingYou", () => {
         dispose();
     });
 
+    it("adds the warning to a card that is already up when srv names the collision after it", () => {
+        sync.mockReset();
+        sync.mockResolvedValue({ panes: [] });
+        const first = jekt({ timestamp: 1_000, msgId: "dup-2" });
+        const dispose = mount("p15", () => [first]);
+        noteJektWait({ block_id: "p15", led: [], waiting: 0, lead: "", raised: ["dup-2"], collided: [] });
+        render(() => <PaneRequestDock blockId="p15" />);
+        expect(screen.queryByText(/Two different messages arrived/)).toBeNull();
+        // Nothing was dismissed and the list of messages is the same: only the view changed.
+        noteJektWait({ block_id: "p15", led: [], waiting: 0, lead: "", raised: ["dup-2"], collided: [{ msg_id: "dup-2", first: "waiting", at: 100 }] });
+        expect(paneRequests.of("p15").filter((r) => r.source === "jekt-needs-you")).toHaveLength(1);
+        expect(screen.getByText(/Your leader had not answered the first one/)).toBeTruthy();
+        dispose();
+    });
+
     it("tells srv nothing when the person dismisses a message that was not passed to them", () => {
         sync.mockReset();
         const dispose = mount("p13", () => [jekt()]);
