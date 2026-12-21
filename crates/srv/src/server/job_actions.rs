@@ -199,11 +199,12 @@ pub(crate) fn file_task_as(
     target: (String, String),
     first_line: &str,
 ) -> Result<(String, i64), crate::backend::storage::StoreError> {
-    file_task_by(store, filed_by, "", kind, title, payload, target, first_line)
+    file_task_by(store, filed_by, "", kind, title, payload, target, first_line, "")
 }
 
 /// [`file_task_as`], with the task's `created_by_uid` set to `filed_by_uid`: a tag the code that filed it can find it
-/// by later (a drone's Task block, to add a note only to a task that drone filed). Nothing authorises on it.
+/// by later (a drone's Task block, to add a note only to a task that drone filed). Nothing authorises on it. `board_id` is the board
+/// it is filed on; empty is the default board.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn file_task_by(
     store: &Store,
@@ -214,6 +215,7 @@ pub(crate) fn file_task_by(
     payload: &str,
     (target, target_uid): (String, String),
     first_line: &str,
+    board_id: &str,
 ) -> Result<(String, i64), crate::backend::storage::StoreError> {
     let now = now_ms();
     let item = WorkItem {
@@ -246,6 +248,7 @@ pub(crate) fn file_task_by(
         requested_by: filed_by.to_string(),
         requested_by_kind: requested::OTHER.to_string(),
         filed_by: filed_by.to_string(),
+        board: board_id.to_string(),
         ..Default::default()
     };
     let num = store.work_card_create(&item.id, &card, now)?;
