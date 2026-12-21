@@ -12,13 +12,36 @@ use crate::backend::memory::dream_runners::{Credential, RunnerConfig};
 /// Why a harness runner's call is only recorded in this build.
 pub(super) const NOT_WALKED: &str = "this build calls the Claude CLI on the agent's own account; any other harness or credential comes in a later build";
 
-/// The dreamed agent's own account, as the pass resolved it before the walk began.
-#[derive(Clone, Debug, Default)]
+/// The dreamed agent's own account, as the pass resolved it before the walk began. There is no `Default`: a walk that was never
+/// told the account holds [`OwnAccount::unset`], which is unusable, so it can never fall onto the machine's default sign-in.
+#[derive(Clone, Debug)]
 pub(crate) struct OwnAccount {
-    /// The account's config folder; `None` is the machine's default sign-in.
-    pub dir: Option<String>,
+    /// The account's config folder; `None` is the machine's default sign-in, which only [`OwnAccount::default_sign_in`] says.
+    dir: Option<String>,
     /// Why the agent's account cannot be used: the pass never runs on another one.
-    pub unusable: Option<String>,
+    unusable: Option<String>,
+}
+
+impl OwnAccount {
+    /// The config folder of the agent's own account.
+    pub(crate) fn folder(dir: String) -> Self {
+        Self { dir: Some(dir), unusable: None }
+    }
+
+    /// The agent has no account recorded: its own sign-in is the machine's default one.
+    pub(crate) fn default_sign_in() -> Self {
+        Self { dir: None, unusable: None }
+    }
+
+    /// The agent's account cannot be resolved: no call runs on another one.
+    pub(crate) fn unresolved(why: String) -> Self {
+        Self { dir: None, unusable: Some(why) }
+    }
+
+    /// The pass was never told the agent's account.
+    pub(crate) fn unset() -> Self {
+        Self::unresolved("the pass was not given the agent's account".to_string())
+    }
 }
 
 /// Why `cfg` is not called now, or `None` when it is.
@@ -66,13 +89,13 @@ mod tests {
 
     #[test]
     fn claude_on_the_agents_own_account_is_called() {
-        assert_eq!(refusal(&cfg("claude", Credential::Own), &OwnAccount::default()), None);
-        assert_eq!(refusal(&cfg("claude", Credential::Own), &OwnAccount { dir: Some("/acct".into()), unusable: None }), None);
+        assert_eq!(refusal(&cfg("claude", Credential::Own), &OwnAccount::default_sign_in()), None);
+        assert_eq!(refusal(&cfg("claude", Credential::Own), &OwnAccount::folder("/acct".into())), None);
     }
 
     #[test]
     fn any_other_harness_or_credential_is_skipped_not_run_somewhere_else() {
-        let own = OwnAccount::default();
+        let own = OwnAccount::default_sign_in();
         assert_eq!(refusal(&cfg("muse", Credential::Own), &own).as_deref(), Some(NOT_WALKED));
         assert_eq!(refusal(&cfg("claude", Credential::Account { id: "a1".into() }), &own).as_deref(), Some(NOT_WALKED));
         assert_eq!(refusal(&cfg("claude", Credential::Vault { label: None }), &own).as_deref(), Some(NOT_WALKED));
@@ -80,13 +103,20 @@ mod tests {
 
     #[test]
     fn an_account_that_cannot_be_resolved_is_never_replaced_by_the_default() {
-        let own = OwnAccount { dir: None, unusable: Some("the agent's account could not be resolved".into()) };
+        let own = OwnAccount::unresolved("the agent's account could not be resolved".into());
         assert_eq!(refusal(&cfg("claude", Credential::Own), &own).as_deref(), Some("the agent's account could not be resolved"));
+    }
+
+    #[test]
+    fn a_walk_never_told_the_account_skips_a_harness_proposer_instead_of_using_the_default() {
+        let own = OwnAccount::unset();
+        assert!(refusal(&cfg("claude", Credential::Own), &own).is_some());
+        assert!(refusal(&cfg("claude", Credential::Own), &OwnAccount::default_sign_in()).is_none());
     }
 
     #[tokio::test]
     async fn a_refused_call_is_a_skip_with_the_reason() {
-        let failed = call(&cfg("muse", Credential::Own), &OwnAccount::default(), "prompt").await.unwrap_err();
+        let failed = call(&cfg("muse", Credential::Own), &OwnAccount::default_sign_in(), "prompt").await.unwrap_err();
         assert!(failed.skip, "a skip moves the walk on to the next runner");
         assert_eq!(failed.reason, NOT_WALKED);
         assert!(failed.spent.is_none());

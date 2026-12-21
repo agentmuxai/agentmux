@@ -148,7 +148,7 @@ pub(crate) fn context(state: &AppState, settings: &Settings, dream: &Dream, extr
         held: Mutex::new(Vec::new()),
         assistant: tokio::sync::Mutex::new(HashMap::new()),
         state: Some(state.clone()),
-        own: Default::default(),
+        own: super::dream_harness_call::OwnAccount::unset(),
         extra: extra.clone(),
         dream_id: dream.id.clone(),
         agent_id: dream.agent_id.clone(),

@@ -446,9 +446,9 @@ fn read_scope_sessions(state: &AppState, dream: &Dream) -> ScopedSessions {
 fn split_account(account: DreamAccount, via: Via) -> (Option<String>, Option<String>, super::dream_harness_call::OwnAccount) {
     use super::dream_harness_call::OwnAccount;
     match account {
-        DreamAccount::Dir(dir) => (Some(dir.clone()), None, OwnAccount { dir: Some(dir), unusable: None }),
-        DreamAccount::Default => (None, None, OwnAccount::default()),
-        DreamAccount::Unresolved(why) => (None, (via == Via::Cli).then(|| why.clone()), OwnAccount { dir: None, unusable: Some(why) }),
+        DreamAccount::Dir(dir) => (Some(dir.clone()), None, OwnAccount::folder(dir)),
+        DreamAccount::Default => (None, None, OwnAccount::default_sign_in()),
+        DreamAccount::Unresolved(why) => (None, (via == Via::Cli).then(|| why.clone()), OwnAccount::unresolved(why)),
     }
 }
 
