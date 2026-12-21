@@ -15,7 +15,7 @@ import { DroneRunsSection } from "./drone-runs-section";
 import { MoreFields } from "./drone-more-fields";
 import { AgentPicker } from "./drone-agent-picker";
 import { nodeLabel, nodeSummary, readAgentRef, truncate, type AgentRefShape } from "./drone-node-summary";
-import { EDITOR_W, editorOverlayStyle } from "./drone-node-editor-placement";
+import { EDITOR_W, editorDocksAtBottom, editorOverlayStyle } from "./drone-node-editor-placement";
 import { clampZoom, fitView, setupAutoLayoutEffects } from "./drone-auto-layout-effects";
 
 export { nodeSummary };
@@ -559,7 +559,7 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
         if (selectedId && edges.bottom) {
             const node = m.draftAtom().graph.nodes.find((n) => n.id === selectedId);
             const zoom = m.viewportAtom().zoom;
-            if (node && zoom > 0 && size.w / zoom < TILE_W + 12 + EDITOR_W) edges.bottom = false;
+            if (node && editorDocksAtBottom(size.w, zoom, TILE_W, EDITOR_W)) edges.bottom = false;
         }
         return edges;
     };

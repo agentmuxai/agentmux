@@ -37,7 +37,7 @@ describe("drone-fit", () => {
         const canvas = { w: 161, h: 128 };
         // Fitted at the minimum zoom a tall one-column drawing still runs past the bottom.
         expect(boxBeyondEdges(box, { x: 0, y: 0, zoom: 0.2 }, canvas)).toEqual({ top: false, bottom: true });
-        // Panned down: the top goes past instead.
+        // Panned down a little: still past the bottom, top now inside.
         expect(boxBeyondEdges(box, { x: 0, y: 20, zoom: 0.2 }, canvas)).toEqual({ top: false, bottom: true });
         expect(boxBeyondEdges(box, { x: 0, y: -300, zoom: 0.2 }, canvas)).toEqual({ top: true, bottom: false });
         // Fitted whole: neither.
