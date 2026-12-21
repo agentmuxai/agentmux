@@ -1064,7 +1064,7 @@ pub(crate) fn patch_job(state: &AppState, caller: Option<&Caller>, id: &str, bod
     if let Err(why) = patched_action_stays_on_drone(&job, &edited) {
         return bad_request(why);
     }
-    if let Some(refused) = sync_patched_drone_row(state, store, id, &job, &edited) {
+    if let Some(refused) = sync_patched_drone_row(state, store.as_ref(), id, &job, &edited) {
         return refused;
     }
     match store.cron_update_definition(&edited) {
