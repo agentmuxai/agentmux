@@ -397,8 +397,8 @@ async fn the_super_seat_moves_only_from_its_holder_and_a_vacant_one_is_set_only_
     assert_eq!(seat_of(&state, &ldr).unwrap().role, "leader");
 }
 
-#[test]
-fn an_agent_on_another_machine_changes_a_seat_only_as_its_lead_or_with_a_leader_or_super_role_there() {
+#[tokio::test]
+async fn an_agent_on_another_machine_changes_a_seat_only_as_its_lead_or_with_a_leader_or_super_role_there() {
     use crate::backend::agent_seat::{may_change_seat, SeatCaller};
     let (state, _dir) = seated_state();
     let (target, led) = (agent(&state, "host", false), agent(&state, "host", false));
