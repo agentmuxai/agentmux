@@ -14,6 +14,7 @@ import {
     factoryFlowEdges,
     factoryFlowItems,
     factoryModel,
+    factoryWrapWidth,
     type FactoryGate,
     type FactoryNode,
 } from "./factory-graph";
@@ -182,6 +183,18 @@ describe("factoryModel", () => {
         const narrow = factoryFallbackLayout(items, FACTORY_TILE.width);
         expect(narrow.positions["node:b"]).toEqual({ x: 12, y: 12 + 2 * (FACTORY_TILE.height + 24) });
         expect(factoryFallbackLayout([], 800)).toEqual({ positions: {}, width: 0, height: 0 });
+    });
+
+    it("asks the engine for a wrap width whose drawing (gutter bends included) fits the container", () => {
+        // The drawn stage spans cols * 224 + 80 (measured); the container gives up
+        // 16 px of canvas padding. 750 px therefore asks for two columns (three
+        // would need 752 px of stage in 734 px of canvas and side-scroll), and
+        // three columns start exactly where they fit.
+        expect(factoryWrapWidth(750)).toBe(424);
+        expect(factoryWrapWidth(767)).toBe(424);
+        expect(factoryWrapWidth(768)).toBe(648);
+        expect(factoryWrapWidth(1000)).toBe(872);
+        expect(factoryWrapWidth(168)).toBe(200);
     });
 
     it("moves a gate to the next drawn node when its stage is not on the board", () => {

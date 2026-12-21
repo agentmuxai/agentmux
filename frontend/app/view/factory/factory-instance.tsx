@@ -30,7 +30,7 @@ import type { KanbanBoardInfo, KanbanGateMark, KanbanGateMarkEffect, KanbanStage
 
 import { polylinePathD } from "../drone/drone-canvas-helpers";
 import { pointsBox } from "../drone/drone-fit";
-import { columnsFor, type LayoutGraphInput, type LayoutGraphResult, type LayoutPoint } from "../drone/drone-layout";
+import type { LayoutGraphInput, LayoutGraphResult, LayoutPoint } from "../drone/drone-layout";
 import { layoutGraphInWorker } from "../drone/drone-layout-runner";
 import {
     DEFAULT_FACTORY_GRAPH,
@@ -39,6 +39,7 @@ import {
     factoryFlowEdges,
     factoryFlowItems,
     factoryModel,
+    factoryWrapWidth,
     type FactoryFlowItem,
     type FactoryGate,
     type FactoryNode,
@@ -213,10 +214,11 @@ function useFactoryGraphLayout(
         const seq = items();
         const w = width();
         if (seq.length === 0 || w <= 0) return;
-        const key = `${columnsFor(w, FACTORY_TILE.width)}|${seq.map((i) => i.key).join(",")}`;
+        const wrapWidth = factoryWrapWidth(w);
+        const key = `${wrapWidth}|${seq.map((i) => i.key).join(",")}`;
         if (key === lastKey) return;
         lastKey = key;
-        void layoutGraphInWorker({ nodes: seq.map((i) => ({ id: i.key })), edges: edges(), tile: FACTORY_TILE, wrapWidth: w }, scope()).then((res) => {
+        void layoutGraphInWorker({ nodes: seq.map((i) => ({ id: i.key })), edges: edges(), tile: FACTORY_TILE, wrapWidth }, scope()).then((res) => {
             if (res) setLaid(res);
         });
     });
@@ -226,7 +228,7 @@ function useFactoryGraphLayout(
         const base =
             res && seq.every((i) => res.positions[i.key])
                 ? { positions: res.positions, width: res.width, height: res.height, bends: res.bends }
-                : { ...factoryFallbackLayout(seq, width()), bends: null };
+                : { ...factoryFallbackLayout(seq, factoryWrapWidth(width())), bends: null };
         const box = base.bends ? pointsBox(Object.values(base.bends).flat()) : null;
         const offX = box ? Math.max(0, -box.minX) : 0;
         const offY = box ? Math.max(0, -box.minY) : 0;

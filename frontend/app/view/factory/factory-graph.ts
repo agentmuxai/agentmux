@@ -5,7 +5,7 @@
 // stage graph as data, laid over one board's own stage set and live counts. A board stage that takes
 // several sources is one node summing them; a source no stage takes draws no node. Pure, with its tests.
 
-import { columnsFor, ENGINE_PAD, type LayoutGraphInput, type LayoutPoint } from "../drone/drone-layout";
+import { columnsFor, ENGINE_PAD, wrapWidthForColumns, type LayoutGraphInput, type LayoutPoint } from "../drone/drone-layout";
 import type { KanbanStage } from "../kanban/kanban-stages";
 import type { KanbanFactoryGraph, KanbanGateMark, KanbanStageCounts } from "../kanban/kanban-types";
 
@@ -189,6 +189,22 @@ export function factoryFlowItems(chain: readonly FactoryNode[], gates: readonly 
 /** The flow's edges: each tile to the next, which is the chain's own order with gates riding along it. */
 export function factoryFlowEdges(items: readonly FactoryFlowItem[]): LayoutGraphInput["edges"] {
     return items.slice(1).map((item, i) => ({ id: `${items[i].key}>${item.key}`, source: items[i].key, target: item.key }));
+}
+
+/**
+ * The wrap width to ask the engine for at a given container width. The drawn
+ * stage is wider than its tiles: measured against the engine, the drawing
+ * including the row-turn gutter bends (which run 58 px past the last tile's
+ * right edge and 46 px left of the first tile's margin) spans
+ * cols * (tile + gap) + 80 — so the column count is chosen for the container
+ * minus the canvas padding (8 px a side) and that 80 px, not for the tiles
+ * alone. Asking at the plain container width chose one column too many in a
+ * band of widths (750 px asked for three columns needing 752 px), which left
+ * the graph side-scrolling where a wrap would have fitted.
+ */
+export function factoryWrapWidth(containerWidth: number): number {
+    const cols = Math.max(1, Math.floor((containerWidth - 16 - 80) / (FACTORY_TILE.width + 48)));
+    return wrapWidthForColumns(cols, FACTORY_TILE.width);
 }
 
 /**
