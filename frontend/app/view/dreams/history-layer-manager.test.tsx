@@ -46,6 +46,12 @@ function reply(over: Record<string, unknown> = {}) {
     };
 }
 
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((r) => (resolve = r));
+    return { promise, resolve };
+}
+
 beforeEach(() => {
     rpc.HistoryLayerCommand.mockReset().mockResolvedValue(reply());
     rpc.HistoryUndoPassCommand.mockReset().mockResolvedValue({ undone: 2 });
@@ -124,6 +130,48 @@ describe("Memory → History", () => {
         expect(await screen.findByText(/Could not undo the pass: history is locked/)).toBeTruthy();
         expect(document.querySelector(".ui-confirm-panel")).not.toBeNull();
         expect(rpc.HistoryLayerCommand).toHaveBeenCalledTimes(1);
+    });
+
+
+    it("marks a pass the server already undid instead of offering undo again", async () => {
+        rpc.HistoryLayerCommand.mockResolvedValue(
+            reply({
+                passes: [
+                    {
+                        pass_id: "p1",
+                        at_ms: 1_700_000_000_002,
+                        chunks: 3,
+                        done: 2,
+                        failed: 0,
+                        held: 0,
+                        entries: 2,
+                        dropped: 0,
+                        input_tokens: 1,
+                        output_tokens: 1,
+                        sessions: [],
+                        undone: true,
+                    },
+                ],
+            })
+        );
+        render(() => <HistoryLayerManager />);
+        await screen.findByText("Undone");
+        expect(screen.queryByText("Undo this pass")).toBeNull();
+    });
+
+    it("does not reload the old agent's history after a new agent is picked", async () => {
+        const undo = deferred<{ undone: number }>();
+        rpc.HistoryUndoPassCommand.mockReturnValue(undo.promise);
+        render(() => <HistoryLayerManager />);
+        fireEvent.click(await screen.findByText("Undo this pass"));
+        fireEvent.click(screen.getByText("Undo pass"));
+        await waitFor(() => expect(rpc.HistoryUndoPassCommand).toHaveBeenCalledWith({}, { agent_id: "b", pass_id: "p1" }));
+        fireEvent.change(document.querySelector("select")!, { target: { value: "a" } });
+        await waitFor(() => expect(rpc.HistoryLayerCommand).toHaveBeenLastCalledWith({}, { agent_id: "a" }));
+        undo.resolve({ undone: 2 });
+        await waitFor(() => expect(document.querySelector(".ui-confirm-panel")).toBeNull());
+        expect(rpc.HistoryLayerCommand).toHaveBeenCalledTimes(2);
+        expect(rpc.HistoryLayerCommand).toHaveBeenLastCalledWith({}, { agent_id: "a" });
     });
 
     it("asks once, in the pane, when history is off, and turns it on without a window", async () => {
