@@ -32,6 +32,7 @@ import { tip } from "@/app/element/tip";
 import { paneZoom } from "@/app/store/pane-zoom-local";
 import { moveOpenPaneHere } from "./move-singleton-here";
 import { fitGrid } from "./shortcuts-fit";
+import { FactoryOfferSlot } from "@/app/view/factory/factory-offer";
 import "./shortcuts.scss";
 
 function sortByDisplayOrder(
@@ -387,12 +388,12 @@ function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }
 
     // What Escape does now, for the hint line (the stages are in keyDownHandler).
     const escapeHint = () => escapeHintText(searchTerm() !== "", !!model.activeParent(), model.openedBySplit());
-
     // The whole pane, top to bottom: the filter, the tiles in the room between, the hints on the bottom edge. The tiles are
     // sized to fit that room (`fitGrid`), so they scale with the pane and never scroll. The faded logo behind is its own size.
     return (
         <div class="shortcuts-view" style={{ zoom: zoom() }}>
             <div class="shortcuts-body" data-testid="shortcuts-body">
+                <FactoryOfferSlot />
                 {/* Faded logo behind the tiles, as in an empty Editor */}
                 <EmptyPaneLogo />
                 <div class="shortcuts-top">

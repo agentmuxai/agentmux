@@ -1868,6 +1868,12 @@
           "x-section": "Kanban",
           "minimum": 0
         },
+        "factory:offer": {
+          "type": "string",
+          "description": "Whether the one-time factory offer has been answered. Absent or \"unseen\" shows the card. \"dismissed\" (with or without the release it was dismissed at), \"chosen\" and \"done\" hide it, and a later release does not show it again. The Factory pane and the command palette keep the same types available.",
+          "x-section": "Kanban",
+          "x-nodefault": "absent shows the card once"
+        },
         "agent:belownormalpriority": {
           "type": "boolean",
           "default": true,

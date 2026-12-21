@@ -225,6 +225,14 @@ const VIEWS: &[View] = &[
                 anchor: None,
                 params: &[],
             },
+            Place {
+                id: "setup",
+                label_key: Some("deeplinks.places.factory.setup"),
+                segments: &[Segment::Lit("setup")],
+                sections: false,
+                anchor: None,
+                params: &[],
+            },
         ],
     },
     View {

@@ -870,6 +870,8 @@ declare global {
         "factory:board"?: string | null;
         /** One-shot: open the Factory pane at its template picker ("New factory" in the widget bar's menu), cleared once shown. */
         "factory:new"?: string | null;
+        /** One-shot: open the Factory pane on the always-reachable type list ("Set up a factory"), cleared once shown. */
+        "factory:setup"?: string | null;
         /** A Kanban task to open in the drawer, set by a link from elsewhere (a Swarm row's task chip) and cleared once opened. Read by the Kanban pane. */
         "kanban:open"?: string | null;
         /** The Kanban pane shows one lane per repository. */
@@ -1030,6 +1032,8 @@ declare global {
         "app:startatlogin"?: boolean;
         "app:devmode"?: boolean;
         "app:locale"?: string;
+        /** The first-run factory offer: absent or "unseen" shows it; "dismissed", "chosen" and "done" hide it. */
+        "factory:offer"?: string;
         "widget:*"?: boolean;
         "widget:icononly"?: boolean;
         /** Pinned widget-bar icons, in order: a built-in's short name (`agent` for `defwidget@agent`), or an installed package widget's full key (`ext@<id>/<pane>`). */

@@ -248,6 +248,11 @@
                     "id": "new",
                     "label": "deeplinks.places.factory.new",
                     "segments": ["new"]
+                },
+                {
+                    "id": "setup",
+                    "label": "deeplinks.places.factory.setup",
+                    "segments": ["setup"]
                 }
             ]
         },
