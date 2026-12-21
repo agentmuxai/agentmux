@@ -9186,6 +9186,8 @@
     "drone.field.taskTextHint": "What to look at",
     "drone.field.for": "For",
     "drone.field.forHint": "an agent's id; empty is the backlog",
+    "drone.field.board": "Board",
+    "drone.field.boardHint": "the board the task is filed on, by name or slug; empty is the default board",
     "drone.field.key": "Key",
     "drone.field.keyHint": "one task per key, e.g. {{a.workflow}}",
     "drone.field.leader": "Leader",
