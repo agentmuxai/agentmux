@@ -48,7 +48,7 @@ function mount(size0: { w: number; h: number }) {
         rect = { width: w, height: h };
         setSize({ w, h });
     };
-    return { view, resize, dispose, requests, setDerived, setAnimated, setSelected };
+    return { view, setView, resize, dispose, requests, setDerived, setAnimated, setSelected };
 }
 
 describe("canvas framing on a resize", () => {
@@ -59,6 +59,20 @@ describe("canvas framing on a resize", () => {
         resize(380, 120);
         await Promise.resolve();
         expect(boxOutsideView(BOX, view(), { w: 380, h: 120 })).toBe(false);
+        dispose();
+    });
+
+    it("leaves a zoomed-in view alone when the pane only widens (tiles past the edge by choice)", async () => {
+        const { view, setView, resize, dispose } = mount({ w: 520, h: 900 });
+        await Promise.resolve();
+        // Zoomed in: the laid-out box (320px wide in flow) reaches past the 520px pane's
+        // visible flow width (520 / 2 = 260), so a refit check would fire if it ran.
+        setView({ x: 0, y: 0, zoom: 2 });
+        await Promise.resolve();
+        const before = view();
+        resize(528);
+        await Promise.resolve();
+        expect(view()).toEqual(before);
         dispose();
     });
 

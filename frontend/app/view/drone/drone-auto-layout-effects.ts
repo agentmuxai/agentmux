@@ -257,12 +257,18 @@ export const setupAutoLayoutEffects = (s: CanvasFitState): void => {
             if (layoutOutsideView(s)) fitView(s);
         });
     });
-    // A pane narrowed (or zoomed) so the tiles now reach past an edge, with the column count unchanged: no new layout
+    // A pane narrowed so the tiles now reach past an edge, with the column count unchanged: no new layout
     // lands, so the landing effect above never runs. Frame the same layout again. A canvas that still holds the tiles keeps the
-    // person's pan and zoom. Fit-view moves the view only, never the canvas's size, so this cannot loop.
+    // person's pan and zoom, and a pane that only widened never refits (more room cannot push tiles out;
+    // a zoomed-in view is past the edges by the person's choice). Fit-view moves the view only, never the
+    // canvas's size, so this cannot loop.
+    let prevCanvasSize: { w: number; h: number } | null = null;
     createEffect(() => {
         const m = s.m;
         const size = m.canvasSizeAtom();
+        const shrank = prevCanvasSize !== null && (size.w < prevCanvasSize.w || size.h < prevCanvasSize.h);
+        prevCanvasSize = size;
+        if (!shrank) return;
         if (m.layoutModeAtom() !== "auto" || !m.derivedPositionsAtom() || size.w <= 0 || size.h <= 0) return;
         untrack(() => {
             if (layoutOutsideView(s)) fitView(s);

@@ -192,15 +192,22 @@ export function wrapWidthWithinColumns(
     return Math.min(hi, Math.max(lo, wrapWidth));
 }
 
-/** The aspect-ratio target that makes the engine wrap to about the wanted column count. */
+/**
+ * The aspect-ratio target that makes the engine wrap to about the wanted column count:
+ * the intended drawing's own ratio (intended columns by rows), not the pane width's.
+ * The pane at the top of a count's band inflated the ratio (339px asking for one column
+ * aimed at 0.29 and the engine gave two), and a tall one-column drawing hit the old
+ * 0.2 floor and wrapped to two columns anyway.
+ */
 function aspectRatioFor(input: LayoutGraphInput, gapX: number, gapY: number): number {
     const { nodes, tile, wrapWidth } = input;
     if (wrapWidth <= 0 || nodes.length === 0) return 100;
     const cols = columnsFor(wrapWidth, tile.width, gapX);
     const rows = Math.ceil(nodes.length / cols);
-    const targetHeight = rows * tile.height + Math.max(0, rows - 1) * gapY;
-    const ratio = wrapWidth / Math.max(1, targetHeight);
-    return Math.min(100, Math.max(0.2, ratio));
+    const intendedWidth = cols * tile.width + Math.max(0, cols - 1) * gapX + 2 * ENGINE_PAD;
+    const intendedHeight = rows * tile.height + Math.max(0, rows - 1) * gapY + 2 * ENGINE_PAD;
+    const ratio = intendedWidth / Math.max(1, intendedHeight);
+    return Math.min(100, Math.max(0.05, ratio));
 }
 
 /** Lay out one acyclic skeleton with ELK and map the result back to ids. */

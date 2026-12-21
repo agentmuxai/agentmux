@@ -215,6 +215,18 @@ describe("columnsFor and the engine's margin", () => {
         expect(wrapWidthWithinColumns(500, 2, 144)).toBe(500);
     });
 
+    it("still wraps to one column at the top of the one-column band, however tall the chain", async () => {
+        // 339px is the widest pane that plainly gives one column; the aspect target used to
+        // be the pane width's ratio there and the engine answered with two columns — and a
+        // taller chain hit the ratio floor and did the same. One column means one x for all.
+        for (const n of [12, 20]) {
+            const nodes = Array.from({ length: n }, (_, i) => ({ id: `n${i}` }));
+            const edges = nodes.slice(1).map((node, i) => ({ id: `e${i}`, source: `n${i}`, target: node.id }));
+            const out = await layoutGraph(new ELK(), { nodes, edges, tile: { width: 144, height: 76 }, wrapWidth: 339 });
+            expect(new Set(Object.values(out.positions).map((p) => p.x)).size).toBe(1);
+        }
+    });
+
     it("lays one column inside a 168 px pane, margin included", async () => {
         const nodes = ["a", "b", "c"].map((id) => ({ id }));
         const edges = [
