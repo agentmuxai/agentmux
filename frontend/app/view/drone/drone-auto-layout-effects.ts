@@ -120,4 +120,14 @@ export const setupAutoLayoutEffects = (s: CanvasFitState): void => {
         fitForStructureKey = "";
         fitView(s);
     });
+    // A pane narrowed (or zoomed) so the tiles now reach past an edge, with the column count unchanged: no new layout
+    // lands, so the effect above never runs. Frame the same layout again. A canvas that still holds the tiles keeps the
+    // person's pan and zoom. Fit-view moves the view only, never the canvas's size, so this cannot loop.
+    createEffect(() => {
+        const size = m.canvasSizeAtom();
+        if (m.layoutModeAtom() !== "auto" || !m.derivedPositionsAtom() || size.w <= 0 || size.h <= 0) return;
+        untrack(() => {
+            if (layoutOutsideView(s)) fitView(s);
+        });
+    });
 };
