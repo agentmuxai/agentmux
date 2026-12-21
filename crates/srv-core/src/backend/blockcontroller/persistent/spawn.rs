@@ -8,6 +8,9 @@
 
 use super::*;
 
+#[path = "registration_retry.rs"]
+mod registration_retry;
+
 /// Whether a spawn resumes with `--fork-session`: the resume gate placed a
 /// copy to fork from, the session grew outside AgentMux (`fork_next`), or the
 /// launch itself asks to (a quick fork from the picker carries the flag in
@@ -506,22 +509,26 @@ impl PersistentSubprocessController {
         let name = format!("register-again-{}", &block_id[..block_id.len().min(8)]);
         let run = move || {
             let handler = crate::backend::reactive::get_global_handler();
-            let outcome = registration_retry::heal(
-                registration_retry::ATTEMPTS,
-                || std::thread::sleep(registration_retry::DELAY),
-                || {
-                    let g = inner.lock().unwrap_or_else(|e| e.into_inner());
-                    g.current_pid.is_some() && g.spawn_generation == generation
-                },
-                // Registering evicts whatever another block holds under the same uid, so a uid registered anywhere is left alone.
-                || handler.get_agent_by_block(&block_id).is_some() || uid.as_deref().is_some_and(|u| handler.has_uid_registration(u)),
-                || handler.try_register_agent_full(&agent_id, &block_id, Some(&tab_id), nonce, Some(agent_id.as_str()), uid.as_deref(), "registration.no_uid.spawn"),
-            );
-            match outcome {
-                registration_retry::Healed::Registered => {
-                    tracing::info!(block_id = %block_id, agent_id = %agent_id, "muxbus: registered persistent agent on a later try (the handler lock was busy)");
-                    mirror_registration_to_files(&agent_id, &block_id, nonce);
+            let outcome = registration_retry::heal(registration_retry::ATTEMPTS, || std::thread::sleep(registration_retry::DELAY), || {
+                // The process check, the registration and its files are made with the controller's lock held: the exit takes it to
+                // clear the process before it removes the registration, so a process that ends is either seen here or has its
+                // registration (and files) removed by the exit afterwards. The handler's lock is only tried for a few
+                // milliseconds, so nothing waits on it while this is held.
+                let g = inner.lock().unwrap_or_else(|e| e.into_inner());
+                if g.current_pid.is_none() || g.spawn_generation != generation {
+                    return registration_retry::Step::Ended;
                 }
+                match handler.try_register_agent_full_if_absent(&agent_id, &block_id, Some(&tab_id), nonce, Some(agent_id.as_str()), uid.as_deref(), "registration.no_uid.spawn") {
+                    Ok(true) => {
+                        mirror_registration_to_files(&agent_id, &block_id, nonce);
+                        registration_retry::Step::Registered
+                    }
+                    Ok(false) => registration_retry::Step::Present,
+                    Err(_) => registration_retry::Step::Busy,
+                }
+            });
+            match outcome {
+                registration_retry::Healed::Registered => tracing::info!(block_id = %block_id, agent_id = %agent_id, "muxbus: registered persistent agent on a later try (the handler lock was busy)"),
                 registration_retry::Healed::GaveUp => tracing::warn!(block_id = %block_id, agent_id = %agent_id, "muxbus: persistent agent still not registered after every try"),
                 registration_retry::Healed::AlreadyRegistered | registration_retry::Healed::ProcessEnded => {}
             }

@@ -31,28 +31,32 @@ pub(super) enum Healed {
     GaveUp,
 }
 
-/// Tries `register` until one of the outcomes of [`Healed`]. Before each attempt `alive` says whether the spawn's process still
-/// runs, and `registered` whether the agent already has a registration on record (any block's: registering evicts another
-/// block's registration of the same agent, which a late retry must not do). `wait` is the pause between attempts.
-pub(super) fn heal(
-    attempts: u32,
-    mut wait: impl FnMut(),
-    alive: impl Fn() -> bool,
-    registered: impl Fn() -> bool,
-    mut register: impl FnMut() -> Result<(), String>,
-) -> Healed {
-    for attempt in 0..attempts {
-        if attempt > 0 {
+/// What one attempt found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Step {
+    /// The agent was registered by this attempt.
+    Registered,
+    /// The agent already had a registration (any block's), which is left as it is.
+    Present,
+    /// The spawn's process has ended or been replaced.
+    Ended,
+    /// The handler's lock was busy.
+    Busy,
+}
+
+/// Runs `attempt` until it registers, finds a registration, finds the process ended, or the attempts are used up; `wait` is the
+/// pause between attempts. Everything one attempt does, the process check and the registration, happens inside `attempt`, so the
+/// two cannot be separated by the process ending.
+pub(super) fn heal(attempts: u32, mut wait: impl FnMut(), mut attempt: impl FnMut() -> Step) -> Healed {
+    for n in 0..attempts {
+        if n > 0 {
             wait();
         }
-        if !alive() {
-            return Healed::ProcessEnded;
-        }
-        if registered() {
-            return Healed::AlreadyRegistered;
-        }
-        if register().is_ok() {
-            return Healed::Registered;
+        match attempt() {
+            Step::Registered => return Healed::Registered,
+            Step::Present => return Healed::AlreadyRegistered,
+            Step::Ended => return Healed::ProcessEnded,
+            Step::Busy => {}
         }
     }
     Healed::GaveUp
@@ -68,58 +72,44 @@ mod tests {
     fn a_busy_lock_is_tried_again_until_it_frees() {
         let tries = Cell::new(0);
         let waits = Cell::new(0);
-        let out = heal(
-            10,
-            || waits.set(waits.get() + 1),
-            || true,
-            || false,
-            || {
-                tries.set(tries.get() + 1);
-                if tries.get() < 4 { Err("busy".into()) } else { Ok(()) }
-            },
-        );
+        let out = heal(10, || waits.set(waits.get() + 1), || {
+            tries.set(tries.get() + 1);
+            if tries.get() < 4 { Step::Busy } else { Step::Registered }
+        });
         assert_eq!((out, tries.get(), waits.get()), (Healed::Registered, 4, 3));
     }
 
-    /// A registration somebody else made is never replaced.
+    /// A registration somebody else made is never replaced, and is not tried again.
     #[test]
     fn a_registration_already_on_record_is_left_alone() {
-        let tried = Cell::new(false);
-        let out = heal(10, || {}, || true, || true, || {
-            tried.set(true);
-            Ok(())
+        let tries = Cell::new(0);
+        let out = heal(10, || {}, || {
+            tries.set(tries.get() + 1);
+            Step::Present
         });
-        assert_eq!(out, Healed::AlreadyRegistered);
-        assert!(!tried.get());
+        assert_eq!((out, tries.get()), (Healed::AlreadyRegistered, 1));
     }
 
     /// An agent whose process ended is not registered after the fact, which would leave a registration nothing removes.
     #[test]
-    fn a_process_that_ended_is_not_registered() {
-        let ended = Cell::new(false);
+    fn a_process_that_ended_stops_the_retry() {
         let tries = Cell::new(0);
-        let out = heal(
-            10,
-            || ended.set(true),
-            || !ended.get(),
-            || false,
-            || {
-                tries.set(tries.get() + 1);
-                Err("busy".into())
-            },
-        );
-        assert_eq!((out, tries.get()), (Healed::ProcessEnded, 1));
+        let out = heal(10, || {}, || {
+            tries.set(tries.get() + 1);
+            if tries.get() < 3 { Step::Busy } else { Step::Ended }
+        });
+        assert_eq!((out, tries.get()), (Healed::ProcessEnded, 3));
     }
 
     /// The attempts are bounded.
     #[test]
     fn it_gives_up_after_the_attempts() {
         let tries = Cell::new(0);
-        let out = heal(5, || {}, || true, || false, || {
+        let out = heal(5, || {}, || {
             tries.set(tries.get() + 1);
-            Err("busy".into())
+            Step::Busy
         });
         assert_eq!((out, tries.get()), (Healed::GaveUp, 5));
-        assert_eq!(heal(0, || {}, || true, || false, || Ok(())), Healed::GaveUp);
+        assert_eq!(heal(0, || {}, || Step::Registered), Healed::GaveUp);
     }
 }
