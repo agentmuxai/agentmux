@@ -121,6 +121,17 @@ export function createAwayPanel(now: () => number = Date.now) {
         await refresh();
     };
 
+    /** "It matches": the person compared the check codes. srv works the code out again from the cloud's list before it confirms. */
+    const confirm = async (pairingId: string, shown: string): Promise<void> => {
+        setError(null);
+        try {
+            await RpcApi.AwayConfirmCommand(TabRpcClient, { pairing_id: pairingId, code: shown });
+        } catch (e) {
+            setError(refusalText(e));
+        }
+        await refresh();
+    };
+
     /** AgentMux Away was turned off: nothing stays on screen. */
     const reset = () => {
         generation++;
@@ -129,7 +140,7 @@ export function createAwayPanel(now: () => number = Date.now) {
         setError(null);
     };
 
-    return { code, left, pairings, error, busy, refresh, pair, disconnect, reset, setError };
+    return { code, left, pairings, error, busy, refresh, pair, confirm, disconnect, reset, setError };
 }
 
 /** What `createAwayPanel` returns. */
