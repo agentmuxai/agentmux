@@ -271,9 +271,20 @@
     min-height: 8rem;
 }
 
-.drone-canvas {
+// The canvas and its controls share one frame: the controls are a strip above the canvas, never over a tile, and
+// at the top where a short window or a high pane zoom cannot push them under the status bar.
+.drone-canvas-frame {
     @include mixins.abs-fill;
-    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+.drone-canvas {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    overflow: clip; // clip, not hidden: a focused field inside cannot scroll the canvas sideways
     touch-action: none; // we own pan/zoom via pointer + wheel
     cursor: grab;
     &:active {
@@ -669,12 +680,13 @@
 }
 
 .drone-controls {
-    position: absolute;
-    left: 8px;
-    bottom: 8px;
+    position: relative;
+    flex: none;
     display: flex;
-    flex-direction: column;
-    gap: 2px;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 4px;
+    padding: 4px 8px;
     z-index: var(--z-drone-controls); // above the run-log overlay so zoom stays reachable
 }
 
@@ -686,14 +698,9 @@
 
 .drone-layout-controls {
     display: flex;
-    flex-direction: column;
+    flex-wrap: wrap;
     gap: 2px;
-    margin-bottom: 6px;
-}
-
-.drone-layout-btn {
-    min-width: 76px;
-    justify-content: flex-start;
+    margin-right: 6px;
 }
 
 .drone-node {
