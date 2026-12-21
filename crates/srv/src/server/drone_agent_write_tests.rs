@@ -120,7 +120,7 @@ async fn a_drone_another_agent_or_a_person_made_is_changed_or_deleted_only_after
     let state = crate::server::tests::test_state();
     let open = |a: &Value| crate::backend::sensitive_requests::registry().get(a["request_id"].as_str().unwrap()).expect("open");
     let by_person = upsert_drone(&state, serde_json::from_value(json!({ "id": "", "name": "Theirs", "created_at": 0, "updated_at": 0, "graph": plain("x") })).unwrap()).unwrap();
-    let rev = revision(&by_person.name, &by_person.description, &by_person.graph);
+    let rev = revision_of(&by_person);
     let me = ("uid-chg-1", "opaz");
     let asked = act(&state, me, "update", &json!({ "drone_id": by_person.id, "expected_revision": rev, "name": "Mine now" })).await.unwrap();
     assert_eq!(asked["asked"], true, "{asked}");
@@ -134,7 +134,7 @@ async fn a_drone_another_agent_or_a_person_made_is_changed_or_deleted_only_after
     assert_eq!(state.id_store.version_list(&by_person.id, 1).unwrap()[0].saved_by, "agent:opaz");
     assert!(!state.id_store.access_get(&by_person.id).unwrap().allows("opaz"), "a change the person allowed is not a grant");
     // A change made over another one is not made: the revision the agent read is gone.
-    let rev2 = revision("Mine now", &by_person.description, &by_person.graph);
+    let rev2 = revision_of(&DroneDefinition { name: "Mine now".into(), ..by_person.clone() });
     let stale = act(&state, ("uid-chg-2", "opaz"), "update", &json!({ "drone_id": by_person.id, "expected_revision": rev2, "description": "later" })).await.unwrap();
     let other = state.id_store.drone_get(&by_person.id).unwrap().unwrap();
     upsert_drone(&state, DroneDefinition { name: "Someone else's edit".into(), ..other }).unwrap();
@@ -142,7 +142,7 @@ async fn a_drone_another_agent_or_a_person_made_is_changed_or_deleted_only_after
     assert!(err.contains("changed while the request waited"), "{err}");
     assert_eq!(stored(&state, &by_person.id).description, by_person.description, "the stale change was not made");
     // A delete asks too, and removes the drone only when the countdown ends.
-    let rev3 = revision(&stored(&state, &by_person.id).name, &by_person.description, &by_person.graph);
+    let rev3 = revision_of(&stored(&state, &by_person.id));
     let del = act(&state, ("uid-chg-3", "opaz"), "delete", &json!({ "drone_id": by_person.id, "expected_revision": rev3 })).await.unwrap();
     assert_eq!(del["asked"], true, "{del}");
     assert!(state.id_store.drone_get(&by_person.id).unwrap().is_some());
@@ -157,18 +157,21 @@ async fn a_drone_another_agent_or_a_person_made_is_changed_or_deleted_only_after
 }
 
 #[tokio::test]
-async fn a_drone_a_job_that_is_on_runs_or_that_is_running_is_not_deleted() {
+async fn a_drone_with_a_run_going_is_not_deleted_and_its_triggers_go_with_it() {
     let mut state = crate::server::tests::test_state();
     crate::server::cron::use_test_store_for_jobs(&mut state);
     let held = call(&state, "create", json!({ "name": "Has a job", "graph": plain("a") })).await.unwrap();
     let running = call(&state, "create", json!({ "name": "Is running", "graph": plain("b") })).await.unwrap();
     let free = call(&state, "create", json!({ "name": "Free", "graph": plain("c") })).await.unwrap();
 
+    // A trigger row on a drone does not block deleting it: triggers go with their drone.
     let mut job = crate::backend::cron::test_job("jw-1", "nightly", "t", "uid-t", "uid-c");
+    job.action_kind = "drone".into();
     job.action = json!({ "kind": "drone", "drone_id": held["drone_id"] });
     state.mstore.cron_create(&job).unwrap();
-    let err = call(&state, "delete", json!({ "drone_id": held["drone_id"], "expected_revision": held["revision"] })).await.unwrap_err();
-    assert!(err.starts_with("CONFLICT") && err.contains("job that is on") && err.contains("jw-1"), "{err}");
+    let gone = call(&state, "delete", json!({ "drone_id": held["drone_id"], "expected_revision": held["revision"] })).await.unwrap();
+    assert_eq!(gone["deleted"], true);
+    assert!(state.mstore.cron_get("jw-1").unwrap().is_none(), "the trigger row goes too");
 
     insert_run_placeholder(&state, "run-1", running["drone_id"].as_str().unwrap(), 1).unwrap();
     let err = call(&state, "delete", json!({ "drone_id": running["drone_id"], "expected_revision": running["revision"] })).await.unwrap_err();
@@ -179,7 +182,7 @@ async fn a_drone_a_job_that_is_on_runs_or_that_is_running_is_not_deleted() {
     let gone = call(&state, "delete", json!({ "drone_id": free["drone_id"], "expected_revision": free["revision"] })).await.unwrap();
     assert_eq!(gone["deleted"], true);
     assert!(state.id_store.drone_get(free["drone_id"].as_str().unwrap()).unwrap().is_none());
-    assert!(state.id_store.drone_get(held["drone_id"].as_str().unwrap()).unwrap().is_some(), "the refused ones are still there");
+    assert!(state.id_store.drone_get(held["drone_id"].as_str().unwrap()).unwrap().is_none(), "a drone with only a trigger row deletes");
 }
 
 fn chain(positions: [(f64, f64); 4]) -> DroneGraph {

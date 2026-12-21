@@ -55,6 +55,9 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
 pub(crate) fn outcome(answer: &Value, to: &str, id: &str) -> Result<Value, String> {
     if answer.get("success").and_then(Value::as_bool) == Some(true) {
         let mut out = json!({ "delivered": true, "held": false, "to": to, "id": id });
+        if let Some(block_id) = answer.get("block_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            out["block_id"] = json!(block_id);
+        }
         if let Some(tier) = answer.get("tier").and_then(Value::as_str) {
             out["tier"] = json!(tier);
         }
@@ -99,7 +102,15 @@ pub(crate) fn build_request(node: &FlowNode, scope: &ExecutionScope) -> Result<(
         Some("ok") => "ok",
         _ => "none",
     };
-    let id = uuid::Uuid::new_v4().to_string();
+    // A message a job-triggered drone sends carries the job run's id as its request id, as the old message action
+    // did, so the receiver's report and the ledger row name the same run.
+    let id = scope
+        .trigger
+        .get("run_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let req = InjectionRequest {
         target_agent: to.to_string(),
         message: body,
@@ -119,7 +130,9 @@ pub(crate) fn build_request(node: &FlowNode, scope: &ExecutionScope) -> Result<(
 pub(crate) fn quoted_text(template: &str, scope: &ExecutionScope) -> String {
     let has_refs = template.contains("{{");
     let text = scope.resolve_with(template, quote_value);
-    let text: String = text.chars().take(BODY_MAX_CHARS).collect();
+    // The cap guards a body assembled from outside references; a plain body (a migrated job's whole prompt) is sent
+    // as written so migration never truncates old prompts.
+    let text: String = if has_refs { text.chars().take(BODY_MAX_CHARS).collect() } else { text };
     if has_refs {
         format!("{STANDING_LINE}\n{text}")
     } else {

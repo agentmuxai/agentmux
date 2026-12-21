@@ -146,6 +146,7 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
             brief: "",
             model: "",
             account: "",
+            keep_worker: false,
         },
         inputs: [{ id: "in", label: "in", type: "any" }],
         outputs: [{ id: "out", label: "out", type: "object" }],

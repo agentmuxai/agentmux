@@ -19,7 +19,7 @@ use crate::drone::kinds;
 use crate::drone::payload_schema::{by_hand_fields, PayloadField};
 use crate::drone::recorder::load;
 use crate::drone::types::DroneGraph;
-use crate::drone::versions::{graph_hash, revision, DroneVersionStore};
+use crate::drone::versions::{graph_hash, revision_of, DroneVersionStore};
 
 /// The most a graph sent to `validate` may weigh, and the most nodes and edges the check will read.
 const MAX_GRAPH_BYTES: usize = 1_000_000;
@@ -85,11 +85,11 @@ pub(super) fn trigger_fields_of(body: &Value) -> Result<Option<Vec<PayloadField>
     Ok(Some(out))
 }
 
-/// What the jobs that run `drone_id` give a run, or what a hand run has when none does.
+/// What the triggers of `drone_id` give a run, or what a hand run has when none does.
 pub(super) fn payload_fields(state: &AppState, drone_id: &str) -> Vec<PayloadField> {
-    let jobs = crate::server::drone_payload::get_payload_schema(state, crate::server::drone_payload::PayloadSchemaReq { drone_id: drone_id.to_string() });
-    match jobs {
-        Ok(r) if !r.jobs.is_empty() => r.jobs.into_iter().flat_map(|j| j.fields).collect(),
+    let triggers = crate::server::drone_payload::get_payload_schema(state, crate::server::drone_payload::PayloadSchemaReq { drone_id: drone_id.to_string() });
+    match triggers {
+        Ok(r) if !r.triggers.is_empty() => r.triggers.into_iter().flat_map(|t| t.fields).collect(),
         _ => by_hand_fields(),
     }
 }
@@ -116,15 +116,23 @@ pub(super) fn validate(state: &AppState, body: &Value) -> Result<Value, String> 
         (None, Some(d)) => (d.graph.clone(), Some(d.id.clone())),
         (None, None) => return Err("INVALID_ARG: validate needs `graph` (a whole graph) or `drone_id` (the stored one)".to_string()),
     };
-    let fields = match (trigger_fields_of(body)?, &own_id) {
-        (Some(f), _) => f,
-        (None, Some(id)) => payload_fields(state, id),
-        (None, None) => by_hand_fields(),
+    let body_triggers = match body.get("triggers").filter(|v| !v.is_null()) {
+        Some(v) => Some(
+            serde_json::from_value::<Vec<crate::drone::types::DroneTrigger>>(v.clone())
+                .map_err(|e| format!("INVALID_ARG: triggers: {e}"))?,
+        ),
+        None => None,
+    };
+    let fields = match (trigger_fields_of(body)?, body_triggers.filter(|l| !l.is_empty()), &own_id) {
+        (Some(f), _, _) => f,
+        (None, Some(list), _) => crate::server::drone_payload::fields_from_triggers(&list),
+        (None, None, Some(id)) => payload_fields(state, id),
+        (None, None, None) => by_hand_fields(),
     };
     let mut answer = check_graph(state, &graph, &fields, own_id.as_deref()).to_json();
     answer["nodes"] = json!(graph.nodes.len());
     if let (Some(d), true) = (&stored, body.get("graph").is_none()) {
-        answer["revision"] = json!(revision(&d.name, &d.description, &d.graph));
+        answer["revision"] = json!(revision_of(d));
     }
     Ok(answer)
 }
@@ -165,7 +173,7 @@ fn is_yours(state: &AppState, drone_id: &str, slug: &str) -> bool {
 pub(super) fn versions(state: &AppState, slug: &str, body: &Value) -> Result<Value, String> {
     let drone = find(state, body)?;
     let yours = is_yours(state, &drone.id, slug);
-    let current = revision(&drone.name, &drone.description, &drone.graph);
+    let current = revision_of(&drone);
     if let Some(n) = body.get("version").filter(|v| !v.is_null()) {
         let n = n.as_i64().filter(|n| *n > 0).ok_or("INVALID_ARG: version is a saved version's number, 1 or more")?;
         let v = state.id_store.version_get(&drone.id, n).map_err(|e| format!("drone versions: {e}"))?.ok_or_else(|| format!("NOT_FOUND: {:?} has no saved version {n}", drone.name))?;
@@ -270,7 +278,7 @@ pub(crate) fn cards(state: &AppState, drones: &[DroneDefinition]) -> Vec<DroneCa
 pub(super) fn describe(state: &AppState, d: &DroneDefinition) -> Value {
     let jobs = jobs_of(state, &d.id);
     json!({
-        "revision": revision(&d.name, &d.description, &d.graph),
+        "revision": revision_of(d),
         "owner": state.id_store.access_get(&d.id).map(|a| a.owner).unwrap_or_default(),
         "enabled_jobs": jobs.iter().filter(|j| j["enabled"] == true).count(),
         "jobs": jobs,

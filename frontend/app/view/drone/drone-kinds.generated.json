@@ -348,6 +348,7 @@
       "defaults": {
         "account": "",
         "brief": "",
+        "keep_worker": false,
         "kind": "spawn",
         "leader": "",
         "model": ""
@@ -385,6 +386,14 @@
           "name": "account",
           "required": false,
           "title": "Account"
+        },
+        {
+          "choices": [],
+          "description": "Keep the worker running after the run ends (an old spawn job's keep_worker).",
+          "fixed": false,
+          "name": "keep_worker",
+          "required": false,
+          "title": "Keep worker"
         }
       ]
     },
