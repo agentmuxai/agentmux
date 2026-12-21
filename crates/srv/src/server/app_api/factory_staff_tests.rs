@@ -28,6 +28,13 @@ fn agent(state: &AppState, name: &str) -> AgentDefinition {
     state.mstore.agent_def_get(&id).unwrap().unwrap()
 }
 
+/// A leader: only a leader (or an agent's lead, or the super agent) may seat an agent, as with `Agents set_seat`.
+fn leader(state: &AppState, name: &str) -> AgentDefinition {
+    let def = agent(state, name);
+    state.mstore.agent_seat_set(&def.id, Some(&crate::registry::AgentSeat { role: "leader".into(), ..Default::default() })).unwrap();
+    def
+}
+
 fn factory(state: &AppState, by: &AgentDefinition) -> String {
     let req = CreateRequest { template: Some("software".into()), name: Some("Line".into()), staff: Some("none".into()), ..Default::default() };
     let out = create(state, &Actor::agent(&by.slug).with_uid(&by.id), req).unwrap_or_else(|e| panic!("{}", e.text()));
@@ -41,7 +48,7 @@ fn req(board: &str, seat: &str, agent: &str) -> StaffRequest {
 #[tokio::test]
 async fn an_agent_is_seated_under_the_caller_and_undo_puts_its_seat_back() {
     let (state, _dir) = seated_state();
-    let (me, worker) = (agent(&state, "Staff-lead"), agent(&state, "Staff-worker"));
+    let (me, worker) = (leader(&state, "Staff-lead"), agent(&state, "Staff-worker"));
     let slug = factory(&state, &me);
 
     let out = staff(&state, (&me.id, &me.slug), req(&slug, "Builder", &worker.slug)).await.unwrap_or_else(|e| panic!("{}", e.text()));
@@ -66,7 +73,7 @@ async fn an_agent_is_seated_under_the_caller_and_undo_puts_its_seat_back() {
 #[tokio::test]
 async fn what_an_agent_already_owns_is_kept_and_a_full_seat_is_refused() {
     let (state, _dir) = seated_state();
-    let (me, owner, full) = (agent(&state, "Keep-lead"), agent(&state, "Keep-owner"), agent(&state, "Keep-full"));
+    let (me, owner, full) = (leader(&state, "Keep-lead"), agent(&state, "Keep-owner"), agent(&state, "Keep-full"));
     let slug = factory(&state, &me);
     let seat = |q: Option<&str>, a: Option<&str>| crate::registry::AgentSeat { role: "worker".into(), qualifier: q.map(String::from), area: a.map(String::from), ..Default::default() };
     state.mstore.agent_seat_set(&owner.id, Some(&seat(Some("docs"), None))).unwrap();
@@ -83,7 +90,7 @@ async fn what_an_agent_already_owns_is_kept_and_a_full_seat_is_refused() {
 #[tokio::test]
 async fn retire_clears_the_seats_it_set_and_undoing_the_retire_gives_them_back() {
     let (state, _dir) = seated_state();
-    let (me, worker) = (agent(&state, "Retire-lead"), agent(&state, "Retire-worker"));
+    let (me, worker) = (leader(&state, "Retire-lead"), agent(&state, "Retire-worker"));
     let slug = factory(&state, &me);
     staff(&state, (&me.id, &me.slug), req(&slug, "release", &worker.slug)).await.unwrap();
     let who = Actor::agent(&me.slug).with_uid(&me.id);
@@ -99,7 +106,7 @@ async fn retire_clears_the_seats_it_set_and_undoing_the_retire_gives_them_back()
 #[tokio::test]
 async fn a_seat_the_plan_does_not_name_a_missing_agent_and_the_super_agent_are_refused() {
     let (state, _dir) = seated_state();
-    let (me, boss) = (agent(&state, "Refuse-lead"), agent(&state, "Refuse-super"));
+    let (me, boss) = (leader(&state, "Refuse-lead"), agent(&state, "Refuse-super"));
     let slug = factory(&state, &me);
     state.mstore.agent_seat_set(&boss.id, Some(&crate::registry::AgentSeat { role: "super".into(), ..Default::default() })).unwrap();
 
@@ -116,7 +123,7 @@ async fn a_seat_the_plan_does_not_name_a_missing_agent_and_the_super_agent_are_r
 #[tokio::test]
 async fn an_agent_that_may_not_change_a_seat_cannot_clear_or_restore_it_through_the_board() {
     let (state, _dir) = seated_state();
-    let (me, worker, stranger) = (agent(&state, "Auth-lead"), agent(&state, "Auth-worker"), agent(&state, "Auth-stranger"));
+    let (me, worker, stranger) = (leader(&state, "Auth-lead"), agent(&state, "Auth-worker"), agent(&state, "Auth-stranger"));
     let slug = factory(&state, &me);
     let out = staff(&state, (&me.id, &me.slug), req(&slug, "release", &worker.slug)).await.unwrap();
     let theirs = Actor::agent(&stranger.slug).with_uid(&stranger.id);
