@@ -19,11 +19,21 @@ scripts/headless-upgrade-harness/run.sh built /tmp/pk             # test builds 
   refused and V keeps running; a new version whose server never answers is rolled back to V (the helper waits several minutes); the
   upgrade to W passes. A refusal leaves the old version answering, `current` where it was and no half-unpacked folder.
 
+- **`rehearsal <from> <to> <from package> <release folder>`**: the pre-publish rehearsal
+  (`docs/specs/SPEC_PRE_PUBLISH_UPGRADE_REHEARSAL_2026_12_19.md`). The previous release's published package, unmodified, upgrades to the
+  real signed candidate whose files are in the folder, which `scripts/test-release/serve.mjs --hosts` serves under GitHub's own host
+  names. It is not run by hand: `scripts/upgrade-rehearsal/rehearse.sh` makes the host names and a throwaway CA for them first, and
+  changes the machine's trust store and hosts file, so it runs on a disposable (GitHub-hosted) machine only. Its cases: the upgrade
+  passes; a changed file is refused and the old version keeps answering; a candidate whose server never answers is rolled back.
+
 ## In CI
 
 `.github/workflows/headless-upgrade-check.yml` runs both on a pull request that changes the harness or the workflow, by hand
 (`gh workflow run headless-upgrade-check.yml -f to-version=0.60.58`), and can be called after a release publishes. It reports and never
 blocks a release; on a pull request a failed case fails the check.
+
+The rehearsal is a third job of the same workflow (`rehearsal`) on a pull request or a by-hand run, against the latest published release; the
+release itself runs it before publishing, as the `upgrade-rehearsal` job of `release-core.yml`, and a failed rehearsal stops the publish.
 
 Not covered here (the service managers, which a runner has none of): `systemd --user`, `launchd` and the Windows service are proved on
 the test hosts (the spec's section 9, "Service managers").
