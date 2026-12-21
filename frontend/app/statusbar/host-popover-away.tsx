@@ -60,7 +60,7 @@ export function AwayRows(): JSX.Element {
             </Show>
             <Show when={awayAllowed()}>
                 <div class="status-bar-popover-row" data-testid="away-pair-row" style={{ "justify-content": "flex-end" }}>
-                    <Button variant="link" data-testid="away-pair" disabled={away.busy()} onClick={() => void away.pair()}>
+                    <Button variant="link" data-testid="away-pair" disabled={away.busy()} onClick={() => away.pair()}>
                         {t("statusBar.hostPanel.awayPair")}
                     </Button>
                 </div>
@@ -98,7 +98,7 @@ export function AwayRows(): JSX.Element {
                                     variant="link"
                                     data-testid="away-disconnect"
                                     style={{ "margin-left": "auto" }}
-                                    onClick={() => void away.disconnect(pairing.pairing_id)}
+                                    onClick={() => away.disconnect(pairing.pairing_id)}
                                 >
                                     {t("statusBar.hostPanel.awayDisconnect")}
                                 </Button>
