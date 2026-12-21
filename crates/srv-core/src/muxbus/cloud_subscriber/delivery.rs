@@ -241,6 +241,7 @@ pub(super) async fn claim_and_deliver(
 /// A claimed message was kept here for its agent to receive later: logged, noted, and counted as taken. Its sender hears `accepted`
 /// (not `delivered`), and the held row keeps what is owed for how it ends.
 fn kept_here(inj: &PendingInj, agent_id: &str, delivered_at: &str, checked: &steps::Checked, req: &InjectionRequest, pr_flow: &[crate::backend::pr_flow::Accepted]) {
+    note_taken(&(req.source_agent.clone(), req.target_agent.clone(), req.request_id.clone()));
     steps::log_claim(inj, agent_id, delivered_at, steps::ClaimStep::HeldHere);
     note_flow(req, MessageFlowOutcome::Held);
     steps::record_delivered(checked, pr_flow);
@@ -382,8 +383,18 @@ async fn inject_or_release(
     );
     if !delivery.success {
         release(base, http, agent_token, agent_id, &inj.id, delivered_at).await;
+    } else {
+        note_taken(&flow_req);
     }
     delivery.success
+}
+
+/// A message the relay brought was delivered here or kept here for its agent: remembered, so its copy over the network is not
+/// delivered again (`reactive::replay`).
+fn note_taken((from, to, msg_id): &(Option<String>, String, Option<String>)) {
+    if let (Some(from), Some(msg_id)) = (from, msg_id) {
+        crate::muxbus::server_hooks::hooks().taken_from_relay(from, to, msg_id);
+    }
 }
 
 /// Tells the Atlas map a message that came through the cloud relay was handled here (`backend::message_flow`).
