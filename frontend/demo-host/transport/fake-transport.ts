@@ -61,7 +61,7 @@ function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
 
 function pathOf(url: string): string {
     try {
-        return new URL(url, "http://demo.local").pathname;
+        return new URL(url, "http://demo.example").pathname;
     } catch {
         return url.slice(0, 80);
     }

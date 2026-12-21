@@ -157,13 +157,13 @@ export function answerRpc(command: string, mode: "empty" | "seed", data?: unknow
 
 function seededRpc(command: string, data?: Obj): { data: unknown; answer: AnswerKind } | null {
     if (command === "agent.tracked-blocks") return { data: { block_ids: AGENT_BLOCK_IDS }, answer: "seed" };
-    if (command === "swarm.other-instances") return { data: { hostname: "pocket-orchard", channel: "demo", hosts: [], cloud: "off" }, answer: "shape" };
+    if (command === "swarm.other-instances") return { data: { hostname: "acme-web", channel: "demo", hosts: [], cloud: "off" }, answer: "shape" };
     if (command === "kanban.list") return { data: seedKanban(), answer: "seed" };
     if (command === "kanban.stage-counts") return { data: seedStageCounts(), answer: "seed" };
     if (command === "skill.catalog.list") return { data: [], answer: "empty" };
     if (command === "app_skills.here") return { data: { skill_id: "", found: false, version: null }, answer: "empty" };
-    if (command === "geteditorroots") return { data: { home: "/pocket-orchard", drives: [] }, answer: "shape" };
-    if (command === "fs.places") return { data: { home: "/pocket-orchard", sep: "/", places: [] }, answer: "shape" };
+    if (command === "geteditorroots") return { data: { home: "/acme-web", drives: [] }, answer: "shape" };
+    if (command === "fs.places") return { data: { home: "/acme-web", sep: "/", places: [] }, answer: "shape" };
     if (command === "fileprobe") {
         const probe = fileProbe(data);
         return probe ? { data: probe, answer: "seed" } : null;
@@ -216,7 +216,7 @@ function fileProbe(data?: Obj): Obj | null {
         size: file.content.length,
         mtime: 1_790_000_000_000,
         kind: "text",
-        mime: "text/markdown",
+        mime: "text/plain",
         text: { encoding: "utf-8", bom: "none" },
         read_only: true,
     };
