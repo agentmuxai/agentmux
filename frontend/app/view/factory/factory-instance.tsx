@@ -448,11 +448,16 @@ function useFactoryBoards(
     });
 }
 
-/** Whether the pane is at or under the narrow width, followed as it resizes. */
-function useFactoryNarrow(container: () => HTMLDivElement | undefined, setNarrow: (narrow: boolean) => void): void {
-    onMount(() => {
+/**
+ * Whether the pane is at or under the narrow width, followed as it resizes. The observer attaches
+ * from an effect on the container element signal, not on mount: a pane that renders after mount
+ * (tab switch, reopen) has no element at mount time, and a one-shot read there left some panes
+ * with the observer never attached and the narrow flag stuck off.
+ */
+export function useFactoryNarrow(container: Accessor<HTMLDivElement | undefined>, setNarrow: (narrow: boolean) => void): void {
+    createEffect(() => {
         const el = container();
-        if (!el) return;
+        if (!el || typeof ResizeObserver === "undefined") return;
         const observer = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width <= FACTORY_NARROW_PX));
         observer.observe(el);
         onCleanup(() => observer.disconnect());
@@ -739,11 +744,11 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const [ledger, setLedger] = createSignal<FactoryLedgerData | null>(null);
     const [ledgerTick, setLedgerTick] = createSignal(0);
     const [createdNote, setCreatedNote] = createSignal<string | null>(null);
-    let container: HTMLDivElement | undefined;
+    const [containerEl, setContainerEl] = createSignal<HTMLDivElement>();
 
     useFactoryRecount(setChanged);
     useFactoryBoards(setBoards, setSlug);
-    useFactoryNarrow(() => container, setNarrow);
+    useFactoryNarrow(containerEl, setNarrow);
     useFactoryCounts(ctx, slug, changed, setCounts);
     useFactoryLedger(ctx, slug, changed, ledgerTick, setLedger);
 
@@ -770,9 +775,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
             class="factory"
             classList={{ "factory--narrow": narrow() }}
             style={{ zoom: paneZoom(ctx.blockId, ctx.meta()) }}
-            ref={(el) => {
-                container = el;
-            }}
+            ref={(el) => setContainerEl(el)}
         >
             <FactoryToolbar
                 boards={boards()}
