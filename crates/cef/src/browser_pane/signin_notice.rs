@@ -202,6 +202,8 @@ enum Notice {
     ChangePosted,
     /// The change form went from its document and stayed gone.
     ChangeLeft,
+    /// After that, it is there again.
+    ChangeBack,
     /// What a new document shows: a change form or not, and whether the site answered without an error.
     Landed { form: bool, ok: bool },
     /// The document shows a sign-in form.
@@ -286,7 +288,7 @@ pub(crate) fn take(browser_id: i32, message: &[u8]) -> bool {
         }
         Notice::Identifier { username } => ("Offer", serde_json::json!({ "block_id": block_id, "origin": origin, "username": username.0.as_str() })),
         Notice::Left => ("Settled", serde_json::json!({ "block_id": block_id })),
-        Notice::ChangePosted | Notice::ChangeLeft | Notice::Landed { .. } => change_report(&notice, &block_id),
+        Notice::ChangePosted | Notice::ChangeLeft | Notice::ChangeBack | Notice::Landed { .. } => change_report(&notice, &block_id),
         Notice::Form => {
             FORMS.lock().entry(browser_id).or_default().insert(origin.to_string());
             ("Form", serde_json::json!({ "block_id": block_id, "origin": origin }))
@@ -320,6 +322,7 @@ fn change_report(notice: &Notice, block_id: &str) -> Call {
     match notice {
         Notice::Landed { form, ok } => ("ChangeLanded", serde_json::json!({ "block_id": block_id, "form": form, "ok": ok })),
         Notice::ChangeLeft => ("ChangeLeft", serde_json::json!({ "block_id": block_id })),
+        Notice::ChangeBack => ("ChangeBack", serde_json::json!({ "block_id": block_id })),
         _ => ("ChangePosted", serde_json::json!({ "block_id": block_id })),
     }
 }

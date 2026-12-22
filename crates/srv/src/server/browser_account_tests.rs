@@ -293,6 +293,18 @@ async fn a_slow_answer_to_a_posted_form_still_takes_the_new_password() {
 }
 
 #[tokio::test]
+async fn a_form_that_returns_after_it_was_taken_for_gone_takes_the_change_back_and_asks() {
+    use super::super::browser_change as change;
+    let s = setup(None).await;
+    let (saved, new) = sent_change(&s).await;
+    // Hidden behind a spinner long enough to count as gone, then drawn again with an error.
+    change::form_gone(&s.state, &s.block);
+    assert_eq!(password_of(&s, &saved), new);
+    change::form_back(&s.state, &s.block);
+    assert_asked(&s, &saved);
+}
+
+#[tokio::test]
 async fn a_form_a_script_sends_is_taken_once_it_has_gone() {
     let s = setup(None).await;
     let (saved, new) = sent_change(&s).await;

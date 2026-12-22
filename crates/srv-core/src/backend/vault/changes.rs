@@ -25,6 +25,8 @@ use crate::backend::storage::vault::VaultRow;
 pub const HOW: &str = "password change";
 /// What the Activity line says when the site was sent the new password.
 pub const CHANGED: &str = "changed password";
+/// What it says when the change form came back after that.
+pub const TAKEN_BACK: &str = "took back a changed password";
 
 /// The saved sign-in the agent means: the one `profile` keeps for `s`'s site, for `username` (the one
 /// the agent or the form names) or, when none is named, the site's only one. It must be in a Vault the
@@ -106,6 +108,17 @@ pub fn taken(store: &Store, sent: &Sent) -> Result<Option<String>, String> {
     }
     record(store, &row.id, &row.label, &sent.change.by, CHANGED, &sent.origin, "done");
     Ok(Some(row.id))
+}
+
+/// The change form came back after [`taken`]: the password it replaced is the sign-in's again, and `password`, the one
+/// sent, waits for the person as sent, so neither is lost. `false` when the entry has been written since.
+pub fn take_back(store: &Store, sent: &Sent, password: &str) -> Result<bool, String> {
+    if !versions::undo_rotation(store, &sent.entry, &sent.change, password)? {
+        return Ok(false);
+    }
+    let Some(row) = store.vault_get(&sent.entry).map_err(|e| e.to_string())? else { return Ok(false) };
+    record(store, &row.id, &row.label, &sent.change.by, TAKEN_BACK, &sent.origin, "done");
+    Ok(true)
 }
 
 /// Whether entry `id`'s current password is `password`: for tests and callers that must not hand it out.
