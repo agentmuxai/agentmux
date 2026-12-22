@@ -1910,6 +1910,7 @@ impl crate::backend::blockcontroller::Controller for StubController {
         crate::backend::blockcontroller::BlockControllerRuntimeStatus {
             blockid: self.block_id.clone(),
             turn_active: self.turn_active,
+            shellprocstatus: crate::backend::blockcontroller::STATUS_RUNNING.to_string(),
             ..Default::default()
         }
     }
@@ -1932,6 +1933,37 @@ fn register_stub_controller(block_id: &str, turn_active: bool) {
         block_id,
         Arc::new(StubController { block_id: block_id.to_string(), turn_active }),
     );
+}
+
+#[test]
+fn reconcile_stale_subagents_keeps_a_background_subagent_active_while_its_process_lives() {
+    let block_id = format!("recon-bg-{}", now_millis());
+    register_stub_controller(&block_id, false);
+    let dir = tempfile::tempdir().unwrap();
+    let subagents = dir.path().join("s1").join("subagents");
+    std::fs::create_dir_all(&subagents).unwrap();
+    std::fs::write(subagents.join("agent-sub-a.meta.json"), r#"{"toolUseId":"toolu_bg"}"#).unwrap();
+    std::fs::write(
+        dir.path().join("s1.jsonl"),
+        r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_bg","content":"launched"}]},"toolUseResult":{"status":"async_launched"}}"#,
+    )
+    .unwrap();
+
+    let watcher = fixture_watcher();
+    {
+        let mut sessions = watcher.sessions.lock().unwrap();
+        let mut s1 = SessionWatch { subagents: HashMap::new() };
+        let mut state = fixture_state("parent-1", "sub-a", "s1");
+        state.info.parent_block_id = block_id.clone();
+        state.info.jsonl_path = subagents.join("agent-sub-a.jsonl").to_string_lossy().into_owned();
+        s1.subagents.insert("sub-a".to_string(), state);
+        sessions.insert("s1".to_string(), s1);
+    }
+
+    watcher.reconcile_stale_subagents(&block_id, "s1");
+
+    let info = watcher.get_info("sub-a").expect("sub-a should still exist");
+    assert_eq!(info.status, SubAgentStatus::Active);
 }
 
 #[test]
