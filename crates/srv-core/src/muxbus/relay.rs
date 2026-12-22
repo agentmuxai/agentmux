@@ -277,6 +277,7 @@ fn relay_body(
     jekt_tier: Option<&crate::backend::reactive::types::JektTier>,
     expires_at_ms: Option<i64>,
     idempotency_key: Option<&str>,
+    receipt_for: Option<&str>,
 ) -> serde_json::Value {
     let mut body = serde_json::json!({
         "target_agent": target_agent,
@@ -318,6 +319,11 @@ fn relay_body(
     // same across a resend of that message.
     if let (Some(key), Some(obj)) = (idempotency_key, body.as_object_mut()) {
         obj.insert("idempotency_key".to_string(), serde_json::json!(key));
+    }
+    // A receipt says which message it answers, by the key that message was submitted under:
+    // the receipt itself may be sealed, so the relay could not read it there.
+    if let (Some(msg), Some(obj)) = (receipt_for, body.as_object_mut()) {
+        obj.insert("receipt_for".to_string(), serde_json::json!(msg));
     }
     body
 }
@@ -361,12 +367,13 @@ pub async fn relay_inject(
     jekt_tier: Option<&crate::backend::reactive::types::JektTier>,
     expires_at_ms: Option<i64>,
 ) -> RelayOutcome {
-    relay_inject_keyed(base_url, http, token, source_agent, target_agent, message, priority, wan, files, jekt_tier, expires_at_ms, None).await
+    relay_inject_keyed(base_url, http, token, source_agent, target_agent, message, priority, wan, files, jekt_tier, expires_at_ms, None, None).await
 }
 
 /// [`relay_inject`] with the sender's idempotency key for the message, when it has one
 /// ([`relay_idempotency_key`]): a submit retried after an ambiguous outcome is answered with
-/// the row the first submit stored instead of storing a second copy.
+/// the row the first submit stored instead of storing a second copy. `receipt_for`: for a
+/// receipt, the key of the message it answers.
 #[allow(clippy::too_many_arguments)]
 pub async fn relay_inject_keyed(
     base_url: &str,
@@ -381,6 +388,7 @@ pub async fn relay_inject_keyed(
     jekt_tier: Option<&crate::backend::reactive::types::JektTier>,
     expires_at_ms: Option<i64>,
     idempotency_key: Option<&str>,
+    receipt_for: Option<&str>,
 ) -> RelayOutcome {
     if message.len() > MAX_RELAY_MESSAGE_BYTES {
         return RelayOutcome::Failed(format!(
@@ -399,7 +407,7 @@ pub async fn relay_inject_keyed(
         );
     }
     let url = format!("{}/reactive/inject", base_url.trim_end_matches('/'));
-    let body = relay_body(target_agent, message, priority, wan, files, jekt_tier, expires_at_ms, idempotency_key);
+    let body = relay_body(target_agent, message, priority, wan, files, jekt_tier, expires_at_ms, idempotency_key, receipt_for);
     let resp = http
         .post(&url)
         .header("Authorization", format!("Bearer {token}"))
@@ -667,6 +675,7 @@ mod tests {
             "normal",
             None, None, None, None,
             relay_idempotency_key("origin-msg-9"),
+            None,
         )
         .await;
         match out {
@@ -679,6 +688,28 @@ mod tests {
         let seen = seen.lock().unwrap();
         let c = seen.as_ref().expect("stub relay saw no request");
         assert_eq!(c.body.get("idempotency_key").and_then(|v| v.as_str()), Some("origin-msg-9"));
+        assert!(c.body.get("receipt_for").is_none(), "only a receipt answers a message");
+    }
+
+    #[tokio::test]
+    async fn a_receipt_names_the_message_it_answers_to_the_relay() {
+        let (url, seen, _g) = stub_relay(axum::http::StatusCode::OK, r#"{"success":true}"#).await;
+        let _ = relay_inject_keyed(
+            &url,
+            &reqwest::Client::new(),
+            "tok",
+            "clare",
+            "agent2",
+            "a sealed or plain receipt",
+            "normal",
+            None, None, None, None,
+            relay_idempotency_key("receipt-1"),
+            Some("origin-msg-9"),
+        )
+        .await;
+        let seen = seen.lock().unwrap();
+        let c = seen.as_ref().expect("stub relay saw no request");
+        assert_eq!(c.body.get("receipt_for").and_then(|v| v.as_str()), Some("origin-msg-9"));
     }
 
     #[test]

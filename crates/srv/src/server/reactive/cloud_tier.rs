@@ -48,6 +48,16 @@ fn signing_uid(store: &crate::backend::storage::store::Store, req: &InjectionReq
     }
 }
 
+/// The message a receipt this machine made answers, as the key that message was relayed under (`relay_idempotency_key`).
+/// `None` for anything else, and for an id that is no key.
+fn receipt_for(message: &str) -> Option<String> {
+    if !crate::backend::jekt_receipts::made_here(message) {
+        return None;
+    }
+    let msg = crate::backend::jekt_receipts::msg_of(message)?;
+    crate::muxbus::relay::relay_idempotency_key(&msg).map(str::to_string)
+}
+
 /// The tier 4 attempt, with the reason for a refusal for a limit kept (`try_cloud_relay` drops it).
 pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &InjectionRequest, caller_uid: &str) -> CloudVerdict {
     // Never re-relay what ARRIVED over the cloud: an agent unknown everywhere would bounce between
@@ -119,6 +129,7 @@ pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &Injec
         priority,
         carried.as_ref(), req.cloud_files.as_deref(), req.jekt_tier.as_ref(), req.expires_at_ms,
         crate::muxbus::relay::relay_idempotency_key(&msg_id),
+        receipt_for(&req.message).as_deref(),
     )
     .await;
 
@@ -242,6 +253,11 @@ mod tests {
         InjectionRequest { target_agent: "parlo".into(), source_agent: Some(source.into()), message: message.into(), ..Default::default() }
     }
 
+    /// A receipt made here for `msg`. Its envelope hash has to be 32 bytes in base64url, or none is made.
+    fn receipt_line(msg: &str) -> String {
+        crate::backend::jekt_receipts::make(&[7u8; 32], msg, &"A".repeat(43), crate::backend::jekt_receipts::State::Delivered, None, 1).unwrap()
+    }
+
     #[tokio::test]
     async fn a_receipt_is_not_watched() {
         let state = crate::server::tests::test_state();
@@ -255,6 +271,17 @@ mod tests {
     }
 
     #[test]
+    fn a_receipt_made_here_names_the_message_it_answers() {
+        assert_eq!(receipt_for(&receipt_line("msg-answered-1")).as_deref(), Some("msg-answered-1"));
+        // An id the relay takes as no key was never submitted under one.
+        assert_eq!(receipt_for(&receipt_line("has space")), None);
+        // Nor anything that is not a receipt of this machine's own.
+        let shaped = format!("{}{{\"receipt\":{{\"msg\":\"msg-answered-1\"}},\"sig\":{{}}}}", crate::backend::jekt_receipts::PREFIX);
+        assert_eq!(receipt_for(&shaped), None);
+        assert_eq!(receipt_for("hello"), None);
+    }
+
+    #[test]
     fn a_receipt_made_here_is_signed_as_the_agent_it_comes_from() {
         let store = crate::backend::storage::store::Store::open_in_memory().unwrap();
         store
@@ -263,7 +290,7 @@ mod tests {
             .unwrap()
             .execute_batch("INSERT INTO db_agents (id, name, slug, provider, created_at) VALUES ('uid-camper', 'camper', 'camper', 'claude', 0);")
             .unwrap();
-        let line = crate::backend::jekt_receipts::make(&[7u8; 32], "msg-signed-1", "hash", crate::backend::jekt_receipts::State::Delivered, None, 1).unwrap();
+        let line = receipt_line("msg-signed-1");
         let receipt = sent(&line, "Camper");
         let uid = signing_uid(&store, &receipt, "");
         assert_eq!(uid, "uid-camper");
