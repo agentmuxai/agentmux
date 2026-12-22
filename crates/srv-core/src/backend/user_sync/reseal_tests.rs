@@ -449,6 +449,30 @@ fn a_new_removal_that_loses_its_place_too_is_signed_again() {
     assert!(!a.chains[C].state(C).unwrap().members.contains_key(&e.id));
 }
 
+/// A write under way when the loss is learned seals with the keys it read before, and is appended after.
+#[test]
+fn a_write_sealed_with_keys_read_before_the_loss_was_learned_is_held_and_sealed_again() {
+    let (mut a, mut b, _c, e) = let_in_on_the_losing_side(true);
+    let ring = b.ring();
+    // b learns that the change lost while it can sign nothing yet.
+    hold(&b);
+    round(&mut b, &mut a);
+    release(&b);
+    let rec = b.write_with(&ring, "task.1", "under way");
+    assert!(e.open(&rec).is_some(), "sealed under the key that stands, which e holds");
+    assert_eq!(super::reseal::held_back(&b.conn, C), Some((1, vec![e.id.clone()])));
+    let served = log::since(&b.conn, C, &Default::default(), 100).unwrap();
+    assert!(served.iter().all(|r| r.header.record != "task.1"), "nobody is sent it");
+    // b removes e again, and the write goes under the key that removal starts.
+    round(&mut b, &mut a);
+    round(&mut a, &mut b);
+    assert_eq!(super::reseal::held_back(&b.conn, C), None);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("under way"));
+    let sent = log::current(&a.conn, C, "task.1").unwrap().unwrap();
+    assert!(!e.epochs().contains(&sent.header.epoch));
+    assert_eq!(e.open(&sent), None);
+}
+
 /// No member can sign the removal again only where the machine that signed it was let in by the losing branch too.
 #[test]
 fn a_machine_that_is_no_member_and_has_no_remover_left_can_only_be_removed() {

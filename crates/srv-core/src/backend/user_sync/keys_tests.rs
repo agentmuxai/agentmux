@@ -93,9 +93,19 @@ impl N {
     }
 
     pub(super) fn write(&mut self, record: &str, body: &str) -> super::record::Record {
-        let ring = keys::ring(&SqlKeys(&self.conn), C);
+        let ring = self.ring();
+        self.write_with(&ring, record, body)
+    }
+
+    /// The keys held now.
+    pub(super) fn ring(&self) -> super::seal::KeyRing {
+        keys::ring(&SqlKeys(&self.conn), C)
+    }
+
+    /// A write sealed with keys read earlier.
+    pub(super) fn write_with(&mut self, ring: &super::seal::KeyRing, record: &str, body: &str) -> super::record::Record {
         let mut signer = Signer { machine: &self.id, private: &self.seed, clock: &mut self.clock };
-        log::append_local_with(&self.conn, &mut signer, C, record, false, NOW, seal::sealer(&ring, body.as_bytes())).unwrap()
+        log::append_local_with(&self.conn, &mut signer, C, record, false, NOW, seal::sealer(ring, body.as_bytes())).unwrap()
     }
 
     pub(super) fn delete(&mut self, record: &str) {
