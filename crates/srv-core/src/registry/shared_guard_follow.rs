@@ -149,7 +149,7 @@ mod tests {
     use super::*;
 
     fn headless(pid: u32, version: &str, channel: &str) -> Writer {
-        Writer { pid, started_s: 1, version: version.into(), channel: channel.into(), headless: true }
+        Writer { pid, started_s: 1, start_mark: None, version: version.into(), channel: channel.into(), headless: true }
     }
 
     #[test]

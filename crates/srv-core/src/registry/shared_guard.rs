@@ -83,6 +83,9 @@ pub(super) struct Writer {
     pub pid: u32,
     /// The process start time (seconds): a reused pid does not pass for the srv that wrote the file.
     pub started_s: u64,
+    /// Linux: [`start_mark`] of the process. `None` elsewhere, and in files written before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_mark: Option<String>,
     pub version: String,
     pub channel: String,
     /// Started as a Headless server (no desktop window). Files written before this field existed read as a desktop.
@@ -96,6 +99,7 @@ impl Writer {
         Writer {
             pid,
             started_s: crate::backend::transcript::framer::start_time(sys, pid).unwrap_or(0),
+            start_mark: start_mark(pid),
             version: version.to_string(),
             channel: std::env::var("AGENTMUX_INSTANCE_CHANNEL").unwrap_or_default(),
             headless: agentmux_common::server_kind::server_kind().is_hostless(),
@@ -128,6 +132,35 @@ pub(super) enum Claim {
 pub(super) struct Entry {
     pub seq: u64,
     pub writer: Writer,
+}
+
+/// Linux: this boot's id and the ticks since boot at which `pid` started. The start time in seconds is the boot time
+/// plus those ticks, and Linux moves its boot time when the clock is set, so seconds alone can't say it is the same
+/// process.
+fn start_mark(pid: u32) -> Option<String> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The 22nd field. The name before it may hold spaces and parentheses, so count from its closing one.
+    let ticks = stat.rsplit_once(')')?.1.split_whitespace().nth(19)?;
+    Some(format!("{}:{ticks}", boot.trim()))
+}
+
+/// Whether the process now under `w`'s pid, started at `started_s` with `mark`, is the one that wrote `w`.
+fn same_start(w: &Writer, started_s: u64, mark: Option<&str>) -> bool {
+    match (w.start_mark.as_deref(), mark) {
+        (Some(recorded), Some(now)) => recorded == now,
+        _ => started_s.abs_diff(w.started_s) <= 1,
+    }
+}
+
+/// Whether the srv that wrote `w` is still running.
+fn running(sys: &sysinfo::System, w: &Writer) -> bool {
+    sys.process(sysinfo::Pid::from_u32(w.pid)).is_some_and(|p| {
+        crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && same_start(w, p.start_time(), start_mark(w.pid).as_deref())
+    })
 }
 
 fn writers_dir(shared_root: &Path) -> PathBuf {
@@ -346,8 +379,7 @@ fn writers_beside(version: &str) -> Vec<Writer> {
     let Some(root) = crate::registry::resolve_state_root() else { return Vec::new() };
     let sys = crate::backend::transcript::framer::scan_processes();
     let alive = |w: &Writer| {
-        sys.process(sysinfo::Pid::from_u32(w.pid))
-            .is_some_and(|p| crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && p.start_time().abs_diff(w.started_s) <= 1)
+        running(&sys, w)
     };
     writers_in(&writers_dir(&root), std::process::id(), version, &alive)
 }
@@ -463,8 +495,7 @@ pub fn desktop_beside_headless(shared_root: &Path) -> Option<String> {
     let sys = crate::backend::transcript::framer::scan_processes();
     let me = Writer { headless: true, ..Writer::this(&sys, env!("CARGO_PKG_VERSION")) };
     let alive = |w: &Writer| {
-        sys.process(sysinfo::Pid::from_u32(w.pid))
-            .is_some_and(|p| crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && p.start_time().abs_diff(w.started_s) <= 1)
+        running(&sys, w)
     };
     one::other_kind(&writers_dir(shared_root), &me, &alive).map(|owner| owner.label())
 }
@@ -503,8 +534,7 @@ fn claim_this_process(version: &str, ask_update: bool) -> Option<(Writer, Claim)
     let me = Writer::this(&sys, version);
     let alive = |w: &Writer| {
         let sys = crate::backend::transcript::framer::scan_processes();
-        sys.process(sysinfo::Pid::from_u32(w.pid))
-            .is_some_and(|p| crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && p.start_time().abs_diff(w.started_s) <= 1)
+        running(&sys, w)
     };
     // A Headless install that is behind this srv is brought to this version, so the two share the folder.
     let mut ask = |owner: &Writer| match follow::decide(&root, owner, &me.version) {
@@ -649,8 +679,7 @@ pub fn facts() -> Option<SharedFolderFacts> {
     let sys = crate::backend::transcript::framer::scan_processes();
     let me = Writer::this(&sys, env!("CARGO_PKG_VERSION"));
     let alive = |w: &Writer| {
-        sys.process(sysinfo::Pid::from_u32(w.pid))
-            .is_some_and(|p| crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && p.start_time().abs_diff(w.started_s) <= 1)
+        running(&sys, w)
     };
     let boot_owner = DEFERRED_OWNER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
     let facts = facts_in(&writers_dir(&root), &me, !deferred(), &alive);
