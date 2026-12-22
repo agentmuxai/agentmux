@@ -597,7 +597,7 @@ export function seedStageCounts(now = Date.now(), story?: DemoStoryState): Obj {
         board: board.board,
         now,
         stages: sources.map((source) => ({
-            source,
+            stage: source,
             count: count(source),
             held: 0,
             oldest_updated_at: null,

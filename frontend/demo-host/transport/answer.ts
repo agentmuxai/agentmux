@@ -146,7 +146,7 @@ export function answerRpc(
     mode: "empty" | "seed",
     data?: unknown,
     store?: DemoStore
-): { data: unknown; answer: AnswerKind; notice?: string } {
+): { data: unknown; answer: AnswerKind; notice?: string; events?: Obj[] } {
     if (command === "operator.challenge") return { data: { nonce: "demo-nonce" }, answer: "shape" };
     if (command === "getfullconfig" && mode === "seed") {
         return { data: { settings: {}, widgets: spikeWidgets(), connections: {} }, answer: "shape" };
@@ -170,8 +170,7 @@ export function answerRpc(
         const selected = Object.values(answers)[0];
         const provider = Array.isArray(selected) ? selected[0] : selected;
         if (typeof provider === "string" && provider.trim()) {
-            store.story.paymentProvider = provider.trim();
-            return { data: null, answer: "copy" };
+            return { data: null, answer: "copy", events: answerQuestion(store, provider.trim()) };
         }
         return { data: null, answer: "empty" };
     }
@@ -195,8 +194,8 @@ export function answerRpc(
                     ? "Manual test double"
                     : null;
             if (!provider) return { data: { ok: false }, answer: "empty", notice: "Changes are off in the demo." };
-            store.story.paymentProvider = provider;
-            return { data: { ok: true, id: "demo-task-5" }, answer: "copy" };
+            const events = answerQuestion(store, provider);
+            return { data: { ok: true, id: "demo-task-5" }, answer: "copy", events };
         }
         if (req.action === "move") {
             return {
@@ -213,6 +212,34 @@ export function answerRpc(
         return { data: emptyRead(command), answer: "empty" };
     }
     return { data: null, answer: "empty" };
+}
+
+/**
+ * Record the answer and, the first time, return the transcript append the open agent pane needs: the pane
+ * reads its history once, so without a live event the agent's reply would only show after a reload.
+ */
+function answerQuestion(store: DemoStore, provider: string): Obj[] | undefined {
+    const first = store.story.paymentProvider === null;
+    store.story.paymentProvider = provider;
+    if (!first) return undefined;
+    const now = Date.now();
+    const before = seedAgentLines(now, { ...store.story, paymentProvider: null }).length;
+    const lines = seedAgentLines(now, store.story);
+    const text = lines.slice(before).map((line) => `${line}\n`).join("");
+    const block = DEMO.agentBlock;
+    return [
+        {
+            event: "blockfile",
+            scopes: [`block:${block}`],
+            data: {
+                zoneid: block,
+                filename: "output",
+                fileop: "append",
+                data64: btoa(String.fromCharCode(...new TextEncoder().encode(text))),
+                pos: [{ stream: `b:${block}`, gen: "demo-gen-1", line: before, lines: lines.length }],
+            },
+        },
+    ];
 }
 
 function treeChildren(node: Obj): Obj[] {
@@ -359,11 +386,15 @@ function answerLayoutIntent(data: Obj, store: DemoStore): { applied: boolean; ve
     } else if (type === "splithorizontal" || type === "splitvertical") {
         const targetId = String(intent.targetNodeId ?? "");
         const added = intent.newNode as Obj | undefined;
-        const target = findInTree(root, targetId).node;
-        if (target && added) {
+        const { node: target, parent, index } = findInTree(root, targetId);
+        const axis = type === "splithorizontal" ? "row" : "column";
+        if (target && added && parent && index != null && parent.flexDirection === axis) {
+            // Same axis as the parent: a nested branch would be flipped when the tree is rebalanced.
+            treeChildren(parent).splice(intent.position === "before" ? index : index + 1, 0, added);
+        } else if (target && added) {
             const branch: Obj = {
                 id: `demo-branch-${String(data.action_id ?? Date.now())}`,
-                flexDirection: type === "splithorizontal" ? "row" : "column",
+                flexDirection: axis,
                 size: 1,
                 children: intent.position === "before" ? [added, target] : [target, added],
             };
