@@ -438,6 +438,21 @@ mod tests {
             let tmp = tempfile::TempDir::new().unwrap();
             let shared = Store::open_shared(&tmp.path().join("store.db")).unwrap();
             assert!(shared.holds_shared_accounts());
+            // Some other account: a sweep may remove nothing from a store that lists none.
+            shared
+                .identity_upsert(&crate::backend::storage::store::IdentityAccount {
+                    id: "another-account".to_string(),
+                    name: "another-account".to_string(),
+                    provider: "claude".to_string(),
+                    kind: "oauth".to_string(),
+                    display_name: String::new(),
+                    secret_ref: crate::backend::storage::store::SecretRef::OAuthConfigDir { dir: "elsewhere".to_string() },
+                    context: serde_json::json!({}),
+                    status: "valid".to_string(),
+                    created_at: 0,
+                    updated_at: 0,
+                })
+                .unwrap();
             let mut env = std::collections::HashMap::new();
             let (_, dir) = compute_account_dir_swept_at(&shared, "", "claude", &mut env, 0);
             assert!(dir.is_some());
