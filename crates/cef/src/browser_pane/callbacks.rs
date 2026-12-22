@@ -470,6 +470,7 @@ pub fn on_before_close_browser_pane(state: &Arc<AppState>, label: &str, browser_
 /// genuine top-level navigation), or a commit arriving after the watchdog
 /// already fired/disarmed via some other path.
 pub fn on_load_start_browser_pane(state: &Arc<AppState>, browser: &Browser) {
+    crate::credential_broker::challenge_kind::document_started(browser.identifier());
     if let Some(block_id) = resolve_pane_block_id(state, browser) {
         crate::browser_pane::open_timing::mark(&block_id, crate::browser_pane::open_timing::Phase::Committed);
         if state.browser_pane_load_watchdog.lock().remove(&block_id).is_some() {
