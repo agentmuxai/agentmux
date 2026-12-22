@@ -30,7 +30,12 @@ const CLAIM_POLL: Duration = Duration::from_secs(15);
 
 /// The connection a runner names, when it may be offered a pass: the reason code when it may not.
 pub(crate) fn offer(connection_id: &str) -> Result<Entry, &'static str> {
-    offer_entry(roster::known(connection_id))
+    let entry = offer_entry(roster::known(connection_id))?;
+    // A task filed here would be on a board the assistant never sees.
+    if entry.answered_elsewhere(crate::backend::fleet_source::install_id().as_deref()) {
+        return Err("assistant_elsewhere");
+    }
+    Ok(entry)
 }
 
 fn offer_entry(known: Option<Entry>) -> Result<Entry, &'static str> {

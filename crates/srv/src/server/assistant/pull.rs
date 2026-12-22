@@ -67,7 +67,9 @@ async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option
         *entries = parse_list(&body);
         super::roster::remember(entries);
         *listed_at = Some(Instant::now());
-        for entry in entries.iter().filter(|e| e.active()) {
+        // A connection another computer answers gets no board here; a board this one already has is left as it is.
+        let install = crate::backend::fleet_source::install_id();
+        for entry in entries.iter().filter(|e| e.active() && !e.answered_elsewhere(install.as_deref())) {
             match ensure_board(state, entry) {
                 Ok(true) => {
                     if let Err(why) = seed_first_task(state, entry) {
@@ -146,6 +148,15 @@ async fn post_answer(state: &AppState, base: &str, token: &str, call_id: &str, a
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_connection_is_answered_elsewhere_only_when_its_home_is_another_install() {
+        let listed = |home: &str| parse_list(&format!(r#"{{"connections":[{{"id":"conn_x","name":"Claude"{home}}}]}}"#)).remove(0);
+        let homed = listed(r#","home":{"install":"abc234","name":"desk"}"#);
+        assert!(homed.answered_elsewhere(Some("xyz567")) && homed.answered_elsewhere(None));
+        assert!(!homed.answered_elsewhere(Some("abc234")));
+        assert!(!listed("").answered_elsewhere(Some("xyz567")), "with no home yet, any computer may answer");
+    }
 
     #[test]
     fn a_pull_names_this_computer_and_its_install() {

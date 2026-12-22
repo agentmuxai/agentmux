@@ -75,6 +75,11 @@ pub(crate) fn vendor_display_name(vendor: &str) -> &'static str {
 }
 
 impl Entry {
+    /// Whether another install than `install` answers its calls: that one keeps the connection's board, not this.
+    pub fn answered_elsewhere(&self, install: Option<&str>) -> bool {
+        self.home.as_ref().is_some_and(|h| Some(h.install.as_str()) != install)
+    }
+
     /// Whether the connection may be used now: ended and paused ones are not.
     pub fn active(&self) -> bool {
         self.status == "active"
