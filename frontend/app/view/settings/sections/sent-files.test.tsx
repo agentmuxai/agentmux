@@ -63,6 +63,7 @@ describe("SentFiles", () => {
         const ask = screen.getByRole("group", { name: "Remove 8 files (100.0 MB)?" });
         expect(shown).toContainElement(ask);
         expect(ask.closest("[data-operator-only]")).not.toBeNull();
+        expect(ask).toHaveTextContent("An agent that needs such a file again has to be sent it again.");
         fireEvent.click(button("Keep them"));
         expect(screen.queryByRole("group")).toBeNull();
         expect(h.clean).not.toHaveBeenCalled();

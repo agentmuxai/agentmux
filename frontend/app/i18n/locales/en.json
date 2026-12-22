@@ -1089,7 +1089,7 @@
     "sentFiles.nothing": "There is nothing to clean up.",
     "sentFiles.cleanUp": "Clean up…",
     "sentFiles.confirm.title": "Remove {{files}} files ({{size}})?",
-    "sentFiles.confirm.about": "This removes the files of conversations that are gone, and the second copies no agent changed for 30 days. It can't be undone. Every file a conversation still shows stays.",
+    "sentFiles.confirm.about": "This removes the files of conversations that are gone, and the second copies no agent changed for 30 days. It can't be undone. Every file a conversation still shows stays. An agent that needs such a file again has to be sent it again.",
     "sentFiles.confirm.yes": "Remove them",
     "sentFiles.confirm.no": "Keep them",
     "sentFiles.removed": "Removed: {{files}} files ({{size}}).",

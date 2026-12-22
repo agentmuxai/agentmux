@@ -8,7 +8,7 @@
 //! keeps text, and not one way of writing it. What cannot be read could name any file: then the answer is not known.
 
 use std::collections::HashSet;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{types::ValueRef, Connection, OpenFlags};
@@ -18,6 +18,8 @@ use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 
 const ID_LEN: usize = 64;
+/// How a SQLite database begins.
+const DATABASE: &[u8] = b"SQLite format 3\0";
 /// How often a history is listed again for conversations that moved while it was read.
 const MAX_ROUNDS: usize = 50;
 
@@ -26,7 +28,7 @@ const MAX_ROUNDS: usize = 50;
 pub struct Places<'a> {
     pub histories: Vec<&'a FileStore>,
     pub databases: Vec<&'a Store>,
-    /// Folders with conversations in files of their own (`.jsonl`, `.jsonl.gz`).
+    /// Folders with conversations in files of their own.
     pub folders: Vec<PathBuf>,
 }
 
@@ -130,14 +132,21 @@ fn scan(store: &FileStore, zone: &str, name: &str, m: &mut Mentions) -> Result<b
 fn in_database(store: &Store, m: &mut Mentions) -> Result<(), rusqlite::Error> {
     let path = store.conn().lock().unwrap().path().filter(|p| !p.is_empty()).map(PathBuf::from);
     match path {
-        Some(path) => every_text(&Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?, m),
+        Some(path) => in_database_file(&path, m),
         None => every_text(&store.conn().lock().unwrap(), m),
     }
 }
 
+fn in_database_file(path: &Path, m: &mut Mentions) -> Result<(), rusqlite::Error> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    every_text(&conn, m)
+}
+
 fn every_text(conn: &Connection, m: &mut Mentions) -> Result<(), rusqlite::Error> {
+    // A search index is a virtual table; what it indexes is in an ordinary one, and its module may not be in this build.
     let tables: Vec<String> = conn
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")?
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND sql NOT LIKE 'CREATE VIRTUAL%'")?
         .query_map([], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
     for table in tables {
@@ -156,36 +165,63 @@ fn every_text(conn: &Connection, m: &mut Mentions) -> Result<(), rusqlite::Error
     Ok(())
 }
 
-/// Reads the conversations under `dir`. A folder that isn't there has none, and a link is not followed.
-fn in_folder(dir: &Path, m: &mut Mentions) -> std::io::Result<()> {
+/// Reads every file under `dir`: each tool keeps its sessions in a form of its own (lines of JSON, one JSON document, a
+/// database, any of them compressed), and a new version may choose another. A folder that isn't there has none, and a
+/// link is not followed.
+fn in_folder(dir: &Path, m: &mut Mentions) -> Result<(), StoreError> {
     let entries = match std::fs::read_dir(dir) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        entries => entries?,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        entries => entries.map_err(|e| at(dir, &e))?,
     };
     for entry in entries {
-        let entry = entry?;
-        let (kind, path) = (entry.file_type()?, entry.path());
+        let entry = entry.map_err(|e| at(dir, &e))?;
+        let path = entry.path();
+        let kind = entry.file_type().map_err(|e| at(&path, &e))?;
         if kind.is_dir() {
             in_folder(&path, m)?;
-        } else if kind.is_file() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let (plain, packed) = (name.ends_with(".jsonl"), name.ends_with(".jsonl.gz"));
-            if !plain && !packed {
-                continue;
-            }
-            let file = match std::fs::File::open(&path) {
-                // It ended meanwhile; the history has what it said.
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                file => file?,
-            };
-            if packed {
-                in_reader(flate2::read::MultiGzDecoder::new(std::io::BufReader::new(file)), m)?;
-            } else {
-                in_reader(file, m)?;
-            }
+        } else if kind.is_file() && !holds_no_text(&entry.file_name().to_string_lossy()) {
+            in_file(&path, m).map_err(|e| at(&path, &e))?;
         }
     }
     Ok(())
+}
+
+fn at(path: &Path, e: &dyn std::fmt::Display) -> StoreError {
+    StoreError::Other(format!("{}: {e}", path.display()))
+}
+
+/// Lock files, which their program may keep shut, and the files beside a database, which are read through it.
+fn holds_no_text(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name == "lock" || [".lock", "-wal", "-shm", "-journal"].iter().any(|end| name.ends_with(end))
+}
+
+/// Reads one file, through its compression, or table by table when it is a database.
+fn in_file(path: &Path, m: &mut Mentions) -> Result<(), StoreError> {
+    let read = |e: std::io::Error| StoreError::Other(e.to_string());
+    let mut file = match std::fs::File::open(path) {
+        // It ended meanwhile; the history has what it said.
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        file => file.map_err(read)?,
+    };
+    let mut head = Vec::new();
+    file.by_ref().take(DATABASE.len() as u64).read_to_end(&mut head).map_err(read)?;
+    if head.is_empty() {
+        return Ok(());
+    }
+    if head == DATABASE {
+        return Ok(in_database_file(path, m)?);
+    }
+    let called = |ends: &[&str]| path.extension().is_some_and(|e| ends.iter().any(|x| e.eq_ignore_ascii_case(x)));
+    // By the name as well: one that is damaged from its first byte on must fail, not pass for text.
+    let (gz, zst) = (head.starts_with(&[0x1f, 0x8b]) || called(&["gz"]), head.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) || called(&["zst", "zstd"]));
+    let whole = std::io::BufReader::new(head.as_slice().chain(file));
+    let done = match (gz, zst) {
+        (true, _) => in_reader(flate2::read::MultiGzDecoder::new(whole), m),
+        (_, true) => zstd::stream::read::Decoder::with_buffer(whole).and_then(|plain| in_reader(plain, m)),
+        _ => in_reader(whole, m),
+    };
+    done.map_err(read)
 }
 
 fn in_reader(mut from: impl Read, m: &mut Mentions) -> std::io::Result<()> {
