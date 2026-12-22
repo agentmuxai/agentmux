@@ -382,6 +382,7 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
                 pendingDecisions={turn.pendingDecisions}
                 onDecide={turn.handleDecide}
                 pendingQuestions={turn.pendingQuestions}
+                mayAutoAnswer={turn.mayAutoAnswer}
                 onAnswer={turn.handleAnswer}
                 onCancel={turn.handleCancel}
                 pendingMessages={streams.pendingMessages}
