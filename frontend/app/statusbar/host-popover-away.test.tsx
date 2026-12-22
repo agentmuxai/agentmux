@@ -23,6 +23,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: { tab: true } }));
 
 import * as global from "@/store/global";
 import { AwayRows } from "./host-popover-away";
+import { WAITING_MS } from "./host-popover-away-state";
 
 const setSettings = (global as unknown as { __setSettings: (s: Record<string, unknown>) => void }).__setSettings;
 const pairing = (id: string, createdMs: number, revoked = false, rest: { check_code?: string | null; confirmed?: boolean } = {}) => ({
@@ -104,6 +105,73 @@ describe("AgentMux Away in the host popover", () => {
         render(() => <AwayRows />);
         expect(await screen.findByTestId("away-check")).toHaveTextContent("Waiting for the browser to finish pairing");
         expect(screen.queryByTestId("away-matches")).not.toBeInTheDocument();
+    });
+
+    it("keeps reading the list, slowly, while a pairing waits for the browser's key, and stops once it has one", async () => {
+        const id = "w".repeat(32);
+        let answers = [pairing(id, 1_700_000_000_000)];
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: answers }));
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            setSettings({ "away:allow": true });
+            render(() => <AwayRows />);
+            expect(await screen.findByTestId("away-check")).toHaveTextContent("Waiting for the browser to finish pairing");
+            const first = rpc.AwayPairingsCommand.mock.calls.length;
+            // Not before the slower interval.
+            await vi.advanceTimersByTimeAsync(WAITING_MS - 1000);
+            expect(rpc.AwayPairingsCommand.mock.calls.length).toBe(first);
+            // The browser sends its key: the next read shows the code, with no reopening.
+            answers = [pairing(id, 1_700_000_000_000, false, { check_code: CODE })];
+            await vi.advanceTimersByTimeAsync(1500);
+            expect(await screen.findByTestId("away-check-code")).toHaveTextContent(CODE);
+            // With a code showing, nothing waits: no more reads.
+            const after = rpc.AwayPairingsCommand.mock.calls.length;
+            await vi.advanceTimersByTimeAsync(WAITING_MS * 3);
+            expect(rpc.AwayPairingsCommand.mock.calls.length).toBe(after);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("does not read the list in the background when no pairing waits for a key, or after the switch is turned off", async () => {
+        const id = "x".repeat(32);
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing(id, 1_700_000_000_000, false, { confirmed: true })] }));
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            setSettings({ "away:allow": true });
+            render(() => <AwayRows />);
+            await screen.findByTestId("away-paired");
+            const n = rpc.AwayPairingsCommand.mock.calls.length;
+            await vi.advanceTimersByTimeAsync(WAITING_MS * 3);
+            expect(rpc.AwayPairingsCommand.mock.calls.length).toBe(n);
+            // A pairing that waits, then the switch goes off: the reading ends with it.
+            rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing("y".repeat(32), 1_700_000_000_000)] }));
+            setSettings({ "away:allow": false });
+            setSettings({ "away:allow": true });
+            await screen.findByTestId("away-check");
+            setSettings({ "away:allow": false });
+            const m = rpc.AwayPairingsCommand.mock.calls.length;
+            await vi.advanceTimersByTimeAsync(WAITING_MS * 3);
+            expect(rpc.AwayPairingsCommand.mock.calls.length).toBe(m);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("shows the check code as two halves of three groups, with room under the panel and a larger target on each button", async () => {
+        const id = "h".repeat(32);
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing(id, 1_700_000_000_000, false, { check_code: CODE })] }));
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        const code = await screen.findByTestId("away-check-code");
+        // Still the whole code, spaces and all.
+        expect(code.textContent).toBe(CODE);
+        const [a, b] = Array.from(code.querySelectorAll("span")) as HTMLElement[];
+        expect(a.textContent).toBe("0123 4567 8901");
+        expect(b.textContent).toBe("2345 6789 0123");
+        expect(a.style.whiteSpace).toBe("nowrap");
+        expect((screen.getByTestId("away-check") as HTMLElement).style.paddingBottom).toBe("8px");
+        for (const testId of ["away-matches", "away-no-match"]) expect((screen.getByTestId(testId) as HTMLElement).style.minHeight).toBe("24px");
     });
 
     it("shows an unconfirmed pairing's check code in six groups with what to do about it", async () => {
