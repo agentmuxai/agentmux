@@ -197,6 +197,20 @@ fn a_pane_two_agents_used_gives_the_second_no_line_of_the_first() {
 }
 
 #[test]
+fn a_line_no_history_holds_is_placed_once_for_two_agents_panes() {
+    let s = stores();
+    put(&s.own, BLOCK, &lines(0..2));
+    put(&s.own, "block-two", &lines(0..2));
+    let stop = never();
+    let run = Run { own: &s.own, global: &s.global, opts: opts(), stop: &stop };
+    let reports = run.reconcile_all(vec![(BLOCK.to_string(), DEF.to_string()), ("block-two".to_string(), "def-other".to_string())]);
+    assert!(reports.iter().all(|r| r.outcome == Outcome::Deleted), "{reports:?}");
+    assert_eq!(reports.iter().map(|r| r.missing).sum::<usize>(), 2, "{reports:?}");
+    assert_eq!(text(&s.global, &agent_current_zone(DEF)), lines(0..2));
+    assert!(s.global.zone_ids_with_prefix("agent:def-other:").unwrap().is_empty());
+}
+
+#[test]
 fn a_dry_run_checks_and_changes_nothing() {
     let s = stores();
     put(&s.own, BLOCK, &lines(0..4));
