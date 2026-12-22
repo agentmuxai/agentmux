@@ -18,27 +18,47 @@ use super::managed::{ManagedResource, Owner};
 use super::mcp_origin::{McpBinding, McpOrigin, UNKNOWN};
 use super::store::Store;
 
-/// Words in a header's name that say its value is a secret.
-const HEADER_WORDS: [&str; 14] = [
-    "token", "key", "secret", "password", "passwd", "auth", "authorization", "credential", "credentials", "bearer", "cookie",
-    "apikey", "authtoken", "accesstoken",
+/// Words that say a value is a secret, wherever they stand in the name of an `env` or `headers` entry.
+const SECRET_WORDS: [&str; 17] = [
+    "token", "key", "keys", "secret", "secrets", "password", "passwords", "passwd", "apikey", "pat", "credential",
+    "credentials", "bearer", "cookie", "cookies", "authtoken", "accesstoken",
 ];
 
-/// Endings that also mark a secret among a config's `env` names. Not in `agent_env::is_credential_name`, which would then
-/// hide an agent's own switches (`AGY_ADC_AUTH`).
-const ENV_ENDINGS: [&str; 4] = ["_APIKEY", "_PAT", "_COOKIE", "_AUTH"];
+/// A word that ends in one of these says so too (`GITHUBTOKEN`, `X-Clientsecret`).
+const SECRET_ENDINGS: [&str; 4] = ["token", "secret", "password", "apikey"];
 
-/// Whether an entry of a config's `env` or `headers` is named as a secret. An environment name goes by its ending
-/// (`agent_env::is_credential_name` and [`ENV_ENDINGS`]). A header name holds one of [`HEADER_WORDS`] as a whole word:
-/// `author` is not `auth`.
-fn names_a_secret(section: &str, name: &str) -> bool {
-    if section == "env" {
-        let upper = name.to_ascii_uppercase();
-        let ends = ENV_ENDINGS.iter().any(|e| upper.ends_with(e) || upper == e[1..]);
-        return ends || crate::backend::agent_env::is_credential_name(name);
+/// As an `env` name's last word, these say the value is something about a secret and not the secret.
+const NOT_THE_SECRET: [&str; 7] = ["url", "email", "path", "file", "name", "id", "layout"];
+
+/// The words of a name, lowercased and without trailing digits: split at `_`, `-` and the like, and where a capital
+/// follows a small letter (`githubToken`).
+fn words(name: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut after_small = false;
+    for c in name.chars() {
+        if !c.is_ascii_alphanumeric() || (after_small && c.is_ascii_uppercase()) {
+            words.push(String::new());
+        }
+        if let (true, Some(word)) = (c.is_ascii_alphanumeric(), words.last_mut()) {
+            word.push(c.to_ascii_lowercase());
+        }
+        after_small = c.is_ascii_lowercase();
     }
-    let name = name.to_ascii_lowercase();
-    name.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| HEADER_WORDS.contains(&word))
+    let digits = |c: char| c.is_ascii_digit();
+    words.iter().map(|w| w.trim_end_matches(digits).to_string()).filter(|w| !w.is_empty()).collect()
+}
+
+/// Whether an entry of a config's `env` or `headers` is named as a secret: it has one of [`SECRET_WORDS`] as a whole
+/// word (`author` is not `auth`, `keyboard` is not `key`) or a word ending in one of [`SECRET_ENDINGS`]. In `env`,
+/// `auth` counts as the last word only, and a last word of [`NOT_THE_SECRET`] rules the name out.
+fn names_a_secret(section: &str, name: &str) -> bool {
+    let words = words(name);
+    let secret = |w: &String| SECRET_WORDS.contains(&w.as_str()) || SECRET_ENDINGS.iter().any(|e| w.ends_with(e));
+    if section != "env" {
+        return words.iter().any(|w| secret(w) || w == "auth" || w == "authorization");
+    }
+    let last = words.last().map(String::as_str).unwrap_or_default();
+    !NOT_THE_SECRET.contains(&last) && (last == "auth" || words.iter().any(secret))
 }
 
 /// A server config's secret `env` and `headers` values ([`names_a_secret`]) are never written into a transcript
