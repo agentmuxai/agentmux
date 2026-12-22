@@ -690,6 +690,8 @@
 .editor-disk-conflict-actions,
 .editor-unsaved-actions {
     display: flex;
+    // In a narrower pane still, the second button goes below the first.
+    flex-wrap: wrap;
     gap: var(--space-2);
 }
 
