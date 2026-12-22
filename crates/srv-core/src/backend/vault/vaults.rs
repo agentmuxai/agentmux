@@ -317,6 +317,7 @@ pub fn move_entry(store: &Store, entry_id: &str, vault_id: &str) -> Result<(), S
     }
     let from = store.vault_info(&row.vault_id).map_err(|e| e.to_string())?.map(|v| v.name).unwrap_or_else(|| row.vault_id.clone());
     store.vault_move_entry(entry_id, &to.id).map_err(|e| e.to_string())?;
+    super::sync_capture::moved_to(store, entry_id, &to.id, true)?;
     record(store, entry_id, &row.label, PERSON, "moved to another Vault", &format!("{from} -> {}", to.name), "done");
     Ok(())
 }
