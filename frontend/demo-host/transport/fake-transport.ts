@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { showDemoNotice } from "../banner";
-import { answerRpc, answerService, createStore, type DemoStore } from "./answer";
+import { answerRpc, answerTerminalInput, answerService, createStore, type DemoStore } from "./answer";
 import { createLog, type DemoLog } from "./log";
 
 type Mode = "empty" | "seed";
@@ -57,6 +57,8 @@ function hookConsole(log: DemoLog): void {
 function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const session = active;
+    // No pane has stored output in the page. "No file" lets a terminal pane carry on and start its shell.
+    if (session && pathOf(url) === "/agentmux/file") return Promise.resolve(new Response(null, { status: 204 }));
     if (!session || !url.includes("/agentmux/service")) {
         session?.log.note("http", `http ${pathOf(url)}`, "empty");
         return Promise.resolve(json({ data: null }));
@@ -149,7 +151,13 @@ class DemoSocket {
             return;
         }
         // A frame that is not an RPC still has to be on the tape (blockinput, a route announce).
-        if (msg.wscommand === "blockinput") showNotice("This is a demo — nothing you type leaves the page.");
+        if (msg.wscommand === "blockinput") {
+            // A terminal pane's keys go to the pretend shell; anything else that takes keys says where it is.
+            const { blockid, inputdata64 } = msg as { blockid?: unknown; inputdata64?: unknown };
+            const events = answerTerminalInput(active.store, blockid, inputdata64);
+            for (const event of events) queueMicrotask(() => this.deliver(eventFrame(event)));
+            if (!events.length) showNotice("This is a demo — nothing you type leaves the page.");
+        }
         if (msg.wscommand) active.log.note("ws", msg.wscommand, "empty");
         else if (msg.type) active.log.note("ws", msg.type, "empty");
     }

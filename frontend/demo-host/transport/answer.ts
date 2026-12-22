@@ -21,6 +21,7 @@ import {
     spikeWidgets,
     STORY_DONE,
 } from "./seed";
+import { newShell, terminalEvent, type ShellState, typeInto } from "./shell";
 import { addToTab, answerTabs, tabFor } from "./tabs";
 
 export type ServiceCall = { service: string; method: string; args: unknown[] };
@@ -40,6 +41,8 @@ export function createStore(mode: "empty" | "seed"): {
     seeded: (oref: string) => boolean;
     nextBlockId: () => string;
     made: { agents: number };
+    saved: Record<string, string>;
+    shells: Record<string, ShellState>;
     story: DemoStoryState;
 } {
     const seed = mode === "seed" ? seedObjects() : new Map<string, Obj>();
@@ -56,6 +59,9 @@ export function createStore(mode: "empty" | "seed"): {
         nextBlockId: () => `block-made-${++blockSeq}`,
         /** How many second views of an agent have been made, so each shows the next teammate. */
         made: { agents: 0 },
+        /** Files saved in the editor, by path, and each terminal pane's pretend shell: both live in the page. */
+        saved: {} as Record<string, string>,
+        shells: {} as Record<string, ShellState>,
         story: { paymentProvider: null, movedCard: false, phase: 0, moves: {}, started: {} },
     };
 }
@@ -180,7 +186,7 @@ export function answerRpc(
     if (command === "operator.challenge") return { data: { nonce: "demo-nonce" }, answer: "shape" };
     if (command === "getfullconfig" && mode === "seed") {
         // No first-run factory card over the board, and no countdown that answers for the visitor: the question waits.
-        const settings = { "factory:offer": "chosen", "agent:askquestiontimeoutms": 2_000_000_000 };
+        const settings = { "factory:offer": "chosen", "agent:askquestiontimeoutms": 2_000_000_000, "editor:lsp.enabled": false };
         return { data: { settings, widgets: spikeWidgets(), connections: {} }, answer: "shape" };
     }
     if (mode !== "seed") {
@@ -193,6 +199,19 @@ export function answerRpc(
         const { oref, meta } = data as { oref?: unknown; meta?: unknown };
         const updated = answerUpdateMeta(oref, meta, store);
         if (updated.answer === "copy") return { data: null, answer: "copy" };
+    }
+    if (command === "writeeditorfile" && store && data && typeof data === "object") {
+        const { path, content } = data as { path?: unknown; content?: unknown };
+        if (typeof path === "string") store.saved[path] = String(content ?? "");
+        return { data: null, answer: "copy" };
+    }
+    if (command === "controllerresync" && store && data && typeof data === "object") {
+        const id = String((data as { blockid?: unknown }).blockid ?? "");
+        const meta = store.get(`block:${id}`)?.meta as Obj | undefined;
+        if (meta?.view !== "term") return { data: null, answer: "empty" };
+        // A screen reset and then the whole session, so a pane that is shown again reads as it did.
+        const shell = (store.shells[id] ??= newShell());
+        return { data: null, answer: "seed", events: [terminalEvent(id, `\x1bc${shell.out}`)] };
     }
     if (command === "agentinput" && data && typeof data === "object") {
         return { data: null, answer: "empty", notice: "This is a demo — nothing you type leaves the page." };
@@ -525,12 +544,12 @@ function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unkn
         if (typeof data?.path === "string" && data.path !== file.path) return null;
         return {
             data: {
-                content: file.content,
+                content: store?.saved[file.path] ?? file.content,
                 encoding: "utf-8",
                 bom: "none",
                 line_ending: "lf",
                 had_decode_errors: false,
-                read_only: true,
+                read_only: false,
             },
             answer: "seed",
         };
@@ -569,6 +588,16 @@ function fileProbe(data?: Obj): Obj | null {
         kind: "text",
         mime: "text/plain",
         text: { encoding: "utf-8", bom: "none" },
-        read_only: true,
+        read_only: false,
     };
+}
+
+/** Keys typed in a terminal pane: the events that show them and whatever the pretend shell answers. */
+export function answerTerminalInput(store: DemoStore, blockId: unknown, data64: unknown): Obj[] {
+    if (typeof blockId !== "string" || typeof data64 !== "string") return [];
+    const shell = store.shells[blockId];
+    if (!shell) return [];
+    const bytes = Uint8Array.from(atob(data64), (c) => c.charCodeAt(0));
+    const printed = typeInto(shell, new TextDecoder().decode(bytes), store.saved);
+    return printed ? [terminalEvent(blockId, printed)] : [];
 }

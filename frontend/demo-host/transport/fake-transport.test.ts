@@ -5,9 +5,10 @@
 import { DEMO_ALLOWED_VIEWS } from "../demo-views";
 import { TranscriptCursor, type TranscriptFileEvent } from "@/app/view/agent/transcript-cursor";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { answerRpc, answerService, createStore } from "./answer";
+import { answerRpc, answerService, answerTerminalInput, createStore } from "./answer";
 import { commandOp } from "./classify";
 import { installDemoTransport } from "./fake-transport";
+import { runCommand } from "./shell";
 
 const realFetch = globalThis.fetch;
 const RealWS = globalThis.WebSocket;
@@ -264,11 +265,11 @@ describe("the seeded answers", () => {
 
         const probe = answerRpc("fileprobe", "seed", { path: "/acme-web/src/components/Header.tsx" });
         expect(probe.answer).toBe("seed");
-        expect((probe.data as { read_only: boolean; kind: string }).read_only).toBe(true);
+        expect((probe.data as { read_only: boolean; kind: string }).read_only).toBe(false);
         expect((probe.data as { kind: string }).kind).toBe("text");
         const file = answerRpc("readeditorfile", "seed", { path: "/acme-web/src/components/Header.tsx" });
         expect(file.answer).toBe("seed");
-        expect((file.data as { read_only: boolean }).read_only).toBe(true);
+        expect((file.data as { read_only: boolean }).read_only).toBe(false);
 
         const status = answerService({ service: "block", method: "GetControllerStatus", args: ["demo-agent-endpoint-tests"] }, store, "seed");
         expect(status.answer).toBe("seed");
@@ -452,4 +453,34 @@ describe("window tabs", () => {
         call(store, "object", "UpdateTabName", id, "Notes");
         expect(store.get(`tab:${id}`)).toMatchObject({ name: "Notes", version: before + 1 });
     });
+});
+
+describe("the pretend terminal and the editor", () => {
+    const keys = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+    const printed = (events: Record<string, unknown>[]) => events.map((e) => atob((e.data as { data64: string }).data64)).join("");
+
+    it("echoes keys, runs a command and keeps the session for a pane shown again", () => {
+        const store = createStore("seed");
+        store.put({ otype: "block", oid: "t", version: 1, meta: { view: "term" } });
+        expect(answerTerminalInput(store, "t", keys("x"))).toEqual([]);
+        expect(printed(answerRpc("controllerresync", "seed", { blockid: "t" }, store).events ?? [])).toContain("Demo shell");
+        const out = printed(answerTerminalInput(store, "t", keys("pwx\x7fd\r")));
+        expect(out).toContain("pwx\b \bd\r\n/acme-web\r\n");
+        expect(printed(answerTerminalInput(store, "t", keys("\x1b[A")))).toBe("pwd");
+        expect(printed(answerRpc("controllerresync", "seed", { blockid: "t" }, store).events ?? [])).toContain("/acme-web");
+    });
+
+    it("keeps a saved file, and the terminal shows it", () => {
+        const store = createStore("seed");
+        const path = "/acme-web/src/components/Header.tsx";
+        answerRpc("writeeditorfile", "seed", { path, content: "// changed\n" }, store);
+        expect((answerRpc("readeditorfile", "seed", { path }, store).data as { content: string }).content).toBe("// changed\n");
+        expect(runCommand("cat src/components/Header.tsx", store.saved)).toBe("// changed\n");
+        expect(runCommand("rm -rf /")).toContain("not part of this demo");
+    });
+});
+it("answers a stored-output read with no file, so a terminal pane goes on to start its shell", async () => {
+    installDemoTransport("seed");
+    const resp = await fetch("http://demo.local/agentmux/file?zoneid=t&name=term");
+    expect(resp.status).toBe(204);
 });
