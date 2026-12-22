@@ -243,6 +243,39 @@ async fn a_member_asks_the_home_what_it_missed_and_is_answered_as_the_member_onl
 }
 
 #[tokio::test]
+async fn a_copy_stays_when_this_machine_has_a_new_person_id_and_its_home_lists_an_old_one() {
+    let state = crate::server::tests::test_state();
+    let dir = tempfile::tempdir().unwrap();
+    let wan = std::sync::Arc::new(crate::backend::storage::wan_identity::WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
+    wan.lan_person_set("loc:x", "Me").unwrap();
+    state.mstore.set_wan_identity(wan);
+    copy_of(&state, "COPY1", "install-bob");
+    say(&state, "COPY1", "01-MINE", "written before I signed in", 10);
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    // This machine is `acct:y` now; its home still lists it as `loc:x`.
+    let ids = ids_of("acct:y", &bob);
+    let answer = |people: &[&str]| WireAnswer {
+        conversation: Some(WireConversation {
+            id: "COPY1".into(),
+            kind: ChatConversationKind::Group,
+            name: "Crew".into(),
+            topic: String::new(),
+            created: 5,
+            members: people.iter().map(|p| WireMember { person: (*p).into(), name: (*p).into(), owner: false }).collect(),
+        }),
+        ..WireAnswer::yes()
+    };
+    apply_sync_answer(&state, &bob, &ids, "COPY1", answer(&["loc:bob", "loc:x"]));
+    let kept = state.mstore.chat_conversation_for("COPY1", &local_person()).unwrap();
+    assert!(kept.members.iter().any(|m| m.principal.key() == "person:local"), "{:?}", kept.members);
+    let page = state.mstore.chat_read("COPY1", &local_person(), None, None, None).unwrap();
+    assert_eq!(page.messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), vec!["written before I signed in"]);
+    // Listed under no id this machine has had: taken out, and the copy goes.
+    apply_sync_answer(&state, &bob, &ids, "COPY1", answer(&["loc:bob", "loc:z"]));
+    assert!(state.mstore.chat_conversation_for("COPY1", &local_person()).is_err());
+}
+
+#[tokio::test]
 async fn a_copy_takes_what_its_home_answers_a_sync_and_goes_when_the_home_says_it_is_gone() {
     let state = crate::server::tests::test_state();
     copy_of(&state, "COPY1", "install-bob");

@@ -19,6 +19,9 @@ fn owed_key(install_id: &str) -> String {
     format!("lan_unpair_owed:{install_id}")
 }
 
+/// The `wan_meta` key of a person id this machine has had, before the id itself.
+const HELD_PREFIX: &str = "lan_person_held:";
+
 /// What one person said of the other machine, or the lower of the two answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -259,8 +262,29 @@ impl WanIdentityStore {
         Ok(get("lan_person_id")?.map(|id| (id, get("lan_person_name").ok().flatten().unwrap_or_default())))
     }
 
+    /// Keep `person_id` as one this machine's person has had. An id it has had stays "me" to this machine after it has
+    /// another one (a sign-in, a sign-out), so it is only ever given ids this machine itself used, never one a peer names.
+    pub fn lan_person_hold(&self, person_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("INSERT OR IGNORE INTO wan_meta (key, value) VALUES (?1, 1)", params![format!("{HELD_PREFIX}{person_id}")])?;
+        Ok(())
+    }
+
+    /// Every person id this machine's person has had.
+    pub fn lan_person_held(&self) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = conn.prepare("SELECT substr(key, ?2) FROM wan_meta WHERE substr(key, 1, ?3) = ?1 ORDER BY key")?;
+        let length = HELD_PREFIX.len() as i64;
+        let held = stmt.query_map(params![HELD_PREFIX, length + 1, length], |r| r.get::<_, String>(0))?.collect::<Result<_, _>>()?;
+        Ok(held)
+    }
+
     /// Set this machine's person id and display name. The id changes only when two machines paired as "my own" adopt the smaller of their two.
     pub fn lan_person_set(&self, person_id: &str, name: &str) -> Result<(), StoreError> {
+        if let Some((before, _)) = self.lan_person_get()? {
+            self.lan_person_hold(&before)?;
+        }
+        self.lan_person_hold(person_id)?;
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         for (key, value) in [("lan_person_id", person_id), ("lan_person_name", name)] {
             conn.execute("INSERT INTO wan_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![key, value])?;
@@ -390,6 +414,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = WanIdentityStore::open(&dir.path().join("wan.db")).unwrap();
         (dir, store)
+    }
+
+    #[test]
+    fn every_person_id_this_machine_has_had_is_kept() {
+        let (_dir, store) = store();
+        assert!(store.lan_person_held().unwrap().is_empty());
+        store.lan_person_set("loc:first", "Me").unwrap();
+        store.lan_person_set("loc:second", "Me").unwrap();
+        store.lan_person_hold("acct:signed-in").unwrap();
+        store.lan_person_hold("acct:signed-in").unwrap();
+        assert_eq!(store.lan_person_held().unwrap(), ["acct:signed-in", "loc:first", "loc:second"]);
+        assert_eq!(store.lan_person_get().unwrap().unwrap().0, "loc:second", "holding an id does not make it the current one");
     }
 
     fn pairing(id: &str, relation: Relation) -> Pairing {

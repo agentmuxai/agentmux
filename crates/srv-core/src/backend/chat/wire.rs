@@ -180,10 +180,13 @@ pub struct Ids {
     pub peer_says: String,
     /// Whether the pairing says the peer's machine is mine (the same person).
     pub peer_is_me: bool,
+    /// Ids this install's person has had before (`lan_person_held`): a home that still lists one of them means me.
+    pub held: Vec<String>,
 }
 
 impl Ids {
-    /// A wire person as a principal here: me (by my id, or by the peer's own id when the peer is my machine) is the local person.
+    /// A wire person as a principal here: me (by my id, by one I have had, or by the peer's own id when the peer is my
+    /// machine) is the local person. An id I have had that is now another person's paired machine is that person.
     pub fn to_local(&self, person: &str, name: &str) -> Option<ChatPrincipal> {
         self.at_home(self.swapped(person), name)
     }
@@ -202,7 +205,8 @@ impl Ids {
 
     /// The principal of a person id as this machine keeps it.
     fn at_home(&self, person: &str, name: &str) -> Option<ChatPrincipal> {
-        if person == self.me || (self.peer_is_me && person == self.peer) {
+        let had = person != self.peer && self.held.iter().any(|id| id == person);
+        if person == self.me || (self.peer_is_me && person == self.peer) || had {
             return Some(super::rules::local_person());
         }
         let id = person.replacen(':', "_", 1);
@@ -246,13 +250,23 @@ mod tests {
 
     fn ids(peer_is_me: bool) -> Ids {
         let peer: String = if peer_is_me { "acct:aaaa".into() } else { "loc:bbbb".into() };
-        Ids { me: "acct:aaaa".into(), peer_says: peer.clone(), peer, peer_is_me }
+        Ids { me: "acct:aaaa".into(), peer_says: peer.clone(), peer, peer_is_me, held: vec![] }
+    }
+
+    #[test]
+    fn an_id_i_have_had_is_me_and_a_paired_persons_id_is_theirs() {
+        let ids = Ids { held: vec!["loc:before".into(), "loc:bbbb".into()], ..ids(false) };
+        assert_eq!(ids.to_local("loc:before", "").unwrap().key(), "person:local");
+        assert_eq!(ids.to_local("loc:bbbb", "Bob").unwrap().key(), "person:loc_bbbb", "the peer is not me");
+        assert_eq!(ids.author("Bob").unwrap().key(), "person:loc_bbbb");
+        assert_eq!(ids.to_wire(&super::super::rules::local_person()).as_deref(), Some("acct:aaaa"), "I am named by the id I have now");
+        assert_eq!(ids.to_local("loc:cccc", "Cy").unwrap().key(), "person:loc_cccc");
     }
 
     #[test]
     fn a_machine_kept_under_another_id_is_understood_by_what_it_calls_itself() {
         // It announces "loc:bbbb", which this machine already keeps for someone else, so it is kept as "loc:cccc".
-        let second = Ids { me: "acct:aaaa".into(), peer: "loc:cccc".into(), peer_says: "loc:bbbb".into(), peer_is_me: false };
+        let second = Ids { me: "acct:aaaa".into(), peer: "loc:cccc".into(), peer_says: "loc:bbbb".into(), peer_is_me: false, held: vec![] };
         let them = second.to_local("loc:bbbb", "Pat").unwrap();
         assert_eq!(them.key(), "person:loc_cccc", "its own id is the person it is kept as, never the other one");
         assert_eq!(second.to_wire(&them).as_deref(), Some("loc:bbbb"), "and it is told of itself by the id it knows");
@@ -263,7 +277,7 @@ mod tests {
     #[test]
     fn two_people_a_machine_would_call_by_one_id_stay_two_on_the_wire() {
         // A second machine announces "loc:bbbb", already kept for another person here, so it is kept as "loc:cccc".
-        let second = Ids { me: "acct:aaaa".into(), peer: "loc:cccc".into(), peer_says: "loc:bbbb".into(), peer_is_me: false };
+        let second = Ids { me: "acct:aaaa".into(), peer: "loc:cccc".into(), peer_says: "loc:bbbb".into(), peer_is_me: false, held: vec![] };
         let first = ChatPrincipal { kind: ChatPrincipalKind::Person, id: "loc_bbbb".into(), name: "Pat".into() };
         let it = second.author("Pat").unwrap();
         assert_eq!((second.to_wire(&it).as_deref(), second.to_wire(&first).as_deref()), (Some("loc:bbbb"), Some("loc:cccc")));
@@ -274,7 +288,7 @@ mod tests {
 
     #[test]
     fn a_machine_that_calls_itself_by_my_id_is_not_taken_for_me() {
-        let same = Ids { me: "acct:aaaa".into(), peer: "acct:dddd".into(), peer_says: "acct:aaaa".into(), peer_is_me: false };
+        let same = Ids { me: "acct:aaaa".into(), peer: "acct:dddd".into(), peer_says: "acct:aaaa".into(), peer_is_me: false, held: vec![] };
         assert_eq!(same.to_local("acct:aaaa", "Them").unwrap().key(), "person:acct_dddd");
         assert_eq!(same.author("Them").unwrap().key(), "person:acct_dddd");
         let mine = same.to_wire(&super::super::rules::local_person()).unwrap();
@@ -294,7 +308,7 @@ mod tests {
 
     #[test]
     fn my_own_machine_knows_me_by_its_own_person_id() {
-        let own = Ids { me: "acct:aaaa".into(), peer: "loc:mine".into(), peer_says: "loc:mine".into(), peer_is_me: true };
+        let own = Ids { me: "acct:aaaa".into(), peer: "loc:mine".into(), peer_says: "loc:mine".into(), peer_is_me: true, held: vec![] };
         assert_eq!(own.to_local("loc:mine", "").unwrap().key(), "person:local");
         assert_eq!(own.to_wire(&super::super::rules::local_person()).as_deref(), Some("loc:mine"));
         assert_eq!(own.author("x").unwrap().key(), "person:local", "a post from my own machine is mine");
