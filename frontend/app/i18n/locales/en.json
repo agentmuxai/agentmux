@@ -2795,6 +2795,7 @@
     "vault.manage.save": "Save",
     "vault.manage.add": "Add Vault",
     "vault.versions.pending": "New value from a rotation that is still running",
+    "vault.versions.sent": "New password that was sent to the site and not confirmed: if the site took it, restore it",
     "vault.versions.interrupted": "New value from a rotation that never finished: the service may hold it",
     "vault.versions.step3": "New value: the service took it but its check failed, so it may hold it",
     "vault.versions.step2": "New value from a rotation whose set command failed",

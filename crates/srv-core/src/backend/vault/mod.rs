@@ -769,6 +769,7 @@ pub fn update_as(store: &Store, mut change: EntryChange, actor: &str, reason: &s
     // A login's one-time code key is a second factor with no other copy: a different one replacing it is kept for 7 days
     // like a replaced password, so a wrong key put on a login can be put back. The same key again changes nothing.
     let key_replaced = kind.name == "login" && matches!((parts.0.get("totp"), change.parts.0.get("totp")), (Some(old), Some(new)) if old != new);
+    let new_main = change.parts.0.get(kind.parts[0]).is_some_and(|v| parts.get(kind.parts[0]) != Some(v.as_str()));
     let kept = (replaced || key_replaced).then(|| versions::of(&row, &history::actor_label(actor), "replaced"));
     if replaced || key_replaced {
         versions::prune(store);
@@ -798,6 +799,9 @@ pub fn update_as(store: &Store, mut change: EntryChange, actor: &str, reason: &s
     // transaction: a capture or restore that landed meanwhile is never lost.
     if !store.vault_update_kept(&changed, &was, &was_fields, kept.as_ref()).map_err(|e| e.to_string())? {
         return Err(format!("{label} changed while you were editing it, so nothing was saved: open it again"));
+    }
+    if new_main {
+        versions::settle_sent(store, &changed);
     }
     if let Err(e) = keep_one_default(store, kind.name, &changed.vault_id, &changed.id, &fields) {
         tracing::warn!(entry = %changed.id, error = %e, "vault: the new default card is saved, but another card still has the default flag");
