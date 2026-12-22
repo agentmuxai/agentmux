@@ -11,8 +11,8 @@ use super::adapter::NewestWins;
 use super::floor;
 use super::keys_tests::{catch_up, ended, join, n, C, N};
 use super::log;
-use super::members::{Change, Kind, Policy};
-use super::ops::{self, Held, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq};
+use super::members::{Change, Policy};
+use super::ops::{self, Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq};
 use super::round::{sync_collection, CallError, Ended, PeerCalls, Round, Session};
 
 struct Mine<'a>(&'a mut N);
@@ -387,20 +387,24 @@ fn let_in_on_the_losing_side(removed: bool) -> (N, N, N, N) {
 }
 
 #[test]
-fn a_machine_only_the_lost_branch_had_and_removed_is_given_a_key_it_never_had() {
+fn a_machine_only_the_lost_branch_had_and_removed_never_holds_the_key_that_follows() {
     let (mut a, mut b, _c, e) = let_in_on_the_losing_side(true);
     b.write("task.1", "edited on b");
     let had = e.epochs();
-    // b learns that the change lost, and starts a new key itself: there is nothing for it to remove.
+    // b learns that the change lost, and takes e out again: e is in no chain to be removed from.
     round(&mut b, &mut a);
     round(&mut a, &mut b);
     assert_eq!(super::reseal::held_back(&b.conn, C), None);
     assert_eq!(read(&a, "task.1").as_deref(), Some("edited on b"));
-    let sealed = log::current(&a.conn, C, "task.1").unwrap().unwrap().header.epoch;
-    assert!(!had.contains(&sealed), "{sealed} is a key e holds: {had:?}");
+    let sealed = log::current(&a.conn, C, "task.1").unwrap().unwrap().header;
+    assert!(!had.contains(&sealed.epoch), "{} is a key e holds: {had:?}", sealed.epoch);
+    assert_eq!(e.open(&log::current(&a.conn, C, "task.1").unwrap().unwrap()), None, "no key of e's opens it");
     let state = a.chains[C].state(C).unwrap();
-    assert!(state.members.values().all(|m| m.kind == Kind::Machine), "the placeholder is gone again");
     assert!(!state.members.contains_key(&e.id));
+    // It is a machine that was removed now: proven the person's own, it still comes back only with a yes.
+    let (eid, subject) = (e.id.clone(), a.chains[C].subject_of(&e.id).unwrap().clone());
+    let req = JoinReq { collection: C.into(), subject };
+    assert_eq!(b.with(|ctx| ops::join(ctx, &eid, &req)), Ok(Joined::Pending));
     assert!(a.chains[C].left_out(C).is_empty(), "a removed machine is not offered again");
     b.write("task.2", "after");
     round(&mut a, &mut b);
@@ -408,7 +412,7 @@ fn a_machine_only_the_lost_branch_had_and_removed_is_given_a_key_it_never_had() 
 }
 
 #[test]
-fn a_change_waits_until_the_new_key_is_started() {
+fn a_change_waits_until_that_machine_is_removed_again() {
     let (mut a, mut b, mut c, e) = let_in_on_the_losing_side(true);
     // c takes b's change first, then learns from a that it lost.
     round(&mut c, &mut b);
@@ -417,13 +421,59 @@ fn a_change_waits_until_the_new_key_is_started() {
     assert_eq!(super::reseal::held_back(&c.conn, C), Some((1, vec![e.id.clone()])), "c signed no removal of e");
     round(&mut c, &mut a);
     assert_eq!(read(&a, "task.1"), None);
-    // b starts the new key and a takes it, then c does, and what waited goes.
+    // b removes it again and a takes that, then c does, and what waited goes.
     round(&mut b, &mut a);
     round(&mut a, &mut b);
     round(&mut c, &mut a);
     round(&mut a, &mut c);
     assert_eq!(super::reseal::held_back(&c.conn, C), None);
     assert_eq!(read(&a, "task.1").as_deref(), Some("written on c"));
+}
+
+#[test]
+fn a_new_removal_that_loses_its_place_too_is_signed_again() {
+    let (mut a, mut b, _c, e) = let_in_on_the_losing_side(true);
+    // b learns of the loss while it can sign nothing, then signs where only it sees it.
+    hold(&b);
+    round(&mut b, &mut a);
+    release(&b);
+    assert_eq!(b.with(|ctx| ops::redo_removals(ctx, C)), Ok(1));
+    // a changes something for the same place, apart again.
+    a.with(|ctx| ops::change(ctx, C, Change::SetPolicy { policy: Policy::AutoProven })).unwrap();
+    b.write("task.1", "edited on b");
+    round(&mut b, &mut a);
+    round(&mut a, &mut b);
+    assert_eq!(super::reseal::held_back(&b.conn, C), None);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("edited on b"));
+    assert_eq!(e.open(&log::current(&a.conn, C, "task.1").unwrap().unwrap()), None);
+    assert!(!a.chains[C].state(C).unwrap().members.contains_key(&e.id));
+}
+
+/// No member can sign the removal again only where the machine that signed it was let in by the losing branch too.
+#[test]
+fn a_machine_that_is_no_member_and_has_no_remover_left_can_only_be_removed() {
+    let (mut a, mut b, c) = three();
+    let (mut s, mut e) = (n(5), n(4));
+    join(&mut b, &mut s, "kanban");
+    join(&mut b, &mut e, "kanban");
+    catch_up(&mut s, &mut b);
+    let seen = ended(&[(&a, 0), (&b, 0), (&c, 0), (&s, 0)]);
+    remove(&mut s, &e.id, seen);
+    round(&mut s, &mut b);
+    changes_apart(&mut a);
+    round(&mut b, &mut a);
+    assert_eq!(super::reseal::to_decide(&b.conn, C), vec![e.id.clone()]);
+    b.write("task.1", "written on b");
+    round(&mut b, &mut a);
+    assert_eq!(read(&a, "task.1"), None);
+    let eid = e.id.clone();
+    assert_eq!(b.with(|ctx| super::reseal::keep(ctx, C, &eid)), Err(OpError::Bad), "there is nothing to keep");
+    b.with(|ctx| ops::remove_again(ctx, C, &eid)).unwrap();
+    round(&mut b, &mut a);
+    round(&mut a, &mut b);
+    assert!(super::reseal::to_decide(&b.conn, C).is_empty());
+    assert_eq!(read(&a, "task.1").as_deref(), Some("written on b"));
+    assert_eq!(e.open(&log::current(&a.conn, C, "task.1").unwrap().unwrap()), None);
 }
 
 #[test]

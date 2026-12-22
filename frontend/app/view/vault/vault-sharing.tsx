@@ -173,7 +173,7 @@ function SyncLine(props: { sharing: VaultSharing }): JSX.Element {
 }
 
 /** Removing a machine didn't go through and the computer that asked is gone, so nobody signs it again: the person removes it, or keeps
- *  it and shares what waited. The question is a panel in the line. */
+ *  it and shares what waited. One that is no member any more can only be removed. The question is a panel in the line. */
 function StuckRemoval(props: { vault: VaultInfo; sharing: VaultSharing; onRemoved: (done: MachineRemoved) => void }): JSX.Element {
     const [asking, setAsking] = createSignal<"remove" | "keep" | null>(null);
     const { busy, error, run } = createAsyncAction({ keepError: true });
@@ -196,15 +196,17 @@ function StuckRemoval(props: { vault: VaultInfo; sharing: VaultSharing; onRemove
     return (
         <Show when={id()}>
             <p class="vault-sync-line warden-manager-dim" data-state="unshared">
-                {t("vault.sharing.stuck", words())}
+                {props.sharing.sync?.stuck_gone ? t("vault.sharing.stuckGone", words()) : t("vault.sharing.stuck", words())}
             </p>
             <div class="vault-machine-row">
                 <Button density="compact" disabled={busy() || asking() !== null} onClick={() => setAsking("remove")}>
                     {t("vault.sharing.stuckRemove", words())}
                 </Button>
-                <Button density="compact" disabled={busy() || asking() !== null} onClick={() => setAsking("keep")}>
-                    {t("vault.sharing.stuckKeep", words())}
-                </Button>
+                <Show when={!props.sharing.sync?.stuck_gone}>
+                    <Button density="compact" disabled={busy() || asking() !== null} onClick={() => setAsking("keep")}>
+                        {t("vault.sharing.stuckKeep", words())}
+                    </Button>
+                </Show>
             </div>
             <Show when={asking() === "remove"}>
                 <ConfirmPanel

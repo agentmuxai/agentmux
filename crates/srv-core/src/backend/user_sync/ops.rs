@@ -294,7 +294,7 @@ pub fn offers(ctx: &Ctx, caller: &str) -> Result<Vec<Offered>, OpError> {
         if state.policy != Policy::AutoProven || !state.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine) {
             continue;
         }
-        if !matches!(standing(ctx, collection, caller), Standing::Stranger) {
+        if !matches!(standing(ctx, collection, caller), Standing::Stranger) || chain.removed_beside(caller) {
             continue;
         }
         let kind = kind_of(ctx.conn, collection)?;
@@ -701,54 +701,64 @@ pub fn removal(ctx: &Ctx, collection: &str, target: &str) -> Result<Change, OpEr
     let chain = ctx.chains.get(collection).ok_or(OpError::NotMember)?;
     let state = chain.state(collection).map_err(|_| OpError::Bad)?;
     let held = log::vector(ctx.conn, collection)?;
-    // The machine removed is named too, for what of its own stays; a subject that is no machine wrote nothing.
-    let wrote = state.members.get(target).is_none_or(|m| m.kind == Kind::Machine);
-    let remaining = state.members.values().filter(|m| m.kind == Kind::Machine).map(|m| m.id.as_str()).chain(wrote.then_some(target));
+    let remaining = state.members.values().filter(|m| m.kind == Kind::Machine).map(|m| m.id.as_str()).chain([target]);
     let ended = remaining.map(|id| (id.to_string(), held.get(id).copied().unwrap_or(0))).collect();
     Ok(Change::Remove { id: target.to_string(), ended })
 }
 
 /// Signs again each removal this machine signed that lost its place in the chain to another entry: two changes made apart hold
 /// one place and only one stands, so without this a removed machine would be a member again. Where the machine taken out is no
-/// member at all any more, it starts a new key instead ([`start_new_key`]). Not while this machine is taking back what it wrote
+/// member at all any more, it is taken out again ([`remove_again`]). Not while this machine is taking back what it wrote
 /// (the ends it would name are not known yet). How many were signed.
 pub fn redo_removals(ctx: &mut Ctx, collection: &str) -> Result<usize, OpError> {
     gate(ctx)?;
     let Some(chain) = ctx.chains.get(collection) else { return Ok(0) };
     let targets = chain.displaced_removals(collection, ctx.me.id);
-    let owed = super::reseal::owes_new_key(ctx.conn, collection, chain, ctx.me.id)?;
-    if (targets.is_empty() && !owed) || log::is_held(ctx.conn, collection)? {
+    let gone = super::reseal::gone_to_remove(ctx.conn, collection, chain, ctx.me.id)?;
+    if (targets.is_empty() && gone.is_empty()) || log::is_held(ctx.conn, collection)? {
         return Ok(0);
     }
     for target in &targets {
         let entry = removal(ctx, collection, target)?;
         change(ctx, collection, entry)?;
     }
-    // A removal signed just now started a new key already.
-    let owed = match ctx.chains.get(collection) {
-        Some(chain) => super::reseal::owes_new_key(ctx.conn, collection, chain, ctx.me.id)?,
-        None => false,
+    // A removal signed just above started a new key, which shuts these out as well.
+    let gone = match ctx.chains.get(collection) {
+        Some(chain) => super::reseal::gone_to_remove(ctx.conn, collection, chain, ctx.me.id)?,
+        None => Vec::new(),
     };
-    if owed {
-        start_new_key(ctx, collection)?;
+    // One is enough: the key its removal starts is one none of them was given.
+    if let Some(machine) = gone.first() {
+        remove_again(ctx, collection, machine)?;
     }
-    Ok(targets.len() + usize::from(owed))
+    Ok(targets.len() + usize::from(!gone.is_empty()))
 }
 
-/// Starts the next key epoch with no machine taken out: a subject whose box key nobody has the other half of is added and
-/// removed again. Both entries are of kinds every version reads, and it is at no time a machine.
-fn start_new_key(ctx: &mut Ctx, collection: &str) -> Result<(), OpError> {
-    use rand_core::{OsRng, RngCore};
-    let mut box_key = [0u8; 32];
-    OsRng.fill_bytes(&mut box_key);
-    let nobody = Subject::recovery(&box_key, "");
-    if ctx.chains.get(collection).map_or(0, |c| c.entries.len()) + 2 > ctx.chain_cap {
+/// Takes `machine` out of a collection it is no member of: only a branch that lost had let it in, and it was removed there, so
+/// it holds the key that stands. Its subject is added as it was and removed again, in one change. No key is sealed to it in
+/// between (keys are given when asked for, and nothing is asked during a step), a peer takes both entries together (a chain
+/// is never longer than one answer carries), and the removal starts a key it never had. It is then a machine that was removed,
+/// which comes back only with a person's yes.
+pub fn remove_again(ctx: &mut Ctx, collection: &str, machine: &str) -> Result<(), OpError> {
+    gate(ctx)?;
+    let chain = ctx.chains.get(collection).ok_or(OpError::NotMember)?;
+    let subject = chain.subject_of(machine).cloned().ok_or(OpError::Bad)?;
+    if chain.entries.len() + 2 > ctx.chain_cap {
         return Err(OpError::TooBig);
     }
-    change(ctx, collection, Change::Add { member: nobody.clone() })?;
-    let entry = removal(ctx, collection, &nobody.id)?;
-    change(ctx, collection, entry)?;
-    Ok(())
+    let before = chain.clone();
+    let conn = ctx.conn;
+    let done = atomically(conn, |_| {
+        change(ctx, collection, Change::Add { member: subject })?;
+        let entry = removal(ctx, collection, machine)?;
+        change(ctx, collection, entry)?;
+        Ok(())
+    });
+    if done.is_err() {
+        // Not stored: the chain held here stays what the store says.
+        ctx.chains.insert(collection.to_string(), before);
+    }
+    done
 }
 
 /// A membership change signed by this machine and taken into its own chain (the key epoch moves too, for a removal):
@@ -849,7 +859,7 @@ pub fn join(ctx: &mut Ctx, caller: &str, req: &JoinReq) -> Result<Joined, OpErro
     let already = state.members.get(caller) == Some(&req.subject);
     let proof_enough = ctx.proof.auto_proven(caller) && (!PAIRED_ONLY_KINDS.contains(&kind.as_str()) || ctx.proof.paired(caller));
     // A machine that was removed does not come back because it is still proven the person's own: a person says yes again.
-    let removed_before = matches!(standing(ctx, &req.collection, caller), Standing::Former);
+    let removed_before = matches!(standing(ctx, &req.collection, caller), Standing::Former) || ctx.chains.get(&req.collection).is_some_and(|c| c.removed_beside(caller));
     let at_once = !removed_before && state.policy == Policy::AutoProven && AUTO_JOIN_KINDS.contains(&kind.as_str()) && proof_enough;
     if !already && !at_once {
         // A Vault holds secrets: a machine that is not proven to be the person's own is not queued for a person to be asked about; it is

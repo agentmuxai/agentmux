@@ -57,6 +57,10 @@ pub struct SyncLine {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub stuck_name: Option<String>,
+    // That machine is no member any more: the person can only remove it, there is nothing to keep.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub stuck_gone: bool,
 }
 
 /// This machine's writes to the Vault are held until records of its own that another machine still holds are back.
@@ -111,15 +115,12 @@ pub fn lines(conn: &Connection, collection: &str, me: Option<&str>) -> Vec<Histo
         .collect();
     let Ok(Some(chain)) = chain_store::load(conn, collection) else { return out };
     let mut names: BTreeMap<String, String> = BTreeMap::new();
-    // What was added only to start a new key is no machine, and is not listed.
-    let mut new_keys: Vec<&str> = Vec::new();
     for entry in &chain.entries {
         match &entry.change {
             Change::Found { member, .. } | Change::Add { member } if member.kind == Kind::Machine => {
                 names.insert(member.id.clone(), clean_label(&member.sealed_label));
             }
-            Change::Add { member } if member.kind == Kind::Recovery && member.sealed_label.is_empty() => new_keys.push(&member.id),
-            Change::Remove { id, .. } if !new_keys.contains(&id.as_str()) => {
+            Change::Remove { id, .. } => {
                 let name = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.chars().take(8).collect());
                 out.push(HistoryLine { kind: "removed".into(), machine: name(id), by: name(&entry.signer), at: 0 });
             }
@@ -151,14 +152,14 @@ pub fn sync_line(conn: &Connection, collection: &str, now_ms: i64) -> Option<Syn
     // as the card lists them, so the line never asks for an answer the card has nothing for.
     let review = super::sharing_review::lines(conn, collection).len();
     if review > 0 {
-        return Some(SyncLine { state: "review".into(), behind: u32::try_from(review).unwrap_or(u32::MAX), at: now_ms, machine: None, stuck_id: None, stuck_name: None });
+        return Some(SyncLine { state: "review".into(), behind: u32::try_from(review).unwrap_or(u32::MAX), at: now_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false });
     }
     if let Some(block) = status::blocked() {
         let state = match block {
             Block::NoAgent => "no_agent",
             Block::NoKey => "no_key",
         };
-        return Some(SyncLine { state: state.into(), behind: 0, at: now_ms, machine: None, stuck_id: None, stuck_name: None });
+        return Some(SyncLine { state: state.into(), behind: 0, at: now_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false });
     }
     // What waits on a removal that did not go through is said before what the rounds said: the person decides it.
     let held = reseal::held_back(conn, collection);
@@ -170,29 +171,31 @@ pub fn sync_line(conn: &Connection, collection: &str, now_ms: i64) -> Option<Syn
         // Only machines that are no member are waited for: none can be removed again, so the wait is for a new key.
         if names.is_empty() && stuck.is_none() {
             let chain = chain_store::load(conn, collection).ok().flatten();
-            let gone: Vec<String> = ids.iter().filter_map(|id| chain.as_ref()?.label_of(id)).map(clean_label).filter(|name| !name.is_empty()).collect();
+            let gone: Vec<String> = ids.iter().filter_map(|id| chain.as_ref()?.subject_of(id)).map(|m| clean_label(&m.sealed_label)).collect();
             let behind = u32::try_from(records).unwrap_or(u32::MAX);
             let machine = (!gone.is_empty()).then(|| gone.join(", "));
-            return Some(SyncLine { state: "new_key".into(), behind, at: now_ms, machine, stuck_id: None, stuck_name: None });
+            return Some(SyncLine { state: "new_key".into(), behind, at: now_ms, machine, stuck_id: None, stuck_name: None, stuck_gone: false });
         }
         let machine = (!names.is_empty()).then(|| names.join(", "));
-        let stuck_name = stuck.as_ref().and_then(|id| listed.iter().find(|m| m.id == *id)).map(|m| m.name.clone());
+        let chain = chain_store::load(conn, collection).ok().flatten();
+        let stuck_gone = stuck.as_ref().is_some_and(|id| !listed.iter().any(|m| m.id == *id));
+        let stuck_name = stuck.as_ref().and_then(|id| chain.as_ref()?.subject_of(id)).map(|m| clean_label(&m.sealed_label));
         let behind = u32::try_from(records).unwrap_or(u32::MAX);
-        return Some(SyncLine { state: "unshared".into(), behind, at: now_ms, machine, stuck_id: stuck, stuck_name });
+        return Some(SyncLine { state: "unshared".into(), behind, at: now_ms, machine, stuck_id: stuck, stuck_name, stuck_gone });
     }
     Some(match status::line(collection, now_ms)? {
         // Nothing is left to come, but not all that came is in the Vault: `behind` counts what waits.
         Line::InSync { at_ms } => match sync_capture::stuck(conn, collection) {
-            0 => SyncLine { state: "in_sync".into(), behind: 0, at: at_ms, machine: None, stuck_id: None, stuck_name: None },
-            waiting => SyncLine { state: "waiting".into(), behind: waiting, at: at_ms, machine: None, stuck_id: None, stuck_name: None },
+            0 => SyncLine { state: "in_sync".into(), behind: 0, at: at_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false },
+            waiting => SyncLine { state: "waiting".into(), behind: waiting, at: at_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false },
         },
-        Line::Refused { clock, at_ms } => SyncLine { state: if clock { "clock" } else { "refused" }.into(), behind: 0, at: at_ms, machine: None, stuck_id: None, stuck_name: None },
-        Line::Behind { by, at_ms } => SyncLine { state: "behind".into(), behind: u32::try_from(by).unwrap_or(u32::MAX), at: at_ms, machine: None, stuck_id: None, stuck_name: None },
+        Line::Refused { clock, at_ms } => SyncLine { state: if clock { "clock" } else { "refused" }.into(), behind: 0, at: at_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false },
+        Line::Behind { by, at_ms } => SyncLine { state: "behind".into(), behind: u32::try_from(by).unwrap_or(u32::MAX), at: at_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false },
         Line::PeerAsks { peer, at_ms } => {
             let name = super::sharing_remove::machines(conn, collection).into_iter().find(|m| m.id == peer).map(|m| m.name);
-            SyncLine { state: "peer_review".into(), behind: 0, at: at_ms, machine: name, stuck_id: None, stuck_name: None }
+            SyncLine { state: "peer_review".into(), behind: 0, at: at_ms, machine: name, stuck_id: None, stuck_name: None, stuck_gone: false }
         }
-        Line::Unreachable { at_ms } => SyncLine { state: "unreachable".into(), behind: 0, at: at_ms, machine: None, stuck_id: None, stuck_name: None },
+        Line::Unreachable { at_ms } => SyncLine { state: "unreachable".into(), behind: 0, at: at_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false },
     })
 }
 

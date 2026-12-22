@@ -11,7 +11,8 @@
 //! they are sealed again under the key that stands and sent ([`settle`]).
 //!
 //! A machine that only the losing branch let in holds the key that stands and is no member, so no removal names it. Where it
-//! was also removed there, the writes wait until a new key epoch has started ([`owes_new_key`], `ops::redo_removals`).
+//! was also removed there, the writes wait until it is removed again ([`gone_to_remove`], `ops::remove_again`), which starts
+//! a key it never had.
 //! Where it was not, it is offered to the person again (`Chain::left_out`).
 //!
 //! What others wrote under the lost key is let go of, with the floor that names the hole (`floor::let_go`), and a record
@@ -160,36 +161,34 @@ fn signers_of(conn: &Connection, collection: &str, target: &str) -> rusqlite::Re
     rows.collect()
 }
 
-/// The machines still waited for that are members and that nobody can sign a removal of again: none of those who signed the
-/// lost one is a member now. The person decides each: remove it, or keep it ([`keep`]). None when the chain can't be read.
+/// The machines still waited for that nobody can sign a removal of again: none of those who signed the lost one is a member
+/// now. The person decides each: a member is removed or kept ([`keep`]); one that is no member can only be removed
+/// (`ops::remove_again`). None when the chain can't be read.
 fn no_signer_left(conn: &Connection, collection: &str, chain: &Chain) -> rusqlite::Result<Vec<String>> {
     let Ok(state) = chain.state(collection) else { return Ok(Vec::new()) };
     let mut out = Vec::new();
     for target in still_in(conn, collection, chain)? {
-        if state.members.contains_key(&target) && !signers_of(conn, collection, &target)?.iter().any(|s| state.members.contains_key(s)) {
+        if !signers_of(conn, collection, &target)?.iter().any(|s| state.members.contains_key(s)) {
             out.push(target);
         }
     }
     Ok(out)
 }
 
-/// Whether `me` is to start a new key epoch: a machine still waited for is no member, so no removal of it can be signed, and
-/// it holds the key that stands. The machine that signed its lost removal does it; any member, where none of those is one now.
-pub(super) fn owes_new_key(conn: &Connection, collection: &str, chain: &Chain, me: &str) -> rusqlite::Result<bool> {
-    let Ok(state) = chain.state(collection) else { return Ok(false) };
+/// The machines `me` is to take out again: waited for, no member, and `me` signed their lost removal. Each holds the key that
+/// stands, and no removal can name it as it is.
+pub(super) fn gone_to_remove(conn: &Connection, collection: &str, chain: &Chain, me: &str) -> rusqlite::Result<Vec<String>> {
+    let Ok(state) = chain.state(collection) else { return Ok(Vec::new()) };
+    let mut out = Vec::new();
     if !state.members.contains_key(me) {
-        return Ok(false);
+        return Ok(out);
     }
     for target in still_in(conn, collection, chain)? {
-        if state.members.contains_key(&target) {
-            continue;
-        }
-        let signers = signers_of(conn, collection, &target)?;
-        if signers.iter().any(|s| s == me) || !signers.iter().any(|s| state.members.contains_key(s)) {
-            return Ok(true);
+        if !state.members.contains_key(&target) && signers_of(conn, collection, &target)?.iter().any(|s| s == me) {
+            out.push(target);
         }
     }
-    Ok(false)
+    Ok(out)
 }
 
 /// [`no_signer_left`], read from the store.
@@ -199,13 +198,15 @@ pub fn to_decide(conn: &Connection, collection: &str) -> Vec<String> {
 }
 
 /// The person keeps `target`, a machine of [`to_decide`]: nothing waits on its removal any more, and what was held back is
-/// sent once nothing else holds it. For a person's own yes only, never an agent's. Refused for any other machine.
+/// sent once nothing else holds it. For a person's own yes only, never an agent's. Refused for any other machine, and for
+/// one that is no member: there is nothing to keep.
 pub fn keep(ctx: &mut Ctx, collection: &str, target: &str) -> Result<usize, OpError> {
     if !ctx.active {
         return Err(OpError::NotActive);
     }
     let chain = ctx.chains.get(collection).ok_or(OpError::NotMember)?;
-    if !no_signer_left(ctx.conn, collection, chain)?.iter().any(|t| t == target) {
+    let member = chain.state(collection).is_ok_and(|s| s.members.contains_key(target));
+    if !member || !no_signer_left(ctx.conn, collection, chain)?.iter().any(|t| t == target) {
         return Err(OpError::Bad);
     }
     ctx.conn.execute("DELETE FROM db_sync_waiting_for WHERE collection = ?1 AND target = ?2", params![collection, target])?;

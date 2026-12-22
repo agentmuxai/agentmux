@@ -3557,6 +3557,7 @@
     "vault.sharing.syncUnshared.one": "Not in sync: {{count}} change made here waits, because removing {{machine}} didn't go through. Remove it again to share the change.",
     "vault.sharing.syncUnshared.other": "Not in sync: {{count}} changes made here wait, because removing {{machine}} didn't go through. Remove it again to share them.",
     "vault.sharing.stuck": "Not in sync: removing {{machine}} didn't go through, and the computer that asked is no longer in {{name}}. Changes made here wait until you choose.",
+    "vault.sharing.stuckGone": "Not in sync: removing {{machine}} didn't go through, and the computer that asked is no longer in {{name}}. Changes made here wait until you remove it.",
     "vault.sharing.stuckRemove": "Remove {{machine}}",
     "vault.sharing.stuckKeep": "Keep {{machine}}",
     "vault.sharing.stuckKeepTitle": "Keep {{machine}} in {{name}}?",

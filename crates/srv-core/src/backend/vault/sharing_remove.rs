@@ -91,15 +91,25 @@ fn sign_removal(ctx: &mut Ctx, vault_id: &str, machine: &str) -> Result<(String,
     if !state.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine) {
         return Err(ShareError::Removed);
     }
-    let target = state.members.get(machine).filter(|m| m.kind == Kind::Machine).ok_or(ShareError::NoSuchMachine)?;
-    let name = clean_label(&target.sealed_label);
+    // One that only a change that lost had let in, whose removal nobody signs again, is taken out here on the person's word.
+    let gone = !state.members.contains_key(machine) && reseal::to_decide(ctx.conn, &s.collection).iter().any(|m| m == machine);
+    let target = match state.members.get(machine) {
+        Some(member) => Some(member),
+        None if gone => ctx.chains.get(&s.collection).and_then(|c| c.subject_of(machine)),
+        None => None,
+    };
+    let name = clean_label(&target.filter(|m| m.kind == Kind::Machine).ok_or(ShareError::NoSuchMachine)?.sealed_label);
     // Not while this machine is catching up with what the others hold of it: the end named for each machine would be wrong. A
     // removal made apart that is still being settled doesn't block this one, which goes on from the chain and so settles it.
     if log::is_held(ctx.conn, &s.collection).map_err(db)? {
         return Err(ShareError::Busy);
     }
-    let change = ops::removal(ctx, &s.collection, machine).map_err(layer)?;
-    ops::change(ctx, &s.collection, change).map_err(layer)?;
+    if gone {
+        ops::remove_again(ctx, &s.collection, machine).map_err(layer)?;
+    } else {
+        let change = ops::removal(ctx, &s.collection, machine).map_err(layer)?;
+        ops::change(ctx, &s.collection, change).map_err(layer)?;
+    }
     let epoch = ctx.chains.get(&s.collection).and_then(|c| c.state(&s.collection).ok()).map_or(0, |st| st.epoch);
     Ok((s.collection, name, epoch))
 }

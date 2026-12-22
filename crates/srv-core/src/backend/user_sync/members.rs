@@ -444,12 +444,17 @@ impl Chain {
         out
     }
 
-    /// The label `id` was let in with, by an entry of the chain or one off it.
-    pub fn label_of(&self, id: &str) -> Option<&str> {
+    /// The subject `id` was let in as, by an entry of the chain or one off it.
+    pub fn subject_of(&self, id: &str) -> Option<&Subject> {
         self.entries.iter().chain(self.side()).find_map(|e| match &e.change {
-            Change::Found { member, .. } | Change::Add { member } if member.id == id => Some(member.sealed_label.as_str()),
+            Change::Found { member, .. } | Change::Add { member } if member.id == id => Some(member),
             _ => None,
         })
+    }
+
+    /// Whether a removal of `id` is held that is not in the chain: a person or a member took it out, though that change lost.
+    pub fn removed_beside(&self, id: &str) -> bool {
+        self.side().any(|e| matches!(&e.change, Change::Remove { id: gone, .. } if gone == id))
     }
 
     /// The next entry, signed by `signer` (a machine of this chain) with its key's seed.

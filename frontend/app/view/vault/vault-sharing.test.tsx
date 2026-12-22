@@ -250,6 +250,14 @@ describe("the machines in a shared Vault", () => {
         expect(screen.queryByRole("button", { name: /Keep/ })).toBeNull();
     });
 
+    it("offers only to remove a machine that is no longer listed", () => {
+        setVaults([{ ...two, sharing: { ...two.sharing!, sync: { ...stuck, stuck_gone: true } } }]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        expect(screen.getByText(/Changes made here wait until you remove it/)).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Remove studio-pc (3fa91c27)" })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: /Keep/ })).toBeNull();
+    });
+
     it("removes that machine from the same line", async () => {
         removeMachine.mockResolvedValue({ machine: "studio-pc", epoch: 2, held: [] });
         setVaults([{ ...two, sharing: { ...two.sharing!, sync: stuck } }]);
