@@ -1,18 +1,27 @@
 # AgentMux shell integration for zsh
 # Deployed to: ~/.agentmux/shell/zsh/.zshrc
-# Loaded via: ZDOTDIR=~/.agentmux/shell/zsh (zsh picks up .zshrc automatically)
+# Loaded via: ZDOTDIR=~/.agentmux/shell/zsh (zsh picks up .zshrc automatically, after .zshenv beside it)
 
 # wsh has been retired — AGENTMUX is now a plain "1" sentinel.
 # See docs/specs/archive/SPEC_RETIRE_WSH_2026_04_12.md.
 
+# The person's own zsh folder, which AgentMux's .zshenv recorded (none: their home). ZDOTDIR is theirs again from
+# here on, so their files, the installers they run and zsh itself (.zlogin, a later `exec zsh`) see their folder.
+if [[ -n "${AGENTMUX_USER_ZDOTDIR:-}" ]]; then
+    export ZDOTDIR="$AGENTMUX_USER_ZDOTDIR"
+else
+    unset ZDOTDIR
+fi
+unset AGENTMUX_USER_ZDOTDIR
+
 # Source login profile (Homebrew shellenv and other login-shell setup live here)
-if [ -f ~/.zprofile ]; then
-    source ~/.zprofile
+if [ -f "${ZDOTDIR:-$HOME}/.zprofile" ]; then
+    source "${ZDOTDIR:-$HOME}/.zprofile"
 fi
 
-# Source the user's real ~/.zshrc (since ZDOTDIR overrides it)
-if [ -f ~/.zshrc ]; then
-    source ~/.zshrc
+# Source the person's own .zshrc (zsh read AgentMux's instead, through ZDOTDIR)
+if [ -f "${ZDOTDIR:-$HOME}/.zshrc" ]; then
+    source "${ZDOTDIR:-$HOME}/.zshrc"
 fi
 
 # ─── Shell Integration ────────────────────────────────────────────────────────

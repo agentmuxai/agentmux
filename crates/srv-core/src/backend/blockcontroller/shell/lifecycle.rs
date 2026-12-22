@@ -548,8 +548,8 @@ impl Controller for ShellController {
                 return Ok(());
             }
             let pid = inner.child_pid;
-            // Drop the input channel — closes PTY writer → delivers EOF/SIGHUP as
-            // belt-and-suspenders in case signal delivery fails on the platform.
+            // Drop the input channel: the input task closes the PTY, typing nothing
+            // into it (pty_tasks.rs); the hang-up below is what ends the shell.
             inner.input_tx = None;
             Self::set_status(&mut inner, new_status);
             pid
@@ -560,10 +560,15 @@ impl Controller for ShellController {
         // are also signalled. Negative pid targets the whole process group.
         // Schedule SIGKILL after KILL_GRACE_SECS as a backstop for processes
         // that ignore or delay on SIGTERM.
+        // SIGHUP first, as a terminal closing sends: an interactive shell ignores
+        // SIGTERM, and on a hang-up it exits and hangs up its own jobs.
         #[cfg(unix)]
         if let Some(pid) = pid_to_kill {
             // SAFETY: kill() is a well-defined POSIX syscall.
-            unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGTERM) };
+            unsafe {
+                libc::kill(-(pid as libc::pid_t), libc::SIGHUP);
+                libc::kill(-(pid as libc::pid_t), libc::SIGTERM);
+            };
             tokio::spawn(async move {
                 tokio::time::sleep(tokio::time::Duration::from_secs(KILL_GRACE_SECS)).await;
                 unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
@@ -677,8 +682,12 @@ impl Controller for ShellController {
         // SIGKILLs the pid itself and returns `true`.
         #[cfg(unix)]
         {
+            // SIGHUP first, as in stop(): an interactive shell ignores SIGTERM.
             // SAFETY: kill() is a well-defined POSIX syscall.
-            unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+            unsafe {
+                libc::kill(pid as libc::pid_t, libc::SIGHUP);
+                libc::kill(pid as libc::pid_t, libc::SIGTERM);
+            };
             tokio::spawn(async move {
                 tokio::time::sleep(tokio::time::Duration::from_secs(KILL_GRACE_SECS)).await;
                 unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };

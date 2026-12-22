@@ -1220,3 +1220,128 @@ use std::sync::Arc;
         let events = extract_agent_events(&mut buf, two_lines, &mut t);
         assert_eq!(events.len(), 2);
     }
+
+/// Closing a terminal ends its shell by hanging it up, never by typing into it: an interactive shell ignores SIGTERM,
+/// so without the hang-up it lived until the SIGKILL backstop, and the only thing that ended it sooner was the
+/// newline and end-of-file the dropped pty writer typed, which ran whatever the person had half typed.
+#[cfg(unix)]
+mod close_never_types {
+    use super::super::controller::KILL_GRACE_SECS;
+    use super::*;
+    use std::os::unix::process::CommandExt as _;
+    use tokio::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    /// A process group leader that ignores SIGTERM, as an interactive shell does.
+    fn shell_like() -> std::process::Child {
+        std::process::Command::new("/bin/sh")
+            .args(["-c", "trap '' TERM; sleep 30"])
+            .process_group(0)
+            .spawn()
+            .expect("spawn a shell that ignores SIGTERM")
+    }
+
+    fn controller_holding(block: &str, pid: u32) -> ShellController {
+        let ctrl = ShellController::new("shell".into(), "tab-1".into(), block.into(), None, None, None, None, String::new());
+        ctrl.inner.lock().unwrap().child_pid = Some(pid);
+        ctrl
+    }
+
+    /// The stand-in shell is up (and has set its trap) before the stop: a child that ended on its own proves nothing.
+    async fn still_running(child: &mut std::process::Child) {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(matches!(child.try_wait(), Ok(None)), "the stand-in shell ended before the stop");
+    }
+
+    /// Waits up to `within` for `child` to end; true when it did.
+    async fn ends_within(child: &mut std::process::Child, within: Duration) -> bool {
+        let deadline = Instant::now() + within;
+        while Instant::now() < deadline {
+            if let Ok(Some(_)) = child.try_wait() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn stop_hangs_up_a_shell_that_ignores_sigterm_well_before_the_sigkill_backstop() {
+        let mut child = shell_like();
+        let ctrl = controller_holding("close-never-types-stop", child.id());
+        still_running(&mut child).await;
+        Controller::stop(&ctrl, true, STATUS_DONE).unwrap();
+        let ended = ends_within(&mut child, Duration::from_secs(2)).await;
+        let _ = child.kill();
+        assert!(ended, "stop() must end the shell by hanging it up, not leave it for the {KILL_GRACE_SECS} s SIGKILL");
+    }
+
+    #[tokio::test]
+    async fn stop_for_replace_hangs_up_a_shell_that_ignores_sigterm_well_before_the_sigkill_backstop() {
+        let mut child = shell_like();
+        let ctrl = controller_holding("close-never-types-replace", child.id());
+        still_running(&mut child).await;
+        Controller::stop_for_replace(&ctrl, STATUS_DONE).unwrap();
+        let ended = ends_within(&mut child, Duration::from_secs(2)).await;
+        let _ = child.kill();
+        assert!(ended, "stop_for_replace() must end the shell by hanging it up, not leave it for the SIGKILL");
+    }
+
+    /// The input task ends (the pane closes) while a command is typed but not entered: the line must never run.
+    #[tokio::test]
+    async fn ending_the_input_task_never_runs_a_half_typed_line() {
+        use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+        use std::io::Read as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("marker");
+        let pair = native_pty_system()
+            .openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 })
+            .unwrap();
+        let mut cmd = CommandBuilder::new("/bin/sh");
+        cmd.env("ENV", "/dev/null");
+        cmd.env("HOME", dir.path());
+        cmd.cwd(dir.path());
+        let mut child = pair.slave.spawn_command(cmd).unwrap();
+        drop(pair.slave);
+        let pid = child.process_id().expect("the shell's pid") as libc::pid_t;
+        // The reader holds its own copy of the master, as the pane's reader does, and keeps the shell's output moving.
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        let drain = std::thread::spawn(move || {
+            let mut buf = [0u8; 1024];
+            while matches!(reader.read(&mut buf), Ok(n) if n > 0) {}
+        });
+        let writer = pair.master.take_writer().unwrap();
+        let (tx, rx) = mpsc::unbounded_channel();
+        super::super::pty_tasks::spawn_input_task(writer, pair.master, rx);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        tx.send(BlockInputUnion {
+            input_data: Some(format!("touch {}", marker.display()).into_bytes()),
+            sig_name: None,
+            term_size: None,
+        })
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        // The pane closes: its input channel goes, and the input task drops the writer and the master.
+        drop(tx);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        // stop() then hangs the shell up.
+        unsafe { libc::kill(pid, libc::SIGHUP) };
+        let ended = tokio::task::spawn_blocking(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                if let Ok(Some(_)) = child.try_wait() {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            let _ = child.kill();
+            false
+        })
+        .await
+        .unwrap();
+        let _ = drain.join();
+        assert!(!marker.exists(), "closing the pane ran the half-typed `touch` line");
+        assert!(ended, "the hang-up must end the shell");
+    }
+}
