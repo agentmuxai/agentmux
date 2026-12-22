@@ -111,3 +111,12 @@ fn one_row_that_cannot_be_read_does_not_stop_the_others() {
     let (job, trigger) = state_of(&store, "j-after");
     assert_eq!((job.created_by_uid.as_str(), trigger.created_by_uid.as_str()), ("uid-x", "uid-x"));
 }
+
+#[test]
+fn an_agent_record_that_cannot_be_read_means_not_every_agent_is_seen() {
+    let dir = tempfile::tempdir().unwrap();
+    let defs = DefinitionStore::open(dir.path().to_path_buf()).unwrap();
+    assert!(every_agent_readable(&defs));
+    std::fs::write(dir.path().join("uid-newer.json"), "{ not a record").unwrap();
+    assert!(!every_agent_readable(&defs));
+}

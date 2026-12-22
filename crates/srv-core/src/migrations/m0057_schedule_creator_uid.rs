@@ -55,8 +55,11 @@ fn run(ctx: &MigrationContext) -> Result<(), String> {
     if let Some(dir) = resolve_shared_definitions_dir() {
         match DefinitionStore::open(dir) {
             Ok(defs) => {
+                every_agent_seen = every_agent_readable(&defs);
+                if !every_agent_seen {
+                    tracing::warn!("schedule_creator_uid: not every agent record can be read; pausing nothing");
+                }
                 mstore.set_def_registry(Arc::new(defs));
-                every_agent_seen = true;
             }
             Err(e) => tracing::warn!(error = %e, "schedule_creator_uid: the agent registry didn't open; pausing nothing"),
         }
@@ -65,6 +68,11 @@ fn run(ctx: &MigrationContext) -> Result<(), String> {
         mstore.agent_def_list().map_err(|e| format!("list agents: {e}"))?.into_iter().map(|d| (d.slug, d.id)).collect();
     backfill(&store, &agents, every_agent_seen, agentmux_common::time::now_ms());
     Ok(())
+}
+
+/// Whether every agent of every channel can be read. Without that, a name nothing matches may only be one not seen.
+fn every_agent_readable(defs: &DefinitionStore) -> bool {
+    defs.list_active().is_ok() && defs.list_unreadable().is_ok_and(|bad| bad.is_empty())
 }
 
 /// The id of the one agent whose slug is `name`, if there is exactly one.
