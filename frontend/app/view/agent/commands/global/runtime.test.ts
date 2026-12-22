@@ -120,9 +120,33 @@ describe("/permission-mode choices", () => {
         expect(d.default).not.toMatch(/Standard permission prompts/);
     });
 
-    it("a container agent: the CLI refuses what the mode does not allow; Plan keeps its own description", () => {
+    it("a container agent: Plan keeps its own description", () => {
         const d = Object.fromEntries(choices("container").map((c) => [c.value, c.description]));
-        expect(d.default).toMatch(/refused/);
+        expect(Object.keys(d)).toEqual(["plan", "bypass"]);
         expect(d.plan).toBe("No tool execution — read-only planning");
+    });
+});
+
+describe("a container agent's permission modes", () => {
+    const meta = { agentMode: "container", "agent:runtime": { model: "sonnet", permissionMode: "acceptEdits", effort: "high" } };
+    const c = { blockId: "b1", provider: () => ({ id: "claude", controllerType: "persistent", launchArgs: [], persistentLaunchArgs: [] }), block: () => ({ meta }) } as unknown as SlashCommandContext;
+    const command = (name: string) => RUNTIME_COMMANDS.find((x) => x.name === name)!;
+
+    it("offers Bypass and Plan, and marks a saved other mode as the Bypass it runs", async () => {
+        const choices = (command("permission-mode").arg as any).choices(c) as { value: string; current?: boolean }[];
+        expect(choices.map((x) => x.value)).toEqual(["plan", "bypass"]);
+        expect(choices.find((x) => x.current)?.value).toBe("bypass");
+        const r = (await command("runtime").handler(c, "")) as { message: string };
+        expect(r.message).toContain("permission: bypass");
+    });
+
+    it.each([
+        ["permission-mode", "acceptEdits"],
+        ["bypass", "off"],
+    ])("refuses /%s %s, which a turn would not run", async (name, arg) => {
+        const r = (await command(name).handler(c, arg)) as { kind: string; message: string };
+        expect(r.kind).toBe("error");
+        expect(r.message).toContain("Bypass or Plan only");
+        expect(patchRuntime).not.toHaveBeenCalled();
     });
 });

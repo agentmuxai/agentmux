@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isWindows } from "@/util/platformutil";
+import { isContainerAgentMode } from "@/util/runtime-kind";
 import { parseProviderFlags } from "./launch-args";
 import { getProvider } from "./providers";
 import type { PermissionMode } from "../../agent-model/types";
@@ -213,22 +214,39 @@ export function permissionModeFromFlags(flags: readonly string[]): string | unde
 }
 
 /**
+ * The permission modes a Claude agent in a container runs. A turn there is one
+ * `claude -p` run with nobody to answer a permission prompt, so srv runs Plan
+ * when Plan is asked for and Bypass for every other mode (`container_turn_argv`).
+ */
+export const CONTAINER_MODES: readonly PermissionMode[] = ["bypass", "plan"];
+
+/** Whether only `CONTAINER_MODES` run on this pane: Claude Code in a container. */
+export function hasContainerModes(providerId: string | undefined, agentMode: unknown): boolean {
+    return isContainerAgentMode(agentMode) && (!providerId || getProvider(providerId)?.id === "claude");
+}
+
+/**
  * The model, effort and permission mode the process actually runs: the agent
  * definition's own flags (appended after the runtime's) win over the stored
  * selection. What the menu and `/runtime` should SHOW, so they never claim a
  * selection the definition overrides.
+ *
+ * `containerModes` (`hasContainerModes`): a saved mode a container turn does
+ * not run shows as Bypass, which is what it runs.
  */
 export function effectiveRuntime<T extends { model: string; effort: string; permissionMode?: string }>(
     runtime: T,
     providerFlags: unknown,
+    containerModes = false,
 ): T {
     const flags = parseProviderFlags(providerFlags);
+    const mode = permissionModeFromFlags(flags) ?? runtime.permissionMode;
     return {
         ...runtime,
         model: modelFromFlags(flags) ?? runtime.model,
         effort: effortFromFlags(flags) ?? runtime.effort,
         ...(runtime.permissionMode !== undefined
-            ? { permissionMode: permissionModeFromFlags(flags) ?? runtime.permissionMode }
+            ? { permissionMode: containerModes && mode !== "plan" ? "bypass" : mode }
             : {}),
     };
 }

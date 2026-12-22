@@ -3,6 +3,8 @@
 
 //! A container turn's CLI arguments: the one-shot shape a `docker exec` turn runs with.
 
+use crate::backend::agent_runtime::{spawn_runtime_from_args, without_permission_flags};
+
 /// Heal a container agent's argv IN PLACE when — and only when — it still
 /// carries the persistent controller's flags.
 ///
@@ -106,6 +108,23 @@ pub fn container_argv(argv: Vec<String>, provider_id: &str) -> Vec<String> {
     restored
 }
 
+/// [`container_argv`] for a turn the agent runs in its container, which also keeps Plan.
+///
+/// Plan is the one mode besides Bypass that a one-shot turn runs: the CLI refuses edits itself, with nothing to
+/// answer a prompt. It has to replace `--dangerously-skip-permissions`, which outranks it when both are given.
+/// The last permission flag in the argv decides, as it does for what the Runtime menu shows
+/// (`permissionModeFromFlags`); every other mode runs in Bypass.
+pub fn container_turn_argv(argv: Vec<String>, provider_id: &str) -> Vec<String> {
+    let plan = crate::backend::providers::resolve_provider_alias(provider_id) == "claude"
+        && spawn_runtime_from_args(&argv).permission_mode.as_deref() == Some("plan");
+    let mut out = container_argv(argv, provider_id);
+    if plan {
+        out = without_permission_flags(out);
+        out.extend(["--permission-mode".to_string(), "plan".to_string()]);
+    }
+    out
+}
+
 /// Split an args list into `(flag, takes_a_value)` pairs.
 ///
 /// Arity is read off the list itself — a flag whose next token is not another
@@ -141,7 +160,7 @@ fn strip_flag_with_value(args: Vec<String>, flag: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{container_argv, flags_with_arity, strip_flag_with_value};
+    use super::{container_argv, container_turn_argv, flags_with_arity, strip_flag_with_value};
 
     fn v(xs: &[&str]) -> Vec<String> {
         xs.iter().map(|s| s.to_string()).collect()
@@ -313,5 +332,47 @@ mod tests {
             v(&["--keep"])
         );
         assert_eq!(strip_flag_with_value(vec![], "--x"), Vec::<String>::new());
+    }
+
+    fn permission_flags(argv: &[String]) -> Vec<&str> {
+        let mut out = Vec::new();
+        for (i, a) in argv.iter().enumerate() {
+            if a == "--dangerously-skip-permissions" || a.starts_with("--permission-mode=") {
+                out.push(a.as_str());
+            } else if a == "--permission-mode" {
+                out.extend([a.as_str(), argv[i + 1].as_str()]);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_turn_in_plan_runs_in_plan_and_not_in_bypass_as_well() {
+        for argv in [
+            v(&["-p", "--permission-mode", "plan", "--model", "opus"]),
+            v(&["-p", "--dangerously-skip-permissions", "--permission-mode", "plan", "--model", "opus"]),
+            v(&["-p", "--permission-mode=plan", "--model", "opus"]),
+        ] {
+            let got = container_turn_argv(argv.clone(), "claude");
+            assert_eq!(permission_flags(&got), ["--permission-mode", "plan"], "{argv:?} -> {got:?}");
+            assert!(got.iter().any(|a| a == "-p") && got.iter().any(|a| a == "opus"), "{got:?}");
+        }
+    }
+
+    #[test]
+    fn a_turn_in_any_other_mode_runs_in_bypass() {
+        for mode in ["default", "auto", "acceptEdits"] {
+            let got = container_turn_argv(v(&["-p", "--permission-mode", mode]), "claude");
+            assert_eq!(permission_flags(&got), ["--dangerously-skip-permissions"], "{mode}: {got:?}");
+        }
+        // The definition's own flag, appended after the runtime's Plan, wins.
+        let got = container_turn_argv(v(&["-p", "--permission-mode", "plan", "--dangerously-skip-permissions"]), "claude");
+        assert_eq!(permission_flags(&got), ["--dangerously-skip-permissions"], "{got:?}");
+    }
+
+    #[test]
+    fn only_a_claude_turn_keeps_plan() {
+        let argv = v(&["exec", "--permission-mode", "plan", "-"]);
+        assert_eq!(container_turn_argv(argv.clone(), "codex"), container_argv(argv, "codex"));
     }
 }

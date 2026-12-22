@@ -2553,6 +2553,7 @@
     "runtimeModes.default": "Default",
     "runtimeModes.autoClassifier": "Auto (AI classifier)",
     "runtimeModes.planReadOnly": "Plan (read-only)",
+    "runtimeModes.containerOnly": "A container agent runs in Bypass or Plan only: nothing there can answer a permission prompt.",
     "agentFind.tooltip": "Find in conversation ({{modifier}}+F)",
     "sensitiveBanner.stopTitle": "Stop this from happening",
     "sensitiveBanner.nowTitle": "Let it happen now, without waiting",

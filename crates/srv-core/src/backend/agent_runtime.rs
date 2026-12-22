@@ -35,6 +35,8 @@ use crate::backend::obj::MetaMapType;
 use crate::backend::providers::default_model_for;
 
 mod choice;
+mod container_mode;
+pub use container_mode::turn_flags;
 pub use choice::{flags_pin, is_claude_effort, is_claude_model_name, provider_flags_pin, runtime_choice, RuntimeChoice};
 
 /// `DEFAULT_RUNTIME_CONFIG.permissionMode` in `frontend/app/agent-model/document-state.ts`.
@@ -346,7 +348,7 @@ impl Remembered {
 
 /// `args` without the permission flags (`--permission-mode X`,
 /// `--dangerously-skip-permissions`).
-fn without_permission_flags(args: Vec<String>) -> Vec<String> {
+pub(crate) fn without_permission_flags(args: Vec<String>) -> Vec<String> {
     let mut out = Vec::with_capacity(args.len());
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
@@ -572,8 +574,9 @@ fn is_claude_model(m: &str) -> bool {
     matches!(m, "opus" | "sonnet" | "haiku") || m.starts_with("claude-")
 }
 
-/// A one-shot pane's (a container agent's) `cmd:args` with the `--model` and `--effort` the pane's runtime picker has
-/// since moved past taken out, so that `with_runtime_flags` lays the runtime's own over them. The picker records a
+/// A one-shot pane's (a container agent's) `cmd:args` brought up to what the pane's runtime picker has since chosen:
+/// its permission mode (`container_mode`), and the `--model` and `--effort` it has moved past taken out, so that
+/// `with_runtime_flags` lays the runtime's own over them. The picker records a
 /// container agent's choice in `agent:runtime` only (each turn reads `cmd:args` again, and no process restarts), but
 /// `with_runtime_flags` never overrides a flag already there, so a `--model` stored at launch kept the turns on the
 /// old model while the pane said the new one. The definition's own flags are the operator's choice and stay
@@ -592,7 +595,7 @@ pub fn runtime_over_stale_flags(meta: &MetaMapType, args: Vec<String>) -> Vec<St
     if chose("effort") && !pins_effort {
         args = without_flags(args, &["--effort"]);
     }
-    args
+    container_mode::with_chosen_mode(meta, args)
 }
 
 /// `args` as stored in `cmd:args`, plus any runtime flag it lacks, taken from
