@@ -207,7 +207,8 @@ mod keywin_objc {
             std::mem::transmute(objc_msgSend as *const c_void);
         let sel_count = sel_registerName(b"count\0".as_ptr() as _);
         let sel_at = sel_registerName(b"objectAtIndex:\0".as_ptr() as _);
-        let (mut shown, mut hidden, mut hidden_count) = (std::ptr::null_mut(), std::ptr::null_mut(), 0usize);
+        let (mut shown, mut hidden) = (std::ptr::null_mut::<c_void>(), std::ptr::null_mut::<c_void>());
+        let mut hidden_count = 0usize;
         let mut stack = vec![get(win, b"contentView\0")];
         while let Some(view) = stack.pop() {
             if view.is_null() { continue; }
