@@ -106,7 +106,7 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
                     onLatest={() => void s.act.backToLatest()}
                 />
                 <Show when={props.onBackToConversation}>
-                    <Button tone="quiet" density="compact" class="agent-history-back" onClick={() => props.onBackToConversation?.()}>
+                    <Button tone="quiet" density="compact" icon="arrow-left" class="agent-history-back" onClick={() => props.onBackToConversation?.()}>
                         {t("agentHistory.backToConversation")}
                     </Button>
                 </Show>
