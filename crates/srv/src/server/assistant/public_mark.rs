@@ -17,8 +17,8 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 const FILE_NAME: &str = "assistant-public-boards.json";
 
-/// The vendors limited to public work, by the ids AgentMux Cloud's vendor profiles give them. A vendor with two ids is here
-/// under both: Meta Muse is `muse` on its card and `meta-muse` on a connection made with a token.
+/// The vendors limited to public work, by the ids AgentMux Cloud's vendor profiles give them. Meta Muse's id is `muse`;
+/// `meta-muse`, which an earlier build's token command sent, stays listed so that the rule holds under either.
 const PUBLIC_ONLY_VENDORS: &[&str] = &["grok", "muse", "meta-muse"];
 
 pub(super) fn vendor_is_public_only(vendor: &str) -> bool {
