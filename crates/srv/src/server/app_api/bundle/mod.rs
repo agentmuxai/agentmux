@@ -251,7 +251,7 @@ fn register_bundle_delete(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let mstore = state.mstore.clone();
         let broker = state.broker.clone();
         // `{ id }`, the same request `deletememory` takes.
-        move |req: CommandDeleteBundleData, _ctx: RpcContext| {
+        move |req: CommandDeleteBundleData, ctx: RpcContext| {
             let id_store = id_store.clone();
             let mstore = mstore.clone();
             let broker = broker.clone();
@@ -260,7 +260,7 @@ fn register_bundle_delete(engine: &Arc<WshRpcEngine>, state: &AppState) {
                     return Err("FORBIDDEN: cannot delete a seeded bundle".to_string());
                 }
 
-                match id_store.bundle_delete(&req.id) {
+                match id_store.bundle_delete_by(&req.id, crate::server::agent_handlers::bundle::writer_of(&ctx, "human").0) {
                     Ok(deleted) => {
                         if deleted {
                             purge_bundle_component_refs(&mstore, &req.id);

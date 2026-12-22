@@ -215,9 +215,11 @@ pub(crate) fn removed_global_entries(store: &Store) -> Result<Vec<crate::backend
     for b in bundles {
         // The query selected on the newest version being a removal, so there is one.
         let Some(v) = store.bundle_version_latest(&b.id).map_err(|e| format!("removed Global Memory entries: {e}"))? else { continue };
+        // The name it had: a deleted entry's row holds another, which leaves its own free.
+        let held = store.bundle_version_get(&v.id).map_err(|e| format!("removed Global Memory entries: {e}"))?;
         out.push(crate::backend::rpc_types::GlobalMemoryRemovedEntry {
             id: b.id,
-            name: b.name,
+            name: held.map_or(b.name, |full| full.name),
             version_id: v.id,
             removed_at: v.created_at,
             removed_by: v.written_by,

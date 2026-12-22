@@ -70,6 +70,81 @@ fn the_newer_write_wins_and_an_older_or_identical_one_changes_nothing() {
     assert_eq!(store.bundle_version_list("f1").unwrap().len(), versions, "nothing was recorded");
 }
 
+/// Another machine still lists the entry; what it would send is nothing, and what it is sent is the removal.
+fn stays_deleted(store: &Store, theirs: &[FleetMeta]) {
+    let ours = list_meta(store).unwrap();
+    assert!(ours.iter().any(|m| m.id == "g1" && m.removed), "{ours:?}");
+    assert_eq!(to_push(theirs, &ours), vec![], "the other machine sends nothing back");
+    assert!(matches!(to_push(&ours, theirs).as_slice(), [Push::Remove { id, .. }] if id == "g1"));
+}
+
+#[test]
+fn a_deleted_entry_is_removed_from_the_other_machines_and_not_sent_back() {
+    let store = store();
+    // Written on a machine whose clock is an hour ahead.
+    let ahead = agentmux_common::time::now_ms() + 3_600_000;
+    put(&store, &entry("g1", "a rule", ahead));
+    let theirs = list_meta(&store).unwrap();
+
+    assert!(store.bundle_delete("g1").unwrap());
+    stays_deleted(&store, &theirs);
+    assert!(!store.bundle_delete("g1").unwrap(), "deleted once");
+    assert!(store.bundle_list().unwrap().iter().all(|b| b.id != "g1"), "off the instruction sets");
+    assert_eq!(store.bundle_list_removed_global().unwrap().len(), 1, "and can be restored");
+}
+
+#[test]
+fn deleting_what_is_left_of_a_removed_entry_keeps_the_removal() {
+    let store = store();
+    put(&store, &entry("g1", "a rule", 100));
+    let theirs = list_meta(&store).unwrap();
+    let mut left = store.bundle_get("g1").unwrap().unwrap();
+    left.is_global = false;
+    store.bundle_upsert_with_version(&left, "armory-ui", "", "human", "{}").unwrap();
+    assert!(store.bundle_list().unwrap().iter().any(|b| b.id == "g1"), "an ordinary instruction set now");
+
+    assert!(store.bundle_delete("g1").unwrap());
+    stays_deleted(&store, &theirs);
+    assert!(store.bundle_list().unwrap().iter().all(|b| b.id != "g1"));
+}
+
+/// An ordinary set's edit is not kept in the history, so the removal stays the entry's newest version.
+#[test]
+fn an_edit_of_what_is_left_of_a_removed_entry_does_not_bring_the_entry_back() {
+    let store = store();
+    put(&store, &entry("g1", "a rule", 100));
+    let theirs = list_meta(&store).unwrap();
+    let mut left = store.bundle_get("g1").unwrap().unwrap();
+    left.is_global = false;
+    store.bundle_upsert_with_version(&left, "armory-ui", "", "human", "{}").unwrap();
+
+    let edited = Bundle { name: "My set".to_string(), instructions: "edited".to_string(), updated_at: left.updated_at + 1, ..left };
+    store.bundle_upsert_with_version(&edited, "armory-ui", "", "human", "{}").unwrap();
+    stays_deleted(&store, &theirs);
+    store.bundle_upsert(&Bundle { instructions: "edited by an agent".to_string(), ..edited }).unwrap();
+    stays_deleted(&store, &theirs);
+    // What the other machine would send anyway changes nothing here.
+    assert_eq!(put(&store, &entry("g1", "a rule", 100)), Outcome::Skipped(Skipped::Older));
+    let kept = store.bundle_get("g1").unwrap().unwrap();
+    assert_eq!((kept.is_global, kept.instructions.as_str()), (false, "edited by an agent"));
+
+    assert!(store.bundle_delete("g1").unwrap());
+    stays_deleted(&store, &theirs);
+}
+
+#[test]
+fn a_deleted_entrys_name_is_free_and_a_newer_write_elsewhere_still_brings_it_back() {
+    let store = store();
+    put(&store, &named("g1", "House rules", "a rule", 100));
+    assert!(store.bundle_delete("g1").unwrap());
+    let fresh = Bundle { name: "House rules".to_string(), ..bundle("g2", "new rule", true) };
+    store.bundle_upsert(&fresh).unwrap();
+
+    let later = agentmux_common::time::now_ms() + 60_000;
+    assert_eq!(put(&store, &named("g1", "Old house rules", "edited there", later)), Outcome::Applied(Applied::Restored));
+    assert!(store.bundle_list().unwrap().iter().any(|b| b.id == "g1" && b.is_global && b.name == "Old house rules"));
+}
+
 fn named(id: &str, name: &str, text: &str, updated_at: i64) -> FleetEntry {
     FleetEntry { name: name.to_string(), ..entry(id, text, updated_at) }
 }
