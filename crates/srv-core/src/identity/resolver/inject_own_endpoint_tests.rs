@@ -1,9 +1,33 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The spawn gate for a Claude agent on a model server of its own (#31509).
+//! The spawn gate for a Claude agent on a model server of its own (#31509), and which login variables a
+//! linked one is left with.
 
 use super::*;
+
+#[test]
+fn a_linked_claude_account_is_not_passed_over_for_an_inherited_login_variable() {
+    // Set empty, so `apply_working_dir` takes the copy inherited from srv out of the child. One the agent's own
+    // environment sets stays, in any spelling.
+    let store = make_store();
+    let mut def = gate_def(0);
+    store.agent_def_insert(&mut def).unwrap();
+    let claude = make_account("acct-login", "claude", SecretRef::OAuthConfigDir { dir: test_config_dir("id-login") });
+    store.identity_upsert(&claude).unwrap();
+    store.agent_identity_link("def-1", "acct-login", "claude").unwrap();
+    insert_block_for_agent(&store, "block-login", "def-1");
+    store.instance_create(&make_instance("block-login", "id-login")).unwrap();
+
+    let mut env: HashMap<String, String> = HashMap::from([("Anthropic_Api_Key".to_string(), "the-persons-own".to_string())]);
+    inject_identity_env(store.clone(), store.clone(), store, "block-login", &mut env).unwrap();
+
+    assert_eq!(env.get("Anthropic_Api_Key").map(String::as_str), Some("the-persons-own"));
+    assert!(!env.contains_key("ANTHROPIC_API_KEY"), "no second spelling of the person's own variable");
+    for name in ["ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"] {
+        assert_eq!(env.get(name).map(String::as_str), Some(""), "{name}");
+    }
+}
 
 #[test]
 fn an_unlinked_claude_agent_on_its_own_endpoint_is_not_refused_for_the_account() {

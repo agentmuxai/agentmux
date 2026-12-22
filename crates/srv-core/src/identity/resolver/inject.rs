@@ -805,9 +805,9 @@ mod tests {
             env.get("CLAUDE_CONFIG_DIR").cloned(),
             Some(test_config_dir("id-oauth")),
         );
-        // And does NOT set the anthropic api-key env var — dispatch
-        // is by provider class, not by token shape.
-        assert!(env.get("ANTHROPIC_API_KEY").is_none());
+        // And puts no anthropic api key in — dispatch is by provider
+        // class, not by token shape. It is left empty, not unset.
+        assert_eq!(env.get("ANTHROPIC_API_KEY").map(String::as_str), Some(""));
     }
 
     /// docs/specs/SPEC_BLOCK_AMBIENT_HOME_DIR_IDENTITY_BINDING_2026_08_25.md —
