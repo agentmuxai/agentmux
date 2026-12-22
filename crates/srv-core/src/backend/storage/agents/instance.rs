@@ -700,6 +700,29 @@ impl Store {
         Ok(rows.into_iter().filter(|r| answers_to(r, name)).collect())
     }
 
+    /// Whether `name` is an agent's of this AgentMux: the id, slug or name of an agent defined here or one it was renamed from, compared
+    /// by route name and ignoring ASCII case, as messages are routed. A template is not an agent. A pane with no agent may not be
+    /// registered under such a name. A read that fails answers yes: the pane then stays unregistered.
+    pub fn name_is_an_agents(&self, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() {
+            return false;
+        }
+        let route = agentmux_common::slug::agent_route_name(name);
+        let is = |own: &str| !own.is_empty() && (own.eq_ignore_ascii_case(name) || agentmux_common::slug::agent_route_name(own).eq_ignore_ascii_case(&route));
+        let local = {
+            let shared = self.shared_slugs();
+            let conn = self.conn.lock().unwrap();
+            rows_with_canonical_slugs(&conn, "WHERE is_template = 0", &shared)
+        };
+        let (Ok(local), Ok(defs)) = (local, self.agent_def_list()) else {
+            return true;
+        };
+        local.iter().any(|r| [&r.id, &r.slug, &r.name, &r.instance_name].into_iter().any(|own| is(own)))
+            || defs.iter().filter(|d| d.is_seeded == 0).any(|d| [&d.id, &d.slug, &d.name].into_iter().any(|own| is(own)))
+            || !matches!(self.former_name_owner(name), Ok(None))
+    }
+
     /// The names row `id` answers to — the by-id counterpart of
     /// [`Self::agents_matching_name`], for checking a body's actor name
     /// against the calling agent's own row (identity M4a-2, spec §6.5.3).
