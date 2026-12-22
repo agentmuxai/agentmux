@@ -14,8 +14,11 @@
 //!
 //! On a version's first start (no `Local State` in its cache yet), before
 //! CEF opens the folder, those are copied from the newest older version in
-//! the same channel. `Local State` comes too: it holds the key the cookies
-//! are encrypted with (`os_crypt`), without which the copies can't be read.
+//! the same channel. Each profile's per-site zoom levels come too: Chromium
+//! stores them in `Preferences` under `partition.per_host_zoom_levels`, and
+//! only that part of the file is carried, not the other preferences.
+//! `Local State` comes too: it holds the key the cookies are encrypted with
+//! (`os_crypt`), without which the copies can't be read.
 //! Copied, not moved, so the older version still works for a rollback, and
 //! only forward: Chromium refuses a profile a newer Chromium wrote. The caches
 //! that rebuild themselves (HTTP, code, GPU, shader) aren't copied. Nothing is
@@ -92,6 +95,55 @@ fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<u64> {
     Ok(bytes)
 }
 
+/// Carry only a profile's per-site zoom levels from its old `Preferences` into the new profile's, leaving
+/// every other preference behind. Returns the bytes written, or 0 when there was nothing to carry.
+fn copy_zoom_levels(from_profile: &Path, to_profile: &Path) -> std::io::Result<u64> {
+    let src = from_profile.join("Preferences");
+    let old: serde_json::Value = match std::fs::read(&src) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(value) => value,
+            Err(e) => {
+                tracing::warn!(error = %e, path = %src.display(), "profile carry: ignored an unreadable Preferences file");
+                return Ok(0);
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e),
+    };
+    let Some(zoom) = old.get("partition").and_then(|p| p.get("per_host_zoom_levels")) else {
+        return Ok(0);
+    };
+    if !zoom.as_object().is_some_and(|m| !m.is_empty()) {
+        return Ok(0);
+    }
+    let dst = to_profile.join("Preferences");
+    let mut target = if dst.exists() {
+        let bytes = std::fs::read(&dst)?;
+        match serde_json::from_slice::<serde_json::Value>(&bytes) {
+            Ok(value) if value.is_object() => value,
+            _ => {
+                tracing::warn!(path = %dst.display(), "profile carry: left the new Preferences alone; it is not readable");
+                return Ok(0);
+            }
+        }
+    } else {
+        serde_json::json!({})
+    };
+    let root = target.as_object_mut().expect("checked an object");
+    let partition = root.entry("partition").or_insert_with(|| serde_json::json!({}));
+    if !partition.is_object() {
+        *partition = serde_json::json!({});
+    }
+    partition
+        .as_object_mut()
+        .expect("checked an object")
+        .insert("per_host_zoom_levels".to_string(), zoom.clone());
+    let text = serde_json::to_vec(&target).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    std::fs::create_dir_all(to_profile)?;
+    std::fs::write(&dst, &text)?;
+    Ok(text.len() as u64)
+}
+
 /// The profiles under a cache folder: `Default` and each `profile-<id>`.
 fn profiles(cache: &Path) -> Vec<String> {
     let mut out = vec!["Default".to_string()];
@@ -146,6 +198,10 @@ pub fn from_previous_version(cache_dir: &Path) -> Option<PathBuf> {
                     tracing::warn!(error = %e, "profile carry: left out {}", src.display());
                 }
             }
+        }
+        match copy_zoom_levels(&from.join(&profile), &cache_dir.join(&profile)) {
+            Ok(n) => copied += n,
+            Err(e) => tracing::warn!(error = %e, profile = %profile, "profile carry: left out the site zoom levels"),
         }
     }
     // Last, and whole or not at all (a copy, then a rename): its presence
@@ -209,6 +265,45 @@ mod tests {
         assert!(versions.join("0.59.31").join("cef-cache").join("Default").join("Network").join("Cookies").exists());
         // Once used, never again.
         assert_eq!(from_previous_version(&new), None);
+    }
+
+    #[test]
+    fn a_used_profiles_site_zoom_is_carried_without_other_preferences() {
+        let root = tempfile::tempdir().unwrap();
+        let versions = root.path().join("versions");
+        let old = used_cache(&versions, "0.59.31", "31");
+        let old_zoom = serde_json::json!({
+            "0": { "example.com": 1.25, "https://docs.example.com": 0.8 }
+        });
+        let old_prefs = serde_json::json!({
+            "homepage": "https://old.example/",
+            "partition": {
+                "per_host_zoom_levels": old_zoom.clone(),
+                "other": {"keep": true}
+            }
+        });
+        file(&old.join("Default").join("Preferences"), &old_prefs.to_string());
+        let work_zoom = serde_json::json!({
+            "0": { "work.example": 1.5 }
+        });
+        file(
+            &old.join("profile-work").join("Preferences"),
+            &serde_json::json!({"partition": {"per_host_zoom_levels": work_zoom.clone()}}).to_string(),
+        );
+        let new = versions.join("0.59.32").join("cef-cache");
+        assert!(from_previous_version(&new).is_some());
+
+        let read_json = |path: &Path| -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+        };
+        let prefs = read_json(&new.join("Default").join("Preferences"));
+        assert_eq!(prefs["partition"]["per_host_zoom_levels"], old_zoom);
+        assert!(prefs.get("homepage").is_none(), "only the site zoom is carried, not other preferences");
+        assert_eq!(prefs["partition"].as_object().unwrap().len(), 1);
+        assert_eq!(
+            read_json(&new.join("profile-work").join("Preferences"))["partition"]["per_host_zoom_levels"],
+            work_zoom
+        );
     }
 
     #[test]
