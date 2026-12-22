@@ -444,6 +444,20 @@ impl Capture {
         self.rules.iter().map(|r| &r.into).filter(|i| matches!(i, Target::Existing { .. }))
     }
 
+    /// Whether the Vault would take each new entry's fields, asked before anything is read: a page may show a value, or
+    /// give a file, only once. The same settling and checks as [`Capture::store`], with a stand-in for the value.
+    pub fn check_fields(&self) -> Result<(), String> {
+        for rule in &self.rules {
+            let Target::New { kind, label, part, fields, .. } = &rule.into else { continue };
+            let k = kinds::agent_kind(kind).ok_or_else(|| format!("unknown kind {kind:?}"))?;
+            let mut parts = Parts([(part.to_string(), "x".to_string())].into());
+            let mut fields: BTreeMap<String, String> = fields.iter().filter(|(_, v)| !v.trim().is_empty()).map(|(k, v)| (k.clone(), v.trim().to_string())).collect();
+            card::settle(k.name, &mut fields, &mut parts)?;
+            validate(k, label, &fields, &[], &parts)?;
+        }
+        Ok(())
+    }
+
     /// What this capture counts as for an agent's pace, a rule each.
     pub fn acts(&self) -> Vec<super::pace::Act> {
         self.rules

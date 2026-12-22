@@ -242,6 +242,18 @@ fn the_commit_writes_nothing_when_an_entry_changed_since_it_was_read() {
 }
 
 #[test]
+fn a_new_entry_is_made_in_the_vault_the_capture_chose() {
+    let s = store();
+    let work = crate::backend::vault::vaults::create(&s, "Work", crate::backend::vault::vaults::VaultAgents::All).unwrap();
+    let mut cap = plan(&s, &[new_key("Token", CaptureFrom::Line(1))], "Agent2-6", "make").unwrap();
+    let Target::New { vault_id, .. } = &mut cap.rules[0].into else { panic!("a new entry") };
+    *vault_id = work.id.clone();
+    let out = "new_value_000001";
+    let Outcome::Stored { ids, .. } = cap.finish(&s, out, out, false, 0) else { panic!("stored") };
+    assert_eq!(s.vault_get(&ids[0]).unwrap().unwrap().vault_id, work.id);
+}
+
+#[test]
 fn two_labels_that_make_the_same_id_get_ids_of_their_own() {
     let s = store();
     let rules = [new_key("AWS key", CaptureFrom::Line(1)), new_key("AWS-key", CaptureFrom::Line(2))];
