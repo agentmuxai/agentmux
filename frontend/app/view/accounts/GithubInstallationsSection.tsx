@@ -21,6 +21,45 @@ import {
 } from "./github-installations";
 import { t } from "@/app/i18n/i18n";
 
+/** The installations linked here, each with Unlink, then the ones unlinked here, each with Link. */
+function InstallationRows(props: {
+    linked: GithubInstallations["installations"];
+    unlinked: NonNullable<GithubInstallations["unlinked"]>;
+    busy: boolean;
+    onUnlink: (installationId: string) => void;
+    onLink: (installationId: string) => void;
+}): JSX.Element {
+    return (
+        <>
+            <For each={props.linked}>
+                {(row) => (
+                    <div class="identity-detail-field">
+                        <span class="identity-detail-label">@{row.accountLogin}</span>
+                        <span class="identity-detail-value">
+                            {reposLine(row)}
+                            <Show when={problemLine(row)}>{(why) => <> · {why()}</>}</Show>
+                        </span>
+                        <Button density="compact" icon="link-slash" disabled={props.busy} onClick={() => props.onUnlink(row.installationId)}>
+                            {t("githubInstallations.unlink")}
+                        </Button>
+                    </div>
+                )}
+            </For>
+            <For each={props.unlinked}>
+                {(row) => (
+                    <div class="identity-detail-field">
+                        <span class="identity-detail-label">@{row.accountLogin}</span>
+                        <span class="identity-detail-value">{t("githubInstallations.unlinkedByYou")}</span>
+                        <Button density="compact" icon="link" disabled={props.busy} onClick={() => props.onLink(row.installationId)}>
+                            {t("githubInstallations.link")}
+                        </Button>
+                    </div>
+                )}
+            </For>
+        </>
+    );
+}
+
 export function GithubInstallationsSection(): JSX.Element {
     const [data, setData] = createSignal<GithubInstallations | null>(null);
     const [error, setError] = createSignal<string | null>(null);
@@ -85,31 +124,13 @@ export function GithubInstallationsSection(): JSX.Element {
     return (
         <>
             <div class="identity-detail-section">{t("githubInstallations.title")}</div>
-            <For each={rows()}>
-                {(row) => (
-                    <div class="identity-detail-field">
-                        <span class="identity-detail-label">@{row.accountLogin}</span>
-                        <span class="identity-detail-value">
-                            {reposLine(row)}
-                            <Show when={problemLine(row)}>{(why) => <> · {why()}</>}</Show>
-                        </span>
-                        <Button density="compact" icon="link-slash" disabled={busy()} onClick={() => unlink(row.installationId)}>
-                            {t("githubInstallations.unlink")}
-                        </Button>
-                    </div>
-                )}
-            </For>
-            <For each={unlinkedRows()}>
-                {(row) => (
-                    <div class="identity-detail-field">
-                        <span class="identity-detail-label">@{row.accountLogin}</span>
-                        <span class="identity-detail-value">{t("githubInstallations.unlinkedByYou")}</span>
-                        <Button density="compact" icon="link" disabled={busy()} onClick={() => link(row.installationId)}>
-                            {t("githubInstallations.link")}
-                        </Button>
-                    </div>
-                )}
-            </For>
+            <InstallationRows
+                linked={rows()}
+                unlinked={unlinkedRows()}
+                busy={busy()}
+                onUnlink={(id) => void unlink(id)}
+                onLink={(id) => void link(id)}
+            />
             <Show when={data() && rows().length === 0 && unlinkedRows().length === 0 && !error()}>
                 <div class="identity-detail-hint">{NO_INSTALLATIONS_HINT}</div>
             </Show>
