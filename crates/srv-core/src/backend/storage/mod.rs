@@ -76,6 +76,7 @@ pub mod filestore;
 pub mod history;
 pub mod host_lan_keys;
 pub mod identities;
+pub mod stand_in;
 pub mod managed;
 pub mod project_instructions;
 pub mod mcp_origin;

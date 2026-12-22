@@ -184,6 +184,12 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     ensure_initial_data(&mstore);
     recover_and_seed(&mstore, &id_store, &identity_store, &global_memory_recorder);
     install_key_resolvers(&mstore);
+    // After seeding, before anything can sign in: a shared database that is there and did not open.
+    guard_stand_in(
+        &mstore,
+        shared_store.is_none() && registry::resolve_shared_store_path().is_some(),
+        Arc::ptr_eq(&identity_store, &mstore) && registry::resolve_identity_store_path().is_some(),
+    );
     super::import_test_account::run_if_requested(&identity_store);
 
     Stores {
