@@ -306,3 +306,31 @@ fn a_route_agents_gateway_token_reaches_hermes_by_reference_and_never_lands_in_t
     assert!(!text.contains("amxg_secret_token"), "the token stays in the environment: {text}");
     assert_eq!(env["OPENAI_API_KEY"], "amxg_secret_token", "and the environment still carries it");
 }
+
+#[test]
+fn a_moved_agent_takes_its_memory_to_the_new_account_and_no_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = |name: &str| dir.path().join("identities").join(name).join("hermes");
+    for name in ["a", "b"] {
+        std::fs::create_dir_all(account(name)).unwrap();
+        std::fs::write(account(name).join("config.yaml"), format!("display:\n  name: {name}\n")).unwrap();
+    }
+    let launch = |name: &str| {
+        let mut env = env_of(&[("HERMES_HOME", account(name).to_str().unwrap()), ("AGENTMUX_AGENT_UID", "u")]);
+        prepare_home(&mut env).unwrap();
+        PathBuf::from(&env["HERMES_HOME"])
+    };
+    let first = launch("a");
+    std::fs::create_dir_all(first.join("memories")).unwrap();
+    std::fs::write(first.join("memories").join("MEMORY.md"), "learned").unwrap();
+    std::fs::write(first.join("auth.json"), "{}").unwrap();
+
+    let second = launch("b");
+    assert_eq!(second, account("b").join("profiles").join("u"));
+    assert_eq!(read(&second.join("memories").join("MEMORY.md")), "learned");
+    assert!(!second.join("auth.json").exists(), "the sign-in does not move");
+    assert!(read(&second.join("config.yaml")).contains("name: b"), "the new account's settings");
+    assert!(!first.exists(), "one home, not two that drift apart");
+    // And back again.
+    assert_eq!(read(&launch("a").join("memories").join("MEMORY.md")), "learned");
+}

@@ -12,6 +12,8 @@
 //! `_provider_state_transaction`: "persisting a rotated Nous refresh token only to the profile would leave the global/root
 //! store stale"), so two agents on one sign-in do not break each other when the token rotates.
 //!
+//! - An agent moved to another account takes its home with it (`carry_from_another_account`): what it learned, never a sign-in,
+//!   and not the old account's settings.
 //! - What the agent learns stays with it. What the account's home already holds stays where it is, untouched, as an archive: its
 //!   memory and sessions are not split or copied (they are mixed), and its `skills/` folder is read by every agent's Hermes as an
 //!   external skills folder (`skills.external_dirs`), so the skills written before keep working. The agent's own new skills go in
@@ -28,7 +30,7 @@
 
 use super::hermes_model_block::{self, lines_of, plain_mapping, quoted, Edit};
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const BEGIN: &str = "# agentmux:skills begin (the skills this sign-in had before each agent had a home of its own; delete these lines to stop reading them)";
 const END: &str = "# agentmux:skills end";
@@ -43,6 +45,8 @@ const MARKER_TEXT: &str = "this home holds a copy of the account's settings\n";
 const ACCOUNT_SETTINGS: &str = "config.yaml.account";
 /// The agent's own file from when it named an endpoint, kept aside while it runs on the account.
 const ENDPOINT_SETTINGS: &str = "config.yaml.endpoint";
+/// The settings a home had under the account the agent was moved from.
+const PREVIOUS_SETTINGS: &str = "config.yaml.previous";
 /// The launch environment's name for the read-only folder of the agent's skills from AgentMux's library.
 pub(super) const SKILLS_DIR_VAR: &str = "AGENTMUX_SKILLS_DIR";
 
@@ -66,6 +70,9 @@ pub(super) fn prepare_home(env: &mut HashMap<String, String>) -> std::io::Result
         std::fs::create_dir_all(shared.join("profiles"))?;
         std::fs::rename(&earlier, &home)?;
     }
+    if !home.exists() {
+        carry_from_another_account(shared, &home, &key)?;
+    }
     let url = named(env, "OPENAI_BASE_URL");
     let model = named(env, "HERMES_MODEL");
     std::fs::create_dir_all(&home)?;
@@ -84,6 +91,50 @@ pub(super) fn prepare_home(env: &mut HashMap<String, String>) -> std::io::Result
     let mut skills: Vec<String> = archive.is_dir().then(|| archive.to_string_lossy().into_owned()).into_iter().collect();
     skills.extend(named(env, SKILLS_DIR_VAR).filter(|d| Path::new(d).is_dir()));
     write_config(&home, url.as_deref(), model.as_deref(), named(env, "OPENAI_API_KEY").is_some(), &skills)
+}
+
+/// The agent's home under another sign-in, when this one has none: the agent was moved to this account, and what it
+/// learned comes with it. No sign-in comes, and the old account's settings are set aside so this account's are used.
+fn carry_from_another_account(shared: &Path, home: &Path, key: &str) -> std::io::Result<()> {
+    let Some(old) = home_under_another_account(shared, key) else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(shared.join("profiles"))?;
+    std::fs::rename(&old, home)?;
+    for name in SIGN_IN {
+        remove(&home.join(name))?;
+    }
+    remove(&home.join(ACCOUNT_SETTINGS))?;
+    if home.join(MARKER).exists() {
+        rename_if_there(&home.join("config.yaml"), &home.join(PREVIOUS_SETTINGS))?;
+        remove(&home.join(MARKER))?;
+    }
+    Ok(())
+}
+
+/// Where the same agent has a home under another sign-in of this AgentMux (`identities/<account>/hermes`, or the one with
+/// no account, `providers/hermes`): the one used last, when there are several. `None` for a `shared` that is neither, such
+/// as the person's own `~/.hermes`.
+fn home_under_another_account(shared: &Path, key: &str) -> Option<PathBuf> {
+    let holder = shared.parent()?;
+    let data = if holder.file_name()? == "providers" {
+        holder.parent()?
+    } else if holder.parent()?.file_name()? == "identities" {
+        holder.parent()?.parent()?
+    } else {
+        return None;
+    };
+    let name = shared.file_name()?;
+    std::fs::read_dir(data.join("identities"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|account| account.path().join(name))
+        .chain([data.join("providers").join(name)])
+        .filter(|root| root != shared)
+        .flat_map(|root| [root.join("profiles").join(key), root.join("agents").join(key)])
+        .filter(|home| std::fs::symlink_metadata(home).is_ok_and(|m| m.is_dir()))
+        .max_by_key(|home| std::fs::metadata(home.join("state.db")).or_else(|_| std::fs::metadata(home)).and_then(|m| m.modified()).ok())
 }
 
 /// A home an earlier build made holds copies of the account's `auth.json` and `.env`, which its marker says in words. They are
