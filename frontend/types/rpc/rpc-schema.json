@@ -7651,6 +7651,25 @@
     }
   },
   {
+    "command": "muxbus.login.code",
+    "request": "agentmux_srv::server::muxbus_handlers::MuxBusLoginCodeReq",
+    "requestName": "MuxBusLoginCodeReq",
+    "requestTs": {
+      "imports": [
+        "MuxBusLoginCodeReq"
+      ],
+      "name": "MuxBusLoginCodeReq"
+    },
+    "response": "agentmux_srv::server::muxbus_handlers::MuxBusLoginCodeResp",
+    "responseName": "MuxBusLoginCodeResp",
+    "responseTs": {
+      "imports": [
+        "MuxBusLoginCodeResp"
+      ],
+      "name": "MuxBusLoginCodeResp"
+    }
+  },
+  {
     "command": "muxbus.status",
     "request": "agentmux_srv::server::muxbus_handlers::MuxBusStatusReq",
     "requestName": "MuxBusStatusReq",

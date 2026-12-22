@@ -204,6 +204,7 @@ pub const ALWAYS: &[&str] = &[
     "muxbus.login",
     "muxbus.login.begin",
     "muxbus.login.cancel",
+    "muxbus.login.code",
     "openinshell",
     "people.atlas_publish",
     "people.grant",
