@@ -210,6 +210,31 @@ fn op_key_restore(state: &AppState, store: &Store, body: &Value) -> OpResult {
     }
 }
 
+/// `key_reset_status`: what a reset of a lost Vault key would discard, or no offer while a key can be had.
+/// `key_reset`: the person's yes to discarding what that key sealed and making a new one.
+fn op_key_reset(state: &AppState, store: &Store, op: &str, body: &Value) -> OpResult {
+    if op == "key_reset_status" {
+        return Ok((json!({ "offer": vault::key_reset::offer(store, &state.mstore)? }), false));
+    }
+    let confirmed = body.get("confirmed").and_then(Value::as_bool) == Some(true);
+    const ACTION: &str = "reset the Vault key";
+    match vault::key_reset::reset(store, &state.mstore, confirmed) {
+        Ok(done) => {
+            let kept = done.kept_file.clone().unwrap_or_default();
+            vault::key_backup::record_activity(store, ACTION, &kept, "done");
+            // Nothing sealed is left that the new key can't open: clear the signing keys' refusal and drop the
+            // discarded agent tokens from the index.
+            let _ = state.mstore.verify_signing_keys();
+            let _ = state.mstore.attach_token_index();
+            Ok((json!(done), true))
+        }
+        Err(e) => {
+            vault::key_backup::record_activity(store, ACTION, "", &vault::key_backup::refused_outcome(&e));
+            Err(e)
+        }
+    }
+}
+
 /// The person's notices on unusual use: the list, and "This is fine" for one kind about an agent and an entry.
 fn op_notice(store: &Store, op: &str, body: &Value) -> OpResult {
     let now = agentmux_common::time::now_ms();
@@ -558,6 +583,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         "suggest_passphrase" => Ok((json!({ "passphrase": vault::transfer::suggest_passphrase()? }), false)),
         "key_backup" => op_key_backup(store, &body),
         "key_restore" => op_key_restore(state, store, &body),
+        "key_reset_status" | "key_reset" => op_key_reset(state, store, op, &body),
         "export" => Ok((export(store, &body)?, true)),
         "import_inspect" => op_import_inspect(store, &body),
         "import_commit" => import_commit(store, &body),
