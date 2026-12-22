@@ -153,6 +153,17 @@ fn the_servers_own_commands_are_the_persons_where_another_command_is() {
     }
 }
 
+/// The update a newer server asks this one for (`shared_guard_follow`): whoever started that server, the update is its own.
+#[test]
+fn an_update_another_server_started_is_not_shown_to_be_the_persons() {
+    let update = || on_tty(p(10, "agentmux-srv", "app.slice/x.scope"));
+    let shell = Seen { desktop_shell: true, ..p(13, "gnome-shell", "session.slice/org.gnome.Shell@ubuntu.service") };
+    let from_the_desktop = ends(vec![update(), p(901, "agentmux-srv", "app.slice/x.scope"), p(12, "agentmux", "app.slice/x.scope"), shell]);
+    assert_eq!(shows_person(&from_the_desktop, &here()), None);
+    let from_a_terminal = ends(vec![update(), on_tty(p(901, "agentmux-srv", "app.slice/x.scope")), terminal(p(12, "ptyxis", "session.slice/dbus.service"))]);
+    assert_eq!(shows_person(&from_a_terminal, &here()), None);
+}
+
 /// Without a group of its own the server stays in the login session it was started in, and so do its agents.
 #[test]
 fn in_the_servers_own_login_session_the_chain_must_reach_the_login() {
