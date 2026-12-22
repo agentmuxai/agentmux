@@ -52,18 +52,16 @@ pub(crate) fn with_mcp_config_flag(meta: &MetaMapType, args: Vec<String>) -> Vec
 /// Give a Claude turn on the host in a user's project AgentMux's own settings (its hooks and the agent's settings), which a launch
 /// keeps outside the project (`mcp_config_file::relocated_settings_path`) so the project's own `.claude/settings.json`
 /// is never replaced. `--settings` adds to the project's settings: its permissions, deny rules and hooks still apply.
-/// Never overrides a `--settings` already in the argv, and idempotent.
-fn with_relocated_settings(meta: &MetaMapType, mut args: Vec<String>, work_dir: &str) -> Vec<String> {
+/// An agent's own `--settings` is merged with them (`claude_project_settings`). Idempotent.
+fn with_relocated_settings(meta: &MetaMapType, args: Vec<String>, work_dir: &str) -> Vec<String> {
     // A container agent's turn names its own `--settings` for the turn gate, and its settings are written into its folder.
-    if crate::backend::runtime_adapter::RuntimeKind::of_block_meta(meta).is_container() || crate::backend::agent_runtime::flag_value(&args, &["--settings"]).is_some() {
+    if crate::backend::runtime_adapter::RuntimeKind::of_block_meta(meta).is_container() {
         return args;
     }
     let Some(path) = crate::backend::mcp_config_file::relocated_settings_path(work_dir).filter(|p| p.is_file()) else {
         return args;
     };
-    args.push("--settings".to_string());
-    args.push(path.to_string_lossy().into_owned());
-    args
+    crate::backend::claude_project_settings::with_our_settings(args, work_dir, &path)
 }
 
 /// A Claude turn on the host in a folder a container agent can write (`mcp_folder_rule`): the CLI takes its
@@ -320,7 +318,7 @@ mod tests {
             assert!(!out.iter().any(|a| a == "--setting-sources" || a == "--strict-mcp-config"), "{out:?}");
             assert_eq!(with_runtime_flags(&meta, out.clone()), out, "added once");
 
-            // An agent's own --settings stays, and no second one is added.
+            // An agent's own --settings that can't be read stays, and no second one is added.
             let own = with_runtime_flags(&meta, s(&["-p", "--settings", "mine.json"]));
             assert_eq!(own.iter().filter(|a| *a == "--settings").count(), 1, "{own:?}");
             assert_eq!(after(&own, "--settings").as_deref(), Some("mine.json"));

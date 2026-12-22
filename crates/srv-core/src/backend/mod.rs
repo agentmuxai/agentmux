@@ -91,6 +91,7 @@ pub mod instance_registry;
 pub mod narrated_events;
 pub mod pending_background_pids;
 pub mod agent_mcp_flag;
+pub mod claude_project_settings;
 pub mod mcp_config_file;
 pub mod folder_overlap;
 pub mod folder_overlap_asks;
