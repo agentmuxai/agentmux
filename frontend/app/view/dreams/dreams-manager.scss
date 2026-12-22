@@ -349,8 +349,13 @@
 
 .dream-group-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
+}
+
+.dream-group .ui-pill {
+    flex-shrink: 0;
 }
 
 .dream-group-name {
@@ -377,6 +382,7 @@
 
     li {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 6px;
     }

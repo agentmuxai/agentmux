@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
+import en from "@/app/i18n/locales/en.json";
 import { agentsShown, AGENTS_SHOWN, groupLabel, groupsAnswerOf, levelKey, levelTone, runnerLabel } from "./dream-groups-model";
 
 const answer = {
@@ -54,5 +55,13 @@ describe("dream groups model", () => {
         expect(levelTone("limited")).toBe("warn");
         expect(levelTone("")).toBe("warn");
         expect(levelKey("private")).toBe("memory.dreams.groups.level.private");
+    });
+
+    it("writes every placeholder in its strings the way t() fills it, with double braces", () => {
+        const strings = Object.entries(en as Record<string, string>).filter(([key]) => key.startsWith("memory.dreams.groups."));
+        expect(strings.length).toBeGreaterThan(5);
+        for (const [key, text] of strings) {
+            expect(text.replace(/\{\{\w+\}\}/g, ""), key).not.toMatch(/[{}]/);
+        }
     });
 });
