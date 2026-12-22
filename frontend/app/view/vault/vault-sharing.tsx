@@ -177,17 +177,19 @@ function StuckRemoval(props: { vault: VaultInfo; sharing: VaultSharing; onRemove
     const id = () => props.sharing.sync?.stuck_id;
     const machine = () => `${props.sharing.sync?.stuck_name || t("vault.sharing.machineUnnamed")} (${id()?.slice(0, 8)})`;
     const words = () => ({ machine: machine(), name: arrivedName(props.vault.name) });
-    const remove = () =>
-        run(async () => {
+    const remove = async () => {
+        await run(async () => {
             const done = await removeMachine(props.vault.id, id()!);
             setAsking(null);
             props.onRemoved({ ...done, machine: machine() });
         });
-    const keep = () =>
-        run(async () => {
+    };
+    const keep = async () => {
+        await run(async () => {
             await keepMachine(props.vault.id, id()!);
             setAsking(null);
         });
+    };
     return (
         <Show when={id()}>
             <p class="vault-sync-line warden-manager-dim" data-state="unshared">

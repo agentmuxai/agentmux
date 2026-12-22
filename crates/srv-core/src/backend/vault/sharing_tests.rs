@@ -979,7 +979,8 @@ fn keeping_a_machine_whose_removal_nobody_can_sign_again_shares_what_waited_and_
 
     assert!(sharing_remove::keep_machine(&a.store, &identity(&a), &key, WORK, &c.id, NOW + 11).is_err(), "nothing to decide there");
     sharing_remove::keep_machine(&c.store, &identity(&c), &key, &on_c, &a.id, NOW + 12).unwrap();
-    assert!(listed(&c).history.iter().any(|l| l.kind == "kept"), "{:?}", listed(&c).history);
+    let history = listed(&c).history.unwrap_or_default();
+    assert!(history.iter().any(|l| l.kind == "kept"), "{history:?}");
     assert!(listed(&c).sync.is_none_or(|l| l.stuck_id.is_none()));
     assert!(matches!(round(&c, &a, &collection).ended, Ended::Synced));
     assert!(a.records(&collection) > had, "what waited goes");

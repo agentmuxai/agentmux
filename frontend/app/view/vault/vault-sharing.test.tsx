@@ -248,8 +248,8 @@ describe("the machines in a shared Vault", () => {
         setVaults([{ ...two, sharing: { ...two.sharing!, sync: stuck } }]);
         render(() => <VaultSharingSection vaultId="vault-w" />);
         fireEvent.click(screen.getByRole("button", { name: "Remove studio-pc (3fa91c27)" }));
-        const buttons = screen.getAllByRole("button", { name: "Remove" });
-        fireEvent.click(buttons[buttons.length - 1]);
+        const panel = screen.getByText("Remove studio-pc (3fa91c27) from Work?").closest(".ui-confirm-panel");
+        fireEvent.click(panel!.querySelector(".ui-tone-danger")!);
         await waitFor(() => expect(removeMachine).toHaveBeenCalledWith("vault-w", "3fa91c27d0aa"));
         expect(keepMachine).not.toHaveBeenCalled();
     });
