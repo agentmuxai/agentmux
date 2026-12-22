@@ -290,23 +290,105 @@ export function MaskedKeyField(p: {
     );
 }
 
+/** A local edit/removal sent to srv, kept until its broadcast reflects it; null is a removed key. */
+type PendingEnvEdits = Record<string, string | null>;
+
+function withoutKey(keys: Set<string>, key: string): Set<string> {
+    if (!keys.has(key)) return keys;
+    const next = new Set(keys);
+    next.delete(key);
+    return next;
+}
+
+/** Merge srv's map into the local working copy, keeping values the person is typing or that await a broadcast. */
+function mergeEnvFromServer(
+    prev: Record<string, string>,
+    incoming: Record<string, string>,
+    active: Set<string>,
+    pending: PendingEnvEdits,
+): Record<string, string> {
+    const next: Record<string, string> = {};
+    for (const [key, serverValue] of Object.entries(incoming)) {
+        if (active.has(key)) {
+            next[key] = prev[key] ?? serverValue;
+        } else if (Object.prototype.hasOwnProperty.call(pending, key)) {
+            const want = pending[key];
+            if (want === null) continue;
+            if (want === serverValue) {
+                delete pending[key];
+                next[key] = serverValue;
+            } else {
+                next[key] = prev[key] ?? want;
+            }
+        } else {
+            next[key] = serverValue;
+        }
+    }
+    for (const [key, localValue] of Object.entries(prev)) {
+        if (key in next) continue;
+        if (active.has(key)) next[key] = localValue;
+        else if (Object.prototype.hasOwnProperty.call(pending, key)) {
+            const want = pending[key];
+            if (want === null) delete pending[key];
+            else next[key] = want;
+        }
+    }
+    for (const key of Object.keys(pending)) {
+        if (pending[key] === null && !(key in incoming)) delete pending[key];
+    }
+    return next;
+}
+
 export function KeyValueEditor(p: { value: Record<string, string>; onChange: (v: Record<string, string>) => void }): JSX.Element {
-    const keys = () => Object.keys(p.value ?? {});
+    const [working, setWorking] = createSignal<Record<string, string>>({ ...(p.value ?? {}) });
+    const [editing, setEditing] = createSignal<Set<string>>(new Set());
+    const pending: PendingEnvEdits = {};
     const [newKey, setNewKey] = createSignal("");
     const [newVal, setNewVal] = createSignal("");
 
-    const updateEntry = (key: string, val: string) => p.onChange({ ...p.value, [key]: val });
+    createEffect(
+        on(
+            () => p.value,
+            (nextValue) => setWorking((prev) => mergeEnvFromServer(prev, nextValue ?? {}, editing(), pending)),
+            { defer: true },
+        ),
+    );
+
+    const keys = () => Object.keys(working());
+    const updateEntry = (key: string, val: string) => {
+        setWorking((prev) => ({ ...prev, [key]: val }));
+        setEditing((prev) => {
+            if (prev.has(key)) return prev;
+            const next = new Set(prev);
+            next.add(key);
+            return next;
+        });
+    };
+    const finishEdit = (key: string, val: string) => {
+        setEditing((prev) => withoutKey(prev, key));
+        const next = { ...working(), [key]: val };
+        setWorking(next);
+        if (val === (p.value ?? {})[key]) delete pending[key];
+        else pending[key] = val;
+        p.onChange(next);
+    };
     const removeEntry = (key: string) => {
-        const next = { ...p.value };
+        setEditing((prev) => withoutKey(prev, key));
+        const next = { ...working() };
         delete next[key];
+        setWorking(next);
+        pending[key] = null;
         p.onChange(next);
     };
     const addEntry = () => {
         const k = newKey().trim();
         if (!k) return;
-        p.onChange({ ...p.value, [k]: newVal() });
+        const next = { ...working(), [k]: newVal() };
+        setWorking(next);
+        pending[k] = newVal();
         setNewKey("");
         setNewVal("");
+        p.onChange(next);
     };
 
     return (
@@ -319,8 +401,9 @@ export function KeyValueEditor(p: { value: Record<string, string>; onChange: (v:
                             detached
                             class="setting-kv-val"
                             aria-label={t("settingsControls.envValueOf", { name: k })}
-                            value={p.value[k] ?? ""}
-                            onBlur={(e) => updateEntry(k, e.currentTarget.value)}
+                            value={working()[k] ?? ""}
+                            onInput={(e) => updateEntry(k, e.currentTarget.value)}
+                            onBlur={(e) => finishEdit(k, e.currentTarget.value)}
                         />
                         <CloseButton label={t("settingsControls.envRemove", { name: k })} tooltip={false} onClick={() => removeEntry(k)} />
                     </div>

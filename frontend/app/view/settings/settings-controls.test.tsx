@@ -13,7 +13,7 @@ import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { NumberControl } from "./settings-controls";
+import { KeyValueEditor, NumberControl } from "./settings-controls";
 
 afterEach(() => cleanup());
 
@@ -160,5 +160,55 @@ describe("NumberControl", () => {
 
         setValue(9);
         expect(input.value).toBe("9");
+    });
+});
+
+describe("KeyValueEditor", () => {
+    it("builds a removal from the working copy so an unsaved edit is not undone", () => {
+        const onChange = vi.fn();
+        const { getByLabelText, getByRole } = render(() => (
+            <KeyValueEditor value={{ FOO: "old", BAR: "x" }} onChange={onChange} />
+        ));
+        const foo = getByLabelText("Value of FOO") as HTMLInputElement;
+        fireEvent.input(foo, { target: { value: "new" } });
+        fireEvent.blur(foo);
+        expect(onChange).toHaveBeenLastCalledWith({ FOO: "new", BAR: "x" });
+
+        fireEvent.click(getByRole("button", { name: "Remove BAR" }));
+        expect(onChange).toHaveBeenLastCalledWith({ FOO: "new" });
+    });
+
+    it("does not let srv's update wipe what the person is typing, and keeps the new server keys", () => {
+        const onChange = vi.fn();
+        const [value, setValue] = createSignal<Record<string, string>>({ FOO: "old", BAR: "x" });
+        const { getByLabelText } = render(() => <KeyValueEditor value={value()} onChange={onChange} />);
+        const foo = getByLabelText("Value of FOO") as HTMLInputElement;
+        fireEvent.input(foo, { target: { value: "typed" } });
+
+        setValue({ FOO: "server-value", BAR: "x", BAZ: "new" });
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("typed");
+        expect((getByLabelText("Value of BAZ") as HTMLInputElement).value).toBe("new");
+
+        fireEvent.blur(foo);
+        expect(onChange).toHaveBeenLastCalledWith({ FOO: "typed", BAR: "x", BAZ: "new" });
+    });
+
+    it("keeps a new variable being typed through srv's update and adds from the working copy", () => {
+        const onChange = vi.fn();
+        const [value, setValue] = createSignal<Record<string, string>>({ FOO: "old" });
+        const { getByLabelText, getByRole } = render(() => <KeyValueEditor value={value()} onChange={onChange} />);
+        const name = getByLabelText("New variable name") as HTMLInputElement;
+        const val = getByLabelText("New variable value") as HTMLInputElement;
+        fireEvent.input(name, { target: { value: "NEW" } });
+        fireEvent.input(val, { target: { value: "1" } });
+        fireEvent.input(getByLabelText("Value of FOO"), { target: { value: "typed" } });
+
+        setValue({ FOO: "server", BAR: "x" });
+        expect(name.value).toBe("NEW");
+        expect(val.value).toBe("1");
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("typed");
+
+        fireEvent.click(getByRole("button", { name: "Add environment variable" }));
+        expect(onChange).toHaveBeenLastCalledWith({ FOO: "typed", BAR: "x", NEW: "1" });
     });
 });
