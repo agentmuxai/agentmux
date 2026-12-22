@@ -78,14 +78,21 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
                         "a drone an agent made doesn't run yet: no drone {drone_id:?} on this computer. Ask the person to create it in the Drones tab"
                     ));
                 };
-                if job.created_by_uid.is_empty() {
-                    return ActionOutcome::Failed(
-                        "a drone an agent made doesn't run yet (its creator is unknown). Ask the person to create it in the Drones tab".to_string(),
-                    );
-                }
-                let who = (job.created_by_uid.as_str(), job.created_by.as_str());
-                if let Some(why) = crate::server::drone_agent::job_check(state, who, &drone) {
-                    return ActionOutcome::Failed(why);
+                // A prompt or task job from before triggers became drones (message/task rows with no creator UID) runs
+                // as before: it starts nothing that spends, so the agent-made gate does not apply to it.
+                let one_step = crate::server::drone_handlers::one_step_kind(&drone.graph);
+                let migrated_prompt_or_task =
+                    job.created_by_uid.is_empty() && matches!(one_step.as_deref(), Some("message") | Some("task"));
+                if !migrated_prompt_or_task {
+                    if job.created_by_uid.is_empty() {
+                        return ActionOutcome::Failed(
+                            "a drone an agent made doesn't run yet (its creator is unknown). Ask the person to create it in the Drones tab".to_string(),
+                        );
+                    }
+                    let who = (job.created_by_uid.as_str(), job.created_by.as_str());
+                    if let Some(why) = crate::server::drone_agent::job_check(state, who, &drone) {
+                        return ActionOutcome::Failed(why);
+                    }
                 }
             }
             if run_id.is_empty() {
@@ -101,7 +108,11 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
             }
             let cap = state.cron_scheduler.runs().map(|l| l.run_cap_usd(&job));
             match super::drone_handlers::start_job_drone_run(state, &drone_id, trigger, (run_id, cap)).await {
-                Ok(_) => ActionOutcome::Drone,
+                Ok(super::drone_handlers::JobDroneStart::Started) => ActionOutcome::Drone,
+                Ok(super::drone_handlers::JobDroneStart::MessageDelivered { block_id }) => {
+                    ActionOutcome::MessageDelivered { block_id }
+                }
+                Err(e) if e.contains("agent not found") => ActionOutcome::TargetStopped,
                 Err(e) => ActionOutcome::Failed(e),
             }
         }

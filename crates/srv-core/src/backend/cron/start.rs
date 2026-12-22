@@ -24,6 +24,11 @@ pub enum ActionOutcome {
     /// The drone run started. The job's row is running and linked to it
     /// already, and the drone's end closes it.
     Drone,
+    /// A one-step Message drone delivered its prompt to an agent. The
+    /// receiver's block id, when known, is followed as the old message action did.
+    MessageDelivered { block_id: Option<String> },
+    /// The target agent is not running: the run is missed, `target_stopped`.
+    TargetStopped,
     /// The machine or the drone a `run_on` names is not there: the run is skipped, `target_missing`. The text says which.
     TargetMissing(String),
     Failed(String),
@@ -71,6 +76,27 @@ impl CronScheduler {
                     }
                     self.publish_changed();
                     return Fired { run_id, outcome: Some(outcome), waiting: None };
+                }
+                ActionOutcome::MessageDelivered { block_id } => {
+                    let outcome = FireOutcome::Delivered { block_id };
+                    if let (Some(runs), Some(run_id)) = (self.runs(), &run_id) {
+                        let (runs, run_id, job, o) = (runs.clone(), run_id.clone(), job.clone(), outcome.clone());
+                        let _ = tokio::task::spawn_blocking(move || runs.record_delivery(&run_id, &job, &o, scheduled, delivery_started)).await;
+                    }
+                    if scheduled {
+                        self.record_result(&job.id, &outcome);
+                    }
+                    self.publish_changed();
+                    return Fired { run_id, outcome: Some(outcome), waiting: None };
+                }
+                ActionOutcome::TargetStopped => {
+                    return self.finish_undelivered(
+                        job,
+                        run_id,
+                        FireOutcome::Missed { reason: MissReason::TargetStopped },
+                        scheduled,
+                        delivery_started,
+                    );
                 }
                 ActionOutcome::TargetMissing(why) => {
                     tracing::info!(job = %job.name, why, "cron: the run's target is missing");
