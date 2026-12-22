@@ -152,19 +152,44 @@ async fn an_exec_with_no_exit_code_or_still_running_counts_as_failed() {
     let none = Turn { exit: None, ..Turn::says(&[INIT], 0) };
     assert_eq!(run_one(&fake, none, "hi").await.1, (STATUS_DONE.to_string(), 1));
 
+    // Still running at the first ask, gone by the next: no code was there to read.
     let fake = FakeDocker::start().await;
-    let running = Turn { still_running: true, ..Turn::says(&[INIT], 0) };
-    assert_eq!(run_one(&fake, running, "hi").await.1, (STATUS_DONE.to_string(), 1));
+    fake.state.lock().unwrap().inspect_script.push_back(InspectReply::Running);
+    assert_eq!(run_one(&fake, Turn::says(&[INIT], 0), "hi").await.1, (STATUS_DONE.to_string(), 1));
+    assert!(signalled(&fake).is_empty(), "a CLI that has gone is not signalled");
 }
 
 #[tokio::test]
-async fn a_broken_output_stream_fails_the_turn_without_inspecting_it() {
+async fn a_broken_output_stream_fails_the_turn() {
     let fake = FakeDocker::start().await;
     let cut = Turn { cut_mid_frame: true, ..Turn::says(&[INIT], 0) };
     let (ctrl, ended) = run_one(&fake, cut, "hi").await;
-    assert_eq!(ended, (STATUS_DONE.to_string(), 1));
-    assert!(!fake.labels().contains(&"inspect".to_string()), "{:?}", fake.labels());
+    assert_eq!(ended, (STATUS_DONE.to_string(), 1), "the exec's own code does not count for a cut stream");
+    assert!(signalled(&fake).is_empty(), "a CLI that has gone is not signalled");
     assert_eq!(ctrl.session_id().as_deref(), Some("sid-one"), "what arrived before the break is kept");
+}
+
+/// A broken stream says nothing about the CLI, and the next turn resumes the same session: a CLI still running is ended
+/// first, and the queued message waits until the daemon says it is gone.
+#[tokio::test]
+async fn a_message_queued_behind_a_broken_stream_waits_for_the_cli_to_be_gone() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn { cut_mid_frame: true, still_running: true, ..Turn::says(&[INIT], 0) }, Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    ctrl.inner.lock().unwrap().pass.exit_waits = [Duration::from_millis(300), Duration::from_millis(300)];
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("start the build")).unwrap();
+
+    wait_for("the KILL", || fake.execs(Kind::Interrupt).len() == 2).await;
+    let path = prompt_path(&fake, 0);
+    assert_eq!(signalled(&fake), [("-TERM".to_string(), path.clone()), ("-KILL".to_string(), path)]);
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert!(ctrl.turn_in_flight(), "the session is still held");
+    ctrl.spawn_container_turn(cm, name, cli(), config("waits")).unwrap();
+    assert_eq!(fake.execs(Kind::Turn).len(), 1, "no second process on the session");
+
+    fake.state.lock().unwrap().inspect_script.push_back(InspectReply::Stopped);
+    wait_for("the queued message to run", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
 }
 
 #[tokio::test]
