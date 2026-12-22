@@ -266,7 +266,7 @@
             "agent": "yes",
             "surfaces": ["desktop", "web"],
             "command": "open:swarm",
-            "keywords": ["agents", "supervisor"],
+            "keywords": ["agents", "supervisor", "swarm"],
             "group": "views",
             "places": [
                 {

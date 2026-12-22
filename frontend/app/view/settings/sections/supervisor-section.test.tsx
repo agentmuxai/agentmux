@@ -69,7 +69,7 @@ describe("the Supervisor section", () => {
             const { container, unmount } = render(() => <SupervisorSection />);
             const text = container.querySelector("#setting-supervisor\\.enabled")!.textContent!;
             expect(text).toContain("keep agents going when a turn ends");
-            expect(text).toContain("Set an agent's mode, Steady or Drive, from its row in the Swarm");
+            expect(text).toContain("Set an agent's mode, Steady or Drive, from its row in Fleet");
             unmount();
         }
     });
