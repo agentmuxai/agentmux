@@ -649,7 +649,8 @@ fn a_reply_whose_withheld_value_arrived_in_pieces_is_stored_once() {
 
 #[test]
 fn a_reply_holding_a_whole_key_of_several_lines_is_stored_once() {
-    let body = ["MIIEvQIBADANBgkqhkiG9w0BAQEFAASC0001", "q8Yt3mZr0VbXc5Lp2nAa9Ds7Fg4Hj6Kk0002", "Zx9Cv7Bn5Mm3As1Df2Gh4Jk6Lz8Qw0Er0003"];
+    // The last line is too short to be masked on its own.
+    let body = ["MIIEvQIBADANBgkqhkiG9w0BAQEFAASC0001", "q8Yt3mZr0VbXc5Lp2nAa9Ds7Fg4Hj6Kk0002", "Zx9Cv7Bn5Mm3As1Df2Gh4Jk6Lz8Qw0Er0003", "Qx9="];
     let key = format!("-----BEGIN TEST KEY-----\n{}\n-----END TEST KEY-----", body.join("\n"));
     crate::backend::transcript::withhold::hold("compact-key-test", &key, None);
     let said = format!("here it is:\n{key}\ndone");
@@ -666,4 +667,16 @@ fn a_reply_holding_a_whole_key_of_several_lines_is_stored_once() {
     crate::backend::transcript::withhold::release("compact-key-test");
     assert_eq!(kinds(&new), vec!["user", "assistant", "assistant", "result"]);
     assert_eq!(plan.stats.interrupted_lines, 0);
+}
+
+#[test]
+fn what_stands_under_a_mark_may_only_be_what_masking_in_pieces_leaves() {
+    let kept = "a sentence the person would want to keep";
+    assert!(!stored_as("[withheld]", &format!("{kept} [withheld]")));
+    assert!(!stored_as("[withheld]", &format!("[withheld] {kept}")));
+    assert!(!stored_as("[withheld]", &format!("[withheld]\n{kept}\n[withheld]")));
+    assert!(!stored_as("[withheld]", "-----BEGIN TEST KEY-----\nno mark in it"));
+    assert!(stored_as("key: [withheld] end", "key: -----BEGIN TEST KEY-----\n[withheld]\nQx9=\n-----END TEST KEY----- end"));
+    // As a JSON input holds its line breaks.
+    assert!(stored_as(r#"{"a":"[withheld]"}"#, r#"{"a":"[withheld]\n[withheld]\r\nQx9="}"#));
 }

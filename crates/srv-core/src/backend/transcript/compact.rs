@@ -986,10 +986,22 @@ fn reassemble_dropped(dropped: &[&str]) -> Result<HashMap<String, BTreeMap<u64, 
 
 /// Whether `built`, joined from fragments, is the stored text `complete`. Stored lines are masked one at a time, so a
 /// value of several lines (a key) is one mark where it was stored whole and a mark for each line where it came in
-/// pieces: there the two must be the same everywhere outside the marks of `complete`.
+/// pieces: there the two must be the same outside the marks of `complete`, and what stands under each mark must be only
+/// what masking in pieces leaves there ([`only_marks`]). Anything else is not the same, so the fragments are not let go.
 fn stored_as(complete: &str, built: &str) -> bool {
     let (complete, built) = (super::withhold::text_while_open(complete), super::withhold::text_while_open(built));
-    complete == built || (built.contains(super::withhold::MARK) && super::withheld_by_store::under_marks(&complete, &built).is_some())
+    complete == built || super::withheld_by_store::under_marks(&complete, &built).is_some_and(|under| under.into_iter().all(only_marks))
+}
+
+/// Whether `under` is marks, with nothing between, before and after them but line breaks (as they are, or as JSON holds
+/// them), spaces, a key's `BEGIN` and `END` lines, and leftovers too short to be masked as a line of a value.
+fn only_marks(under: &str) -> bool {
+    let frame = |line: &str| {
+        let label = line.strip_prefix("-----BEGIN ").or_else(|| line.strip_prefix("-----END ")).and_then(|rest| rest.strip_suffix("-----"));
+        label.is_some_and(|l| l.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b' '))
+    };
+    under.contains(super::withhold::MARK)
+        && under.replace("\\r", "\n").replace("\\n", "\n").split(super::withhold::MARK).flat_map(str::lines).map(str::trim).all(|left| left.len() < crate::backend::vault::scrub::MIN_LINE || frame(left))
 }
 
 /// Whether the content block `c` of a kept line is the reassembled block `b`.
