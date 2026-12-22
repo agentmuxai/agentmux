@@ -129,6 +129,17 @@ function CloudPause(props: { row: AssistantRow }): JSX.Element {
     );
 }
 
+/** Has this computer answer for the assistant, where another one does now. */
+function AnswerHere(props: { row: AssistantRow; m: AssistantsModel; busy: boolean }): JSX.Element {
+    return (
+        <Show when={props.row.answers !== "here"}>
+            <Button density="compact" disabled={props.busy} onClick={() => props.m.answerHere(props.row.id)}>
+                {t("connectors.assistants.answerHere")}
+            </Button>
+        </Show>
+    );
+}
+
 function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => boolean }): JSX.Element {
     const [scopesOpen, setScopesOpen] = createSignal(false);
     const [activityOpen, setActivityOpen] = createSignal(false);
@@ -197,11 +208,7 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
                         {t("connectors.assistants.resume")}
                     </Button>
                 </Show>
-                <Show when={props.row.answers !== "here"}>
-                    <Button density="compact" disabled={busy()} onClick={() => props.m.answerHere(props.row.id)}>
-                        {t("connectors.assistants.answerHere")}
-                    </Button>
-                </Show>
+                <AnswerHere row={props.row} m={props.m} busy={busy()} />
                 <Button density="compact" tone="danger" disabled={busy() || ending()} onClick={() => setEnding(true)}>
                     {t("connectors.assistants.revoke")}
                 </Button>
