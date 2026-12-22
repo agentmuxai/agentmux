@@ -1744,3 +1744,63 @@ async fn a_daemon_silent_for_the_whole_limit_lets_the_session_go() {
     fake.state.lock().unwrap().inspect_script.extend([InspectReply::Fail(500); 400]);
     wait_for("the queue to run after the limit", || fake.execs(Kind::Turn).len() == 2).await;
 }
+
+/// A resumed turn that finds no such session on the CLI's side: stderr says so and the CLI exits at once.
+fn session_gone() -> Turn {
+    Turn { frames: vec![(2, b"No conversation found with session ID: sid-one\n".to_vec())], exit: Some(1), ..Default::default() }
+}
+
+#[tokio::test]
+async fn a_turn_whose_session_is_gone_runs_its_message_again_on_a_new_session_and_forgets_the_old_one() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), session_gone(), Turn::says(&[r#"{"type":"system","subtype":"init","session_id":"sid-two"}"#, RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("one")).unwrap();
+    wait_done(&ctrl).await;
+    ctrl.spawn_container_turn(cm, name, cli(), config("two")).unwrap();
+    wait_for("the message to run again", || fake.execs(Kind::Turn).len() == 3).await;
+    wait_done(&ctrl).await;
+
+    let turns = fake.execs(Kind::Turn);
+    assert_eq!(&turns[1].0[5..], ["claude", "-p", "--resume", "sid-one"], "the second turn tried the old session");
+    assert_eq!(&turns[2].0[5..], ["claude", "-p"], "the retry names no session");
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts, ["one", "two", "two"], "the same message, once more");
+    assert_eq!(ctrl.session_id().as_deref(), Some("sid-two"), "the new session's id is the one kept");
+    assert_eq!(ctrl.get_status_snapshot().shellprocexitcode, 0, "the turn the person sees ended well");
+}
+
+#[tokio::test]
+async fn a_retry_that_fails_too_is_not_tried_again() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), session_gone(), Turn::says(&[], 1)]);
+    let ctrl = controller(&unique("blk"), None);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("one")).unwrap();
+    wait_done(&ctrl).await;
+    ctrl.spawn_container_turn(cm, name, cli(), config("two")).unwrap();
+    wait_for("the retry", || fake.execs(Kind::Turn).len() == 3).await;
+    wait_done(&ctrl).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    assert_eq!(fake.execs(Kind::Turn).len(), 3, "one retry, never a loop");
+    assert_eq!(ctrl.get_status_snapshot().shellprocexitcode, 1);
+}
+
+#[tokio::test]
+async fn another_failure_of_a_resumed_turn_is_not_retried() {
+    let fake = FakeDocker::start().await;
+    let boom = Turn { frames: vec![(2, b"Error: something else\n".to_vec())], exit: Some(1), ..Default::default() };
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), boom]);
+    let ctrl = controller(&unique("blk"), None);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("one")).unwrap();
+    wait_done(&ctrl).await;
+    ctrl.spawn_container_turn(cm, name, cli(), config("two")).unwrap();
+    wait_done(&ctrl).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    assert_eq!(fake.execs(Kind::Turn).len(), 2);
+    assert_eq!(ctrl.session_id().as_deref(), Some("sid-one"), "the session is kept");
+}
