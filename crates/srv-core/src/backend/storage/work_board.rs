@@ -1062,6 +1062,20 @@ impl Store {
         now_ms: i64,
         lease_ms: i64,
     ) -> Result<Option<WorkItem>, StoreError> {
+        self.work_start_for_kind(work_id, agent, uid, None, now_ms, lease_ms)
+    }
+
+    /// [`Store::work_start_for`] that also sets the task's kind in the same write (`None` keeps it), so a task a
+    /// factory moves to another stage is never claimed under its old kind.
+    pub fn work_start_for_kind(
+        &self,
+        work_id: &str,
+        agent: &str,
+        uid: &str,
+        kind: Option<&str>,
+        now_ms: i64,
+        lease_ms: i64,
+    ) -> Result<Option<WorkItem>, StoreError> {
         let conn = self.conn().lock().unwrap();
         let sql = format!(
             "UPDATE db_work_queue AS q
@@ -1069,7 +1083,8 @@ impl Store {
                     target_agent = ?2, target_agent_uid = ?3, target_group = '',
                     attempts = attempts + 1,
                     max_attempts = MAX(max_attempts, attempts + 1),
-                    expired_holder = '', expired_holder_uid = '', updated_at = ?5
+                    expired_holder = '', expired_holder_uid = '', updated_at = ?5,
+                    kind = COALESCE(?6, kind)
               WHERE q.id = ?1 AND q.state IN ('{open}', '{held}')
                 AND {hold}
               RETURNING {COLS}",
@@ -1079,8 +1094,17 @@ impl Store {
             hold = super::work_factory_stages::hold_exclusion_sql("q"),
         );
         Ok(conn
-            .query_row(&sql, params![work_id, agent, uid, now_ms + lease_ms, now_ms], row_to_item)
+            .query_row(&sql, params![work_id, agent, uid, now_ms + lease_ms, now_ms, kind], row_to_item)
             .optional()?)
+    }
+
+    /// Set a task's kind, only while its attempt is still `attempt`.
+    pub fn work_set_kind(&self, work_id: &str, kind: &str, attempt: i64, now_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE db_work_queue SET kind = ?2, updated_at = ?3 WHERE id = ?1 AND attempts = ?4",
+            params![work_id, kind, now_ms, attempt],
+        )? > 0)
     }
 
     /// Undo [`Store::work_start_for`] when the task couldn't be delivered: it

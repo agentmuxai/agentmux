@@ -136,7 +136,8 @@ impl AppServerController {
         &self,
         block_meta: &crate::backend::obj::MetaMapType,
     ) -> Result<Command, String> {
-        let executable = crate::backend::obj::meta_get_string(block_meta, "cmd", "codex");
+        let pane = crate::backend::cli_saved_path::PaneHandles { broker: self.broker.as_ref(), filestore: self.filestore.as_ref(), mstore: self.mstore.as_ref(), block_id: &self.block_id };
+        let executable = crate::backend::cli_saved_path::cli_for_start(&crate::backend::obj::meta_get_string(block_meta, "cmd", "codex"), pane);
         let args = match block_meta.get("cmd:args") {
             Some(serde_json::Value::Array(values)) => values
                 .iter()

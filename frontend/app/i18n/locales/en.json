@@ -5572,6 +5572,7 @@
     "endpointNotice.undoIn": "Undo ({{seconds}} s)",
     "agentHistory.title": "Agent History",
     "agentHistory.jumpLatest": "Newer turns — jump to latest",
+    "agentHistory.backToConversation": "Back to conversation",
     "messagesHeader.needsYou": "Needs you",
     "heldInput.held": "Held: will send when the API is reachable",
     "heldInput.sendNow": "Send now",
