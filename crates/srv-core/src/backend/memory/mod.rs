@@ -5,6 +5,7 @@
 //! Every memory module of the backend lives here; the tower's memory ledger stays with the tower.
 
 pub mod adopt;
+pub mod carried;
 pub mod delivery;
 pub mod delivery_state;
 pub mod dir_claims;

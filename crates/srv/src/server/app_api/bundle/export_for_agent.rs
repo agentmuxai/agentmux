@@ -111,16 +111,16 @@ pub(super) async fn build_export_for_agent(
 }
 
 /// This agent's native memory, freshest as of now: the mirror is refreshed from the live filesystem, then
-/// every mirrored file is read. A truncated or unreadable file is a warning, not a failure.
+/// the files the agent still has are read (`memory::carried`). A truncated or unreadable file is a warning, not a failure.
 fn agent_memory_files(
     id_store: &crate::backend::storage::store::Store,
     mstore: &crate::backend::storage::store::Store,
     agent: &crate::backend::storage::store::AgentDefinition,
     warnings: &mut Vec<String>,
 ) -> Vec<(String, String)> {
-    let mut memory_files: Vec<(String, String)> = Vec::new();
-    if let Some(memory_dir) = crate::server::native_memory_handlers::memory_dir_for_agent_by_id(mstore, agent) {
-        match crate::server::native_memory_handlers::refresh_memory_mirror_from_live_fs(&agent.id, &memory_dir, id_store) {
+    let memory_dir = crate::server::native_memory_handlers::memory_dir_for_agent_by_id(mstore, agent);
+    if let Some(memory_dir) = &memory_dir {
+        match crate::server::native_memory_handlers::refresh_memory_mirror_from_live_fs(&agent.id, memory_dir, id_store) {
             Ok(truncated) => {
                 // Surface truncation instead of silently exporting a partial file.
                 for filename in truncated {
@@ -132,19 +132,17 @@ fn agent_memory_files(
             Err(e) => warnings.push(format!("native memory refresh failed (exporting mirror as-is): {e}")),
         }
     }
-    match id_store.agent_native_memory_list_meta(&agent.id) {
-        Ok(rows) => {
-            for row in rows {
-                match id_store.agent_native_memory_read(&agent.id, &row.filename) {
-                    Ok(Some(content)) => memory_files.push((row.filename, content)),
-                    Ok(None) => {} // deleted between list_meta and read — skip, not an error
-                    Err(e) => warnings.push(format!("native memory: failed to read {}: {e}", row.filename)),
-                }
-            }
+    let record = crate::backend::agent_session::global_transcript_store().map(|fs| fs.as_ref());
+    match crate::backend::memory::carried::files(record, id_store, &agent.id, memory_dir.as_deref()) {
+        Ok((files, problems)) => {
+            warnings.extend(problems);
+            files.into_iter().collect()
         }
-        Err(e) => warnings.push(format!("native memory: failed to list: {e}")),
+        Err(e) => {
+            warnings.push(format!("native memory: failed to list: {e}"));
+            Vec::new()
+        }
     }
-    memory_files
 }
 
 pub(super) async fn bundle_export_for_agent_impl(

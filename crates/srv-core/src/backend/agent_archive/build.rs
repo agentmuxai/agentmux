@@ -123,29 +123,24 @@ pub(crate) fn build_in_pieces<W: Write + Seek>(
 
 fn add_memory<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinition, inputs: &Inputs<'_>, opts: &Options, warnings: &mut Vec<String>) -> Result<usize, ArchiveError> {
     // The mirror is refreshed from the live folder first: it is as old as the last time someone looked at it.
-    if let Some(dir) = crate::backend::memory::native_files::memory_dir_for_agent_by_id(inputs.mstore, def) {
-        match crate::backend::memory::native_files::refresh_memory_mirror_from_live_fs(&def.id, &dir, inputs.id_store) {
+    let dir = crate::backend::memory::native_files::memory_dir_for_agent_by_id(inputs.mstore, def);
+    if let Some(dir) = &dir {
+        match crate::backend::memory::native_files::refresh_memory_mirror_from_live_fs(&def.id, dir, inputs.id_store) {
             Ok(truncated) => warnings.extend(truncated.into_iter().map(|f| format!("{f}: larger than the memory size limit and cut; the saved copy is incomplete"))),
             Err(e) => warnings.push(format!("Personal Memory could not be refreshed from its folder; the last mirrored copy is saved: {e}")),
         }
     }
-    let rows = inputs.id_store.agent_native_memory_list_meta(&def.id).map_err(|e| ArchiveError::Io(e.to_string()))?;
+    let (files, problems) = crate::backend::memory::carried::files(inputs.transcripts, inputs.id_store, &def.id, dir.as_deref()).map_err(|e| ArchiveError::Io(e.to_string()))?;
+    warnings.extend(problems);
     let mut count = 0;
-    for row in rows {
-        let path = format!("memory/{}", row.filename);
+    for (name, content) in files {
+        let path = format!("memory/{name}");
         if !super::manifest::valid_part_path(&path) {
-            warnings.push(format!("a memory file named {:?} was left out: its name is not a plain file name", row.filename));
+            warnings.push(format!("a memory file named {name:?} was left out: its name is not a plain file name"));
             continue;
         }
-        match inputs.id_store.agent_native_memory_read(&def.id, &row.filename) {
-            Ok(Some(content)) => {
-                let text = clean(&content, opts);
-                w.add_bytes(&path, text.as_bytes())?;
-                count += 1;
-            }
-            Ok(None) => {}
-            Err(e) => warnings.push(format!("memory file {} could not be read and was left out: {e}", row.filename)),
-        }
+        w.add_bytes(&path, clean(&content, opts).as_bytes())?;
+        count += 1;
     }
     Ok(count)
 }
