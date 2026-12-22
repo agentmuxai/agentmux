@@ -13,7 +13,7 @@
 
 import type { DocumentNode } from "@/app/agent-model/types";
 import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
-import { initialJumpState, personMessages, stepJump, syncJumpState, type JumpState } from "../../../agent-model/jump-to-message";
+import { initialJumpState, personMessages, stepJump, syncJumpState, transcriptLineOf, type JumpState } from "../../../agent-model/jump-to-message";
 import { registerMessageJumpControls, type MessageJumpControls } from "../message-jump-bridge";
 
 /**
@@ -145,9 +145,10 @@ export function usePersonMessageJump(
     const controls: MessageJumpControls = {
         previous: () => step("previous"),
         next: () => step("next"),
-        newest: () => {
+        newest: (beforeLine) => {
             const list = messages();
-            if (list.length > 0) land(list[list.length - 1].id);
+            const before = beforeLine === undefined ? list : list.filter((m) => (transcriptLineOf(m.id) ?? -1) < beforeLine);
+            if (before.length > 0) land(before[before.length - 1].id);
             else if (mayReach()) void walkBack();
         },
         canJump: () => messages().length > 0 || mayReach(),

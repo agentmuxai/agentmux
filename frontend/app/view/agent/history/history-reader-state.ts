@@ -249,8 +249,8 @@ export function createHistoryReader(props: AgentHistoryViewProps) {
         resetWhileHidden: false,
         // Set by the list and the root element as they are drawn:
         scrollToBottom: undefined as ((reason?: string) => void) | undefined,
-        // Set by the view: put the reader on the newest message shown (Up from the conversation).
-        landOnNewest: undefined as (() => void) | undefined,
+        // Set by the view: put the reader on the newest message before a line, or the newest shown (Up from the conversation).
+        landOnNewest: undefined as ((beforeLine?: number) => void) | undefined,
         rootEl: undefined as HTMLDivElement | undefined,
         // Made by the groups: whether the tab is hidden, and the actions the parts call on each other.
         hidden: (() => false) as Accessor<boolean>,

@@ -77,6 +77,9 @@ export function useHistoryNavigation(s: HistoryReader): void {
     useStartAt(s);
 }
 
+/** Lines loaded past the point Up asked from, so the message it lands on has something under it to scroll against. */
+const LINES_PAST_LANDING = 600;
+
 /** A position asked for from outside: the Audit's "In history", and Up from the conversation. */
 function useStartAt(s: HistoryReader): void {
     let appliedAt = -1;
@@ -116,8 +119,8 @@ function useStartAt(s: HistoryReader): void {
                 s.setArchiveZone(archive);
                 s.setMode(archive ? "archive" : "jumped");
             });
-            await s.act.loadStatic(line, { stay: true });
-            if (!s.disposed) s.landOnNewest?.();
+            await s.act.loadStatic(line === undefined ? undefined : line + LINES_PAST_LANDING, { stay: true });
+            if (!s.disposed) s.landOnNewest?.(line);
         } catch (err) {
             if (!s.disposed) s.setLoadError((err as Error | undefined)?.message ?? String(err));
         } finally {

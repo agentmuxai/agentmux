@@ -79,10 +79,10 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
         },
         historyEarlierMessages(s),
     );
-    s.landOnNewest = () => {
+    s.landOnNewest = (beforeLine) => {
         cameFromConversation = true;
         // Two frames: the rows are in the list before the jump aims at one.
-        requestAnimationFrame(() => requestAnimationFrame(() => !s.disposed && messageJump.newest()));
+        requestAnimationFrame(() => requestAnimationFrame(() => !s.disposed && messageJump.newest(beforeLine)));
     };
 
     return (

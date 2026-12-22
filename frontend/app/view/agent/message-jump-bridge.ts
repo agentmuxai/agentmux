@@ -14,8 +14,8 @@ export interface MessageJumpControls {
     previous: () => void;
     /** Jump to the next person message, or to the bottom after the newest. */
     next: () => void;
-    /** Jump to the newest loaded message, or look further back when none is loaded. */
-    newest: () => void;
+    /** Jump to the newest loaded message (before a transcript line, when given), or look further back when there is none. */
+    newest: (beforeLine?: number) => void;
     /** Whether there is a person message to go to: loaded, or possibly earlier. */
     canJump: () => boolean;
     /** The marked message is the person's first, here and in history, so another previous step would not move. */

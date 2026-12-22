@@ -96,7 +96,8 @@ describe("opened by Up from the conversation", () => {
         const back = vi.fn();
         open(back);
         await settle();
-        expect(words()).toEqual(["one", "two"]);
+        // What follows the point is loaded too, so the landing can be at the top of the view.
+        expect(words()).toEqual(["one", "two", "three"]);
         expect(marked()).toBe("two");
 
         controls().previous();
