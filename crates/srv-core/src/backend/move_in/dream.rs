@@ -526,6 +526,17 @@ mod tests {
     }
 
     #[test]
+    fn a_session_imported_twice_is_read_from_its_newest_copy_only() {
+        let mut checkpoint = checkpoint_of("claude_code", "s1", "import/s1/old00000/transcript.jsonl");
+        let mut newer = checkpoint.entries[0].clone();
+        newer.name = "import/s1/new00000/transcript.jsonl".into();
+        checkpoint.entries.push(newer);
+        let (stored, missing) = stored_sessions(&[domain_session("s1", "claude_code")], &checkpoint);
+        assert_eq!(missing, 0);
+        assert_eq!(stored.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["import/s1/new00000/transcript.jsonl"]);
+    }
+
+    #[test]
     fn user_lines_of_an_old_claude_code_import_are_not_trusted_but_a_new_one_is() {
         let line = |version: u32, who: &str| {
             format!(

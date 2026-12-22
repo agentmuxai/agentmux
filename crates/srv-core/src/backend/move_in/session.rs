@@ -81,6 +81,11 @@ impl Session {
     pub fn content_hash(&self) -> String {
         let mut h = Sha256::new();
         h.update(b"move-in/session/1\n");
+        // The form Claude Code's lines are stored in changed (tool results, summaries and notes are no longer the
+        // person's lines): a session read before that is a different version of it and is imported again.
+        if self.tool == "claude_code" {
+            h.update(b"form/2\n");
+        }
         for m in &self.messages {
             h.update(m.role.name().as_bytes());
             h.update([0]);

@@ -53,44 +53,60 @@ fn read(session: &mut Session, record: &Value) {
     }
 }
 
-/// What Claude Code writes inside the person's own tags when it notes a slash command or its output.
-const COMMAND_NOTES: [&str; 6] = [
+/// What Claude Code writes itself inside a `user` record: its notes about slash commands and their output, the
+/// reminders and task notices it injects, and the shell lines of a `!` command (`<bash-input>` is a command the person
+/// typed, and is kept as a system line too).
+const TOOL_TAGS: [&str; 11] = [
     "<command-name>",
     "<command-message>",
     "<command-args>",
     "<local-command-stdout>",
     "<local-command-stderr>",
     "<local-command-caveat>",
+    "<system-reminder>",
+    "<task-notification>",
+    "<bash-input>",
+    "<bash-stdout>",
+    "<bash-stderr>",
 ];
 
+/// Whether one text block is the tool's own note, not the person's words.
+fn is_tool_note(text: &str) -> bool {
+    let text = text.trim_start();
+    TOOL_TAGS.iter().any(|tag| text.starts_with(*tag))
+}
+
 /// A `user` record is not always the person's: it also carries tool results (file contents, fetched pages), Claude
-/// Code's own summary of an earlier part of the session, and its notes about slash commands. Only the person's own
-/// text is `Role::User`; the rest is kept for the record and never read as their words.
+/// Code's own summary of an earlier part of the session, and the notes it writes itself. Each text block is judged on
+/// its own, so a reminder beside the person's words neither takes them with it nor passes as theirs. Only the person's
+/// own text is `Role::User`; the rest is kept for the record and never read as their words.
 fn read_user(session: &mut Session, record: &Value, content: &Value, at: Option<i64>) {
     if record.get("isCompactSummary").and_then(Value::as_bool) == Some(true) {
         push(session, Role::System, text_of(content), None, at);
         return;
     }
-    let mut own: Vec<Value> = Vec::new();
+    let mut own: Vec<String> = Vec::new();
+    let mut take = |session: &mut Session, text: String| {
+        if is_tool_note(&text) {
+            push(session, Role::System, text, None, at);
+        } else if !text.trim().is_empty() {
+            own.push(text);
+        }
+    };
     match content {
         Value::Array(blocks) => {
             for block in blocks {
                 if block.get("type").and_then(Value::as_str) == Some("tool_result") {
                     push(session, Role::Tool, text_of(block.get("content").unwrap_or(&Value::Null)), None, at);
                 } else {
-                    own.push(block.clone());
+                    take(session, text_of(&Value::Array(vec![block.clone()])));
                 }
             }
         }
-        other => own.push(other.clone()),
+        Value::String(text) => take(session, text.clone()),
+        _ => {}
     }
-    let plain = match own.as_slice() {
-        [Value::String(single)] => Some(single.clone()),
-        _ => None,
-    };
-    let text = plain.unwrap_or_else(|| text_of(&Value::Array(own)));
-    let note = COMMAND_NOTES.iter().any(|tag| text.trim_start().starts_with(*tag));
-    push(session, if note { Role::System } else { Role::User }, text, None, at);
+    push(session, Role::User, own.join("\n"), None, at);
 }
 
 #[cfg(test)]
@@ -163,6 +179,32 @@ mod tests {
             "\n",
         );
         assert_eq!(trusted_text_of(notes), vec!["my own question".to_string()]);
+    }
+
+    #[test]
+    fn each_text_block_is_judged_on_its_own() {
+        let own_text_then_reminder = concat!(
+            r#"{"type":"user","sessionId":"s1","message":{"role":"user","content":[{"type":"text","text":"fix the bug"},{"type":"text","text":"<system-reminder>be brief</system-reminder>"}]}}"#,
+            "\n",
+        );
+        let reminder_then_own_text = concat!(
+            r#"{"type":"user","sessionId":"s1","message":{"role":"user","content":[{"type":"text","text":"<system-reminder>be brief</system-reminder>"},{"type":"text","text":"fix the bug"}]}}"#,
+            "\n",
+        );
+        assert_eq!(trusted_text_of(own_text_then_reminder), vec!["fix the bug".to_string()]);
+        assert_eq!(trusted_text_of(reminder_then_own_text), vec!["fix the bug".to_string()]);
+    }
+
+    #[test]
+    fn the_tools_other_notes_are_system_lines_and_a_typed_shell_command_too() {
+        for tag in ["system-reminder", "task-notification", "bash-input", "bash-stdout", "bash-stderr"] {
+            let line = format!(
+                r#"{{"type":"user","sessionId":"s1","message":{{"role":"user","content":"<{tag}>x</{tag}>"}}}}
+{{"type":"user","sessionId":"s1","message":{{"role":"user","content":"my own words"}}}}
+"#
+            );
+            assert_eq!(trusted_text_of(&line), vec!["my own words".to_string()], "{tag} is the tool's note");
+        }
     }
 
     #[test]
