@@ -749,9 +749,10 @@ export class EditorViewModel {
     private async _loadFileIntoTab(
         tabId: string,
         filePath: string,
-        opts?: { skipIfHashMatches?: string },
+        opts?: { skipIfHashMatches?: string; keepEdits?: boolean },
     ): Promise<string | null> {
         const canonical = canonicalizePath(filePath);
+        const before = this._contentByTab.get(tabId);
         try {
             // Probe before reading (§4.2): one stat and 8 KB on srv decide the
             // viewer, so a binary file is never downloaded into CodeMirror.
@@ -763,6 +764,7 @@ export class EditorViewModel {
                 const probe = await RpcApi.FileProbeCommand(TabRpcClient, { path: filePath });
                 const tabNow = snapshot(this.blockId)?.tabs.find((t) => t.id === tabId);
                 if (!tabNow || tabNow.filePath !== canonical) return null;
+                if (this._keptEdits(tabId, before, opts)) return null;
                 // The viewer is chosen from the probe `reprobe` kept, which still knows a file found too wide for the
                 // Text viewer: the raw probe would send a changed wide-first-line file back to Text, read it whole,
                 // and have it refused again, on every change of a growing log.
@@ -791,6 +793,7 @@ export class EditorViewModel {
             if (!tabNow || tabNow.filePath !== canonical) {
                 return null;
             }
+            if (this._keptEdits(tabId, before, opts)) return null;
 
             const refused = refuseContent(this._refusalHost(), tabId, canonical, content, allowBinaryText, opts);
             if (refused !== undefined) return refused;
@@ -798,6 +801,7 @@ export class EditorViewModel {
             if (opts?.skipIfHashMatches !== undefined && opts.skipIfHashMatches === hash) {
                 return hash;
             }
+            if (this._keptEdits(tabId, before, opts)) return null; // typed while the hash was computed
 
             this._contentByTab.set(tabId, content);
             this._rememberEncoding(tabId, result);
@@ -823,6 +827,16 @@ export class EditorViewModel {
         }
     }
 
+    /** True when a reload must be dropped: the tab has unsaved text, or its text changed while the file was being
+     *  read. That text stays, and the person is asked Reload or Keep mine. */
+    private _keptEdits(tabId: string, before: string | undefined, opts?: { keepEdits?: boolean }): boolean {
+        if (!opts?.keepEdits) return false;
+        const tab = snapshot(this.blockId)?.tabs.find((t) => t.id === tabId);
+        if (!tab || (!tab.dirty && this._contentByTab.get(tabId) === before)) return false;
+        void this.diskConflicts.noteChange(tab);
+        return true;
+    }
+
     /** Handler for `editor:file_changed` MPS events. Reloads every open tab
      *  in this pane pointing at the changed path — but only if it's clean.
      *  A dirty tab is never auto-clobbered: it asks Reload or Keep mine. */
@@ -836,7 +850,7 @@ export class EditorViewModel {
                 continue;
             }
             if (this._loadingPaths.has(canonical)) continue; // a load is already in flight for this path
-            await this._loadFileIntoTab(tab.id, tab.filePath, { skipIfHashMatches: tab.contentHash });
+            await this._loadFileIntoTab(tab.id, tab.filePath, { skipIfHashMatches: tab.contentHash, keepEdits: true });
         }
     }
 
