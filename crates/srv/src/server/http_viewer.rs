@@ -119,7 +119,9 @@ async fn viewer_auth_middleware(State(state): State<AppState>, mut req: Request<
         Ok(d) => d,
         Err(e) => {
             tracing::warn!(error = %e, "viewer: could not read paired devices");
-            return unauthorized();
+            // Not a 401: the app takes that to mean it was unpaired, and forgets the pairing for good.
+            let body = json!({ "error": "the paired device could not be read; try again" });
+            return (StatusCode::SERVICE_UNAVAILABLE, Json(body)).into_response();
         }
     };
     let mut device_id = None;
