@@ -398,6 +398,7 @@ mod tests {
     #[test]
     fn a_refresh_leaves_out_what_the_person_unlinked() {
         let store = Store::open_in_memory().unwrap();
+        store.apply_identity_schema_for_tests().unwrap();
         store.github_unlinked_add("me", 2, "org2").unwrap();
         // 1 and 2 were linked, 2 was ended, both are still on GitHub, and 3 is new.
         let linked = vec![link(1, "active", "active")];
@@ -410,6 +411,7 @@ mod tests {
     #[test]
     fn what_was_unlinked_is_listed_until_it_has_a_link_again() {
         let store = Store::open_in_memory().unwrap();
+        store.apply_identity_schema_for_tests().unwrap();
         store.github_unlinked_add("me", 2, "org2").unwrap();
         let row = GithubUnlinkedInstallation { installation_id: "2".to_string(), account_login: "org2".to_string() };
         assert_eq!(still_unlinked(&store, "me", &[link(1, "active", "active")], None), vec![row.clone()]);
