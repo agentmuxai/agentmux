@@ -1318,7 +1318,7 @@
         "dreams:enabled": {
           "type": "boolean",
           "default": false,
-          "description": "Let Dreams run: a queued dream reads one agent's memory notes and asks a model to tidy them (merge duplicates, drop stale notes). Off by default; while off nothing is sent to a model and queued dreams wait. A dream only proposes: nothing changes until you apply it in the Mind pane.",
+          "description": "Let Dreams run: a queued dream reads one agent's memory notes and asks a model to tidy them (merge duplicates, drop stale notes). Off by default; while off nothing is sent to a model and queued dreams wait. A finished dream waits in the Mind pane until you apply it. With a key for the private cloud route in the Vault that changes: a second model checks each dream, and one that passes both checks is applied on its own, unless dreams:mode says otherwise. A dream that was applied can be undone.",
           "x-section": "Agents"
         },
         "dreams:model": {
