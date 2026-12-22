@@ -360,6 +360,36 @@ pub fn get_shell_startup(
 mod tests {
     use super::*;
 
+    /// What `HISTFILE` is after the integration script, started the way macOS starts it: `/etc/zshrc` has already put
+    /// the history in ZDOTDIR. `None` where there is no zsh to run it.
+    #[cfg(unix)]
+    fn histfile_after_the_script(zshrc: &str) -> Option<(String, std::path::PathBuf)> {
+        let home = tempfile::tempdir().unwrap();
+        let zdotdir = home.path().join("integration").join("zsh");
+        std::fs::create_dir_all(&zdotdir).unwrap();
+        std::fs::write(zdotdir.join(".zshrc"), ZSH_SCRIPT).unwrap();
+        std::fs::write(home.path().join(".zshrc"), zshrc).unwrap();
+        let out = std::process::Command::new("zsh")
+            .args(["-f", "-c", r#"HISTFILE=$ZDOTDIR/.zsh_history; source "$ZDOTDIR/.zshrc"; print -r -- "$HISTFILE""#])
+            .env("HOME", home.path())
+            .env("ZDOTDIR", &zdotdir)
+            .output()
+            .ok()?;
+        let printed = String::from_utf8_lossy(&out.stdout).lines().last().unwrap_or_default().to_string();
+        Some((printed, home.path().to_path_buf()))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn zsh_keeps_the_history_in_the_persons_own_file() {
+        for zshrc in ["", "HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history\n"] {
+            let Some((histfile, home)) = histfile_after_the_script(zshrc) else { return };
+            assert_eq!(histfile, home.join(".zsh_history").to_string_lossy(), "{zshrc:?}");
+        }
+        let Some((histfile, _)) = histfile_after_the_script("HISTFILE=/tmp/their-own\n") else { return };
+        assert_eq!(histfile, "/tmp/their-own");
+    }
+
     #[test]
     fn test_detect_shell_type() {
         assert_eq!(detect_shell_type("bash"), ShellType::Bash);

@@ -5,6 +5,15 @@
 # wsh has been retired — AGENTMUX is now a plain "1" sentinel.
 # See docs/specs/archive/SPEC_RETIRE_WSH_2026_04_12.md.
 
+# macOS's /etc/zshrc, read before this file, puts the history in ZDOTDIR: our folder, which is one AgentMux version's.
+# The person's history stays in their own file, shared with every other terminal. Anything their own files set wins.
+_agentmux_si_history() {
+    if [[ -n "$ZDOTDIR" && "$HISTFILE" == "$ZDOTDIR"/* ]]; then
+        HISTFILE="$HOME/.zsh_history"
+    fi
+}
+_agentmux_si_history
+
 # Source login profile (Homebrew shellenv and other login-shell setup live here)
 if [ -f ~/.zprofile ]; then
     source ~/.zprofile
@@ -14,6 +23,8 @@ fi
 if [ -f ~/.zshrc ]; then
     source ~/.zshrc
 fi
+# A ~/.zshrc written for ZDOTDIR (${ZDOTDIR:-$HOME}/.zsh_history) points into our folder too.
+_agentmux_si_history
 
 # ─── Shell Integration ────────────────────────────────────────────────────────
 

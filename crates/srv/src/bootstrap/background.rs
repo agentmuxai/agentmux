@@ -171,9 +171,11 @@ fn deploy_shell_integration() {
 /// background: it reads every instance's folder listing. See `shellintegration_prune`.
 fn prune_stale_shell_integration(current_base: std::path::PathBuf) {
     std::thread::spawn(move || {
-        let home = backend::base::get_home_dir().join(".agentmux");
+        let user_home = backend::base::get_home_dir();
+        let home = user_home.join(".agentmux");
         let live = backend::shellintegration_prune::live_instance_data_dirs(&home);
-        let report = backend::shellintegration_prune::prune_stale_integration_dirs(&home.join("shell"), &current_base, &live);
+        let history = user_home.join(".zsh_history");
+        let report = backend::shellintegration_prune::prune_stale_integration_dirs(&home.join("shell"), &current_base, &live, &history);
         if report != backend::shellintegration_prune::PruneReport::default() {
             tracing::info!(
                 removed = report.removed,

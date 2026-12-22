@@ -14,6 +14,7 @@
 //! still on disk and stamped, so it is cleaned up later once its dir goes away.
 //! One that matches nothing is left alone: its dir may live anywhere.
 
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use super::shellintegration::instance_key;
@@ -46,12 +47,50 @@ fn definitely_gone(path: &Path) -> bool {
     matches!(std::fs::metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
+/// Puts the zsh history a stale folder holds at the end of `history`, the person's own file, so that removing the
+/// folder loses nothing: before the integration script moved it, macOS kept it in the folder's `zsh`. The old file is
+/// removed once it is in, so it is never added twice. `Ok` when there is none.
+fn keep_zsh_history(folder: &Path, history: &Path) -> std::io::Result<()> {
+    let old = folder.join("zsh").join(".zsh_history");
+    let mut lines = match std::fs::read(&old) {
+        Ok(lines) => lines,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if !lines.is_empty() {
+        if !lines.ends_with(b"\n") {
+            lines.push(b'\n');
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).append(true).create(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(history)?;
+        // A last line with no newline would run into the first one added.
+        if file.metadata()?.len() > 0 {
+            let mut last = [0u8];
+            file.seek(SeekFrom::End(-1))?;
+            file.read_exact(&mut last)?;
+            if last != *b"\n" {
+                file.write_all(b"\n")?;
+            }
+        }
+        file.write_all(&lines)?;
+    }
+    std::fs::remove_file(old)
+}
+
 /// Sweeps `shell_root`, keeping `current_base` and every folder whose instance
-/// still exists. `live_data_dirs` are the instance data dirs found on disk.
+/// still exists. `live_data_dirs` are the instance data dirs found on disk. A removed folder's zsh history goes to
+/// `history`; a folder whose history can't be moved there is left.
 pub fn prune_stale_integration_dirs(
     shell_root: &Path,
     current_base: &Path,
     live_data_dirs: &[PathBuf],
+    history: &Path,
 ) -> PruneReport {
     let mut report = PruneReport::default();
     let Ok(entries) = std::fs::read_dir(shell_root) else { return report };
@@ -65,6 +104,10 @@ pub fn prune_stale_integration_dirs(
             Ok(recorded) => {
                 // Verbatim: a data dir's name may end in whitespace, and `stamp_instance` writes no newline.
                 if !recorded.is_empty() && definitely_gone(Path::new(&recorded)) {
+                    if let Err(e) = keep_zsh_history(&path, history) {
+                        tracing::warn!("shell integration: kept {}, its zsh history could not be moved: {}", path.display(), e);
+                        continue;
+                    }
                     match std::fs::remove_dir_all(&path) {
                         Ok(()) => report.removed += 1,
                         Err(e) => tracing::debug!("shell integration: could not remove {}: {}", path.display(), e),
@@ -114,7 +157,7 @@ mod tests {
         let current = folder(&root, "cccccccccccccccc");
         stamp_instance(&live, &live_dir);
         stamp_instance(&dead, &tmp.path().join("deleted-data"));
-        let report = prune_stale_integration_dirs(&root, &current, &[]);
+        let report = prune_stale_integration_dirs(&root, &current, &[], &tmp.path().join("history"));
         assert_eq!(report, PruneReport { removed: 1, stamped: 0, unattributed: 0 });
         assert!(live.exists() && current.exists() && !dead.exists());
     }
@@ -128,13 +171,13 @@ mod tests {
         let matched = folder(&root, &instance_key(&data));
         let unknown = folder(&root, "dddddddddddddddd");
         let current = root.join("eeeeeeeeeeeeeeee");
-        let report = prune_stale_integration_dirs(&root, &current, &[data.clone()]);
+        let report = prune_stale_integration_dirs(&root, &current, &[data.clone()], &tmp.path().join("history"));
         assert_eq!(report, PruneReport { removed: 0, stamped: 1, unattributed: 1 });
         assert!(unknown.exists());
         assert!(std::fs::read_to_string(matched.join(INSTANCE_MARKER)).unwrap().contains("data"));
         // Once the instance is gone, the stamped folder is stale.
         std::fs::remove_dir_all(&data).unwrap();
-        let report = prune_stale_integration_dirs(&root, &current, &[]);
+        let report = prune_stale_integration_dirs(&root, &current, &[], &tmp.path().join("history"));
         assert_eq!(report.removed, 1);
         assert!(!matched.exists() && unknown.exists());
     }
@@ -148,9 +191,51 @@ mod tests {
         std::fs::create_dir_all(&data).unwrap();
         let live = folder(&root, "aaaaaaaaaaaaaaaa");
         stamp_instance(&live, &data);
-        let report = prune_stale_integration_dirs(&root, &root.join("cccccccccccccccc"), &[]);
+        let report = prune_stale_integration_dirs(&root, &root.join("cccccccccccccccc"), &[], &tmp.path().join("history"));
         assert_eq!(report, PruneReport::default());
         assert!(live.exists());
+    }
+
+    /// A stale folder holding `old` as its zsh history, and the person's file holding `own` (none when `None`).
+    fn stale_with_history(tmp: &Path, old: &str, own: Option<&str>) -> (PathBuf, PathBuf, PathBuf) {
+        let root = tmp.join("shell");
+        let dead = folder(&root, "bbbbbbbbbbbbbbbb");
+        std::fs::create_dir_all(dead.join("zsh")).unwrap();
+        std::fs::write(dead.join("zsh").join(".zsh_history"), old).unwrap();
+        stamp_instance(&dead, &tmp.join("deleted-data"));
+        let history = tmp.join(".zsh_history");
+        if let Some(own) = own {
+            std::fs::write(&history, own).unwrap();
+        }
+        (root, dead, history)
+    }
+
+    #[test]
+    fn a_removed_folders_zsh_history_goes_to_the_persons_file() {
+        for (own, expected) in [
+            (Some("own\n"), "own\nold one\nold two\n"),
+            (Some("own"), "own\nold one\nold two\n"),
+            (None, "old one\nold two\n"),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (root, dead, history) = stale_with_history(tmp.path(), "old one\nold two", own);
+            let report = prune_stale_integration_dirs(&root, &root.join("cccccccccccccccc"), &[], &history);
+            assert_eq!(report.removed, 1);
+            assert!(!dead.exists());
+            assert_eq!(std::fs::read_to_string(&history).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn a_folder_whose_history_cannot_be_moved_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, dead, _) = stale_with_history(tmp.path(), "old\n", None);
+        // A folder where the file should be: it cannot be opened for adding.
+        let history = tmp.path().join("in-the-way");
+        std::fs::create_dir_all(&history).unwrap();
+        let report = prune_stale_integration_dirs(&root, &root.join("cccccccccccccccc"), &[], &history);
+        assert_eq!(report.removed, 0);
+        assert!(dead.join("zsh").join(".zsh_history").exists());
     }
 
     #[test]
@@ -161,7 +246,7 @@ mod tests {
         let lib = folder(&root, "lib");
         std::fs::write(root.join(".version"), "v").unwrap();
         let current = root.join("ffffffffffffffff");
-        let report = prune_stale_integration_dirs(&root, &current, &[]);
+        let report = prune_stale_integration_dirs(&root, &current, &[], &tmp.path().join("history"));
         assert_eq!(report, PruneReport::default());
         assert!(bash.exists() && lib.exists() && root.join(".version").exists());
     }
