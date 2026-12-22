@@ -14,7 +14,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::backend::agent_config::{
-    build_config_files, cleanup_stale_managed_skill_files, managed_skill_file_paths, write_managed_skill_file_manifest,
+    build_config_files, cleanup_stale_managed_skill_files, managed_skill_file_paths, writable_skill_file_paths,
+    write_managed_skill_file_manifest,
 };
 use crate::backend::obj::{meta_get_string, MetaMapType};
 use crate::backend::storage::store::Store;
@@ -80,8 +81,10 @@ pub fn refresh_for_block(meta: &MetaMapType, mstore: &Store, identity_store: &St
         return 0;
     };
     cleanup_stale_managed_skill_files(base_path, &wanted);
+    // A skill file of the person's own is left as it is.
+    let ours = writable_skill_file_paths(base_path, &wanted);
     let mut written = 0;
-    for file in files {
+    for file in files.into_iter().filter(|f| ours.contains(&f.filename)) {
         // Untouched when it already reads the same: the file is read by a CLI that may be about to start.
         if std::fs::read_to_string(base_path.join(&file.filename)).is_ok_and(|now| now == file.content) {
             continue;
@@ -91,7 +94,7 @@ pub fn refresh_for_block(meta: &MetaMapType, mstore: &Store, identity_store: &St
             Err(e) => tracing::warn!(agent_id = %agent.id, path = %file.filename, error = %e, "skill files: could not write"),
         }
     }
-    write_managed_skill_file_manifest(base_path, &wanted);
+    write_managed_skill_file_manifest(base_path, &ours);
     if written > 0 {
         tracing::info!(agent_id = %agent.id, written, "skill files: refreshed for a controller start");
     }
