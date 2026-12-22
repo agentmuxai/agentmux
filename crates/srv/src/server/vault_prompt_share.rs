@@ -90,7 +90,9 @@ pub(crate) fn lookup(state: &AppState, space: &Space) -> Result<Option<Found>, S
         return Ok(None);
     }
     let name = owner.names.first().map(String::as_str).unwrap_or_default();
-    let granted = !no_card::holds_back_row(&row) && (shares::prompt_always(store, &row, (name, &owner.uid), &space.profile) || yes_waits(&row.id, &owner.uid));
+    // A person-only or master login is never answered on a standing yes; the one the person just gave on the card still counts.
+    let standing = !no_card::holds_back_row(&row) && shares::prompt_always(store, &row, (name, &owner.uid), &space.profile);
+    let granted = standing || yes_waits(&row.id, &owner.uid);
     Ok(Some(Found { username: signins::mask(&username), agent, granted }))
 }
 

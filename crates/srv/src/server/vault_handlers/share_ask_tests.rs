@@ -230,6 +230,25 @@ async fn a11_a_yes_on_the_card_shares_a_prompt_sign_in_and_covers_the_prompt_tha
 }
 
 #[tokio::test]
+async fn a11_a_yes_on_the_card_still_covers_the_waiting_prompt_of_a_person_only_login() {
+    let (app, state) = setup().await;
+    let token = agent(&state, "vid-pr-po");
+    let id = prompt_login(&app).await;
+    let fields = json!({ "site": "https://intranet.example.com", "realm": "Staff", "username": "alice" });
+    let (s, out) = host(&app, json!({ "op": "update", "id": id, "label": "Intranet", "fields": fields, "tags": ["person-only"], "parts": {}, "clear": [] })).await;
+    assert_eq!(s, StatusCode::OK, "{out}");
+    let space = prompt_space("vid-pr-po");
+    let asked = ask(&app, &token, "vid-pr-po", json!({ "id": id, "reason": REASON }));
+    let card = card_of(&id, "vid-pr-po").await;
+    assert!(!card.offer_always && !uses::goes_ahead(&card), "{card:?}");
+    uses::uses().answer(&card.id, UseAnswer::of(Decision::Once));
+    assert_eq!(asked.await.unwrap().0, StatusCode::OK);
+    assert!(prompt_share::lookup(&state, &space).unwrap().unwrap().granted, "the person just said yes");
+    assert!(prompt_share::fill(&state, &space).unwrap().is_some());
+    assert!(!prompt_share::lookup(&state, &space).unwrap().unwrap().granted, "the next prompt asks again");
+}
+
+#[tokio::test]
 async fn a11_always_on_the_card_answers_each_prompt_until_the_share_is_removed() {
     let (app, state) = setup().await;
     let token = agent(&state, "vid-pr-b");
