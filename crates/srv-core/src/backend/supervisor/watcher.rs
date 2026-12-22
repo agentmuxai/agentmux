@@ -22,7 +22,10 @@ use crate::backend::storage::background_tasks::BackgroundTaskStatus;
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 
+mod journal;
 mod stuck_watch;
+
+use journal::{JudgeNote, LastTurn};
 
 use super::control::{self, AgentLimits, Mute, Rank, SetBy};
 use super::judge::{self, Judgement};
@@ -111,44 +114,6 @@ fn parse_turn_running(data: &serde_json::Value) -> Option<(String, u64)> {
     t.started_at_ms.filter(|started| *started > 0).map(|started| (t.block_id, started))
 }
 
-/// What the last judgement of a pane was run on and used, kept for the decision log.
-#[derive(Clone, Debug, Default)]
-struct JudgeNote {
-    runner: String,
-    model: String,
-    next: String,
-    tokens_in: u64,
-    tokens_out: u64,
-    /// Whose sign-in ran a CLI judge (`JudgeTarget::account`), and how long the judgement took, for the srv log.
-    account: String,
-    ms: u64,
-}
-
-/// A decision's outcome as the decision log words it.
-fn outcome_of(action: SupervisorAction) -> &'static str {
-    match action {
-        SupervisorAction::Continued => "sent",
-        SupervisorAction::Paused => "blocked",
-        SupervisorAction::Done => "done",
-        SupervisorAction::Waited => "waited",
-        SupervisorAction::NoVerdict => "no_verdict",
-        SupervisorAction::ModeSet => "mode_set",
-        SupervisorAction::Stopped => "stopped",
-        SupervisorAction::Stuck => "stuck",
-        SupervisorAction::Cancelled => "cancelled",
-    }
-}
-
-fn verdict_word(v: Verdict) -> &'static str {
-    match v {
-        Verdict::Continue => "continue",
-        Verdict::Done => "done",
-        Verdict::NeedsUser => "needs_user",
-        Verdict::Blocked => "blocked",
-        Verdict::Waiting => "waiting",
-    }
-}
-
 /// Bound on the turn ends remembered to handle each once.
 const SEEN_MAX: usize = 1024;
 
@@ -172,7 +137,7 @@ pub struct Supervisor {
     /// Runs of turns that were not judged, per pane: the lead is told when one reaches two (`lead_note`).
     no_verdicts: Mutex<super::lead_note::Streaks>,
     /// Each pane's latest completed turn, for the decision log.
-    last_turn: Mutex<HashMap<String, u64>>,
+    last_turn: Mutex<HashMap<String, LastTurn>>,
     /// What each pane's last judgement ran on, for the decision log.
     judged_by: Mutex<HashMap<String, JudgeNote>>,
     /// How many of each pane's decisions (`SupervisorState::decisions`) are in the decision log.
@@ -246,7 +211,7 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
                 continue;
             }
             let supervisor_cancelled = sup.stuck.ended(&end);
-            sup.last_turn.lock().unwrap_or_else(|e| e.into_inner()).insert(end.block_id.clone(), end.turn_id);
+            sup.last_turn.lock().unwrap_or_else(|e| e.into_inner()).insert(end.block_id.clone(), LastTurn::new(end.turn_id, end.trigger));
             let sup = sup.clone();
             tokio::spawn(async move {
                 sup.evaluate(&end.block_id, end.trigger, end.steps, true, supervisor_cancelled).await;
@@ -351,67 +316,6 @@ impl Supervisor {
             Err(e) => tracing::warn!(block_id = %block_id, error = %e, "supervisor: could not store its state"),
         }
         self.log_decision(block_id, state);
-    }
-
-    /// Write the decisions `state` has recorded since the last save to the durable decision log, each once.
-    fn log_decision(&self, block_id: &str, state: &SupervisorState) {
-        let new = {
-            let mut logged = self.logged.lock().unwrap_or_else(|e| e.into_inner());
-            let seen = logged.entry(block_id.to_string()).or_insert(state.decisions);
-            let new = state.decisions.saturating_sub(*seen) as usize;
-            *seen = state.decisions;
-            new.min(state.history.len())
-        };
-        let Some(block) = self.block(block_id) else { return };
-        for d in &state.history[state.history.len() - new..] {
-            self.log_one(block_id, &block, state, d);
-        }
-    }
-
-    fn log_one(&self, block_id: &str, block: &Block, state: &SupervisorState, d: &SupervisorDecision) {
-        let note = if d.verdict.is_some() || d.action == SupervisorAction::NoVerdict {
-            self.judged_by.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).cloned().unwrap_or_default()
-        } else {
-            JudgeNote::default()
-        };
-        let turn_id = if d.action == SupervisorAction::ModeSet {
-            0
-        } else {
-            self.last_turn.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).copied().unwrap_or(0)
-        };
-        let row = crate::backend::storage::supervisor_log::SupervisorLogRow {
-            id: 0,
-            at_ms: d.at_ms as i64,
-            agent_id: crate::backend::obj::meta_get_string(&block.meta, "agentId", ""),
-            block_id: block_id.to_string(),
-            turn_id: turn_id as i64,
-            mode: state.mode.as_str().to_string(),
-            outcome: outcome_of(d.action).to_string(),
-            verdict: d.verdict.map(|v| verdict_word(v).to_string()).unwrap_or_default(),
-            reason: d.reason.clone(),
-            next_step: note.next.clone(),
-            runner: note.runner.clone(),
-            model: note.model.clone(),
-            tokens_in: note.tokens_in as i64,
-            tokens_out: note.tokens_out as i64,
-            account: note.account.clone(),
-        };
-        // One line a decision, so a read of the log answers "is the Supervisor working" without the database.
-        tracing::info!(
-            target: "supervisor",
-            agent = %row.agent_id,
-            outcome = %row.outcome,
-            verdict = %row.verdict,
-            reason = %row.reason,
-            runner = %row.runner,
-            model = %row.model,
-            account = %row.account,
-            ms = note.ms,
-            "supervisor: decided"
-        );
-        if let Err(e) = self.mstore.supervisor_log_add(&row) {
-            tracing::warn!(block_id = %block_id, error = %e, "supervisor: could not write its decision log");
-        }
     }
 
     /// The judge that may be asked now: one that exists (`supervisor:judge`), inside the daily caps and the hourly budget,
@@ -567,6 +471,15 @@ impl Supervisor {
         }
     }
 
+    /// [`Supervisor::read_activity`] for a turn that just ended: when a continuation started it, what it did is logged.
+    fn read_turn(&self, block: &Block, trigger: Option<TriggerKind>) -> Option<digest::RecentActivity> {
+        let activity = self.read_activity(block)?;
+        if trigger == Some(TriggerKind::Supervisor) {
+            self.note_followed(&block.oid, &activity.text);
+        }
+        Some(activity)
+    }
+
     /// An OS notice for a stop of `group`, unless the user turned that group off
     /// (`supervisor:notify:*`). The row, the line and the history show every stop regardless.
     fn notify_group(&self, block_id: &str, group: NoticeGroup, text: String) {
@@ -661,7 +574,7 @@ impl Supervisor {
         }
         // No readable conversation (none yet, or a hidden memory reinjection):
         // nothing to judge, so the notice the router left to us goes out as usual.
-        let Some(activity) = self.read_activity(&block) else {
+        let Some(activity) = self.read_turn(&block, trigger) else {
             return self.finish_notice(block_id, trigger, notify);
         };
         let facts = TurnFacts {
@@ -876,6 +789,7 @@ impl Supervisor {
             state.status = SupervisorStatus::Watching;
             state.reason = format!("Not continued: {why}.");
             self.save(block_id, generation, &state);
+            self.log_not_sent(block_id, &state, verdict);
             return;
         }
         let Some(block) = block else { return };
@@ -920,6 +834,7 @@ impl Supervisor {
             state.status = SupervisorStatus::Watching;
             state.reason = format!("Not continued: {why}.");
             self.save(block_id, generation, state);
+            self.log_not_sent(block_id, state, verdict);
             return;
         }
         if let Action::Continue { n, reason } = &action {
@@ -1059,6 +974,7 @@ impl Supervisor {
         state.status = SupervisorStatus::Watching;
         state.reason = "Not continued: it was turned off before the message reached the agent.".to_string();
         self.save(block_id, generation, state);
+        self.log_not_sent(block_id, state, Some(Verdict::Continue));
     }
 
     fn background_running(&self, block_id: &str) -> bool {

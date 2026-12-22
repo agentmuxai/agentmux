@@ -46,7 +46,12 @@ const DAY_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_supervisor_judge_day (
 
 /// Columns added after the table first shipped: each is added to a log made without it, so no row is lost. An older build
 /// reads and writes the columns it knows and leaves these at their defaults.
-const ADDED_COLUMNS: &[(&str, &str)] = &[("account", "TEXT NOT NULL DEFAULT ''")];
+const ADDED_COLUMNS: &[(&str, &str)] = &[
+    ("account", "TEXT NOT NULL DEFAULT ''"),
+    ("started_by", "TEXT NOT NULL DEFAULT ''"),
+    ("held_task", "INTEGER"),
+    ("followed", "INTEGER"),
+];
 
 /// The log table, made or brought up to date.
 fn ensure_log(conn: &rusqlite::Connection) -> Result<(), StoreError> {
@@ -109,6 +114,12 @@ pub struct SupervisorLogRow {
     pub tokens_out: i64,
     /// Whose sign-in a Claude judge ran on (an agent's id, or "its own sign-in"); empty for a route or a local model.
     pub account: String,
+    /// What started the turn (`user`, `agent`, `service`, ...); empty when the ledger did not say.
+    pub started_by: String,
+    /// Whether the agent held a Kanban task; `None` in a row from before it was recorded.
+    pub held_task: Option<bool>,
+    /// For a continuation: the tool calls of the turn it started that were work; `None` until that turn ended.
+    pub followed: Option<i64>,
 }
 
 /// How many decisions of one kind an agent has: a judged verdict, or no verdict (`outcome` `no_verdict`).
@@ -172,7 +183,7 @@ pub fn health_of(counts: &[LogCount]) -> Vec<AgentHealth> {
     out
 }
 
-const COLS: &str = "id, at_ms, agent_id, block_id, turn_id, mode, outcome, verdict, reason, next_step, runner, model, tokens_in, tokens_out, account";
+const COLS: &str = "id, at_ms, agent_id, block_id, turn_id, mode, outcome, verdict, reason, next_step, runner, model, tokens_in, tokens_out, account, started_by, held_task, followed";
 
 fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<SupervisorLogRow> {
     Ok(SupervisorLogRow {
@@ -191,6 +202,9 @@ fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<SupervisorLogRow> {
         tokens_in: r.get(12)?,
         tokens_out: r.get(13)?,
         account: r.get(14)?,
+        started_by: r.get(15)?,
+        held_task: r.get(16)?,
+        followed: r.get(17)?,
     })
 }
 
@@ -200,14 +214,25 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         ensure_log(&conn)?;
         conn.execute(
-            "INSERT INTO db_supervisor_log (at_ms, agent_id, block_id, turn_id, mode, outcome, verdict, reason, next_step, runner, model, tokens_in, tokens_out, account)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            "INSERT INTO db_supervisor_log (at_ms, agent_id, block_id, turn_id, mode, outcome, verdict, reason, next_step, runner, model, tokens_in, tokens_out, account, started_by, held_task, followed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
             params![
                 row.at_ms, row.agent_id, row.block_id, row.turn_id, row.mode, row.outcome, row.verdict, row.reason, row.next_step, row.runner, row.model,
-                row.tokens_in, row.tokens_out, row.account
+                row.tokens_in, row.tokens_out, row.account, row.started_by, row.held_task, row.followed
             ],
         )?;
         conn.execute("DELETE FROM db_supervisor_log WHERE at_ms < ?1", params![row.at_ms.saturating_sub(RETENTION_MS)])?;
+        Ok(())
+    }
+
+    /// Record the work that followed the newest continuation sent to `block_id` that has none recorded.
+    pub fn supervisor_log_followed(&self, block_id: &str, calls: i64) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        ensure_log(&conn)?;
+        conn.execute(
+            "UPDATE db_supervisor_log SET followed = ?1 WHERE id = (SELECT id FROM db_supervisor_log WHERE block_id = ?2 AND outcome = 'sent' AND followed IS NULL ORDER BY at_ms DESC, id DESC LIMIT 1)",
+            params![calls, block_id],
+        )?;
         Ok(())
     }
 
@@ -365,6 +390,18 @@ mod tests {
         s.supervisor_log_add(&SupervisorLogRow { account: "loap".into(), ..row("a", 2_000, "sent") }).unwrap();
         let got = s.supervisor_log_list(Some("a"), 0, 10).unwrap();
         assert_eq!(got.iter().map(|r| r.account.as_str()).collect::<Vec<_>>(), ["loap", ""]);
+        assert_eq!(got[1].held_task, None, "a row from before says it does not know");
+    }
+
+    #[test]
+    fn what_followed_goes_on_the_newest_continuation_that_has_none() {
+        let s = Store::open_in_memory().unwrap();
+        for (at, outcome) in [(1_000, "sent"), (2_000, "sent"), (3_000, "waited")] {
+            s.supervisor_log_add(&row("a", at, outcome)).unwrap();
+        }
+        s.supervisor_log_followed("block-a", 4).unwrap();
+        let followed: Vec<Option<i64>> = s.supervisor_log_list(Some("a"), 0, 10).unwrap().iter().map(|r| r.followed).collect();
+        assert_eq!(followed, [None, Some(4), None]);
     }
 
     #[test]
