@@ -45,7 +45,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let state = unregister_state.clone();
         async move {
             ctx.operator_only("only the operator's window unregisters a pane")?;
-            let request = UnregisterRequest { agent_id: cmd.agent_id, block_id: cmd.block_id };
+            let request = UnregisterRequest { agent_id: cmd.agent_id, block_id: cmd.block_id, explicit: cmd.explicit.unwrap_or(false) };
             let body = answer(unregister_pane(&state, request).await).await?;
             Ok(AgentPaneUnregisterResult { success: body["success"].as_bool().unwrap_or(false) })
         }
@@ -120,7 +120,9 @@ mod tests {
 
     use crate::backend::rpc::engine::WshRpcEngine;
     use crate::backend::rpc_types::{RpcContext, RpcMessage};
+    use crate::server::reactive::{unregister_pane, UnregisterRequest};
     use crate::server::tests::test_state;
+    use crate::server::AppState;
 
     async fn call(ctx: RpcContext, command: &str, data: serde_json::Value) -> Result<serde_json::Value, String> {
         let state = test_state();
@@ -171,5 +173,75 @@ mod tests {
             let e = call(RpcContext::operator_for_tests(), command, data).await.unwrap_err();
             assert!(e.contains("no agent 'no-such-agent' on this machine"), "{command}: {e}");
         }
+    }
+
+    /// A controller with no process of its own that reports the status it is given.
+    struct Reporting(String, &'static str);
+    impl crate::backend::blockcontroller::Controller for Reporting {
+        fn start(&self, _: crate::backend::obj::MetaMapType, _: Option<serde_json::Value>, _: bool) -> Result<(), String> {
+            Ok(())
+        }
+        fn stop(&self, _: bool, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn get_runtime_status(&self) -> crate::backend::blockcontroller::BlockControllerRuntimeStatus {
+            crate::backend::blockcontroller::BlockControllerRuntimeStatus { blockid: self.0.clone(), shellprocstatus: self.1.to_string(), ..Default::default() }
+        }
+        fn send_input(&self, _: crate::backend::blockcontroller::BlockInputUnion, _: Option<u64>) -> Result<(), String> {
+            Ok(())
+        }
+        fn controller_type(&self) -> &str {
+            "stub"
+        }
+        fn block_id(&self) -> &str {
+            &self.0
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    /// A block of an agent, parked or not, whose controller reports `status`, registered under `uid`.
+    fn registered_block(state: &AppState, uid: &str, parked: bool, status: &'static str) -> String {
+        let mut meta = crate::backend::obj::MetaMapType::new();
+        if parked {
+            meta.insert(crate::persist_subscriber::parked::PARKED_META_KEY.to_string(), json!(true));
+        }
+        let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), meta, ..Default::default() };
+        state.mstore.insert(&mut block).unwrap();
+        crate::backend::blockcontroller::register_controller(&block.oid, std::sync::Arc::new(Reporting(block.oid.clone(), status)));
+        state.reactive_handler.register_agent_full("pc-detached", &block.oid, None, 0, None, Some(uid), "t").unwrap();
+        block.oid
+    }
+
+    async fn unregister(state: &AppState, block_id: &str, explicit: bool) {
+        let request = UnregisterRequest { agent_id: "pc-detached".to_string(), block_id: block_id.to_string(), explicit };
+        assert!(unregister_pane(state, request).await.status().is_success());
+    }
+
+    /// Detaching an agent unmounts its pane, which asks to unregister it; the agent keeps running, so it stays reachable on the
+    /// same block. A person's own "stop receiving", a pane that is not parked and a stopped agent are still unregistered.
+    #[tokio::test]
+    async fn a_detached_running_agent_keeps_its_registration() {
+        let state = test_state();
+        let tag = uuid::Uuid::new_v4();
+        let (kept, shown, stopped) = (format!("pc-{tag}-kept"), format!("pc-{tag}-shown"), format!("pc-{tag}-stopped"));
+        let running = crate::backend::blockcontroller::STATUS_RUNNING;
+        let kept_block = registered_block(&state, &kept, true, running);
+        let shown_block = registered_block(&state, &shown, false, running);
+        let stopped_block = registered_block(&state, &stopped, true, crate::backend::blockcontroller::STATUS_DONE);
+
+        unregister(&state, &kept_block, false).await;
+        unregister(&state, &shown_block, false).await;
+        unregister(&state, &stopped_block, false).await;
+
+        let holds = |uid: &str| state.reactive_handler.has_uid_registration(uid);
+        assert!(holds(&kept), "the next message reaches the same process");
+        assert_eq!(state.reactive_handler.get_agent(&kept).unwrap().block_id, kept_block);
+        assert!(!holds(&shown), "a pane that is not detached goes with its view");
+        assert!(!holds(&stopped), "a detached agent that has stopped is not running to reach");
+
+        unregister(&state, &kept_block, true).await;
+        assert!(!holds(&kept), "a person's own stop is honoured");
     }
 }

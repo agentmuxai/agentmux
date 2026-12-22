@@ -38,6 +38,12 @@ fn lost_the_conversation(block: &Block) -> bool {
     block.meta.get(blockcontroller::core::META_LAST_FAILURE).and_then(|f| f.get("code")).and_then(|c| c.as_str()) == Some("open_in_other_pane")
 }
 
+/// Whether the block is in no tab (`Command::ParkBlock`: detached, or kept when its pane closed) and its
+/// controller has not ended. False for an empty or unknown id.
+pub(crate) fn parked_and_running(mstore: &Store, block_id: &str) -> bool {
+    !block_id.is_empty() && mstore.get::<Block>(block_id).ok().flatten().is_some_and(|b| is_parked(&b)) && controller_is_live(block_id)
+}
+
 /// Whether the block runs its agent now: a controller that has not ended. A stopped one stays
 /// registered, so presence alone would not tell it from a running one.
 fn controller_is_live(block_id: &str) -> bool {
