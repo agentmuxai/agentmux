@@ -8997,6 +8997,7 @@
     "kanbanBoard.boards.deleteTip": "Deletes the board",
     "kanbanBoard.boards.delete": "Delete",
     "kanbanBoard.boards.keepIt": "Keep it ({{s}} s)",
+    "kanbanBoard.boards.deleting": "{{name}} and its {{n}} task(s) are about to be deleted",
     "kanbanBoard.boards.newName": "New board's name",
     "kanbanBoard.boards.shareTip": "Sharing a board with your other machines comes with sync",
     "kanbanBoard.boards.create": "Create board",

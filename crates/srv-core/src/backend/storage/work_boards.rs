@@ -386,8 +386,9 @@ pub struct BoardEvent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Deletion {
     Deleted,
-    /// A board with tasks waits out a visible countdown, with a veto; it goes at this time (ms).
-    Pending(i64),
+    /// A board with tasks waits out a visible countdown, with a veto: it goes at `at` (ms) with its `tasks`,
+    /// among them the numbers of those an agent holds now.
+    Pending { at: i64, tasks: i64, in_progress: Vec<i64> },
 }
 
 /// The stages text and revision a board edit leaves: unchanged unless it sets or resets them. A
@@ -455,9 +456,9 @@ fn check_tier(tier: &str) -> Result<String, BoardError> {
 }
 
 impl Store {
-    /// The boards, default first, with how many tasks each holds. Archived ones only when asked.
-    pub fn work_boards_list(&self, include_archived: bool, now_ms: i64) -> Result<Vec<Board>, StoreError> {
-        let _ = self.work_boards_finish_deletes(now_ms);
+    /// The boards, default first, with how many tasks each holds. Archived ones only when asked. A read: a delete
+    /// whose countdown is over is carried out by [`Self::work_boards_finish_deletes`], never here.
+    pub fn work_boards_list(&self, include_archived: bool, _now_ms: i64) -> Result<Vec<Board>, StoreError> {
         let conn = self.conn().lock().unwrap();
         number_unboarded(&conn)?;
         let sql = format!(
@@ -746,7 +747,12 @@ impl Store {
         }
         let at = now_ms + DELETE_COUNTDOWN_MS;
         conn.execute("UPDATE db_boards SET pending_delete_at = ?2, updated_at = ?3 WHERE id = ?1", params![board.id, at, now_ms])?;
-        Ok(Deletion::Pending(at))
+        let mut stmt = conn.prepare(
+            "SELECT c.board_num FROM db_work_cards c JOIN db_work_queue q ON q.id = c.work_id
+              WHERE c.board_id = ?1 AND q.state IN (?2, ?3) ORDER BY c.board_num",
+        )?;
+        let in_progress = stmt.query_map(params![board.id, work_state::CLAIMED, work_state::BLOCKED], |r| r.get(0))?.collect::<Result<Vec<i64>, _>>()?;
+        Ok(Deletion::Pending { at, tasks, in_progress })
     }
 
     /// Veto a delete that is counting down.

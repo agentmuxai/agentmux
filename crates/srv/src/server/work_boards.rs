@@ -110,6 +110,50 @@ fn agent_ids(state: &AppState, named: &[String]) -> Vec<String> {
     named.iter().map(|n| n.trim()).filter(|n| !n.is_empty()).map(id_of).collect()
 }
 
+/// `board` with its task counts, which only the list fills, so the answer to a change doesn't say zero.
+fn counted(store: &crate::backend::storage::store::Store, board: Board) -> Board {
+    let listed = store.work_boards_list(true, now_ms()).ok().and_then(|all| all.into_iter().find(|b| b.id == board.id));
+    listed.unwrap_or(board)
+}
+
+/// How often a delete's countdown is looked at.
+const DELETE_TICK: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Carry out each board delete when its countdown ends, one left over a restart included. Only this does: reading
+/// the boards never deletes one.
+pub(crate) fn start_delete_timer(state: AppState) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(DELETE_TICK);
+        // A countdown that ran out while srv was off waits one more, for the person to see it.
+        tokio::time::sleep(std::time::Duration::from_millis(DELETE_COUNTDOWN_MS as u64)).await;
+        loop {
+            tick.tick().await;
+            match state.work_store.work_boards_finish_deletes(now_ms()) {
+                Ok(gone) if gone.is_empty() => {}
+                Ok(gone) => {
+                    tracing::info!(target: "workqueue", boards = ?gone, "deleted boards whose countdown ended");
+                    super::work_queue::publish_changed(&state);
+                }
+                Err(e) => tracing::warn!(target: "workqueue", error = %e, "couldn't finish a board's delete"),
+            }
+        }
+    });
+}
+
+/// What an agent is told when a delete starts counting down.
+fn delete_note(slug: &str, tasks: i64, in_progress: &[i64]) -> String {
+    let held: Vec<String> = in_progress.iter().map(|n| format!("{slug}#{n}")).collect();
+    let working = match held.len() {
+        0 => String::new(),
+        1 => format!(" ({} is being worked on)", held[0]),
+        _ => format!(" ({} are being worked on)", held.join(", ")),
+    };
+    format!(
+        "board {slug} and its {tasks} task(s){working} will be deleted in {} seconds; the Kanban shows a countdown with a veto. Cancel with board_cancel_delete",
+        DELETE_COUNTDOWN_MS / 1000
+    )
+}
+
 /// The history line for a change of a board's stages: who, how many stages before and after, and both sets
 /// (kept for a later Restore). A failure to write it is logged and never fails the change itself.
 fn note_stages_change(state: &AppState, who: Option<(&str, &str)>, before: &Board, after: &Board, reset: bool, now: i64) {
@@ -167,7 +211,7 @@ pub(crate) fn board_act(state: &AppState, who: Option<(&str, &str)>, actor: &str
     let out = match req.action.as_str() {
         "create" => {
             let b = store.work_board_create(&edit, actor, now).map_err(|e| e.to_string())?;
-            json!({ "ok": true, "board": board_json(&b) })
+            json!({ "ok": true, "board": board_json(&counted(store, b)) })
         }
         "edit" => {
             let before = on(&req.board)?;
@@ -175,37 +219,34 @@ pub(crate) fn board_act(state: &AppState, who: Option<(&str, &str)>, actor: &str
             if edit.stages.is_some() || edit.stages_reset {
                 note_stages_change(state, who, &before, &b, edit.stages_reset, now);
             }
-            json!({ "ok": true, "board": board_json(&b) })
+            json!({ "ok": true, "board": board_json(&counted(store, b)) })
         }
         "archive" | "unarchive" => {
             let b = on(&req.board)?;
             let b = store.work_board_archive(&b.id, req.action == "archive", now).map_err(|e| e.to_string())?;
-            json!({ "ok": true, "board": board_json(&b) })
+            json!({ "ok": true, "board": board_json(&counted(store, b)) })
         }
         "default" => {
             let b = on(&req.board)?;
             let b = store.work_board_set_default(&b.id, now).map_err(|e| e.to_string())?;
-            json!({ "ok": true, "board": board_json(&b) })
+            json!({ "ok": true, "board": board_json(&counted(store, b)) })
         }
         "delete" => {
             let b = on(&req.board)?;
             match store.work_board_delete(&b.id, now).map_err(|e| e.to_string())? {
                 Deletion::Deleted => json!({ "ok": true, "deleted": true }),
-                Deletion::Pending(at) => json!({
+                Deletion::Pending { at, tasks, in_progress } => json!({
                     "ok": true,
                     "deleted": false,
                     "pending_until": at,
-                    "note": format!(
-                        "board {} and its {} task(s) will be deleted in {} seconds; the Kanban shows a countdown with a veto. Cancel with board_cancel_delete",
-                        b.slug, b.total, DELETE_COUNTDOWN_MS / 1000
-                    ),
+                    "note": delete_note(&b.slug, tasks, &in_progress),
                 }),
             }
         }
         "cancel_delete" => {
             let b = on(&req.board)?;
             let b = store.work_board_cancel_delete(&b.id, now).map_err(|e| e.to_string())?;
-            json!({ "ok": true, "board": board_json(&b) })
+            json!({ "ok": true, "board": board_json(&counted(store, b)) })
         }
         other => return Err(format!("unknown board action {other:?}: create, edit, archive, unarchive, delete, cancel_delete or default")),
     };
