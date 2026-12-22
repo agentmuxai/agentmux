@@ -1868,8 +1868,9 @@ mod tests {
         // GitHub injection succeeded.
         assert_eq!(env.get("GITHUB_TOKEN").map(String::as_str), Some("ghp_good"));
         assert_eq!(env.get("GH_TOKEN").map(String::as_str), Some("ghp_good"));
-        // Anthropic was skipped (env var missing) but didn't abort.
-        assert!(env.get("ANTHROPIC_API_KEY").is_none());
+        // Anthropic was skipped (env var missing) but didn't abort. Its variable is left empty, so that one
+        // srv inherited is not used in its place.
+        assert_eq!(env.get("ANTHROPIC_API_KEY").map(String::as_str), Some(""));
     }
 
     #[cfg(debug_assertions)]

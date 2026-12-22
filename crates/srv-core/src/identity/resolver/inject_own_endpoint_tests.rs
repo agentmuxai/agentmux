@@ -9,7 +9,8 @@ use super::*;
 #[test]
 fn a_saved_key_that_cannot_be_read_takes_its_variable_out_and_is_said_in_the_pane() {
     let store = make_store();
-    let mut def = gate_def(1);
+    // Not a Claude or Codex agent: those are refused at the gate without a linked account of their own.
+    let mut def = crate::backend::storage::agents::test_agent_def("def-1", "T", "openai", "", 0, "");
     store.agent_def_insert(&mut def).unwrap();
     let gone = SecretRef::Env { env_var: "AGENTMUX_TEST_DEFINITELY_NOT_SET_51827".to_string() };
     store.identity_upsert(&make_account("acct-unread", "openai", gone)).unwrap();
@@ -34,12 +35,15 @@ fn a_sealed_sign_in_that_will_not_open_is_not_called_valid() {
     std::fs::write(std::path::Path::new(&dir).join("auth.json.sealed"), b"{}").unwrap();
     store.identity_upsert(&make_account("acct-shut", "codex", SecretRef::OAuthConfigDir { dir })).unwrap();
     store.agent_identity_link("def-1", "acct-shut", "codex").unwrap();
-    store.sealed_signin_put("codex", "acct-shut", "codex-auth", b"not a sealed sign-in").unwrap();
+    // The sealed records are the identity store's own table.
+    crate::backend::vault::seal::use_test_key();
+    let sealed = Arc::new(Store::open_identity_store(std::path::Path::new(":memory:")).unwrap());
+    sealed.sealed_signin_put("codex", "acct-shut", "codex-auth", b"not a sealed sign-in").unwrap();
     insert_block_for_agent(&store, "block-shut", "def-1");
     store.instance_create(&make_instance("block-shut", "id-shut")).unwrap();
 
     let mut env: HashMap<String, String> = HashMap::new();
-    inject_identity_env(store.clone(), store.clone(), store.clone(), "block-shut", &mut env).unwrap();
+    inject_identity_env(store.clone(), store.clone(), sealed, "block-shut", &mut env).unwrap();
 
     assert_ne!(store.identity_get("acct-shut").unwrap().unwrap().status, "valid");
     assert!(crate::identity::resolver::signin_notice::is_up("block-shut", "acct-shut"));

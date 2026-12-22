@@ -347,9 +347,14 @@ impl BindingInjector<'_> {
             // spawn: the CLI runs signed out and says so.
             if let Err(e) = crate::identity::signin_seal::materialize(self.identity_store, "codex", &account.id, std::path::Path::new(&dir)) {
                 tracing::warn!(target: "identity", account = %account.id, error = %e, "sign-in: the sealed Codex sign-in could not be materialized");
-                sealed_shut = true;
-                let said = format!("AgentMux could not open the saved sign-in of {}, so this agent started signed out", account.name);
-                super::super::signin_notice::unreadable(self.broker, &self.instance.block_id, &account.id, said);
+                // Signed out only where a sealed sign-in has nothing in its place: not for a store that can't be
+                // asked about an account that saved none, nor for a newer file that was left as it was.
+                let home = std::path::Path::new(&dir);
+                sealed_shut = crate::identity::signin_seal::has_sealed_marker(home) && !home.join("auth.json").exists();
+                if sealed_shut {
+                    let said = format!("AgentMux could not open the saved sign-in of {}, so this agent started signed out", account.name);
+                    super::super::signin_notice::unreadable(self.broker, &self.instance.block_id, &account.id, said);
+                }
             } else {
                 super::super::signin_notice::readable(self.broker, &self.instance.block_id, &account.id);
             }
