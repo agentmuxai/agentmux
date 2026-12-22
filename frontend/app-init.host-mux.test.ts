@@ -59,6 +59,7 @@ const h = vi.hoisted(() => {
         initGlobalEventSubs: fn(),
         initUiEventSubs: fn(),
         loadConnStatus: fn(),
+        GetFullConfig: fn(),
         setWindowInstanceNumAtom: fn(),
         seedKnownEntriesFromSnapshot: fn(),
         makeORef: fn(),
@@ -109,7 +110,7 @@ vi.mock("@/app/store/services", () => ({
     WorkspaceService: { GetWorkspace: h.GetWorkspace },
 }));
 vi.mock("@/app/store/rpc-api", () => ({
-    RpcApi: { GetFullConfigCommand: async () => ({}), ProvidersModelsCommand: async () => ({ models: [] }) },
+    RpcApi: { GetFullConfigCommand: () => h.GetFullConfig(), ProvidersModelsCommand: async () => ({ models: [] }) },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ initWshrpc: () => ({}), TabRpcClient: {} }));
 vi.mock("@/layout/index", () =>
@@ -363,6 +364,7 @@ beforeEach(() => {
     h.reopenRestoredWindows.mockImplementation(async () => {
         h.order.push("reopenRestoredWindows");
     });
+    h.GetFullConfig.mockResolvedValue({});
     h.initGlobal.mockImplementation(() => {
         h.order.push("initGlobal");
     });
@@ -888,6 +890,30 @@ describe("initHostMux — every srv call has five seconds", () => {
         h.GetWorkspace.mockReturnValue(never());
 
         await expectTimeout("GetWorkspace", () => h.GetWorkspace.mock.calls.length >= 2);
+    });
+});
+
+describe("initHostMux — nothing is on screen until the first render", () => {
+    // A failure there used to be logged and passed over: a blank window, with no card and no reload key.
+    it("fails startup when the settings can't be read", async () => {
+        h.GetFullConfig.mockReset();
+        h.GetFullConfig.mockRejectedValue(new Error("no settings"));
+
+        const out = await run();
+
+        expect(out.error).toBeInstanceOf(h.StartupFailureHandled);
+        expect(h.failStartup).toHaveBeenCalledTimes(1);
+        expect(String(h.failStartup.mock.calls[0][0])).toContain("no settings");
+    });
+
+    it("fails startup when the connection states can't be read", async () => {
+        h.loadConnStatus.mockReset();
+        h.loadConnStatus.mockRejectedValue(new Error("refused"));
+
+        const out = await run();
+
+        expect(out.error).toBeInstanceOf(h.StartupFailureHandled);
+        expect(h.failStartup).toHaveBeenCalledTimes(1);
     });
 });
 
