@@ -729,6 +729,7 @@ describe("saving a change", () => {
         expect(h.updateEntry).toHaveBeenCalledTimes(1);
         expect(h.updateEntry).toHaveBeenCalledWith({
             id: "e1",
+            opened_at: 0,
             label: "Visa 2",
             fields: { owner: "Alexa" },
             tags: ["t1", "t2"],
@@ -736,6 +737,15 @@ describe("saving a change", () => {
             clear: ["cvc"],
         });
         expect(h.createEntry).not.toHaveBeenCalled();
+    });
+
+    it("says which state of the entry it was opened on, however the entry moves meanwhile", async () => {
+        const open = entry({ updated_at: 17 });
+        mount({ mode: "edit", entry: open });
+        open.updated_at = 99;
+        fireEvent.click(btn("Save changes"));
+        await waitFor(() => expect(h.updateEntry).toHaveBeenCalled());
+        expect(h.updateEntry.mock.calls[0][0].opened_at).toBe(17);
     });
 
     it("sends no parts when none were typed, so each keeps its value", async () => {

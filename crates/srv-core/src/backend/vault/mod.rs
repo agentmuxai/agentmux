@@ -722,10 +722,23 @@ pub fn update(store: &Store, change: EntryChange) -> Result<(), String> {
 /// [`update`] as `actor`, with the reason it gives, the history line saying `action` (when given) in place of "changed" or
 /// "replaced". A one-time code key that can't make codes is refused here, so a bad key fails when it is saved and not at a
 /// sign-in.
-pub fn update_as(store: &Store, mut change: EntryChange, actor: &str, reason: &str, action: Option<&str>) -> Result<(), String> {
+pub fn update_as(store: &Store, change: EntryChange, actor: &str, reason: &str, action: Option<&str>) -> Result<(), String> {
+    write_change(store, change, actor, reason, action, None)
+}
+
+/// [`update`] from the pane's edit form, which sends back every field and tag as they were when it opened, the entry
+/// having the `updated_at` of `opened_at` then. Refused once the entry has changed since: the save would undo that change.
+pub fn update_from_form(store: &Store, change: EntryChange, opened_at: Option<i64>) -> Result<(), String> {
+    write_change(store, change, PERSON, "", None, opened_at)
+}
+
+fn write_change(store: &Store, mut change: EntryChange, actor: &str, reason: &str, action: Option<&str>, opened_at: Option<i64>) -> Result<(), String> {
     let _writing = write_lock();
     let row = store.vault_get(&change.id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {}", change.id))?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
+    if opened_at.is_some_and(|at| at != row.updated_at) {
+        return Err(format!("{} changed while you were editing it, so nothing was saved: open it again", row.label));
+    }
     // A passkey's key is the browser's: whoever acts here, an agent never sets or clears it.
     if row.kind == passkeys::KIND && actor != PERSON && (!change.parts.0.is_empty() || !change.clear.is_empty()) {
         return Err(format!("{} is a passkey: its key is fixed when the browser makes it", row.label));
