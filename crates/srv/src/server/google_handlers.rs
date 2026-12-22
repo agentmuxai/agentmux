@@ -616,10 +616,7 @@ pub(crate) fn grant_as(
     let defs = state.mstore.agent_def_list().map_err(|e| e.to_string())?;
     let target_def = match target {
         None => yourself.cloned().ok_or("agent is required: name the agent on this computer to grant")?,
-        Some(t) => defs
-            .into_iter()
-            .find(|d| d.id == t || d.name.eq_ignore_ascii_case(t))
-            .ok_or_else(|| format!("no agent \"{t}\""))?,
+        Some(t) => agent_meant(state, defs, t)?,
     };
     // The same email can be connected twice (each connection has its own consent). Take the one that
     // can back the level asked for; to turn a service off, the one the agent holds it on.
@@ -676,6 +673,16 @@ pub(crate) fn grant_as(
     );
     crate::identity::accounts_changed::tell_windows(grant_notice((by_id, by_name), (&target_def.id, &target_def.name), service, level, &email));
     Ok(json!({ "account": email, "agent": target_def.name, "service": service.as_str(), "level": level_name }))
+}
+
+/// The agent `asked` names: its id or slug, else its name when one agent has it. A name two agents share is
+/// refused, with their ids, so a grant or ungrant never lands on the other one.
+fn agent_meant(state: &AppState, defs: Vec<AgentDefinition>, asked: &str) -> Result<AgentDefinition, String> {
+    let id = match defs.iter().any(|d| d.id == asked) {
+        true => asked.to_string(),
+        false => crate::backend::agent_resolve::resolve_agent_named(&state.mstore, asked)?,
+    };
+    defs.into_iter().find(|d| d.id == id).ok_or_else(|| format!("no agent \"{asked}\""))
 }
 
 /// Set an agent's grant on `chosen`, one of the connections of an email (`same_email`, all of them). The agent
