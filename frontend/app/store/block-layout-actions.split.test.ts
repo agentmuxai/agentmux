@@ -12,6 +12,9 @@ vi.mock("@/layout/index", () => ({
     newLayoutNode: () => ({}),
 }));
 vi.mock("@/layout/lib/types", () => ({}));
+vi.mock("@/layout/lib/layoutModelHooks", () => ({ peekLayoutModelForTab: () => undefined }));
+vi.mock("./pin-actions", () => ({ pinPane: vi.fn(), unpinPane: vi.fn() }));
+vi.mock("./pin-state", () => ({ pinnedPane: () => null }));
 vi.mock("./services", () => ({ ObjectService: { CreateBlock: (...a: unknown[]) => createBlockService(...a) } }));
 vi.mock("./shortcuts-recent", () => ({ recordBlockOpened: vi.fn() }));
 vi.mock("./open-floating", () => ({ openBlockFloating: vi.fn() }));

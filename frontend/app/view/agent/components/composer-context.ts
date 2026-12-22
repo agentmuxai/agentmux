@@ -36,7 +36,8 @@ export interface ComposerCallbacks {
      * nothing is queued does it fall back to sending SIGINT (equivalent to
      * Ctrl+C in a terminal). See SPEC_AGENT_ESCAPE_STEER_QUEUED_MESSAGE_2026_07_06.md.
      */
-    onStopAgent?: () => void;
+    /** Returns false when there was nothing to stop. */
+    onStopAgent?: () => boolean | void;
     /**
      * Recall the most-recently queued ("send now") message — invoked on
      * ArrowUp when the composer is empty (Claude-Code-CLI un-queue gesture).

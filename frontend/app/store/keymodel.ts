@@ -5,14 +5,15 @@
 import { toggleVoiceFor } from "@/app/hook/useVoiceInput";
 import { countBasicTerms } from "@/app/store/view-actions";
 import { atoms, settingsAtom, setIsTermMultiInput } from "@/app/store/global";
-import { getBlockComponentModel, getFocusedBlockId } from "@/app/store/block-component-registry";
+import { getBlockComponentModel } from "@/app/store/block-component-registry";
+import { focusedLayoutModel, focusedPaneBlockId } from "@/app/store/pin-focus";
 import { openViewForPerson } from "@/app/deeplinks/open-view";
 import { replaceBlock } from "@/app/store/block-layout-actions";
 import { zoomAllPanesReset, zoomIn, zoomOut, zoomReset } from "@/app/store/zoom";
 import { requestTabRename } from "@/app/tab/tab-rename-request";
 import { requestComposerFocus } from "@/app/agent-model/composer-focus";
 import { resizeFocusedInDirection, swapFocusedInDirection } from "@/layout/lib/layoutKeyboard";
-import { getLayoutModelForStaticTab, NavigateDirection } from "@/layout/index";
+import { NavigateDirection } from "@/layout/index";
 import { modalsModel } from "./modalmodel";
 import { openCommandPalette, preloadCommandPaletteWhenIdle } from "@/app/store/open-command-palette";
 import { ReplacePaneConfirm } from "@/app/modals/replace-pane-confirm";
@@ -22,8 +23,8 @@ import { type KeyHandler, keyCommands } from "./keymodel-dispatch";
 import { clearPaneTabSelection } from "@/app/element/pane-tab-selection";
 import {
     cyclePaneFocus,
-    getFocusedBlockInStaticTab,
     handleCmdI,
+    intendedTabId,
     switchBlockByBlockNum,
     switchBlockInDirection,
     switchTabAbs,
@@ -75,7 +76,7 @@ function registerTabKeys() {
     on("tab:goto:last", run(() => switchTabLast()));
     on("tab:moveLeft", run(() => moveActiveTab(-1)));
     on("tab:moveRight", run(() => moveActiveTab(1)));
-    on("tab:rename", run(() => requestTabRename(atoms.activeTabId())));
+    on("tab:rename", run(() => requestTabRename(intendedTabId())));
 }
 
 /** Panes: create, close, move focus, swap and resize. */
@@ -92,8 +93,8 @@ function registerPaneLayoutKeys() {
     }
     const directions = { up: NavigateDirection.Up, down: NavigateDirection.Down, left: NavigateDirection.Left, right: NavigateDirection.Right };
     for (const [name, dir] of Object.entries(directions)) {
-        on(`pane:swap:${name}`, () => swapFocusedInDirection(getLayoutModelForStaticTab(), dir));
-        on(`pane:resize:${name}`, () => resizeFocusedInDirection(getLayoutModelForStaticTab(), dir));
+        on(`pane:swap:${name}`, () => swapFocusedInDirection(focusedLayoutModel(), dir));
+        on(`pane:resize:${name}`, () => resizeFocusedInDirection(focusedLayoutModel(), dir));
     }
     on("pane:dock:left", () => dockFocusedPane("left"));
     on("pane:dock:right", () => dockFocusedPane("right"));
@@ -105,7 +106,7 @@ const REPLACE_PANE_SOURCE = "replace-pane";
 /** Panes: composer focus, replace, connection, multi-input, voice. */
 function registerPaneActionKeys() {
     on("agent:focusComposer", () => {
-        const blockId = getFocusedBlockId();
+        const blockId = focusedPaneBlockId();
         const vm = blockId != null ? getBlockComponentModel(blockId)?.viewModel : undefined;
         if (blockId == null || vm?.viewType !== "agent") return false;
         // The mounted composer takes focus directly; a request only queues it
@@ -114,7 +115,7 @@ function registerPaneActionKeys() {
         return true;
     });
     on("pane:replaceWithLauncher", (e) => {
-        const blockId = getFocusedBlockId();
+        const blockId = focusedPaneBlockId();
         if (blockId == null) {
             return true;
         }
@@ -136,7 +137,7 @@ function registerPaneActionKeys() {
         return true;
     });
     on("pane:changeConnection", () => {
-        const bcm = getBlockComponentModel(getFocusedBlockInStaticTab());
+        const bcm = getBlockComponentModel(focusedPaneBlockId());
         if (bcm?.openSwitchConnection != null) {
             bcm.openSwitchConnection();
             return true;
@@ -157,7 +158,7 @@ function registerPaneActionKeys() {
     // ViewModel doesn't expose voiceHandle (e.g. browser, editor). Spec:
     // docs/specs/SPEC_VOICE_INPUT_PER_PANE_2026_05_19.md §6.
     on("pane:voice", () => {
-        const blockId = getFocusedBlockInStaticTab();
+        const blockId = focusedPaneBlockId();
         if (!blockId) return true;
         const bcm = getBlockComponentModel(blockId);
         const vm: any = bcm?.viewModel;
@@ -197,7 +198,7 @@ function registerGlobalKeys() {
 }
 
 function activateSearch(): boolean {
-    const bcm = getBlockComponentModel(getFocusedBlockInStaticTab());
+    const bcm = getBlockComponentModel(focusedPaneBlockId());
     if (bcm == null) return false;
     if (bcm.viewModel.searchAtoms) {
         bcm.viewModel.searchAtoms.isOpen._set(true);
@@ -207,7 +208,7 @@ function activateSearch(): boolean {
 }
 
 function deactivateSearch(): boolean {
-    const bcm = getBlockComponentModel(getFocusedBlockInStaticTab());
+    const bcm = getBlockComponentModel(focusedPaneBlockId());
     if (bcm == null) return false;
     if (bcm.viewModel.searchAtoms && bcm.viewModel.searchAtoms.isOpen()) {
         bcm.viewModel.searchAtoms.isOpen._set(false);

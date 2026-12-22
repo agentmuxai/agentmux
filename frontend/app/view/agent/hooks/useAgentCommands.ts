@@ -206,7 +206,7 @@ export interface UseAgentCommands {
      * Esc on an empty composer: a message held behind the running turn goes out now, otherwise
      * the turn is stopped. Never both: stopping would kill the session the delivery wrote into.
      */
-    escapeOnEmptyComposer: () => void;
+    escapeOnEmptyComposer: () => boolean;
     /**
      * Deliver any messages held while the agent was busy (the "send now"
      * queue). Called by the agent view at the next tool-call boundary (or
@@ -1329,11 +1329,11 @@ async function back(opts: UseAgentCommandsOptions): Promise<void> {
     await opts.backToPicker();
 }
 
-function stopAgent(opts: UseAgentCommandsOptions): void {
+function stopAgent(opts: UseAgentCommandsOptions): boolean {
     // Only stop a working turn: Esc on an idle pane should be a quiet
     // no-op, not a SIGINT that lands nowhere and logs "stop failed".
     const phase = paneSnapshot(opts.blockId)?.turnPhase ?? { kind: "Idle" as const };
-    if (!workingFromPhase(phase)) return;
+    if (!workingFromPhase(phase)) return false;
 
     // turnPhase → Interrupting shows "Stopping…" at once. `useAgentStream`
     // finalizes: on `session_end` it dispatches TurnEnd (Done.stopped) and
@@ -1347,6 +1347,7 @@ function stopAgent(opts: UseAgentCommandsOptions): void {
         opts.log("warn", `stop failed: ${err?.message ?? String(err)}`, "warn");
         opts.model.dispatchPane({ type: "StopFailed" });
     });
+    return true;
 }
 
 function sendWithState(opts: UseAgentCommandsOptions, s: CommandsState, message: string, attachments: AttachmentRef[] = [], system = false, resend = false): Promise<void> {
@@ -1362,12 +1363,13 @@ function sendWithState(opts: UseAgentCommandsOptions, s: CommandsState, message:
     return sendMessage(opts, s, message, wasAlreadyWorking, authFailureToPreserve, attachments, system, resend);
 }
 
-function escapeOnEmptyComposer(opts: UseAgentCommandsOptions, s: CommandsState): void {
+/** False when there was nothing to deliver or stop, so the key is left for others (restoring a maximized pane). */
+function escapeOnEmptyComposer(opts: UseAgentCommandsOptions, s: CommandsState): boolean {
     if (s.heldQueue.length > 0) {
         void flushHeldMessages(opts, s);
-        return;
+        return true;
     }
-    stopAgent(opts);
+    return stopAgent(opts);
 }
 
 /**
