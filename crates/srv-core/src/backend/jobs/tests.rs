@@ -163,6 +163,12 @@ fn a_drone_runs_cost_is_the_sum_of_its_agent_blocks() {
         [("t1".to_string(), block(Some(json!({"value": "text"})))), ("x".to_string(), block(None))].into_iter().collect();
     assert!(!drone_cost(&none).cost_known);
     assert!(!drone_cost(&Default::default()).cost_known);
+
+    // A step that did not say what it cost: the run's cost is not known, and what is known still adds up for the limits.
+    let partly: std::collections::HashMap<String, BlockState> =
+        [("a1".to_string(), block(Some(json!({"cost_usd": 0.25})))), ("a2".to_string(), block(Some(json!({"cost_usd": null}))))].into_iter().collect();
+    let cost = drone_cost(&partly);
+    assert_eq!((cost.cost_usd, cost.cost_known), (0.25, false));
 }
 
 #[test]

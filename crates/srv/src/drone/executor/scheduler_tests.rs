@@ -494,3 +494,71 @@ async fn a_limit_that_is_met_is_announced_whether_the_run_ends_or_goes_on() {
         assert_eq!(events.iter().any(|e| matches!(e, RunEvent::RunFailed { .. })), ends, "{on_cap}");
     }
 }
+
+/// A result line as the CLI writes it (2.1.301, its ids blanked): the cost is `total_cost_usd`.
+const RESULT_LINE: &str = include_str!("../../../../srv-core/src/agents/translator/claude_result_line.json");
+const COST: &str = "\"total_cost_usd\":0.0006554000000000001,";
+
+/// An Agent block then a Response, under a $1 run limit, the CLI answering `line`: how it ended, what it spent, its states.
+async fn one_agent_run(agent: Value, line: String) -> (Result<Value, RunEnd>, f64, HashMap<String, BlockState>) {
+    let graph = DroneGraph { nodes: vec![node("ask", agent), response("done", "over")], edges: vec![edge("e1", "ask", "done", None)] };
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let states: States = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+    let limits = Limits { run_cap_usd: Some(1.0), ..Limits::default() };
+    let run = execute_costed("r", (&graph, Value::Null, limits, "d"), &tx, &states);
+    let (ended, spent) = crate::drone::executor::blocks::agent::FAKE_CLI.scope(line, run).await;
+    let states = states.lock().await.clone();
+    (ended, spent, states)
+}
+
+fn two_dollars() -> String {
+    assert!(RESULT_LINE.contains(COST), "the fixture names its cost");
+    RESULT_LINE.replace(COST, "\"total_cost_usd\":2.0,")
+}
+
+fn why(ended: Result<Value, RunEnd>) -> String {
+    match ended {
+        Err(RunEnd::Failed(why)) => why,
+        Ok(value) => panic!("the run finished: {value}"),
+        Err(RunEnd::Cancelled(why)) => panic!("cancelled: {why}"),
+    }
+}
+
+fn cost_of(states: &HashMap<String, BlockState>) -> Option<Value> {
+    states["ask"].output.as_ref().and_then(|o| o.get("cost_usd")).cloned()
+}
+
+#[tokio::test]
+async fn a_run_limit_stops_a_drone_after_a_step_that_cost_more() {
+    let (ended, spent, states) = one_agent_run(json!({ "kind": "agent", "task": "hi" }), two_dollars()).await;
+    assert!(why(ended).contains("the run spent $2.00, its cap of $1.00"));
+    assert_eq!(spent, 2.0);
+    assert_eq!(cost_of(&states), Some(json!(2.0)));
+    assert!(!states.contains_key("done"), "the next block does not run");
+}
+
+#[tokio::test]
+async fn a_step_that_does_not_say_what_it_cost_is_not_a_step_that_cost_nothing() {
+    let (ended, spent, states) = one_agent_run(json!({ "kind": "agent", "task": "hi" }), RESULT_LINE.replace(COST, "")).await;
+    assert!(ended.is_ok(), "the time and iteration limits are what stop such a run");
+    assert_eq!(spent, 0.0);
+    assert_eq!(cost_of(&states), Some(Value::Null));
+    assert!(!crate::backend::jobs::drone_cost(&states).cost_known);
+}
+
+#[tokio::test]
+async fn a_step_that_ran_and_then_failed_still_counts_what_it_cost() {
+    // The reply does not fit the schema.
+    let agent = json!({ "kind": "agent", "task": "hi", "output_schema": { "verdict": "string" } });
+    let (ended, spent, states) = one_agent_run(agent, two_dollars()).await;
+    assert!(why(ended).contains("did not fit `output_schema`"));
+    assert_eq!((spent, cost_of(&states)), (2.0, Some(json!(2.0))));
+
+    // The CLI reports an error, as it does at its turn limit.
+    let line = two_dollars().replace("\"is_error\":false", "\"is_error\":true");
+    let (ended, spent, states) = one_agent_run(json!({ "kind": "agent", "task": "hi" }), line).await;
+    assert!(why(ended).contains("agent run failed"));
+    assert_eq!((spent, cost_of(&states)), (2.0, Some(json!(2.0))));
+    assert!(crate::backend::jobs::drone_cost(&states).cost_known);
+}
+

@@ -790,16 +790,24 @@ fn add_trigger_digest(links: &mut Value, trigger: &Value) {
 /// at least one block reported a cost.
 pub fn drone_cost(block_states: &std::collections::HashMap<String, crate::backend::storage::drone_types::BlockState>) -> RunCost {
     let mut cost = RunCost::default();
+    let mut unknown = false;
     for b in block_states.values() {
         let Some(out) = &b.output else { continue };
-        if let Some(c) = out.get("cost_usd").and_then(|v| v.as_f64()) {
-            cost.cost_usd += c;
-            cost.cost_known = true;
+        match out.get("cost_usd") {
+            Some(said) if said.is_null() => unknown = true,
+            Some(said) => {
+                if let Some(usd) = said.as_f64() {
+                    cost.cost_usd += usd;
+                    cost.cost_known = true;
+                }
+            }
+            None => {}
         }
         if let Some(t) = out.pointer("/tokens/output").and_then(|v| v.as_i64()) {
             cost.output_tokens += t;
         }
     }
+    cost.cost_known &= !unknown;
     cost
 }
 

@@ -96,7 +96,7 @@ impl<'a> Scheduler<'a> {
             .iter()
             .map(|(node, kind, _)| match self.stub_of(node, *kind) {
                 // A replay does not repeat the world: the block says what it said before.
-                Some(said) => Box::pin(async move { Pure { result: said, cancelled: false, bits: None } }) as Pin<Box<dyn Future<Output = Pure> + Send + '_>>,
+                Some(said) => Box::pin(async move { Pure { result: said, cancelled: false, bits: None, failed_spend: None } }) as Pin<Box<dyn Future<Output = Pure> + Send + '_>>,
                 None => Box::pin(run_pure(node, *kind, self.scope.clone(), self.cancel.clone())),
             })
             .collect();
@@ -106,6 +106,9 @@ impl<'a> Scheduler<'a> {
             self.cancelled |= pure.cancelled;
             if let Some(bits) = pure.bits {
                 self.scope.bits.insert(node.id.clone(), bits);
+            }
+            if let Some(spent) = pure.failed_spend {
+                self.scope.failed_spend.insert(node.id.clone(), spent);
             }
             let stubbed = self.stub_of(node, kind).is_some();
             let ran = self.end_block(node, kind, pure.result, (started_at, spent_before)).await;
@@ -127,12 +130,14 @@ pub(super) struct Pure {
     pub(super) cancelled: bool,
     /// The bits the block set on its own output, as a Transform does.
     pub(super) bits: Option<(bool, bool)>,
+    /// What its agent runs that failed had spent ([`ExecutionScope::failed_spend`]).
+    pub(super) failed_spend: Option<Option<f64>>,
 }
 
 /// A block's code on its own copy of the run's scope: the same limit of time, the same
 /// retries and the same stop as [`Scheduler::guarded`] gives a block that runs by itself.
 pub(super) async fn run_pure(node: &FlowNode, kind: BlockKind, mut scope: ExecutionScope, cancel: Cancel) -> Pure {
-    let done = |result: Result<Value, String>, cancelled: bool, scope: &ExecutionScope| Pure { result, cancelled, bits: scope.bits.get(&node.id).copied() };
+    let done = |result: Result<Value, String>, cancelled: bool, scope: &ExecutionScope| Pure { result, cancelled, bits: scope.bits.get(&node.id).copied(), failed_spend: scope.failed_spend.get(&node.id).copied() };
     let retry = match retry::retry_of(node) {
         Ok(retry) => retry,
         Err(e) => return done(Err(e), false, &scope),

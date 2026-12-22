@@ -608,12 +608,25 @@ impl<'a> Scheduler<'a> {
         };
         // What a block spent and then failed (a callee that ran, then failed) was still spent: it
         // is on the block's state, which is what the ledger sums.
-        // Only a Drone block: a for-each's body has put its own spend on its own state.
-        let failed_cost = (matches!(kind, BlockKind::Drone) && self.spent > spent_before).then(|| json!({ "cost_usd": self.spent - spent_before }));
+        // A callee's spend is in the run's total by now; a for-each's body has put its own on its own state.
+        // An Agent block's runs that failed (a retried one that then answered too) left theirs on the scope.
+        let lost = self.scope.failed_spend.remove(id);
+        let lost_usd = lost.flatten().unwrap_or(0.0);
+        let failed_cost = match (kind, lost) {
+            (BlockKind::Drone, _) => (self.spent > spent_before).then(|| json!({ "cost_usd": self.spent - spent_before })),
+            (_, lost) => lost.map(|usd| json!({ "cost_usd": usd })),
+        };
+        if result.is_err() {
+            self.spent += lost_usd;
+            *self.spent_by.entry(id).or_default() += lost_usd;
+        }
         match result {
             Ok(mut output) => {
+                if let (true, Some(said)) = (lost_usd > 0.0, output.get("cost_usd").and_then(Value::as_f64)) {
+                    output["cost_usd"] = json!(said + lost_usd);
+                }
                 self.keep_history(id, &mut output);
-                let cost = output.get("cost_usd").and_then(Value::as_f64).unwrap_or(0.0);
+                let cost = output.get("cost_usd").and_then(Value::as_f64).unwrap_or(lost_usd);
                 self.spent += cost;
                 *self.spent_by.entry(id).or_default() += cost;
                 self.scope.outputs.insert(id.to_string(), output.clone());
