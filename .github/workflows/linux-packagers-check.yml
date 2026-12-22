@@ -23,7 +23,26 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+        id: checkout_source
+        continue-on-error: true
+      - name: Wait before retrying Checkout
+        if: steps.checkout_source.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout
+        uses: actions/checkout@v4
+        id: retry_checkout_source
+        if: steps.checkout_source.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout attempt
+        if: steps.retry_checkout_source.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout_source.outcome == 'failure'
 
       - name: Installer self-test
         run: bash scripts/ci-install-linux-packagers.test.sh
