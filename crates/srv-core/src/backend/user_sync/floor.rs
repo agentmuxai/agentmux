@@ -206,8 +206,25 @@ fn acks(conn: &Connection, collection: &str) -> rusqlite::Result<BTreeMap<String
     Ok(out)
 }
 
+/// The rows a store has noted as still to be taken from the log, as conditions of the sweep (`l` the log's row, `s` the state
+/// it is the row of, if any). Only a store with a shared Vault has these notes. A row let go of before it was taken would
+/// leave the store with what that row was to replace, so it stays.
+fn still_to_be_taken(conn: &Connection) -> rusqlite::Result<String> {
+    let has = |table: &str| conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1", params![table], |r| r.get::<_, i64>(0)).map(|n| n > 0);
+    let mut out = String::new();
+    // A record that arrived is taken row by row.
+    if has("db_sync_vault_arrived")? {
+        out.push_str(" AND NOT EXISTS (SELECT 1 FROM db_sync_vault_arrived a WHERE a.collection = l.collection AND a.origin = l.origin AND a.seq = l.seq)");
+    }
+    // One that is taken again is read from the record's current state.
+    if has("db_sync_vault_retake")? {
+        out.push_str(" AND NOT (s.record IS NOT NULL AND EXISTS (SELECT 1 FROM db_sync_vault_retake t WHERE t.vault = l.collection AND t.record = l.record))");
+    }
+    Ok(out)
+}
+
 /// Lets go of the rows of `collection` that nothing needs: those that are no record's state, and the tombstones past the horizon, once
-/// every one of `members` (the other machines in it) has said it holds them. A row waiting to be looked at again stays. Returns how many
+/// every one of `members` (the other machines in it) has said it holds them. A row waiting to be looked at again or taken stays. Returns how many
 /// rows went. A member that has said nothing holds everything back; the word of a machine that is not a member any more is dropped.
 pub fn compact(conn: &Connection, collection: &str, members: &[String], now_ms: i64) -> rusqlite::Result<usize> {
     let mut said = acks(conn, collection)?;
@@ -223,13 +240,14 @@ pub fn compact(conn: &Connection, collection: &str, members: &[String], now_ms: 
         }
     }
     let expired: BTreeSet<String> = log::expired_tombstones(conn, collection, now_ms)?.into_iter().collect();
-    let mut stmt = conn.prepare(
+    let mut stmt = conn.prepare(&format!(
         "SELECT l.origin, l.seq, l.record, s.record IS NOT NULL
          FROM db_sync_log l LEFT JOIN db_sync_state s ON s.collection = l.collection AND s.origin = l.origin AND s.seq = l.seq
          WHERE l.collection = ?1 AND (s.record IS NULL OR l.tombstone = 1)
-           AND NOT EXISTS (SELECT 1 FROM db_sync_recheck r WHERE r.collection = l.collection AND r.origin = l.origin AND r.seq = l.seq)
+           AND NOT EXISTS (SELECT 1 FROM db_sync_recheck r WHERE r.collection = l.collection AND r.origin = l.origin AND r.seq = l.seq){}
          ORDER BY l.origin, l.seq",
-    )?;
+        still_to_be_taken(conn)?
+    ))?;
     let rows = stmt.query_map(params![collection], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64, r.get::<_, String>(2)?, r.get::<_, bool>(3)?)))?;
     let mut doomed: Vec<(String, u64, String, bool)> = Vec::new();
     for row in rows {

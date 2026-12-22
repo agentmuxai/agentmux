@@ -37,6 +37,8 @@ pub struct Pass {
     pub taken: usize,
     /// Records the store could not take yet, or at all, this time (they are noted and taken again).
     pub waiting: usize,
+    /// Of the waiting ones, the records this pass put off for the first time: a round may bring what they wait for.
+    pub put_off: usize,
     /// What the capture wrote into the log.
     pub captured: Captured,
 }
@@ -96,7 +98,7 @@ fn members(store: &Store, me: &Identity, key: &Key, now_ms: i64) -> Result<Vec<M
 /// Runs a pass. `verified` names the collections a round with each member on the LAN has finished in since this machine started: what changed in a
 /// Vault is not written into its log before that, because a machine restored from a backup would write over sequences its peers
 /// already hold (`None` writes for every shared Vault). `key` is this machine's own Vault key, which opens the entries' values; `profiles` names the person's browser
-/// profiles here. `after_round` says that a round has run since the last pass of its kind: only then are the records the store
+/// profiles here. `after_round` says that a round has finished since a record was last put off: only then are the records the store
 /// could not take yet taken again, so a delete that waits one round (in case its entry moved to another Vault, whose record comes
 /// in a round) has had one. An error is the first one met, and what was done before it stays done.
 pub fn run(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now_ms: i64, after_round: bool, verified: Option<&BTreeSet<String>>) -> Result<Pass, String> {
@@ -137,7 +139,9 @@ pub fn run(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now
         let collection = &m.sharing.collection;
         // The ones waiting from an earlier pass first: a record this pass defers waits for the next.
         let mut results = if after_round { taker.retake(collection, now_ms)? } else { Vec::new() };
-        results.extend(taker.take_arrived(collection, now_ms)?);
+        let arrived = taker.take_arrived(collection, now_ms)?;
+        pass.put_off += arrived.iter().filter(|(_, result)| matches!(result, Ok(Effect::Deferred(_)))).count();
+        results.extend(arrived);
         for (_, result) in results {
             match result {
                 Ok(Effect::Wrote { .. } | Effect::Deleted { .. } | Effect::Line { .. } | Effect::Granted { .. } | Effect::Revoked { .. }) => pass.taken += 1,

@@ -99,6 +99,12 @@ impl Machine {
         sync_pass::run(&self.store, &me, &seal::test_key(), &Known(&[]), at, true, None).unwrap()
     }
 
+    /// A pass with no round since the last record was put off.
+    fn pass_before_a_round(&self, at: i64) -> Pass {
+        let me = Identity { instance_id: &self.id, public_key: self.public, private_key: self.private };
+        sync_pass::run(&self.store, &me, &seal::test_key(), &Known(&[]), at, false, None).unwrap()
+    }
+
     /// A pass that may write only for the collections in `verified` (a round has finished in them).
     fn pass_in(&self, at: i64, verified: &std::collections::BTreeSet<String>) -> Pass {
         let me = Identity { instance_id: &self.id, public_key: self.public, private_key: self.private };
@@ -337,8 +343,12 @@ fn what_a_pass_writes_and_a_round_brings_reaches_the_vault_on_the_other_machine_
     a.store.vault_delete("entry-1").unwrap();
     assert_eq!(a.pass(NOW + 20).captured.tombstoned, 1);
     assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
-    assert_eq!(b.pass(NOW + 21).waiting, 1);
-    assert_eq!(b.pass(NOW + 22).taken, 1);
+    let put_off = b.pass_before_a_round(NOW + 21);
+    assert_eq!((put_off.waiting, put_off.put_off), (1, 1));
+    let again = b.pass_before_a_round(NOW + 22);
+    assert_eq!((again.taken, again.put_off), (0, 0), "no round since: it waits");
+    assert_eq!(b.label_in(&arrival.vault_id, &record).as_deref(), Some("Invoice provider key (live)"));
+    assert_eq!(b.pass(NOW + 23).taken, 1);
     assert_eq!(b.label_in(&arrival.vault_id, &record), None, "the entry is gone from b's Vault");
 }
 

@@ -129,7 +129,7 @@ A rotation in progress (a pending version) is never overwritten by a sync: a rec
 
 ### 6.4 Deletes and tombstones
 
-A deleted entry becomes a tombstone carrying only its id and version: no value, no label. Each member deletes the entry and its versions when the tombstone arrives. Tombstones are kept until every member has acknowledged them, and at most 90 days: the layer's horizon is a per-collection setting (default 30 days), and the Vault sets 90 (asked of the layer). A member offline longer than that resyncs the whole Vault from scratch: its entries that the others no longer have are shown to the person as "Only on this machine: keep or delete", never silently brought back.
+A deleted entry becomes a tombstone carrying only its id and version: no value, no label. Each member deletes the entry and its versions when the tombstone arrives (one that still holds a value changed apart from the delete archives the entry instead, for 30 days). Tombstones are kept until every member has acknowledged them, and at most 90 days: the layer's horizon is a per-collection setting (default 30 days), and the Vault sets 90 (asked of the layer). A member offline longer than that resyncs the whole Vault from scratch: its entries that the others no longer have are shown to the person as "Only on this machine: keep or delete", never silently brought back.
 
 ### 6.5 Offline edits
 

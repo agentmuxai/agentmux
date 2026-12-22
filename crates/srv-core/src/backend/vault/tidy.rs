@@ -149,6 +149,32 @@ pub fn archive(store: &Store, req: &ArchiveRequest, agent: &str, uid: Option<&st
     Ok(Done { message: message(&format!("{} is archived.", entry.label)), entry })
 }
 
+/// Sync sets `row` aside: a delete that arrived would have destroyed a value changed apart from it. It is archived like any
+/// other entry, so nothing reads it and the person can restore it for 30 days. One already archived stays as it was.
+pub(super) fn set_aside(store: &Store, row: &VaultRow, reason: &str) -> Result<(), String> {
+    if store.vault_archived_info(&row.id).map_err(|e| e.to_string())?.is_some() {
+        return Ok(());
+    }
+    archive_row(store, row, expiry::ACTOR, reason, "").map(|_| ())
+}
+
+/// Whether the entry is one [`set_aside`] archived.
+pub(super) fn is_set_aside(store: &Store, id: &str) -> Result<bool, String> {
+    Ok(store.vault_archived_info(id).map_err(|e| e.to_string())?.is_some_and(|a| a.by_actor == expiry::ACTOR))
+}
+
+/// Puts back an entry [`set_aside`] archived; any other is left alone.
+pub(super) fn bring_back(store: &Store, id: &str) -> Result<(), String> {
+    if !is_set_aside(store, id)? {
+        return Ok(());
+    }
+    let row = store.vault_get_any(id).map_err(|e| e.to_string())?;
+    if let (Some(row), Some(_)) = (row, store.vault_unarchive(id).map_err(|e| e.to_string())?) {
+        record(store, id, &row.label, expiry::ACTOR, RESTORED, "", "done");
+    }
+    Ok(())
+}
+
 /// What makes two logins the same account: the site, the user name, the realm and proxy of an HTTP prompt, and where the
 /// login is offered (its browser profile and its Vault): a duplicate in another profile or Vault is not one, because
 /// merging would take its sign-in away from that profile.

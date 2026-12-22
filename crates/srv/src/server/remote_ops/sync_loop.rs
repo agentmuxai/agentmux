@@ -150,20 +150,22 @@ pub(crate) fn install(state: AppState) {
                 let clean = sync_rewind::clean(&state, &stores, &verified, &heard, &mut marks).await;
                 // What changed in the shared Vaults is written into the log before the rounds, so they carry it; what the rounds bring
                 // is taken into the Vaults after them.
-                if vaults && super::vault_share::pass(&state, false, &verified.union(&clean).cloned().collect()).await {
-                    WAKE.notify_one();
-                    crate::server::vault_handlers::publish_event(&state.broker);
+                // A record that is put off (a delete, in case its entry moved to another Vault) is taken only after a round has
+                // finished since, with every round run again for it.
+                if vaults && vault_pass(&state, false, &verified.union(&clean).cloned().collect()).await {
+                    last.iter_mut().for_each(HashMap::clear);
                 }
+                let mut finished = 0;
                 for (store, last) in stores.iter().zip(last.iter_mut()) {
                     // A store that holds no collection is left alone: the shared store is always looked at, as before.
                     if Arc::ptr_eq(store, &state.id_store) || sync_ops::has_sync_tables(store) {
-                        sync_once(&state, store, last, &mut contacted, &mut verified).await;
+                        finished += sync_once(&state, store, last, &mut contacted, &mut verified).await;
                     }
                 }
                 // A change the pass writes here reaches the peers at the next look, which this makes the next moment.
-                if vaults && super::vault_share::pass(&state, true, &verified.union(&clean).cloned().collect()).await {
+                if vaults && vault_pass(&state, finished > 0, &verified.union(&clean).cloned().collect()).await {
+                    last.iter_mut().for_each(HashMap::clear);
                     WAKE.notify_one();
-                    crate::server::vault_handlers::publish_event(&state.broker);
                 }
                 if vaults {
                     take_offers(&state, &mut asked).await;
@@ -173,6 +175,16 @@ pub(crate) fn install(state: AppState) {
             }
         }
     });
+}
+
+/// A pass of the Vault's side of sync, told to the pane and the loop when it changed something. Whether it put a record off.
+async fn vault_pass(state: &AppState, after_round: bool, verified: &BTreeSet<String>) -> bool {
+    let (changed, put_off) = super::vault_share::pass(state, after_round, verified).await;
+    if changed {
+        WAKE.notify_one();
+        crate::server::vault_handlers::publish_event(&state.broker);
+    }
+    put_off
 }
 
 /// The collections to sync, read from this machine's state under the lock: none unless this install holds it.
@@ -266,9 +278,11 @@ pub(super) fn seen_on_lan(state: &AppState) -> Vec<Seen> {
 /// `contacted` holds the (collection, machine) pairs a round has finished for since this machine started; a collection is in `verified`
 /// while a round has finished for every member of it that is on the LAN now, so a restored machine does not write before it has heard
 /// from each peer that may hold more of its own records than it does. A member that appears later takes it out again until it has been heard.
-async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(String, String), Last>, contacted: &mut BTreeSet<(String, String)>, verified: &mut BTreeSet<String>) {
-    let Some(slug) = signer_or_say(state) else { return };
-    let Some(wan) = state.mstore.wan_identity().or_else(wan_identity::global) else { return };
+/// Answers how many rounds finished.
+async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(String, String), Last>, contacted: &mut BTreeSet<(String, String)>, verified: &mut BTreeSet<String>) -> usize {
+    let Some(slug) = signer_or_say(state) else { return 0 };
+    let Some(wan) = state.mstore.wan_identity().or_else(wan_identity::global) else { return 0 };
+    let mut finished = 0;
     let store = store.clone();
     let planned = {
         let (store, wan) = (store.clone(), wan.clone());
@@ -276,9 +290,9 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
             Ok(Ok(planned)) => planned,
             Ok(Err(e)) => {
                 tracing::debug!(error = %e, "sync: could not read what this machine holds");
-                return;
+                return 0;
             }
-            Err(_) => return,
+            Err(_) => return 0,
         }
     };
     // A Vault's collection is not synced while Vault sync is off, nor before this run has read the Vault key: a machine that holds a shared
@@ -317,6 +331,7 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
                 }
                 if matches!(r.ended, Ended::Synced) {
                     contacted.insert((target.collection.clone(), target.machine.clone()));
+                    finished += 1;
                 }
                 // What a round brought into a Vault's membership shows in its form now.
                 if target.kind == sync_capture::KIND && (r.changed() || r.rewound || matches!(r.ended, Ended::Removed { .. })) {
@@ -339,6 +354,7 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
             verified.remove(&plan.collection);
         }
     }
+    finished
 }
 
 /// An agent of this machine to sign with. Without one nothing is offered, asked for or synced: said once, and shown in a shared Vault's form.

@@ -18,6 +18,7 @@ use crate::backend::vault::sync_capture::{self, capture};
 use crate::backend::vault::sync_record::Known;
 use crate::backend::vault::sync_adapter::VaultSource;
 use crate::backend::user_sync::adapter::AdapterSource;
+use crate::backend::user_sync::floor;
 use crate::backend::vault::{sync_activity, sync_grant};
 
 const NOW: i64 = 1_800_000_000_000;
@@ -827,4 +828,49 @@ fn a_shared_vault_that_has_not_told_of_an_entry_yet_is_waited_for_before_the_ent
     let taken = taker.receive(&records[0], &p, &mut b.clock, NOW + 120).unwrap();
     assert!(matches!(taken.effect, Effect::Deferred(_)), "{taken:?}");
     assert_eq!(b.store.vault_get(&on_b).unwrap().unwrap().vault_id, VAULT, "the entry stays until its own Vault has told of it");
+}
+
+#[test]
+fn a_value_changed_apart_from_a_delete_is_set_aside_with_its_entry_and_can_be_restored() {
+    let (mut a, mut b, p, _, on_b) = both_hold_one();
+    let link = a.link("entry-a");
+    // b changes it; a, not having heard, changes it later and then deletes it.
+    b.edit(&on_b, "sk_test_invented_from_b", "[\"prod\"]", NOW + 100);
+    b.capture(VAULT, NOW + 100);
+    a.edit("entry-a", "sk_test_invented_from_a", "[\"prod\"]", NOW + 200);
+    a.capture(VAULT, NOW + 200);
+    a.store.vault_delete("entry-a").unwrap();
+    a.capture(VAULT, NOW + 300);
+    ship(&a, &mut b, &p, NOW + 400);
+    settle(&b, NOW + 420);
+    assert!(b.store.vault_get(&on_b).unwrap().is_none(), "the delete still ends it");
+    // Only the line that says it was set aside goes out: no record is written or ended.
+    let sent = b.capture(VAULT, NOW + 430);
+    assert_eq!((sent.written, sent.tombstoned), (0, 0));
+
+    crate::backend::vault::tidy::restore(&b.store, &on_b).unwrap();
+    let row = b.store.vault_get(&on_b).unwrap().unwrap();
+    let kept = b.store.vault_versions(&on_b, row.created_at).unwrap().into_iter().find(|v| v.state.starts_with(KEPT_PREFIX) && !v.sealed.is_empty()).expect("b's value is kept");
+    versions::restore(&b.store, &on_b, kept.seq).unwrap();
+    assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_from_b"));
+    assert_eq!(b.entry_of(&link), Some(on_b.clone()));
+    assert_eq!(b.capture(VAULT, NOW + 500).written, 1, "what the person restored is sent again");
+}
+
+#[test]
+fn the_log_keeps_a_delete_the_vault_has_not_taken() {
+    let (mut a, mut b, p, _, on_b) = both_hold_one();
+    a.store.vault_delete("entry-a").unwrap();
+    a.capture(VAULT, NOW + 100);
+    ship(&a, &mut b, &p, NOW + 200);
+    // Long after the delete's keeping time, with a's word that it holds everything b does, b sweeps its log.
+    let late = NOW + 200 * 86_400_000;
+    {
+        let conn = b.store.conn().lock().unwrap();
+        let held = log::vector(&conn, VAULT).unwrap();
+        floor::record_ack(&conn, VAULT, &a.id, &held, late).unwrap();
+        floor::compact(&conn, VAULT, std::slice::from_ref(&a.id), late).unwrap();
+    }
+    settle(&b, late);
+    assert!(b.store.vault_get(&on_b).unwrap().is_none(), "the delete is still taken");
 }

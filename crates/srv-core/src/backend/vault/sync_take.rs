@@ -12,7 +12,8 @@
 //!   entry's value on every machine, and the other is kept as a version that says "changed on <machine> at the same time"
 //!   (`versions::KEPT_PREFIX`) and is not pruned. Only the tags are merged, as a union.
 //! - A tombstone deletes the entry, its versions and its grants, unless the entry has moved to another Vault, or a rotation of it
-//!   is waiting to be confirmed (then the delete is the kept side of a conflict, and the entry stays).
+//!   is waiting to be confirmed (then the delete is the kept side of a conflict, and the entry stays). An entry that still holds
+//!   a value changed apart from the delete is archived instead, where nothing reads it and the person can restore it for 30 days.
 //! - A change to an entry this machine deleted brings the entry back when it is the later of the two, under the id the record
 //!   names, and the delete is kept as a version that holds no value.
 //!
@@ -24,8 +25,8 @@
 //! not replaced (`EntryBody::into_row`). What arrives is checked first: a kind this machine does not know, or a secret part the
 //! kind does not have, is not taken.
 //!
-//! Where a conflict keeps nothing in the store, the side that lost is still in the log, sealed: when the entry is deleted (a
-//! change made apart from a delete has nowhere to be kept once the entry is gone), and when the entry is not here to attach it to.
+//! Where a conflict keeps nothing in the store, the side that lost is in the log, sealed, until a sweep lets it go: when the
+//! entry is not here to attach it to.
 //! A pane that lists conflicts reads it from there; this module only says so ([`Effect::KeptInLog`]).
 //!
 //! Taking and capturing run one at a time on one worker: both read the store, then write it, and neither locks the other out.
@@ -480,6 +481,8 @@ impl Taker<'_> {
         if !store.vault_take_write(&write).map_err(|e| e.to_string())? {
             return Ok(None);
         }
+        // An entry sync set aside comes back with a later value; one a person or an agent archived stays archived.
+        super::tidy::bring_back(store, &entry_id)?;
         // What was written is what is marked as seen, not what the store holds by now: a change made here after the write is
         // not in the log, and the next capture has to send it.
         sync_capture::mark_seen(store, &row, &h.record, self.key, self.profiles)?;
@@ -537,6 +540,10 @@ impl Taker<'_> {
         if moved {
             return Ok(Effect::None);
         }
+        // An entry an earlier delete set aside has nothing left for this one to end.
+        if super::tidy::is_set_aside(self.store, &id)? {
+            return Ok(Effect::None);
+        }
         // A change made here that is in no log yet: the delete was made without it, and a removal never beats a later
         // edit. The next capture writes the entry again.
         if self.unsent(&row)? {
@@ -551,12 +558,21 @@ impl Taker<'_> {
         if !settled {
             return Ok(Effect::Deferred("deleted in this Vault: it waits one round, in case the entry moved to another Vault whose record has not come yet".to_string()));
         }
-        self.store.vault_delete(&id).map_err(|e| e.to_string())?;
+        // A value changed apart from the delete is not destroyed with the entry: the entry is set aside instead, where nothing
+        // reads it and the person can restore it. The log lets the other side of a conflict go, so here is where it lasts.
+        if lost.is_some() || self.holds_kept_value(&row)? {
+            super::tidy::set_aside(self.store, &row, &format!("deleted on {}; a value changed apart from that is still in it", h.version.machine))?;
+        } else {
+            self.store.vault_delete(&id).map_err(|e| e.to_string())?;
+        }
         sync_capture::forget(self.store, &id)?;
-        Ok(match lost {
-            Some(why) => Effect::KeptInLog(why.to_string()),
-            None => Effect::Deleted { entry: id },
-        })
+        Ok(Effect::Deleted { entry: id })
+    }
+
+    /// Whether `row` still has a value a conflict kept, which the person has not settled.
+    fn holds_kept_value(&self, row: &VaultRow) -> Result<bool, String> {
+        let versions = self.store.vault_versions(&row.id, row.created_at).map_err(|e| e.to_string())?;
+        Ok(versions.iter().any(|v| v.state.starts_with(KEPT_PREFIX) && !v.sealed.is_empty()))
     }
 
     fn unsent(&self, row: &VaultRow) -> Result<bool, String> {

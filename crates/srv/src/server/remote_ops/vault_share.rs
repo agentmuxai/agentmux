@@ -100,11 +100,12 @@ pub(crate) fn own_machine(state: &AppState) -> Option<String> {
 }
 
 /// One pass of the Vault's side of sync (`sync_pass`): what changed in the shared Vaults goes into the log, and what the rounds
-/// brought into it goes into the Vaults. Whether it changed anything: the loop looks at its peers again when it did. It does
+/// brought into it goes into the Vaults. It answers whether it changed anything (the loop looks at its peers again when it
+/// did) and whether it put a record off (the loop runs every round again before that record is taken). It does
 /// nothing before the Vault key has been read this run (a pass never asks the keychain), or on a machine that shares no Vault.
-pub(crate) async fn pass(state: &AppState, after_round: bool, verified: &std::collections::BTreeSet<String>) -> bool {
-    let Some(wan) = state.mstore.wan_identity().or_else(wan_identity::global) else { return false };
-    let Some(key) = seal::cached() else { return false };
+pub(crate) async fn pass(state: &AppState, after_round: bool, verified: &std::collections::BTreeSet<String>) -> (bool, bool) {
+    let Some(wan) = state.mstore.wan_identity().or_else(wan_identity::global) else { return (false, false) };
+    let Some(key) = seal::cached() else { return (false, false) };
     let store = state.identity_store.clone();
     let verified = verified.clone();
     let done = tokio::task::spawn_blocking(move || -> Result<sync_pass::Pass, String> {
@@ -119,12 +120,12 @@ pub(crate) async fn pass(state: &AppState, after_round: bool, verified: &std::co
             if pass.taken + pass.waiting > 0 || pass.changed() {
                 tracing::debug!(vaults = pass.vaults, taken = pass.taken, waiting = pass.waiting, written = pass.captured.written, ended = pass.captured.tombstoned, "sync: a pass over the shared Vaults");
             }
-            pass.changed()
+            (pass.changed(), pass.put_off > 0)
         }
         Ok(Err(e)) => {
             tracing::warn!(error = %e, "sync: a pass over the shared Vaults did not finish");
-            false
+            (false, false)
         }
-        Err(_) => false,
+        Err(_) => (false, false),
     }
 }
