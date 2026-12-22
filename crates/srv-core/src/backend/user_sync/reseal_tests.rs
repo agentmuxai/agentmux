@@ -282,3 +282,18 @@ fn removing_the_machine_here_sends_what_waited_for_it() {
     assert_eq!(read(&a, "task.2").as_deref(), Some("from e, again"));
     assert_eq!(read(&e, "task.2").as_deref(), Some("from e, again"));
 }
+
+#[test]
+fn the_machine_taken_out_is_given_nothing_once_another_has_told_the_signer_it_lost() {
+    let (mut a, mut b, mut c) = three();
+    let seen = ended(&[(&a, 0), (&b, 0)]);
+    remove(&mut b, &c.id, seen);
+    b.write("task.1", "edited on b");
+    changes_apart(&mut a);
+    // a asks first, so b learns of the loss from what a offers, with no round of its own; then c asks.
+    round(&mut a, &mut b);
+    ask(&mut c, &mut b);
+    ask(&mut c, &mut a);
+    kept_from(&c, &b, "task.1");
+    kept_from(&c, &a, "task.1");
+}
