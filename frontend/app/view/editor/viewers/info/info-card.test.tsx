@@ -7,7 +7,7 @@ import { InfoCard } from "./info-card";
 
 const probe = { size: 1024, mtime: 0, kind: "other", mime: "application/octet-stream", read_only: false };
 
-function renderCard(path: string, open: () => void) {
+function renderCard(path: string, open: (runConfirmed?: boolean) => unknown) {
     render(() => (
         <InfoCard
             path={path}
@@ -38,6 +38,13 @@ describe("the info card's open with the system's app", () => {
         fireEvent.click(renderCard("C:/x/setup.exe", open));
         fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
         expect(open).not.toHaveBeenCalled();
+    });
+
+    it("asks when srv says opening the file would run it, then opens it with the yes", async () => {
+        const open = vi.fn(async (runConfirmed?: boolean) => !runConfirmed);
+        fireEvent.click(renderCard("/home/u/build-tool", open));
+        fireEvent.click(await screen.findByRole("button", { name: "Run" }));
+        expect(open.mock.calls).toEqual([[], [true]]);
     });
 
     it("opens anything else straight away", () => {

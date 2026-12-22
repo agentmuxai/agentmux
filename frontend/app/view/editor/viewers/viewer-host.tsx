@@ -13,7 +13,7 @@ import { pushNotification } from "@/app/store/global";
 import { createMemo, Match, Show, Switch, type JSX } from "solid-js";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { withoutAskMarker } from "@/app/util/open-asks-first";
+import { asksToRun, withoutAskMarker } from "@/app/util/open-asks-first";
 import { writeText as clipboardWriteText } from "@/util/clipboard";
 import { copyEditorMedia } from "../editor-media-copy";
 import type { EditorViewModel } from "../editor-model";
@@ -71,17 +71,23 @@ export function TextViewerSwitch(props: { model: EditorViewModel }): JSX.Element
     );
 }
 
-/** Open the file with the system's app for it, and say so when that fails. */
-function openWithTheSystemsApp(path: string): void {
-    void RpcApi.FsOpenCommand(TabRpcClient, { path }).catch((e) =>
-        pushNotification({
-            icon: "fa-triangle-exclamation",
-            title: t("viewerHost.openFailed"),
-            message: withoutAskMarker(e instanceof Error ? e.message : String(e)),
-            timestamp: new Date().toISOString(),
-            type: "error",
-            expiration: Date.now() + 8000,
-        })
+/** Open the file with the system's app for it, and say so when that fails. Resolves `true`, having opened nothing,
+ *  when that would run the file and `runConfirmed` doesn't say the person agreed: the caller asks. */
+function openWithTheSystemsApp(path: string, runConfirmed: boolean): Promise<boolean> {
+    return RpcApi.FsOpenCommand(TabRpcClient, { path, ...(runConfirmed ? { run_confirmed: true } : {}) }).then(
+        () => false,
+        (e) => {
+            if (asksToRun(e)) return true;
+            pushNotification({
+                icon: "fa-triangle-exclamation",
+                title: t("viewerHost.openFailed"),
+                message: withoutAskMarker(e instanceof Error ? e.message : String(e)),
+                timestamp: new Date().toISOString(),
+                type: "error",
+                expiration: Date.now() + 8000,
+            });
+            return false;
+        }
     );
 }
 
@@ -98,7 +104,7 @@ function ViewerFor(props: { model: EditorViewModel; tabId: string; viewer: Viewe
     const file = () => (dropped() ? droppedFileOf(path()) : undefined);
     const probe = () => model.viewerTabs.probe(props.tabId);
     const revision = () => model.viewerTabs.revision(props.tabId);
-    const openWithSystem = () => openWithTheSystemsApp(path());
+    const openWithSystem = (runConfirmed?: boolean) => openWithTheSystemsApp(path(), runConfirmed === true);
     const follows = () => !!tab()?.followFolder;
     const canFollow = () => !dropped() && (props.viewer === "image" || props.viewer === "media");
 

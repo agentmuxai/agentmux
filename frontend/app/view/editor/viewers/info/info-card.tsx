@@ -14,7 +14,7 @@ import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { ConfirmModal } from "@/app/element/confirm-modal";
 import { createSignal, Show, type JSX } from "solid-js";
-import { ViewerBar, type ViewerBarProps } from "../viewer-bar";
+import { ViewerBar, type OpenWithSystem, type ViewerBarProps } from "../viewer-bar";
 import { isProgramPath, type FileProbe } from "../viewer-choice";
 
 const KIND_KEYS = new Set([
@@ -50,7 +50,7 @@ interface InfoCardProps {
     onOpenAsText?: () => void;
     /** Show the file's bytes: any file, whatever its size. */
     onOpenAsHex?: () => void;
-    onOpenWithSystem?: () => void;
+    onOpenWithSystem?: OpenWithSystem;
     onReveal?: () => void;
     onCopyPath?: () => void;
     /** Why the file isn't shown as text, when that's the reason. */
@@ -62,12 +62,13 @@ export function InfoCard(props: InfoCardProps): JSX.Element {
     const kind = () => (props.probe ? kindLabel(props.probe.kind) : props.file?.type || t("infoCard.file"));
     const size = () => props.probe?.size ?? props.file?.size;
     const modified = () => (props.probe?.mtime ? new Date(props.probe.mtime).toLocaleString() : "");
-    // The open waiting on "Run this file?", for a program.
+    // The open waiting on "Run this file?": a program by its name, or one srv says the system would run.
     const [confirmRun, setConfirmRun] = createSignal<(() => void) | null>(null);
-    const askThenOpen = (open: (() => void) | undefined) => {
+    const askThenOpen = (open: OpenWithSystem | undefined) => {
         if (!open) return;
-        if (isProgramPath(props.path)) setConfirmRun(() => open);
-        else open();
+        const run = () => void open(true);
+        if (isProgramPath(props.path)) setConfirmRun(() => run);
+        else void Promise.resolve(open()).then((runs) => runs === true && setConfirmRun(() => run));
     };
     const barOpen = () => props.bar.onOpenWithSystem;
 
