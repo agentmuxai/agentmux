@@ -94,7 +94,7 @@ pub(super) fn marked(v: &Value, base: usize) -> Vec<Marked> {
 }
 
 /// What stands in `theirs` where `stored` has its marks, when the two are otherwise the same text.
-fn under_marks<'a>(stored: &str, theirs: &'a str) -> Option<Vec<&'a str>> {
+pub(super) fn under_marks<'a>(stored: &str, theirs: &'a str) -> Option<Vec<&'a str>> {
     let mut literals = stored.split(withhold::MARK);
     let mut rest = theirs.strip_prefix(literals.next()?)?;
     let mut literals: Vec<&str> = literals.collect();

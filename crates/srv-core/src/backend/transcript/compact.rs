@@ -218,10 +218,8 @@ impl StreamBlock {
             return false;
         }
         let s = |k: &str| complete.get(k).and_then(Value::as_str);
-        // The complete line is stored masked, so both sides are compared masked, as [`block_is`] does: a withheld value that
-        // arrived in pieces is whole in what they built.
-        let masked = |v: &str| super::withhold::text_while_open(v).into_owned();
-        let same = |k: &str, built: &str| s(k).map(masked) == Some(masked(built));
+        // The complete line is stored masked, so both sides are compared as stored, as [`block_is`] does.
+        let same = |k: &str, built: &str| s(k).is_some_and(|have| stored_as(have, built));
         match self.kind.as_str() {
             // A block that received citations is the complete block only when that one carries the same citations.
             "text" => same("text", &self.text) && (self.citations.is_empty() || complete.get("citations").and_then(Value::as_array) == Some(&self.citations)),
@@ -229,7 +227,7 @@ impl StreamBlock {
             "tool_use" | "server_tool_use" | "mcp_tool_use" => {
                 s("id") == self.start.get("id").and_then(Value::as_str)
                     && s("name") == self.start.get("name").and_then(Value::as_str)
-                    && self.input().is_some_and(|i| complete.get("input").is_some_and(|have| *have == i || masked(&have.to_string()) == masked(&i.to_string())))
+                    && self.input().is_some_and(|i| complete.get("input").is_some_and(|have| *have == i || stored_as(&have.to_string(), &i.to_string())))
             }
             _ => false,
         }
@@ -986,6 +984,14 @@ fn reassemble_dropped(dropped: &[&str]) -> Result<HashMap<String, BTreeMap<u64, 
     Ok(by_msg)
 }
 
+/// Whether `built`, joined from fragments, is the stored text `complete`. Stored lines are masked one at a time, so a
+/// value of several lines (a key) is one mark where it was stored whole and a mark for each line where it came in
+/// pieces: there the two must be the same everywhere outside the marks of `complete`.
+fn stored_as(complete: &str, built: &str) -> bool {
+    let (complete, built) = (super::withhold::text_while_open(complete), super::withhold::text_while_open(built));
+    complete == built || (built.contains(super::withhold::MARK) && super::withheld_by_store::under_marks(&complete, &built).is_some())
+}
+
 /// Whether the content block `c` of a kept line is the reassembled block `b`.
 fn block_is(c: &Value, b: &VBlock) -> bool {
     let (kind, body, sig, extra, unknown) = b;
@@ -995,17 +1001,18 @@ fn block_is(c: &Value, b: &VBlock) -> bool {
     if *unknown {
         return serde_json::from_str::<Value>(extra).is_ok_and(|start| &start == c);
     }
-    // The stored line is masked, so both sides are compared masked: what the fragments joined to is withheld the same way.
+    // The stored line is masked, so both sides are compared as stored ([`stored_as`]).
     let masked = |v: &str| super::withhold::text_while_open(v).into_owned();
-    let (s, body) = (|k: &str| c.get(k).and_then(Value::as_str).map(masked), masked(body));
+    let s = |k: &str| c.get(k).and_then(Value::as_str).map(masked);
+    let same = |k: &str| c.get(k).and_then(Value::as_str).is_some_and(|have| stored_as(have, body));
     match kind.as_str() {
-        "text" => s("text").as_deref() == Some(body.as_str()) && (extra.is_empty() || serde_json::from_str::<Vec<Value>>(extra).is_ok_and(|all| c.get("citations").and_then(Value::as_array) == Some(&all))),
-        "thinking" => s("thinking").as_deref() == Some(body.as_str()) && (sig.is_empty() || c.get("signature").and_then(Value::as_str) == Some(sig.as_str())),
+        "text" => same("text") && (extra.is_empty() || serde_json::from_str::<Vec<Value>>(extra).is_ok_and(|all| c.get("citations").and_then(Value::as_array) == Some(&all))),
+        "thinking" => same("thinking") && (sig.is_empty() || c.get("signature").and_then(Value::as_str) == Some(sig.as_str())),
         _ => {
             let (tid, name) = extra.split_once('\u{1}').unwrap_or(("", ""));
-            let input = if body.is_empty() { Some(Value::Object(Map::new())) } else { serde_json::from_str::<Value>(&body).ok() };
-            let whole = |i: Value| c.get("input").is_some_and(|have| masked(&have.to_string()) == masked(&i.to_string()));
-            s("id").as_deref() == Some(tid) && s("name").as_deref() == Some(name) && input.map_or_else(|| s("partial_input_json").as_deref() == Some(body.as_str()), whole)
+            let input = if body.is_empty() { Some(Value::Object(Map::new())) } else { serde_json::from_str::<Value>(body).ok() };
+            let whole = |i: Value| c.get("input").is_some_and(|have| stored_as(&have.to_string(), &i.to_string()));
+            s("id").as_deref() == Some(tid) && s("name").as_deref() == Some(name) && input.map_or_else(|| same("partial_input_json"), whole)
         }
     }
 }

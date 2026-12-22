@@ -646,3 +646,24 @@ fn a_reply_whose_withheld_value_arrived_in_pieces_is_stored_once() {
     assert_eq!(kinds(&new), vec!["user", "assistant", "assistant", "result"]);
     assert_eq!(plan.stats.interrupted_lines, 0);
 }
+
+#[test]
+fn a_reply_holding_a_whole_key_of_several_lines_is_stored_once() {
+    let body = ["MIIEvQIBADANBgkqhkiG9w0BAQEFAASC0001", "q8Yt3mZr0VbXc5Lp2nAa9Ds7Fg4Hj6Kk0002", "Zx9Cv7Bn5Mm3As1Df2Gh4Jk6Lz8Qw0Er0003"];
+    let key = format!("-----BEGIN TEST KEY-----\n{}\n-----END TEST KEY-----", body.join("\n"));
+    crate::backend::transcript::withhold::hold("compact-key-test", &key, None);
+    let said = format!("here it is:\n{key}\ndone");
+    let input = json!({ "command": format!("echo '{key}'") });
+    // Stored as append stores it: a piece that holds a whole line of the key has that line masked, and the complete
+    // line has one mark for the whole key.
+    let mut old = vec![user("go")];
+    old.extend(text_reply("m1", &said));
+    old.extend(tool_reply("m2", "toolu_1", &input));
+    old.extend(msg_end());
+    old.push(result());
+    let old: Vec<String> = old.iter().map(|l| crate::backend::transcript::withhold::text(l).into_owned()).collect();
+    let (new, plan) = check(&old, WindowEnd::Open);
+    crate::backend::transcript::withhold::release("compact-key-test");
+    assert_eq!(kinds(&new), vec!["user", "assistant", "assistant", "result"]);
+    assert_eq!(plan.stats.interrupted_lines, 0);
+}
