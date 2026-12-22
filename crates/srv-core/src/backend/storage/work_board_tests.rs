@@ -443,6 +443,37 @@ fn taking_a_task_back_reopens_it_without_counting_the_attempt_and_fences_the_old
 }
 
 #[test]
+fn a_blocked_task_can_be_completed_or_released_by_its_holder() {
+    let (s, _d) = store();
+    s.work_queue_enqueue(&item("c", 1000)).unwrap();
+    s.work_card_create("c", &NewCard::default(), 1000).unwrap();
+    let cc = claim(&s, "Loap-3", "uid-l").unwrap();
+    assert!(s.work_ask("c", "Loap-3", "uid-l", cc.attempts, 1500).unwrap().is_some());
+    assert_eq!(s.work_queue_get("c").unwrap().unwrap().state, work_state::BLOCKED);
+    assert!(s.work_queue_complete("c", "Loap-3", "uid-l", cc.attempts, "done", 2000).unwrap().is_some());
+    assert_eq!(s.work_queue_get("c").unwrap().unwrap().state, work_state::DONE);
+
+    s.work_queue_enqueue(&item("r", 1000)).unwrap();
+    s.work_card_create("r", &NewCard::default(), 1000).unwrap();
+    let cr = claim(&s, "Loap-3", "uid-l").unwrap();
+    assert_eq!(cr.id, "r");
+    s.work_ask("r", "Loap-3", "uid-l", cr.attempts, 1500).unwrap().unwrap();
+    s.work_card_set_question("r", "which branch?", 1600).unwrap();
+    assert!(s.work_queue_release("r", "Loap-3", "uid-l", cr.attempts, "back", 2000).unwrap().is_some());
+    assert_eq!(s.work_queue_get("r").unwrap().unwrap().state, work_state::OPEN);
+    assert_eq!(s.work_board_get("r").unwrap().unwrap().card.question, "", "release clears the open question");
+
+    // And a hand-back from blocked clears it too, giving the attempt back.
+    let cr2 = claim(&s, "Loap-3", "uid-l").unwrap();
+    assert_eq!((cr2.id.as_str(), cr2.attempts), ("r", cr.attempts + 1));
+    s.work_ask("r", "Loap-3", "uid-l", cr2.attempts, 2500).unwrap().unwrap();
+    s.work_card_set_question("r", "which branch?", 2600).unwrap();
+    assert!(s.work_queue_hand_back("r", "Loap-3", "uid-l", cr2.attempts, "outside my seat", 3000).unwrap().is_some());
+    assert_eq!(s.work_queue_get("r").unwrap().unwrap().state, work_state::OPEN);
+    assert_eq!(s.work_board_get("r").unwrap().unwrap().card.question, "", "hand-back clears the open question");
+}
+
+#[test]
 fn a_blocked_task_can_be_taken_back_too() {
     let (s, _d) = store();
     s.work_queue_enqueue(&item("t", 1000)).unwrap();
