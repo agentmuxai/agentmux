@@ -18,54 +18,25 @@ import { createStore, type SetStoreFunction } from "solid-js/store";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { getApi } from "@/store/global";
-import { createBlock } from "@/store/block-layout-actions";
 import { CORE_TOOLS, LOCAL_MODEL_TOOLS, cliCommandForPlatform, currentPlatform, rowIconClass, type CoreTool } from "@/app/store/toolchain-catalog";
-import { EXTERNAL_WIDGETS, widgetCliCommandForPlatform } from "@/app/view/agent/providers/widget-catalog";
 import { getProviderList } from "@/app/view/agent/providers";
 import { museSandboxSetupNeeded, refreshMuseSandbox } from "@/app/view/agent/defaults/muse-sandbox-store";
 import { isWindows } from "@/util/platformutil";
 import { checkProviderInstalled, invalidateInstallCheck, onInstallCheckInvalidated } from "@/app/view/agent/install-check-cache";
 import { resolveDrift } from "@/app/view/agent/providers/version-drift";
-import { ensureCapability, getCapability, isAvailable, watchCapability } from "@/app/store/toolchain-capabilities";
+import { ensureCapability, getCapability, watchCapability } from "@/app/store/toolchain-capabilities";
 import { writeText as clipboardWriteText } from "@/util/clipboard";
 import { SystemToolInstallInline } from "./SystemToolInstallInline";
 import { CliDiskSpace } from "./CliDiskSpace";
 import { ProviderUpdateInline } from "./ProviderUpdateInline";
 import { ProviderUninstallInline } from "./ProviderUninstallInline";
 import { UsePathToggle } from "./UsePathToggle";
-import { toolNotes, toolStatus, widgetStatus } from "./toolchain-status";
-import { WidgetPortField } from "./WidgetPortField";
+import { toolNotes, toolStatus } from "./toolchain-status";
 import "./toolchain-view.scss";
 import { Button, Card, CardGrid, EmptyState, FilterInput, IconButton, Pill, SectionHeader } from "@/app/element/ui";
 import { matchesEveryWord } from "@/app/util/fuzzysearch";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
-import { getSettingPref, setSettingPref } from "@/app/store/ui-pref";
-
-// ── Port/localStorage helpers (unchanged from modal) ─────────────────────────
-
-// The port chosen for each widget is the `toolchain:widgetports` setting (widget id to port): the same in every
-// browser and kept across an upgrade. An older version kept it in the browser under `agentmux:widget-ports`; that is
-// read once if the setting has none.
-function legacyWidgetPorts(): Record<string, number> | undefined {
-    const raw = localStorage.getItem("agentmux:widget-ports");
-    return raw ? (JSON.parse(raw) as Record<string, number>) : undefined;
-}
-
-function loadWidgetPorts(): Record<string, number> {
-    const stored: unknown = getSettingPref("toolchain:widgetports", legacyWidgetPorts);
-    return stored && typeof stored === "object" && !Array.isArray(stored) ? { ...(stored as Record<string, number>) } : {};
-}
-
-function saveWidgetPort(widgetId: string, port: number | undefined): void {
-    const saved = loadWidgetPorts();
-    if (port === undefined) {
-        delete saved[widgetId];
-    } else {
-        saved[widgetId] = port;
-    }
-    setSettingPref("toolchain:widgetports", saved);
-}
 
 // ── Types (unchanged from modal) ─────────────────────────────────────────────
 
@@ -73,7 +44,7 @@ interface ToolRow {
     id: string;
     label: string;
     icon: string;
-    /** Font Awesome brand icon name — core-tool rows only (provider/widget
+    /** Font Awesome brand icon name — core-tool rows only (provider
      *  rows leave this unset). See `rowIconClass` in toolchain-catalog.ts. */
     brandIcon?: string;
     /** `local` = LOCAL_MODEL_TOOLS: same shape and PATH probe as `core`, but
@@ -96,28 +67,6 @@ interface ToolRow {
     /** `pinnedVersion` from the provider catalog — the version AgentMux
      *  validated. Provider rows only; core tools have no pin. */
     pinnedVersion?: string;
-}
-
-interface WidgetRow {
-    id: string;
-    label: string;
-    icon: string;
-    description: string;
-    defaultPort: number;
-    embedPath: string;
-    healthCheckPath: string;
-    docsUrl: string;
-    installKind: "pip" | "npm" | "manual";
-    installPkg?: string;
-    cliLoading: boolean;
-    cliFound: boolean;
-    customPort?: number;
-    healthLoading: boolean;
-    running: boolean;
-    statusCode?: number;
-    /** Toolchain ids this widget needs (e.g. ["python"], ["docker"]) — see
-     *  widget-catalog.ts's ExternalWidget.requires. */
-    requires: string[];
 }
 
 interface ToolEnv {
@@ -154,8 +103,6 @@ interface ToolchainState {
     setShowPath: Setter<boolean>;
     rows: ToolRow[];
     setRows: SetStoreFunction<ToolRow[]>;
-    wrows: WidgetRow[];
-    setWrows: SetStoreFunction<WidgetRow[]>;
     refreshing: Accessor<boolean>;
     setRefreshing: Setter<boolean>;
     latestLoading: Accessor<boolean>;
@@ -197,26 +144,11 @@ function buildToolRows(plat: ToolchainState["plat"]): ToolRow[] {
     return [...coreRows, ...localRows, ...providerRows];
 }
 
-function buildWidgetRows(): WidgetRow[] {
-    const savedPorts = loadWidgetPorts();
-    return EXTERNAL_WIDGETS.map((w) => ({
-        id: w.id, label: w.label, icon: w.icon,
-        get description() { return w.description; }, defaultPort: w.defaultPort,
-        embedPath: w.embedPath, healthCheckPath: w.healthCheckPath,
-        docsUrl: w.docsUrl, installKind: w.install.kind,
-        installPkg: w.install.kind !== "manual" ? w.install.package : undefined,
-        customPort: savedPorts[w.id],
-        cliLoading: true, cliFound: false, healthLoading: false, running: false,
-        requires: w.requires,
-    }));
-}
-
 function createToolchainState(): ToolchainState {
     const plat = currentPlatform();
     const [env, setEnv] = createSignal<ToolEnv | null>(null);
     const [showPath, setShowPath] = createSignal(false);
     const [rows, setRows] = createStore<ToolRow[]>(buildToolRows(plat));
-    const [wrows, setWrows] = createStore<WidgetRow[]>(buildWidgetRows());
     const [refreshing, setRefreshing] = createSignal(false);
     const [latestLoading, setLatestLoading] = createSignal(false);
 
@@ -252,8 +184,6 @@ function createToolchainState(): ToolchainState {
         setShowPath,
         rows,
         setRows,
-        wrows,
-        setWrows,
         refreshing,
         setRefreshing,
         latestLoading,
@@ -268,29 +198,6 @@ function createToolchainState(): ToolchainState {
         filter,
         setFilter,
     };
-}
-
-async function probeWidget(s: ToolchainState, idx: number): Promise<void> {
-    const w = EXTERNAL_WIDGETS[idx];
-    const effectivePort = s.wrows[idx].customPort ?? w.defaultPort;
-    const cliCmd = widgetCliCommandForPlatform(w, s.plat);
-    if (!cliCmd) {
-        s.setWrows(idx, { cliLoading: false, cliFound: false, healthLoading: true });
-    } else {
-        const data = { provider_id: w.id, cli_command: cliCmd, npm_package: "", pinned_version: "", windows_install_command: "", unix_install_command: "" };
-        try {
-            await RpcApi.ResolveCliCommand(TabRpcClient, data, { timeout: 10000 });
-            s.setWrows(idx, { cliLoading: false, cliFound: true, healthLoading: true });
-        } catch {
-            s.setWrows(idx, { cliLoading: false, cliFound: false, healthLoading: true });
-        }
-    }
-    try {
-        const h = await RpcApi.WidgetHealthCommand(TabRpcClient, { port: effectivePort, health_check_path: w.healthCheckPath, health_check_body_contains: w.healthCheckBodyContains }, { timeout: 5000 });
-        s.setWrows(idx, { healthLoading: false, running: h.healthy, statusCode: h.status_code ?? undefined });
-    } catch {
-        s.setWrows(idx, { healthLoading: false, running: false });
-    }
 }
 
 // Rows whose catalog entry declares checkKind:"liveness" (currently just
@@ -386,7 +293,6 @@ function startProbes(s: ToolchainState): void {
     // not at all.
     void checkLatestVersions(s, { auto: true });
     if (isWindows()) void refreshMuseSandbox();
-    s.wrows.forEach((_, i) => void probeWidget(s, i));
     // Background-poll liveness tools (docker) so this view self-heals —
     // e.g. reflects "user just started Docker Desktop" — within a few
     // seconds, with no manual refresh needed.
@@ -394,22 +300,15 @@ function startProbes(s: ToolchainState): void {
         const def = row.kind === "core" ? CORE_TOOLS.find((t) => t.id === row.id) : undefined;
         if (def?.checkKind === "liveness") onCleanup(watchCapability(row.id));
     }
-    // Probe every toolchain id any widget declares via `requires` so the
-    // "Requires: X" hint in `widgetDetail` has a real answer, not just "unknown".
-    // First real consumer of widget-catalog.ts's `requires` field.
-    const requiredIds = new Set(s.wrows.flatMap((w) => w.requires));
-    for (const id of requiredIds) void ensureCapability(id);
 }
 
 async function refresh(s: ToolchainState): Promise<void> {
     s.setRefreshing(true);
     s.rows.forEach((_, i) => s.setRows(i, { loading: true, found: false, version: undefined }));
-    s.wrows.forEach((_, i) => s.setWrows(i, { cliLoading: true, cliFound: false, healthLoading: false, running: false, statusCode: undefined }));
     try {
         await Promise.all([
             ...(isWindows() ? [refreshMuseSandbox()] : []),
             ...s.rows.map((_, i) => probe(s, i, { force: true })),
-            ...s.wrows.map((_, i) => probeWidget(s, i)),
         ]);
     } finally {
         s.setRefreshing(false);
@@ -510,14 +409,8 @@ function toggleOpen(s: ToolchainState, key: string): void {
 function toolKey(row: ToolRow): string {
     return `${row.kind}:${row.id}`;
 }
-function widgetKey(row: WidgetRow): string {
-    return `widget:${row.id}`;
-}
 function toolByKey(s: ToolchainState, key: string): ToolRow | undefined {
     return s.rows.find((r) => toolKey(r) === key);
-}
-function widgetIndex(s: ToolchainState, key: string): number {
-    return s.wrows.findIndex((w) => widgetKey(w) === key);
 }
 
 function toolKeys(s: ToolchainState, kind: ToolRow["kind"]): string[] {
@@ -525,16 +418,12 @@ function toolKeys(s: ToolchainState, kind: ToolRow["kind"]): string[] {
         .filter((r) => r.kind === kind && matchesEveryWord(s.filter(), r.label, r.id, r.version))
         .map(toolKey);
 }
-function widgetKeys(s: ToolchainState): string[] {
-    return s.wrows.filter((w) => matchesEveryWord(s.filter(), w.label, w.id, w.description)).map(widgetKey);
-}
 function nothingMatches(s: ToolchainState): boolean {
     return (
         s.filter() !== "" &&
         toolKeys(s, "core").length === 0 &&
         toolKeys(s, "local").length === 0 &&
-        toolKeys(s, "provider").length === 0 &&
-        widgetKeys(s).length === 0
+        toolKeys(s, "provider").length === 0
     );
 }
 
@@ -666,92 +555,6 @@ function toolDetail(s: ToolchainState, key: string): JSX.Element {
     );
 }
 
-function effectivePort(w: WidgetRow): number {
-    return w.customPort ?? w.defaultPort;
-}
-
-/** Use `port` for a widget, or its default when `port` is undefined, and look again. */
-function applyPort(s: ToolchainState, key: string, port: number | undefined): void {
-    const idx = widgetIndex(s, key);
-    if (idx === -1) return;
-    const next = port === s.wrows[idx].defaultPort ? undefined : port;
-    if (next === s.wrows[idx].customPort) return;
-    s.setWrows(idx, { customPort: next, cliLoading: true, cliFound: false, healthLoading: false, running: false });
-    saveWidgetPort(s.wrows[idx].id, next);
-    void probeWidget(s, idx);
-}
-
-function widgetCard(s: ToolchainState, key: string): JSX.Element {
-    return (
-        <Show when={s.wrows[widgetIndex(s, key)]}>
-            {(row) => {
-                const status = () => widgetStatus(row(), effectivePort(row()));
-                return (
-                    <Card
-                        class="toolchain-card"
-                        data-widget={row().id}
-                        aria-label={`${row().label}, ${status().label}`}
-                        icon={<i class={rowIconClass(row().icon)} />}
-                        title={row().label}
-                        tooltip={row().label}
-                        subtitle={status().subtitle}
-                        status={{ tone: status().tone, label: status().label }}
-                        selected={s.openKey() === key}
-                        onSelect={() => toggleOpen(s, key)}
-                        actions={
-                            <>
-                                <Show when={row().running}>
-                                    <Button
-                                        density="compact"
-                                        icon="arrow-up-right-from-square"
-                                        onClick={() =>
-                                            void createBlock({
-                                                meta: {
-                                                    view: "browser",
-                                                    url: `http://127.0.0.1:${effectivePort(row())}${row().embedPath}`,
-                                                    "frame:title": row().label,
-                                                },
-                                            })
-                                        }
-                                    >
-                                        {t("toolchain.detail.openPane")}
-                                    </Button>
-                                </Show>
-                                <Show when={row().docsUrl}>
-                                    <IconButton density="compact" icon="book" label={t("toolchain.docs")} onClick={() => open(row().docsUrl)} />
-                                </Show>
-                            </>
-                        }
-                    />
-                );
-            }}
-        </Show>
-    );
-}
-
-function widgetDetail(s: ToolchainState, key: string): JSX.Element {
-    return (
-        <Show when={s.wrows[widgetIndex(s, key)]}>
-            {(row) => (
-                <div class="toolchain-detail">
-                    <p class="toolchain-detail-note">{row().description}</p>
-                    <Show when={!row().running && row().requires.some((id) => !isAvailable(id))}>
-                        <p class="toolchain-detail-note">
-                            {t("toolchain.detail.requires", { list: row().requires.filter((id) => !isAvailable(id)).join(", ") })}
-                        </p>
-                    </Show>
-                    <WidgetPortField
-                        port={effectivePort(row())}
-                        defaultPort={row().defaultPort}
-                        custom={row().customPort !== undefined}
-                        onApply={(port) => applyPort(s, key, port)}
-                    />
-                </div>
-            )}
-        </Show>
-    );
-}
-
 function group(
     s: ToolchainState,
     title: string,
@@ -857,7 +660,6 @@ export function ToolchainView(props: { zoom?: () => number } = {}): JSX.Element 
                 {group(s, t("toolchain.group.core"), () => toolKeys(s, "core"), (key) => toolCard(s, key), (key) => toolDetail(s, key))}
                 {group(s, t("toolchain.group.local"), () => toolKeys(s, "local"), (key) => toolCard(s, key), (key) => toolDetail(s, key))}
                 {group(s, t("toolchain.group.agentClis"), () => toolKeys(s, "provider"), (key) => toolCard(s, key), (key) => toolDetail(s, key))}
-                {group(s, t("toolchain.group.widgets"), () => widgetKeys(s), (key) => widgetCard(s, key), (key) => widgetDetail(s, key))}
                 <Show when={nothingMatches(s)}>
                     <EmptyState>{t("toolchain.noMatch", { filter: s.filter() })}</EmptyState>
                 </Show>

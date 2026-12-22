@@ -1110,7 +1110,6 @@ declare global {
         "files:recentplaces"?: { path: string; connection?: string }[];
         "memoryeditor:split"?: { [surface: string]: number };
         "swarm:retiredrows"?: [string, number][];
-        "toolchain:widgetports"?: { [widget: string]: number };
         "telemetry:*"?: boolean;
         "telemetry:interval"?: number;
         "telemetry:numpoints"?: number;
