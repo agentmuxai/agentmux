@@ -491,6 +491,35 @@ async fn a_waiting_run_of_a_paused_job_ends_as_paused() {
 
 // ── timeout ─────────────────────────────────────────────────────────────
 
+/// A job without a timeout: its run waits for an answer, and after a day without one it ends, so the job's later slots run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_nobody_answers_for_a_day_ends_as_failed_and_lets_the_job_run_again() {
+    let rig = rig();
+    let now = agentmux_common::time::now_ms();
+    let hour = 60 * 60_000;
+    let asks = |id: &str, since: i64, asked: i64| {
+        rig.store.job_run_add_links(id, &json!({ "needs_answer": { "since": now - since, "asked": now - asked } })).unwrap();
+    };
+    let stuck = make(&rig, "j-stuck", |_| {});
+    let overdue = rig.sched.fire(&stuck, slot(0)).await.run_id.unwrap();
+    asks(&overdue, 25 * hour, 24 * hour);
+    let young = rig.sched.fire(&make(&rig, "j-young", |_| {}), slot(0)).await.run_id.unwrap();
+    asks(&young, 23 * hour, 23 * hour);
+    // Off for two days: it asked again a moment ago, so the person has a chance to see it.
+    let back = rig.sched.fire(&make(&rig, "j-back", |_| {}), slot(0)).await.run_id.unwrap();
+    asks(&back, 48 * hour, 60_000);
+
+    assert!(rig.sched.fire(&stuck, slot(1)).await.run_id.is_none(), "its next slot is skipped while it waits");
+    assert_eq!(rig.ledger.enforce_timeouts(), 1);
+    let done = rig.store.job_run_get(&overdue).unwrap().unwrap();
+    assert_eq!((done.state.as_str(), done.infra.as_str(), done.reason.as_str()), (state::FINISHED, infra::TIMEOUT, reason::TIMEOUT));
+    assert!(done.summary.contains("nobody answered"), "{}", done.summary);
+    for id in [&young, &back] {
+        assert_eq!(rig.store.job_run_get(id).unwrap().unwrap().state, state::RUNNING);
+    }
+    assert!(rig.sched.fire(&stuck, slot(2)).await.run_id.is_some(), "and the job runs again");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_past_its_timeout_is_interrupted_and_ends_with_infra_timeout() {
     let rig = rig();

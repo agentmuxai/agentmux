@@ -191,6 +191,37 @@ async fn a_run_stopped_in_a_step_with_effects_waits_and_a_skip_lets_it_go_on() {
     assert!(resolve(&c, "run_again", None).unwrap_err().contains("is not waiting for an answer"), "answered once");
 }
 
+/// The ledger's row of a run says that it waits for an answer, and since when, until it is answered.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ledger_row_of_a_run_that_needs_attention_says_so_until_it_is_answered() {
+    let state = crate::server::tests::test_state();
+    let c = marked_run(&state).await;
+    let ledger = RunLedger::new(state.identity_store.clone(), Some(state.mstore.clone()), state.broker.clone());
+    let row_id = ledger.drone_started(&c.run_id, &c.drone_id, "resume", 5, &Value::Null).unwrap();
+    let asks = |on: bool| {
+        let ledger = ledger.clone();
+        let row_id = row_id.clone();
+        async move {
+            for _ in 0..200 {
+                let row = ledger.store().job_run_get(&row_id).unwrap().unwrap();
+                if row.links["needs_answer"]["since"].is_i64() == on {
+                    return row;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            panic!("the row never said needs_answer = {on}");
+        }
+    };
+    let before = agentmux_common::time::now_ms();
+    assert_eq!(resume_runs(&state, Some(&ledger)).await.len(), 1);
+    let row = asks(true).await;
+    assert!(row.links["needs_answer"]["since"].as_i64().unwrap() >= before && row.state == "running", "{row:?}");
+
+    resolve(&c, "skip", Some(json!({ "value": "given" }))).unwrap();
+    ended(&state, &c).await;
+    assert!(asks(false).await.links["needs_answer"].is_null());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_told_to_cancel_at_a_step_that_needs_attention_ends_cancelled() {
     let state = crate::server::tests::test_state();
