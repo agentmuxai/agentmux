@@ -24,6 +24,7 @@ use super::dream_offers;
 use super::dream_target::{target_of, Target};
 use super::AppState;
 use crate::backend::memory::dream_apply::{plan_apply, plan_revert, Change, Expect, Plan, Step};
+use crate::backend::storage::agent_native_memory_versions::REVERTED_DREAM;
 use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, verdict, Dream, DreamOp};
 
 /// The sentinel an operation that only removed files notes as the version it wrote (it wrote none).
@@ -283,7 +284,7 @@ pub(crate) fn dream_revert_impl(state: &AppState, dream_id: &str, decided_by: &s
         return Ok(Ran::Stale(stale));
     }
     let n = steps.len();
-    let result = run_steps(&*target, &steps, "revert", &|_| json!({ "reverted_dream": dream.id }).to_string(), |_| Ok(()));
+    let result = run_steps(&*target, &steps, "revert", &|_| json!({ REVERTED_DREAM: dream.id }).to_string(), |_| Ok(()));
     target.publish();
     result.map_err(|e| format!("{L}: stopped part way ({e}); revert again to finish"))?;
     for o in &standing {
