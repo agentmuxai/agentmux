@@ -34,11 +34,11 @@ fn a_sealed_sign_in_that_will_not_open_is_not_called_valid() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(std::path::Path::new(&dir).join("auth.json.sealed"), b"{}").unwrap();
     store.identity_upsert(&make_account("acct-shut", "codex", SecretRef::OAuthConfigDir { dir })).unwrap();
-    store.agent_identity_link("def-1", "acct-shut", "codex").unwrap();
-    // The sealed records are the identity store's own table.
+    // The links and the sealed records are read from the identity store, the account from this channel's.
     crate::backend::vault::seal::use_test_key();
     let sealed = Arc::new(Store::open_identity_store(std::path::Path::new(":memory:")).unwrap());
     sealed.sealed_signin_put("codex", "acct-shut", "codex-auth", b"not a sealed sign-in").unwrap();
+    sealed.agent_identity_link("def-1", "acct-shut", "codex").unwrap();
     insert_block_for_agent(&store, "block-shut", "def-1");
     store.instance_create(&make_instance("block-shut", "id-shut")).unwrap();
 
