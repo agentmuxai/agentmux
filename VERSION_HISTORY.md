@@ -1,5 +1,73 @@
 # AgentMux Version History
 
+## 0.60.92 — 2026-12-22
+
+- Drone Runs: load a run's step trace by id beyond the newest 200 runs
+- Connectors, Assistants: a Take memory passes switch on a Claude connection (off until switched on)
+- Closing the last pane of a floating window hides the window on the next frame; the layout change, saves and teardown follow
+- A receipt for a message that came over the LAN goes to the install the message came from, not to whichever agent of the sender's name is found, so a sender whose name an agent here also has still gets its receipt
+- AgentMux Away: a check code both ends show at pairing; a browser is let in only for the key the person confirmed
+- AgentMux Away: the host panel shows each unconfirmed pairing's check code, with It matches and It doesn't match
+- A message under the id of one already delivered here, with other words, is delivered as another message instead of being dropped as a copy of the first
+- Atlas By seat: trees can stack downward, so a tall pane gets a tall picture
+- The waiting LED in every window's status bar now lists waits whose tone sounds in another window or a floating pane, and each wait and waiting tone is written to the log
+- Settings: a value for the line height of the tool-call rows in an agent pane (agent:toolrowlineheight, 1 to 2), with a default a bit shorter than before (1.25, was 1.35)
+- Dreams: Global Memory gets a tidy pass of its own that Dream now queues and that waits for a person, never applied on its own
+- A test now keeps the waiting LED from ever being dropped from a narrow status bar
+- Factory and Drone art: vendored HwN and useAnimations pieces with licences, provenance and a generator for themed variants, plus the About credit line
+- The Toolchain pane no longer lists External widgets (ten local web apps); Settings > Widgets is unchanged
+- Dreams: a group's Claude harness runner is now called as a proposer, on the dreamed agent's own account, with no tools; other harnesses and credentials are still recorded as skipped
+- Drone empty states and run outcomes carry the vendored art
+- Dreams: Dream now can start a tidy pass of Global Memory
+- Dreams: the nightly sweep also queues a tidy pass of Global Memory when an entry changed
+- Dreams: a read command lists the dream groups with the agents each picks and each runner's privacy level
+- A stopped agent's unfinished reply is closed out once another reply completes or the history has been idle, so its transcript is no longer rebuilt on every pass
+- Dreams: a pointer refresh a person undid alone, or one rejected long ago, is not proposed again
+- An agent restarted by an upgrade runs the new pinned CLI: the CLI path saved in its pane is refreshed when the pin has moved, on resume and on a turn
+- Drone Task blocks can file a task of another kind, such as research, and still dedupe and take notes by drone owner
+- macOS: typing in a browser pane goes to the page on screen after it navigates to another site
+- Factory undo restores only what a change touched and refuses to overwrite columns edited since
+- On Linux, an in-app upgrade from an AgentMux running in a systemd user service starts the new version in a scope of its own, so it is not ended with the old one
+- Gmail reconnect picks the connection by email and by Gmail or Drive, so one email with both no longer fails
+- The model menu no longer asks srv for Claude's model list, which is now always empty
+- Factory line test: a recorded gate failure counts the same in line and stage counts
+- A Debug profile reads the page counters from the window it runs in, so a pane that moves during a profile no longer ends the attach with a false regression
+- Factory first-run brief goes to the agent pane in the current tab
+- Dreams: a connected assistant is offered at most 10 memory passes a day, and none while it holds two tasks
+- A pane launch of an agent whose sealed environment can't be opened is refused instead of starting with provider defaults
+- Factory advance keeps to the line: a triage stage is not skipped, a stage's seat takes the card, and an advance refreshes the board and tells followers
+- Factory gates: a newer head named by a checks or review notice resets a mark too
+- One sign-in state for an agent pane: the footer tag, header pill and account actions now agree
+- The window's page and socket no longer fall back to the instance key when the host has no window credential for them
+- A container worker asked for while Docker is stopped is refused at once with the Docker text, and a container turn that finds no Docker is named so instead of a network error
+- Factory watches: gate_waiting_over now tells the watcher when a task waits too long at a gate
+- The host's calls to srv's service route no longer fall back to the instance key when it holds no registration secret
+- Antigravity agents on Vertex are booked at a realistic turn and settled with the tokens it used, and every Gemini model has a price
+- A message starts an agent again after AgentMux stopped it for being idle or to make room
+- Pairings and approvals now survive an upgrade
+- Detaching a running agent's pane keeps it reachable by messages
+- Every start of an agent runs the CLI version this AgentMux pins, not the one its pane saved when it was opened
+- Windows: an AgentMux that inherited Redirection Guard from an installer starts itself again without it, so junctions work for agents again
+- An update from an old version starts again, and after a failed update the next one continues from your newest data
+- Claude's own clean-up is shortened only for an account with no conversation file AgentMux has not proved and removed, and goes back to keeping everything when one is left
+- Unused account folders are cleaned up only when the store being read is the shared one.
+- Upgrading on macOS and Linux keeps browser panes signed in: the cookie files are carried, and a lock left by a quit version no longer stops the copy
+- Browser profiles are no longer deleted when a second AgentMux version starts beside one: an unavailable profile list is an error, not an empty one
+- Windows: when an update can't prepare its data, the reason is shown in front, and starting AgentMux again works.
+- Vault: turning an agent off, or keeping an entry for yourself, wins over every earlier approval. Spec: docs/specs/SPEC_VAULT_AGENTS_USE_SECRETS_WITHOUT_APPROVAL_RECORDED_2026_12_14.md
+- An agent's token registers and unregisters only its own agent's pane; the window is unchanged.
+- Drone: an Approval is answered in the person's window only
+- Retry no longer sends your old message again when something else started the turn that failed
+- The person's card for a sensitive message appears only for a message AgentMux passed to them, and an agent's own send is never read as a message to it.
+- Agent pane: Up no longer says there is no earlier message when there is one; past the oldest loaded message it loads older pages or goes on in an Agent History tab, with a way back
+- A pane with no agent is not registered under the name of an agent defined in this AgentMux.
+- The Linux release is packed with fixed versions of appimagetool, the AppImage runtime and fpm, the first two hash-checked
+- Text printed in a terminal can set only its pane's title and folder, not what the pane runs, its environment, its connection or its identity
+- Agents move carries an agent's memory and history as they are: the key-shape pass no longer runs on a move
+- A pin change an agent asks for is now reviewed by the super agent, with a countdown the person can veto, instead of waiting for a click
+- Updated the HTML parser AgentMux uses to show Markdown (parse5 8.1.1)
+- The release's signed-program check no longer fails a signed build by chance
+
 ## 0.60.91 — 2026-12-21
 
 - New Agent cards: the install ribbon fits the card at narrow widths instead of running past its edge
