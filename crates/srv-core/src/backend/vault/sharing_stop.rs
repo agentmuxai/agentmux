@@ -168,8 +168,12 @@ fn hold_for_person(store: &Store, id: &str) -> Result<(), ShareError> {
     let mut tags = tags_of(&row);
     if !has_tag(&tags, PERSON_ONLY_TAG) {
         tags.push(PERSON_ONLY_TAG.to_string());
+        let (was, was_fields) = (row.sealed.clone(), row.fields.clone());
         row.tags = serde_json::to_string(&tags).map_err(|e| ShareError::Layer(e.to_string()))?;
-        store.vault_update(&row).map_err(fail)?;
+        // The mark must be there before the entry moves: an entry changed since it was read stops here.
+        if !store.vault_update_kept(&row, &was, &was_fields, None).map_err(fail)? {
+            return Err(ShareError::Layer("an entry changed while it was being kept: try again".into()));
+        }
     }
     for origin in store.vault_grants().map_err(fail)?.remove(id).unwrap_or_default() {
         store.vault_grant_revoke(id, &origin).map_err(fail)?;
