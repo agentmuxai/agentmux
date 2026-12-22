@@ -9,14 +9,17 @@
 //! by someone other than a pass or its undo (`memory_changed`), so a pass is never queued over its own output.
 //!
 //! The nightly sweep is queued only in the person's local night (`NIGHT_HOURS`), once per local day per agent. A machine that
-//! is off through the night skips that day; the next night finds the memory still changed. Global Memory's own nightly pass is queued at the end of that sweep (`queue_nightly_global`), once per local day
-//! (step 5).
+//! is off through the night skips that day; the next night finds the memory still changed.
+//!
+//! Global Memory has a nightly pass of its own, queued at the end of that sweep (`queue_nightly_global`), once per local day, and
+//! only when an entry was written by someone other than a pass since the last pass read it.
 
 use std::ops::Range;
 
 use super::dream_run::settings;
 use super::{AppState, SelfOwner};
 use super::dream_global_run::{queue_global, GLOBAL_ID};
+use super::dream_target::GLOBAL_WRITER;
 use crate::backend::memory::dream_schedule::nightly_due;
 use crate::backend::memory::global_dream;
 use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, Dream};
@@ -120,14 +123,24 @@ pub(crate) fn queue_nightly_at(state: &AppState, now_ms: i64, today: LocalTime) 
     queued
 }
 
-/// Whether an entry of Global Memory a pass may read was written since the last Global pass read it or was decided (applied,
-/// rejected or reverted: its own write is not a change). A Global Memory no pass has read counts as changed; one with no entry a
-/// pass may read has not.
+/// Whether an entry of Global Memory a pass may read was written by someone other than a pass since the last Global pass read it
+/// or was decided. A pass's own write, and the undo of one, are written under the pass's name (`dream_target::GLOBAL_WRITER`) and
+/// are no change, whatever the clock says: a pass is never queued over its own output. A Global Memory no pass has read counts
+/// as changed; one with no entry a pass may read has not.
 fn global_changed(state: &AppState, passes: &[Dream]) -> Result<bool, String> {
     let entries = state.id_store.bundle_list_global().map_err(|e| e.to_string())?;
-    let Some(newest) = entries.iter().filter(|b| global_dream::eligible(b)).map(|b| b.updated_at).max() else { return Ok(false) };
     let last_read = passes.iter().filter(|d| read_the_memory(d)).filter_map(|d| d.decided_at_ms.max(d.ended_at_ms)).max();
-    Ok(last_read.is_none_or(|read| newest > read))
+    for entry in entries.iter().filter(|b| global_dream::eligible(b)) {
+        let Some(read) = last_read else { return Ok(true) };
+        if entry.updated_at <= read {
+            continue;
+        }
+        let latest = state.id_store.bundle_version_latest(&entry.id).map_err(|e| e.to_string())?;
+        if latest.is_none_or(|v| v.written_by != GLOBAL_WRITER) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The nightly tidy pass of Global Memory (SPEC_DREAMS_V2 §7.3, T4): once per local day, when an entry changed since the last

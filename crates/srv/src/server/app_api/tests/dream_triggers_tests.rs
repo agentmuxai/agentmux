@@ -172,3 +172,21 @@ async fn a_nightly_tidy_pass_waits_for_an_entry_to_change_and_for_a_person_to_de
     assert!(queue_nightly_global(&state, NOW, night()), "an entry was written since");
     assert_eq!(global_passes(&state).len(), 2);
 }
+
+#[tokio::test]
+async fn a_passs_own_write_to_an_entry_is_no_change_but_a_later_write_by_anyone_else_is() {
+    use crate::server::app_api::dream_target::{GlobalTarget, Target};
+    let state = crate::server::tests::test_state();
+    put_global(&state, "names-1", "Names", 500);
+    // A Global pass that was read and decided at small times: the write it made below is stamped by the real clock, so it is
+    // newer than the decision, as an applied pass's is (the apply stamps its decision with a time taken before it wrote).
+    state.id_store.dream_insert(&Dream::queued("g-old", memory_kind::GLOBAL, GLOBAL_ID, trigger::NIGHTLY, 1000)).unwrap();
+    assert!(state.id_store.dream_move("g-old", dstate::QUEUED, dstate::RUNNING, "", "", 1000).unwrap());
+    assert!(state.id_store.dream_move("g-old", dstate::RUNNING, dstate::CHECKING, "", "", 1500).unwrap());
+    assert!(state.id_store.dream_move("g-old", dstate::CHECKING, dstate::APPLIED, "", "", 2000).unwrap());
+    GlobalTarget::new(&state).write("names-1.md", &global_dream::render("Names", "Ask first. Be brief."), "dream", "{}").unwrap();
+    assert!(state.id_store.bundle_get("names-1").unwrap().unwrap().updated_at > 2000, "the write is newer than the decision");
+    assert!(!queue_nightly_global(&state, NOW, night()), "a pass is never queued over its own output");
+    put_global(&state, "names-1", "Names", NOW);
+    assert!(queue_nightly_global(&state, NOW, night()), "a write by someone else is a change");
+}

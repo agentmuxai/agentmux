@@ -106,7 +106,7 @@ pub(crate) struct GlobalTarget<'a> {
 }
 
 /// Who a Global write is recorded as.
-const GLOBAL_WRITER: &str = "dreams";
+pub(super) const GLOBAL_WRITER: &str = "dreams";
 
 impl<'a> GlobalTarget<'a> {
     pub(crate) fn new(state: &'a AppState) -> Self {
