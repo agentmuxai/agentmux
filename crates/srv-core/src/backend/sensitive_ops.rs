@@ -91,7 +91,7 @@ pub const OPS: [OpSpec; 20] = [
     // An agent adds, to a Vault login, a site of another registrable domain than any the login has (docs/specs/
     // SPEC_VAULT_AGENTS_USE_SECRETS_WITHOUT_APPROVAL_RECORDED_2026_12_14.md): a place a password can then be typed into. A
     // site of the same registrable domain is added at once, recorded. The change is made when the countdown ends unvetoed.
-    op("vault_place_add", "add a site to a Vault login for an agent", ("Don't add", "Add now"), 30, true, &["agent", "entry", "field", "place", "reason"]),
+    op("vault_place_add", "change where a Vault entry may be used, for an agent", ("Don't change", "Change now"), 30, true, &["agent", "entry", "field", "place", "reason"]),
     // An agent gives a Vault api-key entry a model route's tag, or a label a route's key is found by: the key can then be
     // sent to that provider. Made when the countdown ends unvetoed.
     op("vault_route_bind", "let a model route use a Vault key for an agent", ("Don't allow", "Allow now"), 30, true, &["agent", "entry", "field", "place", "reason"]),

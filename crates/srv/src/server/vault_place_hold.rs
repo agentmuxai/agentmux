@@ -1,9 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! A change an agent asks of a Vault entry that waits for review: a site of another domain on a login, or a model
-//! route's binding on an api-key (filed as `vault_route_bind`, handled the same way). For a site: one of another
-//! registrable domain than any the login has
+//! A change an agent asks of a Vault entry that waits for review: a site of another domain on a login, a change of an
+//! api-key's service to another domain or to none, or a model route's binding on an api-key (filed as `vault_route_bind`,
+//! handled the same way). For a site: one of another registrable domain than any the login has
 //! (docs/specs/SPEC_VAULT_AGENTS_USE_SECRETS_WITHOUT_APPROVAL_RECORDED_2026_12_14.md). A site of the same domain is added at
 //! once by `Vault update` and recorded; this one is held: filed as the sensitive operation `vault_place_add`, which the super
 //! agent reviews and the person can veto in its countdown. Nothing is made on the agent's word. When the countdown ends
@@ -42,6 +42,9 @@ fn waiting() -> MutexGuard<'static, Vec<Waiting>> {
     WAITING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The banner's place for a removal: there is no new place to name.
+const REMOVED: &str = "none (what is recorded is removed, so it may be used on any site)";
+
 /// What the banner shows of a held change, from facts AgentMux has: never the agent's own words except its reason.
 pub(crate) fn facts_for(agent: &str, label: &str, held: &Held, reason: &str) -> BTreeMap<String, String> {
     let reason: String = reason.chars().take(REASON_MAX).collect();
@@ -49,13 +52,13 @@ pub(crate) fn facts_for(agent: &str, label: &str, held: &Held, reason: &str) -> 
         ("agent".to_string(), agent.to_string()),
         ("entry".to_string(), label.to_string()),
         ("field".to_string(), held.field.clone()),
-        ("place".to_string(), held.value.clone()),
+        ("place".to_string(), if held.value.is_empty() { REMOVED.to_string() } else { held.value.clone() }),
         ("reason".to_string(), reason),
     ])
 }
 
 /// What the agent is told when its change was held.
-pub(crate) const HELD_NOTE: &str = "a site of another domain than this login has is not added on your word: it was filed as a sensitive operation (the super agent reviews it and the person can veto its countdown) and is made then, as yours, with your reason. An [AgentMux] note brings the answer. A site of the same domain as one the login has is added at once";
+pub(crate) const HELD_NOTE: &str = "a site of another domain than this entry has, or removing the site a key is saved for, is not done on your word: it was filed as a sensitive operation (the super agent reviews it and the person can veto its countdown) and is made then, as yours, with your reason. An [AgentMux] note brings the answer. A site of the same domain as one the login has is added at once";
 
 /// What the agent is told when a route binding was held.
 pub(crate) const HELD_ROUTE_NOTE: &str = "a tag or label that lets a model route use this key is not set on your word: it was filed as a sensitive operation (the super agent reviews it and the person can veto its countdown) and is made then, as yours, with your reason. An [AgentMux] note brings the answer";
@@ -80,7 +83,11 @@ pub(crate) async fn file(state: &AppState, agent: &str, uid: &str, updated: &ins
         let (op, why, asked) = if is_route_binding(held) {
             ("vault_route_bind", format!("let a model route use the Vault key {} ({} {}) for {agent}", updated.label, held.field, held.value), ASKED_ROUTE)
         } else {
-            ("vault_place_add", format!("add {} to the Vault login {} for {agent}", held.value, updated.label), ASKED)
+            let why = match held.value.as_str() {
+                "" => format!("remove the recorded {} from the Vault entry {} for {agent}", held.field, updated.label),
+                value => format!("add {value} to the Vault entry {} for {agent}", updated.label),
+            };
+            ("vault_place_add", why, ASKED)
         };
         match super::sensitive_handlers::file_request(state, uid, agent, op, &facts, &why).await {
             Ok(filed) => {
@@ -165,5 +172,7 @@ mod tests {
         }
         assert_eq!(facts["reason"].chars().count(), REASON_MAX);
         assert_eq!(facts["place"], "https://other.example.net");
+        let removal = Held { field: "service".into(), value: String::new() };
+        assert_eq!(facts_for("builder", "Keyed", &removal, "tidy")["place"], REMOVED);
     }
 }
