@@ -138,6 +138,8 @@ pub struct Supervisor {
     budget_noticed: std::sync::atomic::AtomicBool,
     /// Runs of turns that were not judged, per pane: the lead is told when one reaches two (`lead_note`).
     no_verdicts: Mutex<super::lead_note::Streaks>,
+    /// The daily caps already said: the day, and `fleet` or the pane.
+    told_caps: Mutex<HashSet<(i64, String)>>,
     /// The judgement each pane is to have when its agent stays quiet.
     due: Mutex<HashMap<String, Due>>,
     /// Each pane's latest completed turn, for the decision log.
@@ -180,6 +182,7 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
         budget: Mutex::default(),
         budget_noticed: Default::default(),
         no_verdicts: Mutex::default(),
+        told_caps: Mutex::default(),
         due: Mutex::default(),
         last_turn: Mutex::default(),
         judged_by: Mutex::default(),
@@ -380,7 +383,7 @@ impl Supervisor {
             let wait = self.budget.lock().unwrap_or_else(|e| e.into_inner()).wait_for_room(facts.now_ms, hourly);
             self.retry_when_budget_frees(block_id, generation, wait);
         }
-        if notify && !repeat && !why.starts_with(super::runner::NOT_JUDGED) {
+        if notify && !repeat && !why.starts_with(super::runner::NOT_JUDGED) && self.first_today(block_id, &why, facts.now_ms) {
             self.notify_group(block_id, group, format!("Supervisor paused: {why}"));
         }
     }
@@ -448,6 +451,13 @@ impl Supervisor {
             Ok(j) => (Some(j), String::new(), generation),
             Err(why) => (None, why, generation),
         })
+    }
+
+    /// Whether a daily cap's refusal has not been said yet today: once for the fleet's cap, once per pane for an agent's.
+    /// Anything else is always said.
+    fn first_today(&self, block_id: &str, why: &str, now_ms: u64) -> bool {
+        let Some(scope) = super::caps::daily_scope(why, block_id) else { return true };
+        self.told_caps.lock().unwrap_or_else(|e| e.into_inner()).insert((super::caps::day_of(now_ms), scope))
     }
 
     /// Who judged the pane's last judgement, in words for its chip.
@@ -752,6 +762,7 @@ impl Supervisor {
                 }
             }
         }
+        let asked_before = pacing::repeats_ask(state, &action, verdict);
         policy::apply(state, &action, verdict, facts);
         self.save(block_id, generation, state);
         if !notify {
@@ -760,7 +771,7 @@ impl Supervisor {
         match &action {
             Action::Continue { .. } => {}
             Action::Pause(why) => {
-                if !repeat_budget_notice {
+                if !repeat_budget_notice && !asked_before {
                     let group = pacing::pause_group(&action, verdict, undeliverable);
                     self.notify_group(block_id, group, format!("Supervisor paused: {why}"));
                 }
@@ -1106,6 +1117,7 @@ pub(super) fn for_test(mstore: Arc<Store>) -> Arc<Supervisor> {
         budget: Mutex::default(),
         budget_noticed: Default::default(),
         no_verdicts: Mutex::default(),
+        told_caps: Mutex::default(),
         due: Mutex::default(),
         last_turn: Mutex::default(),
         judged_by: Mutex::default(),

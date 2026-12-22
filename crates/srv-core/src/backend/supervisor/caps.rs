@@ -52,6 +52,11 @@ pub fn is_refusal(why: &str) -> bool {
     why.starts_with(DAILY_REACHED) || why.starts_with(pacing::BUDGET_REACHED)
 }
 
+/// What a daily cap's refusal is about, `fleet` or the pane `block_id`; `None` for any other sentence.
+pub fn daily_scope(why: &str, block_id: &str) -> Option<String> {
+    why.starts_with(DAILY_REACHED).then(|| if why.contains("across all agents") { "fleet".to_string() } else { block_id.to_string() })
+}
+
 /// Take one judge call for `agent_id` from the day's caps and the hour's budget. `Err` is the sentence for the pane: which
 /// cap stopped it, and when there is room again. A store that cannot be read does not stop judging.
 pub fn admit(mstore: &Store, budget: &Mutex<Budget>, agent_id: &str, now_ms: u64, settings: &SupervisorSettings) -> Result<Ticket, String> {
@@ -115,6 +120,15 @@ mod tests {
         let fleet = admit(&store, &budget, "c", NOW, &s).unwrap_err();
         assert!(fleet.contains("3 judge calls today across all agents (the cap is 3)"), "{fleet}");
         assert!(admit(&store, &budget, "a", NOW + DAY_MS, &s).is_ok(), "tomorrow");
+    }
+
+    #[test]
+    fn a_daily_cap_is_about_the_fleet_or_the_one_pane() {
+        let s = settings(0, 3, 2);
+        let day = crate::backend::storage::supervisor_log::JudgeDay { agent: 2, fleet: 3 };
+        assert_eq!(daily_scope(&daily_refusal(JudgeTake::FleetCapped(day), &s).unwrap(), "p1"), Some("fleet".to_string()));
+        assert_eq!(daily_scope(&daily_refusal(JudgeTake::AgentCapped(day), &s).unwrap(), "p1"), Some("p1".to_string()));
+        assert_eq!(daily_scope("Fleet budget reached: 2 judge calls", "p1"), None);
     }
 
     #[test]

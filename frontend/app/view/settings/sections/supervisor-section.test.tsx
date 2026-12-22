@@ -94,7 +94,7 @@ describe("the Supervisor section", () => {
         withSettings({ "supervisor:drive:minutes": 45 });
         const { container } = render(() => <SupervisorSection />);
         const inputs = [...container.querySelectorAll<HTMLInputElement>(".setting-row input.setting-number:not(.setting-number--wide)")];
-        expect(inputs.map((i) => Number(i.value))).toEqual([5, 0, 15, 45, 2, 10, 30, 60, 400, 60, 20, 60, 45]);
+        expect(inputs.map((i) => Number(i.value))).toEqual([5, 0, 15, 45, 2, 10, 30, 60, 2000, 200, 20, 60, 45]);
         expect(container.textContent).toContain("Stop a Drive run after this long. 0 means no cap. 0 to 1440. Default 120.");
         fireEvent.input(inputs[2], { target: { value: "8" } });
         fireEvent.blur(inputs[2]);
@@ -111,8 +111,8 @@ describe("the Supervisor section", () => {
             ["supervisor:quiet", 10, 0, 1440],
             ["supervisor:cooldown", 30, 0, 600],
             ["supervisor:hourly", 60, 0, 1000],
-            ["supervisor:daily", 400, 0, 100000],
-            ["supervisor:daily:agent", 60, 0, 100000],
+            ["supervisor:daily", 2000, 0, 100000],
+            ["supervisor:daily:agent", 200, 0, 100000],
             ["supervisor:stuck:minutes", 20, 0, 1440],
             ["supervisor:stuck:toolminutes", 60, 1, 1440],
             ["supervisor:stuck:overlong", 45, 1, 1440],

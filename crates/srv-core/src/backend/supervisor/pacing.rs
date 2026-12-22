@@ -128,6 +128,34 @@ pub fn pause_group(action: &Action, verdict: Option<Verdict>, undeliverable: boo
     }
 }
 
+/// Keeps the ask a pane has alerted the person to, and says whether `action` is that same ask again: then the pane is
+/// updated and nobody is alerted a second time. The person writing to the agent starts afresh (`reset_run`).
+pub fn repeats_ask(state: &mut SupervisorState, action: &Action, verdict: Option<Verdict>) -> bool {
+    match (action, verdict) {
+        (Action::Pause(why), Some(Verdict::NeedsUser | Verdict::Blocked)) => {
+            let repeat = same_ask(&state.asked, why);
+            state.asked = why.clone();
+            repeat
+        }
+        (Action::Done(_), _) => {
+            state.asked.clear();
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Whether two of the judge's sentences are about the same ask: it words one ask differently each time, so half of the
+/// shorter one's longer words are enough.
+fn same_ask(before: &str, now: &str) -> bool {
+    let words = |text: &str| {
+        text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 3).map(str::to_string).collect::<std::collections::HashSet<_>>()
+    };
+    let (a, b) = (words(before), words(now));
+    let fewer = a.len().min(b.len());
+    fewer > 0 && a.intersection(&b).count() * 2 >= fewer
+}
+
 /// Why a continuation went nowhere: the pane's agent had stopped, so there was nothing to send it to.
 const NO_CONTROLLER: &str = "its agent had stopped (its pane has no controller), so there was nothing to continue.";
 
@@ -270,6 +298,21 @@ mod tests {
         let mut bg = waiting("Waiting for its background work to finish.", SupervisorStatus::Waiting);
         assert!(!drop_restarted_wait(&mut bg));
         assert_eq!(bg.status, SupervisorStatus::Waiting);
+    }
+
+    #[test]
+    fn the_same_ask_alerts_once_until_the_person_answers_or_it_is_done() {
+        let mut state = SupervisorState::default();
+        let ask = |text: &str| Action::Pause(text.to_string());
+        let needs = Some(Verdict::NeedsUser);
+        assert!(!repeats_ask(&mut state, &ask("The agent asks which database to migrate first."), needs));
+        assert!(repeats_ask(&mut state, &ask("It is asking which database should be migrated first."), needs));
+        assert!(!repeats_ask(&mut state, &ask("The agent needs a signing certificate to continue."), needs), "another ask");
+        assert!(!repeats_ask(&mut state, &Action::Done("merged".into()), Some(Verdict::Done)));
+        assert!(!repeats_ask(&mut state, &ask("The agent needs a signing certificate to continue."), needs), "after done");
+        state.reset_run();
+        assert!(!repeats_ask(&mut state, &ask("The agent needs a signing certificate to continue."), needs), "after the person");
+        assert!(!repeats_ask(&mut state, &ask("5 continuations in a row; over to you."), Some(Verdict::Continue)), "a limit is no ask");
     }
 
     #[test]

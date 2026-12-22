@@ -1223,12 +1223,12 @@
     // The most judge calls the Supervisor makes across all agents in a day (UTC). At the cap
     // nothing is judged until the next day. 0 is no cap. See
     // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.
-    // "supervisor:daily": 400,
+    // "supervisor:daily": 2000,
 
     // The most judge calls the Supervisor makes about one agent in a day (UTC). At the cap that
     // agent is not judged until the next day. 0 is no cap. See
     // docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.
-    // "supervisor:daily:agent": 60,
+    // "supervisor:daily:agent": 200,
 
     // Who runs the Supervisor's judge, for agents of every harness. auto: a signed-in Claude
     // account's small model, else the route model named in supervisor:judge:route and

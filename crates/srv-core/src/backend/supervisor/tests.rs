@@ -989,7 +989,7 @@ fn the_new_settings_are_watched_and_have_the_defaults_the_spec_gives() {
         assert!(settings::KEYS.contains(&key), "{key}");
     }
     let defaults = SupervisorSettings::default();
-    assert_eq!((defaults.daily, defaults.daily_agent, defaults.hourly), (400, 60, 60));
+    assert_eq!((defaults.daily, defaults.daily_agent, defaults.hourly), (2000, 200, 60));
 }
 
 fn by(rank: control::Rank, name: &str) -> control::SetBy {

@@ -1599,7 +1599,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 100000,
-          "default": 400,
+          "default": 2000,
           "description": "The most judge calls the Supervisor makes across all agents in a day (UTC). At the cap nothing is judged until the next day. 0 is no cap. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.",
           "x-section": "Swarm supervisor"
         },
@@ -1607,7 +1607,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 100000,
-          "default": 60,
+          "default": 200,
           "description": "The most judge calls the Supervisor makes about one agent in a day (UTC). At the cap that agent is not judged until the next day. 0 is no cap. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.",
           "x-section": "Swarm supervisor"
         },

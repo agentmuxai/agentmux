@@ -229,6 +229,10 @@ pub struct SupervisorState {
     #[serde(default, skip_serializing_if = "is_zero")]
     #[ts(optional, as = "Option<u64>", type = "number")]
     pub look_at_ms: u64,
+    /// The ask the person was last alerted to and has not answered; the same ask again raises no new alert.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[ts(skip)]
+    pub asked: String,
     // Nobody set the mode: the agent is a worker holding a Kanban task, which `supervisor:autoworkers` puts in Steady.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
@@ -266,6 +270,7 @@ impl SupervisorState {
         self.no_progress = 0;
         self.backoff = 0;
         self.last_reply.clear();
+        self.asked.clear();
     }
 
     pub fn record(&mut self, decision: SupervisorDecision) {
