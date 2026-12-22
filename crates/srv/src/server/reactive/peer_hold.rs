@@ -64,6 +64,13 @@ async fn relay_has_it(state: &AppState, source: Option<&str>, name: &str) -> boo
     absent_route_for(&answer) == AbsentRoute::Relay
 }
 
+/// Whether the hold for a peer that is down is tried at all. Not for a copy that went to a peer which answered its polls but not the
+/// message ([`hold_for_silent_peer`] had its turn): a poll that has gone stale since is no proof that nothing reached it, so the down
+/// branch must not tell its sender "not sent", or send a second relay copy.
+pub(super) fn down_hold_may_follow(candidate_seen: bool, silent_peer: bool) -> bool {
+    !candidate_seen && !silent_peer
+}
+
 /// Hold `req` for an agent of a LAN peer that is down. `None` leaves it to the relay and the other
 /// holds: the hold does not apply to this sender, the agent is not a known peer's, its machine is
 /// answering, it is defined here, or the relay has it.
