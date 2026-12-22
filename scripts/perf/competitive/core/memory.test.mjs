@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { fakeDriver, MB } from "./fakes.mjs";
-import { sampleFor, sampleOnce } from "./memory.mjs";
+import { sampleFor, sampleOnce, settleSteady, treeSummary } from "./memory.mjs";
 import { baselineOf } from "./tree.mjs";
 
 const rule = { roots: [100] };
@@ -19,7 +19,7 @@ describe("sampleOnce", () => {
     it("sums the metric over the tree and counts its members", async () => {
         const driver = fakeDriver();
         const { baseline, launchedAt } = await started(driver);
-        expect(await sampleOnce(driver, rule, launchedAt, baseline)).toEqual({ bytes: 150 * MB, count: 2, partial: false });
+        expect(await sampleOnce(driver, rule, launchedAt, baseline)).toMatchObject({ bytes: 150 * MB, count: 2, partial: false });
     });
     it("has no number when the tree is gone, and passes on a partial read", async () => {
         const driver = fakeDriver();
@@ -27,7 +27,7 @@ describe("sampleOnce", () => {
         driver.memory = async () => ({ bytes: 10, partial: true });
         expect((await sampleOnce(driver, rule, launchedAt, baseline)).partial).toBe(true);
         await driver.terminate([100, 101]);
-        expect(await sampleOnce(driver, rule, launchedAt, baseline)).toEqual({ bytes: null, count: 0, partial: false });
+        expect(await sampleOnce(driver, rule, launchedAt, baseline)).toMatchObject({ bytes: null, count: 0, partial: false });
     });
 });
 
@@ -39,11 +39,22 @@ describe("sampleOnce with a driver that reads the memory with the process list",
         let second = 0;
         driver.memory = async (pids) => (second++, { bytes: 7, partial: false });
         driver.processSnapshot = async () => (await list()).map((p) => ({ ...p, privateBytes: p.pid === 100 ? 10 : 5 }));
-        expect(await sampleOnce(driver, rule, launchedAt, baseline)).toEqual({ bytes: 15, count: 2, partial: false });
+        expect(await sampleOnce(driver, rule, launchedAt, baseline)).toMatchObject({ bytes: 15, count: 2, partial: false });
         expect(second).toBe(0);
         driver.processSnapshot = async () => (await list()).map((p) => ({ ...p, privateBytes: p.pid === 100 ? 10 : null }));
-        expect(await sampleOnce(driver, rule, launchedAt, baseline)).toEqual({ bytes: 7, count: 2, partial: false });
+        expect(await sampleOnce(driver, rule, launchedAt, baseline)).toMatchObject({ bytes: 7, count: 2, partial: false });
         expect(second).toBe(1);
+    });
+    it("sums the working set beside the metric when every member says it, and keeps each sample's", async () => {
+        const driver = fakeDriver();
+        const { baseline, launchedAt } = await started(driver);
+        const list = driver.processSnapshot;
+        driver.processSnapshot = async () => (await list()).map((p) => ({ ...p, privateBytes: 50, workingSetBytes: p.pid === 100 ? 7 : 3 }));
+        expect(await sampleOnce(driver, rule, launchedAt, baseline)).toMatchObject({ bytes: 100, workingSet: 10 });
+        const r = await sampleFor(driver, { rule, launchedAt, baseline, seconds: 3, intervalMs: 1000 });
+        expect(r.workingSet).toEqual(r.samples.map(() => 10));
+        driver.processSnapshot = async () => (await list()).map((p) => ({ ...p, privateBytes: 50, workingSetBytes: p.pid === 100 ? 7 : null }));
+        expect((await sampleFor(driver, { rule, launchedAt, baseline, seconds: 3, intervalMs: 1000 })).workingSet).toEqual([]);
     });
 });
 
@@ -91,5 +102,44 @@ describe("sampleFor", () => {
         const r = await sampleFor(driver, { rule, launchedAt, baseline, seconds: 5, intervalMs: 1000, minSamples: 1000 });
         expect(driver.now() - t0).toBeLessThanOrEqual(16000);
         expect(r.samples.length).toBeLessThan(1000);
+    });
+});
+
+describe("treeSummary", () => {
+    it("counts the members' names, the most numerous first, as one line a person can check the tree rule against", () => {
+        expect(treeSummary(["Hermes.exe", "python.exe", "Hermes.exe", "Hermes.exe", "gpu.exe"])).toBe("Hermes.exe x3, gpu.exe, python.exe");
+        expect(treeSummary([])).toBe("");
+    });
+});
+
+describe("settleSteady", () => {
+    /** A driver whose memory is `curve(seconds since the start)` bytes. */
+    async function withCurve(curve) {
+        const driver = fakeDriver();
+        const { baseline, launchedAt } = await started(driver);
+        const t0 = driver.now();
+        driver.memory = async () => ({ bytes: curve((driver.now() - t0) / 1000), partial: false });
+        return { driver, baseline, launchedAt };
+    }
+    const options = (x) => ({ rule, ...x, minSeconds: 60, maxSeconds: 240, intervalMs: 2000 });
+    it("waits the least time when the memory is already steady", async () => {
+        const w = await withCurve(() => 200 * MB);
+        const r = await settleSteady(w.driver, options(w));
+        expect(r.steady).toBe(true);
+        expect(r.seconds).toBeGreaterThanOrEqual(60);
+        expect(r.seconds).toBeLessThan(70);
+    });
+    it("goes on past the least time while the memory is still falling, and stops when it flattens", async () => {
+        const w = await withCurve((t) => (t < 100 ? 400 - t : 300) * MB);
+        const r = await settleSteady(w.driver, options(w));
+        expect(r.steady).toBe(true);
+        expect(r.seconds).toBeGreaterThanOrEqual(100);
+        expect(r.bytes).toBe(300 * MB);
+    });
+    it("gives up at the most time and says it was not steady", async () => {
+        const w = await withCurve((t) => (600 - t) * MB);
+        const r = await settleSteady(w.driver, options(w));
+        expect(r.steady).toBe(false);
+        expect(r.seconds).toBeGreaterThanOrEqual(240);
     });
 });

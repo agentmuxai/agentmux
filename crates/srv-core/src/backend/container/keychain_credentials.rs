@@ -124,6 +124,9 @@ struct Meta {
 
 /// How often a running container's copy of the login is looked at for a refresh.
 const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
+/// How long a refresh that could not be settled (the provider could not say whose it is) waits before the next try,
+/// whether or not the copy changes again.
+const RETRY_UNSETTLED: std::time::Duration = std::time::Duration::from_secs(300);
 
 fn modified(file: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(file).and_then(|m| m.modified()).ok()
@@ -269,6 +272,7 @@ fn stage(dir: &Path, file: &Path, config_dir: &str, raw: &str) -> Result<(), Str
 /// before: what an earlier account's login refreshed goes back to its own entry, and its staged login is deleted
 /// unless a refresh is still pending (then it stays, unmounted). Each account is synced on its own, so this does
 /// not recurse.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn prepare(
     keychain: &dyn Keychain,
     root: &Path,
@@ -277,16 +281,32 @@ pub(crate) fn prepare(
     container_account: Option<&str>,
     moved: &mut dyn FnMut(Moved),
 ) -> Result<PathBuf, String> {
+    prepare_with(keychain, root, container_name, config_dir, container_account, (container_account, None), moved)
+}
+
+/// [`prepare`] with `proof` (see [`sync_account_with`]) and `file_id`, the id the container's `.claude.json` names, as it
+/// is: what was settled for the account the agent is bound to now says nothing about an account it was bound to
+/// before, whose staged login is looked at with the file's id only, and only when that is the earlier account's own.
+fn prepare_with(
+    keychain: &dyn Keychain,
+    root: &Path,
+    container_name: &str,
+    config_dir: &str,
+    container_account: Option<&str>,
+    (file_id, proof): (Option<&str>, Option<&str>),
+    moved: &mut dyn FnMut(Moved),
+) -> Result<PathBuf, String> {
     for earlier in staged_config_dirs(root, container_name)
         .into_iter()
         .filter(|earlier| earlier != config_dir)
     {
+        let earlier_account = file_id.filter(|id| *id == host_account(&earlier).0);
         let _ = sync_account(
             keychain,
             root,
             container_name,
             &earlier,
-            container_account,
+            earlier_account,
             &mut *moved,
         );
         if refresh_pending(keychain, root, container_name, &earlier) {
@@ -295,12 +315,13 @@ pub(crate) fn prepare(
             remove_staging(root, container_name, &earlier);
         }
     }
-    sync_account(
+    sync_account_with(
         keychain,
         root,
         container_name,
         config_dir,
         container_account,
+        proof,
         moved,
     )
 }
@@ -320,6 +341,22 @@ fn sync_account(
     container_name: &str,
     config_dir: &str,
     container_account: Option<&str>,
+    moved: &mut dyn FnMut(Moved),
+) -> Result<PathBuf, String> {
+    sync_account_with(keychain, root, container_name, config_dir, container_account, None, moved)
+}
+
+/// [`sync_account`] where `container_account` may have been established by the provider for one login rather than read
+/// from the container's file: `proof` is then the digest of the refresh token of the login that was looked at. The
+/// container can change its copy while the provider is asked, so the account is used only for a copy that is still that
+/// login; for any other it is dropped, and the container's login is kept.
+fn sync_account_with(
+    keychain: &dyn Keychain,
+    root: &Path,
+    container_name: &str,
+    config_dir: &str,
+    container_account: Option<&str>,
+    proof: Option<&str>,
     moved: &mut dyn FnMut(Moved),
 ) -> Result<PathBuf, String> {
     // One sync of an account at a time: what is read, compared and written (the account's login, this copy and the
@@ -396,7 +433,8 @@ fn sync_account(
                 });
             } else {
                 let copy = Copy { keychain, root, container_name, config_dir, dir: &dir, file: &file, service: &service, label: &label };
-                write_back(&copy, (&host_uuid, container_account), (&kc, &staged), moved);
+                let account = container_account.filter(|_| proof.is_none_or(|digest| digest == refresh_digest(&staged)));
+                write_back(&copy, (&host_uuid, account), (&kc, &staged), moved);
             }
             Ok(dir)
         }
@@ -806,6 +844,7 @@ impl ContainerManager {
 
     async fn watch_loop(&self, container_name: &str) {
         let mut seen = std::collections::HashMap::new();
+        let mut retry_at: std::collections::HashMap<String, std::time::Instant> = std::collections::HashMap::new();
         // What the start just synced is the baseline: a refresh in the first moments is a change from it.
         if let Ok(root) = agentmux_common::data_paths::agentmux_root() {
             for config_dir in staged_config_dirs(&root, container_name) {
@@ -822,12 +861,21 @@ impl ContainerManager {
             }
             for config_dir in dirs {
                 let file = staging_dir(&root, container_name, &config_dir).join(CLAUDE_CREDENTIALS_FILE);
-                if !changed_since_last_look(&mut seen, &config_dir, modified(&file)) {
+                let changed = changed_since_last_look(&mut seen, &config_dir, modified(&file));
+                let due = retry_at.get(&config_dir).is_some_and(|at| *at <= std::time::Instant::now());
+                if !changed && !due {
                     continue;
                 }
+                retry_at.remove(&config_dir);
                 let _ = self.sync_login(container_name, &config_dir, false).await;
                 // What the sync itself wrote is not a change to sync again.
-                seen.insert(config_dir, modified(&file));
+                seen.insert(config_dir.clone(), modified(&file));
+                // A refresh the account still lacks was left where it is (the provider could not say whose it is, or the
+                // Keychain could not be read): the copy does not change again, so it is looked at again in a while.
+                let (check_root, name, dir) = (root.clone(), container_name.to_string(), config_dir.clone());
+                if tokio::task::spawn_blocking(move || refresh_pending(&*store_for(&dir), &check_root, &name, &dir)).await.unwrap_or(false) {
+                    retry_at.insert(config_dir, std::time::Instant::now() + RETRY_UNSETTLED);
+                }
             }
         }
     }
@@ -887,14 +935,31 @@ impl ContainerManager {
         account_in_archive(&tar_bytes)
     }
 
+    /// The account the container's login is taken to be signed in as (`login_owner::settled_account`): the id in the
+    /// container's `.claude.json` when it is the host's, and otherwise nobody. The provider is not asked who owns the
+    /// copy (that would use the subscription token to call its API), so nothing is decided and the container's login
+    /// is kept.
+    fn settled_container_account(config_dir: &str, file_id: Option<&str>) -> Option<String> {
+        let host = host_account(config_dir).0;
+        super::login_owner::settled_account(file_id, &host, None)
+    }
+
     async fn sync_login(&self, container_name: &str, config_dir: &str, rebind_cleanup: bool) -> Result<PathBuf, String> {
         let root = agentmux_common::data_paths::agentmux_root().map_err(|e| format!("AgentMux's data folder isn't available: {e}"))?;
-        let account = self.container_account(container_name).await;
+        let file_id = self.container_account(container_name).await;
+        let account = Self::settled_container_account(config_dir, file_id.as_deref());
+        // No answer from the provider about the copy, so no proof to hold the sync to.
+        let proof: Option<String> = None;
         let (name, dir) = (container_name.to_string(), config_dir.to_string());
         let (result, rows) = tokio::task::spawn_blocking(move || {
             let mut rows = Vec::new();
-            let sync = if rebind_cleanup { prepare } else { sync_account };
-            let result = sync(&*store_for(&dir), &root, &name, &dir, account.as_deref(), &mut |m| rows.push(m));
+            let keychain = store_for(&dir);
+            let mut note = |m| rows.push(m);
+            let result = if rebind_cleanup {
+                prepare_with(&*keychain, &root, &name, &dir, account.as_deref(), (file_id.as_deref(), proof.as_deref()), &mut note)
+            } else {
+                sync_account_with(&*keychain, &root, &name, &dir, account.as_deref(), proof.as_deref(), &mut note)
+            };
             (result, rows)
         })
         .await

@@ -29,6 +29,11 @@ vi.mock("@/app/element/local-media", async () => {
             if (h.refuse) throw new actual.MediaFetchError(403, "Forbidden", h.refuse);
             throw new actual.MediaTooLargeError(300_000_000);
         },
+        fetchMediaBlobResult: async (path: string, opts: { blockId?: string }) => {
+            h.reads.push({ what: "blob", path, blockId: opts?.blockId });
+            if (h.refuse) throw new actual.MediaFetchError(403, "Forbidden", h.refuse);
+            throw new actual.MediaTooLargeError(300_000_000);
+        },
         fetchMediaRange: async (path: string, _s: number, _e: number, opts: { blockId?: string }) => {
             h.reads.push({ what: "range", path, blockId: opts?.blockId });
             return { blob: null, total: 300_000_000 };

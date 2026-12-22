@@ -7,7 +7,7 @@
 //! `not_in_family()` for any other name, so no tool list is written twice.
 
 use super::*;
-use args::{arg_str, str_arg};
+use args::{arg_str, pretty_json, require_shell_env, require_srv_env, required_str, str_arg};
 use srv_calls::Named;
 
 mod accounts;
@@ -29,10 +29,12 @@ mod browser_sessions;
 mod browser_canvas;
 mod browser_scroll;
 mod browser_zoom;
+mod assistants_tool;
 mod chat_tool;
 mod cron;
 mod desktop;
 mod drone_tool;
+mod factory_tool;
 mod family;
 mod fleet;
 mod global_memory;
@@ -44,7 +46,10 @@ mod loops;
 mod memory;
 mod memory_tool;
 mod message_tool;
+mod move_in_tool;
 mod notify_tool;
+mod supervisor_tool;
+mod clone_behind;
 mod open_prs;
 mod overlap;
 mod pane_tool;
@@ -69,6 +74,7 @@ mod widget_tool;
 mod widgets;
 mod work;
 mod zoom_tool;
+mod debug_tool;
 
 #[cfg(test)]
 mod test_stub;
@@ -148,6 +154,7 @@ const REPLACED: &[(&str, &str)] = &[
     ("BrowserRequestValue", "Browser with action \"request_value\""),
     ("BrowserCapture", "Browser with action \"capture\""),
     ("BrowserSignin", "Browser with action \"signin\""),
+    ("BrowserPasskey", "Browser with action \"passkey\""),
     ("BrowserGeneratePassword", "Browser with action \"generate_password\""),
     ("BrowserSelect", "Browser with action \"select\""),
     ("BrowserCheck", "Browser with action \"check\""),
@@ -275,6 +282,7 @@ const REPLACED: &[(&str, &str)] = &[
     ("IdentitySwitch", "Identity with action \"switch\""),
     ("IdentityCheckLimits", "Identity with action \"check_limits\""),
     ("IdentitySignin", "Identity with action \"signin\""),
+    ("IdentityInstallCard", "Identity with action \"install_card\""),
     ("DiscoverAgents", "Agents with action \"list\""),
     ("FleetList", "Agents with action \"list\""),
     ("ListConversations", "Agents with action \"conversations\""),
@@ -291,7 +299,13 @@ const REPLACED: &[(&str, &str)] = &[
 ];
 
 /// Try each family in turn; the first that owns `name` answers.
-pub(crate) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+/// Terminal goes first because it alone needs the calling client's name:
+/// its waits must fit inside that client's own tool-call limit.
+pub(crate) async fn call(name: &str, arguments: &Value, client_name: &str, cx: &ToolCtx<'_>) -> Result<String> {
+    match terminal::call(name, arguments, client_name, cx).await {
+        Err(e) if e.is::<NotInFamily>() => {}
+        answered => return answered,
+    }
     macro_rules! route {
         ($($family:ident),*) => {$(
             match $family::call(name, arguments, cx).await {
@@ -301,7 +315,6 @@ pub(crate) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         )*};
     }
     route!(
-        terminal,
         pane_tool,
         stop_tool,
         agents_tool,
@@ -320,10 +333,15 @@ pub(crate) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         desktop,
         sensitive_tool,
         drone_tool,
+        factory_tool,
         chat_tool,
+        assistants_tool,
         google_tool,
         zoom_tool,
-        notify_tool
+        debug_tool,
+        notify_tool,
+        move_in_tool,
+        supervisor_tool
     );
     if let Some((_, instead)) = REPLACED.iter().find(|(old, _)| *old == name) {
         anyhow::bail!("{name} was replaced: use {instead}");
@@ -340,14 +358,18 @@ mod tests {
         ("agents_tool", include_str!("agents_tool.rs")),
         ("app_tool", include_str!("app_tool.rs")),
         ("browser_tool", include_str!("browser_tool.rs")),
+        ("assistants_tool", include_str!("assistants_tool.rs")),
         ("chat_tool", include_str!("chat_tool.rs")),
         ("desktop", include_str!("desktop.rs")),
         ("drone_tool", include_str!("drone_tool.rs")),
+        ("factory_tool", include_str!("factory_tool.rs")),
         ("google_tool", include_str!("google_tool.rs")),
         ("identity_tool", include_str!("identity_tool.rs")),
         ("memory_tool", include_str!("memory_tool.rs")),
         ("message_tool", include_str!("message_tool.rs")),
+        ("move_in_tool", include_str!("move_in_tool.rs")),
         ("notify_tool", include_str!("notify_tool.rs")),
+        ("supervisor_tool", include_str!("supervisor_tool.rs")),
         ("pane_tool", include_str!("pane_tool.rs")),
         ("presence_tool", include_str!("presence_tool.rs")),
         ("schedule_tool", include_str!("schedule_tool.rs")),
@@ -360,6 +382,7 @@ mod tests {
         ("vault_tool", include_str!("vault_tool.rs")),
         ("widget_tool", include_str!("widget_tool.rs")),
         ("zoom_tool", include_str!("zoom_tool.rs")),
+        ("debug_tool", include_str!("debug_tool.rs")),
     ];
 
     /// Families a family tool calls into, never routed to: their names are
@@ -445,7 +468,7 @@ mod tests {
         let loops = super::LoopRegistry::default();
         let counter = std::sync::atomic::AtomicU64::new(0);
         let cx = super::ToolCtx { local_url: "", auth_key: "", block_id: "", client: &client, loops: &loops, loop_counter: &counter };
-        let err = super::call("PtyShellInput", &serde_json::json!({}), &cx).await.unwrap_err();
+        let err = super::call("PtyShellInput", &serde_json::json!({}), "", &cx).await.unwrap_err();
         assert!(err.to_string().starts_with("PtyShellInput was replaced: use Terminal"), "{err}");
     }
 
@@ -462,7 +485,7 @@ mod tests {
             loops: &loops,
             loop_counter: &counter,
         };
-        let err = super::call("NoSuchTool", &serde_json::json!({}), &cx)
+        let err = super::call("NoSuchTool", &serde_json::json!({}), "", &cx)
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), "unknown tool: NoSuchTool");

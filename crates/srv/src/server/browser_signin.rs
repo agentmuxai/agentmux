@@ -61,6 +61,9 @@ pub(crate) struct SigninRequest {
     /// Why the agent signs in: one line of 8 to 300 characters, required.
     #[serde(default)]
     reason: Option<String>,
+    /// What to type: the login's `password` (the default), or its one-time code, `totp`.
+    #[serde(default)]
+    part: Option<String>,
 }
 
 /// The key "Always for <agent> on this site" is kept under, in the grants table
@@ -86,7 +89,7 @@ pub(crate) fn choose(found: Vec<(String, String, String)>, entry: Option<&str>) 
         });
     }
     match found.len() {
-        0 => Err("no saved sign-in in this tab's profile fits a sign-in form on this page now; the person can save one when they sign in".to_string()),
+        0 => Err("no saved sign-in in this tab's profile fits a sign-in form on this page now; the person can save one when they sign in. A login saved for another origin of the same site is used here only once the person accepts this origin for it: propose it with Vault update (field also_sites, an exact https origin)".to_string()),
         1 => Ok(found.into_iter().next().unwrap_or_default()),
         _ => {
             let listed: Vec<String> = found.iter().map(|(e, o, u)| format!("{e} ({} on {o})", signins::mask(u))).collect();
@@ -95,7 +98,7 @@ pub(crate) fn choose(found: Vec<(String, String, String)>, entry: Option<&str>) 
     }
 }
 
-fn noted(state: &AppState, block_id: &str, agent: &str, how: How) {
+pub(crate) fn noted(state: &AppState, block_id: &str, agent: &str, how: How) {
     note(block_id, agent, Kind::Fill).detail("a saved sign-in from the Vault").how(how).record(state);
 }
 
@@ -247,6 +250,11 @@ async fn chosen(state: &AppState, block_id: &str, agent: &str, profile: &str, en
             // A login the agent may use for this page, which the person hasn't shared with it: say how to ask (A8).
             let e = match (&own, entry) {
                 (Some(uid), Some(want)) if signins::unshared_for(&state.identity_store, want, &origins, agent, uid) => NOT_SHARED.to_string(),
+                // Otherwise say which part failed: the page's form, the site, or the tab's profile.
+                (_, Some(want)) => {
+                    let agent_uid = state.reactive_handler.get_agent(agent).and_then(|a| a.uid);
+                    signins::why_not_offered(&state.identity_store, want, profile, &origins, agent, own.as_deref(), agent_uid.as_deref()).unwrap_or(e)
+                }
                 _ => e,
             };
             noted(state, block_id, agent, How::Refused(e.clone()));
@@ -256,12 +264,13 @@ async fn chosen(state: &AppState, block_id: &str, agent: &str, profile: &str, en
 }
 
 /// The person's yes: under an "Always" the notice shows and nobody pressed
-/// Stop; otherwise they answered the Vault's prompt, in `agent_pane`. True when
-/// nobody answered it and it went ahead.
+/// Stop; otherwise the sign-in goes to [`ask`], which lets a plain use go ahead on the agent's reason and asks for the
+/// rest. True when nobody answered and it went ahead.
 async fn approve(state: &AppState, block_id: &str, agent: &str, agent_pane: String, c: &Chosen, incognito: bool, reason: &str) -> Result<bool, Refusal> {
     let key = if c.shared { shared_grant_key(&c.grant_agent, &c.profile, &c.origin, &c.saved) } else { grant_key(&c.grant_agent, &c.profile, &c.origin) };
     let (store, e, k) = (state.identity_store.clone(), c.entry.clone(), key.clone());
-    let granted = !incognito && !c.grant_agent.is_empty() && tokio::task::spawn_blocking(move || store.vault_grant_check(&e, &k).unwrap_or(false)).await.unwrap_or(false);
+    let own = !incognito && !c.grant_agent.is_empty();
+    let granted = own && tokio::task::spawn_blocking(move || store.vault_grant_check(&e, &k).unwrap_or(false)).await.unwrap_or(false);
     if !granted {
         return ask(state, block_id, agent, agent_pane, c, incognito, key, reason).await;
     }
@@ -297,7 +306,7 @@ fn use_request(agent: &str, agent_pane: String, c: &Chosen, incognito: bool, age
         offer_always: !incognito && !c.grant_agent.is_empty(),
         agent_grant: !incognito && !c.grant_agent.is_empty(),
         reason: if incognito {
-            "this is an Incognito tab, which keeps no sign-ins: Personal's is used, and asked for each time".to_string()
+            "this is an Incognito tab, which keeps no sign-ins: Personal's is used, offered no Always, and the use is recorded".to_string()
         } else if c.shared {
             format!("the person shared this login with {agent}; it hasn't signed in with it on this site before")
         } else {
@@ -315,7 +324,11 @@ fn use_request(agent: &str, agent_pane: String, c: &Chosen, incognito: bool, age
 /// when nobody answered and it went ahead.
 async fn ask(state: &AppState, block_id: &str, agent: &str, agent_pane: String, c: &Chosen, incognito: bool, key: String, reason: &str) -> Result<bool, Refusal> {
     let headline = format!("{agent} wants to sign in to {}", c.origin);
-    let (ended, _) = super::vault_ask::ask(state, block_id, use_request(agent, agent_pane, c, incognito, reason), ANSWER_WAIT, &headline).await;
+    let mut request = use_request(agent, agent_pane, c, incognito, reason);
+    if request.offer_always {
+        request.standing.push(super::vault_ask::grant(&c.entry, &c.label, &key, c.created, c.updated));
+    }
+    let (ended, _) = super::vault_ask::ask(state, block_id, request, ANSWER_WAIT, &headline).await;
     match ended {
         Ended::Once => Ok(false),
         Ended::WentAhead => Ok(true),
@@ -356,6 +369,24 @@ pub(crate) async fn handle_signin(
         noted(&state, &block_id, &agent, How::Refused(NO_PERSONAL.to_string()));
         return err_response(StatusCode::FORBIDDEN, NO_PERSONAL.to_string());
     }
+    match req.part.as_deref().map(|p| p.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("") | Some("password") => {}
+        Some("totp") => {
+            let ask = super::browser_signin_code::Ask {
+                block_id: &block_id,
+                agent: &agent,
+                agent_id: &req.auth.agent_id,
+                pane: req.pane.as_deref(),
+                agent_pane,
+                profile: &profile,
+                incognito,
+                entry: req.entry.as_deref(),
+                reason: &reason,
+            };
+            return super::browser_signin_code::handle(&state, ask).await;
+        }
+        Some(other) => return err_response(StatusCode::BAD_REQUEST, format!("part is password (the default) or totp, not {other:?}")),
+    }
     let c = match chosen(&state, &block_id, &agent, &profile, req.entry.as_deref()).await {
         Ok(c) => c,
         Err(response) => return response,
@@ -364,11 +395,13 @@ pub(crate) async fn handle_signin(
     let went_ahead = match approve(&state, &block_id, &agent, agent_pane, &c, incognito, &reason).await {
         Ok(w) => w,
         Err(r) => {
-            crate::backend::vault::record_line(
-                &state.identity_store,
-                crate::backend::vault::Line { entry_id: &c.entry, label: &c.label, actor: &agent, action: signins::SIGNED_IN, target: &c.origin, outcome: r.outcome, reason: &reason },
-            );
-            super::vault_handlers::publish(&state);
+            if r.outcome != Ended::NeedsReason.outcome() || crate::backend::vault::pace::pace().may_note_refusal(&agent, agentmux_common::time::now_ms()) {
+                crate::backend::vault::record_line(
+                    &state.identity_store,
+                    crate::backend::vault::Line { entry_id: &c.entry, label: &c.label, actor: &agent, action: signins::SIGNED_IN, target: &c.origin, outcome: r.outcome, reason: &reason },
+                );
+                super::vault_handlers::publish(&state);
+            }
             noted(&state, &block_id, &agent, r.how);
             return err_response(r.code, r.why);
         }
@@ -378,16 +411,25 @@ pub(crate) async fn handle_signin(
         return err_response(code, e);
     }
 
-    match super::browser_signin_fill::fill_as(&state, &block_id, &c.entry, &profile, &agent, Some((c.created, c.origin.clone(), c.updated)), &reason, false).await {
-        Ok((site, username_filled)) => {
+    let filled = super::browser_signin_fill::fill_detail(&state, &block_id, &c.entry, &profile, &agent, Some((c.created, c.origin.clone(), c.updated)), &reason, false).await;
+    match filled {
+        Ok((site, username_filled, page_accounts, account_warning)) => {
             noted(&state, &block_id, &agent, How::Allowed);
+            let identity = block.meta.get(super::browser_identity::IDENTITY_META_KEY).and_then(Value::as_str).filter(|_| incognito);
+            super::browser_signed_in::record(&block_id, &super::browser_signed_in::jar_of(&profile, identity), &site);
             let mut out = json!({ "filled": true, "entry": c.entry, "site": site, "username_filled": username_filled, "password": "[secret: hidden]" });
+            if !page_accounts.is_empty() {
+                out["page_accounts"] = json!(page_accounts);
+            }
+            if let Some(warning) = account_warning {
+                out["account_warning"] = json!(warning);
+            }
             if went_ahead {
                 out["approval"] = json!(uses::WENT_AHEAD);
             }
             (StatusCode::OK, Json(json!({ "ok": true, "data": out }))).into_response()
         }
-        Err(e) => {
+        Err((e, _)) => {
             noted(&state, &block_id, &agent, How::Refused(e.clone()));
             err_response(StatusCode::BAD_GATEWAY, e)
         }

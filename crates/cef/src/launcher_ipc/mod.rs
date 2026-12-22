@@ -126,248 +126,12 @@ pub async fn connect_to_launcher(
         }
     };
     tracing::info!("[launcher-ipc] connected to {}", pipe_path);
-
-    let (read_half, write_half) = tokio::io::split(client);
-    let writer = Arc::new(Mutex::new(write_half));
-
-    // Send Register FIRST. Server's `enforce_register_first` requires
-    // it as the very first message on the wire, and a fatal-close
-    // on violation would permanently disable the mirror (no
-    // reconnect path in B.4). The drain task that processes
-    // outbound commands gets spawned + the global sender published
-    // only AFTER this succeeds. (reagent P1 + codex P2 PR #576
-    // round-1 — race where a `report_window_*` call between
-    // `COMMAND_TX.set` and the Register flush could land first on
-    // the wire.)
-    let register = Command::Register {
-        kind: ClientKind::Host,
-        pid: std::process::id(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
-    };
-    let mut buf = match serde_json::to_vec(&register) {
-        Ok(b) => b,
-        Err(e) => {
-            tracing::error!(
-                "[launcher-ipc] failed to serialize Register: {} — continuing without IPC",
-                e
-            );
-            return None;
-        }
-    };
-    buf.push(b'\n');
-    {
-        let mut w = writer.lock().await;
-        if let Err(e) = w.write_all(&buf).await {
-            tracing::error!(
-                "[launcher-ipc] failed to send Register: {} — continuing without IPC",
-                e
-            );
-            return None;
-        }
-        if let Err(e) = w.flush().await {
-            tracing::error!(
-                "[launcher-ipc] failed to flush Register: {} — continuing without IPC",
-                e
-            );
-            return None;
-        }
-    }
-
-    // Phase B.4 — Register confirmed on the wire; safe to expose the
-    // outbound command channel. Sync callers push Commands; a
-    // dedicated drain task writes them as newline-delimited JSON.
-    // Ordered (preserves report order from the UI thread). Bounded?
-    // No — UnboundedSender so `try_send` can stay non-blocking on
-    // the UI thread; the drain task is fast (single async write)
-    // and the volume is one event per window create/close, not
-    // high-frequency.
-    let (tx, mut rx) = mpsc::unbounded_channel::<Command>();
-    if COMMAND_TX.set(tx).is_err() {
-        tracing::warn!("[launcher-ipc] COMMAND_TX already set — connect_to_launcher called twice");
-    }
-    // SPEC_PILLAR1_STEP4 Phase 1 — request the launcher's live window
-    // snapshot on every connect (cold start AND a post-crash respawn look
-    // identical here; see the spec for why no separate "is this a restart"
-    // signal is needed). Phase 1 is observe-only: the reader task logs what
-    // this would drive but doesn't recreate anything yet.
-    request_snapshot();
-    // Workstream 0 Phase 1 — tell the launcher whether background-service
-    // mode is on, once per connect (see `report_background_service_enabled`).
-    report_background_service_enabled(state.host_state.lock().background_service_enabled);
-    let writer_for_drain = Arc::clone(&writer);
-    tokio::spawn(async move {
-        while let Some(cmd) = rx.recv().await {
-            let mut buf = match serde_json::to_vec(&cmd) {
-                Ok(b) => b,
-                Err(e) => {
-                    tracing::warn!("[launcher-ipc] failed to serialize {:?}: {}", cmd, e);
-                    continue;
-                }
-            };
-            buf.push(b'\n');
-            let mut w = writer_for_drain.lock().await;
-            if let Err(e) = w.write_all(&buf).await {
-                tracing::warn!(
-                    "[launcher-ipc] write failed for {:?}: {} — dropping further commands",
-                    cmd, e
-                );
-                return;
-            }
-            if let Err(e) = w.flush().await {
-                tracing::warn!("[launcher-ipc] flush failed: {}", e);
-                return;
-            }
-        }
-    });
-
-    // Spawn a read-loop task. Logs every event and feeds the host's
-    // shadow projections (`shadow_instance_registry` for now;
-    // `shadow_*` for other migrated maps in subsequent B.5 sub-PRs)
-    // from the launcher's authoritative event stream. Host has no
-    // local `WindowInstanceRegistry` post-B.5e — the shadow IS the
-    // read path.
-    //
-    // Phase CPD-5 — the reader now accepts `HostFrame` envelopes
-    // (CPD-1) so the launcher can push saga-issued `Command`s down
-    // alongside `Event`s. Each line is parsed as `HostFrame` first;
-    // on parse failure we fall back to raw `Event` JSON for
-    // backward-compatibility with launchers that haven't yet
-    // adopted the envelope shape (the legacy fanout path emits
-    // bare `Event` JSON; CPD-2's `HostPipe::send_event` wraps in
-    // `HostFrame::Event`).
-    //
-    // Saga-issued `Command`s are dispatched via the host-side
-    // idempotency LRU (`saga_dispatch::dispatch_host_command`):
-    // duplicate `(saga_id, kind)` pairs re-emit the same Report
-    // without re-running the action. The reply Commands are pushed
-    // through the existing `COMMAND_TX` channel, which the drain
-    // task spawned above already serializes to the writer.
-    let state_for_reader = std::sync::Arc::clone(&state);
-    let saga_lru = std::sync::Arc::new(parking_lot::Mutex::new(
-        crate::saga_dispatch::SagaIdempotencyLru::with_default_cap(),
-    ));
-    // The reply path uses the same `COMMAND_TX` published above.
-    // Snapshot a sender clone NOW so the reader doesn't have to
-    // probe the OnceLock on every command (which would also race
-    // with the unset-OnceLock window during the brief gap between
-    // Register flush and `COMMAND_TX.set`).
-    let reply_tx = COMMAND_TX
-        .get()
-        .expect("COMMAND_TX set before reader task spawn")
-        .clone();
-    let saga_runner = std::sync::Arc::new(crate::saga_dispatch::LiveActionRunner {
-        state: std::sync::Arc::clone(&state),
-    });
-    let reader_task = tokio::spawn(async move {
-        let reader = BufReader::new(read_half);
-        let mut lines = reader.lines();
-        loop {
-            match lines.next_line().await {
-                Ok(Some(line)) if line.trim().is_empty() => continue,
-                Ok(Some(line)) => {
-                    // Try the envelope first.
-                    match serde_json::from_str::<HostFrame>(&line) {
-                        Ok(HostFrame::Event(event)) => {
-                            tracing::info!("[launcher-ipc] received event: {:?}", event);
-                            apply_event_to_shadow(&state_for_reader, &event);
-                        }
-                        Ok(HostFrame::Command(Command::ProbeUiThread { nonce })) => {
-                            // SPEC_LAUNCHER_TEARDOWN_BACKSTOP Phase 1 — NOT a
-                            // saga command (no saga_id, no idempotency LRU:
-                            // duplicate probes are harmless, replies are
-                            // at-most-once per posted task). The reply MUST
-                            // come from the UI thread — replying from here
-                            // (the tokio reader) would prove nothing about
-                            // the thread the backstop actually cares about.
-                            // If the UI thread isn't pumping (wedged, or the
-                            // pre-ready post_task silent drop), the posted
-                            // task never executes and no reply is sent —
-                            // silence IS the signal.
-                            crate::ui_tasks::post_probe_ui_thread_reply(nonce);
-                        }
-                        Ok(HostFrame::Command(Command::QuitApp)) => {
-                            // The tray's Quit / the agreed upgrade restart. Not a saga command.
-                            let state = std::sync::Arc::clone(&state_for_reader);
-                            tokio::task::spawn_blocking(move || {
-                                if let Err(e) = crate::commands::window::quit_app(&state) {
-                                    tracing::warn!("[launcher-ipc] QuitApp: {e}");
-                                }
-                            });
-                        }
-                        Ok(HostFrame::Command(Command::NotifySrvLatency { level, avg_ms })) => {
-                            // Not a saga command: a display-only signal the launcher
-                            // derives from its srv health probes (analysis §8.2).
-                            crate::ui_tasks::post_srv_latency(&state_for_reader, &level, avg_ms);
-                        }
-                        Ok(HostFrame::Command(cmd)) => {
-                            tracing::info!(
-                                "[launcher-ipc] received saga command: {:?}",
-                                cmd
-                            );
-                            let outcome = crate::saga_dispatch::dispatch_host_command(
-                                &cmd,
-                                saga_runner.as_ref(),
-                                &saga_lru,
-                                &reply_tx,
-                            );
-                            tracing::debug!(
-                                "[launcher-ipc] saga command outcome: {:?}",
-                                outcome
-                            );
-                        }
-                        Err(_envelope_err) => {
-                            // Backward-compat fallback: pre-CPD-2 launchers
-                            // emit bare `Event` JSON without the `HostFrame`
-                            // wrapper. Parse as raw `Event`; on failure
-                            // log and skip.
-                            match serde_json::from_str::<Event>(&line) {
-                                Ok(event) => {
-                                    tracing::info!(
-                                        "[launcher-ipc] received event (legacy bare-Event): {:?}",
-                                        event
-                                    );
-                                    apply_event_to_shadow(&state_for_reader, &event);
-                                }
-                                Err(e) => {
-                                    tracing::warn!(
-                                        "[launcher-ipc] could not parse line as HostFrame or Event ({}): {}",
-                                        e,
-                                        line
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-                Ok(None) => {
-                    tracing::info!("[launcher-ipc] launcher pipe EOF — connection closed");
-                    return;
-                }
-                Err(e) => {
-                    tracing::warn!("[launcher-ipc] read error: {}", e);
-                    return;
-                }
-            }
-        }
-    });
-
-    Some(LauncherIpcHandle {
-        writer,
-        reader_task,
-    })
+    let (writer, reader_task) = start_launcher_ipc(state, client).await?;
+    Some(LauncherIpcHandle { writer, reader_task })
 }
 
-/// A1.2 — Unix-domain-socket variant. Mirrors the Windows path above:
-/// connect → Register → spawn drain task → spawn reader task → return
-/// handle. Protocol on the wire is identical (newline-delimited JSON
-/// `Command` / `Event` / `HostFrame`) so the launcher's
-/// `handle_connection` generic body serves both transports unchanged.
-///
-/// Env var name: reuses `AGENTMUX_LAUNCHER_PIPE` even though the
-/// underlying resource is a Unix-domain socket. Lets the 17 host-side
-/// `report_*` call sites in this file stay platform-agnostic. The
-/// launcher's `spawn_host_unix` exports the socket path under this
-/// name (see `crates/launcher/src/main.rs::run_unix`).
+/// A1.2 — Unix-domain-socket variant. Same wire protocol and shared
+/// handshake/reader body as the Windows path; only the transport differs.
 #[cfg(unix)]
 pub async fn connect_to_launcher(
     state: std::sync::Arc<crate::state::AppState>,
@@ -383,7 +147,6 @@ pub async fn connect_to_launcher(
             return None;
         }
     };
-
     let stream = match UnixStream::connect(&sock_path).await {
         Ok(s) => s,
         Err(e) => {
@@ -396,13 +159,36 @@ pub async fn connect_to_launcher(
         }
     };
     tracing::info!("[launcher-ipc] connected to {}", sock_path);
+    let (writer, reader_task) = start_launcher_ipc(state, stream).await?;
+    Some(LauncherIpcHandle { writer, reader_task })
+}
 
+/// Shared launcher IPC session: send Register first, then expose the command
+/// channel, spawn the command drain, and spawn the reader/dispatch task.
+#[cfg(any(target_os = "windows", unix))]
+async fn start_launcher_ipc<S>(
+    state: std::sync::Arc<crate::state::AppState>,
+    stream: S,
+) -> Option<(Arc<Mutex<tokio::io::WriteHalf<S>>>, tokio::task::JoinHandle<()>)>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let (read_half, write_half) = tokio::io::split(stream);
     let writer = Arc::new(Mutex::new(write_half));
+    if !send_register(&writer).await {
+        return None;
+    }
+    spawn_command_drain(Arc::clone(&writer), &state);
+    let reader_task = spawn_reader_task(state, read_half);
+    Some((writer, reader_task))
+}
 
-    // Send Register FIRST — same race-avoidance discipline as the
-    // Windows path: COMMAND_TX is only published after Register
-    // flushes successfully.
+/// Send the host's Register frame first, before exposing the command channel.
+#[cfg(any(target_os = "windows", unix))]
+async fn send_register<S>(writer: &Arc<Mutex<tokio::io::WriteHalf<S>>>) -> bool
+where
+    S: tokio::io::AsyncWrite + Unpin,
+{
     let register = Command::Register {
         kind: ClientKind::Host,
         pid: std::process::id(),
@@ -415,39 +201,42 @@ pub async fn connect_to_launcher(
                 "[launcher-ipc] failed to serialize Register: {} — continuing without IPC",
                 e
             );
-            return None;
+            return false;
         }
     };
     buf.push(b'\n');
-    {
-        let mut w = writer.lock().await;
-        if let Err(e) = w.write_all(&buf).await {
-            tracing::error!(
-                "[launcher-ipc] failed to send Register: {} — continuing without IPC",
-                e
-            );
-            return None;
-        }
-        if let Err(e) = w.flush().await {
-            tracing::error!(
-                "[launcher-ipc] failed to flush Register: {} — continuing without IPC",
-                e
-            );
-            return None;
-        }
+    let mut w = writer.lock().await;
+    if let Err(e) = w.write_all(&buf).await {
+        tracing::error!(
+            "[launcher-ipc] failed to send Register: {} — continuing without IPC",
+            e
+        );
+        return false;
     }
+    if let Err(e) = w.flush().await {
+        tracing::error!(
+            "[launcher-ipc] failed to flush Register: {} — continuing without IPC",
+            e
+        );
+        return false;
+    }
+    true
+}
 
-    // Outbound command drain task — same shape as Windows variant.
+/// Expose the outbound command channel and spawn its drain task.
+#[cfg(any(target_os = "windows", unix))]
+fn spawn_command_drain<S>(
+    writer: Arc<Mutex<tokio::io::WriteHalf<S>>>,
+    state: &std::sync::Arc<crate::state::AppState>,
+) where
+    S: tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let (tx, mut rx) = mpsc::unbounded_channel::<Command>();
     if COMMAND_TX.set(tx).is_err() {
         tracing::warn!("[launcher-ipc] COMMAND_TX already set — connect_to_launcher called twice");
     }
-    // SPEC_PILLAR1_STEP4 Phase 1 — see the Windows variant's identical call
-    // for the rationale.
     request_snapshot();
-    // Workstream 0 Phase 1 — see the Windows variant's identical call.
     report_background_service_enabled(state.host_state.lock().background_service_enabled);
-    let writer_for_drain = Arc::clone(&writer);
     tokio::spawn(async move {
         while let Some(cmd) = rx.recv().await {
             let mut buf = match serde_json::to_vec(&cmd) {
@@ -458,7 +247,7 @@ pub async fn connect_to_launcher(
                 }
             };
             buf.push(b'\n');
-            let mut w = writer_for_drain.lock().await;
+            let mut w = writer.lock().await;
             if let Err(e) = w.write_all(&buf).await {
                 tracing::warn!(
                     "[launcher-ipc] write failed for {:?}: {} — dropping further commands",
@@ -472,9 +261,17 @@ pub async fn connect_to_launcher(
             }
         }
     });
+}
 
-    // Reader task — identical body to the Windows variant.
-    let state_for_reader = std::sync::Arc::clone(&state);
+/// Spawn the reader/dispatch task for launcher frames.
+#[cfg(any(target_os = "windows", unix))]
+fn spawn_reader_task<S>(
+    state: std::sync::Arc<crate::state::AppState>,
+    read_half: tokio::io::ReadHalf<S>,
+) -> tokio::task::JoinHandle<()>
+where
+    S: tokio::io::AsyncRead + Unpin + Send + 'static,
+{
     let saga_lru = std::sync::Arc::new(parking_lot::Mutex::new(
         crate::saga_dispatch::SagaIdempotencyLru::with_default_cap(),
     ));
@@ -485,84 +282,17 @@ pub async fn connect_to_launcher(
     let saga_runner = std::sync::Arc::new(crate::saga_dispatch::LiveActionRunner {
         state: std::sync::Arc::clone(&state),
     });
-    let reader_task = tokio::spawn(async move {
+    tokio::spawn(async move {
         let reader = BufReader::new(read_half);
         let mut lines = reader.lines();
         loop {
             match lines.next_line().await {
                 Ok(Some(line)) if line.trim().is_empty() => continue,
                 Ok(Some(line)) => {
-                    match serde_json::from_str::<HostFrame>(&line) {
-                        Ok(HostFrame::Event(event)) => {
-                            tracing::info!("[launcher-ipc] received event: {:?}", event);
-                            apply_event_to_shadow(&state_for_reader, &event);
-                        }
-                        Ok(HostFrame::Command(Command::ProbeUiThread { nonce })) => {
-                            // SPEC_LAUNCHER_TEARDOWN_BACKSTOP Phase 1 — NOT a
-                            // saga command (no saga_id, no idempotency LRU:
-                            // duplicate probes are harmless, replies are
-                            // at-most-once per posted task). The reply MUST
-                            // come from the UI thread — replying from here
-                            // (the tokio reader) would prove nothing about
-                            // the thread the backstop actually cares about.
-                            // If the UI thread isn't pumping (wedged, or the
-                            // pre-ready post_task silent drop), the posted
-                            // task never executes and no reply is sent —
-                            // silence IS the signal.
-                            crate::ui_tasks::post_probe_ui_thread_reply(nonce);
-                        }
-                        Ok(HostFrame::Command(Command::QuitApp)) => {
-                            // The tray's Quit / the agreed upgrade restart. Not a saga command.
-                            let state = std::sync::Arc::clone(&state_for_reader);
-                            tokio::task::spawn_blocking(move || {
-                                if let Err(e) = crate::commands::window::quit_app(&state) {
-                                    tracing::warn!("[launcher-ipc] QuitApp: {e}");
-                                }
-                            });
-                        }
-                        Ok(HostFrame::Command(Command::NotifySrvLatency { level, avg_ms })) => {
-                            // Not a saga command: a display-only signal the launcher
-                            // derives from its srv health probes (analysis §8.2).
-                            crate::ui_tasks::post_srv_latency(&state_for_reader, &level, avg_ms);
-                        }
-                        Ok(HostFrame::Command(cmd)) => {
-                            tracing::info!(
-                                "[launcher-ipc] received saga command: {:?}",
-                                cmd
-                            );
-                            let outcome = crate::saga_dispatch::dispatch_host_command(
-                                &cmd,
-                                saga_runner.as_ref(),
-                                &saga_lru,
-                                &reply_tx,
-                            );
-                            tracing::debug!(
-                                "[launcher-ipc] saga command outcome: {:?}",
-                                outcome
-                            );
-                        }
-                        Err(_envelope_err) => {
-                            match serde_json::from_str::<Event>(&line) {
-                                Ok(event) => {
-                                    tracing::info!(
-                                        "[launcher-ipc] received event (legacy bare-Event): {:?}",
-                                        event
-                                    );
-                                    apply_event_to_shadow(&state_for_reader, &event);
-                                }
-                                Err(e) => {
-                                    tracing::warn!(
-                                        "[launcher-ipc] could not parse line as HostFrame or Event ({}): {}",
-                                        e,
-                                        line
-                                    );
-                                }
-                            }
-                        }
-                    }
+                    dispatch_launcher_line(&state, &line, &saga_lru, &saga_runner, &reply_tx);
                 }
                 Ok(None) => {
-                    tracing::info!("[launcher-ipc] launcher socket EOF — connection closed");
+                    tracing::info!("[launcher-ipc] launcher connection EOF — connection closed");
                     return;
                 }
                 Err(e) => {
@@ -571,12 +301,79 @@ pub async fn connect_to_launcher(
                 }
             }
         }
-    });
-
-    Some(LauncherIpcHandle {
-        writer,
-        reader_task,
     })
+}
+
+/// Dispatch one launcher line: HostFrame envelope, legacy bare Event, or a
+/// saga-issued Command.
+#[cfg(any(target_os = "windows", unix))]
+fn dispatch_launcher_line(
+    state: &std::sync::Arc<crate::state::AppState>,
+    line: &str,
+    saga_lru: &std::sync::Arc<parking_lot::Mutex<crate::saga_dispatch::SagaIdempotencyLru>>,
+    saga_runner: &std::sync::Arc<crate::saga_dispatch::LiveActionRunner>,
+    reply_tx: &mpsc::UnboundedSender<Command>,
+) {
+    match serde_json::from_str::<HostFrame>(line) {
+        Ok(HostFrame::Event(event)) => {
+            tracing::info!("[launcher-ipc] received event: {:?}", event);
+            apply_event_to_shadow(state, &event);
+        }
+        Ok(HostFrame::Command(Command::ProbeUiThread { nonce })) => {
+            // SPEC_LAUNCHER_TEARDOWN_BACKSTOP Phase 1 — NOT a saga command
+            // (no saga_id, no idempotency LRU: duplicate probes are harmless,
+            // replies are at-most-once per posted task). The reply MUST come
+            // from the UI thread — replying from here (the tokio reader) would
+            // prove nothing about the thread the backstop actually cares about.
+            // If the UI thread isn't pumping (wedged, or the pre-ready
+            // post_task silent drop), the posted task never executes and no
+            // reply is sent — silence IS the signal.
+            crate::ui_tasks::post_probe_ui_thread_reply(nonce);
+        }
+        Ok(HostFrame::Command(Command::QuitApp)) => {
+            // The tray's Quit / the agreed upgrade restart. Not a saga command.
+            let state = std::sync::Arc::clone(state);
+            tokio::task::spawn_blocking(move || {
+                if let Err(e) = crate::commands::window::quit_app(&state) {
+                    tracing::warn!("[launcher-ipc] QuitApp: {e}");
+                }
+            });
+        }
+        Ok(HostFrame::Command(Command::NotifySrvLatency { level, avg_ms })) => {
+            // Not a saga command: a display-only signal the launcher derives
+            // from its srv health probes (analysis §8.2).
+            crate::ui_tasks::post_srv_latency(state, &level, avg_ms);
+        }
+        Ok(HostFrame::Command(cmd)) => {
+            tracing::info!("[launcher-ipc] received saga command: {:?}", cmd);
+            let outcome = crate::saga_dispatch::dispatch_host_command(
+                &cmd,
+                saga_runner.as_ref(),
+                saga_lru,
+                reply_tx,
+            );
+            tracing::debug!("[launcher-ipc] saga command outcome: {:?}", outcome);
+        }
+        Err(_envelope_err) => match serde_json::from_str::<Event>(line) {
+            // Backward-compat fallback: pre-CPD-2 launchers emit bare `Event`
+            // JSON without the `HostFrame` wrapper. Parse as raw `Event`; on
+            // failure log and skip.
+            Ok(event) => {
+                tracing::info!(
+                    "[launcher-ipc] received event (legacy bare-Event): {:?}",
+                    event
+                );
+                apply_event_to_shadow(state, &event);
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "[launcher-ipc] could not parse line as HostFrame or Event ({}): {}",
+                    e,
+                    line
+                );
+            }
+        },
+    }
 }
 
 /// Non-Windows + non-Unix fallback (e.g., WASM if we ever ship it). Should be

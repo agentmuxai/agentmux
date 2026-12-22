@@ -13,7 +13,7 @@ import type { ModalLayerApi, ModalLayerRequest } from "./modal-layer";
 type Kind = ModalLayerRequest["kind"];
 type RequestOf<K extends Kind> = Extract<ModalLayerRequest, { kind: K }>;
 
-export interface ModalKind<K extends Kind> {
+interface ModalKind<K extends Kind> {
     label: (req: RequestOf<K>) => string;
     panel: (req: RequestOf<K>, api: ModalLayerApi, setSubmitting: (v: boolean) => void) => JSX.Element;
 }

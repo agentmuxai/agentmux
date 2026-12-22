@@ -36,6 +36,8 @@ vi.mock("../../../agent-model/seat-format", () => ({
     seatBadgeText: (s: { role: string }) => `badge:${s.role}`,
     seatReportsLine: (s: { role: string }) => `reports:${s.role}`,
     seatTooltipLine: (s: { role: string }) => `tip:${s.role}`,
+    specialtyBesideBadge: () => null,
+    specialtyTitle: () => undefined,
     seatHue: (role: string) => (role === "worker" ? "seat-worker" : null),
 }));
 vi.mock("./AgentRuntimeChip", () => ({

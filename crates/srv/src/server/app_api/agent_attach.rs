@@ -65,6 +65,9 @@ pub(crate) fn set_desired(mstore: &Store, block_id: &str, desired: &str) {
 fn write_desired(mstore: &Store, block_id: &str, desired: &str) {
     let mut meta = obj::MetaMapType::new();
     meta.insert(META_DESIRED.to_string(), json!(desired));
+    if desired != DESIRED_STOPPED {
+        meta.insert(super::agent_open::HELD_META_KEY.to_string(), json!(null));
+    }
     if let Err(e) = crate::server::service::update_object_meta(mstore, &format!("block:{block_id}"), &meta) {
         tracing::warn!(block_id, desired, "could not record the agent's desired state: {e}");
     }
@@ -111,9 +114,13 @@ async fn dispatch_all(state: &AppState, cmd: Command) -> Result<Vec<Event>, Stri
 }
 
 /// The controller an agent's pane runs. A container agent's turns are `docker exec`s of a subprocess
-/// controller, whatever its provider defaults to (claude's is persistent, which skips the container exec).
+/// controller, whatever its provider defaults to (claude's is persistent, which skips the container exec); an ACP harness
+/// that runs in a container is the exception, driven by the ACP controller that starts it there (as `open_controller_type`).
 pub(super) fn controller_type_of(agent: &crate::backend::storage::agents::AgentDefinition, provider: &providers::ProviderConfig) -> &'static str {
     if agent.runtime().is_container() {
+        if provider.controller_type_str() == "acp" && crate::backend::container::acp_start::runs_in_container(provider.id) {
+            return "acp";
+        }
         "subprocess"
     } else {
         provider.controller_type_str()

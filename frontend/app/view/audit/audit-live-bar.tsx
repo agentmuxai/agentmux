@@ -10,6 +10,7 @@ import { Button } from "@/app/element/ui";
 import { revealBlock } from "@/app/util/reveal-block";
 import type { AuditTotals } from "@/types/rpc/AuditTotals";
 import { newPillLabel, totalsLabel } from "./audit-shared";
+import { t } from "@/app/i18n/i18n";
 
 export const AuditLiveBar = (props: {
     paused: boolean;
@@ -23,14 +24,14 @@ export const AuditLiveBar = (props: {
 }): JSX.Element => (
     <div class="audit-live-bar">
         <Button tone="quiet" density="compact" icon={props.paused ? "play" : "pause"} pressed={props.paused} onClick={props.onTogglePause}>
-            {props.paused ? "Resume" : "Pause"}
+            {props.paused ? t("auditLiveBar.resume") : t("auditLiveBar.pause")}
         </Button>
         <Show when={props.newCount > 0}>
             <Button tone="accent" density="compact" icon="arrow-up" onClick={props.onJumpToNewest}>
                 {newPillLabel(props.newCount)}
             </Button>
         </Show>
-        <Show when={props.totals}>{(t) => <span class="audit-totals">{totalsLabel(t())}</span>}</Show>
+        <Show when={props.totals}>{(tot) => <span class="audit-totals">{totalsLabel(tot())}</span>}</Show>
         <Show when={props.lastSound}>
             {(last) => (
                 <Button tone="quiet" density="compact" onClick={() => revealBlock(last().blockId, { source: "audit" })}>

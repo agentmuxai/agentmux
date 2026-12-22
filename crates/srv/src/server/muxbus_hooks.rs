@@ -68,4 +68,12 @@ impl ServerHooks for Hooks {
     fn prepare_files<'a>(&'a self, req: &'a mut InjectionRequest) -> BoxFuture<'a, ()> {
         Box::pin(super::jekt_files::prepare(req))
     }
+
+    fn taken_from_relay(&self, source: &str, target: &str, msg: &str) {
+        super::reactive::replay::note_relay_taken(source, target, msg);
+    }
+
+    fn send_receipt(&self, req: InjectionRequest) {
+        super::jekt_receipt_out::send_relayed(req);
+    }
 }

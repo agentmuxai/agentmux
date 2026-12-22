@@ -61,7 +61,7 @@ export function layoutBehind(id: string): boolean {
 }
 
 /** Something other than the window (a splitter drag) ended: let the panes that waited for it catch up, unless the window is resizing again. */
-export function settleLayoutBehind(): void {
+function settleLayoutBehind(): void {
     if (!untrack(resizing)) drainBehind();
 }
 

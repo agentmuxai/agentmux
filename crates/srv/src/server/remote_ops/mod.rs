@@ -16,6 +16,7 @@ pub(crate) mod agent_ops;
 pub(crate) mod app_ops;
 pub(crate) mod audit_ops;
 mod disk_ops;
+mod drone_ops;
 pub(crate) mod fleet_sync;
 mod google_ops;
 pub(crate) mod identity_ops;
@@ -38,6 +39,16 @@ mod upgrade_watch;
 pub(crate) mod send;
 pub(crate) mod signin_ops;
 pub(crate) mod sync_loop;
+mod sync_rejoin;
+mod sync_rewind;
+pub(crate) mod vault_share;
+
+/// An op that is read, from both sides, with no audit row: a read of the Audit, which asks again every few seconds while it
+/// is shown, and the question of what Vaults a machine offers (`sync.offers`), which a machine asks of each of the person's
+/// others every few minutes and which changes nothing. The joins, membership changes and record pushes it leads to are audited.
+pub(super) fn leaves_no_audit_row(op: &str) -> bool {
+    op == crate::backend::audit_query::peers::QUERY_OP || op == "sync.offers"
+}
 mod sync_ops;
 pub(crate) mod tasks;
 mod zoom_ops;
@@ -217,6 +228,7 @@ pub(crate) fn lookup(op: &str) -> Option<Op> {
         "agent.move.status" => Op::write(|state, caller, params| Box::pin(move_ops::status(state, caller, params))),
         "agent.move.abort" => Op::write(|state, caller, params| Box::pin(move_ops::abort(state, caller, params))),
         "sync.hello" => Op::write(|state, caller, params| Box::pin(sync_ops::hello(state, caller, params))),
+        "sync.offers" => Op::write(|state, caller, params| Box::pin(sync_ops::offers(state, caller, params))),
         "sync.pull" => Op::write(|state, caller, params| Box::pin(sync_ops::pull(state, caller, params))),
         "sync.push" => Op::write(|state, caller, params| Box::pin(sync_ops::push(state, caller, params))).with_max_params(crate::backend::user_sync::ops::MAX_WIRE_BYTES),
         "sync.members" => Op::write(|state, caller, params| Box::pin(sync_ops::members(state, caller, params))).with_max_params(crate::backend::user_sync::ops::MAX_WIRE_BYTES),
@@ -244,6 +256,11 @@ pub(crate) fn lookup(op: &str) -> Option<Op> {
         "zoom.fit" => Op::write(|state, caller, params| Box::pin(zoom_ops::fit(state, caller, params))),
         "zoom.reset" => Op::write(|state, caller, params| Box::pin(zoom_ops::reset(state, caller, params))),
         "zoom.undo" => Op::write(|state, caller, params| Box::pin(zoom_ops::undo(state, caller, params))),
+        // A peer fires one of this machine's drones (the Drone spec's `peer_event`). It runs as `slug@machine`, who owns no drone
+        // here, so the owner is asked first and this machine's own check and caps apply: a certified caller, like any change.
+        "drone.fire" => Op::write(|state, caller, params| Box::pin(drone_ops::fire(state, caller, params))),
+        // Where a run stands, for the machine that started it (`run_on` follows it): status and times, no output.
+        "drone.run_status" => Op::read_personal(|state, caller, params| Box::pin(drone_ops::run_status(state, caller, params))),
         #[cfg(test)]
         "test.change" => Op::write(|_, caller, _| Box::pin(async move { Ok(serde_json::json!({ "changed_by": caller.actor() })) })),
         _ => return None,

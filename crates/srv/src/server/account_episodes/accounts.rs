@@ -129,7 +129,7 @@ pub(super) fn accounts(state: &AppState, now_ms: u64) -> Result<IdentityAccounts
         agents.sort_by(|x, y| x.name.cmp(&y.name));
         let quota = match quotas.get(&a.id) {
             Some(q) => q.clone(),
-            None if matches!(a.status.as_str(), "expired" | "needs_reauth" | "invalid") => AccountQuota::of("signed_out"),
+            None if agentmux_common::sign_in::status_blocks_agent(&a.status) => AccountQuota::of("signed_out"),
             None => AccountQuota::of("ok"),
         };
         let usage = AccountUsage::of(&provider, &a.id, now_ms);

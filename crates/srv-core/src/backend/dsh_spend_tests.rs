@@ -126,8 +126,48 @@ fn a_log_that_cannot_be_read_today_does_not_give_back_yesterdays_day() {
     let path = home.path().join("sessions/--a--/one/session.v4.jsonl.zstd");
     let meta = std::fs::metadata(&path).unwrap();
     let yesterday = now - DAY_MS;
-    seen().lock().unwrap().insert(path.clone(), (meta.modified().unwrap() - std::time::Duration::from_secs(1), 0, yesterday.div_euclid(DAY_MS), Some("/w/mine".into()), Spend { requests: 9, ..Default::default() }));
+    seen().lock().unwrap().insert(path.clone(), (meta.modified().unwrap() - std::time::Duration::from_secs(1), 0, yesterday.div_euclid(DAY_MS), Some("/w/mine".into()), Spend { requests: 9, ..Default::default() }, Arc::new(Vec::new())));
     std::fs::write(&path, b"being written").unwrap();
     let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
     assert!(read_one(&path, modified, 13, now).is_none(), "the cached day is yesterday's");
+}
+
+#[test]
+fn each_call_of_a_log_is_found_once_with_its_counts_and_a_stable_id() {
+    let home = tempfile::tempdir().unwrap();
+    let now = agentmux_common::time::now_ms();
+    write_log(home.path(), "--a--", "sess", &[session_row("/w/mine"), call_row(now, "deepseek-v4-flash", 100, 10, 900), call_row(now, "deepseek-v4-pro", 7, 3, 0)]);
+    let first = found_today(home.path(), "/w/mine", now);
+    assert_eq!(first.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["dsh|sess|0", "dsh|sess|1"]);
+    assert_eq!(first[0].call.buckets, Buckets { uncached_input: 100, cache_read: 900, cache_write_5m: 0, cache_write_1h: 0, output: 10, reasoning: 0 });
+    assert_eq!((first[0].call.source, first[0].call.kind, first[0].call.model.as_deref()), (Source::Dsh, CallKind::Main, Some("deepseek-v4-flash")));
+    assert_eq!(first[1].call.model.as_deref(), Some("deepseek-v4-pro"));
+    assert_eq!(first[0].at_ms, now);
+    assert!(found_today(home.path(), "/w/mine", now).is_empty(), "a minute later, with nothing new, nothing is handed out again");
+}
+
+#[test]
+fn only_the_calls_a_log_has_gained_are_found_the_next_time() {
+    let home = tempfile::tempdir().unwrap();
+    let now = agentmux_common::time::now_ms();
+    write_log(home.path(), "--a--", "sess", &[session_row("/w/mine"), call_row(now, "deepseek-v4-flash", 1, 1, 0)]);
+    assert_eq!(found_today(home.path(), "/w/mine", now).len(), 1);
+    write_log(home.path(), "--a--", "sess", &[session_row("/w/mine"), call_row(now, "deepseek-v4-flash", 1, 1, 0), call_row(now, "deepseek-v4-flash", 2, 2, 0)]);
+    // The log changed on disk; make sure its modified time moved on so the cached read is not reused.
+    let path = home.path().join("sessions/--a--/sess/session.v4.jsonl.zstd");
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
+    let next = found_today(home.path(), "/w/mine", now);
+    assert_eq!(next.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["dsh|sess|1"]);
+    assert_eq!(next[0].call.buckets.uncached_input, 2);
+}
+
+#[test]
+fn another_agents_folder_and_an_earlier_day_are_not_found() {
+    let home = tempfile::tempdir().unwrap();
+    let now = agentmux_common::time::now_ms();
+    write_log(home.path(), "--a--", "one", &[session_row("/w/mine"), call_row(now - 2 * DAY_MS, "deepseek-v4-flash", 1, 1, 0), call_row(now, "deepseek-v4-flash", 5, 5, 0)]);
+    write_log(home.path(), "--b--", "two", &[session_row("/w/other"), call_row(now, "deepseek-v4-flash", 9, 9, 0)]);
+    let found = found_today(home.path(), "/w/mine", now);
+    assert_eq!(found.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["dsh|one|1"], "today's call only, and under its place in the log");
 }

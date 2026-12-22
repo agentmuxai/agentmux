@@ -7,9 +7,9 @@
 //!
 //! It only calls what a click calls: [`check::check_now`] and
 //! [`download::start`], so what is checked, downloaded, signed and staged is
-//! the same either way. Nothing is installed here: a staged release waits for
-//! the user's restart (the status bar's **Restart to update**, the tray, or
-//! the version panel).
+//! the same either way. Nothing is installed here for desktop installs: a
+//! staged release waits for the user's restart. Headless installs may apply a
+//! staged release after the configured delay.
 //!
 //! The first check is a minute after start (never during startup), then every
 //! six hours give or take a fifth, so a fleet doesn't ask GitHub together. A
@@ -36,7 +36,8 @@ const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 /// The first wait after a failed check; it doubles up to [`BACKOFF_MAX`].
 const BACKOFF_START: Duration = Duration::from_secs(15 * 60);
 const BACKOFF_MAX: Duration = Duration::from_secs(24 * 60 * 60);
-/// How often the switch is looked at while it is off.
+/// How often local update state is looked at while an unattended apply is enabled.
+/// This does not call GitHub; release checks stay on [`CHECK_EVERY`].
 const OFF_RECHECK: Duration = Duration::from_secs(5 * 60);
 /// A release whose download failed is tried again at the next checks, this
 /// many times, then left to the user's click.
@@ -47,11 +48,19 @@ const MAX_DOWNLOAD_TRIES: u32 = 3;
 pub(crate) struct Switches {
     pub check: bool,
     pub download: bool,
+    pub apply: bool,
 }
 
 pub(crate) fn switches(config: &ConfigState) -> Switches {
     let s = config.get_settings();
-    Switches { check: s.update_auto.unwrap_or(true), download: s.update_auto_download.unwrap_or(true) }
+    let headless = check::current_status().install == "headless-user";
+    Switches {
+        check: s.update_auto.unwrap_or(true),
+        download: s.update_auto_download.unwrap_or(true),
+        // `update:auto` is the master switch: disabling background update
+        // checks also disables an unattended apply of a manually staged file.
+        apply: s.update_auto.unwrap_or(true) && s.update_auto_apply.unwrap_or(headless),
+    }
 }
 
 /// Start the timer. Call once, after [`check::init`].
@@ -76,28 +85,84 @@ async fn run(config: Arc<ConfigState>) {
     tokio::time::sleep(FIRST_CHECK_AFTER + FIRST_CHECK_JITTER.mul_f64(fraction())).await;
     let mut failures = 0u32;
     let mut tries = DownloadTries::default();
+    let mut check_at = tokio::time::Instant::now();
     loop {
         let on = switches(&config);
-        if !on.check {
-            tokio::time::sleep(OFF_RECHECK).await;
-            continue;
-        }
-        let wait = match check::check_now().await {
-            Ok(status) => {
-                failures = 0;
-                if on.download {
-                    maybe_download(&status, &mut tries);
+        let now = tokio::time::Instant::now();
+        if on.check && now >= check_at {
+            let wait = match check::check_now().await {
+                Ok(status) => {
+                    failures = 0;
+                    if on.download {
+                        maybe_download(&status, &mut tries);
+                    }
+                    if on.apply {
+                        maybe_apply(&status);
+                    }
+                    wait_after_good_check(after_good_check(fraction()), check::limited_for())
                 }
-                wait_after_good_check(after_good_check(fraction()), check::limited_for())
-            }
-            Err(e) => {
-                failures = failures.saturating_add(1);
-                tracing::info!(error = %e, failures, "update: background check failed");
-                after_failure(failures)
-            }
-        };
-        tokio::time::sleep(wait).await;
+                Err(e) => {
+                    failures = failures.saturating_add(1);
+                    tracing::info!(error = %e, failures, "update: background check failed");
+                    after_failure(failures)
+                }
+            };
+            check_at = tokio::time::Instant::now() + wait;
+        }
+
+        // A staged download can finish between GitHub checks. Read only the local
+        // status on this short timer, so Headless apply remains timely without
+        // turning the release check into a five-minute poll.
+        if on.apply {
+            maybe_apply(&check::current_status());
+        }
+        let local_at = tokio::time::Instant::now() + OFF_RECHECK;
+        let sleep_until = if on.check { check_at.min(local_at) } else { local_at };
+        tokio::time::sleep_until(sleep_until).await;
     }
+}
+
+/// Headless releases are given time to be noticed before an unattended restart.
+/// The restart path waits for active agent turns (an ACP harness turn that is
+/// still running after its grace period is cancelled, `update::restart_acp`) and
+/// checks shared-folder conflicts before handing over.
+const AUTO_APPLY_AFTER: Duration = Duration::from_secs(30 * 60);
+
+/// The release whose skipped apply was last logged, so the five-minute timer says it once.
+static SKIP_LOGGED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn maybe_apply(status: &AppUpdateStatus) {
+    let Some(download) = status.download.as_ref() else { return };
+    let now = agentmux_common::time::now_secs_u64();
+    // An upgrade to this release that did not finish (the helper rolled back, or failed) is remembered by the
+    // handover record, which is read again at every start: this release is not applied by itself again. A newer
+    // staged release is another version and is applied as usual; a person's click still works.
+    let failed_before = super::handover::note_for(&download.version).is_some();
+    if !auto_apply_due(status, download, now, failed_before) {
+        if failed_before && auto_apply_due(status, download, now, false) {
+            let mut logged = SKIP_LOGGED.lock().unwrap_or_else(|e| e.into_inner());
+            if logged.as_deref() != Some(download.version.as_str()) {
+                tracing::info!(version = %download.version, "update: Headless auto-apply skipped; an upgrade to this release did not finish earlier, a newer release or a click is needed");
+                *logged = Some(download.version.clone());
+            }
+        }
+        return;
+    }
+    if let Err(error) = super::restart::start(false, Vec::new()) {
+        check::clear_ready_at(&download.version);
+        tracing::info!(%error, version = %download.version, "update: Headless auto-apply not started");
+    } else {
+        tracing::info!(version = %download.version, "update: applying staged Headless update");
+    }
+}
+
+fn auto_apply_due(status: &AppUpdateStatus, download: &crate::backend::update::check::DownloadStatus, now: u64, failed_before: bool) -> bool {
+    !failed_before
+        && status.install == "headless-user"
+        && status.state == "available"
+        && download.state == "ready"
+        && status.latest.as_deref() == Some(download.version.as_str())
+        && download.ready_at.is_some_and(|ready_at| now.saturating_sub(ready_at) >= AUTO_APPLY_AFTER.as_secs())
 }
 
 /// Start the download of the release on offer when it is wanted and not tried
@@ -206,6 +271,7 @@ mod tests {
             download: None,
             install_first: None,
             behind: Vec::new(),
+            upgrade_notice: None,
             rev: 0,
         }
     }
@@ -224,7 +290,9 @@ mod tests {
             stopping: Vec::new(),
             not_confirmed_at: None,
             not_confirmed: None,
+            ready_at: None,
         }
+
     }
 
     #[test]
@@ -281,6 +349,63 @@ mod tests {
             let s = offered(latest);
             assert!(!wants_download(&s, &mut tries), "{latest} vs {}", s.current);
         }
+    }
+
+    #[test]
+    fn auto_apply_waits_for_a_headless_release_to_be_ready_long_enough() {
+        let mut d = download_in("0.60.2", "ready");
+        d.ready_at = Some(1_000);
+        let mut s = offered("0.60.2");
+        s.install = "headless-user".into();
+        s.download = Some(d.clone());
+        assert!(!auto_apply_due(&s, &d, 1_000 + AUTO_APPLY_AFTER.as_secs() - 1, false));
+        assert!(auto_apply_due(&s, &d, 1_000 + AUTO_APPLY_AFTER.as_secs(), false));
+        d.state = "waiting".into();
+        assert!(!auto_apply_due(&s, &d, 1_000 + AUTO_APPLY_AFTER.as_secs(), false));
+    }
+
+    #[test]
+    fn a_release_whose_upgrade_did_not_finish_is_not_applied_again_by_itself() {
+        let mut d = download_in("0.60.2", "ready");
+        d.ready_at = Some(1_000);
+        let mut s = offered("0.60.2");
+        s.install = "headless-user".into();
+        s.download = Some(d.clone());
+        let due = 1_000 + AUTO_APPLY_AFTER.as_secs();
+        assert!(auto_apply_due(&s, &d, due, false), "due without a failed upgrade");
+        // The helper rolled back: the same release, long past its delay, stays unapplied however late it is.
+        assert!(!auto_apply_due(&s, &d, due, true));
+        assert!(!auto_apply_due(&s, &d, due + 30 * 24 * 60 * 60, true));
+    }
+
+    #[test]
+    fn a_newer_release_is_applied_after_a_rollback_of_an_older_one() {
+        // `maybe_apply` asks the handover record about the staged version only, so the record of 9.9.1 does not hold 9.9.2.
+        crate::backend::update::handover::set_note_for_test("9.9.1", "9.9.1 did not answer within 300 seconds");
+        assert!(crate::backend::update::handover::note_for("9.9.1").is_some());
+        assert!(crate::backend::update::handover::note_for("9.9.2").is_none());
+        let mut d = download_in("9.9.2", "ready");
+        d.ready_at = Some(1_000);
+        let mut s = offered("9.9.2");
+        s.install = "headless-user".into();
+        s.download = Some(d.clone());
+        let failed_before = crate::backend::update::handover::note_for(&d.version).is_some();
+        assert!(auto_apply_due(&s, &d, 1_000 + AUTO_APPLY_AFTER.as_secs(), failed_before));
+        crate::backend::update::handover::clear_note_for_test();
+    }
+
+    #[test]
+    fn disabling_background_updates_disables_apply_of_a_staged_headless_release() {
+        let config = ConfigState::new();
+        config.update_settings(
+            serde_json::from_value(serde_json::json!({
+                "update:auto": false,
+                "update:autoapply": true
+            }))
+            .unwrap(),
+        );
+
+        assert!(!switches(&config).apply);
     }
 
     #[test]

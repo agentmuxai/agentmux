@@ -12,6 +12,17 @@ const load = (file: string): Dict => JSON.parse(readFileSync(join(dir, file), "u
 const english = load("en.json");
 
 describe("the English dictionary", () => {
+    it("has no key twice (JSON.parse keeps the last one, so an earlier text would be lost without a sound)", () => {
+        const raw = readFileSync(join(dir, "en.json"), "utf8");
+        const seen = new Set<string>();
+        const twice: string[] = [];
+        for (const m of raw.matchAll(/^ {4}"([^"]+)":/gm)) {
+            if (seen.has(m[1])) twice.push(m[1]);
+            seen.add(m[1]);
+        }
+        expect(twice).toEqual([]);
+    });
+
     it("is flat, with string values and dot-path keys", () => {
         for (const [key, text] of Object.entries(english)) {
             expect(typeof text, key).toBe("string");

@@ -5,23 +5,23 @@
 // §6.3, §6.5; the stages: SPEC_KANBAN_STAGES_COLOURS_AND_NARROW_VIEW_2026_10_23.md §4). Pure: the section
 // and its tests share it.
 
+import { t as tr } from "@/app/i18n/i18n";
+import { formatResetTime } from "@/app/store/agent-unavailable";
 import type { AccountAvailability } from "@/types/rpc/AccountAvailability";
-import { resetLabel } from "@/util/reset-label";
 
+import { compareTasks, sortTie, type SortChoice } from "./kanban-sort";
 import type { KanbanAfter, KanbanAgent, KanbanTask } from "./kanban-types";
 
 export type ColumnId = "backlog" | "research" | "specd" | "progress" | "needs" | "review" | "merged" | "released";
 
-export const COLUMNS: { id: ColumnId; label: string }[] = [
-    { id: "backlog", label: "Backlog" },
-    { id: "research", label: "In Research" },
-    { id: "specd", label: "Spec'd" },
-    { id: "progress", label: "In progress" },
-    { id: "needs", label: "Needs you" },
-    { id: "review", label: "Review" },
-    { id: "merged", label: "Merged" },
-    { id: "released", label: "Released" },
-];
+const COLUMN_IDS: readonly ColumnId[] = ["backlog", "research", "specd", "progress", "needs", "review", "merged", "released"];
+
+export const COLUMNS: { id: ColumnId; label: string }[] = COLUMN_IDS.map((id) => ({
+    id,
+    get label() {
+        return tr(`settings.kanban.source.${id}`);
+    },
+}));
 
 /** The ids in `value` that are columns, once each, in column order: what a pane's `kanban:collapsed` meta
  *  holds, whatever was written there. */
@@ -90,29 +90,30 @@ export function isSpecd(t: KanbanTask): boolean {
 
 /** A word for what a task is: "spec", "research" or "build" (any other kind, or none). */
 export function stageWord(t: KanbanTask): string {
-    return isResearchKind(t.kind) ? t.kind.trim().toLowerCase() : "build";
+    if (!isResearchKind(t.kind)) return tr("kanban.word.build");
+    return tr(t.kind.trim().toLowerCase() === "spec" ? "kanban.word.spec" : "kanban.word.research");
 }
 
-/** "out of quota until Sun 7:00 PM", or "out of quota" when the provider named no time. */
-export function quotaReason(resetsAtMs: number | null | undefined): string {
-    return resetsAtMs ? `out of quota until ${resetLabel(resetsAtMs)}` : "out of quota";
+/** "out of quota until Sun 7 PM", or "out of quota" when the provider named no time. */
+export function quotaReason(resetsAtMs: number | null | undefined, now: number = Date.now()): string {
+    return resetsAtMs ? tr("kanban.reason.quotaUntil", { time: formatResetTime(resetsAtMs, now) }) : tr("kanbanBoard.agentState.limited");
 }
 
 /** Why a task needs the operator, or null when it doesn't. The first line of its card in Needs you. */
-export function needsReason(t: KanbanTask): string | null {
+export function needsReason(t: KanbanTask, now: number = Date.now()): string | null {
     switch (t.state) {
         case "blocked":
-            return t.card.question ? `asks: ${t.card.question}` : "asks you something";
+            return t.card.question ? tr("kanban.reason.asks", { question: t.card.question }) : tr("kanban.reason.asksSomething");
         case "failed":
-            return `failed after ${t.attempts} attempt${t.attempts === 1 ? "" : "s"}`;
+            return tr("kanban.reason.failed", { count: t.attempts });
         case "claimed": {
             const h = t.holder;
-            if (!h || h.state === "gone") return "agent closed";
-            if (h.state === "waiting") return "waiting on you";
-            if (h.state === "limited") return quotaReason(t.holder_unavailable?.resets_at_ms);
-            if (h.state === "signed_out") return "needs sign-in";
-            if (h.state === "error") return "agent errored";
-            if (h.state === "stopped") return "agent stopped";
+            if (!h || h.state === "gone") return tr("kanban.reason.closed");
+            if (h.state === "waiting") return tr("kanban.reason.waiting");
+            if (h.state === "limited") return quotaReason(t.holder_unavailable?.resets_at_ms, now);
+            if (h.state === "signed_out") return tr("kanban.reason.signIn");
+            if (h.state === "error") return tr("kanban.reason.errored");
+            if (h.state === "stopped") return tr("kanban.reason.stopped");
             return null;
         }
         default:
@@ -148,16 +149,16 @@ export function columnOf(t: KanbanTask): ColumnId {
 }
 
 /** An account episode as far as the count is concerned: the agents it covers, by definition id and by pane. */
-export type CoveringEpisode = Pick<AccountAvailability, "agent_ids" | "block_ids">;
+type CoveringEpisode = Pick<AccountAvailability, "agent_ids" | "block_ids">;
 
 /** Whether a task is in Needs you only because its holder is out of quota or signed out. */
-export function isUnavailableHolder(t: KanbanTask): boolean {
+function isUnavailableHolder(t: KanbanTask): boolean {
     return t.state === "claimed" && (t.holder?.state === "limited" || t.holder?.state === "signed_out");
 }
 
 /** Whether an open account episode already covers this task's holder: the episode is one item for all its
  *  agents (SPEC_UNRESPONSIVE_AGENTS_2026_10_23.md §6.2), so its tasks aren't counted again. */
-export function coveredByEpisode(t: KanbanTask, episodes: readonly CoveringEpisode[]): boolean {
+function coveredByEpisode(t: KanbanTask, episodes: readonly CoveringEpisode[]): boolean {
     const block = t.holder?.block_id;
     const uids = [t.claimed_by_uid, t.holder?.uid].filter((u): u is string => !!u);
     return episodes.some((e) => (!!block && e.block_ids.includes(block)) || uids.some((u) => e.agent_ids.includes(u)));
@@ -198,11 +199,13 @@ export interface BacklogGroup {
 }
 
 /** A waiting column (Backlog, or Spec'd, or a stage showing both) grouped by who each task waits for: one
- *  group per agent, alphabetically, then Anyone. */
+ *  group per agent, alphabetically, then Anyone. With a sort (SPEC_KANBAN_SECTION_SORT_2026_12_20.md
+ *  D7) the tasks inside a group follow it; the Agent key orders the groups themselves, Anyone last. */
 export function backlogGroups(
     tasks: KanbanTask[],
     agents: KanbanAgent[],
-    column: ColumnId | readonly ColumnId[] = "backlog"
+    column: ColumnId | readonly ColumnId[] = "backlog",
+    sort: SortChoice | null = null
 ): BacklogGroup[] {
     const columns: readonly ColumnId[] = typeof column === "string" ? [column] : column;
     const groups = new Map<string, KanbanTask[]>();
@@ -211,12 +214,27 @@ export function backlogGroups(
         const key = t.target_agent || "";
         groups.set(key, [...(groups.get(key) ?? []), t]);
     }
+    const inside = (list: KanbanTask[]) => {
+        if (!sort) return [...list].sort(backlogOrder);
+        if (sort.key === "agent") return [...list].sort(sortTie);
+        return [...list].sort((a, b) => compareTasks(a, b, sort));
+    };
     const out: BacklogGroup[] = [...groups.entries()].map(([key, list]) => ({
         key,
-        label: key || "Anyone",
+        label: key || tr("kanban.drawer.anyone"),
         agent: key ? agents.find((a) => a.name === key || (!!a.uid && a.uid === list[0]?.target_agent_uid)) : undefined,
-        tasks: [...list].sort(backlogOrder),
+        tasks: inside(list),
     }));
+    if (sort?.key === "agent") {
+        const dir = sort.dir === "asc" ? 1 : -1;
+        // The name the group's chip shows: the agent's display name when it has one.
+        const shown = (g: BacklogGroup) => (g.agent?.display || g.label).toLowerCase();
+        return out.sort((a, b) => {
+            if (a.key === "") return b.key === "" ? 0 : 1;
+            if (b.key === "") return -1;
+            return dir * shown(a).localeCompare(shown(b));
+        });
+    }
     return out.sort((a, b) => (a.key === "" ? 1 : b.key === "" ? -1 : a.label.localeCompare(b.label)));
 }
 
@@ -265,9 +283,9 @@ export function ownerLabel(t: KanbanTask): string {
 /** Who asked for a task, in words. */
 export function requestedBy(t: KanbanTask): string {
     const c = t.card;
-    if (c.requested_by_kind === "operator") return c.filed_by ? `you, via ${c.filed_by}` : "you";
+    if (c.requested_by_kind === "operator") return c.filed_by ? tr("kanban.who.youVia", { who: c.filed_by }) : tr("kanban.who.you");
     if (c.requested_by_kind === "agent" && c.requested_by) return c.requested_by;
-    return c.filed_by || t.created_by || "unknown";
+    return c.filed_by || t.created_by || tr("kanban.who.unknown");
 }
 
 /** The checklist's progress, "3/7", or null without one. */
@@ -277,7 +295,7 @@ export function checklistProgress(t: KanbanTask): string | null {
     return `${list.filter((i) => i.status === "completed").length}/${list.length}`;
 }
 
-export interface RepoLane {
+interface RepoLane {
     /** The repository, `""` for tasks with none. */
     repo: string;
     label: string;
@@ -286,7 +304,7 @@ export interface RepoLane {
 
 /** A repository's name as a lane or card shows it: `owner/repo`, or a local folder's last part. */
 export function repoLabel(repo: string): string {
-    if (!repo) return "No repository";
+    if (!repo) return tr("kanban.noRepository");
     return repo.startsWith("local:") ? repo.replace(/^local:.*[\\/]/, "") : repo;
 }
 
@@ -316,7 +334,7 @@ export function reviewLimitOf(settings: Record<string, unknown> | undefined): nu
 }
 
 /** The default size, in px, of a section's heading in the list view (the narrow pane): large so the sections read at a glance, not overwhelming. */
-export const KANBAN_HEADING_SIZE_DEFAULT = 18;
+const KANBAN_HEADING_SIZE_DEFAULT = 18;
 export const KANBAN_HEADING_SIZE_MIN = 12;
 export const KANBAN_HEADING_SIZE_MAX = 32;
 
@@ -350,7 +368,7 @@ export function prLabel(url: string): string {
 const listed = (card: KanbanTask["card"]) => (card.prs ?? []).filter((p) => !p.unlinked);
 
 /** Whether a card's pull request is named by `q`: its number (`12`, `#12`) or `owner/repo#12`. */
-export function matchesPr(card: KanbanTask["card"], q: string): boolean {
+function matchesPr(card: KanbanTask["card"], q: string): boolean {
     const s = q.trim().toLowerCase().replace(/^#/, "");
     return !!s && listed(card).some((p) => String(p.number) === s || `${p.repo}#${p.number}`.toLowerCase() === s);
 }

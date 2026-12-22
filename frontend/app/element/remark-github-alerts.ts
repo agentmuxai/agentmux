@@ -13,7 +13,7 @@ import { visit } from "unist-util-visit";
  * (`crates/srv-core/operator-config-seed.json`, id `operator-config-rich-output`).
  */
 export const ALERT_KINDS = ["note", "tip", "important", "warning", "caution"] as const;
-export type AlertKind = (typeof ALERT_KINDS)[number];
+type AlertKind = (typeof ALERT_KINDS)[number];
 
 /** Every class the plugin emits, for the sanitizer's `div` allowlist. */
 export const ALERT_CLASSES = [

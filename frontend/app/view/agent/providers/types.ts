@@ -61,6 +61,28 @@ export interface ProviderModel {
  *  the person registers, which is not in this catalog; catalog-parity.test.ts keeps the two equal. */
 export type ProviderTier = "first_class";
 
+/** One sign-in a harness offers in its "Log in" menu. */
+export interface LoginChoice {
+    id: string;
+    /** The menu row's text. */
+    label: string;
+    /** The sign-in program, found in the folder of the harness's own command (`pi` beside `pi-acp`). */
+    program: string;
+    loginArgs: string[];
+    /** The check that says the sign-in worked (its exit status). */
+    checkArgs: string[];
+    /** See `ProviderDefinition.loginEnterFirst`. */
+    enterFirst?: boolean;
+    /** The service an API key for this provider is kept as (an account of the Connectors' key accounts: "anthropic", "openai"). Absent: the provider takes no key through the harness. */
+    apiKeyService?: string;
+    /** Who this provider signs in through, when only that (GitHub Copilot: "GitHub"): the panel says so and offers no key box. */
+    signInOnlyVia?: string;
+    /** The provider has no sign-in, only a key (OpenRouter): picking it opens the panel's key box and runs no login. */
+    keyOnly?: boolean;
+    /** A plain line the panel shows under the sign-in's own text (why only a key, or what the sign-in is). */
+    note?: string;
+}
+
 export interface ProviderDefinition {
     id: string;
     /** Always `first_class` for a built-in harness; it decides nothing about containers. */
@@ -79,6 +101,9 @@ export interface ProviderDefinition {
     authType: "oauth" | "api-key" | "cli-managed";
     authCheckCommand: string[];  // e.g. ["auth", "status", "--json"]
     authLoginCommand: string[];  // e.g. ["auth", "login"]
+    // What to do in the terminal window the login opens, for a CLI whose login shows no link or code of its own (Pi's
+    // is its interactive screen). Shown beside "Waiting for you to finish logging in…".
+    terminalLoginHint?: string;
     npmPackage: string;          // npm package name for local install
     // AgentMux downloads this CLI's pinned release itself (not an npm package):
     // srv's registry (`backend/cli_download.rs`) names the file and its hash, the
@@ -96,6 +121,9 @@ export interface ProviderDefinition {
     docsUrl: string;
     windowsInstallCommand: string;  // official installer for Windows (powershell)
     unixInstallCommand: string;      // official installer for macOS/Linux (bash)
+    // The install step may run that command for the person, in a terminal pane they can read, when they click (the vendor's
+    // own installer, which AgentMux neither fetches nor pins). Off: the step shows the command to copy.
+    vendorInstallerRunnable?: boolean;
     icon: string;
     unsetEnv?: string[];         // env vars to unset before launching (e.g. nested-session guards)
     // Auth isolation — each provider gets its own versioned config dir
@@ -148,6 +176,15 @@ export interface ProviderDefinition {
     // future provider whose CLI genuinely prints nothing should set it rather
     // than reintroducing per-call-site skipTier1 hardcoding.
     headlessLoginUrlUnsupported?: boolean;
+    /** A harness that fronts several providers' sign-ins (Pi): "Log in" opens a menu of them, and the one picked runs
+     *  in place of `authLoginCommand` and `authCheckCommand`. */
+    loginChoices?: LoginChoice[];
+    /** The login's first output is a question the app answers with Enter (Pi's GitHub Copilot asks for an Enterprise
+     *  domain, blank for github.com), before the link and code come. */
+    loginEnterFirst?: boolean;
+    /** The harness's own sign-in runs in the agent's container when the agent is a container agent (srv's `auth.start` with
+     *  `containerBlockId`: Hermes's Nous Portal sign-in, written into the agent's own volume). Without it a container agent's sign-in is the host's. */
+    signInInContainer?: boolean;
     /** System tools the provider's CLI needs at runtime. Probed before
      *  the user launches the agent so we can show install links
      *  instead of letting the CLI fail with cryptic stderr. */

@@ -16,7 +16,7 @@ import { Field } from "./Field";
 import { NumberInput, Select, Switch, TextArea, TextInput } from "./inputs";
 import { SegmentedControl } from "./SegmentedControl";
 import { rovingTarget } from "./shared";
-import { TabbedPane, tabbedPaneLayout, Tabs } from "./Tabs";
+import { labelsWidthOf, TabbedPane, tabbedPaneLayout, tabTip, Tabs } from "./Tabs";
 
 afterEach(() => {
     cleanup();
@@ -216,6 +216,20 @@ describe("Tabs", () => {
         expect(screen.getByText("Colours, fonts and density")).toBeTruthy();
     });
 
+    it("puts the tab's name before its description, the name bold over the description", async () => {
+        vi.useFakeTimers();
+        const described = [items[0], { ...items[1], tooltip: "Colours, fonts and density" }];
+        render(() => <Tabs items={described} value="general" onChange={() => {}} idPrefix="s" ariaLabel="Settings" />);
+        fireEvent.mouseEnter(screen.getByRole("tab", { name: "Appearance" }).parentElement!);
+        await vi.advanceTimersByTimeAsync(400);
+        const description = screen.getByText("Colours, fonts and density");
+        expect(description.className).toBe("tip-body");
+        expect(description.previousElementSibling?.className).toBe("tip-title");
+        expect(description.previousElementSibling?.textContent).toBe("Appearance");
+        expect(tabTip({ label: "Appearance", tooltip: "Colours" })).toBe("Appearance\n\nColours");
+        expect(tabTip({ label: "Appearance" })).toBe("Appearance");
+    });
+
     it("has no tooltip by default while labels show", async () => {
         vi.useFakeTimers();
         render(() => <Tabs items={items} value="general" onChange={() => {}} idPrefix="s" ariaLabel="Settings" />);
@@ -242,6 +256,20 @@ describe("TabbedPane", () => {
         expect(tabbedPaneLayout(783, 7)).toBe("top-icons");
         expect(tabbedPaneLayout(784, 7)).toBe("top");
         expect(tabbedPaneLayout(500, 4, 600)).toBe("top-icons");
+    });
+
+    it("keeps long tab labels from being clipped when a pane has room", () => {
+        const long = [
+            { label: "Skills" },
+            { label: "Workspace instructions" },
+            { label: "Agent memory" },
+            { label: "Dreams" },
+            { label: "Pollination" },
+            { label: "Conversation history" },
+        ];
+        expect(labelsWidthOf(long)).toBeGreaterThan(labelsWidthOf([{ label: "Skills" }, { label: "Dreams" }]));
+        expect(tabbedPaneLayout(1400, long.length, labelsWidthOf(long))).toBe("top");
+        expect(tabbedPaneLayout(900, long.length, labelsWidthOf(long))).toBe("top-icons");
     });
 
     it("labels its panel with the selected tab", () => {

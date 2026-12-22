@@ -76,10 +76,6 @@ where
         .collect())
 }
 
-pub(crate) fn is_zero_i32(v: &i32) -> bool {
-    *v == 0
-}
-
 // ---- SettingsType ----
 
 /// Application settings. Matches Go's `wconfig.SettingsType` JSON tags.
@@ -90,9 +86,6 @@ pub struct SettingsType {
     // -- App settings --
     #[serde(rename = "app:*", default, skip_serializing_if = "is_false")]
     pub app_clear: bool,
-
-    #[serde(rename = "app:dismissarchitecturewarning", default, skip_serializing_if = "is_false")]
-    pub app_dismiss_architecture_warning: bool,
 
     #[serde(rename = "app:defaultnewblock", default, skip_serializing_if = "String::is_empty")]
     pub app_default_new_block: String,
@@ -110,6 +103,11 @@ pub struct SettingsType {
     /// = on); nothing is installed without a restart (`update::auto`).
     #[serde(rename = "update:autodownload", default, skip_serializing_if = "Option::is_none")]
     pub update_auto_download: Option<bool>,
+
+    /// Apply a staged release automatically on Headless installs (absent =
+    /// on for Headless and off for desktop).
+    #[serde(rename = "update:autoapply", default, skip_serializing_if = "Option::is_none")]
+    pub update_auto_apply: Option<bool>,
 
     // -- Terminal settings --
     #[serde(rename = "term:*", default, skip_serializing_if = "is_false")]
@@ -237,14 +235,6 @@ pub struct SettingsType {
     #[serde(rename = "blockheader:showblockids", default, skip_serializing_if = "is_false")]
     pub block_header_show_block_ids: bool,
 
-    // -- Preview settings --
-    #[serde(rename = "preview:showhiddenfiles", default, skip_serializing_if = "Option::is_none")]
-    pub preview_show_hidden_files: Option<bool>,
-
-    // -- Tab settings --
-    #[serde(rename = "tab:preset", default, skip_serializing_if = "String::is_empty")]
-    pub tab_preset: String,
-
     // -- Widget settings --
     #[serde(rename = "widget:*", default, skip_serializing_if = "is_false")]
     pub widget_clear: bool,
@@ -314,11 +304,6 @@ pub struct SettingsType {
     #[serde(rename = "window:autorecycle", default, skip_serializing_if = "Option::is_none")]
     pub window_autorecycle: Option<bool>,
 
-    /// Deprecated, ignored: motion follows the system (SPEC_MOTION_TIERS_AND_STYLESHEET_DRY_2026_10_15).
-    /// Kept so settings files that still set it load.
-    #[serde(rename = "window:reducedmotion", default, skip_serializing_if = "is_false")]
-    pub window_reduced_motion: bool,
-
     /// Live reflow while a pane is dragged: the other panes glide to where the drop leaves them, instead of a
     /// landing rectangle (SPEC_LIVE_REFLOW_PANE_DRAG_2026_11_06). The frontend reads it. Absent is on.
     #[serde(rename = "layout:livereflow", default, skip_serializing_if = "Option::is_none")]
@@ -344,21 +329,9 @@ pub struct SettingsType {
     #[serde(rename = "window:tilegapsize", default, skip_serializing_if = "Option::is_none")]
     pub window_tile_gap_size: Option<i64>,
 
-    #[serde(rename = "window:showmenubar", default, skip_serializing_if = "is_false")]
-    pub window_show_menu_bar: bool,
-
     /// Draw the status bar (absent = on). The frontend reads it.
     #[serde(rename = "window:showstatusbar", default, skip_serializing_if = "Option::is_none")]
     pub window_show_status_bar: Option<bool>,
-
-    #[serde(rename = "window:nativetitlebar", default, skip_serializing_if = "is_false")]
-    pub window_native_title_bar: bool,
-
-    #[serde(rename = "window:disablehardwareacceleration", default, skip_serializing_if = "is_false")]
-    pub window_disable_hardware_acceleration: bool,
-
-    #[serde(rename = "window:maxtabcachesize", default, skip_serializing_if = "is_zero_i32")]
-    pub window_max_tab_cache_size: i32,
 
     #[serde(rename = "window:magnifiedblockopacity", default, skip_serializing_if = "Option::is_none")]
     pub window_magnified_block_opacity: Option<f64>,
@@ -371,12 +344,6 @@ pub struct SettingsType {
 
     #[serde(rename = "window:magnifiedblockblursecondarypx", default, skip_serializing_if = "Option::is_none")]
     pub window_magnified_block_blur_secondary_px: Option<i64>,
-
-    #[serde(rename = "window:confirmclose", default, skip_serializing_if = "is_false")]
-    pub window_confirm_close: bool,
-
-    #[serde(rename = "window:savelastwindow", default, skip_serializing_if = "is_false")]
-    pub window_save_last_window: bool,
 
     /// Keep inactive window tabs laid out (`visibility: hidden`) instead of
     /// skipping their layout (`content-visibility: hidden`), so switching
@@ -393,6 +360,11 @@ pub struct SettingsType {
     #[serde(rename = "window:prewarmagenttabs", default, skip_serializing_if = "Option::is_none")]
     pub window_prewarm_agent_tabs: Option<bool>,
 
+    /// Show a window tab with less work in the click's own task: an agent pane's layout reads wait until
+    /// the shown frame is drawn, and the rows of its live tail skip drawing while off screen. On unless `false`.
+    #[serde(rename = "window:lighttabshow", default, skip_serializing_if = "Option::is_none")]
+    pub window_light_tab_show: Option<bool>,
+
     /// While the pointer rests on a window tab, draw the agent transcripts in it
     /// that changed since the person last saw it, one pane at a time, so the tab
     /// shows every pane at once at the click. On unless `false`; see
@@ -400,18 +372,12 @@ pub struct SettingsType {
     #[serde(rename = "window:drawtabonhover", default, skip_serializing_if = "Option::is_none")]
     pub window_draw_tab_on_hover: Option<bool>,
 
-    #[serde(rename = "window:dimensions", default, skip_serializing_if = "String::is_empty")]
-    pub window_dimensions: String,
-
     #[serde(rename = "window:zoom", default, skip_serializing_if = "Option::is_none")]
     pub window_zoom: Option<f64>,
 
     // -- Telemetry settings --
     #[serde(rename = "telemetry:*", default, skip_serializing_if = "is_false")]
     pub telemetry_clear: bool,
-
-    #[serde(rename = "telemetry:enabled", default, skip_serializing_if = "is_false")]
-    pub telemetry_enabled: bool,
 
     #[serde(rename = "telemetry:interval", default, skip_serializing_if = "is_zero_f64")]
     pub telemetry_interval: f64,
@@ -438,6 +404,12 @@ pub struct SettingsType {
     #[serde(rename = "network:remote_ops", default, skip_serializing_if = "Option::is_none")]
     pub network_remote_ops: Option<bool>,
 
+    /// Whether this machine shares Vaults with the person's other machines on the LAN
+    /// (SPEC_VAULT_SYNC_WITH_CONSENT_2026_11_21.md). Absent or `false` means off: no Vault gets a collection or a key,
+    /// none is offered or taken, and the Vault pane has no sharing switch.
+    #[serde(rename = "network:vault_sync", default, skip_serializing_if = "is_false")]
+    pub network_vault_sync: bool,
+
     // -- Jekt settings --
     /// Whether a program on this computer may send a message to an agent here without a token (`agentmux jekt send`
     /// with no `--token-file` or `--token-fd`): on by default (SPEC_TMUX_SUPPORT_2026_12_05.md §7.2), because that
@@ -445,6 +417,11 @@ pub struct SettingsType {
     /// those sends and leaves a send carrying an agent's own token alone. Absent means on.
     #[serde(rename = "jekt:tokenless_sends", default, skip_serializing_if = "Option::is_none")]
     pub jekt_tokenless_sends: Option<bool>,
+    /// Whether a Jekt v2 message that would cross the cloud relay with no key to seal it to is refused at the sender instead of
+    /// sent unsealed (Jekt v2 part 5, section 3): on by default. The sending agent is told in a sentence and nothing is sent; off
+    /// sends it as an envelope with its words in it. Absent means on.
+    #[serde(rename = "jekt:require_sealed", default, skip_serializing_if = "Option::is_none")]
+    pub jekt_require_sealed: Option<bool>,
 
     // -- Voice settings --
     //
@@ -559,6 +536,15 @@ pub struct SettingsType {
     // SPEC_ATTENTION_TOAST_WITH_LINK_TO_AGENT_2026_11_02.md §3.9.
     #[serde(rename = "notify:waiting:toast", default, skip_serializing_if = "Option::is_none")]
     pub notify_waiting_toast: Option<bool>,
+    // Whether each toast is kept in the notifications history, and whether the checks that raise notices run and whether
+    // they say so with one toast at start. Absence = on. The window reads all three.
+    // SPEC_NOTIFICATIONS_STATUS_BAR_ITEM_2026_12_17.md §8.
+    #[serde(rename = "notify:history", default, skip_serializing_if = "Option::is_none")]
+    pub notify_history: Option<bool>,
+    #[serde(rename = "notify:notices", default, skip_serializing_if = "Option::is_none")]
+    pub notify_notices: Option<bool>,
+    #[serde(rename = "notify:notices:toast", default, skip_serializing_if = "Option::is_none")]
+    pub notify_notices_toast: Option<bool>,
 
     // -- Messaging bridge settings --
 
@@ -822,11 +808,13 @@ pub struct WidgetConfigType {
 }
 
 /// Sections that moved out of a pane, as `(old view, section, new view)`. An entry that still names
-/// the old pair opens the pane that holds it now: a pane of its own, as the Kanban, Vault, History
-/// and Audit are, or the Swarm (Warden's old Host section). A `vault/<sub>` section keeps its `<sub>`
-/// as the Vault pane's own section (`vault:section`). The frontend has the same table
-/// (`MOVED_SECTIONS` in `frontend/app/store/pane-sections.ts`).
+/// the old pair opens the pane that holds it now: the Drone pane (Warden's Jobs), a pane of its own
+/// as the Kanban, Vault, History and Audit are, or the Swarm (Warden's old Host section). A
+/// `vault/<sub>` section keeps its `<sub>` as the Vault pane's own section (`vault:section`). The
+/// frontend has the same table (`MOVED_SECTIONS` in `frontend/app/store/pane-sections.ts`).
 const MOVED_SECTIONS: &[(&str, &str, &str)] = &[
+    ("warden", "jobs", "drone"),
+    ("drone", "jobs", "drone"),
     ("warden", "kanban", "kanban"),
     ("swarm", "kanban", "kanban"),
     ("warden", "vault", "vault"),
@@ -882,7 +870,7 @@ impl WidgetConfigType {
             self.section.clear();
             return;
         }
-        if let Some((from, _, to)) = MOVED_SECTIONS.iter().find(|(from, moved, _)| *from == view && *moved == id) {
+        if let Some((from, moved, to)) = MOVED_SECTIONS.iter().find(|(from, moved, _)| *from == view && *moved == id) {
             self.block_def.meta.remove(&format!("{from}:section"));
             view = (*to).to_owned();
             self.block_def.meta.insert("view".to_owned(), Value::String(view.clone()));
@@ -891,6 +879,11 @@ impl WidgetConfigType {
                 if let Some(sub) = sub {
                     self.block_def.meta.insert("vault:section".to_owned(), Value::String(sub));
                 }
+            }
+            // Warden's Jobs and the Drone pane's old jobs section land on the Drone pane's default (Drones), naming it
+            // explicitly so old section entries stay recognizable as that section's pin.
+            if view == "drone" && *moved == "jobs" {
+                self.block_def.meta.insert("drone:section".to_owned(), Value::String("drones".to_owned()));
             }
             self.follow_moved_view();
             return;
@@ -1259,6 +1252,26 @@ mod moved_view_tests {
         let w = resolved(r#"{ "section": "history", "blockdef": { "meta": { "view": "warden" } } }"#);
         assert_eq!(view_and_section(&w), (Some("audit"), Some("conversations")));
         assert!(w.section.is_empty());
+    }
+
+    #[test]
+    fn wardens_jobs_section_lands_on_the_drone_pane() {
+        let w = resolved(r#"{ "section": "jobs", "blockdef": { "meta": { "view": "warden", "warden:section": "jobs" } } }"#);
+        assert_eq!(view_and_section(&w), (Some("drone"), None));
+        assert!(!w.block_def.meta.contains_key("warden:section"));
+        assert_eq!(w.block_def.meta.get("drone:section").and_then(|v| v.as_str()), Some("drones"), "the old jobs section lands on Drones explicitly");
+        assert!(w.section.is_empty());
+    }
+
+    #[test]
+    fn the_drone_jobs_section_lands_on_drones_and_runs_stays() {
+        let old = resolved(r#"{ "section": "jobs", "blockdef": { "meta": { "view": "drone", "drone:section": "jobs" } } }"#);
+        assert_eq!(view_and_section(&old), (Some("drone"), None));
+        assert_eq!(old.block_def.meta.get("drone:section").and_then(|v| v.as_str()), Some("drones"));
+        assert!(old.section.is_empty());
+        let runs = resolved(r#"{ "section": "runs", "blockdef": { "meta": { "view": "drone", "drone:section": "runs" } } }"#);
+        assert_eq!(runs.block_def.meta.get("view").and_then(|v| v.as_str()), Some("drone"));
+        assert_eq!(runs.block_def.meta.get("drone:section").and_then(|v| v.as_str()), Some("runs"));
     }
 
     #[test]

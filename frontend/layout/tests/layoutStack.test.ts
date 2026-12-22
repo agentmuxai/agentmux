@@ -40,6 +40,8 @@ const rpcCall = vi.fn();
 // row reaches, so the model never swaps its tree for the (static) stored one.
 const intentCall = vi.fn(async (..._args: unknown[]) => ({ applied: true, version: Number.MAX_SAFE_INTEGER }));
 const deleteBlock = vi.fn();
+const hideThisFloater = vi.fn();
+vi.mock("@/app/workspace/floater-hide", () => ({ hideThisFloater: () => hideThisFloater() }));
 vi.mock("@/app/store/rpc-util", () => ({
     TabRpcClient: {
         rpcCall: (...args: unknown[]) => (args[0] === "layout.applyIntent" ? intentCall(...args) : rpcCall(...args)),
@@ -673,6 +675,46 @@ describe("layoutStack", () => {
             answer(true);
             await first;
             expect(onNodeDelete).toHaveBeenCalledTimes(1);
+        });
+
+        it("hides the floating window first when the closed pane is the last one, and not when another pane stays", async () => {
+            hideThisFloater.mockClear();
+            const model = createLayoutModel();
+            const paneA = insertRootBlock(model, "a1");
+            model.treeReducer({
+                type: LayoutTreeActionType.InsertNode,
+                node: newLayoutNode(undefined, undefined, undefined, { blockId: "b1" }),
+                magnified: false,
+                focused: false,
+            } as LayoutTreeInsertNodeAction);
+            model.updateTree();
+            model.onNodeDelete = vi.fn().mockResolvedValue(undefined);
+            await closeNode(model, paneA);
+            expect(hideThisFloater).not.toHaveBeenCalled();
+
+            const last = createLayoutModel();
+            const nodeId = insertRootBlock(last, "c1");
+            last.onNodeDelete = vi.fn(async () => {
+                expect(hideThisFloater).toHaveBeenCalledTimes(1);
+            });
+            await closeNode(last, nodeId);
+            expect(hideThisFloater).toHaveBeenCalledTimes(1);
+            expect(last.treeState.rootNode).toBeUndefined();
+        });
+
+        it("does not hide the floating window when the reducer throws and the pane stays", async () => {
+            hideThisFloater.mockClear();
+            const model = createLayoutModel();
+            const nodeId = insertRootBlock(model, "d1");
+            model.onNodeDelete = vi.fn().mockResolvedValue(undefined);
+            const reduce = model.treeReducer.bind(model);
+            model.treeReducer = ((action: { type: unknown }) => {
+                if (action.type === LayoutTreeActionType.DeleteNode) throw new Error("reducer failed");
+                return reduce(action as never);
+            }) as typeof model.treeReducer;
+            await expect(closeNode(model, nodeId)).rejects.toThrow("reducer failed");
+            expect(model.treeState.rootNode).toBeDefined();
+            expect(hideThisFloater).not.toHaveBeenCalled();
         });
 
         it("a close that was kept can be tried again", async () => {

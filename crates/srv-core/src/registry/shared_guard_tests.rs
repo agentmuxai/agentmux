@@ -230,8 +230,82 @@ fn the_refusal_names_who_holds_the_folder_and_what_to_do() {
     assert!(text.contains("update it to 0.60.56 too, or close it, then try again"), "{text}");
 }
 
+#[test]
+fn the_hint_about_a_desktop_beside_matches_the_direction_and_the_versions() {
+    // An upgrade to 0.60.66 from 0.60.65, a desktop that is behind it: updating the desktop first is the right thing to say.
+    let behind = desktop_hint(&[writer(1, 100, "0.60.64")], "0.60.66", "0.60.65").unwrap();
+    assert!(behind.contains("updated first"), "{behind}");
+    // Only Headless servers beside: no desktop to talk about.
+    assert_eq!(desktop_hint(&[Writer { headless: true, ..writer(2, 100, "0.60.64") }], "0.60.66", "0.60.65"), None);
+    // Going back to 0.60.65 from 0.60.66: a newer desktop would bring the Headless forward again, so both must match.
+    let back = desktop_hint(&[writer(1, 100, "0.60.66")], "0.60.65", "0.60.66").unwrap();
+    assert!(back.contains("going back to 0.60.65 needs every AgentMux on 0.60.65"), "{back}");
+    assert!(!back.contains("updated first"), "{back}");
+    // An upgrade to 0.60.66 while the desktop is already on 0.60.70: nothing to update there, and it says which side is newer.
+    let ahead = desktop_hint(&[writer(1, 100, "0.60.70")], "0.60.66", "0.60.65").unwrap();
+    assert!(ahead.contains("0.60.70") && ahead.contains("newer than 0.60.66"), "{ahead}");
+    assert!(!ahead.contains("updated first"), "{ahead}");
+    // A version that cannot be read keeps the old words.
+    assert!(desktop_hint(&[writer(1, 100, "dev")], "0.60.66", "0.60.65").unwrap().contains("updated first"));
+}
+
 fn headless_writer(pid: u32, version: &str) -> Writer {
     Writer { headless: true, ..writer(pid, 100, version) }
+}
+
+#[test]
+fn a_sharing_srv_does_not_build_the_deferral_line() {
+    assert!(!deferred());
+    assert_eq!(deferred_line(), None);
+}
+
+#[test]
+fn deferred_facts_name_the_owner_with_its_advice_and_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let owner = Writer { headless: true, channel: "headless".into(), ..writer(10, 100, "0.60.10") };
+    register_at(tmp.path(), 1, &owner);
+    let me = writer(20, 200, "0.60.12");
+    let facts = facts_in(tmp.path(), &me, false, &|_| true);
+    assert!(!facts.shared);
+    let d = facts.deferred.expect("a deferred owner");
+    assert_eq!(
+        (d.label.as_str(), d.pid, d.version.as_str(), d.channel.as_str(), d.headless),
+        ("AgentMux 0.60.10 (headless)", 10, "0.60.10", "headless", true)
+    );
+    assert!(d.advice.contains("agentmux update"), "{}", d.advice);
+    assert!(
+        d.line().starts_with("running without your accounts: AgentMux 0.60.10 (headless) (pid 10) holds the shared folder."),
+        "{}",
+        d.line()
+    );
+    assert!(facts_in(tmp.path(), &me, true, &|_| true).deferred.is_none(), "a sharing srv has no deferred owner");
+}
+
+#[test]
+fn boot_deferred_owner_is_preserved_when_the_owner_is_gone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let owner = Writer { headless: true, channel: "headless".into(), ..writer(10, 100, "0.60.10") };
+    let me = writer(20, 200, "0.60.12");
+    let boot_owner = deferred_of(&me, &owner, false);
+    let facts = facts_in(tmp.path(), &me, false, &|_| false);
+    let facts = with_boot_deferred_owner(facts, Some(boot_owner));
+    let deferred = facts.deferred.expect("boot owner remains visible after it exits");
+    assert_eq!(deferred.label, "AgentMux 0.60.10 (headless)");
+    assert!(deferred.advice.contains("agentmux update"), "{}", deferred.advice);
+}
+
+#[test]
+fn a_live_holder_takes_precedence_over_the_boot_deferred_owner() {
+    let tmp = tempfile::tempdir().unwrap();
+    let boot_owner = writer(10, 100, "0.60.10");
+    let live_owner = writer(30, 300, "0.60.30");
+    register_at(tmp.path(), 1, &live_owner);
+    let me = writer(20, 200, "0.60.12");
+    let facts = facts_in(tmp.path(), &me, false, &|_| true);
+    let facts = with_boot_deferred_owner(facts, Some(deferred_of(&me, &boot_owner, false)));
+    let deferred = facts.deferred.expect("live holder remains visible");
+    assert_eq!(deferred.version, "0.60.30");
+    assert_eq!(deferred.pid, 30);
 }
 
 #[test]

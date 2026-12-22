@@ -103,48 +103,7 @@
         }
     }
 
-    // The CLI is retrying a failed API request (ApiRetryRow.tsx): the reason,
-    // a countdown to the next attempt, and Stop. Directly above the working row.
-    .agent-api-retry {
-        flex-shrink: 0;
-        display: flex;
-        align-items: center;
-        gap: var(--space-2);
-        padding: var(--space-1) var(--space-3);
-        font-size: var(--text-xs);
-        color: var(--warning-text-color);
-        background: color-mix(in srgb, var(--warning-color) 8%, var(--elevated-bg-color));
-
-        .agent-api-retry-text {
-            flex: 1;
-            min-width: 0;
-            @include mixins.truncate;
-        }
-    }
-
-    // Input held while the API is unreachable (offline/HeldInputPanel.tsx):
-    // the pending zone's look, each message with its time and Cancel.
-    .agent-held-zone {
-        flex-shrink: 0;
-
-        .agent-held-item {
-            display: flex;
-            align-items: flex-start;
-            gap: var(--space-2);
-
-            pre {
-                flex: 1;
-                min-width: 0;
-            }
-        }
-
-        .agent-held-time {
-            font-size: var(--text-2xs);
-            color: var(--secondary-text-color);
-        }
-    }
-
-    // What the pane did once the API was back, or offers to (offline/HeldInputPanel.tsx).
+    // What the pane did once the API was back, or offers to (offline/OfflineNotices.tsx).
     .agent-offline-notice {
         flex-shrink: 0;
         display: flex;
@@ -317,15 +276,22 @@
                 }
             }
 
-            // The kit's link Button, in the row's own text colour.
+            // The kit's compact line Button: a real hit area, not a text link, for the way out of a long wait.
             .agent-working-row-cancel-login {
                 margin-left: var(--space-2);
-                --ui-fg: currentColor;
-                --ui-fg-hover: currentColor;
-                opacity: 0.85;
+            }
 
-                &:hover {
-                    opacity: 1;
+            // Waiting on a sign-in: the line wraps in a narrow pane and keeps the time left ("up to 4m"), which a
+            // cut-off end would hide, and the Cancel button keeps its room.
+            &.is-signing-in .agent-working-row-left {
+                white-space: normal;
+                overflow: visible;
+                text-overflow: clip;
+
+                .agent-working-row-primary {
+                    overflow: visible;
+                    text-overflow: clip;
+                    overflow-wrap: anywhere;
                 }
             }
         }
@@ -457,6 +423,22 @@
         color: var(--main-text-color);
 
         .agent-interrupted-label {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+    }
+
+    .agent-muse-sandbox-banner {
+        display: flex;
+        align-items: center;
+        gap: var(--space-2);
+        padding: var(--space-1) var(--space-2);
+        background: var(--warning-bg);
+        border-bottom: 1px solid var(--warning-line);
+        font-size: var(--text-xs);
+        color: var(--main-text-color);
+
+        .agent-muse-sandbox-label {
             flex: 1 1 auto;
             min-width: 0;
         }

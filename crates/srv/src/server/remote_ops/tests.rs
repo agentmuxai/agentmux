@@ -9,7 +9,7 @@ use crate::server::remote_ops::op::{lan_audience, OpStatus, RemoteOp, RemoteOpRe
 use serde_json::json;
 
 use super::receive::receive;
-use super::send::{explain_not_found, explain_too_old, resolve_peer};
+use super::send::{explain_not_found, explain_too_old, host_for, resolve_peer};
 use crate::backend::lan::peer_words::describe_peer;
 use crate::backend::lan::discovery::LanInstance;
 use crate::backend::storage::wan_identity::WanIdentityStore;
@@ -78,7 +78,7 @@ async fn app_health_reports_what_a_steward_checks() {
     let (state, audience) = state_with_peer("rop-h", &public);
     let result = run(&state, PEER, request("rop-h", "n-h", "app.health", &audience, NOW, &private)).await;
     assert_eq!(result.status, OpStatus::Done, "{result:?}");
-    for field in ["version", "channel", "lan_peers", "muxbus", "agents", "disk", "remote_ops"] {
+    for field in ["version", "channel", "lan_peers", "muxbus", "agents", "disk", "disk_encryption", "remote_ops"] {
         assert!(result.result.get(field).is_some(), "app.health has {field}: {}", result.result);
     }
 }
@@ -217,6 +217,53 @@ fn a_peer_back_under_a_new_key_is_one_instance_a_caller_can_name() {
             let found = resolve_peer(&peers, host).unwrap_or_else(|e| panic!("{host}: {e}"));
             assert_eq!((found.version.as_str(), found.auth_key.as_str()), ("0.60.41", "new"), "{host}");
         }
+    }
+}
+
+/// An upgrade leaves the old release's entry next to the new one's, under another port and key, until its record expires
+/// (about 75 minutes): the same install, so one instance, and the newer release is the one that runs (#49542).
+#[test]
+fn an_upgrade_leaves_one_instance_not_two_to_choose_between() {
+    let mut old = install_peer("starpower", "macos-app", "old-key", 29702, &["Masty", "maop", "clare"]);
+    old.version = "0.60.62".into();
+    old.install_id = "inst-starpower".into();
+    old.first_seen = 100;
+    old.last_polled_ok = 1_793_800_000;
+    let mut new = install_peer("starpower", "macos-app", "new-key", 29700, &[]);
+    new.version = "0.60.63".into();
+    new.install_id = "inst-starpower".into();
+    new.first_seen = 900;
+    new.last_polled_ok = 0;
+    for peers in [vec![old.clone(), new.clone()], vec![new.clone(), old.clone()]] {
+        for host in ["starpower", "starpower/stable", "starpower/stable/macos-app"] {
+            let found = resolve_peer(&peers, host).unwrap_or_else(|e| panic!("{host}: {e}"));
+            assert_eq!((found.version.as_str(), found.port), ("0.60.63", 29700), "{host}: the newer release replaces the old one");
+        }
+    }
+    // Another install of the same name is another instance: the two installs are still told apart.
+    let mut other = install_peer("starpower", "homebrew", "other-key", 29701, &[]);
+    other.install_id = "inst-other".into();
+    let peers = vec![old, new, other];
+    assert!(resolve_peer(&peers, "starpower/stable").unwrap_err().contains("starpower/stable/homebrew"));
+    assert_eq!(resolve_peer(&peers, "starpower/stable/macos-app").unwrap().version, "0.60.63");
+}
+
+/// Two instances that look alike in everything a name can say (two installs that advertise no install id, or two ids on one
+/// machine) are offered under names that differ by port, and those names are accepted (#49542).
+#[test]
+fn two_instances_that_look_alike_are_named_by_port() {
+    let one = install_peer("starpower", "macos-app", "key-1", 29700, &["Masty"]);
+    let two = install_peer("starpower", "macos-app", "key-2", 29702, &[]);
+    let peers = vec![one, two];
+    let refusal = resolve_peer(&peers, "starpower/stable/macos-app").unwrap_err();
+    assert!(refusal.contains("starpower/stable/macos-app:29700") && refusal.contains("starpower/stable/macos-app:29702"), "{refusal}");
+    assert_eq!(resolve_peer(&peers, "starpower/stable/macos-app:29702").unwrap().port, 29702);
+    assert_eq!(resolve_peer(&peers, "starpower:29700").unwrap().agents, vec!["Masty"], "the port alone narrows a bare name");
+    assert!(resolve_peer(&peers, "starpower/stable/macos-app:29799").unwrap_err().contains("no machine"), "a port nobody runs");
+    // The name `Agents list` shows for each is one `resolve_peer` takes back.
+    for p in &peers {
+        let named = host_for(p, &peers);
+        assert_eq!(resolve_peer(&peers, &named).unwrap_or_else(|e| panic!("{named}: {e}")).port, p.port, "{named}");
     }
 }
 
@@ -755,4 +802,41 @@ async fn audit_query_needs_an_approved_install_and_the_owner_sharing_it() {
     // No answer, refused or done, is a row in the Audit: it asks again on every row, so a row would be a loop.
     let log = serde_json::to_string(&state.reactive_handler.get_audit_log(usize::MAX)).unwrap();
     assert!(!log.contains("audit.query"), "a read of the Audit wrote a row: {log}");
+}
+
+/// Two copies of one install on a host that look alike in everything a name can say are still addressable: by the id the install
+/// keeps (what `Agents list` shows), which no other instance has (#49632).
+#[test]
+fn an_install_id_names_one_instance_whatever_else_it_looks_like() {
+    let mut one = install_peer("charlie", "linux-appimage", "key-1", 29700, &["Parlo"]);
+    one.install_id = "inst-one".into();
+    let mut two = install_peer("charlie", "linux-appimage", "key-2", 29701, &[]);
+    two.install_id = "inst-two".into();
+    let peers = vec![one, two];
+    assert!(resolve_peer(&peers, "charlie/stable/linux-appimage").unwrap_err().contains("fits more than one instance"));
+    assert_eq!(resolve_peer(&peers, "inst-two").unwrap().port, 29701);
+    assert_eq!(resolve_peer(&peers, "INST-ONE").unwrap().agents, vec!["Parlo"], "case does not matter");
+    assert!(resolve_peer(&peers, "inst-three").unwrap_err().contains("no machine"));
+}
+
+#[tokio::test]
+async fn a_sync_request_from_an_agent_whose_key_and_install_this_machine_holds_is_known_with_no_peer_showing_it() {
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+    let (public, private) = keys(31);
+    let state = test_state();
+    let audience = lan_audience(&state.lan_key);
+    let key_b64 = BASE64.encode(public);
+    state.mstore.lan_peer_pubkey_pin_get_or_set("rop-held", &key_b64).unwrap();
+    // The peers show nothing, as on a machine that has just started and not heard the other one yet.
+    let without = run(&state, PEER, request("rop-held", "n-h1", "sync.hello", &audience, NOW, &private)).await;
+    assert_eq!(without.refused_reason.as_deref(), Some("unknown_sender"), "a pin that no install is bound to is not enough: {without:?}");
+    let install = crate::backend::storage::lan_peer_pin_installs::PinInstall { instance_id: "inst-held".into(), host_hint: "maple-laptop".into() };
+    state.mstore.lan_pin_bind("rop-held", &key_b64, &install, NOW).unwrap();
+    let with = run(&state, PEER, request("rop-held", "n-h2", "sync.hello", &audience, NOW, &private)).await;
+    assert_ne!(with.refused_reason.as_deref(), Some("unknown_sender"), "the key and install it holds are what it goes on: {with:?}");
+    let other = run(&state, PEER, request("rop-held", "n-h3", "app.version", &audience, NOW, &private)).await;
+    assert_eq!(other.refused_reason.as_deref(), Some("unknown_sender"), "only a sync request goes on what is held");
+    let (_, wrong) = keys(32);
+    let forged = run(&state, PEER, request("rop-held", "n-h4", "sync.hello", &audience, NOW, &wrong)).await;
+    assert_eq!(forged.refused_reason.as_deref(), Some("bad_signature"), "and the signature must be the pinned key's");
 }

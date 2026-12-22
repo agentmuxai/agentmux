@@ -122,6 +122,8 @@ static CONFIG: OnceLock<Arc<crate::backend::wconfig::ConfigState>> = OnceLock::n
 /// Attach the live settings (bootstrap), so the hint's settings can be read.
 pub fn install_config(config: Arc<crate::backend::wconfig::ConfigState>) {
     // The account usage notices read their thresholds from the same live settings.
+    crate::backend::agy_vertex::install_config(Arc::clone(&config));
+    crate::backend::agy_vertex::spend::install_config(Arc::clone(&config));
     crate::backend::account_usage::install_config(Arc::clone(&config));
     let _ = CONFIG.set(config);
 }
@@ -323,11 +325,6 @@ pub struct HintFor {
 impl HintFor {
     /// A Claude or Codex agent: the settings' sizes, both actions.
     pub const NATIVE: Self = Self { fresh_allowed: true, window_scaled: false, compact_offered: true };
-
-    /// An agent that has no fresh session to start (a container's).
-    pub fn without_fresh() -> Self {
-        Self { fresh_allowed: false, ..Self::NATIVE }
-    }
 
     /// An ACP harness, which compacts only when it announced a compaction command.
     pub fn acp(compact_offered: bool) -> Self {

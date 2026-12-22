@@ -270,7 +270,7 @@ describe("the processed tokens", () => {
         });
         expect(rows(panel).Processed).toBe("1.0m in (89% cached) · 46k out");
         expect(valOf(panel, "Processed").querySelector("[data-hover-tip]")!.getAttribute("data-hover-tip")).toMatch(
-            /^Tokens sent and received across every API call in this pane's turns\. Each call re-sends the conversation, so input here counts the context once per call: it tracks cost, not how full the context is\.$/
+            /^Processed\n\nTokens sent and received across every API call in this pane's turns\. Each call re-sends the conversation, so input here counts the context once per call: it tracks cost, not how full the context is\.$/
         );
     });
 

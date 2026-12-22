@@ -10,13 +10,17 @@
     flex-direction: column;
     gap: var(--space-2);
     min-width: 0;
-    padding: var(--space-2) var(--space-3);
-    border: 1px solid var(--accent-color);
-    background: var(--panel-bg-color);
-
-    &--destructive {
-        border-color: var(--error-color);
-    }
+    // The frame of its prompt class: a 4px bar in the class colour (set by `data-prompt-class`, prompt-frame.scss), a
+    // header with the class icon and word, a neutral body.
+    --prompt-pad: var(--space-3);
+    padding: var(--space-3);
+    border: 1px solid var(--border-color);
+    border-left: 4px solid var(--prompt-edge);
+    background: var(--prompt-surface);
+    overflow: hidden;
+    // In the request dock (a column that scrolls) a tall panel keeps its height and the dock scrolls; without this the
+    // `overflow: hidden` above let it shrink and cut the buttons off at 260px.
+    flex-shrink: 0;
 
     // Focus lands on the panel when it opens: it is a place, not a control, so no ring around the whole of it.
     &:focus {
@@ -46,5 +50,15 @@
         flex-wrap: wrap;
         justify-content: flex-end;
         gap: var(--space-1-5);
+
+        // A long label (a translation, or a 200% pane zoom in a 260px pane) wraps inside its button instead of making the
+        // button wider than the panel, which cut its left edge off.
+        > .ui-button {
+            max-width: 100%;
+            min-width: 0;
+            white-space: normal;
+            overflow-wrap: anywhere;
+            text-align: center;
+        }
     }
 }

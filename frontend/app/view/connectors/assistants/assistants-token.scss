@@ -1,0 +1,30 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// A connection token shown once. The capture mask blacks out .assistants-token wherever it is drawn.
+
+.assistants-token {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: var(--space-2);
+    border: 1px solid var(--border-color);
+
+    .assistants-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-2);
+    }
+}
+
+.assistants-token-note {
+    margin: 0;
+    color: var(--secondary-text-color);
+}
+
+.assistants-token-value {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    user-select: all;
+}

@@ -203,6 +203,21 @@ export function SshGroup(): JSX.Element {
                 }
             />
             <SettingRow
+                settingKey="tmux:control"
+                id={TERMINAL_SETTINGS.tmuxControl.id}
+                label={TERMINAL_SETTINGS.tmuxControl.label}
+                description={TERMINAL_SETTINGS.tmuxControl.description}
+                control={
+                    <ToggleControl
+                        checked={s()["tmux:control"] === true}
+                        onChange={(v) => {
+                            // Off is the default, so clearing the key is "off".
+                            set("tmux:control", v ? true : null);
+                        }}
+                    />
+                }
+            />
+            <SettingRow
                 settingKey="conn:helper"
                 id={TERMINAL_SETTINGS.helperInstall.id}
                 label={TERMINAL_SETTINGS.helperInstall.label}

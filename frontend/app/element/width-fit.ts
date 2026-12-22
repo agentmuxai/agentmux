@@ -57,7 +57,7 @@ const fits = new WeakMap<HTMLElement, Fit>();
  * a child clips without growing the element (the pane header's tab strip, which shrinks and clips the selected tab's
  * buttons rather than overflow). 0 when nothing is cut off; read after each tier is written, so it sees that tier's layout.
  */
-export type Overrun = (el: HTMLElement) => number;
+type Overrun = (el: HTMLElement) => number;
 
 function fitOf(el: HTMLElement, tiers: readonly string[], overrun?: Overrun, latch = false): Fit {
     let fit = fits.get(el);

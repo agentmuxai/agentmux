@@ -15,8 +15,8 @@
  * OAuth instead of trusting the check.
  *
  * Opens the OAuth in the system browser (with an in-app browser pane as a
- * fallback) and surfaces the URL via `setAuthUrl` so the auth box appears above
- * the composer with the URL + paste-the-code input. The running persistent
+ * fallback; in sign-in test mode, in a browser pane the agent owns) and surfaces
+ * the URL via `setAuthUrl` so the auth box appears above the composer with the URL + paste-the-code input. The running persistent
  * agent re-reads its credential per request, so it picks up the fresh token on
  * the next message — no controller restart required.
  *
@@ -27,14 +27,18 @@
 
 import { openOAuthBrowserPane } from "./open-oauth-pane";
 import { loginBackend } from "./login-backend";
+import { accountLoginArgs } from "./agy-account";
+import { agentOfLogin, signInTestMode } from "./test-mode-login";
 import type { ProviderDefinition } from "../providers";
 import type { LogFn } from "../../../agent-model/types";
 
 export interface ForceLoginParams {
     provider: Pick<
         ProviderDefinition,
-        "id" | "authLoginCommand" | "authCheckCommand" | "requiresLoginTty" | "authConfigDirEnvVar"
+        "id" | "authLoginCommand" | "authCheckCommand" | "requiresLoginTty" | "authConfigDirEnvVar" | "loginEnterFirst"
     >;
+    /** A container agent's pane: its harness's sign-in runs in that agent's container (srv's `auth.start`), not on this computer. */
+    containerBlockId?: string;
     /** Resolved CLI path (from block meta `cmd`, set at launch). */
     cliPath: string;
     /** Auth env (e.g. CLAUDE_CONFIG_DIR) — from block meta `cmd:env`. */
@@ -66,14 +70,18 @@ export async function forceProviderLogin(p: ForceLoginParams): Promise<ForceLogi
     const { provider, cliPath, authEnv, setAuthUrl, log, isCancelled } = p;
     log("auth", "re-login: forcing a fresh OAuth (bypassing the auth-status check)…");
 
+    // Sign-in test mode: a login for a named agent opens in that agent's own browser pane (test-mode-login.ts).
+    const testAgent = signInTestMode() ? agentOfLogin(authEnv) : undefined;
     const started = await loginBackend().start({
         providerId: provider.id,
         cliPath,
-        loginArgs: provider.authLoginCommand,
+        loginArgs: accountLoginArgs(provider.id, provider.authLoginCommand, authEnv, provider.authConfigDirEnvVar),
         checkArgs: provider.authCheckCommand,
         authEnv,
         requiresTty: provider.requiresLoginTty ?? false,
+        enterFirst: provider.loginEnterFirst,
         authConfigDirEnvVar: provider.authConfigDirEnvVar,
+        containerBlockId: p.containerBlockId,
     });
     if (started && "superseded" in started) {
         log("auth", "a newer sign-in replaced this one");
@@ -101,7 +109,7 @@ export async function forceProviderLogin(p: ForceLoginParams): Promise<ForceLogi
             log("auth", `enter the code ${signIn.deviceCode} on the sign-in page`);
         }
         setAuthUrl(url);
-        const opened = await openOAuthBrowserPane(url);
+        const opened = await openOAuthBrowserPane(url, testAgent);
         if (opened === "pane") {
             log("auth", "opened login in an in-app browser pane — complete login there");
         } else if (opened === "external") {

@@ -14,7 +14,7 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use zeroize::Zeroizing;
 
-use agentmux_common::jekt_sign::wan_key_fingerprint;
+use agentmux_common::jekt_sign::{ed25519_sign_b64, ed25519_verify_b64, wan_key_fingerprint};
 
 use super::members::Subject;
 use super::ops::KeyDelivery;
@@ -98,8 +98,26 @@ fn place(epoch: u32) -> String {
 
 /// `key` sealed to a member's box key, for this collection and epoch only: it opens nowhere else.
 pub fn seal_to(key: &Key, collection: &str, epoch: u32, to: &Subject) -> Option<String> {
-    let recipient = Recipient { key: unhex32(&to.box_key)?, key_fp: wan_key_fingerprint(&to.public()?) };
+    let recipient = Recipient { key: unhex32(&to.box_key)?, key_fp: wan_key_fingerprint(&to.public()?), install: None };
     jekt_seal::wrap(key, &recipient, collection, &place(epoch))
+}
+
+const DELIVERY_DOMAIN: &str = "agentmux-sync-key-delivery-v1";
+
+/// What a member signs when it delivers a key: the collection, the epoch, the sealed key and the machine it is for, so a delivery
+/// is neither another collection's or epoch's, nor altered, nor handed on to a machine it was not made for.
+fn delivery_material(collection: &str, epoch: u32, sealed: &str, to: &str) -> String {
+    [DELIVERY_DOMAIN, collection, &epoch.to_string(), sealed, to].join("\u{1f}")
+}
+
+/// The signature of the delivering member over one sealed key it hands to the machine `to`.
+pub fn sign_delivery(private: &[u8; 32], collection: &str, epoch: u32, sealed: &str, to: &str) -> Option<String> {
+    ed25519_sign_b64(private, &delivery_material(collection, epoch, sealed, to))
+}
+
+/// Whether `from` (a member as the chain lists it) signed this delivery of a sealed key to the machine `to`.
+pub fn verify_delivery(from: &Subject, collection: &str, epoch: u32, sealed: &str, to: &str, sig: &str) -> bool {
+    from.signing_key.as_deref().and_then(unhex32).is_some_and(|public| ed25519_verify_b64(&public, &delivery_material(collection, epoch, sealed, to), sig))
 }
 
 /// The key a sealed one holds, opened with this install's WAN seed; none if it was sealed to another key, for another

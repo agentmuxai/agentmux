@@ -77,6 +77,16 @@ pub struct UseRequest {
     #[serde(skip)]
     #[ts(skip)]
     pub shared: bool,
+    /// A use that never goes ahead when nobody answers, whatever its kind: a one-time code (a second factor) is typed only
+    /// on the person's yes or on the agent's reason. Only srv reads it.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub silence_is_no: bool,
+    /// An agent's use of a passkey at a page (`Browser` `passkey`): the one use a passkey has, and the only use `no_card` lets
+    /// go ahead on one. The key goes from the Vault to the browser, never to the agent. Only srv reads it.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub passkey: bool,
     /// An agent asks the person to share a login with it (`Vault` `share`): `origin` is the login's site and `field`
     /// its user name as the card shows it. Never goes ahead on silence, and offers "Always" only with `prompt`.
     pub share: bool,
@@ -120,6 +130,15 @@ pub struct UseRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub choices: Option<Vec<UseChoice>>,
+    /// Standing grants a late "Always" still saves after the caller has stopped waiting. Not sent to the pane.
+    /// Empty when "Always" saves no grant.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub standing: Vec<StandingGrant>,
+    /// The silence task is not started, so the caller's own wait can end first. A request the person is shown leaves it false.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub no_silence: bool,
 }
 
 /// The HTTP prompt a shared sign-in answers, as the person reads it: the realm the site names (empty when it names
@@ -129,6 +148,30 @@ pub struct UseRequest {
 pub struct UseHttpPrompt {
     pub realm: String,
     pub proxy: bool,
+}
+
+/// One standing grant a late "Always" can still save. `key` is the grants-table key the in-time path writes.
+/// `updated_at` set means the entry must still be as the person was shown it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StandingGrant {
+    pub entry_id: String,
+    pub label: String,
+    pub key: String,
+    pub created_at: i64,
+    pub updated_at: Option<i64>,
+    /// Save only when the answer names this entry. A late Always with no chosen card skips it.
+    pub only_if_chosen: bool,
+    /// When set, the grant is this agent's own, and that grant's history line is written with it.
+    pub agent: Option<StandingAgent>,
+}
+
+/// The agent a [`StandingGrant`] is kept for. `what` is `agent_grants::FILL` or `agent_grants::COMMAND`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StandingAgent {
+    pub uid: String,
+    pub name: String,
+    pub what: &'static str,
+    pub scope: String,
 }
 
 /// One card of a picker: what the person reads of it, never a number.
@@ -197,6 +240,7 @@ pub fn goes_ahead(req: &UseRequest) -> bool {
         && !req.account
         && !req.share
         && req.set_by.is_empty()
+        && !req.silence_is_no
         && !req.agent.starts_with(DRONE_ACTOR)
         && goes_ahead_on_silence(&req.kind, req.needs_value)
 }
@@ -266,6 +310,15 @@ pub enum Ended {
     Crowded,
     /// The caller stopped waiting before srv decided.
     NoAnswer,
+    /// An agent's use that goes ahead with no card needs the agent's reason, and had none (`no_card`).
+    NeedsReason,
+    /// An agent's use that goes ahead with no card was over the agent's pace for uses (`use_pace`): the minutes until it has room.
+    OverPace(u32),
+    /// An agent's use of a login at a site the login is not saved for: refused, not asked. The agent records the site first
+    /// (`update`, which leaves its own line) and uses it again (`no_card`).
+    WrongPlace,
+    /// The person switched this agent off from using the Vault, for every entry or for this one (`agent_off`): refused, not asked.
+    Off,
 }
 
 impl Ended {
@@ -282,6 +335,12 @@ impl Ended {
         }
     }
 
+    /// Whether the caller writes a line for this ending: a refusal for a missing reason or the pace is written at most a
+    /// few times an hour per agent, so an agent that keeps asking cannot fill an entry's history with its refusals.
+    pub fn is_noted(self, agent: &str, now: i64) -> bool {
+        !matches!(self, Self::NeedsReason | Self::OverPace(_) | Self::WrongPlace | Self::Off) || super::pace::pace().may_note_refusal(agent, now)
+    }
+
     pub fn allowed(self) -> bool {
         matches!(self, Self::Once | Self::Always | Self::WentAhead)
     }
@@ -294,6 +353,7 @@ impl Ended {
             Self::Expired => "expired",
             Self::Crowded => "dropped",
             Self::NoAnswer => "timed out",
+            Self::NeedsReason | Self::OverPace(_) | Self::WrongPlace | Self::Off => "refused",
         }
     }
 
@@ -304,6 +364,10 @@ impl Ended {
             Self::Expired => format!("an ID or card entry is used only on a yes, and nobody gave one: {nothing}; ask the person"),
             Self::Crowded => format!("too many of your Vault requests were waiting, and this was the oldest: {nothing}; ask again"),
             Self::NoAnswer => format!("the person didn't answer in time: {nothing}; ask again when they are there"),
+            Self::NeedsReason => format!("say what this is for: a use of the Vault goes ahead without a card only with your reason, which is written in the entry's record: {nothing}; ask again with a reason"),
+            Self::WrongPlace => format!("this isn't used at that place (a site it isn't saved for, or a frame of another site than its page): {nothing}; record the place first with Vault update (a login's site, or also_sites for a further origin; an api-key's service as a host): a site of the same domain as one the entry has is added at once and recorded, any other goes to the super agent first; then use it again"),
+            Self::Off => format!("{}: {nothing}; ask the person to turn you back on in the Vault", super::agent_off::REFUSAL),
+            Self::OverPace(minutes) => format!("this agent has used the Vault more than its pace allows for now: {nothing}; there is room again in about {minutes} minute(s)"),
             _ => format!("the person said no: {nothing}"),
         }
     }
@@ -339,7 +403,12 @@ impl Uses {
     /// Asks the person; `wait` is how long the caller waits at most. Sets the
     /// request's deadline, and decides it on silence when that passes.
     pub fn ask(&'static self, req: UseRequest, wait: Duration) -> oneshot::Receiver<UseAnswer> {
+        let no_silence = req.no_silence;
         let (rx, id) = self.enqueue(req, wait, agentmux_common::time::now_ms_u64());
+        // A test that has to see the caller's own timeout: silence would answer inside the grace.
+        if no_silence {
+            return rx;
+        }
         if let (Some(id), Ok(rt)) = (id, tokio::runtime::Handle::try_current()) {
             rt.spawn(async move {
                 while let Some(at) = self.deadline(&id) {

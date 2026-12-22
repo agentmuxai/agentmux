@@ -246,10 +246,42 @@ pub enum Action {
     },
     /// Runs the Drone `drone_id`: the run's input is what fired the job
     /// (`{{trigger.*}}`).
+    ///
+    /// With `run_on`, the run is on another host (Drone spec §3.3): that host's drone of this one's name.
     Drone {
         #[serde(default)]
         drone_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run_on: Option<RunOn>,
     },
+}
+
+/// Where a drone job runs when it is not here: a LAN peer by name (`host`), or the first peer, by name, with an operating
+/// system (`label`: `os:<windows|macos|linux>`; fleet tags are not there yet). Exactly one of the two.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(rename = "TriggerRunOn")]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct RunOn {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub host: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+}
+
+impl RunOn {
+    /// What is wrong with it, or `None`.
+    pub fn problem(&self) -> Option<String> {
+        let (host, label) = (self.host.trim(), self.label.trim());
+        match (host.is_empty(), label.is_empty()) {
+            (true, true) => Some("action: run_on needs a host or a label".to_string()),
+            (false, false) => Some("action: run_on takes a host or a label, not both".to_string()),
+            (false, true) => None,
+            (true, false) => match label.split_once(':') {
+                Some(("os", rest)) if !rest.trim().is_empty() => None,
+                _ => Some("action: a run_on label is os:<windows|macos|linux>".to_string()),
+            },
+        }
+    }
 }
 
 impl Action {
@@ -270,8 +302,10 @@ impl Action {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(rename = "TriggerOverlap")]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub enum Overlap {
     #[default]
     Skip,
@@ -279,8 +313,10 @@ pub enum Overlap {
     CancelOther,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(rename = "TriggerCatchUp")]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub enum CatchUp {
     #[default]
     Skip,
@@ -300,7 +336,9 @@ impl CatchUp {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(rename = "TriggerPolicy")]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct Policy {
     #[serde(default)]
     pub overlap: Overlap,
@@ -348,7 +386,9 @@ impl Default for Policy {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(rename = "TriggerCaps")]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct Caps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_usd: Option<f64>,
@@ -358,7 +398,9 @@ pub struct Caps {
     pub messages_per_day: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(rename = "TriggerTemplateRef")]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct TemplateRef {
     pub id: String,
     pub version: String,
@@ -367,7 +409,9 @@ pub struct TemplateRef {
 }
 
 /// A secret the job's runs use, by Vault entry: never a value (§7).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(rename = "TriggerSecretRef")]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct SecretRef {
     pub name: String,
     pub vault: String,
@@ -399,7 +443,7 @@ fn action_keys(kind: &str) -> &'static [&'static str] {
         action_kind::MESSAGE => &["kind", "to", "brief"],
         action_kind::TASK => &["kind", "title", "payload", "target"],
         action_kind::SPAWN => &["kind", "leader", "brief", "model", "account", "keep_worker"],
-        action_kind::DRONE => &["kind", "drone_id"],
+        action_kind::DRONE => &["kind", "drone_id", "run_on"],
         _ => &["kind"],
     }
 }
@@ -533,7 +577,13 @@ impl JobDefinition {
             Action::Spawn { leader, brief, .. } if blank(leader) || blank(brief) => {
                 Err("action: spawn needs leader and brief".to_string())
             }
-            Action::Drone { drone_id } if blank(drone_id) => Err("action: drone needs a drone_id".to_string()),
+            Action::Drone { drone_id, .. } if blank(drone_id) => Err("action: drone needs a drone_id".to_string()),
+            Action::Drone { run_on: Some(run_on), .. } => match run_on.problem() {
+                Some(problem) => Err(problem),
+                // The request to the other machine is signed by an agent: the job's owner.
+                None if blank(&self.owner) => Err("action: run_on needs the job's owner to be an agent (it signs the request to the other machine)".to_string()),
+                None => Ok(()),
+            },
             _ => Ok(()),
         }
     }

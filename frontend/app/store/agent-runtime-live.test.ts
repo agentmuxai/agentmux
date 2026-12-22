@@ -16,6 +16,7 @@ const removeNotificationById = vi.fn();
 vi.mock("@/app/store/global", () => ({
     pushNotification: (...a: unknown[]) => pushNotification(...a),
     removeNotificationById: (...a: unknown[]) => removeNotificationById(...a),
+    workspace: () => ({ oid: "ws-1" }),
     atoms: { activeTabId: () => "active" },
     MOS: {
         makeORef: (_t: string, id: string) => id,
@@ -66,7 +67,28 @@ const createBlock = vi.fn(async (_def: unknown) => {
 });
 vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: (def: unknown) => createBlock(def) }));
 
-import { openAgentInActiveTab, sharedAgentRuntime, STARTING_NOTICE_AFTER_MS } from "./agent-runtime-live";
+const createTab = vi.fn(async (_ws: string, _name: string, _activate: boolean, _pinned: boolean) => {
+    order.push("createtab");
+    return "new-tab";
+});
+const closeTab = vi.fn(async (_ws: string, tabId: string) => {
+    order.push(`closetab:${tabId}`);
+});
+vi.mock("@/app/store/services", () => ({
+    WorkspaceService: {
+        CreateTab: (ws: string, name: string, activate: boolean, pinned: boolean) => createTab(ws, name, activate, pinned),
+        CloseTab: (ws: string, tabId: string) => closeTab(ws, tabId),
+    },
+}));
+vi.mock("@/app/store/tab-actions", () => ({
+    setActiveTab: async (tabId: string) => {
+        order.push(`tab:${tabId}`);
+    },
+}));
+const deleteLayoutModel = vi.fn((tabId: string) => order.push(`dellayout:${tabId}`));
+vi.mock("@/layout/index", () => ({ deleteLayoutModelForTab: (tabId: string) => deleteLayoutModel(tabId) }));
+
+import { openAgentInActiveTab, openAgentInNewTab, sharedAgentRuntime, STARTING_NOTICE_AFTER_MS } from "./agent-runtime-live";
 
 const row = (over: Partial<(typeof runtimeRows)[number]> = {}) => ({
     agent_id: "a1",
@@ -181,7 +203,12 @@ describe("openAgentInActiveTab", () => {
             expect(why).toBeUndefined();
             // The tab is read again after the attach, so the reveal sees the block the attach put in it.
             expect(order).toEqual(["note:a1", "rpc:tab-old", "reload:tab-old", "reveal:blk-1"]);
-            expect(reveal).toHaveBeenCalledWith("blk-1", { tabId: "tab-old", source: "open", quiet: true });
+            expect(reveal).toHaveBeenCalledWith("blk-1", {
+                tabId: "tab-old",
+                source: "open",
+                quiet: true,
+                requireRaised: true,
+            });
         });
 
         it("is found even when this window has not loaded its block yet", async () => {
@@ -205,6 +232,20 @@ describe("openAgentInActiveTab", () => {
             expect(order).toEqual(["note:a1", "rpc:active"]);
         });
 
+        // The other window showed the pane but the host could not bring it to the front: a switch there has not
+        // happened, so the caller says why instead of closing the panel as if it had.
+        it("reopened in another window whose raise is refused says its window could not be brought to the front", async () => {
+            revealResult = { ok: false, reason: "remote-failed", detail: "window-not-raised" };
+            const why = await openAgentInActiveTab({ agent_id: "a1", name: "Ada" });
+            expect(why).toBe("its window could not be brought to the front");
+            expect(reveal).toHaveBeenCalledWith("blk-1", {
+                tabId: "tab-old",
+                source: "open",
+                quiet: true,
+                requireRaised: true,
+            });
+        });
+
         it("whose workspace cannot be shown says so, since the pane is back in it and the active tab can't take it", async () => {
             revealResult = { ok: false, reason: "remote-failed", detail: "workspace-closed" };
             const why = await openAgentInActiveTab({ agent_id: "a1", name: "Ada" });
@@ -223,19 +264,16 @@ describe("openAgentInActiveTab", () => {
         // The attach worked, so the pane is back: a reveal that only ran out of time waiting for a slow window is not a
         // failure of the open. Open says one neutral, temporary notice, and no caller shows an error (the Swarm row's red
         // note, "Couldn't open" in the palette and the attention list). The pane shows when the window catches up.
-        it("whose reveal ran out of time waiting for the page succeeds, with one neutral notice", async () => {
-            for (const reason of ["layout-timeout", "tab-timeout", "resolve-timeout"]) {
-                pushNotification.mockClear();
-                revealResult = { ok: false, reason };
-                expect(await openAgentInActiveTab({ agent_id: "a1", name: "Ada" })).toBeUndefined();
-                expect(pushNotification).toHaveBeenCalledTimes(1);
-                const note = pushNotification.mock.calls[0][0];
-                expect(note.type).toBe("info");
-                expect(note.icon).not.toContain("exclamation");
-                expect(note.message).toBe("Ada is open, but its tab was too slow to show it. Click it again to bring it to the front.");
-                expect(note.expiration).toBeGreaterThan(Date.now());
-                expect(note.expiration).toBeLessThanOrEqual(Date.now() + 10_000);
-            }
+        it("whose reveal ends with no pane for it in its tab yet succeeds, with one neutral notice", async () => {
+            revealResult = { ok: false, reason: "unplaced" };
+            expect(await openAgentInActiveTab({ agent_id: "a1", name: "Ada" })).toBeUndefined();
+            expect(pushNotification).toHaveBeenCalledTimes(1);
+            const note = pushNotification.mock.calls[0][0];
+            expect(note.type).toBe("info");
+            expect(note.icon).not.toContain("exclamation");
+            expect(note.message).toBe("Ada is open, but its tab has no pane for it yet. Click it again to bring it to the front.");
+            expect(note.expiration).toBeGreaterThan(Date.now());
+            expect(note.expiration).toBeLessThanOrEqual(Date.now() + 10_000);
         });
 
         it("whose reveal a newer request took over says nothing at all", async () => {
@@ -281,5 +319,51 @@ describe("openAgentInActiveTab", () => {
         await openAgentInActiveTab({ agent_id: "a1", name: "Ada" });
         expect(reveal).not.toHaveBeenCalled();
         expect(order).toEqual(["note:a1", "rpc:active"]);
+    });
+});
+
+describe("openAgentInNewTab", () => {
+    beforeEach(() => {
+        order.length = 0;
+        createTab.mockClear();
+        closeTab.mockClear();
+        deleteLayoutModel.mockClear();
+        runtimeRows = [];
+        blockMeta = undefined;
+        openResult = async () => ({ block_id: "b1" });
+    });
+
+    // #50143: srv reuses an existing pane for the open, so creating a tab first left it empty — one empty
+    // tab per repeated Open from Move in. An agent with a pane takes the existing-pane path instead.
+    it("creates no tab when the agent already has a pane, and opens that pane instead", async () => {
+        runtimeRows = [row({ block_id: "blk-1" })];
+        blockMeta = {};
+        await sharedAgentRuntime().load();
+        const why = await openAgentInNewTab({ agent_id: "a1", name: "Ada" });
+        expect(why).toBeUndefined();
+        expect(createTab).not.toHaveBeenCalled();
+        expect(order).toEqual(["note:a1", "rpc:active"]);
+    });
+
+    it("closes the tab it made when the open fails, so no empty tab is left behind", async () => {
+        runtimeRows = [row()];
+        await sharedAgentRuntime().load();
+        openResult = async () => {
+            throw new Error("CLI_NOT_AVAILABLE");
+        };
+        const why = await openAgentInNewTab({ agent_id: "a1", name: "Ada" });
+        expect(why).toBe("CLI_NOT_AVAILABLE");
+        expect(closeTab).toHaveBeenCalledWith("ws-1", "new-tab");
+        expect(deleteLayoutModel).toHaveBeenCalledWith("new-tab");
+        expect(order).toEqual(["note:a1", "createtab", "tab:new-tab", "rpc:new-tab", "closetab:new-tab", "dellayout:new-tab"]);
+    });
+
+    it("opens in the new tab and keeps it when the open succeeds", async () => {
+        runtimeRows = [row()];
+        await sharedAgentRuntime().load();
+        const why = await openAgentInNewTab({ agent_id: "a1", name: "Ada" });
+        expect(why).toBeUndefined();
+        expect(closeTab).not.toHaveBeenCalled();
+        expect(order).toEqual(["note:a1", "createtab", "tab:new-tab", "rpc:new-tab"]);
     });
 });

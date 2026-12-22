@@ -123,7 +123,7 @@ declare global {
         tray: boolean;
         /** Detect and install provider CLIs on this machine. */
         localCliInstall: boolean;
-        /** Run a provider CLI's login itself (`runCliLogin`, `openLoginTerminal`).
+        /** Run a provider CLI's login itself (`runCliLogin`).
          *  Without it, logins run through srv (`auth.*`):
          *  docs/specs/SPEC_PROVIDER_LOGIN_THROUGH_SRV_2026_10_09.md. */
         hostLogin: boolean;
@@ -147,15 +147,20 @@ declare global {
         decideCredential(approvalId: string, approve: boolean): Promise<void>;
         /** Questions still open for a pane, drawn if the view mounts after the event. */
         pendingCredential?(blockId: string): Promise<unknown>;
+        /** SSH questions still open in panes, drawn by a window that loads while one waits. */
+        pendingSsh?(): Promise<unknown>;
         /** Answer an SSH approval: consent, or ssh's own prompt (`text` for a secret one). */
         decideSsh(approvalId: string, approve: boolean, text: string, checkbox: boolean): Promise<void>;
         /** Answer a browser pane's banner: a hand-off (`done`) or an approval
          *  (`approve`), or `cancel`. Relayed by the host, which srv trusts and
-         *  agents can't impersonate. SPEC_AGENT_DRIVEN_BROWSER_PANES_2026_10_07.md §5.6. */
+         *  agents can't impersonate. SPEC_AGENT_DRIVEN_BROWSER_PANES_2026_10_07.md §5.6.
+         *  `handoff` is how a hand-off's Done was given (seconds since the card
+         *  appeared, whether the page had changed): relayed so the agent is told. */
         decideBrowserAttention(
             blockId: string,
             id: string,
             decision: "done" | "approve" | "approve_always" | "approve_ask" | "cancel" | "give_back",
+            handoff?: { seconds: number; changed: boolean },
         ): Promise<void>;
         /** The person's Bypass (`on`) or End bypass in an agent-driven browser
          *  pane's header. `agent` and `origins` are what the confirmation
@@ -191,7 +196,7 @@ declare global {
         /** The version panel's Download, Upgrade & restart (`now`: Restart now)
          *  and Cancel. Relayed by the host, which srv trusts and agents can't
          *  impersonate; answers srv's update status after the action. */
-        appUpdate?(action: "download" | "restart" | "cancel", now?: boolean): Promise<unknown>;
+        appUpdate?(action: "download" | "restart" | "cancel" | "dismiss_notice", now?: boolean): Promise<unknown>;
         /** A Microsoft Store install: ask the Store to download the update (nothing is installed or asked of the person);
          *  `fallback` means open the Store page instead; `downloaded` means it is here and `storeUpdateRestart` installs it.
          *  While it runs the host sends `store-update-progress` events (`AppApi.listen`). */
@@ -230,8 +235,16 @@ declare global {
          *  host, which srv trusts and agents can't impersonate. Answers srv's
          *  `data`. SPEC_VAULT_PANE_AGENTS_USE_SECRETS_UNSEEN_2026_10_19.md §5.4. */
         vault?(op: string, args?: Record<string, unknown>): Promise<unknown>;
+        /** The DeepSeek key from a page with no host (a Headless instance): the person's own confirmed browser session
+         *  posts it to `POST /api/v1/person/vault_key`, which creates that one entry (the DeepSeek API key's, and no
+         *  other), answers or declines the agent's request for it, and reads that request back when it is waiting.
+         *  Never an entry, and never a value. Absent in the desktop app, where `vault` does everything. Task #49948. */
+        vaultKey?(args: { op?: "save" | "decline" | "request"; key?: string; request_id?: string }): Promise<{ id?: string; declined?: boolean; requests?: unknown }>;
         /** A Google account panel's operation (`account`, `set`), relayed to srv as the host so no agent can grant itself access. */
         google?(op: string, args?: Record<string, unknown>): Promise<unknown>;
+        /** One of the pairing panels' actions (list, ask, accept, code, share, unpair, ...), made by the person: the host relays it to srv, which
+         *  refuses it from an agent. SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md 4.4. */
+        lanPairing?(args: Record<string, unknown>): Promise<unknown>;
         /** Show one Vault value: the host has the OS (Windows Hello) confirm the
          *  person, then fetches it from srv. Rejects "cancelled" if they dismiss it. */
         vaultReveal?(args: { id: string; part: string; label: string }): Promise<unknown>;
@@ -252,6 +265,12 @@ declare global {
          *  `{ cancelled: true }`. `links_only` writes a `.vault` file of the linked entries
          *  alone, with no value in it. */
         vaultExport?(args: { ids?: string[]; passphrase?: string; default_name?: string; format?: "vault" | "kdbx" | "csv" | "json"; links_only?: boolean; pick_id?: string; confirmed?: boolean; cancel?: boolean }): Promise<unknown>;
+        /** Back up the Vault key to a `.vaultkey` file: with no `pick_id` the host asks where to
+         *  save and answers the place; with one and the passphrase srv writes the backup there. */
+        vaultKeyBackup?(args: { passphrase?: string; default_name?: string; pick_id?: string; cancel?: boolean }): Promise<unknown>;
+        /** Restore the Vault key from a `.vaultkey` backup: with no `pick_id` the host asks which
+         *  file; with one and the passphrase srv checks it against the sealed data and installs it. */
+        vaultKeyRestore?(args: { pick_id?: string; passphrase?: string; cancel?: boolean }): Promise<unknown>;
         /** Import from a `.vault` file: with no `pick_id` the host asks which file;
          *  with one it reads the same file again with `passphrase`. */
         vaultImport?(args: { pick_id?: string; passphrase?: string; mapping?: unknown; choose_key_file?: boolean; clear_key_file?: boolean }): Promise<unknown>;
@@ -360,6 +379,8 @@ declare global {
         showPopup(popupId: string): Promise<void>;
         /** Close a popup window a pane's page opened. */
         closePopup(popupId: string): Promise<void>;
+        /** Take a popup window an agent took over back from that agent; the window stays open. */
+        takeBackPopup(popupId: string): Promise<void>;
         goBack(blockId: string): Promise<void>;
         goForward(blockId: string): Promise<void>;
         reload(blockId: string): Promise<void>;
@@ -578,6 +599,10 @@ declare global {
          *  input owner last saw it; null where the host doesn't track it. */
         inputOwnerState(windowLabel: string): Promise<InputOwnerReport | null>;
         getAuthKey(): string;
+        /** The window credential the host holds for this window (srv gave it to the host when it registered), asked of the host's
+         *  process-message lane, which only an app window's own main frame has. Null where there is none: an older host, a browser
+         *  host, or srv has not answered the host yet. */
+        getWindowKey?(): Promise<string | null>;
         /** A browser host signed in by `agentmux-srv open`: this tab's session token, sent as
          *  `X-AM-Session` and as the WebSocket's second protocol. Absent where the host holds the key. */
         getSessionToken?(): string | undefined;
@@ -710,11 +735,6 @@ declare global {
         ) => Promise<string | null>;
         cancelCliLogin: () => Promise<void>;
         getCliLoginStatus: () => Promise<{ active: boolean; credential_changed: boolean; generation: number }>;
-        openLoginTerminal: (
-            cliPath: string,
-            loginArgs: string[],
-            authEnv: Record<string, string>
-        ) => Promise<{ opened: boolean }>;
         listen: <T = any>(event: string, callback: (payload: T) => void) => Promise<() => void>;
         startCrossDrag: (
             dragType: "pane" | "tab",
@@ -804,6 +824,8 @@ declare global {
          *  merge to clean up the dragged window after its tab is moved
          *  into the destination workspace. */
         closeWindowByLabel: (label: string) => Promise<void>;
+        /** Hide a floating window now, before its close tears it down (a floater whose last pane the person closed). */
+        hideFloater: (label: string) => Promise<void>;
         /** Cross-window tab remount (SPEC_CROSS_WINDOW_TAB_REMOUNT §4.1):
          *  arm the global mouse hook for an ordinary in-strip tab drag.
          *  On release over another AgentMux window, that window receives
@@ -1171,6 +1193,9 @@ declare global {
         /** A view whose content takes right-clicks itself (a terminal while a program asked for mouse reports): true keeps
          *  the pane menu closed for this click. Omitted: the pane menu opens, as for every other view. */
         keepsRightClick?: (e: MouseEvent) => boolean;
+        /** How this view's body right-click menu differs from the shared pane menu: `omit` names pane sections it leaves
+         *  out (a `PaneMenuSection`), `tail` is its last rows, below the pane's Pin entry. */
+        bodyMenuLayout?: () => { omit?: string[]; tail?: ContextMenuItem[] };
         /** `browserCtx` is populated only for a browser pane's synthetic
          *  context menu (its native overlay content has no real DOM
          *  `contextmenu` event to carry this info — see
@@ -1355,6 +1380,15 @@ declare global {
         /** Runs when the user closes the toast with its X (not when it expires
          *  or an action button runs), e.g. to record that a notice was read. */
         onClose?: () => void;
+        /** `false` keeps the toast out of the history of notifications (progress that goes when the work ends, a confirmation of
+         *  the person's own click, a toast that only repeats a state another item keeps live). Absent, it is kept. */
+        history?: boolean;
+        /** What the toast's button can still do from its row in the notifications history, described as data (the toast's own button
+         *  is a closure that goes with the toast). Absent for a button that only means something at the moment (an Undo). */
+        durableAction?: import("@/app/notification/durable-action").DurableAction;
+        /** The area the toast comes from, shown as a small label in the history (`agents`, `vault`, `update`, `network`,
+         *  `files`, `app`). Absent, `app`. */
+        source?: string;
     };
 
     interface AbstractRpcClient {

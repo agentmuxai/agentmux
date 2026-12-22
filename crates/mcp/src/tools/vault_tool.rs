@@ -109,6 +109,51 @@ async fn inspect(action: &str, arguments: &Value, cx: &ToolCtx<'_>, base: &str) 
     Ok(serde_json::to_string_pretty(&result).unwrap_or_default())
 }
 
+/// `add_code`: bring authenticator keys in from a file in the agent's own workspace. The key is never an argument and never in the
+/// answer: srv reads the file, and the answer lists issuer, account name and outcome. Nobody is asked; the history line is the record.
+async fn add_code(arguments: &Value, cx: &ToolCtx<'_>, base: &str) -> Result<String> {
+    let text = |k: &str| arguments.get(k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+    let body = json!({
+        "file": text("file"),
+        "entry": text("entry"),
+        "site": text("site"),
+        "username": text("username"),
+        "label": text("label"),
+        "token": text("token"),
+        "place": arguments.get("place").filter(|p| p.is_array()).cloned().unwrap_or_else(|| json!([])),
+        "duplicate": arguments.get("duplicate").and_then(Value::as_bool).unwrap_or(false),
+        "reason": text("reason"),
+        "auth": crate::identity::sign_ui_automation_auth().map_err(|e| anyhow::anyhow!("Vault add_code needs this agent's signed identity: {e}"))?,
+    });
+    let result = crate::srv_http::srv_post_json(cx.client, &format!("{base}/api/v1/vault/add_code"), cx.auth_key, &body, "Vault add_code").await?;
+    Ok(serde_json::to_string_pretty(&result).unwrap_or_default())
+}
+
+/// `archive` and `merge`: tidy the Vault, restorably. Nobody is asked; the history line and the person's strip are the record.
+async fn tidy(action: &str, arguments: &Value, cx: &ToolCtx<'_>, base: &str) -> Result<String> {
+    let text = |k: &str| arguments.get(k).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+    let auth = crate::identity::sign_ui_automation_auth().map_err(|e| anyhow::anyhow!("Vault {action} needs this agent's signed identity: {e}"))?;
+    let force = arguments.get("force").and_then(Value::as_bool).unwrap_or(false);
+    let body = match action {
+        "archive" => json!({
+            "id": text("id").ok_or_else(|| anyhow::anyhow!("Vault archive needs an id: the entry to archive (list shows them)"))?,
+            "reason": text("reason"),
+            "force": force,
+            "auth": auth,
+        }),
+        _ => {
+            let ids: Vec<&str> = arguments.get("ids").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+            if ids.len() < 2 {
+                anyhow::bail!("Vault merge needs ids: the 2 to 10 logins for one site and user name to merge (list shows them)");
+            }
+            json!({ "ids": ids, "keep": text("keep"), "reason": text("reason"), "force": force, "auth": auth })
+        }
+    };
+    let what = format!("Vault {action}");
+    let result = crate::srv_http::srv_post_json(cx.client, &format!("{base}/api/v1/vault/{action}"), cx.auth_key, &body, &what).await?;
+    Ok(serde_json::to_string_pretty(&result).unwrap_or_default())
+}
+
 /// `import`: copy a secret from AWS Secrets Manager into the Vault. Nobody is asked (a login to be shared aside); the agent gets ids and names.
 async fn import(arguments: &Value, cx: &ToolCtx<'_>, base: &str) -> Result<String> {
     let source = arguments.get("source").cloned().unwrap_or(Value::Null);
@@ -274,10 +319,12 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                 "history" => history(arguments, cx, base).await,
                 "import" => import(arguments, cx, base).await,
                 "import_batch" => import_batch(arguments, cx, base).await,
+                "add_code" => add_code(arguments, cx, base).await,
                 "share" => share(arguments, cx, base).await,
                 "check" => check(arguments, cx, base).await,
                 action @ ("show" | "update" | "verify" | "health") => inspect(action, arguments, cx, base).await,
-                other => anyhow::bail!("Vault: unknown action {other:?}; use list, request, generate, share, rotate, history, import, import_batch, check, show, update, verify or health"),
+                action @ ("archive" | "merge") => tidy(action, arguments, cx, base).await,
+                other => anyhow::bail!("Vault: unknown action {other:?}; use list, request, generate, share, rotate, history, import, import_batch, add_code, check, show, update, archive, merge, verify or health"),
             }
         }
         _ => Err(not_in_family()),
@@ -292,12 +339,14 @@ mod tests {
     fn the_schema_lists_every_action_and_every_kind_srv_knows() {
         let schema: Value = serde_json::from_str(crate::tool_schemas::VAULT_TOOL).unwrap();
         let actions = &schema["inputSchema"]["properties"]["action"]["enum"];
-        assert_eq!(actions, &json!(["list", "request", "generate", "share", "rotate", "history", "import", "import_batch", "check", "show", "update", "verify", "health"]));
+        assert_eq!(actions, &json!(["list", "request", "generate", "share", "rotate", "history", "import", "import_batch", "add_code", "check", "show", "update", "archive", "merge", "verify", "health"]));
         // srv's catalog (backend/vault/kinds.rs) is the source; this list
         // must name the same kinds.
         let srv = include_str!("../../../srv-core/src/backend/vault/kinds.rs");
         let mut srv_kinds: Vec<&str> = srv.split("name: \"").skip(1).filter_map(|rest| rest.split('"').next()).collect();
         let mut ours: Vec<&str> = schema["inputSchema"]["properties"]["kind"]["enum"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        // A passkey is made by the browser pane, never named by an agent (`kinds::agent_kind`), so it is not in this list.
+        srv_kinds.retain(|k| *k != "passkey");
         srv_kinds.sort_unstable();
         ours.sort_unstable();
         assert_eq!(ours, srv_kinds);

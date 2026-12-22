@@ -8,6 +8,7 @@
       },
       "data": {
         "kind": "agent",
+        "label": "Draft the message",
         "max_turns": 6,
         "task": "Write a short message to send about: {{param.topic}}. Reply with the message only."
       }
@@ -20,6 +21,7 @@
       },
       "data": {
         "kind": "approval",
+        "label": "Ask the person first",
         "title": "Send this message?",
         "show": [
           {
@@ -37,6 +39,7 @@
       },
       "data": {
         "kind": "message",
+        "label": "Send the message",
         "to": "{{param.to}}",
         "body": "{{draft.response}}"
       }

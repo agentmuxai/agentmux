@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::ArchiveError;
 use crate::backend::agent_session::is_valid_definition_id;
+use crate::backend::storage::agent_cli_source::{AgentCliSource, CLI_SOURCE_SYSTEM};
 use crate::backend::storage::AgentDefinition;
 use crate::registry::AgentSeat;
 
@@ -44,6 +45,11 @@ pub struct PortableDefinition {
     pub route: Option<RouteChoice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seat: Option<AgentSeat>,
+    /// Which copy of its harness's CLI the agent runs: only `system` (the copy already on the computer it was made on, an
+    /// agent made from the picker's Omarchy group) is written; an agent on AgentMux's own copy carries no word. The
+    /// destination decides whether it can honour it (`Agents import`, `Agents move`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_source: Option<String>,
     /// The kind of computer it was exported from (`windows`, `linux`, `macos`), for the arrival note: the paths in the
     /// conversation refer to it.
     pub source_os: String,
@@ -66,8 +72,26 @@ pub const ALLOWED_KEYS: &[&str] = &[
     "conversation_visibility",
     "route",
     "seat",
+    "cli_source",
     "source_os",
 ];
+
+/// Which copy of its harness's CLI an arriving agent runs here, and what to tell the person when it is not the one it had.
+/// `system` (the computer's own copy) is honoured only on Omarchy, the one place the picker offers it; anywhere else the agent
+/// arrives on AgentMux's own copy, with one sentence saying so. A word this build does not know is the managed copy too.
+pub fn arriving_cli_source(word: Option<&str>, harness: &str, omarchy_here: bool) -> (AgentCliSource, Option<String>) {
+    match word {
+        None | Some("managed") => (AgentCliSource::Managed, None),
+        Some(CLI_SOURCE_SYSTEM) if omarchy_here => (AgentCliSource::System, None),
+        Some(CLI_SOURCE_SYSTEM) => (
+            AgentCliSource::Managed,
+            Some(format!(
+                "on the computer it came from it ran the {harness} already installed there; this computer is not Omarchy, so it runs AgentMux's own copy of {harness}. Nothing else about it changed"
+            )),
+        ),
+        Some(other) => (AgentCliSource::Managed, Some(format!("its cli_source {other:?} is not one this version of AgentMux knows, so it runs AgentMux's own copy of {harness}"))),
+    }
+}
 
 /// What reading `agent.json` gave.
 #[derive(Debug, Clone, PartialEq)]
@@ -98,6 +122,8 @@ impl PortableDefinition {
             conversation_visibility: def.conversation_visibility.clone(),
             route,
             seat: def.seat.clone(),
+            // Read from the side table by the builder, which has the store: a definition row does not carry it.
+            cli_source: None,
             source_os: std::env::consts::OS.to_string(),
         }
     }
@@ -164,6 +190,11 @@ impl PortableDefinition {
         if let Some(r) = &self.route {
             if r.route.len() > 64 || r.model.len() > 128 || r.route.chars().chain(r.model.chars()).any(char::is_control) {
                 return bad("route is malformed");
+            }
+        }
+        if let Some(word) = &self.cli_source {
+            if word.is_empty() || word.len() > 32 || !word.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') {
+                return bad("cli_source is not a plain lowercase word");
             }
         }
         if self.source_os.len() > 16 || !self.source_os.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()) {

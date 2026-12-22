@@ -152,6 +152,14 @@ async fn session_start_part(state: AppState, caller: Option<axum::Extension<Call
                 return finish_part(&state, &key, d, req.part);
             }
             let uid = caller.as_ref().and_then(|c| c.uid()).map(str::to_string);
+            // The compaction is the dream's first trigger (T1); this is once per compaction, since a part that finds the
+            // delivery composed takes the cached one above.
+            if reason == Reason::Compact {
+                if let Some(agent) = uid.clone() {
+                    let state = state.clone();
+                    tokio::task::spawn_blocking(move || super::app_api::dream_triggers::on_compaction(&state, &agent, now));
+                }
+            }
             let launch = if from_container { LaunchDirs::of_container_block(&state, &req.block_id) } else { LaunchDirs::from_request(&req) };
             let composed = {
                 let state = state.clone();
@@ -731,9 +739,11 @@ fn compose_delivery(
 fn global_entries(state: &AppState, block_id: &str) -> Vec<Entry> {
     // The same entries the pane's startup file got: Operator Config targeted
     // at another agent kind is left out.
+    let recipient = crate::backend::global_recipient::Recipient::for_block(&state.mstore, &state.config_watcher.get_settings().extra, block_id);
     let bundles = crate::backend::operator_config_seed::global_bundles_for_agent(
         state.id_store.bundle_list_global().unwrap_or_default(),
         &crate::backend::operator_config_seed::agent_mode_of_block(&state.mstore, block_id),
+        &recipient,
     );
     crate::backend::storage::global_bundle_sections(&bundles)
         .into_iter()

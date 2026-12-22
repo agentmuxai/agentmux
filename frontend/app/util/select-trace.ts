@@ -26,12 +26,12 @@ const SUMMARY_MS = 60_000;
 /** A click follows its release at once; this long after, it is not coming. */
 export const CLICK_GRACE_MS = 400;
 
-export interface TraceEntry {
+interface TraceEntry {
     at: number;
     line: string;
 }
 
-export interface TraceCounters {
+interface TraceCounters {
     rebuilds: number;
     rebuildsByCause: Record<string, number>;
     presses: number;
@@ -41,13 +41,13 @@ export interface TraceCounters {
     overlappingReveals: number;
 }
 
-export interface SelectTraceOptions {
+interface SelectTraceOptions {
     now?: () => number;
     log?: (line: string) => void;
     setTimer?: (fn: () => void, ms: number) => unknown;
     clearTimer?: (handle: unknown) => void;
     /** The animated marks on screen and how many stopped following the clock (shared-ticker.ts). */
-    marks?: () => { marks: number; frozen: number; tick: number };
+    marks?: () => { marks: number; frozen: number; tick: number; paused?: boolean };
 }
 
 const short = (id: string | null | undefined): string => (id ? id.slice(0, 8) : "-");
@@ -65,9 +65,10 @@ function emptyCounters(): TraceCounters {
 }
 
 /** The animated marks on screen and how many are behind the clock, for the minute line; two lines with the same
- *  tick mean the clock stopped. Nothing when no mark animates. */
-function marksText(m: { marks: number; frozen: number; tick: number }): string {
-    return m.marks > 0 ? ` marks=${m.marks} frozen=${m.frozen} tick=${m.tick}` : "";
+ *  tick mean the clock stopped, unless the line says `paused`: the window is hidden and the clock is off on purpose.
+ *  Nothing when no mark animates. */
+function marksText(m: { marks: number; frozen: number; tick: number; paused?: boolean }): string {
+    return m.marks > 0 ? ` marks=${m.marks} frozen=${m.frozen} tick=${m.tick}${m.paused ? " paused" : ""}` : "";
 }
 
 export function createSelectTrace(opts: SelectTraceOptions = {}) {

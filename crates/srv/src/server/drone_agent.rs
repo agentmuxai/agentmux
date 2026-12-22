@@ -89,6 +89,69 @@ fn text(body: &Value, key: &str) -> String {
     body.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_string()
 }
 
+/// `runs`: the drone's runs with each one's trigger/person/agent and whether output is withheld.
+fn runs_answer(state: &AppState, who: &str, drone: &DroneDefinition, body: &Value) -> Result<Value, String> {
+    let limit = body.get("limit").and_then(Value::as_i64).unwrap_or(DEFAULT_RUNS).clamp(1, MAX_RUNS);
+    let status = text(body, "status");
+    // The filter is applied after the read, so ask for all of the most it can return.
+    let ask = if status.is_empty() { limit } else { MAX_RUNS_READ };
+    let mut runs = list_drone_runs(state, ListRunsReq { drone_id: drone.id.clone(), limit: ask }).map_err(|e| format!("drone runs: {e}"))?;
+    if !status.is_empty() {
+        runs.retain(|r| r.status.eq_ignore_ascii_case(&status));
+        runs.truncate(limit as usize);
+    }
+    // What a run returns can be what a Vault-authenticated call fetched (only the credential's own
+    // value is scrubbed from it), here or in a drone it calls (the callee's Response is the call's value).
+    // So an agent is shown the output and error text of the drones it may fire, and the status and times of
+    // the others: anything else could be data it was never granted.
+    let withheld = output_withheld(state, who, drone);
+    // What started each run, where the ledger knows it: a trigger (by id/name), or a person/an agent by hand.
+    let ledger_rows: Vec<crate::backend::storage::job_runs::JobRun> = match state.cron_scheduler.runs() {
+        Some(ledger) => {
+            let store = ledger.store();
+            let mut rows = store.job_runs_for_job(&drone.id, 200, None).unwrap_or_default();
+            for t in drone.triggers() {
+                rows.extend(store.job_runs_for_job(&t.id, 200, None).unwrap_or_default());
+            }
+            rows
+        }
+        None => Vec::new(),
+    };
+    let briefs: Vec<Value> = runs
+        .iter()
+        .map(|r| {
+            let mut v = run_brief(r, withheld);
+            if let Some(l) = ledger_rows.iter().find(|l| {
+                l.links.get("drone_run_id").and_then(Value::as_str) == Some(r.id.as_str()) || l.id == r.id
+            }) {
+                if l.job_id == drone.id {
+                    let by = if l.triggered_by.is_empty() || l.triggered_by == crate::backend::jobs::BY_OPERATOR {
+                        "by hand".to_string()
+                    } else {
+                        format!("agent {}", l.triggered_by)
+                    };
+                    v["by"] = json!(by);
+                } else {
+                    let name = drone
+                        .triggers()
+                        .iter()
+                        .find(|t| t.id == l.job_id)
+                        .map(|t| t.name.clone())
+                        .unwrap_or_else(|| l.job_name.clone());
+                    v["trigger_id"] = json!(l.job_id);
+                    v["trigger_name"] = json!(name);
+                }
+            }
+            v
+        })
+        .collect();
+    let mut answer = json!({ "drone_id": drone.id, "runs": briefs });
+    if withheld {
+        answer["output_withheld"] = json!("this drone is not yours, or it reads a Vault credential, so its output and error text are not shown to an agent; the Drone pane has them");
+    }
+    Ok(answer)
+}
+
 async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) -> Result<Value, String> {
     match action {
         "list" => {
@@ -101,7 +164,8 @@ async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) ->
                 let more = read::describe(state, d);
                 v["revision"] = more["revision"].clone();
                 v["owner"] = more["owner"].clone();
-                v["enabled_jobs"] = more["enabled_jobs"].clone();
+                v["enabled_triggers"] = more["enabled_triggers"].clone();
+                v["triggers"] = more["triggers"].clone();
                 v
             });
             Ok(json!({ "drones": listed.collect::<Vec<_>>() }))
@@ -119,8 +183,8 @@ async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) ->
             v["kinds"] = json!(kinds(&drone));
             let more = read::describe(state, &drone);
             v["revision"] = more["revision"].clone();
-            v["enabled_jobs"] = more["enabled_jobs"].clone();
-            v["jobs"] = more["jobs"].clone();
+            v["enabled_triggers"] = more["enabled_triggers"].clone();
+            v["triggers"] = more["triggers"].clone();
             // The whole graph is the point for an author; `graph: false` keeps the answer small.
             if body.get("graph").and_then(Value::as_bool) != Some(false) {
                 v["graph"] = read::shown_graph(&drone.graph, access.allows(who.1));
@@ -130,25 +194,7 @@ async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) ->
         "fire" => fire(state, who, body).await,
         "runs" => {
             let drone = find(state, body)?;
-            let limit = body.get("limit").and_then(Value::as_i64).unwrap_or(DEFAULT_RUNS).clamp(1, MAX_RUNS);
-            let status = text(body, "status");
-            // The filter is applied after the read, so ask for all of the most it can return.
-            let ask = if status.is_empty() { limit } else { MAX_RUNS_READ };
-            let mut runs = list_drone_runs(state, ListRunsReq { drone_id: drone.id.clone(), limit: ask }).map_err(|e| format!("drone runs: {e}"))?;
-            if !status.is_empty() {
-                runs.retain(|r| r.status.eq_ignore_ascii_case(&status));
-                runs.truncate(limit as usize);
-            }
-            // What a run returns can be what a Vault-authenticated call fetched (only the credential's own
-            // value is scrubbed from it), here or in a drone it calls (the callee's Response is the call's value).
-            // So an agent is shown the output and error text of the drones it may fire, and the status and times of
-            // the others: anything else could be data it was never granted.
-            let withheld = output_withheld(state, who.1, &drone);
-            let mut answer = json!({ "drone_id": drone.id, "runs": runs.iter().map(|r| run_brief(r, withheld)).collect::<Vec<_>>() });
-            if withheld {
-                answer["output_withheld"] = json!("this drone is not yours, or it reads a Vault credential, so its output and error text are not shown to an agent; the Drone pane has them");
-            }
-            Ok(answer)
+            runs_answer(state, who.1, &drone, body)
         }
         "run" => read::run(state, who.1, body),
         "schema" => read::schema(body),
@@ -204,7 +250,7 @@ pub(crate) fn output_withheld(state: &AppState, agent: &str, drone: &DroneDefini
 }
 
 /// `fire`: starts the run, or asks the person first, as `stand` decides.
-async fn fire(state: &AppState, who: (&str, &str), body: &Value) -> Result<Value, String> {
+pub(crate) async fn fire(state: &AppState, who: (&str, &str), body: &Value) -> Result<Value, String> {
     let drone = find(state, body)?;
     let stand = stand(state, who, &drone)?;
     let input = input_of(body)?;
@@ -241,6 +287,69 @@ pub(crate) fn why_vault_refuses(state: &AppState, drone: &DroneDefinition, agent
 /// Whether the graph has a step that calls another drone.
 pub(crate) fn calls_a_drone(drone: &DroneDefinition) -> bool {
     kinds(drone).iter().any(|k| k == "drone")
+}
+
+/// Why a drone starts something that spends on every run (an Agent or spawn step), in its own graph or a drone it
+/// calls, or `None` when it has none. A job an agent makes with such a drone is refused until the notice and run limits
+/// land, so it is not saved and then fails on every run.
+pub(crate) fn why_spends(state: &AppState, drone: &DroneDefinition) -> Option<String> {
+    fn scan(state: &AppState, graph: &crate::drone::types::DroneGraph, depth: usize, seen: &mut std::collections::HashSet<(String, Option<i64>)>) -> Option<String> {
+        for node in &graph.nodes {
+            match node.data.get("kind").and_then(Value::as_str) {
+                Some("agent") => return Some("its Agent step starts an agent, which spends".to_string()),
+                Some("spawn") => return Some("its spawn step starts a worker, which spends".to_string()),
+                Some("drone") => {
+                    let Some(id) = node.data.get("drone").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+                        return Some("it calls another drone, whose steps cannot be checked".to_string());
+                    };
+                    if depth == 0 {
+                        return Some("it calls another drone too deep to check for an Agent or spawn step".to_string());
+                    }
+                    let version = node.data.get("version").and_then(Value::as_i64);
+                    if !seen.insert((id.to_string(), version)) {
+                        continue;
+                    }
+                    let next = match version {
+                        Some(v) => state.id_store.version_get(id, v).ok().flatten().map(|gv| gv.graph),
+                        None => state.id_store.drone_get(id).ok().flatten().map(|d| d.graph),
+                    };
+                    let Some(next) = next else {
+                        return Some(format!("it calls another drone ({id}) whose steps cannot be read"));
+                    };
+                    if let Some(why) = scan(state, &next, depth - 1, seen) {
+                        return Some(format!("it calls another drone, and {why}"));
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    scan(state, &drone.graph, CALL_DEPTH, &mut std::collections::HashSet::new())
+}
+
+/// Why `drone` may not be the action of a job an agent makes or edits, or `None` when it may: it must start nothing that
+/// spends (no Agent or spawn step), and it must pass the same check an agent's `Drone fire` does (`stand`), including
+/// the first run of a graph that reaches outside AgentMux.
+pub(crate) fn job_check(state: &AppState, who: (&str, &str), drone: &DroneDefinition) -> Option<String> {
+    if let Some(why) = why_spends(state, drone) {
+        return Some(format!(
+            "a drone an agent made doesn't run yet ({why}; agent-made drones get a notice with a veto window and run limits in the next change). Ask the person to create it in the Drones tab, or use a drone with no Agent or spawn step"
+        ));
+    }
+    match stand(state, who, drone) {
+        Ok(Stand::Now) => None,
+        Ok(Stand::Asks(crate::server::drone_fire::What::FirstRun)) => Some(
+            "this drone's first run reaches outside AgentMux, so the person is asked first: run it once with the Drone tool (fire) so the person can let this graph run, then schedule it".to_string(),
+        ),
+        Ok(Stand::Asks(crate::server::drone_fire::What::FireNotYours)) => Some(
+            "this drone isn't yours and wasn't given to you, so the person is asked before you can run it: ask the person to share it with you, or create the drone in the Drones tab".to_string(),
+        ),
+        Ok(Stand::Asks(crate::server::drone_fire::What::ChangeNotYours)) => {
+            Some("this drone can only be changed through the person's countdown".to_string())
+        }
+        Err(why) => Some(why.trim_start_matches("FORBIDDEN: ").to_string()),
+    }
 }
 
 /// How deep a chain of called drones is followed for its Vault keys.
@@ -287,7 +396,8 @@ pub(crate) fn vault_refusal(state: &AppState, graph: &crate::drone::types::Drone
     let entries = tree_entries(state, graph);
     entries
         .iter()
-        .any(|entry| !matches!(crate::backend::vault::vaults::entry_usable(&state.identity_store, entry, Some(agent)), Ok(true)))
+        // A step may name a part (`entry.part`); the entry is what the agent must be able to use.
+        .any(|entry| !matches!(crate::backend::vault::vaults::entry_usable(&state.identity_store, crate::backend::vault::slots::split(entry).0, Some(agent)), Ok(true)))
         .then(|| "a Vault key this drone reads is not available to this agent".to_string())
 }
 
@@ -310,7 +420,7 @@ fn find(state: &AppState, body: &Value) -> Result<DroneDefinition, String> {
 }
 
 /// What a fire starts the run with: an object, at most the input limit. Left out means none.
-fn input_of(body: &Value) -> Result<Value, String> {
+pub(crate) fn input_of(body: &Value) -> Result<Value, String> {
     let input = match body.get("input") {
         None | Some(Value::Null) => return Ok(Value::Null),
         Some(v) => v.clone(),

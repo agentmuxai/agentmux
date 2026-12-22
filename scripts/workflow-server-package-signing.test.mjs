@@ -8,6 +8,7 @@
 // against a digest that came by job output before anything reads it, holds nothing until then, and calls its tools by
 // absolute path. This reads the jobs and steps by indentation and fails when a change loosens any of that.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -129,7 +130,7 @@ describe("build-server-package.yml: the hand-offs are bound", () => {
         expect(check).toBeLessThan(pack.findIndex((x) => /^Pack/.test(x)));
         const step = stepsOf("pack-macos")[check];
         expect(step).toContain("TEAM: ${{ vars.APPLE_TEAM_ID }}");
-        expect(step).toMatch(/\[ "\$\(find signed -mindepth 1 \| wc -l \| tr -d ' '\)" = 4 \]/);
+        expect(step).toMatch(/\[ "\$\(find signed -mindepth 1 \| wc -l \| tr -d ' '\)" = 5 \]/);
         expect(step).toContain("certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] =");
         expect(step).toContain("identifier \"ai.agentmux.srv\" and ");
         expect(step).toMatch(/codesign --verify --strict -R "=\$req" "\$f"/);
@@ -146,12 +147,12 @@ describe("build-server-package.yml: the hand-offs are bound", () => {
 describe("build-server-package.yml: what a signing run builds", () => {
     it("the plan names the commit of the run for a run that signs, and the checkouts take it from the plan", () => {
         const plan = stepsOf("plan").find((s) => /id: sign/.test(s));
-        expect(plan).toMatch(/if \[ "\$allowed" = true \]; then build_ref="\$RUN_SHA"; else build_ref="\$\{BUILD_REF:-\$RUN_SHA\}"; fi/);
-        expect(plan).toMatch(/echo "build_ref=\$build_ref" >> "\$GITHUB_OUTPUT"/);
-        expect(jobText("plan")).toMatch(/build_ref: \$\{\{ steps\.sign\.outputs\.build_ref \}\}/);
+        expect(plan).toMatch(/if \[ "\$allowed" = true \]; then build_target="\$RUN_SHA"; else build_target="\$\{BUILD_REF:-\$RUN_SHA\}"; fi/);
+        expect(plan).toMatch(/echo "build_target=\$build_target" >> "\$GITHUB_OUTPUT"/);
+        expect(jobText("plan")).toMatch(/build_target: \$\{\{ steps\.sign\.outputs\.build_target \}\}/);
         for (const job of ["package", "pack-macos"]) {
             const checkout = stepsOf(job).find((s) => /actions\/checkout/.test(s));
-            expect(checkout, job).toMatch(/ref: \$\{\{ needs\.plan\.outputs\.build_ref \}\}/);
+            expect(checkout, job).toMatch(/ref: \$\{\{ needs\.plan\.outputs\.build_target \}\}/);
         }
         expect(code(source)).not.toMatch(/ref: \$\{\{ inputs\.ref/);
     });
@@ -222,7 +223,7 @@ describe("build-server-package.yml: the packed programs must read as notarized",
         stub("sleep", "true");
         stub("spctl", spctlBody);
         mkdirSync(join(dir, "unpacked/pkg/bin"), { recursive: true });
-        for (const p of ["agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap"]) writeFileSync(join(dir, "unpacked/pkg/bin", p), "x");
+        for (const p of ["agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap", "agentmux-tray"]) writeFileSync(join(dir, "unpacked/pkg/bin", p), "x");
         const r = spawnSync("bash", ["-c", script], { cwd: dir, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, COUNT_DIR: dir }, encoding: "utf8" });
         return { status: r.status, out: `${r.stdout}${r.stderr}` };
     }
@@ -243,7 +244,7 @@ describe("build-server-package.yml: the packed programs must read as notarized",
         expect(r.out).toMatch(/::error::Gatekeeper did not report agentmux as a notarized Developer ID program after five tries/);
     });
 
-    it("fails when only one of the four is not notarized", () => {
+    it("fails when only one of the five is not notarized", () => {
         const r = run(`case "$*" in *agentmux-mcp) echo "rejected" >&2; exit 3 ;; *) echo "source=Notarized Developer ID" ;; esac`);
         expect(r.status, r.out).toBe(1);
         expect(r.out).toMatch(/agentmux-mcp as a notarized/);
@@ -294,14 +295,17 @@ describe("build-server-package.yml: the Windows signing job", () => {
         expect(text).not.toMatch(/\.event_name/);
     });
 
-    it("runs only scripts of the workflow's own revision: the one checkout is of the revision in the token, and nothing of the built ref runs", () => {
+    it("runs only scripts of the workflow's own revision: each retry checkout is of the revision in the token, and nothing of the built ref runs", () => {
         const checkouts = stepsOf("sign-windows").filter((s) => /actions\/checkout/.test(s));
-        expect(checkouts).toHaveLength(1);
-        expect(checkouts[0]).toContain("ref: ${{ steps.identity.outputs.sha }}");
-        expect(checkouts[0]).toContain("path: .ci-helper");
-        expect(checkouts[0]).toMatch(/sparse-checkout: \|\n\s+scripts\/windows-signing\.ps1\n\s+scripts\/zip-deterministic\.mjs\n/);
+        expect(checkouts).toHaveLength(3);
+        for (const checkout of checkouts) {
+            expect(checkout).toContain("ref: ${{ steps.identity.outputs.sha }}");
+            expect(checkout).toContain("path: .ci-helper");
+            expect(checkout).toMatch(/sparse-checkout: \|\n\s+scripts\/windows-signing\.ps1\n\s+scripts\/zip-deterministic\.mjs\n/);
+        }
+        expect(code(jobText("sign-windows")).match(/run: sleep 60/g)).toHaveLength(2);
         const text = code(job);
-        expect(text).not.toMatch(/inputs\.ref|build_ref/);
+        expect(text).not.toMatch(/inputs\.ref|build_target/);
         expect(text).not.toMatch(/\bnpm\b|\bcargo\b|\bbash scripts\/|\bnode scripts\//);
         for (const s of stepsOf("sign-windows")) {
             for (const m of code(s).matchAll(/\bnode "[^"]*"|& "[^"]*"/g)) expect(m[0], m[0]).toContain(".ci-helper");
@@ -364,5 +368,108 @@ describe("build-server-package.yml: the Windows signing job", () => {
         const step = stepsOf("package").find((s) => /id: zip_digest/.test(s));
         expect(step).toMatch(/sha256sum < "\$\{files\[0\]\}"/);
         expect(step).toContain("if: matrix.os == 'windows' && needs.plan.outputs.sign_windows == 'true'");
+    });
+});
+
+// The Headless package also carries "AgentMux Headless.app", the stub macOS's Local Network answer is kept for (a launchd
+// agent is a new program with every upgrade; the app the agent's file names is not). It is built and signed in the same job as
+// the programs, from text in this file, and `pack-macos` binds it to our team before it is packed.
+describe("build-server-package.yml: the AgentMux Headless app", () => {
+    const sign = names("sign-macos");
+    const signAt = (re) => sign.findIndex((x) => re.test(x));
+
+    it("is built and signed after the programs and before the notarization, from text in this file, outside the programs folder", () => {
+        const build = signAt(/^Build and sign the AgentMux Headless app/);
+        expect(build).toBeGreaterThan(signAt(/^Sign the programs/));
+        expect(build).toBeLessThan(signAt(/^Notarize the programs/));
+        const step = stepsOf("sign-macos")[build];
+        expect(step).toMatch(/\/usr\/bin\/cc -x c - -o "\$app\/Contents\/MacOS\/agentmux-headless"/);
+        expect(step).toContain("<key>CFBundleIdentifier</key><string>ai.agentmux.headless</string>");
+        expect(step).toContain("<key>NSLocalNetworkUsageDescription</key>");
+        expect(step).toMatch(/codesign --force --timestamp --options runtime --sign "\$CERT" --keychain "\$KEYCHAIN_PATH" --identifier ai\.agentmux\.headless "\$app"/);
+        expect(step).toContain('app="app/AgentMux Headless.app"');
+        expect(step).not.toMatch(/programs\//);
+    });
+
+    it("goes to Apple with the programs, is stapled when it is accepted, and is handed on as one tar file after the notarization", () => {
+        const notarize = stepsOf("sign-macos")[signAt(/^Notarize the programs/)];
+        expect(notarize).toContain('/usr/bin/ditto "app/AgentMux Headless.app" "$zip_dir/payload/AgentMux Headless.app"');
+        expect(notarize.indexOf("status: Accepted")).toBeLessThan(notarize.indexOf("stapler staple"));
+        expect(notarize).toContain('/usr/bin/xcrun stapler validate "app/AgentMux Headless.app"');
+        const keep = signAt(/^Keep the signed app in one file/);
+        expect(keep).toBeGreaterThan(signAt(/^Notarize the programs/));
+        expect(stepsOf("sign-macos")[keep]).toContain('COPYFILE_DISABLE=1 /usr/bin/tar -C app -cf app-tar/AgentMux-Headless-app.tar "AgentMux Headless.app"');
+        expect(jobText("sign-macos")).toContain("name: server-app-signed-${{ matrix.os }}-${{ matrix.arch }}");
+    });
+
+    it("is bound to our team and its identifier, and stapled, before it is packed; and the package is packed with it and checked", () => {
+        const pack = names("pack-macos");
+        const at = (re) => pack.findIndex((x) => re.test(x));
+        const check = at(/^The app is signed by our team/);
+        expect(check).toBeGreaterThan(at(/^The programs are signed by our team/));
+        expect(check).toBeLessThan(at(/^Pack/));
+        const step = stepsOf("pack-macos")[check];
+        expect(step).toContain("TEAM: ${{ vars.APPLE_TEAM_ID }}");
+        expect(step).toContain("req='identifier \"ai.agentmux.headless\" and anchor apple generic and");
+        expect(step).toMatch(/codesign --verify --strict --deep -R "=\$req" "app-check\/AgentMux Headless\.app"/);
+        expect(step).toContain('xcrun stapler validate "app-check/AgentMux Headless.app"');
+        expect(stepsOf("pack-macos")[at(/^Pack/)]).toContain('--app-dir "app-check/AgentMux Headless.app"');
+        expect(stepsOf("pack-macos")[at(/^Run the package/)]).toContain('test -x "unpacked/$top/AgentMux Headless.app/Contents/MacOS/agentmux-headless"');
+        const packed = stepsOf("pack-macos")[at(/^Check the signature of the packed app/)];
+        expect(packed).toContain('grep -q "^Identifier=ai.agentmux.headless$"');
+        expect(packed).toContain("spctl -a -t exec -vv");
+    });
+});
+
+describe("build-server-package.yml: the Headless app's icon and name", () => {
+    const job = () => jobText("sign-macos");
+
+    it("writes the AgentMux icon in the signing job (it has no checkout) and the text is assets/macos/agentmux-1024.png byte for byte", () => {
+        const found = /base64 --decode > "\$src" <<'ICON'\n([\s\S]*?)\n\s*ICON\n/.exec(job());
+        expect(found).not.toBeNull();
+        const written = Buffer.from(found[1].replace(/\s+/g, ""), "base64");
+        const asset = readFileSync(join(ROOT, "assets/macos/agentmux-1024.png"));
+        expect(written.equals(asset)).toBe(true);
+        // The job also checks what it wrote against the asset's digest.
+        expect(job()).toContain(`= "${createHash("sha256").update(asset).digest("hex")}"`);
+    });
+
+    it("builds AgentMux.icns into the app and names it, and the app's version is not the first one", () => {
+        const text = code(job());
+        expect(text).toMatch(/iconutil -c icns "\$iconset" -o "\$app\/Contents\/Resources\/AgentMux\.icns"/);
+        expect(text).toMatch(/<key>CFBundleIconFile<\/key><string>AgentMux<\/string>/);
+        expect(text).toMatch(/<key>CFBundleDisplayName<\/key><string>AgentMux Headless<\/string>/);
+        expect(text).toMatch(/<key>CFBundleName<\/key><string>AgentMux Headless<\/string>/);
+        // The install keeps the stub it has until the shipped one is another version (launchd_app::keep_app): 1 was the first.
+        const version = /<key>CFBundleVersion<\/key><string>(\d+)<\/string>/.exec(text);
+        expect(version).not.toBeNull();
+        expect(Number(version[1])).toBeGreaterThan(1);
+    });
+
+    // The service's file runs the app's executable, so the system lists the service under the app's name (launchd_app.rs says
+    // why). It must start the server of the install, and no service is pointed at an app older than LAUNCHER_FROM.
+    it("builds an executable that starts <install>/current/bin/agentmux with its arguments, in an app at least as new as the Rust side asks", () => {
+        const found = /cc -x c - -o "\$app\/Contents\/MacOS\/agentmux-headless" <<'LAUNCHER'\n([\s\S]*?)\n\s*LAUNCHER\n/.exec(job());
+        expect(found).not.toBeNull();
+        const source = found[1];
+        expect(source).toContain('"%s/current/bin/agentmux"');
+        expect(source).toContain("argv[0] = target;");
+        expect(source).toContain("execv(target, argv);");
+        // It stays as the program's parent (what the program asks the system for is recorded for the app its parent belongs
+        // to), passes the stop signals on, and ends the way the program ended: a service kept alive after a failure restarts.
+        expect(source).toContain("pid_t pid = fork();");
+        expect(source).toContain("waitpid(pid, &status, 0)");
+        for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"]) expect(source).toContain(sig);
+        expect(source).toContain("kill(program, sig)");
+        expect(source).toContain("WEXITSTATUS(status)");
+        expect(source).toContain("128 + WTERMSIG(status)");
+        // Four names up from the executable is the install: <install>/AgentMux Headless.app/Contents/MacOS/agentmux-headless.
+        expect(source).toMatch(/up < 4/);
+        const rust = readFileSync(join(ROOT, "crates/srv/src/agentmux_cli/launchd_app.rs"), "utf8");
+        const from = /pub const LAUNCHER_FROM: u32 = (\d+);/.exec(rust);
+        expect(from).not.toBeNull();
+        const version = /<key>CFBundleVersion<\/key><string>(\d+)<\/string>/.exec(code(job()));
+        expect(Number(version[1])).toBeGreaterThanOrEqual(Number(from[1]));
+        expect(rust).toContain('pub const LAUNCHER: &str = "agentmux-headless";');
     });
 });

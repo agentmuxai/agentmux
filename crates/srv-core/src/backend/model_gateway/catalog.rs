@@ -33,6 +33,13 @@ pub const COMPACT_BUDGET: u32 = 300_000;
 pub const CLI_DEFAULT_WINDOW: u32 = 200_000;
 
 impl Model {
+    /// Whether the route serves it at no price (OpenRouter's `:free` variants): the person pays nothing, and the provider
+    /// caps how many requests a day and a minute it takes ([`super::free_limit`]). Such a model is shown in the picker's
+    /// Free group.
+    pub fn is_free(&self) -> bool {
+        self.price_in == 0.0 && self.price_out == 0.0
+    }
+
     /// Where the harness should start compacting, or `None` for a model whose window is already within the budget and
     /// no smaller than the one the harness assumes. A window below that (DeepSeek V3.2's 164K) is told to it as it is.
     pub fn compact_budget(&self) -> Option<u32> {
@@ -51,13 +58,35 @@ pub fn window_of_model(id: &str) -> Option<u64> {
     ROUTES.iter().flat_map(|r| r.models.iter()).find(|m| m.id == id).map(|m| u64::from(m.context))
 }
 
-/// A way to reach models for one harness.
+/// The wire protocol a harness speaks to the gateway.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Protocol {
+    /// Anthropic's Messages API.
+    Messages,
+    /// OpenAI's Chat Completions API.
+    ChatCompletions,
+    /// OpenAI's Responses API.
+    Responses,
+}
+
+/// The harnesses AgentMux can point at a route, and the protocol each speaks. A harness is here once its spawn is given
+/// the gateway's address ([`super::launch`]).
+const HARNESSES: &[(&str, Protocol)] = &[
+    ("claude", Protocol::Messages),
+    ("codex", Protocol::Responses),
+    ("grok", Protocol::Messages),
+    ("opencode", Protocol::Messages),
+    ("pi", Protocol::Messages),
+    ("hermes", Protocol::ChatCompletions),
+];
+
+/// A way to reach models for the harnesses that speak one of its protocols.
 #[derive(Debug, Clone, Copy)]
 pub struct Route {
     pub id: &'static str,
     pub label: &'static str,
-    /// The harness it serves; its protocol decides the paths the gateway forwards.
-    pub harness: &'static str,
+    /// The protocols it serves; they decide the paths the gateway forwards.
+    pub protocols: &'static [Protocol],
     /// Where the gateway forwards to, with no trailing slash.
     pub base_url: &'static str,
     /// The start of the label of the Vault `api-key` entry that holds the route's key.
@@ -133,6 +162,67 @@ const OPENROUTER_MODELS: &[Model] = &[
         price_out: 10.0,
         price_cache_read: 0.2,
     },
+    // Muse Ember 1.1 ended its free period on OpenRouter: the `:free` slug answers 400 and names this one. Read from the
+    // models API on 2026-12-17.
+    Model {
+        id: "meta/muse-ember-1.1",
+        label: "Muse Ember 1.1",
+        context: 1_048_576,
+        tools: true,
+        thinking: true,
+        images: true,
+        price_in: 0.07,
+        price_out: 0.35,
+        price_cache_read: 0.002,
+    },
+    // The free group: OpenRouter's `:free` variants, read from its public models API on 2026-12-09, each run once through the
+    // harness (a read, an edit and a shell command) the same day. Each is counted at no price, so it never moves an agent's or
+    // the route's daily cap. The two Gemma 4 free models are listed upstream but answered `unrecognized_model` to that run, so
+    // they are not here.
+    Model {
+        id: "nvidia/nemotron-3-ultra-550b-a55b:free",
+        label: "Nemotron 3 Ultra (free)",
+        context: 1_000_000,
+        tools: true,
+        thinking: true,
+        images: false,
+        price_in: 0.0,
+        price_out: 0.0,
+        price_cache_read: 0.0,
+    },
+    Model {
+        id: "nvidia/nemotron-3.5-super-vl:free",
+        label: "Nemotron 3.5 Super VL (free)",
+        context: 1_000_000,
+        tools: true,
+        thinking: true,
+        images: true,
+        price_in: 0.0,
+        price_out: 0.0,
+        price_cache_read: 0.0,
+    },
+    Model {
+        id: "recursive/flint-v1.1:free",
+        label: "Flint 1.1 (free)",
+        context: 262_144,
+        tools: true,
+        thinking: true,
+        images: false,
+        price_in: 0.0,
+        price_out: 0.0,
+        price_cache_read: 0.0,
+    },
+    Model {
+        id: "nvidia/nemotron-3.5-lightning:free",
+        label: "Nemotron 3.5 Lightning (free)",
+        context: 1_000_000,
+        tools: true,
+        thinking: true,
+        images: false,
+        price_in: 0.0,
+        price_out: 0.0,
+        price_cache_read: 0.0,
+    },
 ];
 
 /// The models Bedrock serves, by their base names: the gateway asks for each under the person's profile (`global.` or `us.`,
@@ -142,22 +232,36 @@ const OPENROUTER_MODELS: &[Model] = &[
 /// ([`super::chat_adapter`]); its card lists a 1M-token context, text only, and the prices of its global profile. DeepSeek V3.2
 /// is the same: text only, a 164K-token context, an answer of at most 8K tokens, served in its own region with no profile, at
 /// the standard on-demand price of AWS's pricing page (no cached price is listed, so a cached token counts as an input token).
-/// Read from the model cards on 2026-12-02.
+/// Read from the model cards on 2026-12-02; Opus 5.6 and Sonnet 5.6 (ids `global.anthropic.claude-opus-5-6` and
+/// `global.anthropic.claude-sonnet-5-6`, checked against Anthropic's models overview on 2026-12-21) are counted at the same
+/// price as their 5.5 entries above.
 const BEDROCK_MODELS: &[Model] = &[
     Model { id: "amazon.ergo-1.0", label: "Amazon Ergo", context: 1_000_000, tools: true, thinking: true, images: false, price_in: 1.0, price_out: 3.0, price_cache_read: 0.03 },
     Model { id: "anthropic.claude-fable-5-2", label: "Claude Fable 5.2", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 10.0, price_out: 50.0, price_cache_read: 0.25 },
+    Model { id: "anthropic.claude-opus-5-6", label: "Claude Opus 5.6", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 5.0, price_out: 25.0, price_cache_read: 0.5 },
+    Model { id: "anthropic.claude-sonnet-5-6", label: "Claude Sonnet 5.6", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 3.0, price_out: 15.0, price_cache_read: 0.3 },
     Model { id: "anthropic.claude-opus-5-5", label: "Claude Opus 5.5", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 5.0, price_out: 25.0, price_cache_read: 0.5 },
     Model { id: "anthropic.claude-sonnet-5-5", label: "Claude Sonnet 5.5", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 3.0, price_out: 15.0, price_cache_read: 0.3 },
     Model { id: "anthropic.claude-haiku-5-5", label: "Claude Haiku 5.5", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 1.0, price_out: 5.0, price_cache_read: 0.1 },
     Model { id: "deepseek.v3.2", label: "DeepSeek V3.2", context: 164_000, tools: true, thinking: false, images: false, price_in: 0.62, price_out: 1.85, price_cache_read: 0.62 },
 ];
 
+/// Bedrock models that srv calls itself, one request at a time, and that no agent is set to: they are in no menu. OpenAI's
+/// gpt-oss-120b answers in its own region with no profile, on Chat Completions; its card lists a 128K-token context and text
+/// only, and AWS's price list its price in US East (N. Virginia), with no cached price. Read on 2026-12-10.
+const BEDROCK_CALL_MODELS: &[Model] = &[
+    Model { id: "openai.gpt-oss-120b-1:0", label: "gpt-oss-120b", context: 128_000, tools: false, thinking: true, images: false, price_in: 0.15, price_out: 0.6, price_cache_read: 0.15 },
+];
+
 /// The routes, in the order the model panel lists them: OpenRouter, then Bedrock under it.
+///
+/// Google Antigravity's models are never listed here, nor its sign-in used for a route: Google's terms forbid using it as
+/// a model proxy for another harness's agent loop. Antigravity CLI runs only as its own agent.
 pub const ROUTES: &[Route] = &[
     Route {
         id: "openrouter",
         label: "OpenRouter",
-        harness: "claude",
+        protocols: &[Protocol::Messages, Protocol::ChatCompletions, Protocol::Responses],
         base_url: "https://openrouter.ai/api",
         key_label: "OpenRouter API key",
         models: OPENROUTER_MODELS,
@@ -166,12 +270,12 @@ pub const ROUTES: &[Route] = &[
     Route {
         id: super::bedrock::ROUTE_ID,
         label: "Bedrock",
-        harness: "claude",
+        protocols: &[Protocol::Messages, Protocol::ChatCompletions],
         // The region is the person's setting (`model:bedrock_region`): `{region}` is filled at each request.
         base_url: "https://bedrock-runtime.{region}.amazonaws.com/anthropic",
         key_label: "Bedrock API key",
         models: BEDROCK_MODELS,
-        default_model: "anthropic.claude-sonnet-5-5",
+        default_model: "anthropic.claude-sonnet-5-6",
     },
 ];
 
@@ -199,7 +303,7 @@ const KEY_ROUTE_PRICES: &[Model] = &[
 const KEY_ROUTE: Route = Route {
     id: KEY_ROUTE_ID,
     label: "Anthropic API key",
-    harness: "claude",
+    protocols: &[Protocol::Messages],
     base_url: "https://api.anthropic.com",
     key_label: "",
     models: KEY_ROUTE_PRICES,
@@ -256,6 +360,37 @@ pub fn key_route_price(model: &str) -> &'static Model {
 pub static TEST_BASE_URL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 impl Route {
+    /// The harnesses that can run on it.
+    pub fn harnesses(&self) -> Vec<&'static str> {
+        HARNESSES.iter().filter(|(_, p)| self.protocols.contains(p)).map(|(h, _)| *h).collect()
+    }
+
+    /// Whether `harness` can run on it.
+    pub fn serves(&self, harness: &str) -> bool {
+        self.harnesses().contains(&harness)
+    }
+
+    /// Whether `harness` can be given `model` on it. A harness that speaks Messages can use every model: Bedrock's Claude models
+    /// answer on its Messages path and the gateway translates for the others ([`super::chat_adapter`]). A harness that speaks Chat
+    /// Completions (Hermes) is sent to the models that answer on that wire, since nothing translates from Chat to Messages.
+    pub fn reaches(&self, harness: &str, model: &Model) -> bool {
+        let chat_harness = HARNESSES.iter().any(|(h, p)| *h == harness && *p == Protocol::ChatCompletions);
+        !(chat_harness && self.id == super::bedrock::ROUTE_ID && super::bedrock::wire_of(model) != super::bedrock::Wire::Chat)
+    }
+
+    /// The models `harness` can be given on it, in the route's order.
+    pub fn models_for<'a>(&'a self, harness: &'a str) -> impl Iterator<Item = &'static Model> + 'a {
+        self.models.iter().filter(move |m| self.reaches(harness, m))
+    }
+
+    /// The model `harness` gets when it names none: the route's default where it reaches it, else the first it does.
+    pub fn default_for(&self, harness: &str) -> &'static str {
+        self.model(self.default_model)
+            .filter(|m| self.reaches(harness, m))
+            .or_else(|| self.models_for(harness).next())
+            .map_or(self.default_model, |m| m.id)
+    }
+
     /// Where the gateway forwards to: the route's own address, fixed in this file, with the person's region where the address
     /// has one (`region` is a validated name, [`super::bedrock::region`]).
     pub fn base_in(&self, region: &str) -> String {
@@ -271,6 +406,12 @@ impl Route {
         self.id == KEY_ROUTE_ID || self.id == super::bedrock::ROUTE_ID
     }
 
+    /// A model for a call srv makes itself: one the route serves agents, or one only such calls use.
+    pub fn call_model(&self, id: &str) -> Option<&'static Model> {
+        let only_calls = (self.id == super::bedrock::ROUTE_ID).then_some(BEDROCK_CALL_MODELS);
+        self.model(id).or_else(|| only_calls?.iter().find(|m| m.id == id.trim()))
+    }
+
     pub fn model(&self, id: &str) -> Option<&'static Model> {
         let id = id.trim().trim_end_matches("[1m]");
         self.models.iter().find(|m| m.id == id)
@@ -284,12 +425,12 @@ pub fn validate(harness: &str, route_id: &str, model: &str) -> Result<(&'static 
         let known: Vec<&str> = ROUTES.iter().map(|r| r.id).collect();
         format!("unknown model route {route_id:?}; the routes are {}", known.join(", "))
     })?;
-    if route.harness != harness {
-        return Err(format!("route {} serves {}, not {harness}", route.id, route.harness));
+    if !route.serves(harness) {
+        return Err(format!("route {} does not serve {harness} (it serves {})", route.id, route.harnesses().join(", ")));
     }
-    let wanted = if model.trim().is_empty() { route.default_model } else { model };
-    let model = route.model(wanted).ok_or_else(|| {
-        let known: Vec<&str> = route.models.iter().map(|m| m.id).collect();
+    let wanted = if model.trim().is_empty() { route.default_for(harness) } else { model };
+    let model = route.model(wanted).filter(|m| route.reaches(harness, m)).ok_or_else(|| {
+        let known: Vec<&str> = route.models_for(harness).map(|m| m.id).collect();
         format!("route {} does not serve {wanted:?}; it serves {}", route.id, known.join(", "))
     })?;
     Ok((route, model))
@@ -311,7 +452,7 @@ mod tests {
         assert!(validate("claude", "openrouter", "").is_ok());
         assert!(validate("claude", "openrouter", "deepseek/deepseek-v4-pro-0813[1m]").is_ok());
         assert!(validate("claude", "nowhere", "").unwrap_err().contains("openrouter"));
-        assert!(validate("codex", "openrouter", "").unwrap_err().contains("serves claude"));
+        assert!(validate("gemini", "openrouter", "").unwrap_err().contains("serves claude"));
         assert!(validate("claude", "openrouter", "gpt-5").unwrap_err().contains("deepseek/deepseek-v4.1-flash-1017"));
     }
 
@@ -321,10 +462,51 @@ mod tests {
             for (i, m) in r.models.iter().enumerate() {
                 assert!(r.models[i + 1..].iter().all(|o| o.id != m.id), "{} is listed twice", m.id);
                 assert!(m.tools, "{} cannot call tools, so no harness can use it", m.id);
-                assert!(m.price_in > 0.0 && m.price_out > 0.0 && m.price_cache_read > 0.0, "{}", m.id);
+                if m.is_free() {
+                    assert!(m.id.ends_with(":free") && m.price_cache_read == 0.0, "{} is counted at no price but is not a free variant", m.id);
+                } else {
+                    assert!(m.price_in > 0.0 && m.price_out > 0.0 && m.price_cache_read > 0.0, "{}", m.id);
+                }
                 assert!(m.price_cache_read <= m.price_in, "{} reads its cache above its input price", m.id);
             }
         }
+    }
+
+    #[test]
+    fn the_free_group_is_only_free_variants_and_is_counted_at_no_price() {
+        let free: Vec<&Model> = route("openrouter").unwrap().models.iter().filter(|m| m.is_free()).collect();
+        assert!(!free.is_empty());
+        assert!(route("openrouter").unwrap().models.iter().filter(|m| m.id.ends_with(":free")).all(|m| m.is_free()), "a :free id has a price");
+        let used = crate::agents::types::TokenCounts { input: 1_000_000, output: 1_000_000, cache_read: 1_000_000, cache_creation: 1_000_000, ..Default::default() };
+        for m in free {
+            assert_eq!(super::super::spend::cost(m, &used), 0.0, "{} costs nothing", m.id);
+            assert_eq!(cache_write_price(m), 0.0, "{}", m.id);
+        }
+        assert!(!route("openrouter").unwrap().model("deepseek/deepseek-v4.1-flash-1017").unwrap().is_free());
+    }
+
+    #[test]
+    fn muse_ember_is_served_under_its_paid_slug_only() {
+        let or = route("openrouter").unwrap();
+        let m = or.model("meta/muse-ember-1.1").expect("the paid slug is served");
+        assert!(!m.is_free() && m.tools && m.context == 1_048_576);
+        assert_eq!((m.price_in, m.price_out, m.price_cache_read), (0.07, 0.35, 0.002));
+        assert!(or.model("meta/muse-ember-1.1:free").is_none(), "the :free slug answers 400 upstream");
+    }
+
+    /// The app's Free tag on an agent type reads this file (`defaults/free-routes.ts`): it names the harnesses that reach a
+    /// free model and the free models, as the catalog has them.
+    #[test]
+    fn the_apps_list_of_free_models_matches_the_catalog() {
+        let file = include_str!("../../../../../frontend/app/view/agent/defaults/free-route-models.json");
+        let app: serde_json::Value = serde_json::from_str(file).unwrap();
+        let with_free: Vec<&Route> = ROUTES.iter().filter(|r| r.models.iter().any(Model::is_free)).collect();
+        assert_eq!(with_free.len(), 1, "the file names one route with free models");
+        assert_eq!(app["route"], with_free[0].label);
+        assert_eq!(app["keyLabel"], with_free[0].key_label);
+        assert_eq!(app["harnesses"], serde_json::json!(with_free[0].harnesses()));
+        let free: Vec<&str> = with_free[0].models.iter().filter(|m| m.is_free()).map(|m| m.label.trim_end_matches(" (free)")).collect();
+        assert_eq!(app["models"], serde_json::json!(free));
     }
 
     #[test]

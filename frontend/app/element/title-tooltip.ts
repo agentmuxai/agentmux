@@ -14,6 +14,7 @@ import { autoUpdate, computePosition, flip, offset, shift, type VirtualElement }
 import { carryPaneScope } from "@/app/backdrop/overlay-scope";
 import { hoverPanelMayOpen, onHoverPanelsBlocked } from "@/app/drag/drag-session";
 import { isPrimaryButtonDown, isRestingAtPress } from "@/app/util/pointer-drag-state";
+import { renderTipText } from "./tip-text";
 import { claimOpen, HIDE_DELAY_MS, isWarm, releaseOpen, SHOW_DELAY_MS, type OpenTip } from "./tooltip-timing";
 import "./anchored-popover.scss";
 import { setOverlayAnchor } from "@/app/capture/overlay-anchors";
@@ -27,8 +28,7 @@ const BESIDE = "[data-hover-tip-beside]";
 /** Set on an element whose `aria-label` or `aria-description` is this tooltip's text, so it can be taken back. */
 const LABELLED = "data-title-tip-aria";
 
-const PANEL_CLASS =
-    "bg-modalbg border border-border rounded-md px-2 py-1 text-xs text-foreground shadow-xl z-[var(--z-tooltip)]";
+const PANEL_CLASS = "tip-panel";
 
 /** The element whose label the pointer is over: the nearest one with a title, unless it keeps its native one. */
 function candidateFor(target: EventTarget | null): HTMLElement | null {
@@ -102,8 +102,7 @@ function createPanel(doc: Document): { shell: HTMLDivElement; panel: HTMLDivElem
     panel.className = `${PANEL_CLASS} anchored-popover-body anchored-popover-body--chrome-zoom`;
     panel.setAttribute("role", "tooltip");
     panel.style.cssText =
-        "opacity:0;pointer-events:none;max-width:24rem;white-space:pre-line;" +
-        "transition:opacity var(--duration-instant) var(--ease-out)";
+        "opacity:0;pointer-events:none;transition:opacity var(--duration-instant) var(--ease-out)";
     const shell = doc.createElement("div");
     shell.className = "anchored-popover anchored-popover--tooltip";
     shell.setAttribute("data-pane-overlay", "");
@@ -187,6 +186,8 @@ export function tipTarget(el: HTMLElement): { reference: Element | VirtualElemen
 async function place(t: TipState): Promise<void> {
     const reference = t.current;
     if (!reference || !t.shell) return;
+    // An element taken off the page gets no pointer event to end its tip, and it measures as the window's corner.
+    if (!reference.isConnected) return closeNow(t);
     const target = tipTarget(reference);
     const placement = target.placement;
     const pos = await computePosition(target.reference, t.shell, {
@@ -210,7 +211,7 @@ function refreshLabel(t: TipState): void {
     if (!el) return;
     const text = takeTitle(el);
     if (!text) return closeNow(t);
-    if (t.panel && t.panel.textContent !== text) t.panel.textContent = text;
+    if (t.panel) renderTipText(t.panel, text);
 }
 
 function closeNow(t: TipState, keepTitle = false): void {
@@ -260,7 +261,7 @@ function openFor(t: TipState, el: HTMLElement, text: string, afterPaint = false)
     t.visible = false;
     t.positioned = false;
     if (!t.panel || !t.shell) ({ shell: t.shell, panel: t.panel } = createPanel(t.doc));
-    t.panel.textContent = text;
+    renderTipText(t.panel, text);
     t.panel.style.opacity = "0";
     t.stopScope?.();
     t.stopScope = carryPaneScope(t.shell, el) ?? null;

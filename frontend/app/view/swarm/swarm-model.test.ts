@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
     buildCronRows,
     buildDispatchBuckets,
@@ -32,6 +32,10 @@ import {
 } from "./swarm-model";
 import { toolDetail } from "@/app/agent-model/tool-descriptors";
 import { NO_BACKGROUND_TASKS } from "./swarm-background";
+vi.mock("@/app/store/ui-pref", async () => (await import("@/app/store/ui-pref-test-utils")).fakeUiPref());
+import * as uiPrefs from "@/app/store/ui-pref";
+const fakePrefs = uiPrefs as unknown as ReturnType<typeof import("@/app/store/ui-pref-test-utils").fakeUiPref>;
+
 
 function mkShell(overrides: Partial<ActiveShell> & Pick<ActiveShell, "shell_id" | "block_id">): ActiveShell {
     return {
@@ -596,9 +600,23 @@ describe("pruneRetiredEntries", () => {
 describe("loadRetiredRowKeysFromStorage / saveRetiredRowKeysToStorage", () => {
     beforeEach(() => {
         localStorage.clear();
+        fakePrefs.resetSettingPrefsForTests();
     });
 
-    it("round-trips a map through localStorage", () => {
+    it("keeps the map in the swarm:retiredrows setting", () => {
+        saveRetiredRowKeysToStorage(new Map([["agent:a1", 100]]));
+        expect(fakePrefs.fakeSettings()["swarm:retiredrows"]).toEqual([["agent:a1", 100]]);
+        expect(localStorage.getItem("agentmux:swarm-retired-rows")).toBeNull();
+    });
+
+    it("reads what an older version kept in the browser until the setting has a list", () => {
+        localStorage.setItem("agentmux:swarm-retired-rows", JSON.stringify([["agent:old", 5]]));
+        expect(loadRetiredRowKeysFromStorage()).toEqual(new Map([["agent:old", 5]]));
+        saveRetiredRowKeysToStorage(new Map());
+        expect(loadRetiredRowKeysFromStorage()).toEqual(new Map());
+    });
+
+    it("round-trips a map through the setting", () => {
         const retired = new Map<string, number>([
             ["agent:a1", 100],
             ["wf_1", 200],
@@ -615,6 +633,11 @@ describe("loadRetiredRowKeysFromStorage / saveRetiredRowKeysToStorage", () => {
     it("returns an empty map (not a throw) when the stored value is corrupt JSON", () => {
         localStorage.setItem("agentmux:swarm-retired-rows", "{not valid json");
         expect(loadRetiredRowKeysFromStorage()).toEqual(new Map());
+    });
+
+    it("skips an entry that is not a row key and a time", () => {
+        fakePrefs.setSettingPref("swarm:retiredrows", [["agent:a", 1], "x", [2, 3], ["b"]] as never);
+        expect(loadRetiredRowKeysFromStorage()).toEqual(new Map([["agent:a", 1]]));
     });
 
     it("overwrites the previously-saved value on a second save", () => {

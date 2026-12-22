@@ -3,15 +3,22 @@
 
 import { DEV_MODE_KEY } from "@/app/store/dev-mode";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
+import { PRIVACY_SETTINGS } from "./privacy-settings";
 
-/** Opens the Audit pane on its Storage section. Imported when it is chosen, so Settings does not load the Audit with it. */
+/** Opens the Mind pane at its Conversation history section. Imported when it is chosen, so Settings does not load the pane with it. */
 export function openHistoryStorage(): void {
-    void import("@/app/view/audit/open-audit").then((m) => m.openAuditSection("storage"));
+    void import("@/app/store/section-panes").then((m) => m.openMemory("conversation-history"));
+}
+
+/** Opens the Move in pane ("Bring your history in"). Imported when it is chosen, so Settings does not load the pane with it. */
+export function openMoveIn(): void {
+    void import("@/app/view/move-in/open-move-in").then((m) => m.openMoveIn());
 }
 
 // ── Search index — see appearance-section.tsx's header comment for the pattern. ──
 
 export const ADVANCED_SETTINGS = {
+    ...PRIVACY_SETTINGS,
     devMode: settingEntry({
         id: "advanced.dev_mode",
         labelKey: "settings.advanced.devMode.label",
@@ -84,6 +91,14 @@ export const ADVANCED_SETTINGS = {
         groupKey: "settings.advanced.group.agentPanes",
         keywords: ["spend", "cap", "budget", "dollars", "anthropic", "api key", "key account", "stopped", "402", "model:spend_cap_usd:anthropic"],
     }),
+    agyVertexSpend: settingEntry({
+        id: "advanced.agy_vertex_spend",
+        labelKey: "settings.advanced.agyVertexSpend.label",
+        descriptionKey: "settings.advanced.agyVertexSpend.description",
+        section: "advanced",
+        groupKey: "settings.advanced.group.agentPanes",
+        keywords: ["agy", "antigravity", "vertex", "google cloud", "billing", "project", "owner", "spend", "cap", "budget"],
+    }),
     previewSkidNotches: settingEntry({
         id: "advanced.preview_skid_notches",
         labelKey: "settings.advanced.previewSkidNotches.label",
@@ -91,6 +106,14 @@ export const ADVANCED_SETTINGS = {
         section: "advanced",
         groupKey: "settings.advanced.group.agentPanes",
         keywords: ["scroll", "wheel", "notches", "tool preview", "edge", "agent:previewskidnotches"],
+    }),
+    toolRowLineHeight: settingEntry({
+        id: "advanced.tool_row_line_height",
+        labelKey: "settings.advanced.toolRowLineHeight.label",
+        descriptionKey: "settings.advanced.toolRowLineHeight.description",
+        section: "advanced",
+        groupKey: "settings.advanced.group.agentPanes",
+        keywords: ["line height", "tool call", "tool rows", "density", "compact", "spacing", "agent:toolrowlineheight"],
     }),
     containerMemory: settingEntry({
         id: "advanced.container_memory",
@@ -204,6 +227,30 @@ export const ADVANCED_SETTINGS = {
         groupKey: "settings.advanced.group.history",
         keywords: ["history", "storage", "disk space", "retention", "conversations", "audit", "how long", "delete history"],
         opens: openHistoryStorage,
+    }),
+    moveIn: settingEntry({
+        id: "advanced.move_in",
+        labelKey: "settings.advanced.moveIn.label",
+        descriptionKey: "settings.advanced.moveIn.description",
+        section: "advanced",
+        groupKey: "settings.advanced.group.history",
+        keywords: [
+            "move in",
+            "bring your history in",
+            "import history",
+            "import sessions",
+            "migrate",
+            "claude code",
+            "codex",
+            "gemini",
+            "copilot",
+            "cursor",
+            "aider",
+            "antigravity",
+            "chatgpt export",
+            "claude export",
+        ],
+        opens: openMoveIn,
     }),
     globalEnvVars: settingEntry({
         id: "advanced.global_env_vars",

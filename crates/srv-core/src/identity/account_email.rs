@@ -14,13 +14,22 @@
 
 use crate::backend::storage::identities::{IdentityAccount, SecretRef};
 
-/// The email the provider CLI recorded in `dir`, if any. Only Claude writes
-/// one today (`claude`, or its `claude-code` alias); other providers return
-/// `None` and keep showing their name. The ambient `~/.claude` is skipped: a
+/// The email the provider CLI recorded in `dir`, if any. Claude (`claude`, or its `claude-code` alias) writes
+/// one, agy's login log names one, and Muse, Copilot (its GitHub user name), Grok and Codex keep theirs in their own auth files
+/// (`account_identity_files.rs`); other providers return `None` and keep showing their name. The ambient `~/.claude` is skipped: a
 /// legacy account bound there shares credentials with a terminal `claude`,
 /// whose own config (`~/.claude.json`) is outside it, so the `.claude.json`
 /// inside may name a user no longer signed in.
 pub fn email_from_oauth_dir(provider: &str, dir: &str) -> Option<String> {
+    // agy records it in its own login log, inside the account's folder (`agy_signin::account_email`).
+    if provider == "agy" {
+        return crate::backend::agy_signin::account_email(std::path::Path::new(dir));
+    }
+    // Muse, Copilot, Grok and Codex keep who is signed in in their own auth files; Copilot has no address, so its GitHub
+    // user name stands in (`account_identity_files.rs`).
+    if matches!(provider, "muse" | "copilot" | "grok" | "codex") {
+        return super::account_identity_files::identity_from_dir(provider, dir);
+    }
     let account = oauth_account(provider, dir)?;
     let email = account.get("emailAddress")?.as_str()?.trim();
     (!email.is_empty()).then(|| email.to_string())
@@ -130,7 +139,7 @@ mod tests {
         let d = dir.path().to_str().unwrap();
         assert_eq!(email_from_oauth_dir("claude", d).as_deref(), Some("me@example.com"));
         assert_eq!(email_from_oauth_dir("claude-code", d).as_deref(), Some("me@example.com"));
-        assert_eq!(email_from_oauth_dir("codex", d), None, "only Claude records one here");
+        assert_eq!(email_from_oauth_dir("codex", d), None, "Codex reads its own auth.json, not Claude's file");
         let empty = dir_with(r#"{"oauthAccount":{"emailAddress":""}}"#);
         assert_eq!(email_from_oauth_dir("claude", empty.path().to_str().unwrap()), None);
         assert_eq!(email_from_oauth_dir("claude", "/no/such/dir"), None);

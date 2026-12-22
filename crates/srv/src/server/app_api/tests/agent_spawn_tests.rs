@@ -6,6 +6,7 @@
 use super::*;
 use crate::backend::spawn_env::run_account::note_run_account;
 use crate::backend::storage::agents::test_agent_def;
+use crate::server::agent_handlers::AccountLink;
 use crate::server::tests::{dispatch_apply, test_state};
 use agentmux_common::api_types::{ContainerAsk, CreateAgentRequest, SpawnWorkerSpec, UiAutomationAuth};
 use agentmux_common::ipc::{Command, Event};
@@ -118,6 +119,7 @@ fn request(auth: UiAutomationAuth, brief: &str) -> SpawnAgentRequest {
         brief: brief.into(),
         container: Default::default(),
         route: Default::default(),
+        pane: false,
         user_instruction: String::new(),
     }
 }
@@ -462,6 +464,37 @@ async fn a_failure_counts_against_the_account_the_run_was_on() {
     assert_eq!(meta.get(RUN_ACCOUNT_META_KEY), Some(&json!(leader_account(&def).id)));
 }
 
+/// A run that starts on another account than the last one leaves that account's usage limit or refused
+/// sign-in behind: it can land after a move cleared it (the old process's turn ending), and a pane that
+/// stays limited holds its messages, so nothing would run to clear it. Other failures, and a run on the same
+/// account, keep theirs.
+#[tokio::test]
+async fn a_run_on_another_account_drops_the_last_accounts_limit() {
+    let state = test_state();
+    let (def, tab, _) = seed_leader(&state, "claude", "host", json!({})).await;
+    state.id_store.identity_upsert(&account("old", "old@example.com", "valid")).unwrap();
+    let agent = uuid::Uuid::new_v4().to_string();
+    let mut other = test_agent_def(&agent, &format!("Moved {}", &agent[..8]), "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut other).unwrap();
+    state.identity_store.agent_identity_link(&agent, &leader_account(&def).id, "claude").unwrap();
+    let failure_of = |code: &str| json!({ "code": code, "title": "t", "detail": "d", "retryable": false });
+    let own = leader_account(&def).id;
+    let mut panes = Vec::new();
+    for (code, run_on) in [("usage_limit", "old"), ("auth", "old"), ("rate_limited", "old"), ("usage_limit", own.as_str())] {
+        let meta = json!({ "view": "agent", "agentId": agent, LAST_FAILURE_META_KEY: failure_of(code), RUN_ACCOUNT_META_KEY: run_on });
+        panes.push((code, run_on == "old", new_block(&state, &tab, meta).await));
+    }
+    for (_, _, pane) in &panes {
+        note_run_account(&state.mstore, &state.identity_store, pane);
+    }
+    for (code, was_on_old, pane) in &panes {
+        let meta = state.mstore.get::<Block>(pane).unwrap().unwrap().meta;
+        assert_eq!(meta.get(RUN_ACCOUNT_META_KEY), Some(&json!(own)));
+        let dropped = *was_on_old && matches!(*code, "usage_limit" | "auth");
+        assert_eq!(meta.get(LAST_FAILURE_META_KEY).is_none(), dropped, "{code} from a run on {}", if *was_on_old { "the old account" } else { "this account" });
+    }
+}
+
 /// `Agents` `workers` (§3.4): a leader's open workers, marked on the pane or
 /// only on the definition (a reopened worker), with their last report; never
 /// another agent's panes.
@@ -535,10 +568,24 @@ async fn agent_list_includes_a_parked_agent_with_an_empty_tab() {
     let block = new_block(&state, &tab, json!({ "view": "agent", "agentId": "a-listed", "agentProvider": "claude" })).await;
     crate::sagas::park_agents_tests::dispatch_apply(&state, agentmux_common::ipc::Command::ParkBlock { tab_id: tab.clone(), block_id: block.clone() }).await;
 
-    let listed = crate::server::app_api::agent_io::agent_list_entries(&state.mstore).unwrap();
+    let listed = crate::server::app_api::agent_io::agent_list_entries(&state.mstore, crate::backend::turn_gate::GateMode::Off).unwrap();
 
     let entry = listed.iter().find(|e| e.block_id == block).expect("the parked agent is listed");
     assert_eq!((entry.agent_id.as_str(), entry.tab_id.as_str()), ("a-listed", ""));
+}
+
+/// `agent.list` says `muxapi_only` for an agent whose own tools the turn gate does not cover, while the gate is on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn agent_list_says_which_agents_the_turn_gate_covers_only_by_muxapi() {
+    use crate::backend::turn_gate::GateMode;
+    let state = test_state();
+    let (_, tab, _) = seed_leader(&state, "claude", "host", json!({})).await;
+    let other = new_block(&state, &tab, json!({ "view": "agent", "agentId": "a-gate-codex", "agentProvider": "codex" })).await;
+    let claude = new_block(&state, &tab, json!({ "view": "agent", "agentId": "a-gate-claude", "agentProvider": "claude" })).await;
+    let gate_of = |mode, block: &str| crate::server::app_api::agent_io::agent_list_entries(&state.mstore, mode).unwrap().into_iter().find(|e| e.block_id == block).unwrap().gate;
+    assert_eq!(gate_of(GateMode::Shadow, &other).as_deref(), Some("muxapi_only"));
+    assert_eq!(gate_of(GateMode::Shadow, &claude), None);
+    assert_eq!(gate_of(GateMode::Off, &other), None);
 }
 
 /// A worker whose pane was closed with `agents:always_available` on is parked, not gone: its leader still lists it.
@@ -720,7 +767,7 @@ async fn with_no_account_that_can_run_nothing_is_started() {
 // ---- spawn_many (the countdown buttons spec §5) ----
 
 fn spec(name: &str, brief: &str) -> SpawnWorkerSpec {
-    SpawnWorkerSpec { name: Some(name.into()), model: None, effort: None, account: None, brief: brief.into(), container: Default::default(), route: Default::default() }
+    SpawnWorkerSpec { name: Some(name.into()), model: None, effort: None, account: None, brief: brief.into(), container: Default::default(), route: Default::default(), pane: false }
 }
 
 async fn spawn_many_via_http(state: &AppState, auth: UiAutomationAuth, workers: Vec<SpawnWorkerSpec>) -> (StatusCode, serde_json::Value) {
@@ -987,7 +1034,7 @@ async fn a_created_agent_is_a_named_container_agent_with_its_limits_and_is_not_a
         cpus: Some("4".into()),
     });
     let own = account_of(&leader_account(&lead));
-    let body = create::make(&state, &leader, &template, "Naki Box", &placement, Some(&own), true).await.unwrap();
+    let body = create::make(&state, &leader, &template, "Naki Box", &placement, Some(&own), AccountLink::Auto, true).await.unwrap();
     assert_eq!(body["runtime"], "container");
     assert_eq!(body["container_image"], DEFAULT_DEVELOPER_IMAGE);
     assert_eq!(body["limits"], json!({ "memory_mb": "8192", "cpus": "4" }));
@@ -1003,7 +1050,7 @@ async fn a_created_agent_is_a_named_container_agent_with_its_limits_and_is_not_a
 
     // A second one with the same name is refused and leaves nothing.
     let before = definitions(&state);
-    let e = create::make(&state, &leader, &template, "Naki Box", &placement, Some(&own), true).await.unwrap_err();
+    let e = create::make(&state, &leader, &template, "Naki Box", &placement, Some(&own), AccountLink::Auto, true).await.unwrap_err();
     assert_eq!(e.status, StatusCode::CONFLICT, "{}", e.message);
     assert_eq!(definitions(&state), before);
 }
@@ -1014,11 +1061,52 @@ async fn a_created_agent_can_be_a_native_one_from_a_container_template() {
     let (lead, _, block_id) = seed_leader(&state, "claude", "host", json!({})).await;
     let leader = leader_in(&state, &lead, &block_id);
     let template = seed_template(&state, "Boxed", "container");
-    let body = create::make(&state, &leader, &template, "On The Host", &container::Placement::Native, None, true).await.unwrap();
+    let body = create::make(&state, &leader, &template, "On The Host", &container::Placement::Native, None, AccountLink::Auto, true).await.unwrap();
     assert_eq!(body["runtime"], "native");
     assert!(body["container_image"].is_null() && body["limits"].is_null());
     let made = state.mstore.agent_def_get(body["agent_id"].as_str().unwrap()).unwrap().unwrap();
     assert_eq!((made.agent_type.as_str(), made.environment.as_str()), ("host", "local"));
+}
+
+/// `account: none` makes an agent with no account link, however many accounts the user has.
+#[tokio::test]
+async fn an_agent_created_with_no_account_starts_signed_out() {
+    let state = test_state();
+    let (lead, _, block_id) = seed_leader(&state, "claude", "host", json!({})).await;
+    let leader = leader_in(&state, &lead, &block_id);
+    let template = seed_template(&state, "Claude Code", "host");
+    let body = create::make(&state, &leader, &template, "Signed Out", &container::Placement::Native, None, AccountLink::SignedOut, true).await.unwrap();
+    assert_eq!((body["signed_out"].as_bool(), body["account"].is_null()), (Some(true), true), "{body}");
+    assert!(body["note"].as_str().unwrap().contains("signed out"), "{body}");
+    let id = body["agent_id"].as_str().unwrap();
+    assert!(state.identity_store.agent_identity_list_for_agent(id).unwrap().is_empty(), "no account is linked");
+    let made = state.mstore.agent_def_get(id).unwrap().unwrap();
+    assert!(crate::identity::resolver::effective_identity_links(&state.mstore, &state.identity_store, &made).unwrap().is_empty(), "nor through the template");
+}
+
+/// `none` is not an account's name: it is not looked up, and a template that carries an account is refused because the
+/// agent would run on it.
+#[tokio::test]
+async fn create_with_no_account_is_not_an_account_lookup_and_refuses_a_template_with_one() {
+    let state = test_state();
+    let (def, _, block_id) = seed_leader(&state, "claude", "host", json!({})).await;
+    person_stops_it(&state, &block_id).await;
+    let template = seed_template(&state, "Claude Code", "host");
+    let mut req = create_request(sign_auth(&state, &def.slug), "Out", &template.slug);
+    req.account = Some(" None ".into());
+    let (status, body) = create(&state, req).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body["error"].as_str().unwrap().starts_with("NOT_ALLOWED"), "it got as far as asking the person: {body}");
+
+    state.identity_store.identity_upsert(&account("acct-template", "template@example.com", "valid")).unwrap();
+    state.identity_store.agent_identity_link(&template.id, "acct-template", "claude").unwrap();
+    let before = definitions(&state);
+    let mut req = create_request(sign_auth(&state, &def.slug), "Out", &template.slug);
+    req.account = Some("none".into());
+    let (status, body) = create(&state, req).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().starts_with("TEMPLATE_HAS_ACCOUNT"), "{body}");
+    assert_eq!(definitions(&state), before);
 }
 
 // ---- model routes (docs/specs/SPEC_AGENT_MODEL_ROUTES_ANY_MODEL_SPAWN_AND_SWITCH_2026_11_06.md) ----
@@ -1223,4 +1311,40 @@ async fn an_agent_whose_set_up_failed_holds_no_gateway_token() {
     create::discard_created(&state, &made.id).await;
     assert!(token::grant_for(&minted).is_none(), "the token ended with the agent");
     assert!(state.mstore.agent_def_list().unwrap().iter().all(|d| d.id != made.id));
+}
+
+/// An agent that starts another gets it running with no pane unless it asks for one: the open is a start (the block is parked,
+/// nothing is placed beside the leader), and the block is still marked as the leader's worker.
+#[test]
+fn a_worker_has_no_pane_unless_its_leader_asks_for_one() {
+    let leader = Leader { block_id: "boss-pane".into(), def: test_agent_def("boss-def", "Boss", "claude", "host", 1, "") };
+    let worker = test_agent_def("worker-def", "Boss worker 1", "claude", "host", 1, "");
+
+    let (cmd, meta) = worker_open_plan(&leader, &worker, "tab-1", false, true);
+    assert!(meta.contains_key(super::agent_attach::START_PARKED), "no pane: the open is a start, parked");
+    assert_eq!((cmd.split_direction, cmd.split_reference_block_id, cmd.focus), (None, None, Some(false)), "nothing is placed in the layout");
+    assert_eq!(meta[COACHED_BY_META_KEY]["block_id"], "boss-pane", "it is still the leader's worker");
+
+    let (cmd, meta) = worker_open_plan(&leader, &worker, "tab-1", true, true);
+    assert!(!meta.contains_key(super::agent_attach::START_PARKED), "a pane: placed in the layout, not parked");
+    assert_eq!((cmd.split_direction.as_deref(), cmd.split_reference_block_id.as_deref()), (Some("right"), Some("boss-pane")), "right of the leader's pane");
+    assert_eq!(meta[COACHED_BY_META_KEY]["id"], "boss-def");
+
+    // A team tab the leader is not in has its own layout: a pane there is not split off the leader's.
+    let (cmd, _) = worker_open_plan(&leader, &worker, "team-tab", true, false);
+    assert_eq!((cmd.split_direction, cmd.split_reference_block_id), (None, None));
+}
+
+/// The request and the batch's worker ask for a pane with `pane`, and leave it out by default.
+#[test]
+fn a_spawn_request_asks_for_a_pane_only_when_it_says_so() {
+    let r = request(UiAutomationAuth { agent_id: "boss".into(), ts_secs: 0, sig: String::new() }, "do it");
+    assert!(!r.pane);
+    assert!(!serde_json::to_value(&r).unwrap().as_object().unwrap().contains_key("pane"), "a default request carries no pane key");
+    let mut asked = r.clone();
+    asked.pane = true;
+    assert_eq!(serde_json::to_value(&asked).unwrap()["pane"], true);
+    let back: SpawnAgentRequest = serde_json::from_value(serde_json::to_value(&asked).unwrap()).unwrap();
+    assert!(back.pane);
+    assert!(!spec("w", "b").pane);
 }

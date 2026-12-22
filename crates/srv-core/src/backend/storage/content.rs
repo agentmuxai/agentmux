@@ -14,6 +14,7 @@
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
+use super::env_seal;
 use super::error::StoreError;
 use super::store::Store;
 
@@ -26,6 +27,39 @@ pub struct AgentContent {
     pub content: String,
     #[ts(type = "number")]
     pub updated_at: i64,
+}
+
+impl AgentContent {
+    /// Whether this is the placeholder shown for a sealed environment that could not be read (`env_seal`), not an environment.
+    pub fn is_unreadable_env_placeholder(&self) -> bool {
+        self.content_type == crate::backend::agent_env::CONTENT_TYPE && env_seal::is_placeholder(&self.content)
+    }
+}
+
+/// `content` with a sealed environment opened (see `env_seal`): any other blob is returned as it is.
+/// An error means the text can't be read here, never that it is empty.
+fn opened(mut content: AgentContent) -> Result<AgentContent, StoreError> {
+    content.content = env_seal::text_from_storage(&content.agent_id, &content.content_type, std::mem::take(&mut content.content))?;
+    Ok(content)
+}
+
+/// Every blob of `contents` opened. A sealed environment that can't be opened is returned as the placeholder
+/// `env_seal::SEALED_PLACEHOLDER` and logged, so one unreadable blob does not hide the agent's instructions and the rest.
+fn opened_all(contents: Vec<AgentContent>) -> Vec<AgentContent> {
+    contents
+        .into_iter()
+        .filter_map(|c| {
+            let (agent_id, content_type, updated_at) = (c.agent_id.clone(), c.content_type.clone(), c.updated_at);
+            match opened(c) {
+                Ok(c) => Some(c),
+                Err(e) => {
+                    tracing::warn!(agent_id, content_type, error = %e, "content: a sealed blob can't be opened here");
+                    // Shown as sealed, not left out: an agent whose environment is missing from the editor would look as if it had none.
+                    Some(AgentContent { agent_id, content_type, content: env_seal::SEALED_PLACEHOLDER.to_string(), updated_at })
+                }
+            }
+        })
+        .collect()
 }
 
 impl Store {
@@ -56,15 +90,15 @@ impl Store {
         };
         drop(stmt);
         drop(conn);
-        if local.is_some() {
-            return Ok(local);
+        if let Some(local) = local {
+            return opened(local).map(Some);
         }
         // Cross-channel fallback (same gate as agent_content_get_all): only for
         // an agent absent from local SQLite. Launch reads `env` via this single
         // path, so without it a cross-channel agent would launch missing its
         // env vars. (codex P2 on #1385.)
         if self.agent_def_exists_local(agent_id)? {
-            return Ok(local);
+            return Ok(None);
         }
         if let Some(reg) = self.shared_def_registry() {
             if let Ok(Some(rec)) = reg.get(agent_id) {
@@ -74,20 +108,29 @@ impl Store {
                     .iter()
                     .find(|c| c.content_type == content_type)
                 {
-                    return Ok(Some(AgentContent {
+                    return opened(AgentContent {
                         agent_id: agent_id.to_string(),
                         content_type: c.content_type.clone(),
                         content: c.content.clone(),
                         updated_at: rec.data.updated_at,
-                    }));
+                    })
+                    .map(Some);
                 }
             }
         }
-        Ok(local)
+        Ok(None)
     }
 
     /// Upsert a content blob for an agent.
     pub fn agent_content_set(&self, content: &AgentContent) -> Result<(), StoreError> {
+        let _writing = crate::backend::vault::write_lock();
+        // An environment that holds a value is stored sealed with the Vault key when this process holds
+        // it (`env_seal`); every other blob is stored as given.
+        // Saving the placeholder back is no change, and typing over a sealed environment this process can't open is refused.
+        if self.env_write_check(&content.agent_id, &content.content_type, &content.content)? {
+            return Ok(());
+        }
+        let stored = env_seal::cell_for_storage(&content.agent_id, &content.content_type, &content.content);
         // Cross-channel agents have no local `db_agents` row; the FK
         // constraint on `db_agent_content` would reject the INSERT. Route those
         // writes directly to the global registry instead so content (e.g. ui:zoom)
@@ -113,7 +156,7 @@ impl Store {
             return self.registry_def_update_content_field(
                 &content.agent_id,
                 &content.content_type,
-                Some(&content.content),
+                Some(&stored),
             );
         }
         {
@@ -125,7 +168,7 @@ impl Store {
                 params![
                     content.agent_id,
                     content.content_type,
-                    content.content,
+                    stored,
                     content.updated_at,
                 ],
             )?;
@@ -175,7 +218,7 @@ impl Store {
     ) -> Result<Vec<AgentContent>, StoreError> {
         let local = self.agent_content_get_all_local(agent_id)?;
         if !local.is_empty() {
-            return Ok(local);
+            return Ok(opened_all(local));
         }
         // Local is empty. Fall back to the global record ONLY for a
         // cross-channel agent (one absent from local SQLite). A locally-known
@@ -187,17 +230,18 @@ impl Store {
         }
         if let Some(reg) = self.shared_def_registry() {
             if let Ok(Some(rec)) = reg.get(agent_id) {
-                return Ok(rec
-                    .data
-                    .content
-                    .iter()
-                    .map(|c| AgentContent {
-                        agent_id: agent_id.to_string(),
-                        content_type: c.content_type.clone(),
-                        content: c.content.clone(),
-                        updated_at: rec.data.updated_at,
-                    })
-                    .collect());
+                return Ok(opened_all(
+                    rec.data
+                        .content
+                        .iter()
+                        .map(|c| AgentContent {
+                            agent_id: agent_id.to_string(),
+                            content_type: c.content_type.clone(),
+                            content: c.content.clone(),
+                            updated_at: rec.data.updated_at,
+                        })
+                        .collect(),
+                ));
             }
         }
         Ok(local)

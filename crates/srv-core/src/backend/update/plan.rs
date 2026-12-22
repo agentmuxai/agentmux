@@ -161,6 +161,7 @@ mod tests {
             download: None,
             install_first: None,
             behind: Vec::new(),
+            upgrade_notice: None,
             rev: 0,
         }
     }
@@ -206,6 +207,7 @@ mod tests {
             stopping: Vec::new(),
             not_confirmed_at: None,
             not_confirmed: None,
+            ready_at: None,
         });
         let plan = plan_of(&s, &InstallKind::HeadlessOther, Vec::new());
         assert_eq!(plan.download, Some(PlanDownload { version: "0.60.55".into(), state: "waiting".into(), waiting_for: 2, error: None }));

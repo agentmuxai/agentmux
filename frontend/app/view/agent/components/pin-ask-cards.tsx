@@ -11,6 +11,8 @@
  */
 
 import { Show, type JSX } from "solid-js";
+import { promptClassOf } from "@/app/element/ui/prompt-class";
+import { PromptHeader } from "@/app/element/ui/PromptFrame";
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -23,7 +25,7 @@ import type { PinAsk } from "@/types/rpc/PinAsk";
 import { createAskFeed, createCardAnswer } from "./ask-feed";
 import "./vault-request-card/vault-request-card.scss";
 
-export interface PinAskCardProps extends PaneRequestProps {
+interface PinAskCardProps extends PaneRequestProps {
     ask: PinAsk;
     answer: (allow: boolean) => Promise<void>;
 }
@@ -38,7 +40,7 @@ function trusted(ask: PinAsk, value: string, install: string): string {
 }
 
 /** The ask: who asks, which name, what is trusted now and instead, what Allow does, and the two answers. */
-export function PinAskCard(props: PinAskCardProps): JSX.Element {
+function PinAskCard(props: PinAskCardProps): JSX.Element {
     const { busy, error, answer } = createCardAnswer(() => props.close());
     const ask = () => props.ask;
     const moves = () => ask().change === "move";
@@ -49,7 +51,8 @@ export function PinAskCard(props: PinAskCardProps): JSX.Element {
             : t("pinAsk.forgetTitle", { agent: ask().agent, name: ask().agent_id });
     const respond = (allow: boolean) => answer(() => props.answer(allow));
     return (
-        <section class="vault-request-card" aria-label={title()} data-testid="pin-ask-card">
+        <section class="vault-request-card" data-prompt-class={promptClassOf("pane.pin.key-changed")} aria-label={title()} data-testid="pin-ask-card">
+            <PromptHeader class={promptClassOf("pane.pin.key-changed")} />
             <h3 class="vault-request-card-title">{title()}</h3>
             {/* What changes comes first and the explanation after it: in a short pane the body scrolls, and Allow stays in view. */}
             <div class="vault-request-card-body">
@@ -76,7 +79,7 @@ export function PinAskCard(props: PinAskCardProps): JSX.Element {
                 <Button tone="quiet" disabled={busy()} onClick={() => respond(false)} data-testid="pin-ask-decline">
                     {t("pinAsk.decline")}
                 </Button>
-                <Button tone="accent" busy={busy()} onClick={() => respond(true)} data-testid="pin-ask-allow">
+                <Button tone="danger" busy={busy()} onClick={() => respond(true)} data-testid="pin-ask-allow">
                     {t("pinAsk.allow")}
                 </Button>
             </div>

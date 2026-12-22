@@ -11,13 +11,16 @@ import { createResource, Show, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { serviceOffered, type ServiceInfo } from "./google-services";
+import { gmailRunsOnEarlyClient, serviceOffered, type ServiceInfo } from "./google-services";
+import { GmailEarlyNotice } from "./GmailEarlyNotice";
 import { OAuthConnectPanel } from "./OAuthConnectPanel";
 
 export function GoogleServiceConnect(props: { info: ServiceInfo; onClose: () => void }): JSX.Element {
     // A client that can't be asked about leaves the answer to srv, which still refuses a service the build doesn't offer.
     const [client] = createResource(() => RpcApi.AccountOAuthClientGetCommand(TabRpcClient, { provider: "google" }).catch(() => null));
     const offered = () => serviceOffered(props.info, client()?.mode, client()?.offeredServices ?? null);
+    // Gmail for early users runs on a client Google has not reviewed yet: the person is told before Google's own screen.
+    const early = () => props.info.service === "gmail" && gmailRunsOnEarlyClient(client()?.mode, client()?.gmailEarly ?? null);
     return (
         <Show when={!client.loading}>
             <Show
@@ -29,12 +32,17 @@ export function GoogleServiceConnect(props: { info: ServiceInfo; onClose: () => 
                 }
             >
                 <div class="accounts-add-status">
-                    <OAuthConnectPanel
-                        provider="google"
-                        scopes={props.info.readScopes}
-                        onConnected={() => props.onClose()}
-                        onCancel={() => props.onClose()}
-                    />
+                    <Show when={early()}>
+                        <GmailEarlyNotice open={client()?.gmailEarly?.open !== false} />
+                    </Show>
+                    <Show when={!early() || client()?.gmailEarly?.open !== false}>
+                        <OAuthConnectPanel
+                            provider="google"
+                            scopes={props.info.readScopes}
+                            onConnected={() => props.onClose()}
+                            onCancel={() => props.onClose()}
+                        />
+                    </Show>
                 </div>
             </Show>
         </Show>

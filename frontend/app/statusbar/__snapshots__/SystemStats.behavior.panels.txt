@@ -4,14 +4,12 @@ parseDiskVolumes 2
 -- CPU panel open
 <div>
   <div class="status-bar-item system-stats">
-    <button type="button" class="stat-mono stat-cpu stat-cpu-button" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-haspopup="dialog" style="color: var(--cpu-20);" aria-expanded="true">
-      "CPU"
-      "20"
-      "%"
+    <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-20);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="true">
+      "CPU 20%"
     <div data-stand="CpuCoresPopover" data-anchor="stat-mono stat-cpu stat-cpu-button">
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
+    <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
       "Mem"
       <span class="stat-long">
         "0M"
@@ -23,7 +21,7 @@ parseDiskVolumes 2
         "0M"
     <span class="stat-separator">
       "|"
-    <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-label="Free disk space, click for per-drive breakdown" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="2 volumes" aria-expanded="false">
+    <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="2 volumes" aria-label="Free disk space, click for per-drive breakdown" aria-expanded="false">
       "Disk 55% free"
     <span class="stat-separator">
       "|"
@@ -46,13 +44,11 @@ parseDiskVolumes 2
 -- CPU panel closed by the button
 <div>
   <div class="status-bar-item system-stats">
-    <button type="button" class="stat-mono stat-cpu stat-cpu-button" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-haspopup="dialog" style="color: var(--cpu-20);" aria-expanded="false">
-      "CPU"
-      "20"
-      "%"
+    <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-20);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="false">
+      "CPU 20%"
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
+    <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
       "Mem"
       <span class="stat-long">
         "0M"
@@ -64,7 +60,7 @@ parseDiskVolumes 2
         "0M"
     <span class="stat-separator">
       "|"
-    <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-label="Free disk space, click for per-drive breakdown" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="2 volumes" aria-expanded="false">
+    <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="2 volumes" aria-label="Free disk space, click for per-drive breakdown" aria-expanded="false">
       "Disk 55% free"
     <span class="stat-separator">
       "|"
@@ -88,13 +84,11 @@ CpuCoresPopover onClose
 -- CPU panel closed by the panel
 <div>
   <div class="status-bar-item system-stats">
-    <button type="button" class="stat-mono stat-cpu stat-cpu-button" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-haspopup="dialog" style="color: var(--cpu-20);" aria-expanded="false">
-      "CPU"
-      "20"
-      "%"
+    <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-20);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="false">
+      "CPU 20%"
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
+    <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
       "Mem"
       <span class="stat-long">
         "0M"
@@ -106,7 +100,7 @@ CpuCoresPopover onClose
         "0M"
     <span class="stat-separator">
       "|"
-    <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-label="Free disk space, click for per-drive breakdown" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="2 volumes" aria-expanded="false">
+    <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="2 volumes" aria-label="Free disk space, click for per-drive breakdown" aria-expanded="false">
       "Disk 55% free"
     <span class="stat-separator">
       "|"
@@ -129,13 +123,11 @@ CpuCoresPopover onClose
 -- Disk panel open
 <div>
   <div class="status-bar-item system-stats">
-    <button type="button" class="stat-mono stat-cpu stat-cpu-button" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-haspopup="dialog" style="color: var(--cpu-20);" aria-expanded="false">
-      "CPU"
-      "20"
-      "%"
+    <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-20);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="false">
+      "CPU 20%"
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
+    <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
       "Mem"
       <span class="stat-long">
         "0M"
@@ -147,7 +139,7 @@ CpuCoresPopover onClose
         "0M"
     <span class="stat-separator">
       "|"
-    <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-label="Free disk space, click for per-drive breakdown" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="2 volumes" aria-expanded="true">
+    <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="2 volumes" aria-label="Free disk space, click for per-drive breakdown" aria-expanded="true">
       "Disk 55% free"
     <div data-stand="DiskVolumesPopover" data-anchor="stat-mono stat-watch-disk stat-disk-button" data-volumes="v0,v1">
     <span class="stat-separator">
@@ -173,13 +165,11 @@ parseDiskVolumes 4
 -- Disk panel after another reading
 <div>
   <div class="status-bar-item system-stats">
-    <button type="button" class="stat-mono stat-cpu stat-cpu-button" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-haspopup="dialog" style="color: var(--cpu-20);" aria-expanded="false">
-      "CPU"
-      "20"
-      "%"
+    <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-20);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="false">
+      "CPU 20%"
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
+    <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
       "Mem"
       <span class="stat-long">
         "0M"
@@ -191,7 +181,7 @@ parseDiskVolumes 4
         "0M"
     <span class="stat-separator">
       "|"
-    <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-label="Free disk space, click for per-drive breakdown" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="4 volumes" aria-expanded="true">
+    <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="4 volumes" aria-label="Free disk space, click for per-drive breakdown" aria-expanded="true">
       "Disk 55% free"
     <div data-stand="DiskVolumesPopover" data-anchor="stat-mono stat-watch-disk stat-disk-button" data-volumes="v0,v1,v2,v3">
     <span class="stat-separator">
@@ -215,14 +205,12 @@ parseDiskVolumes 4
 -- both panels open
 <div>
   <div class="status-bar-item system-stats">
-    <button type="button" class="stat-mono stat-cpu stat-cpu-button" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-haspopup="dialog" style="color: var(--cpu-20);" aria-expanded="true">
-      "CPU"
-      "20"
-      "%"
+    <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-20);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="true">
+      "CPU 20%"
     <div data-stand="CpuCoresPopover" data-anchor="stat-mono stat-cpu stat-cpu-button">
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
+    <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
       "Mem"
       <span class="stat-long">
         "0M"
@@ -234,7 +222,7 @@ parseDiskVolumes 4
         "0M"
     <span class="stat-separator">
       "|"
-    <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-label="Free disk space, click for per-drive breakdown" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="4 volumes" aria-expanded="true">
+    <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="4 volumes" aria-label="Free disk space, click for per-drive breakdown" aria-expanded="true">
       "Disk 55% free"
     <div data-stand="DiskVolumesPopover" data-anchor="stat-mono stat-watch-disk stat-disk-button" data-volumes="v0,v1,v2,v3">
     <span class="stat-separator">
@@ -259,14 +247,12 @@ DiskVolumesPopover onClose
 -- Disk panel closed by the panel
 <div>
   <div class="status-bar-item system-stats">
-    <button type="button" class="stat-mono stat-cpu stat-cpu-button" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-haspopup="dialog" style="color: var(--cpu-20);" aria-expanded="true">
-      "CPU"
-      "20"
-      "%"
+    <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-20);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="true">
+      "CPU 20%"
     <div data-stand="CpuCoresPopover" data-anchor="stat-mono stat-cpu stat-cpu-button">
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
+    <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
       "Mem"
       <span class="stat-long">
         "0M"
@@ -278,7 +264,7 @@ DiskVolumesPopover onClose
         "0M"
     <span class="stat-separator">
       "|"
-    <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-label="Free disk space, click for per-drive breakdown" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="4 volumes" aria-expanded="false">
+    <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="4 volumes" aria-label="Free disk space, click for per-drive breakdown" aria-expanded="false">
       "Disk 55% free"
     <span class="stat-separator">
       "|"
@@ -301,14 +287,12 @@ DiskVolumesPopover onClose
 -- Disk panel toggled shut
 <div>
   <div class="status-bar-item system-stats">
-    <button type="button" class="stat-mono stat-cpu stat-cpu-button" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-haspopup="dialog" style="color: var(--cpu-20);" aria-expanded="true">
-      "CPU"
-      "20"
-      "%"
+    <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-20);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="true">
+      "CPU 20%"
     <div data-stand="CpuCoresPopover" data-anchor="stat-mono stat-cpu stat-cpu-button">
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
+    <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
       "Mem"
       <span class="stat-long">
         "0M"
@@ -320,7 +304,7 @@ DiskVolumesPopover onClose
         "0M"
     <span class="stat-separator">
       "|"
-    <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-label="Free disk space, click for per-drive breakdown" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="4 volumes" aria-expanded="false">
+    <button type="button" class="stat-mono stat-watch-disk stat-disk-button" aria-haspopup="dialog" style="color: var(--watch-55-null);" data-tip="4 volumes" aria-label="Free disk space, click for per-drive breakdown" aria-expanded="false">
       "Disk 55% free"
     <span class="stat-separator">
       "|"
@@ -345,14 +329,12 @@ parseDiskVolumes 0
 -- the Disk readout gone
 <div>
   <div class="status-bar-item system-stats">
-    <button type="button" class="stat-mono stat-cpu stat-cpu-button" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-haspopup="dialog" style="color: var(--cpu-20);" aria-expanded="true">
-      "CPU"
-      "20"
-      "%"
+    <button type="button" class="stat-mono stat-cpu stat-cpu-button" aria-haspopup="dialog" style="color: var(--cpu-20);" data-tip="Per-core CPU usage" aria-label="CPU usage, click for per-core breakdown" aria-expanded="true">
+      "CPU 20%"
     <div data-stand="CpuCoresPopover" data-anchor="stat-mono stat-cpu stat-cpu-button">
     <span class="stat-separator">
       "|"
-    <span class="stat-mono stat-mem" data-tip="Memory used and total" aria-label="Memory usage" style="color: var(--secondary-text-color);">
+    <span class="stat-mono stat-mem" style="color: var(--secondary-text-color);" data-tip="Memory used and total" aria-label="Memory usage">
       "Mem"
       <span class="stat-long">
         "0M"

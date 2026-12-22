@@ -122,7 +122,7 @@ fn store_folders(state: &crate::state::AppState, root: &std::path::Path) -> Vec<
     let shared = low_disk::shared_transcripts_dir(
         root,
         std::env::var_os("AGENTMUX_HOME_OVERRIDE").as_deref(),
-        std::env::var_os("AGENTMUX_SHARED_DIR").as_deref(),
+        agentmux_common::state_dir_env().as_deref(),
     );
     dirs.push(if shared.exists() { shared } else { root.to_path_buf() });
     dirs

@@ -6,7 +6,7 @@
 //! `unverified` wherever it happens; `network-claimed` and `self-declared` are for a sender
 //! nobody could check.
 
-use super::super::sanitize::{delivery_how, jekt_origin, jekt_trust, wan_verdict, wrap_jekt_message_full};
+use super::super::sanitize::{delivery_how, jekt_origin, jekt_trust, wan_verdict, Marker};
 use super::{InjectionRequest, WanInstanceInfo, WanInstanceStatus};
 
 const T: Option<bool> = Some(true);
@@ -73,30 +73,7 @@ fn request(tier: &str, sig: Option<bool>, lan: Option<bool>, channel: Option<boo
 fn the_marker_the_audit_line_and_the_record_agree() {
     for (tier, sig, lan, channel, wan, label) in CASES {
         let req = request(tier, *sig, *lan, *channel, *wan);
-        let marker = wrap_jekt_message_full(
-            &req.message,
-            req.source_agent.as_deref(),
-            &req.target_agent,
-            "coord",
-            tier,
-            req.sig_verified,
-            None,
-            false,
-            req.lan_verified,
-            req.channel_verified,
-            req.wan_instance.as_ref().filter(|_| req.wan_verified == T),
-            req.wan_verified == F,
-            false,
-            "m1",
-            "normal",
-            None,
-            None,
-            false,
-            None,
-            false,
-            None,
-            None,
-        );
+        let marker = Marker::from_request(&req, &req.message, "coord", false, "m1").wrap();
         let shown = marker.split(' ').find_map(|field| field.strip_prefix("TRUST=")).expect("a TRUST field");
         let case = format!("{tier} sig={sig:?} lan={lan:?} channel={channel:?} wan={wan:?}");
         assert_eq!(shown, *label, "marker, {case}");
@@ -115,4 +92,72 @@ fn the_wan_verdict_is_read_on_the_wan_tier_only() {
     assert_eq!(wan_verdict(&no_instance, "wan"), N, "a verdict with no instance proves no sender");
     assert_eq!(wan_verdict(&request("lan", N, N, N, F), "lan"), N);
     assert_eq!(wan_verdict(&request("host", N, N, N, T), "host"), N);
+}
+
+/// The marker's tag with the two fields that move with the clock taken out.
+fn tag_without_clock(marker: &str) -> String {
+    marker.lines().next().unwrap_or_default().split(' ').filter(|f| !f.starts_with("HELD_FOR=") && !f.starts_with("TS=")).collect::<Vec<_>>().join(" ")
+}
+
+fn field<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    tag.trim_end_matches(']').split(' ').find_map(|f| f.strip_prefix(name))
+}
+
+/// The echo to a sender is made from the signals the delivery had, so its `TRUST=` and `ESCALATE=` are the delivery's (the echo
+/// has no WAN verdict, so WAN is left out): an echo that contradicted its own delivery was the bug this keeps out.
+#[test]
+fn the_echo_says_what_the_delivery_said_about_trust_and_escalation() {
+    for (tier, sig, lan, channel, wan, _) in CASES.iter().filter(|c| c.0 != "wan") {
+        let req = request(tier, *sig, *lan, *channel, *wan);
+        let delivery = Marker::from_request(&req, &req.message, "sensitive", true, "m1").wrap();
+        let echo = Marker {
+            msg: &req.message,
+            source_agent: Some("agent2"),
+            target_agent: "agent1",
+            effective_tier: "sensitive",
+            delivery_tier: tier,
+            sig_verified: *sig,
+            lan_verified: *lan,
+            channel_verified: *channel,
+            requires_stop: true,
+            msg_id: "m1",
+            priority: "normal",
+            ..Default::default()
+        }
+        .wrap();
+        let (delivery, echo) = (tag_without_clock(&delivery), tag_without_clock(&echo));
+        let case = format!("{tier} sig={sig:?} lan={lan:?} channel={channel:?}");
+        for name in ["TRUST=", "ESCALATE=", "TIER=", "DELIVERY="] {
+            assert_eq!(field(&echo, name), field(&delivery, name), "{name} {case}");
+        }
+    }
+}
+
+/// A service the registry admitted reads `service-verified` in the marker, the audit line and the record: one verdict.
+#[test]
+fn a_service_envelope_is_service_verified_in_the_marker_the_audit_line_and_the_record() {
+    use crate::backend::jekt_v2::Delivery;
+    use jekt_core::envelope::Tier;
+    use jekt_core::service::Admitted;
+    let mut req = request("wan", N, N, N, N);
+    req.v2 = Some(Delivery { chain: None, due: None, quote: None, kind: "status", reply: "none", priority: "normal", expires: None, order: None, service: Some(Box::new(Admitted { name: "ci".into(), tier: Tier::Info })) });
+    let tag = tag_without_clock(&Marker::from_request(&req, &req.message, "info", false, "m1").wrap());
+    assert_eq!(field(&tag, "TRUST="), Some("service-verified"), "{tag}");
+    assert_eq!(field(&tag, "SERVICE="), Some("ci"), "{tag}");
+    assert_eq!(delivery_how(&req).1, "service-verified");
+    assert_eq!(jekt_origin(&req, "info", "wan", "m1", 0).trust.map(|t| t.label()), Some("service-verified"));
+}
+
+/// The marker says another person's agent only on the LAN tier it arrived by, in the marker, the audit line and the record alike.
+#[test]
+fn another_persons_agent_is_person_verified_on_the_lan_tier_only() {
+    use super::LanPerson;
+    for (tier, expected) in [("lan", "person-verified"), ("host", "host-verified")] {
+        let mut req = request(tier, T, if tier == "lan" { T } else { N }, N, N);
+        req.lan_person = Some(LanPerson { id: "p1".into(), handle: "someone".into(), name: "Someone".into(), relation: crate::backend::message_origin::OriginRelation::Other, paired: true });
+        let tag = tag_without_clock(&Marker::from_request(&req, &req.message, "coord", false, "m1").wrap());
+        assert_eq!(field(&tag, "TRUST="), Some(expected), "{tier}: {tag}");
+        assert_eq!(delivery_how(&req).1, expected, "{tier}: audit line");
+        assert_eq!(jekt_origin(&req, "coord", tier, "m1", 0).trust.map(|t| t.label()), Some(expected), "{tier}: record");
+    }
 }

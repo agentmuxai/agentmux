@@ -96,7 +96,7 @@ pub(crate) fn backend_close_window(web_endpoint: &str, auth_key: &str, window_id
          Connection: close\r\n\
          \r\n\
          {}",
-        auth_key, body.len(), body
+        super::service_call::host_credential(auth_key), body.len(), body
     );
 
     dlog(&format!("backend_close_window: connecting to {} for window_id={}", addr, window_id));
@@ -273,6 +273,18 @@ pub(crate) fn backend_google(
     body: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     host_data_op(web_endpoint, auth_key, ipc_token, "/api/v1/host/google", body)
+}
+
+/// Relay one of the pairing panels' actions (ask, accept, type the code, share, unpair, ...) to srv, as the host: srv takes them only
+/// with this host's IPC token, so an agent can't pair a machine (`docs/specs/SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md` 4.4).
+/// Blocking: run it off the UI thread.
+pub(crate) fn backend_lan_pairing(
+    web_endpoint: &str,
+    auth_key: &str,
+    ipc_token: &str,
+    body: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    host_data_op(web_endpoint, auth_key, ipc_token, "/api/v1/host/lan_pairing", body)
 }
 
 /// POST `body` to a host route that answers `{ data }` or `{ error }`.
@@ -928,16 +940,16 @@ pub(crate) fn register_ipc_with_backend(
     ipc_port: u16,
     ipc_token: &str,
     host_reg_secret: &str,
-) {
-    let Some(addr) = parse_web_endpoint(web_endpoint, "register_ipc_with_backend") else {
-        return;
-    };
-    let body = service_body("host_ipc", "Register", serde_json::json!([ipc_port, ipc_token, host_reg_secret]));
+) -> Option<String> {
+    let addr = parse_web_endpoint(web_endpoint, "register_ipc_with_backend")?;
+    let body = service_body("host_ipc", "Register", serde_json::json!([ipc_port, ipc_token, host_reg_secret, env!("CARGO_PKG_VERSION")]));
     match service_call(addr, auth_key, &body) {
         Ok(r) if r.status_ok() => {
             dlog("register_ipc_with_backend: srv acknowledged host_ipc.Register");
             // srv cleared the sign-in forms it knew of when it took the registration.
             crate::browser_pane::signin_notice::resend_forms();
+            // Its answer carries the window credential of this srv start.
+            return r.data_string("window_key");
         }
         Ok(r) => tracing::error!(
             response = %r.first_line(),
@@ -958,6 +970,7 @@ pub(crate) fn register_ipc_with_backend(
             "[register_ipc_with_backend] connect failed — srv will not be able to proxy UI-automation calls to this host until a future retry succeeds"
         ),
     }
+    None
 }
 
 /// Flush the session snapshot to srv, synchronously, for an OS shutdown.
@@ -994,13 +1007,20 @@ pub(crate) fn register_ipc_with_backend(
 /// `quit_app` calls it too, with `for_quit`, before it closes any window: srv
 /// saves every window then, and keeps that record through the closes that
 /// follow (`session_windows.rs` in srv).
-pub(crate) fn backend_save_session_snapshot(web_endpoint: &str, auth_key: &str, for_quit: bool) -> bool {
-    save_session_snapshot_with(web_endpoint, auth_key, for_quit, true)
+pub(crate) fn backend_save_session_snapshot(web_endpoint: &str, auth_key: &str, for_quit: bool, open: Option<&[String]>) -> bool {
+    save_session_snapshot_with(web_endpoint, auth_key, for_quit, true, open)
+}
+
+/// The arguments of `window.SaveSessionSnapshot`: whether it is a quit's, whether a quit's also records the agents'
+/// background work, and the srv ids of the windows this host has open (`null` when it cannot say, and srv then saves every
+/// row it has), which srv leaves a row out of the record for when it is not among them (#50374).
+fn snapshot_args(for_quit: bool, run_at_quit: bool, open: Option<&[String]>) -> serde_json::Value {
+    serde_json::json!([for_quit, run_at_quit, open])
 }
 
 /// The same, with `run_at_quit` false for a save marked as a quit's (its closes keep the record) that is
 /// not a quit yet and records no background work: a Store update's, before the Store closes the app.
-pub(crate) fn save_session_snapshot_with(web_endpoint: &str, auth_key: &str, for_quit: bool, run_at_quit: bool) -> bool {
+pub(crate) fn save_session_snapshot_with(web_endpoint: &str, auth_key: &str, for_quit: bool, run_at_quit: bool, open: Option<&[String]>) -> bool {
     use std::io::{Read, Write};
 
     let Some(addr) = parse_web_endpoint(web_endpoint, "session-flush") else {
@@ -1010,7 +1030,7 @@ pub(crate) fn save_session_snapshot_with(web_endpoint: &str, auth_key: &str, for
     let body = serde_json::json!({
         "service": "window",
         "method": "SaveSessionSnapshot",
-        "args": [for_quit, run_at_quit],
+        "args": snapshot_args(for_quit, run_at_quit, open),
         "uicontext": null,
     })
     .to_string();
@@ -1024,7 +1044,7 @@ pub(crate) fn save_session_snapshot_with(web_endpoint: &str, auth_key: &str, for
          Connection: close\r\n\
          \r\n\
          {}",
-        auth_key,
+        super::service_call::host_credential(auth_key),
         body.len(),
         body
     );
@@ -1086,7 +1106,15 @@ pub(crate) fn save_session_snapshot_with(web_endpoint: &str, auth_key: &str, for
 
 #[cfg(test)]
 mod tests {
-    use super::srv_error;
+    use super::{snapshot_args, srv_error};
+
+    #[test]
+    fn the_snapshot_call_carries_the_open_windows_or_null() {
+        let open = vec!["w1".to_string(), "w2".to_string()];
+        assert_eq!(snapshot_args(true, false, Some(&open)), serde_json::json!([true, false, ["w1", "w2"]]));
+        // A host that cannot say sends null in the same place, which srv reads as "save every row".
+        assert_eq!(snapshot_args(false, true, None), serde_json::json!([false, true, null]));
+    }
 
     #[test]
     fn a_refusal_shows_srvs_own_message() {

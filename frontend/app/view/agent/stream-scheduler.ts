@@ -32,6 +32,11 @@
  *    anywhere in the page): ONE pane flushes per frame, oldest request first,
  *    so each frame's work is one pane's worth and input is handled between
  *    them.
+ *  - While the user is interacting, a pane that flushed less than INTERACTING_MIN_GAP_MS ago waits (about every
+ *    other frame): its tokens pile into the next flush, so the frames that overlap a keystroke are half as many
+ *    and the text streams at 30 Hz, which the eye does not tell from 60.
+ *  - Input already queued when a frame starts (`navigator.scheduling.isInputPending`, where the browser has it)
+ *    is handled first: that frame's flushes wait for the next one, unless the oldest has waited STARVATION_MS.
  *  - Starvation: while the oldest due request has waited STARVATION_MS, the
  *    interacting budget is MAX_PANES_PER_FRAME_WHILE_INTERACTING (2) instead of
  *    one; and a request that has waited MAX_WAIT_MS goes first whatever its
@@ -45,6 +50,8 @@
  * microtask, so window.onerror and the render trail still see it) without
  * stopping the other panes' flushes in the same frame.
  */
+
+import { tabSwitchCoverFading, tabSwitchCoverHoldsPanes, whenTabSwitchCoverNotFading } from "@/app/store/tab-switch-cover";
 
 /** How often a pane flushes: see the policy above. */
 export type FlushRate = "full" | "background" | "hidden";
@@ -64,6 +71,8 @@ export const FRAME_BUDGET_MS = 8;
 export const BACKGROUND_DELAY_MS = 25;
 /** A "hidden" pane is due this long after its request. */
 export const HIDDEN_DELAY_MS = 250;
+/** While the user is interacting, a pane flushes no more often than this (a frame at 60 Hz is 16.7 ms: every other one). */
+export const INTERACTING_MIN_GAP_MS = 30;
 /** A request that has waited this long goes first, whatever its rate. */
 export const MAX_WAIT_MS = 300;
 /** With no animation frames (`document.hidden`), one pane flushes this often. */
@@ -80,6 +89,8 @@ interface Request {
 // Insertion order is request order: re-requesting after a flush puts a pane
 // at the back, which is what makes "oldest first" round-robin.
 const pending = new Map<string, Request>();
+/** When each pane last flushed, on the `now()` clock; dropped when the pane goes away. */
+const lastFlushAt = new Map<string, number>();
 let rafId: number | null = null;
 let timerId: ReturnType<typeof setTimeout> | null = null;
 /** When the pending wake-up timer fires, on the `now()` clock. */
@@ -87,6 +98,23 @@ let timerDueAt = 0;
 let drainId: ReturnType<typeof setTimeout> | null = null;
 let lastInputAt = Number.NEGATIVE_INFINITY;
 let inputListening = false;
+let awaitingCover = false;
+let cancelCoverWait: (() => void) | null = null;
+
+/**
+ * The reveal animation owns the frames: no stream flush runs while the cover fades, and every pending pane
+ * resumes once it has gone (or a newer switch re-covered the tab). During the opaque part one pane a frame is
+ * the ceiling, so the swap's work yields to the mark's turn.
+ */
+function waitForCover(): void {
+    if (awaitingCover) return;
+    awaitingCover = true;
+    cancelCoverWait = whenTabSwitchCoverNotFading(() => {
+        cancelCoverWait = null;
+        awaitingCover = false;
+        arm();
+    });
+}
 
 const now = (): number => performance.now();
 
@@ -122,6 +150,32 @@ export function userIsInteracting(): boolean {
     return now() - lastInputAt < INPUT_WINDOW_MS;
 }
 
+/**
+ * Whether the browser holds input it has not yet handed to the page. Only Chromium has it, as
+ * `navigator.scheduling.isInputPending`; elsewhere (and in tests) there is nothing to ask and the answer is no.
+ */
+type NavigatorWithScheduling = Navigator & { scheduling?: { isInputPending?: () => boolean } };
+
+function inputIsPending(): boolean {
+    try {
+        const scheduling = (typeof navigator === "undefined" ? undefined : (navigator as NavigatorWithScheduling))
+            ?.scheduling;
+        return scheduling?.isInputPending?.() === true;
+    } catch {
+        return false;
+    }
+}
+
+/** How long from `t` until a pane may flush: its rate's delay, and the gap since its last flush while interacting. */
+function dueIn(id: string, req: Request, t: number, interacting: boolean): number {
+    const rate = rateOf(req);
+    let at = req.requestedAt + delayOf(rate);
+    if (interacting && rate === "full") {
+        at = Math.max(at, (lastFlushAt.get(id) ?? Number.NEGATIVE_INFINITY) + INTERACTING_MIN_GAP_MS);
+    }
+    return at - t;
+}
+
 const rateOf = (req: Request): FlushRate => req.rate?.() ?? "full";
 const delayOf = (rate: FlushRate): number =>
     rate === "hidden" ? HIDDEN_DELAY_MS : rate === "background" ? BACKGROUND_DELAY_MS : 0;
@@ -140,15 +194,23 @@ function clearDrain(): void {
 /** Wake the scheduler when the earliest request is due: on a frame if that is within one, else on a timer. */
 function arm(): void {
     if (pending.size === 0) return;
+    if (tabSwitchCoverFading()) {
+        waitForCover();
+        return;
+    }
     // Before the pending-frame return: a frame requested before the page was hidden never fires.
     armDrain();
     if (rafId != null) return;
     const t = now();
+    const interacting = t - lastInputAt < INPUT_WINDOW_MS;
     let soonest = Number.POSITIVE_INFINITY;
-    for (const req of pending.values()) {
-        soonest = Math.min(soonest, req.requestedAt + delayOf(rateOf(req)) - t);
+    // A pane held only by the gap while typing is polled by the frame (one or two), not by a timer.
+    let byRate = Number.POSITIVE_INFINITY;
+    for (const [id, req] of pending) {
+        soonest = Math.min(soonest, dueIn(id, req, t, interacting));
+        byRate = Math.min(byRate, req.requestedAt + delayOf(rateOf(req)) - t);
     }
-    if (soonest <= FRAME_MS) {
+    if (byRate <= FRAME_MS) {
         clearTimer();
         rafId = requestAnimationFrame(runFrame);
         return;
@@ -170,6 +232,10 @@ function armDrain(): void {
     drainId = setTimeout(() => {
         drainId = null;
         if (!document.hidden) return arm();
+        if (tabSwitchCoverFading()) {
+            void whenTabSwitchCoverNotFading(() => armDrain());
+            return;
+        }
         const oldest = pending.entries().next().value as [string, Request] | undefined;
         if (oldest) {
             runOne(oldest[0], oldest[1]);
@@ -209,6 +275,7 @@ function noteSlowFlush(id: string, took: number, at: number): void {
 function runOne(id: string, req: Request): void {
     pending.delete(id);
     const started = now();
+    lastFlushAt.set(id, started);
     try {
         req.flush();
     } catch (err) {
@@ -241,7 +308,7 @@ function noteFlushedPanes(ran: number): void {
 }
 
 /** What the scheduler has done since the page loaded: a handful of counters, nothing allocated per frame. */
-export interface StreamSchedulerStats {
+interface StreamSchedulerStats {
     /** Frames in which at least one pane flushed. */
     frames: number;
     /** Panes flushed in those frames. */
@@ -254,6 +321,8 @@ export interface StreamSchedulerStats {
     longestFrameMs: number;
     /** Flushes made by the timer of a page that draws no frames. */
     drained: number;
+    /** Frames whose flushes were left for the next one because the browser held input for the page. */
+    yielded: number;
 }
 
 const stats: StreamSchedulerStats = {
@@ -263,6 +332,7 @@ const stats: StreamSchedulerStats = {
     deferred: 0,
     longestFrameMs: 0,
     drained: 0,
+    yielded: 0,
 };
 
 /** A read-only copy of the counters, for the always-on frame sample (#47731) and the lab. */
@@ -272,28 +342,45 @@ export function streamSchedulerStats(): Readonly<StreamSchedulerStats> {
 
 function runFrame(): void {
     rafId = null;
+    if (pending.size === 0) return;
+    if (tabSwitchCoverFading()) {
+        stats.yielded++;
+        waitForCover();
+        return;
+    }
+    const animating = tabSwitchCoverHoldsPanes();
     const t = now();
-    const interacting = t - lastInputAt < INPUT_WINDOW_MS;
+    const interacting = animating || t - lastInputAt < INPUT_WINDOW_MS;
     const due: { id: string; req: Request; rate: FlushRate; rank: number }[] = [];
     for (const [id, req] of pending) {
         const rate = rateOf(req);
         const waited = t - req.requestedAt;
         if (waited < delayOf(rate)) continue;
+        if (dueIn(id, req, t, interacting) > 0) continue;
         // A request that has waited MAX_WAIT_MS goes first, so busy "full" panes cannot starve it.
         due.push({ id, req, rate, rank: waited >= MAX_WAIT_MS ? -1 : RANK[rate] });
     }
     // Class first, then oldest request (Map order, and Array.sort is stable).
     due.sort((a, b) => a.rank - b.rank);
     const oldestWait = due.length > 0 ? t - Math.min(...due.map((d) => d.req.requestedAt)) : 0;
-    const cap = interacting
-        ? oldestWait >= STARVATION_MS
-            ? MAX_PANES_PER_FRAME_WHILE_INTERACTING
-            : 1
-        : MAX_PANES_PER_FRAME_IDLE;
+    const cap = animating
+        ? 1
+        : interacting
+            ? oldestWait >= STARVATION_MS
+                ? MAX_PANES_PER_FRAME_WHILE_INTERACTING
+                : 1
+            : MAX_PANES_PER_FRAME_IDLE;
+    // Input the page has not been handed yet goes first: its handlers run in the gap this frame leaves.
+    if (due.length > 0 && oldestWait < STARVATION_MS && inputIsPending()) {
+        stats.yielded++;
+        arm();
+        return;
+    }
     let ran = 0;
     let hiddenRan = 0;
     for (const d of due) {
         if (ran >= cap) break;
+        if (ran > 0 && inputIsPending()) break;
         // The budget is checked before each pane after the first, so a slow flush cannot be followed by more.
         if (ran > 0 && now() - t >= FRAME_BUDGET_MS) break;
         if (d.rate === "hidden" && hiddenRan >= 1) continue;
@@ -333,6 +420,7 @@ export function requestStreamFlush(paneId: string, flush: () => void, rate?: () 
 /** Withdraw a pane's pending request (it is flushing synchronously, or going away). */
 export function cancelStreamFlush(paneId: string): void {
     pending.delete(paneId);
+    lastFlushAt.delete(paneId);
     if (pending.size === 0) {
         if (rafId != null) cancelAnimationFrame(rafId);
         rafId = null;
@@ -357,15 +445,19 @@ export function hasPendingStreamFlushForBlock(blockId: string): boolean {
 /** Tests only: forget all state, including input history and listeners' effect. */
 export function __resetStreamSchedulerForTests(): void {
     pending.clear();
+    lastFlushAt.clear();
     if (rafId != null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
     rafId = null;
     clearTimer();
     clearDrain();
     lastInputAt = Number.NEGATIVE_INFINITY;
+    cancelCoverWait?.();
+    cancelCoverWait = null;
+    awaitingCover = false;
     slowWindowStart = Number.NEGATIVE_INFINITY;
     slowInWindow = 0;
     slowSkipped = 0;
-    Object.assign(stats, { frames: 0, panes: 0, maxPanesInFrame: 0, deferred: 0, longestFrameMs: 0, drained: 0 });
+    Object.assign(stats, { frames: 0, panes: 0, maxPanesInFrame: 0, deferred: 0, longestFrameMs: 0, drained: 0, yielded: 0 });
 }
 
 /** Tests only: record an input at the current time without dispatching an event. */

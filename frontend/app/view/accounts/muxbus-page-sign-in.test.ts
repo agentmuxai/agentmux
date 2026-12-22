@@ -4,7 +4,8 @@
 
 import { describe, expect, it } from "vitest";
 
-import { SIGN_IN_WAIT_MS, signInThroughThePage, signsInThroughThePage, type PageSignIn } from "./muxbus-page-sign-in";
+import { setPlatform } from "@/util/platformutil";
+import { SIGN_IN_WAIT_MS, signInThroughThePage, signsInThroughTheAddress, signsInThroughThePage, type PageSignIn } from "./muxbus-page-sign-in";
 
 type Status = { connected: boolean; loginState: string; loginError?: string } | Error;
 
@@ -52,6 +53,14 @@ describe("signInThroughThePage", () => {
         expect(told).toEqual([false]);
     });
 
+    it("waits for a host that opens the address itself, and says so when it did not open", async () => {
+        const { steps } = page({ url: "https://auth.example.test/a" }, [{ connected: true, loginState: "idle" }]);
+        steps.open = async () => false;
+        const told: boolean[] = [];
+        await signInThroughThePage(steps, (_url, opened) => told.push(opened));
+        expect(told).toEqual([false]);
+    });
+
     it("reports a server that could not start it, and opens nothing", async () => {
         const { steps, seen } = page({ url: "", error: "could not reach the login relay" }, []);
         expect(await signInThroughThePage(steps, () => {})).toEqual({ kind: "failed", error: "could not reach the login relay" });
@@ -90,5 +99,20 @@ describe("signsInThroughThePage", () => {
         w.api = { signOutThisBrowser: async () => {} };
         expect(signsInThroughThePage()).toBe(true);
         delete w.api;
+    });
+});
+
+describe("signsInThroughTheAddress", () => {
+    it("is a Headless server's page, and a Linux desktop, whose own open cannot say how it ended", () => {
+        try {
+            setPlatform("darwin");
+            expect(signsInThroughTheAddress()).toBe(false);
+            setPlatform("win32");
+            expect(signsInThroughTheAddress()).toBe(false);
+            setPlatform("linux");
+            expect(signsInThroughTheAddress()).toBe(true);
+        } finally {
+            setPlatform("darwin");
+        }
     });
 });

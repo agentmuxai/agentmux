@@ -38,6 +38,7 @@ import { fadeOutCopy } from "@/app/element/exit-copy";
 import type { EnterKind } from "@/app/motion/primitives";
 import { useMotion } from "@/app/motion/solid";
 import { useHiddenTabMarker, usePaneOverlay } from "@/app/platform/pane-overlay";
+import { setThemeScopeActive } from "@/app/store/theme-scope";
 import { holdBottomEdge } from "@/app/util/hold-bottom-edge";
 import { computeMenuPosition } from "@/app/util/menu-position";
 import { autoUpdate, type Placement } from "@floating-ui/dom";
@@ -54,7 +55,7 @@ export function pointAnchor(x: number, y: number): DOMRect {
 /** An element (followed live) or a fixed rect. */
 export type PopoverAnchor = Element | DOMRect | null | undefined;
 
-export interface AnchoredPopoverProps {
+interface AnchoredPopoverProps {
     /** Read once, when the panel's first frame runs. */
     anchor: PopoverAnchor;
     placement?: Placement;
@@ -116,7 +117,8 @@ interface Room {
 
 /** `anchorTop`: where the anchor is, for a panel opening upward. With `fitWidth` the panel also stays under its container's top edge. */
 function roomFor(maxHeight: number, container: HTMLElement | undefined, fitHeight?: boolean, fitWidth?: boolean, anchorTop?: number): Room {
-    const own = fitHeight && Number.isFinite(maxHeight) ? maxHeight : undefined;
+    // A panel kept in a container is also capped to the room it has there, whether or not it asked: it never draws outside its container.
+    const own = (fitHeight || container) && Number.isFinite(maxHeight) ? maxHeight : undefined;
     const underTop = own !== undefined && fitWidth && container && anchorTop !== undefined ? anchorTop - container.getBoundingClientRect().top - ROOM_GUTTER : undefined;
     return {
         height: underTop === undefined ? own : Math.max(MIN_ROOM_HEIGHT, Math.min(own!, underTop)),
@@ -292,7 +294,8 @@ export const AnchoredPopover = (props: AnchoredPopoverProps): JSX.Element => {
     return (
         <Portal>
             <div
-                ref={registerShell}
+                ref={(el) => { registerShell(el); setThemeScopeActive(el, true); }}
+                data-theme-scope
                 class={`anchored-popover${props.shellClass ? ` ${props.shellClass}` : ""}`}
                 style={shellStyle()}
                 data-pane-overlay data-operator-only={props.operatorOnly ? "" : undefined}

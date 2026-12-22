@@ -30,7 +30,7 @@ export interface PaletteSlot {
 }
 
 /** A slot that is a hue: all but Black and White. */
-export type HueSlot = PaletteSlot & { hue: number };
+type HueSlot = PaletteSlot & { hue: number };
 
 /** The 14 slots: the 12 hues in hue order, then Black and White. */
 export const PALETTE: ReadonlyArray<PaletteSlot> = palette.slots as ReadonlyArray<PaletteSlot>;

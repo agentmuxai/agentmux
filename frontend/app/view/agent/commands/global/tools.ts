@@ -11,6 +11,7 @@
  *   /tools install jq rg fd   → install specific tools by id
  */
 
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { SlashCommand, SlashCommandContext, SlashResult } from "../types";
@@ -27,26 +28,36 @@ const STATUS_ICON: Record<string, string> = {
 };
 
 const STATUS_LABEL: Record<string, string> = {
-    installed_system:  "system",
-    installed_bundled: "bundled",
-    installed_managed: "managed",
-    missing:           "missing",
-    unavailable:       "n/a on this platform",
+    get installed_system() {
+        return t("slashCmd.tools.status.system");
+    },
+    get installed_bundled() {
+        return t("slashCmd.tools.status.bundled");
+    },
+    get installed_managed() {
+        return t("slashCmd.tools.status.managed");
+    },
+    get missing() {
+        return t("slashCmd.tools.status.missing");
+    },
+    get unavailable() {
+        return t("slashCmd.tools.status.unavailable");
+    },
 };
 
 function formatStatus(tools: ToolStatusEntry[]): string {
-    if (tools.length === 0) return "No tools in catalog.";
-    const lines = tools.map((t) => {
-        const icon = STATUS_ICON[t.status] ?? "?";
-        const label = STATUS_LABEL[t.status] ?? t.status;
-        const ver = t.version ? ` ${t.version}` : "";
+    if (tools.length === 0) return t("slashCmd.tools.empty");
+    const lines = tools.map((tool) => {
+        const icon = STATUS_ICON[tool.status] ?? "?";
+        const label = STATUS_LABEL[tool.status] ?? tool.status;
+        const ver = tool.version ? ` ${tool.version}` : "";
         const hint =
-            t.status === "missing"
-                ? `  — run /tools install ${t.id}`
+            tool.status === "missing"
+                ? `  ${t("slashCmd.tools.installHint", { id: tool.id })}`
                 : "";
-        return `  ${icon} ${t.display}${ver}  (${label})${hint}`;
+        return `  ${icon} ${tool.display}${ver}  (${label})${hint}`;
     });
-    return `Tool availability:\n\n${lines.join("\n")}`;
+    return `${t("slashCmd.tools.availability")}\n\n${lines.join("\n")}`;
 }
 
 // ── handler ───────────────────────────────────────────────────────────────────
@@ -61,7 +72,7 @@ async function handleTools(ctx: SlashCommandContext, arg: string): Promise<Slash
             const result = await RpcApi.GetToolStatusCommand(TabRpcClient, { timeout: 10000 });
             return { kind: "ok", message: formatStatus(result.tools) };
         } catch (err: any) {
-            return { kind: "error", message: `failed to get tool status: ${err?.message ?? err}` };
+            return { kind: "error", message: t("slashCmd.tools.getFailed", { error: String(err?.message ?? err) }) };
         }
     }
 
@@ -77,14 +88,14 @@ async function handleTools(ctx: SlashCommandContext, arg: string): Promise<Slash
             try {
                 const status = await RpcApi.GetToolStatusCommand(TabRpcClient, { timeout: 10000 });
                 toolIds = status.tools
-                    .filter((t) => t.tier === 1 && t.status === "missing")
-                    .map((t) => t.id);
+                    .filter((tool) => tool.tier === 1 && tool.status === "missing")
+                    .map((tool) => tool.id);
             } catch (err: any) {
-                return { kind: "error", message: `failed to check tool status: ${err?.message ?? err}` };
+                return { kind: "error", message: t("slashCmd.tools.checkFailed", { error: String(err?.message ?? err) }) };
             }
 
             if (toolIds.length === 0) {
-                return { kind: "ok", message: "All tier-1 tools are already installed." };
+                return { kind: "ok", message: t("slashCmd.tools.allInstalled") };
             }
         }
 
@@ -97,22 +108,22 @@ async function handleTools(ctx: SlashCommandContext, arg: string): Promise<Slash
 
             const lines: string[] = [];
             for (const id of result.installed) {
-                lines.push(`  ✓ ${id} installed`);
+                lines.push(`  ✓ ${t("slashCmd.tools.installed", { id })}`);
             }
             for (const f of result.failed) {
                 lines.push(`  ✗ ${f.id}: ${f.error}`);
             }
 
             const kind = result.failed.length > 0 && result.installed.length === 0 ? "error" : "ok";
-            return { kind, message: lines.join("\n") || "Done." };
+            return { kind, message: lines.join("\n") || t("slashCmd.tools.done") };
         } catch (err: any) {
-            return { kind: "error", message: `install failed: ${err?.message ?? err}` };
+            return { kind: "error", message: t("slashCmd.tools.installFailed", { error: String(err?.message ?? err) }) };
         }
     }
 
     return {
         kind: "error",
-        message: `/tools: unknown subcommand '${sub}'. Use 'status' or 'install [id...]'.`,
+        message: t("slashCmd.tools.unknownSubcommand", { sub }),
     };
 }
 
@@ -121,7 +132,9 @@ async function handleTools(ctx: SlashCommandContext, arg: string): Promise<Slash
 export const toolsCommand: SlashCommand = {
     name: "tools",
     category: "system",
-    description: "Check or install AgentMux-managed CLI tools (jq, rg, fd, …)",
+    get description() {
+        return t("slashCmd.tools.description");
+    },
     arg: { kind: "freeform", placeholder: "status | install [id...]", required: false },
     availability: "any-agent",
     handler: handleTools,

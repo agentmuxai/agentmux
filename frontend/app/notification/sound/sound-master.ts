@@ -10,7 +10,7 @@
  */
 import { getSettingsKeyAtom } from "@/app/store/global";
 
-export const SOUNDS_MASTER_KEY = "notify:sounds:enabled";
+const SOUNDS_MASTER_KEY = "notify:sounds:enabled";
 
 /** The pure rule, for the tests and for a view that holds the setting already. */
 export function soundsMasterValue(setting: boolean | undefined, devBuild: boolean): boolean {

@@ -24,7 +24,7 @@ import { isRegisteredPaneOverlay } from "@/app/platform/pane-overlay";
 
 // ── Public types (spec §5) ──────────────────────────────────────────────────
 
-export interface MenuPositionRequest {
+interface MenuPositionRequest {
     /** Element rect, a raw DOMRect, or a click point. */
     anchor: HTMLElement | DOMRect | { x: number; y: number };
     /** Preferred side; flips to the opposite side of the anchor if it doesn't fit. */
@@ -80,8 +80,9 @@ const DEFAULT_GUTTER = 8;
 /** Space kept between a contained menu and its container's bottom edge. Its
  *  sides line up with the container's own edges. */
 const CONTAIN_MARGIN = 4;
-/** Room below the anchor a contained menu needs before it may run past the
- *  container's bottom instead (or less, if the menu is shorter). */
+/** Room below the anchor a contained menu needs to open below it and scroll in what is left (or less, if the menu is
+ *  shorter). With less, it uses the container's whole height instead: it slides up over its anchor, and scrolls only
+ *  if it is taller than the container. It never runs past the container's bottom. */
 const CONTAIN_MIN_ROOM = 240;
 
 // ── Native-pane rectangles (spec §5.3) ───────────────────────────────────────
@@ -313,16 +314,50 @@ export async function computeMenuPosition(
         ],
     });
 
+    // A menu opened at a point (a right-click) that fits the window but not the room on either side of the point
+    // slides up over the point to fit whole, as a native context menu does, instead of scrolling in what is left.
+    let y = computed.y;
+    let finalPlacement = computed.placement;
+    if (anchorRect.width === 0 && anchorRect.height === 0) {
+        const height = naturalHeight(floatingEl);
+        if (height > maxHeight + 1 && height <= boundary.height - 2 * gutter) {
+            y = slideToFit(boundary, anchorRect, height, gutter);
+            maxHeight = Math.floor(height);
+            finalPlacement = computed.placement.replace(/^top/, "bottom") as Placement;
+        }
+    }
     return {
         style: {
             position: "fixed",
             left: `${Math.round(computed.x)}px`,
-            top: `${Math.round(computed.y)}px`,
+            top: `${Math.round(y)}px`,
         },
-        placement: computed.placement,
+        placement: finalPlacement,
         maxHeight,
         maxWidth,
     };
+}
+
+/** An element's own scale: its size on screen over its size in its own units (the chrome zoom, on an element that carries it). */
+function screenScale(el: HTMLElement): number {
+    const shown = el.getBoundingClientRect().height;
+    return el.offsetHeight > 0 && shown > 0 ? shown / el.offsetHeight : 1;
+}
+
+/**
+ * A menu's whole height in screen pixels, even when its own max-height has cut it to what showed. The zoom is on the
+ * body inside the shell, not on the shell, so the body's content is scaled by the body's own scale.
+ */
+function naturalHeight(el: HTMLElement): number {
+    const body = el.firstElementChild as HTMLElement | null;
+    const shown = el.getBoundingClientRect().height;
+    const content = body ? body.scrollHeight * screenScale(body) : el.scrollHeight * screenScale(el);
+    return Math.max(shown, content);
+}
+
+/** The top of a menu of `height` opened at a point: just below it, or as far up as the menu needs to sit inside `boundary`. */
+export function slideToFit(boundary: DOMRect, point: DOMRect, height: number, gutter: number): number {
+    return Math.max(boundary.top + gutter, Math.min(point.bottom + gutter, boundary.bottom - gutter - height));
 }
 
 /** `side-start` or `side-end` by which half of `container` the anchor's centre is in. */
@@ -333,30 +368,40 @@ export function placementBySide(placement: Placement, anchor: DOMRect, container
 }
 
 /**
- * The boundary a contained menu is positioned in: the container (less a
- * margin, and within the window) on each axis the menu fits in, the window on
- * an axis it doesn't. Too wide, it keeps its anchored edge and runs past the
- * container on the far side; too little room below, it runs past the bottom.
+ * The boundary a contained menu is positioned in: the container (less a margin, and within the window) vertically,
+ * always, so it never draws outside its pane; and horizontally on the axis the menu fits in, the window on one it
+ * doesn't (too wide, it keeps its anchored edge and runs past the container on the far side).
  */
-export function containedBoundary(
+function containedBoundary(
     container: DOMRect,
     viewport: DOMRect,
-    anchor: DOMRect,
-    menu: { width: number; height: number },
-    gutter: number,
+    menu: { width: number },
 ): DOMRect {
     const left = Math.max(viewport.left, container.left);
     const right = Math.min(viewport.right, container.right);
     const top = Math.max(viewport.top, container.top);
     const bottom = Math.min(viewport.bottom, container.bottom - CONTAIN_MARGIN);
     const fitsAcross = menu.width <= right - left;
-    const roomBelow = bottom - (anchor.bottom + gutter);
-    const fitsBelow = roomBelow >= Math.min(CONTAIN_MIN_ROOM, menu.height);
     const l = fitsAcross ? left : viewport.left;
     const r = fitsAcross ? right : viewport.right;
-    const t = fitsBelow ? top : viewport.top;
-    const b = fitsBelow ? bottom : viewport.bottom;
-    return makeRect(l, t, r - l, b - t);
+    return makeRect(l, top, r - l, Math.max(0, bottom - top));
+}
+
+/** Whether there is room below the anchor to open below it, in the room that is there (a menu shorter than the minimum needs only its own height). */
+function fitsBelowAnchor(boundary: DOMRect, anchor: DOMRect, menu: { height: number }, gutter: number): boolean {
+    return boundary.bottom - (anchor.bottom + gutter) >= Math.min(CONTAIN_MIN_ROOM, menu.height);
+}
+
+/**
+ * Where a contained menu goes, and how tall it may be, when there is not room to open below its anchor: it keeps
+ * its natural height if the container is tall enough, starting under the anchor and sliding up over it as far as it
+ * must; if the container is shorter than the menu it takes the container's whole height (and scrolls). Either way it
+ * stays inside the container, and not in a sliver of the room that is left under the anchor.
+ */
+function slideUpInside(boundary: DOMRect, anchor: DOMRect, menu: { height: number }, gutter: number): { top: number; maxHeight: number } {
+    const height = Math.floor(Math.min(menu.height, boundary.height));
+    const top = Math.max(boundary.top, Math.min(anchor.bottom + gutter, boundary.bottom - height));
+    return { top, maxHeight: height };
 }
 
 async function computeContainedPosition(
@@ -381,10 +426,10 @@ async function computeContainedPosition(
     // The menu's own size, not its last capped one: scrollHeight is the
     // content's height even when the last update's max-height clips it.
     const menu = { width: floatingEl.offsetWidth, height: floatingEl.scrollHeight };
-    const boundary = containedBoundary(containerRect, viewport, anchorRect, menu, gutter);
+    const boundary = containedBoundary(containerRect, viewport, menu);
     let maxHeight = viewport.height;
     let maxWidth = viewport.width;
-    // No flip: above a pane's bar is its header, and the button that opened it.
+    // No flip unless asked: above a pane's bar is its header, and the button that opened it.
     const computed = await computePosition(reference as Element, floatingEl, {
         strategy: "fixed",
         placement,
@@ -406,8 +451,15 @@ async function computeContainedPosition(
             }),
         ],
     });
+    // Opening below with too little room there: use the container's height, not the sliver under the anchor.
+    let y = computed.y;
+    if (computed.placement.startsWith("bottom") && menu.height > 0 && !fitsBelowAnchor(boundary, anchorRect, menu, gutter)) {
+        const fit = slideUpInside(boundary, anchorRect, menu, gutter);
+        y = fit.top;
+        maxHeight = fit.maxHeight;
+    }
     return {
-        style: { position: "fixed", left: `${Math.round(computed.x)}px`, top: `${Math.round(computed.y)}px` },
+        style: { position: "fixed", left: `${Math.round(computed.x)}px`, top: `${Math.round(y)}px` },
         placement: computed.placement,
         maxHeight,
         maxWidth,

@@ -149,8 +149,7 @@
         <div class="ui-card-detail" style="--ui-card-caret-left: 75%;">
           <div class="mcp-detail">
             <p class="mcp-detail-note">
-              "claude.ai connector"
-              ": not in AgentMux's catalog, so it is read-only here."
+              "claude.ai connector: not in AgentMux's catalog, so it is read-only here."
             <ul class="mcp-uses" aria-label="Agents that report it">
               <li class="mcp-use" data-status="pending">
                 <span role="img" class="ui-status-dot ui-status-dot--busy" aria-label="starting" title="starting">
@@ -159,8 +158,7 @@
                 <span class="mcp-use-status">
                   "starting"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
         <div class="ui-card-cell" data-card-key="claudeai\u0000slack">
           <div role="button" aria-expanded="false" data-mcp-observed="slack" aria-label="slack" class="ui-card mcp-observed-card">
             <span class="ui-card-icon" aria-hidden="true">
@@ -322,8 +320,7 @@
         <div class="ui-card-detail" style="--ui-card-caret-left: 75%;">
           <div class="mcp-detail">
             <p class="mcp-detail-note">
-              "claude.ai connector"
-              ": not in AgentMux's catalog, so it is read-only here."
+              "claude.ai connector: not in AgentMux's catalog, so it is read-only here."
             <ul class="mcp-uses" aria-label="Agents that report it">
               <li class="mcp-use" data-status="pending">
                 <span role="img" class="ui-status-dot ui-status-dot--busy" aria-label="starting" title="starting">
@@ -332,8 +329,7 @@
                 <span class="mcp-use-status">
                   "starting"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
         <div class="ui-card-cell" data-card-key="claudeai\u0000slack">
           <div role="button" aria-expanded="false" data-mcp-observed="slack" aria-label="slack" class="ui-card mcp-observed-card">
             <span class="ui-card-icon" aria-hidden="true">
@@ -710,11 +706,15 @@
                   "1 agent"
             <span role="img" class="ui-status-dot ui-status-dot--ok ui-card-status" aria-label="Connected for 1 agent." title="Connected for 1 agent.">
   <div>
-    <div class="modal-root" role="dialog" aria-modal="true" data-scope="window" data-scope-fallback="pane" data-placement="center" aria-labelledby="modal-title-cl-N">
+    <div class="modal-root" data-theme-scope="" role="dialog" aria-modal="true" data-scope="window" data-scope-fallback="pane" data-placement="center" aria-labelledby="modal-title-cl-N">
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel " data-size="sm">
-        <header class="modal-panel-header">
+        <header class="modal-panel-header" data-prompt-class="confirm">
+          <div class="prompt-frame__head prompt-frame__head--inline" data-prompt-head="">
+            <i aria-hidden="true" class="fa-solid fa-shield-halved">
+            <span class="prompt-frame__label">
+              "Confirm"
           <h2 class="modal-panel-title">
             "Delete fetch?"
         <div class="modal-panel-body ">

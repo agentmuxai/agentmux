@@ -9,7 +9,7 @@
 
 import type { Accessor } from "solid-js";
 
-export interface StripScroller {
+interface StripScroller {
     /** Whether the box has content past either edge. */
     overflows: Accessor<boolean>;
     /** Width of the fade the box draws over an edge with more content beyond it. */

@@ -57,6 +57,25 @@ const LAUNCHD_DEFAULT_DIRS: &[&str] = &["/usr/bin", "/bin", "/usr/sbin", "/sbin"
 /// and the provider CLIs). Additive over the inherited PATH; never removes an
 /// inherited entry. On Windows this returns the inherited PATH unchanged.
 pub fn resolve_login_path() -> EnrichedPath {
+    remember(&LAST_RESOLVED, resolve_login_path_now())
+}
+
+/// The PATH the last [`resolve_login_path`] built, or None before any. The host builds one at startup (on every way
+/// it gets its srv), so a sign-in started later can use it at once instead of waiting for a login shell (a second or
+/// two).
+pub fn last_resolved_login_path() -> Option<EnrichedPath> {
+    LAST_RESOLVED.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+static LAST_RESOLVED: std::sync::Mutex<Option<EnrichedPath>> = std::sync::Mutex::new(None);
+
+/// Keep `resolved` in `slot` for the next caller and hand it back.
+fn remember(slot: &std::sync::Mutex<Option<EnrichedPath>>, resolved: EnrichedPath) -> EnrichedPath {
+    *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(resolved.clone());
+    resolved
+}
+
+fn resolve_login_path_now() -> EnrichedPath {
     let inherited = std::env::var("PATH").unwrap_or_default();
 
     #[cfg(not(unix))]
@@ -363,6 +382,18 @@ fn parse_sentinel(buf: &str) -> Option<String> {
     }
 }
 
+/// The login shell's PATH entries now, then the well-known tool folders, for [`crate::fresh_path`] (a "Check again" after
+/// the person installed a tool). The shell is bounded by the same 2 s limit as at start; when it times out or fails, the
+/// known folders still answer. (Windows reads its registry instead.)
+#[cfg(unix)]
+pub(crate) fn login_and_known_dirs() -> Vec<String> {
+    let mut dirs: Vec<String> = capture_login_shell_path(&resolve_user_shell(), None)
+        .map(|p| p.split(':').filter(|e| !e.is_empty()).map(str::to_string).collect())
+        .unwrap_or_default();
+    dirs.extend(wellknown_dirs());
+    dirs
+}
+
 /// The well-known toolchain directories of this user that exist (`nvm`'s current Node, Homebrew,
 /// `~/.local/bin`, `~/.cargo/bin`, ...), for a PATH that is written down rather than inherited, such
 /// as a service file's. Empty off Unix.
@@ -395,6 +426,12 @@ fn wellknown_dirs() -> Vec<String> {
     if !home.is_empty() {
         candidates.push(format!("{home}/.local/bin"));
         candidates.push(format!("{home}/.cargo/bin"));
+        // Version managers: volta, fnm (its default alias), asdf and mise shims.
+        candidates.push(format!("{home}/.volta/bin"));
+        candidates.push(format!("{home}/.local/share/fnm/aliases/default/bin"));
+        candidates.push(format!("{home}/Library/Application Support/fnm/aliases/default/bin"));
+        candidates.push(format!("{home}/.asdf/shims"));
+        candidates.push(format!("{home}/.local/share/mise/shims"));
     }
     candidates.push("/opt/local/bin".to_string());
 
@@ -528,6 +565,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_resolved_login_path_is_remembered_for_the_next_caller() {
+        // A slot of its own: the process-wide one is written by every other test that resolves a PATH.
+        let slot = std::sync::Mutex::new(None);
+        assert!(slot.lock().unwrap().is_none());
+        let built = EnrichedPath { path: "/opt/homebrew/bin:/usr/bin".to_string(), source: PathSource::LoginShell };
+        let back = remember(&slot, built.clone());
+        assert_eq!(back.path, built.path);
+        let known = slot.lock().unwrap().clone().expect("remembered");
+        assert_eq!(known.path, built.path);
+        assert_eq!(known.source, built.source);
+    }
+
+    #[test]
     fn parse_sentinel_ignores_rc_noise() {
         let buf = "welcome to my shell!\nsome banner\n__AMUX_PATH__/opt/homebrew/bin:/usr/bin__AMUX_END__";
         assert_eq!(
@@ -610,6 +660,22 @@ mod tests {
         // On any unix dev/CI box /bin/sh exists and $PATH is non-empty.
         assert!(got.is_some(), "expected a captured PATH from /bin/sh");
         assert!(!got.unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_login_shell_that_hangs_is_given_up_on_and_the_known_folders_still_answer() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let shell = dir.path().join("slow-shell");
+        std::fs::write(&shell, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(capture_login_shell_path(shell.to_str().unwrap(), None), None);
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "the 2 s limit holds");
+        // With no shell PATH, the merge is the known folders on the inherited PATH.
+        let got = build_enriched("/usr/bin:/bin", None, &["/opt/homebrew/bin".to_string()]);
+        assert_eq!(got.path, "/opt/homebrew/bin:/usr/bin:/bin");
     }
 
     #[cfg(unix)]

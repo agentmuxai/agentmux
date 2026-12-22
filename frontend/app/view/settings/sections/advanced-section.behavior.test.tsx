@@ -9,7 +9,7 @@
  * byte for byte. (This pins the markup and the writes; the controls' own behaviour is tested with the controls.)
  */
 
-import { cleanup, fireEvent, render } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
@@ -51,6 +51,7 @@ vi.mock("../settings-controls", async (orig) => {
     return {
         ...actual,
         set: (key: string, value: unknown) => h.log.push(`set ${key} ${JSON.stringify(value)}`),
+        setMany: (values: Record<string, unknown>) => h.log.push(`setMany ${JSON.stringify(values)}`),
         NumberControl: (props: Record<string, any>) => (
             <div data-stand="NumberControl" data-props={describeProps(props, ["onChange"])}>
                 <span data-cb="onChange" onClick={() => props.onChange(h.arg)}>
@@ -131,6 +132,7 @@ const CONFIGURED = {
     "agent:askquestiontimeoutms": 45000,
     "agent:compactat": 400000,
     "agent:previewskidnotches": 7,
+    "agent:toolrowlineheight": 1.5,
     "agent:container_memory": 4096,
     "agent:container_cpus": 0,
     "model:spend_cap_usd:openrouter": "none",
@@ -216,10 +218,29 @@ describe("AdvancedSection, pinned", () => {
         trigger("preview_skid_notches", 4.6);
         trigger("preview_skid_notches", 999);
         trigger("preview_skid_notches", -2);
+        trigger("tool_row_line_height", 1.1);
+        trigger("tool_row_line_height", 0.2);
+        trigger("tool_row_line_height", 9);
         trigger("sysinfo_sample_interval", 2);
         trigger("sysinfo_history_length", 64);
         await flush();
         await snapshot("numbers");
+    });
+
+    it("writes the Vertex monthly cap and records the owner confirmation", async () => {
+        setSettings({ "agy:vertex:project": "project-1", "agy:vertex:service_account": "svc@project-1.iam.gserviceaccount.com" });
+        mount();
+        await flush();
+        trigger("agy_vertex_spend", 275);
+        fireEvent.click(screen.getByRole("button", { name: "Confirm billing guardrails" }));
+        await flush();
+        expect(T.filter((line) => line.startsWith("setMany "))).toEqual([
+            'setMany {"agy:vertex:monthly_cap_usd":275,"agy:vertex:owner_confirmed":false}',
+        ]);
+        expect(T).not.toContain('set agy:vertex:monthly_cap_usd 275');
+        expect(T).not.toContain('set agy:vertex:owner_confirmed false');
+        expect(T).toContain('set agy:vertex:owner_confirmed true');
+        expect(T).toContain('set agy:vertex:confirmed_project "project-1"');
     });
 
     it("writes the model settings on blur, and clears one that is left empty", async () => {

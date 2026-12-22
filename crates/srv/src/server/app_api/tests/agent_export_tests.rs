@@ -95,13 +95,17 @@ async fn only_the_agent_itself_or_its_leader_may_export_and_nothing_is_written_o
 }
 
 #[tokio::test]
-async fn a_container_agent_is_told_why_and_a_path_outside_the_folder_is_refused() {
+async fn a_container_agent_exports_into_its_working_folder_by_the_names_its_container_gives_and_a_path_outside_it_is_refused() {
     let (state, _keep) = seated_state();
     let work = tempfile::tempdir().unwrap();
     let boxed = agent(&state, "Boxed", "container", work.path());
+    // The file is under its working folder on the host, and the answer names it as the container sees it.
     let (status, body) = call(&state, Some(&boxed), json!({})).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert!(body["error"].as_str().unwrap().contains("no folder on this computer"), "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["path"].as_str().unwrap().starts_with("/workspace/exports/"), "{body}");
+    assert_eq!(std::fs::read_dir(work.path().join("exports")).unwrap().count(), 1);
+    let (status, body) = call(&state, Some(&boxed), json!({ "to": "/etc/passwd.abf" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 
     let me = agent(&state, "Native", "host", work.path());
     for to in ["../escape.abf", "notes.txt"] {

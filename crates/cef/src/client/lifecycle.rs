@@ -837,21 +837,19 @@ impl AgentMuxHandler {
                 let idp_host = popup_host.as_deref().map(crate::commands::platform::is_known_idp_host).unwrap_or(false);
                 let sign_in = idp_host && crate::commands::platform::is_oauth_authorization_url(&url);
                 let opener = browser.as_deref().and_then(|b| self.opener_pane_of(b));
-                // Our stopped page's link: system browser; off an agent's site list: not opened (allowed_origins.rs).
-                if browser.as_deref().is_some_and(|b| self.popup_from_our_page(b, &url)) || opener.as_deref().is_some_and(|o| self.stop_off_list_popup(o, &url)) {
-                    return true;
-                }
                 let opener_url = browser
                     .as_deref()
                     .map(crate::browser_pane::callbacks::main_frame_url)
                     .unwrap_or_default();
+                // Our stopped page's link: system browser; off its site list: stopped, reopened when srv allows it.
+                if self.popup_stopped_here(browser.as_deref(), opener.as_deref(), &url, asked, user_gesture, &opener_url, super::allowed_origins::popup_replay_native(asked, sign_in, idp_host, user_gesture)) {
+                    return true;
+                }
                 let own_origins = self.own_origins();
                 let opener_owned = opener
                     .as_deref()
                     .is_some_and(|o| self.state.owned_panes.lock().contains(o));
-                // Popup windows the pane has open, plus those this handler
-                // let CEF create that haven't arrived in on_after_created yet:
-                // several window.open calls from one click all count.
+                // Popup windows the pane has open or being created (several window.open calls from one click all count).
                 let windows_open = opener
                     .as_deref()
                     .map(|o| {
@@ -869,6 +867,8 @@ impl AgentMuxHandler {
                     windows_open,
                     sign_in,
                     idp_host,
+                    // The host's own replay of a stopped ask (noted just before its `window.open` ran), taken once here.
+                    replayed: browser.as_deref().is_some_and(|b| super::allowed_origins::take_pending_replay(b.identifier(), &url)),
                     external: is_external,
                     own_origins: &own_origins,
                 });
@@ -1397,35 +1397,6 @@ impl AgentMuxHandler {
                         label: lbl.to_string(),
                     },
                 );
-            }
-        }
-
-        // A credential-approval subwindow (opened via `open_subwindow`,
-        // `initial_view=credential-approval`) closing before the human
-        // decided — parent window closing cascades down to it same as any
-        // other subwindow. No-op (empty Vec) for every ordinary window
-        // close; the registry only ever has entries keyed by an actual
-        // approval subwindow's label. See `credential_broker::approval`'s
-        // own doc comment — this is the mirror of `browser_pane::auth`'s
-        // pane-close cleanup below, just window-close instead of
-        // pane-close.
-        if let Some(ref lbl) = label {
-            // Same for an SSH approval window: its request goes back unanswered.
-            crate::ssh_approval::cancel_for_window(lbl);
-            let cancelled = crate::credential_broker::approval::cancel_for_window(lbl);
-            if !cancelled.is_empty() {
-                use cef::ImplAuthCallback;
-                tracing::info!(
-                    "[credential-broker] approval window {} closed before a decision — \
-                     cancelling {} parked auth request(s)",
-                    lbl,
-                    cancelled.len(),
-                );
-                for request_id in &cancelled {
-                    if let Some(cb) = crate::browser_pane::auth::take(request_id) {
-                        cb.cancel();
-                    }
-                }
             }
         }
 

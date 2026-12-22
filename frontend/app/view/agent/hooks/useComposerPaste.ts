@@ -12,6 +12,7 @@ import { getSettingsKeyAtom, pushNotification } from "@/app/store/global";
 import type { AttachmentDraft } from "../attachments/attachment-draft";
 import { rememberPastedCopies } from "./pasted-copies";
 import { spliceComposerTokens } from "./useAgentDropAttach";
+import { t } from "@/app/i18n/i18n";
 
 export function useComposerPaste(opts: {
     blockId: string | undefined;
@@ -33,7 +34,7 @@ export function useComposerPaste(opts: {
         // Same notice as a failed drop (useAgentDropAttach.ts).
         pushNotification({
             icon: "fa-triangle-exclamation",
-            title: "Couldn't attach the files",
+            title: t("composerPaste.attachFailed"),
             message: String((err as Error)?.message ?? err),
             timestamp: new Date().toISOString(),
             type: "warning",

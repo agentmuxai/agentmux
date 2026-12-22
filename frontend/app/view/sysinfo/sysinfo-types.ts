@@ -2,6 +2,8 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
+
 export const DefaultNumPoints = 120;
 
 export type DataItem = {
@@ -9,9 +11,11 @@ export type DataItem = {
     [k: string]: number;
 };
 
-function defaultCpuMeta(name: string): TimeSeriesMeta {
+function defaultCpuMeta(name: () => string): TimeSeriesMeta {
     return {
-        name: name,
+        get name() {
+            return name();
+        },
         label: "%",
         miny: 0,
         maxy: 100,
@@ -20,9 +24,11 @@ function defaultCpuMeta(name: string): TimeSeriesMeta {
     };
 }
 
-function defaultMemMeta(name: string, maxY: string): TimeSeriesMeta {
+function defaultMemMeta(name: () => string, maxY: string): TimeSeriesMeta {
     return {
-        name: name,
+        get name() {
+            return name();
+        },
         label: "GB",
         miny: 0,
         // `mem:total` is a hard cap (can't physically use more than total
@@ -39,9 +45,11 @@ function defaultMemMeta(name: string, maxY: string): TimeSeriesMeta {
     };
 }
 
-function defaultNetMeta(name: string, color = "var(--sysinfo-in-color)"): TimeSeriesMeta {
+function defaultNetMeta(name: () => string, color = "var(--sysinfo-in-color)"): TimeSeriesMeta {
     return {
-        name: name,
+        get name() {
+            return name();
+        },
         label: "MB/s",
         miny: 0,
         // No hard cap (unlike CPU%/mem:total, there's no real ceiling for
@@ -55,9 +63,11 @@ function defaultNetMeta(name: string, color = "var(--sysinfo-in-color)"): TimeSe
     };
 }
 
-function defaultDiskMeta(name: string, color = "var(--sysinfo-in-color)"): TimeSeriesMeta {
+function defaultDiskMeta(name: () => string, color = "var(--sysinfo-in-color)"): TimeSeriesMeta {
     return {
-        name: name,
+        get name() {
+            return name();
+        },
         label: "MB/s",
         miny: 0,
         // Same reasoning as defaultNetMeta above — disk throughput has no
@@ -123,31 +133,41 @@ export const PlotTypes: Record<string, (dataItem: DataItem) => string[]> = {
  * `label` is how the menus and the pane's title name it, `short` how the
  * control row does.
  */
+const simpleView = (type: string, labelKey: string, shortKey: string) => ({
+    type,
+    get label() {
+        return t(labelKey);
+    },
+    get short() {
+        return t(shortKey);
+    },
+});
+
 export const SIMPLE_VIEWS: { type: string; label: string; short: string }[] = [
-    { type: "CPU", label: "CPU", short: "CPU" },
-    { type: "All CPU", label: "All cores", short: "Cores" },
-    { type: "Mem", label: "Memory", short: "Memory" },
-    { type: "Net", label: "Network", short: "Network" },
-    { type: "Net (Sent/Recv)", label: "Network sent and received", short: "Net in/out" },
-    { type: "Disk I/O", label: "Disk", short: "Disk" },
-    { type: "Disk I/O (R/W)", label: "Disk read and write", short: "Disk r/w" },
-    { type: "CPU + Mem", label: "CPU and memory", short: "CPU+Mem" },
-    { type: "CPU + Mem + Net", label: "CPU, memory and network", short: "CPU+Mem+Net" },
+    simpleView("CPU", "sysinfo.cpu", "sysinfo.cpu"),
+    simpleView("All CPU", "sysinfoView.allCores", "sysinfoView.cores"),
+    simpleView("Mem", "tower.view.memory", "tower.view.memory"),
+    simpleView("Net", "sysinfoView.network", "sysinfoView.network"),
+    simpleView("Net (Sent/Recv)", "sysinfoView.netSentRecv", "sysinfoView.netSentRecvShort"),
+    simpleView("Disk I/O", "sysinfoView.disk", "sysinfoView.disk"),
+    simpleView("Disk I/O (R/W)", "systemStats.ioTip", "sysinfoView.diskReadWriteShort"),
+    simpleView("CPU + Mem", "sysinfoView.cpuMem", "sysinfoView.cpuMemShort"),
+    simpleView("CPU + Mem + Net", "sysinfoView.cpuMemNet", "sysinfoView.cpuMemNetShort"),
 ];
 
 export const DefaultPlotMeta: Record<string, TimeSeriesMeta> = {
-    cpu: defaultCpuMeta("CPU"),
-    "mem:total": defaultMemMeta("Memory total", "mem:total"),
-    "mem:used": defaultMemMeta("Memory used", "mem:total"),
-    "mem:free": defaultMemMeta("Memory free", "mem:total"),
-    "mem:available": defaultMemMeta("Memory available", "mem:total"),
-    "net:bytessent": defaultNetMeta("Network out", "var(--sysinfo-out-color)"),
-    "net:bytesrecv": defaultNetMeta("Network in"),
-    "net:bytestotal": defaultNetMeta("Network"),
-    "disk:read": defaultDiskMeta("Disk read"),
-    "disk:write": defaultDiskMeta("Disk write", "var(--sysinfo-out-color)"),
-    "disk:total": defaultDiskMeta("Disk"),
+    cpu: defaultCpuMeta(() => t("sysinfo.cpu")),
+    "mem:total": defaultMemMeta(() => t("sysinfoMeasure.memoryTotal"), "mem:total"),
+    "mem:used": defaultMemMeta(() => t("sysinfo.memoryUsed"), "mem:total"),
+    "mem:free": defaultMemMeta(() => t("sysinfoMeasure.memoryFree"), "mem:total"),
+    "mem:available": defaultMemMeta(() => t("sysinfoMeasure.memoryAvailable"), "mem:total"),
+    "net:bytessent": defaultNetMeta(() => t("sysinfoMeasure.networkOut"), "var(--sysinfo-out-color)"),
+    "net:bytesrecv": defaultNetMeta(() => t("sysinfoMeasure.networkIn")),
+    "net:bytestotal": defaultNetMeta(() => t("sysinfoView.network")),
+    "disk:read": defaultDiskMeta(() => t("sysinfoMeasure.diskRead")),
+    "disk:write": defaultDiskMeta(() => t("sysinfoMeasure.diskWrite"), "var(--sysinfo-out-color)"),
+    "disk:total": defaultDiskMeta(() => t("sysinfoView.disk")),
 };
 for (let i = 0; i < 32; i++) {
-    DefaultPlotMeta[`cpu:${i}`] = defaultCpuMeta(`Core ${i}`);
+    DefaultPlotMeta[`cpu:${i}`] = defaultCpuMeta(() => t("cpuCores.coreRow", { n: String(i) }));
 }

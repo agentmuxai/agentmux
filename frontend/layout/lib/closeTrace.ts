@@ -10,7 +10,7 @@
  */
 
 export const CLOSE_TRACE_MAX = 50;
-export const SLOW_CLOSE_MS = 500;
+const SLOW_CLOSE_MS = 500;
 
 /** `probes`: the busy-agent and leave-site asks. `prompt`: a person's answer. `exit`: the pane's own fade starts
  *  (a control's close, before the layout change). `reducer`: the pane leaves the layout. `gone`: the next frame, the pane's element out of the DOM. `closePane`: srv's answer. */
@@ -24,7 +24,7 @@ export interface CloseTrace {
     end(phase: "kept" | "failed"): void;
 }
 
-export interface CloseTraceRing {
+interface CloseTraceRing {
     start(label: string): CloseTrace;
     lines(): string[];
 }

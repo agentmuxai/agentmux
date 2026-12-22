@@ -15,6 +15,8 @@ import { GithubCloudSignIn } from "./GithubCloudSignIn";
 import { isBlockedError } from "./oauth-account-state";
 import type { OAuthConnectPanelProps, OAuthConnectState } from "./oauth-connect-state";
 import { ConnectRow } from "./OAuthClientSection";
+import { t } from "@/app/i18n/i18n";
+import { Rich } from "@/app/i18n/rich";
 
 /** A flow's error; an organization's block gets its own heading (spec §7). */
 export function FlowError(props: { error: string }): JSX.Element {
@@ -23,7 +25,7 @@ export function FlowError(props: { error: string }): JSX.Element {
     return (
         <div class="identity-form-error" role="alert">
             <Show when={isBlockedError(props.error)}>
-                <div class="oauth-error-title">Blocked by your organization</div>
+                <div class="oauth-error-title">{t("oauthConnect.blocked")}</div>
             </Show>
             {props.error}
         </div>
@@ -42,7 +44,7 @@ export function IdleRow(props: { c: OAuthConnectState; panel: OAuthConnectPanelP
                     <Show when={panel.onCancel}>
                         <div class="identity-key-actions">
                             <Button class="identity-btn identity-btn-secondary" onClick={() => panel.onCancel?.()}>
-                                Cancel
+                                {t("oauthConnect.cancel")}
                             </Button>
                         </div>
                     </Show>
@@ -67,7 +69,7 @@ function DeviceCode(props: { s: Accessor<OAuthFlowStatus> }): JSX.Element {
     const s = props.s;
     return (
         <div class="oauth-device">
-            <div class="oauth-device-label">Enter this code at the verification page:</div>
+            <div class="oauth-device-label">{t("oauthConnect.enterCode")}</div>
             <div class="oauth-device-code-row">
                 <code class="oauth-device-code">
                     {(s() as { userCode: string }).userCode}
@@ -76,7 +78,7 @@ function DeviceCode(props: { s: Accessor<OAuthFlowStatus> }): JSX.Element {
                     class="identity-btn identity-btn-secondary"
                     onClick={() => void writeText((s() as { userCode: string }).userCode)}
                 >
-                    Copy
+                    {t("oauthConnect.copy")}
                 </Button>
             </div>
             <Button
@@ -84,9 +86,9 @@ function DeviceCode(props: { s: Accessor<OAuthFlowStatus> }): JSX.Element {
                 class="identity-btn identity-btn-primary"
                 onClick={() => openLink((s() as { verificationUri: string }).verificationUri)}
             >
-                Open verification page ↗
+                {t("oauthConnect.openVerification")}
             </Button>
-            <div class="oauth-waiting">Waiting for you to authorize…</div>
+            <div class="oauth-waiting">{t("oauthConnect.waitingAuthorize")}</div>
         </div>
     );
 }
@@ -96,7 +98,7 @@ function BrowserWaiting(props: { s: Accessor<OAuthFlowStatus> }): JSX.Element {
     const s = props.s;
     return (
         <div class="oauth-waiting">
-            Waiting for browser authorization…
+            {t("oauthConnect.waitingBrowser")}
             <Show when={s().status === "url-available"}>
                 {" "}
                 <a
@@ -107,7 +109,7 @@ function BrowserWaiting(props: { s: Accessor<OAuthFlowStatus> }): JSX.Element {
                         openLink((s() as { authUrl: string }).authUrl);
                     }}
                 >
-                    Reopen browser ↗
+                    {t("oauthConnect.reopenBrowser")}
                 </a>
             </Show>
         </div>
@@ -122,18 +124,19 @@ function ConfirmUser(props: {
 }): JSX.Element {
     return (
         <div class="oauth-confirm-user" role="alert">
-            <div class="oauth-error-title">Connect a different GitHub account?</div>
+            <div class="oauth-error-title">{t("oauthConnect.differentAccount")}</div>
             <div>
-                This AgentMux account is connected to GitHub as <b>@{props.status.currentLogin}</b>, and you just
-                authorized <b>@{props.status.newLogin}</b>. Replacing it ends the repositories shared as @
-                {props.status.currentLogin}; you can install on the new account's repositories afterwards.
+                <Rich
+                    k="oauthConnect.differentAccountBody"
+                    params={{ current: props.status.currentLogin, new: props.status.newLogin }}
+                />
             </div>
             <div class="identity-key-actions">
                 <Button tone="accent" class="identity-btn identity-btn-primary" onClick={props.onReplace}>
-                    Replace with @{props.status.newLogin}
+                    {t("oauthConnect.replaceWith", { login: props.status.newLogin })}
                 </Button>
                 <Button class="identity-btn identity-btn-secondary" onClick={props.onKeep}>
-                    Keep @{props.status.currentLogin}
+                    {t("oauthConnect.keep", { login: props.status.currentLogin })}
                 </Button>
             </div>
         </div>
@@ -171,12 +174,12 @@ export function FlowStatusView(props: { s: Accessor<OAuthFlowStatus>; c: OAuthCo
                         when={s().status === "failed"}
                         fallback={
                             <Button class="identity-btn identity-btn-secondary" onClick={c.reset}>
-                                Cancel
+                                {t("oauthConnect.cancel")}
                             </Button>
                         }
                     >
                         <Button class="identity-btn identity-btn-secondary" onClick={c.reset}>
-                            Try again
+                            {t("oauthConnect.tryAgain")}
                         </Button>
                     </Show>
                 </div>

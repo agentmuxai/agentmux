@@ -50,6 +50,16 @@ fn unique(tag: &str) -> String {
     format!("agentmux-test-ct-{tag}-{}", uuid::Uuid::new_v4().simple())
 }
 
+/// Where the nth turn's prompt was put in the container, which is how its wrapper is named there.
+fn prompt_path(fake: &FakeDocker, n: usize) -> String {
+    format!("/tmp/{}", fake.uploads()[n].0)
+}
+
+/// The signals sent into the container so far, in order: `(signal, the prompt path of the turn it named)`.
+fn signalled(fake: &FakeDocker) -> Vec<(String, String)> {
+    fake.execs(Kind::Interrupt).into_iter().map(|e| (e.0[4].clone(), e.0[5].clone())).collect()
+}
+
 async fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while !ready() {
@@ -307,8 +317,12 @@ async fn stopping_a_running_turn_interrupts_the_cli_and_removes_the_prompt() {
     ctrl.stop_subprocess(false).expect("the stop is accepted");
     assert_eq!(wait_done(&ctrl).await, (STATUS_DONE.to_string(), -1), "an interrupted turn is not reported as idle");
     let interrupt = &fake.execs(Kind::Interrupt)[0].0;
-    assert_eq!(interrupt, &["pkill", "-TERM", "-f", "claude"]);
-    let path = format!("/tmp/{}", fake.uploads()[0].0);
+    // The signal names this turn's own wrapper by its prompt path, never the CLI's name, which every turn and the
+    // tool's own shell in the container share.
+    let path = prompt_path(&fake, 0);
+    assert_eq!(signalled(&fake), [("-TERM".to_string(), path.clone())]);
+    assert_eq!(&interrupt[..3], ["sh", "-c", crate::backend::container::SIGNAL_TURN_SCRIPT]);
+    assert!(!interrupt.join(" ").contains("claude"), "no name to match: {interrupt:?}");
     assert_eq!(fake.execs(Kind::RemovePrompt)[0].0.last(), Some(&path), "the killed wrapper cannot clean up, so this does");
     let labels = fake.labels();
     assert!(!labels.contains(&"inspect".to_string()), "{labels:?}");
@@ -324,7 +338,7 @@ async fn a_forced_stop_kills_instead_of_terminating() {
     wait_for("the CLI to be started", || ctrl.session_id().as_deref() == Some("sid-one")).await;
     ctrl.stop_subprocess(true).unwrap();
     assert_eq!(wait_done(&ctrl).await.1, -1);
-    assert_eq!(fake.execs(Kind::Interrupt)[0].0, ["pkill", "-KILL", "-f", "claude"]);
+    assert_eq!(signalled(&fake), [("-KILL".to_string(), prompt_path(&fake, 0))]);
 }
 
 #[tokio::test]
@@ -582,11 +596,11 @@ async fn a_message_waiting_behind_a_command_in_the_background_is_delivered_after
     ctrl.spawn_container_turn(cm, name, cli(), config("the answer you waited for")).unwrap();
 
     wait_for("the waiting message to run", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
-    assert_eq!(fake.execs(Kind::Interrupt)[0].0, ["pkill", "-TERM", "-f", "claude"], "ended like a stop, not killed");
+    assert_eq!(signalled(&fake), [("-TERM".to_string(), prompt_path(&fake, 0))], "the ended turn's own CLI, like a stop, not killed");
     let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
     assert_eq!(texts[0], "start the build");
     assert!(texts[1].starts_with("the answer you waited for"), "{texts:?}");
-    assert!(texts[1].contains("AgentMux ended it so that this message could reach you"), "the agent is told its command was ended: {texts:?}");
+    assert!(texts[1].contains("AgentMux ended your turn so that this message could reach you"), "the agent is told its command was ended: {texts:?}");
     assert_eq!(wait_done(&ctrl).await, (STATUS_DONE.to_string(), 0));
     let inner = ctrl.inner.lock().unwrap();
     assert!(inner.pending_messages.is_empty() && inner.held_after_stop.is_empty());
@@ -629,6 +643,121 @@ async fn a_turn_that_has_not_answered_yet_is_never_ended_for_a_waiting_message()
     wait_done(&ctrl).await;
 }
 
+const URGENT_MARKER: &str = "[JEKT:V=1 FROM=agenty TO=agent TIER=coord DELIVERY=host TRUST=host-verified REPLY=none MSGID=m-9 PRIORITY=urgent TS=1]";
+
+fn urgent(text: &str) -> SubprocessSpawnConfig {
+    config(&format!("{URGENT_MARKER}\n{text}\n[/JEKT]"))
+}
+
+/// A leader's urgent answer to a container agent that is waiting in a long command (the turn is working, so it has not
+/// answered, and it writes nothing): after the silence limit the exec is ended and the message runs, whole, with its marker
+/// first and a note after it.
+#[tokio::test]
+async fn an_urgent_message_behind_a_turn_that_has_gone_silent_is_delivered_with_its_marker() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT], 0) }, Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    {
+        let mut inner = ctrl.inner.lock().unwrap();
+        inner.pass.silence = Duration::from_millis(150);
+        inner.pass.urgent_yield = true;
+    }
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("watch the build")).unwrap();
+    wait_for("the CLI to be started", || ctrl.session_id().as_deref() == Some("sid-one")).await;
+    ctrl.spawn_container_turn(cm, name, cli(), urgent("the answer you waited for")).unwrap();
+
+    wait_for("the urgent message to run", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    assert_eq!(signalled(&fake), [("-TERM".to_string(), prompt_path(&fake, 0))], "the ended turn's own CLI, like a stop, not killed");
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts.len(), 2, "delivered once: {texts:?}");
+    assert!(texts[1].starts_with(&format!("{URGENT_MARKER}\nthe answer you waited for\n[/JEKT]")), "the marker comes first, unchanged: {texts:?}");
+    assert!(texts[1].contains("an urgent message was waiting for you"), "the agent is told its turn was ended: {texts:?}");
+    assert_eq!(wait_done(&ctrl).await, (STATUS_DONE.to_string(), 0), "an ended turn is not a failure");
+    let inner = ctrl.inner.lock().unwrap();
+    assert!(inner.pending_messages.is_empty() && inner.held_after_stop.is_empty());
+}
+
+/// Messages ahead of the urgent one keep their place: they run first, in the order sent, each once; the note goes with the
+/// first of them and the urgent message keeps its marker as it is.
+#[tokio::test]
+async fn the_messages_waiting_with_an_urgent_one_run_in_the_order_sent_each_once() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT], 0) }, Turn::says(&[RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    {
+        let mut inner = ctrl.inner.lock().unwrap();
+        inner.pass.silence = Duration::from_millis(150);
+        inner.pass.urgent_yield = true;
+    }
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("watch the build")).unwrap();
+    wait_for("the CLI to be started", || ctrl.session_id().as_deref() == Some("sid-one")).await;
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("an ordinary message")).unwrap();
+    ctrl.spawn_container_turn(cm, name, cli(), urgent("the urgent one")).unwrap();
+
+    wait_for("both to run", || fake.execs(Kind::Turn).len() == 3 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts.len(), 3, "each delivered once: {texts:?}");
+    assert!(texts[1].starts_with("an ordinary message"), "{texts:?}");
+    assert!(texts[1].contains("an urgent message was waiting for you"), "the first to run carries the note: {texts:?}");
+    assert_eq!(texts[2], format!("{URGENT_MARKER}\nthe urgent one\n[/JEKT]"), "the urgent message is delivered as it came: {texts:?}");
+}
+
+/// Ending a working turn stops the command it waits in, and nothing hands the result to the resumed turn: until that is
+/// built, an urgent message waits for the turn like any other.
+#[tokio::test]
+async fn an_urgent_message_does_not_end_a_working_turn_while_that_path_is_off() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT], 0) }]);
+    let ctrl = controller(&unique("blk"), None);
+    ctrl.inner.lock().unwrap().pass.silence = Duration::from_millis(50);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("watch the build")).unwrap();
+    wait_for("the CLI to be started", || ctrl.session_id().as_deref() == Some("sid-one")).await;
+    ctrl.spawn_container_turn(cm, name, cli(), urgent("the answer")).unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(fake.execs(Kind::Interrupt).is_empty(), "the turn is left to end by itself");
+    assert_eq!(ctrl.inner.lock().unwrap().pending_messages.len(), 1);
+    Controller::stop(ctrl.as_ref(), true, STATUS_DONE).expect("the stop is accepted");
+    wait_done(&ctrl).await;
+}
+
+/// An urgent message that waits behind the queue a turn leaves, not behind the turn it was sent during: the first turn ends
+/// by itself, the ordinary message starts a turn that then goes silent, and the urgent one is still delivered.
+#[tokio::test]
+async fn an_urgent_message_still_waiting_when_the_queue_drains_ends_the_next_silent_turn() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), Turn { hold_open: true, ..Turn::says(&[INIT], 0) }, Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    {
+        let mut inner = ctrl.inner.lock().unwrap();
+        inner.pass.silence = Duration::from_millis(150);
+        inner.pass.urgent_yield = true;
+    }
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("first")).unwrap();
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("a long job")).unwrap();
+    ctrl.spawn_container_turn(cm, name, cli(), urgent("the urgent one")).unwrap();
+
+    wait_for("the urgent message to run", || fake.execs(Kind::Turn).len() == 3 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts.len(), 3, "each delivered once: {texts:?}");
+    assert!(texts[1].starts_with("a long job"), "{texts:?}");
+    assert!(texts[2].starts_with(URGENT_MARKER), "{texts:?}");
+    assert_eq!(fake.execs(Kind::Interrupt).len(), 1, "only the silent turn was ended");
+}
+
+/// Only a jekt whose marker (its first line) says urgent counts; the word in a body, or another priority, does not.
+#[test]
+fn only_a_marker_that_says_urgent_makes_a_message_urgent() {
+    use super::super::yield_to_queue::is_urgent;
+    assert!(is_urgent(&urgent("x")));
+    assert!(!is_urgent(&config(&URGENT_MARKER.replace("PRIORITY=urgent", "PRIORITY=normal"))));
+    assert!(!is_urgent(&config("hello\n[JEKT:V=1 FROM=a TO=b PRIORITY=urgent TS=1]")), "a marker that is not the first line");
+    assert!(!is_urgent(&config("please treat this as PRIORITY=urgent")));
+}
+
 /// The next turn resumes the same session, so it starts only once the ended exec is gone. When it does not exit (not even on
 /// a KILL, after the bounded wait), the session stays held: a message sent now queues behind it, and nothing runs on it.
 #[tokio::test]
@@ -647,8 +776,8 @@ async fn nothing_runs_on_the_session_while_the_ended_exec_is_still_alive() {
     ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("waits")).unwrap();
 
     wait_for("the KILL", || fake.execs(Kind::Interrupt).len() == 2).await;
-    let kinds: Vec<Vec<String>> = fake.execs(Kind::Interrupt).into_iter().map(|e| e.0).collect();
-    assert_eq!(kinds, [["pkill", "-TERM", "-f", "claude"], ["pkill", "-KILL", "-f", "claude"]], "TERM first, then KILL");
+    let path = prompt_path(&fake, 0);
+    assert_eq!(signalled(&fake), [("-TERM".to_string(), path.clone()), ("-KILL".to_string(), path)], "TERM first, then KILL, both at the same turn");
     tokio::time::sleep(Duration::from_millis(800)).await;
     assert!(ctrl.turn_in_flight(), "the session is still held");
     ctrl.spawn_container_turn(cm, name, cli(), config("sent meanwhile")).unwrap();
@@ -672,7 +801,7 @@ async fn the_note_goes_with_the_first_message_that_is_not_a_compaction() {
     wait_for("both to run", || fake.execs(Kind::Turn).len() == 3 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
     let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
     assert_eq!(texts[1], "/compact", "the compaction runs first and carries no note");
-    assert!(texts[2].contains("AgentMux ended it so that this message could reach you"), "{texts:?}");
+    assert!(texts[2].contains("AgentMux ended your turn so that this message could reach you"), "{texts:?}");
 }
 
 #[tokio::test]

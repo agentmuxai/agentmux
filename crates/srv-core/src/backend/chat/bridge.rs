@@ -297,6 +297,7 @@ mod tests {
             attachments: vec![],
             mentions: mentions.iter().map(|s| s.to_string()).collect(),
             via: None,
+            collapsed: false,
         }
     }
     fn woken(sender: &Sender, c: &ChatConversation, m: &ChatMessage) -> Vec<(String, bool)> {

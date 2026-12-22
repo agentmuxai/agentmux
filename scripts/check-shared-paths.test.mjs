@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { check, usesShared } from "./check-shared-paths.mjs";
+import { check, hostCoordination, onHostList, usesShared } from "./check-shared-paths.mjs";
 
 const entry = (over = {}) => ({
   name: "shared stores",
+  scope: "state",
   paths: ["store.db"],
   why: "follows the person",
   gate: "user_version",
@@ -64,5 +65,38 @@ describe("usesShared", () => {
 
   it("still sees code that follows an inline test module", () => {
     expect(usesShared(testMod + "fn f(p: &P) { p.shared_dir.join(x); }\n")).toBe(true);
+  });
+
+  it("reads the machine-wide folders from the Rust list", () => {
+    const rust = 'pub const HOST_COORDINATION: &[&str] = &[\n    "instances",\n    "agents/reactive",\n];';
+    expect(hostCoordination(rust)).toEqual(["instances", "agents/reactive"]);
+  });
+
+  it("accepts a host entry whose paths are on the list or inside it, and `shared/` itself", () => {
+    const host = ["locks", "agents/reactive"];
+    expect(onHostList("locks/", host)).toBe(true);
+    expect(onHostList("agents/reactive/", host)).toBe(true);
+    expect(onHostList("locks/build/x", host)).toBe(true);
+    expect(onHostList("shared/", host)).toBe(true);
+  });
+
+  it("refuses a host entry for a folder of user state", () => {
+    const e = entry({ scope: "host", paths: ["identities/"] });
+    const { errors } = check({ entries: [e] }, ["crates/srv/src/registry/paths.rs"], ["locks"]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("identities/");
+    expect(errors[0]).toContain("HOST_COORDINATION");
+  });
+
+  it("does not hold a state entry to the machine-wide list", () => {
+    const { errors } = check({ entries: [entry({ paths: ["identities/"] })] }, ["crates/srv/src/registry/paths.rs"], ["locks"]);
+    expect(errors).toEqual([]);
+  });
+
+  it("fails for an entry with no scope or an unknown one", () => {
+    const none = check({ entries: [entry({ scope: undefined })] }, ["crates/srv/src/registry/paths.rs"]);
+    expect(none.errors.some((e) => e.includes("no scope"))).toBe(true);
+    const odd = check({ entries: [entry({ scope: "everywhere" })] }, ["crates/srv/src/registry/paths.rs"]);
+    expect(odd.errors.some((e) => e.includes("everywhere"))).toBe(true);
   });
 });

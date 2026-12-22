@@ -49,7 +49,7 @@ fn global_twin(config_dir: &str) -> Option<PathBuf> {
         Path::new(config_dir).components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
     let at = parts.iter().rposition(|p| p == "identities")?;
     let rest = parts.get(at + 1..).filter(|r| !r.is_empty())?;
-    let mut twin = crate::registry::resolve_global_shared_root()?.join("identities");
+    let mut twin = crate::registry::resolve_state_root()?.join("identities");
     for p in rest {
         twin.push(p);
     }

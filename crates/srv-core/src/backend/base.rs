@@ -18,7 +18,6 @@ pub const MUX_CONFIG_HOME_ENV: &str = "AGENTMUX_CONFIG_HOME";
 pub const MUX_DATA_HOME_ENV: &str = "AGENTMUX_DATA_HOME";
 pub const MUX_APP_PATH_ENV: &str = "AGENTMUX_APP_PATH";
 pub const MUX_DEV_ENV: &str = "AGENTMUX_DEV";
-pub const MUX_DEV_VITE_ENV: &str = "AGENTMUX_DEV_VITE";
 pub const MUX_JWT_TOKEN_ENV: &str = "AGENTMUX_JWT";
 pub const MUX_SWAP_TOKEN_ENV: &str = "AGENTMUX_SWAPTOKEN";
 
@@ -26,11 +25,8 @@ pub const MUX_SWAP_TOKEN_ENV: &str = "AGENTMUX_SWAPTOKEN";
 
 pub const MUX_LOCK_FILE: &str = "wave.lock";
 pub const DOMAIN_SOCKET_BASE_NAME: &str = "wave.sock";
-pub const REMOTE_DOMAIN_SOCKET_BASE_NAME: &str = "wave-remote.sock";
 pub const MUX_DB_DIR: &str = "db";
 pub const CONFIG_DIR: &str = "config";
-pub const REMOTE_MUX_HOME_DIR_NAME: &str = ".agentmux";
-pub const REMOTE_FULL_DOMAIN_SOCKET_PATH: &str = "~/.agentmux/wave-remote.sock";
 
 // ---- Version info (set at startup) ----
 
@@ -50,11 +46,6 @@ pub fn set_build_time(time: &str) {
 /// Get the application version.
 pub fn get_version() -> &'static str {
     MUX_VERSION.get().map_or("0.0.0", |v| v.as_str())
-}
-
-/// Get the build time.
-pub fn get_build_time() -> &'static str {
-    BUILD_TIME.get().map_or("0", |v| v.as_str())
 }
 
 // ---- Directory paths ----
@@ -93,49 +84,6 @@ pub fn get_mux_data_dir() -> PathBuf {
     }
 }
 
-/// Migrate data from `~/.waveterm` to `~/.agentmux` if needed.
-/// Called once at startup. No-op if `~/.agentmux` already exists.
-pub fn migrate_legacy_data_dir() {
-    let new_dir = get_mux_data_dir();
-    if new_dir.exists() {
-        return; // already migrated or freshly created
-    }
-    let old_dir = get_home_dir().join(".waveterm");
-    if !old_dir.exists() {
-        return; // nothing to migrate
-    }
-    tracing::info!(
-        "Migrating data directory from {} to {}",
-        old_dir.display(),
-        new_dir.display()
-    );
-    if let Err(e) = copy_dir_all(&old_dir, &new_dir) {
-        tracing::warn!("Data migration failed (continuing with empty dir): {}", e);
-    } else {
-        tracing::info!("Migration complete");
-    }
-}
-
-/// Recursively copy a directory tree.
-fn copy_dir_all(src: &Path, dst: &Path) -> Result<(), String> {
-    fs::create_dir_all(dst)
-        .map_err(|e| format!("cannot create {}: {}", dst.display(), e))?;
-    for entry in fs::read_dir(src)
-        .map_err(|e| format!("cannot read {}: {}", src.display(), e))?
-    {
-        let entry = entry.map_err(|e| format!("read_dir entry error: {}", e))?;
-        let src_path = entry.path();
-        let dst_path = dst.join(entry.file_name());
-        if src_path.is_dir() {
-            copy_dir_all(&src_path, &dst_path)?;
-        } else {
-            fs::copy(&src_path, &dst_path)
-                .map_err(|e| format!("copy {} → {}: {}", src_path.display(), dst_path.display(), e))?;
-        }
-    }
-    Ok(())
-}
-
 /// Get the AgentMux config directory.
 /// Uses `AGENTMUX_CONFIG_HOME` env var, or defaults to `~/.agentmux/config`.
 pub fn get_mux_config_dir() -> PathBuf {
@@ -155,16 +103,6 @@ pub fn get_mux_db_dir() -> PathBuf {
 /// Get the AgentMux app path from env.
 pub fn get_mux_app_path() -> Option<PathBuf> {
     env::var(MUX_APP_PATH_ENV).ok().map(PathBuf::from)
-}
-
-/// Get the AgentMux app bin path.
-pub fn get_mux_app_bin_path() -> Option<PathBuf> {
-    get_mux_app_path().map(|p| p.join("bin"))
-}
-
-/// Get the domain socket path.
-pub fn get_domain_socket_name() -> PathBuf {
-    get_mux_data_dir().join(DOMAIN_SOCKET_BASE_NAME)
 }
 
 /// Get the AgentMux lock file path.
@@ -190,16 +128,6 @@ pub fn ensure_mux_data_dir() -> Result<(), String> {
 /// Ensure the AgentMux DB directory exists.
 pub fn ensure_mux_db_dir() -> Result<(), String> {
     ensure_dir(&get_mux_db_dir())
-}
-
-/// Ensure the AgentMux config directory exists.
-pub fn ensure_mux_config_dir() -> Result<(), String> {
-    ensure_dir(&get_mux_config_dir())
-}
-
-/// Ensure the AgentMux presets directory exists.
-pub fn ensure_mux_presets_dir() -> Result<(), String> {
-    ensure_dir(&get_mux_config_dir().join("presets"))
 }
 
 // ---- Lock file ----
@@ -337,18 +265,27 @@ pub fn acquire_data_dir_lock(data_dir: &Path) -> Result<(), DataDirLockError> {
         let _ = lock.file.seek(std::io::SeekFrom::Start(0));
         let _ = write!(lock.file, "{}", std::process::id());
     }
+    note_server_kind(data_dir);
     held.push((data_dir.to_path_buf(), lock));
     Ok(())
 }
 
-// ---- Environment helpers ----
-
-/// Check if AgentMux is in dev mode.
-pub fn is_dev_mode() -> bool {
-    env::var(MUX_DEV_ENV)
-        .map(|v| !v.is_empty())
-        .unwrap_or(false)
+/// Says beside `srv.lock` whether this server has no launcher (headless or web), or takes a note a former one left away. The
+/// launcher reads it when the lock is held (`stale_srv`), because a server that refuses other programs its memory also
+/// refuses its environment, where an environment-only headless start is written. Best effort, like the pid in the lock.
+fn note_server_kind(data_dir: &Path) {
+    let path = data_dir.join(agentmux_common::server_kind::KIND_FILE);
+    match agentmux_common::server_kind::kind_record(std::process::id(), agentmux_common::server_kind::server_kind()) {
+        Some(record) => {
+            let _ = std::fs::write(&path, record);
+        }
+        None => {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
+
+// ---- Environment helpers ----
 
 /// A `~/.agentmux[/…]` path re-rooted under `AGENTMUX_HOME_OVERRIDE`, when
 /// that is set; `None` for any other path or when it is not set.
@@ -579,42 +516,6 @@ pub fn safe_join_within_base(base: &Path, relative: &str) -> Result<PathBuf, Str
     Ok(base.join(cleaned))
 }
 
-/// Replace the home directory prefix with `~`.
-pub fn replace_home_dir(path: &str) -> String {
-    let home = get_home_dir();
-    let home_str = home.to_string_lossy();
-    if path.starts_with(home_str.as_ref()) {
-        format!("~{}", &path[home_str.len()..])
-    } else {
-        path.to_string()
-    }
-}
-
-// ---- Platform detection ----
-
-/// Get the client architecture string ("os/arch").
-pub fn client_arch() -> String {
-    format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH)
-}
-
-/// Get a system summary string.
-pub fn get_system_summary() -> String {
-    format!(
-        "{} {} ({})",
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        whoami::distro()
-    )
-}
-
-/// Determine the system language.
-pub fn determine_lang() -> String {
-    env::var("LANG")
-        .or_else(|_| env::var("LC_ALL"))
-        .or_else(|_| env::var("LANGUAGE"))
-        .unwrap_or_else(|_| "en_US".to_string())
-}
-
 // ---- Tests ----
 
 #[cfg(test)]
@@ -704,12 +605,6 @@ mod tests {
     fn test_mux_config_dir() {
         let config_dir = get_mux_config_dir();
         assert!(config_dir.to_string_lossy().contains("config") || config_dir.to_string_lossy().contains("AGENTMUX"));
-    }
-
-    #[test]
-    fn test_domain_socket_name() {
-        let sock = get_domain_socket_name();
-        assert!(sock.to_string_lossy().ends_with("wave.sock"));
     }
 
     #[test]
@@ -940,45 +835,6 @@ mod tests {
         // On error, returns original
         let path = expand_home_dir_safe("~otheruser/test");
         assert_eq!(path, PathBuf::from("~otheruser/test"));
-    }
-
-    #[test]
-    fn test_replace_home_dir() {
-        let home = get_home_dir();
-        let path = format!("{}/documents/file.txt", home.display());
-        let replaced = replace_home_dir(&path);
-        assert!(replaced.starts_with('~'));
-        assert!(replaced.contains("documents/file.txt"));
-    }
-
-    #[test]
-    fn test_replace_home_dir_no_match() {
-        let result = replace_home_dir("/etc/hosts");
-        assert_eq!(result, "/etc/hosts");
-    }
-
-    #[test]
-    fn test_client_arch() {
-        let arch = client_arch();
-        assert!(arch.contains('/'));
-    }
-
-    #[test]
-    fn test_system_summary() {
-        let summary = get_system_summary();
-        assert!(!summary.is_empty());
-    }
-
-    #[test]
-    fn test_determine_lang() {
-        let lang = determine_lang();
-        assert!(!lang.is_empty());
-    }
-
-    #[test]
-    fn test_is_dev_mode() {
-        // Default should be false in test environment (unless set)
-        let _ = is_dev_mode(); // Just verify it doesn't panic
     }
 
     #[test]

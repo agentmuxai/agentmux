@@ -1,7 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! An agent on a removed harness, offered a way on: a copy of it on a harness AgentMux offers.
+//! An agent on a removed harness, or one another harness has replaced (Gemini CLI, replaced by Antigravity CLI), offered a way on:
+//! a copy of it on a harness AgentMux offers.
 //!
 //! The agent keeps its provider for good (`check_provider_unchanged`) and its history is read with the format that
 //! provider wrote, so the move is a copy: the new agent has the old one's content, skills and settings on the chosen
@@ -10,7 +11,7 @@
 use crate::backend::storage::store::Store;
 use crate::backend::storage::AgentDefinition;
 
-/// A copy of `source_id`, an agent on a removed harness, on `provider`, a harness AgentMux offers. Named `Name (provider)`.
+/// A copy of `source_id`, an agent on a removed or replaced harness, on `provider`, a harness AgentMux offers. Named `Name (provider)`.
 /// What belongs to the removed harness (its flags, its vendor URL) is not carried. The caller publishes `AgentsChanged`.
 pub(crate) fn switch_removed_harness(
     mstore: &Store,
@@ -26,8 +27,8 @@ pub(crate) fn switch_removed_harness(
         .find(|a| a.id == source_id)
         .ok_or_else(|| format!("forkagentdefinition: source not found: {source_id}"))?;
     let from = id_store.resolve_effective_provider_id(&source);
-    if crate::backend::providers::retired_reason(&from).is_none() {
-        return Err(format!("forkagentdefinition: {} is not on a removed harness, so it keeps its own", source.name));
+    if crate::backend::providers::retired_reason(&from).is_none() && crate::backend::providers::superseded_by(&from).is_none() {
+        return Err(format!("forkagentdefinition: {} is not on a removed or replaced harness, so it keeps its own", source.name));
     }
     let to = crate::backend::providers::get_provider(provider)
         .ok_or_else(|| format!("forkagentdefinition: {provider} is not a harness AgentMux offers"))?;
@@ -72,11 +73,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_agent_on_a_replaced_harness_can_move_to_its_replacement_and_keeps_working_where_it_is() {
+        let state = test_state();
+        user_agent(&state, "old-gemini", "Vexa", "gemini");
+        let copy = switch(&state, "old-gemini", "agy").unwrap();
+        assert_eq!((copy.provider.as_str(), copy.name.as_str()), ("agy", "Vexa (agy)"));
+        let old = state.mstore.agent_def_list().unwrap().into_iter().find(|a| a.id == "old-gemini").unwrap();
+        assert_eq!(old.provider, "gemini", "the agent on the replaced harness is untouched, with its history");
+    }
+
+    #[tokio::test]
     async fn only_an_agent_on_a_removed_harness_can_move_and_only_to_an_offered_one() {
         let state = test_state();
         user_agent(&state, "live", "Live", "claude");
         user_agent(&state, "old-aider", "Old", "aider");
-        assert!(switch(&state, "live", "gemini").unwrap_err().contains("not on a removed harness"));
+        assert!(switch(&state, "live", "gemini").unwrap_err().contains("not on a removed or replaced harness"));
         assert!(switch(&state, "old-aider", "goose").unwrap_err().contains("not a harness AgentMux offers"));
         assert!(switch(&state, "old-aider", "nonsense").is_err());
         assert!(switch(&state, "missing", "claude").unwrap_err().contains("source not found"));

@@ -498,7 +498,7 @@ export const SkillManager = (): JSX.Element => {
     return (
         <PrimitiveListDetail
             showDetail={inDetail(m)}
-            backLabel="Skills"
+            backLabel={t("deeplinks.places.memory.skills")}
             onBack={() => goBack(m)}
             list={listView}
             detail={detailView}

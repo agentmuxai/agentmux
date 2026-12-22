@@ -27,6 +27,9 @@ import {
 const SAVE_FAILED_NOTICE =
     "Your login succeeded, but AgentMux couldn't save the account record. Try again in a moment.";
 
+const TERMINAL_CLOSED_NOTICE =
+    "The Sign in pane was closed before a login was detected. Click “Login Again” to start over.";
+
 /** The notice each failed pane login leaves, and whether a cancel hides it
  *  (the user left the flow; there is nothing wrong to report). */
 interface FailureView {
@@ -54,18 +57,19 @@ function failureView(via: LoginVia, failure: LoginFailure): FailureView {
         case "unavailable":
             return via === "relogin"
                 ? view(
-                      "Couldn't start a browser login or open a terminal window. " +
+                      "Couldn't start a browser login or open the Sign in pane. " +
                           "The provider's CLI may also not be installed correctly (see the host log). " +
                           "Sign in to this provider from Connectors → Accounts, then try again.",
                       false,
                   )
-                : view("Couldn't open a terminal window for login on this platform.", false);
+                : view("Couldn't open the Sign in pane for login.", false);
         case "not-detected":
             if (via === "terminal") {
                 // A terminal login has no link stages.
+                if (failure.stage === "terminal-closed") return view(TERMINAL_CLOSED_NOTICE, true);
                 return failure.stage === "terminal"
                     ? view(
-                          "No login detected after 5 minutes. Complete the login in the terminal, then click “Login Again”.",
+                          "No login detected after 5 minutes. Complete the login in the terminal, then click the login button again.",
                           true,
                       )
                     : view(null, true);
@@ -81,16 +85,18 @@ function failureView(via: LoginVia, failure: LoginFailure): FailureView {
                     // The login child is already reaped: drop its URL box too.
                     return view(
                         "The login link timed out before you finished authorizing. " +
-                            "Click “Login Again” to get a new link, or try “Login via terminal”.",
+                            "Click “Login Again” to get a new link, or try “Sign in with terminal”.",
                         true,
                         true,
                     );
                 case "terminal":
                     return view(
-                        "Opened a terminal window for login, but no login was detected within 5 minutes. " +
-                            "Complete the login in that terminal, then click “Login Again”.",
+                        "Opened a terminal for login, but no login was detected within 5 minutes. " +
+                            "Complete the login in that terminal, then click the login button again.",
                         true,
                     );
+                case "terminal-closed":
+                    return view(TERMINAL_CLOSED_NOTICE, true);
             }
     }
 }
@@ -113,8 +119,10 @@ function loginPhaseFor(
                 : { kind: "opening-login-terminal" };
         case "fallback":
             return { kind: "opening-login-terminal" };
+        case "awaiting-key":
+            return { kind: "first-login" };
         case "awaiting-completion":
-            return { kind: "waiting-for-login-completion", deadlineMs: step.deadlineMs };
+            return { kind: "waiting-for-login-completion", deadlineMs: step.deadlineMs, hint: step.hint };
     }
 }
 
@@ -306,9 +314,9 @@ function onRecoveryEnded(state: LaunchPhaseState): ReducerResult {
 }
 
 function onCancelRequested(state: LaunchPhaseState): ReducerResult {
-    // The phase clears at once; the flow notices the flag on its own
-    // next poll tick.
-    return { state: { ...state, cancelled: true, phase: null }, events: [{ type: "login-cancelled" }] };
+    // The phase and the sign-in link clear at once (a link left up with no phase shows the panel's "Starting" frame
+    // until the flow ends); the flow notices the flag on its own next poll tick.
+    return { state: { ...state, cancelled: true, phase: null, authUrl: null }, events: [{ type: "login-cancelled" }] };
 }
 
 function onCancelReset(state: LaunchPhaseState): ReducerResult {

@@ -136,6 +136,7 @@ pub fn state_of(av: &Availability) -> (AgentRuntimeState, Option<String>, Option
         Availability::SignedOut { .. } => {
             (AgentRuntimeState::SignedOut, Some(WaitReason::NeedsLogin.as_str().to_string()), None)
         }
+        Availability::Refused { .. } => (AgentRuntimeState::Limited, Some(WaitReason::UsageLimit.as_str().to_string()), None),
     }
 }
 
@@ -206,6 +207,16 @@ pub(crate) fn list(state: &AppState, now_ms: u64) -> Vec<AgentRuntime> {
     let panes = pane_blocks_by_agent(mstore);
     let net = crate::connectivity::status();
     let waiting_for: std::collections::HashSet<String> = mstore.jekt_held_targets().unwrap_or_default().into_iter().collect();
+    // How many messages AgentMux holds for each agent (jekt held and unread), for the pane's one
+    // "agent can't run" panel. Counts only: `jekt_held_summary` reads no body and no sender.
+    let held_for_you: HashMap<String, u32> = mstore
+        .jekt_held_summary()
+        .unwrap_or_default()
+        .into_iter()
+        .fold(HashMap::new(), |mut counts, held| {
+            *counts.entry(held.target_uid).or_insert(0) += u32::try_from(held.count.max(0)).unwrap_or(u32::MAX);
+            counts
+        });
     let requests_open = super::browser_waiting::any_open();
     let facts = super::live_facts::Ctx::new(state, now_ms, &super::live_facts::Select::default(), false);
     defs.into_iter()
@@ -241,6 +252,7 @@ pub(crate) fn list(state: &AppState, now_ms: u64) -> Vec<AgentRuntime> {
             );
             AgentRuntime {
                 runtime,
+                held_for_you: held_for_you.get(&d.id).copied().filter(|n| *n > 0),
                 model_id: model.id,
                 model_label: model.label,
                 model_source: serde_json::to_value(model.source).ok().and_then(|v| v.as_str().map(str::to_string)),
@@ -492,6 +504,7 @@ mod tests {
             color: None,
             blocked: None,
             runtime: RuntimeKind::Host,
+            held_for_you: None,
             model_id: None,
             model_label: None,
             model_source: None,

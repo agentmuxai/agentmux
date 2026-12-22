@@ -50,7 +50,7 @@ function stopTimers(): void {
 }
 
 /** The press or drag is over: settle the verdict and stop the heartbeat. */
-export function stopDragStallWatch(): void {
+function stopDragStallWatch(): void {
     if (tickTimer !== undefined) noteAge();
     stopTimers();
 }

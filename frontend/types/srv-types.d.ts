@@ -9,55 +9,6 @@
 
 declare global {
 
-    // wshrpc.AIAttachedFile
-    type AIAttachedFile = {
-        name: string;
-        type: string;
-        size: number;
-        data64: string;
-    };
-
-    // wshrpc.ActivityDisplayType
-    type ActivityDisplayType = {
-        width: number;
-        height: number;
-        dpr: number;
-        internal?: boolean;
-    };
-
-    // wshrpc.ActivityUpdate
-    type ActivityUpdate = {
-        fgminutes?: number;
-        activeminutes?: number;
-        openminutes?: number;
-        waveaifgminutes?: number;
-        waveaiactiveminutes?: number;
-        numtabs?: number;
-        newtab?: number;
-        numblocks?: number;
-        numwindows?: number;
-        numws?: number;
-        numwsnamed?: number;
-        numsshconn?: number;
-        numwslconn?: number;
-        nummagnify?: number;
-        numpanics?: number;
-        numaireqs?: number;
-        startup?: number;
-        shutdown?: number;
-        settabtheme?: number;
-        buildtime?: string;
-        displays?: ActivityDisplayType[];
-        renderers?: {[key: string]: number};
-        blocks?: {[key: string]: number};
-        conn?: {[key: string]: number};
-    };
-
-    // wshrpc.AiMessageData
-    type AiMessageData = {
-        message?: string;
-    };
-
     // waveobj.Block
     type Block = MuxObj & {
         parentoref?: string;
@@ -79,21 +30,6 @@ declare global {
         inputdata64: string;
     };
 
-    // wshrpc.BlocksListEntry
-    type BlocksListEntry = {
-        windowid: string;
-        workspaceid: string;
-        tabid: string;
-        blockid: string;
-        meta: MetaType;
-    };
-
-    // wshrpc.BlocksListRequest
-    type BlocksListRequest = {
-        windowid?: string;
-        workspaceid?: string;
-    };
-
     // waveobj.Client
     type Client = MuxObj & {
         windowids: string[];
@@ -106,13 +42,6 @@ declare global {
     type CloseTabRtnType = {
         closewindow?: boolean;
         newactivetabid?: string;
-    };
-
-    // wshrpc.CommandAppendIJsonData
-    type CommandAppendIJsonData = {
-        zoneid: string;
-        filename: string;
-        data: {[key: string]: any};
     };
 
     // wshrpc.CommandAuthenticateRtnData
@@ -184,16 +113,6 @@ declare global {
         error: string | null;
     };
 
-    type AgentInstanceStatus = "running" | "paused" | "stopped" | "crashed" | "detached";
-
-    type GitHubContext = {
-        repo: string; // "owner/repo"
-        pr_number?: number;
-        branch?: string;
-        issue_number?: number;
-        workflow_run_id?: number;
-    };
-
     // ────────────────────────────────────────────────────────────────
     // Unified agent types (Drone Phase 1.5). Shared between the agent
     // pane and the drone Agent block. Mirror of
@@ -230,19 +149,6 @@ declare global {
     };
 
 
-    // wshrpc.CommandDeleteFileData
-    type CommandDeleteFileData = {
-        path: string;
-        recursive: boolean;
-    };
-
-    // wshrpc.CommandFileCopyData
-    type CommandFileCopyData = {
-        srcuri: string;
-        desturi: string;
-        opts?: FileCopyOpts;
-    };
-
     // wshrpc.CommandGetMetaData
     type CommandGetMetaData = {
         oref: ORef;
@@ -252,29 +158,6 @@ declare global {
     type CommandMessageData = {
         oref: ORef;
         message: string;
-    };
-
-    // wshrpc.CommandRemoteListEntriesData
-    type CommandRemoteListEntriesData = {
-        path: string;
-        opts?: FileListOpts;
-    };
-
-    // wshrpc.CommandRemoteListEntriesRtnData
-    type CommandRemoteListEntriesRtnData = {
-        fileinfo?: FileInfo[];
-    };
-
-    // wshrpc.CommandRemoteStreamFileData
-    type CommandRemoteStreamFileData = {
-        path: string;
-        byterange?: string;
-    };
-
-    // wshrpc.CommandRemoteStreamTarData
-    type CommandRemoteStreamTarData = {
-        path: string;
-        opts?: FileCopyOpts;
     };
 
     // wshrpc.CommandSetMetaData
@@ -319,15 +202,6 @@ declare global {
         waitms: number;
     };
 
-    // wshrpc.CommandWebSelectorData
-    type CommandWebSelectorData = {
-        workspaceid: string;
-        blockid: string;
-        tabid: string;
-        selector: string;
-        opts?: WebSelectorOpts;
-    };
-
     // wconfig.UnrecognizedSetting
     type UnrecognizedSetting = {
         key: string;
@@ -341,12 +215,6 @@ declare global {
         err: string;
         line?: number;
         column?: number;
-    };
-
-    // wshrpc.ConnConfigRequest
-    type ConnConfigRequest = {
-        host: string;
-        metamaptype: MetaType;
     };
 
     // wshrpc.ConnExtData
@@ -404,45 +272,10 @@ declare global {
         logblockid?: string;
     };
 
-    // wshrpc.CpuDataRequest
-    type CpuDataRequest = {
-        id: string;
-        count: number;
-    };
-
-    // vdom.DomRect
-    type DomRect = {
-        top: number;
-        left: number;
-        right: number;
-        bottom: number;
-        width: number;
-        height: number;
-    };
-
-    // wshrpc.FetchSuggestionsData
-    type FetchSuggestionsData = {
-        suggestiontype: string;
-        query: string;
-        widgetid: string;
-        reqnum: number;
-        "file:cwd"?: string;
-        "file:dironly"?: boolean;
-        "file:connection"?: string;
-    };
-
     // wshrpc.FetchSuggestionsResponse
     type FetchSuggestionsResponse = {
         reqnum: number;
         suggestions: SuggestionType[];
-    };
-
-    // wshrpc.FileCopyOpts
-    type FileCopyOpts = {
-        overwrite?: boolean;
-        recursive?: boolean;
-        merge?: boolean;
-        timeout?: number;
     };
 
     // wshrpc.FileData
@@ -481,19 +314,6 @@ declare global {
         supportsmkdir?: boolean;
         mimetype?: string;
         readonly?: boolean;
-    };
-
-    // wshrpc.FileListData
-    type FileListData = {
-        path: string;
-        opts?: FileListOpts;
-    };
-
-    // wshrpc.FileListOpts
-    type FileListOpts = {
-        all?: boolean;
-        offset?: number;
-        limit?: number;
     };
 
     // wshrpc.FileOpts
@@ -563,7 +383,7 @@ declare global {
     // waveobj.MetaTSType
     type BrowserAttention = {
         id: string;
-        kind: "handoff" | "approval" | "navigation" | "bypass" | "dialog" | "line" | "take" | "notice";
+        kind: "handoff" | "approval" | "bypass" | "dialog" | "line" | "take" | "notice";
         agent?: string;
         /** Hand-off: what the user should do. */
         reason?: string;
@@ -575,6 +395,9 @@ declare global {
         /** Approval: what made the click need it ("it submits a form",
          *  `its name says "Delete"`). */
         why?: string;
+        /** Approval: "stripe" when the click is in Stripe's own page or frame in test mode, which the host judged from the
+         *  address the browser reports; the card then says no real money moves. */
+        test_payment?: string;
         page?: string;
         /** Approval: where the form is sent. */
         action?: string;
@@ -587,10 +410,10 @@ declare global {
         image?: string;
         /** When the request is about one of this pane's popup windows: its address. */
         window?: string | null;
-        /** Navigation: where the page tried to go, and that address's site. */
+        /** Notice: where the page tried to go, and that address's site. */
         url?: string;
         origin?: string;
-        /** Navigation: it was a popup, which isn't reopened on Allow. */
+        /** Notice: it was a popup. */
         popup?: boolean;
         /** Notice: a frame on the page is from this site (`origin`), which the agent can't act in until
          *  it is allowed; Allow loads nothing and the agent's tools aren't paused. */
@@ -743,7 +566,7 @@ declare global {
          *  (SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §7). */
         "browser:popup_windows"?: { id: string; url: string }[] | null;
         /** The sites the driving agent limited this pane to; a navigation
-         *  elsewhere asks the user. Written by srv only
+         *  elsewhere goes ahead and is recorded. Written by srv only
          *  (SPEC_BROWSER_PANE_ALLOWED_ORIGINS_2026_10_09.md §5). */
         "browser:allowed_origins"?: string[] | null;
         /** Which jar this browser tab browses as, fixed when it is opened:
@@ -807,6 +630,7 @@ declare global {
         "cmd:closeonexitforce"?: boolean;
         "cmd:closeonexitdelay"?: number;
         "cmd:nowsh"?: boolean;
+        "cmd:nolocalbrowser"?: boolean;
         "cmd:args"?: string[];
         "cmd:shell"?: boolean;
         "cmd:allowconnchange"?: boolean;
@@ -950,6 +774,14 @@ declare global {
         "agent:spend_stopped"?: { at: number; scope: "agent" | "route"; cap: number; spent: number; route: string; place: string } | null;
         /** The `at` of the stop whose card the person dismissed (the stop itself stays). */
         "agent:spend_stopped_dismissed"?: number | null;
+        /** The state the person dismissed in the agent pane's one "agent can't run" panel: the state's key
+         *  (kind plus what makes it new, such as the reset), so a different failure, reset or move shows again.
+         *  Written by the pane; a dismissal holds in every window (view/agent/unavailable/). */
+        "agent:unavailable_dismissed"?: { kind?: string; at?: number } | null;
+        /** When this pane last completed a turn (Unix ms). Written by the pane up to the release whose srv ends an
+         *  account move notice itself; only an upgrading install still carries it, and srv clears a move it covers
+         *  at start (view/agent/unavailable/). */
+        "agent:last_completed_turn"?: number | null;
         /** A switch of the agent's account asked for mid-turn, applied by srv when no pane of the agent is in a
          *  turn (agent.account.switch, `after_turn`): the account id, and who asked. */
         "agent:pending_account"?: string;
@@ -957,6 +789,11 @@ declare global {
         /** The window an agent has to reach a safe point and leave a handoff before a switch restarts its session
          *  (srv `prep`): its id, when it ends (epoch ms), whether the agent asked for the longer one and why. Null when none. */
         "agent:prep"?: { id: string; action: string; until_ms: number; extended: boolean; why?: string | null } | null;
+        /** Where the agent moved from and to on its last account switch (`switch.rs`): written on the panes the
+         *  switch restarted, overwritten by the next move. The pane's one "agent can't run" panel reads it to say
+         *  "Moved to {to_label}" for the failover actors (`by` is `failover` or `failover:expired`); an operator's
+         *  own switch is already shown by the composer chip. */
+        "agent:account_move"?: { from: string; from_label: string; to: string; to_label: string; at: number; by: string } | null;
         /** Where this pane's model API is when its CLI was started pointed at an address other than the
          *  default (a proxy or gateway): the connectivity service id, and the address. Written by srv at
          *  each start (blockcontroller/core.rs `attach_model_api`), cleared when the default is back. */
@@ -1016,16 +853,25 @@ declare global {
         "subagent:session"?: string;
         // Selected section of a sectioned pane, meta-backed so it survives a
         // block remount and names the pane (section-pane.tsx).
-        "connectors:section"?: "accounts" | "mcp" | "remotes";
+        "connectors:section"?: "accounts" | "mcp" | "remotes" | "assistants";
         /** The block id of the pane that was split to open this Shortcuts pane: its Terminal and Files tiles start where that pane was. */
         "shortcuts:from"?: string;
         "memory:section"?: "global" | "personal" | "skills" | "bundles";
         "swarm:section"?: "supervisor" | "broadcast";
         /** The Swarm sections that are open, Broadcast and Supervise (swarm-section.ts). */
         "swarm:open"?: ("supervisor" | "broadcast")[];
-        "warden:section"?: "jobs";
-        /** A saved drone to put on the canvas, set by a link from elsewhere (the Jobs tab's Open graph) and cleared once shown. Read by the Drone pane. */
+        /** The Drone pane's selected section: Drones (its default, the cards and builder) or Runs (the run history). */
+        "drone:section"?: "drones" | "runs";
+        /** A saved drone to put on the canvas, set by a link from elsewhere (a graph link) and cleared once shown. Read by the Drone pane. */
         "drone:open"?: string | null;
+        /** One-shot run (or old job/trigger id) to open in the Drone pane's Runs view, set by a runs link and cleared once selected. */
+        "drone:job"?: string | null;
+        /** The Factory pane's board, by slug; the board's default when absent. Read by the Factory pane. */
+        "factory:board"?: string | null;
+        /** One-shot: open the Factory pane at its template picker ("New factory" in the widget bar's menu), cleared once shown. */
+        "factory:new"?: string | null;
+        /** One-shot: open the Factory pane on the always-reachable type list ("Set up a factory"), cleared once shown. */
+        "factory:setup"?: string | null;
         /** A Kanban task to open in the drawer, set by a link from elsewhere (a Swarm row's task chip) and cleared once opened. Read by the Kanban pane. */
         "kanban:open"?: string | null;
         /** The Kanban pane shows one lane per repository. */
@@ -1055,13 +901,6 @@ declare global {
         "workspace:restored_from"?: "previous" | "pre_upgrade" | null;
     };
 
-    // tsgenmeta.MethodMeta
-    type MethodMeta = {
-        Desc: string;
-        ArgNames: string[];
-        ReturnDesc: string;
-    };
-
     // wconfig.MimeTypeConfigType
     type MimeTypeConfigType = {
         icon: string;
@@ -1070,20 +909,6 @@ declare global {
 
     // waveobj.ORef
     type ORef = string;
-
-    // iochantypes.Packet
-    type Packet = {
-        Data: string;
-        Checksum: string;
-    };
-
-    // wshrpc.PathCommandData
-    type PathCommandData = {
-        pathtype: string;
-        open: boolean;
-        openexternal: boolean;
-        tabid: string;
-    };
 
     // waveobj.Point
     type Point = {
@@ -1148,7 +973,6 @@ declare global {
     // wconfig.SettingsType
     type SettingsType = {
         "app:*"?: boolean;
-        "app:dismissarchitecturewarning"?: boolean;
         "app:defaultnewblock"?: string;
         "app:showoverlayblocknums"?: boolean;
         /** Check for a newer release in the background (absent = on). */
@@ -1200,8 +1024,6 @@ declare global {
         "cmd:env"?: {[key: string]: string};
         "blockheader:*"?: boolean;
         "blockheader:showblockids"?: boolean;
-        "preview:showhiddenfiles"?: boolean;
-        "tab:preset"?: string;
         "tab:confirmclose"?: boolean;
         "mouse:sidebuttons"?: boolean;
         "splash:disabled"?: boolean;
@@ -1210,6 +1032,8 @@ declare global {
         "app:startatlogin"?: boolean;
         "app:devmode"?: boolean;
         "app:locale"?: string;
+        /** The first-run factory offer: absent or "unseen" shows it; "dismissed", "chosen" and "done" hide it. */
+        "factory:offer"?: string;
         "widget:*"?: boolean;
         "widget:icononly"?: boolean;
         /** Pinned widget-bar icons, in order: a built-in's short name (`agent` for `defwidget@agent`), or an installed package widget's full key (`ext@<id>/<pane>`). */
@@ -1227,16 +1051,32 @@ declare global {
         "window:opacity"?: number;
         "window:bgcolor"?: string;
         /** @deprecated Ignored: motion follows the system (SPEC_MOTION_TIERS_AND_STYLESHEET_DRY_2026_10_15). */
-        "window:reducedmotion"?: boolean;
         /** Live reflow while a pane is dragged: the other panes glide to where the drop leaves them (SPEC_LIVE_REFLOW_PANE_DRAG_2026_11_06). Default off. */
         "debug:layoutreadprobe"?: boolean;
         "layout:livereflow"?: boolean;
         /** Dreams (background memory organizing): on only when the person turns it on. Default off. */
+        "agents:retire:auto"?: boolean;
         "dreams:enabled"?: boolean;
+        /** Also read finished conversations into the history layer, on the private cloud route only. Default off. */
+        "dreams:history"?: boolean;
+        "dreams:lessons"?: boolean;
+        /** Agents whose Dreams passes wait for a person even in autonomous mode: their ids. Default none. */
+        "dreams:reviewfirst"?: string[];
+        "pollination:enabled"?: boolean;
+        /** Let agents attach read-only to this AgentMux with the Debug tool. Default on. */
+        "debug:attach:enabled"?: boolean;
+        /** Agents (ids) that may not attach with the Debug tool. Default none. */
+        "debug:attach:blocked"?: string[];
         /** The model a Dreams pass runs on. Default claude-sonnet-5-5. */
         "dreams:model"?: string;
         /** The most tokens one Dreams pass reads. Default 120000. */
         "dreams:maxtokens"?: number;
+        /** Dreams: have a pass checked by a second model. "off" waits for a person with no check, "review" waits for a person with the checker's verdicts, "autonomous" applies a pass that passes. Default empty (autonomous where a second model can check, else off). */
+        "dreams:mode"?: "" | "off" | "review" | "autonomous";
+        /** Where a Dreams pass's model call goes: the agent's sign-in ("cli") or the private cloud route ("bedrock"). Default "cli". */
+        "dreams:route"?: "cli" | "bedrock";
+        /** The model that checks a Dreams pass, from another maker than the proposer. Default openai.gpt-oss-120b-1:0. */
+        "dreams:checkmodel"?: string;
         /** Animations: which choice Settings shows. Absent is "smooth". */
         "animation:preset"?: "system" | "off" | "quick" | "smooth" | "slow" | "custom";
         /** Animation duration, percent of the designed timing, with "custom": 0, or 25 to 300 in steps of 5. */
@@ -1246,29 +1086,31 @@ declare global {
         /** With "custom": replace slides, zooms and bounces with fades. */
         "animation:reducemovement"?: boolean;
         "window:tilegapsize"?: number;
-        "window:showmenubar"?: boolean;
         /** Draw the status bar (absent = on). */
         "window:showstatusbar"?: boolean;
-        "window:nativetitlebar"?: boolean;
-        "window:disablehardwareacceleration"?: boolean;
-        "window:maxtabcachesize"?: number;
         "window:magnifiedblockopacity"?: number;
         "window:magnifiedblocksize"?: number;
         "window:magnifiedblockblurprimarypx"?: number;
         "window:magnifiedblockblursecondarypx"?: number;
-        "window:confirmclose"?: boolean;
         "window:confirmcloseworking"?: boolean;
-        "window:savelastwindow"?: boolean;
         "window:keepinactivetabslaidout"?: boolean;
         "window:prewarmagenttabs"?: boolean;
+        "window:lighttabshow"?: boolean;
         "window:drawtabonhover"?: boolean;
-        "window:dimensions"?: string;
         "window:zoom"?: number;
         "window:theme"?: string;
         /** Per widget type (`meta.view`): a palette slot id overriding its built-in color, or `null` for none (a number is an older HSL hue, read as its slot). */
         "pane:colors"?: { [view: string]: string | number | null };
+        /** What a person chose and the app remembers (the "Remembered choices" section of the schema). */
+        "palette:recent"?: string[];
+        "agentpicker:sortby"?: string;
+        "agentcreate:lastruntime"?: string;
+        "nativememory:sortby"?: string;
+        "files:pinnedplaces"?: { path: string; connection?: string }[];
+        "files:recentplaces"?: { path: string; connection?: string }[];
+        "memoryeditor:split"?: { [surface: string]: number };
+        "swarm:retiredrows"?: [string, number][];
         "telemetry:*"?: boolean;
-        "telemetry:enabled"?: boolean;
         "telemetry:interval"?: number;
         "telemetry:numpoints"?: number;
         "conn:*"?: boolean;
@@ -1277,8 +1119,11 @@ declare global {
         "conn:wshenabled"?: boolean;
         "network:lan_discovery"?: boolean;
         "network:remote_ops"?: boolean;
+        "network:vault_sync"?: boolean;
         "jekt:tokenless_sends"?: boolean;
+        "jekt:require_sealed"?: boolean;
         "cloud:publishpresence"?: boolean;
+        "cloud:gateway"?: string;
         "swarm:sharesummaries"?: boolean;
         "voice:enabled"?: boolean;
         "voice:engine"?: string;
@@ -1286,6 +1131,8 @@ declare global {
         "voice:whisperCliPath"?: string;
         "voice:whisperModel"?: string;
         "voice:whisperModelPath"?: string;
+        "voice:sendEnabled"?: boolean;
+        "voice:sendPhrase"?: string;
         "voice:inputDeviceId"?: string;
         "notify:*"?: boolean;
         "notify:os:enabled"?: boolean;
@@ -1323,6 +1170,9 @@ declare global {
         "notify:tooltones:flash"?: boolean;
         "notify:waiting:browser"?: boolean;
         "notify:waiting:toast"?: boolean;
+        "notify:history"?: boolean;
+        "notify:notices"?: boolean;
+        "notify:notices:toast"?: boolean;
         "dnd:enabled"?: boolean;
         "dnd:concurrency"?: number;
         "dnd:agentinserttoken"?: boolean;
@@ -1356,6 +1206,16 @@ declare global {
         "supervisor:noprogress"?: number;
         "supervisor:cooldown"?: number;
         "supervisor:hourly"?: number;
+        "supervisor:daily"?: number;
+        "supervisor:daily:agent"?: number;
+        "supervisor:judge"?: "auto" | "claude" | "route" | "local";
+        "supervisor:judge:route"?: string;
+        "supervisor:judge:model"?: string;
+        "supervisor:judge:local"?: string;
+        "supervisor:autoworkers"?: boolean;
+        "supervisor:stuck:minutes"?: number;
+        "supervisor:stuck:toolminutes"?: number;
+        "supervisor:stuck:overlong"?: number;
         "supervisor:notify:needsyou"?: boolean;
         "supervisor:notify:limit"?: boolean;
         "supervisor:notify:failed"?: boolean;
@@ -1364,6 +1224,8 @@ declare global {
         "agent:outdatedidsnotice"?: boolean;
         "agent:maystartagents"?: boolean;
         "agent:floatbrowsers"?: boolean;
+        "browser:signintestmode"?: boolean;
+        "browser:signintestdrivers"?: string[];
         "desktop:enabled"?: boolean;
         "desktop:blocklist"?: string[];
         "desktop:allowlist"?: string[];
@@ -1375,6 +1237,7 @@ declare global {
         "agent:livefeed"?: boolean;
         "agent:livefeedturns"?: number;
         "agent:previewskidnotches"?: number;
+        "agent:toolrowlineheight"?: number;
         "agent:container_memory"?: string | number;
         "agent:container_cpus"?: string | number;
         "agent:view"?: string | { thinking?: string; tools?: string; jekts?: string; notes?: string; context?: string };
@@ -1422,105 +1285,6 @@ declare global {
         "url:url"?: string;
     };
 
-    // telemetrydata.TEvent
-    type TEvent = {
-        uuid?: string;
-        ts?: number;
-        tslocal?: string;
-        event: string;
-        props: TEventProps;
-    };
-
-    // telemetrydata.TEventProps
-    type TEventProps = {
-        "client:arch"?: string;
-        "client:version"?: string;
-        "client:initial_version"?: string;
-        "client:buildtime"?: string;
-        "client:osrelease"?: string;
-        "client:isdev"?: boolean;
-        "autoupdate:channel"?: string;
-        "autoupdate:enabled"?: boolean;
-        "localshell:type"?: string;
-        "localshell:version"?: string;
-        "loc:countrycode"?: string;
-        "loc:regioncode"?: string;
-        "settings:customwidgets"?: number;
-        "settings:customaipresets"?: number;
-        "settings:customsettings"?: number;
-        "activity:activeminutes"?: number;
-        "activity:fgminutes"?: number;
-        "activity:openminutes"?: number;
-        "activity:waveaiactiveminutes"?: number;
-        "activity:waveaifgminutes"?: number;
-        "app:firstday"?: boolean;
-        "app:firstlaunch"?: boolean;
-        "action:initiator"?: "keyboard" | "mouse";
-        "debug:panictype"?: string;
-        "block:view"?: string;
-        "ai:backendtype"?: string;
-        "ai:local"?: boolean;
-        "wsh:cmd"?: string;
-        "wsh:haderror"?: boolean;
-        "conn:conntype"?: string;
-        "onboarding:feature"?: "waveai" | "magnify" | "wsh";
-        "onboarding:version"?: string;
-        "onboarding:githubstar"?: "already" | "star" | "later";
-        "display:height"?: number;
-        "display:width"?: number;
-        "display:dpr"?: number;
-        "display:count"?: number;
-        "display:all"?: any;
-        "count:blocks"?: number;
-        "count:tabs"?: number;
-        "count:windows"?: number;
-        "count:workspaces"?: number;
-        "count:sshconn"?: number;
-        "count:wslconn"?: number;
-        "count:views"?: {[key: string]: number};
-        "waveai:apitype"?: string;
-        "waveai:model"?: string;
-        "waveai:inputtokens"?: number;
-        "waveai:outputtokens"?: number;
-        "waveai:nativewebsearchcount"?: number;
-        "waveai:requestcount"?: number;
-        "waveai:toolusecount"?: number;
-        "waveai:tooluseerrorcount"?: number;
-        "waveai:tooldetail"?: {[key: string]: number};
-        "waveai:premiumreq"?: number;
-        "waveai:proxyreq"?: number;
-        "waveai:haderror"?: boolean;
-        "waveai:imagecount"?: number;
-        "waveai:pdfcount"?: number;
-        "waveai:textdoccount"?: number;
-        "waveai:textlen"?: number;
-        "waveai:firstbytems"?: number;
-        "waveai:requestdurms"?: number;
-        "waveai:widgetaccess"?: boolean;
-        "waveai:feedback"?: "good" | "bad";
-        $set?: TEventUserProps;
-        $set_once?: TEventUserProps;
-    };
-
-    // telemetrydata.TEventUserProps
-    type TEventUserProps = {
-        "client:arch"?: string;
-        "client:version"?: string;
-        "client:initial_version"?: string;
-        "client:buildtime"?: string;
-        "client:osrelease"?: string;
-        "client:isdev"?: boolean;
-        "autoupdate:channel"?: string;
-        "autoupdate:enabled"?: boolean;
-        "localshell:type"?: string;
-        "localshell:version"?: string;
-        "loc:countrycode"?: string;
-        "loc:regioncode"?: string;
-        "settings:customwidgets"?: number;
-        "settings:customaipresets"?: number;
-        "settings:customsettings"?: number;
-    };
-
     // waveobj.Tab
     type Tab = MuxObj & {
         name: string;
@@ -1562,71 +1326,10 @@ declare global {
         cursor: string;
     };
 
-    // uctypes.UIChat
-    type UIChat = {
-        chatid: string;
-        apitype: string;
-        model: string;
-        apiversion: string;
-        messages: UIMessage[];
-    };
-
     // waveobj.UIContext
     type UIContext = {
         windowid: string;
         activetabid: string;
-    };
-
-    // uctypes.UIMessage
-    type UIMessage = {
-        id: string;
-        role: string;
-        metadata?: any;
-        parts?: UIMessagePart[];
-    };
-
-    // uctypes.UIMessagePart
-    type UIMessagePart = {
-        type: string;
-        text?: string;
-        state?: string;
-        toolCallId?: string;
-        input?: any;
-        output?: any;
-        errorText?: string;
-        providerExecuted?: boolean;
-        sourceId?: string;
-        url?: string;
-        title?: string;
-        filename?: string;
-        mediaType?: string;
-        id?: string;
-        data?: any;
-        providerMetadata?: {[key: string]: any};
-    };
-
-    // userinput.UserInputRequest
-    type UserInputRequest = {
-        requestid: string;
-        querytext: string;
-        responsetype: string;
-        title: string;
-        markdown: boolean;
-        timeoutms: number;
-        checkboxmsg: string;
-        publictext: boolean;
-        oklabel?: string;
-        cancellabel?: string;
-    };
-
-    // userinput.UserInputResponse
-    type UserInputResponse = {
-        type: string;
-        requestid: string;
-        text?: string;
-        confirm?: boolean;
-        errormsg?: string;
-        checkboxstat?: boolean;
     };
 
     type WSCommandType = {
@@ -1722,12 +1425,6 @@ declare global {
         updates?: import("@/types/rpc/MuxObjUpdate").MuxObjUpdate[];
     };
 
-    // wshrpc.WebSelectorOpts
-    type WebSelectorOpts = {
-        all?: boolean;
-        inner?: boolean;
-    };
-
     // wconfig.WidgetConfigType
     type WidgetConfigType = {
         "display:order"?: number;
@@ -1778,11 +1475,6 @@ declare global {
     type WorkspaceListEntry = {
         workspaceid: string;
         windowid: string;
-    };
-
-    // wshrpc.WshServerCommandMeta
-    type WshServerCommandMeta = {
-        commandtype: string;
     };
 
 

@@ -196,34 +196,40 @@ mod keywin_objc {
     pub(super) unsafe fn key_window() -> *mut c_void {
         get(ns_app(), b"keyWindow\0")
     }
-    /// First `RenderWidgetHostViewCocoa` under `win`'s contentView (the page's
-    /// input view), or null.
+    /// The page view (`RenderWidgetHostViewCocoa`) under `win`'s contentView
+    /// that takes typing: a shown one, else a hidden one, else null. A
+    /// navigation can swap the renderer and leave the old page's view in the
+    /// window, hidden; keys sent there never reach the page on screen.
     pub(super) unsafe fn find_rwhvc(win: *mut c_void) -> *mut c_void {
-        extern "C" {
-            fn object_getClass(obj: *mut c_void) -> *mut c_void;
-            fn object_getClassName(cls: *mut c_void) -> *const i8;
-        }
         let count: extern "C" fn(*mut c_void, *const c_void) -> usize =
             std::mem::transmute(objc_msgSend as *const c_void);
         let at: extern "C" fn(*mut c_void, *const c_void, usize) -> *mut c_void =
             std::mem::transmute(objc_msgSend as *const c_void);
         let sel_count = sel_registerName(b"count\0".as_ptr() as _);
         let sel_at = sel_registerName(b"objectAtIndex:\0".as_ptr() as _);
+        let (mut shown, mut hidden) = (std::ptr::null_mut::<c_void>(), std::ptr::null_mut::<c_void>());
+        let mut hidden_count = 0usize;
         let mut stack = vec![get(win, b"contentView\0")];
         while let Some(view) = stack.pop() {
             if view.is_null() { continue; }
-            let name = object_getClassName(object_getClass(view));
-            if !name.is_null()
-                && std::ffi::CStr::from_ptr(name).to_bytes().windows(25).any(|w| w == b"RenderWidgetHostViewCocoa")
-            {
-                return view;
+            if is_rwhvc(view) {
+                if get_bool(view, b"isHiddenOrHasHiddenAncestor\0") {
+                    (hidden, hidden_count) = (view, hidden_count + 1);
+                } else if shown.is_null() {
+                    shown = view;
+                }
             }
             let subs = get(view, b"subviews\0");
             if !subs.is_null() {
                 for i in 0..count(subs, sel_count) { stack.push(at(subs, sel_at, i)); }
             }
         }
-        std::ptr::null_mut()
+        // Logged only when it changes: this runs for every key in a pane.
+        static LAST_HIDDEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        if LAST_HIDDEN.swap(hidden_count, std::sync::atomic::Ordering::Relaxed) != hidden_count {
+            tracing::info!(win = win as usize, hidden_count, has_shown = !shown.is_null(), "[pane-key] hidden page views in the window");
+        }
+        if shown.is_null() { hidden } else { shown }
     }
     pub(super) unsafe fn get_bool(obj: *mut c_void, sel: &[u8]) -> bool {
         if obj.is_null() { return false; }
@@ -579,6 +585,29 @@ pub(crate) fn key_surface_of(win: *mut std::ffi::c_void) -> Option<Option<String
             return None;
         }
         PANE_OVERLAY_WIN_TO_BLOCK.lock().ok().and_then(|m| m.get(&(key as usize)).map(|(_, b, _)| Some(b.clone())))
+    }
+}
+
+/// Who holds key status, as seen from the app window `win`, for a log line:
+/// `self`, `own-overlay`, `other-overlay` (a pane overlay of another window),
+/// `other-window` (another of our windows, or anything else) or `none`, with
+/// whether the app is active. UI thread only. Task #50179 diagnostics: an
+/// activation report says nothing about who really has the keyboard.
+#[cfg(target_os = "macos")]
+pub(crate) fn key_report(win: *mut std::ffi::c_void) -> String {
+    unsafe {
+        let key = keywin_objc::key_window();
+        let app_active = keywin_objc::get_bool(keywin_objc::ns_app(), b"isActive\0");
+        let who = if key.is_null() {
+            "none"
+        } else if key == win {
+            "self"
+        } else if is_tagged_pane_overlay(key) {
+            if keywin_objc::get(key, b"parentWindow\0") == win { "own-overlay" } else { "other-overlay" }
+        } else {
+            "other-window"
+        };
+        format!("key={who} app_active={app_active}")
     }
 }
 

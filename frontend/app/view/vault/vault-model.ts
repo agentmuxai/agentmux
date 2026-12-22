@@ -31,6 +31,11 @@ export class VaultViewModel {
     focusAtom: Accessor<string>;
     /** An entry to show, by its opaque link id: set by a deep link (`agentmux://vault/entry/<link id>`). */
     entryLinkAtom: Accessor<string>;
+    /** An entry the list should make room for (a linked entry's reveal): switching to its Vault and
+     *  clearing the filter and Expiring-soon narrowing, so its row can be shown and marked. The nonce
+     *  makes asking twice for the same entry show it twice. */
+    revealAtom: Accessor<{ entryId: string; at: number } | null>;
+    askReveal: (entryId: string) => void;
     /** The time a link from another program opened the pane: it shows nothing selected (deep links G4e). One-shot. */
     resetAtom: Accessor<number | undefined>;
     /** The person's own click asked for the linked entry, so its row takes focus (G13). */
@@ -42,6 +47,9 @@ export class VaultViewModel {
     /** The export or import dialog, opened from the header. */
     transfer: Accessor<"export" | "import" | null>;
     openTransfer: (which: "export" | "import" | null) => void;
+    /** The "Add one-time code" panel, opened from the header. */
+    codes: Accessor<boolean>;
+    openCodes: (open: boolean) => void;
     /** The pane's width as the view last saw it, for the header's fit (the header is drawn at the chrome zoom, the pane is not). */
     setWidth: (px: number) => void;
     /** The header has no room for its own buttons: they sit in the pane instead. */
@@ -55,7 +63,9 @@ export class VaultViewModel {
         this.zoomAtom = createMemo<number>(() => readZoom(meta()));
         this.sectionAsked = createMemo<VaultPaneSection | undefined>(() => {
             const s = meta()?.["vault:section"];
-            return hasSection(VAULT_SECTIONS, s) ? s : undefined;
+            // Review is data-dependent and intentionally absent from static section navigation, but notices may still ask
+            // the Vault to reveal it after its async review load.
+            return hasSection(VAULT_SECTIONS, s) || s === "review" ? (s as VaultPaneSection) : undefined;
         });
         this.vaultAtom = createMemo<string>(() => {
             const v = meta()?.["vault:vault"];
@@ -78,10 +88,17 @@ export class VaultViewModel {
             const l = meta()?.["vault:entry-link"];
             return typeof l === "string" ? l : "";
         });
+        const [reveal, setReveal] = createSignal<{ entryId: string; at: number } | null>(null);
+        this.revealAtom = reveal;
+        let revealCount = 0;
+        this.askReveal = (entryId) => setReveal({ entryId, at: ++revealCount });
         this.promptsOpen = createMemo<boolean>(() => meta()?.["vault:prompts-read"] !== true);
         const [transfer, setTransfer] = createSignal<"export" | "import" | null>(null);
         this.transfer = transfer;
         this.openTransfer = setTransfer;
+        const [codes, setCodes] = createSignal(false);
+        this.codes = codes;
+        this.openCodes = setCodes;
         // Unknown until the view has been laid out: the full header, as before.
         const [width, setWidth] = createSignal(Infinity);
         this.setWidth = setWidth;

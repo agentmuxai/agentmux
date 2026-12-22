@@ -42,7 +42,8 @@ pub(super) struct Turn<'a> {
 
 /// Re-read the spawn config from block metadata.
 pub(super) fn spawn_base(block: &Block) -> SpawnBase {
-    let cli_command = crate::backend::obj::meta_get_string(&block.meta, "cmd", "claude");
+    // The pane saved the CLI's path when it was opened; an upgrade may have moved the pin since, so the path is refreshed.
+    let cli_command = crate::backend::cli_saved_path::refresh_saved_cli(&crate::backend::obj::meta_get_string(&block.meta, "cmd", "claude"));
     let cli_args: Vec<String> = match block.meta.get("cmd:args") {
         Some(serde_json::Value::Array(arr)) => arr
             .iter()
@@ -484,6 +485,12 @@ pub(super) fn refuse_retired_harness(deps: &AgentTurnDeps, block_id: &str, meta:
     }
 }
 
+/// A turn does not start when the pane's environment holds a value the Vault key could not open: the process would
+/// get none of it. The pane says why, and the turn stops.
+pub(super) fn refuse_sealed_env(deps: &AgentTurnDeps, block_id: &str, meta: &crate::backend::obj::MetaMapType) -> Result<(), String> {
+    blockcontroller::refuse_sealed_env(block_id, meta).inspect_err(|said| surface_refusal(deps, block_id, said))
+}
+
 /// Dispatch to a per-turn subprocess controller (a host CLI, or a Docker exec for a container agent).
 pub(super) async fn dispatch_subprocess(
     turn: Turn<'_>,
@@ -560,7 +567,12 @@ pub(super) async fn dispatch_subprocess(
         record: Some(record),
     };
     let hint = ArmedJoinHint::arm(joins_turn, tracker);
-    adapter.launch(subprocess_ctrl, config)?;
+    // A turn the runtime refuses before any process runs (a harness with no container build, a Codex agent on a route in a
+    // container) is shown in the pane and kept in its history, as every other early refusal here is, not only handed back to the sender.
+    if let Err(why) = adapter.launch(subprocess_ctrl, config) {
+        surface_refusal(&deps, &block_id, &why);
+        return Err(why);
+    }
     hint.keep();
     Ok(())
 }

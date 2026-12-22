@@ -13,17 +13,30 @@ import { t } from "@/app/i18n/i18n";
 /** The `agent_content` type that holds a definition's environment. */
 export const ENV_CONTENT_TYPE = "env";
 
+/**
+ * What srv gives back for an environment sealed with a Vault key it does not have (`SEALED_PLACEHOLDER` in
+ * crates/srv-core/src/backend/storage/env_seal.rs; its test keeps the two in step). It is a comment, so parsed it
+ * is an environment with no variables: a launch from it would run the agent against the provider's defaults.
+ */
+export const SEALED_ENV_PLACEHOLDER =
+    "# This environment is sealed with the Vault key, which is not available to AgentMux right now, so it can't be shown.\n# Saving this text unchanged keeps it as it is.\n";
+
+/** Whether `text` is the placeholder for a sealed environment that could not be opened, not an environment. */
+export function isSealedEnvPlaceholder(text: string | undefined | null): boolean {
+    return (text ?? "").trim() === SEALED_ENV_PLACEHOLDER.trim();
+}
+
 const ENV_NAME = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 const RESERVED_PREFIX = "AGENTMUX_";
 
-export interface IgnoredEnvLine {
+interface IgnoredEnvLine {
     /** 1-based, as the editor counts them. */
     number: number;
     text: string;
     reason: string;
 }
 
-export interface ParsedEnv {
+interface ParsedEnv {
     /** What the launch gets; a name given twice has its last value. */
     vars: Record<string, string>;
     /** Lines the launch skips. */

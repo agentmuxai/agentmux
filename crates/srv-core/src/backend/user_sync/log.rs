@@ -95,7 +95,27 @@ pub enum Refused {
     Gap { have: u64 },
     /// A head older than the one already accepted.
     Rollback,
+    /// A different record than the one held at this origin and sequence: the origin signed two (it was restored from a backup and wrote
+    /// again, or it is not honest). The one held stays; the refusal is recorded (`forks`).
+    Fork { origin: String, seq: u64 },
+    /// This machine holds its own writes to the collection until it has taken back what its peers hold of them (it looks restored from
+    /// a backup): a new record now would reuse a sequence the peers already hold.
+    Held,
+    /// A peer's floor for an origin claims more of its records than this machine holds or was sent: not used, and recorded.
+    Floor { origin: String },
+    /// An origin has left as many records as a collection keeps of it apart (void, written after the others had stopped at an old key epoch)
+    /// as it may, by count or by size: no more are kept.
+    Capped { origin: String },
 }
+
+/// The most records one origin may have in a collection that are void: written at an old key epoch beyond the end the membership change named
+/// for it, kept so its sequence stays unbroken and changing nothing. Small under test.
+#[cfg(not(test))]
+pub const MAX_VOID_RECORDS: i64 = 2000;
+#[cfg(test)]
+pub const MAX_VOID_RECORDS: i64 = 3;
+/// The most bytes of them.
+pub const MAX_VOID_BYTES: i64 = 16 * 1024 * 1024;
 
 #[derive(Debug)]
 pub enum SyncError {
@@ -139,8 +159,10 @@ pub struct Signer<'a> {
 
 pub fn init(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(SCHEMA)?;
+    conn.execute_batch(super::floor::SCHEMA)?;
     conn.execute_batch(super::lock::SCHEMA)?;
     conn.execute_batch(super::chain_store::SCHEMA)?;
+    conn.execute_batch(super::declined::SCHEMA)?;
     conn.execute_batch(super::keys::SCHEMA)
 }
 
@@ -309,17 +331,200 @@ fn record_of(r: &Row) -> rusqlite::Result<Record> {
     Ok(Record { header: header_of(r)?, sig: r.get(13)?, body: r.get(14)? })
 }
 
-fn have(conn: &Connection, collection: &str, origin: &str) -> rusqlite::Result<u64> {
-    let n: Option<i64> =
-        conn.query_row("SELECT MAX(seq) FROM db_sync_log WHERE collection = ?1 AND origin = ?2", params![collection, origin], |r| r.get(0))?;
+/// The highest sequence this machine holds of an origin: its highest row, or its floor when that is higher (what was let go of).
+pub(super) fn have(conn: &Connection, collection: &str, origin: &str) -> rusqlite::Result<u64> {
+    let n: Option<i64> = conn.query_row(
+        "SELECT MAX(n) FROM (SELECT MAX(seq) AS n FROM db_sync_log WHERE collection = ?1 AND origin = ?2
+                             UNION ALL SELECT floor FROM db_sync_floor WHERE collection = ?1 AND origin = ?2)",
+        params![collection, origin],
+        |r| r.get(0),
+    )?;
     Ok(n.unwrap_or(0) as u64)
 }
 
-/// What this machine holds: the highest sequence of each origin.
+const HOLD_TABLE: &str = "CREATE TABLE IF NOT EXISTS db_sync_hold (collection TEXT PRIMARY KEY, since_ms INTEGER NOT NULL, need INTEGER NOT NULL DEFAULT 0)";
+/// What a peer showed it holds of this machine's own records when it held more than this machine did: kept apart from the hold's own number,
+/// which a mark kept outside the database raises too, so the two can be told apart.
+const PEER_HOLD_TABLE: &str = "CREATE TABLE IF NOT EXISTS db_sync_hold_peer (collection TEXT PRIMARY KEY, need INTEGER NOT NULL, who TEXT NOT NULL DEFAULT '')";
+const FORK_TABLE: &str = "CREATE TABLE IF NOT EXISTS db_sync_fork (
+        collection TEXT NOT NULL, origin TEXT NOT NULL, seq INTEGER NOT NULL, held_sig TEXT NOT NULL, got_sig TEXT NOT NULL, seen_ms INTEGER NOT NULL,
+        PRIMARY KEY (collection, origin, seq, got_sig)
+    )";
+
+fn table_made(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
+    Ok(conn.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1", params![name], |_| Ok(())).optional()?.is_some())
+}
+
+/// How many of this machine's own records the peers are known to hold, if its writes to `collection` are held (see
+/// [`Refused::Held`]). A database that never held any has no table for it; any other error is the caller's, not "not held".
+pub fn held_until(conn: &Connection, collection: &str) -> rusqlite::Result<Option<u64>> {
+    if !table_made(conn, "db_sync_hold")? {
+        return Ok(None);
+    }
+    Ok(conn.query_row("SELECT need FROM db_sync_hold WHERE collection = ?1", params![collection], |r| r.get::<_, i64>(0)).optional()?.map(|n| n as u64))
+}
+
+/// Whether this machine holds its own writes to `collection`.
+pub fn is_held(conn: &Connection, collection: &str) -> rusqlite::Result<bool> {
+    Ok(held_until(conn, collection)?.is_some())
+}
+
+/// The most of this machine's own records a peer has shown it holds beyond what this machine does, while its writes to `collection` are held.
+pub fn peer_need(conn: &Connection, collection: &str) -> rusqlite::Result<Option<u64>> {
+    if !table_made(conn, "db_sync_hold_peer")? {
+        return Ok(None);
+    }
+    Ok(conn.query_row("SELECT need FROM db_sync_hold_peer WHERE collection = ?1", params![collection], |r| r.get::<_, i64>(0)).optional()?.map(|n| n as u64))
+}
+
+/// The machine that showed the number [`peer_need`] gives, as the loop knew it by when the round ended; empty before then.
+pub fn peer_who(conn: &Connection, collection: &str) -> rusqlite::Result<String> {
+    if !table_made(conn, "db_sync_hold_peer")? || !has_column(conn, "db_sync_hold_peer", "who")? {
+        return Ok(String::new());
+    }
+    Ok(conn.query_row("SELECT who FROM db_sync_hold_peer WHERE collection = ?1", params![collection], |r| r.get::<_, String>(0)).optional()?.unwrap_or_default())
+}
+
+/// Names the machine that showed it holds more of this machine's own records than this machine does, for the line the pane says it with.
+pub fn note_peer_who(conn: &Connection, collection: &str, machine: &str) -> rusqlite::Result<()> {
+    if !table_made(conn, "db_sync_hold_peer")? {
+        return Ok(());
+    }
+    add_who_column(conn)?;
+    conn.execute("UPDATE db_sync_hold_peer SET who = ?2 WHERE collection = ?1", params![collection, machine])?;
+    Ok(())
+}
+
+fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let names = stmt.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<Vec<_>, _>>()?;
+    Ok(names.iter().any(|n| n == column))
+}
+
+/// A table made before the machine was named gets its column.
+fn add_who_column(conn: &Connection) -> rusqlite::Result<()> {
+    if !has_column(conn, "db_sync_hold_peer", "who")? {
+        conn.execute("ALTER TABLE db_sync_hold_peer ADD COLUMN who TEXT NOT NULL DEFAULT ''", [])?;
+    }
+    Ok(())
+}
+
+fn note_peer_need(conn: &Connection, collection: &str, need: u64) -> rusqlite::Result<()> {
+    conn.execute(PEER_HOLD_TABLE, [])?;
+    add_who_column(conn)?;
+    conn.execute(
+        "INSERT INTO db_sync_hold_peer (collection, need) VALUES (?1, ?2) ON CONFLICT (collection) DO UPDATE SET need = MAX(need, excluded.need)",
+        params![collection, need as i64],
+    )?;
+    Ok(())
+}
+
+/// Holds this machine's own writes to `collection` until it holds `need` of its own records (the most any peer is known to hold).
+pub fn hold(conn: &Connection, collection: &str, now_ms: i64, need: u64) -> rusqlite::Result<()> {
+    conn.execute(HOLD_TABLE, [])?;
+    conn.execute(
+        "INSERT INTO db_sync_hold (collection, since_ms, need) VALUES (?1, ?2, ?3) ON CONFLICT (collection) DO UPDATE SET need = MAX(need, excluded.need)",
+        params![collection, now_ms, need as i64],
+    )?;
+    Ok(())
+}
+
+/// Lets this machine write to `collection` again.
+pub fn release(conn: &Connection, collection: &str) -> rusqlite::Result<()> {
+    if table_made(conn, "db_sync_hold")? {
+        conn.execute("DELETE FROM db_sync_hold WHERE collection = ?1", params![collection])?;
+    }
+    if table_made(conn, "db_sync_hold_peer")? {
+        conn.execute("DELETE FROM db_sync_hold_peer WHERE collection = ?1", params![collection])?;
+    }
+    Ok(())
+}
+
+/// Reads what a peer holds (`theirs`) against what this machine holds of its own records: when the peer has more, this machine holds its
+/// writes until it has as many as the most any peer has shown; when it has caught up with all of them, it lets them go. A peer that holds
+/// fewer never lets go of what another showed. Whether this peer holds more of this machine's records than it does.
+pub fn settle_hold(conn: &Connection, collection: &str, me: &str, theirs: &Vector, now_ms: i64) -> rusqlite::Result<bool> {
+    let mine = vector(conn, collection)?.get(me).copied().unwrap_or(0);
+    let theirs_me = theirs.get(me).copied().unwrap_or(0);
+    if theirs_me > mine {
+        note_peer_need(conn, collection, theirs_me)?;
+        hold(conn, collection, now_ms, theirs_me)?;
+        return Ok(true);
+    }
+    if held_until(conn, collection)?.is_some_and(|need| mine >= need) {
+        release(conn, collection)?;
+    }
+    Ok(false)
+}
+
+/// The highest sequence this machine holds of its own records in `collection` (a floor counts as held).
+pub fn own_held(conn: &Connection, collection: &str, me: &str) -> rusqlite::Result<u64> {
+    Ok(vector(conn, collection)?.get(me).copied().unwrap_or(0))
+}
+
+/// How many of this machine's own records the log holds above the sequence `above`: what a round took back after a restore. A version the others
+/// had let go of (the floor) is not a record and is not among them.
+pub fn own_taken(conn: &Connection, collection: &str, me: &str, above: u64) -> rusqlite::Result<u64> {
+    let n: i64 = conn.query_row("SELECT COUNT(*) FROM db_sync_log WHERE collection = ?1 AND origin = ?2 AND seq > ?3", params![collection, me, above as i64], |r| r.get(0))?;
+    Ok(n as u64)
+}
+
+/// Records a second record signed for a place the log already holds one: who, where, the signature of each and when it was first seen.
+fn record_fork(conn: &Connection, h: &Header, held_sig: &str, got_sig: &str, now_ms: i64) -> rusqlite::Result<()> {
+    conn.execute(FORK_TABLE, [])?;
+    conn.execute(
+        "INSERT OR IGNORE INTO db_sync_fork (collection, origin, seq, held_sig, got_sig, seen_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![h.collection, h.origin, h.seq as i64, held_sig, got_sig, now_ms],
+    )?;
+    Ok(())
+}
+
+/// Records a floor that claimed more than the machine holds or was sent: who, how much and when it was first seen.
+pub(super) fn record_floor_refused(conn: &Connection, collection: &str, origin: &str, floor: u64, now_ms: i64) -> rusqlite::Result<()> {
+    conn.execute(FORK_TABLE, [])?;
+    conn.execute(
+        "INSERT OR IGNORE INTO db_sync_fork (collection, origin, seq, held_sig, got_sig, seen_ms) VALUES (?1, ?2, ?3, 'floor', ?4, ?5)",
+        params![collection, origin, floor as i64, format!("floor:{floor}"), now_ms],
+    )?;
+    Ok(())
+}
+
+/// The forks recorded for `collection`: the origin, the sequence and when it was first seen, oldest first.
+pub fn forks(conn: &Connection, collection: &str) -> rusqlite::Result<Vec<(String, u64, i64)>> {
+    if !table_made(conn, "db_sync_fork")? {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare("SELECT origin, seq, seen_ms FROM db_sync_fork WHERE collection = ?1 ORDER BY seen_ms, origin, seq")?;
+    let rows = stmt.query_map(params![collection], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64, r.get(2)?)))?;
+    rows.collect()
+}
+
+/// How many records of each machine were refused for `collection` because the log already held another record for the same place: the
+/// machine's id and the count, by machine. A floor that was refused is not a record and is not counted.
+pub fn fork_counts(conn: &Connection, collection: &str) -> rusqlite::Result<Vec<(String, u32)>> {
+    if !table_made(conn, "db_sync_fork")? {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare("SELECT origin, COUNT(*) FROM db_sync_fork WHERE collection = ?1 AND held_sig != 'floor' GROUP BY origin ORDER BY origin")?;
+    let rows = stmt.query_map(params![collection], |r| Ok((r.get::<_, String>(0)?, u32::try_from(r.get::<_, i64>(1)?).unwrap_or(u32::MAX))))?;
+    rows.collect()
+}
+
+/// What this machine holds: the highest sequence of each origin (a floor counts as held).
 pub fn vector(conn: &Connection, collection: &str) -> rusqlite::Result<Vector> {
-    let mut stmt = conn.prepare("SELECT origin, MAX(seq) FROM db_sync_log WHERE collection = ?1 GROUP BY origin")?;
+    let mut stmt = conn.prepare(
+        "SELECT origin, MAX(n) FROM (SELECT origin, seq AS n FROM db_sync_log WHERE collection = ?1
+                                    UNION ALL SELECT origin, floor FROM db_sync_floor WHERE collection = ?1) GROUP BY origin",
+    )?;
     let rows = stmt.query_map(params![collection], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
     rows.collect()
+}
+
+/// Whether the peer holds more of this machine's own records than this machine does: the peer's highest sequence for
+/// `me` is above this machine's own. Only a restore from a backup, or a copy of the data folder brought back, does that:
+/// the machine's later records were lost here and live on in the peer.
+pub fn rewound(me: &str, mine: &Vector, theirs: &Vector) -> bool {
+    theirs.get(me).copied().unwrap_or(0) > mine.get(me).copied().unwrap_or(0)
 }
 
 fn insert_log(conn: &Connection, rec: &Record) -> rusqlite::Result<()> {
@@ -344,6 +549,19 @@ fn point_state(conn: &Connection, h: &Header) -> rusqlite::Result<()> {
         params![h.collection, h.record, h.origin, h.seq as i64],
     )?;
     Ok(())
+}
+
+/// One record of the log as it was written: by the machine that wrote it and its number there, whether or not it is the
+/// record's current state.
+pub fn get(conn: &Connection, collection: &str, origin: &str, seq: u64) -> rusqlite::Result<Option<Record>> {
+    conn.query_row(
+        "SELECT collection, record, wall_ms, counter, machine, origin, seq, epoch, tombstone, size,
+                base_wall, base_counter, base_machine, sig, body
+         FROM db_sync_log WHERE collection = ?1 AND origin = ?2 AND seq = ?3",
+        params![collection, origin, seq as i64],
+        record_of,
+    )
+    .optional()
 }
 
 /// A record's current state, as a whole record.
@@ -419,11 +637,30 @@ pub fn append_local_with(
     now_ms: i64,
     seal: impl FnOnce(&SealAt) -> Result<Vec<u8>, String>,
 ) -> Result<Record, SyncError> {
+    let base = current(conn, collection, record)?.map(|r| r.header.version);
+    append_local_after(conn, signer, collection, record, tombstone, now_ms, base, seal)
+}
+
+/// [`append_local_with`] on top of the version `base` of the record, which is the one the write says it replaced: this machine's own current
+/// one for a change it makes, and the newest one the others hold for a write it makes again (`counted_version`).
+#[allow(clippy::too_many_arguments)]
+pub fn append_local_after(
+    conn: &Connection,
+    signer: &mut Signer,
+    collection: &str,
+    record: &str,
+    tombstone: bool,
+    now_ms: i64,
+    base: Option<Version>,
+    seal: impl FnOnce(&SealAt) -> Result<Vec<u8>, String>,
+) -> Result<Record, SyncError> {
     let epoch = collection_epoch(conn, collection)?.ok_or(Refused::UnknownCollection)?;
+    if is_held(conn, collection)? {
+        return Err(Refused::Held.into());
+    }
     if let Some(held) = max_version(conn, collection)? {
         signer.clock.raise(&held);
     }
-    let base = current(conn, collection, record)?.map(|r| r.header.version);
     let version = signer.clock.tick(now_ms);
     let body = if tombstone {
         Vec::new()
@@ -461,6 +698,20 @@ pub fn apply_remote(
     now_ms: i64,
     adapter: &dyn Adapter,
 ) -> Result<Outcome, SyncError> {
+    apply_remote_floored(conn, rec, pins, clock, now_ms, adapter, &Vector::new())
+}
+
+/// [`apply_remote`] with the floors a peer stated with the record, already checked (`floor::check_claims`): a record whose origin's
+/// sequence skips only what the floor says was let go of is the next one, and the floor of this machine rises to meet it.
+pub fn apply_remote_floored(
+    conn: &Connection,
+    rec: &Record,
+    pins: &Pins,
+    clock: &mut Clock,
+    now_ms: i64,
+    adapter: &dyn Adapter,
+    floors: &Vector,
+) -> Result<Outcome, SyncError> {
     let h = &rec.header;
     let epoch = collection_epoch(conn, &h.collection)?.ok_or(Refused::UnknownCollection)?;
     // A record at an older epoch is taken only from an origin that remained when the epoch ended. Within the end it
@@ -478,12 +729,25 @@ pub fn apply_remote(
     rec.verify(key).map_err(Refused::Bad)?;
     let held = have(conn, &h.collection, &h.origin)?;
     if h.seq <= held {
-        return Ok(Outcome::Duplicate);
+        // The same record again changes nothing; a different one at a place already held is a fork, refused and recorded.
+        return match get(conn, &h.collection, &h.origin, h.seq)? {
+            Some(stored) if stored.sig != rec.sig => {
+                record_fork(conn, h, &stored.sig, &rec.sig, now_ms)?;
+                Err(Refused::Fork { origin: h.origin.clone(), seq: h.seq }.into())
+            }
+            _ => Ok(Outcome::Duplicate),
+        };
     }
     if h.seq > held + 1 {
-        return Err(Refused::Gap { have: held }.into());
+        if floors.get(&h.origin).is_none_or(|f| *f < h.seq - 1) {
+            return Err(Refused::Gap { have: held }.into());
+        }
+        super::floor::raise_floor(conn, &h.collection, &h.origin, h.seq - 1)?;
     }
     if void {
+        if void_is_full(conn, &h.collection, &h.origin, h.size as i64)? {
+            return Err(Refused::Capped { origin: h.origin.clone() }.into());
+        }
         // Its date is checked as any record's is, but not taken in: a record that changes nothing must not move this
         // machine's clock (its next writes would be refused as ahead by the others).
         clock.clone().observe(&h.version, now_ms).map_err(Refused::Skew)?;
@@ -506,6 +770,18 @@ pub fn apply_remote(
         Merge::KeptLocal => Outcome::KeptLocal,
         Merge::Conflict { .. } => Outcome::Conflict,
     })
+}
+
+/// Whether `origin` has as many void records in the collection as it may, or this one of `size` bytes would take it over the bytes it may.
+fn void_is_full(conn: &Connection, collection: &str, origin: &str, size: i64) -> rusqlite::Result<bool> {
+    let (count, bytes): (i64, i64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(l.size), 0) FROM db_sync_log l
+         WHERE l.collection = ?1 AND l.origin = ?2 AND l.epoch < (SELECT epoch FROM db_sync_collections WHERE id = ?1)
+           AND l.seq > COALESCE((SELECT last_seq FROM db_sync_epoch_cut c WHERE c.collection = ?1 AND c.origin = l.origin AND c.epoch = l.epoch), -1)",
+        params![collection, origin],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(count >= MAX_VOID_RECORDS || bytes + size > MAX_VOID_BYTES)
 }
 
 /// What a peer lacks: the records after the sequences in `vector`, per origin, at most `limit`, oldest version first.
@@ -534,6 +810,35 @@ pub fn since(conn: &Connection, collection: &str, vector: &Vector, limit: usize)
     out.sort_by(|a, b| a.header.version.cmp(&b.header.version));
     out.truncate(limit);
     Ok(out)
+}
+
+/// The newest version of `record` that counts here: from a row at the collection's epoch, or within the end its origin had at the epoch it was
+/// written at. What a machine writes again after a removal cut its own writes off is written on top of this one, the one the others hold.
+pub fn counted_version(conn: &Connection, collection: &str, record: &str) -> rusqlite::Result<Option<Version>> {
+    let standing = standing(conn, collection)?;
+    let mut stmt = conn.prepare(&format!("SELECT {COLS} FROM db_sync_log WHERE collection = ?1 AND record = ?2"))?;
+    let rows = stmt.query_map(params![collection, record], header_of)?;
+    let mut best: Option<Version> = None;
+    for h in rows {
+        let h = h?;
+        if standing.get(&(h.origin.clone(), h.seq)).copied().unwrap_or(false) && best.as_ref().is_none_or(|b| h.version > *b) {
+            best = Some(h.version);
+        }
+    }
+    Ok(best)
+}
+
+/// One record of the collection written at `epoch` that is not a delete, if this machine holds one: what a key delivered for that
+/// epoch has to open before it is kept.
+pub fn held_at(conn: &Connection, collection: &str, epoch: u32) -> rusqlite::Result<Option<Record>> {
+    conn.query_row(
+        "SELECT l.collection, l.record, l.wall_ms, l.counter, l.machine, l.origin, l.seq, l.epoch, l.tombstone, l.size,
+                l.base_wall, l.base_counter, l.base_machine, l.sig, l.body
+         FROM db_sync_log l WHERE l.collection = ?1 AND l.epoch = ?2 AND l.tombstone = 0 ORDER BY l.seq LIMIT 1",
+        params![collection, epoch],
+        record_of,
+    )
+    .optional()
 }
 
 /// What this machine wrote at an older key epoch beyond the end the membership change named for it, and that is still

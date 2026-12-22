@@ -1,0 +1,569 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The Move in pane: the dry run's panels. Theme tokens only (no raw colours), so it follows every theme
+// and the pane's zoom.
+
+.move-in {
+    // The pane's zoom (block.tsx publishes --pane-zoom), and the room the flex host gives a pane: without the
+    // growth a wide pane is a narrow block on the pane surface.
+    zoom: var(--pane-zoom, 1);
+    flex: 1 1 auto;
+    box-sizing: border-box;
+    min-width: 0;
+    width: 100%;
+    height: 100%;
+    overflow: auto;
+    padding: var(--space-3) var(--space-4);
+    color: var(--main-text-color);
+    background: var(--main-bg-color);
+    font-size: var(--text-sm);
+
+    h1 {
+        margin: 0 0 var(--space-1);
+        font-size: var(--text-lg);
+        font-weight: 600;
+    }
+
+    h2 {
+        margin: var(--space-4) 0 var(--space-1);
+        font-size: var(--text-sm);
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--secondary-text-color);
+    }
+
+    p {
+        margin: var(--space-1) 0;
+        line-height: 1.5;
+    }
+}
+
+.move-in-header p {
+    max-width: 70ch;
+    color: var(--secondary-text-color);
+}
+
+.move-in-panel {
+    max-width: 90ch;
+    // A flex/grid ancestor sizes this panel by min-content by default; without this the panel (and the table
+    // inside it) can hold the pane open sideways instead of letting the table wrap/scroll inside.
+    min-width: 0;
+    margin-top: var(--space-3);
+    padding: var(--space-3);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--panel-bg-color);
+}
+
+.move-in-muted {
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+}
+
+.move-in-error {
+    margin: var(--space-2) 0;
+    padding: var(--space-2);
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-sm);
+    background: var(--accent-bg-subtle);
+    color: var(--main-text-color);
+}
+
+.move-in-stores,
+.move-in-folders,
+.move-in-problems ul {
+    list-style: none;
+    margin: var(--space-1) 0;
+    padding: 0;
+}
+
+.move-in-store {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    align-items: baseline;
+    padding: var(--space-1) 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.move-in-store label {
+    display: inline-flex;
+    gap: var(--space-1);
+    align-items: baseline;
+    min-width: 16ch;
+    cursor: pointer;
+}
+
+.move-in-store-label {
+    font-weight: 600;
+}
+
+.move-in-store-missing .move-in-store-label {
+    color: var(--secondary-text-color);
+}
+
+.move-in-path {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    color: var(--secondary-text-color);
+    word-break: break-all;
+}
+
+.move-in-add {
+    display: flex;
+    gap: var(--space-1);
+    margin: var(--space-1) 0;
+}
+
+.move-in-add input {
+    flex: 1;
+    min-width: 20ch;
+    padding: var(--space-1);
+    color: inherit;
+    background: var(--main-bg-color);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+}
+
+.move-in-folders li {
+    display: flex;
+    gap: var(--space-2);
+    align-items: baseline;
+    padding: var(--space-1) 0;
+}
+
+.move-in-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-top: var(--space-3);
+}
+
+.move-in-actions button,
+.move-in-add button,
+.move-in-folders button {
+    padding: var(--space-1) var(--space-2);
+    color: inherit;
+    background: var(--panel-bg-color);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+
+// An action label can be longer than a narrow pane (the undo confirm's "Undo but keep the agents"):
+// the row wraps, and the button itself must shrink and break rather than hold the row past the pane
+// (ui-button's default is nowrap).
+.move-in-actions button {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    height: auto;
+    min-height: var(--ui-height);
+    text-align: center;
+}
+
+.move-in-actions button:hover,
+.move-in-add button:hover,
+.move-in-folders button:hover {
+    border-color: var(--accent-line);
+}
+
+.move-in-run {
+    border-color: var(--accent-line);
+    background: var(--accent-bg);
+}
+
+.move-in-run:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.move-in-total {
+    font-weight: 600;
+}
+
+.move-in-table-wrap {
+    // The table scrolls inside its panel if a narrow pane cannot fit every column; the pane itself never
+    // grows sideways. max-width/min-width pin the wrapper to the panel even where a zoomed ancestor or a
+    // flex/grid host would otherwise size it by the table's min-content (#50137).
+    overflow-x: auto;
+    max-width: 100%;
+    min-width: 0;
+}
+
+.move-in-table {
+    width: 100%;
+    margin: var(--space-2) 0;
+    border-collapse: collapse;
+}
+
+.move-in-table th,
+.move-in-table td {
+    padding: var(--space-1) var(--space-2);
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid var(--border-color);
+}
+
+// The count, the date range and the size are one short value each, but they must be allowed to wrap: with
+// every cell nowrap the table's min-content width exceeds a narrow (or zoomed) panel, and on engines where
+// the zoomed wrapper's overflow does not contain it, the whole pane gains a sideways scrollbar (#50137).
+// Letting the cells wrap at their spaces keeps the table inside its wrapper at every width and zoom; the
+// wrapper's own scroll remains the backstop for anything still unbreakable.
+.move-in-table td {
+    white-space: normal;
+}
+
+.move-in-table th {
+    white-space: normal;
+}
+
+.move-in-table thead th {
+    font-size: var(--text-xs);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--secondary-text-color);
+}
+
+.move-in-table tbody th {
+    font-weight: 600;
+    // The tool label and its limit note can be one long unbroken string; break it rather than let it hold
+    // the table (and the pane) open (#50137).
+    overflow-wrap: anywhere;
+}
+
+.move-in-problems {
+    margin: var(--space-2) 0;
+}
+
+.move-in-problems summary {
+    cursor: pointer;
+    color: var(--secondary-text-color);
+}
+
+.move-in-problems li {
+    padding: var(--space-1) 0;
+    font-size: var(--text-xs);
+    color: var(--secondary-text-color);
+}
+
+.move-in-import {
+    margin-top: var(--space-3);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--border-color);
+}
+
+.move-in-domains {
+    margin-top: var(--space-3);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--border-color);
+}
+
+.move-in-domain {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    align-items: baseline;
+    padding: var(--space-1) 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.move-in-domain-name,
+.move-in-agent-name {
+    width: 22ch;
+    max-width: 100%;
+    // As flex items the fields cannot shrink below their intrinsic width by default (min-width: auto), so
+    // in a very narrow pane the name field poked past the panel and the pane scrolled sideways (#50115).
+    min-width: 0;
+    padding: var(--space-1);
+    color: inherit;
+    background: var(--main-bg-color);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    font-weight: 600;
+}
+
+// The two flags read as a pair and wrap together on one line when there is room. In a very narrow pane
+// (~220px at zoom 1.25+) the pair must be allowed to split across lines instead: nowrap held the panel
+// open sideways and cut "Private" at the pane edge (#50115).
+.move-in-domain-flags {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    align-items: center;
+    min-width: 0;
+    white-space: normal;
+}
+
+.move-in-domain-flag {
+    display: inline-flex;
+    gap: var(--space-1);
+    align-items: center;
+    cursor: pointer;
+}
+
+.move-in-domain-flag input {
+    margin: 0;
+}
+
+// The folder path goes on its own line, so a short path does not read as one label with the Private flag.
+.move-in-domain .move-in-path {
+    flex-basis: 100%;
+}
+
+// A skipped domain is left out of the team: it stays readable, but it is visibly set aside.
+.move-in-domain-skipped {
+    opacity: 0.6;
+}
+
+.move-in-team {
+    margin-top: var(--space-3);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--border-color);
+}
+
+.move-in-agent {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    align-items: center;
+    padding: var(--space-1) 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+// A proposed agent the person did not approve is set aside, as a skipped domain is.
+.move-in-agent-skipped {
+    opacity: 0.6;
+}
+
+.move-in-agent-flag {
+    display: inline-flex;
+    gap: var(--space-1);
+    align-items: center;
+    cursor: pointer;
+}
+
+.move-in-agent-flag input {
+    margin: 0;
+}
+
+// The workspace goes on its own line, so the flags and the evidence stay together as one row.
+.move-in-agent .move-in-path {
+    flex-basis: 100%;
+}
+
+.move-in-instructions {
+    flex-basis: 100%;
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+}
+
+.move-in-instructions summary {
+    cursor: pointer;
+}
+
+.move-in-instructions li {
+    padding: var(--space-1) 0;
+}
+
+.move-in-report {
+    margin-top: var(--space-2);
+    // "Report: <path>" carries a long unbroken path: wrap it rather than widen the pane (#50237).
+    overflow-wrap: anywhere;
+}
+
+.move-in-ready {
+    margin-top: var(--space-3);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--border-color);
+    // A failed agent's reason and an undo note can carry a long folder path: break it rather than widen the panel.
+    overflow-wrap: anywhere;
+}
+
+.move-in-created,
+.move-in-failures {
+    list-style: none;
+    margin: var(--space-1) 0;
+    padding: 0;
+}
+
+.move-in-created li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    align-items: baseline;
+    padding: var(--space-1) 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.move-in-created-name {
+    font-weight: 600;
+}
+
+// The folder goes on its own line, so a long path cannot push the Open button out of the panel.
+.move-in-created .move-in-path {
+    flex-basis: 100%;
+}
+
+.move-in-failures li {
+    padding: var(--space-1) 0;
+    font-size: var(--text-xs);
+    // A failure must not read as quiet detail next to the made list: the error text tone carries it
+    // (the status-text token, AA-safe as text on every theme, not --error-color itself).
+    color: var(--error-text-color);
+    overflow-wrap: anywhere;
+}
+
+.move-in-consent-model {
+    display: inline-flex;
+    gap: var(--space-1);
+    align-items: center;
+    margin-top: var(--space-2);
+    cursor: pointer;
+}
+
+.move-in-consent-model input {
+    margin: 0;
+}
+
+.move-in-dreams {
+    margin-top: var(--space-3);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--border-color);
+    // A pass's reason and operation paths can be long: break them rather than widen the panel.
+    overflow-wrap: anywhere;
+}
+
+.move-in-dream-jobs {
+    list-style: none;
+    margin: var(--space-1) 0;
+    padding: 0;
+}
+
+.move-in-dream-job {
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.move-in-dream-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    align-items: baseline;
+}
+
+// Consecutive muted facts in one row (evidence, missing sessions, estimate) get a visible separator.
+// It hangs off the preceding fact's end, not the next one's start: when a fact wraps onto its own
+// line, the separator stays at the end of the line above instead of leading the wrapped line.
+// The space is non-breaking (#50233): a normal space let the dot break onto a line of its own at
+// 368-380px. With \00a0 the dot stays on its fact's last line and the break happens after it.
+.move-in-dream-head .move-in-muted:has(+ .move-in-muted)::after {
+    content: "\00a0·";
+}
+
+.move-in-dream-detail {
+    margin: var(--space-1) 0;
+    font-size: var(--text-xs);
+    color: var(--secondary-text-color);
+}
+
+.move-in-dream-job .move-in-actions {
+    margin-top: var(--space-2);
+}
+
+.move-in-summary {
+    margin-top: var(--space-4);
+    padding: var(--space-3);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--panel-bg-color);
+    min-width: 0;
+}
+
+.move-in-summary__grid {
+    display: grid;
+    // min(240px, 100%) keeps the two-column feel while letting one column shrink below 240px:
+    // in a narrow split pane at zoom 125% the panel's content box is under 240px, and a hard
+    // minmax(240px, 1fr) floor pushed the whole summary sideways.
+    grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.move-in-summary__section,
+.move-in-summary__next {
+    margin-top: var(--space-3);
+    min-width: 0;
+}
+
+.move-in-summary__section h3,
+.move-in-summary__next h3 {
+    margin: 0 0 var(--space-2);
+    font-size: var(--text-base);
+}
+
+.move-in-summary__list,
+.move-in-summary__stores {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.move-in-summary__row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-2);
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--border-color);
+    min-width: 0;
+}
+
+.move-in-summary__row > * {
+    min-width: 0;
+}
+
+.move-in-summary__row-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+// A summary action can be as long as an agent's name; the shared .move-in-actions button rule above
+// lets it shrink and break instead of holding the row open past the pane.
+.move-in-summary .move-in-actions {
+    min-width: 0;
+}
+
+.move-in-summary__strong {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.move-in-summary__stores li label {
+    display: inline-flex;
+    gap: var(--space-1);
+    align-items: center;
+    cursor: pointer;
+}
+
+.move-in-summary__stores li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    padding: var(--space-1) 0;
+    align-items: center;
+}
+
+.move-in-summary__confirm {
+    display: flex;
+    gap: var(--space-1);
+    align-items: center;
+    margin: var(--space-2) 0;
+    overflow-wrap: anywhere;
+}

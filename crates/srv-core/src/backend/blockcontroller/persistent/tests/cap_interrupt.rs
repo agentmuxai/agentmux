@@ -88,5 +88,12 @@ async fn the_caps_interrupt_ends_the_turn_and_leaves_the_process_up() {
 fn nothing_in_flight_is_not_an_error_and_leaves_no_mark_behind() {
     let c = PersistentSubprocessController::new("tab".to_string(), "blk-cap-idle".to_string(), None, None, None, None);
     assert!(Controller::interrupt_turn(&c).is_ok());
-    assert!(!stdout_reader::loop_stop::take_cap_end("blk-cap-idle"), "an idle agent's interrupt marks nothing");
+    assert!(stdout_reader::loop_stop::take_end("blk-cap-idle").is_none(), "an idle agent's interrupt marks nothing");
+}
+
+#[test]
+fn the_supervisors_cancel_of_an_idle_agent_is_an_error_and_marks_nothing() {
+    let c = PersistentSubprocessController::new("tab".to_string(), "blk-sup-idle".to_string(), None, None, None, None);
+    assert!(Controller::interrupt_stuck_turn(&c).is_err(), "nothing was cancelled, so nothing may be counted as a cancel");
+    assert!(stdout_reader::loop_stop::take_end("blk-sup-idle").is_none());
 }

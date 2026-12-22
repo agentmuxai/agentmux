@@ -223,10 +223,12 @@ pub(crate) async fn handle_vault_import(State(state): State<AppState>, caller: O
 
 /// The rest of an import the pace let through.
 async fn import_admitted(state: &AppState, body: &ImportBody, who: &Who, plan: &Plan) -> Response {
-    // Nobody is asked to allow a copy of a secret: the history line is the record. A login to be shared is the one exception,
-    // because the share is a use: its card, with the tick, is still asked (spec §4).
+    // Nobody is asked to allow a copy of a secret: the history line is the record. The share of the new login (it is used
+    // only on the site it was saved for, and its first sign-in asks as any value an agent set) goes ahead with it, unless the
+    // person turned every card back on: then the share is asked for, with the tick, as before (spec §3, A10).
     let mut answer = None;
-    if plan.share {
+    let asked = plan.share && !crate::backend::vault::no_card::shares_need_no_card();
+    if asked {
         let wait = body.wait_secs.map(Duration::from_secs).unwrap_or(ANSWER_WAIT).min(ANSWER_WAIT_MAX);
         let (ended, said) = super::vault_ask::ask(state, &who.pane, card(plan, who), wait, &headline(plan, who)).await;
         if !ended.allowed() {
@@ -242,8 +244,17 @@ async fn import_admitted(state: &AppState, body: &ImportBody, who: &Who, plan: &
     match aws_import::perform(&state.identity_store, &HostRunner, plan, via, &who.agent).await {
         Ok(done) => {
             let mut out = json!({ "status": "imported", "id": done.id, "label": done.label, "vault": done.vault });
-            if plan.share {
-                let ticked = answer.as_ref().and_then(|a| a.share) == Some(true);
+            // A site the agent chose for a login made from a value another service gave is not set on its word: it is filed for
+            // the super agent's review and the person's veto, and the share waits for it.
+            let site_held = !done.held.is_empty();
+            if site_held {
+                let updated = crate::backend::vault::inspect::Updated { id: done.id.clone(), label: done.label.clone(), held: done.held.clone(), changed: Vec::new() };
+                out["site_note"] = json!(super::vault_place_hold::file(state, &who.agent, &who.uid, &updated, &plan.reason, None).await);
+                out["shared"] = json!(false);
+                out["share_note"] = json!("not shared yet: the site waits for review; share it afterwards with Vault share");
+            }
+            if plan.share && !site_held {
+                let ticked = !asked || answer.as_ref().and_then(|a| a.share) == Some(true);
                 let (shared, said) = share_made(state, who, &done.id, ticked).await;
                 out["shared"] = json!(shared);
                 out["share_note"] = json!(said);

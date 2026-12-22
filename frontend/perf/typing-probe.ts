@@ -27,8 +27,8 @@ import { classifyFrame, subscribeLongFrames, type FrameCause, type LongFrame } f
 const PERF_LOG_PREFIX = "[perf]";
 export const WINDOW_MS = 60_000;
 /** A key to paint at or over this is a stall; at or over the hard one it is a freeze. */
-export const STALL_MS = 100;
-export const FREEZE_MS = 250;
+const STALL_MS = 100;
+const FREEZE_MS = 250;
 /** The 99th percentile a surface should stay under (the front door's budget); a window over it is marked. */
 export const BUDGET_P99_MS = 32;
 /** Bounds, so a long burst of keys or a very janky minute does not grow what the probe holds. */
@@ -37,8 +37,8 @@ const MAX_STALLS = 200;
 const RECENT_FRAMES = 512;
 
 /** Where the person is typing. */
-export type Surface = "composer" | "terminal" | "editor" | "palette" | "address-bar" | "input" | "text";
-export type StallCause = FrameCause | "unknown";
+type Surface = "composer" | "terminal" | "editor" | "palette" | "address-bar" | "input" | "text";
+type StallCause = FrameCause | "unknown";
 
 const TEXT_INPUT_TYPES = new Set(["", "text", "search", "url", "email", "tel", "password", "number"]);
 
@@ -82,21 +82,75 @@ interface Bucket {
     worst: number;
 }
 
+/** The class of the long frame a stall overlapped the most; `unknown` when none overlapped (a defect to chase). */
+function causeOf(s: Stall, frames: readonly { start: number; end: number; cause: FrameCause }[]): StallCause {
+    let best: StallCause = "unknown";
+    let bestOverlap = 0;
+    for (const f of frames) {
+        const overlap = Math.min(f.end, s.end) - Math.max(f.start, s.start);
+        if (overlap > bestOverlap) {
+            bestOverlap = overlap;
+            best = f.cause;
+        }
+    }
+    return best;
+}
+
+/** The stalls of a window by surface and the class of the long frame each overlapped. */
+function stallCauses(stalls: readonly Stall[], frames: readonly { start: number; end: number; cause: FrameCause }[]): Map<Surface, Map<StallCause, number>> {
+    const causes = new Map<Surface, Map<StallCause, number>>();
+    for (const s of stalls) {
+        const m = causes.get(s.surface) ?? new Map<StallCause, number>();
+        const c = causeOf(s, frames);
+        m.set(c, (m.get(c) ?? 0) + 1);
+        causes.set(s.surface, m);
+    }
+    return causes;
+}
+
+/** One surface's window as numbers (what the line says, and what an attached agent reads: frontend/perf/attach.ts). */
+export interface TypingSurfaceStats {
+    surface: string;
+    keys: number;
+    median_ms: number;
+    p95_ms: number;
+    p99_ms: number;
+    worst_ms: number;
+    stalls_100ms: number;
+    stalls_250ms: number;
+    /** Stalls by the class of the long frame they overlapped. */
+    stall_causes: Record<string, number>;
+}
+
+function statsOf(surface: Surface, b: Bucket, causes: ReadonlyMap<StallCause, number> | undefined): TypingSurfaceStats {
+    const sorted = [...b.samples].sort((x, y) => x - y);
+    return {
+        surface,
+        keys: b.keys,
+        median_ms: Math.round(percentile(sorted, 50)),
+        p95_ms: Math.round(percentile(sorted, 95)),
+        p99_ms: Math.round(percentile(sorted, 99)),
+        worst_ms: Math.round(b.worst),
+        stalls_100ms: b.stalls,
+        stalls_250ms: b.freezes,
+        stall_causes: Object.fromEntries(causes ?? []),
+    };
+}
+
 /** The line for one surface's minute: its keys, how they were distributed, its stalls and what they were. */
 function describeWindow(surface: Surface, b: Bucket, causes: ReadonlyMap<StallCause, number> | undefined, perKeyCostMs: number): string {
-    const sorted = [...b.samples].sort((x, y) => x - y);
-    const p99 = percentile(sorted, 99);
+    const st = statsOf(surface, b, causes);
     const why = [...(causes ?? [])].sort((x, y) => y[1] - x[1]).map(([c, n]) => `${c}:${n}`).join(",");
-    const over = p99 > BUDGET_P99_MS || b.freezes > 0 ? " OVER-BUDGET" : "";
+    const over = st.p99_ms > BUDGET_P99_MS || b.freezes > 0 ? " OVER-BUDGET" : "";
     return (
         `${PERF_LOG_PREFIX} typing key-to-paint window=${Math.round(WINDOW_MS / 1000)}s surface=${surface} keys=${b.keys} ` +
-        `median=${Math.round(percentile(sorted, 50))}ms p95=${Math.round(percentile(sorted, 95))}ms p99=${Math.round(p99)}ms ` +
-        `worst=${Math.round(b.worst)}ms stalls100=${b.stalls} stalls250=${b.freezes}${why ? ` causes=${why}` : ""} ` +
+        `median=${st.median_ms}ms p95=${st.p95_ms}ms p99=${st.p99_ms}ms ` +
+        `worst=${st.worst_ms}ms stalls100=${b.stalls} stalls250=${b.freezes}${why ? ` causes=${why}` : ""} ` +
         `probe=${perKeyCostMs.toFixed(3)}ms/key${over}`
     );
 }
 
-export interface TypingProbe {
+interface TypingProbe {
     /** A typing key was pressed on `surface` at `startTime` (the event's time stamp). */
     key(surface: Surface, startTime: number): void;
     /** A long frame was seen (so a stall can be matched to what filled it). */
@@ -105,6 +159,20 @@ export interface TypingProbe {
     flush(): void;
     /** Adds time the caller spent in the probe's own code (its handler), for the cost per key. */
     addCost(ms: number): void;
+    /** The window so far and the last whole one, as numbers; changes nothing (an attached agent reads it). */
+    peek(): TypingPeek;
+}
+
+/** What `peek` answers: the window in progress, and the one before it (empty until the first minute has passed). */
+export interface TypingPeek {
+    current: TypingSurfaceStats[];
+    /** How long the window in progress has run. */
+    current_ms: number;
+    previous: TypingSurfaceStats[];
+    /** The probe's own cost per key in the window in progress. */
+    probe_ms_per_key: number;
+    /** How long since the last typing key (any window), or null when none was pressed since the page loaded. A profile reads it to stay out of the person's way. */
+    since_last_key_ms: number | null;
 }
 
 /**
@@ -122,6 +190,9 @@ export function createTypingProbe(opts: { log: (line: string) => void; now?: () 
     let stalls: Stall[] = [];
     let cost = 0;
     let keys = 0;
+    let lastKeyAt: number | null = null;
+    let windowStart = now();
+    let previous: TypingSurfaceStats[] = [];
     const frames: { start: number; end: number; cause: FrameCause }[] = [];
 
     const bucketOf = (surface: Surface): Bucket => {
@@ -156,22 +227,23 @@ export function createTypingProbe(opts: { log: (line: string) => void; now?: () 
         cost += now() - end;
     };
 
-    const causeOf = (s: Stall): StallCause => {
-        let best: StallCause = "unknown";
-        let bestOverlap = 0;
-        for (const f of frames) {
-            const overlap = Math.min(f.end, s.end) - Math.max(f.start, s.start);
-            if (overlap > bestOverlap) {
-                bestOverlap = overlap;
-                best = f.cause;
-            }
-        }
-        return best;
-    };
+    const causesBySurface = (): Map<Surface, Map<StallCause, number>> => stallCauses(stalls, frames);
 
     return {
+        peek() {
+            const causes = causesBySurface();
+            const current = [...buckets].map(([surface, b]) => statsOf(surface, b, causes.get(surface)));
+            return {
+                current,
+                current_ms: Math.round(now() - windowStart),
+                previous,
+                probe_ms_per_key: keys > 0 ? cost / keys : 0,
+                since_last_key_ms: lastKeyAt === null ? null : Math.max(0, Math.round(now() - lastKeyAt)),
+            };
+        },
         key(surface, startTime) {
             keys++;
+            lastKeyAt = now();
             census()?.key();
             pending.push({ surface, startTime });
             if (!scheduled) {
@@ -189,21 +261,23 @@ export function createTypingProbe(opts: { log: (line: string) => void; now?: () 
         flush() {
             // The causes are matched now, not when the key finished: a long frame's entry reaches the page a little
             // after the frame, so at flush time the minute's frames are all known.
-            const causes = new Map<Surface, Map<StallCause, number>>();
-            for (const s of stalls) {
-                const m = causes.get(s.surface) ?? new Map<StallCause, number>();
-                const c = causeOf(s);
-                m.set(c, (m.get(c) ?? 0) + 1);
-                causes.set(s.surface, m);
-            }
+            const causes = causesBySurface();
             const perKey = keys > 0 ? cost / keys : 0;
+            previous = [...buckets].map(([surface, b]) => statsOf(surface, b, causes.get(surface)));
             for (const [surface, b] of buckets) opts.log(describeWindow(surface, b, causes.get(surface), perKey));
+            windowStart = now();
             buckets = new Map();
             stalls = [];
             cost = 0;
             keys = 0;
         },
     };
+}
+
+let active: TypingProbe | null = null;
+/** The page's typing probe, or null before it starts (and under node). */
+export function typingProbe(): TypingProbe | null {
+    return active;
 }
 
 /** Starts the probe on the page: a capture keydown listener and a once-a-minute line. Returns how to stop it. */
@@ -236,7 +310,9 @@ export function startTypingProbe(): (() => void) | null {
     document.addEventListener("keydown", onKeyDown, { capture: true, passive: true });
     const unsubscribe = subscribeLongFrames((f) => probe.frame(f));
     const timer = setInterval(() => probe.flush(), WINDOW_MS);
+    active = probe;
     return () => {
+        if (active === probe) active = null;
         document.removeEventListener("keydown", onKeyDown, { capture: true });
         unsubscribe();
         clearInterval(timer);

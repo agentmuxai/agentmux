@@ -12,7 +12,7 @@ linkService.setDocument pages=5 base=null
 viewer.currentScaleValue = page-width
 --- ready
 <div class="editor-viewer pdf-viewer">
-  <div class="editor-mode-toolbar editor-viewer-bar" role="toolbar" aria-label="Viewer" data-zoom-scope="chrome">
+  <div class="editor-mode-toolbar editor-viewer-bar" role="toolbar" data-zoom-scope="chrome" aria-label="Viewer">
     <div class="editor-viewer-bar-group">
       <div class="ui-tooltip-anchor">
         <button aria-label="Previous page" type="button" class="ui-button ui-tone-quiet ui-density-compact ui-icon-button" disabled="">
@@ -59,7 +59,7 @@ task#1.destroy
 viewer.setDocument null
 --- a range failed
 <div class="editor-viewer pdf-viewer">
-  <div class="editor-mode-toolbar editor-viewer-bar" role="toolbar" aria-label="Viewer" data-zoom-scope="chrome">
+  <div class="editor-mode-toolbar editor-viewer-bar" role="toolbar" data-zoom-scope="chrome" aria-label="Viewer">
     <div class="editor-viewer-bar-group">
       <div class="ui-tooltip-anchor">
         <button aria-label="Previous page" type="button" class="ui-button ui-tone-quiet ui-density-compact ui-icon-button" disabled="">
@@ -100,5 +100,4 @@ viewer.setDocument null
     <div class="pdf-viewer-container" data-zoom-scope="content" aria-label="PDF pages">
       <div class="pdfViewer">
     <div class="editor-viewer-message" role="alert">
-      "Couldn't open this PDF:"
-      "Couldn't read part of this PDF: HTTP 500"
+      "Couldn't open this PDF: Couldn't read part of this PDF: HTTP 500"

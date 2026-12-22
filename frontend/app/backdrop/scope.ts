@@ -39,10 +39,10 @@ function rgbTriplet(hex: string): string | undefined {
 }
 
 /** What the transcript's terminal-palette colours are held to on a pane's surfaces (WCAG, as for muted text). */
-export const ANSI_CONTRAST = 4.5;
+const ANSI_CONTRAST = 4.5;
 
 /** What a file-type icon colour is held to: it is a graphic, not text (WCAG 1.4.11), and its shape and label carry the type. */
-export const GLYPH_CONTRAST = 3;
+const GLYPH_CONTRAST = 3;
 const GLYPH_SET: ReadonlySet<string> = new Set(mapped.glyphs);
 
 /**
@@ -50,7 +50,7 @@ const GLYPH_SET: ReadonlySet<string> = new Set(mapped.glyphs);
  * grey one, and a little over 5 so that the editor's active line (a tint of the accent, which lowers the contrast of the
  * text on it by about 3%) still leaves it at 5.
  */
-export const SYNTAX_CONTRAST = 5.3;
+const SYNTAX_CONTRAST = 5.3;
 const SYNTAX_SET: ReadonlySet<string> = new Set(mapped.syntax);
 
 /**

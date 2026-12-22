@@ -98,21 +98,9 @@ impl Poller {
         *self.last_error.lock().unwrap() = None;
     }
 
-    /// Record a poll error.
-    #[allow(dead_code)]
-    pub fn record_error(&self, err: &str) {
-        *self.last_error.lock().unwrap() = Some(err.to_string());
-    }
-
     /// Record injections delivered.
     #[allow(dead_code)]
     pub fn record_injections(&self, count: u64) {
         *self.injections_count.lock().unwrap() += count;
-    }
-
-    /// Set the running state.
-    #[allow(dead_code)]
-    pub fn set_running(&self, running: bool) {
-        *self.running.lock().unwrap() = running;
     }
 }

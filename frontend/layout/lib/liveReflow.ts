@@ -90,7 +90,7 @@ export function reflowSettleMs(): number {
     return scaledMs(shouldReduceMotion("transition") ? DURATION_FAST_MS : DURATION_BASE_MS) + SETTLE_MARGIN_MS;
 }
 
-export interface LiveReflow {
+interface LiveReflow {
     /** How the tile of `nodeId` takes part in the reflow now, or undefined when the reflow is off. */
     reflowFor: (nodeId: string) => ReflowEntry | undefined;
     /** Whether the reflow is showing a drop now: the panes are the outline, so no wireframe and no dim. */
@@ -248,7 +248,7 @@ function settlingTargets(pass: SettlingPass | undefined): Targets | undefined {
 }
 
 /** Run `fn` on the next frame, or at once where there are no frames (a test). Returns what cancels it. */
-export function onNextFrame(fn: () => void): () => void {
+function onNextFrame(fn: () => void): () => void {
     if (typeof requestAnimationFrame !== "function") {
         fn();
         return () => {};

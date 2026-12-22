@@ -84,6 +84,74 @@ describe("AcpTranslator — standard session/update", () => {
         expect(s).toContain("term_xyz789");
     });
 
+    // The ACP terminal extension: the command's output is in `_meta.terminal_output` (`{ terminal_id, data }`) and the
+    // `terminal` content item names only the terminal. (Frames built from that shape; no capture of Pi's own was kept.)
+    describe("terminal output in _meta.terminal_output", () => {
+        const started = (t: AcpTranslator, id: string) =>
+            t.translate(update({ sessionUpdate: "tool_call", toolCallId: id, title: "Run ls", kind: "execute", status: "in_progress", content: [{ type: "terminal", terminalId: "term_1" }], _meta: { terminal_info: { terminal_id: "term_1" } } }));
+
+        it("shows the output of a call whose final frame carries it with only a terminal content item", () => {
+            const t = new AcpTranslator();
+            started(t, "t1");
+            const [r] = t.translate(
+                update({
+                    sessionUpdate: "tool_call_update",
+                    toolCallId: "t1",
+                    status: "completed",
+                    content: [{ type: "terminal", terminalId: "term_1" }],
+                    _meta: { terminal_output: { terminal_id: "term_1", data: "a.txt\nb.txt\n" }, terminal_exit: { terminal_id: "term_1", exit_code: 0 } },
+                }),
+            );
+            expect(r).toMatchObject({ type: "tool_result", id: "t1", status: "success" });
+            expect(JSON.stringify(r)).toContain("a.txt");
+            expect(JSON.stringify(r)).toContain("b.txt");
+            expect(JSON.stringify(r)).not.toContain("[terminal term_1]");
+        });
+
+        it("shows the output of a call that has no content at all", () => {
+            const t = new AcpTranslator();
+            started(t, "t2");
+            const [r] = t.translate(update({ sessionUpdate: "tool_call_update", toolCallId: "t2", status: "failed", _meta: { terminal_output: { terminal_id: "term_1", data: "boom\n" } } }));
+            expect(r).toMatchObject({ type: "tool_result", id: "t2", status: "failed" });
+            expect(JSON.stringify(r)).toContain("boom");
+        });
+
+        it("joins output that arrives in pieces over earlier frames, keeping a chunk that repeats an earlier one", () => {
+            const t = new AcpTranslator();
+            started(t, "t3");
+            t.translate(update({ sessionUpdate: "tool_call_update", toolCallId: "t3", status: "in_progress", _meta: { terminal_output: { terminal_id: "term_1", data: "one\n" } } }));
+            t.translate(update({ sessionUpdate: "tool_call_update", toolCallId: "t3", status: "in_progress", _meta: { terminal_output: { terminal_id: "term_1", data: "two\n" } } }));
+            const [piecewise] = t.translate(update({ sessionUpdate: "tool_call_update", toolCallId: "t3", status: "completed", content: [{ type: "terminal", terminalId: "term_1" }] }));
+            expect(JSON.stringify(piecewise)).toContain("one");
+            expect(JSON.stringify(piecewise)).toContain("two");
+
+            started(t, "t4");
+            for (const data of ["tick\n", "tick\n"]) {
+                t.translate(update({ sessionUpdate: "tool_call_update", toolCallId: "t4", status: "in_progress", _meta: { terminal_output: { terminal_id: "term_1", data } } }));
+            }
+            const [repeated] = t.translate(update({ sessionUpdate: "tool_call_update", toolCallId: "t4", status: "completed", _meta: { terminal_output: { terminal_id: "term_1", data: "done\n" } } }));
+            expect(JSON.stringify(repeated)).toContain("tick\\ntick\\ndone");
+        });
+
+        it("keeps text content as it was, and the terminal's name when no output was sent", () => {
+            const t = new AcpTranslator();
+            started(t, "t5");
+            const [text] = t.translate(update({ sessionUpdate: "tool_call_update", toolCallId: "t5", status: "completed", content: [{ type: "content", content: { type: "text", text: "plain" } }] }));
+            expect(JSON.stringify(text)).toContain("plain");
+            started(t, "t6");
+            const [named] = t.translate(update({ sessionUpdate: "tool_call_update", toolCallId: "t6", status: "completed", content: [{ type: "terminal", terminalId: "term_1" }] }));
+            expect(JSON.stringify(named)).toContain("[terminal term_1]");
+        });
+
+        it("ends an open call at the end of the turn with the output it had", () => {
+            const t = new AcpTranslator();
+            started(t, "t7");
+            t.translate(update({ sessionUpdate: "tool_call_update", toolCallId: "t7", status: "in_progress", _meta: { terminal_output: { terminal_id: "term_1", data: "partial\n" } } }));
+            const ev = t.translate({ jsonrpc: "2.0", id: 9, result: { stopReason: "cancelled" } });
+            expect(JSON.stringify(ev)).toContain("partial");
+        });
+    });
+
     it("a call reported already complete is started and ended at once", () => {
         const t = new AcpTranslator();
         const ev = t.translate(
@@ -99,6 +167,21 @@ describe("AcpTranslator — standard session/update", () => {
         for (const kind of ["plan", "usage_update", "available_commands_update", "current_mode_update", "user_message_chunk"]) {
             expect(t.translate(update({ sessionUpdate: kind }))).toEqual([]);
         }
+    });
+
+    it("a call still open when the turn ends is ended with it (Hermes sends no update for a patch, write_file or read_file call)", () => {
+        const t = new AcpTranslator();
+        t.translate(update({ sessionUpdate: "tool_call", toolCallId: "h1", title: "patch: a.ts", kind: "edit", status: "pending" }));
+        t.translate(update({ sessionUpdate: "tool_call", toolCallId: "h2", title: "read: b.ts", kind: "read", status: "pending" }));
+        t.translate(update({ sessionUpdate: "tool_call_update", toolCallId: "h2", status: "completed" }));
+        const ev = t.translate({ jsonrpc: "2.0", id: 2, result: { stopReason: "end_turn" } });
+        expect(ev.map((e) => e.type)).toEqual(["tool_result", "session_end"]);
+        expect(ev[0]).toMatchObject({ type: "tool_result", id: "h1", status: "success" });
+        // Ended once: the same turn's end again adds nothing, and a cancelled turn's open call has failed.
+        expect(t.translate({ jsonrpc: "2.0", id: 2, result: { stopReason: "end_turn" } }).map((e) => e.type)).toEqual(["session_end"]);
+        t.translate(update({ sessionUpdate: "tool_call", toolCallId: "h3", title: "patch: c.ts", kind: "edit", status: "pending" }));
+        const [cancelled] = t.translate({ jsonrpc: "2.0", id: 3, result: { stopReason: "cancelled" } });
+        expect(cancelled).toMatchObject({ type: "tool_result", id: "h3", status: "failed" });
     });
 
     it("an update that fills in the input or a better title re-emits the same call", () => {
@@ -183,6 +266,27 @@ describe("AcpTranslator — JSON-RPC errors", () => {
         ]);
     });
 
+    it("says what to do when DeepSeek Harness has no API key, not where its store and web page are", () => {
+        const t = new AcpTranslator();
+        expect(
+            t.translate({
+                jsonrpc: "2.0",
+                id: 9,
+                error: {
+                    code: -32603,
+                    message:
+                        'Internal error: turn failed: llm-deepseek: no API key for provider route "deepseek-official"; store DEEPSEEK_API_KEY through the credentials service (the web Models page writes it), or export DEEPSEEK_API_KEY in the launching environment',
+                },
+            }),
+        ).toEqual([
+            {
+                type: "text",
+                content:
+                    '**DeepSeek needs an API key.** Add the "DeepSeek API key" in the card in this pane (in the AgentMux app, also in [the Vault\'s API keys](agentmux://vault/api-keys)), then send your message again. It is kept in the Vault, never in the agent\'s environment.',
+            },
+        ]);
+    });
+
     it("adds the error's data when it says more than the message", () => {
         const t = new AcpTranslator();
         const err = (data: unknown, message = "Internal error") =>
@@ -201,6 +305,12 @@ describe("AcpTranslator — JSON-RPC errors", () => {
         );
         expect(err("Internal error")).toEqual(text("**Error:** Internal error"));
         expect(err({ details: 1 })).toEqual(text("**Error:** Internal error"));
+        // Hermes with no provider configured: the reason is the object's `details`.
+        // The pane's "Not signed in" row offers the sign-in, so the transcript does not repeat the harness's raw error.
+        expect(err({ details: "No LLM provider configured. Run `hermes model` to select a provider." })).toEqual(
+            text("**Not signed in.** This agent has no model provider yet: use Log in below.")
+        );
+        expect(err({ details: "Internal error" })).toEqual(text("**Error:** Internal error"));
     });
 
     it("says how to sign in when the agent needs it (ACP's auth_required)", () => {

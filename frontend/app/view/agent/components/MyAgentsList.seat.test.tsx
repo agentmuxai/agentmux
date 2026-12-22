@@ -15,7 +15,10 @@ import type { RecentSessionRow } from "@/types/rpc/RecentSessionRow";
 
 const listRecent = vi.fn();
 vi.mock("@/app/store/rpc-api", () => ({
-    RpcApi: { ListRecentSessionsCommand: (...args: unknown[]) => listRecent(...args) },
+    RpcApi: {
+        ListRecentSessionsCommand: (...args: unknown[]) => listRecent(...args),
+        GetAgentBundlesCommand: () => Promise.resolve({ bundle_ids: ["b1", "b2"] }),
+    },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/element/ProviderLogo", () => ({ ProviderLogo: () => null }));
@@ -82,6 +85,10 @@ describe("MyAgentsList — seats", () => {
         const line1 = container.querySelector(".agent-recent-sessions-line1")!;
         const badge = line1.querySelector(".agent-seat-badge")!;
         expect(badge).toHaveTextContent("Worker");
+        // The short area beside the badge; the badge does not already name a qualifier. The rest of the area is the hover.
+        const specialty = line1.querySelector(".agent-seat-specialty")!;
+        expect(specialty).toHaveTextContent("panes");
+        expect(specialty.getAttribute("data-hover-tip")).toBe("panes, layout, tabs");
         // After the runtime badge, on the name's line.
         const children = [...line1.children];
         expect(children.indexOf(badge)).toBeGreaterThan(children.findIndex((c) => /NATIVE/i.test(c.textContent ?? "")));
@@ -98,6 +105,8 @@ describe("MyAgentsList — seats", () => {
         const { container } = render(() => <MyAgentsList onReattach={() => {}} />);
         expect(await screen.findByTestId("agent-my-agents-seat-line")).toHaveTextContent("reports to the operator");
         expect(container.querySelector(".agent-seat-badge")).toHaveTextContent("Leader · product");
+        // The qualifier is already on the badge, so the area is not repeated beside it.
+        expect(container.querySelector(".agent-seat-specialty")).toBeNull();
     });
 
     it("shows nothing for an agent with no seat", async () => {
@@ -132,13 +141,19 @@ describe("MyAgentsList — seats", () => {
         expect(screen.getByTestId("agent-row-panel").dataset.view).toBe("actions");
     });
 
-    it("opens the Bundles editor in the panel, beside Seat in the actions", async () => {
+    it("opens Advanced beside Seat, and the instruction sets editor from it", async () => {
         const user = await openActions();
-        const bundles = screen.getByTestId("agent-my-agents-bundles");
-        expect(screen.getByTestId("agent-my-agents-seat").nextElementSibling).toBe(bundles);
-        await user.click(bundles);
+        const advanced = screen.getByTestId("agent-my-agents-advanced");
+        expect(screen.getByTestId("agent-my-agents-seat").nextElementSibling).toBe(advanced);
+        await user.click(advanced);
+        expect(screen.getByTestId("agent-row-panel").dataset.view).toBe("advanced");
+        // An agent that already has picks shows how many, so nothing is hidden by the move.
+        expect((await screen.findByTestId("agent-my-agents-bundles-count")).textContent).toBe("2 picked");
+        await user.click(await screen.findByTestId("agent-my-agents-bundles"));
         expect(await screen.findByTestId("bundles-editor")).toBeInTheDocument();
         expect(screen.getByTestId("agent-row-panel").dataset.view).toBe("bundles");
+        await user.click(screen.getByTestId("agent-row-panel-back"));
+        expect(screen.getByTestId("agent-row-panel").dataset.view).toBe("advanced");
     });
 
     it("opens the Environment editor in the panel, and Back returns to the actions", async () => {

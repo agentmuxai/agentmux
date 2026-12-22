@@ -45,6 +45,34 @@ fn claim(s: &Store, agent: &str, uid: &str) -> Option<WorkItem> {
 }
 
 #[test]
+fn a_delta_includes_a_dependent_when_its_predecessor_changes() {
+    let (s, _d) = store();
+    for id in ["a", "b"] {
+        s.work_queue_enqueue(&item(id, 1000)).unwrap();
+        s.work_card_create(id, &NewCard { filed_by: "tester".into(), ..Default::default() }, 1000).unwrap();
+    }
+    s.work_deps_set("b", &["a".to_string()]).unwrap();
+    {
+        let conn = s.conn().lock().unwrap();
+        for (id, at) in [("a", 900i64), ("b", 800i64)] {
+            conn.execute("UPDATE db_work_queue SET updated_at = ?2 WHERE id = ?1", params![id, at]).unwrap();
+            conn.execute("UPDATE db_work_cards SET updated_at = ?2 WHERE work_id = ?1", params![id, at]).unwrap();
+        }
+    }
+    let (before, _) = s.work_board_list_since_in(None, 0, 1000, 10, 1500).unwrap();
+    assert!(before.is_empty(), "nothing changed since 1000");
+    {
+        let conn = s.conn().lock().unwrap();
+        conn.execute("UPDATE db_work_queue SET updated_at = 2000 WHERE id = 'a'", []).unwrap();
+        conn.execute("UPDATE db_work_cards SET updated_at = 2000 WHERE work_id = 'a'", []).unwrap();
+    }
+    let (after, _) = s.work_board_list_since_in(None, 0, 1000, 10, 2000).unwrap();
+    let ids: Vec<&str> = after.iter().map(|t| t.item.id.as_str()).collect();
+    assert!(ids.contains(&"a"), "predecessor changed: {ids:?}");
+    assert!(ids.contains(&"b"), "dependent follows its predecessor: {ids:?}");
+}
+
+#[test]
 fn cards_get_increasing_numbers_and_older_tasks_get_one_when_listed() {
     let (s, _d) = store();
     s.work_queue_enqueue(&item("a", 1000)).unwrap();
@@ -561,4 +589,198 @@ fn a_task_whose_claims_ran_out_after_a_pull_request_merged_is_held_with_the_reas
     let again = claim(&s, "holder-3", "").unwrap();
     assert_eq!(again.id, "shipped");
     assert_eq!(again.attempts, shipped.attempts + 1, "the attempt number only goes up: it fences the claim's own calls");
+}
+
+#[test]
+fn a_task_whose_claims_ran_out_with_work_on_it_but_no_recorded_merge_is_held_not_failed() {
+    use crate::backend::storage::work_queue::LEASE_EXPIRED_STARTED;
+    let (s, _d) = store();
+    let work = [
+        ("linked", CardUpdate { pr_url: Some("https://github.com/o/r/pull/7".into()), ..Default::default() }),
+        ("noted", CardUpdate { note: Some("half done".into()), ..Default::default() }),
+        ("untouched", CardUpdate::default()),
+    ];
+    for (id, update) in &work {
+        s.work_queue_enqueue(&WorkItem { max_attempts: 1, ..item(id, 1000) }).unwrap();
+        s.work_card_create(id, &NewCard::default(), 1000).unwrap();
+        s.work_card_update(id, update, 1500).unwrap();
+    }
+    for holder in ["holder-1", "holder-2", "holder-3"] {
+        assert!(claim(&s, holder, "").is_some());
+    }
+    assert_eq!(s.work_queue_reap(1_000_000).unwrap(), (0, 1), "only the untouched one is failed");
+    let held = s.work_queue_get("noted").unwrap().unwrap();
+    assert_eq!((held.state.as_str(), held.result.as_str()), (work_state::HELD, LEASE_EXPIRED_STARTED));
+    // A pull request still open is not abandoned work: the task is in Review with its holder (below).
+    assert_eq!(s.work_queue_get("linked").unwrap().unwrap().state, work_state::REVIEW);
+    assert_eq!(s.work_queue_get("untouched").unwrap().unwrap().state, work_state::FAILED);
+}
+
+fn claimed_with_pr(s: &Store, id: &str, pr: &str) {
+    s.work_queue_enqueue(&item(id, 1000)).unwrap();
+    s.work_card_create(id, &NewCard::default(), 1000).unwrap();
+    s.work_card_update(id, &CardUpdate { pr_url: Some(pr.into()), ..Default::default() }, 1500).unwrap();
+}
+
+#[test]
+fn a_task_whose_holder_stopped_with_its_pull_request_open_goes_to_review_with_the_holder() {
+    let (s, _d) = store();
+    claimed_with_pr(&s, "open-pr", "https://github.com/o/r/pull/7");
+    s.work_queue_enqueue(&item("plain", 1100)).unwrap();
+    let first = claim(&s, "mirin", "uid-m").unwrap();
+    assert_eq!(first.id, "open-pr");
+    assert_eq!(claim(&s, "korp", "uid-k").unwrap().id, "plain");
+    // Both leases run out (the claim above took 60 s from 5000); attempts are left.
+    assert_eq!(s.work_queue_reap(1_000_000).unwrap(), (1, 0), "the one with no pull request reopens; the other does not");
+    let kept = s.work_queue_get("open-pr").unwrap().unwrap();
+    assert_eq!((kept.state.as_str(), kept.claimed_by.as_str(), kept.claimed_by_uid.as_str(), kept.claim_expires), (work_state::REVIEW, "mirin", "uid-m", None));
+    assert_eq!(s.work_queue_get("plain").unwrap().unwrap().state, work_state::OPEN);
+    // No claim hands it to another agent as new work.
+    assert_eq!(claim(&s, "other", "uid-o").unwrap().id, "plain", "only the reopened task is claimable");
+    assert!(claim(&s, "other", "uid-o").is_none());
+    // A reap again leaves it where it is (the other task, claimed since, is the one that reopens).
+    s.work_queue_reap(2_000_000).unwrap();
+    assert_eq!(s.work_queue_get("open-pr").unwrap().unwrap().state, work_state::REVIEW);
+}
+
+#[test]
+fn a_lease_expired_task_can_be_completed_by_its_last_holder() {
+    let (s, _d) = store();
+    s.work_queue_enqueue(&item("w", 1_000)).unwrap();
+    let c = s.work_queue_claim(&claim_filter("a1", ""), 1_000, 1_000).unwrap().unwrap();
+    assert_eq!(s.work_queue_reap(2_000).unwrap(), (1, 0));
+
+    assert!(s.work_queue_complete("w", "a2", "", c.attempts, "not yours", 3_000).unwrap().is_none());
+    assert!(s.work_queue_complete("w", "a1", "", c.attempts, "done", 3_000).unwrap().is_some());
+    assert_eq!(s.work_queue_get("w").unwrap().unwrap().state, work_state::DONE);
+}
+
+#[test]
+fn a_lease_expired_failed_task_can_be_reclaimed_by_its_last_holder() {
+    let (s, _d) = store();
+    let mut once = item("w", 1_000);
+    once.max_attempts = 1;
+    s.work_queue_enqueue(&once).unwrap();
+    let c = s.work_queue_claim(&claim_filter("a1", ""), 1_000, 1_000).unwrap().unwrap();
+    assert_eq!(s.work_queue_reap(2_000).unwrap(), (0, 1), "the only attempt expired");
+
+    assert!(s.work_claim_one("w", &claim_filter("a2", ""), 3_000, 60_000).unwrap().is_none(), "someone else cannot reclaim it");
+    let (again, from) = s
+        .work_claim_one("w", &claim_filter("a1", ""), 3_000, 60_000)
+        .unwrap()
+        .expect("the last holder re-claims");
+    assert_eq!((from.as_str(), again.state.as_str()), (work_state::FAILED, work_state::CLAIMED));
+    assert_eq!(again.attempts, c.attempts + 1, "a new attempt fences the expired claim");
+    assert_eq!(again.max_attempts, c.attempts + 1, "the claim got the attempt it needed");
+    assert!(s.work_queue_complete("w", "a1", "", again.attempts, "done", 4_000).unwrap().is_some());
+}
+
+#[test]
+fn a_new_claim_after_expiry_ends_the_last_holders_right_to_finish() {
+    let (s, _d) = store();
+    s.work_queue_enqueue(&item("w", 1_000)).unwrap();
+    let first = s.work_queue_claim(&claim_filter("a1", ""), 1_000, 1_000).unwrap().unwrap();
+    assert_eq!(s.work_queue_reap(2_000).unwrap(), (1, 0));
+    let second = s.work_queue_claim(&claim_filter("a2", ""), 3_000, 60_000).unwrap().unwrap();
+
+    assert!(s.work_queue_complete("w", "a1", "", first.attempts, "stale", 4_000).unwrap().is_none());
+    assert!(s.work_queue_complete("w", "a2", "", second.attempts, "done", 4_000).unwrap().is_some());
+}
+
+#[test]
+fn a_lease_expired_reclaim_still_waits_for_an_unfinished_dependency() {
+    let (s, _d) = store();
+    for id in ["pre", "dep"] {
+        s.work_queue_enqueue(&item(id, 1_000)).unwrap();
+        s.work_card_create(id, &NewCard::default(), 1_000).unwrap();
+    }
+    let (first, _) = s.work_claim_one("dep", &claim_filter("mirin", "uid-m"), 1_000, 1_000).unwrap().unwrap();
+    assert_eq!(first.id, "dep");
+    assert_eq!(s.work_queue_reap(2_000).unwrap(), (1, 0));
+    s.work_deps_set("dep", &["pre".to_string()]).unwrap();
+
+    assert!(
+        s.work_claim_one("dep", &claim_filter("mirin", "uid-m"), 3_000, 60_000).unwrap().is_none(),
+        "an unfinished prerequisite still gates the expired reclaim"
+    );
+    s.work_queue_cancel("pre", "done", 3_500).unwrap();
+    let again = s.work_claim_one("dep", &claim_filter("mirin", "uid-m"), 4_000, 60_000).unwrap().expect("re-claims once it can run");
+    assert_eq!(again.0.attempts, first.attempts + 1);
+}
+
+#[test]
+fn a_lease_expired_task_submitted_by_its_last_holder_keeps_that_holder_for_review() {
+    let (s, _d) = store();
+    let mut once = item("w", 1_000);
+    once.max_attempts = 1;
+    s.work_queue_enqueue(&once).unwrap();
+    let first = s.work_queue_claim(&claim_filter("mirin", "uid-m"), 1_000, 1_000).unwrap().unwrap();
+    s.work_queue_reap(2_000).unwrap();
+    assert_eq!(s.work_queue_get("w").unwrap().unwrap().state, work_state::FAILED);
+
+    assert!(s.work_submit("w", "mirin", "uid-m", first.attempts, "PR #1", 3_000).unwrap().is_some());
+    let review = s.work_queue_get("w").unwrap().unwrap();
+    assert_eq!(
+        (review.state.as_str(), review.claimed_by.as_str(), review.claimed_by_uid.as_str()),
+        (work_state::REVIEW, "mirin", "uid-m"),
+        "a review task keeps the submitting holder for a send-back"
+    );
+    assert!(s.work_send_back("w", 4_000, 60_000).unwrap().is_some());
+    assert_eq!(s.work_queue_get("w").unwrap().unwrap().claimed_by, "mirin");
+}
+
+#[test]
+fn a_lease_expired_review_task_can_be_completed_or_reclaimed_by_its_last_holder() {
+    let (s, _d) = store();
+    claimed_with_pr(&s, "open-pr", "https://github.com/o/r/pull/7");
+    let first = claim(&s, "mirin", "uid-m").unwrap();
+    s.work_queue_reap(1_000_000).unwrap();
+    let kept = s.work_queue_get("open-pr").unwrap().unwrap();
+    assert_eq!((kept.state.as_str(), kept.claimed_by.as_str()), (work_state::REVIEW, "mirin"));
+
+    // Another agent cannot finish it; its last holder can, with the expired attempt number.
+    assert!(s.work_queue_complete("open-pr", "other", "uid-o", first.attempts, "no", 2_000_000).unwrap().is_none());
+    assert!(s.work_queue_complete("open-pr", "mirin", "uid-m", first.attempts, "merged", 2_000_000).unwrap().is_some());
+    assert_eq!(s.work_queue_get("open-pr").unwrap().unwrap().state, work_state::DONE);
+}
+
+#[test]
+fn a_lease_expired_review_task_can_be_reclaimed_by_its_last_holder() {
+    let (s, _d) = store();
+    claimed_with_pr(&s, "open-pr", "https://github.com/o/r/pull/8");
+    let first = claim(&s, "mirin", "uid-m").unwrap();
+    s.work_queue_reap(1_000_000).unwrap();
+    assert_eq!(s.work_queue_get("open-pr").unwrap().unwrap().state, work_state::REVIEW);
+
+    assert!(s.work_claim_expired("open-pr", &claim_filter("other", "uid-o"), 2_000_000, 60_000).unwrap().is_none());
+    let (again, from) = s
+        .work_claim_expired("open-pr", &claim_filter("mirin", "uid-m"), 2_000_000, 60_000)
+        .unwrap()
+        .expect("its last holder re-claims it");
+    assert_eq!((from.as_str(), again.state.as_str()), (work_state::REVIEW, work_state::CLAIMED));
+    assert_eq!(again.attempts, first.attempts + 1);
+    assert!(s.work_queue_complete("open-pr", "mirin", "uid-m", first.attempts, "stale", 3_000_000).unwrap().is_none());
+    assert!(s.work_queue_complete("open-pr", "mirin", "uid-m", again.attempts, "merged", 3_000_000).unwrap().is_some());
+}
+
+fn claim_filter(agent: &str, uid: &str) -> ClaimFilter {
+    ClaimFilter { kind: None, agent_id: agent.into(), agent_uid: uid.into(), groups: vec![] }
+}
+
+#[test]
+fn a_task_whose_pull_request_closed_unmerged_or_merged_is_not_sent_to_review_by_its_lease() {
+    let (s, _d) = store();
+    claimed_with_pr(&s, "closed-pr", "https://github.com/o/r/pull/8");
+    claimed_with_pr(&s, "merged-pr", "https://github.com/o/r/pull/9");
+    assert!(claim(&s, "a", "").is_some());
+    assert!(claim(&s, "a", "").is_some());
+    {
+        let conn = s.conn().lock().unwrap();
+        conn.execute("UPDATE db_work_card_prs SET state = 'closed' WHERE work_id = 'closed-pr'", []).unwrap();
+        conn.execute("UPDATE db_work_card_prs SET state = 'merged', merged_at = 1900 WHERE work_id = 'merged-pr'", []).unwrap();
+    }
+    s.work_queue_reap(1_000_000).unwrap();
+    for id in ["closed-pr", "merged-pr"] {
+        assert_eq!(s.work_queue_get(id).unwrap().unwrap().state, work_state::OPEN, "{id}");
+    }
 }

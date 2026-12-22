@@ -33,14 +33,14 @@ import { MOS } from "@/app/store/global";
 import { makeORef } from "@/app/store/mos";
 import { ObjectService } from "@/app/store/services";
 
-export type QuestionTimerState =
+type QuestionTimerState =
     | { kind: "counting"; endsAt: number }
     | { kind: "paused"; reason: "activity" }
     | null;
 
-export type CountdownBand = "default" | "warning" | "critical";
+type CountdownBand = "default" | "warning" | "critical";
 
-export interface QuestionCountdown {
+interface QuestionCountdown {
     seconds: number;
     band: CountdownBand;
     paused: boolean;

@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::{claim_and_deliver, wan_request, AgentSyncOutcome, PendingInj, PendingResp};
+use super::{claim_and_deliver, origin_msg_id, taken_ids, wan_request, AgentSyncOutcome, PendingInj, PendingResp};
 use crate::backend::reactive::handler::ReactiveHandler;
 use crate::backend::reactive::types::JektTier;
 use crate::backend::storage::store::Store;
@@ -41,6 +41,29 @@ fn an_empty_tier_is_none_declared_and_a_name_this_build_does_not_know_is_sensiti
         let req = wan_request(&pulled(serde_json::json!({ "jekt_tier": raw })), "agent2");
         assert_eq!(req.jekt_tier, Some(JektTier::Sensitive), "{raw}");
     }
+}
+
+#[test]
+fn a_relay_message_is_remembered_under_the_id_its_copy_over_the_network_carries() {
+    // The relay's own id for the delivery is `inj-1`; the sender's id, which its hold or outbox copy carries, is the one it signed.
+    let inj = pulled(serde_json::json!({ "wan_msg_id": "msg-0001-abcd" }));
+    let delivered = wan_request(&inj, "agent2");
+    assert_eq!(delivered.request_id.as_deref(), Some("inj-1"));
+    assert_eq!(origin_msg_id(&inj, &delivered).as_deref(), Some("msg-0001-abcd"));
+    let late_copy = (Some("camper".to_string()), "agent2".to_string(), Some("msg-0001-abcd".to_string()));
+    let kept = (delivered.source_agent.clone(), delivered.target_agent.clone(), origin_msg_id(&inj, &delivered));
+    assert_eq!(taken_ids(&kept), taken_ids(&late_copy));
+    assert_eq!(taken_ids(&kept), Some(("camper", "agent2", "msg-0001-abcd")));
+}
+
+#[test]
+fn a_relay_message_that_names_no_origin_id_or_sender_is_not_remembered() {
+    let unsigned = pulled(serde_json::json!({}));
+    let delivered = wan_request(&unsigned, "agent2");
+    assert_eq!(origin_msg_id(&unsigned, &delivered), None, "never the relay's own id");
+    assert_eq!(origin_msg_id(&pulled(serde_json::json!({ "wan_msg_id": "" })), &delivered), None);
+    assert_eq!(taken_ids(&(None, "agent2".into(), Some("msg-1".into()))), None);
+    assert_eq!(taken_ids(&(Some("camper".into()), "agent2".into(), None)), None);
 }
 
 #[test]
@@ -422,6 +445,47 @@ async fn a_release_the_relay_refuses_does_not_stop_the_next_one() {
     assert_eq!(body_of(&asked, "POST /reactive/release").len(), 2);
 }
 
+#[test]
+fn only_a_busy_receiver_or_an_uncertified_sender_key_is_a_transient_envelope_refusal() {
+    use super::transient_refusal;
+    assert!(transient_refusal("busy"), "a full dedup store clears as entries age out");
+    assert!(transient_refusal("not_certified"), "the key directory may publish the key in between pulls");
+    for code in ["malformed", "signature_invalid", "expired", "too_old", "replayed", "unknown_recipient", "unsupported_body", "not_permitted"] {
+        assert!(!transient_refusal(code), "{code} is a property of the message, permanent for this copy");
+    }
+}
+
+#[tokio::test]
+async fn a_permanently_bad_envelope_stays_claimed_and_is_not_reoffered() {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    let (base, asked) = relay(vec![won(&["inj-1"]), released()]).await;
+
+    let junk = format!("{}not json", crate::backend::jekt_v2::PREFIX);
+    let pulled = rows(serde_json::json!([{ "id": "inj-1", "source_agent": "camper", "message": junk }]));
+    assert!(matches!(claim(&base, &agent, handler, pulled, true).await, AgentSyncOutcome::Ok));
+
+    assert_eq!(lines(&asked), ["POST /reactive/ack"], "claimed, not delivered, and NOT released for another pull");
+    assert!(typed.lock().unwrap().is_empty(), "nothing was delivered");
+}
+
+#[tokio::test]
+async fn an_envelope_refused_transiently_gives_its_claim_back_to_pending() {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    let (base, asked) = relay(vec![won(&["inj-1"]), released()]).await;
+
+    // A service envelope whose sender key this install has not certified yet: the key directory
+    // may publish it by the next pull, so the claim goes back instead of stranding as delivered.
+    let wire = serde_json::json!({ "envelope": { "service": "svc-that-does-not-exist-50707", "from": { "key": "no-such-key" } } });
+    let message = format!("{}{wire}", crate::backend::jekt_v2::PREFIX);
+    let pulled = rows(serde_json::json!([{ "id": "inj-1", "source_agent": "camper", "message": message }]));
+    assert!(matches!(claim(&base, &agent, handler, pulled, true).await, AgentSyncOutcome::Ok));
+
+    assert_eq!(lines(&asked), ["POST /reactive/ack", "POST /reactive/release"], "claimed, refused transiently, released for a later pull");
+    assert!(typed.lock().unwrap().is_empty(), "nothing was delivered");
+}
+
 #[tokio::test]
 async fn a_manifest_the_cloud_limits_refuse_is_delivered_and_the_claim_kept() {
     let agent = agent_name();
@@ -458,10 +522,11 @@ async fn what_the_sender_declared_and_signed_reaches_the_marker_unchanged() {
     claim(&base, &agent, handler, pulled, true).await;
 
     let typed = typed.lock().unwrap().join("\n");
-    for label in ["FROM=camper", "TIER=sensitive", "DELIVERY=wan", "TRUST=network-claimed", "PRIORITY=high", "MSGID=inj-1"] {
+    for label in ["FROM=camper", "TIER=sensitive", "DELIVERY=wan", "TRUST=network-claimed", "PRIORITY=normal", "MSGID=inj-1"] {
         assert!(typed.contains(label), "{label} missing: {typed}");
     }
     assert!(!typed.contains("SIG="), "unsigned: no SIG label: {typed}");
+    assert!(!typed.contains("PRIORITY=high"), "a priority is only ever normal or urgent: {typed}");
     assert!(typed.contains("do the thing"));
 }
 
@@ -538,4 +603,82 @@ async fn a_message_the_relay_held_for_minutes_says_when_it_was_sent() {
     let typed = typed.lock().unwrap().join("\n");
     assert!(typed.contains("(sent ") && typed.contains(") old news"), "{typed}");
     assert!(!typed.contains(") fresh news"), "{typed}");
+}
+
+// ── sealed bodies ──
+
+/// An agent's WAN keypair, and what a sender seals to after checking its offer.
+fn sealing_agent(seed: u8, name: &str) -> (crate::backend::jekt_seal::Recipient, ([u8; 32], [u8; 32])) {
+    use agentmux_common::jekt_sign::{generate_wan_keypair, WanKeyRecord};
+    let (public, private) = generate_wan_keypair([seed; 32]);
+    let record = WanKeyRecord::certify(&[9; 32], name, "stable", &public, "starpower", 1_792_000_000).unwrap();
+    let offer = crate::backend::jekt_seal::offer(&record.instance_id, name, &public, &private).unwrap();
+    (crate::backend::jekt_seal::check_offer(&offer, &record, name).unwrap(), (public, private))
+}
+
+fn sealed_row(id: &str, text: &str, to: &crate::backend::jekt_seal::Recipient, agent: &str) -> PendingInj {
+    pulled(serde_json::json!({ "id": id, "message": crate::muxbus::body_seal::seal(text, to, agent).unwrap() }))
+}
+
+#[test]
+fn a_sealed_body_is_opened_before_anything_reads_it() {
+    let (to, keys) = sealing_agent(1, "lazo");
+    let mut injections = vec![sealed_row("inj-1", "the plan, as written", &to, "lazo"), pulled(serde_json::json!({ "id": "inj-2", "message": "plain" }))];
+    let left = super::steps::open_bodies("lazo", &mut injections, |_| Some(keys));
+    assert_eq!(left, 0);
+    assert_eq!(injections.iter().map(|i| i.message.as_str()).collect::<Vec<_>>(), ["the plan, as written", "plain"]);
+    // What is delivered is the text, whatever the relay stored.
+    assert_eq!(wan_request(&injections[0], "lazo").message, "the plan, as written");
+}
+
+#[test]
+fn a_body_that_does_not_open_here_is_taken_out_and_the_others_stay() {
+    let (to, keys) = sealing_agent(1, "lazo");
+    let (_, other_keys) = sealing_agent(2, "lazo");
+    let mut injections = vec![
+        sealed_row("inj-1", "for another install", &to, "lazo"),
+        sealed_row("inj-2", "for this one", &to, "lazo"),
+        sealed_row("inj-3", "for another agent", &to, "lark"),
+    ];
+    // This install holds another key for lazo: the first and the third do not open (the third is for lark).
+    assert_eq!(super::steps::open_bodies("lazo", &mut injections, |_| Some(other_keys)), 3);
+    assert!(injections.is_empty());
+    // No key for the agent here at all.
+    let mut injections = vec![sealed_row("inj-4", "x", &to, "lazo")];
+    assert_eq!(super::steps::open_bodies("lazo", &mut injections, |_| None), 1);
+    // The right key opens the second only.
+    let mut injections = vec![sealed_row("inj-5", "for this one", &to, "lazo"), sealed_row("inj-6", "for lark", &to, "lark")];
+    assert_eq!(super::steps::open_bodies("lazo", &mut injections, |_| Some(keys)), 1);
+    assert_eq!(injections.len(), 1);
+    assert_eq!(injections[0].message, "for this one");
+}
+
+#[tokio::test]
+async fn a_sealed_body_that_does_not_open_is_not_claimed_and_a_plain_one_beside_it_is() {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    // The tests have no WAN identity: nothing here can open a seal.
+    let (to, _) = sealing_agent(1, &agent);
+    let (base, asked) = relay(vec![won(&["inj-2"])]).await;
+
+    let pulled = PendingResp { injections: vec![sealed_row("inj-1", "sealed words", &to, &agent), self::pulled(serde_json::json!({ "id": "inj-2", "source_agent": "camper", "message": "plain words" }))], expired: Vec::new() };
+    claim(&base, &agent, handler, pulled, true).await;
+
+    assert_eq!(body_of(&asked, "POST /reactive/ack"), [serde_json::json!({ "injection_ids": ["inj-2"] })], "only the plain one is claimed");
+    let typed = typed.lock().unwrap().join("\n");
+    assert!(typed.contains("plain words") && !typed.contains("sealed words") && !typed.contains(crate::muxbus::body_seal::PREFIX), "{typed}");
+}
+
+#[tokio::test]
+async fn a_pull_of_only_sealed_bodies_that_do_not_open_claims_nothing() {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    let (to, _) = sealing_agent(1, &agent);
+    let (base, asked) = relay(vec![]).await;
+
+    let pulled = PendingResp { injections: vec![sealed_row("inj-1", "sealed words", &to, &agent)], expired: Vec::new() };
+    assert!(matches!(claim(&base, &agent, handler, pulled, true).await, AgentSyncOutcome::Ok));
+
+    assert!(lines(&asked).is_empty(), "nothing claimed, nothing released");
+    assert!(typed.lock().unwrap().is_empty());
 }

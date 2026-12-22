@@ -7,6 +7,7 @@
 import { createSignal } from "solid-js";
 import { DEFAULT_KEYBINDINGS, rowKeys, type KeyBindingRow, type KeyCategory, type KeyPane } from "./defaults";
 import { formatKey, keyId, matchKey, parseKey, sameKey, type KeyEventLike, type KeyPlatform, type KeySpec } from "./keys";
+import { rowLabel } from "./labels";
 
 /** Where focus is when a key is pressed. */
 export interface KeyContext {
@@ -21,6 +22,10 @@ export interface KeyContext {
     viewType: string;
     /** The focused pane has document tabs (editor, media). */
     docTabsHost: boolean;
+    /** The focused agent pane can jump to its previous person message: in the transcript, or at the first logical line of the composer. */
+    agentMessageUp: boolean;
+    /** The focused agent pane can jump to its next person message / bottom: in the transcript, or at the last logical line of the composer. */
+    agentMessageDown: boolean;
 }
 
 /** View types whose panes have document tabs. */
@@ -45,7 +50,7 @@ export interface ResolvedBinding {
     chordStart: boolean;
 }
 
-export interface CompiledRow {
+interface CompiledRow {
     row: KeyBindingRow;
     steps: KeySpec[];
     source: string;
@@ -194,7 +199,8 @@ export function compileRows(platform: KeyPlatform, entries: UserKeybinding[]): C
         const base = byCommand.get(u.command);
         const row: KeyBindingRow = {
             command: u.command,
-            label: base?.label ?? u.command,
+            labelKey: base?.labelKey,
+            labelArgs: base?.labelArgs,
             category: base?.category ?? "General",
             when: u.when,
             // In a terminal: as its command's own rows do; always for a
@@ -232,7 +238,7 @@ export function effectiveRows(platform: KeyPlatform): { row: KeyBindingRow; sour
     return rowsFor(platform).map(({ row, source, user }) => ({ row, source, user }));
 }
 
-const WHEN_FLAGS = new Set(["textInputFocus", "textInputFilled", "terminalFocus", "docTabsHost"]);
+const WHEN_FLAGS = new Set(["textInputFocus", "textInputFilled", "terminalFocus", "docTabsHost", "agentMessageUp", "agentMessageDown"]);
 
 /** Throws on any term that isn't a known flag or a viewType comparison.
  *  Checks every term: evalWhen stops at the first false one, so a bad flag
@@ -317,7 +323,7 @@ export function chordLeaderOf(e: KeyEventLike, platform: KeyPlatform): string | 
 }
 
 /** Where focus is when the host forwards a key from a browser pane. */
-const BROWSER_PANE_CONTEXT: KeyContext = { textInputFocus: false, textInputFilled: false, terminalFocus: false, viewType: "browser", docTabsHost: false };
+const BROWSER_PANE_CONTEXT: KeyContext = { textInputFocus: false, textInputFilled: false, terminalFocus: false, viewType: "browser", docTabsHost: false, agentMessageUp: false, agentMessageDown: false };
 
 /**
  * The global command a key forwarded from a browser pane runs in the effective
@@ -456,6 +462,7 @@ export function bindingsView(platform: KeyPlatform): CommandBindings[] {
     return order.map((command) => {
         const main = base.get(command);
         const own = rows.filter((c) => c.row.command === command);
+        const named = main ?? own[0]?.row;
         const defaults = defaultKeysOf(command, platform);
         const keyRows = own.map((c) => ({ key: c.source, when: c.row.when, user: c.user }));
         const ids = (keys: string[]) => new Set(keys.map((k) => keyId(k, platform)));
@@ -464,7 +471,7 @@ export function bindingsView(platform: KeyPlatform): CommandBindings[] {
         const changed = have.size !== was.size || [...have].some((k) => !was.has(k)) || keyRows.some((k) => k.user && k.when);
         return {
             command,
-            label: main?.label ?? own[0]?.row.label ?? command,
+            label: named ? rowLabel(named) : command,
             category: main?.category ?? own[0]?.row.category ?? "General",
             helpGroup: main?.helpGroup,
             pane: main?.pane,

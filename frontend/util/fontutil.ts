@@ -19,6 +19,11 @@
 let isHackNerdFontLoaded = false;
 let isInterFontLoaded = false;
 
+// The build's base (Vite's BASE_URL: "/" on the desktop/web bundle, "/demo/" on the landing demo).
+const FONT_BASE = `${import.meta.env.BASE_URL ?? "/"}fonts/`;
+// The demo bundle drops the symbols font; its faces do not ask for a file that is not shipped.
+const DEMO_FONTS = import.meta.env.VITE_DEMO === "1";
+
 function addToFontFaceSet(fontFaceSet: FontFaceSet, fontFace: FontFace) {
     // any cast to work around typing issue
     (fontFaceSet as any).add(fontFace);
@@ -62,19 +67,20 @@ function loadHackNerdFont() {
     }
     isHackNerdFontLoaded = true;
     for (const { file, style, weight, label } of HACK_FACES) {
-        const text = new FontFace("Hack", `url('/fonts/${file}.woff2')`, {
+        const text = new FontFace("Hack", `url('${FONT_BASE}${file}.woff2')`, {
             style,
             weight,
             unicodeRange: HACK_TEXT_RANGE,
         });
-        const icons = new FontFace("Hack", "url('/fonts/hacknerdmono-symbols.woff2')", {
+        addToFontFaceSet(document.fonts, text);
+        loadAndLog(text, label);
+        if (DEMO_FONTS) continue;
+        const icons = new FontFace("Hack", `url('${FONT_BASE}hacknerdmono-symbols.woff2')`, {
             style,
             weight,
             unicodeRange: HACK_ICON_RANGE,
         });
-        addToFontFaceSet(document.fonts, text);
         addToFontFaceSet(document.fonts, icons);
-        loadAndLog(text, label);
         // Same URL for all four: the first load fetches it, the rest resolve
         // from that request. Loaded eagerly like the text faces, so a prompt's
         // first icon doesn't wait on a fetch.
@@ -98,7 +104,7 @@ const JETBRAINS_MONO_NL_FACES: { file: string; style: string; weight: string }[]
 
 function registerJetBrainsMonoNl() {
     for (const { file, style, weight } of JETBRAINS_MONO_NL_FACES) {
-        addToFontFaceSet(document.fonts, new FontFace("JetBrains Mono NL", `url('/fonts/${file}.woff2')`, { style, weight }));
+        addToFontFaceSet(document.fonts, new FontFace("JetBrains Mono NL", `url('${FONT_BASE}${file}.woff2')`, { style, weight }));
     }
 }
 
@@ -107,7 +113,7 @@ function loadInterFont() {
         return;
     }
     isInterFontLoaded = true;
-    const interFont = new FontFace("Inter", "url('/fonts/inter-variable.woff2')", {
+    const interFont = new FontFace("Inter", `url('${FONT_BASE}inter-variable.woff2')`, {
         style: "normal",
         weight: "100 900",
     });

@@ -56,12 +56,13 @@ mod watchers;
 mod logging;
 mod stores;
 mod store_attach;
+mod import_test_account;
 mod store_boot;
 mod shared_root;
 // Moved down to `registry/` and `migrations/` so the core does not reach up into `bootstrap`; the old paths resolve.
 pub(crate) use crate::migrations::carry_forward;
 pub(crate) use crate::registry::shared_guard;
-mod background;
+pub(crate) mod background;
 mod messaging_bridges;
 mod network;
 mod plumbing;

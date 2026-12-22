@@ -16,7 +16,7 @@
 
 import type { RuntimeAgreement } from "./process-runtime";
 
-export type ModelFamily = "opus" | "sonnet" | "haiku";
+type ModelFamily = "opus" | "sonnet" | "haiku";
 
 const FAMILIES: ModelFamily[] = ["opus", "sonnet", "haiku"];
 
@@ -51,7 +51,7 @@ export function replyMismatch(args: {
     return sameModel(selected, lastReply) ? null : lastReply;
 }
 
-export interface LastReplyModel {
+interface LastReplyModel {
     /** One line for the menu. */
     text: string;
     /** The reply's model is in a different family than the selection. */

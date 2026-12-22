@@ -12,6 +12,7 @@ import { createEffect, createSignal, createUniqueId, onCleanup, Show, type JSX }
 
 import { hoverPanelMayOpen } from "@/app/drag/drag-session";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
+import { paneScroller, passWheelToPane } from "./vault-wheel";
 import { claimOpen, forgetOpen, HIDE_DELAY_MS, releaseOpen, type OpenTip } from "@/app/element/tooltip-timing";
 import { IconButton } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -220,6 +221,8 @@ export function DetailsPanel(props: { label: string; card: DetailsCard; panelId:
                     ref={(el) => {
                         el.id = props.panelId;
                         props.card.setPanel(el);
+                        // The wheel over the panel scrolls the pane behind it (a panel too tall for its room scrolls itself first).
+                        el.addEventListener("wheel", (e) => passWheelToPane(e, paneScroller(anchor()), el), { passive: false });
                         el.addEventListener("pointerenter", props.card.onPanelEnter);
                         el.addEventListener("pointerleave", props.card.onPanelLeave);
                     }}

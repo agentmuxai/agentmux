@@ -80,6 +80,10 @@ pub fn spawn_background_subsystems(
     spawn_sampling_loops(mstore, filestore, work_store, &event_bus, &broker, &config_watcher);
 
     let (reactive_handler, poller) = set_up_reactive_handler(mstore);
+    crate::server::reactive::replay::attach_store(Arc::clone(mstore));
+    crate::backend::jekt_dedup::attach_store(Arc::clone(mstore));
+    crate::backend::jekt_outbox::attach_store(Arc::clone(mstore));
+    crate::muxbus::relay_watch::attach_store(Arc::clone(mstore), reactive_handler);
 
     start_cloud_services(mstore, id_store, &event_bus, &broker, &config_watcher);
 
@@ -184,7 +188,7 @@ fn prune_stale_shell_integration(current_base: std::path::PathBuf) {
 /// A Groq key left in settings.json as plain text goes into the Vault, and the setting becomes a `vault:<id>`
 /// reference (#47636). Decided from the value alone each start, so it runs once in practice and never leaves a
 /// marker. In the background: the Vault's seal key may need the OS keychain.
-fn move_voice_key_into_vault(identity_store: &Arc<Store>) {
+pub(crate) fn move_voice_key_into_vault(identity_store: &Arc<Store>) {
     let store = identity_store.clone();
     std::thread::spawn(move || {
         let path = backend::config_watcher_fs::resolve_settings_dir().join("settings.json");
@@ -215,6 +219,8 @@ fn start_config_watchers(
 
     // Load user's settings.json from disk (merges with defaults)
     backend::config_watcher_fs::load_settings_from_disk(&config_watcher);
+    // The AgentMux Cloud gateway (`cloud:gateway`) for this run, before anything talks to the cloud.
+    crate::muxbus::gateway::init(config_watcher.extra_str(crate::muxbus::gateway::SETTING_KEY).as_deref());
 
     // Watch settings.json for changes and broadcast to WebSocket clients
     backend::config_watcher_fs::spawn_settings_watcher(
@@ -245,6 +251,15 @@ fn start_config_watchers(
         event_bus.clone(),
     );
     config_watcher
+}
+
+/// A prompt a harness has answered with nothing for two minutes gets a "No answer yet" row instead of an endless "Working…"
+/// (`first_answer_watch`).
+fn spawn_first_answer_watch(mstore: &Arc<Store>, event_bus: &Arc<EventBus>) {
+    let (store, bus) = (Arc::clone(mstore), Arc::clone(event_bus));
+    tokio::spawn(async move {
+        backend::blockcontroller::first_answer_watch::run(store, bus).await;
+    });
 }
 
 /// Starts the sampling and watching loops that need no app state.
@@ -281,6 +296,8 @@ fn spawn_sampling_loops(
     tokio::spawn(async move {
         backend::blockcontroller::watchdog::run_watchdog_loop(watchdog_config, watchdog_store, watchdog_work_store, watchdog_broker).await;
     });
+
+    spawn_first_answer_watch(mstore, event_bus);
 
     // Recover a missing session title for a running agent (the Swarm row and
     // pane header read it); see activity_watcher.rs —
@@ -349,6 +366,7 @@ fn set_up_reactive_handler(mstore: &Arc<Store>) -> (&'static reactive::ReactiveH
     // Before the handler records anything: every jekt audit entry is also kept in a file.
     backend::reactive::audit_store::install_for_this_srv();
     let reactive_handler = reactive::get_global_handler();
+    keep_reserved_agent_names(mstore, reactive_handler);
     reactive_handler.set_input_sender(Arc::new(|block_id: &str, data: &[u8]| {
         backend::blockcontroller::send_input(
             block_id,
@@ -477,8 +495,8 @@ fn start_cloud_services(
     // again on every fresh local build, indefinitely. Only on macOS: Windows
     // and Linux read the stored sign-in without a prompt, so there a local
     // channel reconnects at launch like any other. Unlike
-    // `isolated_auth_enabled`/`isolated_settings_enabled` (which also
-    // isolate `task dev`'s `dev-<branch>` channel), this flag deliberately
+    // `isolated_settings_enabled` (which also
+    // isolates `task dev`'s `dev-<branch>` channel), this flag deliberately
     // exempts `dev-*` — see its own doc comment for why a per-branch-stable
     // dev channel doesn't have the per-build-random-identity problem this
     // one exists to solve. Skipping this eager call is also NOT permanent
@@ -491,7 +509,9 @@ fn start_cloud_services(
     let muxbus_reason = agentmux_common::isolated_muxbus_reconnect_reason();
     // A SQL read of this channel's own row: it never touches the keychain.
     let own_sign_in = id_store.muxbus_has_own_sign_in();
-    if cloud_subscriber_disabled_from_env() {
+    if !crate::muxbus::person_account_relay_allowed() {
+        tracing::info!("cloud_subscriber: init_global skipped (person account relay is not offered)");
+    } else if cloud_subscriber_disabled_from_env() {
         tracing::info!("cloud_subscriber: init_global skipped (AGENTMUX_DISABLE_CLOUD_SUBSCRIBER)");
     } else if skip_cloud_subscriber(muxbus_reason, own_sign_in) {
         tracing::info!(
@@ -507,7 +527,9 @@ fn start_cloud_services(
     // W3-S D1b: publish each agent's instance-certified WAN key to the
     // account's cloud directory. Not gated on the subscriber: a logged-out
     // or isolated channel simply finds no token and publishes nothing.
-    crate::muxbus::wan_publish::spawn(mstore.clone(), id_store.clone());
+    if crate::muxbus::person_account_relay_allowed() {
+        crate::muxbus::wan_publish::spawn(mstore.clone(), id_store.clone());
+    }
     // Whether a newer release exists: checked and staged in the background, and when asked
     // (SPEC_BACKGROUND_UPDATES_ONE_CLICK_RESTART).
     crate::backend::update::init(event_bus.clone(), config_watcher.clone());
@@ -573,7 +595,7 @@ fn warm_agent_clis(mstore: &Arc<Store>) {
 
 /// Ends the provider sessions an agent has left or let go idle: proves the history holds what their files hold, then
 /// removes the files by session id. It reads the switch and the idle limit each time and does nothing while the
-/// switch is off (`history:sessionfilesweep`, off until the history migration turns it on).
+/// switch is off (`history:sessionfilesweep`, on unless set to false).
 fn start_provider_session_sweep(mstore: &Arc<Store>, config: &Arc<wconfig::ConfigState>) {
     let (mstore, config) = (Arc::clone(mstore), Arc::clone(config));
     let flag = Arc::clone(&config);
@@ -632,14 +654,14 @@ fn start_provider_session_report(config: &Arc<wconfig::ConfigState>) {
     }));
 }
 
-/// The reduce pass of the compact-form upgrade (spec section 9): a minute after start, then hourly, and at once
+/// The reduce pass of the compact-form upgrade (spec section 9): a minute after start, then every ten minutes, and at once
 /// (within a minute) when `history:compactmigrate` or its dry run is turned on. Each zone is rewritten beside its old file and
 /// swapped in one transaction; a zone that fails a check is left as it was.
 fn start_history_compact_migration(config: &Arc<wconfig::ConfigState>, mstore: &Arc<Store>, filestore: &Arc<FileStore>) {
     let config = Arc::clone(config);
     let (mstore, filestore) = (Arc::clone(mstore), Arc::clone(filestore));
     let flag = Arc::clone(&config);
-    tokio::spawn(run_flagged_sweeps(move || backend::transcript::migrate_run::Policy::from_extra(&flag.get_settings().extra).enabled, move || {
+    tokio::spawn(run_flagged_sweeps_every(HISTORY_PASS_EVERY, move || backend::transcript::migrate_run::Policy::from_extra(&flag.get_settings().extra).enabled, move || {
         let config = Arc::clone(&config);
         let (mstore, filestore) = (Arc::clone(&mstore), Arc::clone(&filestore));
         async move {
@@ -672,6 +694,8 @@ fn start_history_compact_migration(config: &Arc<wconfig::ConfigState>, mstore: &
             watcher.abort();
             match ran {
                 Ok((Some(summary), copies)) => {
+                    // A pass that settled every zone is what lets Claude's own retention be lowered (providers.rs).
+                    backend::transcript::migrate_run::record_pass(&summary, copies.as_ref());
                     tracing::info!(?summary, "history compact migration pass complete");
                     if let Some(copies) = copies {
                         tracing::info!(?copies, "history per-channel copies pass complete");
@@ -747,6 +771,9 @@ fn skip_cloud_subscriber(reason: agentmux_common::IsolatedMuxbusReconnectReason,
 /// archived anything.
 const ARCHIVE_FIRST_SWEEP: std::time::Duration = std::time::Duration::from_secs(60);
 const ARCHIVE_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
+/// The history reduce pass runs more often than the hourly sweeps: it rewrites only what was appended since its last
+/// boundary, so a pass every ten minutes has a tenth of the lines to join and the rewrite stays far below its cap.
+const HISTORY_PASS_EVERY: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// How often a flagged pass looks at its flag.
 const FLAG_LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
@@ -755,7 +782,16 @@ const FLAG_LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 /// as the flag is turned on: it is looked at every minute (the settings are in memory), and a flag that has gone from off to
 /// on since the last look runs the pass then, and the hourly wait starts again from it. A pass whose flag is off is not run;
 /// one whose flag stays on is not run twice inside the hour. A pass that is running is not interrupted by a look. Never returns.
-async fn run_flagged_sweeps<F, Fut>(flag_on: impl Fn() -> bool, mut sweep: F)
+async fn run_flagged_sweeps<F, Fut>(flag_on: impl Fn() -> bool, sweep: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    run_flagged_sweeps_every(ARCHIVE_SWEEP_EVERY, flag_on, sweep).await
+}
+
+/// [`run_flagged_sweeps`] with its own period between passes.
+async fn run_flagged_sweeps_every<F, Fut>(every: std::time::Duration, flag_on: impl Fn() -> bool, mut sweep: F)
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = ()>,
@@ -771,10 +807,10 @@ where
         was_on = on;
         if on && (turned_on || tokio::time::Instant::now() >= next_sweep) {
             sweep().await;
-            next_sweep = tokio::time::Instant::now() + ARCHIVE_SWEEP_EVERY;
+            next_sweep = tokio::time::Instant::now() + every;
         } else if tokio::time::Instant::now() >= next_sweep {
             // Due while the flag is off: nothing to run, and the next try is an hour on (or the moment the flag is turned on).
-            next_sweep = tokio::time::Instant::now() + ARCHIVE_SWEEP_EVERY;
+            next_sweep = tokio::time::Instant::now() + every;
         }
     }
 }
@@ -884,6 +920,25 @@ mod flagged_sweep_tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn the_history_pass_runs_every_ten_minutes_while_its_flag_is_on() {
+        let sweeps = Arc::new(AtomicU32::new(0));
+        let counter = Arc::clone(&sweeps);
+        let task = tokio::spawn(run_flagged_sweeps_every(HISTORY_PASS_EVERY, || true, move || {
+            let counter = Arc::clone(&counter);
+            async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+        }));
+        pass(61).await;
+        assert_eq!(sweeps.load(Ordering::SeqCst), 1, "the first pass comes after a minute");
+        pass(9 * 60).await;
+        assert_eq!(sweeps.load(Ordering::SeqCst), 1, "not before ten minutes have passed");
+        pass(61).await;
+        assert_eq!(sweeps.load(Ordering::SeqCst), 2, "then every ten minutes");
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_flag_turned_off_and_on_again_runs_again_and_one_turned_off_stops_the_hourly_pass() {
         let on = Arc::new(AtomicBool::new(true));
         let (sweeps, task) = spawn(&on);
@@ -971,4 +1026,22 @@ mod boot_reconnect_tests {
             assert!(!skip_cloud_subscriber(reason, true), "{reason:?}");
         }
     }
+}
+
+/// An agent that already has a name the registry now reserves keeps it, and a registration under one is refused otherwise.
+/// The stored agents that have one are logged, so each host shows who is affected.
+fn keep_reserved_agent_names(mstore: &Arc<Store>, reactive_handler: &reactive::ReactiveHandler) {
+    let defs = mstore.agent_def_list().unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "reserved names: the stored agents could not be read; none is kept");
+        Vec::new()
+    });
+    let kept: std::collections::HashMap<String, Vec<String>> = defs
+        .iter()
+        .map(|d| (d.id.clone(), backend::reserved_names::kept_names(&d.slug, &d.name)))
+        .filter(|(_, names)| !names.is_empty())
+        .collect();
+    if !kept.is_empty() {
+        tracing::warn!(agents = ?kept.values().flatten().collect::<Vec<_>>(), "stored agents with a reserved name keep it; rename them, no new agent can take one");
+    }
+    reactive_handler.set_reserved_kept(kept);
 }

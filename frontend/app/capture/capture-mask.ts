@@ -29,8 +29,9 @@ export const PRIVATE_PANELS: { selector: string; file: string; shows: string }[]
     { selector: ".browser-signin-list", file: "app/view/browser/browser-signin-list.tsx", shows: "the saved sign-ins under a login field" },
     { selector: ".status-last-sound", file: "app/statusbar/LastSoundStatus.tsx", shows: "the last sound's words, from the Audit" },
     { selector: ".setting-vault-key", file: "app/view/settings/vault-key-field.tsx", shows: "a Settings key's choice of Vault entries" },
+    { selector: ".command-palette-container", file: "app/modals/command-palette.tsx", shows: "Vault entry labels, and the words typed to find them, in the command palette" },
     { selector: ".job-vault-entry", file: "app/view/warden-jobs/job-params-form.tsx", shows: "a job's choice of Vault entry" },
-    { selector: ".job-vault-secrets", file: "app/view/warden-jobs/job-dry-run.tsx", shows: "the Vault entries a job's dry run reads" },
+    { selector: ".assistants-token", file: "app/view/connectors/assistants/assistants-token-panel.tsx", shows: "a connection token shown once" },
 ];
 
 /** Why the window can't give its rectangles while `active` (the focused element) is a list inside a private panel:
@@ -93,7 +94,7 @@ export function measure(src: MaskSource): Measured {
     return { width: src.width, height: src.height, scale: src.scale, rects };
 }
 
-export function sameMeasure(a: Measured, b: Measured): boolean {
+function sameMeasure(a: Measured, b: Measured): boolean {
     return JSON.stringify(a) === JSON.stringify(b);
 }
 

@@ -350,13 +350,12 @@
         padding: 0 var(--space-2);
     }
 
-    // The tabs share the width up to 10rem each. Past that they stop
-    // growing and sit at the left, so a maximised pane has no wide tabs.
+    // Each tab takes the width its label needs and they sit at the left, so a
+    // maximised pane has no wide tabs and a long name is not cut short.
     > .ui-tabs > .ui-tooltip-anchor {
         display: flex;
-        flex: 1 1 0;
+        flex: 0 1 auto;
         min-width: 0;
-        max-width: 10rem;
 
         > .ui-tab {
             flex: 1 1 auto;
@@ -564,8 +563,17 @@
     line-height: var(--leading-normal);
 }
 
+// Two sizes, as in the tips written with a title (anchored-popover.scss): the title bold and larger, the explanation
+// a step smaller in the secondary colour.
 .ui-field-tip-title {
-    font-weight: var(--font-weight-medium);
+    font-size: var(--text-sm);
+    font-weight: 600;
+}
+
+// With no title the description is the tip's one line, in the main colour.
+.ui-field-tip-title + .ui-field-tip-text {
+    margin-top: var(--space-1);
+    color: var(--secondary-text-color);
 }
 
 // ── TextInput / NumberInput / Select ────────────────────────────────────────

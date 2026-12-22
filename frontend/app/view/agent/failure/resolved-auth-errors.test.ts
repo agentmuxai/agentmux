@@ -35,6 +35,11 @@ describe("markResolvedAuthErrors", () => {
         expect(markResolvedAuthErrors(answered)[1]).toBe(markResolvedAuthErrors(answered)[1]);
     });
 
+    it("does not call a quota refusal answered by a sign-in", () => {
+        const quota: DocumentNode = { type: "agent_error", id: "q", code: 403, message: "Individual quota reached. Please upgrade your subscription." };
+        expect(resolvedIds([user("u"), quota, said("system_notification_sign_in", "✓ Login successful")])).toEqual([]);
+    });
+
     it("leaves a sign-in line that still asks, and non-auth errors", () => {
         expect(resolvedIds([error("e"), said("system_notification_sign_in", "Sign in to continue")])).toEqual([]);
         expect(resolvedIds([error("e", 429), said("system_notification_signed_in_1", "✓ Login successful")])).toEqual([]);

@@ -11,7 +11,7 @@
  * end up on the detached one.
  */
 
-export interface TileDragRegistrarOptions {
+interface TileDragRegistrarOptions {
     root: HTMLElement;
     find: () => HTMLElement | null;
     /** Register the drag on `handle`; returns its cleanup. */
@@ -21,7 +21,7 @@ export interface TileDragRegistrarOptions {
     dragging: () => boolean;
 }
 
-export interface TileDragRegistrar {
+interface TileDragRegistrar {
     register(): void;
     /** Call when a drag ends: runs the rebind a mid-drag change skipped. */
     dragEnded(): void;

@@ -10,7 +10,7 @@ import { createEffect, createSignal, type Accessor } from "solid-js";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 
-export interface ResolvedInstallInfo {
+interface ResolvedInstallInfo {
     commandPreview: string;
     needsElevation: boolean;
     resolvedVersion?: string | null;

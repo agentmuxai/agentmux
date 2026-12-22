@@ -441,7 +441,7 @@ pub fn agent_has_identity_binding(mstore: &Store, identity_store: &Store, agent_
             .unwrap_or(false)
 }
 
-fn bound_oauth_config_dir(
+pub fn bound_oauth_config_dir(
     mstore: &Store,
     id_store: &Arc<Store>,
     identity_store: &Arc<Store>,
@@ -539,10 +539,9 @@ pub fn inject_identity_env_for_spawn(
     // identity to a template has always written the link under the
     // template's id, never a launch's.
     //
-    // NOTE: an empty set no longer short-circuits — it falls through to the
-    // definition-provider gate (step 5; spec §2.2 edge case: an agent whose
-    // oauth-class CLI provider has no binding at all is blocked).
-    let bindings = resolve_bindings_for_instance(&identity_store, &instance, &parent_template_id, broker.as_ref());
+    // NOTE: an empty set falls through to the definition-provider gate (step 5; spec §2.2: no binding at all is blocked).
+    let mut bindings = resolve_bindings_for_instance(&identity_store, &instance, &parent_template_id, broker.as_ref());
+    sole_login::adopt_sole_login(&id_store, &identity_store, &instance, def_provider.as_deref().filter(|_| !on_route), &parent_template_id, broker.as_deref(), &mut bindings);
 
     // Diagnostic only (#30077): an empty legacy identity_id is normal; say what resolves creds (debug).
     steps::note_blank_identity(&instance, block_id, &bindings, on_route);
@@ -558,7 +557,7 @@ pub fn inject_identity_env_for_spawn(
     }
 
     // Step 5: the definition-provider gate (spec §2.2 edge case).
-    let brings_own_login = on_route || (own_claude_endpoint && def_provider.as_deref() == Some("claude"));
+    let brings_own_login = steps::signs_in_at_home(&mstore, &instance, def_provider.as_deref()) || on_route || (own_claude_endpoint && def_provider.as_deref() == Some("claude"));
      if !brings_own_login { steps::gate_unbound_provider(def_provider.clone(), &injector.injected_oauth, &bindings, &identity_store, &instance, &parent_template_id)?; }
 
     // #3577, re-checked at the gate's own exit.
@@ -567,6 +566,7 @@ pub fn inject_identity_env_for_spawn(
 
 #[path = "inject_steps.rs"]
 pub mod steps;
+#[path = "inject_sole_login.rs"] mod sole_login;
 
 #[cfg(test)]
 mod tests {
@@ -1058,76 +1058,6 @@ mod tests {
              logging in on this channel; expected MissingCredentials, got {res:?}"
         );
         assert!(env.get("CLAUDE_CONFIG_DIR").is_none());
-    }
-
-    // reagentx P1 on PR #2605: this is the ordinary spawn path (not
-    // `auth.start`) — it reads a PREVIOUSLY STORED OAuthConfigDir, which
-    // is exactly the case an account provisioned before the history-link
-    // feature existed (or since its last `auth.start`) is in. Proves the
-    // link now gets (re-)created here too, not only at auth.start.
-    #[cfg(debug_assertions)]
-    #[test]
-    fn inject_oauth_class_links_conversation_history_on_the_ordinary_spawn_path() {
-        let _lock = crate::test_support::ISOLATED_AUTH_ENV_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let tmp = tempfile::TempDir::new().unwrap();
-        std::env::set_var("AGENTMUX_HOME_OVERRIDE", tmp.path());
-        std::env::set_var("AGENTMUX_ISOLATED_AUTH", "1");
-        let paths = agentmux_common::DataPaths::resolve(
-            "0.0.0-test",
-            &agentmux_common::RuntimeMode::Installed,
-        )
-        .unwrap();
-        paths.ensure_dirs().unwrap();
-        for (k, v) in paths.to_env_vars() {
-            std::env::set_var(k, v);
-        }
-
-        // A credential dir that ALREADY exists on disk, under the isolated
-        // (per-channel) tree, with real pre-existing history in it — the
-        // account was provisioned (auth.start ran) before this test's
-        // spawn-time call, exactly like a real already-connected account.
-        let isolated_dir = paths.instance_dir.join("identities").join("acct-claude").join("claude");
-        std::fs::create_dir_all(isolated_dir.join("projects")).unwrap();
-        std::fs::write(
-            isolated_dir.join("projects").join("existing-session.jsonl"),
-            b"pre-existing history",
-        )
-        .unwrap();
-
-        let store = make_store();
-        let mut def = crate::backend::storage::store::AgentDefinition {
-            slug: String::new(),
-            icon: "✦".to_string(),
-            ..crate::backend::storage::agents::test_agent_def("def-1", "T", "claude", "", 0, "")
-        };
-        store.agent_def_insert(&mut def).unwrap();
-
-        let claude = make_account(
-            "acct-claude",
-            "claude",
-            SecretRef::OAuthConfigDir { dir: isolated_dir.to_string_lossy().to_string() },
-        );
-        store.identity_upsert(&claude).unwrap();
-        store.agent_identity_link("def-1", "acct-claude", "claude").unwrap();
-        insert_block_for_agent(&store, "block-oauth-history", "def-1");
-        let inst = make_instance("block-oauth-history", "id-oauth");
-        store.instance_create(&inst).unwrap();
-
-        let mut env: HashMap<String, String> = HashMap::new();
-        inject_identity_env(store.clone(), store.clone(), store, "block-oauth-history", &mut env).unwrap();
-
-        let global_history = paths.identity_history_dir("acct-claude", "claude", "projects");
-        let via_link = std::fs::read(global_history.join("existing-session.jsonl"))
-            .expect("pre-existing history must have been migrated to the global location by the spawn-time link");
-        assert_eq!(via_link, b"pre-existing history");
-
-        std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
-        std::env::remove_var("AGENTMUX_ISOLATED_AUTH");
-        for (k, _) in paths.to_env_vars() {
-            std::env::remove_var(k);
-        }
     }
 
     #[cfg(debug_assertions)]

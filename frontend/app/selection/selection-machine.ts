@@ -24,14 +24,14 @@ export interface Intent {
     localOnly: boolean;
     /** No failure notice: whoever handed the request over tells the user. */
     quiet: boolean;
+    /** Another window's reveal counts only when that window was actually brought to the front (My Agents). */
+    requireRaised?: boolean;
 }
 
 /** Why a pane could not be shown, in the words of the notice (selection-trace and notice text map them). */
 export type FailReason =
     | "not-found"
-    | "resolve-timeout"
-    | "tab-timeout"
-    | "layout-timeout"
+    | "unplaced"
     | "stuck"
     | "mismatch"
     | "remote-timeout"
@@ -82,7 +82,8 @@ export type SelectionEvent =
     | { type: "remoteDone"; intentId: number; outcome: RemoteOutcome; reason?: string }
     | { type: "effectFailed"; intentId: number; detail: string }
     | { type: "deadline"; intentId: number; step: number }
-    | { type: "blockGone"; intentId: number }
+    /** The tab no longer lists the block; with `unplaced`, it lists it, its layout is loaded, and no pane can be made for it. */
+    | { type: "blockGone"; intentId: number; unplaced?: boolean }
     /** The user selected something else (another window tab) while an intent was in flight. */
     | { type: "userMoved" };
 
@@ -93,15 +94,21 @@ export type SelectionEffect =
     | { type: "show"; intentId: number; tabId: string; blockId: string }
     | { type: "focus"; intentId: number; tabId: string; blockId: string; caret: boolean }
     | { type: "verify"; intentId: number; tabId: string; blockId: string; caret: boolean }
-    | { type: "handoff"; intentId: number; blockId: string }
+    | { type: "handoff"; intentId: number; blockId: string; requireRaised?: boolean }
     | { type: "arm"; intentId: number; step: number; ms: number }
+    /** A step ran past its time: the request goes on, and the person is told what it waits for. */
+    | { type: "stillWaiting"; intent: Intent; on: string }
     /** The locate flash: played when the pane is shown. */
     | { type: "flash"; blockId: string }
     /** A quiet "Couldn't show <name>: <reason>". */
     | { type: "notify"; intent: Intent; reason: FailReason; detail?: string }
     | { type: "finish"; intentId: number; result: SelectionResult };
 
-/** How long each state may last, in ms; a state past its deadline fails with a named reason. */
+/**
+ * How long each state may last, in ms. Past its deadline a state that waits on something else (the lookup, the tab, its
+ * layout, another window) is not ended: the request goes on and says what it waits for. A state that is only a quick
+ * step of this window's own (showing, focusing, verifying) fails with a named reason, as it can only hang on a fault.
+ */
 export const DEADLINES_MS: Readonly<Partial<Record<SelectionStateKind, number>>> = {
     resolving: 1000,
     switchingTab: 3000,
@@ -114,7 +121,7 @@ export const DEADLINES_MS: Readonly<Partial<Record<SelectionStateKind, number>>>
 
 export const IDLE: SelectionState = { kind: "idle", step: 0 };
 
-export interface Transition {
+interface Transition {
     state: SelectionState;
     effects: SelectionEffect[];
 }
@@ -143,6 +150,11 @@ function enter(from: SelectionState, intent: Intent, next: Next, effects: Select
     const state = { ...next, intent, step } as SelectionState;
     const ms = DEADLINES_MS[next.kind];
     return { state, effects: ms != null ? [...effects, { type: "arm", intentId: intent.id, step, ms }] : effects };
+}
+
+/** A step that waits on something else ran past its time: say what it waits for, and keep waiting. */
+function stillWaiting(state: SelectionState, intent: Intent, on: string): Transition {
+    return { state, effects: [{ type: "stillWaiting", intent, on }] };
 }
 
 function fail(from: SelectionState, intent: Intent, reason: FailReason, detail?: string): Transition {
@@ -180,7 +192,7 @@ export function transition(state: SelectionState, event: SelectionEvent): Transi
             if (event.where === "none") return fail(state, intent, "not-found");
             if (event.where === "other") {
                 if (intent.localOnly) return fail(state, intent, "not-found");
-                return enter(state, intent, { kind: "handoff" }, [{ type: "handoff", intentId: intent.id, blockId }]);
+                return enter(state, intent, { kind: "handoff" }, [handoffEffect(intent, blockId)]);
             }
             return event.active
                 ? enter(state, intent, { kind: "awaitingLayout", tabId: event.tabId }, [
@@ -233,30 +245,37 @@ export function transition(state: SelectionState, event: SelectionEvent): Transi
             }
             return same(state);
         case "blockGone":
-            return fail(state, intent, "gone");
+            return fail(state, intent, event.unplaced ? "unplaced" : "gone");
         case "effectFailed":
             return fail(state, intent, "error", event.detail);
         case "deadline": {
             if (event.step !== state.step) return same(state);
             switch (state.kind) {
                 case "resolving":
-                    return fail(state, intent, "resolve-timeout");
+                    return stillWaiting(state, intent, "the app to find it");
                 case "switchingTab":
-                    return fail(state, intent, "tab-timeout");
+                    return stillWaiting(state, intent, "its tab to open");
                 case "awaitingLayout":
-                    return fail(state, intent, "layout-timeout");
+                    return stillWaiting(state, intent, "its tab to show it");
                 case "showing":
                 case "focusing":
                     return fail(state, intent, "stuck", state.kind);
                 case "verifying":
                     return mismatch(state, intent, "the check did not finish");
                 case "handoff":
-                    return fail(state, intent, "remote-timeout");
+                    return stillWaiting(state, intent, "the other window to show it");
                 default:
                     return same(state);
             }
         }
     }
+}
+
+/** Hand this request to the window that shows the block; only My Agents asks for the raise to be verified. */
+function handoffEffect(intent: Intent, blockId: string): SelectionEffect {
+    return intent.requireRaised
+        ? { type: "handoff", intentId: intent.id, blockId, requireRaised: true }
+        : { type: "handoff", intentId: intent.id, blockId };
 }
 
 /** What was read back disagrees with the intent: show it once more, then say so. */

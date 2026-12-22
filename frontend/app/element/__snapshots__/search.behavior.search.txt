@@ -4,7 +4,7 @@ requestAnimationFrame
 -- opened
 <div class="search-container" style="position: absolute; left: 0px; top: 0px;">
   <input data-stand="Input" placeholder="Search" data-autofocus="true" data-autoselect="true">
-  <div aria-live="polite" aria-label="Search Results" class="search-results hidden">
+  <div aria-live="polite" class="search-results hidden" aria-label="Search Results">
     "1"
     "/"
     "0"
@@ -18,7 +18,7 @@ onSearch "needle"
 -- typed 'needle'
 <div class="search-container" style="position: absolute; left: 0px; top: 0px;">
   <input data-stand="Input" placeholder="Search" data-autofocus="true" data-autoselect="true">
-  <div aria-live="polite" aria-label="Search Results" class="search-results hidden">
+  <div aria-live="polite" class="search-results hidden" aria-label="Search Results">
     "1"
     "/"
     "0"
@@ -30,7 +30,7 @@ state: open=true search="needle" index=0 count=0
 -- the same text again, nothing re-runs
 <div class="search-container" style="position: absolute; left: 0px; top: 0px;">
   <input data-stand="Input" placeholder="Search" data-autofocus="true" data-autoselect="true">
-  <div aria-live="polite" aria-label="Search Results" class="search-results">
+  <div aria-live="polite" class="search-results" aria-label="Search Results">
     "2"
     "/"
     "2"
@@ -43,7 +43,7 @@ onSearch "needles"
 -- typed 'needles'
 <div class="search-container" style="position: absolute; left: 0px; top: 0px;">
   <input data-stand="Input" placeholder="Search" data-autofocus="true" data-autoselect="true">
-  <div aria-live="polite" aria-label="Search Results" class="search-results hidden">
+  <div aria-live="polite" class="search-results hidden" aria-label="Search Results">
     "1"
     "/"
     "0"
@@ -61,7 +61,7 @@ requestAnimationFrame
 -- opened again, empty
 <div class="search-container" style="position: absolute; left: 0px; top: 0px;">
   <input data-stand="Input" placeholder="Search" data-autofocus="true" data-autoselect="true">
-  <div aria-live="polite" aria-label="Search Results" class="search-results hidden">
+  <div aria-live="polite" class="search-results hidden" aria-label="Search Results">
     "1"
     "/"
     "0"

@@ -7,12 +7,13 @@ import { lazyPaneTab } from "@/app/block/lazy-pane-tab";
 import { IDENTITY_META_KEY, parseIdentity } from "@/app/util/browser-identity";
 import { identityBadge } from "./browser-tab-badge";
 import { readSleep, SLEEP_META_KEY } from "./hibernation";
+import { t } from "@/app/i18n/i18n";
 
 /** The browser as a native pane tab (Pane Tab contract Phase 2c). */
 export const browserPaneTab = lazyPaneTab({
     apiVersion: 1,
     view: "browser",
-    label: "Browser",
+    get label() { return t("deeplinks.views.browser"); },
     icon: "globe",
     defaultColor: "yellow",
     // Keep-alive per the repo owner's decision (SPEC_PANE_TAB_CONTRACT_V1 §5):

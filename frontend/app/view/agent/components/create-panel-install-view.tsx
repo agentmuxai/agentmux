@@ -28,6 +28,12 @@ export function VendorInstall(props: { p: PanelParts }): JSX.Element {
                     </Button>
                 </div>
             </Show>
+            <Show when={install.runnableCommand()}>
+                <p class="agent-create-panel-text">{t("createPanel.install.vendorRun", { name: name() })}</p>
+                <Button tone="accent" onClick={() => install.runVendor()} data-testid="agent-create-vendor-run">
+                    {t("createPanel.install.vendorRunButton")}
+                </Button>
+            </Show>
             <Show when={provider()?.docsUrl}>
                 {(url) => (
                     <a

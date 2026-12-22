@@ -97,6 +97,12 @@ pub struct AgentSeat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub lead: Option<String>,
+    /// Further leads (at most 4): each a local agent's uid, or `Name@host` for an agent on another machine. They assign and
+    /// unblock the agent's work and show in the Atlas; only `lead` (the primary lead) has a lead's powers over the seat
+    /// (`SPEC_AGENTS_WITH_MORE_THAN_ONE_LEAD_2026_12_20.md`). Left out when empty, so an older record reads as it did.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub also_leads: Vec<String>,
     /// One line: what the agent owns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -154,6 +160,9 @@ pub struct Handover {
 impl Handover {
     pub const HANDED_OVER: &'static str = "handed_over";
     pub const MOVED: &'static str = "moved";
+    /// The agent was retired (stopped, archived, hidden): it starts nowhere until `Agents retire_restore` clears the mark. The one
+    /// admission gate every start passes through refuses on it, so hiding the agent is not the only thing that keeps it from running.
+    pub const RETIRED: &'static str = "retired";
 }
 
 /// `DefinitionRecordV1::handover`'s reader: a mark this build can't read is still a mark, so it is kept as a
@@ -315,32 +324,11 @@ mod tests {
                 name: "Demo".to_string(),
                 icon: "✦".to_string(),
                 provider: "claude".to_string(),
-                description: String::new(),
-                working_directory: String::new(),
-                shell: String::new(),
-                provider_flags: String::new(),
-                auto_start: 0,
-                restart_on_crash: 0,
-                idle_timeout_minutes: 0,
                 created_at: 1,
                 agent_type: "host".to_string(),
-                environment: String::new(),
-                agent_bus_id: String::new(),
-                is_seeded: 0,
-                accounts: String::new(),
-                parent_id: String::new(),
-                branch_label: String::new(),
                 updated_at: 1,
-                user_hidden: 0,
-                container_image: String::new(),
                 container_volumes: "[]".to_string(),
-                container_name: String::new(),
-                use_ambient_login: 0,
-                former_slugs: Vec::new(),
-                seat: None,
-                handover: None,
-                content: Vec::new(),
-                skills: Vec::new(),
+                ..Default::default()
             },
         }
     }
@@ -383,6 +371,7 @@ mod tests {
             role: "leader".into(),
             qualifier: Some("product".into()),
             lead: None,
+            also_leads: vec!["lead-2".into()],
             area: Some("agent pane".into()),
             lane: None,
             prior_role: None,
@@ -391,6 +380,7 @@ mod tests {
         let written = serde_json::to_value(&r).unwrap();
         assert_eq!(written.pointer("/data/seat/role"), Some(&serde_json::json!("leader")));
         assert!(written.pointer("/data/seat/lead").is_none(), "an absent lead is not written");
+        assert_eq!(written.pointer("/data/seat/also_leads"), Some(&serde_json::json!(["lead-2"])));
         let back: DefinitionRecord = serde_json::from_value(written).unwrap();
         assert_eq!(back, r);
 

@@ -37,6 +37,9 @@ struct App {
     layouts: HashMap<String, LayoutNode>,
     output: HashMap<String, Vec<u8>>,
     fail_create_block: u32,
+    /// Blocks the app makes before it starts refusing (`fail_create_block` of them).
+    blocks_before_refusal: u32,
+    fail_set_layout: u32,
 }
 
 #[derive(Clone, Default)]
@@ -94,7 +97,9 @@ impl MirrorHost for FakeHost {
 
     fn create_block(&self, tab_id: String, meta: Meta) -> HostFuture<String> {
         let mut app = self.app();
-        if app.fail_create_block > 0 {
+        if app.fail_create_block > 0 && app.blocks_before_refusal > 0 {
+            app.blocks_before_refusal -= 1;
+        } else if app.fail_create_block > 0 {
             app.fail_create_block -= 1;
             return Box::pin(async { Err(HostError("no room".into())) });
         }
@@ -107,6 +112,10 @@ impl MirrorHost for FakeHost {
 
     fn set_layout(&self, tab_id: String, tree: LayoutNode) -> HostFuture<()> {
         let mut app = self.app();
+        if app.fail_set_layout > 0 {
+            app.fail_set_layout -= 1;
+            return Box::pin(async { Err(HostError("layout refused".into())) });
+        }
         app.log.push(format!("set_layout {tab_id}"));
         app.layouts.insert(tab_id, tree);
         done(())
@@ -293,8 +302,13 @@ fn pane(id: u32, window: u32, size: (u32, u32), cursor: (u32, u32)) -> String {
 /// Attaches a session to the scripted tmux and starts its mirror. The app refuses its first
 /// `fail_blocks` block creations.
 fn start(script: Shared, fail_blocks: u32) -> Rig {
+    start_refusing(script, |app| app.fail_create_block = fail_blocks)
+}
+
+/// Like [`start`], with the app set up by `refuse` before the mirror runs.
+fn start_refusing(script: Shared, refuse: impl FnOnce(&mut App)) -> Rig {
     let host = FakeHost::default();
-    host.app().fail_create_block = fail_blocks;
+    refuse(&mut host.app());
     let current: Arc<Mutex<Option<Say>>> = Arc::default();
     let (script_c, current_c) = (script.clone(), current.clone());
     let connect: Connect = Arc::new(move || {
@@ -733,4 +747,50 @@ async fn an_app_that_refused_once_is_asked_again_at_the_next_change() {
     .await;
     assert!(host.block_of("%0").is_some() && host.block_of("%1").is_some());
     assert_eq!(host.count("create_tab"), 2, "no tab twice");
+}
+
+#[tokio::test]
+async fn a_pane_made_before_the_app_refused_the_next_is_painted_at_the_retry() {
+    // Window `one` and the first pane of `two` are made; the app then refuses the second pane of
+    // `two`, so that attach stops before painting the first pane of `two`.
+    let rig = start_refusing(two_windows(), |app| {
+        app.blocks_before_refusal = 2;
+        app.fail_create_block = 1;
+    });
+    let host = rig.host.clone();
+    until("the first attach ended", || host.block_of("%1").is_some()).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(host.block_of("%2").is_none(), "it stopped at the refusal");
+    let first = host.block_of("%1").unwrap();
+    assert!(host.written(&first).is_empty(), "not painted yet");
+    rig.say("%window-add @9\n");
+    until("every pane painted", || {
+        ["%0", "%1", "%2"].iter().all(|p| {
+            host.block_of(p)
+                .is_some_and(|b| !host.written(&b).is_empty())
+        })
+    })
+    .await;
+    assert_eq!(host.block_of("%1").unwrap(), first, "its block was kept");
+    assert_eq!(host.written(&first).matches("left").count(), 1, "painted once");
+}
+
+#[tokio::test]
+async fn a_pane_whose_layout_the_app_refused_is_painted_and_laid_out_at_the_retry() {
+    let rig = start_refusing(two_windows(), |app| app.fail_set_layout = 1);
+    let host = rig.host.clone();
+    until("the first attach ended", || host.block_of("%0").is_some()).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let block = host.block_of("%0").unwrap();
+    assert!(host.written(&block).is_empty(), "not painted yet");
+    rig.say("%window-add @9\n");
+    until("every pane painted", || {
+        ["%0", "%1", "%2"].iter().all(|p| {
+            host.block_of(p)
+                .is_some_and(|b| !host.written(&b).is_empty())
+        })
+    })
+    .await;
+    assert_eq!(host.block_of("%0").unwrap(), block, "its block was kept");
+    assert_eq!(host.count("set_layout"), 2, "both tabs laid out once the app took it");
 }

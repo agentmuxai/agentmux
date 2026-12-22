@@ -40,6 +40,7 @@
  * dashed border and a "no pane" tag, so it doesn't look like any idle card.
  */
 import { createMemo, onCleanup, For, Show, type Accessor, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import { TransitionGroup } from "solid-transition-group";
 import { Button } from "@/app/element/ui";
 import { shouldReduceMotion } from "@/app/motion/motion";
@@ -56,6 +57,9 @@ import { MyAgentsRow } from "./MyAgentsRow";
 import { MyAgentsRowPanel } from "./MyAgentsRowPanel";
 
 export { EMPTY_FILTERED, EMPTY_GLOBAL, FETCH_ERROR, noMatchText };
+
+/** What "Switch to existing" did: shown/focused, or why it could not be (for the panel to say). */
+export type SwitchToExistingResult = { ok: true } | { ok: false; message: string };
 
 export interface MyAgentsListProps {
     /** The pane this list is drawn in: a question about a row (shut down) is asked there, not in the row's own pane. */
@@ -108,9 +112,11 @@ export interface MyAgentsListProps {
     onFork?: (row: RecentSessionRow, branchLabel: string) => Promise<void>;
     /**
      * Called when the user clicks "Switch to existing" in the fork
-     * prompt. Receives the blockId of the already-open pane.
+     * prompt. Receives the blockId of the already-open pane. Resolves to
+     * `{ ok: false, message }` when the pane could not be found/shown, so the
+     * panel can say so and offer "Open here".
      */
-    onSwitchToExisting?: (blockId: string) => void;
+    onSwitchToExisting?: (blockId: string) => SwitchToExistingResult | void | Promise<SwitchToExistingResult | void>;
     /**
      * Called exactly once, the first time this component's own
      * ListRecentSessionsCommand resource resolves (success OR failure —
@@ -141,7 +147,7 @@ export interface MyAgentsListProps {
      * Called when the user clicks an agent that runs with no pane shown anywhere: it attaches to the
      * process that is running, where `onReattach` would start another one.
      */
-    onAttach?: (row: RecentSessionRow) => void;
+    onAttach?: (row: RecentSessionRow) => void | Promise<void>;
 }
 
 export const MyAgentsList = (props: MyAgentsListProps): JSX.Element => {
@@ -210,7 +216,7 @@ export const MyAgentsList = (props: MyAgentsListProps): JSX.Element => {
                                 onClick={() => void refetch()}
                                 data-testid="agent-my-agents-retry"
                             >
-                                Retry
+                                {t("myAgentsList.retry")}
                             </Button>
                         </div>
                     </Show>

@@ -575,6 +575,27 @@ describe("BrowserViewModel attention banner", () => {
         });
     });
 
+    it("relays a hand-off's Done facts with the answer, and nothing without them", async () => {
+        const { invokeCommand } = await import("@/app/platform/ipc");
+        const vm = new BrowserViewModel({ ...fakeCtx(), meta: () => ({ "browser:attention": request }) });
+        vi.clearAllMocks();
+        await vm.resolveAttention("done", { seconds: 4, changed: false });
+        expect(invokeCommand).toHaveBeenCalledWith("browser_attention_resolve", {
+            block_id: "test-block-id",
+            id: "req-1",
+            decision: "done",
+            handoff_seconds: 4,
+            handoff_changed: false,
+        });
+        vi.clearAllMocks();
+        await vm.resolveAttention("done");
+        expect(invokeCommand).toHaveBeenCalledWith("browser_attention_resolve", {
+            block_id: "test-block-id",
+            id: "req-1",
+            decision: "done",
+        });
+    });
+
     it("never writes the banner key itself (srv owns it)", async () => {
         const { invokeCommand } = await import("@/app/platform/ipc");
         const vm = new BrowserViewModel({ ...fakeCtx(), meta: () => ({ "browser:attention": request }) });

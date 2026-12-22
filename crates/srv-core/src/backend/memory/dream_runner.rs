@@ -8,6 +8,10 @@
 //! (`dream_proposal`) and records the proposal and what the pass cost. It never writes a memory file: a proposal waits
 //! in the record until a person applies it, and applying is a later step.
 //!
+//! With a `Checker` (SPEC_DREAMS_V2 §3.2) the pass goes on: its operations are recorded, a model of another maker reads
+//! them, and each operation's verdict is recorded. An autonomous pass is left `checking` for the caller to apply, a pass
+//! for review `ready`; the runner still writes no memory file.
+//!
 //! The model call is a parameter, so the runner has no account, no CLI and no spend of its own; a test passes a fake.
 //! The one real call site is the next step, with the account decision (§2.4, D5).
 //!
@@ -20,9 +24,18 @@
 
 use std::future::Future;
 
+use super::dream_check::{self, Verdict};
+use super::dream_invariants;
 use super::dream_prompt::{self, Built, Caps, Input, Refused};
 use super::dream_proposal::{self, Context, MemoryFile, Source};
-use crate::backend::storage::dreams::{state, DreamResult};
+use super::pollination_give::{self, Planned, Target};
+use super::pollination_global::{self, Proposed};
+use super::pollination_hold::{self, Held};
+use super::pollination_match::Kind;
+use super::pollination_pointer::{self, Wanted as PointerWanted};
+use super::pollination_receive::{self, Offered, Settled, Verb};
+use crate::backend::storage::dreams::{state, verdict, DreamOp, DreamResult, OpCheck};
+use crate::backend::storage::pollination_offers::{kind as offer_kind, state as offer_state, NewOffer, Outcome as OfferOutcome, Placed};
 use crate::backend::storage::store::Store;
 
 /// What the model call returned.
@@ -66,6 +79,25 @@ pub struct Pass<'a> {
     pub caps: Caps,
     /// The most a written file may hold, in bytes.
     pub max_file_bytes: usize,
+    /// A lessons pass (spec §5.6): the sessions are places the history layer picked, and only adds and rewrites are allowed.
+    pub lessons: bool,
+    /// The open offers other agents made this agent (Pollination), oldest first, at most eight; empty when there are none or the
+    /// feature is off. The pass decides them and srv writes what it decides.
+    pub offers: &'a [Offered<'a>],
+    /// Today's date, as srv writes it on a note it keeps from an offer.
+    pub today: &'a str,
+    /// The notes of this memory that may be offered, each with the agents whose area it matches; empty when none (Pollination).
+    pub targets: &'a [Target],
+    /// The agent whose memory this is: the source of the offers the pass makes.
+    pub source_agent: &'a str,
+    /// Notes of this memory offered for hand over that no receiver holds yet: the pass may not drop them (§6.1).
+    pub held: &'a [Held],
+    /// Handed-over notes a receiver now holds, whose fact the pass replaces with a pointer srv writes (§6.2).
+    pub pointers: &'a [PointerWanted],
+    /// A lessons pass may propose entries for Global Memory (Pollination, spec 3.5): on when Pollination is.
+    pub routing: bool,
+    /// The titles Global Memory has, and the ones already proposed and waiting: a proposal is not made twice.
+    pub global_titles: &'a [String],
 }
 
 /// Where the dream is when `run` returns.
@@ -77,7 +109,44 @@ pub enum End {
     Failed(String),
     /// The dream was no longer queued (another caller took it), so nothing ran.
     NotQueued,
+    /// Both checks passed `approved` operations and stopped `refused`; the dream is `checking`, waiting for the caller to
+    /// apply the approved ones (`Checker::autonomous`).
+    Checked { approved: usize, refused: usize, dropped: usize },
+    /// A check stopped the whole pass (the dream is `refused`): nothing is applied.
+    Refused(String),
+    /// The proposal was empty and the pass was autonomous: nothing to change, recorded as applied.
+    Nothing { dropped: usize },
 }
+
+/// The second model of a pass (SPEC_DREAMS_V2 §3.2). With it, a pass records its operations, has them checked by a model
+/// of another maker and records each operation's verdict; without it a pass is v1's.
+pub struct Checker<G> {
+    /// Who makes the proposer's model and the checker's ("anthropic", "openai"). They must differ and be known: the pass
+    /// is held before any call is made when they do not.
+    pub proposer_family: String,
+    pub checker_family: String,
+    /// The checker's model, kept with each operation's verdict.
+    pub model: String,
+    /// `true`: a pass whose checks pass is left `checking` for the caller to apply, and a pass the checker cannot read
+    /// is refused. `false` (review first): the verdicts are recorded and the dream waits `ready` for a person; a checker
+    /// that cannot be read leaves the operations `unchecked`.
+    pub autonomous: bool,
+    /// Set once the proposer has answered: `false` means that model has not earned autonomy, so the pass is checked and waits for
+    /// a person whatever `autonomous` says. `None`: the caller knew before the call.
+    pub proposer_trusted: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Makes the checker's call: the prompt in, the answer out.
+    pub call: G,
+}
+
+impl<G> Checker<G> {
+    /// Whether a pass that passes its checks is applied on its own.
+    fn autonomous(&self) -> bool {
+        self.autonomous && self.proposer_trusted.as_ref().is_none_or(|t| t.load(std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+/// The type of "no checker", for a pass that has none.
+type NoCall = fn(String) -> std::future::Ready<Result<ModelAnswer, CallFailed>>;
 
 fn read_set_json(built: &Built) -> String {
     let rows: Vec<_> = built
@@ -119,22 +188,39 @@ where
     F: FnOnce(String) -> Fut,
     Fut: Future<Output = Result<ModelAnswer, CallFailed>>,
 {
+    run_with(store, pass, now_ms, call, None::<Checker<NoCall>>).await
+}
+
+/// `run`, with the second check when `checker` is given.
+pub async fn run_with<F, Fut, G, GFut>(store: &Store, pass: &Pass<'_>, now_ms: i64, call: F, checker: Option<Checker<G>>) -> Result<End, String>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = Result<ModelAnswer, CallFailed>>,
+    G: FnOnce(String) -> GFut,
+    GFut: Future<Output = Result<ModelAnswer, CallFailed>>,
+{
     if !store.dream_move(pass.dream_id, state::QUEUED, state::RUNNING, "", "", now_ms).map_err(|e| e.to_string())? {
         return Ok(End::NotQueued);
     }
-    let ended = run_started(store, pass, now_ms, call).await;
+    let ended = run_started(store, pass, now_ms, call, checker).await;
     if let Err(why) = &ended {
-        // Best effort: if the store is what failed, this may fail too, and the caller has the error to log.
-        let _ = finish(store, pass.dream_id, state::FAILED, &format!("the record could not be written: {why}"), now_ms);
+        // Best effort: if the store is what failed, this may fail too, and the caller has the error to log. A pass that
+        // had reached `checking` is failed from there.
+        let note = format!("the record could not be written: {why}");
+        if finish(store, pass.dream_id, state::FAILED, &note, now_ms).is_err() {
+            let _ = store.dream_move(pass.dream_id, state::CHECKING, state::FAILED, &note, "", now_ms);
+        }
     }
     ended
 }
 
 /// The dream is `running`.
-async fn run_started<F, Fut>(store: &Store, pass: &Pass<'_>, now_ms: i64, call: F) -> Result<End, String>
+async fn run_started<F, Fut, G, GFut>(store: &Store, pass: &Pass<'_>, now_ms: i64, call: F, checker: Option<Checker<G>>) -> Result<End, String>
 where
     F: FnOnce(String) -> Fut,
     Fut: Future<Output = Result<ModelAnswer, CallFailed>>,
+    G: FnOnce(String) -> GFut,
+    GFut: Future<Output = Result<ModelAnswer, CallFailed>>,
 {
     let input = Input {
         dream_id: pass.dream_id,
@@ -142,6 +228,10 @@ where
         files: pass.files,
         sessions: pass.sessions,
         protected: pass.protected,
+        lessons: pass.lessons,
+        offers: pass.offers,
+        targets: pass.targets,
+        routing: pass.routing,
     };
     let built = match dream_prompt::build(&input, &pass.caps) {
         Ok(b) => b,
@@ -155,6 +245,14 @@ where
             return Ok(End::Failed(why));
         }
     };
+    // Before anything is sent: a pass whose two models are from one maker, or whose maker is not known, is held.
+    if let Some(c) = &checker {
+        if let Err(why) = dream_check::different_providers(&c.proposer_family, &c.checker_family) {
+            let why = format!("no second provider: {why}");
+            finish(store, pass.dream_id, state::HELD, &why, now_ms)?;
+            return Ok(End::Held(why));
+        }
+    }
     let answer = match call(built.prompt.clone()).await {
         Ok(a) => a,
         Err(e) => {
@@ -174,33 +272,302 @@ where
 
     let omitted: Vec<String> =
         pass.files.iter().filter(|f| !built.included.iter().any(|i| i.name == f.name)).map(|f| f.name.clone()).collect();
-    let ctx = Context {
-        files: &built.included,
-        omitted: &omitted,
-        sources: &built.sources,
-        protected: pass.protected,
-        max_file_bytes: pass.max_file_bytes,
-        max_ops: pass.caps.max_ops,
-    };
-    let checked = dream_proposal::validate(&answer.text, pass.dream_id, &ctx);
-    let mut caps_hit = built.caps_hit.clone();
-    if let Ok(o) = &checked {
-        caps_hit.extend(o.dropped.iter().map(|d| format!("operation {} dropped: {}", d.index, d.why)));
+    let judged = judge(pass, &built, &omitted, &answer.text);
+    record_result(store, pass.dream_id, &built, &judged.caps_hit, &answer)?;
+    if judged.checked.is_ok() {
+        record_settled(store, pass.dream_id, &judged.settled, now_ms)?;
+        record_gives(store, pass, &judged.planned, now_ms)?;
+        record_pointers(store, pass.dream_id, &judged.pointed)?;
+        pollination_global::record(store, pass.dream_id, pass.source_agent, &judged.proposed, now_ms);
     }
-    record_result(store, pass.dream_id, &built, &caps_hit, &answer)?;
 
-    match checked {
+    match judged.checked {
         Err(why) => {
             let why = format!("the answer was refused: {why}");
             finish(store, pass.dream_id, state::FAILED, &why, now_ms)?;
             Ok(End::Failed(why))
         }
-        Ok(outcome) => {
-            store.dream_ops_insert(pass.dream_id, &outcome.ops).map_err(|e| e.to_string())?;
-            finish(store, pass.dream_id, state::READY, "", now_ms)?;
-            Ok(End::Ready { ops: outcome.ops.len(), dropped: outcome.dropped.len() })
+        Ok(outcome) => match checker {
+            None => {
+                store.dream_ops_insert(pass.dream_id, &outcome.ops).map_err(|e| e.to_string())?;
+                finish(store, pass.dream_id, state::READY, "", now_ms)?;
+                Ok(End::Ready { ops: outcome.ops.len(), dropped: outcome.dropped.len() })
+            }
+            Some(c) => {
+                // The proposer's call used the pass's whole budget: the check is not made, and nothing is applied.
+                if super::dream_budget::pass_cap_reached(answer.cost_usd, pass.caps.max_pass_micro_usd) {
+                    let why = super::dream_schedule::hold::PASS_BUDGET.to_string();
+                    finish(store, pass.dream_id, state::HELD, &why, now_ms)?;
+                    return Ok(End::Held(why));
+                }
+                check_and_record(store, pass, &built, &omitted, outcome, c, now_ms).await
+            }
+        },
+    }
+}
+
+/// What an answer came to once it was held to the rules.
+struct Judged {
+    /// The checked proposal, or why the whole answer was refused.
+    checked: Result<dream_proposal::Outcome, String>,
+    /// What was decided about the offers the pass carried.
+    settled: Vec<Settled>,
+    /// The offers this pass will make: notes it gave to agents on their shortlists.
+    planned: Vec<Planned>,
+    /// Each handed-over offer and the operation of this pass that replaces its fact with a pointer.
+    pointed: Vec<(String, String)>,
+    /// The entries a lessons pass proposes for Global Memory: a person reads each one in a Global dream of its own.
+    proposed: Vec<Proposed>,
+    /// What the entry says: what the input cap left out, what a rule dropped, the offers not decided, what the model also said.
+    caps_hit: Vec<String>,
+}
+
+/// Hold the model's answer to the rules. What the model said about the offers it was shown is held to them too: srv builds the
+/// notes for a keep or a merge and they go through the same checks as the model's own operations; a decline changes no note.
+fn judge(pass: &Pass<'_>, built: &Built, omitted: &[String], answer_text: &str) -> Judged {
+    let ctx = Context {
+        files: &built.included,
+        omitted,
+        sources: &built.sources,
+        protected: pass.protected,
+        max_file_bytes: pass.max_file_bytes,
+        max_ops: pass.caps.max_ops,
+        lessons: pass.lessons,
+        global: pass.memory_kind == crate::backend::storage::dreams::memory_kind::GLOBAL,
+    };
+    let carried: Vec<Offered<'_>> = pass.offers.iter().filter(|o| built.offers.iter().any(|id| id == o.id)).copied().collect();
+    let mut settled: Vec<Settled> = Vec::new();
+    let mut undecided: Vec<String> = Vec::new();
+    let mut checked = dream_proposal::validate(answer_text, pass.dream_id, &ctx)
+        .map(|mut outcome| {
+            if !carried.is_empty() {
+                let first = outcome.ops.len() + outcome.dropped.len();
+                let s = pollination_receive::settle(&outcome.decisions, &carried, pass.today, pass.dream_id, first, &touched_by(&outcome.ops), &ctx);
+                outcome.ops.extend(s.ops);
+                settled = s.settled;
+                undecided = s.dropped.into_iter().map(|(id, why)| format!("offer {id} not decided: {why}")).collect();
+            }
+            outcome
+        })
+        .and_then(|outcome| dream_invariants::apply_rules(outcome, &built.included, omitted))
+        .map(|outcome| pollination_hold::apply(outcome, pass.held));
+    let mut caps_hit = built.caps_hit.clone();
+    if let Ok(o) = &checked {
+        // A keep or a merge whose operation a rule then dropped is not decided: the offer stays open.
+        settled.retain(|s| match &s.op_id {
+            None => true,
+            Some(id) => o.ops.iter().any(|x| x.id == *id),
+        });
+        caps_hit.extend(o.dropped.iter().map(|d| format!("operation {} dropped: {}", d.index, d.why)));
+        caps_hit.extend(undecided);
+        if !o.note.trim().is_empty() {
+            caps_hit.push(format!("the model also said: {}", o.note.chars().take(300).collect::<String>()));
         }
     }
+    let mut planned = Vec::new();
+    if let Ok(o) = &checked {
+        let (plan, dropped) = pollination_give::plan(&o.gives, &built.included, &built.targets);
+        planned = plan;
+        caps_hit.extend(dropped.into_iter().map(|(file, why)| format!("give of {file} dropped: {why}")));
+    }
+    let mut pointed = Vec::new();
+    if let Ok(o) = &mut checked {
+        let p = pollination_pointer::plan(pass.pointers, pass.dream_id, o.ops.len() + o.dropped.len(), &touched_by(&o.ops), &ctx);
+        o.ops.extend(p.ops);
+        pointed = p.linked;
+        caps_hit.extend(p.dropped.into_iter().map(|(id, why)| format!("pointer for offer {id} not written: {why}")));
+    }
+    let mut proposed = Vec::new();
+    if let (Ok(o), true) = (&checked, pass.lessons && pass.routing) {
+        let (kept, dropped) = pollination_global::plan(&o.globals, &built.sources, pass.global_titles);
+        proposed = kept;
+        caps_hit.extend(dropped.into_iter().map(|(title, why)| format!("the proposal {title:?} for Global Memory was dropped: {why}")));
+    }
+    Judged { checked, settled, planned, pointed, proposed, caps_hit }
+}
+
+/// The files operations name: the ones they write and the ones a merge takes from.
+fn touched_by(ops: &[DreamOp]) -> Vec<String> {
+    let mut used: Vec<String> = Vec::new();
+    for o in ops {
+        used.push(o.filename.clone());
+        used.extend(serde_json::from_str::<Vec<String>>(&o.merged_from).unwrap_or_default());
+    }
+    used
+}
+
+/// Tie each pointer a pass wrote to its offer, so a receiver's undo can undo it too and the pass does not write it again.
+fn record_pointers(store: &Store, dream_id: &str, pointed: &[(String, String)]) -> Result<(), String> {
+    for (offer_id, op_id) in pointed {
+        store.offer_set_pointer(offer_id, dream_id, op_id).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Record what a pass decided about its offers: a decline is the offer's end (the source's next pass is told why); a keep or a
+/// merge is tied to the operation that carries it out, and the offer moves when that operation is applied.
+fn record_settled(store: &Store, dream_id: &str, settled: &[Settled], now_ms: i64) -> Result<(), String> {
+    for s in settled {
+        match (s.verb, &s.op_id) {
+            (Verb::Decline, _) => {
+                let outcome = OfferOutcome { reason: &s.reason, receiver_dream_id: dream_id, ..Default::default() };
+                store.offer_move(&s.offer_id, offer_state::DECLINED, &outcome, now_ms).map_err(|e| e.to_string())?;
+            }
+            (_, Some(op_id)) => {
+                store.offer_link(&s.offer_id, dream_id, op_id).map_err(|e| e.to_string())?;
+            }
+            (_, None) => {}
+        }
+    }
+    Ok(())
+}
+
+/// Place the offers a pass will make. The store holds the caps and the no-echo rule: an offer it refuses is noted on the pass and
+/// the others still go.
+/// Places the notes this pass gives to other agents. Per the pollination spec (§4, P1d) the offer is made when the pass is
+/// recorded, before the second-provider check or a person's review of the pass's own operations: it changes nothing in the
+/// source's memory, and the receiver's own pass holds it to the same checks; the second check here is over the operations.
+fn record_gives(store: &Store, pass: &Pass<'_>, planned: &[Planned], now_ms: i64) -> Result<(), String> {
+    for p in planned {
+        let n = NewOffer {
+            source_agent: pass.source_agent,
+            receiver_agent: &p.to,
+            source_note: &p.file,
+            source_version: &p.version,
+            text: &p.text,
+            kind: if p.kind == Kind::Pointer { offer_kind::POINTER } else { offer_kind::FACT },
+            intent: p.intent,
+            reason: &p.reason,
+            source_dream_id: pass.dream_id,
+            source_op_id: "",
+            now_ms,
+        };
+        if let Placed::Refused(why) = store.offer_place(&n).map_err(|e| e.to_string())? {
+            let _ = store.dream_note(pass.dream_id, &format!("{} was not offered to {}: {why}", p.file, p.to));
+        }
+    }
+    Ok(())
+}
+
+fn problems_json(v: &Verdict) -> String {
+    let rows: Vec<_> = v
+        .problems
+        .iter()
+        .map(|p| serde_json::json!({ "kind": p.kind, "quote": p.quote, "checked": p.checked, "note": p.note }))
+        .collect();
+    serde_json::Value::Array(rows).to_string()
+}
+
+fn move_from_checking(store: &Store, id: &str, to: &str, detail: &str, now_ms: i64) -> Result<(), String> {
+    let by = if matches!(to, state::READY) { "" } else { "auto" };
+    if store.dream_move(id, state::CHECKING, to, detail, by, now_ms).map_err(|e| e.to_string())? {
+        Ok(())
+    } else {
+        Err(format!("dream {id} was not checking when it ended"))
+    }
+}
+
+/// The proposal is valid: record its operations, have them checked and record what each check said. The dream is `running`
+/// when this starts and never `running` when it returns.
+async fn check_and_record<G, GFut>(
+    store: &Store,
+    pass: &Pass<'_>,
+    built: &Built,
+    omitted: &[String],
+    outcome: dream_proposal::Outcome,
+    checker: Checker<G>,
+    now_ms: i64,
+) -> Result<End, String>
+where
+    G: FnOnce(String) -> GFut,
+    GFut: Future<Output = Result<ModelAnswer, CallFailed>>,
+{
+    let id = pass.dream_id;
+    let dropped = outcome.dropped.len();
+    let all = outcome.ops;
+    // Read once, before the checker's call takes `checker.call`: the proposer has answered, so the flag is final.
+    let autonomous = checker.autonomous();
+    store.dream_ops_insert(id, &all).map_err(|e| e.to_string())?;
+    if !store.dream_move(id, state::RUNNING, state::CHECKING, "", "", now_ms).map_err(|e| e.to_string())? {
+        return Err(format!("dream {id} was not running when its proposal was recorded"));
+    }
+    if all.is_empty() {
+        if autonomous {
+            move_from_checking(store, id, state::APPLIED, "", now_ms)?;
+            return Ok(End::Nothing { dropped });
+        }
+        move_from_checking(store, id, state::READY, "", now_ms)?;
+        return Ok(End::Ready { ops: 0, dropped });
+    }
+
+    let (clean, flagged) = dream_check::split_flagged(all.clone());
+    // A flagged operation is one only a person applies. A pass that applies on its own refuses it; a pass for review leaves
+    // it for that person, who is who applies it.
+    let mut checks: Vec<OpCheck> = flagged
+        .iter()
+        .map(|r| if autonomous { OpCheck::refused(&r.op_id, verdict::BY_FLAG, &r.why, "[]", "") } else { OpCheck::unchecked(&r.op_id, &r.why) })
+        .collect();
+    let mut approved = 0;
+    // `Some(why)`: the checker could not be read, so none of the clean operations was checked.
+    let mut unreadable: Option<String> = None;
+    if !clean.is_empty() {
+        let prompt = dream_check::build(id, &clean, &built.included, omitted);
+        match (checker.call)(prompt.text.clone()).await {
+            Err(e) => {
+                if let Some(spent) = &e.spent {
+                    add_usage(store, id, spent)?;
+                }
+                unreadable = Some(format!("check failed: {}", e.reason));
+            }
+            Ok(answer) => {
+                add_usage(store, id, &answer)?;
+                let decided = dream_check::parse(&answer.text, &prompt.expected).and_then(|verdicts| {
+                    dream_check::decide(&built.included, omitted, clean.clone(), &verdicts).map(|d| (verdicts, d))
+                });
+                match decided {
+                    Err(why) => unreadable = Some(format!("check failed: {why}")),
+                    Ok((verdicts, (kept, refused))) => {
+                        let problems_of = |op_id: &str| verdicts.iter().find(|v| v.op_id == op_id).map(problems_json).unwrap_or_else(|| "[]".into());
+                        for o in &clean {
+                            if let Some(r) = refused.iter().find(|r| r.op_id == o.id) {
+                                let by = if verdicts.iter().any(|v| v.op_id == o.id && !v.approved) { verdict::BY_CHECKER } else { verdict::BY_RULE };
+                                checks.push(OpCheck::refused(&o.id, by, &r.why, &problems_of(&o.id), &checker.model));
+                            } else if kept.iter().any(|k| k.id == o.id) {
+                                approved += 1;
+                                checks.push(OpCheck::approved(&o.id, &problems_of(&o.id), &checker.model));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(why) = &unreadable {
+        for o in &clean {
+            checks.push(if autonomous { OpCheck::refused(&o.id, verdict::BY_CHECKER, why, "[]", &checker.model) } else { OpCheck::unchecked(&o.id, why) });
+        }
+    }
+    // The record keeps the operations in the order they were proposed.
+    checks.sort_by_key(|c| all.iter().position(|o| o.id == c.op_id).unwrap_or(usize::MAX));
+    store.dream_checks_insert(id, &checks).map_err(|e| e.to_string())?;
+
+    let refused = all.len() - approved;
+    if !autonomous {
+        move_from_checking(store, id, state::READY, "", now_ms)?;
+        return Ok(End::Ready { ops: all.len(), dropped });
+    }
+    if approved == 0 {
+        let why = unreadable.unwrap_or_else(|| "no operation passed the checks".to_string());
+        move_from_checking(store, id, state::REFUSED, &why, now_ms)?;
+        return Ok(End::Refused(why));
+    }
+    Ok(End::Checked { approved, refused, dropped })
+}
+
+/// Add what a second call used to the dream's totals.
+fn add_usage(store: &Store, id: &str, used: &ModelAnswer) -> Result<(), String> {
+    store.dream_add_usage(id, used.input_tokens as i64, used.output_tokens as i64, used.cost_usd).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[cfg(test)]

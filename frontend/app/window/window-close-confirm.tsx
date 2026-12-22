@@ -7,6 +7,7 @@
 import { createSignal, type JSX } from "solid-js";
 import { ConfirmModal } from "@/app/element/confirm-modal";
 import type { ModalCloseProps } from "@/app/store/modalmodel";
+import { t } from "@/app/i18n/i18n";
 
 interface ConfirmText {
     title: string;
@@ -29,7 +30,7 @@ export function WindowCloseConfirm(
             open={true}
             title={props.title}
             description={props.description}
-            confirmLabel={props.confirmLabel ?? "Close window"}
+            confirmLabel={props.confirmLabel ?? t("windowClose.closeWindow")}
             onConfirm={() => {
                 props.close();
                 props.onConfirm(dontAskAgain());
@@ -45,7 +46,7 @@ export function WindowCloseConfirm(
                     checked={dontAskAgain()}
                     onChange={(e) => setDontAskAgain(e.currentTarget.checked)}
                 />
-                Don't ask again
+                {t("windowClose.dontAskAgain")}
             </label>
         </ConfirmModal>
     );
@@ -60,7 +61,7 @@ export function RemoveWindowConfirm(
             open={true}
             title={props.title}
             description={props.description}
-            confirmLabel="Remove window"
+            confirmLabel={t("windowClose.removeWindow")}
             destructive
             onConfirm={async () => {
                 props.close();

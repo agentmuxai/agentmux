@@ -1,5 +1,1513 @@
 # AgentMux Version History
 
+## 0.60.91 — 2026-12-21
+
+- New Agent cards: the install ribbon fits the card at narrow widths instead of running past its edge
+- Factory pane: New factory template picker and factory history ledger
+- The first-run offer asks once to set up a factory, and the same types stay reachable afterwards.
+- Agents can read a factory's line, its bottlenecks and the boards that are factories with the Factory tool
+- Drones own their When to run triggers; jobs become runs and one-step drones
+- Drones own their triggers in Schedule and Drone; Runs read model
+- Agents can seat an agent in a factory's seat with the Factory tool, and retire and undo put the seats back
+- Agents start clears a stale signed_out or limited state for the agent's lead or the super seat, and a signed-in login file older than the failure now clears a signed-out pane
+- ci(release): the pre-publish upgrade rehearsal also covers the macOS Headless package (docs/specs/SPEC_PRE_PUBLISH_UPGRADE_REHEARSAL_2026_12_19.md, slice 3)
+- Undoing a Factory change puts back only what that change touched, not stage edits made after it
+- Drones: an app_query of agents_selected lists the agents a selector picks, resolved when the run starts
+- No agent registers under a name that reads as the person or as AgentMux's own senders (operator, user, person, cron, drone, system and the rest of the reserved list), whichever path brought it to the registry
+- Dreams: a walked pass is checked by the first checker of another maker than the proposer that answered, and every attempt is recorded
+- Browser pane: in a narrow pane the control buttons sit below the address bar
+- An agent can now have further leads besides its primary lead: set them with `Agents set_seat` (`also_leads`, up to 4) and read them in `Agents list`. Only the primary lead (and the others who may change a seat) can write the list. Spec: docs/specs/SPEC_AGENTS_WITH_MORE_THAN_ONE_LEAD_2026_12_20.md
+- Every power of a seat's lead now goes through one rule: only the primary lead changes the seat, retires, exports, mutes or reads the history of an agent, while a further lead assigns and unblocks its work and keeps it from an idle retire
+- The History Blocked notice keeps its whole word at a narrow zoom
+- fix(memory): History undo is scoped to its agent and stays undone
+- A LAN peer's relay-queued answer no longer settles a Jekt v2 message as delivered; the message keeps being sent again until a receipt or a real delivered answer comes.
+- test(srv): a keepalive frame on one WebSocket renews only the session of that connection
+- Drone canvas at a high pane zoom: the canvas keeps its minimum height and the controls strip grows no further than 1.5 times, so a narrow or zoomed pane scrolls the editor instead of squeezing the canvas out
+- Signing in to a Muse, Codex, Grok or Antigravity account links the agents of that provider that have no account to it, so the sign-in reaches them
+- A Jekt message the cloud relay delivered or held is remembered as delivered for a day, so a copy a sender's own hold or outbox sends over the network later is not delivered again.
+- Dreams: a per-model trust table gates autonomy by the answering proposer and the checker's lab status, and counts earlier failed attempts
+- Connect an assistant: each assistant's steps now name the real menus and say which plan or admin role is needed, and what to do when only a directory shows
+- A Jekt message that asks for a sensitive action is refused, not held for later, on the machine that would hold it too, so the person's words are never dropped from a held copy.
+- Drone pane redirects and links: Drones is the default section, Runs is the second, old jobs/job links and saved panes resolve to Runs/Drones
+- Drone Auto layout: a reopened graph with the same shape gets its own layout and fit
+- Jekt: the rule for who may confirm a message waiting on the person, and the table that records it (not wired yet)
+- Drone canvas tiles keep their fixed 144x76 footprint with long labels, summaries and live status
+- feat(drone): When to run editor — the drone's triggers as editable tiles in the builder, persisted with the drone
+- An agent's further leads show: a long-dash line on the Atlas with a key entry, an Also reports to field in the Seat panel, and the leads in the seat tag's hover
+- Jekt: a message that waits on the person goes to the receiving agent's lead first, who can verify, confirm, dismiss or raise it
+- AgentMux Away, this computer's side: an off-by-default Allow AgentMux Away setting and the person-only commands to pair a browser, list paired browsers and disconnect one
+- docs(factory): the Upgrades factory plan (CEF upgrades as its first line) is saved with its spec and checked against the Factory's plan rules (docs/specs/SPEC_FACTORY_UPGRADES_CEF_LINE_2026_12_20.md, docs/cef-build/upgrades-factory-plan.json)
+- Atlas: route an upward also-lead line around the cards so two-way lead relationships both show
+- Factory staff: undo keeps later seat edits, every seat a factory set is tracked per agent and field, and the seat is built under the seat lock
+- A lead's confirm of an unproven message now needs a record that ties the message to its sender: a drone run this AgentMux started that sent the id, or the install the sender's LAN name is pinned to
+- Drone pane: Runs section replaces the Jobs manager — next-run strip, unified run history with filters and paging, run detail opening its drone, Cloud reporters, Pause all and Run now; the old Jobs view and job editor are removed
+- Kanban: a sort button on each section header (docs/specs/SPEC_KANBAN_SECTION_SORT_2026_12_20.md)
+- Drone canvas: frame the layout again when a narrower pane pushes tiles past an edge with the same column count
+- Host panel: Allow AgentMux Away switch (off by default), Pair a browser with its one-time code, and the paired browsers with Disconnect
+- Fix the seat-lead guard test that main fails: three readers go through the lead helpers
+- Kanban: fit Review header statistics at 160px column width
+- Make the Schedule run-now overlap test wait for the first run to finish before reopening its row
+- Drone Runs: keep the newest page on deep-link resolve and contiguous history across refreshes
+- A LAN peer's lookup of an agent that is defined here but stopped now carries its public key, so a copy it left in its outbox is verified
+- Drone pane Runs: history drops runs that no longer match the result filter; a refused Run now shows why
+- Drone canvas Auto mode reflows live on resize: hysteresis at column thresholds, a glide animation, and the selected node stays anchored (reduced motion snaps)
+- A persistent agent whose registration was skipped because the reactive handler was busy is registered again a moment later, so it stays in the machine's agent list and LAN announcement
+- Restart to update from the tray starts a staged release from cached status without waiting on GitHub
+- AgentMux Away: a paired browser's live views are let in only with Allow AgentMux Away on, a grant this computer checked itself, and a pairing it made and the person has not disconnected; they are asked again on every frame, end when the grant runs out, and end at once on Disconnect (which holds after a restart) or when the setting is turned off
+- Factory offer: cap the card at 60% of the pane and keep the type list scrollable
+- Drone Runs: a deep-linked run outside the loaded page keeps its detail open across refreshes
+- Drone canvas: anchored glide recaptures its start point on a superseding re-flow and yields to a manual pan/zoom
+- Landing demo: DEMO DATA banner, CSP, /demo/ base and trimmed demo bundle
+- Drone Runs history table fits at 200% natural width: earlier stacking, lower floors, ellipsized headers
+- Landing demo: acme-web role-name story and privacy scan
+- Drone canvas anchor tracking yields only to a person's pan/zoom gesture, not to a programmatic refit landing mid-glide
+- An agy agent whose Neon pool stays busy through three tries moves to Carbon for the rest of the session
+- Connect an assistant: the Claude steps walk through each field of Claude's Add custom connector dialog (name, sign-in method, OAuth client, no extra header)
+- A sensitive message that waits for the agent's leader is shown in the pane as waiting for the leader; the person's card comes only after a Raise
+- Drone Runs stacked rows go single-column at the narrowest panes so Cost is never truncated
+- Connect an assistant: the Dreams tool on the person's side (next and submit on a memory-pass task), held back until the cloud side offers the right
+- Drone canvas shows the whole chain in short canvases by raising columns, with an edge fade where the graph continues
+- AgentMux Away: a browser's session on this computer: it proves it holds its device key before it is shown the agent's conversation, only that feed is served, and it shows in the being-viewed strip with Stop viewing
+- Connect an assistant: a Dreams proposal names the round it answers, so a late one is refused as stale
+- The stop line under a sensitive message says that a leader's decision counts only through an AgentMux note
+- AgentMux Away: a browser's session is sealed end to end, the agent is named only inside the first sealed frame, and the proof covers both ephemeral keys
+- Drone canvas edges draw through the layout engine's bend points (row-turn edges run in the gutter between rows) and loop edges as channel arcs below their tiles
+- Dreams: a person's revert of a pass or one of its operations demotes the proposer model that made it
+- Dreams: an outside assistant the person connected can take a memory pass as a task on its board (Claude, one agent's own notes only)
+- Landing demo: keep the tour report node hidden and only on tour/report loads
+- Factory graph adopts the shared wrapping layout: stages and gates are tiles that wrap into rows in a wide pane and stack in one column when narrow, with flow edges drawn between them
+- A message passed to the person that they dismissed stays dismissed after a reload, and a window that opens late learns which messages wait for a leader
+- Factory staff: seating another agent is no longer refused as acting for it
+- Drone Task block: file the task on a named board
+- A signed copy of a message that a sender sends again after its signature window, because it never heard how the first ended, is recognised as the message delivered before and is not delivered again, so a resend no longer comes back as an unverified message
+- A LAN peer's lookup of an agent that is defined here but not running also carries the agent's UID and UID key, so a copy it left in its outbox still verifies for a peer that pinned its UID
+- Drone Task node inspector gains a Board field (#50983)
+- A message to an agy agent whose Vertex billing guardrails are not confirmed is refused to the sender at once, even while the agent starts
+- The card for a message passed to the person says when two different messages came under its id and where the leader stood on the first, and a dismissal of the first no longer hides the second
+- A message that needs the person and whose agent has a lead is counted among the messages the lead has before it is visible in the pane, so no card or notification comes in the gap before srv records it
+- A receipt this machine makes for the sender of a delivered message is sent on to that sender's machine, where it was being taken and dropped here as a receipt with no proven sender
+- AgentMux Away: this computer signs its challenge with its own key, and its pairing offer carries the key for the browser to check
+- Drone canvas loop-edge risers stay distinct through lane 4 (#50972)
+- Browser close: an Incognito tab's sign-in is covered by another open tab of the same jar, and the close warning says a persistent profile keeps its cookies
+- Fix the Claude agent pane dropping a reply's text and thinking when its lines come from the transcript instead of the live fragment feed
+- A message no longer starts an agent that was stopped on purpose: it stays held, its lead is told once, and an urgent message from its lead starts it
+- An agent definition's idle_timeout_minutes now decides when an idle agent with no pane is stopped (-1 never, a number its own minutes, 0 the host's setting), and Agents update over host takes it
+- Repeat an agent pane's event subscriptions when the window's proof lands after the wait gave up, so a pane restored by a restart gets its output pushed again
+- The exit log names agents that were running while recorded as stopped (woken, not wanted), so a restart that does not bring them back is explained
+- Drone canvas: one shared loop-channel bottom for render and Fit (#50978)
+- Keep an agent pane's Working indicator on while the backend reports the turn active, however long the model thinks without sending anything
+- Log a rate-limited warning when srv refuses an event subscription from a connection the host has not proven, so a pane whose output stops being pushed can be traced
+- A stopped agent's history is no longer rebuilt and swapped every 11 minutes, which held the transcript store for about 20 seconds each time
+- Pi no longer offers a Claude subscription or GitHub Copilot sign-in; sign-in links are read only from the harness's own vendor host
+- AgentMux no longer reads a Claude subscription token to ask Anthropic for the model list; the Claude dropdown uses the bundled catalog
+- AgentMux no longer asks Anthropic who owns a container's Claude login with the subscription token
+- A window whose operator proof failed on a busy start tries it again after a wait, so its subscriptions are repeated once it lands
+- Factory pane: narrow flag engages even when the pane renders after mount (#50982)
+- The agent picker draws the agents and rows it last showed at once and refreshes them behind, so opening it no longer waits on srv
+- Dreams: the loop no longer waits for an assistant to take a memory pass: the pass waits on a task of its own for up to six hours
+- Assistants: the first card on a connected assistant's board is filed as AgentMux, not Move in
+- Assistants: an assistant with no leader is told where the person sets one
+- Connectors, Assistants: choose which leader agent receives an assistant's messages (the person or an agent)
+- Claude Opus 5.6 and Sonnet 5.6 join the model lists (Sonnet 5.6 is the new Bedrock default); dompurify 3.5.2
+- Agent CLI pins move to Claude Code 2.1.354 (the first with Opus 5.6 and Sonnet 5.6), Gemini CLI 0.74.1 and Copilot CLI 1.0.129
+- Atlas: the Share button becomes Refit, the map is laid out to best fit the pane by the shared wrapping engine, and sharing the map with People leaves the pane
+
+## 0.60.90 — 2026-12-20
+
+- ci(release): rehearse the real upgrade from the previous release to the signed candidate before a release is published (Linux Headless first; docs/specs/SPEC_PRE_PUBLISH_UPGRADE_REHEARSAL_2026_12_19.md)
+- Factory gates are data: an agent marks a gate passed or failed (a person's gate only with their own quoted words), a new pull request head undoes a mark, and the Factory pane counts a marked gate
+- Factory setup, first part: a board can have a factory record and a ledger of changes, six built-in templates (software, research and reports, docs and content, support and triage, personal knowledge, blank) and a legacy porting preview, and factory.templates, factory.template, factory.create, factory.change, factory.retire, factory.undo, factory.ledger and factory.export make, change, retire, undo and export a factory from a template or an inline plan, refused with reasons when it breaks a rule.
+- Factory operate moves a task when its gates have passed, and a held stage is skipped by a claim.
+- The status bar's backend uptime is the live clock again on every tick (m:ss, h:mm:ss, d:hh:mm:ss), as before the short form
+- test(jekt): Kani proofs and property tests for the trust, tier and stop decision (opt-in CI job)
+- Dreams selection: a harness with no hard tool switch needs a fresh passing runner test before any pass, review mode included
+- Debug observe's state group adds tasks per board, as counts only
+- Headless tray: update line and Restart to update
+- Pollination: a source's pointer note is refreshed when the receiver that holds the handed-over note is renamed
+- A drone's tasks query says who each task is for, its board, the head of its last note and what srv knows of its pull request (merged, released), so a backlog sweep can find a task whose agent quit or whose PR merged
+- Agents and the Factory pane can read a board's line and its bottlenecks: factory.line and factory.bottlenecks, built from the same counts as the Kanban stage counts
+- A test now guards that the status bar's backend uptime clock shows on the browser host (headless and AgentMux Web)
+- ci(release): the pre-publish upgrade rehearsal also covers the Windows Headless package (docs/specs/SPEC_PRE_PUBLISH_UPGRADE_REHEARSAL_2026_12_19.md, slice 2)
+- The Debug attach chip learns of a new or ended attach from a typed event instead of reading every 4 seconds
+- Debug profile: stops and ends the attach when the page's long-frame time rises over its baseline while it runs
+- fix(jekt): ESCALATE now agrees with TRUST: a host signature counts only on the host and channel tiers
+- Docs: Headless tray in the server kinds table
+- A message an agent sends to another agent on the same computer now carries the person's quoted words and the chain it acts on, so the receiver sees QUOTE= and CHAIN= and a sensitive action with a fresh quote is accepted
+- Agents can set up and run a factory through the Factory tool: templates, create, change, retire, undo, ledger and export, recorded as the agent
+- Windows logon task starts Headless with --home
+- Debug observe: the page group lists its big collections (transcript nodes, block caches) by item count
+- Debug profile: not started while the machine is busy, and ended early when it stays busy for 10 s
+- Drone canvas Auto layout: graphs lay out wrapped to the pane from derived positions, with a Manual mode and Tidy up to bake them
+- test(dreams): Kani proofs for the runner privacy floor in dream_select
+- Dreams: a pass walks the proposers of its group, records each one it could not use with the reason, and tries up to three
+- fix(drone): a drone run's message arrives proven (host-verified, naming its drone), at most coord, with no confirm card
+- Debug profile: the fuller call tree (names only) is written to a file in the attach's folder and its path is returned
+- A message that names no sender, or comes from the scheduler, can no longer ask for a person's quote or a sensitive action: it is refused instead of sent as plain words
+- A network message delivered here is remembered for 25 hours, so a copy a sender's own hold or outbox sends again later is dropped and answered as delivered
+- A page left open across a headless upgrade comes back by itself and never stays on Restarting
+- A signed-in headless browser's open WebSocket keeps its session alive across the 12 h idle limit
+- A drone's Message block holds the delivery off the scheduler's stack, so a growing delivery no longer overflows the drone scheduler tests on Windows
+- New Agent panel: the intro is short paragraphs and lists, with the important words in bold
+- Agents set_seat: only the agent itself, its lead, a leader or the super agent may change a seat, and the super seat moves only from its holder
+- Browser close warns when the pane holds the only signed-in session its profile has for a site, and closes it anyway with force: true
+- Agents list and status across machines now say when a machine answered without its facts (partial), per host and on the page
+- Browser pane: the HTTP sign-in card stays inside the pane, and a long address wraps
+- fix(update): a Windows upgrade that fails never waits on a person: the hand-off script shows no message box, starts the version you had, and leaves a record that the update chip and version panel show as a notice with Try again and Dismiss. An upgrade from an older version still runs its own script, so the first upgrade from this version is the first that shows no message box.
+- AgentMux Web: the sign-in window a provider login opens is a waiting page told its URL over a channel, so it no longer stays blank where the browser gives the page no window handle
+- The jump to the last message sits in the composer strip, left of the View eye
+- docs(release skill): read the pre-publish upgrade rehearsal job and its skip variable
+- ci(release): the upgrade rehearsal's case waits fit inside its job's time limit (docs/specs/SPEC_PRE_PUBLISH_UPGRADE_REHEARSAL_2026_12_19.md)
+- One agent selector for every surface that picks agents: Agents list and dream groups share its text, runtime and account matching, and it can now name an agent's state, account and agent group
+- A proven drone message's marker names who made the drone and who saved its newest version
+- Drone canvas Auto: the layout controls sit in a strip above the canvas instead of over the first tile, a one-column drawing fits a narrow pane whole, and the view is framed again when a new layout lands past an edge
+- A Jekt v2 message to a LAN peer that answers it delivered is settled as delivered (probably) and not sent again; a dropped receipt is logged with its reason
+- Factory operate reads the board's factory graph
+- Agents set_seat over LAN: a remote caller's listed role counts only from the LAN entry of its own verified install
+
+## 0.60.89 — 2026-12-20
+
+- fix(drone): scroll the Drone editor so the trigger and canvas stay reachable, and wrap the kind label in a narrow pane
+- Narrow panes at 200% zoom: Dreams, History, Drone, Kanban strip and My Agents panel controls wrap instead of sticking out
+- Kanban column labels, section names, and Collapse all wrap in a narrow pane
+- My Agents: Login on a signed-out agent open in another window brings that window to the front first
+- Messages handed to the cloud relay now keep the window they were promised and their outcome across a restart: the send answer states the relay's actual window, a message still unconfirmed when its window ends is reported to its sender once and reads `gave up` when asked for by either of its ids, and sending the same message again no longer delivers it twice.
+- Agent pane: jump between the persons messages with Alt+Up/Down and a button beside New activity
+- A setup install keeps one program folder per version, so installing a new version no longer fails while another channel runs an older one
+- Shared tray crate: extract the desktop tray backends and macOS accessory pump for the Headless tray icon
+- My Agents: keep a newer panel's edits when a pending signed-out Login completes
+- README: the Factory pane in the pane table and overview; Jobs now points at the Drone pane's Jobs section
+- Drone: an icon for each trigger kind, and the trigger strip as a wrapping grid of square tiles
+- feat(debug): agents can attach read-only to the running instance and read its real timings, re-run counts, stalls and load, with a status-bar chip and Stop
+- Dreams: a long unbroken word in an operation wraps inside its card instead of running out of the pane
+- Escape typographic apostrophes in installer running-programs PowerShell paths
+- Add a synthetic Move in test kit fixture generator with ground truth and parser conformance tests
+- feat(dreams): choose which agents the automatic dreams cover with groups and a never list (dreams:groups, dreams:never)
+- Move in test kit: fresh-profile runner, panel actor, platform adapters and report writer
+- Move in test kit: persona agent, guide-mode actor, scripted beats and guide pane hooks
+- fix(debug): the attach's processes group finds the browser host when the launcher started it, and the macOS helper processes
+- Move in test kit: deterministic scorer, rubric judge, suite report and comparison
+- docs(debug): the MuxAPI Operator Config entry names the Debug tool and says performance is measured on the live instance
+- feat(debug): observe reads every window of the instance, not only the agent's own
+- Debug attach: observe reads per-command counters of the reply path (calls, reply bytes, handler time) while attached
+- Headless: a tray helper on Windows with the Headless badge, status line, Open in browser sign-in and Stop
+- Contain long unbroken drone node labels in their tile
+- Drone canvas: one fixed node tile drives layout and ports, and a selected node's fields open as an overlay beside the tile instead of widening it
+- feat(dreams): a harness adapter contract and runner test for Dreams, with the Claude CLI as the first adapter
+- Debug attach: a setting turns attaches off for every agent, or for the agents named, and ends the ones running
+- fix(factory): switch an open Factory pane to the board the open names
+- A sign-in that finishes after its watcher's last poll no longer leaves the account signed out: the in-app login waits 20 s for a credential written after its process exits, and a signed-out Codex, Grok, Muse or Antigravity agent whose sign-in file was written after its turn failed clears itself
+- A Codex agent set to run in a container is refused when it is opened or started, with where it runs, like Antigravity and Copilot: no signed-out card and no Working timer that never ends
+- feat(dreams): every runner attempt of a pass is kept on record (db_dream_runs): runner, credential kind, tokens, cost, outcome and the checker's verdict
+- Dreams: a model call on any route of the catalog can use a named Vault api-key entry, and a runner's record names the entry by its label
+- New Agent cards: the install ribbon fits the card at narrow widths instead of running past its edge
+- Debug attach: profile, a bounded CPU profile of the agent's own window, reduced to the functions that spent the most time
+- Debug observe: windows are read at the same time, and a cancelled DevTools call leaves nothing pending
+- Debug attach: observe reads the sizes of what srv holds (memory, handles, structures by count and bytes)
+- New Agent cards: on a card too narrow for the words, the install ribbon shows the download icon and keeps the words as its tooltip
+- Dreams: a route runner has a runner test on the same fixed prompt as a harness runner, and that prompt names a file that does not exist
+- Dreams: the rules that decide which runner may take a pass (privacy levels, DeepSeek, never-failover, trust, quota order, three attempts) are checked in code
+- Dreams: a proposer model earns autonomy by the checker's agreement and is demoted by a revert, an invariant refusal or a poor run
+- Dreams: a group's runners (harness or route, model, credential, caps), mode and order are read and checked whole from dreams:groups
+- Drone layout engine: a pure layoutGraph core (fixed tiles in, wrapped positions out, loop edges held back) running ELK (elkjs 0.12.2) in a lazy worker behind a flag
+- Dreams: Muse can dream as a harness runner (its tool-less one-shot mode was checked on the installed binary), and a harness adapter may take its prompt from a file in a scratch folder
+- A Muse Code agent starts on the folder of the login it is linked to, so a new login or an account switch reaches a running agent at its next message instead of needing a stop and start
+- Drone editor overlay: clamp into the visible canvas, dock full-width at the bottom in a narrow pane
+- New Agent cards: chips on a narrow card stay inside the card, and a card too narrow for the word hides them
+- A Windows in-app upgrade no longer reports a failure when the root launcher is fine: the hand-off script reads the launcher's version resource instead of capturing its --version output
+- A Browser pane or any floating pane on Windows turns see-through again while the drop guides show over a window
+- feat(pins): record why a key was not vouched for, and what the pinned install says about the name
+- A pane's generated title that was last judged over a day ago is no longer shown as what the agent is doing; the agent's own status line shows instead
+- Windows release build checks the launcher version resource and GUI subsystem
+- A long unbroken Kanban stage name breaks inside its chip and column
+- Factory joins the widget bar pinned by default, with a proper factory icon
+- The release skill's upgrade test gives a Windows desktop host 10 minutes and reads the hand-off result, never lets a Headless result stand in for it, and adds a macOS artifact check
+- Dreams: the Muse adapter is marked as having no hard tool switch, its doc says what was measured, and a proposed task with no readable kind counts as a tool call
+- Move in test kit: memory spend cap safety checks and suite wall-clock/retry reporting
+- New Agent cards: a narrow card's chip grows to its word, so the word stays inside the chip
+- Headless tray on macOS and Linux, with X11 XEmbed fallback
+- The MuxAPI brief entry says Debug profile exists, how to ask for it, and when it refuses
+- A Muse Code turn that fails on the plan's quota (a 429 saying the subscription quota is exhausted) is a usage limit with the reset time Muse gave, not a rate limit to retry
+- Windows desktop: an in-app upgrade from 0.60.88 shows an "AgentMux update failed" box once although the upgrade worked and the app is already running (check the version in App health instead); upgrades from 0.60.89 on no longer do
+
+## 0.60.88 — 2026-12-19
+
+- Omarchy: an agent running Omarchy's own Claude Code, Codex or Grok starts through the account command Omarchy keeps and uses the login the person already has, with no config folder of AgentMux's
+- Connectors, Assistants shows the connector's own address, mcp.<zone>, to give an assistant
+- Vault: a linked entry now switches to its own Vault and clears the list filter and Expiring-soon narrowing before its row is shown and marked
+- Assistants: each row counts reads and changes per tool
+- Add local agy Vertex spend estimates and reservations
+- The status bar backend panel shows how long srv has been up, including on a browser host
+- The version panel hides Upgrade when AgentMux Cloud updates this server
+- Keep Vault approval cards alive when a waiting call times out
+- Exempt backslash-escaped PowerShell environment references from terminal secret warnings.
+- Keep web workspace activity alive during silent turns and commands
+- The Assistants section says when the brief changed and why it was not served.
+- Enforce agy Vertex monthly spend estimates
+- Add local Vertex billing guardrails in Settings
+- Terminal secrets warning quote scan follows the outer shell's quoting rules
+- Close a deleted agent's panes and drop its registration at once
+- CI: time-box Windows jobs at about twice their normal run and retry checkouts and git fetches
+- Account chip: Sign in again waits out the turn instead of restarting the agent mid-turn
+- Muse workspace .mcp.json rewrite now holds the directory write lock across read and rewrite
+- Persist agy Vertex spend ledger
+- Swarm row and Atlas show a provider-busy hold as Provider busy until its reset
+- An adopted Muse or Grok account keeps a template launch's other bindings
+- Spawn-gate account adoption now tells open panels the links and accounts changed
+- Muse: a refused session start no longer drops a newer model given while it was in flight
+- Clicking a waiting agent in the status bar shows its open pane, and opens the agent when that pane is gone
+- Muse: a model-refusal notice no longer claims a default fallback when the retry asks for the chosen model
+- Keep instance deletion unconditional when the local row is absent
+- Hide sign-in buttons on a channel belonging to another gateway; a gateway record written after start is picked up by the status
+- Signing out on a channel belonging to another gateway clears that gateway's sign-in too
+- Jekt sequence numbers survive upgrading a store that predates the per-message table
+- CI: restore broad checkout and fetch retry scope
+- CI: retry artifact uploads once and keep diagnostic upload failures non-fatal
+- fix(connectors): pluralize one read/change in the Assistants tally, share its activity read with the Activity panel, and read it again when the section is shown again or Refresh is pressed
+- Fix late Vault approval attribution
+- Browser refs: replacing a reference drops its old recovery query when the new node has none
+- Launcher upgrade hand-off: start the usable app before the failure dialog
+- Browser re-find: match against the snapshot-prepared tree so clickable elements can be re-found
+- Show a quiet workspace banner while running work holds the idle stop.
+- Remove unused Path import from cli_uninstall tests
+- Drop the unused ControlClient recorder field
+- Remove dead judge test hook and stray blank lines
+- Restore comments on launcher IPC dispatch
+- Decode legacy CF_TEXT clipboard data with the system ANSI code page
+- Remove unused imports and stale comments from the knip cleanup
+- Remove stale comment and extra blank lines from type-export cleanup
+- Remove dead frontend declarations left by value-export cleanup
+- Remove dead bundleSummary translation keys
+- Do not claim a frame retry missed when the retry was skipped
+- Make the palette destination coverage guard test real open commands
+- fix(keysvc): verify caller metadata belongs to its mapped image
+- LAN discovery module declarations each on their own line
+- Status bar: slotDropAt drops its unread waiting parameter; stale bell comments fixed
+- check-shared-paths header names the resolvers the gate actually matches
+- CI merge-queue spec: the queue also takes cef from the entry diff
+- srv logs when Windows refuses a process mitigation policy at startup
+- Memory list tool accepts a float limit like it accepts a float since
+- Prompt cards: remove the dead input.countdown class entry
+- a late Always on a Vault request saves the standing grant
+- Global dream passes no longer promote an existing personal or removed entry when an add names it
+- fix(assistants): refresh the cloud pause note and show it only while paused
+- fix(assistants): sentence-case the brief reason and end it with a period
+- Backend status tip and compact uptime are translated, and the tip derives the live duration at hover
+- Fix Pollination proposals list dropping waiting proposals behind newer non-lesson Global dreams
+- fix(jekt): record refusals with no reason, take only live outbox entries as room, give back conversation numbers of unmade messages, and correct the ordering doc
+- fix(swarm): offer Check now only for quota holds, not provider-busy holds
+- Remove stale channel-isolation comments and the deleted adoption ratchet exception
+- Muse sandbox store: a quiet poll's failed read no longer erases a known setup_required
+- Make the assistant mail refused-send test able to fail
+- Global Memory list limit caps non-system entries so system rows do not spend it
+- fix(sign-in): launch hand-chosen agy routes as chosen, count only whole shown addresses as page accounts, and adopt a sole login on its launch when its template has no links
+- fix(statusbar): label and open parked and no-pane agents from the agents panel
+- Notification history: a row srv keeps refusing is dropped after bounded attempts; dismissed flash errors are marked read
+- chore(statusbar): remove dead summary text exports and placeholder item
+- Durable go-to-agent surfaces srv's refusal; panel act() catches failures; pane-target watch tracks only pane ids
+- fix(launcher): say whether the previous app version was started in the failure dialog
+- Terminal secrets: a dollar form at the second dollar of $$ is not a placeholder
+- Sync loop: note a restore whenever records were taken back and the hold released, not only on a synced round
+- Allow host-signed external service calls.
+- Remove dead caller facts code and correct the mitigation policy comment.
+- Make Vault notices compare activity across the full entry history, preserve host-specific dismissals, surface storage errors, and reset legacy host dismissals that cannot identify a host.
+- a payment pass covers a test Pay only on the same page
+- Agents move: count the archive reserve and memory files in the dry-run history note
+- Make the Windows job respawn test deterministic by starting its child suspended
+- Backend uptime tip: use a monotonic clock for sample age and freeze while offline
+- Vertex spend is counted against the project the launch environment names (quota project, then cloud project), so an override bills where Google bills it
+- Fix Vault review section scoping and availability.
+- Clean up copied channel-import secrets on rollback
+- Fix Vault review follow-ups
+- a timed-out Vault ask leaves the card until it is answered
+- In-session search indexes the scalar values tool result panels display
+- Pollination prompt omits the give note when no targets fit and documents when offers are placed
+- Memory list tool ignores a negative limit instead of asking for zero entries
+- CI: retry checkout in the CLI hook contract workflow and detect four-space job indentation
+- Supervisor: give back a judge admission when the call never runs
+- Check-shared-paths header lists the resolvers, scope field and host coordination check it enforces
+- Notifications attention click discards its delayed fallback after a newer selection
+- Supervisor: let a stuck turn be assessed again after a superseded look
+- Remove unused Memory section tooltip strings
+- Remove review-history narration from the cross-window drag Escape comment
+- Supervisor: recover a stuck turn cancelled before it answered
+- Assistants Activity re-reads stale shared activity and follows Refresh while open
+- A Vertex prompt that cannot be sent is queued for the next flush and reported as queued instead of sent, and a provider-busy refusal releases its spend reservation
+- Test migration of legacy Vault notice dismissals.
+- Attention clicks: a newer click wins over an older one's metadata load
+- The Vertex settings panel labels the connected account as the service account it authenticates as, not the billing owner
+- A late Always checks the Vault entry revision on every grant
+- Terminal secrets scan: comments state the dollar-pair rule without claiming one meaning for $$ across shells
+- Terminal secrets scan: the $$ skip accounts for dollar-run parity and escaping
+- Refuse personal MuxBus sign-in in Web workspaces
+- Apply staged Headless updates automatically after a delay
+- Write the Vertex monthly cap and confirmation reset in one settings update
+- Preserve Vault burst context at the notice window boundary.
+- docs(release skill): upgrade test after publish and a release-failed checklist
+- Memory list returns metadata only and accepts query/changed_since filters
+- Preview wheel skids start at preview edges without dead spots.
+- Tasks: a holder whose lease expired can complete, submit or re-claim its own task
+- Trust the rotated skills catalog signing key
+- A seat lead or the super seat can search a stopped agent's history
+- Signing out says it also ends the sign-in of any other window of the channel, including one still running on the gateway this channel's sign-in belongs to
+- Record each search of another agent's history in the Audit trail
+- A retired or deleted agent pauses its scheduled jobs with a reason, and leaders or retired agents jobs can be managed
+- Preview wheel skid re-arms on a new notched gesture after the gesture-end gap
+- style: drop an extra blank line in the titlebar context menu
+- LAN: when a lookup for an agent misses, the last-known address of the host that listed it is probed directly (at most once a minute per host), so a peer that stopped announcing is found again if it is still running; a peer is logged once when it goes stale.
+- Web workspaces: tests for the sign-in refusal, and one plain sentence where GitHub needs an AgentMux Cloud sign-in
+- Drone transform: avoid copying the whole item for each path lookup
+- Drone Notify block: output says the notification was requested, not that it was shown
+- Factory flow step 1: a counted stage strip on the Kanban, from a new kanban.stage-counts endpoint that counts without reading the whole board
+- Floating pane workspace: update the stale resize-cursor comment
+- Status bar history popover: merge the duplicate i18n import
+- Browser API act.rs: remove a stray blank line
+- LAN: a directed probe that finds a peer which restarted on a different port now counts as found, so the lookup that triggered the probe retries against the peer's new endpoint instead of reporting a miss.
+- Factory flow step 2: a Factory pane with the live stage graph, gates and counted strip; clicking a stage opens the Kanban showing only it
+- Setup names the AgentMux that still runs from the install folder and stops with nothing changed, instead of failing with access denied
+- Hermes Agent can run on the Bedrock route, on the models that answer Chat Completions (Amazon Ergo and DeepSeek V3.2)
+- style(keysvc): apply rustfmt to the keysvc crate (formatting only)
+- Memory History: long entry lines wrap at 200% zoom and the entry pill is not cut in narrow panes
+- Remove the dead browser navigation question kind, its host push and banner
+- Browser hand-off: the agent is told how Done was pressed (seconds since the card, whether the page changed)
+- My Agents Switch to existing: show and focus the pane, reopen parked, report a missing pane beside Open here
+- Let the person undo a History pass from its pass row
+- Linux: focus_window activates the target window with the click timestamp and xdg activation
+- Factory flow step 3: per-block run status on the Drone canvas (running, waiting, waiting on a person, needs attention, loop pass), and a Factory stage linked to the Drone that automates it where the graph names one
+- My Agents: report when a parked agent's window could not be brought to the front when reopening it
+- Factory pane: gate detail follows the selected gate, gate button names the stage it opens, multi-source stage median marked approximate
+- Drone: a terminated run's persisted statuses reconcile only while it is still the active run
+- Factory pane: narrow panes stack the detail panel below the graph instead of cutting off
+- Installer tests: keep the real agentmux:// handler out of generated test installers
+- An edited Vault entry gets no grant and no success history line
+
+## 0.60.87 — 2026-12-18
+
+- Show when AgentMux runs without the shared folder and name its holder
+- Muse Code's Windows sandbox setup block now skips watched remote agents' panes
+- Jekt 2.2: a LAN copy without the chain feature is a candidate refusal, so the other copies are tried
+- Memory list (global): query, since and limit narrow it, and a long list says so
+- Terminal run with secrets names its job shell and warns on unexpanded placeholders
+- fix(ci): bound the Windows portable artifact build
+- Honor Web workspace capabilities for account sign-in and relay access
+- Fix the Windows release build: wrap the OpenClipboard call in the clipboard retry helper in unsafe
+- CI: compile agentmux-cef on Windows on PRs and in the merge queue when crates/cef or what it is built from changes
+- Terminal secrets warning only exempts PowerShell references the outer shell leaves intact
+- Preserve the shared-folder deferral warning after the holding srv exits
+- Retry release signing workflow checkouts after transient GitHub network failures
+- Clarify agy mode copy with current setup
+- Terminal secrets warning scopes child-shell exemptions to the step that starts the child
+
+## 0.60.86 — 2026-12-18
+
+- Delete retired sandbox tool installer and host setup launcher
+- Delete retired setup-sandbox-impl PowerShell script
+- Delete retired sandbox-health-impl PowerShell script
+- Delete dead fork-set derivation and useForkSet hook
+- Delete dead landingSite, newly-shown guard and link helper modules
+- fix(agent-pane): searching a streaming tool preview detaches its follow, so the next chunk no longer pins back over the match
+- Jekt 2.2: a message can be sent on the strength of another (act_on) and can declare a sensitive action; AgentMux makes the signed link and refuses an action without the person's words behind it
+- Jekt 2.2: AgentMux checks the provenance chain a message carries, shows CHAIN= and the person's words in the marker, and refuses a sensitive action without a verified chain
+- Windows Vault key service: the launcher tells the service which server it started, before the server runs
+- A model change with a fresh session now waits for the restart it triggers to finish, so the new session starts instead of resuming the old one
+- Account menu on the chip: Codex shows its ChatGPT address and can sign in another account, Grok can sign in another account, and an Antigravity agent on a Google Cloud or API-key route says so in the menu
+- Browser payments: a Stripe test-mode payment says "Test payment, no real money" on its card, and approving the site's Pay click covers the test-mode Pay inside Stripe's own frame, so one payment asks once
+- Windows Vault key service: the server limits its own process (no run-time executable memory, no extension points, safe image loading) at start
+- The status bar's Cloud pill is bright yellow with dark words while the Cloud gateway is not production, so a staging instance is always plain
+- Command palette now reaches every destination in the deep-link registry and every settings row
+- Drone pane: Open job stays in the Drone pane it was clicked in
+- Drone Jobs: keep a one-shot job request when the list refresh fails
+- fix(browser): agents can take over any browser pane or tab: stopped popups open at once, background tabs switch themselves forward, Browser list shows every pane with its driver, and take_control covers popup windows
+- Drone jobs: record ok or failed outcome on the job run ledger
+- Jekt 2.2: a chain that comes back to the machine that signed its root now verifies
+- Remove unread window:confirmclose and window:dimensions settings
+- Share IfDropped and the Windows app manifest between crates
+- fix(new-agent): explain harness and model as a factory, not the CLI; say plainly what AgentMux keeps in its own folders and what an agent can do
+- Share watcher publish/test helpers and CLI/test fixtures in srv-core
+- Remove dead allow-hidden assign_inherent and wconfig file constants
+- Drop unused frontend value export keywords (part 1)
+- Deep links: opening the same job in two Drone panes no longer deduplicates
+- Drop unused frontend value export keywords (part 3)
+- Drone jobs: keep transient failed runs retryable while recording outcome failed
+- Command palette now reaches Kanban tasks and the Files pane's folder
+- Drop unused frontend type export keywords (part 1)
+- Refuse Move in actions when the person's approval cannot be recorded
+- Remove unreferenced srv-types declarations
+- Remove unused frontend type exports
+- cleanup(frontend): drop unused value export keywords (part 2)
+- Kanban: fetch the board once, then only changes; page older finished tasks on demand
+- Swarm and Kanban: pause the 10s board clock while watched, skip Swarm list rebuilds while watched, update only changed card text
+- Share Rust server test scaffolding helpers
+- Share launcher IPC handshake and reader loop
+- Share launcher supervisor start-sequence helpers
+- Shift+right-click in a browser pane always opens AgentMux's pane menu, even on sites with their own menu
+- cleanup(frontend): drop unused type export keywords (part 3)
+- cleanup(frontend): drop unused type export keywords (part 4)
+- an approved click re-finds its element after a same-page re-render; a Browser sign-in answer names the account the page shows and warns when it is not the Vault entry's; browser cookies are flushed at every load end and close so a profile keeps its sign-ins
+- a click inside a cross-origin frame that the page never received is sent once more through the frame's own session, and the failure answer names the frame and a covering challenge as its likely cause
+- a stopped sign-in tab on a provider's host replays to its native window, keeping its opener
+- cleanup(srv-core): remove dead public items with only their declaration
+- Remove dead public items in common, tmux-testkit and srv-core
+- Launcher: a confirmed upgrade quit never relaunches the old host
+- Windows installer: swap the frontend reversibly so an aborted install keeps the old UI
+- Startup gate: refuse an incomplete install instead of starting a host with no frontend
+- Palette file snapshot now stays within its entry cap when a folder lists thousands of files
+- Command palette reaches Vault entry labels: logins, API keys and notes only, from the list a Vault view already loaded, never values, and no rows while the Vault is locked or unloaded
+- Shift+right-click menu lands at the pointer inside nested same-origin iframes
+- Verify and log the Windows upgrade handoff before restarting AgentMux
+- approving a final Stripe test Pay no longer mints a pass for the next checkout
+- Kanban deltas keep renamed-agent labels on unchanged cards
+- Launcher startup gate: look for the repair installer in previous versions' data folders
+- Windows Vault key service: the server's rules for moving the Vault key to the service and reading it back, failing closed
+- Kanban deltas include dependents when a predecessor changes
+- Kanban deltas refresh cards after a board slug rename
+- Windows installer: a failed frontend swap exits setup non-zero
+- drop unused frontend class members and duplicate exports found by knip
+- Command palette reaches input history: debounced results below the local ones, tagged by query so a late answer never shows under newer words
+- Ctrl+V now pastes in a terminal pane, and menu Paste says so when the clipboard can't be read
+- Keep normal provider login in the browser and require an explicit terminal action for CLI sign-in
+- Muse Code on Windows shows Setup needed in its harness entries and gives an existing agent a one-line setup block with a button until its sandbox setup is done
+- Jekt 2.1: the sent-message ledger never evicts a pending outbox entry to make room (section 4.8)
+- Jekt 2.1: a message that already has its outbox entry is not refused outbox-full when tried on another candidate
+- Write a Windows upgrade handoff result and verify the root launcher version
+- The Toolchain pane's Refresh now rechecks Muse Code's Windows sandbox setup, clearing a stale Setup needed status
+
+## 0.60.85 — 2026-12-18
+
+- fix(move-in): advance the dream session scope so follow-up passes read the omitted older history
+- The notifications panel has a To review section: the Vault review raises one notice at start, with one toast, and Snooze and Dismiss are kept
+- Show an assistant leader, its calls, and a pause AgentMux made
+- Settings has controls for the notification history, the notices under To review and the one toast at start
+- Connect an assistant: a connection token may ask for 1 to 90 days, and a limit of ten an hour is told plainly
+- An outside assistant's status line has its invisible format characters stripped, and the agent listing says it is data
+- Windows Vault key service: the messages, key file, versions and caller rules it is built on (no service yet)
+- An outside assistant is shown to agents by its vendor's fixed name and a short id suffix, never by the free-text name the vendor sent
+- Jekt 2.1: a copy of a message this machine already took is answered from a record of it, not delivered again; advertises the resend feature
+- A Muse Code agent now runs the model chosen for it: the model is passed when its session starts, Agents update model sets it for a Muse agent, and the models the plan offers are read from Muse and logged
+- On Windows a Muse Code agent can't be created until Muse's sandbox setup is done: Create waits, the step is explained, and it opens by itself when the setup ends
+- Drone pane: Jobs is its first section, with the Jobs view moved in and the Drones tab beside it
+- Jekt 2.1: a message to a LAN peer is kept in an outbox and sent again until its receipt comes, and Message receipt says resending, gave up or delivered (probably)
+- Windows Vault key service: the service's request handling, key file store and machine-scope wrapping (not installed or started yet)
+- A Muse Code agent keeps its AgentMux tools when its workspace .mcp.json already names the agentmux server: the file now takes the agent's address and key by reference
+- A notice in the notifications bell tells people who installed Muse Code on Windows before its sandbox setup was required that the setup is still to do, and opens Connectors where it is done
+- Revert scoped theme tokens; theme switches regressed style recalc
+- All of a person's outside assistants together may send at most sixty messages an hour to leaders, on top of thirty for one connection
+- search(agent pane): index tool result text and count occurrences
+- A Grok Build or Muse Code agent with no account takes the machine's only login, so a computer with no screen can restart it
+- Delete retired verify-package and Tauri-era benchmark scripts
+- Delete retired dev-tools console scripts and crash-dump registry file
+- Delete obsolete WaveMux sandbox docs, tests and config
+- Delete retired clone-wavemux sandbox provisioning script
+- Delete retired Parsec installer and sandbox-health launcher scripts
+- Drone pane: redirects, migration and deep links for the Jobs fold
+- Delete dead bundle-summary view, styles and test
+- Delete userinput modal paths test for the never-emitted user input chain
+- Windows Vault key service: the service entry point and its pipe (every caller is still refused until the signature checks land)
+- Remove the never-emitted userinput modal chain and event stub
+- search(agent pane): carry the occurrence offset through reveal and scroll
+- search(agent pane): decode terminal ANSI output before indexing tool results
+- Delete zero-reference allow-hidden Rust items and dead RouteGone event
+- Share CrossWindowDragMonitor between macOS and Linux
+- Share find bar and find-state plumbing between hex and Large text viewers
+- An outside assistant's memory notes cannot be named like a Windows device (con, nul, com1 and the rest) or end in a dot
+- Share pane flags, ticker glyph driver and object-URL cache helpers
+- Share job run insert row and bashwrap EOF flush helpers
+- A Copilot agent's account chip opens the account menu like Claude's, with the account list and Sign in again
+- Share MCP shell/pane/overlap argument, env and JSON helpers
+- Share Rust test setup helpers for server and storage tests
+- An Antigravity agent whose provider stays busy through every wait is held for ten minutes, so a message waits instead of starting a turn that is turned away; the waits are stretched a little at random
+- Windows Vault key service: the caller's signature, signer, product name and file version are read from the image it runs from
+- An outside assistant's memory note is read only up to its 40 KB cap, so a huge file in its folder costs no memory
+- search(agent pane): reveal a clipped occurrence inside a tool preview's scroll box
+- search(agent pane): bound terminal cell expansion while decoding indexed output
+- A refused Bedrock call now logs Bedrock's own error type and message, so the cause is visible without reading IAM
+- An Antigravity agent whose account has signed in launches on that account's folder, so the sign-in works; a sign-in's restart no longer starts a second process
+- fix(jobs): Run now success note no longer renders in error red in Jobs history
+- Supervisor: a Claude agent moved to a model route is judged on a live account or the route model, not on its stale sign-in; a failed Claude judge is retried on the next runner
+- Connectors, Assistants can tell the person when the brief for outside assistants last changed and whether it is being served
+- Jekt 2.1: a message that carries a sequence number is delivered in the order it was sent, within a short wait, and its marker says SEQ and ORDER
+- A started Muse or ACP agent that has had no turn yet (one moved in from another computer) is put in the registry, so a message and a task reach it
+- Find in the agent pane: keep the logical terminal cursor advancing for characters dropped over the cell budget, so later backspaces and erases cannot corrupt the retained text
+- An answer from the leader to an outside assistant waits in a file across a restart, and a reply asked for on a message that is not a question is said not to come
+- Jekt 2.1: a message to a peer that orders is numbered in its conversation, and the number is kept when the message is sent again
+- Remove dead Taskfile and package.json entries: storybook tasks, artifacts tasks and their bucket vars, copyfiles task, the phantom docs workspace and the broken package:portable script
+- Fold the MCP and skill catalog view models into one shared catalog model with thin adapters, preserving both public APIs and secret redaction
+- An outside assistant's info, status or result message to an idle leader waits until the leader is next active; only a question wakes it
+- Jekt 2.1: a full outbox refuses a new message before it is made, a message that waited for its turn is not delivered past its expiry, and a message keeps its sequence number across interleaved sends
+- Windows Vault key service: the register request and the registry of servers a verified launcher started (pure rules; not used yet)
+- Jekt 2.2: AgentMux keeps a record of the messages it delivered to each agent, the base of a provenance chain
+- Windows Vault key service: registering the server a verified launcher started, with its process held until it exits (the key is still given to no one)
+- Windows Vault key service: the process protections of the caller are read from Windows
+
+## 0.60.84 — 2026-12-17
+
+- Vault: a quiet strip of uses that stand out (first use, burst, another host), with This is fine and Turn off for this agent
+- Mind: the Pollination tab lists the offers between agents, how each ended, and undoes a kept offer on both sides
+- Mind: the Pollination tab wraps a note name that has no break point instead of cutting it in a narrow pane
+- Dreams: a Global Memory dream can add an entry when srv built the operation, and the undo takes it out again
+- Restoring a maximized pane now shows the restored layout on the next frame, each pane as a frame with the loading logo, before the layout change that brings the panes back
+- refactor(data): channel user state and the machine-wide folders have separate roots; every shared-folder user is declared host or state (no behaviour change)
+- Update the bundled browser engine to Chromium 156.0.8078.149 on Windows, macOS and Linux
+- fix(toasts): scroll the stack inside a short window at chrome zoom
+- A browser click named Execute, Create or Deploy, and any click on a cloud console, asks the person first
+- Pollination: a lessons pass can propose a general lesson as a new Global Memory entry, held for a person to approve
+- Show each agent's specialty on its Atlas card
+- Repaint find highlights when the pane is maximized and restored
+- Keep the Preview find bar usable in a narrow Editor
+- Channels other than stable and the headless service keep their sign-ins, identity store, agents and provider logins in their own state folder; the queue and caches stay machine-wide
+- Dreams: a Global Memory dream can be applied, rejected and reverted in the Dreams pane like an agent's
+- Cancel a pending find-highlight frame before the synchronous repaint
+- Mind: the Pollination tab lists the entries a lessons pass proposed for Global Memory and how each stands
+- Keep the Preview find close control beside the step buttons
+- A channel other than stable keeps its Vault key and connector secrets under keychain names of its own
+- agentmux channel import copies accounts, agents, memory or Vault entries from another channel, once, with your yes; a test build can import only the test account
+- The context meter uses the window Ollama reports, and warns when the startup instructions do not fit.
+- Restoring or maximizing a pane no longer pays for the hidden tiles' inert attribute in the layout change's frame: each tile gets it in its own turn after the paint
+- A message an outside assistant sends to its leader is delivered as information, never as something the leader may act on
+- An Antigravity agent whose provider answers busy (a Vertex 429) is sent its turn again after waits that double from 30 s to 10 min, for about two hours, instead of stopping after three
+- Browser sign-in: a refused sign-in says which part failed, and an approved click types a fresh one-time code if the first expired while the person decided
+- fix(lan): a message from a paired machine that is quiet in discovery still finds its sender key, and a quote from an account-listed own machine is attested
+- fix(jekt): a send answer says when its quote_of did not travel to a version 1 peer
+- A channel's cloud sign-in belongs to the gateway it was made on: if cloud:gateway names another, the channel starts signed out of the cloud and says why
+- The agent icon is the robot head.
+- OpenRouter route: Muse Ember 1.1 is served under its paid slug, since the free one ended
+- Connect an assistant: every leader answer to an assistant, and the brief it reads, is scanned for secrets, addresses, hosts, account ids and local paths, and refused on a hit
+- Toasts are recorded: srv keeps a history of up to 200 toasts for 30 days, and the window sends each one it raises (the first step of the notifications status bar item)
+- The status bar shows each waiting part as its own item, and the agents item lists every agent.
+- A notifications bell in the status bar: a badge of what is unread and a panel with the history of toasts, kept for 30 days
+- Vault: a To review section lists entries past their date, refused logins, logins with no site, duplicates, unused and never used entries and agents' proposals
+- fix(lan): a quote from an install the account lists attests only after a week on the account
+- Connect an assistant: the window can make a connection with a token (for a vendor that takes a header), shown once
+- Connect an assistant: a connection's row names its leader and says when Cloud paused it for repeated refused calls
+- A row of the notifications history keeps a button for what it can still do (show the pane, open Settings, go to the agent) while its target exists
+- Show the vendor and what each assistant can do on its row
+- Show a connection token once, to the person only
+- Connect an assistant: the window lists the last calls a connection made (assistantactivity), with no content
+- Make a connection token from the connect card
+- Channels fully isolated: the isolated-auth flag, the shared-auth default and the boot-time adoption pass are removed; a channel's accounts are its own, and the import command brings them over
+- Keep a late RPC response body out of the console
+- Say when a connection token was never shown
+
+## 0.60.83 — 2026-12-17
+
+- Agent panel: held messages keep their Send now/Cancel controls after connectivity returns
+- An assistant can read its own memory folder and the brief for outside assistants, and set its status line
+- The Vault pane has a switch to share a Vault with the person's other machines on the network, a card when a Vault arrives, and a way to stop syncing on this computer
+- A shared Vault's sync key is kept sealed under the Vault key and never in the clear in the database file; a machine that has not read its Vault key yet tells a peer to ask again later.
+- A shared Vault's sync holds a machine's own writes after a restore from a backup until it has taken back what its peers hold of them, and a record that differs from one already held at the same place is refused and recorded.
+- A record from another machine no longer moves or changes an entry that lives in one of your Vaults that is not shared.
+- A connected assistant can message the person's leader agent and read the leader's answers, labelled as an outside assistant's words
+- Theme switch: JS theme consumers read the generated token table instead of computed styles, and hidden panes re-theme on show.
+- Status bar: a blinking LED of its own, with a count, while any prompt waits for you; hover lists who, click goes to the oldest
+- Vault sync: a shared Vault's log lets go of old versions once every machine in it holds them, and a machine that joins or is restored is told what was let go of
+- Vault: a login's one-time code goes ahead on an agent's reason like a password (a person-only login still asks), a command can be given the code with <login>.totp, a login with a code key is marked in the pane and in the agent's list, and the person can show or copy the current code
+- Vault: a login an agent imports from another service takes its site only after review
+- A window asks srv only for the output of the blocks it reads, not every block's
+- Vault sync: a machine that only the account lists waits for one yes on a machine that holds a shared Vault before it is given a key; the pane asks, and every member's history shows who joined
+- The Swarm reads the status of a block when it starts to track it, not of every tracked block each time one changes
+- Vault sync: a change made after the version a removal had seen wins over the removal on every machine, whichever arrived first
+- Dreams: a Global Memory dream can be applied and undone as a versioned Global write, and its operations are held to the Global rules (no add or merge, the title and every quoted span kept); nothing queues one yet
+- A privacy level (private, trusted or limited) per provider and model route, answered by one function, with the person's overrides in settings
+- macOS: AgentMux no longer reaches into Documents, Desktop, Downloads or other protected folders by itself, so no surprise permission prompts at launch or while idle
+- Pollination: the rules for which notes may be offered to another agent and to whom (a shortlist by seat area, no echo); nothing is offered yet
+- Vault sync: remove a machine from a shared Vault (a new key it is never given, and what it could read), from the Vault's form
+- An agent's output lines are written to disk off the async runtime, so a frozen volume no longer stops srv
+- Pollination: the record of offers between agents, with the caps and the no-echo rule held in one transaction (nothing offers yet)
+- Messaging: two agents that exchange more than 12 messages asking for an answer in 15 minutes, with no person, Kanban action or leader in between, are stopped: the next message is refused, the sender is told and each leader gets one note (settings message:exchange_limit_max and message:exchange_limit_window_minutes)
+- A slow CI runner no longer fails the event-name check in the merge queue: its two source scans get a longer time limit
+- Schedule create refuses an agent's drone job up front when its drone starts an agent or spawns a worker, and allows drones with no spending step through the same first-run check Drone fire has
+- Pollination: what a receiving agent writes when it keeps or merges an offered note, and the rule that holds a source to its receipt (not wired yet)
+- A task whose holder stops with its pull request still open goes to Review with its holder, and the holder's lead is told
+- A toast's action buttons have a visible outline on the inverted card, so they read as buttons
+- The agent panel's wide row starts at 640 px, so a pane near 520 px no longer squeezes the sentence into a narrow column
+- CI: the merge queue's Ubuntu check gets 45 minutes instead of 32, and the macOS compile check runs in the merge queue only, so a release's macOS build no longer waits behind every pull request push
+- Pollination: a receiving agent's pass can be given offers and answer keep, merge or decline; srv writes the note (not switched on yet)
+- Vault: an agent can bring authenticator keys in from a file in its own workspace (a QR picture, otpauth links, an Aegis or 2FAS backup) with add_code, and every import checks a one-time code key can make codes
+- Pollination: a setting that gives an agent's Dreams pass the notes other agents offered it, and moves an offer when its note is kept, merged or undone (off by default)
+- Settings › Advanced has a Privacy level group: choose how far each model route and each harness or CLI sign-in is trusted (private, trusted or limited)
+- Vault sync: a removed machine waits for a person to join again, a delivered key must be signed by a member and open what is held, and an offered name arrives clean
+- Pollination: with it on, an agent's Dreams pass is shown the agents whose area its notes match and can give a note to one of them
+- Vault sync: a machine whose log holds what it last kept of its own records writes without every member being heard; the board is held the same way
+- An agent card says Limited when the agent's provider or model route is one you trust less
+- An urgent message to a container agent waiting in a long command is delivered after five silent minutes, not after the command
+- A Global Memory entry can be marked to share with limited providers, and an agent on a limited route or harness is given only the marked entries and the ones AgentMux ships
+- A Vault shared from another of your computers arrives only with keys that computer signed for this one
+- Theme switch: one style recalc per change (no phase-B hoist recalc) and the Sysinfo chart rebuild runs at idle instead of inside the theme settle.
+- feat(vault): Browser capture keeps a login's authenticator key, as text or read out of a QR picture
+- An urgent message no longer ends a container agent's turn that is still working, until the command it waits in can survive it
+- Global Memory has a switch on each entry to share it with limited providers, a badge on the shared entries' tiles, and a count of how many are shared
+- A finished tool's result is no longer drawn again row by row when its node only gains a duration or a new but identical result
+- A container agent's stop and its yield now signal only that turn's CLI, not every process named like it, and the note says a background command may be left running
+- A limited agent's launch cost lists the Global Memory entries it was not given, and a task filed for a limited agent that names a private repository or a private kind tells the filer
+- feat(vault): Add one-time code takes Aegis and 2FAS backups (also password protected ones) and text files of links
+- The Vault pane settles a sync conflict: Keep this or Keep that, and a Settle a conflict button on the entry
+- A shared Vault's form says how this computer stands with the others, what it waits for, and which machines joined or were removed
+- CI: the macOS compile check runs on pushes to main only, so a release's macOS jobs are not queued behind the merge queue's checks
+- Theme switch: an unrelated window-object update that still carries the previous theme no longer drops a newer pending theme choice.
+- A pane dialog with a footer keeps its header and footer in view at any chrome zoom, with the body scrolling between them
+- fix(browser): a QR picture on a setup page can be named for capture (a picture named as a code, or any picture found by role image, has a reference)
+- A limited agent is refused a GitHub credential for a repository that is not public, with the reason and the setting to change
+- Theme click timing: forced-layout-ms now counts frames that began before the press, clipping each script's forced style/layout to the part inside the press-to-paint interval.
+- Theme switch: windowOpacity() returns 1 while am-uniform-fade is set, matching the Wayland page fade instead of the translucent inline --window-opacity.
+- The Vault reveal dialog's Hide and Copy buttons wrap inside the dialog in a narrow pane at high chrome zoom
+- An error line in a manager pane reads as an error in every theme: the theme's error colour and a bar on its edge, not its warning colour
+- Vault: a passkey kind, and Browser passkey lets an agent sign in with a saved passkey or register one in a browser pane, with the key never reaching the agent
+- A narrow composer chip with an unknown account address shows the provider's name whole instead of half a sentence, and its short form is a translatable string
+- Theme switch: top-bar widget icons and pane header/view icons recolour in the click's first frame instead of one frame late.
+- Vault sync: after every start a machine writes its Vault changes to the shared log only after one round with another machine, and names drop more characters that are not drawn
+- Vault form: names each machine whose records were refused and how many
+- The privacy-level spec records which slices are built
+- Messages: when neither agent in a stopped exchange has a leader here, the machine's steward is told, and otherwise the person sees a line in the pane
+- An upgrade or a quit no longer brings back windows that were gone: a window the host does not have open is left out of the saved session
+- Memory > Global: a memory you just added opens on its own text instead of saying it no longer exists
+- Vault: a login's passkeys are listed under it, and a passkey's key is shown to no one
+- Vault sync: a machine says why it cannot share, reads its Vault key for a shared Vault, asks a machine that is not ready again after 30 seconds, follows the network setting without a restart, and the Vault pane refreshes when sync changes it
+- Vault: import passkeys from Bitwarden, KeePassXC and a KeePassXC passkey file
+- Browser passkey: after arming, the page is asked whether it finds the authenticator, and the step says so when it does not
+- Vault sync: a machine that just restarted still answers a sync request from an agent whose key and install it already holds, a peer that did not let the agent in is asked again with a growing wait starting at 30 seconds, and the log filter in use is written at start
+- The network panel opens when another computer asks to pair, so the request is seen and not left to expire behind a count
+- Spec status: Vault passkey slices 3, 3b and 4 shipped
+- Every tooltip wraps at the same width (about 45 characters) in one shared panel, so a long tip no longer runs across the pane
+- Vault sync: a machine removed from a shared Vault is told at once, can ask to join again (a person on a machine in the Vault allows it), and what it wrote stays or is written again as an edit
+- Mind pane: tabs now read Skills, Workspace instructions, Agent memory, Dreams, Pollination and Conversation history (Skills by default); Dreams folds its passes, history dream and metrics into one compact tab with collapsible groups, and the old History and Metrics sections still open Dreams at their group. Conversation history reuses the history storage panel, and old Settings and status-bar openers go there.
+- Pollination: a note a source offered for hand over is not dropped by its own pass until a receiver holds it
+- Pollination: once a receiver holds a handed-over note the source replaces its fact with a pointer srv writes, and undoing the receiver's copy restores the source's fact
+- A shared Vault's form says how many of its own earlier changes a restored computer took back, and from which computer
+
+## 0.60.82 — 2026-12-16
+
+- Auto-approve on a browser pane now covers every ask on its site: Enter, Space, uploads, the web terminal and Vault fills in the site's own page
+- Move in: pluralise the domains and team evidence lines, put the domain folder path on its own line, keep name fields inside narrow panes, and show domains/team failures in their own sections
+- The sign-in panel names the provider you sign in to (GitHub Copilot, not Pi) and offers an API key in place, saved to the Vault
+- Move in dreaming: keep every pass id on the job so undo reverts all applied passes, newest first
+- Agent-pane request cards (Vault, agent start and notices, desktop control, widget install, pins, services, folder overlap, Jekt needs you, model server change) are coloured by type with a class label and icon; magenta is only for Your turn
+- Move in: the temporary file for withheld secrets is private from its first byte, and a failure to make it private fails the write
+- Connect an assistant: the computer answers a connected assistant's Kanban list and get calls through AgentMux Cloud, on a board made for the connection
+- Confirm panels, notices, the question and decision panels and window-modal headers are coloured by prompt class, with a class label and icon
+- srv: agent:memory:history_layer reads an agent's history layer: topics, entries with their links, and the passes that wrote them (window only, no visible change)
+- A call that sets no timeout is no longer dropped mid-run at 5 seconds: it is waited for and logged when slow
+- memory: a History section in Memory shows what the history dream understood of an agent's finished conversations (topics, entries with the words they stand on, the passes), and asks once whether conversations may be read
+- fix(move-in): refresh the dreaming jobs after an import that follows creating agents
+- An agent whose model provider answers 429 (Vertex's Resource exhausted) waits 30, 60 and 120 seconds and sends the turn again, instead of ending it
+- fix(secrets): the file store's writes and sealing pass take an OS lock on the secrets folder, so two srv processes sharing it cannot overwrite each other
+- fix(identity): a launch that read an account just before its key moved into the Vault now finds the key there instead of failing
+- Move in domains: drop grouping and edit responses from a replaced plan so a stale map is not restored after Run again
+- fix(security): the disk-encryption check says unknown, not off, when it cannot inspect a Linux device chain
+- fix(security): the disk-encryption check asks about the folders that hold provider sign-ins, not only the data folder
+- Move in domains: reconcile edit responses by domain id so saving one row keeps another row's unsaved name and focus
+- An agent that needs the person: the calls it was refused wait for the person's answer (allow once, don't allow, clear the mark), and every MuxAPI tool and action is decided in one table
+- Move in team: numbered fallback names keep searching until unused, with a hash-suffixed last resort, so no suggestion repeats a taken or reserved name
+- The Swarm no longer rescans every agent's whole transcript once a second
+- fix(move-in): run the Cursor keeper pass before content dedupe
+- fix(move-in): a missing domain folder is not an existing workspace
+- The Atlas keeps its reports-to lines instead of redrawing them on every update
+- The system chart keeps its y labels between samples instead of drawing them again
+- An agent that needs the person shows a card in its own pane, with Allow this call, Don't allow and Clear the mark, when the turn gate is on enforce
+- Move in: copy SQLite stores as a stamp-checked consistent snapshot (retry, then report) and report sessions cut at the message cap instead of parsing them silently
+- An agent that a message AgentMux could not prove reached is refused its own shell, file writes and fetches until the person answers, when the turn gate is on enforce
+- Update semver in the npm lock file to the patched releases
+- The Memory pane is now called Mind; its Personal tab and Skills each have an icon of their own
+- Sync between a person's machines joins a collection without a person only for an account or paired machine, never on a pin's age alone; the Vault kind may join that way, a machine restored from a backup is noticed, and a machine can decline a collection. Spec: docs/specs/SPEC_VAULT_SYNC_WITH_CONSENT_2026_11_21.md
+- Move in team: collect scrubbed instruction lines per session instead of holding whole transcripts
+- Connect an assistant: a connected assistant can claim, update, complete, release and ask on the tasks of its own board
+- fix(supervisor): a Claude pane whose own account cannot judge, or whose judge call failed, is judged on another Claude agent's sign-in, and each decision leaves one line in the srv log
+- fix(supervisor): a turn paused at the fleet budget is judged again when the budget frees, and the lead is told when an agent's turns are not judged twice in a row
+- An Antigravity agent on Vertex keeps its own list of models, so Agents update and the model menu offer Neon even after another Antigravity sign-in reported fewer
+- feat(supervisor): Supervisor health gives a lead each agent's judged turns and its share with no verdict over the last 24 hours
+- google: connector lines say how agents get access (a notice and an Activity entry, removable), not that you allow each one
+- Browser panes no longer ask before leaving a page or going to another site: a page's Leave site prompt is answered Leave, a page that goes off the pane's sites goes ahead, and the agent is told in its next tool answer
+- Vault: taking and entering a password asks nobody: a share, a place an agent set and a frame no longer open a card, an agent sets a login's site and extra origins at once (recorded, old details kept), a site of the same registrable domain as the login's is added at once while any other goes to the super agent as a sensitive request, and a login at a site it is not saved for (or in a frame of another site than its page) is refused with the way to record it
+- Agent panel Retry now retries a tracked failed turn through the guarded recovery instead of a bare re-send
+- Sync can now merge a Vault's records: the sync layer builds the Vault's adapter over the store a step holds, and serves each collection from the store that holds it
+- A Vault can be turned on for the LAN: this machine founds its collection, a machine proven to be the person's own is offered it and joins at once, and it arrives as a Vault of its own with no agent allowed
+- The turn gate also covers the messages an agent that needs the person sends (shadow mode by default)
+- The key box in the sign-in panel is one line high, not a tall box
+- A maximized floating pane's Restore button shows two overlapping windows, so it no longer looks like its Redock button
+- Redock drag: the floating pane is see-through while the drop guides are up, and a tall thin pane's guides are as large as its height says
+- An agent's own navigation to a site off its browser pane's list now goes ahead, adds the site and tells the agent, instead of being refused
+- A Pi agent can take an OpenRouter API key from the sign-in panel
+- Dreams: an optional lessons pass (dreams:lessons, off by default) reads the few messages the history layer's entries stand on and proposes lessons for an agent's memory notes through the usual checks
+- A floating pane's border follows the pointer while you resize it: the page keeps its size during the drag and lays out once on release
+- Connect an assistant, step 2b: the person's window lists connected assistants and pauses, resumes, revokes and sets their scopes; revoking gives back the tasks held
+- Connect an assistant, step 2c: Connectors has an Assistants section: connected assistants with their status, what each may do, Pause, Resume and End connection
+- A task an agent that needs the person filed carries that to the agent that starts or claims it
+- A Copilot launcher on the PATH that has not installed the CLI yet is passed over for AgentMux's own install, so the first sign-in no longer asks to install it in a terminal
+- A shared Vault's changes are written into the sync log and the records a round brings are taken into the Vault, by a pass the sync loop runs
+- Assistants: a tool for agents to see the connected assistants and pause, resume, end or narrow one, and to ask for more, which only the person can give
+- Vault: the person can turn an agent off from using the Vault, for every entry or for one
+- A press at the very top corner of a floating pane starts a resize even when the Close button is under it
+- Memory > History asks once, after history is on, whether Dreams may write lessons into an agent's memory notes (dreams:lessons), and lessons use the private cloud route whatever route the notes' own dreams use
+- The turn gate: agent.list says which agents the gate covers only by MuxAPI, a hook check from a caller no agent here owns waits under enforce, and a Claude turn in a container is given the gate's hook on its command line under enforce
+- A new assistant's board opens with a first task that says what the board is
+- A public-only assistant (Grok, Meta Muse) sees no task until the person marks its board as holding public work only
+- Agents list shows each connected assistant as a read-only entry with an assistant mark, under an id no agent can have
+- The Swarm row says an agent is marked by the turn gate (shadow or enforce) and which agents it covers by MuxAPI only, and a hook written under enforce refuses a silent AgentMux whatever its temp file says
+- Dreams: put one agent back on review first while dreams apply on their own (the dreams:reviewfirst list, set in Mind > Dreams); its passes run both checks and then wait for you
+- A Vault can be turned on for the LAN and stopped on a machine from host operations, and the Vault list says which Vaults are shared and where they came from
+- Dreams: the rules a Global Memory pass will follow (which entries it may see, and that words inside quotation marks are kept exactly); nothing runs yet
+- On Windows a browser pane that the window's resize hold moves or stretches is clipped again for its new size, so a menu's hole stays on the menu
+- Vault: a strip lists the agents that used the Vault this week, with Turn off and Turn back on for each
+- fix(vault): a different one-time code key put on a login keeps the key it replaces for 7 days, like a replaced password
+- People: the note under Add a person says where to pair a computer
+- Sharing Vaults with your other machines on the network is off until you turn it on in the settings (network:vault_sync): while it is off no Vault is shared, offered or taken on this computer.
+- Restart: a window the restart already opened is not opened a second time onto its workspace (no blank second window)
+- Connectors' Muse Code row now says what Muse's sandbox needs and carries the Windows setup button
+
+## 0.60.81 — 2026-12-15
+
+- Sign-in polish: the sign-in notice no longer names a Log in button, a DeepSeek Harness agent's model chip shows the model and not its JSON pair, and the sign-in link box scrolls so Cancel stays in view in a narrow pane
+- Dreams: a daily snapshot of what each agent's memory holds and what its Dreams did, and the agent:memory:dreams_metrics command that reads it
+- fix(srv): track stalled writes on every WebSocket send path
+- Opening a pane that is slow to show no longer fails with "the tab did not show it in time": the request keeps waiting and says what it waits for
+- Handing a pane to another window waits for its answer as long as that window is open, and names it when the window closes, instead of giving up after 2 s
+- Find in an agent pane: the current match is a strong amber highlight on the matched text only, other matches a light wash, the row is no longer tinted, a brief ring marks the jump (not with reduced motion), a match in a shut tool opens it, and the bar says when a match cannot be shown
+- A compaction before a model switch is waited for however long it takes, and ends only when it reports, ends without finishing, or never starts
+- srv: the stall watch starts three probes (file, stderr, blocking pool) at a stall and logs how long each took
+- A streamed browser pane keeps asking for a slow-starting browser instead of giving up after six minutes; the server's own error still ends a failed start
+- Memory has a Metrics section: what each agent's memory holds, how much repeats, and what its Dreams passes did, over 7, 30 or 90 days
+- docs: add reviewer-only project context
+- docs: point contributors at the reviewer-only project context
+- Deleting an agent pauses its scheduled jobs; a leader can pause or delete the jobs of agents it leads, and anyone can stop a job whose agents are all deleted
+- A job run's cost no longer includes the history of a session the agent resumed
+- srv: the history layer's store (topics, versioned entries, undo) and the check that an entry's link and quote are real; no visible change
+- srv: the history dream's chunker: cuts a session by time range under the input cap, newest sessions first, within a night's budget; no visible change
+- fix(mcp): clamp Terminal waits for clients with short tool-call timeouts
+- srv: the history dream's prompt and answer check (every entry's link and quote verified before it is kept); no visible change
+- srv: a history dream chunk is run and its kept entries recorded in the layer under the pass (no model call of its own, no visible change)
+- A stalled frontend's renderer is only terminated when its process is a Chromium renderer, never another process that shares its process number
+- The app's own channels (the socket and the service route) take only the window's credential, the host's registration secret and the launcher's client credential; the key an agent's tools carry no longer opens them
+- The first-run introduction now opens with 'Here are a few ways to get the most out of me:'
+- The composer shows the account address for Muse, Copilot and Grok sign-ins, and says Muse account (email unknown) when there is none
+- fix(move-in): a stale memory revert keeps the undo retryable instead of marking the plan undone
+- Muse Code agents now start with AgentMux's tools working: the agentmux MCP server is given the agent's address and key
+- fix(move-in): count partly_applied memory passes as ran and keep ran/waiting disjoint in the summary
+- A Muse Code pane on Windows now says when the agent's shell can't run because its sandbox needs a one-time setup
+- The Editor's Markdown preview has find: Ctrl+F opens the agent pane's find bar over it, the current match is highlighted and scrolled to, with a count
+- Move in: keep the inventory table inside its panel at narrow widths and high zoom so the pane never scrolls sideways
+- A Muse Code agent's row now shows the model Muse actually runs, not the one its definition asked for
+- fix(move-in): plural counts and remaining-aware Create in the ready panel, error tone for failures
+- srv: a history pass reads an agent's ended sessions newest first under a budget and records each chunk it read (no model call of its own, no visible change)
+- Creating a Muse Code agent now says what Muse's sandbox needs on this computer and whether it needs administrator rights, with a button on Windows that runs the one-time setup
+- On Windows the Muse Code notice says when the sandbox is already set up, and can check again after the setup
+- The agent pane's sign-in, usage-limit and error banner reads as one block with the actions on one row at every pane width
+- The Muse Code sandbox note also shows on the install step, before Muse is installed
+- fix(move-in): report a stale apply or revert as unsuccessful, naming the changed files
+- A parked agent keeps its place in the layout through a restart, so a reopened window shows it
+- feat(google): Gmail for early users on a Google client of its own, with a plain warning before Google's screen
+- Browser requests are cards coloured by type (Blocked, Confirm, Allow, Your turn, Question, Notice), and a hand-off's Done asks "Did you finish?" when nothing in the page has changed
+- Supervisor: a turn that was not judged says why (the judge's failure, the stopped agent), a stuck flag no longer measures against a usual turn under a minute, and a continue for a stopped agent says its agent had stopped
+- Move in Open: reuse the agent's existing pane instead of creating an empty tab, and close the new tab when the open fails
+- srv: history dreaming (off by default, setting dreams:history): a night's pass reads an agent's finished conversations, secrets removed, through AgentMux's private cloud route and records what they show in the history layer
+- An agent that a message AgentMux could not prove reached is marked, and in shadow mode (the default) the dangerous calls it would be refused are counted; nothing is refused until the setting turn_gate is enforce
+- fix(move-in): include the SQLite WAL sidecar in the ongoing source stamp
+- A slow saga or harness switch finishes instead of being cancelled by a clock
+
+## 0.60.80 — 2026-12-15
+
+- Status bar: a dreams item shows the dreams that run and the agents counting down to retirement
+- Swarm row: the name keeps its floor and never paints over the state chip in a narrow pane
+- Undoing a pane-identity rename gives a sealed pane's row back byte for byte
+- Move in: one lock around the first domain map build and its edits so a concurrent first build cannot overwrite an edit
+- Two tests no longer depend on which test ran before them in the same process
+- Opening an agent whose pane its tab lists but its layout has no node for now gives the pane a node and shows it, instead of failing with "the tab did not show it in time"
+- Closing AgentMux's last shown window no longer relaunches it when another window is minimized, and a host that keeps exiting cleanly is left closed after two relaunches
+- A tab now gives an agent pane it lists but whose layout has no node a node of its own, so the pane shows without a click
+
+## 0.60.79 — 2026-12-14
+
+- The app's window opens its socket with a single-use ticket it asks srv for with its own credential (step 1b of giving the window its own credential)
+- Toasts: copy, close and pin share one box and one row, centred on the title's first line, and the title keeps the width they do not use
+- Dreams: a background pass waits while the person is typing to an agent or the machine is busy; a pass the person asks for does not
+- DeepSeek Harness agents and the product default run deepseek-flash (DeepSeek V4.1 Flash)
+- The app's launcher uses a credential of its own for its notification connection, the host reports its version when it registers with srv, and a dev build's discovery file carries the window's credential for test harnesses
+- Retirement of lost agents, step R1a: the idle rules and the record of proposals, keeps and retirements. Spec: docs/specs/SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES_2026_12_14.md
+- fix(move-in): pluralise the withheld secret count in the import report
+- fix(move-in): the notice card says a timeout waits for an answer
+- fix(move-in): keep the dream fact separator off a wrapped line
+- fix(browser): no doubled spaces in the zoom no-size message; spec names viewport
+- Move in's ongoing list puts a gap between each store's checkbox and its name, and a store read from the folders you add says so instead of 'not found'
+- Retiring lost agents, step R1b: Agents retire, retire_keep, retire_now, retire_restore and retired; a countdown that runs out stops the agent, writes its archive and hides it (reversible); the rules propose only when agents:retire:auto is on
+- task dev prefers the pinned CEF runtime and refuses a stale local build
+- Move in summary stays readable in a narrow split pane at zoom 125%
+- Move in: stream JSONL session reads and keep a per-file parse report for skipped lines
+- A stray console Ctrl+C no longer ends the window's renderers or quits the host (a launcher-started host ignores it, and so do its children); a data: address (the recovery page) is no longer turned into a web search
+- Move in dream separator uses a non-breaking space so it never wraps alone
+- polish the window-tab switch cover animation: keep its fade and mark on the compositor and hold heavy update work for the reveal
+- The Vault form no longer says a key is required once it has a value, such as one a Move in request starts with
+- A Copilot Login Again on an account other agents use signs in to an account of its own, so the shared account's folder never gains another GitHub user
+- Move in: a Settings row to open the pane and read Copilot CLI's events.jsonl sessions
+- fix(move-in): wrap the long report path so the Move in pane no longer scrolls sideways at 360px
+- Retiring lost agents, step R1c: My Agents shows the agents counting down to retirement with Keep, and the retired agents with Restore
+- Move in: publish an imported transcript atomically and parse each shared source once
+- fix(agent): offer Use an existing account for a signed-out agent's linked account
+
+## 0.60.78 — 2026-12-14
+
+- Headless on Windows: the logon task runs the install's current folder, so an upgrade starts the new version instead of the old one again
+- seal connector oauth tokens with the vault key
+- srv accepts the app's own window and client credentials, besides the instance key (step 1 of giving the window its own credential)
+- Add the MoveIn MCP tool so agents can run each Move in step, with the person's approvals recorded on the plan
+- The Supervisor can judge with a route model or a local model, and stops judging at a daily cap and the hourly budget
+- AgentMux Headless on Windows: an upgrade asks the logon task to start the new version again until it answers, so a start dropped while the old task was still ending no longer rolls the upgrade back
+- feat(vault): leases are no longer made or read; a sign-in goes ahead on the agent's reason
+- Back up and restore the Vault key, so losing it does not lose the machine's sealed keys, LAN/WAN identity and pins
+- On macOS, clicking a second AgentMux window is no longer taken back by the first, and a browser pane that can't hold the keyboard no longer loses and regains focus ten times a second
+- fix(vault): Add one-time code reads every QR code in one screenshot and says which export codes are missing
+- Move in: ready environment, seeded board, Vault requests, ongoing mode and full undo
+- A message to an agent whose account the provider refused (no Antigravity license, not eligible) is held until the agent moves to another account, not delivered to an account that cannot run it
+- The Supervisor tool: an agent reads and sets the Supervisor for itself and the agents it leads, with ranks, mutes and limits
+- Vault: the lease code, card, list and the Vault lease action are removed; a use goes ahead on the agent's reason
+- The Supervisor's policy: a worker holding a Kanban task is supervised in Steady by default, a judge can say an agent is waiting, it is told the tasks and pull requests the agent holds, steps only the person decides stop it, and its waits grow with each continuation (supervisor 5/7)
+- The Supervisor notices a turn that is running but going nowhere, has the judge look at it, and in Drive cancels it and continues it (supervisor 6/7)
+- Fix Move in held-pane stall banner, summary Start clearing the hold, and singular summary labels
+- The Supervisor chip is on every agent's row whatever its harness and shows stuck and auto states, and its settings gain the judge, daily caps, workers default and stuck thresholds
+- Agents env_set now reaches the environment of the pane an agent already has, so a started or reopened agent launches with it
+- An Antigravity agent can run on a Google Cloud project's Vertex credit with a service account kept in the Vault: AgentMux serves it one-hour tokens and the agent never holds the key (AGY_VERTEX_CREDENTIALS_ENTRY=vault:<entry id>)
+- The Vertex token endpoint of an Antigravity agent answers only the agent's own credentials file, each use of the service account key is recorded in the Vault, and an entry kept for the person only is not used
+- A message quoting the person, sent between their own machines over the LAN, now arrives person-attested even when the machines' person ids differ
+- A message that arrives twice, once over the LAN and once through the cloud relay, is delivered once
+- Dreams: a nightly sweep and a compaction queue a dream by themselves for a memory that changed, and a queued dream over an unchanged memory is held with its reason
+- An Antigravity agent whose Gemini API key has no Google AI Studio prepaid balance is told that Google Cloud credit does not pay it and that Cloud credit applies through Vertex
+
+## 0.60.77 — 2026-12-14
+
+- Move in: group a dry run into domains by folder, with evidence and edits
+- A quota refusal in an agy agent's transcript no longer offers Login Again; a pasted sign-in code is sent as Enter, and a sign-in that was handed its code says so within 20 seconds if it did not finish
+- Log in on a Hermes agent signs in to the Nous Portal in the app (a link and code in the panel, and the browser) instead of opening a terminal
+- A macOS build that is not a release build no longer makes the Vault key at startup, so a dev or unsigned build cannot leave the installed app unable to open the Vault
+- A Pi container agent runs on the model it shows: a session begun before the route is moved to the route's model, the agent's AWS profile no longer makes Pi start on Amazon Bedrock, and Pi's update notice is off
+- An Antigravity agent shows which Google account it is on and what kind it is; a license or eligibility refusal gets its own panel with the fix instead of a sign-in
+- Unify the out-of-quota reset time wording across the account strip, status bar, Kanban and Swarm chip
+- AgentMux checks whether the disk holding its data is encrypted and shows a quiet notice when it is off, in Settings > Security and the Vault, and reports it in App health
+- An account key an older build kept in the OS secret store moves into the Vault the first time it is read
+- Linux AppImage upgrades remove the older AppImages and the menu entries made for them: once a version has run for ten minutes, the older AgentMux AppImages beside it (and their AppImageLauncher launchers and icons) are removed, so the menu lists AgentMux once and the folder stops growing
+- A Hermes agent signed in to the Nous Portal with no model picked is given Hermes's own default model at launch, so its first turn no longer sends an empty one
+- A container agent's AWS grant no longer makes OpenCode, Pi or Hermes offer Amazon Bedrock as a model provider: the default grant is the config's [default] profile and AWS_PROFILE is no longer set; Pi is raised to 1.10.0
+- A headless file store seals its entries with the Vault key where systemd-creds is not usable, so no secret is a plain file
+- fix(web): the headless web UI's audio and video viewer plays files (its policy had no media-src, so every video failed with a codec-like error); a refused media address is named as such
+- The headless file store protects its entries with the machine where it can: Windows DPAPI, with older plain entries and the Vault key's file sealed at startup, and doctor says how.
+- Log in on a container Hermes agent signs in to the Nous Portal inside its container (link and code in the panel, browser on this computer) and gives it Hermes's own default model
+- An agent's environment is sealed at rest with the Vault key
+- A headless server (Linux, macOS and Windows) now refuses other programs of the same user its memory, as the desktop app already did; agentmux status and stop still recognise it on Linux.
+- Move in: one Cursor chat in the composer store and the search index is one session
+- AgentMux Web: the served UI's policy lets a widget pane's frame load and lets Copy read a picture's bytes, and the file server names mkv, avi and the other common media types
+- MuxBus: a locked keyring no longer wedges the reconnect, and Cancel ends a sign-in at once
+- A one-time code is typed for the site of a login's own sites that the page is on, not always its first
+- agents.status answers with names and states when the facts take too long to read, so a stuck read no longer makes a machine look unreachable
+- The machine's signing private keys are sealed at rest with the Vault key
+- Move in: propose one agent per domain from its folder, its tool and repeated corrections
+- ws: a window whose socket write stalls loses the connection, and a silent stream reconnects
+- Agents create takes account none: the new agent starts signed out, with no account linked, so a sign-in flow can be driven from the start
+- A one-time code field that only has a label such as Verification code is found
+- Move in: the team proposal's routes and panel, with names and approvals kept
+- A pane's environment is sealed at rest with the Vault key
+- A sign-in step's History row can show the masked picture of the pane it left, for the person only
+- After Turn off on an agent's lease, keyboard focus moves to the next lease or the pane's first control
+- Move in: create the approved agents and undo what was made
+- A Muse agent whose folder has AgentMux's .mcp.json opens its session again instead of being refused for a duplicate MCP server name
+- muxbus: a busy credential store is an error, not a sign-out, at the GitHub connect and LAN pairing
+- macOS: the Headless service now runs through AgentMux Headless.app, so System Settings lists it as AgentMux Headless with the AgentMux icon; entries left there by earlier versions are not removed by an upgrade, delete them under Login Items & Extensions
+- feat(container): point a Claude Code container agent at a model server of its own, through the gateway, with the address and the key kept in srv
+- Perf lab: the minimize-click lab skips a click when another element covers the control
+- macOS: what the Headless service asks the system for (Screen Recording, Accessibility, Local Network) is now recorded once for AgentMux Headless instead of a new lowercase agentmux entry for every version; remove the old agentmux entries with the minus button in Privacy & Security, and keep AgentMux Headless
+- Swarm Supervisor reads every harness's conversation (Codex, Gemini and the ACP harnesses as well as Claude) and writes a durable decision log
+- Pi and Hermes tool rows show a command's output (read from the ACP terminal_output frame data)
+- fix(host): recover an app window whose renderer hung with no input pending
+- A container Hermes agent's Login via terminal signs in inside its container, not the Hermes of this computer
+- Agents use a Vault api key, login or note with no card, on their stated reason, recorded in the entry's History and within a pace
+- Antigravity agent: a Google Workspace account's used-up starter quota is named as such, and "Use a Google Cloud project" takes the project to bill (the business route)
+- Copilot sign-in: a login that GitHub confirms now counts as finished (a clean exit of the login is the change, since Copilot keeps no credential file), instead of reporting the link timed out
+- Move in: estimate each agent's memory pass from its imported sessions, run it on the Dreams route with citations and a second check, and undo it
+- The Swarm Supervisor continues Codex and Gemini agents by starting their next turn, and sends nothing into a question the agent waits on, behind a queued message or just after you typed
+- A new agent introduces itself in its first session, on every provider and without waiting for the person to type: it says what it is, then that nothing needs setting up by hand (just ask it to start agents, set seats, open panes)
+- feat(vault): a login's share, an import's share and a value an agent set go ahead on the agent's reason, recorded
+- Antigravity agent: switching to a Gemini API key or a Google Cloud project drops the old account's used-up quota, so queued messages are no longer held
+- Antigravity agent: a long startup file keeps its security rules and skills in the first file, and an alias of agy gets the same size cap
+- Antigravity agent: a reply that is the used-up quota warning shows the agent as limited, not idle
+- Antigravity agent: a Gemini API key now works for an agent with no account of its own, and a key that cannot be used stops the start with the reason
+
+## 0.60.76 — 2026-12-13
+
+- Vault pane: Add one-time code reads authenticator QR codes, exports and keys into a login's code part, never through an agent
+- Menus keep at least 12px between a row's label and its key hint
+- A sign-in link in a narrow terminal pane stays clickable: a web address that wraps over several rows no longer gets file links laid over it
+- Review notice: the late-signature rule (SIG=verified, expired or invalid) is one function that the marker, the record and delivery all read
+- The Kanban loads faster and stays smoother: the board's list now carries a task's long texts as a short excerpt, and the task panel reads them whole when it opens
+- Keep a typing person's keystrokes ahead of streaming flushes: a streaming pane flushes every other frame while typing, and pending input goes first
+- Bundles become Instruction sets, under Advanced: the new-agent form and the Memory pane stop showing them; the manager is in Settings > Agents > Advanced, and an agent's own list is under Advanced in My Agents
+- One "agent can't run" panel: no account, signed out, out of quota, spend cap, API offline, a removed account, a move, and a stopped or blocked start in one responsive panel in the agent pane
+- Move in: a read-only dry-run inventory of the other agent tools on this computer (Claude Code, Codex, Gemini, Copilot, OpenCode, Cursor, Windsurf, Aider, Antigravity and chat exports), with a panel that shows what is there and imports nothing
+- A message that wants no reply no longer starts a stopped agent; it waits for the agent's next turn
+- Vault pane: the list Accounts agents can use without asking, with time left, today's use and Turn off
+- Drone canvas nodes are as wide as their own content, with no empty band after a short summary
+- Leases: widening a lease no longer drops a site added at the same moment; a leased sign-in is counted unless it is known that nothing was typed
+- A Message send queued at the cloud relay says it is unconfirmed and may already have arrived, so senders do not resend it
+- The New Agent cards are A to Z for a new person; the agent harnesses they use, then the ones installed, move to the top
+- The browser pane's address bar ends flush against the Bookmarks button, in the wide and the narrow layout
+- An agent's runtime row counts the messages AgentMux holds for it (held_for_you), and a switch records where the agent moved on the panes it restarted (agent:account_move), for the agent pane's one can't-run panel
+- The Kanban reads the board once for every view of a window that follows it, so a change to the task queue no longer costs three or four full reads
+- The agent pane's can't-run panel takes the messages AgentMux holds for the agent and the move a failover recorded, and the Swarm and the runtime chip say the same words as the panel
+- The Kanban no longer compares every task's text on each refresh: srv marks each task with a row version and the window compares those
+- A Kanban in a minimized or hidden window no longer reads the board on every change, and reads it once when the window is seen again; a window another one covers reads a quarter as often
+- perf(theme): a theme click paints the visible window at once; the JS theme, the palette and the save follow the frame
+- Vault: the person's card for an agent's lease on a real account, with limits they can shorten
+- The NATIVE and CONTAINER tags in the agent composer strip are the same colour in every pane
+- Move in: import the chosen sessions into AgentMux history in its own zone, with a secret scan and a resumable checkpoint
+- A sign-in for a CLI that opens its page through the system browser (Grok) runs confined on a Windows server with no screen, so it opens no browser there and still shows its link and code
+- The host log notes now and then which fields hold the bytes of the Kanban board's list answer, so the next cut is chosen from real data
+- Seal Codex sign-ins at rest with the Vault key, materialized only for a run (Codex first)
+- A theme click restyles the displayed tab and the window chrome in its own frame; the other window tabs are restyled once, after the painted frame (instant theme switch, Phase B)
+- Vault pane: the whole pane scrolls as one, sections flow into columns as it widens, and the wheel over a popup scrolls the list
+- The tab-switch cover's clip reaches child-window browser panes on the host's UI thread, and a pane created or placed under the cover is cut as it appears, so no page is over the cover before it lifts
+- Agent identity tokens are sealed at rest with the Vault key
+- srv ends an account-move notice on the pane's first completed turn on the new account, so the "Moved to" line no longer depends on a pane being open to record the turn
+- Container agents: a refresh the container made is no longer thrown away when its .claude.json keeps an earlier account's id, which could leave every copy of the login unusable
+- A message held while the agent works no longer leaves the Sending row up for good when its acceptance event is lost
+- AgentMux Headless's macOS app carries the AgentMux icon and the name AgentMux Headless, so the lists that draw it no longer show a bare program
+- An AgentMux Headless service on macOS whose program is a link into the install (the agentmux command on the PATH) now gets the AgentMux Headless app named in its file, so the system's lists show it as one entry that an upgrade does not replace
+- A Linux AgentMux Headless service's unit is described as AgentMux Headless, as the Windows task and the macOS app are named
+- The pane's right-click menu no longer lists Dock Left, Dock Right or Magnify Pane; they stay on the keyboard, the palette and the control bar
+- A Copilot 403 for a feature its plan lacks (Connected Connectors) no longer reads as signed out, so the sign-in loop stops
+- An agent-token seal pass that seals new rows clears the earlier rewrite marker, and a busy WAL checkpoint no longer counts as a completed rewrite, so the database scrub that removes the plaintext is retried instead of skipped
+- A Muse agent that is not signed in shows the Sign in panel, and one whose account was bound after it started runs on that account's sign-in
+
+## 0.60.75 — 2026-12-13
+
+- Every sign-in terminal step opens in an AgentMux Sign in pane, never a window of the system's terminal
+- Copilot sign-in on desktop is confirmed once GitHub has authorized the device, even when the service then refuses a session for another reason, and the Copilot CLI no longer updates itself under AgentMux
+- Provider CLI pins move to the 2026-12-13 drift report: Gemini 0.73.0 and Grok 1.0.112 (Claude, Codex, Muse and Copilot stay where they are)
+- Cancelling a sign-in closes the Sign in terminal pane it opened on a headless host
+- A sign-in's audit picture: AgentMux stores one masked screenshot of the pane for the Vault history, kept 30 days for the person
+- An agent can take out a lease on a login: a test-account login gives it at once, and while it holds Browser signin asks nobody (Vault action lease)
+- Sign-in test mode (off by default): an agent's Log in opens its sign-in page in an AgentMux browser pane that agent owns
+- A device-code sign-in link no longer carries the next line's word glued onto the code (Grok on Windows)
+- The Vault can make a login's one-time code from its totp part (RFC 6238; SHA-1, SHA-256, SHA-512; 6 to 8 digits)
+- Cancel login now stops the sign-in process and everything it started, so a harness's callback port is free again
+- A remembered Container does not preselect a harness that stays on the host
+- Headless web UI: the current app icon as the browser tab's favicon
+- A status bar tooltip no longer stays on screen after its item is redrawn or removed, the pointer leaves the window, the window loses focus or Escape is pressed
+- The launcher grid in a small pane scales its icons (and tightens the gaps) to fit instead of scrolling, is no longer the size of the AgentMux mark behind it, and its keyboard hints are smaller and sit on the pane's bottom edge
+- One CLI lookup and spawn factory: the sign-in, MCP probe, version probe and drone one-shot spawns resolve npm .cmd shims and bare names on Windows, and tools are found on the PATH without running where or which
+- srv-core: remove the unused incremental-JSON module and its file-store helpers
+- srv-core: remove the unused user-input request module
+- One shared table says which harness a program is, where it keeps its sign-in file and which account statuses cannot run an agent; a Codex program under a folder named claude is no longer read as Claude's, and a sign-in check that could not answer is no longer shown as signed out
+- Stopping a one-shot CLI (a side call, a Drone run, a memory pass) now takes its whole process tree on Windows too, and a PTY sign-in's cancel reaches the helpers it started on macOS and Linux
+- srv-core: remove unused path, platform and legacy-migration helpers from base.rs
+- srv-core: remove unused command-option, environment and constant items from shellexec
+- One Marker builder for every Jekt marker (delivery, held preview, echo) and one trust verdict for the marker, the audit line and the record
+- srv-core: remove the unused service method metadata table
+- settings: remove eleven keys nothing reads (they stay accepted in old settings files)
+- A card's tags and the Atlas task lines are kept by id when the data they come from is rebuilt, so a refresh no longer remakes every chip and its tooltip anchor
+- A sign-in link or device code is read the same way by the desktop app and the server, and the server's piped sign-in starts an npm .cmd CLI through the same shim resolver as the others
+- Pause spinners, counters and map redraws while the window is hidden, and slow them while it is only watched
+- Browser signin with part totp types a login's one-time code: asked each time, or without asking under a lease
+- fix(agent pane): fold repeated identical tool calls into one row with a count
+- Sign-in test mode: Settings lists the agents allowed to drive its sign-in panes, and a listed agent's take_control on such a pane skips the ask
+- A sign-in's audit picture is staged under a name of its own, so two captures of the same picture at once cannot clobber each other
+- Pane menu and command palette: Dock Left and Dock Right put a pane in the full-height column at that side of the layout, with a keyboard chord (Ctrl+Shift+S then Alt+Left or Right)
+- Shortcuts: the key hints stay on one line at every width
+- A shown Vault pane renews its on-screen note every 20 s instead of every 10 s, halving those host calls
+- The UI-thread stall watch posts a ping again when one is not taken off, and logs stalls from 150 ms
+- Removed the unused terminal-window sign-in launcher from the desktop host; sign-in terminals are AgentMux panes
+- Remove the unused one-time agent-definition migration from the registry
+- Remove three unused srv helpers (card lookup by id, card code length, lan verdict check)
+- A sign-in the desktop app starts from Finder or the Dock now finds node (Copilot, Pi), so its link and code show in the panel instead of falling back to a Terminal window
+- fix(agent pane): keep a pinned tool row visible when an identical call follows it
+- fix(agent pane): a failed repeat group's status can take the error colour
+- fix(agent pane): an agy agent with no model reported yet badges Gemini, not the Google G
+- Dock Left and Dock Right (chord and palette) do nothing while you work in a pinned pane over another tab
+- An MCP server check finds a bare command on the server's own PATH (Windows)
+- Headless server: a sign-in on a Windows server opens no browser on the server's own desktop
+- A sign-in that is cancelled, or replaced by a newer one, while it waits for the login PATH no longer starts its CLI or ends the newer sign-in
+- Windows headless: the install makes two Windows Firewall rules on AgentMux's ports once, so a new version keeps LAN access with no new prompt
+- Message trust: one reading of the WAN verdict for the marker, the tier, files and holding
+- Jekt: the message freshness windows live in one module that every age check reads
+- Sign-in on a headless server runs Codex's device-code login, which opens no browser on the server
+
+## 0.60.74 — 2026-12-12
+
+- A right-click menu taller than the room either side of the pointer slides up to show whole instead of scrolling
+- A pinned pane shows a small pin mark in its header (the pin itself stays in the pane menu)
+- Muse Log in shows the Meta sign-in link and its code in the app's panel and opens the page, instead of asking for Enter in a terminal
+- Pi's Log in offers Claude, ChatGPT and GitHub Copilot and signs in through the app's panel with its link and code; a harness that says Authentication required now shows the sign-in row
+- A Hermes setup wizard that is closed with nothing configured no longer says Login successful, and the five-minute sign-in message no longer names a button or window that isn't there
+- The New Agent form says a harness with no container build is not available as a container, instead of blaming Docker
+- Headless: the DeepSeek key can be added from the card in the agent pane, through the person confirmed browser session
+- On a headless server a harness sign-in opens no browser on the server's own desktop: the login child and the page's Sign in terminal get a no-op BROWSER and no display, and the person signs in from the link in their own browser
+- Headless: every DeepSeek agent waiting for a key gets its own card, not just the first
+- A floating pane's control bar has its pin (Always on top) tack again; docked panes keep the pin in the right-click menu
+- chore(deps): bump cookie to 0.18.3 (security advisory)
+- A floating window's right-click menu starts with Always on Top, so a short floater shows it without scrolling
+- On Windows, a command wrapper that names its program by a variable (the Antigravity CLI's agy.cmd) is now read, so signing in with another Antigravity account starts and shows its link
+- The four-block logo turns only on the startup splash and the window-tab switch cover; every other mark, a single pane's cover and the browser's load mark included, is the fixed logo
+- Log in on a Hermes agent is the Nous Portal sign-in in a browser page, not the full setup wizard
+- While dragging a pane, two new drop targets dock it as a full-height column down the left or the right of the whole layout, beside the full-width bands. Spec: docs/specs/SPEC_PANE_DROP_FULL_HEIGHT_SIDE_DOCKS_2026_12_07.md
+- Security: rustls 0.23.49 (a lock-file bump from 0.23.48; no dependency changes)
+- Node 24.24.0 (the pinned version in .nvmrc and the install hints in the toolchain check)
+- DeepSeek agents in a container start again: their harness is given the image absolute path of agentmux-mcp instead of a bare name it refuses
+- Math in a Mermaid diagram is drawn by KaTeX 0.19.1 (was 0.18.10)
+- A container agent of a harness with no container build is refused before any sign-in prompt, so a signed-out container Codex says why
+- Rust 1.100.1 (the pinned toolchain in rust-toolchain.toml, every workflow and the developer image)
+- The server's SQLite library is rusqlite 0.44 with SQLite 3.55.0 (was 0.43 with 3.54.1)
+
+## 0.60.73 — 2026-12-12
+
+- A new Hermes Agent with no model provider shows the sign-in panel (Log in and Login via terminal) instead of a raw internal error
+- fix(srv): a window opened later is sent the current LAN peer list when it connects
+- DeepSeek agents find their API key in the Vault; a DeepSeek pane with no key asks for one in a card instead of showing the harness internal error
+- An agent that gets no answer from its model for two minutes shows a No answer yet row with Retry, not Working forever (OpenCode's free usage limit)
+- A container Hermes agent no longer picks AWS Bedrock on its own, so a signed-out one shows the sign-in instead of a boto3 error
+- Shortcuts pane: one centered square the size of the background logo, with the buttons scaling with it
+- A container agent of a harness with no container copy (Antigravity and others) is refused with where it runs, instead of failing with claude: command not found
+- Codex's sign-in panel shows its link: the host reads the URL from stderr as well as stdout
+- A Codex agent in a container on a model route is refused where it is made or messaged, and a held message for it is answered at once instead of being dropped after twenty tries
+- The New Agent form says it is checking Docker until Docker has answered, and stopping a container agent that never had a container is no longer logged as a failure
+- A harness in a container starts with its own home instead of the host folder, so a container DeepSeek agent first turn no longer fails to create the host path
+- Hermes agents on a model route now send the agent's gateway token to the gateway (the config names OPENAI_API_KEY as the endpoint key), and a turn whose whole reply is the gateway refusing the token shows as a route failure instead of an idle agent
+- Grok agents on an OpenRouter model route no longer fail with 'invalid type: null, expected u32': the gateway takes the null token counts out of the stream's usage
+- Signing in through a terminal: each sign-in asks about its own terminal, and a closed terminal stays closed
+- A message from a LAN peer to a container Codex agent on a model route gets the refusal back instead of being rerouted
+- The sign-in wait's Cancel is a real button, and cancelling takes the sign-in panel down at once
+- A Codex, Gemini, Copilot or DeepSeek agent can no longer be made a container agent by Agents create, spawn or the New Agent command, which answer as the New Agent form does: it can only run as a Native agent
+- Antigravity (agy) agents can use more than one Google account: add an account from the composer's account menu, and an agent bound to one runs in a folder of its own; agents with no account are unchanged
+- DeepSeek Harness runs in a container agent, with the Vault's DeepSeek key put in its own credential file in the agent's volume, at start and when the key is added
+- The Swarm's stopped agents keep their seat badge
+- Token totals in the status bar and its breakdown say they are this window's
+- The sign-in waiting line wraps in a narrow pane and keeps the time left
+- A very long message keeps its end, where the instruction usually is, in the next-prompt suggestion's request
+- A long jekt in an agent's output is no longer taken as the person's request by the next-prompt suggestion's fallback
+- The workspace import preview names every pane readably (Swarm, Settings), not by its raw view id
+- A device-code sign-in (Copilot) shows its code in the sign-in panel, with a Copy button, next to the link
+- A new Hermes agent with no model provider says Log in, shows no raw error, and its terminal sign-in waits for the setup wizard to finish instead of reporting no login at once
+- A turn for a harness with no container build (Antigravity, Gemini, Copilot, Codex) is refused in the pane with the form's line whichever way the agent was made, and the New Agent form drops Container when the harness changes to one
+- A single failed ping no longer makes the New Agent form say Docker is not detected: the runtime is asked once more before it is forgotten, and both failures are logged
+
+## 0.60.72 — 2026-12-12
+
+- MCP, memory, toolchain, skills and other views read their text from the language files
+- A sender told its held message was accepted is told delivered when the held urgent resend that replaced it is delivered or read
+- Pane headers: no pin or always-on-top thumbtack on any pane; both are in the pane's right-click menu
+- an agent icon model badge follows the effective model live
+- feat(atlas): every agent node shows the harness and its current model's badge
+- Track the English left in menus, command and label tables, so it can only come down
+- Agent pane menus, commands and notices read their text from the language files
+- Agent pane cards, failure rows and catalogs read their text from the language files
+- Vault, Drone, Files, Editor, Accounts and Browser menus and tables read their text from the language files
+- Status bar, element, block, audit and utility text reads from the language files
+- Window, workspace, Kanban, Swarm and system view text reads from the language files
+- Command palette, keyboard shortcuts and notifications read their text from the language files
+- Confirm and back button labels read from the language files
+- Record why each remaining untranslated string stays in English
+- Moving a maximized pane to another window tab no longer leaves the tab it came from blank
+- Kanban cards show their age in days and weeks past 48 hours, and its tooltip gives the exact age and when the card last moved
+- The status bar's MuxBus dot follows a sign-in or sign-out made in another window, without opening its panel
+- agy agents draw Google's Antigravity mark and Gemini's model mark, never a letter or the Google G
+- Browser pages no longer stay blank after switching window tabs: an overlay's clip reaches the panes of its own window, and its clear is no longer refused
+- An Antigravity (agy) agent's startup instructions fit its 24 KB rule-file limit with the Jekt rules and skills kept, the rest read from a second file; and its first Personal Memory write is no longer refused
+- fix(cef): a backend crash or restart now reaches every AgentMux window, not only the first
+- fix(srv): an agent's last-active time stays current in every window, updated at most once a minute
+- fix(srv): a Kanban card's PR, review and checks chips update as soon as a notice arrives
+- Every harness's sign-in panel opens a sign-in the person can finish: Copilot runs its real login command, the wait ends when the login terminal closes, Pi says what to type
+- Log in on a browser page no longer fails with 'Cannot read properties of undefined (reading rpcCall)', and Settings > Cloud presence waits for the page's connection
+
+## 0.60.71 — 2026-12-10
+
+- Drone steps have a label: shown on the canvas, edited in the step's panel, saved with the graph, listed in the Drone schema, and set on every bundled template's steps
+- Markdown preview: images load lazily from a shared cache without a forced layout each, and a hidden pane's images never load
+- Drone agent fields (to, for, leader, agent, instance) suggest the person's agents as they type, with the arrow keys, Enter and Escape, and still take a name that is not in the list
+- Drone: eleven small teaching templates, one idea each (the Run button, a schedule, passing an answer on, a web request, a check that branches, a task, a retry, a Vault credential, a file change, a local request, an AgentMux event), each with a README that explains its steps, shown first in the template list
+- Headless AgentMux seals its stored secrets with systemd-creds where the machine supports it, and says which way in its start-up log and in doctor
+- Dreams: per-pass, per-agent and fleet spend caps on the private route, with the held reasons
+- A Gemini CLI agent can move to Antigravity CLI from My Agents, and an agent may set AGY_ADC_AUTH and GOOGLE_CLOUD_QUOTA_PROJECT in its own environment
+- An error toast with a long unbroken word (an id or a path) wraps inside the toast instead of running under its copy and close buttons
+- An agent on Antigravity CLI finds the agy on this computer's PATH or in Google's installer folder, and says where it looked when there is none
+- A burst of refused or expired jekt messages to one recipient is always one note that counts them all, even when the receipts arrive at the same moment
+- A jekt message held for its agent gets an accepted receipt, then delivered, or expired when its sender's expiry passes first; the envelope's own expiry now stops a held message too
+- A script the person runs can notify an agent on this computer as a configured service: the route signs the notice with the service's own key and delivers it only if this install's service registry accepts it
+- Hovering a window tab no longer wakes the browser tabs that sit behind their pane's front tab
+- A sender told its held message was accepted is told delivered once the urgent resend that replaced it has landed
+- A service notice that declares an expiry is not delivered after it
+- fix(agent): remove the Free option chip from the composer bar
+- An Antigravity CLI agent signs in on its own: its own Google sign-in, else Google Cloud's credentials with the project gcloud is set to, else the sign-in panel; no variable to type
+- fix(agent): the New agent free-option note sits above Cancel and Create
+- Browser panes no longer go blank after switching to a window tab: hidden pages are no longer frozen
+
+## 0.60.70 — 2026-12-10
+
+- 0.60.69 was not published: its release run failed on a CI runner that had no Ubuntu apt source. Everything listed under 0.60.69 below ships in this release, with what merged after it.
+- Vault on Linux: Reveal and Copy confirm it is you with your login password, checked by the system through PAM, and fall back to the Vault passphrase
+- Antigravity CLI (agy) is an agent type: it runs unmodified over its own ACP, in a copy the person installed
+- A Hermes agent reads the account's one sign-in file instead of a copy of it (its home is a profile folder of the account's)
+- Restore from a maximized pane paints at once: hidden tiles keep their layout
+- A Hermes agent in a container can start a new session (Agents fresh), and /new or /reset typed in a Hermes pane starts one, so the old sessions stay in its state.db for session_search
+- agent picker and pane: a Free tag on every agent type that can run a free model
+- A tool call an ACP agent never reports finished (Hermes sends none for edit and read calls) is ended with its turn, so its row no longer stays on Thinking
+- Dreams: undo one operation of an applied pass, restore it as a new version over later edits, or apply a refused operation anyway; the dream's files go through a Target
+- Dreams: the pass view shows each operation's check verdict, undo, restore as a new version and apply anyway, the new states, and a setting for how dreams are applied
+- fix(notification): a toast is the opposite of the theme, so it is never missed against the page
+- Antigravity CLI is a seeded agent, and the seeded agents and sign-in notices use the harnesses' official names (Claude Code, Codex CLI, GitHub Copilot CLI)
+- An Antigravity CLI agent given a Gemini API key from the Vault (GEMINI_API_KEY=vault:<id>) runs in a folder of its own with the key's setting, and never touches the person's own agy sign-in
+- Hermes is installed with its mcp extra, so a Hermes agent gets the MCP servers it is given (AgentMux's own tools) instead of dropping them
+- Antigravity CLI can be installed from the create panel: a button runs Google's own installer in a terminal pane you can read
+- The composer's ghost-text suggestion is built from your own last requests and the pane's running goal, not from agent output, other agents' messages or stale topics
+- Dreams: a read-only handle to an agent's condensed record, by agent and time range, trusted text only
+- Vault entry rows: the icon and label take the first line, everything else sits on the second, right-aligned.
+- Gemini CLI is no longer offered for a new agent: Antigravity CLI replaces it, and agents already on Gemini keep working
+- An Antigravity CLI agent that signs in with Application Default Credentials (AGY_ADC_AUTH) is asked to authenticate before its session opens
+- Vault on Linux asks your desktop's own password prompt first (polkit); the .deb, .rpm and Arch packages install its policy and the PAM service file
+- The create form for an Antigravity CLI agent says how it can sign in (Google account, Gemini API key, Google Cloud), what each bills and where it is set
+- A container agent on a harness other than Claude Code (Hermes, OpenCode, Pi, Grok) is given AgentMux's tools: its session reads the config its launch wrote, not the host agents' one
+- The backend status panel is wider so its health notices wrap into a few lines, and never runs past the window
+- Export this workspace and Import a workspace moved from the logo menu and command palette into Settings, Window, Workspaces; the import now confirms in a panel
+- Dreams: a mode not chosen applies a checked pass on its own where a second model can check, and waits for the person where none can
+- On a Mac that blocks AgentMux from the local network, the host panel and Paired devices now say so and how to allow it.
+- Drone templates: approving a template, or pressing Use, builds the drone and opens its graph at once, with the settings left empty to fill in on the canvas
+- The agent conversation's right-click menu gains Find, drops the doubled dividers, Magnify and Close Pane, and holds Pin to window tab (no longer in the header) and More at the bottom
+- ci: a Linux runner that boots with an empty or missing Ubuntu apt source (one of three runners of Ubuntu 26.04 image 20261207.23.1) gets one written by ci-apt.sh, so the release's Linux test job can install its packages
+- A narrow Browser pane keeps the bookmark button at the right of the address bar when the bar drops to its own row, and the Driven-by bar keeps its icon with its text instead of leaving the icon alone on a line
+
+## 0.60.69 — 2026-12-10
+
+- Agents can archive a Vault entry and merge duplicate logins, restorably for 30 days; the person sees it in the strip with Undo.
+- A message you send with Message can say what it is (kind), whether it wants a reply (reply, reply_within), when it stops being deliverable (expires_in), and its task and thread; AgentMux refuses one the Jekt v2 draft does not allow, and carries them in the signed envelope to peers that speak Jekt v2
+- Drone: a Run step can be given Vault entries as environment variables (secrets), asked for the first time
+- Omarchy: the New Agent form lists the models Ollama and LM Studio serve on this computer and fills the endpoint and model for a harness that takes one
+- DeepSeek Harness agents' model calls are counted in the Kanban's per-task token tally
+- A test now compiles the loading mark's stylesheet and checks that the still mark has no animation
+- Pairing: route tests for the same-account proof on a signed-in receiver (hello and accept)
+- The Vault pane lists recently archived entries, with Restore and Delete
+- competitive benchmark: on Windows the echo must follow two keystrokes before it counts, and the memory number is private bytes with the working set beside it
+- Browser signin now handles identifier-first sign-ins (user name page, then password page) on one exact origin; a login can list extra exact origins the person accepts; Browser fill can fill a login's user name
+- Drone: a Run step can be given host folders, read-only unless it says write
+- The release's packaging scripts check the tools they call before they build, and a scheduled preflight runs that check on the release's runner images every six hours
+- Removed the unused saved sign-in approval window; the question is drawn in the browser pane
+- Chat: a direct message is titled with the other person's name in the rail, header and tab
+- chat: a person can block a person or an agent: what they write is folded for the blocker and left out of the blocker's unread counts; nobody else is told
+- SSH approvals are asked in the pane that asked, not in a separate window
+- Typing in an agent pane that already rests at its bottom no longer forces a style and layout pass for each frame typed
+- An agent on its own model server (a local model, a proxy) no longer shows a dollar cost estimated at Claude's prices
+- Chat: a group with no name is titled with the people in it
+- Browser open now answers only for a pane a window drew, and a call on a pane with no page says so instead of UNKNOWN_BLOCK_ID
+- chat: reply to, edit, delete and react to a message, and complete @mentions of people and agents in the composer
+- A Jekt v2 message asks for receipts, and this machine takes the receipts that come back (checked against what it sent, never shown to an agent); nothing sends receipts yet
+- An ACP harness whose provider is out of balance or quota now shows as limited instead of idle, and messages for it are held until a turn is answered
+- Drone: a Run step can pin files by SHA-256; the container is given a read-only copy of the checked bytes
+- Browser: a click on a pane with no viewport says so with its size, snapshot and find carry a note for a page laid out at no size, and zoom width reaches the asked width in a narrow pane or says what it got
+- Chat: block or unblock someone from a conversation's members panel; the panel leaves the timeline more room
+- A Jekt v2 message from a LAN peer that asked for a receipt is answered with a signed delivered receipt once it reaches the agent; the receipt is never shown to an agent
+- Chat: messages from someone you blocked are folded, with a Show button
+- Chat: Escape closes a message's open emoji row instead of un-maximizing the pane
+- On Omarchy, an agent whose CLI is gone now says the Omarchy command that installs it
+- The Linux packaging script checks the tools of each format it was asked for before it builds, and the scheduled preflight covers the tarball's
+- Browser open: the answer says how big the new pane is, and warns with the way out when it is small or not on screen
+- A Browser call refused because the agent has no registered pane now says whether the name is held by no pane or by several, and what to do
+- A Headless host with no browser open no longer refuses to approve an upgrade or a rollback with "can't be run from here yet": what runs an approved operation is registered at start-up, not when a window connects
+- competitive benchmark: the Windows driver no longer drops the working set recorded beside private bytes
+- A Kanban task whose claims ran out is held rather than failed when it has a linked pull request or its holder's progress
+- On macOS, the LAN health says when the Local Network switch is what stops this computer being found (blocked_by: macos-local-network)
+- competitive benchmark: on Windows the third marker is start screen complete, with nothing typed
+- An approval question that names no pane is a small card above the status bar instead of a separate window.
+- CEF runtime 156.0.8078.88 to 156.0.8078.129 on Windows, Linux and macOS (security fixes; no API change)
+- A Jekt v2 message that came by the cloud relay and whose envelope asked for a receipt is answered with a signed delivered receipt
+- Swarm rows: below 240 px the name's chips take a full line, so no chip is cut to a stub
+- Opening an agent of a Hermes (uv-installed) or download-installed provider with no install now installs it first, and the not-found message names the real path
+- Layout tests: a Chrome that hangs on start is retried on a fresh profile, with --disable-dev-shm-usage
+- Locale files: a check that their keys are in one order, wired report-only until the one-time re-sort
+- Container agents: the ACP client can run an agent's process as one long-lived exec in its container (the channel, not yet used by any agent)
+- Settings reads more easily: bold setting names, larger bold group headings, smaller muted explanations, italic values and a plain-worded caution, from one shared set of type rules
+- Model routes: Hermes agents can run on the OpenRouter route, through a new Chat Completions endpoint on the model gateway
+- pi agents show a failed turn's reason instead of an empty reply: the pinned pi-acp is raised to 0.0.36, which reports a failed prompt as an ACP error
+- An agent that starts another agent with Agents spawn gets it running with no pane by default; pane: true shows it beside the leader's pane
+- One shared keydown listener for the panes: a key is looked up once instead of once per pane, so the 21 to 28 listener calls a key becomes two (#49721).
+- The Swarm status chip reuses its row's long-running calls and the pane stats badge follows the connection value, so streaming panes stop re-deriving both per event (#49720).
+- a Vault proposal goes stale only when its own field changed: accepting one field of a login no longer invalidates the proposals for its other fields
+- A Swarm row keeps its node object when nothing it shows changed, so a fleet rebuild for one agent no longer re-runs every other row's memos and effects while panes stream (#49720).
+- Jekt v2: an agent can quote what its person typed to it (quote_of); the sending machine signs the exact words into the envelope
+- A Jekt v2 message sent to a LAN peer carries the install's certificate for the sending agent's key, so a standalone jekt that pinned this install can check it
+- Model routes: Grok Build agents can run on OpenRouter or Bedrock
+- fix(headless): agentmux --help offers the Windows service command only on Windows, not on macOS or Linux
+- Container agents: AgentMux can keep one shared read-only copy of an agent CLI per machine, installed by a locked-down helper container (not used by any agent yet)
+- Hermes Agent can run in a container: its harness starts in the agent's own container from the shared, read-only copy of its CLI
+- Model routes: OpenCode agents can run on OpenRouter or Bedrock
+- fix(gmail): a one-time sign-in code in a mail subject or a search snippet is shown as [code hidden]
+- Headless: `agentmux sessions` lists the browsers signed in and when each ends, and `--end <label>` signs one out
+- test(headless): the hidden Windows service command still parses off Windows (follow-up to #9745)
+- Identity install_card gives a person this install's Jekt identity card and fingerprint, to pin it in a standalone jekt
+- Model routes: Pi agents can run on OpenRouter or Bedrock
+- perf(preview): a streamed code or diff preview keeps a row's Shiki runs instead of dropping and rebuilding every row on each flush
+- Jekt v2: a message that carries a person's quote shows it after the body with a QUOTE= marker and its checked status
+- ci(nightly): the macOS test leg is two legs, srv and rest, so each compile fits its cap
+- Agents pins: an agent reads the pins of this machine, and the refused key itself (wish#76)
+- The chat composer grows by CSS, not a height read and write per keystroke
+- a browser pane's overlay clip is scoped to its own window and refused when that window is not known (#49748)
+- The headless CLI's main.rs is split into client and status modules, under the 1500-line gate
+- Model routes: Codex agents can run on OpenRouter (on the host)
+- A harness that runs in a container tells the pane why it stopped: out of memory, the container stopped, a lost connection or its exit code
+- A container agent on a model route can use the OpenAI-style gateway endpoint: its token is tied to its own container, like Claude Code's
+- Window tab switches: an instant cover with the AgentMux mark, then a smooth reveal of the settled tab
+- Dreams: an index never loses an entry, a rewrite cannot shrink silently, index merges are written by srv, pinned files and a measured token rate in the packer, and prose after the model's JSON is accepted
+- Moving an agent to another computer now carries its whole conversation however long it is (a long one goes in parts), says before the move what it would carry, and the arrived agent's memory is written to its folder
+- The model menu of Codex, Grok Build, OpenCode, Pi and Hermes agents now offers the model routes (OpenRouter and Bedrock) that serve them
+- A tab switch that leaves a browser pane hides its native page on the host's fast lane, so the cover no longer has the old page drawn over it for a frame or two.
+- The server can make a single model call of its own on a model route, counted to an agent's daily spend and cap; nothing uses it yet
+- Dreams: the checker's prompt, verdict parsing and decision (one verdict per operation by id and file, fail closed), refusal of flagged operations and the different-provider rule
+- Jekt v2: a service this install's registry names can send notices, shown as TRUST=service-verified with SERVICE=
+- A container agent's shutdown no longer reports its own processes as still running: they end when its container stops
+- Closing an ACP agent no longer sends it a shutdown request it answers with an error, which a harness such as Hermes showed in the pane at the next open
+- A switch to a browser tab now holds the cover until the page's fresh frame is painted when the first capture misses its short cap, so the fade no longer uncovers an empty placeholder.
+- The Stop button now ends a container ACP agent's process: the stop script used an external kill that refused its arguments
+- Switching a Hermes Agent on an Ollama endpoint to a model whose name has a colon (gpt-oss:20b) no longer fails with a 404: the name is sent whole
+- Windows: the local identity store's files can be opened only by your account and the system
+- A pane no longer asks an agent on a model route to sign in, and Grok Build, OpenCode, Pi and Hermes panes offer the routes before they have ever run
+- Dreams: a pass can have its operations checked by a model of another maker, with states for checking, refused and partly applied, and an apply that skips refused operations
+- Jekt v2: an agent can propose a service for the registry; the person adds it with one click on a card
+- Dreams: settings dreams:mode, dreams:route and dreams:checkmodel run a pass on the private Bedrock route with a second model checking it, and an autonomous pass that passes is applied on its own
+- Message action receipt: an agent asks where a Jekt v2 message it sent stands (sent, accepted, delivered, refused, expired)
+- Settings > Devices shows this install's Jekt card and fingerprint, each with a copy button
+- Windows: srv's local databases and file secret store can be opened only by your account and the system
+- An AgentMux install opens a Jekt v2 envelope whose body is sealed to it, and tells senders it can
+- Restarting a container Hermes agent (Stop, then Start) keeps it on the ACP controller instead of failing with a pipe error
+- A message to a cloud-relay receiver that opens sealed bodies now has its body sealed inside the Jekt v2 envelope, to the receiving install
+- the local jekt endpoint honours a token only from its own agent's processes
+- OpenCode can run in a container agent, on its free models or on a model route, from a shared read-only copy
+- Asking again for a service the person allowed now says so, and an unanswered service proposal's card goes when its time is up
+- Tests: a Jekt v2 message that arrives changed or too old is refused with the code that says why
+- A token is honoured only when its sender's process can be identified as that agent's
+- Pi can run in a container agent, on a model route or on its own keys, from a shared read-only copy
+- Grok runs in a container agent (its model route and its trusted workspace in the agent's own volume)
+- A pane's loading mark now fits the box it is given, so a small slot keeps it centred and off nearby text, and a sleeping or restoring browser pane shows only its panel, never the AgentMux mark over it.
+- A Jekt v2 message to an install that offers no sealing key is refused at the sender with a sentence the agent sees, and never sent unsealed, unless the person sets jekt:require_sealed to false
+- an agent's credential is refused from a process outside that agent's own processes (setting agent:hostcredentialcheck)
+- Each Hermes agent has a Hermes home of its own (its memory, skills and sessions are its own); the account's earlier skills are still read
+- An agent whose Jekt v2 message was refused or expired gets one note at its next turn, naming the recipient, the message id and the reason
+- nightly: the macOS srv leg compiles exactly the selection it runs, so the run step does not rebuild, and its cap is 50 minutes
+
+## 0.60.68 — 2026-12-09
+
+- LAN gate: the fleet feed is read only by my own fleet and by a device paired through the viewer pairing once the Dec 15 grace ends; before it, an unpaired caller keeps the minimal feed and is logged
+- Omarchy: the New Agent picker preselects the person's Omarchy default agent and says how to choose one when there is none
+- Drone: a job's drone can run on another machine (run_on, by name or operating system): that machine's own drone of the same name, followed here until it ends
+- A jekt relayed through the cloud to an install that opens Jekt v2 envelopes carries a signed envelope the receiver checks
+- An agent whose processes reach their memory limit is now told (a note and a pane line); the default limit has a 24 GB floor; the kernel OOM-kill test runs only when asked
+- fix(accounts): a switch no longer asks an idle agent on a full account to prepare, and a run on another account drops the old account's limit
+- Leaving a pane that runs in tmux no longer types Enter and Ctrl-D into its session, which could log the shell out and end the session the pane meant to keep
+- Omarchy: the picker's group heading names Omarchy's version, read from pacman's record of it
+- Hermes Agent (groundwork): its models are read from the older models block and switched with session/set_model, and an agent's OPENAI_BASE_URL is written as a model block into its own config.yaml, never over the person's own
+- Jobs: an app_event job can start when a LAN peer comes online or goes away (peer.online, peer.offline)
+- LAN: a paired machine that is not seen for a minute is reported away, and back when it returns, as a lan:pairing event
+- Competitive benchmark: memory is sampled once the tree's memory is steady, and a window launch counts an echo only when erasing the typed character puts the cells back
+- Competitive benchmark: the Emdash desktop adapter (built from its source; first run on a Windows host pending)
+- Links open in the person's browser on Linux and Omarchy: one opener tries Omarchy's launcher, xdg-open and gio, strips AgentMux's AppImage environment, and says why when none opened; the sign-in shows its link with Copy
+- Pairing: the network panel's Pair block offers Pair a computer and Pair a mobile device as two clear choices, the trust step says what each answer allows, and the pairing entry takes the accent colour while a computer waits
+- A signed pacman repository for Arch and Omarchy: the database, signatures, publishing and pruning (Arch-2)
+- Hermes Agent (Nous Research) is a new agent harness over ACP: installed from a pinned, hash-locked wheel into a private Python environment, started as hermes acp only, with a card in the picker
+- AgentMux on Arch Linux upgrades from the app: the install helper installs the repository-signed Arch package with pacman (Arch-3b)
+- competitive benchmark: the Warp desktop adapter, sharing one body with the Emdash adapter
+- A Browser pane's loading mark no longer turns while it is not lit or its tab is hidden, which removed a steady per-frame style and layout pass
+- Pairing: the trust step leads with My own computer, and says why, when the other computer proves it holds the same account
+- The Linux doc and the release skill's channel check name the pacman repository: its section, key and signature (Arch-4)
+- Showing or hiding a window tab no longer restyles every element in it: an inactive tab hides with opacity alone, and the agent watermark property no longer inherits
+- The Windows portable build no longer needs unzip on the CI runner: it falls back to 7z, then to .NET's zip reader (the hosted Windows image dropped unzip, which failed the 0.60.67 release's Windows build)
+
+## 0.60.67 — 2026-12-09
+
+- A change of AgentMux Headless's macOS service file waits for the old job to leave and puts the old file back if the new one will not load, the service names the AgentMux Headless app once a package carries it (so a Local Network permission survives an upgrade), and the LAN memory and browser sign-ins carry into a new version
+- i18n batch: window controls, workspace modals and developer panels read their text from the language files
+- The Swarm has one line that opens the status bar's network panel, where machines are paired; the pairing spec says the network panel
+- An install now publishes its sealing key with its presence, so a body can be sealed to that install
+- Agent pane: the context stats popover uses two type sizes and bold (heading and the context figure bold, explanation a step smaller in the secondary colour), like the CPU and memory tooltip
+- Editor, Files and Browser panes read their text from the language files
+- A container agent's pane no longer shows Working forever when Docker answers the launch check slowly after a restart
+- Bundles, Global Memory and Swarm read their text from the language files
+- Chat: the cloud tier's core: active pairs with pinned sealing keys, Chat's own seal domain, replay refusal and a size bucket (no relay route yet)
+- Split the viewer feed stream into smaller functions (no behaviour change)
+- Split handle_vault_rotate into smaller functions (no behaviour change)
+- Split handle_tear_off_block into smaller functions (no behaviour change)
+- LAN pairing: the person route lists the paired people with the agents they share and every machine on the network with its pairing state; agents are told how to read another person's marker
+- Split pending_shutdown request_within into smaller functions (no behaviour change)
+- CI: the crypto crates are built optimised in dev and test builds, and a hung test is killed after 2 minutes with its name
+- Hover tips can have a title and an explanation (title, blank line, text): the title bold and larger, the explanation smaller in the secondary colour; the settings info tips and six explanation tips use it
+- Split the Discord gateway handle_dispatch into one function per event (no behaviour change)
+- Split the receiving half of remote operations into named checks; behaviour unchanged
+- CI: SQLite, zstd, the regex engine and the cipher loops run optimised in test builds; the Windows build asks for the same targets in every step so the server's tests are built once; Windows tests skip Defender for the temp folder
+- Split opening a layout file into named steps; behaviour unchanged
+- Split the host's browser-popup handler into named steps; behaviour unchanged
+- Split srv's Windows pipe handle_connection into small functions, with pipe tests pinning its behaviour (no behaviour change)
+- Split the memory write into named steps; behaviour unchanged
+- CI: the macOS compile check's time limit is 50 minutes, and its run summary says which runner it had and how long it took
+- Split the agent bundle exports into named steps; behaviour unchanged
+- Browser panes: a pane parked far off screen is no longer reported as misplaced and put back each time (the system holds a window's position to 16 bits)
+- Windows setup removes the earlier versions' program files from runtime\ on a per-user upgrade too, keeping the newest older one
+- The launcher's startup and upgrade splash plays the same four-block flip as the app instead of fading the mark in and out
+- Split the macOS parent watcher in srv into small functions, with tests (no behaviour change)
+- Browser panes: while the window is being resized the page is hidden behind a still picture of itself and shown again once the final rect is placed, so it is never drawn outside its pane
+- Switching window tabs is now lighter by default (window:lighttabshow is on): an agent pane measures its transcript after the tab is drawn and the live end of a transcript skips drawing rows that are off screen. Settings > Window has a row for it; set it to false for the old behaviour
+- The widget bar's overflow menu scrolls inside the window when it is taller than the room, so every entry stays reachable at 200% chrome zoom
+- A message's marker now says its version (V=1), always states REPLY, and shows PRIORITY as normal or urgent
+- Drone template cards no longer repeat the template's name as a field, a drone made from one takes the template's name, and the Drone pane says an agent can make a drone and shows its key words in bold and colour
+- Competitive benchmark scope: desktop apps only (the command-line products leave the products file; the spec's field section is re-checked against each product's own pages)
+- Settings: widget colour rows keep their label readable (the control wraps under it), and a tab dragged over a pane's first tab shows its insertion line
+- Split filing a task into named steps; behaviour unchanged
+- The Swarm's pairing link wraps in a narrow pane instead of being cut at the edge
+- OpenRouter route: a Free group of the best free models, listed last in the model picker with the request limits, and a clear message when a free model's request limit is reached
+- Groundwork for a Python-based agent harness: the pinned, hash-locked uv install route is back and a `hermes` provider is registered; nothing is offered in the picker yet
+- Drone: an agent can fire a drone on another machine (Drone fire with host); the receiving machine asks the drone's owner first and applies its own check and caps
+- Competitive benchmark: a window launch is valid without T4 when the product has no agent-ready detector yet
+- Gemini 4 models work on pi agents: the pinned pi is raised to 1.8.0, and a changed companion pin gets its own install folder so existing installs pick it up
+- A jekt between two LAN installs that both speak Jekt v2 is carried as a signed envelope: the receiver checks it with the sender's key and its marker says V=2 with the message's KIND, REPLY, PRIORITY and EXPIRES (the Jekt v2 draft, part A1a)
+- AgentMux Headless's update and rollback refusals now say the right thing about a desktop beside it: going back needs both on the same version, and a desktop that is already newer is named as such
+- Swarm rows: the seat and model chips flow on one line, wrapping only when the row is too narrow
+- Attachments: the unused-file sweep never removes a file that was sent to an agent or a chat, so no history loses a file by age
+- Sending files to another machine's agent now says why when fewer files arrived than were sent.
+- A container agent can ask, with a reason, to push one repository's workflow files for ten minutes (gh push-workflows), and a push that changes them says how
+- The agent pane's hover card shows a Bash command laid out for reading: one command per line, bodies indented, long lines wrapped
+
+## 0.60.66 — 2026-12-09
+
+- Shrink the muxspect find handler in srv by splitting it into a host tier and a cross-channel tier
+- giveBlockFocus's doc comment sits on the function again
+- competitive benchmark: the Grok Build CLI adapter (built from its documentation, never run)
+- A message sent with files that AgentMux Cloud refuses for a limit gets the same plain explanation as one without files, and says nothing was sent
+- A message to an agent on another computer carries its priority inside what is signed
+- tmux mirror: a pane whose block was made in a sync that then failed is painted and laid out at the next change instead of staying blank
+- One AgentMux per computer: a desktop app opened beside a running AgentMux Headless does not start its own server and says where to use the Headless; a Headless started beside a running desktop app does not start and says so in one sentence
+- The macOS AgentMux Headless package carries a signed and notarized AgentMux Headless app, built and checked in the release, which the service names as its responsible app so a Local Network permission survives an upgrade
+- Chat: edit, delete and react to a message in a conversation shared with people on other machines
+- A message to an agent on a LAN peer that is not answering goes to the cloud relay at once and is also held for 24 hours; the Headless upgrade screen warns of a UAC prompt only where Headless runs as a Windows service
+- The status bar's network panel is where a computer is paired: pair another computer, answer a request, and unpair, with a count on the pill while a pairing waits; the Swarm no longer hosts it.
+- A signed message that was delivered is not delivered again after AgentMux restarts, and a message that was signed before a restart and not yet delivered still arrives
+- Chat: a member of a conversation shared with other machines can add people, take them out or leave from a machine that only holds a copy
+- Chat: a direct message with a person on another machine is kept by each machine on its own, so two people who can reach each other can always talk
+- competitive benchmark: the Hermes Desktop adapter, the campaign command, a record of the process tree at each memory state, and an interactive marker on Windows that waits for the window to settle
+- A saved sign-in the site refuses at its HTTP sign-in prompt is marked refused and is not offered again, so the approval card no longer comes back after Allow once
+- Text in cards, panels and popovers (the browser's HTTP sign-in card, status-bar popovers, the agent pane's cards and banners) can be selected and copied with Ctrl+C (Cmd+C on macOS)
+- Chat: files in a conversation shared with other machines are sent over the LAN, sealed and under the LAN limits
+- A Vault request first looks for an entry the agent may already use and answers with it, asking the person only when nothing fits (Spec: docs/specs/SPEC_VAULT_AGENTS_FIND_CREDENTIALS_SAVE_WITHOUT_CARDS_TIDY_AND_IN_PANE_CARDS_2026_12_09.md)
+- Chat: start a message, group or channel, and manage a conversation's members (add, remove, leave, mute) from the People pane
+- AgentMux Cloud gateway setting (cloud:gateway): production by default, staging or your own https gateway; each gateway has its own sign-in, and a change applies when AgentMux starts again
+- muxbus: one Cognito M2M token per account client, not one fetch per agent
+- Competitive benchmark: the Windows screen helper compiles again (a comment in its C# source held backticks, which PowerShell reads as escapes), with a test that keeps backticks and dollar signs out of that source
+- Pairing: machines of one name are told apart by version in the list to pair with, a waiting pairing names the machine instead of its id, a cancel says cancelled, and a paired machine shows its host.
+- Sign-in: the host log records each attempt to open the sign-in link and how the opener ended, and the link's hint no longer claims the browser opened
+- Store listing: the 300x300 icon is the current app icon (the listing still showed the old one)
+- Shrink the viewer input handler in srv by splitting it into authorize, parse, find, admit and send steps
+- Chat: a repository's channel is listed as a conversation, shows what agents post to it, and takes a person's post
+- Removed Reload Window from the logo menu; it stays in the command palette
+- AgentMux Cloud gateway: Settings row to choose production, staging or your own gateway, with where it came from; the status bar names a gateway that is not production
+- Linux AppImage: an upgrade removes the older version's launcher entry, so AgentMux is listed once
+- Competitive benchmark: the campaign command writes a profile the run schema accepts (monthly by default, or --profile), with tests
+- LAN messages reach an agent on a machine that runs two copies of AgentMux, and one for a stopped agent of another machine is kept there
+- The app's own and its packages' short descriptions follow the new positioning: AgentMux is a software factory for people and agents (Windows app description, Linux and Arch packages, npm description, Swarm hover text)
+- Store listing: the release's Store job can set the listing description from packaging/store-listing/<language>.json
+- Shrink the Global Memory write in srv by splitting its input check and its new and edited entries into steps
+- Chat: the System feed shows the bulletins posted for the whole fleet, read-only
+- README: AgentMux is a software factory (and a knowledge factory) for people and agents; The Problem reframed around the factory
+- i18n batch: block frame, request cards, error boundary, app errors and notices read their text from the language files
+- i18n batch: status bar and its popovers read their text from the language files
+- i18n batch: shared elements, modals, tabs and workspace read their text from the language files
+- A new agent's first reply says it is an AgentMux agent and gives four pointers
+- i18n batch: Settings pages read their text from the language files
+- A Browser pane's page is cut to what its pane shows, is read back after every move on Windows, and a pane that only moves follows at once on macOS
+- i18n batch: Kanban and Drone views read their text from the language files
+- Store listing: the release's Store job can also set the listing's feature bullets
+- i18n batch: agent pane parts read their text from the language files
+- Publish the AgentMux package to the Arch User Repository (agentmux-bin) after each release, switched off until AUR_PUBLISH_ENABLED is set
+- i18n batch: agent pane parts read their text from the language files
+- i18n batch: agent pane parts read their text from the language files
+- A sign-in a page sent is saved to the Vault as its strip shows, with Undo, instead of asking first
+- A container agent's startup instructions follow Global Memory even when its pane is parked, and running agents are told when it changes
+- Windows setup removes the earlier versions' frontend bundles when it upgrades an install, so the install no longer grows by a few MB with every version
+- The Headless packages no longer carry the web UI's source maps (about 58 MB unpacked); each release publishes them as a maps archive per platform instead
+- Split handle_ui_browser_request_bypass into smaller functions (no behaviour change)
+- Split session_other_builds restore into smaller functions (no behaviour change)
+- Chat: the group and channel name field shows its label, and a system conversation's members panel offers only mute
+- Browser panes: the connection and path pickers now cut the page away under them, a floating Browser pane with nothing showing is hidden instead of a 1x1 page, and guard tests pin the page inside its pane for each event that moves it
+- Split the DeleteTab saga run into smaller functions (no behaviour change)
+- ci: give the srv http clients tree check a 30 s timeout so a busy runner does not fail it
+- i18n batch: accounts, Vault and related views read their text from the language files
+- Split handle_widgets_install into smaller functions (no behaviour change)
+- tests: the Store step's PowerShell tests get a 60 s timeout, so a cold pwsh on a busy runner no longer fails the merge queue
+- Chat: a replaced bulletin leaves the open System feed, quota-mode notices reach Chat, and the feed is hidden once no bulletin for the whole fleet is live
+- A leftover subwindow no longer stops the session restoring after an upgrade restart, and a workspace with tabs and no window is listed as a closed window to reopen: no tabs are lost
+- A pane's loading cover shows the AgentMux mark solid and still instead of the turning blocks
+
+## 0.60.65 — 2026-12-08
+
+- The status bar panels show the addresses and port this computer announces on the LAN, when this version was installed, and who shares the data folder
+- Shrink the work-claim handler in srv by splitting out lease recovery, named claim and next claim
+- Vault on Linux: Reveal and Copy confirm it is you with a Vault passphrase asked inside the card; srv gives a value only against a fresh single-use pass
+- Chat: attach files to a message (a picture shows inline, any other file is a chip you can save, nothing opens by itself)
+- LAN: pair with another machine by a six-digit code, as your own machine or another person's: the pairing is made on both screens, ends with a signed record on each side, and gives Chat sealed messages between the two installs
+- Swarm and Settings: pair a machine by a six-digit code from the Swarm, say whose it is, share agents with another person's machine, unpair from a panel in its row, and answer for machines trusted before pairing existed
+- Competitive benchmark: the macOS platform driver (process list, physical footprint and window watcher through one Swift helper) and the shared screen-watcher module
+- Competitive benchmark: the monthly report generator (tables, the claims the rule allows, the trend against last month, flags)
+- A pane whose overlay changes on every write no longer blocks the main window's memory recycle
+- feat(agent-picker): on Omarchy, an On this computer (Omarchy) group lists the agents Omarchy installed that AgentMux can run and starts them on this computer's own copy; their shared instructions and skills are read, read-only
+- Settings lists each profile's remembered browser sign-ins, with Forget
+- Small review follow-ups: a dead doc path, the Claude Code pin spec, the Atlas publish timer and the benchmark harness
+- Chat: while a long list of search results scrolls, the search box stays in view; a result is read to a screen reader with its text
+- Linux: the Arch package depends on hicolor-icon-theme and passes namcap
+- Release: the Microsoft Store listing gets its first images: the backdrop, box art, poster and seven screenshots
+- Separate the remembered sign-in account from the site line
+- Release: a Store-listing-only run (the variable MSSTORE_LISTING_ONLY names a release tag; the Store job runs alone for it, with the images from main)
+- A pane opened beside another is sized the same in the window as on the server, even when the request carried an absolute size
+- People: the Atlas bar has a Share button with the faces of the people who see the map
+- tmux control mode: a mirrored pane's keys go to the attached session's pane (the tmux block controller)
+- Status bar: keep the last-sound line short instead of showing a whole command
+- Competitive benchmark: the Linux platform driver (PSS from /proc, X11 window watcher in Python) and the helpers the drivers share
+- A model warning is no longer shown when the harness already runs the model the pane asked for
+- ci(nightly): one rustc at a time on the Windows workspace test build
+- An agent made from the Omarchy group keeps its choice of running the copy already on the computer when it is exported, imported or moved; on a computer that is not Omarchy it runs AgentMux's own copy and says so once.
+- Chat search: a failed read while jumping to a result says so, instead of nothing
+- History compact form and the provider-session sweep are on by default; the idle-limit retention seed applies only after a pass has proved every zone
+- tmux control mode: attach and detach a session and its windows become tabs, behind tmux:control
+- After an app upgrade the LAN list shows one entry per install, so a host-targeted call reaches the machine at once; two look-alike instances are offered as name:port
+- Agent pane: a turn the harness cancelled is read as cancelled, and still counts as a turn you missed
+- Benchmark: the config checks growthMinutes and a missing products array, naming the profile or file
+- LAN: a host that has not upgraded keeps working for 7 days if this machine trusted it before the gate; a refused remote operation says why (and the sender shows the reason, not 403)
+- Settings: a Mirror tmux sessions as tabs switch (tmux:control), off by default
+- Swarm: the seat-role chip is the same solid chip as the LAN and OS chips
+- Voice input says when Groq refused the key (or is busy or unreachable) and where to fix it, and moves a plain key out of settings
+- Competitive benchmark: launch markers for command-line products read from a pseudo-terminal, and the Claude Code adapter
+- Competitive benchmark: the screen helper's last output line is read before it is reported ended, and the launched process reaches the helper at once, so the first-window time is not stamped late (#49537)
+- Move: a container agent can be exported, imported and moved, with the runtime argument to change where it runs
+- Answering a browser pane's request hides it at once with a fade and the bar's progress mark, then does the work; a refused answer brings it back with the reason
+- Status bar: the last-sound tooltip keeps the whole tool description
+- People: the share panel stays inside a narrow Kanban or Atlas pane instead of hanging over its neighbour
+- Voice input: audio goes to Groq in chunks while you talk, the last words are sent when you stop, a quiet TV is not transcribed, and each dictation logs one timing line
+- History migration no longer rebuilds a zone whose appends are whole lines (every harness but Claude); per-harness round-trip and sweep-scope tests
+- tasks: claiming a task says in one line whether your clone of its repository is behind GitHub, so you fetch before starting
+- Chat: a conversation can include people on other machines you have paired with a code, kept sealed, with each message showing sending, held or delivered
+- First-run check: Check again sees Node/npm installed after AgentMux started, by reading the login shell's PATH (Windows: the registry's) again, with no restart
+- Headless: after a switch from the desktop app, the agents the desktop had running start (no pane needed), and an agent's auto-start setting now starts it when AgentMux starts (#49563)
+- tmux control mode: attach a session from the palette; its windows are tabs with a chip, a link-down line, and a Hide or Kill panel on close
+- Move: a container agent's exported file is named by its container path when its working folder is spelled another way (fixes the Windows test failure)
+- A popover kept inside a pane stays inside it at any pane height: in a very short pane it slides up over its button, or takes the pane's height and scrolls
+- A warm window-tab switch focuses the composer after that tab has painted
+- Round-trip tests for every harness's tool calls (large, binary-looking, unicode, failed outputs, compaction summary)
+- Voice dictation: ending a dictation with "send it" sends the message hands-free in the agent composer
+- competitive benchmark: the Codex CLI adapter, and a submit key sent after the text
+- History migration: the fragment-free scan of a long gap checks the stop flag and pauses between chunks
+- When AgentMux Cloud refuses a message for a limit (a free allowance spent, free capacity paused, too many starts), the sender is told what ran out, when it returns and what to do, in plain words, with no retry loop
+- Browser: stopping auto-approve holds off the person's standing grant too, so a committing click after it asks; answers name the grant that applies and Browser list shows each pane's auto-approve
+- Browser click: a label span slotted into the target, or named by its aria-labelledby, counts as the target instead of covering it
+- Browser wait: an idle wait also holds while a progress bar or spinner with no value is showing, and says when it gave up on one that stayed
+- History compact form joins the streamed text chunks of ACP harnesses, losslessly and only for what was appended since the last pass
+- Make the history proof's mark test independent of other tests running in the same process
+- A message to an agent on another computer is sealed so that only that agent's AgentMux can read it
+- competitive benchmark: the Hermes Agent CLI adapter
+- Chat: a conversation shared over the LAN catches up what it missed, and the member picker lists the people of paired machines
+- A test runs gh behind timeout, env, xargs and a script, as a container agent's tool calls do, and checks each gets the per-call token
+- Every harness other than Claude records its sessions as segments of its agent's conversation, the record the provider-file proof starts from
+- Added window:lighttabshow (off by default): switching to a window tab does less work in the click, so a large agent transcript no longer holds the switch up
+- A signed message made before this AgentMux started is not counted as verified in the first minutes after the start
+- fix(store): the MSIX manifest's publisher display name is AgentMux Corp, which the Store account now requires (the Store refused the commit of 0.60.64)
+- Files attached in older versions open again: every start brings the older versions' attachments into the running version's store
+- The Headless upgrade screen no longer waits for ever: it asks the server's public route whether the new version answers, says when the upgrade signed this page out, offers Reload after two minutes, and warns which system prompt may appear and why
+- The chrome zoom (title bar, status bar, pane headers) is saved and comes back after an upgrade, a restart or a new tab, on the desktop and in Headless
+- The status bar's LAN diamond and cloud dot show a blue highlight running along their border while LAN is searching or AgentMux Cloud is connecting
+- Choices AgentMux remembers (command palette recents, sort orders, last runtime, Files pins and recents, editor split, Swarm dismissed rows, widget ports) are kept in settings, so they follow you to another browser and survive an upgrade
+- Closing a tmux pane no longer hangs on macOS when its output is still unread: the pane's pty is released before waiting for the tmux client to exit.
+
 ## 0.60.64 — 2026-12-08
 
 - Chat: a person's message in a Chat pane reaches the agent it addresses, agents get a Chat tool, and an agent's own posts wake no one

@@ -13,12 +13,14 @@ pub mod activity_watcher;
 pub mod action_audit;
 pub mod audit_store;
 pub mod controller_wait;
+pub mod cross_tier_dup;
 pub mod cli_native_audit;
 pub mod turn_audit;
 pub mod handler;
 mod handler_lock;
 pub mod held_notes;
 pub mod held_request;
+pub mod leader_confirm;
 pub mod progress_watcher;
 pub mod poller;
 pub mod rate_limiter;
@@ -34,7 +36,21 @@ pub mod types;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod reagent_sig_tests;
+#[cfg(test)]
+mod wan_check_tests;
+#[cfg(test)]
 mod newer_peer_tests;
+#[cfg(test)]
+mod turn_gate_carry_tests;
+#[cfg(test)]
+mod trust_property_tests;
+#[cfg(test)]
+mod drone_run_tests;
+#[cfg(test)]
+mod trust_stop_label_tests;
+#[cfg(kani)]
+mod trust_proofs;
 
 
 // ---- Constants ----

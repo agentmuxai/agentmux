@@ -23,10 +23,14 @@ use cef::*;
 use crate::state::AppState;
 
 mod window;
+#[cfg(not(target_os = "windows"))]
+mod hide_window;
 mod page_fade;
 #[cfg(target_os = "windows")]
 mod main_focus;
 pub(crate) mod focus;
+#[cfg(any(target_os = "linux", test))]
+mod linux_activate;
 #[cfg(not(target_os = "windows"))]
 mod window_maximized;
 mod drag;
@@ -48,6 +52,8 @@ pub(crate) mod stall_watch;
 mod create_window;
 pub use create_window::{post_create_restored_window, post_create_window, post_create_window_with};
 pub use window::*;
+#[cfg(not(target_os = "windows"))]
+pub use hide_window::post_hide_window;
 pub use page_fade::post_page_fade;
 #[cfg(not(target_os = "windows"))]
 pub use window_maximized::*;
@@ -68,9 +74,17 @@ pub(crate) use platform_macos::*;
 /// Get the CEF Views Window for a browser label on the UI thread.
 pub(crate) fn get_window_on_ui(state: &Arc<AppState>, label: &str) -> Option<Window> {
     // Phase H.2.b — reducer-aware lookup with fallback.
-    let mut browser = state.get_browser(label)?;
-    let browser_view = browser_view_get_for_browser(Some(&mut browser))?;
-    browser_view.window()
+    if let Some(mut browser) = state.get_browser(label) {
+        if let Some(browser_view) = browser_view_get_for_browser(Some(&mut browser)) {
+            if let Some(window) = browser_view.window() {
+                return Some(window);
+            }
+        }
+    }
+    // On Linux/macOS a loaded BrowserView can lose its Window reference (`browser_view.window()` returns None).
+    // The Window cached at on_window_created stays valid for the window's lifetime; use it when the live lookup
+    // has no window, as the other window tasks already do.
+    state.windows.lock().get(label).cloned()
 }
 
 /// Every close the host decided on comes through here, so the window is marked as decided: what

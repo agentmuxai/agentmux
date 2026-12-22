@@ -17,7 +17,9 @@ pub mod attachments;
 pub mod blockstats;
 pub mod build_slot;
 pub mod browser_grants;
+pub mod install_card;
 pub mod pins;
+pub mod service_asks;
 pub mod shells;
 pub mod block;
 pub mod commands;
@@ -36,6 +38,7 @@ pub mod bundle_import;
 pub mod dreams;
 pub mod lan_firewall;
 pub mod native_memory;
+pub mod notifications;
 pub mod mcp;
 pub mod layout;
 pub mod misc;
@@ -49,9 +52,11 @@ pub mod remotes;
 pub mod session;
 pub mod skill;
 pub mod slug_migration;
+pub mod tmux;
 pub mod toolchain;
 pub mod tower;
 pub mod viewer;
+pub mod away;
 pub mod workspace_import;
 pub mod input_history;
 pub mod websocket;
@@ -64,7 +69,9 @@ pub use attachments::*;
 pub use blockstats::*;
 pub use build_slot::*;
 pub use browser_grants::*;
+pub use install_card::*;
 pub use pins::*;
+pub use service_asks::*;
 pub use shells::*;
 pub use block::*;
 pub use commands::*;
@@ -84,6 +91,7 @@ pub use bundle_import::*;
 pub use dreams::*;
 pub use lan_firewall::*;
 pub use native_memory::*;
+pub use notifications::*;
 pub use mcp::*;
 pub use misc::*;
 pub use muxbus_delivery::*;
@@ -95,10 +103,12 @@ pub use remotes::*;
 pub use session::*;
 pub use skill::*;
 pub use slug_migration::*;
+pub use tmux::*;
 pub use toolchain::*;
 pub use remote_panes::*;
 pub use tower::*;
 pub use viewer::*;
+pub use away::*;
 pub use workspace_import::*;
 pub use input_history::*;
 pub use websocket::*;
@@ -137,10 +147,6 @@ pub struct RpcMessage {
 }
 
 impl RpcMessage {
-    pub fn is_rpc_request(&self) -> bool {
-        !self.command.is_empty() || !self.reqid.is_empty()
-    }
-
     /// Validates the packet structure. Matches Go's `RpcMessage.Validate()`.
     pub fn validate(&self) -> Result<(), String> {
         if !self.reqid.is_empty() && !self.resid.is_empty() {

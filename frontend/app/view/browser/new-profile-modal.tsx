@@ -13,6 +13,7 @@ import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/element/modal";
 import { PaletteSwatches } from "@/app/components/palette-swatches";
 import { createBrowserProfile, nextProfileColor } from "./browser-profiles";
 import type { BrowserProfile } from "@/types/rpc/BrowserProfile";
+import { t } from "@/app/i18n/i18n";
 
 export function NewProfileModal(props: { onCreated: (profile: BrowserProfile) => void; close: () => void }): JSX.Element {
     const [name, setName] = createSignal("");
@@ -37,16 +38,16 @@ export function NewProfileModal(props: { onCreated: (profile: BrowserProfile) =>
     };
 
     return (
-        <Modal open={true} scope="pane" onClose={props.close} size="sm" ariaLabel="New browser profile">
-            <ModalHeader title="New profile" />
+        <Modal open={true} scope="pane" onClose={props.close} size="sm" ariaLabel={t("browserNewProfile.aria")}>
+            <ModalHeader title={t("browserNewProfile.title")} />
             <ModalBody>
                 <div class="browser-new-profile">
-                    <Field label="Name" description="A profile keeps its own sign-ins, cookies and site data.">
+                    <Field label={t("browserNewProfile.name")} description={t("browserNewProfile.description")}>
                         <TextInput
                             value={name()}
                             autofocus
                             maxLength={40}
-                            placeholder="Work"
+                            placeholder={t("browserNewProfile.placeholder")}
                             onInput={(e) => setName(e.currentTarget.value)}
                             onKeyDown={(e) => {
                                 if (e.key === "Enter") {
@@ -56,8 +57,8 @@ export function NewProfileModal(props: { onCreated: (profile: BrowserProfile) =>
                             }}
                         />
                     </Field>
-                    <Field label="Colour">
-                        <PaletteSwatches label="Colour" value={color()} onSelect={(slot) => slot && setColor(slot.hex)} />
+                    <Field label={t("browserNewProfile.colour")}>
+                        <PaletteSwatches label={t("browserNewProfile.colour")} value={color()} onSelect={(slot) => slot && setColor(slot.hex)} />
                     </Field>
                     <Show when={error()}>
                         <div class="browser-new-profile-error" role="alert">
@@ -67,9 +68,9 @@ export function NewProfileModal(props: { onCreated: (profile: BrowserProfile) =>
                 </div>
             </ModalBody>
             <ModalFooter>
-                <Button onClick={props.close}>Cancel</Button>
+                <Button onClick={props.close}>{t("browser.driven.cancel")}</Button>
                 <Button tone="accent" busy={busy()} disabled={!name().trim()} onClick={() => create()}>
-                    Create
+                    {t("browserNewProfile.create")}
                 </Button>
             </ModalFooter>
         </Modal>

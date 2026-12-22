@@ -4,12 +4,13 @@
 
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import type { PaneVoiceHandle } from "@/app/hook/useVoiceInput";
+import { t } from "@/app/i18n/i18n";
 import { noteResolved, registerPaneCommandRunner, type RunResult } from "@/app/keybindings/app-api";
 import { appHandleKeyDown } from "@/app/store/keymodel";
 import { isChordActive, resolveKeyEvent } from "@/app/store/keymodel-dispatch";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
-import { appliedWindowTheme } from "@/app/store/window-appearance";
+import { themeForSurface } from "@/app/store/surface-theme";
 import { RpcApi } from "@/app/store/rpc-api";
 import { sendWSCommand } from "@/app/store/ws";
 import { makeFeBlockRouteId } from "@/app/store/rpc-router";
@@ -51,6 +52,14 @@ function startRestartButton(icon: string, title: string, click: () => void): Ico
     return { elemtype: "iconbutton", icon, click, title };
 }
 
+/** What the Start or Restart row says, for a command or a shell in this state; null for a state with no row. */
+function startRestartTitle(isCmd: boolean, status: string): string | null {
+    if (status == "init") return t(isCmd ? "termView.startCommand" : "termView.startShell");
+    if (status == "running") return t(isCmd ? "termView.commandRunning" : "termView.shellRunning");
+    if (status == "done") return t(isCmd ? "termView.commandExited" : "termView.shellExited");
+    return null;
+}
+
 /** The terminal's state behind its native pane tab (`terminalPaneTab`,
  *  term.tsx). */
 class TermViewModel {
@@ -76,6 +85,8 @@ class TermViewModel {
     termZoomAtom: () => number;
     termThemeNameAtom: () => string;
     termTransparencyAtom: () => number;
+    /** The theme's terminal palette follows this: the settled theme while on screen, held while dormant (spec §4.5). */
+    surfaceTheme: Accessor<string>;
     scrollSensitivityAtom: () => number;
     endIconButtons: () => IconButtonDecl[];
     shellProcFullStatus: SignalAtom<BlockControllerRuntimeStatus>;
@@ -100,6 +111,7 @@ class TermViewModel {
         this.ctx = ctx;
         this.viewType = "term";
         this.blockId = blockId;
+        this.surfaceTheme = themeForSurface(ctx.visibility);
         this.meta = ctx.meta;
         this.isFocused = ctx.isFocused;
         this.termRpcClient = new TermRpcClient(blockId, this);
@@ -108,7 +120,6 @@ class TermViewModel {
         this.termMode = createMemo(() => this.meta()?.["term:mode"] ?? "term");
 
         this.isRestarting = createSignalAtom(false);
-
         this.viewName = createMemo(() => termViewName(this.meta()));
 
         this.isCmdController = createMemo(() => this.meta()?.controller == "cmd");
@@ -156,7 +167,7 @@ class TermViewModel {
                         icon: "refresh",
                         iconColor: "var(--success-color)",
                         iconSpin: true,
-                        title: "Restarting Command",
+                        title: t("termView.restartingCommand"),
                         noAction: true,
                     });
                 } else {
@@ -167,7 +178,7 @@ class TermViewModel {
                                 elemtype: "iconbutton",
                                 icon: "check",
                                 iconColor: "var(--success-color)",
-                                title: "Command Exited Successfully",
+                                title: t("termView.commandSucceeded"),
                                 noAction: true,
                             });
                         } else {
@@ -175,7 +186,7 @@ class TermViewModel {
                                 elemtype: "iconbutton",
                                 icon: "xmark",
                                 iconColor: "var(--error-color)",
-                                title: "Exit Code: " + fullShellProcStatus?.shellprocexitcode,
+                                title: t("termView.exitCode", { code: String(fullShellProcStatus?.shellprocexitcode) }),
                                 noAction: true,
                             });
                         }
@@ -222,10 +233,10 @@ class TermViewModel {
 
         this.blockBg = createMemo(() => {
             const fullConfig = atoms.fullConfigAtom();
-            appliedWindowTheme(); // see TermThemeUpdater
+            const surfaceTheme = this.surfaceTheme(); // see TermThemeUpdater
             const themeName = this.termThemeNameAtom();
             const termTransparency = this.termTransparencyAtom();
-            const [_, bgcolor] = computeTheme(fullConfig, themeName, termTransparency);
+            const [_, bgcolor] = computeTheme(fullConfig, themeName, termTransparency, surfaceTheme);
             if (bgcolor != null) return { bg: bgcolor };
             return null;
         });
@@ -259,20 +270,9 @@ class TermViewModel {
             const isCmd = this.isCmdController();
             if (meta?.["controller"] != "cmd" && shellProcStatus != "done") return [];
             if (connStatus?.status != "connected") return [];
-            let iconName: string = null;
-            let title: string = null;
-            const noun = isCmd ? "Command" : "Shell";
-            if (shellProcStatus == "init") {
-                iconName = "play";
-                title = "Click to Start " + noun;
-            } else if (shellProcStatus == "running") {
-                iconName = "refresh";
-                title = noun + " Running. Click to Restart";
-            } else if (shellProcStatus == "done") {
-                iconName = "refresh";
-                title = noun + " Exited. Click to Restart";
-            }
-            if (iconName == null) return [];
+            const title = startRestartTitle(isCmd, shellProcStatus);
+            if (title == null) return [];
+            const iconName = shellProcStatus == "init" ? "play" : "refresh";
             return [startRestartButton(iconName, title, this.forceRestartController.bind(this))];
         });
 
@@ -411,7 +411,15 @@ class TermViewModel {
         // takes only its skip-list bindings and its own copy / paste / clear;
         // every other key goes to the shell. A pending chord's second key
         // goes to the dispatcher.
-        const resolved = resolveKeyEvent(muxEvent, { terminalFocus: true, textInputFocus: false, textInputFilled: false, viewType: "term", docTabsHost: false });
+        const resolved = resolveKeyEvent(muxEvent, {
+            terminalFocus: true,
+            textInputFocus: false,
+            textInputFilled: false,
+            viewType: "term",
+            docTabsHost: false,
+            agentMessageUp: false,
+            agentMessageDown: false,
+        });
         const consume = () => {
             event.preventDefault();
             event.stopPropagation();

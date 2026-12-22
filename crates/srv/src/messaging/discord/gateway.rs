@@ -390,6 +390,101 @@ fn identify_text(token: &str) -> String {
     .unwrap_or_default()
 }
 
+/// READY: remember the session and mark the connection connected.
+fn on_ready(data: Option<Value>, session: &mut Option<Session>, health: &Arc<Mutex<BridgeHealth>>) {
+    let Some(data) = data else { return };
+    if let Ok(ready) = serde_json::from_value::<ReadyEvent>(data) {
+        let username = ready
+            .user
+            .as_ref()
+            .map(|u| u.username.as_str())
+            .unwrap_or("unknown");
+        tracing::info!(
+            "discord_bridge: READY as {}, session {}",
+            username,
+            ready.session_id
+        );
+        *session = Some(Session {
+            session_id: ready.session_id.clone(),
+            resume_url: ready.resume_gateway_url.clone(),
+            last_seq: 0,
+        });
+        let mut h = health.lock().unwrap();
+        h.status = BridgeStatus::Connected;
+        h.error = None;
+    }
+}
+
+/// Hand a person's message to the agent the bridge targets.
+fn inject_message(target: &str, msg: &MessageCreate) {
+    let envelope = format!("[Discord @{}]: {}", msg.author.username, msg.content);
+    let req = InjectionRequest {
+        target_agent: target.to_string(),
+        message: envelope,
+        source_agent: Some("discord".to_string()),
+        request_id: Some(msg.id.clone()),
+        priority: None,
+        jekt_tier: None,
+        delivery_tier: Some("wan".to_string()),
+        forward_hops: 0,
+        ..Default::default()
+    };
+    let result = crate::server::jekt_entry::inject_from_bridge(req, &msg.content);
+    if result.success {
+        tracing::debug!(
+            "discord_bridge: injected msg from {} to agent {}",
+            msg.author.username,
+            target
+        );
+    } else {
+        tracing::warn!(
+            "discord_bridge: inject to agent {} failed: {:?}",
+            target,
+            result.error
+        );
+    }
+}
+
+/// MESSAGE_CREATE: a person's message in the configured channel marks the connection active and, with a target
+/// agent configured, is injected to it.
+fn on_message_create(data: Option<Value>, channel_id: &str, target_agent: &Option<String>, health: &Arc<Mutex<BridgeHealth>>) {
+    let data = match data {
+        Some(d) => d,
+        None => return,
+    };
+    let msg: MessageCreate = match serde_json::from_value(data) {
+        Ok(m) => m,
+        Err(e) => {
+            tracing::warn!("discord_bridge: parse MESSAGE_CREATE: {e}");
+            return;
+        }
+    };
+
+    // Ignore bot messages (including our own bot)
+    if msg.author.bot.unwrap_or(false) {
+        return;
+    }
+
+    // Only process messages from the configured channel
+    if msg.channel_id != channel_id {
+        return;
+    }
+
+    {
+        let mut h = health.lock().unwrap();
+        h.last_event_at = Some(unix_secs());
+    }
+
+    let Some(target) = target_agent else {
+        tracing::debug!(
+            "discord_bridge: message from {} (no target agent configured)",
+            msg.author.username
+        );
+        return;
+    };
+    inject_message(target, &msg);
+}
+
 fn handle_dispatch(
     event_type: Option<&str>,
     data: Option<Value>,
@@ -399,30 +494,7 @@ fn handle_dispatch(
     health: &Arc<Mutex<BridgeHealth>>,
 ) {
     match event_type {
-        Some("READY") => {
-            if let Some(data) = data {
-                if let Ok(ready) = serde_json::from_value::<ReadyEvent>(data) {
-                    let username = ready
-                        .user
-                        .as_ref()
-                        .map(|u| u.username.as_str())
-                        .unwrap_or("unknown");
-                    tracing::info!(
-                        "discord_bridge: READY as {}, session {}",
-                        username,
-                        ready.session_id
-                    );
-                    *session = Some(Session {
-                        session_id: ready.session_id.clone(),
-                        resume_url: ready.resume_gateway_url.clone(),
-                        last_seq: 0,
-                    });
-                    let mut h = health.lock().unwrap();
-                    h.status = BridgeStatus::Connected;
-                    h.error = None;
-                }
-            }
-        }
+        Some("READY") => on_ready(data, session, health),
 
         Some("RESUMED") => {
             tracing::info!("discord_bridge: session RESUMED");
@@ -431,69 +503,7 @@ fn handle_dispatch(
             h.error = None;
         }
 
-        Some("MESSAGE_CREATE") => {
-            let data = match data {
-                Some(d) => d,
-                None => return,
-            };
-            let msg: MessageCreate = match serde_json::from_value(data) {
-                Ok(m) => m,
-                Err(e) => {
-                    tracing::warn!("discord_bridge: parse MESSAGE_CREATE: {e}");
-                    return;
-                }
-            };
-
-            // Ignore bot messages (including our own bot)
-            if msg.author.bot.unwrap_or(false) {
-                return;
-            }
-
-            // Only process messages from the configured channel
-            if msg.channel_id != channel_id {
-                return;
-            }
-
-            {
-                let mut h = health.lock().unwrap();
-                h.last_event_at = Some(unix_secs());
-            }
-
-            let Some(target) = target_agent else {
-                tracing::debug!(
-                    "discord_bridge: message from {} (no target agent configured)",
-                    msg.author.username
-                );
-                return;
-            };
-
-            let envelope = format!("[Discord @{}]: {}", msg.author.username, msg.content);
-            let req = InjectionRequest {
-                target_agent: target.clone(),
-                message: envelope,
-                source_agent: Some("discord".to_string()),
-                request_id: Some(msg.id.clone()),
-                priority: None,
-                jekt_tier: None,
-                delivery_tier: Some("wan".to_string()),
-                forward_hops: 0,
-                ..Default::default()
-            };
-            let result = crate::server::jekt_entry::inject_from_bridge(req, &msg.content);
-            if result.success {
-                tracing::debug!(
-                    "discord_bridge: injected msg from {} to agent {}",
-                    msg.author.username,
-                    target
-                );
-            } else {
-                tracing::warn!(
-                    "discord_bridge: inject to agent {} failed: {:?}",
-                    target,
-                    result.error
-                );
-            }
-        }
+        Some("MESSAGE_CREATE") => on_message_create(data, channel_id, target_agent, health),
 
         Some(t) => {
             tracing::debug!("discord_bridge: unhandled event {t}");

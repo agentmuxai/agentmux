@@ -52,6 +52,14 @@
     margin: 0 0 var(--space-2) 0;
     font-size: var(--text-xs);
     color: var(--secondary-text-color);
+
+    // A button inside the sentence (the path to where the sets are edited) wraps like the words around it, so a narrow
+    // pane does not cut it off.
+    .ui-button {
+        white-space: normal;
+        text-align: left;
+        max-width: 100%;
+    }
 }
 
 // Flags a known, tracked limitation (bind/unbind doesn't yet gate config

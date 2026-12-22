@@ -10,6 +10,10 @@ import {
     DREAMS_PAGE,
     dreamableAgents,
     filesTouched,
+    modeOf,
+    shownMode,
+    opDecisionsFor,
+    problemsOf,
     hasOpenDream,
     mergeFresh,
     find,
@@ -17,6 +21,8 @@ import {
     listOf,
     nextCursor,
     OPS,
+    reviewFirstOf,
+    withReviewFirst,
     sizeChange,
     skippedWhy,
     STATES,
@@ -34,8 +40,20 @@ describe("the names a dream's record is shown under", () => {
     });
 
     it("names the states and triggers srv records", () => {
-        expect(STATES.map((s) => s.id)).toEqual(["queued", "running", "ready", "applied", "rejected", "reverted", "held", "failed"]);
-        expect(TRIGGERS.map((s) => s.id)).toEqual(["compaction", "idle", "built_up", "nightly", "person"]);
+        expect(STATES.map((s) => s.id)).toEqual([
+            "queued",
+            "running",
+            "checking",
+            "ready",
+            "applied",
+            "partly_applied",
+            "refused",
+            "rejected",
+            "reverted",
+            "held",
+            "failed",
+        ]);
+        expect(TRIGGERS.map((s) => s.id)).toEqual(["compaction", "idle", "built_up", "nightly", "person", "lessons"]);
         expect(OPS.map((s) => s.id)).toEqual(["add", "merge", "rewrite", "remove"]);
     });
 
@@ -94,9 +112,10 @@ describe("what the person can decide about a dream", () => {
         expect(decisionsFor({ state: "applied", memory_kind: "personal" })).toEqual(["revert"]);
     });
 
-    it("is only reject for a Global Memory dream, which is not applied from here yet", () => {
-        expect(decisionsFor({ state: "ready", memory_kind: "global" })).toEqual(["reject"]);
-        expect(decisionsFor({ state: "applied", memory_kind: "global" })).toEqual([]);
+    it("is the same for a Global Memory dream: apply or reject when ready, revert once applied", () => {
+        expect(decisionsFor({ state: "ready", memory_kind: "global" })).toEqual(["apply", "reject"]);
+        expect(decisionsFor({ state: "applied", memory_kind: "global" })).toEqual(["revert"]);
+        expect(decisionsFor({ state: "held", memory_kind: "global" })).toEqual([]);
     });
 
     it("is nothing while a dream is queued, running, held, failed, rejected or reverted", () => {
@@ -141,5 +160,66 @@ describe("keeping the list current while a dream waits for its pass", () => {
         const merged = mergeFresh([d("a", "queued"), older], [d("n", "queued"), d("a", "queued")]);
         expect(merged.map((x: { id: string }) => x.id)).toEqual(["n", "a", "old"]);
         expect(merged[2]).toBe(older);
+    });
+});
+
+describe("what the checks said", () => {
+    it("reads the checker's problems from the JSON srv kept, and nothing from anything else", () => {
+        const json = JSON.stringify([{ kind: "invented_fact", quote: "a quote that is long", checked: true, note: "not in the notes" }, { kind: 3 }]);
+        expect(problemsOf(json)).toEqual([
+            { kind: "invented_fact", quote: "a quote that is long", checked: true, note: "not in the notes" },
+            { kind: "", quote: "", checked: false, note: "" },
+        ]);
+        expect(problemsOf("not json")).toEqual([]);
+        expect(problemsOf('{"kind":"x"}')).toEqual([]);
+        expect(problemsOf("[]")).toEqual([]);
+    });
+
+    it("offers undo for an applied operation that stands, and apply anyway for a refused one that was not applied", () => {
+        const o = (over: object) => ({ applied_version_id: "", check: "", undone: false, ...over });
+        expect(opDecisionsFor("applied", o({ applied_version_id: "v1" }))).toEqual(["undo"]);
+        expect(opDecisionsFor("partly_applied", o({ applied_version_id: "v1", check: "approved" }))).toEqual(["undo"]);
+        expect(opDecisionsFor("applied", o({ applied_version_id: "v1", undone: true }))).toEqual([]);
+        expect(opDecisionsFor("partly_applied", o({ check: "refused" }))).toEqual(["applyAnyway"]);
+        expect(opDecisionsFor("refused", o({ check: "refused" }))).toEqual(["applyAnyway"]);
+        expect(opDecisionsFor("ready", o({ check: "refused" }))).toEqual([]);
+        expect(opDecisionsFor("ready", o({ check: "refused" }), false)).toEqual(["applyAnyway"]);
+        expect(opDecisionsFor("refused", o({ check: "approved" }))).toEqual([]);
+        expect(opDecisionsFor("held", o({ check: "refused" }))).toEqual([]);
+        expect(opDecisionsFor("failed", o({ applied_version_id: "v1" }))).toEqual([]);
+    });
+
+    it("lets a partly applied dream be reverted and gives a refused one no whole decision", () => {
+        expect(decisionsFor({ state: "partly_applied", memory_kind: "personal" })).toEqual(["revert"]);
+        expect(decisionsFor({ state: "refused", memory_kind: "personal" })).toEqual([]);
+        expect(decisionsFor({ state: "checking", memory_kind: "personal" })).toEqual([]);
+    });
+
+    it("reads a mode setting as one of the three, and anything else as no second check", () => {
+        expect(["", "off", "review", "autonomous", "whenever", undefined, 3].map(modeOf)).toEqual(["", "off", "review", "autonomous", "", "", ""]);
+    });
+
+    it("shows a mode not chosen as autonomous only where a second model can check, and waiting until srv has said", () => {
+        expect(shownMode("", true)).toBe("autonomous");
+        expect(shownMode("", false)).toBe("off");
+        expect(shownMode("", null)).toBe("off");
+        expect(shownMode("off", true)).toBe("off");
+        expect(shownMode("review", false)).toBe("review");
+        expect(shownMode("autonomous", false)).toBe("autonomous");
+    });
+});
+
+describe("the agents on review first", () => {
+    it("reads only ids from the setting", () => {
+        expect(reviewFirstOf(undefined)).toEqual([]);
+        expect(reviewFirstOf("a1")).toEqual([]);
+        expect(reviewFirstOf([" a1 ", "", 7, null, "global"])).toEqual(["a1", "global"]);
+    });
+
+    it("adds an id once and removes it, leaving the others in their order", () => {
+        expect(withReviewFirst(["a", "b"], "c", true)).toEqual(["a", "b", "c"]);
+        expect(withReviewFirst(["a", "b"], "a", true)).toEqual(["b", "a"]);
+        expect(withReviewFirst(["a", "b", "c"], "b", false)).toEqual(["a", "c"]);
+        expect(withReviewFirst(["a"], "z", false)).toEqual(["a"]);
     });
 });

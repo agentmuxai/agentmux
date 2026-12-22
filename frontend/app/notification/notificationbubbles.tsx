@@ -4,12 +4,14 @@
 
 import { t } from "@/app/i18n/i18n";
 import { usePaneOverlay } from "@/app/platform/pane-overlay";
+import { setThemeScopeActive } from "@/app/store/theme-scope";
 import { focusManager } from "@/app/store/focusManager";
 import { Button } from "@/element/ui";
 import { atoms } from "@/store/global";
 import clsx from "clsx";
-import { createEffect, createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onMount, Show, type JSX } from "solid-js";
 import "./notificationbubbles.scss";
+import { startNotifications } from "./notices";
 import { NotificationItem } from "./notificationitem";
 import { ToastAnnouncer } from "./toast-announcer";
 import { toastRight, useToastPlacement } from "./use-toast-placement";
@@ -45,9 +47,10 @@ const ToastStackBox = (props: { setStack: (el: HTMLDivElement) => void; style: J
             ref={(el) => {
                 box = el;
                 props.setStack(el);
+                setThemeScopeActive(el, true);
             }}
             style={props.style}
-            class="notification-bubbles"
+            class="notification-bubbles" data-theme-scope
             data-pane-overlay
             onClick={(e) => e.stopPropagation()}
         >
@@ -89,6 +92,8 @@ const NotificationBubbles = (): JSX.Element => {
         pauseToast,
         resumeToast,
     } = useNotification();
+    // The window is up: the toasts raised so far, and each one from now on, go to the history, and the notices start.
+    onMount(startNotifications);
     const [isOpen, setIsOpen] = createSignal(notifications().length > 0);
     const [expanded, setExpanded] = createSignal(false);
     const notificationPopoverMode = atoms.notificationPopoverMode;
@@ -121,23 +126,25 @@ const NotificationBubbles = (): JSX.Element => {
         if (caretInStack) focusManager.ensureSelectionFocused("toasts-dismissed");
     };
     // The stack is an unzoomed shell placed in real pixels; the body inside it carries the chrome zoom.
-    const floatingStyles = () => ({
-        position: "fixed",
-        right: `${toastRight()}px`,
-        bottom: `${bottom()}px`,
-        top: "auto",
-        left: "auto",
-    });
+    // A shorter cap, when a docked block cannot be cleared, is in real pixels on the shell too.
+    const floatingStyles = (): JSX.CSSProperties => {
+        const cap = maxHeight();
+        return {
+            position: "fixed",
+            right: `${toastRight()}px`,
+            bottom: `${bottom()}px`,
+            top: "auto",
+            left: "auto",
+            ...(cap === undefined ? {} : { "max-height": `${cap}px` }),
+        };
+    };
 
     return (
         <>
             <ToastAnnouncer notifications={notifications} />
             <Show when={isOpen() && !notificationPopoverMode()}>
                 <ToastStackBox setStack={setStack} style={floatingStyles() as JSX.CSSProperties}>
-                    <div
-                        class="notification-bubbles-body"
-                        style={maxHeight() === undefined ? undefined : { "max-height": `calc(${maxHeight()}px / var(--zoomfactor))` }}
-                    >
+                    <div class="notification-bubbles-body">
                         <Show when={shownCount() > 1}>
                             <ToastStackBar more={more()} onShowMore={() => setExpanded(true)} onDismissAll={dismissAll} />
                         </Show>

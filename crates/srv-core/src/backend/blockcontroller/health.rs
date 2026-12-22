@@ -252,7 +252,21 @@ impl TurnActivityTrackerInner {
     /// What a pass cost, given the `total_cost_usd` its `result` reported: the rise over the last
     /// total. A total below the last is a new process (a restart resumes at zero), so it is all
     /// this pass's.
+    ///
+    /// The first pass of a process that resumed a session is the exception: Claude restores the session's
+    /// spend with the session, so that first total is the whole history plus this pass, and nothing here
+    /// says how much was history. The total becomes the baseline and the pass is counted as costing
+    /// nothing known (a job woken from a stopped agent read its pane's $73 history as one run's cost).
     fn pass_cost(&mut self, total: f64) -> f64 {
+        // A frame with no total (an error or interrupted result, a provider that reports none) reads as 0: it says
+        // nothing about the session, so it must neither set the baseline nor use up the wait for the first real total.
+        if total <= 0.0 {
+            return 0.0;
+        }
+        if std::mem::take(&mut self.baseline_pending) {
+            self.session_cost_usd = total;
+            return 0.0;
+        }
         let cost = if total >= self.session_cost_usd { total - self.session_cost_usd } else { total };
         self.session_cost_usd = total;
         cost
@@ -460,6 +474,9 @@ struct TurnActivityTrackerInner {
     /// The `total_cost_usd` of the last `result` frame. Claude's figure counts the whole
     /// session (the process), not the pass, so a pass costs the rise since the one before.
     session_cost_usd: f64,
+    /// The process resumed a session and has not reported a total yet: its first total is the session's
+    /// history, not a pass's cost (`pass_cost`).
+    baseline_pending: bool,
     active_turn: bool,
     exit_code: Option<i32>,
     /// What started the CURRENT turn. Cleared on every idle→active flip that
@@ -651,6 +668,9 @@ pub struct TurnActivityTracker {
     /// without the lock.
     spawned_ms: AtomicU64,
     output_ms: AtomicU64,
+    /// When the harness last answered a prompt with something (ms; 0 = not yet): a reply, a thought, a tool call or the
+    /// prompt's own result. Not the commands or options it announces. `first_answer_watch` reads it.
+    answer_ms: AtomicU64,
     /// When the user's answer to a parked request was delivered (ms; 0 = not
     /// yet): the time spent waiting for it is not idleness.
     reply_ms: AtomicU64,
@@ -675,6 +695,7 @@ impl TurnActivityTracker {
             block_id,
             inner: Mutex::new(TurnActivityTrackerInner {
                 session_cost_usd: 0.0,
+                baseline_pending: false,
                 active_turn: false,
                 exit_code: None,
                 provenance: None,
@@ -695,6 +716,7 @@ impl TurnActivityTracker {
             clock,
             spawned_ms: AtomicU64::new(0),
             output_ms: AtomicU64::new(0),
+            answer_ms: AtomicU64::new(0),
             reply_ms: AtomicU64::new(0),
         }
     }
@@ -785,6 +807,9 @@ impl TurnActivityTracker {
     ///   can't be proven to be the user — taints it.
     pub fn mark_turn_active_from(&self, input: Option<TurnInput>) -> bool {
         let now = (self.clock)();
+        if let Some(i) = &input {
+            crate::backend::turn_gate::person_spoke(&self.block_id, &i.from);
+        }
         let mut inner = self.inner.lock().unwrap();
         let before = inner.ledger.clone();
         let was_active = inner.active_turn;
@@ -990,6 +1015,7 @@ impl TurnActivityTracker {
     /// not the user's, taints it.
     pub fn hint_next_turn(&self, input: TurnInput) {
         let now = (self.clock)();
+        crate::backend::turn_gate::person_spoke(&self.block_id, &input.from);
         let mut inner = self.inner.lock().unwrap();
         // A held message queued behind a spawn keeps its join for the pass the
         // spawn starts (#4492).
@@ -1038,14 +1064,39 @@ impl TurnActivityTracker {
 
     /// The agent's process was spawned just now.
     pub fn note_spawned(&self) {
+        self.note_spawned_resuming(false);
+    }
+
+    /// The agent's process was spawned just now, `resumed` when it was started on an earlier session
+    /// (`--resume`): that session's spend comes back with it, so the first total it reports is history.
+    pub fn note_spawned_resuming(&self, resumed: bool) {
         self.spawned_ms.store((self.clock)(), Ordering::Relaxed);
         // A new process counts its session's cost from zero, whatever the last one reached.
-        self.inner.lock().unwrap().session_cost_usd = 0.0;
+        let mut inner = self.inner.lock().unwrap();
+        inner.session_cost_usd = 0.0;
+        inner.baseline_pending = resumed;
     }
 
     /// The agent wrote output just now: a stdout line or a protocol frame.
     pub fn note_output(&self) {
         self.output_ms.store((self.clock)(), Ordering::Relaxed);
+    }
+
+    /// The harness answered a prompt with something just now (see `answer_ms`).
+    pub fn note_answer(&self) {
+        self.answer_ms.store((self.clock)(), Ordering::Relaxed);
+    }
+
+    /// A new prompt takes the place of ones the harness never answered: the pass is timed from it, so the silence
+    /// watch (`first_answer_watch`) waits for an answer to this prompt, not the old ones.
+    pub fn restart_pass_clock(&self) {
+        let now = (self.clock)();
+        self.inner.lock().unwrap().pass_started_ms = now;
+    }
+
+    /// When the harness last answered a prompt with something (unix ms), if it has.
+    pub fn last_answer_ms(&self) -> Option<i64> {
+        stamp_ms(self.answer_ms.load(Ordering::Relaxed))
     }
 
     /// The user's answer to a parked question or permission request was

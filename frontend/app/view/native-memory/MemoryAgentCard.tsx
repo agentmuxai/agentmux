@@ -50,7 +50,7 @@ interface MemoryAgentCardProps {
 
 /** "Not delivered to Codex agents" when the agent has Personal Memory its
  *  launch doesn't deliver, else "" (SPEC_MEMORY_PANE_TOKENS_2026_10_15.md §5.3). */
-export function undeliveredLabel(
+function undeliveredLabel(
     agent: AgentDefinition,
     count: MemoryCountState,
     launch: MemoryAgentCardProps["launch"]

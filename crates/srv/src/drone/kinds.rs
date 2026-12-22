@@ -198,6 +198,8 @@ const TASK: &[Param] = &[
     p("title", Ty::Text, "Title", "The task's title. Needed to file a task; not used when `note_task` is set.").default(r#""""#),
     p("body", Ty::Text, "Body", "The task's brief. Every {{reference}} is put in as quoted data.").default(r#""""#),
     p("target", Ty::Text, "For", "The agent it is for; empty means anyone. Fixed in the graph.").fixed().default(r#""""#),
+    p("board", Ty::Text, "Board", "The board the task is filed on, by name or slug; empty means the default board. Fixed in the graph.").fixed().default(r#""""#),
+    p("task_kind", Ty::Text, "Task kind", "The task's kind on the board, for example `research` or `spec`; `drone` filed it as a drone task. Fixed in the graph.").fixed().default(r#""drone""#),
     p("dedupe", Ty::Text, "Dedupe key", "A key: a task with the same key that is still open is not filed again.").default(r#""""#),
     p("note_task", Ty::Any, "Note on task", "A task number (12 or #12) this drone filed: the node then adds `note` to that task instead of filing a new one. A task another drone or person filed is refused."),
     p("note", Ty::Text, "Note", "With `note_task`: the text added to the task. Every {{reference}} is put in as quoted data."),
@@ -210,19 +212,21 @@ const APP_QUERY: &[Param] = &[
     p("query", Ty::Text, "Query", "What to read of AgentMux's own state.")
         .req()
         .default(r#""muxbus""#)
-        .choices(&["muxbus", "agents", "agent", "tasks", "lan_peers", "jobs", "memory", "presence"])
+        .choices(&["muxbus", "agents", "agents_selected", "agent", "tasks", "lan_peers", "runs", "memory", "presence"])
         .trimmed(),
     p("agent", Ty::Text, "Agent", "For query agent: the agent's id. Fixed in the graph.").default(r#""""#).fixed(),
+    p("selector", Ty::Object, "Selector", "For query agents_selected: { include: [clause], exclude: [clause] }. A clause holds all of: all, ids, provider, model (a leading ! excludes), seat, runtime (native or container), host, privacy, state (running or stopped). Include clauses are united, exclude clauses subtracted. Fixed in the graph.").fixed(),
     p("entry", Ty::Text, "Memory entry", "For query memory: the Global Memory entry. Fixed in the graph.").fixed(),
     p("repo", Ty::Text, "Repository", "For query presence: owner/repo to look at."),
     p("path", Ty::Text, "Path", "For query presence: a file or folder."),
     p("branch", Ty::Text, "Branch", "For query presence: a branch."),
     p("holder", Ty::Text, "Held by", "For query tasks: only the tasks this agent holds.").default(r#""""#),
-    p("state", Ty::Text, "State", "For query tasks or jobs: only this state.").default(r#""""#),
+    p("state", Ty::Text, "State", "For query tasks or runs: only this state.").default(r#""""#),
     p("pr", Ty::Text, "Pull request", "For query tasks: only the task with this pull request.").default(r#""""#),
-    p("idle_days", Ty::Any, "Idle days", "For query tasks: only tasks nobody has updated for this many days (a number, or text such as {{param.days}}). Each task in the answer says its updated_at and idle_days."),
-    p("job", Ty::Text, "Job", "For query jobs: only this job's runs. Fixed in the graph.").default(r#""""#).fixed(),
-    p("limit", Ty::Int, "Limit", "For query tasks or jobs: how many to return.").range(1.0, 500.0),
+    p("idle_days", Ty::Any, "Idle days", "For query tasks: only tasks nobody has updated for this many days (a number, or text such as {{param.days}}). Each task in the answer says its board, target_agent (who it is for), holder, branch, pr, pr_merged_at and pr_released_in (what srv knows of the PR), note (the head of the holder's last note, 300 characters), updated_at and idle_days."),
+    p("trigger", Ty::Text, "Trigger", "For query runs: only this drone's or trigger's runs (a name or id). Fixed in the graph.").default(r#""""#).fixed(),
+    p("job", Ty::Text, "Trigger (legacy alias)", "Legacy alias of trigger, kept for existing graphs.").default(r#""""#).fixed(),
+    p("limit", Ty::Int, "Limit", "For query tasks or runs: how many to return.").range(1.0, 500.0),
     p("max_chars", Ty::Int, "Longest answer", "For query memory: the most characters returned.").range(1.0, 100_000.0),
 ];
 const SPAWN: &[Param] = &[
@@ -230,6 +234,7 @@ const SPAWN: &[Param] = &[
     p("brief", Ty::Text, "Brief", "What the worker is asked to do. Every {{reference}} is put in as quoted data.").req().default(r#""""#),
     p("model", Ty::Text, "Model", "The model to use; the leader's own when empty. Fixed in the graph.").default(r#""""#).fixed(),
     p("account", Ty::Text, "Account", "The account to run under; the leader's own when empty. Fixed in the graph.").default(r#""""#).fixed(),
+    p("keep_worker", Ty::Any, "Keep worker", "Keep the worker running after the run ends (an old spawn job's keep_worker).").default("false"),
 ];
 const API: &[Param] = &[
     p("url", Ty::Text, "URL", "The address, https. {{references}} are filled in. Text from outside may not choose the scheme or host of a call that carries a credential or changes something.").req().default(r#""""#),
@@ -273,6 +278,9 @@ const RUN: &[Param] = &[
     p("command", Ty::List, "Command", "The program, then its arguments, as a list of text. No shell. A {{reference}} may not read text from outside.").req().default("[]"),
     p("where", Ty::Text, "Where", "container (the default). host needs a named allowance this build does not give yet.").choices(&["container", "host"]).trimmed(),
     p("env", Ty::Object, "Environment", "Environment variables: names and text."),
+    p("secrets", Ty::Object, "Secrets", "Environment variables filled from the Vault: { \"NAME\": \"<entry id>\" }. The person is asked the first time. Only ever in the environment, never in the command; the output has the value taken out, which hides an accidental print and no more."),
+    p("mounts", Ty::List, "Mounted folders", "Up to 4 host folders: [{ \"path\": \"/srv/repo\", \"to\": \"/work\", \"write\": false }]. The folder is at `to` in the container, read-only unless write is true. Written in the graph, not a {{reference}}. Never the home folder, AgentMux's own data, a system folder or a credential folder. A folder that is written is listed with the drone's writes outside AgentMux."),
+    p("pin", Ty::List, "Pinned files", "Up to 8 files inside the mounts that must be exactly what the step was written against: [{ \"path\": \"/work/build.sh\", \"sha256\": \"<64 lowercase hex>\" }]. The file is read once and hashed; the container is given a read-only copy of those same bytes in its place, so a changed file stops the step before it starts. A program in the image is pinned by naming the image by digest (name@sha256:...)."),
     p("cwd", Ty::Text, "Folder", "A directory inside the container."),
     p("image", Ty::Text, "Image", "The container image; this AgentMux's base image when left out. Written in the graph, not a {{reference}}.").fixed(),
     p("ok_exit_codes", Ty::List, "Good exit codes", "The exit codes that are not a failure ([0] when left out)."),
@@ -325,7 +333,7 @@ pub static KINDS: &[Kind] = &[
     kind(BlockKind::Join, "join", "Bring branches that split back together.", Effect::Inside, OUT, JOIN, r#"{"kind":"join","mode":"all","on_branch_error":"skip"}"#),
     Kind {
         container_note: Some("where: host is not for a container agent: use where: container, or ask a native agent or the person"),
-        ..kind(BlockKind::Run, "run", "Run a fixed command line in a container with no network and no mounts.", Effect::RunsCommand, OUT, RUN, r#"{"kind":"run","command":["echo","hello"],"timeout_seconds":60}"#)
+        ..kind(BlockKind::Run, "run", "Run a fixed command line in a container with no network and only the folders it is given.", Effect::RunsCommand, OUT, RUN, r#"{"kind":"run","command":["echo","hello"],"timeout_seconds":60}"#)
     },
     kind(BlockKind::Drone, "drone", "Call another drone as a step.", Effect::CallsDrone, OUT, DRONE, r#"{"kind":"drone","drone":"<a drone's id>","inputs":{"repo":"{{var.repo}}"}}"#),
     kind(BlockKind::ForEach, "foreach", "Run one node once per item of a list.", Effect::Inside, OUT, FOREACH, r#"{"kind":"foreach","items":"{{api.body.items}}","body":"per_item","max_items":50}"#),
@@ -433,7 +441,7 @@ impl Kind {
 pub fn envelope() -> Value {
     json!({
         "graph": {
-            "nodes": "[{ id, data: { kind, ...that kind's fields }, position?: {x, y} }]: an id is unique and not empty. A node with no position is laid out for you.",
+            "nodes": "[{ id, data: { kind, label?, ...that kind's fields }, position?: {x, y} }]: an id is unique and not empty. A node with no position is laid out for you. `label` is a short name for the step, shown on the canvas in place of the kind's name: give every step one that says what it does.",
             "edges": "[{ id, source, target, sourceHandle?, targetHandle? }]: source and target are node ids. A Condition or Once leaves by sourceHandle `true` or `false`; an Approval's no or silence leaves by `error`.",
         },
         "references": "A field may hold {{node_id.field}} (what a node returned), {{var.name}}, {{trigger.name}} (what started the run: outside text unless its field is typed), {{this.*}}, {{item}} and {{index}} (inside a For each). A filter follows a pipe: {{a.log | tail:20 | lower}} (tail, head, json:path, lower, trunc, default, jsonstr).",

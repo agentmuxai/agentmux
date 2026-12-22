@@ -37,6 +37,11 @@ pub const META_AWAITING_USER: &str = "term:awaiting_user";
 /// ([`run_accounts_of_block`]).
 pub const RUN_ACCOUNT_META_KEY: &str = "agent:run_account";
 
+/// The sign-in route an Antigravity pane's run was launched on when the person chose it by hand (`key`, or
+/// `cloud:<project>`); absent for the agent's own Google account. A launch on another route drops the last route's
+/// limit (`spawn_env::run_account::note_run_route`).
+pub const RUN_ROUTE_META_KEY: &str = "agent:run_route";
+
 /// Written by the agent pane's launch when it stops at "needs sign-in", and
 /// cleared once the pane registers its controller. Such a pane has no
 /// controller, so nothing else says why: a message to it failed with "no
@@ -120,8 +125,11 @@ pub struct StateInputs<'a> {
 /// a turn that runs is evidence the agent can work. Then a usage limit that
 /// hasn't reset (or whose reset isn't known) is `limited`, and a refused
 /// sign-in `signed_out`, whatever the process state: anything started on that
-/// account fails the same way. Other failure classes are transient and don't
-/// change the state. The `subprocess` controller runs one process per turn, so
+/// account fails the same way. So does an account the provider refused (no
+/// license, not eligible): `limited`, with no reset, that an account move ends
+/// (it is no sign-out: signing in again changes nothing). Other failure classes
+/// are transient and don't change the state (a rate limit with a reset still ahead is the one exception: a provider that stayed
+/// busy through every wait). The `subprocess` controller runs one process per turn, so
 /// its process exiting cleanly between turns is `idle`, not `stopped`.
 pub fn decide(inputs: &StateInputs) -> Option<AgentState> {
     let per_turn_process = match inputs.controller_type {
@@ -140,6 +148,9 @@ pub fn decide(inputs: &StateInputs) -> Option<AgentState> {
             return Some(AgentState::Limited);
         }
         Some((FailureClass::Auth, _)) => return Some(AgentState::SignedOut),
+        Some((FailureClass::AccountRefused, _)) => return Some(AgentState::Limited),
+        // A busy provider that outlasted every wait (`acp_busy`) is the one rate limit stored with a reset: held until it passes.
+        Some((FailureClass::RateLimited, Some(resets))) if resets > inputs.now_ms => return Some(AgentState::Limited),
         _ => {}
     }
     match inputs.process_status {
@@ -236,7 +247,11 @@ impl Unavailable {
         if self.state == AgentState::Limited && self.title == crate::agents::failure::ROUTE_CREDITS_TITLE {
             return "Route out of credits".to_string();
         }
+        if self.state == AgentState::Limited && self.title == crate::agents::failure::PROVIDER_BUSY_TITLE {
+            return "Provider busy".to_string();
+        }
         match (self.state, self.resets_at_ms.and_then(|ms| chrono::DateTime::from_timestamp_millis(ms as i64))) {
+            _ if self.code == FailureClass::AccountRefused => "Account refused".to_string(),
             (AgentState::SignedOut, _) => "Needs sign-in".to_string(),
             (_, Some(t)) => format!("Out of quota until {}", t.with_timezone(&chrono::Local).format("%a %-I:%M %p")),
             (_, None) => "Out of quota".to_string(),
@@ -483,28 +498,6 @@ pub mod test_support {
             }),
         );
     }
-
-    /// [`register_stub`] on a running persistent agent whose turn in flight
-    /// has `provenance`.
-    pub fn register_turn(block_id: &str, provenance: crate::backend::blockcontroller::health::TurnProvenance) {
-        use crate::backend::blockcontroller::{BLOCK_CONTROLLER_PERSISTENT, STATUS_RUNNING};
-        crate::backend::blockcontroller::register_controller(
-            block_id,
-            Arc::new(StubController {
-                block_id: block_id.to_string(),
-                controller_type: BLOCK_CONTROLLER_PERSISTENT.to_string(),
-                status: BlockControllerRuntimeStatus {
-                    blockid: block_id.to_string(),
-                    shellprocstatus: STATUS_RUNNING.to_string(),
-                    turn_active: true,
-                    ..Default::default()
-                },
-                provenance: Some(provenance),
-                tracker: None,
-                awaiting_reply: false,
-            }),
-        );
-    }
 }
 
 #[cfg(test)]
@@ -659,7 +652,7 @@ mod tests {
     fn a_limit_or_a_refused_sign_in_wins_over_the_process_but_not_over_a_turn() {
         let now = 1_000;
         let resets = [None, Some(now - 1), Some(now), Some(now + 1)];
-        let classes = [FailureClass::UsageLimit, FailureClass::Auth, FailureClass::RateLimited, FailureClass::Network];
+        let classes = [FailureClass::UsageLimit, FailureClass::Auth, FailureClass::AccountRefused, FailureClass::RateLimited, FailureClass::Network];
         for controller in [BLOCK_CONTROLLER_PERSISTENT, BLOCK_CONTROLLER_SUBPROCESS] {
             for process in [STATUS_RUNNING, STATUS_INIT, STATUS_DONE] {
                 for exit_code in [0, 1] {
@@ -674,6 +667,8 @@ mod tests {
                                 (FailureClass::UsageLimit, None) => Some(AgentState::Limited),
                                 (FailureClass::UsageLimit, Some(r)) if r > now => Some(AgentState::Limited),
                                 (FailureClass::Auth, _) => Some(AgentState::SignedOut),
+                                (FailureClass::AccountRefused, _) => Some(AgentState::Limited),
+                                (FailureClass::RateLimited, Some(r)) if r > now => Some(AgentState::Limited),
                                 _ => plain,
                             };
                             assert_eq!(decide(&failed), expected, "{controller} {process} exit {exit_code} {class:?} {reset:?}");
@@ -708,6 +703,9 @@ mod tests {
             account_id: None,
         };
         assert_eq!(u(AgentState::Limited, None).reason(), "Out of quota");
+        let mut refused = u(AgentState::Limited, None);
+        refused.code = FailureClass::AccountRefused;
+        assert_eq!(refused.reason(), "Account refused");
         assert!(u(AgentState::Limited, Some(1_792_886_400_000)).reason().starts_with("Out of quota until "));
         assert_eq!(u(AgentState::SignedOut, None).reason(), "Needs sign-in");
         let mut credits = u(AgentState::Limited, Some(1_792_886_400_000));

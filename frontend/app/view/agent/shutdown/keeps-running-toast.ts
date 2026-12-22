@@ -15,6 +15,7 @@
  * that was opened again, or is already stopped, by the time of the click is told so instead of failing.
  */
 
+import { t as tr } from "@/app/i18n/i18n";
 import { errorDetail } from "@/app/notification/toast-debug";
 import { TOAST_COUNTDOWN_MS } from "@/app/notification/toast-live";
 import { setNotificationAction } from "@/app/notification/usenotification";
@@ -47,7 +48,7 @@ const RESULT_WITH_CRONS_MS = 15_000;
 
 const toastId = (agents: ParkedAgent[]) => `keeps-running:${agents.map((a) => a.agentId).join(",")}`;
 
-type Face = Pick<NotificationType, "icon" | "title" | "message" | "type" | "expiration" | "actions" | "debug">;
+type Face = Pick<NotificationType, "icon" | "title" | "message" | "type" | "expiration" | "actions" | "debug" | "history">;
 
 /**
  * Put `face` on the agents' toast. A click on a toast action removes the toast right after its handler runs, so a
@@ -82,8 +83,8 @@ async function sortOut(agents: ParkedAgent[]): Promise<{ targets: Target[]; left
     for (const a of agents) {
         const row = rowOf(a.agentId);
         const meta = row?.block_id ? await metaOf(row.block_id).catch(() => undefined) : undefined;
-        if (!row?.block_id || row.state === "stopped") left.push(`${a.name} is already stopped.`);
-        else if (!isParkedMeta(meta)) left.push(`${a.name} was opened again; shut it down from its pane.`);
+        if (!row?.block_id || row.state === "stopped") left.push(tr("keepsRunning.alreadyStopped", { name: a.name }));
+        else if (!isParkedMeta(meta)) left.push(tr("keepsRunning.openedAgain", { name: a.name }));
         else targets.push({ ...a, blockId: row.block_id });
     }
     return { targets, left };
@@ -105,6 +106,7 @@ function working(all: ParkedAgent[], targets: Target[], finished: number): void 
         title: shuttingDownTitle(targets.map((t) => t.name)),
         message: targets.length > 1 ? shuttingDownProgress(finished, targets.length) : "",
         type: "info",
+        history: false,
     });
 }
 
@@ -136,9 +138,9 @@ async function shutDown(all: ParkedAgent[], targets: Target[], left: string[]): 
     // A shutdown another request already began has not finished, and may still fail: it is not a result of this one.
     const underWay = answered.filter((o) => o.summary?.status === "already_quitting");
     const ok = answered.filter((o) => o.summary?.status !== "already_quitting");
-    const underWayNote = underWay.length ? [`${underWay.map((o) => o.target.name).join(", ")} ${underWay.length === 1 ? "is" : "are"} already being shut down by another request.`] : [];
+    const underWayNote = underWay.length ? [tr("keepsRunning.underWay", { count: underWay.length, names: underWay.map((o) => o.target.name).join(", ") })] : [];
     if (failed.length === 0 && ok.length === 0) {
-        show(all, { icon: "fa-power-off", title: "Already shutting down", message: [...underWayNote, ...left].join(" "), type: "info", expiration: Date.now() + RESULT_MS });
+        show(all, { icon: "fa-power-off", title: tr("keepsRunning.alreadyShuttingDown"), message: [...underWayNote, ...left].join(" "), type: "info", expiration: Date.now() + RESULT_MS, history: false });
         return;
     }
     if (failed.length === 0) {
@@ -147,13 +149,14 @@ async function shutDown(all: ParkedAgent[], targets: Target[], left: string[]): 
         const detail =
             ok.length === 1 && ok[0].summary
                 ? quitNoticeMessage(ok[0].summary)
-                : ["Conversations kept — reopen an agent to resume them.", ...ok.flatMap((o) => (o.summary ? namedDetails(o.target.name, o.summary) : []))].join(" ");
+                : [tr("keepsRunning.conversationsKept"), ...ok.flatMap((o) => (o.summary ? namedDetails(o.target.name, o.summary) : []))].join(" ");
         show(all, {
             icon: "fa-power-off",
             title: shutDownTitle(ok.map((o) => o.target.name)),
             message: [detail, ...underWayNote, ...left].join(" "),
             type: "info",
             expiration: Date.now() + (crons ? RESULT_WITH_CRONS_MS : RESULT_MS),
+            history: false,
         });
         return;
     }
@@ -163,9 +166,9 @@ async function shutDown(all: ParkedAgent[], targets: Target[], left: string[]): 
     show(all, {
         icon: "fa-triangle-exclamation",
         title: notShutDownTitle(retry.map((t) => t.name), targets.length),
-        message: [...failed.map((o) => sentence(why(o))), ...(ok.length ? [`${ok.map((o) => o.target.name).join(", ")} ${ok.length === 1 ? "was" : "were"} shut down.`] : []), ...underWayNote, ...left].join(" "),
+        message: [...failed.map((o) => sentence(why(o))), ...(ok.length ? [tr("keepsRunning.wereShutDown", { count: ok.length, names: ok.map((o) => o.target.name).join(", ") })] : []), ...underWayNote, ...left].join(" "),
         type: "error",
-        actions: [button(all, "retry", "Retry", () => void recheck(all, retry, left, ask))],
+        actions: [button(all, "retry", tr("myAgentsList.retry"), () => void recheck(all, retry, left, ask))],
         debug: { blockId: first.target.blockId, agentName: first.target.name, code: "agent-shutdown", detail: { stopBackground: false, ...errorDetail(first.error) } },
     });
 }
@@ -180,10 +183,11 @@ async function ask(all: ParkedAgent[], targets: Target[], left: string[]): Promi
     const lines = risky.map(({ t, p }) => (risky.length === 1 ? shutdownConfirmText(t.name, p).description : `${t.name}: ${shutdownConfirmText(t.name, p).description}`));
     show(all, {
         icon: "fa-power-off",
-        title: targets.length === 1 ? shutdownConfirmText(targets[0].name, previews[0]).title : `Shut down ${targets.map((t) => t.name).join(", ")}?`,
+        title: targets.length === 1 ? shutdownConfirmText(targets[0].name, previews[0]).title : tr("shutDownAgent.confirmTitle", { name: targets.map((t) => t.name).join(", ") }),
         message: lines.join(" "),
         type: "warning",
-        actions: [button(all, "confirm", "Shutdown", () => void recheck(all, targets, left, shutDown)), button(all, "keep", "Keep running", () => {})],
+        history: false,
+        actions: [button(all, "confirm", tr("keepsRunning.shutdown"), () => void recheck(all, targets, left, shutDown)), button(all, "keep", tr("workspaceStop.keep"), () => {})],
     });
 }
 
@@ -191,10 +195,11 @@ async function ask(all: ParkedAgent[], targets: Target[], left: string[]): Promi
 function nothingToDo(all: ParkedAgent[], left: string[]): void {
     show(all, {
         icon: "fa-power-off",
-        title: left.length === 1 ? left[0] : "Nothing to shut down",
+        title: left.length === 1 ? left[0] : tr("keepsRunning.nothingToDo"),
         message: left.length === 1 ? "" : left.join(" "),
         type: "info",
         expiration: Date.now() + RESULT_MS,
+        history: false,
     });
 }
 
@@ -205,7 +210,7 @@ function nothingToDo(all: ParkedAgent[], left: string[]): void {
  */
 async function recheck(all: ParkedAgent[], agents: ParkedAgent[], left: string[], go: (all: ParkedAgent[], targets: Target[], left: string[]) => Promise<void>): Promise<void> {
     // The click removed the toast: say at once that it is working.
-    show(all, { icon: "fa-power-off", title: shuttingDownTitle(agents.map((a) => a.name)), message: "", type: "info" });
+    show(all, { icon: "fa-power-off", title: shuttingDownTitle(agents.map((a) => a.name)), message: "", type: "info", history: false });
     const now = await sortOut(agents);
     const rest = [...left, ...now.left];
     if (now.targets.length === 0) return nothingToDo(all, rest);
@@ -225,8 +230,9 @@ export function noteKeepsRunning(agents: ParkedAgent[]): void {
         message: KEEPS_RUNNING_NOTE,
         timestamp: new Date().toISOString(),
         type: "info",
+        durableAction: { kind: "go-to-agent", agentId: first.agentId, name: first.name },
         // It closes itself after the countdown (the agent keeps running; My Agents lists it) and says when.
         countdown: TOAST_COUNTDOWN_MS,
-        actions: [{ label: "Open", actionKey }, button(agents, "shutdown", "Shutdown", () => void recheck(agents, agents, [], ask))],
+        actions: [{ label: tr("myAgentsRow.open"), actionKey }, button(agents, "shutdown", tr("keepsRunning.shutdown"), () => void recheck(agents, agents, [], ask))],
     });
 }

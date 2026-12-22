@@ -66,11 +66,34 @@ jobs:
       actions: read
       issues: write
     # About 5 minutes a run, 8 runs, plus setup (Phase 0 sizing on this runner type).
-    timeout-minutes: 120
+    # Recent successful runs took 40.6-55.8 min (median 50.2), so 100 is about twice the normal run.
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false # the history step pushes with its own remote; the lab's code gets no write token
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false # the history step pushes with its own remote; the lab's code gets no write token
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false # the history step pushes with its own remote; the lab's code gets no write token
+        if: steps.retry_checkout.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
@@ -131,7 +154,7 @@ jobs:
           [ -d archive-a ] && extract a
           exit 0
 
-      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
@@ -226,9 +249,21 @@ jobs:
           git init -q -b perf-data
           git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           rc=0
-          git ls-remote --exit-code --heads origin perf-data > /dev/null || rc=$?
+          for attempt in 1 2 3; do
+            rc=0
+            git ls-remote --exit-code --heads origin perf-data > /dev/null || rc=$?
+            if [ "$rc" = 0 ] || [ "$rc" = 2 ]; then break; fi
+            if [ "$attempt" != 3 ]; then sleep 10; fi
+          done
           if [ "$rc" = 0 ]; then
-            git fetch -q --depth 1 origin perf-data
+            for attempt in 1 2 3; do
+              if git fetch -q --depth 1 origin perf-data; then
+                fetch_ok=true
+                break
+              fi
+              if [ "$attempt" != 3 ]; then sleep 10; fi
+            done
+            [ "${fetch_ok:-false}" = true ] || { echo "::error::could not fetch the perf-data branch after 3 attempts"; exit 1; }
             git checkout -q -B perf-data FETCH_HEAD
           elif [ "$rc" = 2 ]; then
             echo "perf-data does not exist yet: tonight's line creates it."
@@ -296,6 +331,7 @@ jobs:
       - name: Keep the numbers
         if: always()
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: perf-regression-${{ github.run_id }}
           path: |
@@ -338,6 +374,28 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: scripts
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+        if: steps.retry_checkout.outcome == 'failure'
       - uses: actions/setup-node@v4
         with:
           node-version: '24'

@@ -168,11 +168,17 @@ wrap_client! {
             source_process: ProcessId,
             message: Option<&mut ProcessMessage>,
         ) -> ::std::os::raw::c_int {
-            let (mut browser, mut message) = (browser, message);
+            let (mut browser, mut frame, mut message) = (browser, frame, message);
             if crate::renderer_map::record(browser.as_deref_mut(), source_process, message.as_deref_mut()) {
                 return 1;
             }
+            if crate::client::frontend_stalled::record_ack(browser.as_deref_mut(), source_process, message.as_deref_mut()) {
+                return 1;
+            }
             let state = self.inner.lock().state.clone();
+            if crate::client::shift_menu::record(&state, browser.as_deref_mut(), frame.as_deref_mut(), source_process, message.as_deref_mut()) {
+                return 1;
+            }
             crate::ipc_query::on_process_message_received(
                 &state,
                 browser.as_deref(),
@@ -773,6 +779,9 @@ wrap_life_span_handler! {
             // browser is torn down, so no reply lands on a dead browser.
             if let Some(b) = browser.as_deref() {
                 crate::browser_api::cdp::on_browser_closed(b.identifier());
+                // Its last page may have signed in without a load since:
+                // its cookies go to disk before the browser goes away.
+                crate::browser_pane::identity::flush_browser_cookies(b);
             }
             let mut inner = self.inner.lock();
             if let Some(b) = browser.as_deref() {

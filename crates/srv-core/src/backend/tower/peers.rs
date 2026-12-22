@@ -7,7 +7,7 @@
 //! processes from the viewer listener.
 //!
 //! - **Pairing:** the other computer's pairing link (`agentmux://pair?…`,
-//!   its "Pair a device" panel) carries its address, viewer port, certificate
+//!   its "Pair a mobile device" panel) carries its address, viewer port, certificate
 //!   fingerprint and a one-time code. [`pair`] redeems the code for a viewer
 //!   token over TLS pinned to that fingerprint (`viewer::client`).
 //! - **What is kept:** the peer's address, port and fingerprint in
@@ -131,7 +131,7 @@ pub struct Link {
 
 /// Parse an `agentmux://pair?v=1&host=…&port=…&fp=…&code=…&hostname=…` link.
 pub fn parse_link(link: &str) -> Result<Link, String> {
-    let bad = |why: &str| format!("That isn't a pairing link ({why}). Copy it from the other computer's \u{201c}Pair a device\u{201d} panel.");
+    let bad = |why: &str| format!("That isn't a pairing link ({why}). On the other computer, open the network panel, choose \u{201c}Pair a mobile device\u{201d}, then Copy link.");
     let url = url::Url::parse(link.trim()).map_err(|_| bad("not a link"))?;
     if url.scheme() != "agentmux" || url.host_str() != Some("pair") {
         return Err(bad("not an agentmux://pair link"));

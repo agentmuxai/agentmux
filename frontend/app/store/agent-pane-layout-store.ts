@@ -40,7 +40,7 @@ import {
  * the underlying SolidJS signals and passes the setters in via `registerPane`.
  * Each is called only when its projected value would change.
  */
-export interface AgentPaneLayoutProjections {
+interface AgentPaneLayoutProjections {
     /** Full derived layout (positions + total size + visible window). */
     layout: (next: LayoutView) => void;
     /** Per-pane CSS zoom factor (render multiplier only — see INV-2). */
@@ -256,5 +256,4 @@ export function __resetAllSlots(): void {
     slots.clear();
 }
 
-export type { AgentPaneLayoutCommand, AgentPaneLayoutEvent, AgentPaneLayoutState };
 export type { LayoutView, RowPosition };

@@ -25,7 +25,7 @@ export interface SwarmQuery {
 /** The meta key of the pane's filter text (written by the bar, like `swarm:groupby`). */
 export const FILTER_META_KEY = "swarm:filter";
 
-export const NO_FILTER: SwarmQuery = { words: [], scope: "both" };
+const NO_FILTER: SwarmQuery = { words: [], scope: "both" };
 
 const PREFIXES: Record<string, SwarmFilterScope> = { "name:": "name", "work:": "work" };
 

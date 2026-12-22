@@ -8,8 +8,13 @@
 // flows (run-provider-login.ts and its callers) only talk to this.
 // docs/specs/SPEC_PROVIDER_LOGIN_THROUGH_SRV_2026_10_09.md, phase L4.
 
+import { withUserCode } from "./device-code";
 import { getApi } from "@/app/store/global";
 import { createBlock } from "@/app/store/block-layout-actions";
+import { getLayoutModelForStaticTab } from "@/layout/index";
+import { closeBlockInStack } from "@/layout/lib/layoutStack";
+import { makeORef } from "@/app/store/mos";
+import { ObjectService } from "@/app/store/services";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { sleep } from "@/util/util";
@@ -23,6 +28,38 @@ export interface LoginStart {
     authEnv: Record<string, string>;
     requiresTty: boolean;
     authConfigDirEnvVar: string;
+    /** The login opens with a question, which the app answers with Enter (`ProviderDefinition.loginEnterFirst`). */
+    enterFirst?: boolean;
+    /** A container agent's pane: srv runs the harness's sign-in in that agent's container. */
+    containerBlockId?: string;
+}
+
+/** How long a login that asks a question first has to reach it before the app answers. */
+const ENTER_FIRST_MS = 1_500;
+
+/** The Enter that answers the running login's first question, until it is sent or its login is cancelled or replaced. */
+let enterTimer: ReturnType<typeof setTimeout> | undefined;
+
+function clearEnter(): void {
+    clearTimeout(enterTimer);
+    enterTimer = undefined;
+}
+
+/** A new login has had no code and has no Enter pending from an earlier one. */
+function beginLogin(): void {
+    forgetCode();
+    clearEnter();
+}
+
+function answerFirstQuestion(send: () => Promise<unknown>): void {
+    clearEnter();
+    enterTimer = setTimeout(() => void send().catch(() => {}), ENTER_FIRST_MS);
+}
+
+/** Enter for a login that asks a question first, only while that login still runs (an answer to none would be saved as a token). */
+async function hostEnter(providerId: string): Promise<void> {
+    const status = await getApi().getCliLoginStatus().catch(() => null);
+    if (status?.active) await getApi().setProviderAuth(providerId, "");
 }
 
 export interface LoginStatus {
@@ -33,6 +70,39 @@ export interface LoginStatus {
     /** Bumped by every `start`: a different value means a newer login replaced
      *  the one a caller started. */
     generation: number;
+    /** The terminal window of a terminal sign-in: false once the person closed it. Absent or null when the host cannot
+     *  tell (srv's own login, an older host, a shell that has not started yet). */
+    terminal_open?: boolean | null;
+}
+
+/** Whether the pane `blockId` still exists: srv is asked, so it holds for any tab, a floating pane included, and a closed pane
+ *  (by the person, or by itself after the CLI exited) is gone. Only srv's own "not found" says it is gone: any other answer or
+ *  failure is "open", so nothing ends a wait early. */
+async function paneIsOpen(blockId: string | undefined): Promise<boolean> {
+    if (!blockId) return true;
+    try {
+        await ObjectService.GetObject(makeORef("block", blockId));
+        return true;
+    } catch (e) {
+        return !/not found/i.test(String((e as Error)?.message ?? e));
+    }
+}
+
+/** Closes the sign-in panes still open (the person cancelled the sign-in): the CLI in each stops with its pane. One already gone is left alone. */
+export async function closeSignInPanes(blockIds: Iterable<string>): Promise<void> {
+    for (const blockId of blockIds) {
+        if (!(await paneIsOpen(blockId))) continue;
+        try {
+            const layout = getLayoutModelForStaticTab();
+            const node = layout?.getNodeByBlockId(blockId);
+            // Only this block: a pane the person stacked it with keeps its other members.
+            // In another window tab than the one on screen: the block itself goes.
+            if (node) await closeBlockInStack(layout, node.id, blockId);
+            else await ObjectService.DeleteBlock(blockId);
+        } catch {
+            // Gone in the meantime, or srv is not answering: nothing more a cancel can do for it.
+        }
+    }
 }
 
 /** Where the user signs in; a device-code login also has the code to enter there. */
@@ -51,11 +121,12 @@ export interface LoginBackend {
     start(p: LoginStart): Promise<LoginUrl | typeof SUPERSEDED | null>;
     /** Deliver a pasted code (or callback URL) to the running login. */
     submitCode(providerId: string, code: string): Promise<void>;
-    status(): Promise<LoginStatus>;
-    /** Stop the running login, if any. */
-    cancel(): Promise<void>;
-    /** Run the login in a terminal the user drives. */
-    openTerminal(cliPath: string, loginArgs: string[], env: Record<string, string>): Promise<void>;
+    /** `terminal`: the number `openTerminal` answered, so `terminal_open` tells about that sign-in's terminal. */
+    status(terminal?: number): Promise<LoginStatus>;
+    /** Stop the running login, if any. `closeTerminal`: the person cancelled it, so the sign-in terminal pane it opened goes too. */
+    cancel(opts?: { closeTerminal?: boolean }): Promise<void>;
+    /** Run the login in a terminal the user drives. Resolves with the terminal's number when the host can watch it. */
+    openTerminal(cliPath: string, loginArgs: string[], env: Record<string, string>): Promise<number | undefined>;
 }
 
 /**
@@ -77,21 +148,47 @@ function noteCodeDelivered(): void {
     codeDeliveredAtMs = Date.now();
 }
 
+/** The sign-in panes the desktop host's backend opened, by the number `openTerminal` answered. */
+const hostPanes = new Map<number, string>();
+/** The running login is a container agent's, which srv runs in the container (the host has no part in it). */
+let inContainer = false;
+
 /** The desktop host's commands. */
 const hostBackend: LoginBackend = {
     start: async (p) => {
-        forgetCode();
+        inContainer = !!p.containerBlockId;
+        if (inContainer) return srvBackend.start(p);
+        beginLogin();
+        if (p.enterFirst) answerFirstQuestion(() => hostEnter(p.providerId));
         const url = await getApi().runCliLogin(p.cliPath, p.loginArgs, p.authEnv, p.requiresTty, p.authConfigDirEnvVar);
         return url ? { url } : null;
     },
     submitCode: async (providerId, code) => {
+        if (inContainer) return srvBackend.submitCode(providerId, code);
         await getApi().setProviderAuth(providerId, code);
         noteCodeDelivered();
     },
-    status: () => getApi().getCliLoginStatus(),
-    cancel: () => getApi().cancelCliLogin(),
+    status: async (terminal) => {
+        if (inContainer) return srvBackend.status(terminal);
+        const pane = terminal === undefined ? undefined : hostPanes.get(terminal);
+        // A sign-in pane is srv's: whether it is still open is asked of srv, whatever the host says of the logins it runs itself.
+        if (pane !== undefined) return { ...(await getApi().getCliLoginStatus()), active: false, credential_changed: false, terminal_open: await paneIsOpen(pane) };
+        return getApi().getCliLoginStatus();
+    },
+    cancel: async (opts) => {
+        if (inContainer) return srvBackend.cancel(opts);
+        clearEnter();
+        // The person's Cancel closes the Sign in panes this backend opened, as it does for srv's own.
+        if (opts?.closeTerminal) await closeSignInPanes(hostPanes.values());
+        return getApi().cancelCliLogin();
+    },
+    // Never a window of the system's terminal: the same "Sign in" pane a browser page gets.
     openTerminal: async (cliPath, loginArgs, env) => {
-        await getApi().openLoginTerminal(cliPath, loginArgs, env);
+        // A terminal is a window of this computer: its status and cancel are the host's, not those of a container login before it.
+        inContainer = false;
+        // The number is taken after the pane exists: two sign-ins opening at once each get their own.
+        const blockId = await openSignInPane(cliPath, loginArgs, env);
+        return hostPanes.set(hostPanes.size + 1, blockId).size;
     },
 };
 
@@ -99,23 +196,49 @@ const hostBackend: LoginBackend = {
 const URL_CAPTURE_MS = 15_000;
 const URL_POLL_MS = 400;
 
+/** The "Sign in" terminal: an ordinary AgentMux terminal pane that srv runs the login in (phase L3). Gone a few seconds after the
+ *  CLI exits (time to read the result), so a finished sign-in is never restored with the tab and run again. A browser page's
+ *  sign-in opens no browser on the server's own screen (`cmd:nolocalbrowser`: srv honors it when it runs headless). */
+async function openSignInPane(cliPath: string, loginArgs: string[], env: Record<string, string>): Promise<string> {
+    return createBlock({
+        meta: {
+            view: "term",
+            controller: "cmd",
+            cmd: cliPath,
+            "cmd:args": loginArgs,
+            "cmd:env": env,
+            "cmd:interactive": true,
+            "cmd:runonstart": true,
+            "cmd:closeonexit": true,
+            "cmd:closeonexitdelay": 5000,
+            "cmd:nolocalbrowser": true,
+            "frame:title": "Sign in",
+        },
+    });
+}
+
 /** srv's `auth.*`: one login at a time, like the host's single slot. */
-function makeSrvBackend(rpc = RpcApi, client = TabRpcClient): LoginBackend {
+// `client` is read on every call, never captured: TabRpcClient is assigned by
+// initWshrpc after this module loads, so a value taken here would stay
+// undefined and every sign-in on a browser page would fail on `rpcCall`.
+function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => TabRpcClient): LoginBackend {
     let sessionId: string | null = null;
     let generation = 0;
     // Bumped by every start and cancel: a start whose number is no longer
     // current was overtaken while it awaited srv, and gives its session up.
     let attempt = 0;
+    // The sign-in terminal panes this page opened, by the number `openTerminal` answered (srv has no process of its own to ask).
+    const terminals = new Map<number, string>();
 
     const stopSession = async () => {
         const id = sessionId;
         sessionId = null;
-        if (id) await rpc.AuthCancelCommand(client, { sessionId: id }).catch(() => {});
+        if (id) await rpc.AuthCancelCommand(client(), { sessionId: id }).catch(() => {});
     };
     const overtaken = async (mine: number, id: string) => {
         if (attempt === mine) return false;
         if (sessionId === id) sessionId = null;
-        await rpc.AuthCancelCommand(client, { sessionId: id }).catch(() => {});
+        await rpc.AuthCancelCommand(client(), { sessionId: id }).catch(() => {});
         return true;
     };
 
@@ -126,70 +249,60 @@ function makeSrvBackend(rpc = RpcApi, client = TabRpcClient): LoginBackend {
             // session is cancelled as soon as srv answers.
             const mine = ++attempt;
             generation += 1;
-            forgetCode();
+            beginLogin();
             await stopSession();
             // Not `directAccount`: the flow has already made the account's
             // directory (it's in authEnv) and saves the account itself, as it
             // does after a host login.
-            const { sessionId: id, authUrl } = await rpc.AuthStartCommand(client, {
+            const { sessionId: id, authUrl } = await rpc.AuthStartCommand(client(), {
                 providerId: p.providerId,
                 cliPath: p.cliPath,
                 authLoginArgs: p.loginArgs,
                 authCheckArgs: p.checkArgs,
                 authEnv: p.authEnv,
                 requiresTty: p.requiresTty,
+                ...(p.containerBlockId ? { containerBlockId: p.containerBlockId } : {}),
             });
             if (await overtaken(mine, id)) return SUPERSEDED;
             sessionId = id;
+            if (p.enterFirst) answerFirstQuestion(() => rpc.AuthSubmitCallbackCommand(client(), { sessionId: id, callbackUrl: "" }));
             if (authUrl) return { url: authUrl };
             const deadline = Date.now() + URL_CAPTURE_MS;
             while (Date.now() < deadline) {
                 await sleep(URL_POLL_MS);
                 if (await overtaken(mine, id)) return SUPERSEDED;
-                const s = await rpc.AuthPollCommand(client, { sessionId: id });
+                const s = await rpc.AuthPollCommand(client(), { sessionId: id });
                 if (await overtaken(mine, id)) return SUPERSEDED;
                 if (s.status === "url-available") return { url: s.authUrl };
-                if (s.status === "code-emitted") return { url: s.verificationUrl, deviceCode: s.deviceCode };
+                if (s.status === "code-emitted") return { url: withUserCode(s.verificationUrl, s.deviceCode), deviceCode: s.deviceCode };
                 if (s.status === "success" || s.status === "failed") return null;
             }
             return null;
         },
         async submitCode(_providerId, code) {
             if (!sessionId) throw new Error("no sign-in is running");
-            const r = await rpc.AuthSubmitCallbackCommand(client, { sessionId, callbackUrl: code });
+            const r = await rpc.AuthSubmitCallbackCommand(client(), { sessionId, callbackUrl: code });
             if (!r.success) throw new Error(r.error ?? "the sign-in didn't accept the code");
             noteCodeDelivered();
         },
-        async status() {
-            if (!sessionId) return { active: false, credential_changed: false, generation };
-            const s = await rpc.AuthPollCommand(client, { sessionId });
+        async status(terminal) {
+            const terminal_open = terminal === undefined ? undefined : await paneIsOpen(terminals.get(terminal));
+            if (!sessionId) return { active: false, credential_changed: false, generation, terminal_open };
+            const s = await rpc.AuthPollCommand(client(), { sessionId });
             const done = s.status === "success" || s.status === "failed";
-            return { active: !done, credential_changed: s.status === "success", generation };
+            return { active: !done, credential_changed: s.status === "success", generation, terminal_open };
         },
-        async cancel() {
+        async cancel(opts) {
             attempt += 1;
-            await stopSession();
+            clearEnter();
+            await Promise.all([stopSession(), opts?.closeTerminal ? closeSignInPanes(terminals.values()) : undefined]);
         },
         async openTerminal(cliPath, loginArgs, env) {
             // An ordinary terminal pane that srv runs the login in (phase L3);
             // the flow then asks the CLI, through srv, whether it's signed in.
-            await createBlock({
-                meta: {
-                    view: "term",
-                    controller: "cmd",
-                    cmd: cliPath,
-                    "cmd:args": loginArgs,
-                    "cmd:env": env,
-                    "cmd:interactive": true,
-                    "cmd:runonstart": true,
-                    // Gone a few seconds after the CLI exits (time to read the
-                    // result), so a finished sign-in is never restored with the
-                    // tab and run again.
-                    "cmd:closeonexit": true,
-                    "cmd:closeonexitdelay": 5000,
-                    "frame:title": "Sign in",
-                },
-            });
+            const blockId = await openSignInPane(cliPath, loginArgs, env);
+            // "Open" until the pane is gone (closed by the person, or by itself after the CLI exited): how a wizard sign-in is known to be over.
+            return terminals.set(terminals.size + 1, blockId).size;
         },
     };
 }

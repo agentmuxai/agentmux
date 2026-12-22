@@ -4,9 +4,9 @@
         "name": "AgentMux Corp"
     },
     "productName": "AgentMux",
-    "description": "Open-Source AI-Native Terminal Built for Seamless Workflows",
+    "description": "A software factory for people and agents.",
     "license": "Apache-2.0",
-    "version": "0.60.64",
+    "version": "0.60.91",
     "homepage": "https://github.com/agentmuxai/agentmux",
     "build": {
         "appId": "ai.agentmux.app"
@@ -23,7 +23,6 @@
         "build:backend": "task build:backend",
         "build:web": "node scripts/build-web.mjs",
         "package": "task package",
-        "package:portable": "task package:portable",
         "test": "vitest",
         "coverage": "vitest run --coverage",
         "test:e2e": "vitest run --no-file-parallelism test/e2e",
@@ -104,9 +103,11 @@
         "clsx": "^2.1.1",
         "codemirror": "^6.0.2",
         "css-tree": "^3.1.0",
+        "elkjs": "0.12.2",
         "fuse.js": "^7.5.0",
         "hast-util-to-jsx-runtime": "^2.3.6",
         "html-to-image": "^1.11.13",
+        "jsqr": "^1.4.0",
         "linkify-it": "^5.0.1",
         "mermaid": "^12.4.1",
         "pdfjs-dist": "^6.4.299",
@@ -123,6 +124,7 @@
         "solid-transition-group": "^0.3.0",
         "source-map-js": "^1.2.2",
         "throttle-debounce": "^5.0.2",
+        "unbash": "^2.2.0",
         "unified": "^11.0.5",
         "unist-util-visit": "^5.0.0",
         "unist-util-visit-parents": "^6.0.2",
@@ -133,9 +135,6 @@
         "node": ">=24.11.0",
         "npm": ">=11"
     },
-    "workspaces": [
-        "docs"
-    ],
     "overrides": {
         "brace-expansion@5.x": "^5.0.8",
         "@typescript-eslint/typescript-estree": {
@@ -143,6 +142,9 @@
         },
         "tsconfck": {
             "typescript": "$typescript"
+        },
+        "mermaid": {
+            "katex": "^0.19.1"
         }
     }
 }

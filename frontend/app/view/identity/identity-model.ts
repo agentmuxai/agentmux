@@ -12,6 +12,7 @@ import { createSignal, type Accessor, type Setter } from "solid-js";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { onMuxEvent } from "@/app/store/mps";
+import { t } from "@/app/i18n/i18n";
 import { Logger } from "@/util/logger";
 import { brandForProvider } from "@/app/view/accounts/provider-brand";
 import type { AgentDefinition, IdentityAccount } from "@/app/store/rpc-api";
@@ -148,7 +149,7 @@ export function serializeAgentAccounts(accounts: AgentAccounts): string {
 export function deleteDisclosureNotice(affectedAgents: string[] | undefined): string | null {
     const n = affectedAgents?.length ?? 0;
     if (n === 0) return null;
-    return `Account deleted. ${n} agent(s) were using it — any still running hold its tokens until restarted.`;
+    return t("identityModel.delete.disclosure", { n: String(n) });
 }
 
 /** What the backend's secret cleanup did (`deleteidentityaccount`'s `cleanup`). */
@@ -181,8 +182,8 @@ export interface RevokeFailure {
 /** What the notice says when signing out failed and the account was kept. */
 export function revokeFailureText(f: RevokeFailure): string {
     const provider = PROVIDER_LABELS[brandForProvider(f.account.provider)] ?? f.account.provider;
-    const detail = f.detail.replace(/[.\s]+$/, "") || "unknown error";
-    return `Couldn't sign out of ${provider}: ${detail}. Try again, or remove it from AgentMux only.`;
+    const detail = f.detail.replace(/[.\s]+$/, "") || t("nativeMemory.unknownError");
+    return t("identityModel.revokeFailed", { provider, detail });
 }
 
 /**
@@ -197,30 +198,30 @@ export function deleteResultNotice(result: {
     cleanup?: DeleteCleanupReport | null;
     revoke?: DeleteRevokeReport | null;
 }): string | null {
-    if (!result.deleted) return "This account was already removed.";
+    if (!result.deleted) return t("identityModel.alreadyRemoved");
     const parts: string[] = [];
     // Removed without signing out (Remove anyway): the grant may live on.
     if (result.revoke?.outcome === "failed") {
-        parts.push(
-            "Removed from AgentMux only. Its access may still be listed in your account's security settings at the provider; remove it there.",
-        );
+        parts.push(t("identityModel.delete.localOnly"));
     }
     const cleanup = result.cleanup;
     if (cleanup?.outcome === "failed") {
         parts.push(
-            `Account deleted, but its saved login couldn't all be removed (${cleanup.detail ?? "unknown error"}).` +
-                (cleanup.path ? ` You can delete ${cleanup.path} yourself.` : ""),
+            t("identityModel.delete.cleanupFailed", { detail: cleanup.detail ?? t("nativeMemory.unknownError") }) +
+                (cleanup.path ? " " + t("identityModel.delete.removeYourself", { path: cleanup.path }) : ""),
         );
     } else if (cleanup?.outcome === "skipped") {
         parts.push(
-            "Account deleted. Its login files are outside AgentMux's folder and were left in place" +
-                (cleanup.path ? `: ${cleanup.path}` : "") +
-                ".",
+            cleanup.path
+                ? t("identityModel.delete.filesLeftAt", { path: cleanup.path })
+                : t("identityModel.delete.filesLeft"),
         );
     }
     const disclosure = deleteDisclosureNotice(result.affectedAgents);
     if (disclosure) {
-        parts.push(parts.length > 0 ? disclosure.replace(/^Account deleted\. /, "") : disclosure);
+        // After another sentence the notice doesn't say "Account deleted" again.
+        const n = String(result.affectedAgents?.length ?? 0);
+        parts.push(parts.length > 0 ? t("identityModel.delete.stillUsing", { n }) : disclosure);
     }
     return parts.length > 0 ? parts.join(" ") : null;
 }
@@ -245,17 +246,29 @@ export const PROVIDER_LABELS: Record<AccountProvider, string> = {
     anthropic: "Anthropic",
     google: "Google",
     slack: "Slack",
-    custom: "Custom",
+    get custom() {
+        return t("identityModel.provider.custom");
+    },
     agentmux: "AgentMux",
     xai: "xAI",
 };
 
 export const KIND_LABELS: Record<AccountKind, string> = {
-    pat: "Personal Access Token",
-    role: "IAM Role",
-    api_key: "API Key",
-    env_ref: "Environment Variable",
-    oauth: "OAuth (browser login)",
+    get pat() {
+        return t("identityModel.kind.pat");
+    },
+    get role() {
+        return t("accountForm.kind.iamRole");
+    },
+    get api_key() {
+        return t("accountForm.kind.apiKey");
+    },
+    get env_ref() {
+        return t("identityModel.kind.envRef");
+    },
+    get oauth() {
+        return t("identityModel.kind.oauth");
+    },
 };
 
 // ── Storage (DB-backed via RPC, in-memory cache) ─────────────────────────────
@@ -385,7 +398,7 @@ function backendToAccount(a: IdentityAccount): Account {
 
 /** Convert frontend `Account` to backend payload. */
 function accountToBackend(a: Account): Partial<IdentityAccount> {
-    const t = (s: string) => {
+    const toMs = (s: string) => {
         const n = Date.parse(s);
         return Number.isFinite(n) ? n : 0;
     };
@@ -398,8 +411,8 @@ function accountToBackend(a: Account): Partial<IdentityAccount> {
         secret_ref: secretRefToBackend(a.secret_ref),
         context: a.context as Record<string, unknown>,
         status: a.status,
-        created_at: t(a.created_at),
-        updated_at: t(a.updated_at),
+        created_at: toMs(a.created_at),
+        updated_at: toMs(a.updated_at),
     };
 }
 
@@ -549,7 +562,7 @@ export class IdentityViewModel implements ViewModel {
     nodeModel: BlockNodeModel | null;
 
     viewIcon: Accessor<string> = () => "id-card";
-    viewName: Accessor<string> = () => "Identity";
+    viewName: Accessor<string> = () => t("identity.pane.label");
     viewText: Accessor<string | HeaderElem[]> = () => [];
     noPadding: Accessor<boolean> = () => false;
 
@@ -720,7 +733,7 @@ export class IdentityViewModel implements ViewModel {
     updateAccount = async (id: string, data: Partial<Omit<Account, "id" | "created_at">>): Promise<void> => {
         const existing = this.accountsAtom().find((a) => a.id === id);
         if (!existing) {
-            this.setFormError(`account ${id} not found`);
+            this.setFormError(t("identityModel.notFound", { id }));
             return;
         }
         const merged: Account = { ...existing, ...data, updated_at: new Date().toISOString() };
@@ -742,7 +755,7 @@ export class IdentityViewModel implements ViewModel {
      *  not open a confirmation for a row that is already gone. */
     requestDelete = (account: Account): void => {
         if (!this.accountsAtom().some((a) => a.id === account.id)) {
-            this.setDeleteNotice("This account was already removed.");
+            this.setDeleteNotice(t("identityModel.alreadyRemoved"));
             return;
         }
         this.setPendingDelete(account);
@@ -789,7 +802,7 @@ export class IdentityViewModel implements ViewModel {
                 const account = opts?.account ?? this.accountsAtom().find((a) => a.id === id);
                 if (account) {
                     this.setDeleteNotice(null);
-                    this.setRevokeFailure({ account, detail: result.revoke.detail ?? "unknown error" });
+                    this.setRevokeFailure({ account, detail: result.revoke.detail ?? t("nativeMemory.unknownError") });
                     return;
                 }
             }
@@ -805,7 +818,12 @@ export class IdentityViewModel implements ViewModel {
         } catch (err) {
             // The notice row, not formError: the form is usually closed
             // when a delete runs, and an error there would never be seen.
-            this.setDeleteNotice(`Couldn't delete ${label ?? "the account"}: ${(err as Error)?.message ?? String(err)}`);
+            this.setDeleteNotice(
+                t("identityModel.deleteFailed", {
+                    account: label ?? t("identityModel.theAccount"),
+                    message: (err as Error)?.message ?? String(err),
+                }),
+            );
         }
     };
 

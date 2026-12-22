@@ -63,7 +63,7 @@ import type { AgentPaneModel } from "@/app/store/agent-pane-model";
 import type { BackgroundTaskView } from "@/app/store/rpc-api";
 import { isStaleRegistryRow } from "../activity/background-adapter";
 
-export interface UseBackgroundTaskRegistryOptions {
+interface UseBackgroundTaskRegistryOptions {
     blockId: string;
     model: AgentPaneModel;
 }

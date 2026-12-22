@@ -14,7 +14,7 @@ import { fetchMediaRange } from "@/app/element/local-media";
 export const CHUNK = 65536;
 
 /** Parts kept: 4 MB of a file at most. */
-export const CHUNKS_KEPT = 64;
+const CHUNKS_KEPT = 64;
 
 /** Reads bytes `start..=end` of the file. */
 export type ReadRange = (start: number, end: number) => Promise<Uint8Array>;

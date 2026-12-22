@@ -68,7 +68,7 @@ export interface AgentUsage {
 }
 
 /** Context describing which agent a real (non-ambient) turn belongs to. */
-export interface AgentTurnContext {
+interface AgentTurnContext {
     blockId: string;
     agentName: string;
     costUsd?: number;

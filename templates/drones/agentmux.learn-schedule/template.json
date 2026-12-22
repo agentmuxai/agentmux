@@ -1,0 +1,37 @@
+{
+  "templateVersion": 1,
+  "id": "agentmux.learn-schedule",
+  "version": "1.0.0",
+  "kind": "drone",
+  "name": "Learn: start a drone on a schedule",
+  "description": "Every morning at 09:00 UTC one message goes to the agent you name. It shows the Schedule trigger; change the time when 09:00 UTC is not what you want.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "owner": {
+        "type": "string",
+        "title": "Who to tell",
+        "description": "The id of the agent that gets the message."
+      }
+    },
+    "required": [
+      "owner"
+    ]
+  },
+  "trigger": {
+    "kind": "cron",
+    "cron": "0 9 * * *",
+    "tz": "UTC"
+  },
+  "policy": {
+    "overlap": "skip",
+    "catch_up": "skip",
+    "caps": {
+      "run_usd": 1
+    }
+  },
+  "outputs": [
+    "message:owner"
+  ],
+  "secrets": []
+}

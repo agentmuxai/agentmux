@@ -21,7 +21,9 @@ import type { ChatMessage } from "@/types/rpc/ChatMessage";
 import type { ChatPrincipal } from "@/types/rpc/ChatPrincipal";
 import { ChatNotifier, type ChatToast } from "./chat-notify";
 import { ChatPresenceStore, PresenceReporter, TypingSender } from "./chat-presence";
+import { startChatAttachments } from "./chat-attachment-slots";
 import { conversationInViewAndFocused } from "./chat-visibility";
+import { t } from "@/app/i18n/i18n";
 
 /** How long a chat toast stays. */
 const TOAST_MS = 10_000;
@@ -45,20 +47,22 @@ export function openChat(conversation: string | null): boolean {
     return true;
 }
 
-function showToast(t: ChatToast): void {
-    const id = `chat:${t.conversation}`;
-    const actionKey = `chat:open:${t.conversation}`;
+function showToast(toast: ChatToast): void {
+    const id = `chat:${toast.conversation}`;
+    const actionKey = `chat:open:${toast.conversation}`;
     const canOpen = opener !== null;
-    if (canOpen) setNotificationAction(actionKey, () => openChat(t.conversation));
+    if (canOpen) setNotificationAction(actionKey, () => openChat(toast.conversation));
     pushNotification({
         id,
-        icon: t.mention ? "fa-at" : "fa-message",
-        title: t.title,
-        message: t.preview,
+        icon: toast.mention ? "fa-at" : "fa-message",
+        title: toast.title,
+        message: toast.preview,
         timestamp: new Date().toISOString(),
         type: "info",
         expiration: Date.now() + TOAST_MS,
-        actions: canOpen ? [{ label: "Open", actionKey }] : undefined,
+        // The preview is the person's own message: chat keeps it (its list and the chat item), the history does not.
+        history: false,
+        actions: canOpen ? [{ label: t("kanban.drawer.open"), actionKey }] : undefined,
     });
 }
 
@@ -127,6 +131,7 @@ export function startChat(): () => void {
     // The event names the conversation only; a conversation this window shows is asked again (a burst is asked once).
     stops.push(onMuxEvent(WpsEvent.ChatPresence, (event) => askAgain(event.conversation)));
     stops.push(startReporting());
+    stops.push(startChatAttachments());
     stops.push(startTypingExpiry());
     started = () => {
         for (const stop of stops.splice(0)) stop();

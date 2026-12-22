@@ -297,6 +297,8 @@ mod channel_v2;
 pub use channel_v2::{sign_channel_jekt_v2, verify_channel_jekt_v2};
 mod lan_v2;
 pub use lan_v2::{sign_lan_jekt_v2, verify_lan_jekt_v2};
+mod wan_v2;
+pub use wan_v2::{sign_wan_jekt_v2, verify_wan_jekt_v2, WAN_V2_FEATURE};
 #[cfg(test)]
 mod newer_domain_tests;
 
@@ -468,15 +470,6 @@ const WAN_CERT_DOMAIN: &str = "amx-wan-agent-cert-v1";
 /// Domain separator for an instance revocation record (§2.2).
 const WAN_REVOKE_DOMAIN: &str = "amx-wan-instance-revoke-v1";
 
-/// How old a carried `wan_ts_secs` may be: the relay's own 1800 s delivery
-/// TTL plus 300 s of slack (§2.4). A shorter window would reject messages
-/// the relay is still legitimately holding.
-pub const WAN_SIG_MAX_AGE_SECS: i64 = 1800 + 300;
-
-/// How far in the future a carried `wan_ts_secs` may be — desktop clock skew
-/// between sender and receiver (§2.4).
-pub const WAN_SIG_MAX_FUTURE_SKEW_SECS: i64 = 300;
-
 /// Length of an instance id: 128 bits as unpadded base32.
 pub const WAN_INSTANCE_ID_LEN: usize = 26;
 
@@ -539,14 +532,6 @@ pub fn wan_instance_display_label(host_hint: &str, verified_instance_id: &str) -
     let hint = if is_valid_wan_host_hint(host_hint) { host_hint } else { "?" };
     let id8: String = verified_instance_id.chars().take(8).collect();
     format!("{hint}~{id8}")
-}
-
-/// Whether a carried `wan_ts_secs` is inside the freshness window (§2.4).
-/// Both bounds inclusive. Outside it the verdict is `None` (stale), not
-/// `Some(false)`: a stale signature grants nothing that dropping it wouldn't.
-pub fn wan_sig_is_fresh(wan_ts_secs: i64, now_secs: i64) -> bool {
-    now_secs.saturating_sub(wan_ts_secs) <= WAN_SIG_MAX_AGE_SECS
-        && wan_ts_secs.saturating_sub(now_secs) <= WAN_SIG_MAX_FUTURE_SKEW_SECS
 }
 
 /// ASCII case-insensitive equality after trimming — the one comparison every
@@ -719,6 +704,9 @@ pub struct WanCarried<'a> {
     pub source_host: &'a str,
     pub source_channel: &'a str,
     pub key_fp: &'a str,
+    /// The row's `priority` and the `reply` the relay carried (none today): what a v2 signature covers beyond v1's.
+    pub priority: &'a str,
+    pub reply: &'a str,
 }
 
 /// Why a carried signature did not verify. Each maps to the §2.3 verdict the
@@ -767,7 +755,8 @@ pub fn check_wan_envelope(
     if !wan_id_eq(carried.source_agent, row_source_agent) || !wan_id_eq(carried.target_agent, polled_agent_id) {
         return Err(WanCheckFailure::EnvelopeMismatch);
     }
-    if !wan_sig_is_fresh(carried.ts_secs, now_secs) {
+    // Outside the window the verdict is stale (`None`), not a failure: a stale signature grants nothing that dropping it wouldn't (§2.4).
+    if !crate::jekt_windows::wan_within(carried.ts_secs, now_secs) {
         return Err(WanCheckFailure::Stale);
     }
     Ok(())
@@ -795,17 +784,7 @@ pub fn verify_wan_against_record(
     {
         return Err(WanCheckFailure::RecordMismatch);
     }
-    if !verify_wan_jekt(
-        &agent_public_key,
-        carried.msg_id,
-        carried.source_agent,
-        carried.source_host,
-        carried.source_channel,
-        carried.target_agent,
-        carried.ts_secs,
-        message,
-        carried.sig,
-    ) {
+    if !wan_v2::verify_carried(&agent_public_key, carried, message) {
         return Err(WanCheckFailure::BadSignature);
     }
     Ok(())
@@ -1233,6 +1212,8 @@ mod tests {
             source_host: V_INSTANCE_ID,
             source_channel: "stable",
             key_fp: V_KEY_FP,
+            priority: "normal",
+            reply: "",
         }
     }
 
@@ -1329,6 +1310,7 @@ mod tests {
 
     #[test]
     fn freshness_window_boundaries() {
+        use crate::jekt_windows::{wan_within as wan_sig_is_fresh, WAN_SIG_MAX_AGE_SECS, WAN_SIG_MAX_FUTURE_SKEW_SECS};
         let now = 1_790_000_000;
         assert!(wan_sig_is_fresh(now, now));
         assert!(wan_sig_is_fresh(now - WAN_SIG_MAX_AGE_SECS, now));

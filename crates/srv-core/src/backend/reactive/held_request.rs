@@ -30,8 +30,7 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
     };
     if row.delivery_tier == "wan" {
         let wan: serde_json::Value = serde_json::from_str(&row.wan_json).unwrap_or_default();
-        req.wan_instance = serde_json::from_value(wan["instance"].clone()).ok();
-        req.wan_verified = (wan["verified"] == true && req.wan_instance.is_some()).then_some(true);
+        req.restore_wan(wan["verified"] == true, serde_json::from_value(wan["instance"].clone()).ok());
     }
     // A message from a Chat conversation is never replayed as proven, whatever the row says: it comes back as an ordinary
     // jekt from a sender that only names itself (the chat fact is not stored, and nothing else proves the sender).
@@ -57,7 +56,29 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
     req.files = (!row.files_json.is_empty())
         .then(|| serde_json::from_str(&row.files_json).ok())
         .flatten();
+    if let Some(delivery) = assistant_delivery_of(row) {
+        // An outside assistant's message comes back as it was accepted: a service delivery at tier `info`, never an agent's.
+        req.delivery_tier = Some("wan".to_string());
+        req.v2 = Some(delivery);
+    }
     req
+}
+
+/// The service delivery of a held message of an outside assistant, from what the assistant hold wrote in the row: its sender is an
+/// `assistant:` address, and its kind is one that may wait (`info`, `status` or `result`; a question is never held). Nothing
+/// else gives a row a service label.
+fn assistant_delivery_of(row: &HeldJekt) -> Option<crate::backend::jekt_v2::Delivery> {
+    if !row.source_agent.starts_with(crate::backend::reactive::sanitize::ASSISTANT_ADDRESS_PREFIX) {
+        return None;
+    }
+    let kept: serde_json::Value = serde_json::from_str(&row.wan_json).ok()?;
+    let assistant = kept.get("assistant")?;
+    let (service, kind) = (assistant.get("service")?.as_str()?, assistant.get("kind")?.as_str()?);
+    // Only ever an `assistant-...` service name, so a row can never replay under a registry service's name.
+    if !matches!(kind, "info" | "status" | "result") || !service.starts_with("assistant-") {
+        return None;
+    }
+    crate::backend::jekt_v2::outside_assistant_delivery(service, kind, false)
 }
 
 /// What `Message inbox` shows for one held message: the same marker block a
@@ -98,7 +119,6 @@ pub fn held_requires_stop(row: &HeldJekt) -> bool {
 pub fn held_marker(row: &HeldJekt, files: Option<&FilesDelivery>) -> HeldMarker {
     let (req, sanitized, effective_tier, requires_stop) = decision(row);
     let delivery_tier = req.delivery_tier.as_deref().unwrap_or("host");
-    let priority = req.priority.as_deref().unwrap_or("normal");
     let body = if requires_stop {
         WITHHELD_BODY.to_string()
     } else {
@@ -107,30 +127,10 @@ pub fn held_marker(row: &HeldJekt, files: Option<&FilesDelivery>) -> HeldMarker 
     // A withheld body takes no file list either: `files.text` is built from sender-chosen names and
     // local attachment-store paths, which is part of what the person has not released yet.
     let files = if requires_stop { None } else { files };
-    let marker = crate::backend::reactive::sanitize::wrap_jekt_message_full(
-        &body,
-        req.source_agent.as_deref(),
-        req.marker_target.as_deref().unwrap_or(&req.target_agent),
-        effective_tier,
-        delivery_tier,
-        req.sig_verified,
-        req.reagent_verified,
-        req.reagent_expired,
-        req.lan_verified,
-        req.channel_verified,
-        req.wan_instance.as_ref().filter(|_| req.wan_verified == Some(true)),
-        req.wan_verified == Some(false),
-        requires_stop,
-        &row.request_id,
-        priority,
-        req.held_sent_at_ms,
-        files,
-        req.reply.as_deref() == Some("none"),
-        req.scheduler_fire.as_ref(),
-        req.unproven,
-        None, // a message from another person is never held
-        req.chat.as_ref(),
-    );
+    // The request a held row comes back as has no other person's agent (such a message is never held) and no v2 envelope (but
+    // an outside assistant's service delivery, which its row keeps), so this is the marker the replay's delivery renders, from
+    // the same function.
+    let marker = crate::backend::reactive::sanitize::Marker { files, ..crate::backend::reactive::sanitize::Marker::from_request(&req, &body, effective_tier, requires_stop, &row.request_id) }.wrap();
     HeldMarker { marker, requires_stop, effective_tier }
 }
 
@@ -162,13 +162,49 @@ mod tests {
             unproven: false,
             files_json: String::new(),
             sent_at_ms: 1_000,
-            expires_at_ms: 1_000 + crate::backend::storage::jekt_held::HELD_TTL_MS,
+            expires_at_ms: 1_000 + agentmux_common::jekt_windows::HELD_TTL_MS,
             sender_expires_at_ms: None,
             attempts: 0,
             last_error: String::new(),
             hold_reason: String::new(),
             wan_json: String::new(),
         }
+    }
+
+    /// An outside assistant's message that waited comes back as the service delivery it was: the same TRUST, SERVICE and tier as
+    /// a delivery at once would have had, and never an agent's.
+    #[test]
+    fn a_held_message_of_an_outside_assistant_keeps_its_service_marker() {
+        let mut held = row("", None, "the tests are done");
+        held.source_agent = "assistant:conn_Ab12".into();
+        held.wan_json = r#"{"assistant":{"service":"assistant-claude-ab12","kind":"result"}}"#.into();
+        let req = request_from_held(&held);
+        assert_eq!(req.delivery_tier.as_deref(), Some("wan"));
+        let marker = held_marker(&held, None).marker;
+        assert!(marker.contains("TRUST=service-verified") && marker.contains("SERVICE=assistant-claude-ab12"), "{marker}");
+        assert!(marker.contains("TIER=info") && marker.contains("DELIVERY=wan") && marker.contains("KIND=result"), "{marker}");
+        assert!(!marker.contains("TRUST=host-verified"), "{marker}");
+    }
+
+    /// Only a row an assistant's own hold wrote is given the label: not a row from another sender with the same words in
+    /// `wan_json`, not a question and not one with no service name.
+    #[test]
+    fn nothing_else_is_given_an_assistants_service_marker() {
+        let kept = |kind: &str, service: &str| format!(r#"{{"assistant":{{"service":"{service}","kind":"{kind}"}}}}"#);
+        let mut from_agent = row("", Some(true), "hello");
+        from_agent.wan_json = kept("info", "assistant-claude-ab12");
+        assert!(request_from_held(&from_agent).v2.is_none(), "a sender that is not an assistant address");
+        for (kind, service) in [("question", "assistant-claude-ab12"), ("work", "assistant-claude-ab12"), ("info", ""), ("info", "github-reviews")] {
+            let mut r = row("", None, "hello");
+            r.source_agent = "assistant:conn_Ab12".into();
+            r.wan_json = kept(kind, service);
+            assert!(request_from_held(&r).v2.is_none(), "{kind} {service}");
+        }
+        let mut damaged = row("", None, "hello");
+        damaged.source_agent = "assistant:conn_Ab12".into();
+        damaged.wan_json = "{ not json".into();
+        assert!(request_from_held(&damaged).v2.is_none());
+        assert!(!held_marker(&damaged, None).marker.contains("service-verified"));
     }
 
     /// A released message's inbox marker is the one a delivery renders: same tag, same TRUST, body included.
@@ -213,6 +249,21 @@ mod tests {
         assert!(!m.requires_stop);
         assert!(m.marker.contains("FILES=1"), "{}", m.marker);
         assert!(m.marker.contains("shot.png"), "{}", m.marker);
+    }
+
+    /// The inbox's preview of a held message and the delivery of the request it comes back as are one tag, field for field (the
+    /// clock's fields aside), whether the body is released or withheld: they are made by the same function.
+    #[test]
+    fn the_inbox_tag_is_the_tag_of_a_delivery_of_the_same_request() {
+        let tag = |marker: &str| marker.lines().next().unwrap_or_default().split(' ').filter(|f| !f.starts_with("HELD_FOR=") && !f.starts_with("TS=")).collect::<Vec<_>>().join(" ");
+        for (tier, sig, text) in [("", Some(true), "the build is green"), ("sensitive", None, "a plan"), ("sensitive", Some(true), "a plan"), ("", None, "fyi"), ("", Some(false), "fyi")] {
+            let held = row(tier, sig, text);
+            let req = request_from_held(&held);
+            let sanitized = crate::backend::reactive::sanitize::sanitize_message(&req.message);
+            let decided = crate::backend::reactive::handler::deliver_steps::decide_tier(&req, &sanitized);
+            let delivery = crate::backend::reactive::sanitize::Marker::from_request(&req, &sanitized, decided.effective_tier, decided.requires_stop, &held.request_id).wrap();
+            assert_eq!(tag(&held_marker(&held, None).marker), tag(&delivery), "tier={tier:?} sig={sig:?}");
+        }
     }
 
     /// A verified sender's sensitive message is tagged but not stopped (the existing delivery rule),

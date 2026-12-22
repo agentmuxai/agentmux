@@ -38,7 +38,7 @@ chrono = "0.4"
 # the tree through chrono, so this adds nothing new.
 iana-time-zone = "0.1"
 tokio-util = { version = "0.7", features = ["io", "rt"] }
-rusqlite = { version = "0.43", features = ["bundled", "backup", "blob"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup", "blob"] }
 # TypeScript type generation for the RPC bindings (backend/rpc/schema.rs, and
 # the export_bindings_rpc_schema test that feeds scripts/gen-rpc-stubs.mjs).
 # serde-json-impl gives serde_json::Value a TS impl (JsonValue), which
@@ -96,6 +96,7 @@ encoding_rs = "0.8"
 chardetng = "0.1"
 flate2 = "1"
 sha2 = "0.10"
+sha1 = "0.10"
 # Compressed frames of the shared transcript store
 # (SPEC_HISTORY_STORE_COMPRESSION_AND_COMPACTION_2026_10_21.md §4).
 zstd = "0.13"
@@ -103,6 +104,10 @@ zstd = "0.13"
 # (SPEC_AGENT_PANE_IMAGE_ATTACHMENTS_2026_09_26.md §6.4). Same 0.25 line the
 # workspace already locks for agentmux-mcp.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
+# QR codes in an image an agent names, for `Vault add_code` (SPEC_VAULT_AUTHENTICATOR_CODES_AND_PASSKEYS_2026_12_16.md §3.2): a
+# pure-Rust reader with no build script, no unsafe and no file or network access of its own, fed greyscale pixels from the
+# `image` crate above (its own `image` feature is off). Pinned exactly: a decoder reads untrusted pictures.
+rqrr = { version = "=0.11.0", default-features = false }
 # Any-file attachments (SPEC_AGENT_PANE_FILE_ATTACHMENTS_2026_09_26.md §6):
 # text from DOCX/PPTX/ODT (quick-xml over the zip parts), spreadsheets
 # (calamine), PDF page count (lopdf). All pure Rust.
@@ -118,10 +123,13 @@ p256 = { version = "0.14", default-features = false, features = ["ecdh", "std"] 
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+scrypt = { version = "0.11", default-features = false }
 calamine = { version = "0.39", default-features = false }
 lopdf = { version = "0.45", default-features = false }
 hex = "0.4"
 ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
+# The Jekt v2 envelope: canonical bytes, signing and verification (backend/jekt_v2.rs). A git revision until a release exists.
+jekt-core = { git = "https://github.com/agentmuxai/jekt", rev = "706e0fdea32e55e847323bbf13963d459b6e6994" }
 # X25519 for sealing a cloud file's key to its receiver (backend/jekt_seal.rs);
 # already in the build through ed25519-dalek.
 curve25519-dalek = { version = "5", default-features = false }
@@ -169,6 +177,9 @@ hyper-util = { version = "0.1", features = ["tokio", "service"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 # The Secret Service store behind keyring-core (identity/secret_store.rs).
 zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
+# The same Secret Service client directly, to read the default collection's Locked property without
+# unlocking it (identity/secret_store.rs::secret_service_locked: a mint must never show an unlock dialog).
+secret-service = { version = "5", features = ["crypto-rust"] }
 # Agent process tracking (process_tracker::cgroup_linux): ask the systemd user
 # manager for srv's delegated scope. Same zbus 5 the launcher already uses.
 zbus = { version = "5", default-features = false, features = ["tokio"] }
@@ -205,6 +216,10 @@ windows = { version = "0.61", features = [
     # The system's own file icons for the Files pane (backend/file_icons): the shell's image
     # lists by file type, their bitmaps, and the registry's file associations.
     "Win32_UI_Shell",
+    # The shell property that says whether the volume is BitLocker-encrypted,
+    # read without elevation (backend/disk_encryption.rs): the property key by
+    # name, and the shell item it is read from.
+    "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_Controls",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Graphics_Gdi",
@@ -221,6 +236,8 @@ windows = { version = "0.61", features = [
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_Security",
+    # The file store's entries protected by DPAPI (identity/secret_dpapi.rs): CryptProtectData and CryptUnprotectData.
+    "Win32_Security_Cryptography",
     "Win32_System_JobObjects",
     "Win32_System_Threading",
     "Win32_System_ProcessStatus",
@@ -267,3 +284,7 @@ agentmux-tmux-testkit = { path = "../tmux-testkit" }
 # objc2-foundation alone is enough.
 [package.metadata.cargo-machete]
 ignored = ["objc2"]
+
+# `cfg(kani)` is set only by `cargo kani` (backend/reactive/trust_proofs.rs).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

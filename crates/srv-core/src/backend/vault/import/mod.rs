@@ -25,6 +25,7 @@ pub use kdbx::{MAX_ARGON_ITERATIONS, MAX_ARGON_MEMORY, MAX_ARGON_PARALLELISM, MA
 pub mod logins;
 pub mod nordpass;
 pub mod onepux;
+pub mod passkey;
 pub mod proton;
 pub mod roboform;
 pub mod shared;
@@ -58,6 +59,7 @@ pub enum Source {
     ProtonPass,
     Enpass,
     StickyPassword,
+    PasskeyFile,
 }
 
 impl Source {
@@ -81,6 +83,7 @@ impl Source {
             Source::ProtonPass => "Proton Pass",
             Source::Enpass => "Enpass",
             Source::StickyPassword => "Sticky Password",
+            Source::PasskeyFile => "a passkey file (KeePassXC)",
         }
     }
 }
@@ -198,6 +201,24 @@ pub fn read_with(bytes: &[u8], file_name: &str, mapping: Option<&Mapping>, passp
 
 /// [`read_with`], and the key file a KeePass database may need as well as, or instead of, its password.
 pub fn read_keyed(bytes: &[u8], file_name: &str, mapping: Option<&Mapping>, passphrase: Option<&str>, keyfile: Option<&[u8]>) -> Result<Imported, ReadError> {
+    read_raw(bytes, file_name, mapping, passphrase, keyfile).map(check_codes)
+}
+
+/// Every reader's door for a login's one-time code key (the spec's §3.5): a key that can't make codes (counter-based, an
+/// unsupported hash, a Steam-style key, not base32) is not kept, and is listed as skipped with the reason, so the failure is
+/// at import and not at a sign-in. The rest of the login comes in.
+fn check_codes(mut imported: Imported) -> Imported {
+    for entry in imported.entries.iter_mut().filter(|e| e.kind == "login") {
+        let Some(code) = entry.parts.get("totp") else { continue };
+        if let Err(why) = super::totp::Totp::parse(code) {
+            entry.parts.remove("totp");
+            imported.skipped.push((format!("{} (its one-time code key)", entry.label), why));
+        }
+    }
+    imported
+}
+
+fn read_raw(bytes: &[u8], file_name: &str, mapping: Option<&Mapping>, passphrase: Option<&str>, keyfile: Option<&[u8]>) -> Result<Imported, ReadError> {
     if bytes.starts_with(&kdbx::MAGIC) {
         return kdbx::read(bytes, passphrase.unwrap_or(""), keyfile);
     }
@@ -214,6 +235,9 @@ pub fn read_keyed(bytes: &[u8], file_name: &str, mapping: Option<&Mapping>, pass
     let text = text.trim_start_matches('\u{feff}');
     let trimmed = text.trim_start();
     if trimmed.starts_with('{') {
+        if passkey::looks_like_file(text) {
+            return passkey::read_file(text);
+        }
         if let Some(own) = read_own_json(text) {
             return own;
         }
@@ -325,6 +349,8 @@ fn read_own_json(text: &str) -> Option<Result<Imported, ReadError>> {
 mod tests;
 #[cfg(test)]
 mod fuzz_tests;
+#[cfg(test)]
+mod passkey_tests;
 #[cfg(test)]
 mod second_wave_tests;
 #[cfg(test)]

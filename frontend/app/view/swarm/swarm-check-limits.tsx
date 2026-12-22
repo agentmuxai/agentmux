@@ -15,10 +15,10 @@ import { Button } from "@/app/element/ui";
 import { tip } from "@/app/element/tip";
 
 /** How long the button says "Checking…" before it is offered again if the limit is still shown. */
-export const CHECKING_MS = 30_000;
+const CHECKING_MS = 30_000;
 
 /** Starts the check on `blockIds`; the first reason one could not be started, or `null`. */
-export async function checkLimits(blockIds: string[]): Promise<string | null> {
+async function checkLimits(blockIds: string[]): Promise<string | null> {
     try {
         const result = await RpcApi.FleetCheckLimitsCommand(TabRpcClient, { targets: blockIds });
         return result.failed[0]?.error ?? null;

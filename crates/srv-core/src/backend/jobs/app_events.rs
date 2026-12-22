@@ -33,7 +33,10 @@ pub mod name {
     pub const AGENT_CRASHED: &str = "agent.crashed";
     /// AgentMux (srv) has started; `upgraded` says whether this start made an upgrade.
     pub const APP_STARTED: &str = "app.started";
-    pub const ALL: [&str; 3] = [AGENT_TURN_ENDED, AGENT_CRASHED, APP_STARTED];
+    /// A LAN peer appeared (`peer.online`) or went away (`peer.offline`): see `peer_presence`.
+    pub const PEER_ONLINE: &str = "peer.online";
+    pub const PEER_OFFLINE: &str = "peer.offline";
+    pub const ALL: [&str; 5] = [AGENT_TURN_ENDED, AGENT_CRASHED, APP_STARTED, PEER_ONLINE, PEER_OFFLINE];
 }
 
 /// The fields an event carries besides its name: what a filter may name, and all a run reads of it.
@@ -42,6 +45,7 @@ pub fn fields_of(event: &str) -> Option<&'static [&'static str]> {
         name::AGENT_TURN_ENDED => Some(&["agent", "outcome", "cost_usd"]),
         name::AGENT_CRASHED => Some(&["agent", "reason"]),
         name::APP_STARTED => Some(&["version", "upgraded", "upgraded_from"]),
+        name::PEER_ONLINE | name::PEER_OFFLINE => Some(&["peer", "os"]),
         _ => None,
     }
 }

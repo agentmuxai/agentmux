@@ -18,10 +18,11 @@ use serde::{Deserialize, Serialize};
 
 use super::adapter::Adapter;
 use super::chain_store;
+use super::floor;
 use super::hlc::Clock;
 use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
 use super::members::{Chain, Change, Entry, Kind, MemberError, Policy, State, Subject, Taken};
-use super::record::{Record, MAX_RECORD_BYTES};
+use super::record::{FloorProof, Record, MAX_RECORD_BYTES};
 use super::seal::{self, KeyRing};
 
 /// Most collections one `hello` may ask about, and most origins one vector may name.
@@ -41,8 +42,11 @@ pub const MAX_ENTRIES: usize = 16;
 pub const MAX_PENDING: usize = 16;
 /// How long a join waits for a person before it is dropped (the machine asks again).
 pub const PENDING_TTL_MS: i64 = 24 * 60 * 60 * 1000;
-/// Kinds of collection whose joins may go ahead without a person confirming (a Vault never does yet).
-pub const AUTO_JOIN_KINDS: [&str; 1] = ["kanban"];
+/// Kinds of collection whose joins may go ahead without a person confirming, when the caller is proven (the account, or a
+/// pairing as the person's own machine: never a pin's age).
+pub const AUTO_JOIN_KINDS: [&str; 2] = ["kanban", "vault"];
+/// The kinds that hold secrets: a machine proven only by the account's directory waits for a person on a member, as any other join does.
+pub const PAIRED_ONLY_KINDS: [&str; 1] = ["vault"];
 
 /// The most bytes of JSON params a sync op takes: a batch at its largest as base64, its headers, and what is around
 /// them. A record too large for a push is pulled by the peer instead (an answer is not held to this).
@@ -57,6 +61,8 @@ pub enum OpError {
     NotActive,
     /// The caller is not a member of the collection, or this machine does not hold it.
     NotMember,
+    /// This machine has not read its Vault key yet: it cannot serve a Vault's collection until it has. Not a removal: the caller asks again later.
+    Locked,
     /// A request or an answer over a cap.
     TooBig,
     /// A request that is not what it says (a join for another machine, an entry that does not sign or extend).
@@ -72,6 +78,7 @@ impl OpError {
         match self {
             OpError::NotActive => "not_active",
             OpError::NotMember => "not_member",
+            OpError::Locked => "locked",
             OpError::TooBig => "too_big",
             OpError::Bad => "bad_request",
             OpError::NoKey => "no_key",
@@ -92,11 +99,39 @@ pub struct Me<'a> {
     pub private: &'a [u8; 32],
 }
 
-/// Whether a machine asking to join is proven enough for a join without a person: pinned here for at least a minimum
-/// age, listed in the account's directory, and hosted by an install whose certificate chain is the one remote writes
-/// already require. The transport supplies it.
+/// Whether a machine asking to join is proven enough for a join without a person: the account's directory lists its
+/// install, or it was paired as the person's own machine (never a pin's age). The transport supplies it.
 pub trait Proof {
     fn auto_proven(&self, machine: &str) -> bool;
+    /// Whether the machine was paired as the person's own (not only listed in the account's directory).
+    fn paired(&self, machine: &str) -> bool;
+}
+
+/// What the transport proved of the machine on the other side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trust {
+    Unproven,
+    /// The account's directory lists its install.
+    Account,
+    /// It was paired as the person's own machine.
+    Paired,
+}
+
+impl Trust {
+    /// Whether it is proven to be the person's own at all.
+    pub fn proves(self) -> bool {
+        self != Trust::Unproven
+    }
+}
+
+impl From<bool> for Trust {
+    fn from(proven: bool) -> Trust {
+        if proven {
+            Trust::Paired
+        } else {
+            Trust::Unproven
+        }
+    }
 }
 
 /// Seals the collection's keys to a new member's box key: one sealed key for each epoch the member needs.
@@ -228,6 +263,41 @@ pub fn hello(ctx: &Ctx, caller: &str, collections: &[String]) -> Result<Vec<Held
     Ok(out)
 }
 
+/// A collection this machine would take the caller into at once, were it to ask.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Offered {
+    pub collection: String,
+    pub kind: String,
+}
+
+/// `sync.offers`: the collections of a kind that joins without a person, which this machine is a member of, and the caller
+/// is not. Only for a caller that is proven to be the person's own machine: to any other, the answer is empty, as if there
+/// were none. A machine that was a member and was removed is not offered the collection again.
+pub fn offers(ctx: &Ctx, caller: &str) -> Result<Vec<Offered>, OpError> {
+    gate(ctx)?;
+    if !ctx.proof.auto_proven(caller) {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for (collection, chain) in ctx.chains.iter() {
+        let Ok(state) = chain.state(collection) else { continue };
+        if state.policy != Policy::AutoProven || !state.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine) {
+            continue;
+        }
+        if !matches!(standing(ctx, collection, caller), Standing::Stranger) {
+            continue;
+        }
+        let kind = kind_of(ctx.conn, collection)?;
+        if AUTO_JOIN_KINDS.contains(&kind.as_str()) {
+            out.push(Offered { collection: collection.clone(), kind });
+        }
+        if out.len() >= MAX_NAMES {
+            break;
+        }
+    }
+    Ok(out)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullReq {
     pub collection: String,
@@ -242,6 +312,13 @@ pub struct PullAns {
     pub more: bool,
     pub epoch: u32,
     pub n: u64,
+    /// For an origin whose older records were let go of here, the sequence up to which that was done (see `floor`). A peer that does not know the
+    /// field takes the records as before.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub floors: Vector,
+    /// For the asker's own origin, the signed header of its last record this machine let go of, in place of a number (see `floor`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor_proof: Option<FloorProof>,
 }
 
 /// `sync.pull`: the records the caller lacks, capped in count and bytes.
@@ -250,12 +327,15 @@ pub fn pull(ctx: &Ctx, caller: &str, req: &PullReq) -> Result<PullAns, OpError> 
     if req.vector.len() > MAX_NAMES {
         return Err(OpError::TooBig);
     }
+    // What the caller asks with is what it holds: that is what lets this machine let go of what it no longer needs.
+    floor::record_ack(ctx.conn, &req.collection, caller, &req.vector, ctx.now_ms)?;
     let cap = req.limit.clamp(1, MAX_BATCH_RECORDS);
     let mut records = log::since(ctx.conn, &req.collection, &req.vector, cap + 1)?;
     let mut more = records.len() > cap;
     records.truncate(cap);
     more |= cap_bytes(&mut records);
-    Ok(PullAns { records, more, epoch: state.epoch, n: state.n })
+    let (floors, floor_proof) = floor::floors_for(ctx.conn, &req.collection, &records, caller)?;
+    Ok(PullAns { records, more, epoch: state.epoch, n: state.n, floors, floor_proof })
 }
 
 /// Cuts a batch to the byte cap (a first record always stays): whether anything was cut.
@@ -476,6 +556,12 @@ pub struct KeysReq {
 pub struct KeysAns {
     /// The keys the caller lacks, each sealed to the caller's box key as the chain lists it, for its epoch only.
     pub keys: Vec<(u32, String)>,
+    /// The member that delivers them.
+    #[serde(default)]
+    pub signer: String,
+    /// That member's signature over each key, in the same order (`keys::sign_delivery`): a key nobody signed is not taken.
+    #[serde(default)]
+    pub sigs: Vec<String>,
 }
 
 /// `sync.keys`: the collection's keys a current member lacks (it learned of a removal, or lost one), sealed to it. A
@@ -486,8 +572,49 @@ pub fn keys(ctx: &Ctx, caller: &str, req: &KeysReq) -> Result<KeysAns, OpError> 
         return Err(OpError::TooBig);
     }
     let to = state.members.get(caller).ok_or(OpError::NotMember)?;
-    let keys = ctx.keys.keys_for(&req.collection, to).into_iter().filter(|(epoch, _)| *epoch <= state.epoch && !req.have.contains(epoch)).collect();
-    Ok(KeysAns { keys })
+    let keys: Vec<(u32, String)> = ctx.keys.keys_for(&req.collection, to).into_iter().filter(|(epoch, _)| *epoch <= state.epoch && !req.have.contains(epoch)).collect();
+    let sigs: Vec<String> = keys.iter().filter_map(|(epoch, sealed)| super::keys::sign_delivery(ctx.me.private, &req.collection, *epoch, sealed, caller)).collect();
+    if sigs.len() != keys.len() {
+        return Err(OpError::NoKey);
+    }
+    Ok(KeysAns { keys, signer: ctx.me.id.to_string(), sigs })
+}
+
+/// Whether a delivered key opens what this machine holds at its epoch: a record written at that epoch is opened with it, and a key that
+/// does not is not the epoch's key. With nothing held at the epoch there is nothing to prove it with, and the signature stands alone.
+fn opens_what_is_held(ctx: &Ctx, collection: &str, epoch: u32, sealed: &str) -> bool {
+    let public = ed25519_dalek::SigningKey::from_bytes(ctx.me.private).verifying_key().to_bytes();
+    let Some(key) = super::keys::open_sealed(sealed, &public, ctx.me.private, collection, epoch) else { return false };
+    match log::held_at(ctx.conn, collection, epoch) {
+        Ok(None) => true,
+        Ok(Some(rec)) => {
+            let mut ring = KeyRing::new();
+            ring.insert(epoch, key);
+            seal::open(&ring, &rec.header, &rec.body).is_ok()
+        }
+        Err(_) => false,
+    }
+}
+
+/// Takes the keys a member delivered in answer to a `sync.keys` ask, and keeps the ones that stand: signed for this machine by a machine
+/// the chain lists as a member now, for an epoch the chain has reached, and (when this machine holds a record at that epoch) opening it.
+/// How many were kept.
+pub fn accept_keys(ctx: &Ctx, collection: &str, ans: &KeysAns) -> usize {
+    let Some(state) = ctx.chains.get(collection).and_then(|c| c.state(collection).ok()) else { return 0 };
+    let Some(from) = state.members.get(&ans.signer).filter(|m| m.kind == Kind::Machine) else { return 0 };
+    if ans.sigs.len() != ans.keys.len() {
+        return 0;
+    }
+    let standing: Vec<(u32, String)> = ans
+        .keys
+        .iter()
+        .zip(&ans.sigs)
+        .filter(|((epoch, sealed), sig)| {
+            *epoch <= state.epoch && super::keys::verify_delivery(from, collection, *epoch, sealed, ctx.me.id, sig) && opens_what_is_held(ctx, collection, *epoch, sealed)
+        })
+        .map(|(key, _)| key.clone())
+        .collect();
+    ctx.keys.take(collection, &standing)
 }
 
 /// Whether this machine may seal a new record for the collection. Not while a removal at the chain's head is
@@ -504,8 +631,14 @@ pub struct JoinReq {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Joined {
-    /// The caller is a member: the whole chain, and the collection's keys sealed to it.
-    Added { entries: Vec<Entry>, keys: Vec<(u32, String)> },
+    /// The caller is a member: the whole chain, and the collection's keys sealed to it, each signed by the machine that answers
+    /// (`keys::sign_delivery`, in the same order): a key nobody signed is not taken (`join_keys_signed`).
+    Added {
+        entries: Vec<Entry>,
+        keys: Vec<(u32, String)>,
+        #[serde(default)]
+        sigs: Vec<String>,
+    },
     /// A person must confirm on a member before it is added.
     Pending,
 }
@@ -552,12 +685,27 @@ fn sign_and_take(ctx: &mut Ctx, collection: &str, change: Change) -> Result<Entr
     Ok(entry)
 }
 
-fn added(ctx: &Ctx, collection: &str, keys: Vec<(u32, String)>) -> Result<Joined, OpError> {
+fn added(ctx: &Ctx, collection: &str, keys: Vec<(u32, String)>, to: &str) -> Result<Joined, OpError> {
     let chain = &ctx.chains[collection];
     if chain.entries.len() > ctx.chain_cap {
         return Err(OpError::TooBig);
     }
-    Ok(Joined::Added { entries: chain.entries.clone(), keys })
+    let sigs: Vec<String> = keys.iter().filter_map(|(epoch, sealed)| super::keys::sign_delivery(ctx.me.private, collection, *epoch, sealed, to)).collect();
+    if sigs.len() != keys.len() {
+        return Err(OpError::NoKey);
+    }
+    Ok(Joined::Added { entries: chain.entries.clone(), keys, sigs })
+}
+
+/// Whether every key a machine was handed on joining is signed for this machine by `from`, the machine that answered, as `chain` lists it
+/// (its id is the hash of the key that signed, and the chain was taken only because `from` anchors it): a key that is not, or none at all, is
+/// not taken, so the machine never seals a record with a key that no member gave it.
+pub fn join_keys_signed(chain: &Chain, collection: &str, from: &str, me: &str, keys: &[(u32, String)], sigs: &[String]) -> bool {
+    let Ok(state) = chain.state(collection) else { return false };
+    let Some(signer) = state.members.get(from).filter(|m| m.kind == Kind::Machine) else { return false };
+    !keys.is_empty()
+        && sigs.len() == keys.len()
+        && keys.iter().zip(sigs).all(|((epoch, sealed), sig)| *epoch <= state.epoch && super::keys::verify_delivery(signer, collection, *epoch, sealed, me, sig))
 }
 
 /// The keys to hand a machine that is about to be a member: none means nothing is done.
@@ -589,8 +737,16 @@ pub fn join(ctx: &mut Ctx, caller: &str, req: &JoinReq) -> Result<Joined, OpErro
     }
     let kind = kind_of(ctx.conn, &req.collection)?;
     let already = state.members.get(caller) == Some(&req.subject);
-    let at_once = state.policy == Policy::AutoProven && AUTO_JOIN_KINDS.contains(&kind.as_str()) && ctx.proof.auto_proven(caller);
+    let proof_enough = ctx.proof.auto_proven(caller) && (!PAIRED_ONLY_KINDS.contains(&kind.as_str()) || ctx.proof.paired(caller));
+    // A machine that was removed does not come back because it is still proven the person's own: a person says yes again.
+    let removed_before = matches!(standing(ctx, &req.collection, caller), Standing::Former);
+    let at_once = !removed_before && state.policy == Policy::AutoProven && AUTO_JOIN_KINDS.contains(&kind.as_str()) && proof_enough;
     if !already && !at_once {
+        // A Vault holds secrets: a machine that is not proven to be the person's own is not queued for a person to be asked about; it is
+        // answered as a stranger is.
+        if PAIRED_ONLY_KINDS.contains(&kind.as_str()) && !ctx.proof.auto_proven(caller) {
+            return Err(OpError::NotMember);
+        }
         return wait_for_person(ctx, &req.collection, &req.subject);
     }
     let keys = keys_or_refuse(ctx, &req.collection, &req.subject)?;
@@ -599,7 +755,7 @@ pub fn join(ctx: &mut Ctx, caller: &str, req: &JoinReq) -> Result<Joined, OpErro
         change(ctx, &req.collection, Change::Add { member: req.subject.clone() })?;
         ctx.pending.retain(|p| !(p.collection == req.collection && p.subject.id == caller));
     }
-    added(ctx, &req.collection, keys)
+    added(ctx, &req.collection, keys, caller)
 }
 
 /// Refuses before anything is signed when one more entry would make the chain longer than an answer may carry (a
@@ -671,7 +827,8 @@ pub fn found(conn: &Connection, chains: &mut BTreeMap<String, Chain>, keys: &dyn
     log::ensure_collection(conn, collection, kind, now_ms)?;
     let first = Entry::sign(private, collection, 1, None, Change::Found { member: me.clone(), policy }, &me.id).ok_or(OpError::Bad)?;
     let chain = Chain::from_entries(collection, vec![first]).map_err(|_| OpError::Bad)?;
-    chain_store::save(conn, collection, &chain)?;
+    // A savepoint, not a transaction of its own: a caller may keep the collection and what goes with it as one change.
+    atomically(conn, |c| Ok(chain_store::save_in(c, collection, &chain)?))?;
     chains.insert(collection.to_string(), chain);
     Ok(())
 }
@@ -691,11 +848,13 @@ pub fn adopt(conn: &Connection, chains: &mut BTreeMap<String, Chain>, collection
 pub fn reissue(conn: &Connection, signer: &mut Signer, ring: &KeyRing, collection: &str, now_ms: i64) -> Result<usize, SyncError> {
     let cut = log::cut_off(conn, collection, signer.machine)?;
     for rec in &cut {
+        // On top of the newest version of the record the others hold, which is not the one that was cut off: they never had it.
+        let base = log::counted_version(conn, collection, &rec.header.record)?;
         if rec.header.tombstone {
-            log::append_local(conn, signer, collection, &rec.header.record, Vec::new(), true, now_ms)?;
+            log::append_local_after(conn, signer, collection, &rec.header.record, true, now_ms, base, |_| Ok(Vec::new()))?;
         } else {
             let plain = seal::open(ring, &rec.header, &rec.body).map_err(|e| SyncError::Seal(format!("{e:?}")))?;
-            log::append_local_with(conn, signer, collection, &rec.header.record, false, now_ms, seal::sealer(ring, &plain))?;
+            log::append_local_after(conn, signer, collection, &rec.header.record, false, now_ms, base, seal::sealer(ring, &plain))?;
         }
     }
     Ok(cut.len())

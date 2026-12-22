@@ -70,6 +70,56 @@ pub fn since(text: &str, cutoff: DateTime<Utc>) -> Vec<&str> {
         .collect()
 }
 
+/// `agentmux logs`: the last lines of the server's log, or the last while's, and with `--follow` the lines as they come.
+pub fn cmd_logs(paths: &agentmux_common::DataPaths, lines: Option<usize>, since: Option<Duration>, follow: bool) -> i32 {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let path = super::state::log_path(&paths.instance_dir);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        // What `warn!` prints (this module is declared before that macro).
+        eprintln!("{}: {}", crate::invoked_name(), crate::say_as(&format!("no log yet at {}", path.display())));
+        return 1;
+    };
+    let mut out = std::io::stdout();
+    // With `--since` the whole window is shown unless `--lines` also caps it; without it, the last 50 lines.
+    let shown: Vec<&str> = match since {
+        Some(age) => {
+            // `self::`: the `since` argument above is the age, not this module's function.
+            let window = self::since(&text, cutoff(age));
+            window[window.len().saturating_sub(lines.unwrap_or(usize::MAX))..].to_vec()
+        }
+        None => super::state::last_lines(&text, lines.unwrap_or(50)),
+    };
+    for line in shown {
+        if writeln!(out, "{line}").is_err() {
+            return 0;
+        }
+    }
+    if !follow {
+        return 0;
+    }
+    let mut offset = text.len() as u64;
+    loop {
+        std::thread::sleep(Duration::from_millis(500));
+        let Ok(mut file) = std::fs::File::open(&path) else { continue };
+        let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+        // A log moved aside and started over is read from its start.
+        if len < offset {
+            offset = 0;
+        }
+        if len == offset || file.seek(SeekFrom::Start(offset)).is_err() {
+            continue;
+        }
+        let mut more = String::new();
+        if file.take(len - offset).read_to_string(&mut more).is_err() {
+            continue;
+        }
+        offset = len;
+        if write!(out, "{more}").and_then(|()| out.flush()).is_err() {
+            return 0;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

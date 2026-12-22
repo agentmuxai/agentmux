@@ -151,7 +151,7 @@ interface Props {
     onToggleCollapsed?: (id: ColumnId) => void;
 }
 
-function mount(over: Partial<Props> = {}) {
+function mount(over: Partial<Props> = {}, modelOver: Partial<KanbanModel> = {}) {
     const act = vi.fn(() => Promise.resolve());
     const onOpen = vi.fn();
     const onOpenAgent = vi.fn();
@@ -167,7 +167,7 @@ function mount(over: Partial<Props> = {}) {
     const result = render(() => (
         <KanbanBoard
             {...props}
-            model={{ act } as unknown as KanbanModel}
+            model={{ act, ...modelOver } as unknown as KanbanModel}
             now={NOW}
             onOpen={onOpen}
             onOpenAgent={onOpenAgent}
@@ -212,6 +212,20 @@ describe("KanbanBoard: the columns", () => {
         for (const [i, id] of ids.entries()) {
             expect(screen.getAllByRole("region")[i]).toHaveClass("kanban-column", `kanban-column--${id}`);
         }
+    });
+
+    it("shows older finished tasks on demand in a finished column", () => {
+        const loadOlderFinished = vi.fn(() => Promise.resolve());
+        const { container } = mount(
+            { tasks: [task(1, "done")] },
+            { hasOlderFinished: () => true, loadOlderFinished }
+        );
+        const button = [...container.querySelectorAll("button")].find((b) =>
+            (b.textContent ?? "").includes("Show older finished tasks")
+        ) as HTMLButtonElement | undefined;
+        expect(button).toBeTruthy();
+        fireEvent.click(button!);
+        expect(loadOlderFinished).toHaveBeenCalledTimes(1);
     });
 
     it("says each column's name in its header", () => {

@@ -34,12 +34,12 @@
 
 import { pickHandler } from "@/util/handler-map";
 import type { AgentPaneCommand, AgentPaneState, ReducerResult } from "./types";
-import { onInitStart, onInitReady, onInitFailed, onStreamSubscribe, onStreamUnsubscribe, onStreamFlushObserved, onStreamWatchdogTick, onReconcileTurnActive } from "./reducer-lifecycle";
+import { onInitStart, onInitReady, onInitFailed, onStreamSubscribe, onStreamUnsubscribe, onStreamFlushObserved, onStreamWatchdogTick, onReconcileTurnActive, onReconcileActiveWhileStreaming } from "./reducer-lifecycle";
 import { onReconcileContextFromHistory, onContextWindowsReported, onContextReported, onContextInvalidated, onContextModelSwitched } from "./reducer-context";
 import { onTurnStart, onTurnEnd, onStreamSessionStarted, onTurnReset, onTurnObserved, onTurnStartFailed } from "./reducer-turn";
 import { onToolStart, onToolEnd, onTokensIn, onModelEndedTurn, onTokensOut, onToolProgress, onToolOutput, onThinkingHeadline, onOutputStreamed } from "./reducer-tools";
 import { onRequestStarted, onRequestStop, onStopFailed, onInterruptTimeoutElapsed, onSubmitTimeoutElapsed } from "./reducer-stop";
-import { onPendingMessageFlushStarted, onPendingMessageWaiting, onPendingMessageQueued, onPendingMessageAccepted, onPendingMessageRejected, onPendingMessageExpired, onProviderWaiting } from "./reducer-pending";
+import { onPendingMessageDelivered, onPendingMessageFlushStarted, onPendingMessageWaiting, onPendingMessageQueued, onPendingMessageAccepted, onPendingMessageRejected, onPendingMessageExpired, onProviderWaiting } from "./reducer-pending";
 import { onFailureObserved, onFailureCleared, onCompactionStarted, onCompactionBoundary } from "./reducer-failure";
 import { onDetailsToggle, onDetailsExpand, onDetailsCollapse, onAttachedTaskObserved, onAttachedTaskCleared, onRegistryAttachedTaskObserved, onRegistryAttachedTaskCleared, onResumeRetryStarted, onResumeRetryResolved } from "./reducer-axes";
 
@@ -56,7 +56,7 @@ const HANDLERS: Handlers = {
     StreamUnsubscribe: onStreamUnsubscribe,
     StreamFlushObserved: onStreamFlushObserved,
     StreamWatchdogTick: onStreamWatchdogTick,
-    ReconcileTurnActive: onReconcileTurnActive,
+    ReconcileTurnActive: (state, command) => onReconcileActiveWhileStreaming(state, command) ?? onReconcileTurnActive(state, command),
     ReconcileContextFromHistory: onReconcileContextFromHistory,
     ContextWindowsReported: onContextWindowsReported,
     ContextReported: onContextReported,
@@ -84,6 +84,7 @@ const HANDLERS: Handlers = {
     InterruptTimeoutElapsed: onInterruptTimeoutElapsed,
     SubmitTimeoutElapsed: onSubmitTimeoutElapsed,
     PendingMessageFlushStarted: onPendingMessageFlushStarted,
+    PendingMessageDelivered: onPendingMessageDelivered,
     PendingMessageWaiting: onPendingMessageWaiting,
     PendingMessageQueued: onPendingMessageQueued,
     PendingMessageAccepted: onPendingMessageAccepted,

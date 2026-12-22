@@ -16,8 +16,16 @@ pub fn install_state_hooks(state: &AppState) {
     crate::server::muxbus_hooks::install();
     // The controller code reaches the agent teardown through this, before any controller runs.
     crate::sagas::teardown_hooks::install();
+    // What runs each approved sensitive operation (an upgrade, a rollback, ...) is known from the start, not from the first
+    // window that connects: a Headless host with no browser open has no connection, and approving an upgrade there was refused
+    // with "can't be run from here yet". (Each connection registers them again; the first registration stays.)
+    crate::sagas::sensitive_runners::register_all();
+    // The agents a message that needs the person marked stay marked across a restart (`turn_gate`).
+    crate::server::turn_gate_layer::start(state);
     // Sends and lookups to another machine on the LAN are checked against this machine's own records before they leave.
     crate::server::lan_gate::start(state);
+    // What waits for a peer of a shared conversation is tried again while the peer does not answer.
+    crate::server::chat_lan::start(state);
     // The ambient calls find a provider's CLI through the server's lookup.
     crate::ambient::cli_locator::set_locator(crate::server::cli_handlers::locate_for_ambient);
     // Upgrade reactive message delivery now that AppState exists, so agents on a
@@ -39,6 +47,7 @@ pub fn install_state_hooks(state: &AppState) {
     // Durable jekt: replay messages held for an agent that was not running
     // (SPEC_DURABLE_JEKT_DELIVERY_2026_09_24.md).
     crate::server::jekt_held::install(state);
+    crate::server::reactive::lan_outbox::install(state);
     // The status bar learns of a change in the messages held for agents without asking (`jekt.held.summary`).
     crate::server::jekt_held_summary::install(state);
     // A routine message that came by the relay waits for a session gone cold, as a local one does (#2263).
@@ -69,6 +78,9 @@ pub fn install_state_hooks(state: &AppState) {
     // Backstop for agent blocks left in a tab but in no pane — see
     // `crate::sagas::orphan_reaper`'s module doc.
     crate::sagas::orphan_reaper::install(state);
+
+    // The tabs of tmux mirrors that were running when srv last stopped have nothing driving them now.
+    crate::server::tmux_mirrors::install(state);
 
     // Out-of-band native-memory write detection (fast fs-watch path + slow
     // reconciliation-sweep path) — see
@@ -153,6 +165,8 @@ pub async fn start_job_ledger_and_cron(state: &AppState) {
     // An `app_event` job's runs start when the broker reports the event it names; a `file_watch` job's, when its folder changes; a `poll` job's, when its query finds something new.
     if let Some(jobs_store) = crate::server::cron::jobs_store(state) {
         backend::jobs::app_events::spawn(&state.broker, state.mstore.clone(), jobs_store.clone(), state.cron_scheduler.clone());
+        let discovery = state.lan_discovery.clone();
+        backend::jobs::peer_presence::spawn(move || discovery.get_instances(), jobs_store.clone(), state.cron_scheduler.clone());
         backend::jobs::file_watch::spawn(&state.broker, state.fs_watch_pool.clone(), jobs_store.clone(), state.cron_scheduler.clone());
         backend::jobs::poll::spawn(jobs_store, state.cron_scheduler.clone(), crate::drone::executor::blocks::app_query::poll_check());
     }
@@ -206,6 +220,8 @@ pub async fn resume_unresolved_sagas(state: &AppState) {
 fn spawn_spend_services(state: &AppState) {
     backend::model_gateway::spend::attach(Arc::clone(&state.mstore));
     crate::server::spend_watch::start(state.clone());
+    crate::server::move_in_watch::start(state.clone());
+    crate::server::assistant::start(state.clone());
 }
 
 /// Background-task rows end when their command exits, whose process is gone, or that nothing has reported on for a day
@@ -357,6 +373,8 @@ pub fn spawn_state_services(state: &AppState) {
     // Claude config dirs get the auto-compact window `agent:compactat` asks for.
     backend::providers::install_config(Arc::clone(&state.config_watcher));
     backend::context_reading::install_config(Arc::clone(&state.config_watcher));
+    backend::agy_vertex::install_event_bus(Arc::clone(&state.event_bus));
+    backend::global_recipient::install_config(Arc::clone(&state.config_watcher));
     // A container agent's turn that ended well is when srv's compaction backstop looks at its context.
     let backstop_state = state.clone();
     backend::context_reading::observe_container_turn_ends(Box::new(move |block_id| {
@@ -441,6 +459,8 @@ pub fn start_data_home_services(config: &config::Config, bg: &BackgroundSubsyste
     // Where a command's Vault secret files go, emptied of any a crash left
     // (SPEC_VAULT_GENERATE_CAPTURE_AND_BROWSER_SIGNINS_2026_10_28.md §4.3).
     backend::vault::files::init(&config.data_home);
+    // The credentials files an Antigravity agent's Vertex endpoint left when srv last ended.
+    backend::agy_vertex::sweep();
 }
 
 /// Tells the launcher srv is ready (the pipe on Windows, then `AGENTMUXSRV-ESTART`), logs the
@@ -522,6 +542,7 @@ pub fn attach_listeners(
     net.lan_listeners
         .apply(state.config_watcher.get_settings().network_lan_discovery);
     Arc::clone(&net.lan_listeners).spawn_reconcile_loop();
+    network::follow_lan_setting(Arc::clone(&state.config_watcher), Arc::clone(&net.lan_listeners));
 }
 
 /// Starts the loops that run for as long as the servers do and stop with `stdin_token`.

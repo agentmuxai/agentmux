@@ -329,7 +329,7 @@ impl PersistentSubprocessController {
         // Now visible to `session_held_elsewhere` — a concurrent resume of
         // the same session may run its check.
         drop(launch.resume_claim.take());
-        self.health_monitor.note_spawned();
+        self.health_monitor.note_spawned_resuming(launch.attempted_resume_sid.is_some());
         self.publish_status();
         msg_rx
     }
@@ -403,6 +403,7 @@ impl PersistentSubprocessController {
             &agent_id_for_muxbus,
             &agent_uid_for_registry,
             my_registration_nonce,
+            launch.my_generation,
         );
         Registered {
             agent_id_for_muxbus,

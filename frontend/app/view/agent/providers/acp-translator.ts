@@ -44,6 +44,8 @@ export class AcpTranslator implements OutputTranslator {
     // the input (often empty at first) or a better title later.
     // `named`: the name came from the call's own `name`/`title`, not its `kind`.
     private calls = new Map<string, { name: string; named: boolean; input: Record<string, any> }>();
+    /** A call's terminal output so far, from `_meta.terminal_output` on its frames (an agent that streams a command's output). */
+    private terminal = new Map<string, string>();
 
     constructor(private readonly opts: { readsPromptUsage?: boolean; replay?: boolean } = {}) {}
 
@@ -59,10 +61,15 @@ export class AcpTranslator implements OutputTranslator {
         // call it made (an agent may reuse ids such as `call_001` next turn).
         const stopReason = rawEvent.result?.stopReason;
         if (typeof stopReason === "string") {
+            // A call the agent never reported finished is over with the turn: Hermes 0.19.0 sends the end of a patch,
+            // write_file or read_file call in a step callback that fails on the call's arguments (a JSON string where
+            // it reads a dict), so those rows would stay on "Thinking…" for good. Ended here, with no output.
+            const ended = this.endOpenCalls(stopReason === "end_turn" || stopReason === "max_tokens" ? "success" : "failed");
             this.ended.clear();
             this.calls.clear();
+            this.terminal.clear();
             const stats = this.opts.readsPromptUsage ? promptUsageStats(rawEvent.result.usage) : {};
-            return [{ type: "session_end", stats }];
+            return [...ended, { type: "session_end", stats }];
         }
 
         // A JSON-RPC error: a failed prompt, or a session the agent refused to
@@ -75,12 +82,20 @@ export class AcpTranslator implements OutputTranslator {
             const message = typeof error.message === "string" && error.message ? error.message : "the agent returned an error";
             // JSON-RPC's `data` often holds the reason a generic message hides:
             // goose answers "Internal error" with "Failed to resolve provider:
-            // … GOOSE_PROVIDER" in `data`.
-            const data = typeof error.data === "string" ? error.data.trim() : "";
+            // … GOOSE_PROVIDER" in `data`; Hermes answers "Internal error" with
+            // `data: { details: "No LLM provider configured. Run `hermes model` …" }`.
+            const raw = typeof error.data === "string" ? error.data : error.data?.details;
+            const data = typeof raw === "string" ? raw.trim() : "";
             const detail = data && !message.includes(data) ? `: ${data}` : "";
             // ACP's auth_required (-32000), as Grok Build and Cline send it
             // signed out: the agent's own sign-in, which `/login` runs.
             const said = `${message}${detail}`;
+            // DeepSeek Harness has no key: its own words name an internal store and a `dsh web` page the pane cannot
+            // reach. srv files a Vault request for the key in this pane, so say what the person can do here.
+            const noKey = deepseekNoKey(said);
+            if (noKey) return [{ type: "text", content: noKey }];
+            // Hermes before its first sign-in: srv shows the "Not signed in" row for it (failure_rules.rs `no_model_provider`).
+            if (/no llm provider configured/i.test(said)) return [{ type: "text", content: NO_PROVIDER_TEXT }];
             const hint = error.code === -32000 ? `${/[.!?]$/.test(said) ? "" : "."} Type \`/login\` to sign in.` : "";
             return [{ type: "text", content: `**Error:** ${said}${hint}` }];
         }
@@ -111,6 +126,8 @@ export class AcpTranslator implements OutputTranslator {
                 this.calls.set(toolId, call);
                 // A new call frame starts a fresh lifecycle for its id.
                 this.ended.delete(toolId);
+                this.terminal.delete(toolId);
+                this.noteTerminal(toolId, u);
                 const events: StreamEvent[] = [this.tools.call(call.name, toolId, call.input)];
                 // An agent may report a call that has already finished.
                 const end = this.endIfDone(toolId, u);
@@ -120,6 +137,7 @@ export class AcpTranslator implements OutputTranslator {
             case "tool_call_update": {
                 const toolId = typeof u.toolCallId === "string" ? u.toolCallId : "";
                 if (!toolId) return [];
+                this.noteTerminal(toolId, u);
                 const events: StreamEvent[] = [];
                 // New input or a new name: the same call again, upgraded in place.
                 const known = this.calls.get(toolId);
@@ -147,6 +165,18 @@ export class AcpTranslator implements OutputTranslator {
         }
     }
 
+    /** A result with no output for every call still open, `success` when the turn ended as the agent meant it to. */
+    private endOpenCalls(status: "success" | "failed"): StreamEvent[] {
+        const events: StreamEvent[] = [];
+        for (const [toolId, call] of this.calls) {
+            if (this.ended.has(toolId)) continue;
+            this.ended.add(toolId);
+            events.push(this.tools.result(toolId, status, wrapOutput(this.terminal.get(toolId) ?? ""), call.name));
+            this.terminal.delete(toolId);
+        }
+        return events;
+    }
+
     /** The tool result for a call whose status is `completed` or `failed`. */
     private endIfDone(toolId: string, u: any): StreamEvent | null {
         if (u.status !== "completed" && u.status !== "failed") return null;
@@ -154,7 +184,19 @@ export class AcpTranslator implements OutputTranslator {
         this.ended.add(toolId);
         const name = this.calls.get(toolId)?.name ?? toolName(u);
         this.calls.delete(toolId);
-        return this.tools.result(toolId, u.status === "failed" ? "failed" : "success", wrapOutput(toolOutput(u)), name);
+        const output = toolOutput(u, this.terminal.get(toolId) ?? "");
+        this.terminal.delete(toolId);
+        return this.tools.result(toolId, u.status === "failed" ? "failed" : "success", wrapOutput(output), name);
+    }
+
+    /** Keeps what a frame's `_meta.terminal_output` says of the call's output. */
+    private noteTerminal(toolId: string, u: any): void {
+        if (this.ended.has(toolId)) return;
+        const data = terminalData(u);
+        if (!data) return;
+        // `data` is what the terminal wrote since the last frame (the ACP terminal extension streams chunks): appended as it comes,
+        // so two identical chunks stay two.
+        this.terminal.set(toolId, (this.terminal.get(toolId) ?? "") + data);
     }
 
     /** The flat shape the first version expected (`params.type`). */
@@ -191,6 +233,7 @@ export class AcpTranslator implements OutputTranslator {
         this.tools.reset();
         this.ended.clear();
         this.calls.clear();
+        this.terminal.clear();
     }
 }
 
@@ -219,6 +262,21 @@ function promptUsageStats(usage: any): SessionStats {
     if (output > 0) stats.output_tokens = output;
     return stats;
 }
+
+/**
+ * What the pane says in place of a harness error that it has no API key, for DeepSeek Harness only (`dsh`): its own
+ * message names its credential store and a `dsh web` page, neither of which the person can reach from here, while
+ * srv has filed a Vault request for the key whose card is in this pane (in the browser host, where the Vault is
+ * desktop-only, the Vault's own API keys place is linked so the key still has somewhere to go). The words of the link
+ * avoid a place path, which the deep-link ratchet counts in code. `null` for any other error.
+ */
+function deepseekNoKey(said: string): string | null {
+    if (!/llm-deepseek: no API key for provider route/.test(said)) return null;
+    return '**DeepSeek needs an API key.** Add the "DeepSeek API key" in the card in this pane (in the AgentMux app, also in [the Vault\'s API keys](agentmux://vault/api-keys)), then send your message again. It is kept in the Vault, never in the agent\'s environment.';
+}
+
+/** What the transcript says for a harness with no model provider yet (the row below it offers the sign-in). */
+const NO_PROVIDER_TEXT = "**Not signed in.** This agent has no model provider yet: use Log in below.";
 
 /** The text of a ContentBlock (`{type: "text", text}`); "" for anything else. */
 function blockText(block: any): string {
@@ -249,10 +307,22 @@ function toolInput(u: any): Record<string, any> {
 }
 
 /**
- * A finished tool call's output, as text: its `content` items (text blocks,
- * diffs as `path` plus the new text, terminals by id), else `rawOutput`.
+ * The command output an agent reports in a frame's `_meta.terminal_output` (`{ terminal_id, data }`, the ACP terminal
+ * extension: Pi and Hermes send a command's output there, with a `terminal` content item that names only the terminal).
  */
-function toolOutput(u: any): string {
+function terminalData(u: any): string {
+    const t = u?._meta?.terminal_output;
+    const data = typeof t === "string" ? t : t?.data;
+    return typeof data === "string" ? data : "";
+}
+
+/**
+ * A finished tool call's output, as text: its `content` items (text blocks,
+ * diffs as `path` plus the new text, terminals as the command's output when the
+ * agent sent it, else by id), else `rawOutput`. `streamed` is the terminal
+ * output the call's frames carried (this one included).
+ */
+function toolOutput(u: any, streamed = ""): string {
     const parts: string[] = [];
     if (Array.isArray(u.content)) {
         for (const item of u.content) {
@@ -262,11 +332,18 @@ function toolOutput(u: any): string {
                 if (t) parts.push(t);
             } else if (item.type === "diff" && typeof item.path === "string") {
                 parts.push(`${item.path}\n${typeof item.newText === "string" ? item.newText : ""}`);
-            } else if (item.type === "terminal" && typeof item.terminalId === "string") {
-                parts.push(`[terminal ${item.terminalId}]`);
+            } else if (item.type === "terminal") {
+                if (streamed) {
+                    parts.push(streamed);
+                    streamed = "";
+                } else if (typeof item.terminalId === "string") {
+                    parts.push(`[terminal ${item.terminalId}]`);
+                }
             }
         }
     }
+    // Output with no content item to carry it: the call's own frames still said it.
+    if (streamed) parts.push(streamed);
     if (parts.length > 0) return parts.join("\n");
     if (u.rawOutput == null) return "";
     return typeof u.rawOutput === "string" ? u.rawOutput : JSON.stringify(u.rawOutput, null, 2);

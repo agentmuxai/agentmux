@@ -11,7 +11,7 @@ use axum::http::{Request, StatusCode};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use tower::ServiceExt;
 
-use super::classify::{answers_len_for_test, cached_for_test, classify, classify_from, compat_open, forget_directory_for_test, lookup_allowed_for_test, seed_directory_for_test, Dir, GRACE_SECS};
+use super::classify::{note_excused, answers_len_for_test, cached_for_test, classify, classify_from, compat_open, forget_directory_for_test, lookup_allowed_for_test, seed_directory_for_test, Dir, GRACE_SECS};
 use super::{admit, jekt, Admit};
 use crate::backend::lan::envelope;
 use crate::backend::lan::gate::{PeerState, Surface};
@@ -141,7 +141,7 @@ async fn a_pin_from_before_pairing_is_legacy_for_seven_days_then_unpaired() {
 }
 
 #[tokio::test]
-async fn a_pin_the_directory_says_is_not_the_accounts_is_unpaired_at_once_and_a_lan_pin_counts_too() {
+async fn a_pin_from_before_the_gate_keeps_its_grace_when_the_directory_says_it_is_not_the_accounts_and_a_new_pin_does_not() {
     let (state, _d, wan, _me) = machine();
     let (_, wan_pinned) = peer(8);
     let (_, lan_pinned) = peer(9);
@@ -149,9 +149,27 @@ async fn a_pin_the_directory_says_is_not_the_accounts_is_unpaired_at_once_and_a_
     state.mstore.lan_peer_pubkey_pin_get_or_set("maop", "key").unwrap();
     assert!(state.mstore.lan_pin_bind("maop", "key", &PinInstall { instance_id: lan_pinned.clone(), host_hint: "masty".into() }, now()).unwrap());
     assert_eq!(classify(&state, &lan_pinned).await.state, PeerState::Legacy, "a LAN name pin's install is pinned too");
+    // Signed in, and the directory does not list it: an install trusted before the gate is still usable for the 7 days (section 10), and a
+    // LAN name pin's the same.
     seed_directory_for_test(&wan_pinned, Dir::NotLive);
-    assert_eq!(classify(&state, &wan_pinned).await.state, PeerState::Unpaired, "signed in and not listed: decided at once");
-    forget_directory_for_test(&wan_pinned);
+    seed_directory_for_test(&lan_pinned, Dir::NotLive);
+    assert_eq!(classify(&state, &wan_pinned).await.state, PeerState::Legacy, "trusted before the gate: not on the account is no end to its grace");
+    assert_eq!(classify(&state, &lan_pinned).await.state, PeerState::Legacy);
+    // A pin made after the gate began has no grace: the directory decides at once, and the sentence says what to do.
+    let (_, after) = peer(95);
+    wan.agent_instance_pin_get_or_set("korp", "stable", &after, "gamerlove", now()).unwrap();
+    seed_directory_for_test(&after, Dir::NotLive);
+    let c = classify(&state, &after).await;
+    assert_eq!(c.state, PeerState::Unpaired, "signed in and not listed, pinned after the gate: decided at once");
+    assert!(c.why.contains("not on this account") && c.why.contains("pair it"), "{}", c.why);
+    // And when the grace ends, the same install is unpaired with that sentence.
+    wan.conn_for_test().execute("UPDATE wan_meta SET value = ?1 WHERE key = 'lan_gate_started_at'", rusqlite::params![now() - GRACE_SECS - 60]).unwrap();
+    let c = classify(&state, &wan_pinned).await;
+    assert_eq!(c.state, PeerState::Unpaired, "the grace has ended");
+    assert!(c.why.contains("not on this account"), "{}", c.why);
+    for id in [&wan_pinned, &lan_pinned, &after] {
+        forget_directory_for_test(id);
+    }
 }
 
 #[tokio::test]
@@ -471,6 +489,15 @@ async fn call_from(app: &axum::Router, state: &AppState, method: &str, path: &st
     (status, serde_json::from_slice(&bytes).unwrap_or_default())
 }
 
+/// A refusal of the gate: a 403, and for a remote operation a 200 that carries a refused result (a sender older than the gate reads only a 2xx).
+fn is_refusal(path: &str, status: StatusCode, answer: &serde_json::Value) -> bool {
+    if path == "/agentmux/remote/op" {
+        status == StatusCode::OK && answer["status"] == "refused" && answer["refused_reason"] == "not_paired"
+    } else {
+        status == StatusCode::FORBIDDEN
+    }
+}
+
 #[tokio::test]
 async fn the_lan_routes_answer_an_unpaired_install_nothing_and_my_own_fleet_as_before() {
     let (state, _d, wan, me) = machine();
@@ -480,12 +507,42 @@ async fn the_lan_routes_answer_an_unpaired_install_nothing_and_my_own_fleet_as_b
     wan.lan_pairing_put(&pairing(&own, Relation::Own, "loc:a")).unwrap();
     for (method, path, body) in [("GET", "/agentmux/reactive/agent", ""), ("GET", "/agentmux/reactive/agent-names", ""), ("GET", "/agentmux/agent/holding?agent=x", ""), ("POST", "/agentmux/remote/op", "{}")] {
         let (status, answer) = call(&app, &state, method, path, body, envelope::sign(&seed, method, path, body.as_bytes(), &me, now())).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        assert!(is_refusal(path, status, &answer), "{path}: {status} {answer}");
         assert_eq!(answer["reason"], "not_paired", "{path}");
         let (status, _) = call(&app, &state, method, path, body, envelope::sign(&own_seed, method, path, body.as_bytes(), &me, now())).await;
         assert_ne!(status, StatusCode::FORBIDDEN, "{path}: my own fleet is answered as before");
     }
     assert!(super::refusals::count_of(&id) >= 4);
+}
+
+/// An upgrade starts a new srv on the channel's one identity store (`<channel>/wan-identity/wan.db`, outside the version folders): the same
+/// pairings and the same install id, and a new LAN key, which every launch makes. A peer paired before it passes the request checks after
+/// it once it holds the new key; with the old one it is refused at the key check, a 401 (task #49569: a server that could not announce its
+/// new key by mDNS was refused by every peer for that reason, not for any pairing).
+#[tokio::test]
+async fn a_peer_paired_before_an_upgrade_passes_the_request_checks_after_it_with_the_new_key_only() {
+    let (before, dir, wan, me) = machine();
+    let (own_seed, own) = peer(52);
+    wan.lan_pairing_put(&pairing(&own, Relation::Own, "loc:a")).unwrap();
+    let old_key = before.lan_key.clone();
+    drop((wan, before));
+
+    let mut after = test_state();
+    after.lan_key = "the-lan-key-of-the-new-launch".to_string();
+    let wan = Arc::new(WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
+    assert_eq!(wan.instance_ensure("narko").unwrap().instance_id, me, "the same install id after the upgrade");
+    after.mstore.set_wan_identity(wan);
+    let app = crate::server::build_router(after.clone());
+
+    for (method, path, body) in [("GET", "/agentmux/reactive/agent", ""), ("GET", "/agentmux/reactive/agent-names", ""), ("POST", "/agentmux/remote/op", "{}")] {
+        let signed = || envelope::sign(&own_seed, method, path, body.as_bytes(), &me, now());
+        let (status, answer) = call(&app, &after, method, path, body, signed()).await;
+        assert!(status != StatusCode::FORBIDDEN && status != StatusCode::UNAUTHORIZED && !is_refusal(path, status, &answer), "{path}: the paired peer with the new key: {status} {answer}");
+        let mut stale = after.clone();
+        stale.lan_key = old_key.clone();
+        let (status, _) = call(&app, &stale, method, path, body, signed()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}: the old key is no key");
+    }
 }
 
 #[tokio::test]
@@ -496,7 +553,7 @@ async fn another_persons_install_is_listed_and_given_no_operation_and_no_names_y
     wan.lan_pairing_put(&pairing(&id, Relation::Other, "loc:b")).unwrap();
     for (method, path, body, why) in [("POST", "/agentmux/remote/op", "{}", "only send messages"), ("GET", "/agentmux/reactive/agent-names", "", "nothing is shared")] {
         let (status, answer) = call(&app, &state, method, path, body, envelope::sign(&seed, method, path, body.as_bytes(), &me, now())).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        assert!(is_refusal(path, status, &answer), "{path}: {status} {answer}");
         assert!(answer["error"].as_str().unwrap().contains(why), "{path}: {answer}");
     }
 }
@@ -549,7 +606,7 @@ async fn no_envelope_is_never_covered_by_the_grace_except_for_a_host_that_announ
     for (method, path, body) in [("GET", "/agentmux/reactive/agent-names", ""), ("GET", "/agentmux/reactive/agent", ""), ("POST", "/agentmux/remote/op", "{}"), ("POST", "/agentmux/reactive/inject-files", "{}")] {
         for from in [Some("192.0.2.10"), Some("192.0.2.99"), None] {
             let (status, answer) = call_from(&app, &state, method, path, body, vec![], from).await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {path} from {from:?} while the grace is open: {answer}");
+            assert!(is_refusal(path, status, &answer), "{method} {path} from {from:?} while the grace is open: {status} {answer}");
         }
         let (status, _) = call_from(&app, &state, method, path, body, vec![], Some("192.0.2.20")).await;
         assert_ne!(status, StatusCode::FORBIDDEN, "{path}: a host that announces no install id is a host from before envelopes");
@@ -574,6 +631,98 @@ async fn no_envelope_is_never_covered_by_the_grace_except_for_a_host_that_announ
     let (status, _) = call_from(&app, &state, "GET", "/agentmux/reactive/agent-names", "", vec![], Some("192.0.2.20")).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "the grace has ended");
 }
+
+/// A machine that took the gate with one install already trusted (pinned before it) and a request with no envelope from `from`, to a route
+/// that was open before the gate.
+async fn old_own_host_asks(app: &axum::Router, state: &AppState, from: &str, method: &str, path: &str) -> (StatusCode, serde_json::Value) {
+    let body = if method == "POST" { "{}" } else { "" };
+    call_from(app, state, method, path, body, vec![], Some(from)).await
+}
+
+// The fleet feed is not here: a caller that is not my own fleet is answered its minimal view (a 200), not refused.
+const BEFORE_THE_GATE: [(&str, &str); 3] = [("POST", "/agentmux/remote/op"), ("POST", "/agentmux/reactive/inject-files"), ("GET", "/agentmux/reactive/agent-names")];
+
+#[tokio::test]
+async fn an_own_host_trusted_before_the_gate_keeps_working_inside_the_grace_without_an_envelope() {
+    let (state, _d, wan, _me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let (_, old) = peer(90);
+    // The install was pinned before the gate; the snapshot of what was trusted then is taken once.
+    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "starpower", now()).unwrap();
+    assert!(compat_open(&state));
+    // It announces its install id (a build between install ids and envelopes does) and sends no envelope.
+    state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.40", &old)]);
+    for (method, path) in BEFORE_THE_GATE {
+        let (status, answer) = old_own_host_asks(&app, &state, "192.0.2.40", method, path).await;
+        assert!(!is_refusal(path, status, &answer), "{method} {path}: a host trusted before the gate keeps working in the grace: {status} {answer}");
+    }
+}
+
+#[tokio::test]
+async fn an_own_host_trusted_before_the_gate_is_refused_without_an_envelope_once_the_grace_has_ended() {
+    let (state, _d, wan, _me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let (_, old) = peer(91);
+    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "starpower", now()).unwrap();
+    assert!(compat_open(&state));
+    state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.41", &old)]);
+    let (status, answer) = old_own_host_asks(&app, &state, "192.0.2.41", "POST", "/agentmux/remote/op").await;
+    assert!(!is_refusal("/agentmux/remote/op", status, &answer), "inside the grace: {status} {answer}");
+    wan.conn_for_test().execute("UPDATE wan_meta SET value = ?1 WHERE key = 'lan_gate_started_at'", rusqlite::params![now() - GRACE_SECS - 60]).unwrap();
+    for (method, path) in BEFORE_THE_GATE {
+        let (status, answer) = old_own_host_asks(&app, &state, "192.0.2.41", method, path).await;
+        assert!(is_refusal(path, status, &answer), "{method} {path} after the grace: {status} {answer}");
+    }
+}
+
+#[tokio::test]
+async fn an_install_nobody_trusted_before_the_gate_is_refused_without_an_envelope_inside_the_grace() {
+    let (state, _d, wan, _me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let (_, old) = peer(92);
+    let (_, new) = peer(93);
+    wan.agent_instance_pin_get_or_set("clare", "stable", &old, "starpower", now()).unwrap();
+    assert!(compat_open(&state));
+    // Another install id at another address, one this machine never trusted; and an address that announces one of each.
+    state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.42", &new), announced("192.0.2.43", &old), announced("192.0.2.43", &new)]);
+    for from in ["192.0.2.42", "192.0.2.43"] {
+        for (method, path) in BEFORE_THE_GATE {
+            let (status, answer) = old_own_host_asks(&app, &state, from, method, path).await;
+            assert!(is_refusal(path, status, &answer), "{method} {path} from {from}: {status} {answer}");
+        }
+    }
+    // The routes that were not open before the gate are not covered: a jekt is gated by its own signature, so a request with no
+    // envelope is never marked as a host before envelopes for it.
+    state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.44", &old)]);
+    let mut from_known = lan_request(LanOrigin::NoEnvelope);
+    from_known.lan_verified = None;
+    assert!(jekt::late(&state, ReactiveAuthVia::LanKey, &mut from_known).await.is_err());
+}
+
+#[tokio::test]
+async fn a_request_with_no_envelope_is_told_why_and_what_to_do() {
+    let (state, _d, _wan, _me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let (status, answer) = old_own_host_asks(&app, &state, "192.0.2.45", "POST", "/agentmux/remote/op").await;
+    assert!(is_refusal("/agentmux/remote/op", status, &answer), "{status} {answer}");
+    let said = answer["result"]["message"].as_str().unwrap();
+    assert!(said.contains("no install envelope") && said.contains("update it to AgentMux") && said.contains(env!("CARGO_PKG_VERSION")), "{said}");
+    // A sender older than the gate parses a refused result (status, refused_reason, result.message) the way every remote operation answers.
+    assert_eq!(answer["refused_reason"], "not_paired");
+    let (status, answer) = old_own_host_asks(&app, &state, "192.0.2.45", "GET", "/agentmux/reactive/agent-names").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "the other routes keep their 403: {answer}");
+    assert!(answer["error"].as_str().unwrap().contains("no install envelope"), "{answer}");
+}
+
+#[test]
+fn an_excused_request_is_logged_once_per_install_per_day() {
+    let day = 20_000 * 86_400;
+    assert!(note_excused("install-log-a", "0.60.59", day + 10));
+    assert!(!note_excused("install-log-a", "0.60.59", day + 3600), "the same install the same day");
+    assert!(note_excused("install-log-b", "0.60.62", day + 3600), "another install");
+    assert!(note_excused("install-log-a", "0.60.59", day + 86_400 + 5), "the next day");
+}
+
 
 #[tokio::test]
 async fn my_agents_cannot_send_to_an_install_that_is_neither_on_the_account_nor_paired() {
@@ -764,4 +913,214 @@ async fn a_handle_is_never_a_reserved_name_or_an_agent_of_this_machine() {
     assert!(handle_ok(&state, "").is_err());
     assert!(handle_ok(&state, "not valid").is_err());
     assert!(handle_ok(&state, &"x".repeat(25)).is_err());
+}
+
+// ── The fleet feed, gated for good after the grace ───────────────────────────────────────────────
+
+fn observe_one_agent(state: &AppState) {
+    use crate::backend::fleet_feed::FleetObservation;
+    state.fleet_feed.observe_fleet(FleetObservation {
+        agents: vec![("lazo".to_string(), None)],
+        channels_running: 1,
+        agent_status: Default::default(),
+        agent_lines: [("lazo".to_string(), "Fixing the login race".to_string())].into_iter().collect(),
+    });
+}
+
+fn end_the_grace(wan: &WanIdentityStore) {
+    wan.conn_for_test().execute("UPDATE wan_meta SET value = ?1 WHERE key = 'lan_gate_started_at'", rusqlite::params![now() - GRACE_SECS - 60]).unwrap();
+}
+
+/// A device paired through the viewer pairing: its token, as the phone sends it.
+fn paired_phone(state: &AppState) -> String {
+    use crate::backend::viewer::pairing;
+    let token = pairing::new_token();
+    state.mstore.viewer_device_insert(&format!("dev-{}", &token[token.len() - 8..]), &pairing::token_hash(&token), "a phone", "a2V5", agentmux_common::time::now_ms()).unwrap();
+    token
+}
+
+#[tokio::test]
+async fn after_the_grace_the_fleet_feed_reads_for_my_own_fleet_and_a_paired_device_and_is_refused_to_anyone_else() {
+    let (state, _d, wan, me) = machine();
+    observe_one_agent(&state);
+    let app = crate::server::build_router(state.clone());
+    let (own_seed, own) = peer(110);
+    let (account_seed, account) = peer(111);
+    let (stranger_seed, stranger) = peer(112);
+    wan.lan_pairing_put(&pairing(&own, Relation::Own, "loc:a")).unwrap();
+    seed_directory_for_test(&account, Dir::Live);
+    let phone = paired_phone(&state);
+    let signed = |seed: [u8; 32]| envelope::sign(&seed, "GET", "/agentmux/fleet", b"", &me, now());
+    // Inside the grace nobody is refused: the unsigned and the unpaired read the minimal feed, so a host that still awaits its pairing keeps working.
+    let (status, minimal) = call(&app, &state, "GET", "/agentmux/fleet", "", signed(stranger_seed)).await;
+    assert_eq!(status, StatusCode::OK, "inside the grace: {minimal}");
+    assert!(minimal.get("agent_lines").is_none(), "{minimal}");
+    end_the_grace(&wan);
+    // After it: my own fleet (a paired own install and one the account lists) reads the whole feed.
+    for seed in [own_seed, account_seed] {
+        let (status, full) = call(&app, &state, "GET", "/agentmux/fleet", "", signed(seed)).await;
+        assert_eq!(status, StatusCode::OK, "{full}");
+        assert_eq!(full["agent_lines"]["lazo"], "Fixing the login race");
+    }
+    // A device paired through the viewer pairing, which has no install key, reads the minimal feed with its token.
+    let (status, feed) = call(&app, &state, "GET", "/agentmux/fleet", "", vec![("authorization", format!("Bearer {phone}"))]).await;
+    assert_eq!(status, StatusCode::OK, "{feed}");
+    assert_eq!(feed["agents"], serde_json::json!(["lazo"]));
+    assert!(feed.get("agent_lines").is_none() && feed.get("viewer_port").is_none(), "{feed}");
+    // An unsigned request, an unpaired install, a token nobody paired, and a token with the wrong prefix are refused, each with the reason.
+    let unknown = format!("Bearer {}", crate::backend::viewer::pairing::new_token());
+    for (who, headers) in [
+        ("unsigned", vec![]),
+        ("unpaired", signed(stranger_seed)),
+        ("a token nobody paired", vec![("authorization", unknown)]),
+        ("a token of no pairing", vec![("authorization", format!("Bearer {}", state.lan_key))]),
+    ] {
+        let (status, answer) = call(&app, &state, "GET", "/agentmux/fleet", "", headers).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{who}: {answer}");
+        assert_eq!(answer["reason"], "not_paired", "{who}");
+    }
+    assert!(super::refusals::count_of(&stranger) >= 1, "the unpaired install's try is counted for the person");
+    // The same for the events stream.
+    let (status, _) = call(&app, &state, "GET", "/agentmux/fleet/events", "", vec![]).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "the stream is gated like the snapshot");
+}
+
+#[tokio::test]
+async fn a_device_that_was_unpaired_no_longer_reads_the_fleet_feed() {
+    let (state, _d, wan, _me) = machine();
+    observe_one_agent(&state);
+    let app = crate::server::build_router(state.clone());
+    let phone = paired_phone(&state);
+    let bearer = vec![("authorization", format!("Bearer {phone}"))];
+    assert_eq!(call(&app, &state, "GET", "/agentmux/fleet", "", bearer.clone()).await.0, StatusCode::OK);
+    end_the_grace(&wan);
+    assert_eq!(call(&app, &state, "GET", "/agentmux/fleet", "", bearer.clone()).await.0, StatusCode::OK, "paired");
+    let id = state.mstore.viewer_device_token_hashes().unwrap().remove(0).0;
+    state.mstore.viewer_device_delete(&id).unwrap();
+    let (status, _) = call(&app, &state, "GET", "/agentmux/fleet", "", bearer).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "unpaired");
+}
+
+#[tokio::test]
+async fn another_persons_install_is_never_given_the_fleet_feed_until_sharing_filters_it() {
+    let (state, _d, wan, me) = machine();
+    observe_one_agent(&state);
+    let app = crate::server::build_router(state.clone());
+    let (seed, id) = peer(113);
+    wan.lan_pairing_put(&pairing(&id, Relation::Other, "loc:b")).unwrap();
+    for grace_over in [false, true] {
+        if grace_over {
+            end_the_grace(&wan);
+        }
+        let headers = envelope::sign(&seed, "GET", "/agentmux/fleet", b"", &me, now());
+        let (status, answer) = call(&app, &state, "GET", "/agentmux/fleet", "", headers).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        assert!(answer["error"].as_str().unwrap().contains("nothing is shared"), "{answer}");
+    }
+}
+
+// ── An open fleet stream asks again ──────────────────────────────────────────────────────────────
+
+/// The `Recheck` of a request with this origin and `Authorization` value.
+fn recheck_of(origin: LanOrigin, authorization: Option<&str>) -> super::fleet::Recheck {
+    let mut headers = axum::http::HeaderMap::new();
+    if let Some(v) = authorization {
+        headers.insert(axum::http::header::AUTHORIZATION, v.parse().unwrap());
+    }
+    super::fleet::Recheck::of(&origin, None, &headers)
+}
+
+/// Whether a stream that never ends by itself is ended by the guard within a second.
+async fn guard_ends(state: &AppState, recheck: &super::fleet::Recheck) -> bool {
+    use futures_util::StreamExt;
+    let mut guarded = Box::pin(super::fleet::while_admitted(futures_util::stream::pending::<u8>(), state.clone(), recheck.clone(), std::time::Duration::from_millis(30)));
+    tokio::time::timeout(std::time::Duration::from_secs(1), guarded.next()).await.is_ok_and(|end| end.is_none())
+}
+
+#[tokio::test]
+async fn an_open_fleet_stream_ends_when_the_grace_ends_for_a_caller_it_excused() {
+    let (state, _d, wan, _me) = machine();
+    let unsigned = recheck_of(LanOrigin::NoEnvelope, None);
+    assert!(super::fleet::admitted(&state, &unsigned).await, "inside the grace an unsigned caller is let through");
+    assert!(!guard_ends(&state, &unsigned).await, "and its stream stays open");
+    end_the_grace(&wan);
+    assert!(!super::fleet::admitted(&state, &unsigned).await);
+    assert!(guard_ends(&state, &unsigned).await, "after the grace the stream it opened ends");
+}
+
+#[tokio::test]
+async fn an_open_fleet_stream_ends_when_its_device_is_unpaired_and_when_its_install_is_unpaired() {
+    let (state, _d, wan, _me) = machine();
+    let (_, own) = peer(114);
+    wan.lan_pairing_put(&pairing(&own, Relation::Own, "loc:a")).unwrap();
+    let phone = paired_phone(&state);
+    let device = recheck_of(LanOrigin::NoEnvelope, Some(&format!("Bearer {phone}")));
+    let install = recheck_of(LanOrigin::Install(own.clone()), None);
+    // Make sure the gate has started, then end the grace so only a pairing or a device keeps a caller in.
+    assert!(super::fleet::admitted(&state, &device).await && super::fleet::admitted(&state, &install).await);
+    end_the_grace(&wan);
+    assert!(super::fleet::admitted(&state, &device).await && super::fleet::admitted(&state, &install).await);
+    assert!(!guard_ends(&state, &device).await && !guard_ends(&state, &install).await, "both streams stay open while their callers are paired");
+    let id = state.mstore.viewer_device_token_hashes().unwrap().remove(0).0;
+    state.mstore.viewer_device_delete(&id).unwrap();
+    assert!(guard_ends(&state, &device).await, "the device was unpaired");
+    wan.lan_pairing_end(&own, now(), "this machine").unwrap();
+    assert!(guard_ends(&state, &install).await, "the install was unpaired");
+}
+
+/// The key an install's envelope came with is kept for the account-listed install only when it is that install's own key.
+#[test]
+fn the_envelope_key_is_the_installs_own_or_nothing() {
+    let (seed, id) = peer(60);
+    let (_, other) = peer(61);
+    let (_, to) = peer(62);
+    let mut headers = axum::http::HeaderMap::new();
+    for (k, v) in envelope::sign(&seed, "POST", "/agentmux/reactive/inject", b"{}", &to, now()) {
+        headers.insert(k, v.parse().unwrap());
+    }
+    let public = ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key().to_bytes();
+    assert_eq!(super::origin::install_key(&headers, &id), Some(public));
+    assert_eq!(super::origin::install_key(&headers, &other), None, "a key that is not the named install's is nobody's");
+    assert_eq!(super::origin::install_key(&axum::http::HeaderMap::new(), &id), None, "no envelope, no key");
+}
+
+/// A quote from an install the account lists, with no stored pairing, is taken as my person's words only once the directory has listed that install for
+/// a week: a new install, which a sign-in that is not the person's could register, stays unattested. A pairing is not touched by this.
+#[tokio::test]
+async fn an_account_listed_install_attests_a_quote_only_after_it_has_stood_a_week() {
+    let (state, _d, wan, _me) = machine();
+    let (seed, id) = peer(70);
+    let (_, to) = peer(71);
+    let mut headers = axum::http::HeaderMap::new();
+    for (k, v) in envelope::sign(&seed, "POST", "/agentmux/reactive/inject", b"{}", &to, now()) {
+        headers.insert(k, v.parse().unwrap());
+    }
+    let week = super::origin::ACCOUNT_QUOTE_AFTER_SECS;
+    assert!(super::origin::account_install_key(&state, &headers, &id, now()).is_none(), "never listed: no key");
+    wan.lan_live_seen(&id, now()).unwrap();
+    assert!(super::origin::account_install_key(&state, &headers, &id, now() + 3600).is_none(), "listed an hour ago: a new install is not taken as my person's");
+    assert!(super::origin::account_install_key(&state, &headers, &id, now() + week - 60).is_none(), "one minute short of the week");
+    assert!(super::origin::account_install_key(&state, &headers, &id, now() + week + 60).is_some(), "listed for a week");
+    // Listed again later does not restart it; the directory saying it is not live does.
+    wan.lan_live_seen(&id, now() + week).unwrap();
+    assert!(super::origin::account_install_key(&state, &headers, &id, now() + week + 120).is_some());
+    wan.lan_live_forget(&id).unwrap();
+    assert!(super::origin::account_install_key(&state, &headers, &id, now() + 3 * week).is_none(), "dropped from the account: the clock starts again");
+}
+
+/// An install listed before the first-listed time was kept counts as long listed, so an upgrade does not make my own machines wait a week.
+#[tokio::test]
+async fn an_install_listed_before_the_first_listed_time_was_kept_counts_as_long_listed() {
+    let (_state, _d, wan, _me) = machine();
+    let (_, old) = peer(72);
+    {
+        // As an older version left it: only the last-listed time.
+        let conn = rusqlite::Connection::open(_d.path().join("wan.db")).unwrap();
+        conn.execute("INSERT INTO wan_meta (key, value) VALUES (?1, ?2)", rusqlite::params![format!("lan_live:{old}"), now() - 100]).unwrap();
+    }
+    wan.lan_live_seen(&old, now()).unwrap();
+    assert_eq!(wan.lan_live_first_at(&old).unwrap(), Some(0));
+    let (_, fresh) = peer(73);
+    wan.lan_live_seen(&fresh, now()).unwrap();
+    assert_eq!(wan.lan_live_first_at(&fresh).unwrap(), Some(now()));
 }

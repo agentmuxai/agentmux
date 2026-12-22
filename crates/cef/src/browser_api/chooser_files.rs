@@ -79,7 +79,7 @@ mod tests {
     use super::*;
 
     fn frame(id: &str, parent: Option<&str>, url: &str) -> RawFrame {
-        RawFrame { id: id.into(), parent_id: parent.map(str::to_string), url: url.into(), origin: String::new(), session: None }
+        RawFrame { id: id.into(), parent_id: parent.map(str::to_string), url: url.into(), fragment: String::new(), origin: String::new(), session: None }
     }
 
     fn granted(sites: &[&str]) -> Vec<String> {

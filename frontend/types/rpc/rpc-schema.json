@@ -720,6 +720,25 @@
     }
   },
   {
+    "command": "agent.retire",
+    "request": "agentmux_srv_core::backend::rpc_types::agent::CommandAgentRetireData",
+    "requestName": "CommandAgentRetireData",
+    "requestTs": {
+      "imports": [
+        "CommandAgentRetireData"
+      ],
+      "name": "CommandAgentRetireData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::agent::AgentMoveAnswer",
+    "responseName": "AgentMoveAnswer",
+    "responseTs": {
+      "imports": [
+        "AgentMoveAnswer"
+      ],
+      "name": "AgentMoveAnswer"
+    }
+  },
+  {
     "command": "agent.send",
     "request": "agentmux_srv_core::backend::rpc_types::agent::CommandAgentSendData",
     "requestName": "CommandAgentSendData",
@@ -986,6 +1005,25 @@
     }
   },
   {
+    "command": "agent:memory:dream_groups",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamGroupsData",
+    "requestName": "CommandDreamGroupsData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamGroupsData"
+      ],
+      "name": "CommandDreamGroupsData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::agent::AgentMoveAnswer",
+    "responseName": "AgentMoveAnswer",
+    "responseTs": {
+      "imports": [
+        "AgentMoveAnswer"
+      ],
+      "name": "AgentMoveAnswer"
+    }
+  },
+  {
     "command": "agent:memory:dream_now",
     "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamNowData",
     "requestName": "CommandDreamNowData",
@@ -1062,6 +1100,25 @@
     }
   },
   {
+    "command": "agent:memory:dreams_metrics",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamsMetricsData",
+    "requestName": "CommandDreamsMetricsData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamsMetricsData"
+      ],
+      "name": "CommandDreamsMetricsData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::agent::AgentMoveAnswer",
+    "responseName": "AgentMoveAnswer",
+    "responseTs": {
+      "imports": [
+        "AgentMoveAnswer"
+      ],
+      "name": "AgentMoveAnswer"
+    }
+  },
+  {
     "command": "agent:memory:history",
     "request": "agentmux_srv_core::backend::rpc_types::native_memory::CommandNativeMemoryHistoryData",
     "requestName": "CommandNativeMemoryHistoryData",
@@ -1081,6 +1138,44 @@
     }
   },
   {
+    "command": "agent:memory:history_layer",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandHistoryLayerData",
+    "requestName": "CommandHistoryLayerData",
+    "requestTs": {
+      "imports": [
+        "CommandHistoryLayerData"
+      ],
+      "name": "CommandHistoryLayerData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::agent::AgentMoveAnswer",
+    "responseName": "AgentMoveAnswer",
+    "responseTs": {
+      "imports": [
+        "AgentMoveAnswer"
+      ],
+      "name": "AgentMoveAnswer"
+    }
+  },
+  {
+    "command": "agent:memory:history_undo_pass",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandHistoryUndoPassData",
+    "requestName": "CommandHistoryUndoPassData",
+    "requestTs": {
+      "imports": [
+        "CommandHistoryUndoPassData"
+      ],
+      "name": "CommandHistoryUndoPassData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::dreams::HistoryUndoPassResult",
+    "responseName": "HistoryUndoPassResult",
+    "responseTs": {
+      "imports": [
+        "HistoryUndoPassResult"
+      ],
+      "name": "HistoryUndoPassResult"
+    }
+  },
+  {
     "command": "agent:memory:list",
     "request": "agentmux_srv_core::backend::rpc_types::native_memory::CommandNativeMemoryListData",
     "requestName": "CommandNativeMemoryListData",
@@ -1097,6 +1192,25 @@
         "NativeMemoryListResult"
       ],
       "name": "NativeMemoryListResult"
+    }
+  },
+  {
+    "command": "agent:memory:pollination",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandPollinationData",
+    "requestName": "CommandPollinationData",
+    "requestTs": {
+      "imports": [
+        "CommandPollinationData"
+      ],
+      "name": "CommandPollinationData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::agent::AgentMoveAnswer",
+    "responseName": "AgentMoveAnswer",
+    "responseTs": {
+      "imports": [
+        "AgentMoveAnswer"
+      ],
+      "name": "AgentMoveAnswer"
     }
   },
   {
@@ -1848,6 +1962,82 @@
     }
   },
   {
+    "command": "assistantact",
+    "request": "agentmux_srv::server::assistant::manage::AssistantActReq",
+    "requestName": "AssistantActReq",
+    "requestTs": {
+      "imports": [
+        "AssistantActReq"
+      ],
+      "name": "AssistantActReq"
+    },
+    "response": "agentmux_srv::server::assistant::manage::AssistantDone",
+    "responseName": "AssistantDone",
+    "responseTs": {
+      "imports": [
+        "AssistantDone"
+      ],
+      "name": "AssistantDone"
+    }
+  },
+  {
+    "command": "assistantactivity",
+    "request": "agentmux_srv::server::assistant::manage::AssistantActivityReq",
+    "requestName": "AssistantActivityReq",
+    "requestTs": {
+      "imports": [
+        "AssistantActivityReq"
+      ],
+      "name": "AssistantActivityReq"
+    },
+    "response": "agentmux_srv::server::assistant::manage::AssistantActivity",
+    "responseName": "AssistantActivity",
+    "responseTs": {
+      "imports": [
+        "AssistantActivity"
+      ],
+      "name": "AssistantActivity"
+    }
+  },
+  {
+    "command": "assistantmint",
+    "request": "agentmux_srv::server::assistant::manage::AssistantMintReq",
+    "requestName": "AssistantMintReq",
+    "requestTs": {
+      "imports": [
+        "AssistantMintReq"
+      ],
+      "name": "AssistantMintReq"
+    },
+    "response": "agentmux_srv::server::assistant::manage::AssistantMinted",
+    "responseName": "AssistantMinted",
+    "responseTs": {
+      "imports": [
+        "AssistantMinted"
+      ],
+      "name": "AssistantMinted"
+    }
+  },
+  {
+    "command": "assistantscopes",
+    "request": "agentmux_srv::server::assistant::manage::AssistantScopesReq",
+    "requestName": "AssistantScopesReq",
+    "requestTs": {
+      "imports": [
+        "AssistantScopesReq"
+      ],
+      "name": "AssistantScopesReq"
+    },
+    "response": "agentmux_srv::server::assistant::manage::AssistantDone",
+    "responseName": "AssistantDone",
+    "responseTs": {
+      "imports": [
+        "AssistantDone"
+      ],
+      "name": "AssistantDone"
+    }
+  },
+  {
     "command": "attachments.cancel",
     "request": "agentmux_srv_core::backend::rpc_types::attachments::CommandAttachmentsCancelData",
     "requestName": "CommandAttachmentsCancelData",
@@ -1962,6 +2152,25 @@
     }
   },
   {
+    "command": "auth.openpane",
+    "request": "agentmux_srv::server::identity_handlers::OpenSignInPaneReq",
+    "requestName": "OpenSignInPaneReq",
+    "requestTs": {
+      "imports": [
+        "OpenSignInPaneReq"
+      ],
+      "name": "OpenSignInPaneReq"
+    },
+    "response": "agentmux_srv::server::identity_handlers::OpenSignInPaneResp",
+    "responseName": "OpenSignInPaneResp",
+    "responseTs": {
+      "imports": [
+        "OpenSignInPaneResp"
+      ],
+      "name": "OpenSignInPaneResp"
+    }
+  },
+  {
     "command": "auth.poll",
     "request": "agentmux_srv::server::identity_handlers::PollProviderAuthReq",
     "requestName": "PollProviderAuthReq",
@@ -2016,6 +2225,78 @@
         "AckResp"
       ],
       "name": "AckResp"
+    }
+  },
+  {
+    "command": "away.confirm",
+    "request": "agentmux_srv_core::backend::rpc_types::away::CommandAwayConfirmData",
+    "requestName": "CommandAwayConfirmData",
+    "requestTs": {
+      "imports": [
+        "CommandAwayConfirmData"
+      ],
+      "name": "CommandAwayConfirmData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
+    "command": "away.offer",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::away::AwayOfferResult",
+    "responseName": "AwayOfferResult",
+    "responseTs": {
+      "imports": [
+        "AwayOfferResult"
+      ],
+      "name": "AwayOfferResult"
+    }
+  },
+  {
+    "command": "away.pairings",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::away::AwayPairingsResult",
+    "responseName": "AwayPairingsResult",
+    "responseTs": {
+      "imports": [
+        "AwayPairingsResult"
+      ],
+      "name": "AwayPairingsResult"
+    }
+  },
+  {
+    "command": "away.revoke",
+    "request": "agentmux_srv_core::backend::rpc_types::away::CommandAwayRevokeData",
+    "requestName": "CommandAwayRevokeData",
+    "requestTs": {
+      "imports": [
+        "CommandAwayRevokeData"
+      ],
+      "name": "CommandAwayRevokeData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
     }
   },
   {
@@ -2860,6 +3141,42 @@
     }
   },
   {
+    "command": "chat.block",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatBlockData",
+    "requestName": "CommandChatBlockData",
+    "requestTs": {
+      "imports": [
+        "CommandChatBlockData"
+      ],
+      "name": "CommandChatBlockData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
+    "command": "chat.blocks",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatBlocksData",
+    "requestName": "CommandChatBlocksData",
+    "requestTs": {
+      "imports": [
+        "CommandChatBlocksData"
+      ],
+      "name": "CommandChatBlocksData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatBlocksResult",
+    "responseName": "ChatBlocksResult",
+    "responseTs": {
+      "imports": [
+        "ChatBlocksResult"
+      ],
+      "name": "ChatBlocksResult"
+    }
+  },
+  {
     "command": "chat.create",
     "request": "agentmux_srv_core::backend::chat::types::CommandChatCreateData",
     "requestName": "CommandChatCreateData",
@@ -2990,6 +3307,25 @@
         "ChatConversation"
       ],
       "name": "ChatConversation"
+    }
+  },
+  {
+    "command": "chat.people",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatPeopleData",
+    "requestName": "CommandChatPeopleData",
+    "requestTs": {
+      "imports": [
+        "CommandChatPeopleData"
+      ],
+      "name": "CommandChatPeopleData"
+    },
+    "response": "agentmux_srv_core::backend::chat::types::ChatPeopleResult",
+    "responseName": "ChatPeopleResult",
+    "responseTs": {
+      "imports": [
+        "ChatPeopleResult"
+      ],
+      "name": "ChatPeopleResult"
     }
   },
   {
@@ -3132,6 +3468,23 @@
         "CommandChatTypingData"
       ],
       "name": "CommandChatTypingData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
+    "command": "chat.unblock",
+    "request": "agentmux_srv_core::backend::chat::types::CommandChatBlockData",
+    "requestName": "CommandChatBlockData",
+    "requestTs": {
+      "imports": [
+        "CommandChatBlockData"
+      ],
+      "name": "CommandChatBlockData"
     },
     "response": "()",
     "responseName": "()",
@@ -3845,6 +4198,196 @@
         "ExportAgentDefinitionsResult"
       ],
       "name": "ExportAgentDefinitionsResult"
+    }
+  },
+  {
+    "command": "factory.bottlenecks",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.change",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.create",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.export",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.ledger",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.line",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.retire",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.template",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.templates",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.undo",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
     }
   },
   {
@@ -4700,6 +5243,25 @@
         "PayloadSchemaResp"
       ],
       "name": "PayloadSchemaResp"
+    }
+  },
+  {
+    "command": "getdronerun",
+    "request": "agentmux_srv::server::drone_handlers::GetDroneRunReq",
+    "requestName": "GetDroneRunReq",
+    "requestTs": {
+      "imports": [
+        "GetDroneRunReq"
+      ],
+      "name": "GetDroneRunReq"
+    },
+    "response": "core::option::Option<agentmux_srv_core::backend::storage::drone_types::DroneRun>",
+    "responseName": "core::option::Option<agentmux_srv_core::backend::storage::drone_types::DroneRun>",
+    "responseTs": {
+      "imports": [
+        "DroneRun"
+      ],
+      "name": "DroneRun | null"
     }
   },
   {
@@ -5577,6 +6139,44 @@
     }
   },
   {
+    "command": "jekt.install_card",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::install_card::JektInstallCardResult",
+    "responseName": "JektInstallCardResult",
+    "responseTs": {
+      "imports": [
+        "JektInstallCardResult"
+      ],
+      "name": "JektInstallCardResult"
+    }
+  },
+  {
+    "command": "jekt.waiting.sync",
+    "request": "agentmux_srv::sagas::jekt_waiting_sync::CommandJektWaitingSyncData",
+    "requestName": "CommandJektWaitingSyncData",
+    "requestTs": {
+      "imports": [
+        "CommandJektWaitingSyncData"
+      ],
+      "name": "CommandJektWaitingSyncData"
+    },
+    "response": "agentmux_srv::sagas::jekt_waiting_sync::JektWaitSnapshot",
+    "responseName": "JektWaitSnapshot",
+    "responseTs": {
+      "imports": [
+        "JektWaitSnapshot"
+      ],
+      "name": "JektWaitSnapshot"
+    }
+  },
+  {
     "command": "jobs.act",
     "request": "agentmux_srv::server::app_api::jobs::JobsActRequest",
     "requestName": "JobsActRequest",
@@ -5957,6 +6557,25 @@
     }
   },
   {
+    "command": "kanban.stage-counts",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
     "command": "kanban.task",
     "request": "serde_json::value::Value",
     "requestName": "Value",
@@ -6256,6 +6875,25 @@
         "AgentIdentityLink"
       ],
       "name": "Array<AgentIdentityLink>"
+    }
+  },
+  {
+    "command": "listassistants",
+    "request": "core::option::Option<agentmux_srv::server::assistant::manage::ListAssistantsReq>",
+    "requestName": "core::option::Option<agentmux_srv::server::assistant::manage::ListAssistantsReq>",
+    "requestTs": {
+      "imports": [
+        "ListAssistantsReq"
+      ],
+      "name": "ListAssistantsReq | null"
+    },
+    "response": "agentmux_srv::server::assistant::manage::AssistantList",
+    "responseName": "AssistantList",
+    "responseTs": {
+      "imports": [
+        "AssistantList"
+      ],
+      "name": "AssistantList"
     }
   },
   {
@@ -7048,6 +7686,139 @@
         "MuxBusStatusResp"
       ],
       "name": "MuxBusStatusResp"
+    }
+  },
+  {
+    "command": "notifications.clear",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::notifications::NotificationsUnread",
+    "responseName": "NotificationsUnread",
+    "responseTs": {
+      "imports": [
+        "NotificationsUnread"
+      ],
+      "name": "NotificationsUnread"
+    }
+  },
+  {
+    "command": "notifications.list",
+    "request": "agentmux_srv_core::backend::rpc_types::notifications::CommandNotificationsListData",
+    "requestName": "CommandNotificationsListData",
+    "requestTs": {
+      "imports": [
+        "CommandNotificationsListData"
+      ],
+      "name": "CommandNotificationsListData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::notifications::NotificationsListResult",
+    "responseName": "NotificationsListResult",
+    "responseTs": {
+      "imports": [
+        "NotificationsListResult"
+      ],
+      "name": "NotificationsListResult"
+    }
+  },
+  {
+    "command": "notifications.mark_read",
+    "request": "agentmux_srv_core::backend::rpc_types::notifications::CommandNotificationsMarkReadData",
+    "requestName": "CommandNotificationsMarkReadData",
+    "requestTs": {
+      "imports": [
+        "CommandNotificationsMarkReadData"
+      ],
+      "name": "CommandNotificationsMarkReadData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::notifications::NotificationsUnread",
+    "responseName": "NotificationsUnread",
+    "responseTs": {
+      "imports": [
+        "NotificationsUnread"
+      ],
+      "name": "NotificationsUnread"
+    }
+  },
+  {
+    "command": "notifications.notice_set",
+    "request": "agentmux_srv_core::backend::rpc_types::notifications::CommandNoticeSetData",
+    "requestName": "CommandNoticeSetData",
+    "requestTs": {
+      "imports": [
+        "CommandNoticeSetData"
+      ],
+      "name": "CommandNoticeSetData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::notifications::NoticeSetResult",
+    "responseName": "NoticeSetResult",
+    "responseTs": {
+      "imports": [
+        "NoticeSetResult"
+      ],
+      "name": "NoticeSetResult"
+    }
+  },
+  {
+    "command": "notifications.notices",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::notifications::NoticesResult",
+    "responseName": "NoticesResult",
+    "responseTs": {
+      "imports": [
+        "NoticesResult"
+      ],
+      "name": "NoticesResult"
+    }
+  },
+  {
+    "command": "notifications.record",
+    "request": "agentmux_srv_core::backend::rpc_types::notifications::NotificationRow",
+    "requestName": "NotificationRow",
+    "requestTs": {
+      "imports": [
+        "NotificationRow"
+      ],
+      "name": "NotificationRow"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::notifications::NotificationsUnread",
+    "responseName": "NotificationsUnread",
+    "responseTs": {
+      "imports": [
+        "NotificationsUnread"
+      ],
+      "name": "NotificationsUnread"
+    }
+  },
+  {
+    "command": "notifications.remove",
+    "request": "agentmux_srv_core::backend::rpc_types::notifications::CommandNotificationsRemoveData",
+    "requestName": "CommandNotificationsRemoveData",
+    "requestTs": {
+      "imports": [
+        "CommandNotificationsRemoveData"
+      ],
+      "name": "CommandNotificationsRemoveData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::notifications::NotificationsUnread",
+    "responseName": "NotificationsUnread",
+    "responseTs": {
+      "imports": [
+        "NotificationsUnread"
+      ],
+      "name": "NotificationsUnread"
     }
   },
   {
@@ -8342,6 +9113,25 @@
     }
   },
   {
+    "command": "runs.list",
+    "request": "agentmux_srv::server::app_api::runs::RunsListRequest",
+    "requestName": "RunsListRequest",
+    "requestTs": {
+      "imports": [
+        "RunsListRequest"
+      ],
+      "name": "RunsListRequest"
+    },
+    "response": "agentmux_srv::server::app_api::runs::RunsListResult",
+    "responseName": "RunsListResult",
+    "responseTs": {
+      "imports": [
+        "RunsListResult"
+      ],
+      "name": "RunsListResult"
+    }
+  },
+  {
     "command": "searchagenthistory",
     "request": "agentmux_srv_core::backend::rpc_types::agent::CommandSearchAgentHistoryData",
     "requestName": "CommandSearchAgentHistoryData",
@@ -8377,6 +9167,44 @@
         "SensitiveDecideResult"
       ],
       "name": "SensitiveDecideResult"
+    }
+  },
+  {
+    "command": "services.ask.answer",
+    "request": "agentmux_srv_core::backend::rpc_types::service_asks::CommandServicesAskAnswerData",
+    "requestName": "CommandServicesAskAnswerData",
+    "requestTs": {
+      "imports": [
+        "CommandServicesAskAnswerData"
+      ],
+      "name": "CommandServicesAskAnswerData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::service_asks::ServicesAskAnswerResult",
+    "responseName": "ServicesAskAnswerResult",
+    "responseTs": {
+      "imports": [
+        "ServicesAskAnswerResult"
+      ],
+      "name": "ServicesAskAnswerResult"
+    }
+  },
+  {
+    "command": "services.asks",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::service_asks::ServicesAsksResult",
+    "responseName": "ServicesAsksResult",
+    "responseTs": {
+      "imports": [
+        "ServicesAsksResult"
+      ],
+      "name": "ServicesAsksResult"
     }
   },
   {
@@ -9189,6 +10017,82 @@
     }
   },
   {
+    "command": "tmux.attach",
+    "request": "agentmux_srv_core::backend::rpc_types::tmux::TmuxSessionReq",
+    "requestName": "TmuxSessionReq",
+    "requestTs": {
+      "imports": [
+        "TmuxSessionReq"
+      ],
+      "name": "TmuxSessionReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::tmux::TmuxSessionResult",
+    "responseName": "TmuxSessionResult",
+    "responseTs": {
+      "imports": [
+        "TmuxSessionResult"
+      ],
+      "name": "TmuxSessionResult"
+    }
+  },
+  {
+    "command": "tmux.detach",
+    "request": "agentmux_srv_core::backend::rpc_types::tmux::TmuxSessionReq",
+    "requestName": "TmuxSessionReq",
+    "requestTs": {
+      "imports": [
+        "TmuxSessionReq"
+      ],
+      "name": "TmuxSessionReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::tmux::TmuxSessionResult",
+    "responseName": "TmuxSessionResult",
+    "responseTs": {
+      "imports": [
+        "TmuxSessionResult"
+      ],
+      "name": "TmuxSessionResult"
+    }
+  },
+  {
+    "command": "tmux.sessions",
+    "request": "agentmux_srv_core::backend::rpc_types::tmux::TmuxSessionsReq",
+    "requestName": "TmuxSessionsReq",
+    "requestTs": {
+      "imports": [
+        "TmuxSessionsReq"
+      ],
+      "name": "TmuxSessionsReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::tmux::TmuxSessionsResult",
+    "responseName": "TmuxSessionsResult",
+    "responseTs": {
+      "imports": [
+        "TmuxSessionsResult"
+      ],
+      "name": "TmuxSessionsResult"
+    }
+  },
+  {
+    "command": "tmux.window",
+    "request": "agentmux_srv_core::backend::rpc_types::tmux::TmuxWindowReq",
+    "requestName": "TmuxWindowReq",
+    "requestTs": {
+      "imports": [
+        "TmuxWindowReq"
+      ],
+      "name": "TmuxWindowReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::tmux::TmuxWindowResult",
+    "responseName": "TmuxWindowResult",
+    "responseTs": {
+      "imports": [
+        "TmuxWindowResult"
+      ],
+      "name": "TmuxWindowResult"
+    }
+  },
+  {
     "command": "toolchain.env",
     "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::toolchain::ToolchainEnvReq>",
     "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::toolchain::ToolchainEnvReq>",
@@ -9372,6 +10276,25 @@
         "TowerSnapshot"
       ],
       "name": "TowerSnapshot"
+    }
+  },
+  {
+    "command": "turn.gate.answer",
+    "request": "agentmux_srv::sagas::turn_gate_answer::CommandTurnGateAnswerData",
+    "requestName": "CommandTurnGateAnswerData",
+    "requestTs": {
+      "imports": [
+        "CommandTurnGateAnswerData"
+      ],
+      "name": "CommandTurnGateAnswerData"
+    },
+    "response": "agentmux_srv::sagas::turn_gate_answer::TurnGateAnswerResult",
+    "responseName": "TurnGateAnswerResult",
+    "responseTs": {
+      "imports": [
+        "TurnGateAnswerResult"
+      ],
+      "name": "TurnGateAnswerResult"
     }
   },
   {

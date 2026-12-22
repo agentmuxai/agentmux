@@ -31,6 +31,55 @@ use super::{agent_name, canonical, tab_blocks};
 pub const META_PENDING_ACCOUNT: &str = "agent:pending_account";
 /// Who asked for it, for the audit row written when it is applied.
 const META_PENDING_BY: &str = "agent:pending_account_by";
+/// Where the agent moved from and to, written on the panes a switch restarted: the pane's one
+/// "agent can't run" panel reads it to say "Moved to {account}" after a failover
+/// (the agent pane's one can't-run panel, §10). `{from, from_label, to, to_label, at, by}`;
+/// overwritten by the next switch, and cleared by the first turn the pane completes on the new account
+/// ([`clear_move_after_turn`]).
+pub const META_ACCOUNT_MOVE: &str = "agent:account_move";
+
+/// The pane's own record of its last completed turn, written by the pane up to the release that moved the move
+/// notice's ending into srv ([`clear_move_after_turn`]). Read only by the start-up migration ([`migrate_completed_moves`]),
+/// so an upgrading install does not revive a notice the previous client had already hidden.
+pub const META_LAST_COMPLETED_TURN: &str = "agent:last_completed_turn";
+
+/// A move the pane already lived through under the old client (its `agent:last_completed_turn` is at or after the
+/// move's `at`): clear it once at start, since the pane no longer compares the two. Cheap (one pass over the blocks,
+/// one write per stale notice) and idempotent.
+pub(crate) fn migrate_completed_moves(state: &AppState) {
+    let Ok(blocks) = state.mstore.get_all::<Block>() else {
+        return;
+    };
+    for block in blocks {
+        let at = block.meta.get(META_ACCOUNT_MOVE).and_then(|m| m.get("at")).and_then(serde_json::Value::as_u64);
+        let last = block.meta.get(META_LAST_COMPLETED_TURN).and_then(serde_json::Value::as_u64);
+        let (Some(at), Some(last)) = (at, last) else {
+            continue;
+        };
+        if last >= at {
+            crate::server::prep::set_block_meta(state, &[block.oid.as_str()], &[(META_ACCOUNT_MOVE, serde_json::Value::Null)]);
+        }
+    }
+}
+
+/// The move notice stops being news with the first turn the pane completes on the account it moved to: a turn that
+/// started at or after the move (`at`) ran on the new login, so the person has seen the agent work there. srv does
+/// this, not the pane, so a turn that finishes with no pane open ends the notice too; a turn that started before the
+/// move ran on the old login and leaves it, and so does one that ends cancelled or errored (the caller only reports
+/// completed turns).
+pub(crate) fn clear_move_after_turn(state: &AppState, block_id: &str, turn_started_at_ms: u64) {
+    let Ok(Some(block)) = state.mstore.get::<Block>(block_id) else {
+        return;
+    };
+    let Some(moved) = block.meta.get(META_ACCOUNT_MOVE) else {
+        return;
+    };
+    if moved.get("at").and_then(serde_json::Value::as_u64).unwrap_or(0) > turn_started_at_ms {
+        return;
+    }
+    tracing::debug!(block_id, "account move: ended by the pane's first completed turn on the new account");
+    crate::server::prep::set_block_meta(state, &[block_id], &[(META_ACCOUNT_MOVE, serde_json::Value::Null)]);
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
@@ -107,6 +156,12 @@ fn set_pending(state: &AppState, blocks: &[Block], pending: Option<(&str, &str)>
 pub(super) fn refresh_auth_env(state: &AppState, block: &Block, to: &IdentityAccount, provider: &str) {
     let SecretRef::OAuthConfigDir { dir } = &to.secret_ref else { return };
     let Some(var) = crate::backend::providers::get_provider(provider).map(|p| p.auth_config_dir_env_var).filter(|v| !v.is_empty()) else { return };
+    // The write below replaces `cmd:env` whole: with a value the Vault key could not open in it, the map read here would
+    // lose that value for good. The spawn injects the linked account over `cmd:env`, so leaving it is safe.
+    if let Err(why) = blockcontroller::refuse_sealed_env(&block.oid, &block.meta) {
+        tracing::warn!(block_id = %block.oid, error = %why, "agent.account.switch: the pane's auth env was left as it is");
+        return;
+    }
     let mut env = blockcontroller::cmd_env_of(&block.meta);
     env.insert(var.to_string(), dir.clone());
     let mut update = obj::MetaMapType::new();
@@ -125,9 +180,22 @@ fn stop_turn(block: &Block) {
     }
 }
 
+/// The account the agent was on for `provider`, as its id and the label the pane shows, before a
+/// switch relinks it. `None` when no account of that provider is linked (a first bind).
+fn account_before(state: &AppState, def_id: &str, provider: &str) -> Option<(String, String)> {
+    let links = state.identity_store.agent_identity_list_for_agent(def_id).ok()?;
+    // The agent may be linked under the API-key spelling of its provider rather than the plan's.
+    let link = links.into_iter().find(|l| super::key_account::is_link_of(provider, &l.provider))?;
+    let accounts = super::fresh::identity_list(state).ok()?;
+    let account = accounts.iter().find(|a| a.id == link.account_id)?;
+    Some((account.id.clone(), account_label_in(account, &accounts)))
+}
+
 /// Link `agent` to `to` and restart each of `blocks` on it. `actor` is recorded. `now` ends a
 /// turn in progress; otherwise the caller has seen that no pane is in one.
 fn apply(state: &AppState, actor: &str, def_id: &str, to: &IdentityAccount, provider: &str, blocks: &[Block], all: &[IdentityAccount], now: bool) -> AgentAccountSwitchResult {
+    // Before the relink replaces the link: where the pane's move notice says the agent came from.
+    let previous = account_before(state, def_id, provider);
     set_pending(state, blocks, None);
     // Before the relink clears it: the panes whose turn died on the login that expired.
     let interrupted = if actor == super::failover::ACTOR_EXPIRED { super::login_expiry::interrupted(blocks) } else { Vec::new() };
@@ -165,6 +233,21 @@ fn apply(state: &AppState, actor: &str, def_id: &str, to: &IdentityAccount, prov
         }
     }
     tell_signed_out(actor, signed_out, &restarted_ok);
+    // The pane's move notice (the panel reads it for a failover): only where the switch took effect, so a
+    // pane that still runs the old login never says it moved.
+    if let Some((from_id, from_label)) = previous {
+        if !restarted_ok.is_empty() {
+            let moved = serde_json::json!({
+                "from": from_id,
+                "from_label": from_label,
+                "to": to.id,
+                "to_label": label,
+                "at": agentmux_common::time::now_ms(),
+                "by": actor,
+            });
+            crate::server::prep::set_block_meta(state, &restarted_ok, &[(META_ACCOUNT_MOVE, moved)]);
+        }
+    }
     // A pane whose controller has no spawn step reading the handoff gets it as a held note.
     crate::server::prep::hold_for_other_panes(def_id, &restarted_ok);
     if blocks.is_empty() {

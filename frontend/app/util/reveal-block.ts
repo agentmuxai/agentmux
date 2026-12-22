@@ -19,7 +19,7 @@
 import { giveBlockFocus } from "@/app/store/focusManager";
 import { createEffect, createRoot } from "solid-js";
 import { createRequestedTabs, createSelectionRunner, type SelectionDeps } from "@/app/selection/selection-effects";
-import { failText, WORKSPACE_CLOSED } from "@/app/selection/reveal-failure";
+import { failText, stillWaitingText, WINDOW_NOT_RAISED, WORKSPACE_CLOSED } from "@/app/selection/reveal-failure";
 import { isFailure, type Intent, type RemoteOutcome, type SelectionResult } from "@/app/selection/selection-machine";
 import { createSelectionTrace } from "@/app/selection/selection-trace";
 import { atoms, getApi, MOS, pushNotification, workspace } from "@/app/store/global";
@@ -29,7 +29,8 @@ import { afterTwoFrames } from "./after-two-frames";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { ClientService, WorkspaceService } from "@/app/store/services";
-import { setActiveBlockInStack } from "@/layout/index";
+import { LayoutTreeActionType, newLayoutNode, setActiveBlockInStack, type LayoutTreeInsertNodeAction } from "@/layout/index";
+import { isParkedMeta } from "@/app/store/agent-parked";
 import type { LayoutModel } from "@/layout/lib/layoutModel";
 import { getLayoutModelForTabById } from "@/layout/lib/layoutModelHooks";
 import type { LayoutNode } from "@/layout/lib/types";
@@ -37,8 +38,9 @@ import { withoutTrail } from "@/app/store/trail-hooks";
 import { emitPaneLocate } from "./pane-locate";
 import { paneIdentity } from "./pane-identity";
 import { selectTrace } from "./select-trace";
+import { t } from "@/app/i18n/i18n";
 
-export interface RevealOptions {
+interface RevealOptions {
     /** The tab holding the block, when the caller already knows it. */
     tabId?: string;
     /** Put the caret in the block (its composer / terminal). Default true. */
@@ -49,6 +51,8 @@ export interface RevealOptions {
     localOnly?: boolean;
     /** No failure notice: whoever handed this request over tells the user. */
     quiet?: boolean;
+    /** Another window's reveal counts only when that window was actually brought to the front. */
+    requireRaised?: boolean;
 }
 
 /** The tab in THIS window's workspace whose `blockids` include `blockId`.
@@ -156,7 +160,7 @@ function blockMetaText(blockId: string, key: string): string | undefined {
 function blockName(blockId: string): string {
     const meta = MOS.getObjectValue<Block>(MOS.makeORef("block", blockId))?.meta;
     const name = [meta?.["agentName"], meta?.["title"], meta?.["name"]].find((v) => typeof v === "string" && v.trim());
-    return typeof name === "string" ? name.trim() : "that pane";
+    return typeof name === "string" ? name.trim() : t("revealBlock.thatPane");
 }
 
 /** Two animation frames: what a tab switch schedules for after its RPC (a refocus) has had its turn. */
@@ -168,6 +172,36 @@ const twoFrames = () =>
     );
 
 const requestedTabs = createRequestedTabs();
+
+/**
+ * Give a pane its own node (a normal insert) when its tab lists it but the tab's layout has none, so it can be
+ * shown. Not for a parked agent (it has no pane by design; opening it attaches one) and not before the tab's
+ * layout has a tree to put it in.
+ */
+function adoptUnplacedBlock(tabId: string, blockId: string): boolean {
+    if (atoms.activeTabId() !== tabId) return false;
+    const model = getLayoutModelForTabById(tabId);
+    if (!model?.treeState.rootNode || model.getNodeByBlockId(blockId)?.id != null) return false;
+    if (!MOS.getObjectValue<Tab>(MOS.makeORef("tab", tabId))?.blockids?.includes(blockId)) return false;
+    const block = MOS.getObjectValue<Block>(MOS.makeORef("block", blockId));
+    if (!block || isParkedMeta(block.meta)) return false;
+    console.warn(`[reveal] adopted a pane the tab lists but its layout had no node for: block=${blockId} tab=${tabId}`);
+    const insert: LayoutTreeInsertNodeAction = {
+        type: LayoutTreeActionType.InsertNode,
+        node: newLayoutNode(undefined, undefined, undefined, { blockId }),
+        magnified: false,
+        focused: false,
+    };
+    model.treeReducer(insert);
+    return true;
+}
+
+/** A parked agent the tab still lists, in a loaded layout with no node for it: it has no pane by design, and none is made. */
+function parkedInTabWithoutNode(tabId: string, blockId: string): boolean {
+    const model = getLayoutModelForTabById(tabId);
+    if (atoms.activeTabId() !== tabId || !model?.treeState.rootNode || model.getNodeByBlockId(blockId)?.id != null) return false;
+    return isParkedMeta(MOS.getObjectValue<Block>(MOS.makeORef("block", blockId))?.meta);
+}
 
 /** The real tabs, layouts and focus the selection machine drives. */
 const liveDeps: SelectionDeps = {
@@ -187,6 +221,23 @@ const liveDeps: SelectionDeps = {
     // switch replies, and the workspace push that makes the tab active can land after that reply.
     layoutHas: (tabId, blockId) =>
         atoms.activeTabId() === tabId && getLayoutModelForTabById(tabId)?.getNodeByBlockId(blockId)?.id != null,
+    adoptUnplaced: adoptUnplacedBlock,
+    cannotBePlaced: parkedInTabWithoutNode,
+    stillListed: (tabId, blockId) => MOS.getObjectValue<Tab>(MOS.makeORef("tab", tabId))?.blockids?.includes(blockId) ?? true,
+    stillWaiting(intent: Intent, on: string) {
+        console.warn(`[select] still working on ${intent.blockId} (asked by ${intent.source}): waiting for ${on}`);
+        // Said even for a `quiet` request: quiet keeps a failure to the caller, and this is not one. Without it a
+        // request that waits has no word on screen.
+        pushNotification({
+            id: `reveal-waiting:${intent.blockId}`,
+            icon: "fa-hourglass-half",
+            title: blockName(intent.blockId),
+            message: stillWaitingText(blockName(intent.blockId), on),
+            timestamp: new Date().toISOString(),
+            type: "info",
+            expiration: Date.now() + 8000,
+        });
+    },
     show(tabId, blockId) {
         const model = getLayoutModelForTabById(tabId);
         const node = model?.getNodeByBlockId(blockId);
@@ -215,7 +266,7 @@ const liveDeps: SelectionDeps = {
         if (model.treeState.focusedNodeId !== node.id) return { ok: false, detail: "the pane is not the focused one" };
         return { ok: true };
     },
-    handoff: (blockId) => revealInOtherWindow(blockId),
+    handoff: (blockId, requireRaised) => revealInOtherWindow(blockId, requireRaised === true),
     flash: (blockId) => emitPaneLocate(blockId),
     notify(intent: Intent, reason: string, detail?: string) {
         // A block that is not in this window, asked for in this window only, is not a failure to tell the
@@ -232,7 +283,7 @@ const liveDeps: SelectionDeps = {
 function publishRevealFailure(intent: Intent, reason: string, detail?: string): void {
     pushNotification({
         icon: "fa-triangle-exclamation",
-        title: `Couldn't show ${blockName(intent.blockId)}`,
+        title: t("revealBlock.couldNotShow", { name: blockName(intent.blockId) }),
         message: failText(reason, detail),
         timestamp: new Date().toISOString(),
         type: "info",
@@ -264,6 +315,12 @@ export function tellRevealFailure(blockId: string, failure: { reason: string; de
 
 const selectionTrace = createSelectionTrace();
 const selection = createSelectionRunner(liveDeps, selectionTrace);
+let selectionEpochValue = 0;
+/** A counter that advances when a newer selection starts in this window (a reveal request, or the user moving), not
+ *  when an older request makes progress; a delayed follow-up compares it to see whether it was replaced since it began. */
+export function selectionEpoch(): number {
+    return selectionEpochValue;
+}
 (globalThis as { __selectionTrace?: () => string[] }).__selectionTrace = () =>
     selectionTrace.entries().map((e) => `${new Date(e.at).toISOString()} ${e.line}`);
 
@@ -279,7 +336,10 @@ function watchUserMoves(): void {
             const active = atoms.activeTabId();
             const state = selection.state();
             // A tab this runner asked for (an earlier request's, committed late) is not the user moving.
-            if ("tabId" in state && state.tabId !== active && !requestedTabs.isOurs(active)) selection.userMoved();
+            if ("tabId" in state && state.tabId !== active && !requestedTabs.isOurs(active)) {
+                selectionEpochValue += 1;
+                selection.userMoved();
+            }
         });
     });
 }
@@ -306,6 +366,7 @@ const NOT_THE_PERSON: ReadonlySet<string> = new Set(["api", "remote-window", "op
 async function revealBlockNow(blockId: string, opts: RevealOptions): Promise<SelectionResult> {
     watchUserMoves();
     const done = selectTrace.revealStarted(opts.source ?? "unknown", blockId);
+    selectionEpochValue += 1;
     const result = await selection.select({
         blockId,
         source: opts.source,
@@ -313,6 +374,7 @@ async function revealBlockNow(blockId: string, opts: RevealOptions): Promise<Sel
         focusCaret: opts.focusCaret,
         localOnly: opts.localOnly,
         quiet: opts.quiet,
+        requireRaised: opts.requireRaised,
     });
     done(!isFailure(result) || result.reason === "superseded", isFailure(result) ? result.reason : undefined);
     return result;
@@ -320,16 +382,29 @@ async function revealBlockNow(blockId: string, opts: RevealOptions): Promise<Sel
 
 /**
  * Hand the block to the window that shows it and wait for that window's answer (`block:revealed`, through srv):
- * it showed the pane, could not, or did not say in time.
+ * it showed the pane, could not, or its window closed first. srv waits for as long as that window is open, so the
+ * call has a day, not the usual few seconds.
  */
-export async function revealInOtherWindow(blockId: string): Promise<{ outcome: RemoteOutcome; reason?: string; raise?: FocusWindowResult }> {
+export async function revealInOtherWindow(
+    blockId: string,
+    requireRaised = false
+): Promise<{ outcome: RemoteOutcome; reason?: string; raise?: FocusWindowResult }> {
     let closedWorkspace: string | undefined;
     try {
         const r = await RpcApi.BlockRevealCommand(TabRpcClient, { block_id: blockId, await_ack: true, open_if_closed: true });
         closedWorkspace = r?.workspace_id;
         if (r?.found && r.window_id) {
             const raise = await raiseWindowById(r.window_id);
-            if (r.revealed === true) return { outcome: "revealed", raise };
+            if (r.revealed === true) {
+                if (requireRaised) {
+                    const notRaised =
+                        raise &&
+                        typeof raise === "object" &&
+                        (!raise.found || !raise.raised || raise.foreground === false || raise.timed_out === true);
+                    if (notRaised) return { outcome: "failed", reason: WINDOW_NOT_RAISED, raise };
+                }
+                return { outcome: "revealed", raise };
+            }
             if (r.revealed === false) return { outcome: "failed", reason: r.reason, raise };
             return { outcome: "timeout", raise };
         }

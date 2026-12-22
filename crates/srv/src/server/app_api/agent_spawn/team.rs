@@ -16,6 +16,12 @@ pub(in crate::server::app_api) fn tab_named(mstore: &Store, workspace: &Workspac
     workspace.tabids.iter().find(|id| mstore.get::<Tab>(id).ok().flatten().is_some_and(|t| t.name.trim().eq_ignore_ascii_case(name))).cloned()
 }
 
+/// The tab a worker or a batch opens in: the leader's team tab when a worker is to get a pane there, else `leaders_tab` as it is
+/// (a worker with no pane, the default, is parked and has no pane to put in a team tab, which would stand empty).
+pub(super) async fn tab_for(state: &AppState, leader: &Leader, leaders_tab: &str, any_pane: bool) -> String {
+    if any_pane { team_tab(state, leader, leaders_tab).await } else { leaders_tab.to_string() }
+}
+
 /// The tab `leader`'s workers open in. `leaders_tab` (where the leader's pane is, or where it works from
 /// when parked) is the way out: if the workspace can't be found or the tab can't be made, the workers
 /// open there as they did before. Both callers hold the leader's lock (`leader_lock`) from before the

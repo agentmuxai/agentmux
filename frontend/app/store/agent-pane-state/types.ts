@@ -676,6 +676,12 @@ export type AgentPaneCommand =
      */
     | { type: "PendingMessageFlushStarted"; id: string }
     /**
+     * The send of a held message came back ok from srv at `at`: srv has taken it (it publishes the acceptance before
+     * it answers). The entry keeps waiting for the `agent-message-accepted` event, which normally arrived already;
+     * this stamp is what lets the pane settle it when that event never reaches the pane.
+     */
+    | { type: "PendingMessageDelivered"; id: string; at: number }
+    /**
      * srv has the message but queued it behind the agent's live process (`agent-message-queued`): `ahead` messages
      * are in front of it. The panel says what it waits for.
      */
@@ -714,6 +720,11 @@ export type AgentPaneCommand =
            * `false` only by the pane's own synthetic pre-launch auth failure.
            */
           turnAttempted?: boolean;
+          /**
+           * False for a row that warns about a turn still running (the no-answer row): it is shown, the turn goes on.
+           * Omitted means true: a classified failure ends a working turn.
+           */
+          endsTurn?: boolean;
           /**
            * Who raises it. Omitted means the backend's event (`live`). Dropped, with no other
            * effect, when the failure showing outranks it (failure-precedence.ts).
@@ -911,8 +922,12 @@ export type AgentPaneEvent =
           type: "turn-start-suppressed";
           reason: string;
       }
-    /** `label`: the call's short words for a readout ("Running the tests"), never a whole command line. */
-    | { type: "tool-started"; name: string; label?: string }
+    /**
+     * `label`: the call's short words for a readout ("Running the tests"), never a whole command line.
+     * `full`: the same words whole (the description the harness wrote, or its title with the command in it), for the
+     * readout's tooltip, which shows what the readout had to cut.
+     */
+    | { type: "tool-started"; name: string; label?: string; full?: string }
     | { type: "tool-ended" }
     | { type: "tokens-updated"; input: number | null; output: number | null }
     /**
@@ -984,6 +999,7 @@ export type AgentPaneEvent =
      */
     | { type: "submit-timed-out"; at: number }
     | { type: "pending-flush-started"; id: string }
+    | { type: "pending-delivered"; id: string }
     | { type: "pending-waiting"; id: string; ahead: number }
     | { type: "pending-queued"; id: string }
     | { type: "pending-accepted"; id: string; wasPresent: boolean }

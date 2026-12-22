@@ -4,6 +4,7 @@
 import { browserPauseAll, pausedLabel, setAgentBrowsingPaused, startBrowserPauseAll } from "@/app/store/browser-pause-all";
 import { onMount, Show, type JSX } from "solid-js";
 import { StatusChip } from "./StatusChip";
+import { t } from "@/app/i18n/i18n";
 
 /**
  * "Pause all agent browsing" is on: every pane an agent drives refuses its
@@ -12,7 +13,7 @@ import { StatusChip } from "./StatusChip";
  */
 const BrowserPauseAllStatus = (): JSX.Element => {
     onMount(startBrowserPauseAll);
-    const tip = () => `${pausedLabel(browserPauseAll())}: every browser pane an agent drives refuses its calls. Click to resume`;
+    const tip = () => t("browserPauseAll.tip", { who: pausedLabel(browserPauseAll()) });
     return (
         <Show when={browserPauseAll().paused}>
             <StatusChip
@@ -21,7 +22,7 @@ const BrowserPauseAllStatus = (): JSX.Element => {
                 onClick={() => setAgentBrowsingPaused(false).catch((e) => console.warn("[browser-pause-all] couldn't resume", e))}
             >
                 <i class="fa-solid fa-pause status-icon" style={{ color: "var(--warning-text-color)" }} />
-                <span style={{ color: "var(--warning-text-color)" }}>{pausedLabel(browserPauseAll())}. Resume</span>
+                <span style={{ color: "var(--warning-text-color)" }}>{t("browserPauseAll.label", { who: pausedLabel(browserPauseAll()) })}</span>
             </StatusChip>
         </Show>
     );

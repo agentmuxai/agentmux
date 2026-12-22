@@ -51,7 +51,7 @@ const QUIET: &[&str] = &[
     "window.SetWindowOpacity", "window.SetWindowTopology", "window.MarkWindowOpen", "window.InheritWindowAppearance",
     "workspace.GetWorkspace", "workspace.ListWorkspaces", "workspace.ListUserWorkspaces", "workspace.UserWorkspaceAgents",
     "workspace.ExportUserWorkspace", "workspace.PreviewImport", "workspace.SetActiveTab", "workspace.Flush",
-    "block.GetControllerStatus", "block.SaveTerminalState", "block.SendCommand", "userinput.SendUserInputResponse",
+    "block.GetControllerStatus", "block.SaveTerminalState", "block.SendCommand",
     "shell.ListActive", "cron.ListActive", "subagent.ListActive", "subagent.ListDispatches", "subagent.GetHistory",
     "subagent.GetInfo", "history.List", "history.ListForAgent", "history.Get",
 ];
@@ -66,7 +66,7 @@ const QUIET_META_KEYS: &[&str] = &[
 ];
 /// The services that are the host's own plumbing (the credential bridge, the host's registration): a call of
 /// them with no agent token is not recorded while it succeeds, and is when it is refused or fails.
-const QUIET_SERVICES: &[&str] = &["credential", "host_ipc"];
+const QUIET_SERVICES: &[&str] = &["credential", "host_ipc", "window_credential"];
 
 /// How a service call with no agent token is left out of the record.
 #[derive(Debug, PartialEq)]
@@ -284,6 +284,7 @@ mod tests {
         };
         assert_eq!(quiet("credential", "Fill"), Quiet::UnlessFailed);
         assert_eq!(quiet("host_ipc", "Register"), Quiet::UnlessFailed);
+        assert_eq!(quiet("window_credential", "IssueWsTicket"), Quiet::UnlessFailed);
         assert_eq!(quiet("object", "GetObject"), Quiet::Always);
         assert_eq!(quiet("object", "QuitAgent"), Quiet::No);
     }

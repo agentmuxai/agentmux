@@ -9,11 +9,13 @@
 import { tip } from "@/app/element/tip";
 import { Button } from "@/app/element/ui";
 import { openLink } from "@/app/store/global";
+import { MuseSandboxNotice } from "@/app/view/agent/components/MuseSandboxNotice";
 import { PROVIDERS } from "@/app/view/agent/providers/catalog";
 import { ProviderLogo } from "@/element/ProviderLogo";
 import { For, Show, type JSX } from "solid-js";
 import { OTHER_AGENTS, shown, sourceTip, type AgentKeyPointer, type OtherAgent } from "./provider-guide";
 import "./accounts-gallery.scss";
+import { t } from "@/app/i18n/i18n";
 
 /** The agents of the list the catalog knows, in the list's order. */
 export function otherAgentsShown(): OtherAgent[] {
@@ -57,9 +59,9 @@ function AgentRow(props: { agent: OtherAgent }): JSX.Element {
                         tone="quiet"
                         icon="arrow-up-right-from-square"
                         onClick={() => openLink(def().docsUrl)}
-                        {...tip(`Docs: ${def().docsUrl}`)}
+                        {...tip(t("otherAgents.docsTip", { url: def().docsUrl }))}
                     >
-                        Docs
+                        {t("otherAgents.docs")}
                     </Button>
                 </div>
                 <Show when={shown(props.agent.line)}>
@@ -70,6 +72,10 @@ function AgentRow(props: { agent: OtherAgent }): JSX.Element {
                     )}
                 </Show>
                 <Show when={props.agent.key}>{(k) => <KeyPointer pointer={k()} />}</Show>
+                {/* Muse's own sandbox needs a step on Windows and Linux: said here too, where its sign-in is explained. */}
+                <Show when={props.agent.id === "muse"}>
+                    <MuseSandboxNotice />
+                </Show>
             </div>
         </li>
     );
@@ -80,8 +86,8 @@ export function OtherAgentsSection(): JSX.Element {
     return (
         <Show when={agents().length > 0}>
             <details class="accounts-other">
-                <summary class="accounts-other-summary">Other agents ({agents().length})</summary>
-                <p class="accounts-other-intro">These have no tile here: you set each one up inside its own pane.</p>
+                <summary class="accounts-other-summary">{t("otherAgents.title", { count: String(agents().length) })}</summary>
+                <p class="accounts-other-intro">{t("otherAgents.intro")}</p>
                 <ul class="accounts-other-list">
                     <For each={agents()}>{(a) => <AgentRow agent={a} />}</For>
                 </ul>

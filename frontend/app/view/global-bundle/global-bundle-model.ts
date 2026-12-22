@@ -35,6 +35,7 @@
 // Spec: docs/specs/archive/SPEC_TRUST_CENTER_GLOBAL_BRAIN_2026_06_19.md.
 
 import { createMemo, createSignal, type Accessor } from "solid-js";
+import { settingsAtom } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { onMuxEvent } from "@/app/store/mps";
@@ -59,6 +60,9 @@ export type GlobalMemoryView =
 
 /** Where a Global Memory entry goes. */
 export type GlobalMemoryReach = "fleet" | "machine";
+
+/** The app setting that holds the ids of the entries shared with limited providers (see `global_recipient.rs`). */
+const SHARED_SETTING = "memory:share_with_limited";
 
 /** The editable part of an entry. */
 export interface GlobalMemoryDraft {
@@ -157,9 +161,9 @@ export function agentKindLabel(kind: string): string {
 
 /** The separator between Global Memory sections, as srv's
  *  `GLOBAL_SECTION_SEPARATOR` (storage/bundles.rs). */
-export const GLOBAL_SECTION_SEPARATOR = "\n\n---\n\n";
+const GLOBAL_SECTION_SEPARATOR = "\n\n---\n\n";
 
-export interface DeliveredTotals {
+interface DeliveredTotals {
     /** Every delivered section's tokens. */
     total: number;
     /** Operator Config (system) sections' tokens. */
@@ -171,7 +175,7 @@ export interface DeliveredTotals {
 }
 
 /** `sections`' tokens, summed and split; `null` when there are none to sum. */
-export function deliveredTotals(sections: GlobalMemorySection[] | null): DeliveredTotals | null {
+function deliveredTotals(sections: GlobalMemorySection[] | null): DeliveredTotals | null {
     if (!sections) return null;
     const t: DeliveredTotals = { total: 0, system: 0, workspace: 0, count: sections.length };
     for (const s of sections) {
@@ -215,6 +219,26 @@ export class GlobalBundleViewModel {
     private setReaches = this._reaches[1];
     reachOf(id: string): GlobalMemoryReach | null {
         return this._reaches[0]()[id] ?? null;
+    }
+
+    /** The ids of the workspace entries marked "share with limited providers" (the app setting
+     *  `memory:share_with_limited`): an agent on a limited provider or route is given these and AgentMux's own entries. */
+    sharedIdsAtom: Accessor<ReadonlySet<string>> = createMemo(() => {
+        const raw = (settingsAtom() as Record<string, unknown> | undefined)?.[SHARED_SETTING];
+        return new Set(Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string") : []);
+    });
+
+    /** Mark or unmark one workspace entry. Ids of entries that no longer exist are dropped on the way. */
+    async setShared(id: string, on: boolean): Promise<void> {
+        this.setError(null);
+        const existing = new Set(this.ordinarySectionsAtom().map((s) => s.id));
+        const next = [...this.sharedIdsAtom()].filter((x) => x !== id && existing.has(x));
+        if (on) next.push(id);
+        try {
+            await RpcApi.SetConfigCommand(TabRpcClient, { [SHARED_SETTING]: next } as any);
+        } catch (e) {
+            this.setError(`Could not change whether this memory is shared with limited providers: ${(e as Error).message ?? e}`);
+        }
     }
 
     /** Bumped on every refresh, so an open full view can reload its history
@@ -537,11 +561,14 @@ export class GlobalBundleViewModel {
             // Append the new section to the end of the order.
             // ordinarySectionsAtom, not sectionsAtom — see move()'s doc
             // comment below (reagent P1, PR #2782).
-            // The entry exists from here on: open it first, so a failed
-            // reorder can't leave the draft in "new" mode, where a retry
-            // would collide with the entry just created.
+            // The entry exists from here on. Load the list that has it BEFORE
+            // opening its view: a view over an id the list does not have yet
+            // says "This memory no longer exists." The refresh never throws,
+            // so a failed reorder below still can't leave the draft in "new"
+            // mode, where a retry would collide with the entry just created.
+            await this.refresh();
             this.setView({ kind: "entry", id: saved.id });
-            const order = [...this.ordinarySectionsAtom().map((s) => s.id), saved.id];
+            const order = [...this.ordinarySectionsAtom().map((s) => s.id).filter((id) => id !== saved.id), saved.id];
             try {
                 await RpcApi.ReorderGlobalBundlesCommand(TabRpcClient, { ids: order });
             } catch (e) {

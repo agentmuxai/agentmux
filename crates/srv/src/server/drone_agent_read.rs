@@ -19,7 +19,7 @@ use crate::drone::kinds;
 use crate::drone::payload_schema::{by_hand_fields, PayloadField};
 use crate::drone::recorder::load;
 use crate::drone::types::DroneGraph;
-use crate::drone::versions::{graph_hash, revision, DroneVersionStore};
+use crate::drone::versions::{graph_hash, revision_of, DroneVersionStore};
 
 /// The most a graph sent to `validate` may weigh, and the most nodes and edges the check will read.
 const MAX_GRAPH_BYTES: usize = 1_000_000;
@@ -85,11 +85,11 @@ pub(super) fn trigger_fields_of(body: &Value) -> Result<Option<Vec<PayloadField>
     Ok(Some(out))
 }
 
-/// What the jobs that run `drone_id` give a run, or what a hand run has when none does.
+/// What the triggers of `drone_id` give a run, or what a hand run has when none does.
 pub(super) fn payload_fields(state: &AppState, drone_id: &str) -> Vec<PayloadField> {
-    let jobs = crate::server::drone_payload::get_payload_schema(state, crate::server::drone_payload::PayloadSchemaReq { drone_id: drone_id.to_string() });
-    match jobs {
-        Ok(r) if !r.jobs.is_empty() => r.jobs.into_iter().flat_map(|j| j.fields).collect(),
+    let triggers = crate::server::drone_payload::get_payload_schema(state, crate::server::drone_payload::PayloadSchemaReq { drone_id: drone_id.to_string() });
+    match triggers {
+        Ok(r) if !r.triggers.is_empty() => r.triggers.into_iter().flat_map(|t| t.fields).collect(),
         _ => by_hand_fields(),
     }
 }
@@ -116,15 +116,49 @@ pub(super) fn validate(state: &AppState, body: &Value) -> Result<Value, String> 
         (None, Some(d)) => (d.graph.clone(), Some(d.id.clone())),
         (None, None) => return Err("INVALID_ARG: validate needs `graph` (a whole graph) or `drone_id` (the stored one)".to_string()),
     };
-    let fields = match (trigger_fields_of(body)?, &own_id) {
-        (Some(f), _) => f,
-        (None, Some(id)) => payload_fields(state, id),
-        (None, None) => by_hand_fields(),
+    let body_triggers = match body.get("triggers").filter(|v| !v.is_null()) {
+        Some(v) => Some(
+            serde_json::from_value::<Vec<crate::drone::types::DroneTrigger>>(v.clone())
+                .map_err(|e| format!("INVALID_ARG: triggers: {e}"))?,
+        ),
+        None => None,
+    };
+    let fields = match (trigger_fields_of(body)?, body_triggers.filter(|l| !l.is_empty()), &own_id) {
+        (Some(f), _, _) => f,
+        (None, Some(list), _) => crate::server::drone_payload::fields_from_triggers(&list),
+        (None, None, Some(id)) => payload_fields(state, id),
+        (None, None, None) => by_hand_fields(),
     };
     let mut answer = check_graph(state, &graph, &fields, own_id.as_deref()).to_json();
     answer["nodes"] = json!(graph.nodes.len());
+    // Triggers sent with the graph (or the stored ones when only the stored drone is checked) get the same rules a
+    // save applies, reported under `trigger_errors` and in `errors` with their field.
+    let now = agentmux_common::time::now_ms();
+    let triggers = match body.get("triggers") {
+        None | Some(Value::Null) => stored.as_ref().map(|d| d.triggers().to_vec()),
+        Some(v) => Some(
+            serde_json::from_value::<Vec<crate::drone::types::DroneTrigger>>(v.clone())
+                .map_err(|e| format!("INVALID_ARG: triggers: {e}"))?,
+        ),
+    };
+    let mut trigger_errors: Vec<Value> = Vec::new();
+    if let Some(list) = &triggers {
+        let owner = own_id.as_deref().unwrap_or("draft");
+        for (i, t) in list.iter().enumerate() {
+            if let Err(e) = t.validate(owner, true, now) {
+                trigger_errors.push(json!({ "index": i, "trigger_id": t.id, "name": t.name, "message": e }));
+                if let Some(errors) = answer["errors"].as_array_mut() {
+                    errors.push(json!({ "code": "trigger", "field": format!("triggers[{i}]"), "message": e }));
+                }
+            }
+        }
+    }
+    if !trigger_errors.is_empty() {
+        answer["ok"] = json!(false);
+    }
+    answer["trigger_errors"] = json!(trigger_errors);
     if let (Some(d), true) = (&stored, body.get("graph").is_none()) {
-        answer["revision"] = json!(revision(&d.name, &d.description, &d.graph));
+        answer["revision"] = json!(revision_of(d));
     }
     Ok(answer)
 }
@@ -165,14 +199,15 @@ fn is_yours(state: &AppState, drone_id: &str, slug: &str) -> bool {
 pub(super) fn versions(state: &AppState, slug: &str, body: &Value) -> Result<Value, String> {
     let drone = find(state, body)?;
     let yours = is_yours(state, &drone.id, slug);
-    let current = revision(&drone.name, &drone.description, &drone.graph);
+    let current = revision_of(&drone);
     if let Some(n) = body.get("version").filter(|v| !v.is_null()) {
         let n = n.as_i64().filter(|n| *n > 0).ok_or("INVALID_ARG: version is a saved version's number, 1 or more")?;
         let v = state.id_store.version_get(&drone.id, n).map_err(|e| format!("drone versions: {e}"))?.ok_or_else(|| format!("NOT_FOUND: {:?} has no saved version {n}", drone.name))?;
         return Ok(json!({
             "drone_id": drone.id, "version": v.version, "hash": v.hash, "saved_by": v.saved_by, "saved_at": v.saved_at,
-            "graph": shown_graph(&v.graph, yours), "current_revision": current,
-            "note": "to go back to it, update the drone with this graph",
+            "graph": shown_graph(&v.graph, yours), "triggers": serde_json::to_value(&v.triggers).unwrap_or(Value::Null),
+            "current_revision": current,
+            "note": "to go back to it, update the drone with this graph and these triggers",
         }));
     }
     let rows = state.id_store.version_list(&drone.id, VERSION_LIST).map_err(|e| format!("drone versions: {e}"))?;
@@ -180,14 +215,14 @@ pub(super) fn versions(state: &AppState, slug: &str, body: &Value) -> Result<Val
     Ok(json!({
         "drone_id": drone.id,
         "current_revision": current,
-        "versions": rows.iter().map(|v| json!({ "version": v.version, "hash": v.hash, "saved_by": v.saved_by, "saved_at": v.saved_at, "nodes": v.graph.nodes.len() })).collect::<Vec<_>>(),
+        "versions": rows.iter().map(|v| json!({ "version": v.version, "hash": v.hash, "saved_by": v.saved_by, "saved_at": v.saved_at, "nodes": v.graph.nodes.len(), "triggers": v.triggers.len() })).collect::<Vec<_>>(),
         "current_is_latest_version": latest.is_some_and(|h| h == graph_hash(&drone.graph)),
     }))
 }
 
 /// `templates`: the Drone templates this AgentMux ships or has installed, or one template's graph.
 pub(super) fn templates(body: &Value) -> Result<Value, String> {
-    templates_from(jt::service().ok_or("the job templates aren't available on this AgentMux")?, body)
+    templates_from(jt::service().ok_or("the drone templates aren't available on this AgentMux")?, body)
 }
 
 fn templates_from(svc: &jt::JobTemplates, body: &Value) -> Result<Value, String> {
@@ -238,24 +273,58 @@ fn state_of(info: &jt::JobTemplateInfo) -> Value {
     serde_json::to_value(info.state).unwrap_or(Value::Null)
 }
 
-/// The jobs that run `drone_id`: id, name, trigger and whether it is on.
-pub(super) fn jobs_of(state: &AppState, drone_id: &str) -> Vec<Value> {
-    let Some(store) = crate::server::cron::jobs_store(state) else { return Vec::new() };
-    let Ok(jobs) = store.cron_list() else { return Vec::new() };
-    jobs.iter()
-        .filter(|j| j.action.get("kind").and_then(Value::as_str) == Some(crate::backend::jobs::definition::action_kind::DRONE) && j.action.get("drone_id").and_then(Value::as_str) == Some(drone_id))
-        .map(|j| json!({ "job_id": j.id, "name": j.name, "trigger": j.trigger_kind, "enabled": j.enabled }))
+/// The drone's When to run triggers with their live state: id, name, kind, enabled/paused, state word, next run and
+/// counters from the scheduler row (the row id is the trigger id).
+pub(super) fn triggers_of(state: &AppState, d: &DroneDefinition) -> Vec<Value> {
+    let rows = crate::server::cron::jobs_store(state)
+        .and_then(|store| store.cron_list().ok())
+        .unwrap_or_default();
+    let paused_all = state.cron_scheduler.runs().and_then(|l| l.paused_all()).is_some();
+    let now = agentmux_common::time::now_ms();
+    d.triggers()
+        .iter()
+        .map(|t| {
+            let row = rows.iter().find(|r| r.id == t.id);
+            let enabled = row.map(|r| r.enabled).unwrap_or(t.enabled);
+            let paused_reason = row.map(|r| r.paused_reason.clone()).unwrap_or_else(|| t.paused_reason.clone());
+            let ended = row.is_some_and(|r| {
+                r.max_fires.is_some_and(|m| r.fire_count >= m)
+                    || r.max_age_secs.is_some_and(|max| (now / 1000).saturating_sub(r.created_at) >= max)
+            });
+            let state_word = if ended {
+                "ended"
+            } else if !enabled {
+                "paused"
+            } else if paused_all {
+                "paused_all"
+            } else {
+                "active"
+            };
+            json!({
+                "trigger_id": t.id,
+                "name": t.name,
+                "kind": t.kind,
+                "enabled": enabled,
+                "state": state_word,
+                "paused_reason": paused_reason,
+                "next_run_ms": row.and_then(|r| crate::backend::jobs::next_slot_after(r, now)),
+                "fire_count": row.map(|r| r.fire_count).unwrap_or(0),
+                "missed_count": row.map(|r| r.missed_count).unwrap_or(0),
+                "last_run_ms": row.and_then(|r| r.last_fired).map(|s| s * 1000),
+                "policy": &t.policy,
+            })
+        })
         .collect()
 }
 
-/// What each card of the Drone pane's "My drones" says: who made the drone, how many of its jobs are on, and how its newest run went.
+/// What each card of the Drone pane's "My drones" says: who made the drone, how many of its triggers are on, and how its newest run went.
 pub(crate) fn cards(state: &AppState, drones: &[DroneDefinition]) -> Vec<DroneCardInfo> {
     drones
         .iter()
         .map(|d| DroneCardInfo {
             id: d.id.clone(),
             owner: state.id_store.access_get(&d.id).map(|a| a.owner).unwrap_or_default(),
-            enabled_jobs: jobs_of(state, &d.id).iter().filter(|j| j["enabled"] == true).count() as u32,
+            enabled_jobs: triggers_of(state, d).iter().filter(|t| t["enabled"] == true).count() as u32,
             last_run: state
                 .mstore
                 .drone_runs_for(&d.id, 1)
@@ -266,14 +335,14 @@ pub(crate) fn cards(state: &AppState, drones: &[DroneDefinition]) -> Vec<DroneCa
         .collect()
 }
 
-/// What `list` and `get` add to a drone's brief: its owner, revision, and the jobs that run it.
+/// What `list` and `get` add to a drone's brief: its owner, revision, and its When to run triggers.
 pub(super) fn describe(state: &AppState, d: &DroneDefinition) -> Value {
-    let jobs = jobs_of(state, &d.id);
+    let triggers = triggers_of(state, d);
     json!({
-        "revision": revision(&d.name, &d.description, &d.graph),
+        "revision": revision_of(d),
         "owner": state.id_store.access_get(&d.id).map(|a| a.owner).unwrap_or_default(),
-        "enabled_jobs": jobs.iter().filter(|j| j["enabled"] == true).count(),
-        "jobs": jobs,
+        "enabled_triggers": triggers.iter().filter(|t| t["enabled"] == true).count(),
+        "triggers": triggers,
     })
 }
 

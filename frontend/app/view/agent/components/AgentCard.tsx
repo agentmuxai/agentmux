@@ -90,10 +90,20 @@ interface AgentCardProps {
     titleSuffix?: string;
     /** Chips shown before the card's own (the Omarchy group's default star and sign-in state). */
     extraTags?: TagSpec[];
+    /** Muse Code is installed, but its Windows sandbox setup hasn't run yet. */
+    setupNeeded?: boolean;
 }
 
 /** Below this width a card shows two chips and its corner action drops to its own line. */
 const NARROW_CARD_PX = 300;
+
+/**
+ * Below this content width the install words do not fit.
+ * At 200% a 168px pane measures about 35px of card content and the word runs
+ * past the edge. A 200px pane measures about 51px and the words fit. The icon
+ * replaces the words only under 44px. Wider cards still wrap them.
+ */
+const RIBBON_ICON_PX = 44;
 
 /** What a card's parts share: its props, the tags it shows, whether it is narrow, and its element. */
 interface CardState {
@@ -104,6 +114,8 @@ interface CardState {
     chipCount: Accessor<number>;
     hasAction: () => boolean;
     narrow: Accessor<boolean>;
+    /** The install ribbon is the icon alone: the card is too narrow for the words. */
+    ribbonIcon: Accessor<boolean>;
     /** The card's element, once it is in the page. */
     el: { current: HTMLDivElement | undefined };
 }
@@ -120,10 +132,11 @@ function createCardState(props: AgentCardProps): CardState {
     // A corner action (the ribbon, or "+ New") the card shows now.
     const hasAction = () => props.installed === false || (!!props.hasCurrentSession && !props.launching);
     const [narrow, setNarrow] = createSignal(false);
+    const [ribbonIcon, setRibbonIcon] = createSignal(false);
     const el: CardState["el"] = { current: undefined };
-    watchWidth(el, setNarrow);
+    watchWidth(el, setNarrow, setRibbonIcon);
     claimDefaultFocus(props, el);
-    return { props, title, caption, tags, chipCount, hasAction, narrow, el };
+    return { props, title, caption, tags, chipCount, hasAction, narrow, ribbonIcon, el };
 }
 
 // The card's tags (docs/specs/SPEC_PROVIDER_CARD_TAGS_FREE_LOCAL_2026_10_29.md §3):
@@ -142,6 +155,16 @@ function cardTags(props: AgentCardProps): TagSpec[] {
             tone: "ok",
             icon: "download",
             label: props.installing ? t("agentCard.installing") : t("agentCard.install"),
+        });
+    }
+    if (props.installed !== false && props.setupNeeded) {
+        out.push({
+            id: "setup-needed",
+            label: t("museSandbox.setupNeeded"),
+            tone: "warn",
+            icon: "shield-halved",
+            group: "fact",
+            title: t("museSandbox.setupNeededTip"),
         });
     }
     const now = new Date();
@@ -175,15 +198,27 @@ export function chipSlots(narrow: boolean): number {
     return narrow ? 2 : 3;
 }
 
+/** The install ribbon is the icon alone when the card's content is under 44px. */
+export function installRibbonIsIcon(contentWidth: number): boolean {
+    return contentWidth < RIBBON_ICON_PX;
+}
+
 // A narrow card shows two chips, the rest folding into "+N", and its corner action
 // moves to its own line under them (`agent-card--narrow` in _picker.scss).
-function watchWidth(el: CardState["el"], setNarrow: (narrow: boolean) => void): void {
+function watchWidth(
+    el: CardState["el"],
+    setNarrow: (narrow: boolean) => void,
+    setRibbonIcon: (icon: boolean) => void,
+): void {
     onMount(() => {
         const cardEl = el.current;
         if (typeof ResizeObserver === "undefined" || !cardEl) return;
         const observer = new ResizeObserver((entries) => {
             const width = entries[0]?.contentRect.width ?? 0;
-            if (width > 0) setNarrow(width < NARROW_CARD_PX);
+            if (width > 0) {
+                setNarrow(width < NARROW_CARD_PX);
+                setRibbonIcon(installRibbonIsIcon(width));
+            }
         });
         observer.observe(cardEl);
         onCleanup(() => observer.disconnect());
@@ -206,8 +241,10 @@ function claimDefaultFocus(props: AgentCardProps, el: CardState["el"]): void {
 }
 
 // A press on a chip (to read its tooltip) is the chip's own, not the card's: it must not
-// open or close the creation panel.
-const onChip = (e: Event) => e.target instanceof Element && e.target.closest(".agent-card-tags") !== null;
+// open or close the creation panel. The chip row is stretched to the card, so the empty
+// part of that row is the card's, and a press there still opens it.
+const onChip = (e: Event) =>
+    e.target instanceof Element && e.target.closest(".agent-card-tags .ui-tag") !== null;
 
 function handleCardClick(s: CardState, e: MouseEvent) {
     const { props } = s;
@@ -272,7 +309,7 @@ function handleContextMenu(s: CardState, e: MouseEvent) {
 
 export const AgentCard = (props: AgentCardProps): JSX.Element => {
     const s = createCardState(props);
-    const { title, caption, chipCount, hasAction, narrow, tags } = s;
+    const { title, caption, chipCount, hasAction, narrow, ribbonIcon, tags } = s;
     return (
         <div
             ref={(el) => (s.el.current = el)}
@@ -284,6 +321,7 @@ export const AgentCard = (props: AgentCardProps): JSX.Element => {
                 "agent-card--has-tags": chipCount() > 0,
                 "agent-card--has-action": hasAction(),
                 "agent-card--narrow": narrow(),
+                "agent-card--ribbon-icon": ribbonIcon(),
             }}
             onClick={(e) => handleCardClick(s, e)}
             onContextMenu={(e) => handleContextMenu(s, e)}
@@ -315,7 +353,7 @@ export const AgentCard = (props: AgentCardProps): JSX.Element => {
             {/* The ribbon (what a click will do) and the chips (Free, Local, an update
                 note), as the kit's Tag. The old install ribbon and upgrade badge were
                 hand-rolled copies of it. */}
-            <TagList tags={tags()} max={chipSlots(narrow())} size="xs" class="agent-card-tags" />
+            <TagList tags={tags()} max={chipSlots(narrow())} ribbonIcon={ribbonIcon()} size="xs" class="agent-card-tags" />
             <NewSessionButton s={s} />
             <Show when={props.launching}>
                 <span class="agent-card-spinner" />

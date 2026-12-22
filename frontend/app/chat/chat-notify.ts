@@ -30,7 +30,7 @@ interface Counted {
     mentions: number;
 }
 
-export interface ChatTotals {
+interface ChatTotals {
     /** Unread messages in every conversation that is not muted. */
     unread: number;
     /** Mentions among them. */
@@ -47,7 +47,7 @@ export interface ChatToast {
     mention: boolean;
 }
 
-export interface ChatNotifierDeps {
+interface ChatNotifierDeps {
     toast: (t: ChatToast) => void;
     /** Whether this conversation is the one the person is looking at with the window in front. */
     inViewAndFocused: (conversation: string) => boolean;
@@ -84,12 +84,6 @@ export class ChatNotifier {
 
     /** The counts now, reactive. */
     totals = (): ChatTotals => this.totalsSignal[0]();
-
-    /** Each conversation's unread count and mentions, for the rail. Not reactive: the rail has its own state. */
-    countOf(conversation: string): { unread: number; mentions: number } {
-        const c = this.byConversation.get(conversation);
-        return { unread: c?.unread ?? 0, mentions: c?.mentions ?? 0 };
-    }
 
     /** `chat.list` answered: replaces everything, and counts as nothing new (no toast for what was waiting). */
     applyList(me: ChatPrincipal, conversations: ChatConversation[]): void {

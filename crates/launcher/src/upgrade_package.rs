@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The launcher's half of upgrading a `.deb` or `.rpm` install from the app
+//! The launcher's half of upgrading a `.deb`, `.rpm` or Arch package install from the app
 //! (`docs/specs/SPEC_LINUX_PACKAGE_UPGRADE_AND_REPOSITORY_2026_10_24.md` §3.1,
 //! phase 3g-1).
 //!
@@ -48,7 +48,7 @@ const GO_BACK_ARG: &str = "--go-back";
 /// A package that the user's password can install.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageUpgrade {
-    /// The release's `.deb` or `.rpm` in `updates/<version>/` of the data folder;
+    /// The release's `.deb`, `.rpm` or Arch package in `updates/<version>/` of the data folder;
     /// for going back, [`GO_BACK_ARG`] (the helper downloads the package itself).
     pub installer: PathBuf,
     pub version: String,
@@ -56,12 +56,24 @@ pub struct PackageUpgrade {
     pub data_dir: PathBuf,
 }
 
+/// Which package manager a release file is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageKind {
+    Deb,
+    Rpm,
+    Pacman,
+}
+
+impl PackageKind {
+    const ALL: [PackageKind; 3] = [PackageKind::Deb, PackageKind::Rpm, PackageKind::Pacman];
+}
+
 /// The release's file for `version`, by package kind.
-pub fn package_file_name(version: &str, deb: bool) -> String {
-    if deb {
-        format!("AgentMux_{version}_amd64.deb")
-    } else {
-        format!("AgentMux-{version}-1.x86_64.rpm")
+pub fn package_file_name(version: &str, kind: PackageKind) -> String {
+    match kind {
+        PackageKind::Deb => format!("AgentMux_{version}_amd64.deb"),
+        PackageKind::Rpm => format!("AgentMux-{version}-1.x86_64.rpm"),
+        PackageKind::Pacman => format!("agentmux-{version}-1-x86_64.pkg.tar.zst"),
     }
 }
 
@@ -71,11 +83,11 @@ pub fn package_file_name(version: &str, deb: bool) -> String {
 /// `bin_dir`) with the install helper beside it.
 pub fn check(installer: &Path, sha256: &str, version: &str, own_dir: &Path, data_dir: &Path, bin_dir: &Path) -> Result<PackageUpgrade, String> {
     if own_dir != bin_dir || !bin_dir.join(HELPER_NAME).is_file() {
-        return Err("this AgentMux isn't a .deb or .rpm install that can install updates itself".into());
+        return Err("this AgentMux isn't a .deb, .rpm or Arch package install that can install updates itself".into());
     }
     let named_right = installer
         .file_name()
-        .is_some_and(|n| [true, false].iter().any(|deb| n.to_string_lossy() == package_file_name(version, *deb)));
+        .is_some_and(|n| PackageKind::ALL.iter().any(|kind| n.to_string_lossy() == package_file_name(version, *kind)));
     let in_updates = installer.parent() == Some(data_dir.join("updates").join(version).as_path());
     if !installer.is_absolute() || !named_right || !in_updates || !installer.is_file() {
         return Err(format!("{} isn't the AgentMux {version} package AgentMux downloaded", installer.display()));
@@ -110,8 +122,12 @@ impl PackageUpgrade {
         self.installer.as_os_str() == GO_BACK_ARG
     }
 
-    fn deb(&self) -> bool {
-        self.installer.extension().is_some_and(|e| e == "deb")
+    fn kind(&self) -> PackageKind {
+        match self.installer.extension().and_then(|e| e.to_str()) {
+            Some("deb") => PackageKind::Deb,
+            Some("zst") => PackageKind::Pacman,
+            _ => PackageKind::Rpm,
+        }
     }
 
     /// Where the waiter's output goes, and where the result is left.
@@ -126,7 +142,12 @@ impl PackageUpgrade {
         if self.is_go_back() {
             return format!("download AgentMux {} from https://github.com/agentmuxai/agentmux/releases and install it with your package manager", self.version);
         }
-        format!("sudo {} {}", if self.deb() { "apt install" } else { "dnf install" }, self.installer.display())
+        match self.kind() {
+            PackageKind::Deb => format!("sudo apt install {}", self.installer.display()),
+            PackageKind::Rpm => format!("sudo dnf install {}", self.installer.display()),
+            // A partial upgrade (installing the one package on its own) is not supported on Arch: AgentMux comes with the system's updates.
+            PackageKind::Pacman => "sudo pacman -Syu".to_string(),
+        }
     }
 }
 
@@ -196,7 +217,11 @@ pub fn question(up: &PackageUpgrade, stopping_paragraph: &str) -> String {
          then every window closes and every agent stops, the new version is installed and AgentMux opens again.\n\n\
          Your tabs come back and agents resume their conversations.{stopping_paragraph}",
         up.version,
-        if up.deb() { ".deb" } else { ".rpm" },
+        match up.kind() {
+            PackageKind::Deb => ".deb",
+            PackageKind::Rpm => ".rpm",
+            PackageKind::Pacman => "Arch Linux",
+        },
     )
 }
 
@@ -365,11 +390,15 @@ mod tests {
 
     #[test]
     fn only_the_releases_package_in_this_versions_updates_folder_passes() {
-        for name in ["AgentMux_0.60.2_amd64.deb", "AgentMux-0.60.2-1.x86_64.rpm"] {
+        for (name, kind) in [
+            ("AgentMux_0.60.2_amd64.deb", PackageKind::Deb),
+            ("AgentMux-0.60.2-1.x86_64.rpm", PackageKind::Rpm),
+            ("agentmux-0.60.2-1-x86_64.pkg.tar.zst", PackageKind::Pacman),
+        ] {
             let (_dir, installer, data, bin) = layout(name);
             let up = check(&installer, SHA, "0.60.2", &bin, &data, &bin).unwrap();
             assert_eq!(up.installer, installer);
-            assert_eq!(up.deb(), name.ends_with(".deb"));
+            assert_eq!(up.kind(), kind);
         }
     }
 
@@ -398,6 +427,11 @@ mod tests {
         let (_dir, installer, data, bin) = layout("AgentMux-0.60.2-1.x86_64.rpm");
         let up = check(&installer, SHA, "0.60.2", &bin, &data, &bin).unwrap();
         assert_eq!(up.manual_command(), format!("sudo dnf install {}", installer.display()));
+        // On Arch the package is not installed on its own: the system's own update brings it.
+        let (_dir, installer, data, bin) = layout("agentmux-0.60.2-1-x86_64.pkg.tar.zst");
+        let up = check(&installer, SHA, "0.60.2", &bin, &data, &bin).unwrap();
+        assert_eq!(up.manual_command(), "sudo pacman -Syu");
+        assert!(question(&up, "").contains("Arch Linux package"));
     }
 
     /// An executable that stands in for pkexec: runs `body`, given the helper and its arguments.

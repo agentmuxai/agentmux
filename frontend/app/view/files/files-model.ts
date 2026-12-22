@@ -28,6 +28,7 @@ import type { FsGitState } from "@/types/rpc/FsGitState";
 import type { FsGitStatus } from "@/types/rpc/FsGitStatus";
 import type { FsPlace } from "@/types/rpc/FsPlace";
 import { isMacOS, isWindows } from "@/util/platformutil";
+import { loadConsentedFolders, macProtectedFolderIn, rememberConsentedFolder } from "@/util/mac-protected-folders";
 import { isSshConnection } from "@/app/view/term/ssh-connection";
 import { isValidAgentColor, pickAgentColor } from "@/app/view/agent/agent-color";
 import { compareLastUsed } from "@/app/view/agent/agent-recency";
@@ -50,7 +51,7 @@ import { sortEntries, type SortDir, type SortKey } from "./files-sort";
 
 // In files-path.ts, so the pane's manifest (files.tsx) needn't load the model.
 import { META_PATH } from "./files-path";
-export { META_PATH };
+import { t } from "@/app/i18n/i18n";
 const META_SELECT = "files:select";
 const META_SORT = "files:sort";
 const META_SORTDIR = "files:sortdir";
@@ -80,7 +81,7 @@ const SLOW_LISTING_MS = 400;
  *  many times; each `git status` is a process). */
 const GIT_DELAY_MS = 300;
 
-export type Phase =
+type Phase =
     /** Listing the folder; nothing to show yet. */
     | "loading"
     /** Rows on screen (more pages may still be coming). */
@@ -91,7 +92,7 @@ export type Phase =
      *  release; it waits for the user to open it (§9.1.4 items 2 and 7). */
     | "gated";
 
-export interface AgentPlace {
+interface AgentPlace {
     name: string;
     path: string;
     /** The agent's identity color (#rrggbb), the one its pane border uses. */
@@ -106,7 +107,7 @@ type UndoEntry =
     | { kind: "move"; items: MovedItem[] };
 
 /** An SSH host in the Remote section of Places. */
-export interface FilesRemote {
+interface FilesRemote {
     /** The connection name. */
     name: string;
     /** Its nickname, else the name. */
@@ -123,7 +124,7 @@ export function filesRemotes(records: RemoteRecord[]): FilesRemote[] {
         .map((r) => ({ name: r.name, label: displayName(r), color: remoteColor(r) }));
 }
 
-export interface StatusMessage {
+interface StatusMessage {
     text: string;
     tone: "info" | "error";
     /** Offers Undo for the operation the message reports. */
@@ -135,45 +136,12 @@ function failures(results: FsOpResult[]): string | null {
     const failed = results.filter((r) => !r.ok);
     if (failed.length === 0) return null;
     const first = failed[0];
-    const more = failed.length > 1 ? ` (and ${failed.length - 1} more)` : "";
-    return `${baseName(first.path)}: ${first.error ?? "failed"}${more}`;
+    const more = failed.length > 1 ? ` ${t("filesModel.andMore", { count: String(failed.length - 1) })}` : "";
+    return `${baseName(first.path)}: ${first.error ?? t("swarm.background.failed")}${more}`;
 }
 
 /** macOS folders that need permission (Files & Folders), by place id. */
 const MAC_PROTECTED_PLACE_IDS = new Set(["desktop", "documents", "downloads"]);
-
-/** Folders listed without trouble in this release of the app: safe to list
- *  again without warning. Keyed by version, since macOS forgets grants when
- *  the app's identity changes with each release (§9.1.1 fact 8). */
-function safeRootsKey(): string {
-    let version = "";
-    try {
-        // `window.api` rather than getApi(), which warns when it's missing (tests).
-        version = window.api?.getAboutModalDetails?.()?.version ?? "";
-    } catch {
-        // No host API: one key for all.
-    }
-    return `files:tcc-safe:${version}`;
-}
-
-function loadSafeRoots(): Set<string> {
-    try {
-        const raw = localStorage.getItem(safeRootsKey());
-        return new Set(raw ? (JSON.parse(raw) as string[]) : []);
-    } catch {
-        return new Set();
-    }
-}
-
-function saveSafeRoot(root: string): void {
-    try {
-        const roots = loadSafeRoots();
-        roots.add(root);
-        localStorage.setItem(safeRootsKey(), JSON.stringify([...roots]));
-    } catch {
-        // Storage full or unavailable: the pane will just explain again.
-    }
-}
 
 /**
  * An agent's colour as text in the current theme: its hue, at the lightness made for text on that theme's
@@ -427,7 +395,7 @@ export class FilesModel {
     /** True, with a note in the status line, when this pane is confined and so can't do `what`. */
     refuseInRoot(what: string): boolean {
         if (!this.root()) return false;
-        this.setStatus({ text: `${what} isn't available here: this folder is shown read-only from an agent's workspace.`, tone: "info" });
+        this.setStatus({ text: t("filesModel.notInRoot", { what }), tone: "info" });
         return true;
     }
     /** The preview reads files through this computer's media stream, so not
@@ -493,7 +461,7 @@ export class FilesModel {
 
     toggleDeep(): void {
         if (this.connection()) {
-            this.notOnHost("Searching subfolders");
+            this.notOnHost(t("filesWhat.searching"));
             return;
         }
         if (this.deep()) this.stopFind();
@@ -521,7 +489,7 @@ export class FilesModel {
             if (run !== this.findRun) return;
             this.setFindVersion((n) => n + 1);
             if (res.end === "limit") {
-                this.setStatus({ text: `Searched ${res.folders} folders and stopped at the limit: some folders were not searched.`, tone: "info" }, 8000);
+                this.setStatus({ text: t("filesModel.searchLimit", { folders: String(res.folders) }), tone: "info" }, 8000);
             }
         });
     }
@@ -654,7 +622,7 @@ export class FilesModel {
 
     /** What a remote pane can't do yet, said once. */
     notOnHost(what: string): void {
-        this.setStatus({ text: `${what} isn't available on ${this.connection()} yet.`, tone: "error" });
+        this.setStatus({ text: t("filesModel.notOnHost", { what, host: this.connection() }), tone: "error" });
     }
 
     /** Each named agent's working folder, for the Agents section of Places
@@ -702,7 +670,10 @@ export class FilesModel {
             // APFS ignores case by default, so ~/documents is Documents too.
             if (MAC_PROTECTED_PLACE_IDS.has(p.id) && isWithin(path.toLowerCase(), p.path.toLowerCase())) return p;
         }
-        if (isWithin(path.toLowerCase(), "/volumes")) return { id: "volumes", label: "Volumes", path: "/Volumes", kind: "known" };
+        if (isWithin(path.toLowerCase(), "/volumes")) return { id: "volumes", label: t("sysinfo.focus.volumes"), path: "/Volumes", kind: "known" };
+        // iCloud Drive and other apps' data are listed nowhere in Places but are one click away from Home.
+        const other = macProtectedFolderIn(path, home);
+        if (other) return { id: "protected", label: other.label, path: other.root, kind: "known" };
         return null;
     }
 
@@ -711,7 +682,7 @@ export class FilesModel {
     private needsConsent(path: string): FsPlace | null {
         const place = this.protectedPlace(path);
         if (!place) return null;
-        return this.openedPlaces.has(place.path) || loadSafeRoots().has(place.path) ? null : place;
+        return this.openedPlaces.has(place.path) || loadConsentedFolders().has(place.path) ? null : place;
     }
 
     // ── Navigation ───────────────────────────────────────────────────────────
@@ -726,7 +697,7 @@ export class FilesModel {
     async navigate(target: string, opts: { push?: boolean; consented?: boolean; restore?: boolean } = {}): Promise<void> {
         const root = this.root();
         if (root && !isWithin(target, root)) {
-            this.setStatus({ text: "This pane shows only the agent's workspace folder it was opened on.", tone: "info" });
+            this.setStatus({ text: t("filesModel.confinedOnly"), tone: "info" });
             return;
         }
         const from = this.path();
@@ -881,7 +852,7 @@ export class FilesModel {
                     first = false;
                     this.settleFirst();
                     const place = this.protectedPlace(this.path());
-                    if (place) saveSafeRoot(place.path);
+                    if (place) rememberConsentedFolder(place.path);
                 }
             } while (cursor);
             batch(() => {
@@ -1000,7 +971,7 @@ export class FilesModel {
     }
 
     async rename(name: string, newName: string): Promise<boolean> {
-        if (this.refuseInRoot("Renaming")) return false;
+        if (this.refuseInRoot(t("filesWhat.renaming"))) return false;
         if (newName === labelOf(name)) return true;
         const from = this.pathOf(name);
         try {
@@ -1019,7 +990,7 @@ export class FilesModel {
     /** Creates "New folder" (or "New file.txt", "New folder (2)" when taken)
      *  and starts renaming it (§7.4). */
     async createNew(kind: "file" | "dir"): Promise<void> {
-        if (this.phase() !== "ready" || this.refuseInRoot("Creating")) return;
+        if (this.phase() !== "ready" || this.refuseInRoot(t("filesWhat.creating"))) return;
         const base = kind === "dir" ? "New folder" : "New file";
         const ext = kind === "dir" ? "" : ".txt";
         const taken = new Set(this.rawEntries().map((e) => e.name.toLowerCase()));
@@ -1043,9 +1014,9 @@ export class FilesModel {
 
     /** Delete key: to the OS Trash, no confirmation, with Undo (§7.3). */
     async trash(entries: FsEntry[]): Promise<void> {
-        if (entries.length === 0 || this.refuseInRoot("Moving to the Trash")) return;
+        if (entries.length === 0 || this.refuseInRoot(t("filesWhat.trashing"))) return;
         if (this.connection()) {
-            this.setStatus({ text: `${this.connection()} has no Trash: Shift+Delete deletes permanently.`, tone: "info" });
+            this.setStatus({ text: t("filesModel.noTrash", { host: this.connection() }), tone: "info" });
             return;
         }
         const paths = entries.map((e) => this.pathOf(e.name));
@@ -1054,10 +1025,10 @@ export class FilesModel {
             const done = res.results.filter((r) => r.ok).map((r) => r.path);
             if (done.length > 0) this.undoStack.push({ kind: "trash", paths: done });
             const problem = failures(res.results);
-            if (problem) this.setStatus({ text: `Couldn't move to Trash: ${problem}`, tone: "error" });
+            if (problem) this.setStatus({ text: t("filesModel.trashFailed", { problem }), tone: "error" });
             else
                 this.setStatus({
-                    text: done.length === 1 ? `Moved ${baseName(done[0])} to Trash` : `Moved ${done.length} items to Trash`,
+                    text: done.length === 1 ? t("filesModel.movedToTrash", { name: baseName(done[0]) }) : t("filesModel.movedItems", { count: done.length }),
                     tone: "info",
                     undo: true,
                 });
@@ -1069,7 +1040,7 @@ export class FilesModel {
 
     /** Shift+Delete, after the view's named confirmation: gone for good. */
     async deletePermanently(entries: FsEntry[]): Promise<void> {
-        if (entries.length === 0 || this.refuseInRoot("Deleting")) return;
+        if (entries.length === 0 || this.refuseInRoot(t("filesWhat.deleting"))) return;
         try {
             const res = await RpcApi.FsDeleteCommand(TabRpcClient, {
                 paths: entries.map((e) => this.pathOf(e.name)),
@@ -1079,8 +1050,8 @@ export class FilesModel {
             const done = res.results.filter((r) => r.ok).length;
             this.setStatus(
                 problem
-                    ? { text: `Couldn't delete: ${problem}`, tone: "error" }
-                    : { text: done === 1 ? `Deleted ${entries[0].name}` : `Deleted ${done} items`, tone: "info" }
+                    ? { text: t("filesModel.deleteFailed", { problem }), tone: "error" }
+                    : { text: done === 1 ? t("filesModel.deleted", { name: entries[0].name }) : t("filesModel.deletedItems", { count: done }), tone: "info" }
             );
             this.refresh();
         } catch (err) {
@@ -1091,39 +1062,39 @@ export class FilesModel {
     /** Ctrl+Z, or Undo in the status line: reverses the last rename, move, new
      *  item, or move to Trash. */
     async undo(): Promise<void> {
-        if (this.refuseInRoot("Undo")) return;
+        if (this.refuseInRoot(t("filesFooter.undo"))) return;
         const last = this.undoStack.pop();
         if (!last) {
-            this.setStatus({ text: "Nothing to undo", tone: "info" }, 2500);
+            this.setStatus({ text: t("filesModel.nothingToUndo"), tone: "info" }, 2500);
             return;
         }
         try {
             if (last.kind === "rename") {
                 await RpcApi.FsRenameCommand(TabRpcClient, { path: last.to, new_name: baseName(last.from), ...this.on() });
-                this.setStatus({ text: `Renamed back to ${baseName(last.from)}`, tone: "info" });
+                this.setStatus({ text: t("filesModel.renamedBack", { name: baseName(last.from) }), tone: "info" });
             } else if (last.kind === "move") {
                 await this.undoMove(last.items);
             } else if (last.kind === "create" && this.connection()) {
                 // Undoing a new item moves it to the Trash, and a host has
                 // none: deleting it for good is not an undo.
-                this.setStatus({ text: `Can't undo creating ${baseName(last.path)}: ${this.connection()} has no Trash`, tone: "error" });
+                this.setStatus({ text: t("filesModel.cantUndoCreate", { name: baseName(last.path), host: this.connection() }), tone: "error" });
             } else if (last.kind === "create") {
                 const res = await RpcApi.FsTrashCommand(TabRpcClient, { paths: [last.path], block_id: this.blockId });
                 const problem = failures(res.results);
                 this.setStatus(
-                    problem ? { text: `Couldn't undo: ${problem}`, tone: "error" } : { text: `Moved ${baseName(last.path)} to Trash`, tone: "info" }
+                    problem ? { text: t("filesModel.undoFailed", { problem }), tone: "error" } : { text: t("filesModel.movedToTrash", { name: baseName(last.path) }), tone: "info" }
                 );
             } else {
                 const res = await RpcApi.FsRestoreCommand(TabRpcClient, { paths: last.paths, block_id: this.blockId });
                 const problem = failures(res.results);
                 this.setStatus(
                     problem
-                        ? { text: `Couldn't restore: ${problem}`, tone: "error" }
-                        : { text: last.paths.length === 1 ? `Restored ${baseName(last.paths[0])}` : `Restored ${last.paths.length} items`, tone: "info" }
+                        ? { text: t("filesModel.restoreFailed", { problem }), tone: "error" }
+                        : { text: last.paths.length === 1 ? t("filesModel.restored", { name: baseName(last.paths[0]) }) : t("filesModel.restoredItems", { count: last.paths.length }), tone: "info" }
                 );
             }
         } catch (err) {
-            this.setStatus({ text: `Couldn't undo: ${errorText(err)}`, tone: "error" });
+            this.setStatus({ text: t("filesModel.undoFailed", { problem: errorText(err) }), tone: "error" });
         }
         this.refresh();
     }
@@ -1132,19 +1103,19 @@ export class FilesModel {
 
     /** Ctrl+C / Ctrl+X: the selection onto the shared Files clipboard. */
     copyToClipboard(kind: "copy" | "cut", entries: FsEntry[]): void {
-        if (this.refuseInRoot("Copying")) return;
+        if (this.refuseInRoot(t("filesWhat.copying"))) return;
         if (entries.length === 0) return;
         setClipboard({ kind, paths: entries.map((e) => this.pathOf(e.name)), connection: this.connection() || undefined });
-        const what = entries.length === 1 ? entries[0].name : `${entries.length} items`;
-        this.setStatus({ text: kind === "cut" ? `Cut ${what}: paste to move it` : `Copied ${what}: paste to copy it`, tone: "info" }, 3000);
+        const what = entries.length === 1 ? entries[0].name : t("filesItems.count", { count: entries.length });
+        this.setStatus({ text: kind === "cut" ? t("filesModel.cut", { what }) : t("filesModel.copied", { what }), tone: "info" }, 3000);
     }
 
     /** Ctrl+V: copy (or move, after Cut) the clipboard into the folder shown. */
     async paste(): Promise<void> {
-        if (this.refuseInRoot("Pasting")) return;
+        if (this.refuseInRoot(t("filesWhat.pasting"))) return;
         const c = clipboard();
         if (!c || c.paths.length === 0) {
-            this.setStatus({ text: "Nothing to paste", tone: "info" }, 2500);
+            this.setStatus({ text: t("filesModel.nothingToPaste"), tone: "info" }, 2500);
             return;
         }
         if (this.phase() !== "ready") return;
@@ -1164,14 +1135,14 @@ export class FilesModel {
         destDir: string = this.path(),
         sourceConnection: string = ""
     ): Promise<boolean> {
-        if (this.refuseInRoot("Copying and moving")) return false;
+        if (this.refuseInRoot(t("filesWhat.copyingMoving"))) return false;
         // Where it goes is fixed now: the pane may be moved to another host while the destination is being read.
         const connection = this.connection();
         try {
             // A move on this computer is undoable when the names in the destination show where it will land.
             const planned = kind === "move" && !connection && !sourceConnection ? await this.planUndo(sources, destDir) : null;
             if (this.connection() !== connection) {
-                this.setStatus({ text: "The pane changed host before the move began, so nothing was moved.", tone: "info" });
+                this.setStatus({ text: t("filesModel.hostChanged"), tone: "info" });
                 return false;
             }
             await this.ops.start(
@@ -1255,7 +1226,7 @@ export class FilesModel {
         for (const d of dirs) listed.set(d, await this.namesIn(d));
         const groups = restorable(items, (d) => listed.get(d) ?? null);
         if (groups.length === 0) {
-            this.setStatus({ text: "Can't undo that move: the items aren't where it left them.", tone: "error" });
+            this.setStatus({ text: t("filesModel.cantUndoMove"), tone: "error" });
             return;
         }
         // Each group moves back as its own job; srv asks if something has since taken a name.
@@ -1302,7 +1273,7 @@ export class FilesModel {
             return;
         }
         if (this.expanded().size >= MAX_EXPANDED) {
-            this.setStatus({ text: `Only ${MAX_EXPANDED} folders can stay open in place: close one first.`, tone: "info" });
+            this.setStatus({ text: t("filesModel.tooManyOpen", { max: String(MAX_EXPANDED) }), tone: "info" });
             return;
         }
         this.setExpanded(new Set([...this.expanded(), rel]));
@@ -1387,7 +1358,7 @@ export class FilesModel {
                 if (res.error) {
                     this.collapse(rel);
                     // A folder that is gone was renamed, moved or deleted: closed, not an error.
-                    if (res.error.kind !== "not_found") this.setStatus({ text: `Couldn't open ${labelOf(rel)}: ${res.error.message}`, tone: "error" });
+                    if (res.error.kind !== "not_found") this.setStatus({ text: t("filesModel.openFailed", { name: labelOf(rel), error: res.error.message }), tone: "error" });
                     return;
                 }
                 collected.push(...res.entries);
@@ -1396,7 +1367,7 @@ export class FilesModel {
         } catch (err) {
             if (!this.disposed && samePath(root, this.path()) && this.expanded().has(rel)) {
                 this.collapse(rel);
-                this.setStatus({ text: `Couldn't open ${labelOf(rel)}: ${errorText(err)}`, tone: "error" });
+                this.setStatus({ text: t("filesModel.openFailed", { name: labelOf(rel), error: errorText(err) }), tone: "error" });
             }
             return;
         }

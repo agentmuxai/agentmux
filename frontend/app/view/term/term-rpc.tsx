@@ -7,12 +7,10 @@ import { makeFeBlockRouteId } from "@/app/store/rpc-router";
 import type { TermViewModel } from "@/app/view/term/termViewModel";
 
 export class TermRpcClient extends RpcClient {
-    blockId: string;
     model: TermViewModel;
 
     constructor(blockId: string, model: TermViewModel) {
         super(makeFeBlockRouteId(blockId));
-        this.blockId = blockId;
         this.model = model;
     }
 

@@ -1,8 +1,7 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-#[cfg(windows)]
-use agentmux_common::win32::NoWindow;
+use agentmux_common::sign_in::SignIn;
 use std::sync::Arc;
 
 use crate::backend::rpc::engine::WshRpcEngine;
@@ -54,8 +53,13 @@ pub fn register_cli_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // and apply its isolation guarantees, exactly as agent open does; returns
     // the path for the launch env (e.g. CLAUDE_CONFIG_DIR). Replaces the CEF
     // host's `ensure_auth_dir`, which only created the dir.
-    engine.register_typed(COMMAND_ENSURE_PROVIDER_AUTH_DIR, |req: EnsureProviderAuthDirReq, _ctx| {
-        ensure_provider_auth_dir(req)
+    let mstore_auth_dir = state.mstore.clone();
+    engine.register_typed(COMMAND_ENSURE_PROVIDER_AUTH_DIR, move |req: EnsureProviderAuthDirReq, _ctx| {
+        let at_home = req
+            .agent_id
+            .as_deref()
+            .is_some_and(|a| crate::backend::omarchy::agent_signs_in_at_home(&mstore_auth_dir, a, &req.provider_id));
+        ensure_provider_auth_dir(req, at_home)
     });
 
     // runclilogin → spawn CLI login flow, extract OAuth URL from output, return immediately
@@ -204,7 +208,8 @@ async fn resolve_system_cli(cmd: &CommandResolveCliData, notices: &CliNotices) -
         None => Err(agentmux_common::AgentMuxError::CliMissingOnPath {
             provider: cmd.provider_id.clone(),
             cli: cmd.cli_command.clone(),
-            install_hint: String::new(),
+            // On Omarchy the agent's CLI is Omarchy's to install, and this says how.
+            install_hint: crate::backend::omarchy::install_command(&crate::backend::omarchy::Roots::here(), &cmd.provider_id).unwrap_or_default(),
         }
         .to_wire()
         .to_string()),
@@ -286,22 +291,10 @@ fn not_installed_refusal(
     None
 }
 
-/// Whether `npm` can be found: `where` on Windows, `which` elsewhere.
+/// Whether `npm` can be found on the PATH as it is now (after a Node install the login shell's PATH has it before the
+/// process's own does).
 async fn npm_is_available() -> bool {
-    if cfg!(windows) {
-        // CREATE_NO_WINDOW (0x08000000) suppresses cmd flash —
-        // see broader fix in this file's other spawns.
-        let mut probe = tokio::process::Command::new("where");
-        probe.arg("npm");
-        #[cfg(windows)]
-        {
-            probe.no_window();
-        }
-        probe.output().await.map(|o| o.status.success()).unwrap_or(false)
-    } else {
-        tokio::process::Command::new("which").arg("npm").output().await
-            .map(|o| o.status.success()).unwrap_or(false)
-    }
+    agentmux_common::find_cli("npm").is_some()
 }
 
 /// Install the provider's pinned package with npm and report the result.
@@ -452,10 +445,15 @@ async fn run_npm_install(
 async fn check_cli_auth(cmd: CommandCheckCliAuthData) -> Result<CheckCliAuthResult, String> {
     tracing::info!(cli = %cmd.cli_path, "CheckCliAuth");
 
-    if cmd.cli_path.to_lowercase().contains("claude") {
+    // The harness is told by the program's own name: a path that merely holds "claude" is not Claude's.
+    if agentmux_common::sign_in::provider_of_cli(&cmd.cli_path) == Some("claude") {
         if let Some(signed_out) = claude_credentials_gate(&cmd).await {
             return Ok(signed_out);
         }
+    }
+    // Antigravity CLI signs in three ways, and AgentMux picks the first that works (`agy_signin`).
+    if crate::backend::agy_signin::is_agy_cli(&cmd.cli_path) {
+        return Ok(agy_auth_result(&cmd).await);
     }
 
     let (authenticated, email, auth_method, raw_output) =
@@ -490,6 +488,22 @@ async fn check_cli_auth(cmd: CommandCheckCliAuthData) -> Result<CheckCliAuthResu
         raw_output,
         store_problem: None,
     })
+}
+
+/// Antigravity CLI's check: signed in when its own Google sign-in works, or Google Cloud's credentials and a project are on
+/// this computer, or the person chose a route by hand in the agent's environment. `auth_method` says which.
+async fn agy_auth_result(cmd: &CommandCheckCliAuthData) -> CheckCliAuthResult {
+    // An agent on an account of its own (or a sign-in being made for one) is asked about that account's folder, not the machine.
+    let own = crate::backend::agy_signin::has_own_account(&cmd.auth_env);
+    if let Some(dir) = cmd.auth_env.get(crate::backend::agy_signin::ACCOUNT_DIR_VAR).map(|d| d.trim()).filter(|d| own && !d.is_empty()) {
+        let signed_in = crate::identity::resolver::probe_oauth_status("agy", dir, agentmux_common::time::now_ms())
+            .is_some_and(|s| s == crate::identity::resolver::OAuthProbeStatus::Valid);
+        let email = signed_in.then(|| crate::backend::agy_signin::account_email(std::path::Path::new(dir))).flatten();
+        return CheckCliAuthResult { authenticated: signed_in, email, auth_method: signed_in.then(|| "Google account".to_string()), ..CheckCliAuthResult::signed_out("") };
+    }
+    let by_hand = crate::backend::agy_signin::chosen_by_hand(&cmd.auth_env);
+    let label = if by_hand { Some("set in the agent's environment".to_string()) } else { crate::backend::agy_signin::resolve(&cmd.cli_path).await.label() };
+    CheckCliAuthResult { authenticated: label.is_some(), auth_method: label, ..CheckCliAuthResult::signed_out("") }
 }
 
 /// Phase 1 of the Claude auth check: `Some(result)` answers "signed out" without
@@ -532,13 +546,10 @@ async fn claude_credentials_gate(cmd: &CommandCheckCliAuthData) -> Option<CheckC
     // run isolated" split is the validate-spin regression's root cause
     // (phase 2 below runs `claude auth status --json` against this exact
     // dir, so phase 1 must check the same one).
-    let creds_path = cmd
-        .auth_env
-        .get("CLAUDE_CONFIG_DIR")
-        .map(|d| format!("{}/.credentials.json", d))
-        .unwrap_or_else(|| format!("{}/.claude/.credentials.json", home));
+    let claude_dir = cmd.auth_env.get("CLAUDE_CONFIG_DIR").cloned().unwrap_or_else(|| format!("{home}/.claude"));
+    let creds_path = agentmux_common::sign_in::credential_file("claude", std::path::Path::new(&claude_dir)).unwrap_or_default();
 
-    let tokens_exist = claude_tokens_exist(&creds_path);
+    let tokens_exist = claude_tokens_exist(&creds_path.to_string_lossy());
 
     // Login/logout robustness diagnostic: snapshot the SAME dir
     // we validate (token fingerprint is redacted — see
@@ -552,14 +563,9 @@ async fn claude_credentials_gate(cmd: &CommandCheckCliAuthData) -> Option<CheckC
     // above use exactly this resolution, so the snapshot always
     // reflects the dir actually validated (not only the isolated
     // case). "auth.credstate:" is `muxlog auth` vocabulary.
-    let checked_dir = cmd
-        .auth_env
-        .get("CLAUDE_CONFIG_DIR")
-        .cloned()
-        .unwrap_or_else(|| format!("{home}/.claude"));
     tracing::info!(
         "auth.credstate: check {}",
-        crate::identity::auth_diag::snapshot(&checked_dir)
+        crate::identity::auth_diag::snapshot(&claude_dir)
     );
 
     if !tokens_exist {
@@ -616,7 +622,11 @@ fn claude_tokens_exist(creds_path: &str) -> bool {
     }
 }
 
-async fn ensure_provider_auth_dir(req: EnsureProviderAuthDirReq) -> Result<EnsureProviderAuthDirResult, String> {
+/// `at_home`: the agent signs in where Omarchy does, so it gets no folder (an empty path).
+async fn ensure_provider_auth_dir(req: EnsureProviderAuthDirReq, at_home: bool) -> Result<EnsureProviderAuthDirResult, String> {
+    if at_home {
+        return Ok(EnsureProviderAuthDirResult { path: String::new() });
+    }
     let provider = crate::backend::providers::get_provider(&req.provider_id)
         .ok_or_else(|| format!("provider.ensureauthdir: unknown provider {:?}", req.provider_id))?;
     let path = crate::backend::providers::default_auth_dir(provider)?;
@@ -638,7 +648,7 @@ async fn run_cli_login(cmd: CommandRunCliLoginData) -> Result<RunCliLoginResult,
 
 async fn toolchain_env() -> Result<ToolchainEnvResult, String> {
     Ok(ToolchainEnvResult {
-        path: std::env::var("PATH").unwrap_or_default(),
+        path: agentmux_common::effective_path(),
         path_source: std::env::var("AGENTMUX_PATH_SOURCE")
             .unwrap_or_else(|_| "inherited".to_string()),
         os: std::env::consts::OS.to_string(),
@@ -827,10 +837,21 @@ async fn toolchain_versions(
 
 pub(crate) use crate::backend::pane_env::make_cli_cmd;
 
+pub(crate) mod acp_sign_in;
+
 /// `pi --list-models` exits 0 either way; it is signed in when it lists
 /// models rather than "No models available".
 fn pi_lists_models(success: bool, stdout: &str, stderr: &str) -> bool {
     success && !stdout.contains("No models available") && !stderr.contains("No models available")
+}
+
+/// `hermes auth status nous` exits 0 either way; it is signed in when it says "nous: logged in" (and "nous: logged out" when not).
+fn is_hermes_nous_status(auth_check_args: &[String]) -> bool {
+    matches!(auth_check_args, [a, b, c] if a == "auth" && b == "status" && c == "nous")
+}
+
+fn hermes_nous_logged_in(success: bool, stdout: &str) -> bool {
+    success && stdout.lines().any(|l| l.trim() == "nous: logged in")
 }
 
 /// Run the provider auth-check CLI against `auth_env` and parse the verdict.
@@ -841,6 +862,16 @@ async fn run_auth_check(
     auth_check_args: &[String],
     auth_env: &std::collections::HashMap<String, String>,
 ) -> Result<(bool, Option<String>, Option<String>, String), String> {
+    // A sealed sign-in is signed in even while its file is not materialized: the file exists only
+    // during a run, so the CLI's own check would see none and call a sealed account signed out
+    // (spec §4.7). The marker says a sealed record exists; it holds no value.
+    if agentmux_common::sign_in::provider_of_cli(cli_path) == Some("codex") {
+        if let Some(dir) = auth_env.get("CODEX_HOME") {
+            if crate::identity::signin_seal::has_sealed_marker(std::path::Path::new(dir)) {
+                return Ok((true, None, Some("sealed sign-in".to_string()), String::new()));
+            }
+        }
+    }
     // No check command must never read as signed in: a bare CLI with null
     // stdin often just exits 0 (pi-acp does).
     if auth_check_args.is_empty() {
@@ -848,6 +879,15 @@ async fn run_auth_check(
         return match crate::identity::resolver::cli_file_signed_in(cli_path, auth_env) {
             Some(signed_in) => Ok((signed_in, None, Some("credential file".to_string()), String::new())),
             None => Err("this CLI has no sign-in check".to_string()),
+        };
+    }
+    // A harness with no status command that answers its protocol (Copilot) is asked through it.
+    if acp_sign_in::is_acp_check(auth_check_args) {
+        return match acp_sign_in::signed_in(cli_path, auth_env).await {
+            SignIn::SignedIn => Ok((true, None, None, String::new())),
+            SignIn::SignedOut => Ok((false, None, None, String::new())),
+            // Not an answer: the panel keeps asking, and does not say "Not authenticated".
+            SignIn::Unknown => Err("the harness did not answer the sign-in check".to_string()),
         };
     }
     // pi-acp has no status command of its own; the pi beside it does:
@@ -898,6 +938,8 @@ async fn run_auth_check(
         json.get("loggedIn").and_then(|v| v.as_bool()).unwrap_or(false)
     } else if pi.is_some() {
         pi_lists_models(output.status.success(), &stdout, &stderr)
+    } else if is_hermes_nous_status(auth_check_args) {
+        hermes_nous_logged_in(output.status.success(), &stdout)
     } else {
         output.status.success()
     };
@@ -990,14 +1032,15 @@ async fn resolve_by_download(
 /// The CLI a launch of `provider_id` would run, without installing anything:
 /// AgentMux's own install, for every provider. The person's own copy on PATH
 /// or in its installer's folder only when they listed the provider in
-/// `cli:usepath` ("Use the CLI on my PATH"), and then it comes first. Never
+/// `cli:usepath` ("Use my own installed harness"), and then it comes first. Never
 /// otherwise, so a copy on PATH can't make a missing install read as "found".
 /// The one lookup behind `install.check`, `resolvecli`, the launch
 /// (`agent.open`) and the ambient calls, so the agent picker and the Toolchain
 /// pane can't disagree (SPEC_AGENT_PICKER_INLINE_CREATE_2026_10_18.md §1).
 /// `None` for an unknown provider.
 pub(crate) async fn locate_provider_cli(provider_id: &str) -> Option<LocatedCli> {
-    locate_provider_cli_with(provider_id, crate::backend::providers::uses_path_cli(provider_id)).await
+    let use_path = crate::backend::providers::uses_path_cli(provider_id) || crate::backend::cli_download::is_person_installed(provider_id);
+    locate_provider_cli_with(provider_id, use_path).await
 }
 
 /// [`locate_provider_cli`]'s path, for the ambient calls: registered once at startup (`ambient::cli_locator`).
@@ -1009,7 +1052,14 @@ pub(crate) fn locate_for_ambient(provider_id: &str) -> std::pin::Pin<Box<dyn std
 /// (`AgentCliSource::System`). Never AgentMux's own, whatever `cli:usepath` says. `None` for an unknown provider.
 pub(crate) async fn locate_system_cli(provider_id: &str) -> Option<LocatedCli> {
     let provider = crate::backend::providers::get_provider(provider_id)?;
+    // On Omarchy, Claude Code, Codex and Grok start through the command its agents panel keeps for the chosen account.
+    if let Some(dispatcher) = crate::backend::omarchy::account_dispatcher(&crate::backend::omarchy::Roots::here(), provider.cli_command) {
+        return Some(LocatedCli { path: dispatcher.to_string_lossy().into_owned(), source: CliSource::SystemPath });
+    }
     let path = resolve_provider_cli_on_path(provider.id, provider.cli_command).await?;
+    if !super::cli_stub::is_the_cli(provider.id, &path).await {
+        return None;
+    }
     Some(LocatedCli { path, source: CliSource::SystemPath })
 }
 
@@ -1024,8 +1074,11 @@ async fn locate_provider_cli_with(provider_id: &str, use_path: bool) -> Option<L
         return Some(LocatedCli { path: provider.cli_command.to_string(), source: CliSource::SystemPath });
     }
     if use_path {
+        // A launcher that only installs the CLI when first run is passed over for AgentMux's own install (`cli_stub.rs`).
         if let Some(path) = resolve_provider_cli_on_path(provider.id, provider.cli_command).await {
-            return Some(LocatedCli { path, source: CliSource::SystemPath });
+            if super::cli_stub::is_the_cli(provider.id, &path).await {
+                return Some(LocatedCli { path, source: CliSource::SystemPath });
+            }
         }
     }
     let paths = agentmux_common::DataPaths::from_env()?;
@@ -1083,62 +1136,38 @@ fn is_script_wrapper(path: &str) -> bool {
 
 /// Resolve a CLI command on the system PATH.
 ///
-/// Uses `where` on Windows and `which` on Unix. Returns the absolute path
+/// Looks the name up on the PATH ([`which_candidates`]). Returns the absolute path
 /// if the command is found and exists, otherwise `None`.
 ///
-/// On Windows we pass the bare command name (no `.cmd` suffix) so that
-/// `where` resolves the correct extension via PATHEXT. This correctly finds
-/// `docker.exe`, `git.exe`, `node.exe` AND `npm.cmd` — previously the
-/// hard-coded `.cmd` suffix caused all `.exe`-based tools (docker, git,
-/// node) to report as not installed even when present on PATH.
-///
-/// `where` can return multiple lines (e.g. Node.js ships both an extensionless
-/// `npm` Unix shell script and `npm.cmd` on Windows). We filter to the first
-/// line whose extension `make_cli_cmd` can actually spawn (.exe / .cmd / .bat).
-/// Taking the raw first line would yield the extensionless entry, which
-/// `Command::new` cannot run on Windows without a shell.
+/// On Windows the bare command name is tried with `.exe`, `.cmd` and `.bat` (never a hard-coded `.cmd`, which hid every
+/// `.exe` tool such as docker, git and node), and the extensionless `npm` shell script Node ships beside `npm.cmd` is
+/// not a match: `make_cli_cmd` can run only the three.
 async fn resolve_cli_on_path(cli_command: &str) -> Option<String> {
     resolve_cli_candidates_on_path(cli_command).await.into_iter().next()
 }
 
 /// Every spawnable match for `cli_command` on PATH that exists, in PATH order.
 async fn resolve_cli_candidates_on_path(cli_command: &str) -> Vec<String> {
-    let which_result = if cfg!(windows) {
-        let mut probe = tokio::process::Command::new("where");
-        probe.arg(cli_command);
-        #[cfg(windows)]
-        {
-            probe.no_window();
-        }
-        probe.output().await
-    } else {
-        tokio::process::Command::new("which").arg(cli_command).output().await
-    };
-    match which_result {
-        Ok(out) if out.status.success() => spawnable_candidates(&String::from_utf8_lossy(&out.stdout), cfg!(windows))
-            .into_iter()
-            .filter(|p| std::path::Path::new(p).exists())
-            .collect(),
-        _ => Vec::new(),
+    let found = which_candidates(cli_command).await;
+    if !found.is_empty() {
+        return found;
     }
+    // Not there: the person may have installed it after AgentMux started. Read the login shell's PATH again and ask once more
+    // (a read that was too recent to repeat has still left its answer in the effective PATH).
+    let _ = tokio::task::spawn_blocking(super::install_handlers::read_path_again).await;
+    which_candidates(cli_command).await
 }
 
-/// The lines of `where`/`which` output a spawn can use. On Windows that is
-/// the ones `make_cli_cmd` can run (.exe / .cmd / .bat), skipping e.g. the
-/// extensionless `npm` shell script; elsewhere `which` prints one path.
-fn spawnable_candidates(stdout: &str, windows: bool) -> Vec<String> {
-    let lines = stdout.lines().map(str::trim).filter(|l| !l.is_empty());
-    if windows {
-        lines
-            .filter(|l| {
-                let lo = l.to_lowercase();
-                lo.ends_with(".exe") || lo.ends_with(".cmd") || lo.ends_with(".bat")
-            })
-            .map(str::to_string)
-            .collect()
-    } else {
-        lines.take(1).map(str::to_string).collect()
-    }
+/// Every spawnable match for `cli_command` on the PATH as it is now (the one kept from the last read of the login shell,
+/// else this process's), by the one lookup ([`agentmux_common::find_on_path`]): on Windows the `.exe`, `.cmd` and `.bat`
+/// files, never the extensionless `npm` shell script; elsewhere the first executable. No `where` or `which` is run.
+async fn which_candidates(cli_command: &str) -> Vec<String> {
+    let keep = if cfg!(windows) { usize::MAX } else { 1 };
+    agentmux_common::find_on_path(cli_command, &agentmux_common::effective_path())
+        .into_iter()
+        .take(keep)
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
 }
 
 /// The CLI notices one `ResolveCli` call can put in its pane

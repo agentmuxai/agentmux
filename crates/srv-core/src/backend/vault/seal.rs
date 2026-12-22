@@ -13,6 +13,7 @@
 //! person about every item separately.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305, NONCE_LEN};
@@ -22,7 +23,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::identity::secret_store;
 
 /// The Vault key's id in `secret_store`.
-const KEY_ID: &str = "vault-key";
+pub(crate) const KEY_ID: &str = "vault-key";
 const KEY_LEN: usize = 32;
 /// The first byte of every sealed value: its format.
 const FORMAT_V1: u8 = 1;
@@ -51,9 +52,34 @@ pub type Key = Zeroizing<[u8; KEY_LEN]>;
 /// The key, read once and then kept, so the keychain asks at most once.
 static CACHED: Mutex<Option<Key>> = Mutex::new(None);
 
+/// Set at startup when agent data sealed with the Vault key exists (an agent identity token or an agent
+/// environment, in this channel's store or in the shared definition registry). A key made after that
+/// would leave all of it unopenable, so none is made while this is set.
+static SEALED_DATA: AtomicBool = AtomicBool::new(false);
+
+/// Records that data sealed with the Vault key exists, so [`key`] makes no new key.
+pub fn note_sealed_data() {
+    SEALED_DATA.store(true, Ordering::SeqCst);
+}
+
+/// Whether [`note_sealed_data`] was called this process.
+pub fn sealed_data_exists() -> bool {
+    SEALED_DATA.load(Ordering::SeqCst)
+}
+
+/// Why no new Vault key may be made, if `sealed_data` is set: said in the person's terms.
+fn refuse_new_key(sealed_data: bool) -> Option<String> {
+    sealed_data.then(|| {
+        format!(
+            "the Vault key is missing from the {}, and agent data sealed with it exists: a new key is not made, because it could not open that data. Restore the Vault key from the keychain (on a headless host, from the backup of the same build)",
+            secret_store::backend_name()
+        )
+    })
+}
+
 /// The Vault key. `create` makes one when the keychain has none, which is
-/// right only while the Vault has no entries: a new key can't open what an
-/// old one sealed.
+/// right only while the Vault has no entries and no sealed agent data exists:
+/// a new key can't open what an old one sealed.
 pub fn key(create: bool) -> Result<Key, String> {
     let mut cached = CACHED.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(k) = cached.as_ref() {
@@ -62,10 +88,13 @@ pub fn key(create: bool) -> Result<Key, String> {
     let key = match secret_store::get_optional(KEY_ID).map_err(|e| explain_key_error(&e))? {
         Some(hex_key) => decode_key(&hex_key)?,
         None if create => {
+            if let Some(refused) = refuse_new_key(sealed_data_exists()) {
+                return Err(refused);
+            }
             let mut k: Key = Zeroizing::new([0u8; KEY_LEN]);
             SystemRandom::new().fill(&mut k[..]).map_err(|_| "the system's random source failed".to_string())?;
             let encoded = Zeroizing::new(hex::encode(&k[..]));
-            secret_store::put(KEY_ID, &encoded)?;
+            secret_store::put_plain(KEY_ID, &encoded)?;
             tracing::info!(backend = secret_store::backend_name(), "vault: created the Vault key");
             k
         }
@@ -77,7 +106,100 @@ pub fn key(create: bool) -> Result<Key, String> {
         }
     };
     *cached = Some(key.clone());
+    drop(cached);
+    // The key is readable now: the file store (headless) seals what it already holds with it,
+    // where systemd-creds was not usable and the entries are plain 0600 files.
+    crate::identity::secret_store::seal_plain_file_entries(&key);
     Ok(key)
+}
+
+/// The Vault key if it has already been read this process, without touching the keychain. A caller that
+/// must not ask (a spawn, a store read) seals only when this answers; the boot pass through
+/// [`key`] is what makes it answer.
+pub fn cached() -> Option<Key> {
+    CACHED.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+/// Reads the Vault key for a shared Vault on a machine that has not read it yet, with no person at it, by the rule a start follows: the key
+/// is read where the keychain may be read in the background, and made only while the Vault holds no entry (`entries`) and no sealed data
+/// exists. An `Err` says in the person's terms why not.
+pub fn prime_for_sync(entries: i64) -> Result<(), String> {
+    if cached().is_some() {
+        return Ok(());
+    }
+    if !crate::backend::storage::may_run_boot_pass() {
+        return Err("on this computer the Vault key is read when the Vault is opened".to_string());
+    }
+    if stored_key()?.is_some() {
+        return Ok(());
+    }
+    if entries > 0 || sealed_data_exists() {
+        return Err("the Vault key is missing, and the Vault holds entries that a new key could not open".to_string());
+    }
+    key(true).map(|_| ())
+}
+
+/// The stored Vault key, if there is one: read from the secret store and cached, never created.
+/// `Ok(None)` when no key is stored yet. An unreadable key (the wrong build's, damaged) is an error.
+pub fn stored_key() -> Result<Option<Key>, String> {
+    let mut cached = CACHED.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(k) = cached.as_ref() {
+        return Ok(Some(k.clone()));
+    }
+    let key = match secret_store::get_optional(KEY_ID).map_err(|e| explain_key_error(&e))? {
+        Some(hex_key) => decode_key(&hex_key)?,
+        None => return Ok(None),
+    };
+    *cached = Some(key.clone());
+    drop(cached);
+    crate::identity::secret_store::seal_plain_file_entries(&key);
+    Ok(Some(key))
+}
+
+/// Puts `key` in the process cache after a restore installed it in the secret store, and seals any
+/// file-store entries still plain with it (as reading a key does).
+pub(crate) fn install_key(key: Key) {
+    let mut cached = CACHED.lock().unwrap_or_else(|p| p.into_inner());
+    *cached = Some(key.clone());
+    drop(cached);
+    crate::identity::secret_store::seal_plain_file_entries(&key);
+}
+
+/// The key as stored now, read from the secret store without using or setting the cache and never
+/// created; `Ok(None)` when none is stored. An unreadable key (consent, damage) is an error in the
+/// Vault's words, as [`stored_key`] gives it.
+pub(crate) fn stored_key_fresh() -> Result<Option<Key>, String> {
+    match secret_store::get_optional(KEY_ID).map_err(|e| explain_key_error(&e))? {
+        Some(hex_key) => decode_key(&hex_key).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// The stored key as read now for a restore: `(Some(key), true)` for a valid stored key, `(None, true)` when
+/// an item is stored but does not decode as a Vault key (a wrong or damaged item a restore may replace), and
+/// `(None, false)` when none is stored. A read error (consent, keychain) is still an error.
+pub(crate) fn stored_key_fresh_or_damaged() -> Result<(Option<Key>, bool), String> {
+    let raw = secret_store::get_optional(KEY_ID).map_err(|e| explain_key_error(&e))?;
+    Ok(decode_stored(raw.as_ref().map(|h| h.as_str())))
+}
+
+/// [`stored_key_fresh_or_damaged`]'s decode step: a value that is not a valid key is `(None, true)` (an
+/// item is stored, damaged), not a read error.
+fn decode_stored(raw: Option<&str>) -> (Option<Key>, bool) {
+    match raw {
+        Some(hex_key) => (decode_key(hex_key).ok(), true),
+        None => (None, false),
+    }
+}
+
+/// The stored key as hex text, as backup writes it; `None` when no key exists.
+pub(crate) fn stored_key_hex() -> Result<Option<Zeroizing<String>>, String> {
+    Ok(stored_key_fresh()?.map(|key| Zeroizing::new(hex::encode(&key[..]))))
+}
+
+/// A key from its hex text (a backup file's `key`), the same checks as a stored key.
+pub(crate) fn key_from_hex(hex_key: &str) -> Result<Key, String> {
+    decode_key(hex_key)
 }
 
 /// A keychain error reading the Vault key, in the Vault's words. On macOS an item
@@ -86,7 +208,7 @@ pub fn key(create: bool) -> Result<Key, String> {
 /// Vault: a new key would not open the entries the old one sealed.
 fn explain_key_error(err: &str) -> String {
     if secret_store::is_needs_consent(err) {
-        "the Vault key was saved by a different AgentMux build than this one (this one is likely a development or unsigned build), which macOS won't let this build read without asking: open the Vault from the build that created it, normally the installed, signed AgentMux. Nothing was changed, and the entries are safe."
+        "the Vault key was saved by a different AgentMux build than this one (this one is likely a development or unsigned build), which macOS won't let this build read without asking: restore it from the keychain of the build that created it, normally the installed, signed AgentMux. Nothing was changed, and the entries are safe."
             .to_string()
     } else {
         err.to_string()
@@ -124,6 +246,34 @@ pub fn seal(key: &Key, entry_id: &str, parts: &Parts) -> Result<Vec<u8>, String>
     out.extend_from_slice(&nonce);
     out.extend_from_slice(&buf);
     Ok(out)
+}
+
+/// Seals `plain` under the Vault key for `context` (what it belongs to: a sync collection's key and its epoch). The same cipher
+/// and layout as an entry's value, with associated data of its own, so a sealed value of one kind never opens as the other.
+pub fn seal_bytes(key: &Key, context: &str, plain: &[u8]) -> Result<Vec<u8>, String> {
+    let mut nonce = [0u8; NONCE_LEN];
+    SystemRandom::new().fill(&mut nonce).map_err(|_| "the system's random source failed".to_string())?;
+    let mut buf = Zeroizing::new(plain.to_vec());
+    aead_key(key)
+        .seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(format!("agentmux-vault-bytes-v1:{context}").into_bytes()), &mut *buf)
+        .map_err(|_| "sealing failed".to_string())?;
+    let mut out = Vec::with_capacity(1 + NONCE_LEN + buf.len());
+    out.push(FORMAT_V1);
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&buf);
+    Ok(out)
+}
+
+/// Opens what [`seal_bytes`] sealed for `context`; fails on any change to it, on another context and on another Vault key.
+pub fn open_bytes(key: &Key, context: &str, sealed: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    if sealed.len() < 1 + NONCE_LEN || sealed[0] != FORMAT_V1 {
+        return None;
+    }
+    let nonce = Nonce::try_assume_unique_for_key(&sealed[1..1 + NONCE_LEN]).ok()?;
+    let mut buf = Zeroizing::new(sealed[1 + NONCE_LEN..].to_vec());
+    let plain_len = aead_key(key).open_in_place(nonce, Aad::from(format!("agentmux-vault-bytes-v1:{context}").into_bytes()), &mut *buf).ok()?.len();
+    buf.truncate(plain_len);
+    Some(buf)
 }
 
 /// Opens what [`seal`] sealed for `entry_id`. Fails on any change to it,
@@ -178,6 +328,13 @@ mod tests {
     }
 
     #[test]
+    fn no_new_key_is_made_while_sealed_agent_data_exists() {
+        assert!(refuse_new_key(false).is_none());
+        let said = refuse_new_key(true).unwrap();
+        assert!(said.contains("sealed with it exists") && said.contains("a new key is not made"), "{said}");
+    }
+
+    #[test]
     fn sealing_twice_differs() {
         let key = test_key();
         let p = parts(&[("value", "x")]);
@@ -202,5 +359,13 @@ mod tests {
         assert!(decode_key("zz").is_err());
         assert!(decode_key(&"ab".repeat(16)).is_err(), "16 bytes is too short");
         assert!(decode_key(&"ab".repeat(32)).is_ok());
+        // A restore reads a damaged stored item as `(None, true)` (an item exists, replaceable), never as a
+        // read error, and no item as `(None, false)`.
+        let (key, existed) = decode_stored(Some("zz"));
+        assert!(key.is_none() && existed);
+        let (key, existed) = decode_stored(Some(&"ab".repeat(32)));
+        assert!(key.is_some() && existed);
+        let (key, existed) = decode_stored(None);
+        assert!(key.is_none() && !existed);
     }
 }

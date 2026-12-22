@@ -39,12 +39,12 @@ export interface PrewarmCandidate {
     stale?: () => boolean;
 }
 
-export interface MemorySample {
+interface MemorySample {
     heapBytes: number | null;
     nodes: number;
 }
 
-export interface PrewarmDeps {
+interface PrewarmDeps {
     enabled: () => boolean;
     /** Nobody is switching, resizing or typing, and the window is visible. */
     idle: () => boolean;

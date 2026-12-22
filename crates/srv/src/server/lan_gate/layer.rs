@@ -16,7 +16,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::json;
 
-use super::classify::{classify_from, old_host, Classified};
+use super::classify::{classify_from, known_old_host, note_excused, old_host, Classified};
 use crate::backend::lan::gate::{verdict, PeerState, Surface, Verdict, NOT_PAIRED};
 use crate::backend::reactive::types::LanOrigin;
 use crate::server::{AppState, ReactiveAuthVia};
@@ -25,8 +25,13 @@ use crate::server::{AppState, ReactiveAuthVia};
 #[derive(Clone, Debug)]
 pub(crate) struct OriginExt(pub LanOrigin);
 
+/// The key of the install a request's envelope proved, for an install the signed-in account lists live (one of my own machines that
+/// this one has no stored pairing with). Set only then, by the gate.
+#[derive(Clone, Debug)]
+pub(crate) struct AccountInstallKey(pub [u8; 32]);
+
 /// Which view of the fleet feed a caller gets: the whole one for my own fleet, the minimal one (names, where each runs and each one's
-/// state) for everyone else until the feed is gated for good.
+/// state) for a paired device and, in the grace, for a caller that would otherwise be refused (`super::fleet`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FleetView {
     pub minimal: bool,
@@ -44,6 +49,23 @@ pub(crate) fn check_head(bound: Option<&BodyBind>, head: &[u8]) -> Option<Respon
     (hex::encode(Sha256::digest(head)) != bound.0).then(|| forbidden("", crate::backend::lan::envelope::Refusal::BodyMismatch.reason()))
 }
 
+#[cfg(test)]
+mod head_tests {
+    use super::*;
+
+    /// A streamed jekt's first part (its length and the request, words included) is what the envelope signed, or the handler refuses
+    /// it before it takes the origin: so `LanOrigin::Install` on that route covers the words as it does on the buffered one.
+    #[test]
+    fn a_streamed_jekts_first_part_must_be_the_one_the_envelope_signed() {
+        use sha2::{Digest, Sha256};
+        let head = b"\0\0\0\x0f{\"message\":\"a\"}";
+        let bound = BodyBind(hex::encode(Sha256::digest(head)));
+        assert!(check_head(Some(&bound), head).is_none(), "the part the envelope signed");
+        assert!(check_head(Some(&bound), b"\0\0\0\x0f{\"message\":\"b\"}").is_some(), "other words in the part");
+        assert!(check_head(None, head).is_none(), "no envelope bound it: it has no install origin either");
+    }
+}
+
 /// The largest body this layer reads to check an envelope against. A jekt and a remote operation are text.
 const MAX_BODY: usize = 8 * 1024 * 1024;
 
@@ -59,6 +81,8 @@ struct Route {
 fn route_of(method: &Method, path: &str) -> Option<Route> {
     match (method.as_str(), path) {
         ("POST", "/agentmux/reactive/inject") => Some(Route { surface: None, buffered: true, fleet: false }),
+        // A sealed Chat message: the gate checks the surface here, and the handler opens it and decides who speaks.
+        ("POST", "/agentmux/chat/lan") => Some(Route { surface: Some(Surface::Chat), buffered: true, fleet: false }),
         ("POST", "/agentmux/remote/op") => Some(Route { surface: Some(Surface::RemoteOp), buffered: true, fleet: false }),
         // Streamed, never buffered: only the hash the sender signed is checked, and the jekt in it is gated like any other.
         ("POST", "/agentmux/reactive/inject-files") => Some(Route { surface: Some(Surface::Files), buffered: false, fleet: false }),
@@ -68,6 +92,24 @@ fn route_of(method: &Method, path: &str) -> Option<Route> {
         ("GET", "/agentmux/fleet" | "/agentmux/fleet/events") => Some(Route { surface: None, buffered: false, fleet: true }),
         _ => None,
     }
+}
+
+/// What a request with no envelope is told: its AgentMux is older than the gate. The sentence a person on the sending machine reads.
+fn no_envelope_why() -> String {
+    let v = env!("CARGO_PKG_VERSION");
+    format!("its AgentMux sends no install envelope (it is older than {v}): update it to AgentMux {v} or newer, or pair it")
+}
+
+/// The answer to a refused remote operation. A sender older than the gate reads a body only on a 2xx and shows any other status as
+/// "that machine answered 403", so the refusal is a 200 carrying a refused result (`status`, `refused_reason`, `result.message`) in the
+/// shape every remote operation answers in, and the sentence says why. The keys of [`forbidden`] stay for anything that reads those.
+fn refused_op(install_id: &str, reason: &str) -> Response {
+    super::refusals::note(install_id, reason);
+    Json(json!({
+        "status": "refused", "refused_reason": "not_paired", "result": { "message": reason }, "audit_id": "",
+        "success": false, "error": reason, "reason": "not_paired"
+    }))
+    .into_response()
 }
 
 pub(crate) fn forbidden(install_id: &str, reason: &str) -> Response {
@@ -80,6 +122,7 @@ fn unproven(origin: &LanOrigin) -> Classified {
     match origin {
         LanOrigin::OldHost => Classified { state: PeerState::Legacy, why: String::new(), pairing: None },
         LanOrigin::Refused(why) => Classified { state: PeerState::Unpaired, why: (*why).to_string(), pairing: None },
+        LanOrigin::NoEnvelope => Classified { state: PeerState::Unpaired, why: no_envelope_why(), pairing: None },
         _ => Classified { state: PeerState::Unpaired, why: String::new(), pairing: None },
     }
 }
@@ -104,6 +147,16 @@ pub(crate) async fn gate(State(state): State<AppState>, req: Request<Body>, next
     // No envelope is covered only for a host from before envelopes, told apart by what its own address announces.
     let origin = match origin {
         LanOrigin::NoEnvelope if old_host(&state, peer_ip) => LanOrigin::OldHost,
+        // An own host that has not upgraded sends none and announces an install id: kept working for the grace, on the routes that were open
+        // before the gate (remote operations, files, names and the fleet feed), and only if this machine trusted that install before its own
+        // upgrade (section 10). Everything else with no envelope is unproven.
+        LanOrigin::NoEnvelope if route.surface.is_some() || route.fleet => match known_old_host(&state, peer_ip).await {
+            Some((install, version)) => {
+                let _ = note_excused(&install, &version, agentmux_common::time::now_secs());
+                LanOrigin::OldHost
+            }
+            None => LanOrigin::NoEnvelope,
+        },
         other => other,
     };
     // The one question about the install the envelope proves; every later check of this request reads the answer kept.
@@ -116,7 +169,7 @@ pub(crate) async fn gate(State(state): State<AppState>, req: Request<Body>, next
     if let Some(surface) = route.surface {
         if let Verdict::Refuse(reason) = verdict(classified.state, surface) {
             let reason = if classified.state == PeerState::Unpaired && !classified.why.is_empty() { format!("{NOT_PAIRED}: {}", classified.why) } else { reason.to_string() };
-            return forbidden(&id, &reason);
+            return if surface == Surface::RemoteOp { refused_op(&id, &reason) } else { forbidden(&id, &reason) };
         }
         // Another person's machine is listed, and answered only with what is shared with it. Nothing filters the answer of
         // these routes yet, so until sharing does, it is answered with nothing.
@@ -133,12 +186,25 @@ pub(crate) async fn gate(State(state): State<AppState>, req: Request<Body>, next
         }
     }
     if route.fleet {
-        parts.extensions.insert(FleetView { minimal: !classified.state.is_own_fleet() });
+        match super::fleet::view_for(&state, &origin, &classified, peer_ip, &parts.headers) {
+            Ok(view) => {
+                parts.extensions.insert(view);
+                parts.extensions.insert(super::fleet::Recheck::of(&origin, peer_ip, &parts.headers));
+            }
+            Err(refused) => return refused,
+        }
     }
     // A body that is not read here is bound by the hash the envelope signed; the handler that reads its first part checks it.
     if !route.buffered && proven.is_some() {
         if let Some(hash) = parts.headers.get(crate::backend::lan::envelope::BODY_HEADER).and_then(|v| v.to_str().ok()) {
             parts.extensions.insert(BodyBind(hash.to_string()));
+        }
+    }
+    if let (Some(c), LanOrigin::Install(id)) = (&proven, &origin) {
+        if c.state == PeerState::Account {
+            if let Some(key) = super::origin::account_install_key(&state, &parts.headers, id, agentmux_common::time::now_secs()) {
+                parts.extensions.insert(AccountInstallKey(key));
+            }
         }
     }
     parts.extensions.insert(OriginExt(origin));

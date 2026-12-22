@@ -230,6 +230,19 @@ pub fn current_api_retry(block_id: &str) -> ApiRetryEvent {
         .current(block_id, agentmux_common::time::now_ms())
 }
 
+/// A turn srv itself sends again after a wait (an ACP harness whose provider said it is busy), shown as the CLI's own
+/// retries are, with the time left. Process generation 0: the ACP controller has none, and no Claude process shares the pane.
+pub fn show_srv_retry(broker: Option<&Broker>, block_id: &str, attempt: u32, max_retries: u32, wait_ms: u64) {
+    let due = agentmux_common::time::now_ms().saturating_add(i64::try_from(wait_ms).unwrap_or(i64::MAX));
+    let retry = PendingRetry { attempt, max_retries, due_srv_ms: due, error_status: Some(429), error: Some("rate_limit".to_string()) };
+    publish(broker, block_id, 0, 0, ApiRetryUpdate::Set(retry));
+}
+
+/// The wait [`show_srv_retry`] showed is over: the turn is sent again, or given up.
+pub fn clear_srv_retry(broker: Option<&Broker>, block_id: &str) {
+    publish(broker, block_id, 0, 0, ApiRetryUpdate::Clear);
+}
+
 /// One stdout reader's part in its pane's retry state. Dropping it clears a
 /// retry it set, so a reader that ends any way, including aborted mid-read
 /// (`process_waiter.rs` `settle_reader_tasks`), never leaves one behind.

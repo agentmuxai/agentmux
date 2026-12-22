@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { placeText } from "@/app/deeplinks/place-markup";
+import { plainSettingText } from "./settings-markup";
 import { createEffect, createSignal, on } from "solid-js";
 
 import { t } from "@/app/i18n/i18n";
@@ -50,7 +51,7 @@ export interface SettingsIndexEntry {
 
 /** What a registry names about a row: the dictionary keys of its label, its description and the heading it sits
  *  under, and the rest as `SettingsIndexEntry` has it. */
-export interface SettingEntrySpec {
+interface SettingEntrySpec {
     id: string;
     section: SettingsSection;
     labelKey: string;
@@ -79,7 +80,7 @@ export function settingEntry(spec: SettingEntrySpec): SettingsIndexEntry {
         },
         get description() {
             // A place in it is its words here, for the search; the row draws it as a link (SettingRow).
-            return descriptionKey ? placeText(descriptionKey) : undefined;
+            return descriptionKey ? plainSettingText(placeText(descriptionKey)) : undefined;
         },
         get group() {
             return groupKey ? t(groupKey) : undefined;
@@ -138,6 +139,18 @@ export const SETTINGS_SECTION_LABELS: Record<SettingsSection, string> = {
         return t("settings.sections.advanced");
     },
 };
+
+/** Where a setting sits in the pane, outermost first, ending in its own name:
+ *  ["Sounds", "Tool-call tones", "Volume"]. Two settings with the same name are told apart by this.
+ *  Here (not only in settings-index) so the command palette can label its settings
+ *  entries without importing every section's component graph. */
+export function settingsPath(e: Pick<SettingsIndexEntry, "section" | "group" | "label">): string[] {
+    const section = SETTINGS_SECTION_LABELS[e.section];
+    const path = [section];
+    if (e.group && e.group !== section && e.group !== e.label) path.push(e.group);
+    path.push(e.label);
+    return path;
+}
 
 /** Settings' sections, in rail order, as its manifest declares them (pane-sections.ts). */
 export const SETTINGS_SECTIONS: PaneSections<SettingsSection> = {

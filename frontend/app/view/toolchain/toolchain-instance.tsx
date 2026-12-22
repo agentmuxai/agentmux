@@ -6,10 +6,11 @@
 import type { PaneTabHostContext, PaneTabInstance } from "@/app/store/pane-tab-registry";
 import { paneZoom } from "@/app/store/pane-zoom-local";
 import { ToolchainView } from "./toolchain-view";
+import { t } from "@/app/i18n/i18n";
 
 export function create(ctx: PaneTabHostContext): PaneTabInstance {
     return {
         component: () => <ToolchainView zoom={() => paneZoom(ctx.blockId, ctx.meta())} />,
-        liveTitle: () => ({ text: "Toolchain" }),
+        liveTitle: () => ({ text: t("toolchain.title") }),
     };
 }

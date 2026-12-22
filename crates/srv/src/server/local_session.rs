@@ -32,7 +32,7 @@ use super::local_session_file::{self as file, KeyBinding, Record};
 pub(crate) const CODE_LIFE: Duration = Duration::from_secs(60);
 /// A pending session waits this long, from the moment its code was entered, for the person's answer.
 pub(crate) const PENDING_LIFE: Duration = Duration::from_secs(60);
-/// A session ends after this long without a request.
+/// A session ends after this long without a request or a keepalive from its own open signed-in socket.
 pub(crate) const SESSION_IDLE_LIFE: Duration = Duration::from_secs(12 * 60 * 60);
 /// A session ends this long after it was confirmed, however much it is used: a browser that is
 /// always open signs in again (with `agentmux-srv open`) once a week.
@@ -160,6 +160,26 @@ struct Session {
     /// and `born`; a use clears the first.
     idle_carry: Duration,
     born_carry: Duration,
+}
+
+/// One live session as `sessions` lists it and `agentmux sessions --end` names it: a label that reaches nothing, and when it
+/// ends. It holds no cookie or token, and nothing either could be made from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LiveSession {
+    /// Eight hex characters of the SHA-256 of the session's cookie: the same every time it is listed, and no use on its own.
+    pub label: String,
+    /// When the person confirmed it, and when it was last used (unix seconds).
+    pub confirmed_unix_s: u64,
+    pub last_used_unix_s: u64,
+    /// When it ends: the idle limit or the maximum age, whichever comes first (unix seconds).
+    pub ends_unix_s: u64,
+}
+
+/// A session's label: the first four bytes of its cookie's digest, as hex. The digest is already the key the store looks a
+/// session up by; these eight characters name it to a person and to `--end`, and cannot be turned back into the cookie or
+/// the token.
+fn label_of(cookie: &Digest32) -> String {
+    hex::encode(&cookie[..4])
 }
 
 impl Session {
@@ -463,8 +483,18 @@ impl SessionStore {
         was_live
     }
 
-    /// Is this session still live? A socket that asks is in use, so it slides the idle limit.
+    /// Is this session still live? This is only a check: it does not count as a use, so a socket's
+    /// re-check cannot keep its own session alive.
     pub(crate) fn is_live(&self, id: SessionId, now: Instant) -> bool {
+        let mut inner = self.lock();
+        prune(&mut inner, now);
+        inner.sessions.contains_key(&id.0)
+    }
+
+    /// The session's own authenticated socket says it is in use (upgrade connect, ping/keepalive): refresh its last
+    /// use. It never changes when the session was confirmed (`SESSION_MAX_LIFE` stays absolute), never revives a
+    /// session that ended, expired or was revoked, and writes the session file at most every `SAVE_EVERY`.
+    pub(crate) fn keep_alive(&self, id: SessionId, now: Instant) -> bool {
         let mut inner = self.lock();
         prune(&mut inner, now);
         let live = inner.sessions.get_mut(&id.0).map(|s| s.touch(now)).is_some();
@@ -474,8 +504,16 @@ impl SessionStore {
         live
     }
 
+    /// How long the session has been idle (the age of its last use); None when it is not in the store. For tests that
+    /// check which session a frame renewed.
+    #[cfg(test)]
+    pub(crate) fn idle_of(&self, id: SessionId, now: Instant) -> Option<Duration> {
+        self.lock().sessions.get(&id.0).map(|s| s.idle(now))
+    }
+
     /// Completes when the session has ended: at a logout, and at the first re-check after it
-    /// expired. A WebSocket is authenticated once, when it is upgraded, so it waits on this.
+    /// expired. A WebSocket is authenticated once, when it is upgraded, so it waits on this. The
+    /// re-check only asks (see [`SessionStore::is_live`]); the connection's own keepalive touches it.
     pub(crate) async fn ended(&self, id: SessionId) {
         let mut logouts = self.revoked.subscribe();
         while self.is_live(id, Instant::now()) {
@@ -490,6 +528,57 @@ impl SessionStore {
         let mut inner = self.lock();
         prune(&mut inner, now);
         inner.sessions.len()
+    }
+
+    /// The live sessions, the one used most recently first.
+    pub(crate) fn live_sessions(&self, now: Instant) -> Vec<LiveSession> {
+        let mut inner = self.lock();
+        prune(&mut inner, now);
+        let wall = agentmux_common::time::now_secs_u64();
+        let mut live: Vec<LiveSession> = inner
+            .sessions
+            .iter()
+            .map(|(cookie, session)| {
+                let confirmed = wall.saturating_sub(session.age(now).as_secs());
+                let last_used = wall.saturating_sub(session.idle(now).as_secs());
+                LiveSession {
+                    label: label_of(cookie),
+                    confirmed_unix_s: confirmed,
+                    last_used_unix_s: last_used,
+                    ends_unix_s: last_used
+                        .saturating_add(SESSION_IDLE_LIFE.as_secs())
+                        .min(confirmed.saturating_add(SESSION_MAX_LIFE.as_secs())),
+                }
+            })
+            .collect();
+        live.sort_by(|a, b| b.last_used_unix_s.cmp(&a.last_used_unix_s).then_with(|| a.label.cmp(&b.label)));
+        live
+    }
+
+    /// End the live session `label` names (as [`SessionStore::live_sessions`] gives it, in either case). False when no live
+    /// session has that label. A socket that was upgraded with it hears that it ended.
+    pub(crate) fn revoke_labelled(&self, label: &str, now: Instant) -> bool {
+        let wanted = label.trim().to_ascii_lowercase();
+        if wanted.is_empty() {
+            return false;
+        }
+        // The lock is taken and let go before `revoke`, which takes it itself: it is not re-entrant.
+        let cookie = {
+            let mut inner = self.lock();
+            prune(&mut inner, now);
+            let mut found = None;
+            for (cookie, _) in inner.sessions.iter() {
+                if label_of(cookie) == wanted {
+                    found = Some(*cookie);
+                    break;
+                }
+            }
+            match found {
+                Some(cookie) => cookie,
+                None => return false,
+            }
+        };
+        self.revoke(SessionId(cookie), now)
     }
 
     /// Count a refused sign-in; how many in the last minute (at most [`MAX_FAILURES`]), this one

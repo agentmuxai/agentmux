@@ -58,7 +58,7 @@
  *      `docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md` #3.
  *      Tier numbering is left as 1/3 rather than renumbering, so existing
  *      references to "tier 3" in specs, tests, and review threads stay valid.
- *   3. `openLoginTerminal` — last resort, a real per-account dir minted up
+ *   3. `openTerminal` — last resort, a real per-account dir minted up
  *      front for EVERY oauth-class provider. **One completion strategy for
  *      all of them** (unified 2026-08-31): the config-dir env var is left
  *      pointed AT the isolated dir so the login writes there directly, then
@@ -71,7 +71,7 @@
  *
  * Before this existed, tier 1 failing meant `/login` and "Login Again" both
  * dead-ended on an error message telling the user to go click a *different*
- * button ("Login via terminal") themselves. Tiers 2 and 3 are exactly what
+ * button ("Sign in with terminal") themselves. Tiers 2 and 3 are exactly what
  * that other button already did — this just tries it automatically instead
  * of requiring the user to know which button fixes a URL-less CLI.
  */
@@ -86,6 +86,7 @@ import { codeDeliveredAt, loginBackend } from "./login-backend";
 import { whyFromStoreProblem, type NotStoredWhy } from "@/app/agent-model/login-store-notice";
 import { ensureAccountDir, persistSeededAccount } from "./register-seeded-account";
 import { companionCliEnv } from "../providers/companion-env";
+import { accountLoginArgs, mintsAccountDir, withAccountEnv } from "./agy-account";
 
 export interface RunProviderLoginParams extends ForceLoginParams {
     provider: ForceLoginParams["provider"] & {
@@ -117,6 +118,9 @@ export interface RunProviderLoginParams extends ForceLoginParams {
      *  and orphans a brand-new account instead of refreshing the one
      *  already in use. */
     existingAccountId?: string;
+    /** A login that adds an account (the Accounts view's Connect). agy makes a folder of its own only for this or a reconnect:
+     *  an agy agent's own sign-in panel stays the machine's agy login (`agy-account.ts`). */
+    addAccount?: boolean;
     /** Fired as soon as tier 3 registers a real IdentityAccount row —
      *  before `linkTarget`'s own linking (if any). Callers that need to know
      *  the resulting account id/dir for their own purposes (e.g. rebuilding
@@ -142,6 +146,10 @@ export interface RunProviderLoginParams extends ForceLoginParams {
      *  point trying headless first). Default false — existing callers are
      *  unaffected. */
     skipTier1?: boolean;
+    /** Permit the browser-login attempt to fall back to an interactive terminal.
+     *  This is false for the normal Login action; only an explicit terminal
+     *  action should open a terminal. */
+    allowTerminalFallback?: boolean;
     /** When set and tier 1 captures a URL, do NOT return "opened" — stay in
      *  the call as the in-app login session
      *  (SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.1): keep the login
@@ -176,10 +184,63 @@ export type ProviderLoginOutcome =
     | "inapp-ended" // tier 1 + awaitTier1Completion: the login child exited without a credential (a code it did not accept, or it was closed), well before the window ran out
     | "inapp-no-keychain" // tier 1 + awaitTier1Completion: macOS has no login keychain to keep the sign-in in; found before the person did the flow
     | "inapp-unfinished" // tier 1 + awaitTier1Completion: the code was sent to the login and it still did not finish (stuck after the code, not slow to authorize)
+    | "browser-unavailable" // normal browser login could not capture a URL; no terminal was opened
     | "terminal-success" // tier 3: terminal login completed and was detected
     | "terminal-cli-signed-in" // tier 3, cli-managed provider: the CLI's own check passed; there is no account to save
+    | "terminal-wizard-ended" // tier 3, cli-managed provider with no status command (Hermes' wizard): its terminal closed; nothing says it took
     | "terminal-timeout" // tier 3: terminal opened, but no login within 5 min (or cancelled)
+    | "terminal-closed" // tier 3: the person closed the terminal before a login was detected
     | "terminal-unavailable"; // tier 3 itself couldn't open (e.g. unsupported platform)
+
+async function prepareLoginAuthEnv(p: RunProviderLoginParams) {
+    const minted = mintsAccountDir(p.provider.id, p)
+        ? await ensureAccountDir(p.provider.id, p.log, p.existingAccountId)
+        : null;
+    const authEnvForTiers = minted
+        ? withAccountEnv(p.provider.id, { ...p.authEnv, [p.provider.authConfigDirEnvVar]: minted.dir }, p.provider.authConfigDirEnvVar)
+        : p.authEnv;
+    return { minted, authEnvForTiers };
+}
+
+type MintedLoginAccount = NonNullable<Awaited<ReturnType<typeof prepareLoginAuthEnv>>["minted"]>;
+
+async function completeInAppLogin(
+    p: RunProviderLoginParams,
+    minted: MintedLoginAccount,
+    authEnvForTiers: Record<string, string>,
+): Promise<ProviderLoginOutcome> {
+    p.onTierChange?.({
+        tier: "inapp-waiting",
+        deadlineMs: Date.now() + INAPP_COMPLETION_TIMEOUT_MS,
+    });
+    const isCancelled = p.isCancelled ?? (() => false);
+    const { completed, superseded, ended, notStored } = await pollForInAppLoginCompletion(
+        p.cliPath,
+        p.provider.authCheckCommand,
+        authEnvForTiers,
+        isCancelled,
+    );
+    if (!superseded) {
+        await loginBackend().cancel().catch(() => {});
+    }
+    if (!completed) return inAppFailure(ended, notStored);
+    let persisted = await persistSeededAccount(p.provider.id, minted.accountId, minted.dir, p.log);
+    if (!persisted) {
+        p.log("auth", "account registration failed — retrying once…", "warn");
+        persisted = await persistSeededAccount(p.provider.id, minted.accountId, minted.dir, p.log);
+    }
+    if (persisted) {
+        p.onAccountRegistered?.(minted.accountId, minted.dir);
+        await finalizeAccount(p, minted.accountId, minted.dir);
+    } else {
+        p.log(
+            "auth",
+            "your login succeeded, but AgentMux couldn't save the account record — it may still show as not logged in; try again in a moment",
+            "error",
+        );
+    }
+    return "inapp-success";
+}
 
 async function finalizeAccount(
     p: RunProviderLoginParams,
@@ -261,18 +322,24 @@ async function pollForCliAuthReady(
     authCheckArgs: string[],
     authEnv: Record<string, string>,
     isCancelled: () => boolean,
-    opts: { pollMs?: number; timeoutMs?: number } = {},
-): Promise<boolean> {
+    opts: { pollMs?: number; timeoutMs?: number; terminalClosed?: () => Promise<boolean> } = {},
+): Promise<CliAuthWait> {
     const pollMs = opts.pollMs ?? 5_000;
     const timeoutMs = opts.timeoutMs ?? 5 * 60 * 1_000;
     const deadline = performance.now() + timeoutMs;
     let first = true;
+    let closed = false;
     while (performance.now() < deadline) {
-        if (isCancelled()) return false;
-        // Check-then-sleep (not sleep-then-check) — see the doc comment.
-        if (!first) {
-            await sleep(pollMs);
-            if (isCancelled()) return false;
+        if (isCancelled()) return "timeout";
+        // Check-then-sleep (not sleep-then-check) — see the doc comment. The sleep is in one-second steps so a
+        // terminal the person closes ends the wait within a second, not at the next check.
+        if (!first && !closed) {
+            const until = performance.now() + pollMs;
+            while (!closed && performance.now() < until) {
+                await sleep(Math.min(1_000, until - performance.now()));
+                if (isCancelled()) return "timeout";
+                closed = (await opts.terminalClosed?.()) ?? false;
+            }
         }
         first = false;
         try {
@@ -281,12 +348,58 @@ async function pollForCliAuthReady(
                 { cli_path: cliPath, auth_check_args: authCheckArgs, auth_env: authEnv },
                 { timeout: 10000 },
             );
-            if (result.authenticated) return true;
+            if (result.authenticated) return "ready";
         } catch {
             // keep polling on transient RPC errors
         }
+        // One check after the window closed: a sign-in finished in its last second still counts.
+        if (closed) return "closed";
     }
-    return false;
+    return "timeout";
+}
+
+/** How a wait on a CLI's sign-in ended: it signed in, the terminal it ran in was closed first, or time ran out. */
+type CliAuthWait = "ready" | "closed" | "timeout";
+
+/** Waits for the CLI to report a sign-in, or for the person to close the terminal it is running in. */
+function waitForTerminalSignIn(p: RunProviderLoginParams, env: Record<string, string>, isCancelled: () => boolean, terminal?: number): Promise<CliAuthWait> {
+    // Only a CLI that keeps its own login: an OAuth provider with no check command (Grok, Muse) is asked through its credential file.
+    if (p.provider.authCheckCommand.length === 0 && p.provider.authType === "cli-managed") return waitForWizardEnd(isCancelled, terminal);
+    return pollForCliAuthReady(p.cliPath, p.provider.authCheckCommand, env, isCancelled, { terminalClosed: () => signInTerminalClosed(terminal) });
+}
+
+/** A sign-in with no status command (Hermes: `hermes setup`, a wizard in a terminal) is over when its terminal is closed: the
+ *  wizard's own end is the only signal there is, and the message the login then sends again shows whether it took. Without the
+ *  terminal's number (an older host) nothing can be watched. */
+async function waitForWizardEnd(isCancelled: () => boolean, terminal?: number): Promise<CliAuthWait> {
+    const deadline = performance.now() + 5 * 60 * 1_000;
+    while (terminal !== undefined && performance.now() < deadline && !isCancelled()) {
+        if (await signInTerminalClosed(terminal)) return "ready";
+        await sleep(1_000);
+    }
+    return "timeout";
+}
+
+/** How a terminal sign-in ended: `signedIn` when the CLI said so, else closed or out of time. */
+function terminalOutcome(wait: CliAuthWait, signedIn: ProviderLoginOutcome = "terminal-success"): ProviderLoginOutcome {
+    if (wait === "ready") return signedIn;
+    return wait === "closed" ? "terminal-closed" : "terminal-timeout";
+}
+
+/** What a closed-and-ready terminal sign-in of a CLI that keeps its own login means: its own check passed, or (no status
+ *  command, Hermes' wizard) only that the wizard ended. */
+function cliSignedInOutcome(provider: { authCheckCommand: string[] }): ProviderLoginOutcome {
+    return provider.authCheckCommand.length > 0 ? "terminal-cli-signed-in" : "terminal-wizard-ended";
+}
+
+/** Whether the host says the sign-in terminal (the number `openTerminal` answered) was closed. Unknown (an older host,
+ *  srv's own login) is not closed. */
+async function signInTerminalClosed(terminal?: number): Promise<boolean> {
+    try {
+        return (await loginBackend().status(terminal)).terminal_open === false;
+    } catch {
+        return false;
+    }
 }
 
 /** Ceiling on the awaited in-app login session (`awaitTier1Completion`).
@@ -301,9 +414,12 @@ async function pollForCliAuthReady(
  *  contract. */
 const INAPP_COMPLETION_TIMEOUT_MS = 5 * 60 * 1_000;
 
+/** How long the wait goes on after the login's process is gone, for a credential written after it. */
+const EXIT_GRACE_MS = 20 * 1_000;
+
 /** How long a login that was handed its code is given to finish before it counts as stuck after the code. The
- *  CLI exchanges a code in a few seconds; this leaves room for a slow network and a person answering a dialog. */
-const CODE_SETTLE_MS = 60 * 1_000;
+ *  CLI exchanges a code in a second or two; this leaves room for a slow network. */
+const CODE_SETTLE_MS = 20 * 1_000;
 
 /** Completion detector for the awaited in-app login session
  *  (SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.1): the login is done
@@ -332,7 +448,7 @@ const CODE_SETTLE_MS = 60 * 1_000;
  *  it fully needs Keychain change-detection, tracked as a follow-up.
  *  Child exit is observed via `getCliLoginStatus` (the generation-guarded
  *  host-side active flag + credential-mtime baseline); when the child is
- *  gone but completion isn't confirmed yet, a couple of grace re-checks
+ *  gone but completion isn't confirmed yet, re-checks for EXIT_GRACE_MS
  *  cover the exit-vs-credential-write race before failing fast instead of
  *  burning the full window on a login that already died.
  *
@@ -358,7 +474,7 @@ async function pollForInAppLoginCompletion(
     const pollMs = opts.pollMs ?? 2_000;
     const timeoutMs = opts.timeoutMs ?? INAPP_COMPLETION_TIMEOUT_MS;
     const deadline = performance.now() + timeoutMs;
-    let exitGraceChecksLeft = 2;
+    let goneAt: number | undefined;
 
     if (isCancelled()) return { completed: false, superseded: false };
     let myGeneration: number | undefined;
@@ -429,8 +545,10 @@ async function pollForInAppLoginCompletion(
         }
         if (!childActive) {
             if (authed && (credentialChanged || !initialAuthed)) return { completed: true, superseded: false };
-            // The child is gone and no credential landed: it ended, it did not time out.
-            if (exitGraceChecksLeft-- <= 0) return { completed: false, superseded: false, ended: true };
+            // The child is gone and no credential has landed yet: a CLI can write its file after the process
+            // that ran its login has gone (Muse's did, 10 s later), so the wait goes on for EXIT_GRACE_MS before it ended.
+            goneAt ??= performance.now();
+            if (performance.now() - goneAt >= EXIT_GRACE_MS) return { completed: false, superseded: false, ended: true };
         }
     }
     return { completed: false, superseded: false };
@@ -458,6 +576,12 @@ async function notStoredOutcome(
 function inAppFailure(ended?: boolean, notStored?: NotStoredWhy): ProviderLoginOutcome {
     if (notStored) return notStored === "no-keychain" ? "inapp-no-keychain" : "inapp-unfinished";
     return ended ? "inapp-ended" : "inapp-timeout";
+}
+
+/** A container agent's sign-in that gave no link has no terminal of this computer to fall back to: the host's CLI is not the agent's. */
+async function endContainerSignIn(): Promise<ProviderLoginOutcome> {
+    await loginBackend().cancel().catch(() => {});
+    return "inapp-ended";
 }
 
 export async function runProviderLogin(p: RunProviderLoginParams): Promise<ProviderLoginOutcome> {
@@ -492,16 +616,20 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
     // a caller that does its own completion polling for the "opened" case
     // (login-and-confirm.ts) is responsible for calling the exported
     // `persistAndLinkAccount` once ITS OWN poll confirms success.
-    const minted = await ensureAccountDir(p.provider.id, p.log, p.existingAccountId);
-    const authEnvForTiers = minted
-        ? { ...p.authEnv, [p.provider.authConfigDirEnvVar]: minted.dir }
-        : p.authEnv;
+    const { minted, authEnvForTiers } = await prepareLoginAuthEnv(p);
 
     if (!p.skipTier1) {
         const tier1 = await forceProviderLogin({ ...p, authEnv: authEnvForTiers });
         // Another surface's login holds the slot now: leave it alone (no
         // cancel, no fallback), as the awaited path does when superseded.
         if (tier1 === "superseded") return "inapp-timeout";
+        if (tier1 !== "opened") {
+            if (p.containerBlockId) return endContainerSignIn();
+            if (!p.allowTerminalFallback) {
+                await loginBackend().cancel().catch(() => {});
+                return "browser-unavailable";
+            }
+        }
         if (tier1 === "opened") {
             if (!(p.awaitTier1Completion && minted)) {
                 // Default contract: return immediately; the caller shows the
@@ -513,61 +641,13 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
                 if (minted) p.onAccountRegistered?.(minted.accountId, minted.dir);
                 return "opened";
             }
-            // Awaited in-app session (SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md
-            // §3.1): the URL is captured and surfaced (forceProviderLogin
-            // already called setAuthUrl + opened a browser); the login child
-            // is alive host-side, either auto-detecting the browser authorize
-            // itself (the happy path for Claude 2.1.198+) or waiting for a
-            // pasted code delivered via setProviderAuth. Stay here until the
-            // child exits and the credential lands in the minted dir.
-            p.onTierChange?.({
-                tier: "inapp-waiting",
-                deadlineMs: Date.now() + INAPP_COMPLETION_TIMEOUT_MS,
-            });
-            const isCancelled = p.isCancelled ?? (() => false);
-            const { completed, superseded, ended, notStored } = await pollForInAppLoginCompletion(
-                p.cliPath,
-                p.provider.authCheckCommand,
-                authEnvForTiers,
-                isCancelled,
-            );
-            // Reap the login child on every exit path THIS ATTEMPT OWNS —
-            // idempotent and host-side (a no-op when the child already
-            // self-exited, the normal success case). On timeout/cancel this
-            // is what actually kills the abandoned child instead of leaving
-            // it to the host's 6-minute backstop. Skipped when superseded:
-            // the host's single global login slot now holds a DIFFERENT
-            // (newer) attempt from another surface — calling this would
-            // kill that unrelated login instead of reaping our own, which
-            // is already gone (codex P2 on PR #2410).
-            if (!superseded) {
-                await loginBackend().cancel().catch(() => {});
-            }
-            if (!completed) return inAppFailure(ended, notStored);
-            // Same persist + one-retry + loud-error contract as tiers 2/3
-            // below (reagent P2 / REPORT_LOGIN_PERSIST_FAILURE_AND_STUCK_
-            // WORKING_2026_07_27.md): the credential is genuinely on disk, so
-            // a persist failure is bookkeeping, not auth — return
-            // "inapp-success" regardless and let callers gate their success
-            // messaging on whether onAccountRegistered fired, exactly like
-            // the terminal-success contract.
-            let persisted = await persistSeededAccount(p.provider.id, minted.accountId, minted.dir, p.log);
-            if (!persisted) {
-                p.log("auth", "account registration failed — retrying once…", "warn");
-                persisted = await persistSeededAccount(p.provider.id, minted.accountId, minted.dir, p.log);
-            }
-            if (persisted) {
-                p.onAccountRegistered?.(minted.accountId, minted.dir);
-                await finalizeAccount(p, minted.accountId, minted.dir);
-            } else {
-                p.log(
-                    "auth",
-                    "your login succeeded, but AgentMux couldn't save the account record — it may still show as not logged in; try again in a moment",
-                    "error",
-                );
-            }
-            return "inapp-success";
+            return completeInAppLogin(p, minted, authEnvForTiers);
         }
+    }
+
+    if (!p.allowTerminalFallback) {
+        await loginBackend().cancel().catch(() => {});
+        return "browser-unavailable";
     }
 
     // Tier 1's login CLI child (piped/PTY, spawned by forceProviderLogin's
@@ -595,7 +675,7 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
     // Tier 1 (in-app) → tier 3 (terminal) is now the whole ladder, and tier 3
     // treats Claude exactly like every other oauth provider.
 
-    p.log("auth", "opening a terminal window for a fresh login…");
+    p.log("auth", "opening the Sign in pane for a fresh login…");
 
     const terminalEnv: Record<string, string> = { ...companionCliEnv(p.provider.id, p.cliPath), ...p.authEnv };
     if (minted) {
@@ -612,18 +692,18 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
         // "only Claude has a seed-from-global capability to fall back on" — a
         // convenience, not a constraint: the `claude` CLI honours
         // `CLAUDE_CONFIG_DIR` exactly like every other provider honours its own.
-        terminalEnv[p.provider.authConfigDirEnvVar] = minted.dir;
+        Object.assign(terminalEnv, withAccountEnv(p.provider.id, { ...terminalEnv, [p.provider.authConfigDirEnvVar]: minted.dir }, p.provider.authConfigDirEnvVar));
     }
 
+    let terminal: number | undefined;
     try {
-        await loginBackend().openTerminal(p.cliPath, p.provider.authLoginCommand, terminalEnv);
+        terminal = await loginBackend().openTerminal(p.cliPath, accountLoginArgs(p.provider.id, p.provider.authLoginCommand, terminalEnv, p.provider.authConfigDirEnvVar), terminalEnv);
     } catch (err: any) {
         p.log("auth", `couldn't open a terminal for login: ${err?.message ?? String(err)}`, "error");
         return "terminal-unavailable";
     }
-    p.log("auth", "a terminal window opened — complete the login there");
-    // Matches pollForCliAuthReady's own default timeoutMs below (the call
-    // passes no custom one) — if that default ever changes, this display value
+    p.log("auth", "the Sign in pane opened — complete the login there");
+    // Matches pollForCliAuthReady's own default timeoutMs below (the call passes no custom one) — if that default ever changes, this display value
     // must move with it. It used to name a second sibling,
     // pollForGlobalLoginSeed, which was deleted with the seed-from-global path
     // 2026-08-31; there is one poll here now, not two.
@@ -633,13 +713,12 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
     if (minted) {
         // One completion strategy for every provider now (see terminalEnv
         // above): ask the CLI whether it's authenticated IN THE ISOLATED DIR.
-        const ready = await pollForCliAuthReady(p.cliPath, p.provider.authCheckCommand, terminalEnv, isCancelled);
-        if (!ready) return "terminal-timeout";
-    } else if (p.provider.authType === "cli-managed" && p.provider.authCheckCommand.length > 0) {
+        const wait = await waitForTerminalSignIn(p, terminalEnv, isCancelled, terminal);
+        if (wait !== "ready") return terminalOutcome(wait);
+    } else if (p.provider.authType === "cli-managed" && (p.provider.authCheckCommand.length > 0 || p.provider.requiresLoginTty)) {
         // The CLI keeps its own login (Pi): ask it, in the env the terminal
-        // got, and there is no account to save.
-        const ready = await pollForCliAuthReady(p.cliPath, p.provider.authCheckCommand, terminalEnv, isCancelled);
-        return ready ? "terminal-cli-signed-in" : "terminal-timeout";
+        // got, and there is no account to save. One with no status command (Hermes' wizard) is over when its terminal closes.
+        return terminalOutcome(await waitForTerminalSignIn(p, terminalEnv, isCancelled, terminal), cliSignedInOutcome(p.provider));
     } else {
         // Not oauth-class (or the dir mint itself failed) — nothing to poll
         // for and nothing to persist; the terminal opened, but there's no

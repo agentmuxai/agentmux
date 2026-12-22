@@ -1436,9 +1436,9 @@ impl Controller for PersistentSubprocessController {
         self.get_status_snapshot()
     }
 
-    fn interrupt_turn(&self) -> Result<(), String> {
-        stdout_reader::loop_stop::interrupt_for_cap(self)
-    }
+    fn interrupt_turn(&self) -> Result<(), String> { stdout_reader::loop_stop::interrupt_for_cap(self) }
+
+    fn interrupt_stuck_turn(&self) -> Result<(), String> { stdout_reader::loop_stop::interrupt_for_supervisor(self) }
 
     fn send_input(&self, input: BlockInputUnion, _seq: Option<u64>) -> Result<(), String> {
         // No PTY, no raw keystrokes: user messages go through send_message(). The Stop button / Esc sends
@@ -1544,7 +1544,7 @@ fn classify_exit_line(exit_code: Option<i32>, line: &str) -> Option<crate::agent
 
 /// Record `failure` as the block's `agent:last_failure`, then publish it as
 /// `agent-failure` on `block:<id>` (persisted for replay) when there is a broker.
-fn surface_failure(
+pub(super) fn surface_failure(
     block_id: &str,
     failure: &crate::agents::failure::AgentFailure,
     broker: Option<&mps::Broker>,

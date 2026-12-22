@@ -5,7 +5,8 @@
  * The Swarm Supervisor, as the frontend reads it: a pane's mode
  * (`supervisor:mode`) and the run state srv writes after every decision
  * (`supervisor:state`). srv owns both; the frontend sets the mode only through
- * `supervisor.set-mode`. docs/specs/SPEC_SWARM_SUPERVISOR_2026_10_16.md.
+ * `supervisor.set-mode`. docs/specs/SPEC_SWARM_SUPERVISOR_2026_10_16.md; every harness since
+ * docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md.
  */
 
 import type { SupervisorMode } from "@/types/rpc/SupervisorMode";
@@ -15,7 +16,7 @@ export const META_SUPERVISOR_MODE = "supervisor:mode";
 export const META_SUPERVISOR_STATE = "supervisor:state";
 
 /** The header srv puts on a continuation (`supervisor_turn_message`). */
-export const SUPERVISOR_HEADER_PREFIX = "[SUPERVISOR:";
+const SUPERVISOR_HEADER_PREFIX = "[SUPERVISOR:";
 
 export const SUPERVISOR_MODES: readonly SupervisorMode[] = ["off", "steady", "drive"];
 
@@ -53,16 +54,20 @@ export function readSupervisorState(meta: Meta): SupervisorState | null {
     return v as SupervisorState;
 }
 
-/** The output formats srv can read a conversation from (`ambient::digest::reads_output_format`);
- *  a pane from before the format was recorded has none, and was Claude's. */
-const READABLE_OUTPUT_FORMATS = ["", "claude-stream-json", "qwen-stream-json"];
+/** The mode in force on the pane: its own, or, when nobody set one, the Steady that srv's state says a worker holding a
+ *  Kanban task is in (`supervisor:autoworkers`). An Off the person set stays Off. */
+export function supervisorModeInForce(meta: Meta): SupervisorMode {
+    const own = readSupervisorMode(meta);
+    if (own !== "off" || meta?.[META_SUPERVISOR_MODE] !== undefined) return own;
+    const state = readSupervisorState(meta);
+    return state?.auto === true && state.mode !== "off" ? state.mode : "off";
+}
 
-/** Whether the Supervisor works on this pane: a Claude agent whose output srv can read, as srv's
- *  `supports` decides, so the chip is never offered where it would refuse. */
+/** Whether the Supervisor can work on this pane: an agent of any harness (a pane with no agent provider, a terminal, has no
+ *  turns to judge). Whether srv can read this harness's record is srv's answer: a refusal comes back to the chip. */
 export function supervisorSupported(meta: Meta): boolean {
-    if (meta?.["agentProvider"] !== "claude") return false;
-    const format = meta["agentOutputFormat"];
-    return READABLE_OUTPUT_FORMATS.includes(typeof format === "string" ? format : "");
+    const provider = meta?.["agentProvider"];
+    return typeof provider === "string" && provider !== "";
 }
 
 /**
@@ -71,16 +76,18 @@ export function supervisorSupported(meta: Meta): boolean {
  * started it), the pause is over even before srv's next decision.
  */
 export function supervisorPauseReason(meta: Meta, live: boolean): string | null {
-    if (live || readSupervisorMode(meta) === "off") return null;
+    if (live || supervisorModeInForce(meta) === "off") return null;
     const state = readSupervisorState(meta);
     if (state?.status !== "paused") return null;
     return state.reason?.trim() || "The Supervisor stopped for you.";
 }
 
-/** The chip's short state: "judging", "3/15", "paused", … or null for none. */
+/** The chip's short state: "judging", "3/15", "paused", "stuck", "auto" (a worker's own Steady) … or null for none. */
 export function supervisorChipDetail(state: SupervisorState | null, mode: SupervisorMode, live: boolean): string | null {
     if (mode === "off" || !state || state.mode !== mode) return null;
     switch (state.status) {
+        case "stuck":
+            return "stuck";
         case "judging":
             return "judging";
         case "waiting":
@@ -90,9 +97,9 @@ export function supervisorChipDetail(state: SupervisorState | null, mode: Superv
         case "done":
             return live ? null : "done";
         case "continued":
-            return state.continuations > 0 ? `${state.continuations}/${state.limit}` : null;
+            return state.continuations > 0 ? `${state.continuations}/${state.limit}` : state.auto ? "auto" : null;
         default:
-            return null;
+            return state.auto ? "auto" : null;
     }
 }
 

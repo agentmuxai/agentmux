@@ -155,6 +155,7 @@ function mount(url = "https://example.com/"): Rig {
         showControlsAtom: controls,
         pastDownloadsAtom: () => [],
         loadingAtom: () => false,
+        answeringAtom: () => false,
         canGoBackAtom: () => false,
         canGoForwardAtom: () => false,
         meta: () => ({}),

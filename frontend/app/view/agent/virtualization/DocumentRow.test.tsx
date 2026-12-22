@@ -37,6 +37,7 @@ import type {
     DocumentNode,
     DocumentState,
     HistoryLinkNode,
+    HiddenRunNode,
     MemoryReinjectionNode,
     SessionOutcomeNode,
     ToolNode,
@@ -214,6 +215,12 @@ describe("DocumentRow — inline auth-error CTA", () => {
     it("renders the CTA for a 403 error too", () => {
         renderRow(errorNode(403, "Forbidden"), vi.fn());
         expect(screen.getByRole("button", { name: /Login Again/i })).toBeInTheDocument();
+    });
+
+    it("renders NO CTA for a 403 that says the plan's quota is used up: that is out of quota, not signed out", () => {
+        renderRow(errorNode(403, "Individual quota reached. Please upgrade your subscription to increase your limits."), vi.fn());
+        expect(screen.queryByRole("button", { name: /Login Again/i })).toBeNull();
+        expect(screen.getByText("HTTP 403")).toBeInTheDocument();
     });
 
     it("renders NO CTA for a non-auth error code (500)", () => {
@@ -749,5 +756,47 @@ describe("DocumentRow — memory delivery card (SPEC_CONTEXT_DELIVERY_2026_09_30
     it("shows the size advice when Personal Memory is large", () => {
         renderMemory(memoryCard("high"));
         expect(screen.getByText(/Personal memory has grown large/)).toBeInTheDocument();
+    });
+});
+
+describe("DocumentRow — a hidden run's header", () => {
+    const runNode = (open: boolean): HiddenRunNode => ({
+        type: "hidden_run",
+        id: "hidden-run:a",
+        counts: [{ kind: "tool", count: 2 }],
+        failed: 0,
+        open,
+        hiddenIds: ["a", "b"],
+    });
+
+    const renderRun = (open: boolean, pinned: string[], onTogglePin: (id: string) => void) => {
+        const [n] = createSignal<DocumentNode>(runNode(open));
+        const [state] = createSignal<DocumentState>({ ...emptyState(), pinnedNodes: new Set(pinned) });
+        return render(() => (
+            <DocumentRow node={n} documentState={state} onToggleCollapse={() => {}} onTogglePin={onTogglePin} />
+        ));
+    };
+
+    it("pins a closed run by its own id", () => {
+        const onTogglePin = vi.fn();
+        renderRun(false, [], onTogglePin);
+        fireEvent.click(screen.getByRole("button"));
+        expect(onTogglePin.mock.calls.map(([id]) => id)).toEqual(["hidden-run:a"]);
+    });
+
+    it("closes a run a member row holds open by dropping that row's pin", () => {
+        // A repeat group opens when one of its calls is pinned; clicking the header closes it rather than
+        // leaving it open on an invisible synthetic pin (#9978).
+        const onTogglePin = vi.fn();
+        renderRun(true, ["a"], onTogglePin);
+        fireEvent.click(screen.getByRole("button"));
+        expect(onTogglePin.mock.calls.map(([id]) => id)).toEqual(["a"]);
+    });
+
+    it("drops the run's own pin and a member pin together", () => {
+        const onTogglePin = vi.fn();
+        renderRun(true, ["hidden-run:a", "b"], onTogglePin);
+        fireEvent.click(screen.getByRole("button"));
+        expect(onTogglePin.mock.calls.map(([id]) => id).sort()).toEqual(["b", "hidden-run:a"]);
     });
 });

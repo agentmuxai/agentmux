@@ -1,0 +1,258 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use crate::backend::message_origin::MessageOrigin;
+
+fn proven_not(block: &str) {
+    mark(block, "someone", "network-claimed", "msg-1", 1);
+}
+
+#[test]
+fn the_setting_names_the_mode_and_anything_else_is_shadow() {
+    let value = |s: &str| Some(serde_json::json!(s));
+    assert_eq!(GateMode::from_setting(value("off").as_ref()), GateMode::Off);
+    assert_eq!(GateMode::from_setting(value("Enforce").as_ref()), GateMode::Enforce);
+    assert_eq!(GateMode::from_setting(value("shadow").as_ref()), GateMode::Shadow);
+    for odd in [value("on"), value(""), Some(serde_json::json!(true)), Some(serde_json::json!(7)), None] {
+        assert_eq!(GateMode::from_setting(odd.as_ref()), GateMode::Shadow, "{odd:?}");
+    }
+}
+
+#[test]
+fn a_route_is_matched_by_method_and_by_segments() {
+    assert_eq!(classify("POST", "/api/v1/agent/delete"), Row::Gated("Agents.delete"));
+    assert_eq!(classify("GET", "/api/v1/agent/delete"), Row::Free, "another method");
+    assert_eq!(classify("DELETE", "/agentmux/cron/abc"), Row::Gated("Schedule.delete"));
+    assert_eq!(classify("POST", "/agentmux/cron/abc/run"), Row::Gated("Schedule.run_now"));
+    assert_eq!(classify("POST", "/agentmux/jobs"), Row::Gated("Schedule.create"));
+    assert_eq!(classify("PATCH", "/agentmux/jobs/abc"), Row::Gated("Schedule.update"));
+    assert_eq!(classify("DELETE", "/agentmux/jobs/abc"), Row::Gated("Schedule.delete"));
+    assert_eq!(classify("POST", "/agentmux/jobs/abc/run"), Row::Gated("Schedule.run_now"));
+    assert_eq!(classify("GET", "/agentmux/jobs"), Row::Free, "listing jobs is a read");
+    assert_eq!(classify("POST", "/agentmux/jobs/runs/r9/report"), Row::Free, "a run's report is the job's own");
+    assert_eq!(classify("DELETE", "/agentmux/cron/"), Row::Free, "an empty segment is not an id");
+    assert_eq!(classify("DELETE", "/agentmux/cron/abc/run"), Row::Free);
+    assert_eq!(classify("POST", "/api/v1/agent/delete/extra"), Row::Free);
+    assert_eq!(classify("POST", "/agentmux/reactive/inject"), Row::Free, "replying to a sender is free");
+}
+
+#[test]
+fn every_row_is_a_route_that_classifies_as_itself_and_no_row_repeats() {
+    for (method, pattern, label) in ROWS {
+        let path = pattern.replace(":id", "an-id");
+        assert_eq!(classify(method, &path), Row::Gated(label), "{method} {pattern}");
+    }
+    for (i, (m, p, _)) in ROWS.iter().enumerate() {
+        assert!(!ROWS[..i].iter().any(|(m2, p2, _)| m2 == m && p2 == p), "{m} {p} is listed twice");
+    }
+}
+
+#[test]
+fn an_agent_that_is_not_marked_is_never_refused() {
+    assert_eq!(check(GateMode::Enforce, "gate-test-unmarked", "POST", "/api/v1/agent/delete", b""), Verdict::Allow);
+}
+
+#[test]
+fn a_marked_agent_is_refused_a_gated_call_and_not_a_free_one() {
+    proven_not("gate-test-marked");
+    match check(GateMode::Enforce, "gate-test-marked", "POST", "/api/v1/agent/delete", b"") {
+        Verdict::Refuse { row, mark, enforced } => {
+            assert_eq!(row, "Agents.delete");
+            assert_eq!(mark.trust, "network-claimed");
+            assert!(enforced);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(check(GateMode::Enforce, "gate-test-marked", "POST", "/agentmux/reactive/inject", b""), Verdict::Allow);
+    assert_eq!(check(GateMode::Enforce, "gate-test-marked", "GET", "/api/v1/agent/memory/read", b""), Verdict::Allow);
+}
+
+#[test]
+fn in_shadow_the_refusal_is_a_count_and_off_does_nothing() {
+    proven_not("gate-test-shadow");
+    assert!(matches!(check(GateMode::Shadow, "gate-test-shadow", "POST", "/api/v1/agent/delete", b""), Verdict::Refuse { enforced: false, .. }));
+    assert_eq!(check(GateMode::Off, "gate-test-shadow", "POST", "/api/v1/agent/delete", b""), Verdict::Allow);
+}
+
+#[test]
+fn only_the_persons_own_input_in_the_pane_lifts_the_mark() {
+    proven_not("gate-test-lift");
+    // None of these is the person typing in the agent's pane.
+    for not_the_person in [MessageOrigin::from_sender("agentx"), MessageOrigin::system(), MessageOrigin::chat_user("conv-1")] {
+        person_spoke("gate-test-lift", &not_the_person);
+        assert!(mark_of("gate-test-lift").is_some(), "{not_the_person:?}");
+    }
+    person_spoke("gate-test-lift", &MessageOrigin::user());
+    assert!(mark_of("gate-test-lift").is_none());
+    // The person's Swarm broadcast is theirs too.
+    proven_not("gate-test-lift-broadcast");
+    person_spoke("gate-test-lift-broadcast", &MessageOrigin::broadcast());
+    assert!(mark_of("gate-test-lift-broadcast").is_none());
+}
+
+#[test]
+fn clearing_only_its_own_mark_leaves_the_marks_carried_from_it() {
+    proven_not("gate-test-own-root");
+    mark_carried("gate-test-own-carried", "someone", "network-claimed", "msg-2", 2, "gate-test-own-root");
+    assert!(mark_of("gate-test-own-carried").is_some());
+    assert!(clear_own("gate-test-own-root"));
+    assert!(mark_of("gate-test-own-root").is_none());
+    assert!(mark_of("gate-test-own-carried").is_some(), "a mark carried from it stays: another message's STOP is not this one's to lift");
+    assert!(!clear_own("gate-test-own-root"), "nothing to lift the second time");
+    assert_eq!(root_of("gate-test-own-carried").as_deref(), Some("gate-test-own-carried"), "it has no lifted root to name: the person's Clear still finds it");
+    // The person's Clear still lifts the whole line.
+    proven_not("gate-test-line-root");
+    mark_carried("gate-test-line-carried", "someone", "network-claimed", "msg-3", 3, "gate-test-line-root");
+    assert!(clear("gate-test-line-root"));
+    assert!(mark_of("gate-test-line-carried").is_none());
+    clear("gate-test-own-carried");
+}
+
+#[test]
+fn clearing_an_agent_that_is_not_marked_is_not_an_error() {
+    assert!(!clear("gate-test-never-marked"));
+}
+
+#[test]
+fn the_marks_survive_a_restart_through_their_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("turn_gate_marks.json");
+    let mut first = Marks::default();
+    first.open(file.clone());
+    first.set("b1", Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms: 5, root: String::new() }).unwrap().write();
+    first.set("b2", Mark { from: "y".into(), trust: "unverified".into(), msg_id: "n".into(), at_ms: 6, root: String::new() }).unwrap().write();
+    first.clear("b2").1.unwrap().write();
+    let mut second = Marks::default();
+    second.open(file);
+    assert_eq!(second.held.len(), 1);
+    assert_eq!(second.held["b1"].from, "x");
+}
+
+#[test]
+fn a_file_that_cannot_be_read_leaves_no_marks_and_no_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("turn_gate_marks.json");
+    std::fs::write(&file, "not json").unwrap();
+    let mut marks = Marks::default();
+    marks.open(file);
+    assert!(marks.held.is_empty());
+}
+
+#[test]
+fn a_mark_nobody_lifted_is_dropped_after_a_month() {
+    let mut marks = Marks::default();
+    let at = |at_ms| Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms, root: String::new() };
+    marks.set("old", at(1));
+    marks.set("recent", at(KEEP_MS));
+    marks.set("new", at(KEEP_MS + 5));
+    assert!(!marks.held.contains_key("old"));
+    assert!(marks.held.contains_key("recent") && marks.held.contains_key("new"));
+}
+
+#[test]
+fn a_route_that_serves_several_actions_is_told_by_its_body() {
+    let call = |path: &str, body: &str| classify_call("POST", path, body.as_bytes());
+    assert_eq!(call("/agentmux/work/act", r#"{"action":"reassign","id":"1"}"#), Row::Gated("Tasks.reassign"));
+    assert_eq!(call("/agentmux/work/act", r#"{"action":"release"}"#), Row::Gated("Tasks.take_back"));
+    assert_eq!(call("/agentmux/work/act", r#"{"action":"update"}"#), Row::Free, "an action that is the agent's own");
+    assert_eq!(call("/agentmux/work/act", "not json"), Row::Free);
+    assert_eq!(call("/agentmux/work/boards", r#"{"action":"delete"}"#), Row::Gated("Tasks.board_delete"));
+    assert_eq!(call("/api/v1/google/gmail", r#"{"action":"trash_thread"}"#), Row::Gated("Gmail.trash_thread"));
+    assert_eq!(call("/api/v1/google/gmail", r#"{"action":"search_threads"}"#), Row::Free, "a read");
+    assert_eq!(call("/api/v1/agent/skill", r#"{"action":"bind"}"#), Row::Gated("Skills.bind"));
+    assert_eq!(call("/api/v1/agent/skill", r#"{"action":"list"}"#), Row::Free);
+    assert_eq!(call("/api/v1/agent/move-in", r#"{"action":"undo"}"#), Row::Gated("MoveIn.undo"));
+    assert_eq!(call("/api/v1/agent/supervisor", r#"{"action":"status"}"#), Row::Free);
+    assert_eq!(call("/api/v1/agent/supervisor", r#"{"action":"set_mode"}"#), Row::Gated("Supervisor.set_mode"));
+}
+
+#[test]
+fn a_grant_with_the_level_off_is_an_ungrant_and_any_other_is_a_grant() {
+    let call = |body: &str| classify_call("POST", "/api/v1/google/grant", body.as_bytes());
+    assert_eq!(call(r#"{"level":"off"}"#), Row::Gated("Google.ungrant"));
+    assert_eq!(call(r#"{"level":"read"}"#), Row::Gated("Google.grant"));
+    assert_eq!(call(r#"{}"#), Row::Gated("Google.grant"));
+    assert_eq!(call("garbage"), Row::Gated("Google.grant"), "a body that cannot be read is not a way past");
+}
+
+#[test]
+fn a_remote_operation_is_gated_unless_it_only_reads() {
+    let call = |body: &str| classify_call("POST", "/api/v1/agent/remote/op", body.as_bytes());
+    assert_eq!(call(r#"{"op":"app.version"}"#), Row::Free);
+    assert_eq!(call(r#"{"op":"agents.stop"}"#), Row::Gated("Remote.op"));
+    assert_eq!(call(r#"{"op":"something.new"}"#), Row::Gated("Remote.op"), "an operation nobody listed is not a read");
+    assert_eq!(call(r#"{}"#), Row::Gated("Remote.op"));
+    assert_eq!(call("garbage"), Row::Gated("Remote.op"));
+}
+
+#[test]
+fn a_marked_agents_body_row_is_refused_and_an_unmarked_one_is_not() {
+    proven_not("gate-test-body");
+    let act = br#"{"action":"cancel","id":"7"}"#;
+    assert!(matches!(check(GateMode::Enforce, "gate-test-body", "POST", "/agentmux/work/act", act), Verdict::Refuse { row: "Tasks.cancel", .. }));
+    assert_eq!(check(GateMode::Enforce, "gate-test-body", "POST", "/agentmux/work/act", br#"{"action":"update"}"#), Verdict::Allow);
+    assert_eq!(check(GateMode::Enforce, "gate-test-unmarked-body", "POST", "/agentmux/work/act", act), Verdict::Allow);
+    assert!(needs_body("POST", "/agentmux/work/act") && needs_body("POST", "/api/v1/agent/remote/op"));
+    assert!(!needs_body("POST", "/api/v1/agent/delete"));
+}
+
+#[test]
+fn the_agents_own_tools_that_do_what_a_gated_call_does_are_rows_and_the_rest_are_free() {
+    for tool in ["Bash", "PowerShell", "Write", "Edit", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch"] {
+        assert!(harness_row(tool).is_some(), "{tool}");
+    }
+    for free in ["Read", "Grep", "Glob", "TodoWrite", "Task", "mcp__agentmux__Message"] {
+        assert_eq!(harness_row(free), None, "{free}");
+    }
+    let matcher = harness_matcher();
+    assert!(matcher.starts_with("^(") && matcher.ends_with(")$") && matcher.contains("Write|Edit"), "{matcher}");
+}
+
+#[test]
+fn a_marked_agents_harness_call_is_refused_on_enforce_counted_on_shadow_and_ignored_when_off() {
+    proven_not("gate-test-harness");
+    assert!(check_harness(GateMode::Enforce, "gate-test-harness", "Bash", "d1", "Bash command=ls", 10));
+    assert!(!check_harness(GateMode::Shadow, "gate-test-harness", "Bash", "d1", "Bash command=ls", 10));
+    assert!(!check_harness(GateMode::Off, "gate-test-harness", "Bash", "d1", "Bash command=ls", 10));
+    assert!(!check_harness(GateMode::Enforce, "gate-test-harness", "Read", "d2", "Read", 10), "a free tool");
+    assert!(!check_harness(GateMode::Enforce, "gate-test-harness-unmarked", "Bash", "d1", "Bash command=ls", 10), "an agent no message marked");
+}
+
+#[test]
+fn a_refused_harness_call_waits_on_the_panel_and_an_allow_lets_that_call_through_once() {
+    use crate::backend::turn_gate_panel as panel;
+    proven_not("gate-test-harness-allow");
+    let block = "gate-test-harness-allow";
+    assert!(check_harness(GateMode::Enforce, block, "Write", "digest-1", "Write file_path=/a", 10));
+    let calls = panel::view(block).calls;
+    assert_eq!((calls.len(), calls[0].row.as_str(), calls[0].summary.as_str()), (1, "Harness.write", "Write file_path=/a"));
+    assert_eq!(panel::answer(block, panel::Answer::Allow, &calls[0].id, 20), "answered");
+    assert!(!check_harness(GateMode::Enforce, block, "Write", "digest-1", "Write file_path=/a", 30), "the call the person allowed");
+    assert!(!check_harness(GateMode::Enforce, block, "Write", "digest-1", "Write file_path=/a", 31), "the same question again at once is the same call");
+    assert!(check_harness(GateMode::Enforce, block, "Write", "digest-1", "Write file_path=/a", 30 + 5_000), "once");
+    assert!(check_harness(GateMode::Enforce, block, "Write", "digest-2", "Write file_path=/b", 32), "another call");
+    assert!(mark_of(block).is_some(), "an allow does not lift the mark");
+}
+
+#[test]
+fn only_claude_code_has_its_own_tools_covered_and_only_while_the_gate_is_on() {
+    assert_eq!(scope_of(GateMode::Shadow, "codex"), Some("muxapi_only"));
+    assert_eq!(scope_of(GateMode::Enforce, "gemini"), Some("muxapi_only"));
+    assert_eq!(scope_of(GateMode::Enforce, "claude"), None);
+    assert_eq!(scope_of(GateMode::Shadow, "Claude"), None);
+    assert_eq!(scope_of(GateMode::Off, "codex"), None, "the gate is off");
+}
+
+#[test]
+fn an_allow_of_an_own_tool_covers_the_same_question_asked_twice_and_not_another_call() {
+    use crate::backend::turn_gate_panel as panel;
+    let block = "gate-test-twice";
+    mark(block, "a-sender", "network-claimed", "m-twice", agentmux_common::time::now_ms_u64());
+    assert!(check_harness(GateMode::Enforce, block, "Bash", "d-1", "Bash command=ls", 10));
+    let id = panel::view(block).calls[0].id.clone();
+    assert_eq!(panel::answer(block, panel::Answer::Allow, &id, 20), "answered");
+    assert!(!check_harness(GateMode::Enforce, block, "Bash", "d-1", "Bash command=ls", 30), "the hook the settings and the command line both name");
+    assert!(!check_harness(GateMode::Enforce, block, "Bash", "d-1", "Bash command=ls", 31), "and a third question in the same moment");
+    assert!(check_harness(GateMode::Enforce, block, "Bash", "d-2", "Bash command=pwd", 32), "another call is not covered");
+}

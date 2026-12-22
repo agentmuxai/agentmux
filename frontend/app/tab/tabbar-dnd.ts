@@ -168,7 +168,7 @@ export function computeInsertionPoint(clientX: number): InsertionPoint | null {
 // Spec: SPEC_TAB_TEAROFF_POSITION_AND_PAINT_2026-05-07.md §4.2.
 export const TEAR_PAST_PX = 5;
 
-export type TabRelease = "abort" | "tear-off" | "reorder" | "none";
+type TabRelease = "abort" | "tear-off" | "reorder" | "none";
 
 /**
  * What releasing a window-tab drag does, from the strip's rect and the

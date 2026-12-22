@@ -34,6 +34,7 @@ vi.mock("@/app/store/mps", () => ({
     },
 }));
 
+import { resetBoardFollowing } from "@/app/view/kanban/kanban-follow";
 import { KanbanSection } from "./kanban-section";
 
 function info(slug: string, over: Record<string, unknown> = {}) {
@@ -69,6 +70,7 @@ async function shown() {
 }
 
 beforeEach(() => {
+    resetBoardFollowing();
     h.acts = [];
     h.actFails = "";
     h.onQueue = null;

@@ -6,6 +6,6 @@
 export type InstallSystemToolReq = { toolId: string, 
 /**
  * The pane the person clicked Install in: the question is asked over it. Without one it is
- * asked in the approval window over the main window.
+ * asked in a card above the status bar.
  */
 blockId?: string, };

@@ -12,6 +12,10 @@
 //!   pid, version and debug port, nothing that authenticates a caller. On
 //!   start it also removes a leftover `authkey.dev` in its data folder.
 //!
+//! The window's own credential (the one the host gives the page, see `state::AppState::window_key`) is added to
+//! `authkey.dev` once srv hands it over, so a harness can open `/ws` as the window does. It goes into that file only
+//! and only when the file is there: an installed or portable build has none, and writes the credential nowhere.
+//!
 //! The split is by the runtime mode (`RuntimeMode::Dev`), the same signal that
 //! gates the debugging port. See [`publish_discovery`].
 //!
@@ -112,6 +116,35 @@ pub fn publish_discovery(
     #[cfg(target_os = "windows")]
     apply_owner_only_dacl(&path)?;
     Ok(Published { path, removed_leftover })
+}
+
+/// Keep the window credential this host was given in `authkey.dev` (`None`: take out the one an earlier srv start gave). Does
+/// nothing when there is no such file, which is every build but a dev build. True when the file was rewritten.
+pub fn publish_window_key(data_dir: &Path, key: Option<&str>) -> Result<bool, String> {
+    let path = data_dir.join(FILE_NAME);
+    let Ok(text) = std::fs::read_to_string(&path) else { return Ok(false) };
+    let mut file: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("read {}: {}", path.display(), e))?;
+    let fields = file.as_object_mut().ok_or_else(|| format!("{} is not an object", path.display()))?;
+    match key {
+        Some(key) => fields.insert("window_key".to_string(), serde_json::Value::from(key)),
+        None => fields.remove("window_key"),
+    };
+    let json = serde_json::to_string_pretty(&file).map_err(|e| format!("serialize authkey.dev: {}", e))?;
+    std::fs::write(&path, json.as_bytes()).map_err(|e| format!("write {}: {}", path.display(), e))?;
+    #[cfg(unix)]
+    apply_owner_only_mode(&path)?;
+    #[cfg(target_os = "windows")]
+    apply_owner_only_dacl(&path)?;
+    Ok(true)
+}
+
+/// Hold the window credential srv gave this host, and publish it for a dev build's harnesses.
+pub fn keep_window_key(state: &crate::state::AppState, key: Option<String>) {
+    let data_dir = std::path::PathBuf::from(state.version_data_dir.lock().clone().unwrap_or_default());
+    if let Err(e) = publish_window_key(&data_dir, key.as_deref()) {
+        tracing::warn!("Failed to add the window credential to the dev discovery file: {}", e);
+    }
+    *state.window_key.lock() = key;
 }
 
 /// Remove an `authkey.dev` an earlier build left in `data_dir`. True when one was there.
@@ -565,6 +598,32 @@ mod discovery_tests {
         assert_eq!(v["ipc_token"], "SECRET-TOKEN");
         assert!(!dir.join("instance.json").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_dev_build_gets_the_window_credential_in_its_file_and_a_release_gets_it_nowhere() {
+        let dev = tmp("window-key-dev");
+        publish(true, &dev);
+        assert!(publish_window_key(&dev, Some("WINDOW-KEY")).unwrap());
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dev.join("authkey.dev")).unwrap()).unwrap();
+        assert_eq!(v["window_key"], "WINDOW-KEY");
+        assert_eq!(v["auth_key"], "SECRET-KEY", "the rest of the file is kept");
+        // A new srv start gives a new one; none given takes the old one out.
+        assert!(publish_window_key(&dev, Some("NEXT-KEY")).unwrap());
+        assert!(std::fs::read_to_string(dev.join("authkey.dev")).unwrap().contains("NEXT-KEY"));
+        assert!(publish_window_key(&dev, None).unwrap());
+        assert!(!std::fs::read_to_string(dev.join("authkey.dev")).unwrap().contains("window_key"));
+        let _ = std::fs::remove_dir_all(&dev);
+
+        let release = tmp("window-key-release");
+        publish(false, &release);
+        assert!(!publish_window_key(&release, Some("WINDOW-KEY")).unwrap(), "no file to add it to");
+        assert!(!release.join("authkey.dev").exists());
+        for entry in std::fs::read_dir(&release).unwrap() {
+            let text = std::fs::read_to_string(entry.unwrap().path()).unwrap_or_default();
+            assert!(!text.contains("WINDOW-KEY"));
+        }
+        let _ = std::fs::remove_dir_all(&release);
     }
 
     /// A field added to what a non-dev build publishes must be a deliberate choice: this list is the whole shape,

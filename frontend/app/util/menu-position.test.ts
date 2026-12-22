@@ -15,6 +15,7 @@ import {
     getNativePaneRects,
     getPaintableArea,
     placementBySide,
+    slideToFit,
 } from "./menu-position";
 
 const VIEWPORT_W = 1200;
@@ -246,6 +247,47 @@ describe("computeMenuPosition — too-tall menu shrink (§5.2 step 1)", () => {
     });
 });
 
+describe("computeMenuPosition — a right-click menu taller than the room either side of the point", () => {
+    it("slides up to sit whole in the window instead of scrolling below the point", async () => {
+        // 600 tall in an 800 window, opened at y=450: 334 below and 434 above, neither holds it, the window does.
+        const menu = elementWithRect(makeRect(0, 0, 200, 600));
+        const res = await computeMenuPosition({ anchor: { x: 100, y: 450 }, avoidNativePanes: false }, menu);
+        const top = parseInt(res.style.top as string, 10);
+        expect(top).toBeGreaterThanOrEqual(0);
+        expect(top + 600).toBeLessThanOrEqual(VIEWPORT_H);
+        expect(res.maxHeight).toBeGreaterThanOrEqual(600);
+        expect(res.placement.startsWith("bottom")).toBe(true);
+    });
+
+    it("reads a zoomed body in screen pixels: a 600 px body at 50% zoom is 300 px and stays below the point", async () => {
+        const shell = elementWithRect(makeRect(0, 0, 200, 300));
+        const body = elementWithRect(makeRect(0, 0, 200, 300));
+        Object.defineProperty(body, "offsetHeight", { value: 600, configurable: true });
+        Object.defineProperty(body, "scrollHeight", { value: 600, configurable: true });
+        shell.appendChild(body);
+        const res = await computeMenuPosition({ anchor: { x: 100, y: 450 }, avoidNativePanes: false }, shell);
+        expect(parseInt(res.style.top as string, 10)).toBe(458);
+    });
+
+    it("still scrolls a menu taller than the window, and leaves one under an element anchor to flip", async () => {
+        const tall = elementWithRect(makeRect(0, 0, 200, 2000));
+        const res = await computeMenuPosition({ anchor: { x: 100, y: 450 }, avoidNativePanes: false }, tall);
+        expect(res.maxHeight).toBeLessThan(2000);
+        const button = elementWithRect(makeRect(100, 450, 80, 24));
+        const menu = elementWithRect(makeRect(0, 0, 200, 600));
+        const below = await computeMenuPosition({ anchor: button, avoidNativePanes: false }, menu);
+        expect(below.maxHeight).toBeLessThan(600);
+    });
+
+    it("slideToFit: just below the point when it fits, else as far up as needed, never above the top gutter", () => {
+        const window = makeRect(0, 0, 1000, 800);
+        const point = (y: number) => makeRect(100, y, 0, 0);
+        expect(slideToFit(window, point(100), 300, 8)).toBe(108);
+        expect(slideToFit(window, point(450), 600, 8)).toBe(192);
+        expect(slideToFit(window, point(450), 790, 8)).toBe(8);
+    });
+});
+
 describe("computeMenuPosition — cross-axis offset (Floating UI offset() parity)", () => {
     const menuRect = makeRect(0, 0, 200, 300);
 
@@ -400,14 +442,41 @@ describe("computeMenuPosition — kept inside a container (browser pane menus)",
         expect(at(res).left).toBeGreaterThanOrEqual(0);
     });
 
-    it("runs below a pane too short for it rather than scrolling in a sliver, and never flips above", async () => {
+    it("stays inside a pane too short for it: the pane's whole height to scroll in, not the sliver under the button", async () => {
         const short = elementWithRect(makeRect(600, 100, 400, 200));
         const res = await computeMenuPosition(
             { anchor: makeRect(960, 110, 28, 28), containWithin: short, alignToAnchorSide: true },
             menu(200, 400),
         );
-        expect(at(res).top).toBe(146);
-        expect(res.maxHeight).toBeGreaterThanOrEqual(400);
+        // The pane is y 100..300, less the 4px margin: the menu takes 100..296 and never flips above.
+        expect(at(res).top).toBe(100);
+        expect(res.maxHeight).toBe(196);
+        expect(at(res).top + res.maxHeight).toBeLessThanOrEqual(300);
+        expect(res.placement).toBe("bottom-end");
+    });
+
+    it("slides up over its button, whole, in a pane shorter than 240px that is tall enough for it", async () => {
+        const short = elementWithRect(makeRect(600, 100, 400, 200));
+        const res = await computeMenuPosition(
+            { anchor: makeRect(960, 110, 28, 28), containWithin: short, alignToAnchorSide: true },
+            menu(200, 180),
+        );
+        // Under the button it would end at 326, past the pane: it ends at the pane's bottom less the margin instead.
+        expect(at(res).top).toBe(116);
+        expect(res.maxHeight).toBe(180);
+        expect(at(res).top + 180).toBe(296);
+    });
+
+    it("stays inside a pane of any height, down to one the button barely fits in", async () => {
+        for (const height of [60, 100, 150, 239, 240, 300]) {
+            const pane = elementWithRect(makeRect(600, 100, 400, height));
+            const res = await computeMenuPosition(
+                { anchor: makeRect(960, 104, 28, 28), containWithin: pane, alignToAnchorSide: true },
+                menu(200, 500),
+            );
+            expect(at(res).top).toBeGreaterThanOrEqual(100);
+            expect(at(res).top + res.maxHeight).toBeLessThanOrEqual(100 + height);
+        }
     });
 
     it("caps a tall menu to the room below the button inside the pane when that room is enough", async () => {

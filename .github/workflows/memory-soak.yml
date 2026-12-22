@@ -45,9 +45,28 @@ jobs:
   soak:
     name: lab on the nightly Windows portable
     runs-on: windows-latest
-    timeout-minutes: 60
+    # Recent successful runs took 9.0-17.5 min (median 11.9), so 30 leaves about twice the normal run.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
@@ -97,7 +116,7 @@ jobs:
           echo "PORTABLE=$dir" >> "$GITHUB_ENV"
           echo "measuring $dir from run ${{ steps.build.outputs.run-id }}"
 
-      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
@@ -139,6 +158,7 @@ jobs:
       - name: Keep the numbers
         if: always()
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: memory-soak-${{ github.run_id }}
           path: |

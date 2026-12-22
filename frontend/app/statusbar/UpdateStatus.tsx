@@ -9,13 +9,17 @@ import {
     releaseDownload,
     stagedRelease,
     stagedUrgency,
+    upgradeNotice,
     useStoreOffer,
 } from "@/store/app-update";
+import { serverCapIs } from "@/app/store/server-caps";
 import { atoms, getApi } from "@/store/global";
 import { createSignal, onMount, Show, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { RestartToUpdatePopover } from "./RestartToUpdatePopover";
 import { StatusChip } from "./StatusChip";
+import { UpgradeNoticePopover } from "./UpgradeNoticePanel";
+import { t } from "@/app/i18n/i18n";
 
 type ChipStatus = string | null | undefined;
 
@@ -67,6 +71,7 @@ const tipFor = (staged: boolean, fromSrv: boolean, clickable: boolean, restartin
 // opens a small panel (What's new, Restart now, Later); while it downloads
 // there is nothing to click, so no chip. The host updater's states
 // (downloading, ready, …) are kept for a host that has one.
+// A server the cloud updates has no installer on this page, so the chip stays hidden.
 const UpdateStatus = (): JSX.Element => {
     onMount(() => {
         void loadAppUpdate();
@@ -84,12 +89,15 @@ const UpdateStatus = (): JSX.Element => {
     // The panel is for a staged release, for the wait on agents after Restart now, and for the
     // restart that follows by itself: once the launcher has been asked the panel only says so,
     // since the restart can no longer be cancelled from here.
-    const hasPanel = () => !!staged();
+    // An upgrade that did not finish has its notice here too (a panel with Try again and Dismiss), staged release or not.
+    const hasPanel = () => !!staged() || !!upgradeNotice();
     const [panelOpen, setPanelOpen] = createSignal(false);
     let chipRef: HTMLElement | undefined;
-    const updaterStatus = () => (staged() ? "ready" : fromSrv() ? "available" : atoms.updaterStatusAtom());
+    // An upgrade that did not finish keeps the chip while no release is on offer (the check is behind, or offline): it reads
+    // "Update failed" and opens the notice.
+    const updaterStatus = () => (staged() ? "ready" : fromSrv() ? "available" : upgradeNotice() ? "error" : atoms.updaterStatusAtom());
     const updaterVersion = () => fromSrv()?.version ?? atoms.updaterVersionAtom();
-    const clickable = () => updaterStatus() === "ready" || updaterStatus() === "available";
+    const clickable = () => updaterStatus() === "ready" || updaterStatus() === "available" || !!upgradeNotice();
 
     const handleClick = () => {
         // A release srv staged: What's new / Restart now / Later, and what a restart under way
@@ -112,7 +120,7 @@ const UpdateStatus = (): JSX.Element => {
     const label = () => labelFor(updaterStatus(), updaterVersion(), staged()?.state === "restarting");
 
     return (
-        <Show when={!fetching() && updaterStatus() !== "up-to-date" && updaterStatus() !== "checking" && iconFor(updaterStatus()) !== null}>
+        <Show when={!serverCapIs("update.who", "cloud") && !fetching() && updaterStatus() !== "up-to-date" && updaterStatus() !== "checking" && iconFor(updaterStatus()) !== null}>
             {/* A button while there is something to do (a release to get or a restart to make), so Tab reaches it;
                 a plain readout otherwise. */}
             <Dynamic
@@ -131,7 +139,7 @@ const UpdateStatus = (): JSX.Element => {
                 // showing under the pointer would stay drawn over the panel's buttons once it opens.
                 // Screen readers still get the sentence, as the description.
                 data-tip={hasPanel() ? undefined : tipFor(!!staged(), !!fromSrv(), clickable())}
-                aria-label={`Update: ${label()}`}
+                aria-label={t("updateStatus.aria", { label: label() })}
                 aria-description={hasPanel() ? tipFor(true, !!fromSrv(), clickable(), staged()?.state === "restarting") : undefined}
                 aria-haspopup={hasPanel() ? "dialog" : undefined}
                 aria-expanded={hasPanel() ? panelOpen() : undefined}
@@ -142,7 +150,9 @@ const UpdateStatus = (): JSX.Element => {
                 <span style={{ color: color() ?? undefined }}>{label()}</span>
             </Dynamic>
             <Show when={panelOpen() && hasPanel()}>
-                <RestartToUpdatePopover anchor={chipRef} onClose={() => setPanelOpen(false)} />
+                <Show when={staged()} fallback={<UpgradeNoticePopover anchor={chipRef} onClose={() => setPanelOpen(false)} />}>
+                    <RestartToUpdatePopover anchor={chipRef} onClose={() => setPanelOpen(false)} />
+                </Show>
             </Show>
         </Show>
     );

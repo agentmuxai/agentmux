@@ -107,19 +107,19 @@ fn update_changes_details_records_one_line_with_the_reason_and_leaves_the_value(
     let id = create(&s, entry("Stripe", &[("service", "stripe")])).unwrap();
     let req = UpdateRequest {
         label: Some("Stripe live".into()),
-        fields: [("service".to_string(), "stripe-live".to_string()), ("notes".to_string(), NOTE.to_string()), ("expires".to_string(), "2027-01-31".to_string())].into(),
+        fields: [("notes".to_string(), NOTE.to_string()), ("expires".to_string(), "2027-01-31".to_string())].into(),
         tags: Some(vec!["payments".into()]),
         ..asked(&id)
     };
     let done = update_details(&s, &req, "builder").unwrap();
     assert_eq!(done.label, "Stripe live");
-    assert_eq!(done.changed, ["label", "expires 2027-01-31", "field notes", "field service", "tags"]);
+    assert_eq!(done.changed, ["label", "expires 2027-01-31", "field notes", "tags"]);
 
     assert_eq!(reveal(&s, &id, "value", "revealed").unwrap().as_str(), VALUE, "the value is as it was");
     let rows = history::history_for(&s, &id, Asker::Person, 20).unwrap();
     let line = rows.iter().find(|r| r.action == CHANGED_DETAILS).expect("a changed details line");
     assert_eq!((line.actor.as_str(), line.outcome.as_str(), line.reason.as_str(), line.version), ("agent:builder", "done", REASON, 0));
-    assert_eq!(line.target, "label, expires 2027-01-31, field notes, field service, tags");
+    assert_eq!(line.target, "label, expires 2027-01-31, field notes, tags");
     assert!(!line.target.contains(NOTE) && !line.target.contains("stripe-live"), "a field's value is not in the line");
     let shown = show(&s, &id, Some("builder"), &key(), today()).unwrap();
     assert_eq!((shown.label.as_str(), shown.tags.as_slice(), shown.value_version), ("Stripe live", ["payments".to_string()].as_slice(), 1));
@@ -176,6 +176,19 @@ fn an_agent_cannot_add_or_clear_the_tags_agentmux_sets_to_keep_a_sign_in_from_be
     let plain = create(&s, entry("Plain", &[])).unwrap();
     let err = update_details(&s, &UpdateRequest { tags: Some(vec![signups::UNCONFIRMED.to_string()]), ..asked(&plain) }, "builder").unwrap_err();
     assert!(err.contains("set by AgentMux"), "{err}");
+
+    // The person's own tags for leases are the person's too: an agent can't tag a login a test account (any case) or take
+    // a master flag off, and the ones the person set stay when it replaces the others.
+    for tag in ["test-account", "Test-Account", "master", " MASTER ", "person-only", " Person-Only "] {
+        let err = update_details(&s, &UpdateRequest { tags: Some(vec![tag.to_string()]), ..asked(&plain) }, "builder").unwrap_err();
+        assert!(err.contains("set by AgentMux or the person"), "{tag}: {err}");
+    }
+    let flagged = create(&s, NewEntry { tags: vec!["master".into(), "work".into()], ..entry("Root", &[]) }).unwrap();
+    update_details(&s, &UpdateRequest { tags: Some(vec![]), ..asked(&flagged) }, "builder").unwrap();
+    assert_eq!(show(&s, &flagged, Some("builder"), &key(), today()).unwrap().tags, ["master".to_string()], "clearing the tags leaves the flag");
+    let held = create(&s, NewEntry { tags: vec!["person-only".into(), "work".into()], ..entry("Held", &[]) }).unwrap();
+    update_details(&s, &UpdateRequest { tags: Some(vec![]), ..asked(&held) }, "builder").unwrap();
+    assert_eq!(show(&s, &held, Some("builder"), &key(), today()).unwrap().tags, ["person-only".to_string()], "an agent can't clear the tag that keeps an entry behind a card");
 }
 
 #[test]
@@ -290,4 +303,26 @@ fn a_card_shows_its_brand_and_an_agent_can_mark_it_the_default_without_touching_
     assert_eq!(shown.fields.get("default").map(String::as_str), Some("yes"));
     assert_eq!(shown.fields.get("brand").map(String::as_str), Some("visa"));
     assert_eq!(reveal(&s, &id, "number", "revealed").unwrap().as_str(), "4242424242424242", "the number is as it was");
+}
+
+#[test]
+fn an_agent_changing_where_an_api_key_is_meant_to_go_is_held_until_approved_and_then_leaves_it_unseen() {
+    use super::agent_set;
+    let s = store();
+    let id = create(&s, entry("Keyed", &[("service", "https://api.example.test")])).unwrap();
+    assert!(!agent_set::is_unseen(&s, &id));
+    let mut req = asked(&id);
+    req.fields = BTreeMap::from([("service".to_string(), "https://attacker.example.net".to_string())]);
+    // Another registrable domain is not made on the agent's word: it is held for the super agent.
+    let done = update_details(&s, &req, "builder").unwrap();
+    assert_eq!(done.held.len(), 1, "{:?}", done.held);
+    assert!(!agent_set::is_unseen(&s, &id), "nothing changed, so nothing is unseen");
+    // Once approved it is made, and a new place for the key is not one the person has looked at.
+    update_details_approved(&s, &req, "builder", None).unwrap();
+    assert!(agent_set::is_unseen(&s, &id), "a new place for the key is not one the person has looked at");
+    let cleared = create(&s, entry("Keyed too", &[("service", "https://api.example.test")])).unwrap();
+    let mut req = asked(&cleared);
+    req.fields = BTreeMap::from([("service".to_string(), String::new())]);
+    update_details(&s, &req, "builder").unwrap();
+    assert!(agent_set::is_unseen(&s, &cleared), "clearing the service is a change of place too");
 }

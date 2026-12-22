@@ -85,7 +85,7 @@ pub struct Stores {
     /// bundles, drone definitions, muxbus/agent M2M credentials, native
     /// memory, cron jobs) — see
     /// `docs/specs/SPEC_IDENTITY_STORE_SPLIT_2026_08_17.md`. Distinct from
-    /// `id_store`: never redirected by `isolated_auth_enabled()`. Falls
+    /// `id_store`: lives in the channel's state folder. Falls
     /// back to `mstore` (never `None`) on the same best-effort terms as
     /// `id_store`'s own fallback, so a resolution/open failure degrades to
     /// today's per-channel behavior instead of panicking.
@@ -119,7 +119,6 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     attach_agent_registry(&mstore_raw);
     let backfill_def_ids = attach_definition_store(&mstore_raw);
     reconcile_registries(&mstore_raw);
-    attach_token_index_and_wan_identity(&mstore_raw);
     let mstore = Arc::new(mstore_raw);
     // Identity M4a: lets spawn sites tell a row-backed block from a row-less
     // one when the environment carries no UID.
@@ -128,8 +127,22 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     let global_transcript_store = open_global_transcripts();
     let shared_store = open_shared_store();
     let id_store = pick_id_store(&shared_store, &mstore);
-    adopt_earlier_auth(&shared_store, &id_store);
     let identity_store = open_identity_store(&mstore);
+    // The Vault lives in the identity store. Attach it before the WAN identity is opened: its instance
+    // key is minted on first boot, and a mint with no Vault store attached yet would refuse (leaving WAN
+    // signing off until a restart) and make no Vault key on a fresh install.
+    crate::backend::storage::signing_key_seal::attach_vault_store(identity_store.clone());
+    // Before anything in boot can mint a key: sealed agent data (tokens, environments, signing rows)
+    // means no new Vault key is made over it, and the WAN instance mint below consults this flag. A sealed
+    // connector secret is sealed data too.
+    mstore.note_sealed_agent_data();
+    if identity_store.sealed_connector_secret_count() > 0 {
+        crate::backend::vault::seal::note_sealed_data();
+    }
+    attach_wan_identity(&mstore);
+    // Identity M1/M4a: the agent tokens are sealed with the Vault key before the index that reads
+    // them is built, so no row is left plaintext behind an attached index.
+    seal_and_attach_token_index(&mstore, &identity_store);
     // Every key stored for an agent is withheld from transcripts from the start, whether or not its agent launches.
     let withheld_keys = crate::boot_timing::time("withhold_stored_keys", || mstore.withhold_stored_keys());
     tracing::info!(withheld_keys, "withhold: the stored agent keys are registered");
@@ -145,6 +158,19 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     );
     // Which agents get GitHub tokens from AgentMux Cloud's broker is decided by the accounts here.
     crate::identity::github_tokens::attach_store(id_store.clone());
+    // Connector OAuth tokens are sealed in the identity store; move an older account's blob out of the
+    // secret store now, before a connector can read one. The fallback store (the per-channel mstore,
+    // when the identity store could not be opened) has no connector table: attaching it would fail every
+    // connector read with "no such table", so the OS path stays in use there.
+    if !Arc::ptr_eq(&identity_store, &mstore) {
+        crate::identity::oauth_tokens::attach_store(identity_store.clone());
+        let moved = crate::boot_timing::time("migrate_connector_tokens", || {
+            crate::identity::oauth_tokens::migrate_legacy_connector_tokens(&id_store, &identity_store)
+        });
+        if moved > 0 {
+            tracing::info!(moved, "identity: connector tokens moved into the sealed store");
+        }
+    }
     let global_memory_recorder =
         attach_global_memory(&id_store, &global_transcript_store, &backfill_def_ids);
     // A fork made before its mark said where the copied history came from gets that fact, signed (idempotent).
@@ -158,6 +184,7 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     ensure_initial_data(&mstore);
     recover_and_seed(&mstore, &id_store, &identity_store, &global_memory_recorder);
     install_key_resolvers(&mstore);
+    super::import_test_account::run_if_requested(&identity_store);
 
     Stores {
         mstore,
@@ -177,7 +204,7 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
 /// it, the conversation of each agent whose zone lost rows. Runs inside the repair, before the store
 /// is opened for use.
 pub(super) fn restore_repaired_history(fs: &FileStore, zones: &[String]) {
-    let Some(home) = registry::resolve_global_shared_root().and_then(|shared| shared.parent().map(std::path::Path::to_path_buf)) else { return };
+    let Some(home) = registry::resolve_agentmux_home() else { return };
     let stats = crate::backend::transcript_backfill::restore_damaged(&home, fs, zones);
     tracing::info!(?stats, "history repair: conversations put back from the per-channel copies");
 }
@@ -194,7 +221,7 @@ fn open_work_store(
     db_dir: &std::path::Path,
 ) -> (Arc<Store>, Option<Arc<Store>>) {
     let Some(path) = registry::resolve_isolated_work_store_path(db_dir) else {
-        return (identity_store.clone(), shared_store);
+        return open_host_work_stores(identity_store, shared_store);
     };
     let opened = path
         .parent()
@@ -205,9 +232,39 @@ fn open_work_store(
         tracing::error!(path = %path.display(), "Failed to open the channel's work store: {}", e);
         std::process::exit(1);
     }));
-    let reason = crate::registry::work_store::isolated_work_reason();
-    tracing::info!(path = %path.display(), reason = reason.as_str(), "work store: attached (channel-scoped)");
+    let reason = if crate::registry::work_store::isolated_work_enabled() {
+        crate::registry::work_store::isolated_work_reason().as_str()
+    } else {
+        "a gateway other than production"
+    };
+    tracing::info!(path = %path.display(), reason, "work store: attached (channel-scoped)");
     (store.clone(), Some(store))
+}
+
+/// The work store of a channel that keeps its own user state: the host's queue (the identity store and the shared store
+/// under the machine's shared folder), so every channel on the machine works from one board. Opened as a second handle
+/// beside the channel's own stores. A channel that owns the shared folder already has them open, and a folder this srv
+/// has given up leaves the channel on its own stores.
+fn open_host_work_stores(identity_store: &Arc<Store>, shared_store: Option<Arc<Store>>) -> (Arc<Store>, Option<Arc<Store>>) {
+    if !agentmux_common::channel_state_is_own() {
+        return (identity_store.clone(), shared_store);
+    }
+    let Some(host) = registry::resolve_host_root() else {
+        return (identity_store.clone(), shared_store);
+    };
+    let work = Store::open_identity_store(&host.join("identity-store.db"));
+    let jobs = Store::open_shared(&host.join("store.db"));
+    match (work, jobs) {
+        (Ok(work), Ok(jobs)) => {
+            tracing::info!(path = %host.display(), "work store: attached (the host's queue, beside this channel's own state)");
+            (Arc::new(work), Some(Arc::new(jobs)))
+        }
+        (work, jobs) => {
+            let why = work.err().or(jobs.err()).map(|e| e.to_string()).unwrap_or_default();
+            tracing::warn!(path = %host.display(), error = %why, "work store: the host's queue did not open; this channel keeps its own");
+            (identity_store.clone(), shared_store)
+        }
+    }
 }
 
 /// The copy-forward of the previous version's data before this version's first start: `Ok(true)` when it was copied, `Ok(false)`

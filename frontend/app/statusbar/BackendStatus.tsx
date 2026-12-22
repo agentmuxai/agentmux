@@ -9,6 +9,7 @@ import { getGpuInfo } from "@/util/gpuutil";
 import { Accessor, createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
 import { formatUptime, resolveUptimeSecs } from "./backend-uptime";
+import { useBackendPanelWidth } from "./use-backend-panel-width";
 import { Button } from "@/app/element/ui";
 import { healthSignals, startHealthSignals, worstHealthLevel } from "@/app/store/health-signals";
 import { healthLabel } from "@/app/store/health-signals-text";
@@ -45,11 +46,20 @@ interface BackendStatusPanelProps {
     anchor: PopoverAnchor;
     onClose: () => void;
     backendInfo: Accessor<BackendInfo | null>;
-    startedAt: Accessor<number | null>;
-    uptimeSecs: Accessor<number>;
+    uptimeSecs: Accessor<number | null>;
     restarting: Accessor<boolean>;
     onRestart: () => void;
     gpu: ReturnType<typeof getGpuInfo>;
+}
+
+/** The uptime row: the same clock as the chip. */
+function UptimeRow(props: { secs: number }): JSX.Element {
+    return (
+        <div class="status-bar-popover-row">
+            <span class="status-bar-popover-label">{t("backendStatus.uptime")}</span>
+            <span>{formatUptime(props.secs)}</span>
+        </div>
+    );
 }
 
 /**
@@ -64,7 +74,7 @@ const BackendStatusPanel = (props: BackendStatusPanelProps): JSX.Element => {
     const color = () => statusDotColor(backendStatus(), worstHealthLevel());
 
     // Opens upward, left-aligned to the status dot; positioning, zoom, dismiss and the airspace cut are AnchoredPopover's.
-    const POPOVER_WIDTH = 260;
+    const panelWidth = useBackendPanelWidth();
 
     return (
         <AnchoredPopover
@@ -75,7 +85,7 @@ const BackendStatusPanel = (props: BackendStatusPanelProps): JSX.Element => {
             class="status-bar-popover"
             role="dialog"
             aria-label={t("backendStatus.aria")}
-            style={{ width: `${POPOVER_WIDTH}px` }}
+            style={{ width: `${panelWidth()}px` }}
         >
             <HealthNotices />
             <RecentIncidents />
@@ -89,11 +99,8 @@ const BackendStatusPanel = (props: BackendStatusPanelProps): JSX.Element => {
                     <span>{backendInfo().pid}</span>
                 </div>
             </Show>
-            <Show when={props.startedAt() != null}>
-                <div class="status-bar-popover-row">
-                    <span class="status-bar-popover-label">{t("backendStatus.uptime")}</span>
-                    <span>{formatUptime(props.uptimeSecs())}</span>
-                </div>
+            <Show when={props.uptimeSecs() != null}>
+                <UptimeRow secs={props.uptimeSecs() ?? 0} />
             </Show>
             <Show when={backendInfo()?.web_endpoint}>
                 <div class="status-bar-popover-row">
@@ -189,6 +196,46 @@ const BackendStatusPanel = (props: BackendStatusPanelProps): JSX.Element => {
 
 BackendStatusPanel.displayName = "BackendStatusPanel";
 
+/** The backend's uptime, kept out of the chip component: the latest sysinfo sample, shown as it arrives. It
+ *  comes from srv's monotonic clock, so it needs no host start time and the web and headless pages, which have
+ *  none, show it too. A backend that is not running sends no sample, so the value stays where it stopped. */
+function useBackendUptime(
+    setBackendInfo: (next: BackendInfo | null) => void,
+    backendStatus: Accessor<string | null>,
+): { uptimeSecs: Accessor<number | null> } {
+    const [startedAt, setStartedAt] = createSignal<number | null>(null);
+    const [uptimeSecs, setUptimeSecs] = createSignal<number | null>(null);
+
+    // Fetch started_at when backend becomes running
+    createEffect(() => {
+        const status = backendStatus();
+        if (status === "running" && startedAt() == null) {
+            getApi().getBackendInfo().then((info) => {
+                setBackendInfo(info);
+                if (info?.started_at) {
+                    setStartedAt(new Date(info.started_at).getTime());
+                }
+            }).catch(() => {});
+        }
+    });
+
+    // Drive uptime from the sysinfo event so all windows update in sync — every window receives the same tick
+    // and shows the same integer, eliminating phase drift. The value comes from srv's MONOTONIC `uptime_secs`,
+    // not from subtracting the event's wall-clock `ts` from the host's `started_at` stamp: two independent
+    // wall-clock reads spanning the backend's whole lifetime go negative under any backwards clock step (NTP
+    // correction, manual set, VM resume). `ts` is still passed as a clamped fallback for a payload that
+    // predates the field (see `backend-uptime.ts`).
+    onMount(() => {
+        const unsub = onMuxEvent(WpsEvent.SysInfo, (data) => {
+                const next = resolveUptimeSecs(data?.uptime_secs, data?.ts, startedAt());
+                if (next != null) setUptimeSecs(next);
+            }, "local");
+        onCleanup(() => unsub?.());
+    });
+
+    return { uptimeSecs };
+}
+
 const BackendStatus = (): JSX.Element => {
     const backendStatus = atoms.backendStatusAtom;
     const [popoverOpen, setPopoverOpen] = createSignal(false);
@@ -208,46 +255,10 @@ const BackendStatus = (): JSX.Element => {
         });
     };
 
-    const [startedAt, setStartedAt] = createSignal<number | null>(null);
-    const [uptimeSecs, setUptimeSecs] = createSignal(0);
     const [backendInfo, setBackendInfo] = createSignal<BackendInfo | null>(null);
+    const { uptimeSecs } = useBackendUptime(setBackendInfo, backendStatus);
     let triggerRef: HTMLButtonElement | undefined;
     const gpu = getGpuInfo(); // WebGL/GPU capability — static for the renderer process
-
-    // Fetch started_at when backend becomes running
-    createEffect(() => {
-        const status = backendStatus();
-        if (status === "running" && startedAt() == null) {
-            getApi().getBackendInfo().then((info) => {
-                setBackendInfo(info);
-                if (info?.started_at) {
-                    setStartedAt(new Date(info.started_at).getTime());
-                }
-            }).catch(() => {});
-        }
-    });
-
-    // Drive uptime from the sysinfo event so all windows update in sync — every
-    // window receives the same tick and shows the same integer, eliminating
-    // phase drift.
-    //
-    // The value itself comes from srv's MONOTONIC `uptime_secs`, not from
-    // subtracting the event's wall-clock `ts` from the host's `started_at`
-    // stamp. Those are two independent wall-clock reads spanning the backend's
-    // whole lifetime, so any backwards clock step (NTP correction, manual set,
-    // VM resume) made the difference negative and left it that way until the
-    // next restart. See `backend-uptime.ts` for the live 2081 -> 2026 case this
-    // fixes. `ts` is still passed as a clamped fallback for a payload that
-    // predates the field.
-    onMount(() => {
-        const unsub = onMuxEvent(WpsEvent.SysInfo, (data) => {
-                const next = resolveUptimeSecs(data?.uptime_secs, data?.ts, startedAt());
-                if (next != null) {
-                    setUptimeSecs(next);
-                }
-            }, "local");
-        onCleanup(() => unsub?.());
-    });
 
     onMount(() => onCleanup(startHealthSignals()));
 
@@ -297,11 +308,11 @@ const BackendStatus = (): JSX.Element => {
                 <span class={`status-icon${iconSpin() ? " status-icon-spin" : ""}`} style={{ color: color() }}>
                     {icon()}
                 </span>
-                <Show when={backendStatus() === "running" && startedAt() != null}>
+                <Show when={backendStatus() === "running" && uptimeSecs() != null}>
                     <span
                         class="stat-mono stat-uptime"
-                        style={{ "min-width": uptimeSecs() < 3600 ? "5ch" : uptimeSecs() < 86400 ? "8ch" : "12ch" }}
-                    >{formatUptime(uptimeSecs())}</span>
+                        style={{ "min-width": (uptimeSecs() ?? 0) < 3600 ? "5ch" : (uptimeSecs() ?? 0) < 86400 ? "8ch" : "12ch" }}
+                    >{formatUptime(uptimeSecs() ?? 0)}</span>
                 </Show>
                 {/* A recovery notice is still open (spec §4.3); the dot keeps its colour. */}
                 <Show when={hasOpenIncident()}>
@@ -319,7 +330,6 @@ const BackendStatus = (): JSX.Element => {
                     anchor={triggerRef}
                     onClose={() => setPopoverOpen(false)}
                     backendInfo={backendInfo}
-                    startedAt={startedAt}
                     uptimeSecs={uptimeSecs}
                     restarting={restarting}
                     onRestart={handleRestart}

@@ -16,7 +16,7 @@ import type { FollowScroll } from "../../../scroll/follow-scroll";
 import { scrollTranscriptBy, scrollTranscriptTo } from "../scroll/one-way-flow";
 import type { AgentDocumentVirtualListProps } from "./AgentDocumentVirtualList";
 
-export interface ListZoomAnchorDeps {
+interface ListZoomAnchorDeps {
     scroller: () => HTMLElement | undefined;
     /** The pane's zoom now: before the change when capturing, after it when restoring. */
     zoom: () => number;

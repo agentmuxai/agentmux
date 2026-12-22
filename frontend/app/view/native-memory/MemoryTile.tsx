@@ -26,7 +26,7 @@ export interface MemoryTileBadge {
     title?: string;
 }
 
-export interface MemoryTileProps {
+interface MemoryTileProps {
     /** Font Awesome icon name, e.g. "fa-file-lines". */
     icon: string;
     title: string;

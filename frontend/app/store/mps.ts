@@ -8,6 +8,7 @@ import { sendRawRpcMessage } from "./ws";
 import { noteListenerTime } from "./ws-slow-handler";
 import { noteSwitchActivity } from "./switch-activity";
 import { flushPendingMuxUpdates, MUX_OBJ_UPDATE_EVENT, ORDER_INDEPENDENT_EVENTS } from "./mos-update-queue";
+import { tabSwitchCoverFading, whenTabSwitchCoverNotFading } from "./tab-switch-cover";
 import type { SubscriptionRequest } from "@/app/store/rpc-api";
 import type { MuxEvent } from "@/types/rpc/MuxEvent";
 import { isNoPayloadMuxEvent, type MuxEventPayloads } from "./mps-events.generated";
@@ -167,6 +168,32 @@ function muxEventUnsubscribe(...unsubscribes: MuxEventUnsubscribe[]) {
     }
 }
 
+/** The blocks whose output this window follows, with how many file subjects read each. srv sends a block's output
+ *  only to a window that asked for that block (scope `block:<id>`); without this, every window got every block's
+ *  output, read or not, and a window with many panes handled thousands of messages a minute for nobody. */
+const followedBlocks = new Map<string, { subjects: number; stop: () => void }>();
+
+function followBlockFile(zoneId: string): void {
+    const followed = followedBlocks.get(zoneId);
+    if (followed != null) {
+        followed.subjects++;
+        return;
+    }
+    const stop = onMuxEvent(
+        "blockfile",
+        (fileData) => fileSubjects.get(fileData.zoneid + "|" + fileData.filename)?.next(fileData),
+        `block:${zoneId}`
+    );
+    followedBlocks.set(zoneId, { subjects: 1, stop });
+}
+
+function unfollowBlockFile(zoneId: string): void {
+    const followed = followedBlocks.get(zoneId);
+    if (followed == null || --followed.subjects > 0) return;
+    followedBlocks.delete(zoneId);
+    followed.stop();
+}
+
 function getFileSubject(zoneId: string, fileName: string): SubjectWithRef<WSFileEventData> {
     const subjectKey = zoneId + "|" + fileName;
     let subject = fileSubjects.get(subjectKey);
@@ -178,9 +205,16 @@ function getFileSubject(zoneId: string, fileName: string): SubjectWithRef<WSFile
             if (subject.refCount === 0) {
                 subject.complete();
                 fileSubjects.delete(subjectKey);
+                unfollowBlockFile(zoneId);
             }
         };
         fileSubjects.set(subjectKey, subject);
+        followBlockFile(zoneId);
+    } else {
+        // Another reader of a file the window already follows: ask srv again. The first ask may have been refused (sent before the
+        // window's connection was proven), and a reader that finds the subject held would otherwise send nothing and wait for output
+        // srv never pushes, however often its pane is reopened. The message carries the same scopes as before.
+        updateMuxEventSub("blockfile");
     }
     subject.refCount++;
     return subject;
@@ -216,8 +250,16 @@ function dispatchToSubjects(event: MuxEvent) {
     }
 }
 
-function handleMuxEvent(event: MuxEvent) {
-    noteSwitchActivity(event.event);
+// The reveal animation runs 160 ms; output and telemetry arriving in it must not take a frame from it. They are
+// held (nothing dropped) and drained after the cover leaves, in short slices so the newly shown tab's catch-up
+// is spread across frames instead of landing in one long task right after the reveal.
+const FADING_HELD_EVENTS = new Set(["blockfile", "blockstats", "sysinfo", "tool_chunk"]);
+const HELD_DRAIN_BUDGET_MS = 6;
+const heldEvents: MuxEvent[] = [];
+let heldDrainTimer: ReturnType<typeof setTimeout> | null = null;
+let cancelHeldWait: (() => void) | null = null;
+
+function dispatchEventNow(event: MuxEvent): void {
     if (DEFERRED_EVENTS.has(event.event)) {
         setTimeout(() => dispatchToSubjects(event), 0);
         return;
@@ -226,6 +268,42 @@ function handleMuxEvent(event: MuxEvent) {
     // they are applied first, in arrival order; the output stream does not read them and leaves them pending.
     if (event.event !== MUX_OBJ_UPDATE_EVENT && !ORDER_INDEPENDENT_EVENTS.has(event.event)) flushPendingMuxUpdates();
     dispatchToSubjects(event);
+}
+
+function scheduleHeldDrain(): void {
+    if (heldDrainTimer != null || heldEvents.length === 0) return;
+    if (tabSwitchCoverFading()) {
+        if (cancelHeldWait == null) {
+            cancelHeldWait = whenTabSwitchCoverNotFading(() => {
+                cancelHeldWait = null;
+                scheduleHeldDrain();
+            });
+        }
+        return;
+    }
+    heldDrainTimer = setTimeout(() => {
+        heldDrainTimer = null;
+        if (tabSwitchCoverFading()) {
+            scheduleHeldDrain();
+            return;
+        }
+        const started = performance.now();
+        while (heldEvents.length > 0 && performance.now() - started < HELD_DRAIN_BUDGET_MS) {
+            dispatchEventNow(heldEvents.shift()!);
+        }
+        if (heldEvents.length > 0) scheduleHeldDrain();
+    }, 0);
+}
+
+function handleMuxEvent(event: MuxEvent) {
+    noteSwitchActivity(event.event);
+    // Hold while a backlog from the fade is still draining too, so streamed output stays in arrival order.
+    if ((tabSwitchCoverFading() || heldEvents.length > 0) && FADING_HELD_EVENTS.has(event.event)) {
+        heldEvents.push(event);
+        scheduleHeldDrain();
+        return;
+    }
+    dispatchEventNow(event);
 }
 
 /** Subscribes to an event srv publishes with a typed payload (mps-events.generated.ts):

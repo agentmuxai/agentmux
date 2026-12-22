@@ -127,7 +127,48 @@ async fn a_drone_that_has_run_is_listed_from_the_store_the_drone_pane_reads() {
     let list = list(&state).await.unwrap();
     let v = view(&list, &drone.id);
     assert_eq!((v.source.as_str(), v.name.as_str(), v.recent.len()), ("drone", "Say hello", 1));
+    assert_eq!((v.action.kind.as_str(), v.action.name.as_str()), ("drone", "Say hello"));
     assert_eq!(list.jobs.iter().filter(|j| j.source == "drone").count(), 1, "a drone with no run is not a job: {:?}", list.jobs.iter().map(|j| &j.name).collect::<Vec<_>>());
+}
+
+/// Every job says what it does (§3.2): its stored action kind and its one name, for a cron, drone or cloud job.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_job_carries_its_action_kind_and_its_one_name() {
+    let (state, _) = state();
+    let target = "jobs-target";
+    let uid = "uid-jobs-target";
+    state.reactive_handler.register_agent_full(target, "b-jobs-target", None, 0, None, Some(uid), "test.jobs").unwrap();
+    job(&state, "jobs-msg", "uid-a");
+
+    let mut task = test_job("jobs-task", "", "", "", "uid-a");
+    task.action_kind = "task".to_string();
+    task.action = json!({ "kind": "task", "title": "Look", "payload": "x", "target": "" });
+    state.mstore.cron_create(&task).unwrap();
+
+    let mut spawn = test_job("jobs-spawn", "", "", "", "uid-a");
+    spawn.action_kind = "spawn".to_string();
+    spawn.action = json!({ "kind": "spawn", "leader": uid, "brief": "go" });
+    state.mstore.cron_create(&spawn).unwrap();
+
+    let def: crate::drone::types::DroneDefinition = serde_json::from_value(json!({
+        "id": "", "name": "Say hello", "created_at": 0, "updated_at": 0, "graph": { "nodes": [], "edges": [] },
+    }))
+    .unwrap();
+    let drone = crate::server::drone_handlers::upsert_drone(&state, def).unwrap();
+    let mut drone_job = test_job("jobs-drone", "", "", "", "uid-a");
+    drone_job.action_kind = "drone".to_string();
+    drone_job.action = json!({ "kind": "drone", "drone_id": drone.id });
+    state.mstore.cron_create(&drone_job).unwrap();
+
+    let list = list(&state).await.unwrap();
+    let action = |id: &str| {
+        let v = view(&list, id);
+        (v.action.kind.as_str(), v.action.name.as_str())
+    };
+    assert_eq!(action("jobs-msg"), ("message", target), "a message names the agent it messages");
+    assert_eq!(action("jobs-task"), ("task", ""), "a task names no one");
+    assert_eq!(action("jobs-spawn"), ("spawn", target), "a spawn names the leader's agent, resolved from its uid");
+    assert_eq!(action("jobs-drone"), ("drone", "Say hello"), "a drone job names the drone it runs");
 }
 
 /// A drone run is on the ledger as the connection that started it: an agent's as that agent's, never the operator's,
@@ -231,8 +272,13 @@ async fn an_agent_connection_acts_only_on_its_own_jobs_and_never_pauses_all() {
         .reactive_handler
         .register_agent_full(&slug, &format!("b-{slug}"), None, 0, None, Some(&uid), "test.jobs")
         .unwrap();
+    // The other job belongs to an agent that still exists: a job whose makers are all gone is open to any agent.
+    let other_uid = "uid-someone-else";
+    let mut def = crate::backend::storage::agents::test_agent_def(other_uid, "jobs-someone-else", "claude", "host", 1, "");
+    def.slug = "jobs-someone-else".to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
     job(&state, "jobs-mine", &uid);
-    job(&state, "jobs-theirs", "uid-someone-else");
+    job(&state, "jobs-theirs", other_uid);
 
     act(&state, act_req("pause", Some("jobs-mine")), &agent(&slug)).await.unwrap();
     let refused = act(&state, act_req("pause", Some("jobs-theirs")), &agent(&slug)).await.unwrap_err();
@@ -294,6 +340,7 @@ fn jobs_sort_by_next_run_then_name() {
         id: name.into(),
         source: "cron".into(),
         name: name.into(),
+        action: JobActionView { kind: "message".into(), name: "target".into() },
         owner: String::new(),
         owner_uid: String::new(),
         owner_block_id: None,
@@ -360,6 +407,7 @@ async fn an_approved_cloud_job_is_listed_with_its_reporter_and_its_missed_slots(
     let listed = list(&state).await.unwrap();
     let cloud = view(&listed, id);
     assert_eq!((cloud.source.as_str(), cloud.name.as_str(), cloud.trigger_kind.as_str()), ("cloud", "Cloud nightly", "cron"));
+    assert_eq!((cloud.action.kind.as_str(), cloud.action.name.as_str()), ("cloud", ""));
     assert_eq!((cloud.expression.as_str(), cloud.tz.as_str(), cloud.actions), ("0 2 * * *", "UTC", false));
     assert!(cloud.next_run_ms.is_some_and(|n| n > now_ms()));
     assert_eq!(cloud.recent.len(), 1);

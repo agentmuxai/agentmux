@@ -22,6 +22,7 @@ export const BUILTIN_SINGLETON_VIEWS: ReadonlySet<string> = new Set([
     "audit",
     "connectors",
     "drone",
+    "factory",
     "help",
     "kanban",
     "memory",
@@ -45,7 +46,7 @@ export function isSingletonView(view: string | undefined): boolean {
 }
 
 /** Where a click looks for the pane it would bring back: this window only, or every window of the app. */
-export type PaneScope = "window" | "app";
+type PaneScope = "window" | "app";
 
 /**
  * Views whose pane holds something exclusive, so a second copy in another window would be a conflict, not a

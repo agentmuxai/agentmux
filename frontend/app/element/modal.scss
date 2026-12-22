@@ -192,10 +192,32 @@
 
 // Tab / pane scoped panels cannot rely on viewport-relative height —
 // the mount node is usually smaller than the window. Cap the panel to
-// its scoped ancestor instead.
+// its scoped ancestor instead. The panel is zoomed and the root is not: the `%` is the root's real room and the
+// panel's own lengths are scaled by the zoom, so the 48px the cap leaves (the same 24px each side at any zoom) is
+// written in the panel's lengths, divided by the zoom. A flat 48px was 72 real pixels at 150%.
 .modal-root[data-scope="tab"] .modal-panel,
 .modal-root[data-scope="pane"] .modal-panel {
-    max-height: calc(100% - #{2 * 24px});
+    max-height: calc(100% - #{2 * 24px} / var(--zoomfactor));
+}
+
+// A panel with a footer keeps its header and its footer in view and scrolls its body between them. As one scroller,
+// the footer (Close, Save) was past the panel's edge whenever the content was taller than the room: at 150% chrome
+// zoom the same dialog is half again as tall, and the footer sat below the cap until the panel was scrolled. A
+// panel with no footer is still one scroller, as is anything else in it that does not shrink.
+.modal-panel:has(> .modal-panel-footer) {
+    display: flex;
+    flex-direction: column;
+
+    > .modal-panel-header,
+    > .modal-panel-footer {
+        flex: none;
+    }
+
+    > .modal-panel-body {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow: auto;
+    }
 }
 
 .modal-focus-sentinel {
@@ -217,6 +239,17 @@
 .modal-panel-header {
     padding: var(--space-4) var(--space-5) var(--space-2);
     border-bottom: 1px solid var(--border-color);
+}
+
+// A header with a prompt class (ModalHeader `promptClass`): the class bar and tint, and the class icon and word above the
+// title. Only the header changes; the modal keeps its frame.
+.modal-panel-header[data-prompt-class] {
+    border-left: 4px solid var(--prompt-edge);
+    background: color-mix(in srgb, var(--prompt-edge) 8%, var(--prompt-surface));
+}
+
+.modal-panel-header[data-prompt-class] > .prompt-frame__head--inline {
+    margin-bottom: var(--space-1);
 }
 
 .modal-panel-title {
@@ -390,10 +423,10 @@
     // padding; compact uses 1px so the subtraction is wrong and the
     // panel can't use the height the root gives it (~46px wasted).
     // `100%` works for both window scope (root is fixed/full-viewport)
-    // and tab/pane scope (root is absolute/full-region). Codex P2 on
-    // PR #1060.
+    // and tab/pane scope (root is absolute/full-region). The 2px is
+    // the panel's own length, so it is divided by the zoom (above).
     .modal-panel {
-        max-height: calc(100% - 2px);
+        max-height: calc(100% - 2px / var(--zoomfactor));
     }
 
     .modal-panel-header {

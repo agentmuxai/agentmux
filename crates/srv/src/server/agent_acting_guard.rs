@@ -5,7 +5,8 @@
 //! process tree: an agent's own calls carry its token. From anywhere else it is served as before (the app's window, a terminal
 //! of the person's, a peer server). The routes this covers are in [`GUARDED`].
 //!
-//! A sender that cannot be determined is admitted and counted (`m4.token_origin_undetermined`), as for a token.
+//! A sender that cannot be determined is admitted and counted (`m4.token_origin_undetermined`). A token from such a sender is
+//! refused (`token_origin`).
 
 use axum::body::Body;
 use axum::extract::State;
@@ -27,6 +28,7 @@ pub(super) const GUARDED: &[(&str, &str)] = &[
     ("POST", "/api/v1/agent/move"),
     ("POST", "/api/v1/agent/bring_back"),
     ("POST", "/api/v1/agent/move_status"),
+    ("POST", "/api/v1/agent/retire"),
     ("POST", "/api/v1/agent/open"),
     ("POST", "/api/v1/agent/open_view"),
     ("POST", "/api/v1/agent/open_many"),
@@ -35,6 +37,7 @@ pub(super) const GUARDED: &[(&str, &str)] = &[
     ("POST", "/agentmux/reactive/inject-files"),
     ("POST", "/agentmux/reactive/register"),
     ("POST", "/agentmux/reactive/ensure-signing-key"),
+    ("POST", "/agentmux/service/notice"),
     ("GET", "/agentmux/reactive/transcript"),
     ("GET", "/agentmux/reactive/history/search"),
     ("POST", "/api/v1/agent/memory/session-start/part"),

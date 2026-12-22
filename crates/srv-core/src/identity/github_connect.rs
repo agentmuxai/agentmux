@@ -52,6 +52,16 @@ pub fn workflows_allowed(account: &IdentityAccount, agent: &str) -> bool {
     workflows_allowed_in(&account.context, agent)
 }
 
+/// Whether an agent may ask for a short workflow push of its own (`workflow_grants`, `gh push-workflows`). On unless the
+/// person set the account's `workflows_self_service` to anything but `true`; then only the agents in `workflows_agents` change workflows.
+pub fn workflows_self_service_allowed(account: Option<&IdentityAccount>) -> bool {
+    account.is_none_or(|a| workflows_self_service_in(&a.context))
+}
+
+fn workflows_self_service_in(context: &Value) -> bool {
+    context.get("workflows_self_service").is_none_or(|v| v.as_bool() == Some(true))
+}
+
 fn workflows_allowed_in(context: &Value, agent: &str) -> bool {
     context
         .get("workflows_agents")
@@ -330,6 +340,15 @@ mod tests {
         assert!(!grant_is_gone(&c(true, None, Some("active"))));
         assert!(!grant_is_gone(&c(true, Some("unavailable"), None)), "a failure to ask says nothing");
         assert!(!grant_is_gone(&c(false, None, Some("revoked"))), "signed out: nothing was asked");
+    }
+
+    #[test]
+    fn an_agent_may_ask_for_a_workflow_push_unless_the_person_turned_that_off() {
+        assert!(workflows_self_service_allowed(None));
+        assert!(workflows_self_service_in(&json!({ "broker": true })));
+        assert!(workflows_self_service_in(&json!({ "workflows_self_service": true })));
+        assert!(!workflows_self_service_in(&json!({ "workflows_self_service": false })));
+        assert!(!workflows_self_service_in(&json!({ "workflows_self_service": "false" })), "anything but true, once set, is off");
     }
 
     #[test]

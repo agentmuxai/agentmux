@@ -12,7 +12,7 @@ import type { Placed } from "./atlas-layout";
 import { isDrag, nodesInRect, rectBetween, toMapRect, type Rect } from "./atlas-select";
 import { localPoint, type Viewport } from "./atlas-viewport";
 
-export interface AtlasLasso {
+interface AtlasLasso {
     /** The box being drawn, in the pane's pixels; null when none is. */
     rect: Accessor<Rect | null>;
     /** The keys of the nodes the box touches now. */

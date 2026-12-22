@@ -30,6 +30,9 @@ export enum DropDirection {
     WideTop = 9,
     WideCenter = 10,
     WideBottom = 11,
+    /** A full-height column across the whole layout: at its left edge, at its right edge (the tall guides, dropGuides.ts). */
+    WideLeft = 12,
+    WideRight = 13,
 }
 
 export enum FlexDirection {
@@ -164,7 +167,7 @@ export interface LayoutTreeCommitPendingAction extends LayoutTreeAction {
     type: LayoutTreeActionType.CommitPendingAction;
 }
 
-export interface LayoutTreeClearPendingAction extends LayoutTreeAction {
+interface LayoutTreeClearPendingAction extends LayoutTreeAction {
     type: LayoutTreeActionType.ClearPendingAction;
 }
 
@@ -304,7 +307,7 @@ export interface LayoutNode {
     _slipAnchor?: true;
 }
 
-export type LayoutTreeStateSetter = (value: LayoutState) => void;
+type LayoutTreeStateSetter = (value: LayoutState) => void;
 
 export type LayoutTreeState = {
     rootNode: LayoutNode;

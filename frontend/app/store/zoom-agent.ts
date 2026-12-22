@@ -6,6 +6,7 @@
 // the way the person's own zoom does, tells the person with an Undo, and never moves focus. Published to the host as
 // `window.__agentmux_zoom`, which it calls in the window that holds the caller's pane.
 
+import { t } from "@/app/i18n/i18n";
 import { setNotificationAction } from "@/app/notification/usenotification";
 import { getBlockComponentModel } from "@/app/store/block-component-registry";
 import { pushNotification } from "@/app/store/flash-notifications";
@@ -89,7 +90,7 @@ function announce(agent: string, changes: ZoomChange[]): void {
         type: "info",
         expiration: at + UNDO_MS,
         expiresWithActions: true,
-        actions: [{ label: "Undo", actionKey: `${id}:undo` }],
+        actions: [{ label: t("filesFooter.undo"), actionKey: `${id}:undo` }],
     });
 }
 
@@ -101,11 +102,12 @@ function undoNow(agent: string, changes: ZoomChange[], inScope?: (c: ZoomChange)
         pushNotification({
             id: `zoom-agent:${agent}:undone`,
             icon: "fa-magnifying-glass",
-            title: "Not undone",
-            message: "The zoom has changed since, so it was left as it is.",
+            title: t("shortcutNotice.notUndone"),
+            message: t("zoomNotice.changedSince"),
             timestamp: new Date().toISOString(),
             type: "info",
             expiration: Date.now() + 8000,
+            history: false,
         });
     }
     return { restored: restore, left };
@@ -119,13 +121,13 @@ function made(agent: string, changes: ZoomChange[]): Record<string, unknown> {
     return { ok: true, changes: real, undo_token: ledger.add(agent, real), shown: true };
 }
 
-export type GetReq = { blocks: string[] };
-export type SetReq = { agent: string; target: ZoomTarget; block?: string; value: unknown };
-export type ResetReq = { agent: string; target: ZoomTarget | "all"; block?: string; blocks?: string[]; chrome?: boolean };
-export type UndoReq = { agent: string; token: unknown; panes?: string[] };
+type GetReq = { blocks: string[] };
+type SetReq = { agent: string; target: ZoomTarget; block?: string; value: unknown };
+type ResetReq = { agent: string; target: ZoomTarget | "all"; block?: string; blocks?: string[]; chrome?: boolean };
+type UndoReq = { agent: string; token: unknown; panes?: string[] };
 
 /** `get`: the chrome's zoom and each named pane's, with their ranges. */
-export function zoomGet(req: GetReq): Record<string, unknown> {
+function zoomGet(req: GetReq): Record<string, unknown> {
     const panes = req.blocks.map((block) => {
         const view = viewOf(block);
         const ok = supported(block);
@@ -142,7 +144,7 @@ export function zoomGet(req: GetReq): Record<string, unknown> {
 }
 
 /** `set`: a pane's zoom, or the window's chrome, by value. */
-export function zoomSet(req: SetReq): Record<string, unknown> {
+function zoomSet(req: SetReq): Record<string, unknown> {
     const range = req.target === "chrome" ? chromeRange() : req.block ? paneRange(req.block) : null;
     if (!range) return refusal("not_found", "set with target pane needs `block`");
     const problem = req.target === "pane" && req.block ? paneProblem(req.block) : null;
@@ -157,7 +159,7 @@ export function zoomSet(req: SetReq): Record<string, unknown> {
 }
 
 /** `reset`: back to 100%. `all` is every zoomable pane in the tab (`blocks`), and the chrome too with `chrome`. */
-export function zoomReset(req: ResetReq): Record<string, unknown> {
+function zoomReset(req: ResetReq): Record<string, unknown> {
     // A pane's independent parts (the Editor's file tree, the Files places) are levels of their own: reset with it.
     const named = req.target === "all" ? (req.blocks ?? []).filter(supported) : req.target === "pane" && req.block ? [req.block] : [];
     const panes = named.flatMap(zoomSubjectsOf);
@@ -181,7 +183,7 @@ export function zoomPrompt(req: { block?: string }): Record<string, unknown> {
 }
 
 /** `undo`: what a token's call changed, except what the person has changed since. */
-export function zoomUndo(req: UndoReq): Record<string, unknown> {
+function zoomUndo(req: UndoReq): Record<string, unknown> {
     const changes = ledger.take(req.agent, req.token);
     if (!Array.isArray(changes)) return changes;
     const scope = req.panes ? new Set(req.panes) : null;
@@ -189,8 +191,8 @@ export function zoomUndo(req: UndoReq): Record<string, unknown> {
 }
 
 /** `all`: the panes are the whole tab (none was named), so a pane with no pane zoom is listed apart, not counted against `ok`. */
-export type CheckReq = { blocks: string[]; axis?: "x" | "y" | "both"; minTextPx?: number; all?: boolean };
-export type FitReq = { agent: string; blocks: string[]; max?: number; minTextPx?: number; axis?: "x" | "y" | "both"; apply?: boolean; all?: boolean };
+type CheckReq = { blocks: string[]; axis?: "x" | "y" | "both"; minTextPx?: number; all?: boolean };
+type FitReq = { agent: string; blocks: string[]; max?: number; minTextPx?: number; axis?: "x" | "y" | "both"; apply?: boolean; all?: boolean };
 
 /** The panes a whole-tab call looks at, and the ones with no pane zoom (a browser, a widget) that it leaves out. A named pane is never left out. */
 function zoomablePanes(req: { blocks: string[]; all?: boolean }): { blocks: string[]; not_zoomable: { block: string; view?: string }[] } {

@@ -7,14 +7,15 @@ import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import type { PaneVoiceHandle } from "@/app/hook/useVoiceInput";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { atoms, getApi, lanInstancesAtom, MOS } from "@/app/store/global";
+import { atoms, lanInstancesAtom, MOS } from "@/app/store/global";
 import { getHostName } from "@/app/store/misc-utils";
 import { computerChoices } from "./components/my-agents-move";
 import { agentModels } from "./agent-models";
 import { buildAgentPaneIcon } from "./components/AgentPaneIcon";
 import { paneIconInput, samePaneIconInput } from "./pane-icon-input";
+import { effectiveModelFacts, effectiveProvider } from "./icon-facts";
 import { useAgentDefinitions } from "./components/AgentPicker";
-import { getProvider, isAccountListed, PROVIDERS } from "./providers";
+import { getProvider, isAccountListed } from "./providers";
 import { Logger } from "@/util/logger";
 import { translateError } from "@/app/errors/translate";
 import { buildInstanceSlug } from "./defaults/instance-slug";
@@ -24,23 +25,25 @@ import type { LaunchOverrides } from "./launch-overrides";
 import { deriveSlug } from "./agent-slug";
 import { isHarnessProvider } from "./harness-options";
 import { recallHarnessChoice } from "./remembered-runtime";
-import { checkNodejsForProvider, ensureProviderAuthDir, resolveCliBin, resolveEffectiveLaunchProvider, resolveLaunchRuntime, commitLaunch } from "./agent-launch-env";
+import { checkNodejsForProvider, resolveCliBin, resolveEffectiveLaunchProvider, resolveLaunchRuntime, commitLaunch } from "./agent-launch-env";
 import { resolveForkSessionArgs } from "./fork-session-args";
 import { HISTORY_TAB_FOR_META_KEY, historyTabLabel } from "./open-history-tab";
-import { agentBodyMenuItems } from "./agent-body-menu";
+import { agentBodyMenuItems, agentBodyMenuTail, showsConversation, type AgentBodyMenuHost } from "./agent-body-menu";
+import { shortcutFor } from "@/app/keybindings";
 import { requestShutdown } from "./shutdown/shut-down-agent";
 import type { ModalLayerRequest } from "@/app/element/modal-layer";
 import { quickForkAgent } from "./quick-fork";
 import { cancelComposerFocusRequest, focusComposer, requestComposerFocus } from "../../agent-model/composer-focus";
-import { isPersistentLaunch, launchController, TERMINAL_PANE_META } from "./launch-args";
+import { isPersistentLaunch } from "./launch-args";
 import { recallRuntime } from "./remembered-runtime";
 import { buildPaneArgs } from "./buildRuntimeArgs";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { markAgentOpen } from "./open-trace";
 import { messagesHeaderButtons } from "./messages/messages-state";
-import { searchHeaderButtons } from "./search/search-bridge";
+import { searchControlsFor, searchHeaderButtons } from "./search/search-bridge";
 import { launchResumesConversation, requestCatchUp } from "./catch-up-request";
 import { isContainerAgentMode, isContainerAgentType } from "@/util/runtime-kind";
+import { ENV_CONTENT_TYPE, isSealedEnvPlaceholder } from "./agent-env";
 import { sharedFolderOverlaps, type SharedFolderAsk } from "./shared-folder-ask";
 import {
     allocateLaunchWorkDir,
@@ -140,6 +143,11 @@ export class AgentViewModel {
         return {
             appendFinal: (text: string) => target.current?.appendFinal(text),
             setInterim: (text: string) => target.current?.setInterim(text),
+            // Only while the composer is on screen and can send.
+            get submit() {
+                const send = target.current?.submit;
+                return send ? () => send() : undefined;
+            },
             // The composer says it, beside the mic (VoiceSetupNotice.tsx), while it is on screen.
             get showsSetupNotice() {
                 return target.current != null;
@@ -178,7 +186,10 @@ export class AgentViewModel {
         // Compared by value: a meta write that leaves the harness and the model alone builds no new icon, and a
         // model switched in place changes the badge.
         const iconInput = createMemo(
-            () => paneIconInput(this.blockAtom()?.meta, this.agentDefinitions()),
+            () => {
+                const meta = this.blockAtom()?.meta;
+                return paneIconInput(meta, this.agentDefinitions(), effectiveModelFacts(meta), effectiveProvider(meta));
+            },
             null,
             { equals: samePaneIconInput }
         );
@@ -191,7 +202,7 @@ export class AgentViewModel {
             const meta = this.blockAtom()?.meta;
             const icon = meta?.["agentIcon"];
             if (typeof icon === "string" && icon.length > 0) return icon;
-            return "sparkles";
+            return "robot";
         };
         this.viewName = () => {
             const meta = this.blockAtom()?.meta;
@@ -260,135 +271,6 @@ export class AgentViewModel {
             (e) => Logger.error("agent", "Archiving the current session before a new one failed", { error: String(e) })
         );
 
-    /**
-     * Launch an agent in presentation view.
-     * For Phase 1, agentId maps to a provider ID (claude/codex/gemini/kimi/openclaw/pi).
-     * Sets block metadata with CLI config and creates a SubprocessController.
-     * The agent CLI is not started until the user sends the first message.
-     */
-    launchAgent = async (agentId: string): Promise<void> => {
-        const provider = PROVIDERS[agentId];
-        if (!provider) {
-            Logger.error("agent", "Unknown agent", { agentId });
-            return;
-        }
-
-        // Check Node.js availability for npm-based providers
-        const nodejsError = await checkNodejsForProvider(provider);
-        if (nodejsError) {
-            this.nodejsError = nodejsError;
-            Logger.error("agent", "Node.js not available", { agentId, error: nodejsError });
-            return;
-        }
-
-        const version = getApi().getAboutModalDetails().version;
-        // Where the backend actually installed the CLI -- see resolveCliBin.
-        let cliBin: string;
-        try {
-            cliBin = await resolveCliBin(provider, this.blockId, this.blockId, agentId);
-        } catch (e) {
-            const t = translateError(e);
-            this.launchError = `${t.title}: ${t.message}`;
-            Logger.error("agent", "Could not resolve the agent CLI", { agentId, error: String(e) });
-            return;
-        }
-
-        Logger.info("agent", `Launching agent ${agentId} (v${version})`, {
-            agentId,
-            launchArgs: provider.launchArgs,
-            outputFormat: provider.styledOutputFormat,
-        });
-
-        const blockId = this.blockId;
-
-        // Build CLI args: use persistent args if available, otherwise standard launch args
-        const isPersistent = provider.controllerType === "persistent";
-        const cliArgs = isPersistent && provider.persistentLaunchArgs
-            ? [...provider.persistentLaunchArgs]
-            : [...provider.launchArgs];
-
-        // Build env vars: unset nested-session guards by setting them empty
-        const envVars: Record<string, string> = {};
-        if (provider.unsetEnv) {
-            for (const key of provider.unsetEnv) {
-                envVars[key] = "";
-            }
-        }
-
-        // Provider auth isolation (skip if provider has no isolated auth dir configured)
-        if (provider.authConfigDirEnvVar) {
-            const authDir = await ensureProviderAuthDir(provider.id);
-            envVars[provider.authConfigDirEnvVar] = authDir;
-        }
-        if (provider.authExtraEnv) {
-            Object.assign(envVars, provider.authExtraEnv);
-        }
-        // Only set exit delay for subprocess mode — persistent processes must stay alive
-        if (provider.controllerType !== "persistent") {
-            envVars["CLAUDE_CODE_EXIT_AFTER_STOP_DELAY"] = "30000";
-        }
-
-        try {
-            // Store CLI config in block metadata for the backend to read on AgentInput
-            await this.ctx.setMeta({
-                agentId: agentId,
-                agentOutputFormat: provider.styledOutputFormat,
-                // ACP harnesses (Copilot, OpenClaw, Pi) need srv's AcpController;
-                // a container agent keeps the per-turn path into its container
-                // (SPEC_ACP_CLIENT_CONFORMANCE_2026_10_07.md).
-                controller: launchController(provider, undefined),
-                cmd: cliBin,
-                "cmd:args": cliArgs,
-                "cmd:env": envVars,
-                "agent:resume_flag": provider.resumeFlag ?? "",
-                "agent:resume_strategy": provider.resumeStrategy ?? (provider.resumeFlag ? "flag" : "none"),
-                "agent:session_id_field": provider.sessionIdField,
-                "agent:prompt_arg_flag": provider.promptArgFlag ?? "",
-                ...(provider.controllerType === "terminal" ? TERMINAL_PANE_META : {}),
-            });
-
-            // Create SubprocessController (no-op start — waits for first message).
-            // A terminal-tier CLI is started by its term view instead (see
-            // launchAgentDefinition).
-            if (provider.controllerType !== "terminal") {
-                await RpcApi.ControllerResyncCommand(TabRpcClient, {
-                    tabid: atoms.staticTabId(),
-                    blockid: blockId,
-                    forcerestart: true,
-                });
-            }
-        } catch (e: any) {
-            Logger.error("agent", "Failed to launch agent", { error: String(e) });
-        }
-    };
-
-    /**
-     * Launch a agent in presentation view.
-     * Uses the AgentDefinition's provider to look up CLI config.
-     * Loads content blobs (soul, agentmd, mcp, env) and writes config files
-     * to the working directory via WriteAgentConfigCommand, then creates
-     * a SubprocessController ready for user input.
-     */
-    /**
-     * @param targetBlockId When set, launches INTO that block instead of
-     *   `this.blockId` — used by `quick-fork.ts`'s `quickForkAgent`, which
-     *   spawns the fork into a freshly-created block that `pane.open
-     *   { stack_onto_block_id }` placed in THIS SAME pane's own block-stack
-     *   (created and placed in one backend step), rather than reconfiguring
-     *   the current pane's own block. Every other caller omits this and gets today's behavior
-     *   unchanged.
-     * @param targetTabId The tab id to pass to `ControllerResyncCommand`
-     *   instead of `atoms.staticTabId()` (fixed at window bootstrap, not
-     *   necessarily the tab this launch is actually happening in). Required
-     *   whenever the caller's own operation spans an `await` between
-     *   resolving "which tab am I in" and this call — `quickForkAgent`
-     *   captures the active tab id synchronously before its own several
-     *   RPCs, since the user could switch window tabs mid-flight otherwise,
-     *   silently registering the new block's controller under the wrong tab
-     *   (Codex's review of PR #2746, one of two P1s from the same root
-     *   cause). Every other caller omits this and gets today's
-     *   `atoms.staticTabId()` behavior unchanged.
-     */
     /**
      * @returns Whether the launch actually succeeded. This method never
      *   THROWS (every failure path is caught and logged internally, by
@@ -470,6 +352,12 @@ export class AgentViewModel {
             provider: effectiveProvider,
         });
         const contentMap = await loadAgentContent(agent.id);
+        // An environment sealed with a Vault key AgentMux does not have reads as a comment with no variables; started from it the
+        // agent would run against the provider's defaults, not the endpoint and keys it was given. srv refuses the same launch.
+        if (isSealedEnvPlaceholder(contentMap[ENV_CONTENT_TYPE])) {
+            this.launchError = `${agent.name}'s environment is sealed with the Vault key, which is not available to AgentMux right now. It is not started without it: restore the Vault key and open it again.`;
+            return null;
+        }
 
         // The definition slug is stable across launches (identity-scoped paths such as GH_CONFIG_DIR
         // and the git author email use it); the instance name comes from the launch modal, else the
@@ -629,17 +517,33 @@ export class AgentViewModel {
      * window tab instead). The items themselves are in agent-body-menu.ts.
      */
     getBodyContextMenuItems(): ContextMenuItem[] {
+        return agentBodyMenuItems(this.bodyMenuHost());
+    }
+
+    /**
+     * What the conversation's right-click menu leaves out of the shared pane menu and adds at its bottom: Magnify and
+     * Close Pane are in the pane's header already, and "More" is the last row, with "Pin to window tab" just above it.
+     */
+    bodyMenuLayout(): { omit: string[]; tail: ContextMenuItem[] } {
+        if (!showsConversation(this.blockAtom()?.meta)) return { omit: [], tail: [] };
+        return { omit: ["close"], tail: agentBodyMenuTail(this.bodyMenuHost()) };
+    }
+
+    private bodyMenuHost(): AgentBodyMenuHost {
         const meta = this.blockAtom()?.meta;
         const agentId = meta?.["agentId"] as string | undefined;
-        return agentBodyMenuItems({
-            blockId: this.blockId,
+        const blockId = this.blockId;
+        return {
+            blockId,
+            find: searchControlsFor(blockId)?.open,
+            findShortcut: shortcutFor("pane:find") || undefined,
             meta,
             hasDefinition: agentId != null && this.agentDefinitions().some((a) => a.id === agentId),
             otherComputers: computerChoices(lanInstancesAtom(), getHostName()).length > 0,
             openModal: this._openModal,
             quickFork: () => void quickForkAgent(this),
             shutDown: () => void requestShutdown(this.blockId, (meta?.["agentName"] as string | undefined) || agentId || "this agent"),
-        });
+        };
     }
 
     // Returns false (caller falls back to the block's dummy input) while no

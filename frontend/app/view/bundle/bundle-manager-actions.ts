@@ -7,6 +7,7 @@ import { createConfirm } from "@/app/element/create-confirm";
 import { useModalLayer } from "@/app/element/modal-layer";
 import type { Bundle } from "@/app/store/rpc-api";
 import { type BundleDraft, BundleViewModel } from "./bundle-model";
+import { t } from "@/app/i18n/i18n";
 
 type ModalLayerApi = ReturnType<typeof useModalLayer>;
 
@@ -73,7 +74,7 @@ export function createBundleActions(model: BundleViewModel) {
 
     const confirm = createConfirm();
     const handleDelete = async (id: string) => {
-        if (await confirm.ask({ title: "Delete this bundle?", description: "Running instances continue with their snapshot, but new launches won't see it.", confirmLabel: "Delete" })) void model.deleteMemory(id);
+        if (await confirm.ask({ title: t("bundleActions.deleteTitle"), description: t("bundleActions.deleteDescription"), confirmLabel: t("bundleMgr.delete") })) void model.deleteMemory(id);
     };
 
     const updateDraft = <K extends keyof BundleDraft>(

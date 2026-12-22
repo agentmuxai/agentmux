@@ -29,7 +29,7 @@ use super::AppState;
 
 /// The block meta key the pane reads its saved sign-ins from.
 pub(crate) const SIGNINS_META_KEY: &str = "browser:signins";
-const HOST_WAIT: Duration = Duration::from_secs(20);
+const HOST_WAIT: Duration = Duration::from_secs(60);
 
 /// The frame origins each pane's page showed a sign-in form for.
 static FORMS: LazyLock<Mutex<HashMap<String, BTreeSet<String>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -158,6 +158,14 @@ pub(crate) async fn fill_picked(state: &AppState, block_id: &str, entry: &str, k
 /// edited (its site, or who it is shared with, included), while they were asked.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn fill_as(state: &AppState, block_id: &str, entry: &str, profile: &str, actor: &str, shown: Option<(i64, String, i64)>, reason: &str, keep_focus: bool) -> Result<(String, bool), String> {
+    fill_detail(state, block_id, entry, profile, actor, shown, reason, keep_focus).await.map(|(site, filled, _, _)| (site, filled)).map_err(|(e, _)| e)
+}
+
+/// [`fill_as`], and when it fails, whether it is known that nothing was typed: a refusal before the host was asked, or the
+/// host's own answer that no field took the password. A lost answer, or a page that had the password and refused it, is
+/// not known (`false`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn fill_detail(state: &AppState, block_id: &str, entry: &str, profile: &str, actor: &str, shown: Option<(i64, String, i64)>, reason: &str, keep_focus: bool) -> Result<(String, bool, Vec<String>, Option<String>), (String, bool)> {
     let origins = form_origins(block_id);
     // An agent's sign-in is limited to the Vaults it may use, and in its own profile's tab to the logins shared with it.
     let own = shown.is_some().then(|| super::browser_signin::own_uid(state, actor, profile)).flatten();
@@ -178,26 +186,60 @@ pub(crate) async fn fill_as(state: &AppState, block_id: &str, entry: &str, profi
         Ok(found)
     })
     .await
-    .map_err(|e| e.to_string())??;
+    .map_err(|e| (e.to_string(), true))?
+    .map_err(|e| (e, true))?;
     if !fillable(&origin) {
-        return Err(format!("{origin} isn't https, so the sign-in wasn't typed"));
+        return Err((format!("{origin} isn't https, so the sign-in wasn't typed"), true));
     }
-    let body = json!({ "block_id": block_id, "origin": origin, "username": username, "password": password.as_str(), "keep_focus": keep_focus });
+    let body = json!({ "block_id": block_id, "origin": origin, "username": &username, "password": password.as_str(), "keep_focus": keep_focus });
     let typed = super::ui_handlers::proxy_value(state, "signin_fill", body, HOST_WAIT).await;
     drop(password);
-    let outcome = if typed.is_ok() { "done" } else { "failed" };
-    crate::backend::vault::record_line(
-        &state.identity_store,
-        crate::backend::vault::Line { entry_id: entry, label: &label, actor, action: signins::SIGNED_IN, target: &origin, outcome, reason },
-    );
+    // A password the page had and refused is not a failure to type it.
+    let refused_after_typing = typed.as_ref().ok().filter(|v| v.get("typed").and_then(Value::as_bool) == Some(true) && v.get("filled").and_then(Value::as_bool) == Some(false)).and_then(|v| v.get("note").and_then(Value::as_str)).map(str::to_string);
+    let outcome = if typed.is_ok() && refused_after_typing.is_none() { "done" } else { "failed" };
+    let line = crate::backend::vault::Line { entry_id: entry, label: &label, actor, action: signins::SIGNED_IN, target: &origin, outcome, reason };
+    // An agent's step leaves the pane's picture in the history; the person's own pick does not.
+    if actor == crate::backend::vault::PERSON {
+        crate::backend::vault::record_line(&state.identity_store, line);
+    } else {
+        super::browser_signin_shot::record_with_shot(state, block_id, line).await;
+    }
+    if let Some(note) = refused_after_typing {
+        return Err((note, false));
+    }
     if typed.is_ok() {
         if let Err(e) = state.identity_store.vault_touch(entry, agentmux_common::time::now_ms()) {
             tracing::warn!(error = %e, "[signin-fill] couldn't note the sign-in's use");
         }
         super::vault_handlers::publish(state);
     }
-    let typed = typed.map_err(|(_, e)| e)?;
-    Ok((origin, typed.get("username_filled").and_then(Value::as_bool).unwrap_or(false)))
+    let typed = typed.map_err(|(code, e)| (e, code == axum::http::StatusCode::BAD_REQUEST))?;
+    let page_accounts: Vec<String> = typed
+        .get("page_accounts")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).take(4).collect())
+        .unwrap_or_default();
+    let warning = account_warning(&username, &page_accounts);
+    Ok((origin, typed.get("username_filled").and_then(Value::as_bool).unwrap_or(false), page_accounts, warning))
+}
+
+/// When the page shows an account the Vault entry is not for: the entry's
+/// user name is an address, the page shows addresses, and none of them is
+/// it. The warning names only what the page showed (never the entry's user
+/// name, which is not the agent's to learn here). A user name that is not
+/// an address can never be told apart this way, and says nothing.
+pub(crate) fn account_warning(username: &str, page_accounts: &[String]) -> Option<String> {
+    if !username.contains('@') || page_accounts.is_empty() {
+        return None;
+    }
+    if page_accounts.iter().any(|a| a.eq_ignore_ascii_case(username)) {
+        return None;
+    }
+    Some(format!(
+        "the page shows the account{} {}, which is not the account of the Vault sign-in just typed: submitting may sign in as that account instead. Take a snapshot and check which account the page is signing in as before submitting",
+        if page_accounts.len() == 1 { "" } else { "s" },
+        page_accounts.join(", ")
+    ))
 }
 
 /// `browser.signin_fill`, from the window only: an agent's sign-in goes through

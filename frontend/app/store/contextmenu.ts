@@ -2,6 +2,7 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { closeJsContextMenu, onJsContextMenuClosed, updateJsContextMenu } from "@/app/host/js-context-menu";
 import { createEffect, createRoot, untrack } from "solid-js";
 import { atoms, getApi, openLink } from "./global";
@@ -198,7 +199,7 @@ async function getClipboardURL(): Promise<URL | null> {
  * "Undo" (AgentFooter.tsx). When provided, the menu shows even if none of
  * the standard items are enabled (an empty composer still offers Undo).
  */
-export interface TextInputMenuOptions {
+interface TextInputMenuOptions {
     /**
      * Also take files and image data from the clipboard on Paste (the agent
      * composer's image attachments). Receives their paths; the text part is
@@ -234,7 +235,7 @@ async function showTextInputContextMenu(
     const target = document.activeElement as HTMLElement | null;
     if (canCut) {
         menu.push({
-            label: "Cut",
+            label: t("keys.edit.cut"),
             icon: MENU_ICON.cut,
             role: "cut",
             click: () => {
@@ -249,7 +250,7 @@ async function showTextInputContextMenu(
     }
     if (canCopy) {
         menu.push({
-            label: "Copy",
+            label: t("blockFrame.copy"),
             icon: MENU_ICON.copy,
             role: "copy",
             click: () => void clipboardWriteText(selectedTextIn(target)),
@@ -257,7 +258,7 @@ async function showTextInputContextMenu(
     }
     if (canPaste) {
         menu.push({
-            label: "Paste",
+            label: t("keys.edit.paste"),
             icon: MENU_ICON.paste,
             role: "paste",
             click: () => {
@@ -282,7 +283,7 @@ async function showTextInputContextMenu(
     if (clipboardURL) {
         menu.push({ type: "separator" });
         menu.push({
-            label: "Open Clipboard URL (" + clipboardURL.hostname + ")",
+            label: t("contextMenu.openClipboardUrl", { host: clipboardURL.hostname }),
             icon: MENU_ICON.open,
             click: () => {
                 openLink(clipboardURL.toString());

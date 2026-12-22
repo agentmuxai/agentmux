@@ -38,7 +38,7 @@ describe("the shipped configuration", () => {
         for (const p of products) expect(productProblems(p), p.id).toEqual([]);
     });
     it("cannot run Factory or Conductor (terms restrict), and cannot run Grok Build until its terms are read", () => {
-        for (const id of ["factory-droid-cli", "factory-desktop", "conductor", "grok-build-cli", "grok-build-desktop"]) {
+        for (const id of ["factory-desktop", "conductor", "grok-build-desktop"]) {
             expect(refusal(byId[id], "run"), id).toMatch(/terms/);
             expect(() => gate(byId[id], "run")).toThrow();
         }
@@ -47,10 +47,12 @@ describe("the shipped configuration", () => {
         for (const p of products) expect(p.publish, p.id).toBe(false);
         for (const p of products) expect(refusal(p, "publish"), p.id).not.toBeNull();
     });
-    it("lets AgentMux run, and keeps Gas Town a control and the desktop apps that take no mock endpoint load-and-idle only", () => {
+    it("lets AgentMux run, and keeps the desktop apps that take no mock endpoint load-and-idle only", () => {
         expect(refusal(byId.agentmux, "run")).toBeNull();
-        expect(byId["gas-town"].include).toBe("control");
         for (const id of ["codex-desktop", "claude-desktop", "grok-build-desktop"]) expect(byId[id].include).toBe("load-and-idle-only");
+    });
+    it("lists desktop apps only (the benchmark's scope)", () => {
+        for (const p of products) expect(p.kind, p.id).toBe("desktop");
     });
     it("holds no quotation of a clause", () => {
         for (const p of products) for (const c of p.terms.conditions ?? []) expect(c).not.toMatch(/["“”]/);
@@ -113,6 +115,27 @@ describe("loading", () => {
         const path = join(dir, "products.json");
         writeFileSync(path, JSON.stringify({ products: [product({ id: "x", kind: "tablet" }), product({ id: "y" }), product({ id: "y" })] }));
         expect(() => loadProducts(path)).toThrow(/kind must be[\s\S]*y: appears more than once/);
+    });
+    it("refuses a products file with no products array, so the terms gate never has nothing to check", () => {
+        const path = join(dir, "products.json");
+        writeFileSync(path, JSON.stringify({}));
+        expect(() => loadProducts(path)).toThrow(/products must be an array/);
+        writeFileSync(path, JSON.stringify({ products: {} }));
+        expect(() => loadProducts(path)).toThrow(/products must be an array/);
+    });
+    it("checks a profile's growthMinutes: a whole number, and required when growth is on", () => {
+        const path = join(dir, "profiles.json");
+        const profile = (o = {}) => ({ first: 0, cold: 5, warm: 10, memoryPasses: 1, growth: false, capMinutes: 120, ...o });
+        const load = (o) => {
+            writeFileSync(path, JSON.stringify({ profiles: { p: profile(o) } }));
+            return loadProfiles(path);
+        };
+        expect(() => load({ growth: true })).toThrow(/profile p: growthMinutes is required when growth is true/);
+        expect(() => load({ growth: true, growthMinutes: -1 })).toThrow(/profile p: growthMinutes must be a whole number/);
+        expect(() => load({ growth: true, growthMinutes: 1.5 })).toThrow(/profile p: growthMinutes must be a whole number/);
+        expect(() => load({ growth: false, growthMinutes: "60" })).toThrow(/profile p: growthMinutes must be a whole number/);
+        expect(load({ growth: true, growthMinutes: 60 }).p.growthMinutes).toBe(60);
+        expect(load({ growth: false }).p.growth).toBe(false);
     });
     it("checks the hosts file: ids, os, custodian, repeats", () => {
         const path = join(dir, "hosts.json");

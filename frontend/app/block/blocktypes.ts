@@ -69,12 +69,12 @@ export interface BlockProps {
     nodeModel: NodeModel;
 }
 
-export type FullSubBlockProps = {
+type FullSubBlockProps = {
     nodeModel: BlockNodeModel;
     viewModel: ViewModel;
 };
 
-export interface SubBlockProps {
+interface SubBlockProps {
     nodeModel: BlockNodeModel;
 }
 

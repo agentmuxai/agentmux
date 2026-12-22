@@ -5,11 +5,10 @@
 
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { UserWorkspaceInfo, WorkspaceImportPreview } from "@/app/store/services";
+import type { UserWorkspaceInfo } from "@/app/store/services";
 import {
     DeleteWorkspaceConfirm,
     deleteWorkspaceText,
-    ImportPreviewModal,
     WorkspaceNameModal,
     WorkspacePickerModal,
 } from "./workspace-modals";
@@ -77,41 +76,5 @@ describe("the delete confirmation", () => {
         render(() => <DeleteWorkspaceConfirm workspace={ws("b", "Reviews")} onConfirm={onConfirm} close={() => {}} />);
         fireEvent.click(await screen.findByRole("button", { name: "Delete workspace" }));
         await vi.waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
-    });
-});
-
-describe("the import preview", () => {
-    const preview: WorkspaceImportPreview = {
-        name: "Ops",
-        trusted: false,
-        windows: 2,
-        closed: 1,
-        tabs: [{ name: "Work", panes: ["Terminal (command not run: `echo hi`)"] }],
-        commands: ["echo hi"],
-        notes: ["There's no agent “Ghost” here — its pane opens the agent picker."],
-    };
-
-    it("says what opens and that the open workspace closes first", async () => {
-        render(() => <ImportPreviewModal preview={preview} current="Default Workspace" onImport={() => {}} close={() => {}} />);
-        expect(await screen.findByText("Import “Ops”")).toBeTruthy();
-        expect(screen.getByText(/Opens 2 windows \(1 closed\) and 1 tab as a new workspace\. Default Workspace closes first/)).toBeTruthy();
-        expect(screen.getByTestId("import-preview-notes").textContent).toContain("Ghost");
-    });
-
-    it("runs a file's commands only when the box is ticked, unticked for a file from elsewhere", async () => {
-        const onImport = vi.fn();
-        render(() => <ImportPreviewModal preview={preview} current="W" onImport={onImport} close={() => {}} />);
-        const box = (await screen.findByTestId("import-preview-run-commands")) as HTMLInputElement;
-        expect(box.checked).toBe(false);
-        fireEvent.click(screen.getByRole("button", { name: "Import" }));
-        expect(onImport).toHaveBeenCalledWith(false);
-    });
-
-    it("ticks the box for a file this AgentMux saved", async () => {
-        const onImport = vi.fn();
-        render(() => <ImportPreviewModal preview={{ ...preview, trusted: true }} current="W" onImport={onImport} close={() => {}} />);
-        expect(((await screen.findByTestId("import-preview-run-commands")) as HTMLInputElement).checked).toBe(true);
-        fireEvent.click(screen.getByRole("button", { name: "Import" }));
-        expect(onImport).toHaveBeenCalledWith(true);
     });
 });

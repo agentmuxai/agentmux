@@ -19,7 +19,10 @@ import { createSignal, onCleanup, Show, type JSX } from "solid-js";
 
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
+import { Rich } from "@/app/i18n/rich";
 import { Button, CloseButton } from "@/app/element/ui";
+import { promptClassOf } from "@/app/element/ui/prompt-class";
+import { PromptHeader } from "@/app/element/ui/PromptFrame";
 import type { PaneRequestProps } from "@/app/store/pane-requests";
 import { openConnectors } from "@/app/store/section-panes";
 import type { NoticeView } from "@/types/rpc/NoticeView";
@@ -28,7 +31,7 @@ import "./agent-notice-card.scss";
 export type NoticeChoice = "veto" | "now" | "always";
 
 /** `m:ss` of `seconds`. */
-export function mmss(seconds: number): string {
+function mmss(seconds: number): string {
     return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
@@ -50,14 +53,8 @@ function Quote(props: { text: string }): JSX.Element {
     );
 }
 
-/** The words of the card's two timed actions: a start says Start, anything else Allow. */
-function wording(kind: NoticeView["kind"]): { now: string; ahead: string } {
-    return kind === "spawn" ? { now: "Start now", ahead: "Starts in" } : { now: "Allow now", ahead: "Goes ahead in" };
-}
-
 export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: NoticeChoice) => Promise<void> } & PaneRequestProps): JSX.Element {
     const n = props.notice;
-    const words = wording(n.kind);
     const left = msLeft(n.deadline_ms);
     const total = Math.max(1, n.deadline_ms - n.opened_ms);
     const [error, setError] = createSignal<string | null>(null);
@@ -73,18 +70,25 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
         }
     };
     return (
-        <section class="agent-notice-card" aria-label={n.headline}>
-            <h3 class="agent-notice-title">{n.headline}</h3>
+        // Starting an agent goes ahead on its own unless stopped: an Allow, and the countdown bar is the mark of that.
+        <section class="agent-notice-card" data-prompt-class={promptClassOf("agent.start")} aria-label={n.headline} data-testid="agent-notice-card" data-notice-kind={n.kind} data-notice-id={n.id}>
+            <PromptHeader class={promptClassOf("agent.start")} />
+            <h3 class="agent-notice-title" data-testid="agent-notice-headline">{n.headline}</h3>
             <p class="agent-notice-deadline" role="timer">
-                <strong>
-                    {words.ahead} {mmss(Math.ceil(left() / 1000))}
-                </strong>{" "}
-                unless you stop it.
+                {/* A start says Start, anything that goes ahead on its own says Goes ahead; Move in waits
+                    for the person and refuses on silence, so it says so. */}
+                {n.kind === "spawn" ? (
+                    <Rich k="agentNotice.startsIn" params={{ time: mmss(Math.ceil(left() / 1000)) }} />
+                ) : n.kind === "move_in" ? (
+                    <Rich k="agentNotice.answerWithin" params={{ time: mmss(Math.ceil(left() / 1000)) }} />
+                ) : (
+                    <Rich k="agentNotice.goesAheadIn" params={{ time: mmss(Math.ceil(left() / 1000)) }} />
+                )}
             </p>
             <div class="agent-notice-bar" aria-hidden="true">
                 <div class="agent-notice-bar-fill" style={{ width: `${Math.min(100, (left() * 100) / total)}%` }} />
             </div>
-            <div class="agent-notice-body">
+            <div class="agent-notice-body" data-testid="agent-notice-body">
                 <p>{n.body}</p>
                 <Quote text={n.quote} />
                 <Show when={error()}>
@@ -94,37 +98,45 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
                 </Show>
             </div>
             <div class="agent-notice-actions">
-                <Button tone="danger" disabled={busy()} onClick={() => answer("veto")}>
-                    Stop it
+                <Button tone="danger" disabled={busy()} onClick={() => answer("veto")} data-testid="agent-notice-stop">
+                    {t("agentNotice.stopIt")}
                 </Button>
                 <Show when={n.always_label}>
                     <Button disabled={busy()} onClick={() => answer("always")}>
                         {n.always_label}
                     </Button>
                 </Show>
-                <Button tone="accent" disabled={busy()} onClick={() => answer("now")}>
-                    {words.now}
+                <Button tone="accent" disabled={busy()} onClick={() => answer("now")} data-testid="agent-notice-allow">
+                    {n.kind === "spawn" ? t("agentNotice.startNow") : t("agentNotice.allowNow")}
                 </Button>
             </div>
         </section>
     );
 }
 
-/** Whether a notice is a container agent refused a credential: it stays until the credential works, and says so in full. */
+/** Whether a notice is a sentence that stays until srv clears it or the person dismisses it (a container agent refused a credential, an agent at its memory limit, two agents stopped from messaging each other with nobody to tell), and says so in full. */
 export function isCredentialNotice(kind: NoticeView["kind"]): boolean {
-    return kind === "github" || kind === "aws";
+    return kind === "github" || kind === "aws" || kind === "memorylimit" || kind === "exchangelimit";
 }
 
 export function AgentNoticeLine(props: { notice: NoticeView } & PaneRequestProps): JSX.Element {
     const n = props.notice;
     const credential = isCredentialNotice(n.kind);
+    // A refused credential or a memory limit stopped something and offers a way on (Blocked); a start that needed no answer is news.
+    const lineClass = credential ? promptClassOf("agent.notice") : promptClassOf("notice.status");
     // One line, cut with an ellipsis; the whole of it is in the tooltip.
     const whole = [n.headline, n.body, n.quote && `"${n.quote}"`]
         .filter(Boolean)
         .map((part) => String(part).replace(/[.\s]+$/, ""))
         .join(". ");
     return (
-        <section class="agent-notice-line" classList={{ "agent-notice-line--credential": credential }} aria-label={n.headline}>
+        <section
+            class="agent-notice-line"
+            classList={{ "agent-notice-line--credential": credential }}
+            data-prompt-class={lineClass}
+            aria-label={n.headline}
+        >
+            <PromptHeader class={lineClass} inline />
             <p class="agent-notice-line-text" {...tip(whole)}>
                 <strong>{n.headline}</strong>
                 <Show when={n.quote}>
@@ -138,7 +150,7 @@ export function AgentNoticeLine(props: { notice: NoticeView } & PaneRequestProps
                     {t("agentNotice.openConnectors")}
                 </Button>
             </Show>
-            <CloseButton size="sm" label="Dismiss" tooltip={false} onClick={() => props.close()} />
+            <CloseButton size="sm" label={t("agentNotice.dismiss")} tooltip={false} onClick={() => props.close()} />
         </section>
     );
 }

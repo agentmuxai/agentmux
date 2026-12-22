@@ -119,6 +119,23 @@ pub struct SchedulerFire {
     pub runs_for: String,
 }
 
+/// The sender name of a message from a drone's Message block. The name alone proves nothing: only [`DroneRun`] does.
+pub const DRONE_SENDER: &str = "drone";
+
+/// What proves a jekt is a message of a drone's run in this AgentMux: set by srv's drone executor where it delivers in
+/// process, never read from a request.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DroneRun {
+    /// The drone's id.
+    pub drone_id: String,
+    /// The run's id; empty when the executor has none.
+    pub run_id: String,
+    /// The agent that made the drone, as `agent:<id>`; empty when a person did.
+    pub owner: String,
+    /// Who saved the drone's newest version, when that is not its owner (`agent:<id>`, or `operator` for a person); empty otherwise.
+    pub editor: String,
+}
+
 /// The sender of a message from a Chat conversation: the person's own key. It is no agent id (an id has no `:`, and a name
 /// with one is made into a route name without it), so no agent can be registered or named under it.
 pub const CHAT_SENDER: &str = "person:local";
@@ -145,6 +162,11 @@ pub struct InjectionRequest {
     /// (a forwarded copy is unproven at the receiving end).
     #[serde(skip)]
     pub scheduler_fire: Option<SchedulerFire>,
+    /// Set only by this AgentMux's drone executor, for a message a drone's Message block delivers in process (see
+    /// [`DroneRun`]). `skip` keeps it out of both directions: no request body can set it, and it never travels. Boxed: the drone
+    /// scheduler's tests overflow their stack if the request grows. A message that carries it is at most `TIER=coord` and never has `ESCALATE` (`deliver_steps::decide_tier`).
+    #[serde(skip)]
+    pub drone_run: Option<Box<DroneRun>>,
     pub target_agent: String,
     /// The name the sender addressed, when the delivery itself is addressed
     /// by UID (a replayed held jekt, or a target registered under another of
@@ -155,6 +177,15 @@ pub struct InjectionRequest {
     #[serde(skip)]
     pub marker_target: Option<String>,
     pub message: String,
+    /// What a checked Jekt v2 envelope proved (kind, reply, priority, expiry): the marker says `V=2` and shows it. Set only by
+    /// srv, once it has opened an envelope carried in `message`. `skip` keeps it out of both directions, so no request body
+    /// can claim it and it never travels or is held.
+    #[serde(skip)]
+    pub v2: Option<crate::backend::jekt_v2::Delivery>,
+    /// The public key a LAN signature was checked against, kept so the envelope in the message can be checked with it. srv sets
+    /// it; `skip` as for `v2`.
+    #[serde(skip)]
+    pub lan_signer_key: Option<Vec<u8>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -167,6 +198,10 @@ pub struct InjectionRequest {
     /// The MSGID this message answers; a reply to a `reply: none` message is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_reply_to: Option<String>,
+    /// What the sender asked of the message beyond its words (kind, reply-by, lifetime, task, thread), settled by the sender's
+    /// srv (`jekt_v2::settle`). Boxed: it is mostly absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terms: Option<Box<agentmux_common::message_terms::MessageTerms>>,
     /// Sensitivity tier declared by the sender. When absent, defaults to `Coord`.
     /// The handler may escalate to `Sensitive` based on keyword scanning.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_tier")]
@@ -184,6 +219,9 @@ pub struct InjectionRequest {
     /// any request that predates this field) default to 0, unaffected.
     #[serde(default)]
     pub forward_hops: u8,
+    /// A message sent again by the outbox (Jekt 2.1): the sender's pane has its echo already.
+    #[serde(skip)]
+    pub resent: bool,
     /// Unix seconds this jekt was signed at (part of the signed material,
     /// not just a display timestamp) — see `agentmux_common::jekt_sign` and
     /// `jekt_sig` below. `None` for unsigned/legacy requests.
@@ -377,6 +415,16 @@ pub struct InjectionRequest {
     /// Which install sent this request over a LAN route (see [`LanOrigin`]). `serde(skip)`: set by srv, never by a body.
     #[serde(skip)]
     pub lan_origin: LanOrigin,
+    /// Set only by srv, for a receipt it made for a message that came over the LAN from this install (its envelope held): the receipt
+    /// goes to that install, whatever agents here are called. `serde(skip)`: no body sets it, and it never travels. Boxed: the request is
+    /// carried everywhere.
+    #[serde(skip)]
+    pub route_install: Option<Box<str>>,
+    /// The key of the install that sent this request, when its envelope held and the signed-in account lists that install live (my own
+    /// machine that this one is not paired with): what ties the install to my person where there is no stored pairing. `serde(skip)`:
+    /// set by srv from the envelope, never by a body. Boxed: the request is carried everywhere.
+    #[serde(skip)]
+    pub lan_account_key: Option<Box<[u8; 32]>>,
     /// The sending instance's channel id, as declared by the sender and bound
     /// into `channel_sig`'s signed material
     /// (`SPEC_JEKT_CROSS_CHANNEL_TRUST_2026_09_02.md` §D5). Client-supplied,
@@ -565,6 +613,16 @@ pub struct FilesDelivery {
 }
 
 impl InjectionRequest {
+    /// What srv's check of the WAN sender came to: the one reading of `wan_verified` and `wan_instance`, which everything that
+    /// decides on a WAN verdict (the marker, the tier, the stop rule, files, holding) asks.
+    pub fn wan_check(&self) -> WanCheck {
+        WanCheck { checked: self.wan_verified, status: self.wan_instance.as_ref().map(|i| i.status) }
+    }
+    /// Set the WAN verdict of a request rebuilt from a held message: proven only when the stored check held and named its instance.
+    pub fn restore_wan(&mut self, verified: bool, instance: Option<WanInstanceInfo>) {
+        self.wan_verified = (verified && instance.is_some()).then_some(true);
+        self.wan_instance = instance;
+    }
     /// Whether this jekt came from another person's paired install (see [`LanPerson`]).
     pub fn person_other(&self) -> bool {
         self.lan_person.as_ref().is_some_and(LanPerson::is_other)
@@ -583,6 +641,21 @@ impl InjectionRequest {
             self.sig_verified = Some(true);
         } else {
             self.scheduler_fire = None;
+        }
+    }
+
+    /// Count a message of a drone's run in this AgentMux as proven, as [`Self::prove_scheduler_fire`] does for a fire: only a
+    /// request that carries [`DroneRun`] with a drone id, sent as `drone` on the host tier, whose sender check has not failed,
+    /// qualifies; anything else drops the fact, so a marker never names a drone it did not prove. Safe to call more than once.
+    pub fn prove_drone(&mut self) {
+        let proven = self.drone_run.as_ref().is_some_and(|run| !run.drone_id.trim().is_empty())
+            && self.source_agent.as_deref() == Some(DRONE_SENDER)
+            && self.delivery_tier.as_deref().map_or(true, |tier| tier == "host")
+            && self.sig_verified != Some(false);
+        if proven {
+            self.sig_verified = Some(true);
+        } else {
+            self.drone_run = None;
         }
     }
 
@@ -729,13 +802,6 @@ pub struct AgentRegistration {
     pub registration_nonce: u64,
 }
 
-/// List of registered agents.
-#[allow(dead_code)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AgentListResponse {
-    pub agents: Vec<AgentRegistration>,
-}
-
 /// Whether a verified WAN instance is one a human approved (§2.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -756,6 +822,46 @@ impl WanInstanceStatus {
             Self::New => "new",
             Self::Revoked => "revoked",
         }
+    }
+}
+
+/// A request's WAN verdict: whether srv's check held (`Some(true)`), was made and failed (`Some(false)`) or was not made (`None`),
+/// and the status of the instance the request names. [`InjectionRequest::wan_check`] makes one; its methods are the only reading
+/// of the pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WanCheck {
+    pub checked: Option<bool>,
+    pub status: Option<WanInstanceStatus>,
+}
+
+impl WanCheck {
+    /// A check was made and failed.
+    pub fn failed(self) -> bool {
+        self.checked == Some(false)
+    }
+    /// The check held.
+    pub fn held(self) -> bool {
+        self.checked == Some(true)
+    }
+    /// The check held and named the instance: what the marker and the trust label call `wan-verified`.
+    pub fn proves_instance(self) -> bool {
+        self.held() && self.status.is_some()
+    }
+    /// The named instance is one its owner revoked, whatever the check came to.
+    pub fn revoked(self) -> bool {
+        self.status == Some(WanInstanceStatus::Revoked)
+    }
+    /// Held, from an approved or a new instance: the sender is proven for this message, so a sensitive tier does not stop.
+    pub fn proves_sender(self) -> bool {
+        self.held() && matches!(self.status, Some(WanInstanceStatus::Approved | WanInstanceStatus::New))
+    }
+    /// Held, from an approved instance.
+    pub fn approved(self) -> bool {
+        self.held() && self.status == Some(WanInstanceStatus::Approved)
+    }
+    /// A failed check, or a check that held for a revoked instance: the message is forced sensitive.
+    pub fn forces_sensitive(self) -> bool {
+        self.failed() || (self.held() && self.revoked())
     }
 }
 

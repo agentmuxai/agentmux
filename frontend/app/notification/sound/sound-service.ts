@@ -369,7 +369,7 @@ function playEventSound(def: SoundDef, ev: SoundEvent): number | null {
 function mapAgentPaneEvent(blockId: string, event: AgentPaneEvent): void {
     switch (event.type) {
         case "tool-started":
-            playToolToneIfAllowed(blockId, event.name, event.label);
+            playToolToneIfAllowed(blockId, event.name, event.label, event.full);
             return;
         case "turn-ended":
             if (event.outcome === "completed") {
@@ -443,6 +443,7 @@ function startWaiting(blockId: string): void {
         // Pane is currently focused — mark as suspended so the reactive
         // focus-leave effect can restart the tone when focus moves away.
         suspendedByFocus.add(blockId);
+        console.info(`[waiting] tone held window=${windowLabel()} key=${blockId} (the pane or window is in front)`);
         return;
     }
 
@@ -450,6 +451,7 @@ function startWaiting(blockId: string): void {
         (getSettingsKeyAtom("notify:sounds:waiting:volume")() as number | undefined) ?? DEFAULT_WAITING_VOLUME;
     wp.start(vol);
     startWaitingFlash(blockId);
+    console.info(`[waiting] tone start window=${windowLabel()} key=${blockId} volume=${vol}`);
 }
 
 /**
@@ -507,6 +509,7 @@ function stopWaiting(blockId: string): void {
     if (wp) {
         void wp.stop();
         waitingTones.delete(blockId);
+        console.info(`[waiting] tone stop window=${windowLabel()} key=${blockId}`);
     }
 }
 
@@ -517,7 +520,7 @@ function stopWaiting(blockId: string): void {
  *
  * Spec: docs/specs/SPEC_AGENT_TOOL_CALL_TONES_2026_06_05.md §6.
  */
-function playToolToneIfAllowed(blockId: string, tool: string, label?: string): void {
+function playToolToneIfAllowed(blockId: string, tool: string, label?: string, full?: string): void {
     if (replayMode) return;
     // v1 master kill-switch silences tool tones too (shared chain).
     if (!soundsOn()) return;
@@ -539,8 +542,9 @@ function playToolToneIfAllowed(blockId: string, tool: string, label?: string): v
     if (ctx && toolTones.isAttached()) {
         try {
             startAt = toolTones.play(ctx, tool);
-            // The tone is keyed by the tool; the note says what the call was about, in the short words the pane uses.
-            noteSound({ blockId, event: "tool", tool: label ?? tool, at: Date.now() });
+            // The tone is keyed by the tool; the note says what the call was about, in the short words the pane uses,
+            // and keeps its words whole for the readout's tooltip.
+            noteSound({ blockId, event: "tool", tool: label ?? tool, full, at: Date.now() });
         } catch (e) {
             console.warn(`[sound] tool-tone play threw for ${tool}`, e);
         }

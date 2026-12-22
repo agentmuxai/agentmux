@@ -123,11 +123,11 @@ pub(super) fn release_sign_in_values(acct: Option<&IdentityAccount>, revoke_repo
 /// otherwise it would live on there (spec §7 "Disconnect"). Null when there's none.
 async fn revoke_at_provider(mstore: &Arc<Store>, acct: Option<&IdentityAccount>) -> serde_json::Value {
     let Some(acct) = acct else { return serde_json::Value::Null };
-    use crate::identity::oauth_tokens::{revoke_before_delete, KeychainSecrets, LiveHttp};
+    use crate::identity::oauth_tokens::{revoke_before_delete, ConnectorTokens, LiveHttp};
     // A GitHub grant made through the broker is ended there.
-    let report = match crate::identity::github_connect::revoke_before_delete(mstore, &KeychainSecrets, acct).await {
+    let report = match crate::identity::github_connect::revoke_before_delete(mstore, &ConnectorTokens, acct).await {
         Some(report) => Some(report),
-        None => revoke_before_delete(&LiveHttp, &KeychainSecrets, acct).await,
+        None => revoke_before_delete(&LiveHttp, &ConnectorTokens, acct).await,
     };
     report.unwrap_or(serde_json::Value::Null)
 }

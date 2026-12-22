@@ -10,9 +10,9 @@
 # agentmuxai/cef commit (docs/cef-build/CEF_FORK_MAINTENANCE.md §8), together
 # with windows-runtime-pin.sh (the Windows tag must match its
 # CEF_WINDOWS_RELEASE_TAG; release-core.yml fails the release otherwise).
-CEF_WINDOWS_RUNTIME_TAG="cef-windows-x86_64-156.0.8078.88-r2"
+CEF_WINDOWS_RUNTIME_TAG="cef-windows-x86_64-156.0.8078.149-r1"
 # The Linux runtime is built against Chromium's Debian sysroot (glibc 2.31 floor); the archive's sha256 is
 # checked by verify-runtime-archive.sh when a build downloads it.
-CEF_LINUX_RUNTIME_TAG="cef-linux-x86_64-156.0.8078.88-codecs-r2"
-CEF_LINUX_RUNTIME_SHA256="c1f2b78b87341e8ba34a422e4c53f204aecae7f5ebe3944c8181dc98e846d877"
-CEF_MACOS_RUNTIME_TAG="cef-macos-arm64-156.0.8078.88-codecs-r2"
+CEF_LINUX_RUNTIME_TAG="cef-linux-x86_64-156.0.8078.149-codecs-r1"
+CEF_LINUX_RUNTIME_SHA256="d104be0399d0734d9ee722bc0b2234f2dce7ad9b665fca97bae855e6ab9f9286"
+CEF_MACOS_RUNTIME_TAG="cef-macos-arm64-156.0.8078.149-codecs-r1"

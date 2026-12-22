@@ -10,6 +10,7 @@ import {
     readSupervisorMode,
     readSupervisorState,
     supervisorChipDetail,
+    supervisorModeInForce,
     supervisorPauseReason,
     supervisorSupported,
 } from "./supervisor";
@@ -41,14 +42,22 @@ describe("supervisor meta", () => {
         expect(readSupervisorState({ [META_SUPERVISOR_STATE]: { status: "paused" } })).toBeNull();
     });
 
-    it("is offered for Claude agents only", () => {
+    it("is offered for an agent of any harness, and not for a pane with no agent", () => {
         expect(supervisorSupported({ agentProvider: "claude" })).toBe(true);
-        expect(supervisorSupported({ agentProvider: "codex" })).toBe(false);
-        // srv reads only some output formats; a Claude pane with another gets no chip.
-        expect(supervisorSupported({ agentProvider: "claude", agentOutputFormat: "claude-stream-json" })).toBe(true);
-        expect(supervisorSupported({ agentProvider: "claude", agentOutputFormat: "" })).toBe(true);
-        expect(supervisorSupported({ agentProvider: "claude", agentOutputFormat: "plain-text" })).toBe(false);
+        expect(supervisorSupported({ agentProvider: "codex" })).toBe(true);
+        expect(supervisorSupported({ agentProvider: "deepseek", agentOutputFormat: "deepseek-stream-json" })).toBe(true);
+        expect(supervisorSupported({ agentProvider: "" })).toBe(false);
+        expect(supervisorSupported({})).toBe(false);
         expect(supervisorSupported(undefined)).toBe(false);
+    });
+
+    it("reads a worker's own Steady from the state, and an Off the person set as Off", () => {
+        const auto = { [META_SUPERVISOR_STATE]: state({ mode: "steady", auto: true }) };
+        expect(supervisorModeInForce(auto)).toBe("steady");
+        expect(supervisorModeInForce({ ...auto, [META_SUPERVISOR_MODE]: "off" })).toBe("off");
+        expect(supervisorModeInForce({ ...auto, [META_SUPERVISOR_MODE]: "drive" })).toBe("drive");
+        expect(supervisorModeInForce({ [META_SUPERVISOR_STATE]: state({ mode: "steady" }) })).toBe("off");
+        expect(supervisorPauseReason({ ...auto, [META_SUPERVISOR_STATE]: state({ mode: "steady", auto: true, status: "paused", reason: "Pick one." }) }, false)).toBe("Pick one.");
     });
 
     it("gives the pause reason only for a paused, idle, supervised agent", () => {
@@ -69,6 +78,10 @@ describe("supervisor meta", () => {
         expect(supervisorChipDetail(state({ status: "paused" }), "drive", false)).toBe("paused");
         expect(supervisorChipDetail(state({ status: "paused" }), "drive", true)).toBeNull();
         expect(supervisorChipDetail(state({ status: "watching" }), "drive", false)).toBeNull();
+        // A turn going nowhere shows while it runs; a worker's own Steady says so when nothing else does.
+        expect(supervisorChipDetail(state({ status: "stuck" }), "drive", true)).toBe("stuck");
+        expect(supervisorChipDetail(state({ mode: "steady", status: "watching", auto: true }), "steady", false)).toBe("auto");
+        expect(supervisorChipDetail(state({ mode: "steady", status: "continued", continuations: 2, limit: 5, auto: true }), "steady", false)).toBe("2/5");
         // A state left from another mode, or the mode off, shows nothing.
         expect(supervisorChipDetail(state({ status: "judging" }), "steady", false)).toBeNull();
         expect(supervisorChipDetail(state({ status: "judging" }), "off", false)).toBeNull();

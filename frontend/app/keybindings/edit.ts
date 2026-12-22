@@ -7,6 +7,7 @@
 
 import { DEFAULT_KEYBINDINGS } from "./defaults";
 import { keyId, parseKey, type KeyPlatform } from "./keys";
+import { rowLabel } from "./labels";
 import { compileRows, contextOf, defaultKeysOf, validEntries, whenDisjoint, type UserKeybinding } from "./registry";
 import { reservedFor, type Reserved } from "./reserved";
 
@@ -45,7 +46,7 @@ export interface PlannedChange {
     reserved: { key: string; reserved: Reserved }[];
 }
 
-export interface PlanOptions {
+interface PlanOptions {
     /** Unbind, on the other commands, the keys that block the new ones. */
     replace?: boolean;
 }
@@ -106,7 +107,7 @@ export function conflictsFor(candidate: { command: string; key: string; when?: s
         else continue;
         if (whenDisjoint(contextOf(mine), contextOf(c.row))) continue;
         const mixed = !mine.pane !== !c.row.pane;
-        out.push({ command: c.row.command, label: c.row.label, key: c.source, when: c.row.when, kind: mixed ? "pane" : kind, blocking: !mixed });
+        out.push({ command: c.row.command, label: rowLabel(c.row), key: c.source, when: c.row.when, kind: mixed ? "pane" : kind, blocking: !mixed });
     }
     return out;
 }

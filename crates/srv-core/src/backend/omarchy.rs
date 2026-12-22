@@ -24,8 +24,37 @@ use super::storage::AgentSkill;
 /// Where Omarchy installs itself. Its `version` file there is stale, so the folder is what says it is present.
 pub const OMARCHY_ROOT: &str = "/usr/share/omarchy";
 
+/// Where pacman keeps what is installed: one folder per package, named `<package>-<version>-<release>`. The `omarchy`
+/// package's folder is where the real Omarchy version is, since the `version` file under [`OMARCHY_ROOT`] is stale.
+pub const PACMAN_LOCAL: &str = "/var/lib/pacman/local";
+
+/// Omarchy's version, read from the name of its folder in pacman's database (`omarchy-4.6.0-1` is "4.6.0"); the edge
+/// channel installs `omarchy-dev` instead, which is tried first. A file read, no command is run. `None` when neither
+/// folder is there or a name is not in that shape: the version is for display and never decides what AgentMux does.
+pub fn version_in(pacman_local: &Path) -> Option<String> {
+    let names: Vec<String> = std::fs::read_dir(pacman_local)
+        .ok()?
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .collect();
+    ["omarchy-dev-", "omarchy-"].into_iter().find_map(|prefix| {
+        names.iter().find_map(|name| {
+            let rest = name.strip_prefix(prefix)?;
+            // `omarchy-local-ai-0.3-1` and the like are other packages: a version starts with a digit.
+            if !rest.starts_with(|c: char| c.is_ascii_digit()) {
+                return None;
+            }
+            // Drop the release after the last dash: `4.6.0-1` is "4.6.0".
+            let version = rest.rsplit_once('-').map_or(rest, |(v, _release)| v);
+            let valid = !version.is_empty()
+                && version.len() <= MAX_LABEL_CHARS
+                && version.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '~' | '-'));
+            valid.then(|| version.to_string())
+        })
+    })
+}
+
 /// An agent Omarchy can install that AgentMux can run: Omarchy's name for it (also the name of its command) and
-/// AgentMux's harness for it. Agents AgentMux cannot run (Antigravity, Hermes, OpenClaw, Cursor, Kilo, Devin, Amp,
+/// AgentMux's harness for it. Agents AgentMux cannot run (Antigravity, OpenClaw, Cursor, Kilo, Devin, Amp,
 /// a local model, ...) are not here, so they are never listed. Antigravity (`agy`) is not the Gemini CLI.
 pub const OMARCHY_AGENTS: &[(&str, &str)] = &[
     ("claude", "claude"),
@@ -36,7 +65,19 @@ pub const OMARCHY_AGENTS: &[(&str, &str)] = &[
     ("opencode", "opencode"),
     ("dsh", "dsh"),
     ("muse", "muse"),
+    ("hermes", "hermes"),
 ];
+
+/// The agents of [`OMARCHY_AGENTS`] that `omarchy install ai cli <name>` installs. Pi comes with Omarchy, and Hermes has an
+/// installer of its own.
+const INSTALLABLE: &[&str] = &["claude", "codex", "grok", "copilot", "opencode", "dsh", "muse"];
+
+/// The command a person runs to install `provider`'s CLI from Omarchy, when this is Omarchy and there is one. AgentMux
+/// shows it and never runs it.
+pub fn install_command(roots: &Roots, provider: &str) -> Option<String> {
+    let (name, _) = OMARCHY_AGENTS.iter().find(|(name, p)| *p == provider && INSTALLABLE.contains(name))?;
+    roots.is_omarchy().then(|| format!("omarchy install ai cli {name}"))
+}
 
 const MAX_USAGE_BYTES: u64 = 256 * 1024;
 const MAX_INSTRUCTIONS_BYTES: u64 = 64 * 1024;
@@ -62,6 +103,62 @@ impl Roots {
     /// Whether Omarchy is installed here.
     pub fn is_omarchy(&self) -> bool {
         self.linux && self.omarchy.is_dir()
+    }
+}
+
+/// The harnesses whose account Omarchy's agents panel switches: it puts a command of the CLI's own name first on `PATH`
+/// (in [`ACCOUNT_BIN`]) that runs the real CLI with the config folder of the account the person chose.
+const ACCOUNT_DISPATCHED: &[&str] = &["claude", "codex", "grok"];
+
+/// Where those commands are, under the person's home.
+const ACCOUNT_BIN: &str = ".local/state/omarchy/agent-accounts/bin";
+
+/// Whether an agent of this harness, run as Omarchy's own copy, signs in where the CLI and Omarchy's panel keep the login
+/// (the person's home, or the account folder Omarchy's command names). AgentMux sets no config folder of its own for it,
+/// so the login Omarchy shows is the login the agent uses; the account is switched in Omarchy, not in AgentMux.
+pub fn signs_in_where_omarchy_does(harness: &str) -> bool {
+    ACCOUNT_DISPATCHED.contains(&harness)
+}
+
+/// Whether this agent was made to run Omarchy's own copy of such a harness, on an Omarchy computer. It then has no
+/// AgentMux account and no config folder of AgentMux's. The launch's folder, the spawn's sign-in gate and agent creation
+/// all ask this.
+pub fn agent_signs_in_at_home(mstore: &super::storage::store::Store, agent_id: &str, provider: &str) -> bool {
+    signs_in_at_home_on(&Roots::here(), mstore, agent_id, provider)
+}
+
+/// [`agent_signs_in_at_home`] on a given computer. Off Omarchy it is never true: an agent set to the system's copy there
+/// (the request allows it, and a bundle can carry it) keeps AgentMux's config folder and account.
+fn signs_in_at_home_on(roots: &Roots, mstore: &super::storage::store::Store, agent_id: &str, provider: &str) -> bool {
+    roots.is_omarchy()
+        && mstore.agent_cli_source_get(agent_id) == super::storage::agent_cli_source::AgentCliSource::System
+        && signs_in_where_omarchy_does(super::providers::resolve_provider_alias(provider))
+}
+
+/// Omarchy's account command for `harness` (`claude`, `codex` or `grok`), when it is there: the program to start so the
+/// account chosen in Omarchy's agents panel is the account that runs. `None` for any other harness, off Omarchy, and
+/// when the command is missing or not executable (the CLI on `PATH` is then the one to run, which is the primary account).
+pub fn account_dispatcher(roots: &Roots, harness: &str) -> Option<PathBuf> {
+    if !roots.is_omarchy() || !signs_in_where_omarchy_does(harness) {
+        return None;
+    }
+    let path = roots.home.join(ACCOUNT_BIN).join(harness);
+    is_executable_file(&path).then_some(path)
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else { return false };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
     }
 }
 
@@ -116,7 +213,7 @@ pub struct OmarchyAgent {
     pub signed_in: bool,
     /// The plan Omarchy's record names, when it names one.
     pub tier_label: Option<String>,
-    /// The harness's own command is on this computer's PATH, so "Use the CLI on my PATH" can run it.
+    /// The harness's own command is on this computer's PATH, so "Use my own installed harness" can run it.
     pub runs_from_path: bool,
 }
 
@@ -129,10 +226,19 @@ pub struct OmarchyDetectResult {
     pub present: bool,
     /// The agents Omarchy installed that AgentMux can run, in [`OMARCHY_AGENTS`] order. Empty when not present.
     pub agents: Vec<OmarchyAgent>,
+    /// Omarchy's default agent as Omarchy names it ("claude", "amp"), whether or not AgentMux can run it; `None` when the
+    /// person has not chosen one (Omarchy ships with none). The picker preselects it, or says how to choose one.
+    pub default_agent: Option<String>,
+    /// Omarchy's version ("4.6.0"), when pacman's record of it could be read. Shown beside the group's name; nothing is
+    /// decided by it.
+    pub version: Option<String>,
+    /// The models Ollama and LM Studio serve on this computer now (`local_models`), for the picker's "On this computer" model
+    /// choices. Empty when neither answers.
+    pub local_models: Vec<super::local_models::LocalModel>,
 }
 
 /// The agents to list. `installed` says whether Omarchy's command of that name is on PATH; `runs_from_path` says whether
-/// AgentMux's own command for that harness is, which is what "Use the CLI on my PATH" needs.
+/// AgentMux's own command for that harness is, which is what "Use my own installed harness" needs.
 pub fn detect(roots: &Roots, installed: impl Fn(&str) -> bool, runs_from_path: impl Fn(&str) -> bool) -> OmarchyDetectResult {
     if !roots.is_omarchy() {
         return OmarchyDetectResult::default();
@@ -153,7 +259,7 @@ pub fn detect(roots: &Roots, installed: impl Fn(&str) -> bool, runs_from_path: i
             }
         })
         .collect();
-    OmarchyDetectResult { present: true, agents }
+    OmarchyDetectResult { present: true, agents, default_agent: default, version: None, local_models: Vec::new() }
 }
 
 /// `~/.agents/AGENTS.md` as a startup-file section, for a host agent on Omarchy. `None` when this is not Omarchy, the file

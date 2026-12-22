@@ -35,12 +35,14 @@ pub(super) struct Entry<'a> {
     pub label: &'a str,
     /// Which incarnation of the id the person was asked about.
     pub created_at: i64,
+    /// The entry's revision as the person was shown it. An edit that keeps `created_at` gets no grant.
+    pub updated_at: i64,
 }
 
 /// The person said "Always": keep `uid`'s (called `agent`) grant of `what` on `scope`, and say so in the entry's history.
 pub(super) async fn give(state: &AppState, entry: &Entry<'_>, (uid, agent): (&str, &str), what: &'static str, scope: &str) {
-    let (store, id, key, created) = (state.identity_store.clone(), entry.id.to_string(), agent_grants::key(uid, what, scope), entry.created_at);
-    let written = tokio::task::spawn_blocking(move || store.vault_grant_add(&id, &key, agentmux_common::time::now_ms(), created).is_ok()).await.unwrap_or(false);
+    let (store, id, key, created, updated) = (state.identity_store.clone(), entry.id.to_string(), agent_grants::key(uid, what, scope), entry.created_at, entry.updated_at);
+    let written = tokio::task::spawn_blocking(move || store.vault_grant_add_unchanged(&id, &key, agentmux_common::time::now_ms(), created, updated).unwrap_or(0)).await.unwrap_or(0) > 0;
     if !written {
         return;
     }

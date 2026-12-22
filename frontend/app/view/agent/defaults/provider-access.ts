@@ -97,7 +97,7 @@ export const PROVIDER_ACCESS: readonly ProviderAccess[] = [
             ),
         },
         plain: claim(
-            "No free route from Anthropic: the free claude.ai plan doesn't include Claude Code.",
+            "No free plan from Anthropic: the free claude.ai plan doesn't include Claude Code.",
             "https://code.claude.com/docs/en/setup"
         ),
     },
@@ -109,7 +109,7 @@ export const PROVIDER_ACCESS: readonly ProviderAccess[] = [
                 "https://learn.chatgpt.com/docs/config-file/config-advanced"
             ),
             note: claim(
-                "No verified free cloud route. Rough fit: open issues with MCP tools on local servers.",
+                "No verified free OpenAI route. Rough fit: open issues with MCP tools on local servers.",
                 "https://github.com/openai/codex/issues/26234"
             ),
         },
@@ -256,6 +256,15 @@ export const PROVIDER_ACCESS: readonly ProviderAccess[] = [
             how: claim(
                 "ollama launch dsh sets it up; a developer preview.",
                 "https://github.com/ollama/ollama/blob/main/docs/integrations/deepseek-harness.mdx"
+            ),
+        },
+    },
+    {
+        provider: "hermes",
+        local: {
+            how: claim(
+                "Name an OpenAI-compatible endpoint, such as Ollama, in the agent's environment (`OPENAI_BASE_URL` and `HERMES_MODEL`), or set one up yourself with `hermes model`.",
+                "https://github.com/NousResearch/hermes-agent"
             ),
         },
     },

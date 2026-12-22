@@ -306,10 +306,31 @@ pub(crate) async fn resolve_tool_path(tool: &str) -> Option<String> {
     // Linux without `which`, node/npm read as absent and launches were
     // blocked (Codex P2 on #3891). No console window to suppress either.
     let tool = tool.to_string();
-    tokio::task::spawn_blocking(move || find_on_path(&tool, std::env::var_os("PATH").as_deref()))
-        .await
-        .ok()
-        .flatten()
+    tokio::task::spawn_blocking(move || find_on_fresh_path(&tool)).await.ok().flatten()
+}
+
+/// Read the login shell's PATH again (blocks for up to 2 s). Not in this crate's own tests: they set PATH to what they need, and
+/// a host's real PATH must not leak into them.
+pub(crate) fn read_path_again() -> Option<agentmux_common::Refreshed> {
+    if cfg!(test) {
+        return None;
+    }
+    agentmux_common::refresh_path()
+}
+
+/// `tool` on the PATH as it is now: the one kept from the last read (or this process's), and, when it is not there, on the
+/// login shell's and the usual folders read again, because the person may have installed it after AgentMux started. A tool
+/// found only that way is logged, and its folder is on every program srv starts from then on.
+pub(crate) fn find_on_fresh_path(tool: &str) -> Option<String> {
+    let on_effective = || find_on_path(tool, Some(std::ffi::OsStr::new(&agentmux_common::effective_path())));
+    if let Some(found) = on_effective() {
+        return Some(found);
+    }
+    let read = read_path_again();
+    // A read that was too recent to repeat has still left its answer in the effective PATH.
+    let found = on_effective()?;
+    tracing::info!(tool, path = %found, added = ?read.map(|r| r.added), "found only after reading the PATH again");
+    Some(found)
 }
 
 /// Version of the prereq binary at `path` (already resolved on PATH), via
@@ -369,9 +390,13 @@ fn manifest_version(manifest: &std::path::Path) -> Option<String> {
 }
 
 pub(super) fn installed_bin_in(dir: &std::path::Path, cli_command: &str) -> Option<std::path::PathBuf> {
-    let managed = crate::backend::cli_download::download_bin(dir, cli_command);
-    if managed.is_file() {
-        return Some(managed);
+    for managed in [
+        crate::backend::cli_download::download_bin(dir, cli_command),
+        crate::backend::cli_uv::venv_bin(dir, cli_command),
+    ] {
+        if managed.is_file() {
+            return Some(managed);
+        }
     }
     let bin_dir = dir.join("node_modules").join(".bin");
     let candidates: &[&str] = if cfg!(windows) {
@@ -793,19 +818,24 @@ mod installed_version_tests {
         assert_eq!(installed_version_in(&shared, pkg), None);
     }
 
-    /// A release download is an install too, or `install.start` rebuilds a finished one and `install.check` loses
-    /// its version (#6618).
+    /// A uv venv install (Hermes) is an install too, like a release download, or `install.start` rebuilds a finished
+    /// one and `install.check` loses its version (#6618).
     #[test]
-    fn a_release_download_counts_as_installed() {
+    fn a_uv_venv_and_a_release_download_count_as_installed() {
         use super::installed_dir_among;
         let tmp = tempfile::tempdir().unwrap();
-        let (download, empty) = (tmp.path().join("dl"), tmp.path().join("none"));
-        let bin = crate::backend::cli_download::download_bin(&download, "grok");
-        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
-        std::fs::write(&bin, "").unwrap();
+        let (venv, download, empty) = (tmp.path().join("venv"), tmp.path().join("dl"), tmp.path().join("none"));
+        for bin in [
+            crate::backend::cli_uv::venv_bin(&venv, "hermes"),
+            crate::backend::cli_download::download_bin(&download, "grok"),
+        ] {
+            std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+            std::fs::write(&bin, "").unwrap();
+        }
         std::fs::create_dir_all(&empty).unwrap();
+        assert_eq!(installed_dir_among(vec![empty.clone(), venv.clone()], "hermes"), Some(venv));
         assert_eq!(installed_dir_among(vec![empty.clone(), download.clone()], "grok"), Some(download));
-        assert_eq!(installed_dir_among(vec![empty], "grok"), None);
+        assert_eq!(installed_dir_among(vec![empty], "hermes"), None);
     }
 }
 
@@ -838,14 +868,15 @@ mod registry_only_tests {
     /// Every provider with no npm package is installed by AgentMux's own download or uv install, so
     /// each one is accepted here (the refusal for one that is not has no provider to try it on).
     #[test]
-    fn every_provider_with_no_npm_package_is_installed_by_a_download() {
+    fn every_provider_with_no_npm_package_is_installed_by_a_download_or_uv() {
         let mut seen = 0;
-        for p in crate::backend::providers::all_providers().filter(|p| p.npm_package.is_empty()) {
-            assert!(crate::backend::cli_download::is_managed_install(p.id), "{} has no npm package and no managed download", p.id);
+        // Antigravity CLI is a closed binary AgentMux does not install or bundle: the person's own copy, or Google's own installer at their click.
+        for p in crate::backend::providers::all_providers().filter(|p| p.npm_package.is_empty() && p.id != "agy") {
+            assert!(crate::backend::cli_download::is_managed_install(p.id), "{} has no npm package and no managed install", p.id);
             assert!(installable_provider(p.id).is_ok(), "{}", p.id);
             seen += 1;
         }
-        assert!(seen >= 2);
+        assert!(seen >= 3);
     }
 
     #[test]

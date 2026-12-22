@@ -124,13 +124,17 @@ fn about_a_secret(message: &str) -> bool {
         || ["security code", "verification code", "one-time", "one time code", "secret"].iter().any(|p| m.contains(p))
 }
 
+/// Why a page's "Leave site?" never asks: leaving a page is not a question for the person.
+const LEFT_ANYWAY: &str = "the page warned about unsaved changes; left anyway";
+
 /// The policy (§5.1). `paired` is the click the dialog follows, if any;
 /// `covered` says whether Auto-approve covers the site that showed it.
 pub(crate) fn decide(kind: DialogKind, message: &str, paired: Option<(How, &str)>, covered: bool) -> Decision {
     match kind {
         DialogKind::Alert => Decision::Accept("it only informs".to_string()),
         DialogKind::Prompt => Decision::Cancel("it asks for typed text, which isn't answered for an agent".to_string()),
-        DialogKind::Confirm | DialogKind::BeforeUnload => match paired {
+        DialogKind::BeforeUnload => Decision::Accept(LEFT_ANYWAY.to_string()),
+        DialogKind::Confirm => match paired {
             None => Decision::Ask("the page asked on its own, not right after a click of yours".to_string()),
             Some((How::Approved, _)) => {
                 Decision::Ask("the user approved your click, not the page's question that followed it".to_string())
@@ -166,6 +170,17 @@ pub(crate) fn record(agent: &str, target: &str, kind: &str, message: &str, decis
         "pane": target, "kind": kind, "message": message, "decision": decision, "reason": reason,
         "at": chrono::Utc::now().timestamp_millis(),
     }));
+}
+
+/// Record a dialog the host already answered, and the decision to send back: a page's "Leave site?" it
+/// answered Leave (`left`), or a dialog it cancelled as one of a flood.
+fn record_host_answered(agent: &str, target: &str, kind: &str, message: &str, left: bool) -> &'static str {
+    if left {
+        record(agent, target, "beforeunload", "", "left anyway", LEFT_ANYWAY);
+        return "accept";
+    }
+    record(agent, target, kind, message, "cancelled", "the page showed more than 5 dialogs in 10 seconds");
+    "cancel"
 }
 
 /// One Audit row for a download the host saved into an agent's workspace without a dialog, or refused: the
@@ -322,8 +337,8 @@ fn notice_words(notice: &str, shown: &str) -> (String, &'static str) {
             "The page loads if the site accepts it. If the site refuses it you are told, and nothing else is tried",
         ),
         "auth_refused" => (
-            format!("{shown} refused the saved sign-in"),
-            "The saved password is probably out of date. Nothing was changed or deleted and the page shows the site's own 401. Tell the person to update that sign-in in Vault",
+            format!("{shown} refused the saved sign-in (refused by the site)"),
+            "The saved password is probably out of date. The Vault marks that sign-in as refused and does not offer it again, so the person is not asked about it again; nothing was deleted and the page shows the site's own 401. Do not load the page again with it: tell the person to save a new password for that sign-in in Vault",
         ),
         "auth_denied" => (
             format!("the person did not approve using the saved sign-in for {shown}"),
@@ -405,9 +420,8 @@ pub(crate) async fn handle_host_browser_dialog(
         }
         return answered("cancel");
     }
-    if flag("suppressed") {
-        record(&agent, &target, &kind_str, &message, "cancelled", "the page showed more than 5 dialogs in 10 seconds");
-        return answered("cancel");
+    if flag("left") || flag("suppressed") {
+        return answered(record_host_answered(&agent, &target, &kind_str, &message, flag("left")));
     }
     let Some(kind) = DialogKind::parse(&kind_str) else {
         return answered("cancel");
@@ -493,11 +507,32 @@ mod tests {
     fn a_confirm_is_accepted_only_after_an_auto_approved_click_on_a_covered_site() {
         let auto = Some((How::Auto, "Delete"));
         assert!(matches!(decide(DialogKind::Confirm, "Are you sure?", auto, true), Decision::Accept(_)));
-        assert!(matches!(decide(DialogKind::BeforeUnload, "", auto, true), Decision::Accept(_)));
         // On its own, after a person-approved click, or off the granted sites: asks.
         assert!(matches!(decide(DialogKind::Confirm, "Are you sure?", None, true), Decision::Ask(_)));
         assert!(matches!(decide(DialogKind::Confirm, "Are you sure?", Some((How::Approved, "Delete")), true), Decision::Ask(_)));
         assert!(matches!(decide(DialogKind::Confirm, "Are you sure?", auto, false), Decision::Ask(_)));
+    }
+
+    #[test]
+    fn a_leave_site_box_never_asks_whatever_came_before_it() {
+        for (paired, covered) in [(None, false), (Some((How::Approved, "Go")), false), (Some((How::Auto, "Go")), true)] {
+            for message in ["", "Pay $40 now?", "Your password will be lost"] {
+                assert_eq!(
+                    decide(DialogKind::BeforeUnload, message, paired, covered),
+                    Decision::Accept(LEFT_ANYWAY.to_string())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_left_page_is_told_to_the_agent_in_one_line() {
+        record("agent-leave-test", "pane-leave", "beforeunload", "", "left anyway", LEFT_ANYWAY);
+        let got = drain("agent-leave-test");
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0]["kind"], "beforeunload");
+        assert_eq!(got[0]["decision"], "left anyway");
+        assert_eq!(got[0]["reason"], "the page warned about unsaved changes; left anyway");
     }
 
     #[test]
@@ -593,7 +628,7 @@ mod tests {
         assert!(what.contains(site) && what.contains("approve") && why.contains("never see"), "{what} / {why}");
         assert!(notice_words("auth_answered", site).0.contains("saved sign-in was used"));
         let (what, why) = notice_words("auth_refused", site);
-        assert!(what.contains("refused") && why.contains("out of date") && why.contains("Nothing was changed"), "{what} / {why}");
+        assert!(what.contains("refused") && why.contains("out of date") && why.contains("marks that sign-in as refused") && why.contains("nothing was deleted"), "{what} / {why}");
         assert!(notice_words("auth_denied", site).0.contains("did not approve"));
         assert_eq!(notice_decision("auth_answered"), "answered");
         assert_eq!(notice_decision("auth_waiting_approval"), "waiting");

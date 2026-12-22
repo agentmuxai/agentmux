@@ -27,6 +27,7 @@ impl DataEnv {
             agents_dir: instance.join("agents"),
             instance_runtime_dir: version.join("runtime"),
             shared_dir: root.join("shared"),
+            state_dir: root.join("shared"),
             mode: agentmux_common::RuntimeMode::Portable,
         };
         let mut vars = paths.to_env_vars();

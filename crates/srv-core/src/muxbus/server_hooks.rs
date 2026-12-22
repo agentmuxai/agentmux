@@ -59,6 +59,13 @@ pub trait ServerHooks: Send + Sync {
 
     /// List the fetched files in the message the agent reads.
     fn prepare_files<'a>(&'a self, req: &'a mut InjectionRequest) -> BoxFuture<'a, ()>;
+
+    /// Send `req`, a Jekt v2 receipt made here, as a message. Never waits and never fails the delivery it answers.
+    fn send_receipt(&self, req: InjectionRequest);
+
+    /// The relay delivered, or held for its agent, the message `msg` from `source` to `target`: remember it as delivered, so a copy
+    /// that comes over the network later is not delivered again.
+    fn taken_from_relay(&self, source: &str, target: &str, msg: &str);
 }
 
 static HOOKS: OnceLock<&'static dyn ServerHooks> = OnceLock::new();
@@ -121,6 +128,8 @@ impl ServerHooks for NotReady {
     fn prepare_files<'a>(&'a self, _: &'a mut InjectionRequest) -> BoxFuture<'a, ()> {
         Box::pin(async {})
     }
+    fn send_receipt(&self, _: InjectionRequest) {}
+    fn taken_from_relay(&self, _: &str, _: &str, _: &str) {}
 }
 
 /// The agents a delivery test declares out of quota: the plain steps give their messages back to the relay.
@@ -163,6 +172,8 @@ impl ServerHooks for PlainSteps {
     fn prepare_files<'a>(&'a self, _: &'a mut InjectionRequest) -> BoxFuture<'a, ()> {
         Box::pin(async {})
     }
+    fn send_receipt(&self, _: InjectionRequest) {}
+    fn taken_from_relay(&self, _: &str, _: &str, _: &str) {}
 }
 
 #[cfg(test)]

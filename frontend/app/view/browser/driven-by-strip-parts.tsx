@@ -86,36 +86,38 @@ export function PlainStrip(props: Part): JSX.Element {
     const model = t.model;
     return (
         <div class="browser-driven-by" classList={{ "browser-driven-by--held": model.pausedAtom() }} role="status">
-            <i class={model.pausedAtom() ? "fa-solid fa-pause" : "fa-solid fa-robot"} aria-hidden="true" />
-            <div class="browser-driven-by-message">
-                <Show
-                    when={!model.pausedAtom()}
-                    fallback={
-                        <span>
-                            <Rich k={t.everyPane() ? "browser.driven.pausedEvery" : "browser.driven.pausedHere"} params={{ agent: p.agent }} />
-                        </span>
-                    }
-                >
-                    <span>
-                        <Rich k="browser.driven.drivenBy" params={{ agent: p.agent }} />
-                        <Show when={model.tookControlAtom()}>
-                            {" "}
-                            <span class="browser-took-control">{tr("browser.driven.tookControl")}</span>
-                        </Show>
-                    </span>
-                </Show>
-                <Show when={model.allowedOriginsAtom().length > 0}>
-                    <span
-                        class="browser-limited-to"
-                        {...tip(tr("browser.driven.limitedTip", { sites: model.allowedOriginsAtom().join(", ") }))}
+            <div class="browser-driven-by-who">
+                <i class={model.pausedAtom() ? "fa-solid fa-pause" : "fa-solid fa-robot"} aria-hidden="true" />
+                <div class="browser-driven-by-message">
+                    <Show
+                        when={!model.pausedAtom()}
+                        fallback={
+                            <span>
+                                <Rich k={t.everyPane() ? "browser.driven.pausedEvery" : "browser.driven.pausedHere"} params={{ agent: p.agent }} />
+                            </span>
+                        }
                     >
-                        {tr("browser.driven.limitedTo", { count: model.allowedOriginsAtom().length })}
-                    </span>
-                </Show>
-                <Show when={model.bypassEndedAtom()}>
-                    {(why) => <span class="browser-bypass-ended">{tr("browser.driven.bypassEnded", { why: why() })}</span>}
-                </Show>
-                <PauseErrorLine {...props} />
+                        <span>
+                            <Rich k="browser.driven.drivenBy" params={{ agent: p.agent }} />
+                            <Show when={model.tookControlAtom()}>
+                                {" "}
+                                <span class="browser-took-control">{tr("browser.driven.tookControl")}</span>
+                            </Show>
+                        </span>
+                    </Show>
+                    <Show when={model.allowedOriginsAtom().length > 0}>
+                        <span
+                            class="browser-limited-to"
+                            {...tip(tr("browser.driven.limitedTip", { sites: model.allowedOriginsAtom().join(", ") }))}
+                        >
+                            {tr("browser.driven.limitedTo", { count: model.allowedOriginsAtom().length })}
+                        </span>
+                    </Show>
+                    <Show when={model.bypassEndedAtom()}>
+                        {(why) => <span class="browser-bypass-ended">{tr("browser.driven.bypassEnded", { why: why() })}</span>}
+                    </Show>
+                    <PauseErrorLine {...props} />
+                </div>
             </div>
             <div class="browser-driven-by-actions">
                 <StripControls {...props} />
@@ -223,49 +225,51 @@ export function BypassStrip(props: Part & { grant: () => BrowserBypass }): JSX.E
             role="status"
             ref={t.watch}
         >
-            <i class={model.pausedAtom() ? "fa-solid fa-pause" : "fa-solid fa-bolt"} aria-hidden="true" />
-            <div class="browser-driven-by-message">
-                <Show
-                    when={!model.pausedAtom()}
-                    fallback={
-                        <span>
-                            <Rich
-                                k={t.everyPane() ? "browser.driven.bypassPausedEvery" : "browser.driven.bypassPausedHere"}
-                                params={{
-                                    agent: agentDisplayName(b().agent),
-                                    note: b().always
-                                        ? tr("browser.driven.heldAlways")
-                                        : tr("browser.driven.clockStopped", { minutes: model.bypassMinutesLeft() }),
-                                }}
-                            />
-                        </span>
-                    }
-                >
+            <div class="browser-driven-by-who">
+                <i class={model.pausedAtom() ? "fa-solid fa-pause" : "fa-solid fa-bolt"} aria-hidden="true" />
+                <div class="browser-driven-by-message">
                     <Show
-                        when={!model.bypassPaused()}
+                        when={!model.pausedAtom()}
                         fallback={
-                            <>
-                                <span>
-                                    <Rich k="browser.driven.pageLeft" params={{ agent: agentDisplayName(b().agent) }} />
-                                </span>
-                                <SitesChip origins={b().origins} agent={agentDisplayName(b().agent)} />
-                            </>
+                            <span>
+                                <Rich
+                                    k={t.everyPane() ? "browser.driven.bypassPausedEvery" : "browser.driven.bypassPausedHere"}
+                                    params={{
+                                        agent: agentDisplayName(b().agent),
+                                        note: b().always
+                                            ? tr("browser.driven.heldAlways")
+                                            : tr("browser.driven.clockStopped", { minutes: model.bypassMinutesLeft() }),
+                                    }}
+                                />
+                            </span>
                         }
                     >
-                        <span>
-                            <Rich k="browser.driven.bypassOn" params={{ agent: agentDisplayName(b().agent) }} />
-                        </span>
-                        <SitesChip origins={b().origins} agent={agentDisplayName(b().agent)} />
-                        <PowerChips powers={b().powers} narrow={t.narrow()} />
-                        <span class="browser-bypass-left">{leftLabel(b().always, model.bypassMinutesLeft())}</span>
+                        <Show
+                            when={!model.bypassPaused()}
+                            fallback={
+                                <>
+                                    <span>
+                                        <Rich k="browser.driven.pageLeft" params={{ agent: agentDisplayName(b().agent) }} />
+                                    </span>
+                                    <SitesChip origins={b().origins} agent={agentDisplayName(b().agent)} />
+                                </>
+                            }
+                        >
+                            <span>
+                                <Rich k="browser.driven.bypassOn" params={{ agent: agentDisplayName(b().agent) }} />
+                            </span>
+                            <SitesChip origins={b().origins} agent={agentDisplayName(b().agent)} />
+                            <PowerChips powers={b().powers} narrow={t.narrow()} />
+                            <span class="browser-bypass-left">{leftLabel(b().always, model.bypassMinutesLeft())}</span>
+                        </Show>
                     </Show>
-                </Show>
-                <Show when={t.error()}>
-                    <span class="browser-bypass-strip-error" role="alert">
-                        {t.error()}
-                    </span>
-                </Show>
-                <PauseErrorLine {...props} />
+                    <Show when={t.error()}>
+                        <span class="browser-bypass-strip-error" role="alert">
+                            {t.error()}
+                        </span>
+                    </Show>
+                    <PauseErrorLine {...props} />
+                </div>
             </div>
             <div class="browser-driven-by-actions">
                 <BypassButtons {...props} />

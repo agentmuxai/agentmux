@@ -31,8 +31,26 @@ import { errorText } from "./vault-action";
 export interface KeptSecret {
     label: string;
     what: string;
-    /** Where it is managed: `accounts`, `muxbus` or `tower`. */
+    /** Where it is managed: `accounts`, `muxbus`, `tower`, `browser`, or `vault-key` (the Vault key). */
     managed_in: string;
+    /** For the Vault key: where it lives on this platform (`OS keychain` or `headless file store`). */
+    key_home?: string;
+    /** For the Vault key: true when this process already holds the key; absent when it was not read
+     *  (drawing the list never reads the secret store, so it cannot ask for consent/unlock). */
+    key_readable?: boolean;
+}
+
+/** An entry an agent archived: kept sealed until `removed_at`. Never a value. */
+export interface ArchivedEntry {
+    id: string;
+    kind: string;
+    label: string;
+    vault_id: string;
+    archived_at: number;
+    removed_at: number;
+    /** The agent that archived it. */
+    by: string;
+    reason: string;
 }
 
 export interface NewVaultEntry {
@@ -61,6 +79,13 @@ export function vaultAvailable(): boolean {
     return typeof getApi()?.approvals?.vault === "function";
 }
 
+/** Whether an agent's request for a new entry can be answered on this page: through the host (the desktop app), or —
+ *  on a Headless page, which has no host — through the person's own key-only route (`vaultKey`, the DeepSeek key's one
+ *  entry). The Vault's other operations still need the desktop app, so this is narrower than `vaultAvailable()`. */
+export function vaultRequestAnswerable(): boolean {
+    return vaultAvailable() || typeof getApi()?.approvals?.vaultKey === "function";
+}
+
 async function call<T>(op: string, args: Record<string, unknown> = {}): Promise<T> {
     const relay = getApi()?.approvals?.vault;
     if (!relay) throw new Error("The Vault needs the AgentMux desktop app.");
@@ -75,13 +100,16 @@ const store = createRoot(() => {
     const [requests, setRequests] = createSignal<VaultRequest[]>([]);
     const [uses, setUses] = createSignal<UseRequest[]>([]);
     const [changes, setChanges] = createSignal<AgentChange[]>([]);
+    const [archived, setArchived] = createSignal<ArchivedEntry[]>([]);
     const [problem, setProblem] = createSignal<string | null>(null);
     const [error, setError] = createSignal<string | null>(null);
     const [loading, setLoading] = createSignal(false);
     const [changedMs, setChangedMs] = createSignal(0);
     // The `changedMs` the list in `vaults` was read at; -1 until it is read.
     const [listAsOf, setListAsOf] = createSignal(-1);
-    return { entries, setEntries, vaults, setVaults, signinVaults, setSigninVaults, requests, setRequests, uses, setUses, changes, setChanges, problem, setProblem, error, setError, loading, setLoading, changedMs, setChangedMs, listAsOf, setListAsOf };
+    // On a page with no host, the requests it may answer (the DeepSeek key's, one per agent): empty when none waits.
+    const [answerable, setAnswerable] = createSignal<string[]>([]);
+    return { entries, setEntries, vaults, setVaults, signinVaults, setSigninVaults, requests, setRequests, uses, setUses, changes, setChanges, archived, setArchived, problem, setProblem, error, setError, loading, setLoading, changedMs, setChangedMs, listAsOf, setListAsOf, answerable, setAnswerable };
 });
 
 export const vaultEntries = store.entries;
@@ -90,8 +118,12 @@ export const vaultList = store.vaults;
 /** The Vault each browser profile (`personal` or `profile:<id>`) keeps its sign-ins in, when not Personal. */
 export const signinVaultOf = store.signinVaults;
 export const vaultRequests = store.requests;
+/** The requests a page with no host may answer (the DeepSeek key's, one per agent); empty when none waits. */
+export const deepSeekKeyRequestIds = store.answerable;
 /** What agents changed that the person has not looked at, proposals and replaced values first. */
 export const vaultChanges = store.changes;
+/** The entries archived in the last 30 days, the latest first. */
+export const vaultArchived = store.archived;
 /** Agents' uses of an entry (filling a web form) waiting for the person to allow them. */
 export const vaultUses = store.uses;
 /** Why the values couldn't be opened, when they couldn't. */
@@ -153,6 +185,7 @@ export async function refreshVault(): Promise<void> {
             problem: string | null;
             requests: VaultRequest[];
             uses: UseRequest[];
+            archived?: ArchivedEntry[];
         }>("list");
         store.setEntries(data.entries);
         store.setVaults(data.vaults ?? []);
@@ -161,6 +194,7 @@ export async function refreshVault(): Promise<void> {
         store.setProblem(data.problem);
         store.setRequests(data.requests);
         store.setUses(data.uses ?? []);
+        store.setArchived(data.archived ?? []);
         store.setError(null);
         await refreshChanges();
     } catch (e) {
@@ -197,6 +231,14 @@ export const loadEntryChanges = (id: string) => call<{ changes: AgentChange[] }>
 
 /** Only the agents' requests: needs no keychain read. */
 export async function refreshVaultRequests(): Promise<void> {
+    if (!vaultAvailable()) {
+        // A page with no host cannot read the whole list, and would not be able to answer most of it: it reads back the
+        // requests it may answer, so one already waiting when the page loads still gets its card.
+        const waiting = await readDeepSeekKeyRequests().catch(() => []);
+        store.setRequests(waiting);
+        store.setAnswerable(waiting.map((r) => r.id));
+        return;
+    }
     try {
         const data = await call<{ requests: VaultRequest[]; uses: UseRequest[] }>("requests");
         store.setRequests(data.requests);
@@ -219,6 +261,12 @@ export function followVault(): void {
     // An account signing in or out changes what the Kept list names, and sends no `vault` event of its own.
     onMuxEvent(WpsEvent.IdentityAccountsChanged, () => dropVaultReads());
     onMuxEvent(WpsEvent.Vault, (data) => {
+        if (!vaultAvailable()) {
+            // A page with no host: the event carries every agent's requests, and only the DeepSeek key's can be answered
+            // here. Read back that one, so a request that arrives live gets its card without the rest.
+            void refreshVaultRequests();
+            return;
+        }
         store.setRequests(data.requests);
         store.setUses(data.uses);
         store.setChangedMs(data.changed_ms);
@@ -254,6 +302,18 @@ export async function revealVaultPart(id: string, part: string, label: string): 
     return res.value;
 }
 
+/** The part name the person's Show code and Copy code use: the one-time code a login's key makes now, not the key. */
+export const CODE_PART = "code";
+
+/** The login's one-time code of this moment and the seconds left in its step, after the person is confirmed. */
+export async function revealVaultCode(id: string, label: string): Promise<{ value: string; left: number | null }> {
+    const relay = getApi()?.approvals?.vaultReveal;
+    if (!relay) throw new Error("Show code needs the AgentMux desktop app.");
+    const res = (await relay({ id, part: CODE_PART, label })) as { value?: string; left_secs?: number };
+    if (typeof res?.value !== "string") throw new Error("AgentMux sent no code.");
+    return { value: res.value, left: typeof res.left_secs === "number" ? res.left_secs : null };
+}
+
 /** Copies one part's value on the host, which clears it later; the value never
  *  reaches this page. Answers how many seconds until it clears. */
 export async function copyVaultPart(id: string, part: string, label: string): Promise<number> {
@@ -266,9 +326,14 @@ export async function copyVaultPart(id: string, part: string, label: string): Pr
 /** What a confirmation is for: showing a value or copying it. */
 export type ConfirmUse = "revealed" | "copied";
 
-/** What the host said when a Reveal or Copy began: the system confirmed the person (`os`), or the panel is to ask (`passphrase`). */
+/** How the person is confirmed: the system's own prompt (`os`), the login password checked through PAM (`password`), or the Vault passphrase. */
+export type ConfirmWay = "os" | "polkit" | "password" | "passphrase";
+
+/** What the host said when a Reveal or Copy began: the system confirmed the person (`os`), or the panel is to ask. */
 export interface ConfirmStart {
-    way: "os" | "passphrase";
+    way: ConfirmWay;
+    /** With the login password: whether a Vault passphrase exists to offer instead. */
+    passphrase_set?: boolean;
     confirmed: boolean;
     /** Whether a Vault passphrase exists; false means the panel is for setting one. */
     set?: boolean;
@@ -283,11 +348,20 @@ export interface ConfirmReply {
     /** Wrong answers left before the first wait. */
     free?: number;
     wait_secs?: number;
+    /** The system gave no answer about the login password: the Vault passphrase is to ask instead. */
+    unavailable?: boolean;
 }
 
 /** What confirms the person on this computer, for Settings and the pane's note. */
 export interface ConfirmStatus {
-    way: "os" | "passphrase";
+    way: ConfirmWay;
+    /** Why the desktop's own password prompt (polkit) can't be used, when it can't. */
+    polkit_unavailable?: string | null;
+    /** The shell command that installs its policy where no package did; null once installed. */
+    polkit_install_command?: string | null;
+    /** The PAM service the login password is checked through, or why it can't be. */
+    password_service?: string | null;
+    password_unavailable?: string | null;
     set?: boolean;
     wait_secs?: number;
     forgot_left_secs?: number | null;
@@ -295,17 +369,17 @@ export interface ConfirmStatus {
 }
 
 /** Starts a confirmation of the person for one use of one part. Rejects "cancelled" if they dismiss the system's prompt. */
-export async function beginConfirm(id: string, part: string, action: ConfirmUse, label: string): Promise<ConfirmStart> {
+export async function beginConfirm(id: string, part: string, action: ConfirmUse, label: string, way?: "passphrase"): Promise<ConfirmStart> {
     const relay = getApi()?.approvals?.vaultConfirmBegin;
     if (!relay) throw new Error("Confirming it is you needs the AgentMux desktop app.");
-    return (await relay({ id, part, action, label })) as ConfirmStart;
+    return (await relay({ id, part, action, label, ...(way ? { way } : {}) })) as ConfirmStart;
 }
 
 /** The panel's answer. The passphrase goes to the host and nowhere else. */
-export async function answerConfirm(id: string, part: string, action: ConfirmUse, passphrase: string, repeat?: string): Promise<ConfirmReply> {
+export async function answerConfirm(id: string, part: string, action: ConfirmUse, way: "password" | "passphrase", passphrase: string, repeat?: string): Promise<ConfirmReply> {
     const relay = getApi()?.approvals?.vaultConfirmAnswer;
     if (!relay) throw new Error("Confirming it is you needs the AgentMux desktop app.");
-    return (await relay({ id, part, action, passphrase, ...(repeat === undefined ? {} : { repeat }) })) as ConfirmReply;
+    return (await relay({ id, part, action, passphrase, ...(way === "passphrase" ? { way } : {}), ...(repeat === undefined ? {} : { repeat }) })) as ConfirmReply;
 }
 
 /** What confirms the person here; null where the host can't say. */
@@ -331,6 +405,59 @@ export const answerUse = (id: string, decision: UseDecision, typed?: { value: st
 export const holdUse = (id: string) => call<unknown>("hold_use", { id });
 /** Stops an agent filling an entry on a site without asking. */
 export const revokeGrant = (entryId: string, origin: string) => call<unknown>("revoke_grant", { entry_id: entryId, origin });
+/** An entry the review names: its id and label, never a value. */
+export interface ReviewItem {
+    id: string;
+    label: string;
+}
+export interface ReviewGroup {
+    count: number;
+    entries: ReviewItem[];
+}
+/** What in the Vault is worth the person's review, read from the entry rows with no key. */
+export interface VaultReviewData {
+    expired: ReviewGroup;
+    refused: ReviewGroup;
+    no_site: ReviewGroup;
+    unused: ReviewGroup;
+    never_used: ReviewGroup;
+    proposals: ReviewGroup;
+    duplicates: { count: number; groups: ReviewItem[][] };
+    agent_changes: { count: number; seqs: number[] };
+}
+export const loadReview = () => call<VaultReviewData>("review");
+
+/** An agent that has used the Vault in the last week, and the person's switch for it. */
+export interface AgentUse {
+    agent: string;
+    lines: number;
+    entries: number;
+    last_at: number;
+    /** Off for every entry. */
+    off: boolean;
+    /** Off for these entries only. */
+    off_entries: { id: string; label: string }[];
+}
+/** The agents that used the Vault lately, newest first, and the agents the person turned off. */
+export const loadAgentUse = () => call<{ agents: AgentUse[] }>("agent_use_list").then((r) => r.agents);
+/** Stops an agent's next use of the Vault: of every entry, or of `entryId` only. */
+export const turnAgentOff = (agent: string, entryId = "") => call<unknown>("agent_use_off", { agent, entry_id: entryId });
+/** Lets the agent use the Vault again where the person turned it off. */
+export const turnAgentOn = (agent: string, entryId = "") => call<unknown>("agent_use_on", { agent, entry_id: entryId });
+/** A use of the Vault that stands out: an agent's first use of an entry, a burst of uses, or a use from another host. */
+export interface UseNotice {
+    kind: "first" | "burst" | "host";
+    agent: string;
+    entry_id: string;
+    label: string;
+    at: number;
+    /** The other host (a host notice), or how many uses (a burst). */
+    detail: string;
+}
+/** The notices of the last week the person has not said are fine, newest first. */
+export const loadUseNotices = () => call<{ notices: UseNotice[] }>("notice_list").then((r) => r.notices);
+/** "This is fine": hides one kind of notice about an agent and an entry until something newer stands out. */
+export const noticeIsFine = (n: Pick<UseNotice, "agent" | "entry_id" | "kind" | "detail">) => call<unknown>("notice_fine", { agent: n.agent, entry_id: n.entry_id, kind: n.kind, detail: n.detail });
 /** The person's pick of the entry a setting reads its key from: the grant that lets srv read it for that setting. */
 export const allowSetting = (entryId: string, setting: string) => call<unknown>("allow_setting", { entry_id: entryId, setting });
 
@@ -383,6 +510,82 @@ export async function exportPlain(args: { format: PlainFormat; pickId: string; i
 /** The person backed out after choosing the place: the host forgets it. */
 export async function cancelPlainPlace(format: PlainFormat): Promise<void> {
     await getApi()?.approvals?.vaultExport?.({ format, cancel: true }).catch(() => undefined);
+}
+
+/** Where a Vault key backup will be written, as the host chose it (a `.vaultkey` file). */
+export interface KeyBackupPlace {
+    pickId: string;
+    fileName: string;
+    folder: string;
+    syncedFolder: string | null;
+}
+
+/** Asks the host where to save a Vault key backup. `null` if the person closed the dialog. */
+export async function chooseKeyBackupPlace(defaultName: string): Promise<KeyBackupPlace | null> {
+    const relay = getApi()?.approvals?.vaultKeyBackup;
+    if (!relay) throw new Error("Backing up the Vault key needs the AgentMux desktop app.");
+    const res = (await relay({ default_name: defaultName })) as {
+        cancelled?: boolean;
+        pick_id?: string;
+        file_name?: string;
+        folder?: string;
+        synced_folder?: string | null;
+    };
+    if (res?.cancelled || !res?.pick_id) return null;
+    return {
+        pickId: res.pick_id,
+        fileName: res.file_name ?? "",
+        folder: res.folder ?? "",
+        syncedFolder: res.synced_folder ?? null,
+    };
+}
+
+/** Writes the Vault key backup to the place already chosen, encrypted to `passphrase`. */
+export async function writeKeyBackup(place: KeyBackupPlace, passphrase: string): Promise<{ file_name: string }> {
+    const relay = getApi()?.approvals?.vaultKeyBackup;
+    if (!relay) throw new Error("Backing up the Vault key needs the AgentMux desktop app.");
+    const res = (await relay({ pick_id: place.pickId, passphrase })) as { file_name?: string };
+    return { file_name: res?.file_name ?? place.fileName };
+}
+
+/** The person backed out after choosing where to save: the host forgets it. */
+export async function cancelKeyBackup(): Promise<void> {
+    await getApi()?.approvals?.vaultKeyBackup?.({ cancel: true }).catch(() => undefined);
+}
+
+/** A Vault key backup file the person picked, by the host's id (the path stays in the host). */
+export interface KeyRestoreFile {
+    pickId: string;
+    fileName: string;
+}
+
+/** Asks the host which `.vaultkey` file to restore. `null` if the person closed the dialog. */
+export async function chooseKeyRestoreFile(): Promise<KeyRestoreFile | null> {
+    const relay = getApi()?.approvals?.vaultKeyRestore;
+    if (!relay) throw new Error("Restoring the Vault key needs the AgentMux desktop app.");
+    const res = (await relay({})) as { cancelled?: boolean; pick_id?: string; file_name?: string };
+    if (res?.cancelled || !res?.pick_id) return null;
+    return { pickId: res.pick_id, fileName: res.file_name ?? "" };
+}
+
+/** Restores the Vault key from the picked backup file: srv checks it against the sealed data first. */
+export async function restoreVaultKey(
+    file: KeyRestoreFile,
+    passphrase: string
+): Promise<{ status: "restored" | "already"; replaced?: boolean; checked?: number }> {
+    const relay = getApi()?.approvals?.vaultKeyRestore;
+    if (!relay) throw new Error("Restoring the Vault key needs the AgentMux desktop app.");
+    const res = (await relay({ pick_id: file.pickId, passphrase })) as {
+        status?: "restored" | "already";
+        replaced?: boolean;
+        checked?: number;
+    };
+    return { status: res?.status === "restored" ? "restored" : "already", replaced: res?.replaced, checked: res?.checked };
+}
+
+/** The person backed out after picking the backup file: the host forgets it. */
+export async function cancelKeyRestore(): Promise<void> {
+    await getApi()?.approvals?.vaultKeyRestore?.({ pick_id: "", cancel: true }).catch(() => undefined);
 }
 
 export type Duplicates = "skip" | "replace" | "keep_both";
@@ -441,13 +644,69 @@ export const suggestPassphrase = () => call<{ passphrase: string }>("suggest_pas
 
 export const createEntry = (entry: NewVaultEntry) => call<{ id: string }>("create", { ...entry });
 export const updateEntry = (change: VaultEntryChange) => call<unknown>("update", { ...change });
+/** The withheld value behind a Move in Vault request, for the person's form only. */
+export const loadMoveInSecret = (requestId: string) => call<{ value: string }>("move_in_secret", { request_id: requestId });
 export const deleteEntry = (id: string) => call<unknown>("delete", { id });
 
+/** A login an authenticator account may belong to. Never a key. */
+export interface CodeMatch {
+    entry: string;
+    label: string;
+    site: string;
+    username: string;
+    /** It holds a one-time code key already: adding replaces it. */
+    has_code: boolean;
+    /** Flagged master: it takes no code key. */
+    master: boolean;
+}
+
+/** An account found in what the person gave: the issuer and account name only, never its key. */
+export interface CodeAccount {
+    id: string;
+    issuer: string;
+    account: string;
+    /** Why it can't be added; empty when it can. */
+    skipped: string;
+    matches: CodeMatch[];
+    /** The login that clearly fits, or empty. */
+    suggested: string;
+}
+
+export interface CodeFound {
+    token: string;
+    accounts: CodeAccount[];
+}
+
+export interface CodeCommitted {
+    added: { id: string; entry: string; label: string; replaced: boolean }[];
+    refused: { id: string; why: string }[];
+}
+
+/** The person's own "Add one-time code": what the pane read (links, exports, a pasted key) goes to srv, which keeps the
+ *  keys and answers with the accounts they belong to. No agent can reach these. */
+export const inspectCodes = (texts: string[], password?: string) => call<CodeFound>("code_inspect", password ? { texts, password } : { texts });
+export const commitCodes = (token: string, picks: { id: string; entry: string }[]) => call<CodeCommitted>("code_commit", { token, picks });
+export const cancelCodes = (token: string) => call<unknown>("code_cancel", { token }).catch(() => {});
+/** Puts an archived entry back where it was. */
+export const restoreArchived = (id: string) => call<unknown>("restore_archived", { id });
 /** The wire form of a Vault's agents setting (`VaultAgents` is the form srv sends back). */
 const agentsBody = (agents: VaultAgents) =>
     agents.mode === "named" ? { agents: "named", agent_ids: agents.agents } : { agents: agents.mode };
 export const createVault = (name: string, agents: VaultAgents) => call<{ vault: VaultInfo }>("vault_create", { name, ...agentsBody(agents) }).then((r) => r.vault);
 export const updateVault = (id: string, name: string, agents: VaultAgents) => call<unknown>("vault_update", { id, name, ...agentsBody(agents) });
+/** Turns LAN on for a Vault: it is offered to the person's other machines that are proven to be theirs. */
+export const shareLan = (id: string) => call<unknown>("share_lan", { id });
+/** Stops this machine taking part in a shared Vault: a Vault that arrived loses its copy here, one made here stays. */
+export const stopSync = (id: string) => call<unknown>("stop_sync", { id });
+
+/** The person allows a machine that asked to join the shared Vault `id`. */
+export const allowJoin = (id: string, machine: string) => call<unknown>("sync_join_allow", { id, machine });
+/** What removing a machine from a shared Vault did: the machine's name, the key epoch the Vault is at, and the entries it could read. */
+export type MachineRemoved = { machine: string; epoch: number; held: { id: string; label: string }[] };
+/** Takes another machine out of a shared Vault: a new key it is never given. It keeps what it already has. */
+export const removeMachine = (id: string, machine: string) => call<MachineRemoved>("sync_remove_machine", { id, machine });
+/** A machine that was removed from a shared Vault asks to join it again: a person on a machine that is in it allows it. */
+export const askRejoin = (id: string) => call<unknown>("sync_rejoin", { id });
 /** Deletes an empty Vault; srv refuses one that still holds entries. */
 export const deleteVault = (id: string) => call<unknown>("vault_delete", { id });
 /** Puts an entry in another Vault. Only the person does this: a move can open a value to more agents. */
@@ -494,7 +753,36 @@ export const setSigninVault = (profile: string, vaultId: string) => call<unknown
 export const loadVersions = (id: string) => call<{ versions: VaultVersionInfo[] }>("versions", { id }).then((r) => r.versions);
 /** Puts an earlier value back; the current one is kept in its place. */
 export const restoreVersion = (id: string, seq: number) => call<unknown>("restore", { id, seq });
-export const declineRequest = (requestId: string) => call<unknown>("decline_request", { request_id: requestId });
+/** Settles a sync conflict by keeping the entry as it is: the value the conflict kept is let go. */
+export const keepCurrent = (id: string, seq: number) => call<unknown>("keep_current", { id, seq });
+/** The DeepSeek key, typed in a page with no host: the one entry such a page may make (`POST /api/v1/person/vault_key`,
+ *  srv's `vault_person_key`). It goes to srv and stays there; it is never returned, logged or put in a transcript. */
+export async function saveDeepSeekKey(key: string, requestId: string): Promise<void> {
+    const relay = getApi()?.approvals?.vaultKey;
+    if (!relay) throw new Error("The Vault needs the AgentMux desktop app.");
+    noteSwitchActivity("vault_op");
+    await relay({ op: "save", key, request_id: requestId });
+}
+
+/** The person's Not now on a request, from a page with no host: only the DeepSeek key's request can be declined there. */
+export async function declineDeepSeekRequest(requestId: string): Promise<void> {
+    const relay = getApi()?.approvals?.vaultKey;
+    if (!relay) throw new Error("The Vault needs the AgentMux desktop app.");
+    noteSwitchActivity("vault_op");
+    await relay({ op: "decline", request_id: requestId });
+}
+
+/** Every DeepSeek key request waiting, read from a page with no host: their records only (agent, kind, label, why, id),
+ *  never an entry or a value. Empty when none waits. Two DeepSeek agents may wait at once, so all of them are read. */
+async function readDeepSeekKeyRequests(): Promise<VaultRequest[]> {
+    const relay = getApi()?.approvals?.vaultKey;
+    if (!relay) return [];
+    const answer = await relay({ op: "request" });
+    return (answer?.requests as VaultRequest[] | undefined) ?? [];
+}
+
+export const declineRequest = (requestId: string) =>
+    vaultAvailable() ? call<unknown>("decline_request", { request_id: requestId }) : declineDeepSeekRequest(requestId);
 
 /** Whether two requests come from the same agent: ids and names compare without case. */
 export const sameAgent = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -516,6 +804,8 @@ export async function denyAllFrom(agent: string): Promise<void> {
 }
 /** An entry's history, newest first. */
 export const loadHistory = (id: string) => call<{ history: VaultActivity[] }>("history", { id, limit: 500 }).then((r) => r.history);
+/** The picture a sign-in step left (a file name from its row's `shot:` reference), as base64 PNG: for this view only. */
+export const loadAuditShot = (file: string) => call<{ png_base64: string }>("audit_shot", { file }).then((r) => r.png_base64);
 /** Whether the activity record still holds together. */
 export const loadChain = () => call<{ chain: VaultChain }>("history_check").then((r) => r.chain);
 export const loadActivity = (limit = 200) => call<{ activity: VaultActivity[] }>("activity", { limit }).then((r) => r.activity);

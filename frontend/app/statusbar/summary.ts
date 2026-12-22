@@ -12,6 +12,7 @@
  * closed is still found. A request that belongs to no pane has a row: it plays the tone, so it has somewhere to be found.
  */
 
+import { formatResetTime } from "@/app/store/agent-unavailable";
 import type { AttentionItem } from "@/app/notification/attention-list";
 import type { EndedAsk } from "@/app/notification/ended-asks";
 import type { WaitingApp } from "@/app/notification/waiting-for-you";
@@ -19,7 +20,6 @@ import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import type { JektHeldAgent } from "@/types/rpc/JektHeldAgent";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import type { VaultRequest } from "@/types/rpc/VaultRequest";
-import { resetLabel } from "@/util/reset-label";
 import { KIND_PLACES, type PartId } from "./summary-kinds";
 
 /** Where a row's button goes. */
@@ -52,13 +52,28 @@ export interface SummaryPart {
     rows: SummaryRow[];
 }
 
+/** One agent on the agents panel. Waiting agents come first; the rest keep the runtime list's order. */
+export interface AgentRosterRow {
+    key: string;
+    agentId: string;
+    name: string;
+    color?: string;
+    state: AgentRuntime["state"];
+    detail?: string;
+    blocked?: string;
+    blockId?: string;
+    waiting: boolean;
+}
+
 export interface Summary {
     /** Every part, in order, including those with a zero count. */
     parts: SummaryPart[];
-    /** How many things wait on the person (Asks, Browser, Vault, signed-out and out-of-quota agents, and tasks): the badge when the bar is narrow. */
+    /** How many things wait on the person (Asks, Browser, Vault, signed-out and out-of-quota agents, held messages, and tasks). Agents are not in it. */
     waiting: number;
     /** The asks that already ended, newest first (a list of their own: they are not waiting, so not in `waiting`). */
     ended: EndedAsk[];
+    /** Every agent the input named, waiting ones first. Empty when the input did not pass the runtime list. */
+    roster: AgentRosterRow[];
 }
 
 export interface SummaryInput {
@@ -78,6 +93,8 @@ export interface SummaryInput {
     tasks: number;
     /** The asks that ended in the last two minutes. */
     ended?: EndedAsk[];
+    /** The clock the illustrative times are worded against; now when absent. */
+    now?: number;
 }
 
 /** Whether a pane waits only on Vault requests: the Vault's own lists count those, so it is not also an agent waiting. */
@@ -140,10 +157,10 @@ function vaultRows(uses: UseRequest[], requests: VaultRequest[], items: Attentio
 
 /** What an agent that is held by its account wants of the person: a sign-in, or a wait for its quota to come back. */
 const SIGNED_OUT_WHAT = "needs you to sign in again";
-const limitedWhat = (resetsAt?: number) => (resetsAt ? `is out of quota until ${resetLabel(resetsAt)}` : "is out of quota");
+const limitedWhat = (resetsAt?: number, now: number = Date.now()) => (resetsAt ? `is out of quota until ${formatResetTime(resetsAt, now)}` : "is out of quota");
 
 /** The agents that srv says are signed out or out of quota. A pane that already has a row as an ask is not listed twice. */
-function accountRows(agents: AgentRuntime[], items: AttentionItem[]): SummaryRow[] {
+function accountRows(agents: AgentRuntime[], items: AttentionItem[], now: number): SummaryRow[] {
     const asked = new Set(items.map((i) => i.blockId));
     const rows: SummaryRow[] = [];
     for (const a of agents) {
@@ -158,7 +175,7 @@ function accountRows(agents: AgentRuntime[], items: AttentionItem[]): SummaryRow
             part: a.state === "signed_out" ? "signedout" : "quota",
             name: a.name || "An agent",
             color: a.color,
-            what: a.state === "signed_out" ? SIGNED_OUT_WHAT : limitedWhat(a.resets_at),
+            what: a.state === "signed_out" ? SIGNED_OUT_WHAT : limitedWhat(a.resets_at, now),
             // How long it has been held is not known here, so the row shows no age.
             since: 0,
             click,
@@ -182,12 +199,56 @@ function heldRows(held: JektHeldAgent[]): SummaryRow[] {
         }));
 }
 
+/** Names that are not an agent, so a row that uses one does not mark every agent waiting. */
+const NOT_AN_AGENT = new Set(["AgentMux", "An agent", "Kanban"]);
+
+/** The agents that have a row in a waiting part. */
+function waitingAgentIds(rows: SummaryRow[], agents: AgentRuntime[]): Set<string> {
+    const byBlock = new Map<string, string>();
+    const byName = new Map<string, string>();
+    for (const agent of agents) {
+        if (agent.block_id) byBlock.set(agent.block_id, agent.agent_id);
+        if (agent.name && !NOT_AN_AGENT.has(agent.name)) byName.set(agent.name, agent.agent_id);
+    }
+    const ids = new Set<string>();
+    for (const row of rows) {
+        if (row.key.startsWith("account:") || row.key.startsWith("held:")) ids.add(row.key.slice(row.key.indexOf(":") + 1));
+        if (row.click.to === "pane") {
+            if (row.click.item.agentId) ids.add(row.click.item.agentId);
+            const owner = byBlock.get(row.click.item.blockId);
+            if (owner) ids.add(owner);
+        }
+        if (!NOT_AN_AGENT.has(row.name)) {
+            const named = byName.get(row.name);
+            if (named) ids.add(named);
+        }
+    }
+    return ids;
+}
+
+/** Waiting agents first, then the others, each group in the list's own order. */
+function agentRoster(agents: AgentRuntime[], waiting: Set<string>): AgentRosterRow[] {
+    const rows = agents.map((agent) => ({
+        key: agent.agent_id,
+        agentId: agent.agent_id,
+        name: agent.name || "An agent",
+        color: agent.color,
+        state: agent.state,
+        detail: agent.detail,
+        blocked: agent.blocked,
+        blockId: agent.block_id,
+        waiting: waiting.has(agent.agent_id),
+    }));
+    return [...rows.filter((row) => row.waiting), ...rows.filter((row) => !row.waiting)];
+}
+
 export function summarize(input: SummaryInput): Summary {
+    const now = input.now ?? Date.now();
     const rows = [
         ...paneRows(input.items),
         ...appRows(input.apps),
         ...vaultRows(input.uses, input.requests, input.items),
-        ...accountRows(input.agents ?? [], input.items),
+        ...accountRows(input.agents ?? [], input.items, now),
         ...heldRows(input.held ?? []),
     ];
     // Oldest wait first; the agents held by an account have no age, so they keep srv's order (a stable sort).
@@ -196,8 +257,11 @@ export function summarize(input: SummaryInput): Summary {
         input.tasks > 0
             ? [{ key: "kanban", part: "tasks", name: "Kanban", what: input.tasks === 1 ? "1 task needs you" : `${input.tasks} tasks need you`, since: 0, click: { to: "kanban" } }]
             : [];
+    const listed = input.agents ?? [];
+    const roster = agentRoster(listed, waitingAgentIds(rows, listed));
     const parts: SummaryPart[] = [
-        { id: "agents", count: input.running, rows: [] },
+        // The runtime list, when the caller passed it, counts stopped agents too. A caller that only knows how many are running keeps that number.
+        { id: "agents", count: input.agents ? listed.length : input.running, rows: [] },
         { id: "asks", count: byPart("asks").length, rows: byPart("asks") },
         { id: "browser", count: byPart("browser").length, rows: byPart("browser") },
         { id: "vault", count: byPart("vault").length, rows: byPart("vault") },
@@ -207,5 +271,5 @@ export function summarize(input: SummaryInput): Summary {
         // A task row stands for all of them; the count is the Kanban's own.
         { id: "tasks", count: input.tasks, rows: taskRows },
     ];
-    return { parts, waiting: parts.filter((p) => p.id !== "agents").reduce((n, p) => n + p.count, 0), ended: input.ended ?? [] };
+    return { parts, waiting: parts.filter((p) => p.id !== "agents").reduce((n, p) => n + p.count, 0), ended: input.ended ?? [], roster };
 }

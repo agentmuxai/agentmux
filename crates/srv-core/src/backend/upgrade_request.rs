@@ -369,6 +369,7 @@ mod tests {
             download: None,
             install_first: None,
             behind: Vec::new(),
+            upgrade_notice: None,
             rev: 0,
         }
     }
@@ -406,6 +407,7 @@ mod tests {
             stopping: Vec::new(),
             not_confirmed_at: None,
             not_confirmed: None,
+            ready_at: None,
         });
         let Err(Outcome::Unavailable { message, .. }) = installable(&busy, None) else { panic!("expected unavailable") };
         assert!(message.contains("already restarting into 0.59.26"), "{message}");

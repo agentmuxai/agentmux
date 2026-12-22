@@ -12,7 +12,7 @@ import { canonicalizePath } from "@/app/store/editor-pane-state-store";
 import { createSignal } from "solid-js";
 import { META_OPEN_AT_LINE } from "./open-at-line";
 
-export interface OpenPosition {
+interface OpenPosition {
     /** The byte the hex viewer puts its cursor on. */
     offset?: number;
     /** The 1-based page the PDF viewer shows. */
@@ -22,8 +22,8 @@ export interface OpenPosition {
 }
 
 /** A new pane's meta: where its initial `file` opens (pane.open's `offset`, `page`), cleared once used. */
-export const META_OFFSET = "editor:offset";
-export const META_PAGE = "editor:page";
+const META_OFFSET = "editor:offset";
+const META_PAGE = "editor:page";
 export const POSITION_META_CLEARED = { [META_OFFSET]: null, [META_PAGE]: null };
 
 /** The offset and page a new pane's meta asks its initial file to open at. */

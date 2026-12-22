@@ -54,7 +54,7 @@ function flowElements(parent: Element, out: HTMLElement[] = []): HTMLElement[] {
 }
 
 /** The elements `markRowEdges` reads, so a change in their size (a readout's width steps up) is a change it must see. */
-export function flowItemsOf(bar: HTMLElement): HTMLElement[] {
+function flowItemsOf(bar: HTMLElement): HTMLElement[] {
     const flow = bar.querySelector<HTMLElement>(".status-bar-flow");
     return flow ? flowElements(flow).filter((el) => !el.classList.contains("stat-separator")) : [];
 }

@@ -25,11 +25,17 @@ import "./skill-browse.scss";
 function installAction(item: AppSkillCatalogItem): { label: string; note?: string } | null {
     switch (item.state) {
         case "not_installed":
-            return { label: "Install" };
+            return { label: t("settings.widgets.install") };
         case "update":
-            return { label: `Update to ${item.entry.version}`, note: `Installed here: ${item.installed_version}` };
+            return {
+                label: t("toolchain.update.updateTo", { version: item.entry.version }),
+                note: t("skillBrowse.installedHere", { version: String(item.installed_version) }),
+            };
         case "changed":
-            return { label: "Replace with the catalog's", note: `The same version ${item.entry.version} is installed here, but not as the catalog lists it` };
+            return {
+                label: t("skillBrowse.replace"),
+                note: t("skillBrowse.differs", { version: item.entry.version }),
+            };
         case "newer_here":
             return null;
         default:
@@ -55,7 +61,7 @@ function BadgePill(p: { item: AppSkillCatalogItem }): JSX.Element {
 }
 
 /** What an install told the person, kept by the list under the entry's id so it outlives the row being rebuilt. */
-type InstallResult = { skillId: string; text: string };
+type InstallResult = { skillId: string; text: () => string };
 
 function BrowseItem(p: {
     item: AppSkillCatalogItem;
@@ -79,7 +85,8 @@ function BrowseItem(p: {
             const r = await RpcApi.AppSkillsCatalogInstallCommand(TabRpcClient, { id: p.item.entry.id });
             p.onDone(p.item.entry.id, {
                 skillId: r.skill_id,
-                text: `${r.updated ? "Updated" : "Installed"} ${r.name} ${r.version}. Its scripts are not approved yet: review them in the skill's detail.`,
+                text: () =>
+                    t(r.updated ? "skillBrowse.done.updated" : "skillBrowse.done.installed", { name: r.name, version: r.version }),
             });
             p.onChanged();
         } catch (e) {
@@ -136,7 +143,7 @@ function BrowseItem(p: {
             <Show when={p.done}>
                 {(d) => (
                     <p class="skill-app-line" role="status">
-                        {d().text}{" "}
+                        {d().text()}{" "}
                         <Button variant="link" onClick={() => p.onInstalled(d().skillId)}>
                             {t("skill.browse.openIt")}
                         </Button>

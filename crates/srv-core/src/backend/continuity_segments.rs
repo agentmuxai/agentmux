@@ -294,8 +294,15 @@ pub(crate) fn head_session(segments: &[Segment], current: Option<&str>) -> Optio
     segments
         .iter()
         .rev()
-        .filter(|s| Some(s.start.segment_id.as_str()) != current)
+        .filter(|s| in_resume_chain(s) && Some(s.start.segment_id.as_str()) != current)
         .find_map(|s| s.start.provider_session_id.clone())
+}
+
+/// Whether a segment is part of the chain Claude's resume gate and recovery read. A harness other than Claude records its
+/// sessions in the same log (`launch_note`) as provenance for the provider-file proof; its session id is not one Claude
+/// can resume, so it is never the head of the chain. A record from before the provider was kept counts as Claude's.
+pub(crate) fn in_resume_chain(s: &Segment) -> bool {
+    s.start.provider.is_empty() || s.start.provider == "claude"
 }
 
 /// Whether a resume-failure recovery may continue `candidate` (§4.2: only
@@ -506,7 +513,7 @@ pub fn with_legacy_identity(mut head: Head) -> Head {
 /// Where the agent's conversation was last, read from its chain in `fs`.
 /// `None` when the UID has no chain.
 pub fn chain_head(fs: &FileStore, agent_uid: &str) -> Option<Head> {
-    segments(fs, agent_uid).into_iter().rev().find_map(|s| {
+    segments(fs, agent_uid).into_iter().rev().filter(in_resume_chain).find_map(|s| {
         let session_id = s.start.provider_session_id?;
         Some(Head {
             session_id,
@@ -867,6 +874,19 @@ mod tests {
         assert_eq!(with_legacy_identity(gone).identity_key, None);
         let no_dir = Head { provider: "claude".into(), ..head("s2", None) };
         assert_eq!(with_legacy_identity(no_dir).identity_key, None);
+    }
+
+    #[test]
+    fn a_session_of_another_harness_is_never_the_head_of_claudes_chain() {
+        let fs = FileStore::open_in_memory().unwrap();
+        let a = record_start(&fs, start(1_000, Rung::Fresh)).unwrap();
+        record_session(&fs, UID, &a, "sid-claude", 1_001).unwrap();
+        // The same agent later ran another harness, which records its sessions in the same log.
+        let b = record_start(&fs, Start { provider: "codex".into(), provider_session_id: Some("sid-codex".into()), ..start(2_000, Rung::Fresh) }).unwrap();
+        assert_eq!(chain_head(&fs, UID).expect("a head").session_id, "sid-claude", "Claude resumes its own session");
+        assert_eq!(head_session(&segments(&fs, UID), None).as_deref(), Some("sid-claude"));
+        assert_eq!(head_session(&segments(&fs, UID), Some(a.as_str())), None, "and recovery has no other Claude session to move to");
+        assert!(!b.is_empty());
     }
 
     #[test]

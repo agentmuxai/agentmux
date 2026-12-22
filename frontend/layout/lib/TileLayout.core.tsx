@@ -36,7 +36,10 @@ import { hideDragImageOnNativeWayland } from "@/app/drag/wayland-drag-image";
 import { Key } from "@/util/keyed";
 import { debounce } from "throttle-debounce";
 import { describeRejection } from "@/util/describe-rejection";
+import { PaneLoadingCover } from "@/app/element/PaneLoadingCover";
 import { CONTROL_MARK_OPACITY, controlMarkTransition } from "./layoutControlMark";
+import { isRestorePreview } from "./layoutRestorePreview";
+import { useDeferredInert } from "./tileInert";
 import { LayoutModel } from "./layoutModel";
 import { containerRectOf } from "./containerRect";
 import { useNodeModel, useTileLayout } from "./layoutModelHooks";
@@ -588,15 +591,18 @@ function useLeafMount(
     });
 }
 
-function useTileStyle(props: DisplayNodeProps, nodeModel: NodeModelOf) {
+function useTileStyle(props: DisplayNodeProps, nodeModel: NodeModelOf, magnifyHidden: () => boolean) {
     const addlProps = () => nodeModel.additionalProps();
     const tileTransform = () => addlProps()?.transform;
 
-    // A minimized pane does not lay its content out while the window is resized, nor until it is its turn to catch up
-    // afterwards (window-resize.ts): ten of them laid out in one frame is a long frame of its own.
-    const skipsLayout = () => nodeModel.isMinimized() && (windowResizing() || layoutBehind(props.node.id));
+    // A pane that is not on screen does not lay its content out while the window is resized, nor until it is its turn
+    // to catch up afterwards (window-resize.ts): ten of them laid out in one frame is a long frame of its own. That is
+    // a minimized pane, and since a tile behind a maximized pane keeps its layout (`tile-hidden`), a pane behind a
+    // maximized one too.
+    const waitsForResize = () => nodeModel.isMinimized() || magnifyHidden();
+    const skipsLayout = () => waitsForResize() && (windowResizing() || layoutBehind(props.node.id));
     createEffect(() => {
-        if (nodeModel.isMinimized() && windowResizing()) markLayoutBehind(props.node.id);
+        if (waitsForResize() && windowResizing()) markLayoutBehind(props.node.id);
     });
 
     // SPEC_PANE_BLOCK_STACK_MOUNT_FLICKER_2026_08_22 — hide this leaf while
@@ -726,6 +732,24 @@ function useTearOffOffer(props: DisplayNodeProps, isDragging: () => boolean, til
 }
 
 /**
+ * The Restore click's own frame (layoutRestorePreview.ts): the tile is drawn as a frame with the blank loading logo until the
+ * layout change that brings its content back is made. A chip has no frame to show, and a pane the pin layer draws is already
+ * on screen. The content stays mounted underneath, covered.
+ */
+function RestoreCover(props: { layoutModel: LayoutModel; nodeModel: NodeModelOf; nodeId: string }): JSX.Element {
+    const shown = () =>
+        isRestorePreview(props.layoutModel) &&
+        !!props.layoutModel.magnifiedNodeIdAtom() &&
+        !props.nodeModel.isMinimized() &&
+        props.layoutModel.pinMount?.()?.nodeId !== props.nodeId;
+    return (
+        <Show when={shown()}>
+            <PaneLoadingCover phase={() => "assembling"} />
+        </Show>
+    );
+}
+
+/**
  * The draggable and displayable portion of a leaf node in a layout tree.
  */
 function displayNode(platform: TileLayoutPlatform, props: DisplayNodeProps): JSX.Element {
@@ -736,11 +760,12 @@ function displayNode(platform: TileLayoutPlatform, props: DisplayNodeProps): JSX
     useLeafGeometryNotify(platform, props.layoutModel, nodeModel);
 
     const isMagnified = () => nodeModel.isMagnified();
-    // True when any pane is magnified. Every tile node is then hidden
-    // (display:none) so nothing inside AgentMux — DOM panes or native browser
-    // panes — shows behind the magnified pane. The magnified pane itself is
-    // reparented into the magnify overlay, outside the tile nodes.
+    // True when any pane is magnified. Every other tile node's content is then hidden (its leaf is
+    // `visibility: hidden`, tilelayout.scss) so nothing inside AgentMux shows behind the magnified pane — DOM panes, and
+    // a browser pane's native page through the pane's dormant state. The tiles keep their layout, so a restore only
+    // turns them back on. The magnified pane itself is reparented into the magnify overlay, outside the tile nodes.
     const magnifyActive = () => !!props.layoutModel.magnifiedNodeIdAtom();
+    const magnifyHidden = () => magnifyActive() && !isMagnified();
     const [isDragging, setIsDragging] = createSignal(false);
 
     // Clear isDragging when activeDrag goes false without onDrop having
@@ -769,7 +794,8 @@ function displayNode(platform: TileLayoutPlatform, props: DisplayNodeProps): JSX
 
     const previewElement = () => tilePreview(props.layoutModel, nodeModel, previewSize, (el) => (previewRef = el));
 
-    const { skipsLayout, tileStyle, entering } = useTileStyle(props, nodeModel);
+    const { skipsLayout, tileStyle, entering } = useTileStyle(props, nodeModel, magnifyHidden);
+    const inert = useDeferredInert(props.node.id, magnifyHidden, () => isMagnified() || (nodeModel.isFocused?.() ?? false));
     const { tearOffOffered, tabTearOffOffered, bodyTop } = useTearOffOffer(props, isDragging, () => tileNodeRef);
 
     return (
@@ -782,6 +808,8 @@ function displayNode(platform: TileLayoutPlatform, props: DisplayNodeProps): JSX
                 "tear-off-offered": tearOffOffered(),
                 "tab-tear-off-offered": tabTearOffOffered(),
                 "tile-hidden": magnifyActive(),
+                // This pane is behind a maximized one (its content is hidden and it does not lay out during a resize).
+                "tile-magnified-away": magnifyHidden(),
                 "tile-minimized": nodeModel.isMinimized(),
                 // Its close has passed the guards: the pane fades from this frame (opacity only), and the layout change follows.
                 "tile-leaving": nodeModel.isLeaving?.() ?? false,
@@ -793,6 +821,11 @@ function displayNode(platform: TileLayoutPlatform, props: DisplayNodeProps): JSX
             ref={tileNodeRef}
             id={props.node.id}
             style={tileStyle()}
+            // A pane behind a maximized one keeps its layout but is transparent (`tile-hidden`); `inert` keeps what is
+            // inside it out of the tab order and off the pointer, which `display: none` used to do (and an explicit
+            // `visibility: visible` could escape — that is also why the hiding is opacity, not visibility). Set in the
+            // tile's own turn after the paint (tileInert.ts): toggled with the layout change it was most of its frame.
+            inert={inert()}
             onPointerLeave={previewIntent.leave}
             onPointerUp={previewIntent.release}
             onPointerCancel={previewIntent.leave}
@@ -808,6 +841,7 @@ function displayNode(platform: TileLayoutPlatform, props: DisplayNodeProps): JSX
             }}
         >
             {leafContent()}
+            <RestoreCover layoutModel={props.layoutModel} nodeModel={nodeModel} nodeId={props.node.id} />
             <Show when={tearOffOffered()}>
                 <TearOffPlace />
             </Show>

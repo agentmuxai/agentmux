@@ -197,11 +197,21 @@ fn refusal(conn: &Connection, work_id: &str, after_ids: &[String]) -> Result<Opt
     Ok(None)
 }
 
-fn replace(conn: &Connection, work_id: &str, after_ids: &[String]) -> Result<(), StoreError> {
+fn replace(conn: &Connection, work_id: &str, after_ids: &[String], at_ms: i64) -> Result<(), StoreError> {
     conn.execute("DELETE FROM db_work_deps WHERE work_id = ?1", params![work_id])?;
     for after in after_ids {
         conn.execute("INSERT OR IGNORE INTO db_work_deps (work_id, after_id) VALUES (?1, ?2)", params![work_id, after])?;
     }
+    // Dependencies are part of the card (`card.after`), so this write marks the task changed for the incremental
+    // Kanban list (which selects rows by queue/card `updated_at`).
+    conn.execute(
+        "UPDATE db_work_queue SET updated_at = MAX(updated_at, ?2) WHERE id = ?1",
+        params![work_id, at_ms],
+    )?;
+    conn.execute(
+        "UPDATE db_work_cards SET updated_at = MAX(updated_at, ?2) WHERE work_id = ?1",
+        params![work_id, at_ms],
+    )?;
     Ok(())
 }
 
@@ -214,7 +224,7 @@ impl Store {
         if let Some(why) = refusal(&tx, work_id, after_ids)? {
             return Ok(Some(why));
         }
-        replace(&tx, work_id, after_ids)?;
+        replace(&tx, work_id, after_ids, agentmux_common::time::now_ms())?;
         tx.commit()?;
         Ok(None)
     }
@@ -229,7 +239,7 @@ impl Store {
             return Ok(Some(why));
         }
         insert_item(&tx, item)?;
-        replace(&tx, &item.id, after_ids)?;
+        replace(&tx, &item.id, after_ids, item.updated_at)?;
         tx.commit()?;
         Ok(None)
     }

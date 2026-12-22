@@ -235,6 +235,8 @@ export interface KanbanAgent {
 
 export interface KanbanTask {
     id: string;
+    /** The row's version: it differs when anything the list sends of the task differs (absent from an older srv). */
+    v?: string;
     title: string;
     payload: string;
     kind: string;
@@ -324,6 +326,19 @@ export interface KanbanBoard {
     /** The newest change, to tell whether anything moved. */
     stamp: number;
     now: number;
+    /** True when `tasks` holds only the rows changed since a revision, or one older-finished page (absent on a full list). */
+    partial?: boolean;
+    /** Present on an older-finished page request. */
+    page?: "finished" | null;
+    /** Whether older finished tasks remain to page (full list: older than the live window; page: after this page). */
+    finished_more?: boolean | null;
+    /** Number of tasks the full list holds now (on a delta, capped by the server's list limit); a mismatch after
+     *  merging the in-window held tasks (capped the same way) means a task was deleted and the follower resyncs. */
+    task_total?: number | null;
+    /** The server's task cap for this delta's full list, so the held count is compared capped too. */
+    task_limit?: number | null;
+    /** Agent uid -> display name, so unchanged rows pick up a renamed agent on merge. */
+    names?: Record<string, string> | null;
 }
 
 export interface KanbanEvent {
@@ -405,6 +420,82 @@ export interface KanbanTokensRollup {
     apart: { cancelled: { tasks: number; total: number }; failed: { tasks: number; total: number } };
     /** The five heaviest tasks; `ref` as the board names it (`#12`, `work#12`). */
     top: Array<{ ref: string; title: string; total: number }>;
+}
+
+/** One stage source's counts (`kanban.stage-counts`): a source is a column id's work, before a board's
+ *  stage set groups sources into stages. */
+export interface KanbanStageCount {
+    /** The source: `backlog`, `research`, `specd`, `progress`, `needs`, `review`, `merged` or `released`. */
+    stage: string;
+    count: number;
+    /** Of `count`, the tasks on hold. */
+    held: number;
+    /** When the longest-unchanged task there last changed (ms), or null when empty. */
+    oldest_updated_at: number | null;
+    /** The median task tally there, or null when no task there has counted spend. */
+    median_tokens: number | null;
+}
+
+/** `kanban.stage-counts`: per source counts for one board (or `all`), without reading the whole board. */
+export interface KanbanStageCounts {
+    /** The board's slug, or `all`. */
+    board: string;
+    now: number;
+    stages: KanbanStageCount[];
+    /** How many tasks wait at each tracked gate (absent from an older srv). */
+    gates?: KanbanGateCount[];
+    /** The factory graph as data (absent from an older srv). */
+    graph?: KanbanFactoryGraph;
+}
+
+/** What a gate's mark is worth now: `passed` counts; the others are shown as what they are and do not. */
+export type KanbanGateMarkEffect = "passed" | "passed_unattested" | "passed_stale" | "reset" | "failed";
+
+/** One agent's mark of one task at a gate (the Factory MuxAPI spec 2.1). */
+export interface KanbanGateMark {
+    /** The task's ref on its board (`#12`, `work#12`). */
+    task: string;
+    state: "passed" | "failed";
+    effect: KanbanGateMarkEffect;
+    /** The agent that marked it, never the person. */
+    by: string;
+    at: number;
+    note?: string;
+    /** A person's own words, only as this machine heard them. */
+    quote?: { person: string; text: string; at: number };
+}
+
+/** One tracked gate's waiting count (`kanban.stage-counts`). A gate that needs marks is tracked once it has one (`source: "marked"`). */
+export interface KanbanGateCount {
+    id: string;
+    /** Tasks at the gate's stage that have not passed it (waiting and failing). */
+    count: number;
+    /** Present for a marked gate. */
+    tracked?: boolean;
+    source?: "marked";
+    waiting?: number;
+    failing?: number;
+    passed_recent?: number;
+    /** The newest marks, newest first. */
+    recent?: KanbanGateMark[];
+}
+
+/** The stage graph as data (SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §3): nodes are stage sources. */
+export interface KanbanFactoryGraph {
+    /** `drone` names the Drone that automates the stage, where the graph definition has one (step 3). */
+    nodes: Array<{ id: string; stage: string; drone?: string }>;
+    edges: Array<{ from: string; to: string; kind: string }>;
+    gates: Array<{
+        id: string;
+        after: string;
+        tracked: boolean;
+        /** The gate's own name, for a gate the app has no words for; a stored factory also carries who/needs/resets_on. */
+        label?: string;
+        /** Who may mark it: the app computes it, any agent, or it needs a person's own quoted words. */
+        who?: "computed" | "agent" | "person";
+        resets_on?: "new_head" | "none";
+        needs?: "computed" | "marks";
+    }>;
 }
 
 /** `kanban.act`'s request: one of the operator's moves. */

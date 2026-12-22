@@ -7,6 +7,7 @@
 
 import { Show, type JSX } from "solid-js";
 
+import { t } from "@/app/i18n/i18n";
 import { movedMeta } from "@/app/store/pane-sections";
 
 import { useKanbanNeeds } from "./kanban-held";
@@ -25,7 +26,7 @@ export function KanbanNeedsBadge(): JSX.Element {
     const needs = useKanbanNeeds();
     return (
         <Show when={needs() > 0}>
-            <span class="kanban-needs-badge" role="status" aria-label={`${needs()} need${needs() === 1 ? "s" : ""} you`}>
+            <span class="kanban-needs-badge" role="status" aria-label={t("kanbanBoard.needsBadge", { count: needs() })}>
                 {needs() > 99 ? "99+" : needs()}
             </span>
         </Show>

@@ -13,6 +13,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         "BrowserFind" => run_find(arguments, cx).await,
         "BrowserRequestValue" => run_request_value(arguments, cx).await,
         "BrowserSignin" => run_signin(arguments, cx).await,
+        "BrowserPasskey" => run_passkey(arguments, cx).await,
         "BrowserGeneratePassword" => super::browser_account::run(arguments, cx).await,
         "BrowserCapture" => run_capture(arguments, cx).await,
         "BrowserClick" | "BrowserDrag" | "BrowserFill" | "BrowserSelect" | "BrowserCheck" => run_act(name, arguments, cx).await,
@@ -129,7 +130,32 @@ async fn run_signin(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
-    browser_signin(cx, auth, pane_arg(arguments), arguments.get("entry").and_then(Value::as_str), arguments.get("reason").and_then(Value::as_str)).await
+    browser_signin(cx, auth, pane_arg(arguments), (arguments.get("entry").and_then(Value::as_str), arguments.get("part").and_then(Value::as_str)), arguments.get("reason").and_then(Value::as_str)).await
+}
+
+/// `passkey`: a passkey kept in the Vault is held in the pane's authenticator for one step, or the pane makes one.
+async fn run_passkey(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
+    require_agent_env(local_url, auth_key, block_id)?;
+    let auth = sign_ui_automation_auth()?;
+    let mut body = json!({ "auth": auth, "pane": pane_arg(arguments) });
+    for k in ["mode", "entry", "reason"] {
+        if let Some(v) = arguments.get(k).filter(|v| !v.is_null()) {
+            body[k] = v.clone();
+        }
+    }
+    let url = format!("{}/api/v1/ui/browser/passkey", cx.local_url.trim_end_matches('/'));
+    // A passkey the person keeps behind a card, or a registration on a real account, waits for them.
+    let resp = cx.client.post(&url).header(AUTH_KEY_HEADER, cx.auth_key).json(&body).timeout(std::time::Duration::from_secs(11 * 60)).send().await.map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    if !status.is_success() {
+        let why = body.get("error").and_then(Value::as_str).map(str::to_string).unwrap_or(text);
+        anyhow::bail!("Browser passkey: {why}");
+    }
+    let d = |k: &str| body.pointer(&format!("/data/{k}")).and_then(Value::as_str).unwrap_or("").to_string();
+    Ok(format!("Browser passkey: {}", d("note")))
 }
 
 /// `capture`: a secret the page shows once goes into the Vault, read by the host.
@@ -303,6 +329,7 @@ async fn run_handoff(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let mut answer = handoff_answer_text(
         body.pointer("/data/answer").and_then(|v| v.as_str()).unwrap_or(""),
         body.pointer("/data/open_secs").and_then(|v| v.as_u64()),
+        body.pointer("/data/handoff").and_then(|h| Some((h.get("seconds")?.as_u64()?, h.get("changed")?.as_bool()?))),
     );
     // Which files the person attached, as srv worded it (names only; the file itself is never sent here).
     if let Some(files) = body.pointer("/data/attached").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
@@ -320,16 +347,26 @@ async fn run_handoff(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
 const QUICK_DONE_SECS: u64 = 5;
 
 /// What the agent reads when its hand-off ends: who answered, after how long (`open_secs`, from srv), and what to do next.
-pub(crate) fn handoff_answer_text(answer: &str, open_secs: Option<u64>) -> String {
-    let after = open_secs.map(|s| format!(" after {}", agentmux_common::time::span_words(s))).unwrap_or_default();
+/// `handoff` is how a Done was given (seconds since the card appeared, whether the page had changed), when srv
+/// relayed it: it replaces srv's own open time, so a quick hand-off answered inside the grace period still says
+/// whether the page actually changed. Absent (an older srv): the open-time words stand.
+pub(crate) fn handoff_answer_text(answer: &str, open_secs: Option<u64>, handoff: Option<(u64, bool)>) -> String {
+    let (after, seconds) = match handoff {
+        Some((secs, changed)) => {
+            let page = if changed { "page changed" } else { "page unchanged" };
+            (format!(" after {}, {page}", agentmux_common::time::span_words(secs)), Some(secs))
+        }
+        None => (open_secs.map(|s| format!(" after {}", agentmux_common::time::span_words(s))).unwrap_or_default(), open_secs),
+    };
     match answer {
         "done" => {
-            let quick = if open_secs.is_some_and(|s| s < QUICK_DONE_SECS) {
+            let quick = if seconds.is_some_and(|s| s < QUICK_DONE_SECS) {
                 " That was quick: confirm in the new snapshot that the page really changed before you go on."
             } else {
                 ""
             };
-            format!("The user clicked Done{after}.{quick} Take a new snapshot: don't assume what they changed.")
+            let clicked = if handoff.is_some() { "pressed" } else { "clicked" };
+            format!("The user {clicked} Done{after}.{quick} Take a new snapshot: don't assume what they changed.")
         }
         "cancelled" => format!("The user clicked Cancel{after}. Ask them in chat how to proceed; don't retry the hand-off unasked."),
         _ => format!("The user didn't answer in time{after}. Ask them in chat."),
@@ -392,8 +429,12 @@ async fn run_end_bypass(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         anyhow::bail!("Browser stop_auto_approve failed: HTTP {status} — {text}");
     }
     let body: Value = resp.json().await.map_err(|e| anyhow::anyhow!("Browser stop_auto_approve: bad response: {e}"))?;
+    let held_off = body.pointer("/data/held_off").and_then(|v| v.as_bool()) == Some(true);
     Ok(if body.pointer("/data/ended").and_then(|v| v.as_bool()) == Some(true) {
-        "Auto-approve stopped: committing clicks ask the user again.".to_string()
+        let more = if held_off { " The user's standing grant for you will not answer them either, until the user turns auto-approve on again or answers your next request." } else { "" };
+        format!("Auto-approve stopped: committing clicks ask the user again.{more}")
+    } else if held_off {
+        "No auto-approve was on for you right now. The user's standing grant for you will not answer committing clicks on that pane until the user turns it on again or answers your next request.".to_string()
     } else {
         "There was no auto-approve on that pane for you to stop.".to_string()
     })
@@ -874,11 +915,18 @@ fn wait_request(arguments: &Value, auth: agentmux_common::api_types::UiAutomatio
 fn act_result_text(name: &str, r: &str, body: &serde_json::Value) -> String {
     let after = body.pointer("/data/after").cloned().unwrap_or(serde_json::Value::Null);
     if body.pointer("/data/bypassed").and_then(|v| v.as_bool()) == Some(true) {
+        let sites = body
+            .pointer("/data/bypass_sites")
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|s| s.as_str()).collect::<Vec<_>>().join(", "))
+            .filter(|s| !s.is_empty())
+            .map(|s| format!(" for {s}"))
+            .unwrap_or_default();
         let how_long = if body.pointer("/data/bypass_always").and_then(|v| v.as_bool()) == Some(true) {
-            "until the user revokes it".to_string()
+            format!("the user's standing grant{sites}, until the user revokes it")
         } else {
             let left = body.pointer("/data/bypass_minutes_left").and_then(|v| v.as_u64()).unwrap_or(0);
-            format!("{left} min left")
+            format!("granted on this pane{sites}, {left} min left")
         };
         return format!(
             "{name} {r}: done without asking (auto-approve on, {how_long}; nobody checked this one, so check \
@@ -958,7 +1006,7 @@ async fn vault_fill(
 
 async fn browser_capture(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiAutomationAuth, pane: Option<String>, arguments: &Value) -> Result<String> {
     let mut body = json!({ "auth": auth, "pane": pane });
-    for k in ["ref", "as", "entry", "download", "reason", "card", "near", "prefix", "shape", "min_length", "max_length", "copy"] {
+    for k in ["ref", "as", "entry", "download", "reason", "card", "near", "prefix", "shape", "min_length", "max_length", "copy", "part", "qr"] {
         if let Some(v) = arguments.get(k).filter(|v| !v.is_null()) {
             body[k] = v.clone();
         }
@@ -987,8 +1035,8 @@ async fn browser_capture(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiA
     Ok(capture_text(&body))
 }
 
-async fn browser_signin(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiAutomationAuth, pane: Option<String>, entry: Option<&str>, reason: Option<&str>) -> Result<String> {
-    let body = json!({ "auth": auth, "pane": pane, "entry": entry, "reason": reason });
+async fn browser_signin(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiAutomationAuth, pane: Option<String>, (entry, part): (Option<&str>, Option<&str>), reason: Option<&str>) -> Result<String> {
+    let body = json!({ "auth": auth, "pane": pane, "entry": entry, "part": part, "reason": reason });
     let url = format!("{}/api/v1/ui/browser/signin", cx.local_url.trim_end_matches('/'));
     // The first sign-in with an entry waits for the person.
     let resp = cx
@@ -1019,22 +1067,54 @@ pub(super) fn approval_text(approval: Option<&Value>) -> String {
 /// The agent's answer to a sign-in: which entry went where, never a value.
 fn signin_text(body: &Value) -> String {
     let d = |k: &str| body.pointer(&format!("/data/{k}")).and_then(Value::as_str).unwrap_or("");
+    if body.pointer("/data/typed").and_then(Value::as_bool) == Some(true) {
+        return format!(
+            "Browser signin: typed the one-time code of the Vault entry {} into the code field on {} (hidden: not shown to you, in snapshots or in read-backs). Submit the page's own button, then take a snapshot to see whether the site accepted it.{}",
+            d("entry"),
+            d("site"),
+            approval_text(body.pointer("/data/approval"))
+        );
+    }
     let user = if body.pointer("/data/username_filled").and_then(Value::as_bool) == Some(true) {
         "the user name and password"
     } else {
         "the password (the form has no user name field)"
     };
     format!(
-        "Browser signin: typed {user} of the Vault entry {} into the sign-in form on {} (hidden: not shown to you, in snapshots or in read-backs). Submit the form by its button, then take a snapshot to see whether the site accepted it.{}",
+        "Browser signin: typed {user} of the Vault entry {} into the sign-in form on {} (hidden: not shown to you, in snapshots or in read-backs). Submit the form by its button, then take a snapshot to see whether the site accepted it.{}{}",
         d("entry"),
         d("site"),
+        account_text(body),
         approval_text(body.pointer("/data/approval"))
     )
+}
+
+/// Which account the page itself shows after a sign-in was typed, or that
+/// it shows none: an agent that submitted a chooser's tile must be able to
+/// see, in this answer, that the page is signing in as another account
+/// than the Vault entry's (srv's `account_warning`).
+fn account_text(body: &Value) -> String {
+    if let Some(w) = body.pointer("/data/account_warning").and_then(Value::as_str).filter(|w| !w.is_empty()) {
+        return format!(" Warning: {w}.");
+    }
+    let accounts: Vec<&str> = body
+        .pointer("/data/page_accounts")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if accounts.is_empty() {
+        return " The page does not show which account this sign-in is for.".to_string();
+    }
+    format!(" The page shows the account{} {}.", if accounts.len() == 1 { "" } else { "s" }, accounts.join(", "))
 }
 
 /// The agent's answer to a capture: the entry, never the value.
 fn capture_text(body: &Value) -> String {
     let s = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or("");
+    // A login's one-time code key: kept as the login's, and what the answer says is all there is.
+    if let Some(outcome) = body.get("outcome").and_then(Value::as_str) {
+        return format!("Browser capture: the one-time code key was {outcome} on the login {} ({}), captured from {}. {}", s("id"), s("label"), s("captured_from"), s("note"));
+    }
     let page = if let Some(file) = body.get("file").and_then(Value::as_str) {
         format!("The file ({file}) was never written to disk: give it to a command with Terminal run's secret_files.")
     } else if body.get("copied").and_then(Value::as_bool).unwrap_or(false) {
@@ -1093,7 +1173,9 @@ fn wait_result_text(body: &serde_json::Value) -> String {
         Some(f) => format!(" (found in the frame showing {})", shown_url(f)),
         None => String::new(),
     };
-    format!("Done waiting after {waited} ms{in_frame}; the page is {url}. Take a new snapshot before acting.")
+    // An idle wait that stopped counting a progress mark that stayed says so.
+    let note = body.pointer("/data/note").and_then(|v| v.as_str()).map(|n| format!(" {n}")).unwrap_or_default();
+    format!("Done waiting after {waited} ms{in_frame}; the page is {url}.{note} Take a new snapshot before acting.")
 }
 
 mod granted;
@@ -1161,10 +1243,25 @@ mod tests {
         let signin = serde_json::json!({ "ok": true, "data": { "entry": "login-x", "site": "https://x.example", "username_filled": true, "approval": SAID } });
         let capture = serde_json::json!({ "id": "api-key-x", "label": "X", "captured_from": "https://x.example", "marked": true, "approval": SAID });
         for said in [vault_fill_text("e7", &fill), signin_text(&signin), capture_text(&capture)] {
-            assert!(said.ends_with(&format!("The person didn't answer: {SAID}.")), "{said}");
+            assert!(said.ends_with(&format!("The person didn't answer: {SAID}.")), "approval wording lost");
         }
         let answered = serde_json::json!({ "ok": true, "data": { "entry": "login-x", "site": "https://x.example", "username_filled": true } });
         assert!(!signin_text(&answered).contains("didn't answer"));
+    }
+
+    #[test]
+    fn a_signin_answer_names_the_account_the_page_shows_and_warns_on_another() {
+        let base = |extra: Value| {
+            let mut d = serde_json::json!({ "entry": "login-x", "site": "https://x.example", "username_filled": true });
+            d.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            signin_text(&serde_json::json!({ "ok": true, "data": d }))
+        };
+        let shown = base(serde_json::json!({ "page_accounts": ["a@example.com"] }));
+        assert!(shown.contains("The page shows the account a@example.com."), "the shown account is named");
+        let warned = base(serde_json::json!({ "page_accounts": ["a@example.com"], "account_warning": "the page shows the account a@example.com, which is not the account of the Vault sign-in just typed" }));
+        assert!(warned.contains("Warning: the page shows the account a@example.com"), "a different account warns");
+        let blind = base(serde_json::json!({}));
+        assert!(blind.contains("The page does not show which account this sign-in is for."), "no account shown, said outright");
     }
 
     #[test]
@@ -1307,12 +1404,13 @@ mod tests {
 
         #[test]
         fn a_bypassed_or_plain_action_says_so() {
-            let bypassed = json!({ "data": { "after": null, "bypassed": true, "bypass_minutes_left": 7 } });
-            assert!(act_result_text("Browser click", "e3", &bypassed).contains("done without asking (auto-approve on, 7 min left"));
+            let bypassed = json!({ "data": { "after": null, "bypassed": true, "bypass_minutes_left": 7, "bypass_sites": ["https://a.example"] } });
+            let said = act_result_text("Browser click", "e3", &bypassed);
+            assert!(said.contains("done without asking (auto-approve on, granted on this pane for https://a.example, 7 min left"), "{said}");
             // A standing grant has no clock: never a count of minutes.
-            let standing = json!({ "data": { "after": null, "bypassed": true, "bypass_minutes_left": 5256000, "bypass_always": true } });
+            let standing = json!({ "data": { "after": null, "bypassed": true, "bypass_minutes_left": 5256000, "bypass_always": true, "bypass_sites": ["https://a.example", "https://b.example"] } });
             let said = act_result_text("Browser click", "e3", &standing);
-            assert!(said.contains("auto-approve on, until the user revokes it;"), "{said}");
+            assert!(said.contains("auto-approve on, the user's standing grant for https://a.example, https://b.example, until the user revokes it;"), "{said}");
             assert!(!said.contains("5256000"), "{said}");
             let plain = json!({ "data": { "after": { "value": "x" } } });
             assert_eq!(act_result_text("Browser fill", "e1", &plain), r#"Browser fill e1: done. The element now: {"value":"x"}"#);
@@ -1337,6 +1435,8 @@ mod tests {
                 super::super::wait_result_text(&d),
                 "Done waiting after 300 ms (found in the frame showing https://forms.example/step2); the page is https://a.example/. Take a new snapshot before acting."
             );
+            let gave_up = json!({ "data": { "waited_ms": 8100, "url": "u", "note": "A progress bar or spinner stayed on the page for 8 s, so it was not waited for." } });
+            assert!(super::super::wait_result_text(&gave_up).contains("the page is u. A progress bar or spinner stayed on the page for 8 s, so it was not waited for. Take a new snapshot"));
             let top = json!({ "data": { "waited_ms": 0, "url": "u" } });
             assert_eq!(super::super::wait_result_text(&top), "Done waiting after 0 ms; the page is u. Take a new snapshot before acting.");
         }

@@ -81,6 +81,32 @@ jobs:
           ref: main
           sparse-checkout: scripts/release-gate.mjs
           sparse-checkout-cone-mode: false
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: scripts/release-gate.mjs
+          sparse-checkout-cone-mode: false
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: scripts/release-gate.mjs
+          sparse-checkout-cone-mode: false
+        if: steps.retry_checkout.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
@@ -115,6 +141,32 @@ jobs:
           # The commit the run was created for (the gated release commit; main's tip for a
           # manual run), never the tag name.
           ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying Checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout
+        uses: actions/checkout@v4
+        with:
+          # The commit the run was created for (the gated release commit; main's tip for a
+          # manual run), never the tag name.
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout attempt
+        uses: actions/checkout@v4
+        with:
+          # The commit the run was created for (the gated release commit; main's tip for a
+          # manual run), never the tag name.
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
 
       - name: Set up QEMU (arm64 cross-compilation)
         uses: docker/setup-qemu-action@v3
@@ -276,6 +328,32 @@ jobs:
           ref: ${{ github.sha }}
           sparse-checkout: docker/Dockerfile.agent-developer
           sparse-checkout-cone-mode: false
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: docker/Dockerfile.agent-developer
+          sparse-checkout-cone-mode: false
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: docker/Dockerfile.agent-developer
+          sparse-checkout-cone-mode: false
+        if: steps.retry_checkout.outcome == 'failure'
       - name: Is there a developer Dockerfile at this commit
         id: check
         run: |
@@ -311,6 +389,28 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying Checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -360,7 +460,22 @@ jobs:
           touch "/tmp/digests/${DIGEST#sha256:}"
 
       - uses: actions/upload-artifact@v4
+        id: upload_developer_digest
+        continue-on-error: true
         with:
+          name: developer-digest-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+      - name: Wait before retrying uploading developer-digest-${{ matrix.arch }}
+        if: steps.upload_developer_digest.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading developer-digest-${{ matrix.arch }}
+        uses: actions/upload-artifact@v4
+        if: steps.upload_developer_digest.outcome == 'failure'
+        with:
+          overwrite: true
           name: developer-digest-${{ matrix.arch }}
           path: /tmp/digests/*
           if-no-files-found: error
@@ -385,6 +500,32 @@ jobs:
           ref: ${{ github.sha }}
           sparse-checkout: scripts/check-anonymous-pull.sh
           sparse-checkout-cone-mode: false
+        id: checkout_for_the_anonymous_pull_script
+        continue-on-error: true
+      - name: Wait before retrying Checkout (for the anonymous-pull script)
+        if: steps.checkout_for_the_anonymous_pull_script.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout (for the anonymous-pull script)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/check-anonymous-pull.sh
+          sparse-checkout-cone-mode: false
+        id: retry_checkout_for_the_anonymous_pull_script
+        if: steps.checkout_for_the_anonymous_pull_script.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout (for the anonymous-pull script) attempt
+        if: steps.retry_checkout_for_the_anonymous_pull_script.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout (for the anonymous-pull script) attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/check-anonymous-pull.sh
+          sparse-checkout-cone-mode: false
+        if: steps.retry_checkout_for_the_anonymous_pull_script.outcome == 'failure'
 
       - uses: actions/download-artifact@v4
         with:

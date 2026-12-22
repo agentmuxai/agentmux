@@ -89,6 +89,10 @@ pub struct Options {
     /// for) the writer longer than this is counted and named in the pass summary, so a pass that
     /// stops being bounded is visible in the log without a lab.
     pub hold_budget_ms: u64,
+    /// The most appended bytes since a pass that [`already_compact`] reads, in chunks off the writer, to see that no
+    /// fragment came after it. A harness that streams no `stream_event` lines (every one but Claude's) appends only
+    /// lines that are already whole, so a long stretch of them needs no rewrite; a larger gap is built whole.
+    pub already_scan_bytes: i64,
 }
 
 impl Default for Options {
@@ -105,6 +109,7 @@ impl Default for Options {
             busy_ms: 10 * 60 * 1000,
             settle_ms: 60 * 60 * 1000,
             hold_budget_ms: 250,
+            already_scan_bytes: 1 << 30,
         }
     }
 }
@@ -192,6 +197,34 @@ fn old_state(fs: &FileStore, zone: &str) -> Result<Option<(i64, String)>, String
 fn old_modts(fs: &FileStore, zone: &str) -> Result<i64, String> {
     let file = fs.read_snapshot(|s| s.file(zone, "output")).map_err(|e| format!("read: {e}"))?;
     Ok(file.map_or(0, |f| f.modts))
+}
+
+/// Whether `output` has not been written to for `opts.settle_ms`: a reply that has not finished by then will not (its
+/// agent stopped), so what is left of it is settled as the end of a turn would settle it. Never when `settle_ms` is 0.
+fn idle(fs: &FileStore, zone: &str, opts: &Options) -> bool {
+    opts.settle_ms > 0 && old_modts(fs, zone).is_ok_and(|at| at > 0 && agentmux_common::time::now_ms() - at >= opts.settle_ms)
+}
+
+/// The zones this process has already warned of a reply that never finished.
+static WARNED_STALE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Say once per zone (and process) that a pass closed the fragments of a reply that never finished, so the
+/// next one is visible. Counts only, no content.
+fn warn_stale_once(zone: &str, before: (usize, usize), after: &compact::Stats) {
+    let settled = after.interrupted_lines.saturating_sub(before.0) + after.dropped_fragments.saturating_sub(before.1);
+    if settled == 0 {
+        return;
+    }
+    let mut seen = WARNED_STALE.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.insert(zone.to_string()) {
+        tracing::warn!(
+            zone = %zone,
+            fragments = after.dropped_fragments.saturating_sub(before.1),
+            interrupted = after.interrupted_lines.saturating_sub(before.0),
+            "history migrate: a reply that never finished was closed (its agent stopped before the end of its turn)"
+        );
+    }
 }
 
 /// Where the compact form already ends in `zone`'s `output`: the byte, the counted lines before it,
@@ -509,12 +542,15 @@ impl Build<'_> {
             "k": "done", "v": 1, "at": agentmux_common::time::now_ms(),
             "gen_before": old.gen, "gen_after": new_gen,
             "bytes_before": old_size, "bytes_after": self.new_size, "tail_bytes": tail.bytes,
+            // The file's size once the swap has copied the live window (blank lines left out).
+            "size_after": self.new_size + tail.bytes - tail.dropped.iter().map(|r| r.old_len).sum::<i64>(),
             "lines_before": self.old_lines, "lines_after": self.new_lines,
             // The sidecar's byte where the copied live window's records begin: the next in-place
             // pass truncates there and keeps the prefix's records.
             "stamps_at": stamps_at,
             "dropped_fragments": self.report.stats.dropped_fragments,
             "interrupted_lines": self.report.stats.interrupted_lines,
+            "coalesced_chunks": self.report.stats.coalesced_chunks,
             "unproven_fragments": self.report.stats.unproven_fragments,
             "pending_fragments": self.report.stats.pending_fragments,
             "orphan_fragments": self.report.stats.orphan_fragments,
@@ -566,30 +602,81 @@ fn last_done(fs: &FileStore, zone: &str) -> Option<Value> {
         .find(|v| v.get("k").and_then(Value::as_str) == Some("done"))
 }
 
+/// What [`already_compact`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Compact {
+    /// Nothing with a fragment has been appended since a pass made the file compact.
+    Yes,
+    /// A fragment was appended, no pass has made it compact, or the check could not be made.
+    No,
+    /// The pass was asked to stop while it read.
+    Stopped,
+}
+
 /// Whether the zone's `output` was made compact by an earlier pass and nothing with a fragment has
-/// been appended since. A cheap check: the file's generation and the bytes past the recorded size.
-fn already_compact(fs: &FileStore, zone: &str, gen: &str, size: i64) -> bool {
-    let Some(done) = last_done(fs, zone) else { return false };
+/// been appended since. A cheap check: the file's generation and the bytes past the recorded size,
+/// read in chunks (a fragment is a `stream_event` line; a harness that writes none appends only whole
+/// lines, however much of them, and its zone is never rebuilt for the amount).
+fn already_compact(fs: &FileStore, zone: &str, gen: &str, size: i64, opts: &Options, stop: &AtomicBool) -> Compact {
+    let Some(done) = last_done(fs, zone) else { return Compact::No };
     if done.get("gen_after").and_then(Value::as_str) != Some(gen) || done.get("ok") != Some(&Value::Bool(true)) {
-        return false;
+        return Compact::No;
     }
     // The file the pass produced ends where it recorded (plus the lines copied from the old end,
     // which it counted in `bytes_after`); what has been appended since must hold no fragment.
     let covered = done.get("bytes_after").and_then(Value::as_i64).unwrap_or(-1);
-    if covered < 0 || covered > size || done.get("pending_fragments").and_then(Value::as_u64).unwrap_or(1) != 0 {
-        return false;
+    if covered < 0 || covered > size {
+        return Compact::No;
     }
-    let tail = size - covered;
-    if tail == 0 {
-        return true;
+    if done.get("pending_fragments").and_then(Value::as_u64).unwrap_or(1) != 0 {
+        // Fragments of a reply that had not finished when the record was written sit before `covered`, and a
+        // later line can finish it, so the file is only compact while it is the one the pass left: the same
+        // generation (checked above) and the same size. A reply that never finishes (its agent stopped
+        // mid-reply) keeps its fragments pending for good, and a whole-file build over a file nothing was
+        // appended to writes the same file again, so it is not made again (#50997). Once the zone has been
+        // idle for the settle time, the reply is not going to finish: one more pass settles it (#51011).
+        return if left_by_the_pass(&done, covered) == Some(size) && !idle(fs, zone, opts) { Compact::Yes } else { Compact::No };
     }
-    if tail > 64 << 20 {
-        return false;
+    no_fragment_between(fs, zone, covered, size, opts, stop)
+}
+
+/// The size the file had when the pass that wrote `done` finished: the record's `size_after` (a record
+/// written since #50997 has it), else the covered bytes plus the live window the swap copied
+/// (`tail_bytes`), which is the size of a file whose copied tail held no blank line.
+fn left_by_the_pass(done: &Value, covered: i64) -> Option<i64> {
+    done.get("size_after").and_then(Value::as_i64).or_else(|| done.get("tail_bytes").and_then(Value::as_i64).map(|t| covered + t))
+}
+
+/// Whether no byte of `output` from `from` to `size` is a fragment line's mark. Read a chunk at a time (a mark
+/// may straddle two chunks), looking at the stop flag and pausing `opts.pause` between chunks, as the build windows
+/// do, so a long gap neither holds up a shutdown nor reads at full speed. `No` when it holds a mark, when it is longer
+/// than `opts.already_scan_bytes`, or when it cannot be read.
+fn no_fragment_between(fs: &FileStore, zone: &str, from: i64, size: i64, opts: &Options, stop: &AtomicBool) -> Compact {
+    // A Claude fragment, and the chunks of an ACP harness's streamed text (a pass joins runs of them).
+    let marks: Vec<&[u8]> = std::iter::once(&b"\"stream_event\""[..]).chain(super::coalesce::MARKS.iter().map(|m| m.as_bytes())).collect();
+    let keep = marks.iter().map(|m| m.len()).max().unwrap_or(1) - 1;
+    const CHUNK: i64 = 8 << 20;
+    if size - from > opts.already_scan_bytes {
+        return Compact::No;
     }
-    match fs.read_bytes_db(zone, "output", covered, tail) {
-        Ok(bytes) => !bytes.windows(14).any(|w| w == b"\"stream_event\""),
-        Err(_) => false,
+    let (mut pos, mut carry) = (from, Vec::<u8>::new());
+    while pos < size {
+        if stopped(stop) {
+            return Compact::Stopped;
+        }
+        let len = CHUNK.min(size - pos);
+        let Ok(bytes) = fs.read_bytes_db(zone, "output", pos, len) else { return Compact::No };
+        carry.extend_from_slice(&bytes);
+        if marks.iter().any(|mark| carry.windows(mark.len()).any(|w| w == *mark)) {
+            return Compact::No;
+        }
+        carry.drain(..carry.len().saturating_sub(keep));
+        pos += len;
+        if pos < size && !opts.pause.is_zero() {
+            std::thread::sleep(opts.pause);
+        }
     }
+    Compact::Yes
 }
 
 /// Throw away a half-built file and its sidecar.
@@ -689,8 +776,10 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
         return Err("the file has no line count".to_string());
     }
     report.bytes_before = size0;
-    if already_compact(fs, zone, &gen, size0) {
-        return Ok(Outcome::AlreadyCompact);
+    match already_compact(fs, zone, &gen, size0, opts, stop) {
+        Compact::Yes => return Ok(Outcome::AlreadyCompact),
+        Compact::Stopped => return Ok(Outcome::Stopped),
+        Compact::No => {}
     }
     // Design 2: once a pass has made the file compact, only its end is rewritten, from the boundary
     // the done record names (SPEC_TRANSCRIPT_STORE_COMPACT_PASS_HOLD_2026_12_03.md §4). The first
@@ -861,11 +950,15 @@ fn build_windows(
         }
         let remaining = size - b.pos;
         let (chunk, has_boundary) = next_window(fs, zone, &b.gen, b.pos, remaining, opts)?;
-        if !has_boundary && remaining <= opts.max_tail {
+        // The end of a zone nothing has been written to for the settle time holds no reply in progress: a reply
+        // still without its end is a stopped agent's, and is planned as a finished stretch instead of copied raw
+        // for ever (#51011).
+        let settle_idle = !has_boundary && !chunk.is_empty() && idle(fs, zone, opts);
+        if !has_boundary && remaining <= opts.max_tail && !settle_idle {
             // Everything that holds a finished turn is read: what is left is the live window.
             // An in-place pass that dropped nothing has nothing to rewrite (a reply still in
             // progress is left where it is; the next pass takes it once its turn settles).
-            let drops_nothing = b.report.stats.dropped_fragments == 0 && b.report.stats.interrupted_lines == 0;
+            let drops_nothing = b.report.stats.dropped_fragments == 0 && b.report.stats.interrupted_lines == 0 && b.report.stats.coalesced_chunks == 0;
             if in_place_covered.is_some() && drops_nothing {
                 return Ok(Outcome::AlreadyCompact);
             }
@@ -893,7 +986,11 @@ fn build_windows(
         if chunk.is_empty() {
             return Err(format!("no whole line at byte {} (a line longer than the window, or an unterminated end)", b.pos));
         }
-        if !has_boundary {
+        if settle_idle {
+            let before = (b.report.stats.interrupted_lines, b.report.stats.dropped_fragments);
+            b.window(&chunk, WindowEnd::Final)?;
+            warn_stale_once(zone, before, &b.report.stats);
+        } else if !has_boundary {
             // The end of the file, longer than the live window the pass may copy. A reply there
             // may still continue, so the in-place pass must not advance its boundary past it; the
             // whole-file pass compacts it as Open, as it always did.
@@ -1175,10 +1272,12 @@ fn record_in_place(b: &Build<'_>, base: &SwapBase, new_gen: &str, map: &Map, old
         "k": "done", "v": 1, "at": agentmux_common::time::now_ms(),
         "gen_before": base.gen, "gen_after": new_gen,
         "bytes_before": old_size, "bytes_after": b.new_size, "tail_bytes": tail.bytes,
+        "size_after": b.new_size + tail.out.len() as i64,
         "lines_before": b.old_lines, "lines_after": b.new_lines,
         "covered_before": base.size, "stamps_at": stamps_at, "scope": "window",
         "dropped_fragments": b.report.stats.dropped_fragments,
         "interrupted_lines": b.report.stats.interrupted_lines,
+        "coalesced_chunks": b.report.stats.coalesced_chunks,
         "unproven_fragments": b.report.stats.unproven_fragments,
         "pending_fragments": b.report.stats.pending_fragments,
         "orphan_fragments": b.report.stats.orphan_fragments,

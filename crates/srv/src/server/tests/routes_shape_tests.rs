@@ -28,15 +28,29 @@ fn method_paths() -> Vec<(Method, String)> {
     out
 }
 
-/// Routes that answer without the key: the health check, the WhatsApp webhook, the widget files and a job's
-/// local hook, which authenticate themselves (the hook by its own secret, from this computer only).
-const OPEN: [&str; 6] = ["/", "/health", "/webhook/whatsapp", "/agentmux/widget-files/x/x/x/x", "/agentmux/widget-sdk/x", "/agentmux/hook/x"];
+/// Routes that answer without the key: the health check, the WhatsApp webhook, the widget files, a job's
+/// local hook, which authenticate themselves (the hook by its own secret, from this computer only), and
+/// the web UI's tab icon (public bytes, needed before a browser has any session).
+const OPEN: [&str; 11] = [
+    "/",
+    "/health",
+    "/webhook/whatsapp",
+    "/agentmux/widget-files/x/x/x/x",
+    "/agentmux/widget-sdk/x",
+    "/agentmux/hook/x",
+    "/favicon.ico",
+    "/favicon.svg",
+    "/favicon-32.png",
+    "/favicon-32-dark-mode.png",
+    "/apple-touch-icon-180.png",
+];
 
 /// What the LAN router answers at all, by path: the peer routes, which want a key, and the open routes
 /// that are not widget files.
-const LAN: [&str; 20] = [
+const LAN: [&str; 21] = [
     "GET /",
     "GET /agentmux/agent/holding",
+    "POST /agentmux/chat/lan",
     "GET /agentmux/fleet",
     "GET /agentmux/fleet/events",
     "POST /agentmux/lan/pair/abort",

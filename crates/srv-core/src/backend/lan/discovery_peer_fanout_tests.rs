@@ -424,3 +424,85 @@ async fn a_peer_that_stays_unheard_is_asked_less_and_less_often() {
     assert!(remembered.windows(2).all(|w| w[1] >= w[0]), "{remembered:?}");
     assert!(remembered[3] > remembered[0], "{remembered:?}");
 }
+
+/// A machine that runs two copies of AgentMux can have both answer for one agent: every peer that has it is returned, the first to
+/// answer first, so the sender can try the next when the first refuses it. A peer that says no is not one of them.
+#[tokio::test]
+async fn every_peer_that_has_the_agent_is_found_not_only_the_first() {
+    let first = mock_peer(std::time::Duration::from_millis(0), "200 OK", "{}").await;
+    let second = mock_peer(std::time::Duration::from_millis(50), "200 OK", "{}").await;
+    let no = mock_peer(std::time::Duration::from_millis(0), "404 Not Found", "{}").await;
+    let http = reqwest::Client::new();
+    let c = controller();
+    *c.peers_for_test.lock().unwrap() = vec![peer_at(&no), peer_at(&second), peer_at(&first)];
+    let found = c.find_agent_all("vmer", &http).await;
+    let urls: Vec<String> = found.iter().map(|(url, _)| url.clone()).collect();
+    assert_eq!(urls, [format!("http://{first}"), format!("http://{second}")]);
+    // Remembered together, and `find_agent` is the first of them.
+    assert_eq!(c.find_agent_all("vmer", &http).await, found);
+    assert_eq!(c.find_agent("vmer", &http).await.map(|(url, _)| url), Some(format!("http://{first}")));
+}
+
+/// The second copy is waited for only a moment: a peer that is slow, or down, never holds the message up.
+#[tokio::test]
+async fn a_second_copy_that_is_slow_does_not_hold_the_message_up() {
+    let fast = mock_peer(std::time::Duration::from_millis(0), "200 OK", "{}").await;
+    let slow = mock_peer(std::time::Duration::from_millis(1500), "200 OK", "{}").await;
+    let http = reqwest::Client::new();
+    let c = controller();
+    *c.peers_for_test.lock().unwrap() = vec![peer_at(&slow), peer_at(&fast)];
+    let started = std::time::Instant::now();
+    let found = c.find_agent_all("vmer", &http).await;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(started.elapsed() < std::time::Duration::from_millis(1200), "took {:?}", started.elapsed());
+}
+
+/// A peer that has the agent defined but not running answers first: the peer that runs it is still tried before it.
+#[tokio::test]
+async fn a_peer_that_runs_the_agent_is_tried_before_one_that_only_has_it_defined() {
+    let stopped = mock_peer(std::time::Duration::from_millis(0), "200 OK", r#"{"stopped":true}"#).await;
+    let running = mock_peer(std::time::Duration::from_millis(60), "200 OK", "{}").await;
+    let http = reqwest::Client::new();
+    let c = controller();
+    *c.peers_for_test.lock().unwrap() = vec![peer_at(&stopped), peer_at(&running)];
+    let urls: Vec<String> = c.find_agent_all("vmer", &http).await.into_iter().map(|(url, _)| url).collect();
+    assert_eq!(urls, [format!("http://{running}"), format!("http://{stopped}")]);
+}
+
+/// A sender that announces itself rarely drops out of the peer list while it runs. A signed message from it must still find its key:
+/// the peers that went quiet lately are asked when no listed one has it.
+#[tokio::test]
+async fn a_key_is_found_on_a_peer_that_went_quiet_lately_when_no_listed_peer_has_it() {
+    let http = reqwest::Client::new();
+    let now = agentmux_common::time::now_secs_u64();
+    let (listed, _) = routed_peer(vec![]).await;
+    let (sender_host, _) = routed_peer(vec![("posa-quiet", r#"{"lan_public_key":"YXR0YWNrZXI="}"#)]).await;
+
+    let c = controller();
+    *c.peers_for_test.lock().unwrap() = vec![peer_at(&listed)];
+    assert!(matches!(c.find_agent_lan_pubkey("posa-quiet", &http).await, LanPubkeyLookup::NotFound), "the sender's host was never heard from");
+
+    let mut quiet = peer_at(&sender_host);
+    quiet.last_seen = now - 4501;
+    recent_peers::remember(vec![quiet], now);
+    let c = controller();
+    *c.peers_for_test.lock().unwrap() = vec![peer_at(&listed)];
+    assert!(matches!(c.find_agent_lan_pubkey("posa-quiet", &http).await, LanPubkeyLookup::Found(k) if k == b"attacker"), "the quiet host is asked and answers");
+    assert!(cached(&c, "posa-quiet"), "and the key is remembered as any found key is");
+}
+
+/// The quiet peers are asked only when the listed ones have nothing: a key a listed peer gives is taken as before.
+#[tokio::test]
+async fn a_listed_peer_that_has_the_key_is_asked_alone() {
+    let http = reqwest::Client::new();
+    let now = agentmux_common::time::now_secs_u64();
+    let (listed, _) = routed_peer(vec![("posa-listed", r#"{"lan_public_key":"YXR0YWNrZXI="}"#)]).await;
+    let (quiet_host, quiet_hits) = routed_peer(vec![("posa-listed", r#"{"lan_public_key":"b3RoZXI="}"#)]).await;
+    let mut quiet = peer_at(&quiet_host);
+    quiet.last_seen = now - 4501;
+    recent_peers::remember(vec![quiet], now);
+    let c = controller();
+    *c.peers_for_test.lock().unwrap() = vec![peer_at(&listed)];
+    assert!(matches!(c.find_agent_lan_pubkey("posa-listed", &http).await, LanPubkeyLookup::Found(k) if k == b"attacker"));
+    assert_eq!(quiet_hits.load(std::sync::atomic::Ordering::SeqCst), 0, "the quiet peer was not asked");
+}

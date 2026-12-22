@@ -5,14 +5,15 @@
 // value may be, the undo tokens an agent is given, and what Undo may put back. Pure, so the rules are tested without a
 // window; zoom-agent.ts applies them to the page.
 
+import { t } from "@/app/i18n/i18n";
 import { DEFAULT_ZOOM, MAX_ZOOM, MIN_ZOOM } from "./zoom-factor";
 
 /** How long a change can be undone, as long as the person's notice shows it. */
 export const UNDO_MS = 60_000;
 
 /** The step the person's keys and wheel take, told to the agent for information. */
-export const PANE_STEP = 0.1;
-export const CHROME_STEP = 0.05;
+const PANE_STEP = 0.1;
+const CHROME_STEP = 0.05;
 
 export type ZoomTarget = "pane" | "chrome";
 
@@ -25,7 +26,7 @@ export type ZoomRefusal = { ok: false; error: string; message: string } & Record
 export const refusal = (error: string, message: string, extra: Record<string, unknown> = {}): ZoomRefusal => ({ ok: false, error, message, ...extra });
 
 /** A zoom as the store keeps it: rounded to 0.01. */
-export const roundZoom = (v: number): number => Math.round(v * 100) / 100;
+const roundZoom = (v: number): number => Math.round(v * 100) / 100;
 
 /** The range an agent's value must be inside; a PDF pane's top is its own. */
 export type ZoomRange = { min: number; max: number; step: number; default: number };
@@ -123,8 +124,8 @@ const pct = (v: number): string => `${Math.round(v * 100)}%`;
 export function noticeOf(agent: string, changes: ZoomChange[], name: (block: string) => string): { title: string; message: string } {
     const one = changes[0];
     if (changes.length === 1 && one) {
-        const what = one.target === "chrome" ? "window zoom" : `${name(one.block ?? "")} zoom`;
-        return { title: `${agent} changed a zoom`, message: `${agent} set ${what} ${pct(one.before)} to ${pct(one.after)}` };
+        const what = one.target === "chrome" ? t("zoomNotice.window") : t("zoomNotice.pane", { name: name(one.block ?? "") });
+        return { title: t("zoomNotice.changedOne", { agent }), message: t("zoomNotice.set", { agent, what, before: pct(one.before), after: pct(one.after) }) };
     }
-    return { title: `${agent} changed ${changes.length} zooms`, message: `${agent} changed the zoom of ${changes.length} panes and windows` };
+    return { title: t("zoomNotice.changed", { agent, count: changes.length }), message: t("zoomNotice.changedMany", { agent, count: changes.length }) };
 }

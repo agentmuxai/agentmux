@@ -503,3 +503,142 @@ fn the_policy_reads_the_settings_and_never_keeps_fewer_than_one_previous_version
     let bad: HashMap<String, serde_json::Value> = serde_json::from_str(r#"{"oldversions:keep_previous": "many", "oldversions:idle_hours": -3}"#).unwrap();
     assert_eq!(Policy::from_extra(&bad), Policy::default());
 }
+
+/// An attachment as the store keeps it: an original under `blobs/ab/`, its metadata under `derived/ab/`.
+fn attach(l: &Layout, v: &str, id: &str, bytes: &[u8]) -> PathBuf {
+    let root = l.versions_root.join(v).join("data").join("attachments");
+    let blob = root.join("blobs").join(&id[..2]).join(format!("{id}.png"));
+    std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
+    std::fs::write(&blob, bytes).unwrap();
+    let meta = root.join("derived").join(&id[..2]).join(format!("{id}.json"));
+    std::fs::create_dir_all(meta.parent().unwrap()).unwrap();
+    std::fs::write(&meta, format!("{{\"from\":\"{v}\"}}")).unwrap();
+    blob
+}
+
+const ID_A: &str = "aa11111111111111111111111111111111111111111111111111111111111111";
+const ID_B: &str = "bb22222222222222222222222222222222222222222222222222222222222222";
+const ID_C: &str = "cc33333333333333333333333333333333333333333333333333333333333333";
+
+#[test]
+fn an_upgrade_keeps_the_files_of_the_history_the_older_versions_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path(), "0.60.63");
+    for v in ["0.60.59", "0.60.62", "0.60.63"] {
+        version(&l, v);
+    }
+    attach(&l, "0.60.59", ID_A, b"attached before the upgrade");
+    attach(&l, "0.60.62", ID_B, b"attached under 0.60.62");
+    attach(&l, "0.60.63", ID_C, b"attached now");
+    let adopted = adopt_attachments(&l);
+    assert_eq!((adopted.folders, adopted.failed.len()), (2, 0), "{adopted:?}");
+    let now = l.versions_root.join("0.60.63").join("data").join("attachments");
+    // The running version's own store opens every one, the history's files among them.
+    let store = crate::backend::attachments::store::Store::new(now);
+    for (id, want) in [(ID_A, &b"attached before the upgrade"[..]), (ID_B, b"attached under 0.60.62"), (ID_C, b"attached now")] {
+        assert!(store.has_blob(id), "{id} is not in the running version's store");
+        assert_eq!(store.blob_len(id), Some(want.len() as u64), "{id} is the file that was attached");
+    }
+    // Nothing was taken from where it was.
+    assert!(l.versions_root.join("0.60.59").join("data").join("attachments").join("blobs").join("aa").join(format!("{ID_A}.png")).exists());
+}
+
+#[test]
+fn adoption_is_idempotent_keeps_the_running_versions_own_file_and_skips_newer_versions_and_partial_copies() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path(), "0.60.63");
+    for v in ["0.60.59", "0.60.60", "0.60.63", "0.60.70"] {
+        version(&l, v);
+    }
+    attach(&l, "0.60.59", ID_A, b"old copy");
+    attach(&l, "0.60.60", ID_A, b"newer old copy");
+    attach(&l, "0.60.63", ID_B, b"mine");
+    attach(&l, "0.60.59", ID_B, b"an older copy of the same id");
+    attach(&l, "0.60.70", ID_C, b"another build's");
+    let first = adopt_attachments(&l);
+    assert_eq!(first.folders, 2);
+    let now = l.versions_root.join("0.60.63").join("data").join("attachments");
+    let read = |p: PathBuf| std::fs::read_to_string(p).unwrap();
+    assert_eq!(read(now.join("blobs").join("bb").join(format!("{ID_B}.png"))), "mine", "the running version's file is the newer one");
+    assert_eq!(read(now.join("blobs").join("aa").join(format!("{ID_A}.png"))), "newer old copy", "the newest older version wins between older ones");
+    assert!(!now.join("blobs").join("cc").exists(), "a newer version is another build's");
+    let again = adopt_attachments(&l);
+    assert_eq!((again.folders, again.bytes, again.failed.len()), (0, 0, 0), "a second pass finds every version adopted");
+}
+
+#[test]
+fn what_the_running_store_deletes_after_the_adoption_does_not_come_back_and_only_originals_and_derived_files_are_adopted() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path(), "0.60.63");
+    for v in ["0.60.59", "0.60.63"] {
+        version(&l, v);
+    }
+    let old = attach(&l, "0.60.59", ID_A, b"a file the history names");
+    let root = l.versions_root.join("0.60.59").join("data").join("attachments");
+    for (folder, name) in [("named", "x/photo.png"), ("sessions", "s.json"), ("unread", ID_A), ("incoming", "y.part")] {
+        let file = root.join(folder).join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, b"state of the old store").unwrap();
+    }
+    adopt_attachments(&l);
+    let now = l.versions_root.join("0.60.63").join("data").join("attachments");
+    for folder in ["named", "sessions", "unread", "incoming"] {
+        assert!(!now.join(folder).exists(), "{folder} is the running store's own");
+    }
+    // The running store's retention sweep removes the file; the next start must not copy it back.
+    let blob = now.join("blobs").join("aa").join(format!("{ID_A}.png"));
+    assert!(blob.exists());
+    std::fs::remove_file(&blob).unwrap();
+    let next = adopt_attachments(&l);
+    assert_eq!(next.folders, 0);
+    assert!(!blob.exists(), "a deleted file stays deleted");
+    assert!(old.exists(), "and the older folder is as it was");
+}
+
+#[test]
+fn a_blob_the_running_store_holds_under_another_extension_is_not_stored_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path(), "0.60.63");
+    for v in ["0.60.59", "0.60.63"] {
+        version(&l, v);
+    }
+    attach(&l, "0.60.59", ID_A, b"as an image");
+    let mine = l.versions_root.join("0.60.63").join("data").join("attachments").join("blobs").join("aa");
+    std::fs::create_dir_all(&mine).unwrap();
+    std::fs::write(mine.join(format!("{ID_A}.bin")), b"as a file").unwrap();
+    adopt_attachments(&l);
+    let names: Vec<String> = std::fs::read_dir(&mine).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names, [format!("{ID_A}.bin")], "one original for the id");
+}
+
+#[test]
+fn an_old_folders_removal_still_carries_everything_it_holds_including_what_adoption_leaves() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path(), "0.60.63");
+    for v in ["0.60.59", "0.60.63"] {
+        version(&l, v);
+    }
+    let part = l.versions_root.join("0.60.59").join("data").join("attachments").join("named").join("n").join("f.png");
+    std::fs::create_dir_all(part.parent().unwrap()).unwrap();
+    std::fs::write(&part, b"named copy").unwrap();
+    let carried = carry_attachments(&l.versions_root.join("0.60.59"), &l.versions_root.join("0.60.63").join("data"), &Carry::ALL).unwrap();
+    assert_eq!(carried, 10);
+    assert!(l.versions_root.join("0.60.63").join("data").join("attachments").join("named").join("n").join("f.png").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_in_one_folder_stops_that_folder_and_not_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path(), "0.60.63");
+    for v in ["0.60.58", "0.60.59", "0.60.63"] {
+        version(&l, v);
+    }
+    attach(&l, "0.60.58", ID_A, b"kept");
+    let bad = l.versions_root.join("0.60.59").join("data").join("attachments");
+    std::fs::create_dir_all(&bad).unwrap();
+    std::os::unix::fs::symlink("/etc/hosts", bad.join("link.png")).unwrap();
+    let adopted = adopt_attachments(&l);
+    assert_eq!((adopted.folders, adopted.failed.len()), (1, 1), "{adopted:?}");
+    assert!(l.versions_root.join("0.60.63").join("data").join("attachments").join("blobs").join("aa").join(format!("{ID_A}.png")).exists());
+}

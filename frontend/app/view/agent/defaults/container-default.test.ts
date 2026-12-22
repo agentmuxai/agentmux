@@ -39,6 +39,16 @@ describe("shouldPreselectContainer", () => {
         expect(shouldPreselectContainer({ ...ok, image: "not_found" })).toBe(false);
     });
 
+    it("does not put a harness with an account sign-in in a container by the setting alone", () => {
+        const byTheSetting: PreselectInput = { ...ok, templateType: "host", defaultContainer: true };
+        expect(shouldPreselectContainer(byTheSetting)).toBe(true);
+        expect(shouldPreselectContainer({ ...byTheSetting, containerByDefault: false })).toBe(false);
+        // A remembered Container is shared. It does not preselect a harness the catalog keeps on the host.
+        expect(shouldPreselectContainer({ ...byTheSetting, containerByDefault: false, lastChoice: "container" })).toBe(false);
+        // The template's own container suggestion still does.
+        expect(shouldPreselectContainer({ ...ok, containerByDefault: false })).toBe(true);
+    });
+
     it("waits for the image check instead of guessing", () => {
         expect(shouldPreselectContainer({ ...ok, image: undefined })).toBe(false);
     });

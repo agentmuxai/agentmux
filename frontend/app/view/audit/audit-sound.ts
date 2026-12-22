@@ -16,13 +16,13 @@ import type { AuditEntry } from "@/types/rpc/AuditEntry";
 import { isFailure } from "./audit-shared";
 
 /** How long the row a sound came from stays lit. */
-export const LIT_MS = 3000;
+const LIT_MS = 3000;
 /** A row is the one a sound came from if it was written within this long of it. */
 export const MATCH_MS = 2000;
 /** How long after it played a sound is still "the last sound". */
-export const LAST_SOUND_MS = 60_000;
+const LAST_SOUND_MS = 60_000;
 
-export type RowSound = PlayedSound["event"];
+type RowSound = PlayedSound["event"];
 
 /** The sound a row makes when sounds are on: the same mapping the sound service uses, one place for the Audit. */
 export function soundFor(entry: AuditEntry): RowSound | null {
@@ -70,15 +70,15 @@ export function litRowId(entries: readonly AuditEntry[], sounds: readonly Played
 }
 
 /** The most of a sound's own words that line shows: a status bar readout is one short line, not a command dump. */
-export const SOUND_WHAT_MAX = 60;
+const SOUND_WHAT_MAX = 60;
 
 /** One line, at most [`SOUND_WHAT_MAX`] characters, with an ellipsis where it was longer. */
-export function clipSoundWhat(s: string, max = SOUND_WHAT_MAX): string {
+function clipSoundWhat(s: string, max = SOUND_WHAT_MAX): string {
     const one = s.replace(/\s+/g, " ").trim();
     return one.length > max ? `${one.slice(0, max - 1)}…` : one;
 }
 
-export interface SoundLine {
+interface SoundLine {
     /** The agent, when it is known. */
     name?: string;
     /** What the call was about, short. */
@@ -101,7 +101,7 @@ export function soundText(sound: PlayedSound, who: string | undefined, now: numb
 
 /** The same line with the sound's own words whole, for the item's hover tooltip: the item itself may have cut them. */
 export function soundTextFull(sound: PlayedSound, who: string | undefined, now: number): string {
-    const what = sound.tool ?? SOUNDS[sound.event as keyof typeof SOUNDS]?.label ?? sound.event;
+    const what = sound.full ?? sound.tool ?? SOUNDS[sound.event as keyof typeof SOUNDS]?.label ?? sound.event;
     return [who, what.replace(/\s+/g, " ").trim(), `${formatAge(ageMs(sound.at, now))} ago`].filter(Boolean).join(" · ");
 }
 
@@ -154,7 +154,7 @@ export function parseSoundRef(raw: unknown): SoundRef | undefined {
 }
 
 /** What this window played, as a signal for as long as the caller lives. */
-export function usePlayedSounds(): Accessor<readonly PlayedSound[]> {
+function usePlayedSounds(): Accessor<readonly PlayedSound[]> {
     const [sounds, setSounds] = createSignal(recentSounds());
     onCleanup(subscribePlayedSounds(() => setSounds(recentSounds())));
     return sounds;

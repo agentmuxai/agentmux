@@ -39,8 +39,11 @@ pub(super) fn purge_agent_dependents(
         // What the user typed to it, and its unsent draft.
         "db_agent_input_history",
         "db_agent_input_drafts",
+        "db_agent_input_touch",
         "db_agent_input_history_backfilled",
         "db_agent_input_history_trash",
+        // Which copy of its harness's CLI it runs: a row left behind would meet a later agent of the same id (a move keeps it).
+        "db_agent_cli_source",
     ];
     let present: std::collections::HashSet<String> = {
         let mut stmt = conn.prepare("SELECT name FROM sqlite_master WHERE type='table'")?;

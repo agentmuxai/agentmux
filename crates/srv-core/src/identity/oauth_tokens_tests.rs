@@ -473,3 +473,78 @@ async fn a_brokered_github_grant_is_not_refreshed_at_github_and_a_missing_broker
     assert_eq!(a.identity_get("acc-1").unwrap().unwrap().status, "valid");
     assert_eq!(secrets.value("acc-1").unwrap(), before, "the stored tokens are left as they were");
 }
+
+/// The sealed connector store attached and a file `secret_store` standing in for the OS keychain.
+/// The file store is chosen once per process, for the rest of it: another test in the same process (the nightly's
+/// `cargo test` runs them all in one) may have chosen it first, so every test here uses one folder kept for the whole
+/// process and keeps to its own account ids.
+fn connector_fixture() -> (tempfile::TempDir, std::sync::Arc<Store>, std::path::PathBuf) {
+    static SECRETS: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    crate::backend::vault::seal::use_test_key();
+    let dir = tempfile::tempdir().unwrap();
+    let _ = crate::identity::secret_store::use_file_store(SECRETS.get_or_init(|| tempfile::tempdir().unwrap()).path().join("secrets"));
+    let db = dir.path().join("identity-store.db");
+    let store = std::sync::Arc::new(Store::open_identity_store(&db).unwrap());
+    let _ = attach_store(store.clone());
+    (dir, store, db)
+}
+
+#[tokio::test]
+async fn a_sealed_row_wins_over_an_os_entry_and_leftovers_are_removed() {
+    let (_dir, store, db) = connector_fixture();
+    // 1. Only an OS entry: the read seals it, reads it back, and removes the OS entry.
+    let blob_a = r#"{"access_token":"access-a1","refresh_token":"refresh-a1","expires_at":0}"#;
+    crate::identity::secret_store::put("acct-a", blob_a).unwrap();
+    let got = ConnectorTokens.get("acct-a").await.unwrap().unwrap();
+    assert_eq!(got.as_str(), blob_a);
+    assert_eq!(store.connector_token_load("acct-a").unwrap().as_deref(), Some(blob_a));
+    assert!(
+        crate::identity::secret_store::get_optional("acct-a").unwrap().is_none(),
+        "the OS entry went once the sealed row read back"
+    );
+    assert!(
+        crate::backend::transcript::withhold::holds("access-a1"),
+        "the access token alone is withheld from transcripts"
+    );
+    assert!(crate::backend::transcript::withhold::holds("refresh-a1"));
+
+    // 2. A stale OS entry beside a newer sealed row (a delete that failed, or an older build's write):
+    // the sealed row wins and the OS entry is removed.
+    let blob_b = r#"{"access_token":"access-b1","refresh_token":"refresh-b1"}"#;
+    crate::identity::secret_store::put("acct-b", r#"{"access_token":"stale-b","refresh_token":"stale-br"}"#).unwrap();
+    assert!(store.connector_token_save("acct-b", blob_b).unwrap());
+    assert_eq!(ConnectorTokens.get("acct-b").await.unwrap().unwrap().as_str(), blob_b);
+    assert!(crate::identity::secret_store::get_optional("acct-b").unwrap().is_none());
+
+    // 3. A pair that could not be persisted is newer than both: it is answered and saved now.
+    let pending_blob = r#"{"access_token":"pending-c","refresh_token":"pending-cr"}"#;
+    crate::identity::secret_store::put("acct-c", r#"{"access_token":"stale-c","refresh_token":"stale-cr"}"#).unwrap();
+    PENDING.lock().unwrap().insert("acct-c".to_string(), Zeroizing::new(pending_blob.to_string()));
+    assert_eq!(ConnectorTokens.get("acct-c").await.unwrap().unwrap().as_str(), pending_blob);
+    assert_eq!(store.connector_token_load("acct-c").unwrap().as_deref(), Some(pending_blob));
+    assert!(!PENDING.lock().unwrap().contains_key("acct-c"));
+    assert!(crate::identity::secret_store::get_optional("acct-c").unwrap().is_none());
+
+    // 4. A put seals the new pair and removes the old OS entry.
+    crate::identity::secret_store::put("acct-d", r#"{"access_token":"old-d"}"#).unwrap();
+    ConnectorTokens.put("acct-d", r#"{"access_token":"new-d","refresh_token":"new-dr"}"#).await.unwrap();
+    assert_eq!(
+        store.connector_token_load("acct-d").unwrap().as_deref(),
+        Some(r#"{"access_token":"new-d","refresh_token":"new-dr"}"#)
+    );
+    assert!(crate::identity::secret_store::get_optional("acct-d").unwrap().is_none());
+
+    // 5. A sealed row that does not open is an error, and the OS entry beside it is left untouched.
+    crate::identity::secret_store::put("acct-e", r#"{"access_token":"os-e"}"#).unwrap();
+    {
+        let raw = rusqlite::Connection::open(&db).unwrap();
+        raw.execute("INSERT INTO db_connector_tokens (account_id, sealed, updated_at) VALUES ('acct-e', x'0102', 1)", [])
+            .unwrap();
+    }
+    assert!(ConnectorTokens.get("acct-e").await.is_err(), "an unopenable sealed row is fail-closed");
+    assert_eq!(
+        crate::identity::secret_store::get_optional("acct-e").unwrap().map(|v| v.to_string()).as_deref(),
+        Some(r#"{"access_token":"os-e"}"#),
+        "the OS entry is not removed while the sealed row does not open"
+    );
+}

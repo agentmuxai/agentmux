@@ -72,6 +72,6 @@ export function startAgentGrants(): void {
 }
 
 /** Tests only. */
-export function __setGrants(topic: GrantTopic, agents: string[]): void {
+function __setGrants(topic: GrantTopic, agents: string[]): void {
     remember(topic, agents);
 }

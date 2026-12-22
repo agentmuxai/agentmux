@@ -32,12 +32,14 @@ function mount(opts: {
     quota?: Record<string, string>;
     provider?: string;
     signedOut?: boolean;
+    busy?: boolean;
+    route?: "vertex" | "key";
 }) {
     const switchAccount = vi.fn(async () => opts.switchResult ?? { status: "switched", account_label: "", failed: [] });
     const notify = vi.fn();
     const bind = vi.fn<(account: Account) => Promise<void>>(async () => {});
     const showPicker = vi.fn();
-    const signInAnother = vi.fn<(blockId: string, onSignedIn: (accountId: string) => void) => void>();
+    const signInAnother = vi.fn<(blockId: string, onSignedIn: (accountId: string) => void, providerId?: string) => void>();
     const onLogin = vi.fn();
     let push: ((list: Account[]) => void) | undefined;
     const deps: AccountBindingDeps = {
@@ -66,7 +68,9 @@ function mount(opts: {
             bindExistingAccount: bind,
             pendingAccountId: () => opts.pending,
             signedOut: () => !!opts.signedOut,
+            busy: () => !!opts.busy,
             onLogin,
+            route: () => opts.route,
             deps,
         });
         return { ...b, setAgentId, dispose };
@@ -162,22 +166,23 @@ describe("useAccountBinding", () => {
             ["a@x", true, undefined],
             ["b@x", false, "out of quota until Sun 7:00 PM"],
             [undefined, undefined, undefined],
+            ["Sign in again", undefined, undefined],
             ["Sign in with another account…", undefined, undefined],
         ]);
         expect(items[2].type).toBe("separator");
         m.dispose();
     });
 
-    it("a lone linked account has nothing to switch to, except signing in another (Claude only)", async () => {
+    it("a lone linked account has nothing to switch to, except signing in again or another (a provider with accounts only)", async () => {
         const claude = mount({ accounts: [oauth("acc-a", "a@x")], links: [{ provider: "claude", account_id: "acc-a" }] });
         await flush();
         expect(claude.canSwitchAccount()).toBe(true);
         claude.onSwitchAccount(new MouseEvent("click"));
         const items = claude.showPicker.mock.calls[0][0] as ContextMenuItem[];
-        expect(items.map((i) => i.label)).toEqual(["a@x", undefined, "Sign in with another account…"]);
+        expect(items.map((i) => i.label)).toEqual(["a@x", undefined, "Sign in again", "Sign in with another account…"]);
         claude.dispose();
 
-        const other = mount({ accounts: [], provider: "codex" });
+        const other = mount({ accounts: [], provider: "opencode" });
         await flush();
         expect(other.canSwitchAccount()).toBe(false);
         other.onSwitchAccount(new MouseEvent("click"));
@@ -203,6 +208,74 @@ describe("useAccountBinding", () => {
         await flush();
         expect(m.switchAccount).toHaveBeenCalledWith("agent-1", "acc-new");
         m.dispose();
+    });
+
+    it("an Antigravity agent's chip menu offers Sign in with another account…, and says which provider to sign in to (task #49920)", async () => {
+        const m = mount({ accounts: [], provider: "agy" });
+        await flush();
+        expect(m.canSwitchAccount()).toBe(true);
+        m.onSwitchAccount(new MouseEvent("click"));
+        const items = m.showPicker.mock.calls[0][0] as ContextMenuItem[];
+        items.find((i) => i.label === "Sign in with another account…")!.click!();
+        expect(m.signInAnother).toHaveBeenCalledTimes(1);
+        expect(m.signInAnother.mock.calls[0][2]).toBe("agy");
+        m.dispose();
+    });
+
+    it("a Copilot agent with one account has the menu: its account checked and Sign in again (adding another waits for the keychain check)", async () => {
+        const gh = { ...oauth("acc-gh", "octo"), provider: "copilot" } as unknown as Account;
+        const m = mount({ accounts: [gh], provider: "copilot", links: [{ provider: "copilot", account_id: "acc-gh" }] });
+        await flush();
+        expect(m.canSwitchAccount()).toBe(true);
+        m.onSwitchAccount(new MouseEvent("click"));
+        const items = m.showPicker.mock.calls[0][0] as ContextMenuItem[];
+        expect(items.map((i) => i.label)).toEqual(["octo", undefined, "Sign in again"]);
+        expect(items[0].checked).toBe(true);
+        items.find((i) => i.label === "Sign in again")!.click!();
+        expect(m.onLogin).toHaveBeenCalledTimes(1);
+        expect(m.signInAnother).not.toHaveBeenCalled();
+        m.dispose();
+    });
+
+    it("while the pane is working, Sign in again is disabled until the turn ends; account switches stay offered", async () => {
+        const m = mount({
+            accounts: [oauth("acc-a", "a@x"), oauth("acc-b", "b@x")],
+            links: [{ provider: "claude", account_id: "acc-a" }],
+            busy: true,
+        });
+        await flush();
+        m.onSwitchAccount(new MouseEvent("click"));
+        const items = m.showPicker.mock.calls[0][0] as ContextMenuItem[];
+        const again = items.find((i) => i.label === "Sign in again")!;
+        expect(again.enabled).toBe(false);
+        expect(again.sublabel).toBe("when this turn ends");
+        expect(again.click).toBeUndefined();
+        expect(m.onLogin).not.toHaveBeenCalled();
+        // Switching accounts is srv's to queue until the turn ends, so its row stays live.
+        const other = items.find((i) => i.label === "b@x")!;
+        expect(other.enabled).not.toBe(false);
+        other.click!();
+        await flush();
+        expect(m.switchAccount).toHaveBeenCalledWith("agent-1", "acc-b");
+        m.dispose();
+    });
+
+    it("an agent on a hand-chosen route says so in its menu, and that another account leaves it; no value is shown", async () => {
+        const m = mount({ accounts: [], provider: "agy", route: "vertex" });
+        await flush();
+        m.onSwitchAccount(new MouseEvent("click"));
+        const items = m.showPicker.mock.calls[0][0] as ContextMenuItem[];
+        const route = items.find((i) => i.label === "Running via Google Cloud (Vertex)")!;
+        expect(route.enabled).toBe(false);
+        expect(items.find((i) => i.label === "Sign in with another account…")!.sublabel).toBe("Doesn't change the route");
+        const plain = mount({ accounts: [], provider: "agy" });
+        await flush();
+        plain.onSwitchAccount(new MouseEvent("click"));
+        const rows = plain.showPicker.mock.calls[0][0] as ContextMenuItem[];
+        expect(rows.find((i) => i.label === "Sign in with another account…")!.sublabel).toBeUndefined();
+        expect(rows.some((i) => i.enabled === false)).toBe(false);
+        m.dispose();
+        plain.dispose();
     });
 
     it("a signed-out agent's chip menu has Log in and the accounts it could use", async () => {

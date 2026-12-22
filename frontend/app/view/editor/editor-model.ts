@@ -43,6 +43,7 @@ import { makeORef } from "@/app/store/mos";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { fireAndForget } from "@/util/util";
+import { ProtectedFolderGate } from "./editor-protected-gate";
 import { createEffect, createMemo, createRoot, createSignal, type Accessor } from "solid-js";
 import { FileTreeModel } from "./file-tree-model";
 import { registerFileDropTarget } from "@/app/drag/file-drop";
@@ -70,6 +71,7 @@ import { revealInFileManagerLabel } from "@/app/util/file-manager-label";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { DiskConflicts } from "./editor-disk-conflict";
 import { sha256Hex } from "./editor-hash";
+import { t } from "@/app/i18n/i18n";
 
 const META_SHOW_HIDDEN = "editor:show_hidden";
 const META_TREE_WIDTH = "editor:tree_width";
@@ -93,7 +95,7 @@ const META_VIEWER = "editor:viewer";
 export type EditorMode = "preview" | "source" | "split";
 
 /** How a file opens: following its folder (a media open), in a named viewer (pane.open's). */
-export interface OpenFileOpts {
+interface OpenFileOpts {
     followFolder?: boolean;
     viewer?: string;
     /** Where to land: a text line, a hex byte offset, a PDF page (the viewer that reads it takes it). */
@@ -120,6 +122,15 @@ function installGlobalSinkOnce(): void {
     });
     _sinkInstalled = true;
 }
+
+/** The notice's title for each file operation `reportFileOpError` names (the name itself stays English for the log). */
+const FILE_OP_FAILED: Record<string, () => string> = {
+    Rename: () => t("editorModel.renameFailed"),
+    Delete: () => t("editorModel.deleteFailed"),
+    "Create file": () => t("editorModel.createFileFailed"),
+    "Create folder": () => t("editorModel.createFolderFailed"),
+    "Opening as text": () => t("editorModel.openAsTextFailed"),
+};
 
 /** The editor's state behind its native pane tab (`editorPaneTab`, editor.tsx). */
 export class EditorViewModel {
@@ -221,6 +232,7 @@ export class EditorViewModel {
     /** Tabs that started loading via openFile — used so concurrent dispatches
      *  for the same path don't double-fetch. */
     private _loadingPaths = new Set<string>();
+    readonly gate = new ProtectedFolderGate(() => this._ensureActiveLoaded());
     private _disposeFileDrop: () => void = () => {};
 
     /** Slice event subscribers wired from the view (for snapshot/restore of
@@ -292,7 +304,7 @@ export class EditorViewModel {
             // A tab shown for the first time since a restart, or reopened,
             // reads its file now (one being opened is already reading).
             if (events.some((e) => e.type === "TabActivated" || e.type === "TabOpened" || e.type === "TabsRestored")) {
-                queueMicrotask(() => this._ensureActiveLoaded());
+                queueMicrotask(() => this._ensureActiveLoaded(!events.some((e) => e.type === "TabActivated" || e.type === "TabOpened")));
             }
             for (const ev of events) {
                 if (ev.type === "TabClosed") {
@@ -441,7 +453,7 @@ export class EditorViewModel {
         this.loadingAtom = useBlockAtom(blockId, "editor-tabs-loading", () =>
             createMemo<boolean>(() => {
                 const tab = this.activeTabAtom();
-                return tab != null && !tab.contentLoaded && tab.loadError == null;
+                return tab != null && !tab.contentLoaded && tab.loadError == null && !this.gate.folderOf(tab.id);
             }),
         );
 
@@ -467,7 +479,7 @@ export class EditorViewModel {
         this.viewName = useBlockAtom(blockId, "editor-view-name", () =>
             createMemo<string>(() => {
                 const fp = this.filePathAtom();
-                if (!fp) return "Editor";
+                if (!fp) return t("deeplinks.views.editor");
                 return this.dirtyAtom() ? `${fp} *` : fp;
             }),
         );
@@ -612,15 +624,6 @@ export class EditorViewModel {
      *  replace its file. Editing the preview promotes it to pinned. */
     async openFilePreview(filePath: string): Promise<void> {
         return this._openFileWithMode(filePath, "preview");
-    }
-
-    /** Convert the active tab from preview → pinned. The view calls this
-     *  when the user double-clicks the preview tab in the strip. No-op if
-     *  the tab is already pinned. */
-    pinActiveTab(): void {
-        const tab = this.activeTabAtom();
-        if (!tab || !tab.isPreview) return;
-        dispatch(this.blockId, { type: "PinTab", tabId: tab.id, source: "user" });
     }
 
     private async _openFileWithMode(filePath: string, mode: "preview" | "pinned", opts?: OpenFileOpts): Promise<void> {
@@ -901,16 +904,17 @@ export class EditorViewModel {
     }
 
     /** Read the active tab's file if it hasn't been (a tab restored from
-     *  the block, or reopened). */
-    private _ensureActiveLoaded(): void {
+     *  the block, or reopened); a restored one in a protected macOS folder waits (see `gate`). */
+    private _ensureActiveLoaded(restoredOnly = false): void {
         const tab = snapshot(this.blockId)?.tabs.find((t) => t.id === snapshot(this.blockId)?.activeTabId);
-        if (!tab || tab.contentLoaded || tab.loadError != null) return;
+        if (!tab || tab.contentLoaded || tab.loadError != null || this.gate.folderOf(tab.id)) return;
         const canonical = canonicalizePath(tab.filePath);
         if (this._loadingPaths.has(canonical)) return;
         this._loadingPaths.add(canonical);
-        void this._loadFileIntoTab(tab.id, tab.filePath)
+        void (restoredOnly ? this.gate.holdIfProtected(tab.id, tab.filePath) : Promise.resolve(false))
+            .then((held) => (held ? null : this._loadFileIntoTab(tab.id, tab.filePath)))
             .then((hash) => {
-                if (hash !== null) this._syncWatch(tab.id, canonical);
+                if (hash != null) this._syncWatch(tab.id, canonical);
             })
             .finally(() => this._loadingPaths.delete(canonical));
     }
@@ -989,7 +993,7 @@ export class EditorViewModel {
             dispatch(this.blockId, {
                 type: "TabContentLoadFailed",
                 tabId: tab.id,
-                error: "Save blocked: this file didn't decode cleanly (replacement characters present) — likely the wrong encoding. Reopen with the correct encoding before saving to avoid data loss.",
+                error: t("editorModel.saveBlocked"),
                 source: "system",
             });
             return;
@@ -1028,7 +1032,7 @@ export class EditorViewModel {
             dispatch(this.blockId, {
                 type: "TabContentLoadFailed",
                 tabId: tab.id,
-                error: `Save failed: ${message}`,
+                error: t("editorModel.saveFailed", { message }),
                 source: "system",
             });
         }
@@ -1165,7 +1169,7 @@ export class EditorViewModel {
             return null;
         } catch (e: unknown) {
             const message = errorSentence(e);
-            if (report) dispatch(this.blockId, { type: "TabContentLoadFailed", tabId: tab.id, error: `Save As failed: ${message}`, source: "system" });
+            if (report) dispatch(this.blockId, { type: "TabContentLoadFailed", tabId: tab.id, error: t("editorModel.saveAsFailed", { message }), source: "system" });
             return message;
         }
     }
@@ -1183,7 +1187,7 @@ export class EditorViewModel {
         console.error(`[editor] ${action} failed: ${message}`);
         pushNotification({
             icon: "fa-triangle-exclamation",
-            title: `${action} failed`,
+            title: FILE_OP_FAILED[action]?.() ?? t("editorModel.actionFailed", { action }),
             message,
             timestamp: new Date().toISOString(),
             type: "error",
@@ -1253,7 +1257,7 @@ export class EditorViewModel {
 
     /** Show a path in the computer's file manager through `fs.reveal` (as the Files pane does): refusals are shown, a remote file is refused. */
     async revealInExplorer(path: string): Promise<void> {
-        if (this.connection()) return this.reportFileOpError(revealInFileManagerLabel(), new Error(`The file is on ${this.connection()}`));
+        if (this.connection()) return this.reportFileOpError(revealInFileManagerLabel(), new Error(t("editorModel.fileOnHost", { host: this.connection() })));
         try {
             await RpcApi.FsRevealCommand(TabRpcClient, { path, block_id: this.blockId });
         } catch (e: unknown) {
@@ -1324,13 +1328,13 @@ export class EditorViewModel {
     getBodyContextMenuItems(): ContextMenuItem[] {
         return [
             {
-                label: "Word Wrap",
+                label: t("editorModel.wordWrap"),
                 type: "checkbox",
                 checked: this.wordWrapAtom(),
                 click: () => void this.toggleWordWrap(),
             },
             { type: "separator" },
-            { label: "Open from remote…", icon: MENU_ICON.remote, click: () => this.setOpenFromRemote(true) },
+            { label: t("editorEmpty.openRemote"), icon: MENU_ICON.remote, click: () => this.setOpenFromRemote(true) },
         ];
     }
 
@@ -1428,7 +1432,7 @@ export class EditorViewModel {
     private _loadDroppedIntoTab(tabId: string, path: string, opts?: { skipIfHashMatches?: string }): string | null {
         const file = droppedFileOf(path);
         if (!file) {
-            const error = "This dropped file is no longer here: dropped files aren't kept after a restart. Drop it again.";
+            const error = t("editorModel.droppedGone");
             dispatch(this.blockId, { type: "TabContentLoadFailed", tabId, error, source: "system" });
             return null;
         }

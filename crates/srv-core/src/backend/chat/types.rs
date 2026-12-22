@@ -209,6 +209,10 @@ pub struct ChatMessage {
     /// for a drone's post. None for a person's or agent's own.
     #[serde(default)]
     pub via: Option<String>,
+    /// The reader has blocked the author: the pane folds the message. Set per reader when it is read, never stored; the
+    /// author is not told, and the message stays in the conversation for everyone else.
+    #[serde(default)]
+    pub collapsed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -251,6 +255,29 @@ pub struct ChatListResult {
     /// Who the signed-in person is here: the principal every call is made as, and whose counts the list carries.
     pub me: ChatPrincipal,
     pub conversations: Vec<ChatConversation>,
+}
+
+/// `chat.people`: the people of other machines this machine is paired with, for the member picker.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandChatPeopleData {}
+
+/// A person of another machine who can be put in a conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct ChatPerson {
+    /// The principal to add (`person:acct_…`), with the name the pairing gave.
+    pub principal: ChatPrincipal,
+    /// Whether the machine is on the network now, so what is said is delivered at once.
+    pub reachable: bool,
+    /// Whether what is said can be sealed to that person's machine: only a pairing made with a code can. When it cannot, adding them is refused.
+    pub can_chat: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct ChatPeopleResult {
+    pub people: Vec<ChatPerson>,
 }
 
 /// `chat.create`: a channel (named), a direct message (one other member) or a group (two or more others). The caller is
@@ -373,6 +400,26 @@ pub struct CommandChatRemoveMemberData {
     pub conversation: String,
     /// A principal key (`agent:jory`). The caller's own key leaves the conversation.
     pub principal: String,
+}
+
+/// `chat.block` and `chat.unblock`: the signed-in person stops (or resumes) seeing a principal's messages folded in.
+/// Only a person has a block list, and a block is the blocker's own: nobody else is told, and membership does not change.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandChatBlockData {
+    /// A principal key (`person:ana`, `agent:jory`).
+    pub principal: String,
+}
+
+/// `chat.blocks`: who the signed-in person has blocked.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandChatBlocksData {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct ChatBlocksResult {
+    pub blocked: Vec<ChatPrincipal>,
 }
 
 /// `chat.message`: one message, by id, for a member of its conversation.

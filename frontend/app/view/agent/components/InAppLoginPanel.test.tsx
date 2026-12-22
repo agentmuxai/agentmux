@@ -90,3 +90,35 @@ describe("InAppLoginPanel — URL/paste box gated on phase, not just authUrl (re
         expect(screen.queryByRole("button", { name: /use terminal instead/i })).not.toBeInTheDocument();
     });
 });
+
+describe("InAppLoginPanel — a device-code sign-in shows its code", () => {
+    function renderDevice(authUrl: string, pasteCode?: boolean) {
+        render(() => (
+            <InAppLoginPanel
+                providerId="copilot"
+                providerLabel="GitHub Copilot CLI"
+                authUrl={authUrl}
+                phase="waiting-authorize"
+                pasteCode={pasteCode}
+                onCancel={() => {}}
+                onUseTerminal={() => {}}
+            />
+        ));
+    }
+
+    it("shows the code the link carries, with Copy, and no paste step (nothing to paste)", () => {
+        renderDevice("https://github.com/login/device?user_code=ABCD-1234");
+        expect(screen.getByText("ABCD-1234")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: /copy code/i })).toBeInTheDocument();
+        expect(screen.queryByText(/paste the authorization code/i)).toBeNull();
+        // One step, so no step number: a "1" with no "2" after it reads as a missing step.
+        expect(screen.queryByText(/^1 · /)).toBeNull();
+        expect(screen.getByText(/^authorize in your browser$/i)).toBeInTheDocument();
+    });
+
+    it("shows no code row for a link that has none", () => {
+        renderDevice(AUTH_URL);
+        expect(screen.queryByRole("button", { name: /copy code/i })).toBeNull();
+        expect(screen.getByText(/paste the authorization code/i)).toBeInTheDocument();
+    });
+});

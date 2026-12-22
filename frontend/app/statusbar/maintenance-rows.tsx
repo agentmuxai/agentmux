@@ -15,7 +15,7 @@ import type { MaintenanceState } from "./maintenance-state";
 import type { RowDef, RowSpec } from "./maintenance-table";
 
 /** One message and its buttons. `spec` is read again when the state changes, so a button keeps its place (and focus). */
-export function MessageRow(props: { spec: () => RowSpec }): JSX.Element {
+function MessageRow(props: { spec: () => RowSpec }): JSX.Element {
     const spec = props.spec;
     return (
         <div class="maintenance-row">

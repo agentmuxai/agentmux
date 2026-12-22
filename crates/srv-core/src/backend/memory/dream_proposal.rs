@@ -21,6 +21,10 @@
 use serde::Deserialize;
 use serde_json::json;
 
+use super::dream_index::{is_index, merge_indexes};
+use super::global_dream;
+use super::pollination_give::Give;
+use super::pollination_global::GlobalLesson;
 use crate::backend::storage::dreams::{op, DreamOp};
 
 /// Where a quote came from. Only these are trusted: untrusted text is never in the prompt (§6.1), so nothing can be
@@ -29,6 +33,8 @@ pub mod label {
     pub const PERSON: &str = "person";
     pub const AGENT: &str = "agent";
     pub const MEMORY: &str = "memory";
+    /// A note another agent offered (Pollination): carried as data, so a decision about it may cite it.
+    pub const OFFER: &str = "offer";
 }
 
 /// What an operation is marked with (the strings the Dreams pane shows).
@@ -46,6 +52,8 @@ pub mod flag {
 pub const MIN_QUOTE_CHARS: usize = 12;
 /// The longest reason kept, in characters.
 const MAX_REASON_CHARS: usize = 300;
+/// The longest note kept of what the model said after its answer, in characters.
+const MAX_NOTE_CHARS: usize = 2000;
 /// The longest evidence list kept per operation, and the longest quote kept in it.
 const MAX_QUOTES: usize = 6;
 const MAX_QUOTE_CHARS: usize = 400;
@@ -81,6 +89,12 @@ pub struct Context<'a> {
     pub max_file_bytes: usize,
     /// The most operations an answer may carry.
     pub max_ops: usize,
+    /// A lessons pass (§5.6): it may add a note or rewrite one, and neither merge nor remove, because what it read is a
+    /// few moments of conversation, not the notes it would be tidying.
+    pub lessons: bool,
+    /// A Global Memory pass (v2 §2.5): entries every agent reads, so it only rewrites and removes, keeps each entry's title and
+    /// every span inside quotation marks, and never adds or merges (`global_dream::check_op`).
+    pub global: bool,
 }
 
 /// An operation that was dropped, and why. `index` is its place in the model's list.
@@ -90,16 +104,47 @@ pub struct Dropped {
     pub why: String,
 }
 
+/// What the model says about one offer another agent made (Pollination, spec §5.1): keep it as a new note, merge it into a
+/// note, or decline it. It carries no text: srv builds the note from the offer.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Decision {
+    pub offer: String,
+    /// `keep`, `merge` or `decline`.
+    pub decision: String,
+    /// The new note's name (keep) or the note to merge into (merge).
+    #[serde(default)]
+    pub file: String,
+    #[serde(default)]
+    pub reason: String,
+}
+
 #[derive(Debug, Default)]
 pub struct Outcome {
     pub ops: Vec<DreamOp>,
     pub dropped: Vec<Dropped>,
+    /// What the model said about the offers it was given, as it said it: `pollination_receive::settle` holds them to the rules.
+    pub decisions: Vec<Decision>,
+    /// What the model said it will give: `pollination_give::plan` holds it to the rules.
+    pub gives: Vec<Give>,
+    /// What a lessons pass said should go to Global Memory: `pollination_global::plan` holds it to the rules.
+    pub globals: Vec<GlobalLesson>,
+    /// What the model said after its JSON object, cut to `MAX_NOTE_CHARS`. It is shown with the pass and used for nothing.
+    pub note: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Answer {
     ops: Vec<Wanted>,
+    #[serde(default)]
+    offers: Vec<Decision>,
+    /// Notes this agent says it will give to another agent on a note's shortlist (Pollination, spec §3).
+    #[serde(default)]
+    gives: Vec<Give>,
+    /// Lessons a lessons pass says every agent should know (Pollination, spec §3.5); read only from a lessons pass.
+    #[serde(default)]
+    global: Vec<GlobalLesson>,
 }
 
 #[derive(Deserialize)]
@@ -124,12 +169,56 @@ struct Quote {
     quote: String,
 }
 
-/// The answer without a code fence around it, when the model wrapped it in one.
-fn unfenced(raw: &str) -> &str {
+/// The JSON object an answer opens with, and what follows it. A code fence around the object is allowed, and so is prose
+/// after it (a model often explains itself): the prose is returned as a note and is not read as data, so it cannot change
+/// what the pass does. Text before the object, an object that is not closed, and a second object after the first are
+/// refused: those are not "one JSON object" any more.
+pub fn split_answer(raw: &str) -> Result<(&str, String), String> {
     let t = raw.trim();
-    let Some(rest) = t.strip_prefix("```") else { return t };
-    let rest = rest.split_once('\n').map_or(rest, |(_, body)| body);
-    rest.trim_end().strip_suffix("```").unwrap_or(rest).trim()
+    let body = match t.strip_prefix("```") {
+        Some(rest) => rest.split_once('\n').map_or(rest, |(_, body)| body),
+        None => t,
+    };
+    let body = body.trim_start();
+    if !body.starts_with('{') {
+        return Err("the answer does not open with a JSON object".into());
+    }
+    let end = object_end(body).ok_or("the JSON object is not closed")?;
+    let (object, rest) = body.split_at(end);
+    let rest = rest.trim();
+    let rest = rest.strip_prefix("```").map_or(rest, str::trim);
+    if rest.starts_with('{') {
+        return Err("a second JSON object follows the first".into());
+    }
+    Ok((object, clip(rest, MAX_NOTE_CHARS)))
+}
+
+/// Where the object that opens `s` ends: the byte after its closing brace, braces inside strings not counted.
+fn object_end(s: &str) -> Option<usize> {
+    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
+    for (i, b) in s.bytes().enumerate() {
+        if in_string {
+            match (escaped, b) {
+                (true, _) => escaped = false,
+                (false, b'\\') => escaped = true,
+                (false, b'"') => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// A memory file name the pass may touch: a plain `.md` name, no folder, no dot-file, no traversal.
@@ -214,6 +303,16 @@ fn risks(added: &[Added]) -> Vec<&'static str> {
     out
 }
 
+/// The `risky:*` flags a whole note earns if it were written fresh: its every line counts as added. Pollination uses it to turn
+/// the offer of a flagged note into a pointer that carries no content.
+pub fn risk_flags(name: &str, text: &str) -> Vec<&'static str> {
+    let mut flags = risks(&added_lines(text, &[]));
+    if identity_note(name) && !flags.contains(&flag::RISKY_IDENTITY) {
+        flags.push(flag::RISKY_IDENTITY);
+    }
+    flags
+}
+
 fn identity_note(name: &str) -> bool {
     let low = name.to_lowercase();
     IDENTITY_NAMES.iter().any(|n| low.contains(n))
@@ -242,11 +341,12 @@ fn check_quotes(quotes: &[Quote], sources: &[Source]) -> (Vec<serde_json::Value>
 /// The model's answer, checked. `Err` when it is not the schema at all or carries more operations than allowed: the
 /// whole answer is discarded. Otherwise each operation is kept (with its flags) or dropped (with why).
 pub fn validate(raw: &str, dream_id: &str, ctx: &Context) -> Result<Outcome, String> {
-    let answer: Answer = serde_json::from_str(unfenced(raw)).map_err(|e| format!("not the schema: {e}"))?;
+    let (object, note) = split_answer(raw).map_err(|e| format!("not the schema: {e}"))?;
+    let answer: Answer = serde_json::from_str(object).map_err(|e| format!("not the schema: {e}"))?;
     if answer.ops.len() > ctx.max_ops {
         return Err(format!("{} operations, at most {} allowed", answer.ops.len(), ctx.max_ops));
     }
-    let mut out = Outcome::default();
+    let mut out = Outcome { note, decisions: answer.offers, gives: answer.gives, globals: if ctx.lessons { answer.global } else { Vec::new() }, ..Outcome::default() };
     let mut touched: Vec<String> = Vec::new();
     for (index, w) in answer.ops.iter().enumerate() {
         match check_one(w, ctx, &touched) {
@@ -272,7 +372,14 @@ fn check_one(w: &Wanted, ctx: &Context, touched: &[String]) -> Result<DreamOp, S
     if !matches!(w.op.as_str(), op::ADD | op::MERGE | op::REWRITE | op::REMOVE) {
         return Err(format!("unknown operation {:?}", clip(&w.op, 24)));
     }
+    if ctx.lessons && !matches!(w.op.as_str(), op::ADD | op::REWRITE) {
+        return Err(format!("a lessons pass only adds and rewrites, not {}", w.op));
+    }
     let names: Vec<&String> = std::iter::once(&w.file).chain(w.merged_from.iter()).collect();
+    if ctx.global {
+        let base = existing(ctx, &w.file).map(|f| f.text.as_str());
+        global_dream::check_op(&w.op, base, &w.new_text)?;
+    }
     if let Some(bad) = names.iter().find(|n| !valid_name(n)) {
         return Err(format!("not a memory file name: {:?}", clip(bad, 40)));
     }
@@ -301,29 +408,67 @@ fn check_one(w: &Wanted, ctx: &Context, touched: &[String]) -> Result<DreamOp, S
     if let Some(m) = w.merged_from.iter().find(|m| existing(ctx, m).is_none() || **m == w.file) {
         return Err(format!("{m} cannot be merged"));
     }
-    if writes && w.new_text.trim().is_empty() {
+    let by_srv = merges_indexes(w);
+    let text = if by_srv { merged_index_text(w, ctx, base) } else { w.new_text.clone() };
+    if writes && text.trim().is_empty() {
         return Err("a write with no text".into());
     }
-    if writes && w.new_text.len() > ctx.max_file_bytes {
+    if writes && text.len() > ctx.max_file_bytes {
         return Err(format!("{} is over the {} byte limit", w.file, ctx.max_file_bytes));
     }
-    if w.op == op::REWRITE && base.is_some_and(|b| b.text == w.new_text) {
+    if w.op == op::REWRITE && base.is_some_and(|b| b.text == text) {
         return Err("no change".into());
     }
-    Ok(build(w, ctx, base))
+    Ok(build(w, ctx, base, &text, by_srv))
 }
 
-fn build(w: &Wanted, ctx: &Context, base: Option<&MemoryFile>) -> DreamOp {
+/// An operation srv built itself (a receiver keeping or merging an offer), held to the same rules as one the model wrote: names,
+/// protection, size, the flags on what it adds, and a quote of the offer as its evidence.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_built(
+    op: &str,
+    file: &str,
+    new_text: String,
+    reason: &str,
+    evidence_source: &str,
+    evidence_quote: &str,
+    ctx: &Context,
+    touched: &[String],
+) -> Result<DreamOp, String> {
+    let w = Wanted {
+        op: op.to_string(),
+        file: file.to_string(),
+        merged_from: Vec::new(),
+        new_text,
+        reason: reason.to_string(),
+        evidence: vec![Quote { source: evidence_source.to_string(), quote: evidence_quote.to_string() }],
+    };
+    check_one(&w, ctx, touched)
+}
+
+/// A merge of index files into an index file: srv writes its text (the union by link target), not the model.
+fn merges_indexes(w: &Wanted) -> bool {
+    w.op == op::MERGE && is_index(&w.file) && w.merged_from.iter().all(|m| is_index(m))
+}
+
+fn merged_index_text(w: &Wanted, ctx: &Context, base: Option<&MemoryFile>) -> String {
+    let others: Vec<&str> = w.merged_from.iter().filter_map(|m| existing(ctx, m)).map(|f| f.text.as_str()).collect();
+    merge_indexes(base.map_or("", |b| b.text.as_str()), &others)
+}
+
+/// `text` is what the operation writes: the model's `new_text`, or, for a merge of indexes (`by_srv`), srv's own union of
+/// them, which needs no quote since every line of it is a line of the files it came from.
+fn build(w: &Wanted, ctx: &Context, base: Option<&MemoryFile>, text: &str, by_srv: bool) -> DreamOp {
     let writes = w.op != op::REMOVE;
     let mut flags: Vec<&str> = Vec::new();
     let (evidence, supported) = check_quotes(&w.evidence, ctx.sources);
-    if writes && !supported {
+    if writes && !supported && !by_srv {
         flags.push(flag::UNSUPPORTED);
     }
     if writes {
         let merged_texts: Vec<&str> = w.merged_from.iter().filter_map(|m| existing(ctx, m)).map(|f| f.text.as_str()).collect();
         let before: Vec<&str> = base.map(|b| b.text.as_str()).into_iter().chain(merged_texts).collect();
-        flags.extend(risks(&added_lines(&w.new_text, &before)));
+        flags.extend(risks(&added_lines(text, &before)));
     }
     if identity_note(&w.file) || w.merged_from.iter().any(|m| identity_note(m)) {
         flags.push(flag::RISKY_IDENTITY);
@@ -337,7 +482,7 @@ fn build(w: &Wanted, ctx: &Context, base: Option<&MemoryFile>) -> DreamOp {
         merged_from: json!(w.merged_from).to_string(),
         base_hash: base.map(|b| b.hash.clone()).unwrap_or_default(),
         base_text: base.map(|b| b.text.clone()).unwrap_or_default(),
-        new_text: if writes { w.new_text.clone() } else { String::new() },
+        new_text: if writes { text.to_string() } else { String::new() },
         reason: clip(w.reason.trim(), MAX_REASON_CHARS),
         evidence: json!(evidence).to_string(),
         flags: json!(flags).to_string(),

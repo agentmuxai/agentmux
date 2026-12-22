@@ -52,8 +52,6 @@ const SRV_ZERO_IS_UNSET: Record<string, string> = {
     "term:fontfamily": "the terminal applies Hack (termfontfamily.ts)",
     "term:theme": "the terminal applies default-dark (termViewModel.ts)",
     "telemetry:interval": "the sysinfo pane and srv apply 1 second (sysinfo-model.ts, sysinfo.rs)",
-    "telemetry:enabled": "nothing reads it; the template says on",
-    "window:savelastwindow": "nothing reads it; the template says on",
     "conn:helper": "an empty value means ask (helper_consent.rs applies it)",
 };
 const srvZeroSkipped = new Set<string>();
@@ -202,6 +200,8 @@ const UNSET_MEANS: Record<string, [unknown, string, RegExp]> = {
     "agent:view": ["full", "frontend/app/view/agent/virtualization/verbosity.ts", /parseView\(globalRaw\) \?\? VIEW_PRESETS\.full/],
     // Unset, or anything but a whole number from 0 up, is two notches (resolveSkidNotches; the key is read through a constant).
     "agent:previewskidnotches": [2, "frontend/app/view/agent/components/scroll-handoff.ts", /export const SKID_NOTCHES_DEFAULT = 2;/],
+    // Unset, or anything but a finite number, is 1.25; a number is held to 1 through 2 (resolveToolRowLineHeight). The key is read through a constant.
+    "agent:toolrowlineheight": [1.25, "frontend/app/view/agent/tool-row-line-height.ts", /export const TOOL_ROW_LINE_HEIGHT_DEFAULT = 1\.25;/],
     // Anything but an explicit false shows the outdated agent id notice.
     "agent:outdatedidsnotice": [true, "frontend/app/view/settings/fork-slug-notice.ts", /settingsAtom\(\)\?\.\[NOTICE_SETTING\] === false/],
     // Anything but an explicit false retries a turn that failed on the network once the API answers
@@ -413,9 +413,16 @@ const BACKEND_CONSTANTS: Record<string, [string, RegExp]> = {
     "supervisor:noprogress": ["crates/srv-core/src/backend/supervisor/settings.rs", /const DEFAULT_NO_PROGRESS: \w+ = (\d+);/],
     "supervisor:cooldown": ["crates/srv-core/src/backend/supervisor/settings.rs", /const DEFAULT_COOLDOWN: \w+ = (\d+);/],
     "supervisor:hourly": ["crates/srv-core/src/backend/supervisor/settings.rs", /const DEFAULT_HOURLY: \w+ = (\d+);/],
+    "supervisor:daily": ["crates/srv-core/src/backend/supervisor/settings.rs", /const DEFAULT_DAILY: \w+ = (\d+);/],
+    "supervisor:daily:agent": ["crates/srv-core/src/backend/supervisor/settings.rs", /const DEFAULT_DAILY_AGENT: \w+ = (\d+);/],
+    "supervisor:judge": ["crates/srv-core/src/backend/supervisor/settings.rs", /const DEFAULT_JUDGE: &str = ("[^"]*");/],
     "supervisor:notify:needsyou": ["crates/srv-core/src/backend/supervisor/settings.rs", /const DEFAULT_NOTIFY: bool = (true|false);/],
     "supervisor:notify:limit": ["crates/srv-core/src/backend/supervisor/settings.rs", /const DEFAULT_NOTIFY: bool = (true|false);/],
     "supervisor:notify:failed": ["crates/srv-core/src/backend/supervisor/settings.rs", /const DEFAULT_NOTIFY: bool = (true|false);/],
+    "supervisor:stuck:minutes": ["crates/srv-core/src/backend/supervisor/settings.rs", /const DEFAULT_STUCK_MINUTES: \w+ = (\d+);/],
+    "supervisor:stuck:toolminutes": ["crates/srv-core/src/backend/supervisor/settings.rs", /const DEFAULT_STUCK_TOOL_MINUTES: \w+ = (\d+);/],
+    "supervisor:stuck:overlong": ["crates/srv-core/src/backend/supervisor/settings.rs", /const DEFAULT_STUCK_OVERLONG_MINUTES: \w+ = (\d+);/],
+    "supervisor:autoworkers": ["crates/srv-core/src/backend/supervisor/settings.rs", /const DEFAULT_AUTOWORKERS: bool = (true|false);/],
     "supervisor:notify:done": ["crates/srv-core/src/backend/supervisor/settings.rs", /const DEFAULT_NOTIFY: bool = (true|false);/],
     "agent:usagenoticeat": ["crates/srv-core/src/backend/account_usage.rs", /const DEFAULT_NOTICE_AT: u64 = (\d+);/],
     "agent:usagenoticehighat": ["crates/srv-core/src/backend/account_usage.rs", /const DEFAULT_NOTICE_HIGH_AT: u64 = (\d+);/],

@@ -33,6 +33,8 @@ function tell(title: string, message: string, type: "error" | "info", agent: str
         timestamp: new Date().toISOString(),
         type,
         expiration: Date.now() + 10_000,
+        // A move the person asked for says nothing they did not just see; a failure is kept.
+        history: type === "error",
         debug: { agentName: agent, code: "agent-move", detail: { message } },
     });
 }
@@ -146,7 +148,7 @@ function BringBack(props: { m: Move; agentName: string; handover: HandoverSummar
     );
 }
 
-export interface AgentMovePanelProps {
+interface AgentMovePanelProps {
     agentId: string;
     agentName: string;
     /** The agent's hand-over mark, when it has one: the panel then brings it back instead of moving it. */

@@ -168,7 +168,7 @@ pub fn is_supervised_block(store: &Store, block_id: &str) -> bool {
         .get::<Block>(block_id)
         .ok()
         .flatten()
-        .is_some_and(|b| crate::backend::supervisor::is_supervised(&b.meta))
+        .is_some_and(|b| crate::backend::supervisor::is_supervised_in(store, &b))
 }
 
 /// Cap on tracked blocks' turn state (see `Internal::TurnStatus` handling).
@@ -1115,7 +1115,12 @@ impl Router {
         rx
     }
 
-    /// Stop waiting for `request_id` (its answer did not come in time).
+    /// Whether a connected frontend still reports window `window_id` open.
+    pub fn window_open(&self, window_id: &str) -> bool {
+        self.policy.lock().unwrap_or_else(|e| e.into_inner()).window_open(window_id)
+    }
+
+    /// Stop waiting for `request_id` (its window closed or its caller left).
     pub fn forget_reveal_ack(&self, request_id: &str) {
         self.reveal_waiters.lock().unwrap_or_else(|e| e.into_inner()).remove(request_id);
     }

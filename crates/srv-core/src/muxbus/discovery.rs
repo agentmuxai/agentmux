@@ -277,10 +277,16 @@ pub async fn ws_url(http: &reqwest::Client) -> String {
     {
         return url;
     }
-    cloud_settings(http)
-        .await
-        .map(|s| s.ws)
-        .unwrap_or_else(|| super::cloud_subscriber::MUXBUS_WS_URL.to_string())
+    cloud_settings(http).await.map(|s| s.ws).unwrap_or_else(fallback_ws_url)
+}
+
+/// The WebSocket address when the cloud publishes none: the compiled one for production (and the environment override),
+/// and, for any other gateway, an address on the gateway's own host, never production's.
+pub fn fallback_ws_url() -> String {
+    if super::gateway::compiled_defaults_apply() {
+        return super::cloud_subscriber::MUXBUS_WS_URL.to_string();
+    }
+    super::relay::rest_base_url().replacen("https://", "wss://", 1)
 }
 
 /// The Cognito domain and client id to sign in with: the published ones when
@@ -293,6 +299,10 @@ pub fn resolve_login(
 ) -> Result<(String, String), String> {
     if let Some(s) = discovered.filter(|s| s.allows_host_of(&s.cognito.domain)) {
         return Ok((s.cognito.domain.clone(), s.cognito.client_id.clone()));
+    }
+    // The compiled sign-in is production's: another gateway signs in only through the document it serves.
+    if !super::gateway::compiled_defaults_apply() {
+        return Err("this AgentMux Cloud gateway publishes no sign-in settings, so signing in to it is not possible".to_string());
     }
     if !supplied_domain.is_empty() && !supplied_client_id.is_empty() {
         return Ok((supplied_domain.to_string(), supplied_client_id.to_string()));

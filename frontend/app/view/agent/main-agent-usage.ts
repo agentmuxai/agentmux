@@ -45,7 +45,7 @@ interface MessageShape {
     };
 }
 
-export type MainAgentUsage =
+type MainAgentUsage =
     | {
           kind: "in";
           /** The whole prompt: uncached + cache-creation + cache-read tokens. */

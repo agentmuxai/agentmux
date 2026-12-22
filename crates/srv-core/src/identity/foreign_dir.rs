@@ -3,8 +3,8 @@
 
 //! A config dir inside another channel's `identities/` folder.
 //!
-//! Auth is shared across channels (`<home>/shared/identities/<account>/…`) unless a build opts into
-//! `AGENTMUX_ISOLATED_AUTH=1`, which keeps its accounts' dirs under `<home>/channels/<channel>/identities/`.
+//! `stable` and headless keep their accounts' dirs in the shared folder (`<home>/shared/identities/<account>/…`); every
+//! other channel keeps them under its own state folder (`<home>/channels/<channel>/identities/`).
 //! A dir recorded by one of those builds (an account row, or a pane's `cmd:env`) is no place for
 //! another channel's agent to run: it holds no sign-in this channel can see, and a session recorded
 //! there can't be resumed from the shared dir. Two readings of the same agent that disagree on it
@@ -72,6 +72,11 @@ fn env_with_bound_config_dir(
 /// account really spawns in. The window's auth re-check and login recovery read `cmd:env` as it is.
 pub fn heal_block_config_dir_env(mstore: &Store, block: Option<&Block>, bound: Option<&Path>) {
     let (Some(block), Some(bound)) = (block, bound) else { return };
+    // The write replaces `cmd:env` whole, so a value the Vault key could not open would be lost: leave the pane as it is.
+    if let Err(why) = crate::backend::blockcontroller::refuse_sealed_env(&block.oid, &block.meta) {
+        tracing::warn!(block_id = %block.oid, error = %why, "a pane's config dir was not healed");
+        return;
+    }
     let Some(healed) = env_with_bound_config_dir(&crate::backend::blockcontroller::cmd_env_of(&block.meta), bound, is_foreign_to_this_channel) else {
         return;
     };

@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { createSignal, Show } from "solid-js";
 import { Button } from "@/app/element/ui";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -29,7 +30,7 @@ export function ContainerUpdateButton(props: { blockId: string }) {
     return (
         <div class="agent-cli-notice-actions">
             <Button density="compact" busy={busy()} onClick={() => update()}>
-                {busy() ? "Updating…" : "Update container"}
+                {busy() ? t("containerUpdateButton.updating") : t("containerUpdateButton.update")}
             </Button>
             <Show when={refused()}>
                 <span class="agent-cli-notice-refused">{refused()}</span>

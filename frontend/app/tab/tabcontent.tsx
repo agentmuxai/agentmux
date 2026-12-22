@@ -2,6 +2,7 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { Block, resolveEffectiveViewType } from "@/app/block/block";
 import { PaneLeafChrome } from "@/app/tab/pane-leaf-chrome";
 import { PinnedPaneDisplayed } from "@/app/workspace/pinned-pane-displayed";
@@ -19,7 +20,7 @@ import { createBlock } from "@/store/block-layout-actions";
 import * as services from "@/store/services";
 import * as MOS from "@/store/mos";
 import { buildPaneWidgetMenuItems } from "@/app/window/action-widgets-config";
-import { askInPane, CloseBusyConfirm, LeaveSiteConfirm } from "@/app/tab/pane-close-confirms";
+import { askInPane, CloseBusyConfirm } from "@/app/tab/pane-close-confirms";
 import {
     busyMembers,
     closesWithShutdownLog,
@@ -30,18 +31,14 @@ import {
 import { closeWithShutdownLog, isClosingWithLog } from "@/app/view/agent/shutdown/close-with-log";
 import { agentsKeepRunning, noteKeepsRunning, parkedAgentOf } from "@/app/view/agent/shutdown/keeps-running";
 import { takeHolderMoved } from "@/app/view/agent/failure/moved-holder";
-import {
-    describeLeave,
-    leavePrompts,
-    notePersonClose,
-    siteOf,
-    type LeaveProbe,
-} from "@/app/view/browser/leave-prompt";
+import { notePersonClose } from "@/app/view/browser/leave-prompt";
 import { pushFlashError } from "@/app/store/flash-notifications";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { createMemo, Show } from "solid-js";
+import { createMemo, createSignal, Show } from "solid-js";
 import type { JSX } from "solid-js";
+import { TmuxLinkBanner } from "./tmux-tab-parts";
+import { useTmuxWindowSize } from "./tmux-window-size";
 
 /**
  * Build a widget menu for right-clicking an empty tab (no panes). Grouped
@@ -63,7 +60,7 @@ const paneCloseProbe: PaneCloseProbe = {
         (await RpcApi.AgentProcessListCommand(TabRpcClient, { block_id: blockId })).processes.length,
     name: (blockId) => {
         const meta = MOS.getObjectValue<MuxObj>(MOS.makeORef("block", blockId))?.meta;
-        return (meta?.["agentName"] as string) || (meta?.["agentId"] as string) || "An agent";
+        return (meta?.["agentName"] as string) || (meta?.["agentId"] as string) || t("browser.attention.anAgent");
     },
 };
 
@@ -71,7 +68,7 @@ const paneCloseProbe: PaneCloseProbe = {
 function notKept(why: string): void {
     pushNotification({
         icon: "fa-triangle-exclamation",
-        title: "Not closed",
+        title: t("tabContent.notClosed"),
         message: why,
         timestamp: new Date().toISOString(),
         type: "info",
@@ -90,14 +87,6 @@ function isBrowserBlock(blockId: string): boolean {
     const view = MOS.getObjectValue<MuxObj>(MOS.makeORef("block", blockId))?.meta?.["view"];
     return resolveEffectiveViewType(typeof view === "string" ? view : "") === "browser";
 }
-
-/** Whether a browser pane's page would ask "Leave site?" (`leave-prompt.ts`). */
-const leaveProbe: LeaveProbe = {
-    isBrowser: isBrowserBlock,
-    asks: async (blockId) => (await getApi().browserPanes.hibernationCheck?.(blockId))?.leave_prompt === true,
-    site: (blockId) =>
-        siteOf(MOS.getObjectValue<MuxObj>(MOS.makeORef("block", blockId))?.meta?.["url"] as string | undefined),
-};
 
 // Every block in the closed leaf, not just the visible one — closing a
 // pane that holds several tabs used to leave every background tab's
@@ -120,7 +109,7 @@ async function onNodeDelete(data: TabLayoutData) {
         pushFlashError({
             id: "",
             icon: "triangle-exclamation",
-            title: "Couldn't fully close the pane",
+            title: t("tabContent.closeFailed"),
             message: String(err),
             expiration: Date.now() + 10_000,
         });
@@ -135,8 +124,8 @@ async function onNodeDelete(data: TabLayoutData) {
 // While agents keep running (the default) a close only takes the pane away: srv parks the
 // agent, so there is no busy prompt and no shutdown log, just a note that it runs on.
 //
-// Only what can be answered is asked: an agent for a turn in progress, a browser for "Leave
-// site?". Every other pane has nothing to ask, so its close makes no srv call and the pane
+// Only what can be answered is asked: an agent for a turn in progress. A browser pane is never
+// asked "Leave site?": its close goes ahead. Every other pane has nothing to ask, so its close makes no srv call and the pane
 // leaves in the same frame (SPEC_PANE_CLOSING_INDICATOR_AND_FASTER_CLOSE_2026_10_28.md §3).
 // `hooks.asking` marks a person's answer being awaited, when the prompt is the indicator.
 async function beforeNodeDelete(
@@ -156,14 +145,6 @@ async function beforeNodeDelete(
         const answer = askInPane(props.tabId, blockIds[0], "close-busy", busy.map((m) => m.blockId), CloseBusyConfirm, { busy });
         if (!(await (hooks ? hooks.asking(answer) : answer))) {
             notKept(busy.map(describeBusyMember).join("; "));
-            return false;
-        }
-    }
-    const leaving = await leavePrompts(blockIds, leaveProbe);
-    if (leaving.length > 0) {
-        const answer = askInPane(props.tabId, blockIds[0], "close-leave", leaving.map((l) => l.blockId), LeaveSiteConfirm, { leaving });
-        if (!(await (hooks ? hooks.asking(answer) : answer))) {
-            notKept(describeLeave(leaving));
             return false;
         }
     }
@@ -242,16 +223,26 @@ const rootStyle = (): JSX.CSSProperties => ({
 
 function TabContent(props: { tabId: string }): JSX.Element {
     const s = createTabState(props);
+    const [root, setRoot] = createSignal<HTMLElement>();
+    // A tab mirrored from tmux gives its window the size of its area; any other tab does nothing here.
+    useTmuxWindowSize(
+        () => props.tabId,
+        root,
+        () => s.tabData()?.blockids ?? [],
+        () => s.tabData()?.meta?.["tmux:link"]
+    );
 
     return (
         <div
+            ref={setRoot}
             class="flex flex-row flex-grow min-h-0 w-full items-center justify-center overflow-hidden relative"
             style={rootStyle()}
             onContextMenu={(e) => onEmptyTabContextMenu(s, e)}
         >
+            <TmuxLinkBanner meta={s.tabData()?.meta} />
             <Show
                 when={s.tabData() != null}
-                fallback={<CenteredDiv>Tab Not Found</CenteredDiv>}
+                fallback={<CenteredDiv>{t("tabContent.notFound")}</CenteredDiv>}
             >
                 <Show
                     when={s.isEmpty()}
@@ -303,7 +294,7 @@ function EmptyTabIdentity(): JSX.Element {
                 <div>{getUserName()}@{getHostName()}</div>
                 <Show when={version}>
                     <div>
-                        v{version}
+                        {t("tabContent.version", { version })}
                         <Show when={buildLabel}>{" "}({buildLabel})</Show>
                     </div>
                 </Show>

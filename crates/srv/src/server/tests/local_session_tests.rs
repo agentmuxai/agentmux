@@ -237,10 +237,70 @@ fn an_open_socket_counts_as_use_and_an_idle_one_expires() {
     let grant = signed_in(&store, now);
     let id = SessionId::of_cookie(&grant.cookie);
     let hour = |n: u64| secs(n * 3600);
+    assert!(store.keep_alive(id, now + hour(11)));
+    assert!(store.is_live(id, now + hour(22)), "the keepalive at hour 11 slid the limit");
+    assert!(!store.keep_alive(id, now + hour(35)));
+    assert!(!store.keep_alive(SessionId::of_cookie("another cookie"), now), "a cookie that was never granted");
+}
+
+#[test]
+fn a_sockets_keepalive_renews_only_its_own_session() {
+    let store = SessionStore::default();
+    let now = Instant::now();
+    let (a, b) = (signed_in(&store, now), signed_in(&store, now));
+    let (ida, idb) = (SessionId::of_cookie(&a.cookie), SessionId::of_cookie(&b.cookie));
+    let hour = |n: u64| secs(n * 3600);
+    // A's own socket keeps A alive. B was not used, so B ends at its 12-hour idle limit.
+    assert!(store.keep_alive(ida, now + hour(11)));
+    assert!(!store.keep_alive(SessionId::of_cookie("another cookie"), now + hour(11)));
+    assert!(!store.is_live(idb, now + hour(12) + secs(1)), "B's own idle limit was not slid by A's keepalive");
+    assert!(store.is_live(ida, now + hour(12) + secs(1)), "A's own keepalive slid A's idle limit");
+    // A keepalive of the ended session cannot bring it back.
+    assert!(!store.keep_alive(idb, now + hour(12) + secs(2)));
+}
+
+#[test]
+fn a_liveness_recheck_alone_does_not_renew_a_session() {
+    let store = SessionStore::default();
+    let now = Instant::now();
+    let g = signed_in(&store, now);
+    let id = SessionId::of_cookie(&g.cookie);
+    let hour = |n: u64| secs(n * 3600);
+    // The re-check at hour 11 only asks; it does not count as use, so the session still ends at hour 12.
     assert!(store.is_live(id, now + hour(11)));
-    assert!(store.is_live(id, now + hour(22)), "the check at hour 11 slid the limit");
-    assert!(!store.is_live(id, now + hour(35)));
-    assert!(!store.is_live(SessionId::of_cookie("another cookie"), now), "a cookie that was never granted");
+    assert!(!store.is_live(id, now + hour(12) + secs(1)));
+}
+
+#[test]
+fn a_revoked_session_does_not_count_as_use() {
+    let store = SessionStore::default();
+    let now = Instant::now();
+    let (a, b) = (signed_in(&store, now), signed_in(&store, now));
+    let (ida, idb) = (SessionId::of_cookie(&a.cookie), SessionId::of_cookie(&b.cookie));
+    let hour = |n: u64| secs(n * 3600);
+    assert!(store.revoke(ida, now + hour(1)));
+    assert!(!store.keep_alive(ida, now + hour(2)), "a revoked session is not kept alive by its socket");
+    assert!(!store.is_live(ida, now + hour(2)));
+    assert_eq!(store.session_count(now + hour(2)), 1);
+    assert!(store.keep_alive(idb, now + hour(11)), "the other session's own keepalive still works");
+    assert!(store.is_live(idb, now + hour(12)));
+}
+
+#[test]
+fn a_sockets_keepalive_never_extends_the_weeks_limit() {
+    let store = SessionStore::default();
+    let now = Instant::now();
+    let g = signed_in(&store, now);
+    let id = SessionId::of_cookie(&g.cookie);
+    let hour = |n: u64| secs(n * 3600);
+    let mut at = 0;
+    while at + 11 <= 7 * 24 {
+        at += 11;
+        assert!(store.keep_alive(id, now + hour(at)), "hour {at}");
+    }
+    assert!(store.is_live(id, now + SESSION_MAX_LIFE), "up to the limit");
+    assert!(!store.keep_alive(id, now + SESSION_MAX_LIFE + secs(1)), "a socket never extends the week");
+    assert_eq!(store.session_count(now + SESSION_MAX_LIFE + secs(1)), 0);
 }
 
 #[test]
@@ -311,6 +371,52 @@ async fn only_the_socket_of_the_session_signed_out_hears_it() {
     tokio::task::yield_now().await;
     assert!(!waiting_b.is_finished(), "the other browser's socket stays open");
     waiting_b.abort();
+}
+
+#[test]
+fn a_live_session_is_listed_by_a_label_that_names_it_and_reaches_nothing() {
+    let store = SessionStore::default();
+    let now = Instant::now();
+    let (a, b) = (signed_in(&store, now), signed_in(&store, now));
+    let live = store.live_sessions(now);
+    assert_eq!(live.len(), 2);
+    for session in &live {
+        assert_eq!(session.label.len(), 8, "eight hex characters: {}", session.label);
+        assert!(session.label.bytes().all(|c| c.is_ascii_hexdigit()), "{}", session.label);
+        assert!(session.ends_unix_s > session.last_used_unix_s, "a session ends after it was last used");
+    }
+    assert_ne!(live[0].label, live[1].label, "each session has its own label");
+    // The label is not a secret: neither the cookie nor the token contains it, and neither can be read out of it.
+    for secret in [a.cookie.as_str(), a.token.as_str(), b.cookie.as_str(), b.token.as_str()] {
+        assert!(!live.iter().any(|s| s.label == secret || secret.contains(&s.label)), "{secret}");
+    }
+    // The end is when the sooner of the two limits runs out.
+    for session in &live {
+        let by_idle = session.last_used_unix_s + SESSION_IDLE_LIFE.as_secs();
+        let by_age = session.confirmed_unix_s + SESSION_MAX_LIFE.as_secs();
+        assert_eq!(session.ends_unix_s, by_idle.min(by_age));
+    }
+}
+
+#[test]
+fn ending_a_session_by_its_label_ends_only_that_one_and_an_unknown_label_ends_nothing() {
+    let store = SessionStore::default();
+    let now = Instant::now();
+    let (a, b) = (signed_in(&store, now), signed_in(&store, now));
+    let label = store.live_sessions(now)[0].label.clone();
+    assert!(!store.revoke_labelled("", now), "no label, no session");
+    assert!(!store.revoke_labelled("00000000", now), "a label no session has ends nothing");
+    assert_eq!(store.session_count(now), 2);
+    assert!(store.revoke_labelled(&label.to_ascii_uppercase(), now), "the same label in another case names the same session");
+    assert_eq!(store.session_count(now), 1);
+    assert!(!store.revoke_labelled(&label, now), "it is not there a second time");
+    let live = store.live_sessions(now);
+    assert_eq!(live.len(), 1);
+    assert_ne!(live[0].label, label);
+    // Exactly one of the two browsers is still signed in, and it is the one the label did not name.
+    let a_in = store.admit(Some(&a.cookie), Some(&a.token), RouteClass::Both, now);
+    let b_in = store.admit(Some(&b.cookie), Some(&b.token), RouteClass::Both, now);
+    assert!(a_in ^ b_in, "one browser was signed out, the other stayed");
 }
 
 #[test]

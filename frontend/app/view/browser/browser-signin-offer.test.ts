@@ -13,18 +13,26 @@ import {
 
 describe("the Save to Vault offer", () => {
     it("is read from browser:signin_offer, and nothing else is an offer", () => {
-        const offer = { id: "o1", origin: "https://accounts.example.com", user: "al***", update: false };
+        const offer = { id: "o1", origin: "https://accounts.example.com", user: "al***", update: false, saved: false };
         expect(readSigninOffer({ "browser:signin_offer": offer })).toEqual(offer);
         expect(readSigninOffer({ "browser:signin_offer": null })).toBeUndefined();
         expect(readSigninOffer({ "browser:signin_offer": { origin: "https://x.example" } })).toBeUndefined();
         expect(readSigninOffer(undefined)).toBeUndefined();
     });
 
+    it("says it kept the sign-in, with only the origin and the masked user name, when srv saved it as the strip showed", () => {
+        const saved = { id: "o1", origin: "https://accounts.example.com", user: "al***", update: false, saved: true };
+        expect(readSigninOffer({ "browser:signin_offer": saved })).toEqual(saved);
+        expect(readSigninOffer({ "browser:signin_offer": { id: "o1", origin: "https://x.example" } })?.saved).toBe(false);
+        expect(signinOfferQuestion(saved)).toBe("Saved the sign-in for https://accounts.example.com (al***) to the Vault.");
+        expect(signinOfferQuestion({ ...saved, user: "", update: true })).toBe("Updated the saved password for https://accounts.example.com.");
+    });
+
     it("asks with only the origin and the masked user name srv gave", () => {
-        expect(signinOfferQuestion({ id: "o1", origin: "https://accounts.example.com", user: "al***", update: false })).toBe(
+        expect(signinOfferQuestion({ id: "o1", origin: "https://accounts.example.com", user: "al***", update: false, saved: false })).toBe(
             "Save the sign-in for https://accounts.example.com (al***) to the Vault?"
         );
-        expect(signinOfferQuestion({ id: "o1", origin: "https://accounts.example.com", user: "", update: true })).toBe(
+        expect(signinOfferQuestion({ id: "o1", origin: "https://accounts.example.com", user: "", update: true, saved: false })).toBe(
             "Update the saved password for https://accounts.example.com?"
         );
     });

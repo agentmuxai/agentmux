@@ -45,14 +45,14 @@
  * docs/reports/REPORT_TOOL_HOVER_PANEL_SIZE_AND_PLACEMENT_2026_10_02.md
  */
 
-export interface PeekRect {
+interface PeekRect {
     left: number;
     right: number;
     top: number;
     bottom: number;
 }
 
-export interface PeekVerticalBounds {
+interface PeekVerticalBounds {
     top: number;
     bottom: number;
 }
@@ -60,7 +60,7 @@ export interface PeekVerticalBounds {
 /** Vertical clearance between the pointer and the panel. */
 export const CURSOR_GAP_PX = 12;
 /** Bottom margin inside the transcript container. */
-export const BOTTOM_MARGIN_PX = 4;
+const BOTTOM_MARGIN_PX = 4;
 /** Clearance kept from the window edge when the panel leaves the pane. */
 export const VIEWPORT_MARGIN_PX = 8;
 /** How far past its row's edges a wide panel may reach in total, as a fraction of the row's width. */
@@ -76,7 +76,7 @@ export const READABLE_WIDTH_CHARS = 120;
 
 // ── Horizontal ───────────────────────────────────────────────────────────────
 
-export interface PeekHorizontalInput {
+interface PeekHorizontalInput {
     row: PeekRect;
     viewport: { width: number; height: number };
     /** The panel's max-content width, with no width cap. */
@@ -173,7 +173,7 @@ export function computePeekHorizontal(input: PeekHorizontalInput): PeekHorizonta
 
 // ── Vertical ─────────────────────────────────────────────────────────────────
 
-export interface PeekVerticalInput {
+interface PeekVerticalInput {
     row: PeekRect;
     /** The pointer's Y, or null if it has not moved over the row yet. */
     mouseY: number | null;

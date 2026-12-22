@@ -23,7 +23,7 @@ import type { StreamFlushQueue } from "./stream-flush-queue";
 import { paneFlushRate } from "./stream-flush-rate";
 import { cancelStreamFlush, requestStreamFlush, type FlushRate } from "./stream-scheduler";
 
-export interface StreamInbox<T> {
+interface StreamInbox<T> {
     /** Keep `message` for the pane's next turn in a frame. */
     push(message: T): void;
     /** Hand on everything kept so far, now, in order. */
@@ -63,7 +63,7 @@ export function withInboxFirst(queue: StreamFlushQueue, handOnKept: () => void):
 }
 
 /** What `createPaneInbox` hands the hook: the pane's flush queue (chunks hand the inbox on first) and the subscription. */
-export interface PaneInbox<T> {
+interface PaneInbox<T> {
     queue: StreamFlushQueue;
     /** Subscribe to the block's file subject, keeping each message in the inbox for `deliver`. Returns the teardown. */
     subscribe(subject: { subscribe(fn: (msg: T) => void): { unsubscribe(): void } }, deliver: (msg: T) => void): () => void;

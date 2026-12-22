@@ -50,12 +50,7 @@ function nativeMemoryHistorySource(
 }
 
 export class NativeMemoryHistoryModel extends MemoryHistoryModel<NativeMemoryVersionMeta> {
-    readonly agentId: string;
-    readonly filename: string;
-
     constructor(agentId: string, filename: string) {
         super(nativeMemoryHistorySource(agentId, filename));
-        this.agentId = agentId;
-        this.filename = filename;
     }
 }

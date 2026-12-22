@@ -126,17 +126,39 @@ pub fn apply(env: &mut HashMap<String, String>, endpoint: &Endpoint, config_dir:
     env.insert("ANTHROPIC_API_KEY".to_string(), key.unwrap_or_default());
 }
 
-/// The agent a spawn is for, as the endpoint step needs it.
-pub(super) struct Who {
-    pub(super) id: String,
-    pub(super) slug: String,
+/// `line`, a `result` frame from an agent on its own model server, with the CLI's cost figures taken out: it
+/// prices the tokens as a Claude model's, which says nothing about a local model (free) or another vendor's
+/// (an unknown price), so no figure is better than that one. `None` for any other frame, and for one with none.
+pub(crate) fn without_cost_estimate(line: &str) -> Option<String> {
+    let mut frame: serde_json::Value = serde_json::from_str(line).ok()?;
+    if frame.get("type").and_then(serde_json::Value::as_str) != Some("result") {
+        return None;
+    }
+    let object = frame.as_object_mut()?;
+    let mut removed = object.remove("total_cost_usd").is_some();
+    removed |= object.remove("cost_usd").is_some();
+    if let Some(usage) = object.get_mut("modelUsage").and_then(serde_json::Value::as_object_mut) {
+        for entry in usage.values_mut().filter_map(serde_json::Value::as_object_mut) {
+            removed |= entry.remove("costUSD").is_some();
+        }
+    }
+    removed.then(|| frame.to_string())
 }
 
-pub(super) fn who_of(mstore: &crate::backend::storage::store::Store, block_id: &str, env: &HashMap<String, String>) -> Option<Who> {
+/// The agent a spawn is for, as the endpoint step needs it.
+pub(crate) struct Who {
+    pub(crate) id: String,
+    pub(crate) slug: String,
+    /// The agent runs in a container.
+    pub(crate) container: bool,
+}
+
+pub(crate) fn who_of(mstore: &crate::backend::storage::store::Store, block_id: &str, env: &HashMap<String, String>) -> Option<Who> {
     let instance = mstore.instance_get_active_for_block(block_id).ok().flatten()?;
     let def = mstore.agent_def_get(&instance.definition_id).ok().flatten()?;
+    let container = def.runtime().is_container();
     let slug = if def.slug.is_empty() { env.get("AGENTMUX_AGENT_SLUG").cloned().unwrap_or_default() } else { def.slug };
-    Some(Who { id: def.id, slug })
+    Some(Who { id: def.id, slug, container })
 }
 
 /// Whether the pane runs the Claude Code CLI. `agentProvider` is written from the definition verbatim, so it can
@@ -187,6 +209,7 @@ pub(crate) async fn inject_identity(
     guard(&mut env_vars, &own, block_meta, block_id, mstore_after.clone(), identity_store.clone()).await;
     super::vault_refs::resolve(&mut env_vars, block_meta, block_id, mstore_after.clone(), identity_store.clone()).await;
     super::run_account::note_run_account(&mstore_after, &identity_store, block_id);
+    super::run_account::note_run_route(&mstore_after, block_id, &own);
     Ok(env_vars)
 }
 
@@ -205,7 +228,13 @@ pub(crate) async fn guard(
     if !is_claude(block_meta) {
         return;
     }
-    let Some(endpoint) = requested(own) else { return };
+    let Some(endpoint) = requested(own) else {
+        // A container agent that no longer asks for a server of its own keeps no record of it and no token for it.
+        if let Some(who) = who_of(&mstore, block_id, env_vars).filter(|w| w.container) {
+            crate::backend::model_gateway::own_endpoint::forget(&who.id);
+        }
+        return;
+    };
     let Some(provider) = crate::backend::providers::get_provider("claude") else { return };
     let (spawn_env, block) = (env_vars.clone(), block_id.to_string());
     let done = tokio::task::spawn_blocking(move || {
@@ -216,6 +245,10 @@ pub(crate) async fn guard(
         let dir = private_config_dir(&shared, &slug, &endpoint.base_url);
         if let Err(e) = crate::backend::providers::prepare_provider_auth_dir(provider, &dir) {
             tracing::warn!(block_id = %block, dir = %dir, error = %e, "endpoint: could not prepare the agent's private config directory");
+        }
+        if let Some(who) = who.as_ref().filter(|w| w.container) {
+            apply_container(&mut env, &endpoint, &dir, who, std::env::var("AGENTMUX_LOCAL_URL").ok().as_deref());
+            return env;
         }
         let resolve = |entry_id: &str| -> Option<String> {
             let who = who.as_ref()?;
@@ -241,6 +274,25 @@ pub(crate) async fn guard(
     }
 }
 
+/// [`apply`] for a container agent. The container is given neither the server's address nor a key: it is pointed at the
+/// gateway's route of an agent's own server (`model_gateway::own_endpoint`) with a token of its own, and what the agent asked
+/// for stays in srv, which makes the call and reads the key from the Vault for each request. `config_dir` is on the host only
+/// (it names the agent's Personal Memory folder and the server its conversations belong to). The account's login is not
+/// mounted: the route is no login (`container::mounts`).
+fn apply_container(env: &mut HashMap<String, String>, endpoint: &Endpoint, config_dir: &str, who: &Who, local_url: Option<&str>) {
+    use crate::backend::model_gateway::{own_endpoint, token};
+    env.retain(|k, _| !ACCOUNT_VARIABLES.iter().chain(&["CLAUDE_CONFIG_DIR", "ANTHROPIC_BASE_URL"]).any(|n| n.eq_ignore_ascii_case(k)));
+    let Some(local_url) = local_url else {
+        tracing::warn!(agent = %who.slug, "endpoint: srv's own address is not known; the container agent is started without a login");
+        no_login(env);
+        return;
+    };
+    env.insert("CLAUDE_CONFIG_DIR".to_string(), config_dir.to_string());
+    own_endpoint::set(&who.id, endpoint.clone());
+    let token = token::token_for(&who.slug, &who.id, own_endpoint::ROUTE_ID);
+    env.extend(own_endpoint::env_for(&token, local_url));
+}
+
 /// No login for the child: the account variables emptied (an absent name would be inherited from srv's
 /// own environment) and the config directory a folder with nothing in it (an absent one is the person's
 /// own `~/.claude`).
@@ -254,6 +306,18 @@ fn no_login(env: &mut HashMap<String, String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_clis_cost_estimate_is_taken_out_of_a_result_and_nothing_else_is() {
+        let line = r#"{"type":"result","total_cost_usd":0.008,"cost_usd":0.008,"num_turns":1,"usage":{"output_tokens":6},"modelUsage":{"llama3.2:1b":{"costUSD":0.008,"outputTokens":6}}}"#;
+        let out: serde_json::Value = serde_json::from_str(&without_cost_estimate(line).unwrap()).unwrap();
+        assert_eq!(
+            out,
+            serde_json::json!({"type":"result","num_turns":1,"usage":{"output_tokens":6},"modelUsage":{"llama3.2:1b":{"outputTokens":6}}})
+        );
+        assert_eq!(without_cost_estimate(r#"{"type":"assistant","total_cost_usd":1}"#), None, "not a result frame");
+        assert_eq!(without_cost_estimate(r#"{"type":"result","num_turns":1}"#), None, "no figure to take out");
+    }
 
     fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
@@ -271,6 +335,37 @@ mod tests {
 
     fn none(_: &str) -> Option<String> {
         None
+    }
+
+    #[test]
+    fn a_container_agent_is_given_the_gateway_and_a_token_and_neither_the_server_nor_the_key() {
+        let endpoint = requested(&env(&[("ANTHROPIC_BASE_URL", "http://192.0.2.68:11434"), ("ANTHROPIC_AUTH_TOKEN", "vault:entry-1"), ("ANTHROPIC_API_KEY", "vault:entry-2")])).unwrap();
+        let who = Who { id: "ae-def".to_string(), slug: "ae-slug".to_string(), container: true };
+        let mut spawn = account();
+        apply_container(&mut spawn, &endpoint, "C:/shared/providers/claude-endpoint/lolly-0a1b2c3d", &who, Some("http://127.0.0.1:4000"));
+        assert_eq!(spawn["CLAUDE_CONFIG_DIR"], "C:/shared/providers/claude-endpoint/lolly-0a1b2c3d");
+        assert_eq!(spawn["ANTHROPIC_BASE_URL"], format!("http://127.0.0.1:4000{}own", crate::backend::model_gateway::PATH_PREFIX));
+        let token = &spawn["ANTHROPIC_AUTH_TOKEN"];
+        assert!(token.starts_with(crate::backend::model_gateway::token::TOKEN_PREFIX), "the token is a gateway token");
+        assert_eq!(crate::backend::model_gateway::token::grant_for(token).map(|g| (g.def_id, g.route)), Some(("ae-def".to_string(), "own".to_string())));
+        assert_eq!((spawn["ANTHROPIC_API_KEY"].as_str(), spawn["CLAUDE_CODE_OAUTH_TOKEN"].as_str()), ("", ""));
+        let everything = format!("{spawn:?}");
+        assert!(!everything.contains("192.0.2.68") && !everything.contains("PERSONS") && !everything.contains("vault:"), "the environment holds the server, the login or a key reference");
+        assert_eq!(spawn["TZ"], "UTC");
+        // What it asked for is srv's, as written.
+        assert_eq!(crate::backend::model_gateway::own_endpoint::get("ae-def"), Some(endpoint));
+        crate::backend::model_gateway::own_endpoint::forget("ae-def");
+    }
+
+    #[test]
+    fn without_srvs_address_a_container_agent_is_started_with_no_login_at_all() {
+        let endpoint = requested(&env(&[("ANTHROPIC_BASE_URL", "http://192.0.2.68:11434")])).unwrap();
+        let who = Who { id: "ae-def-2".to_string(), slug: "ae-slug-2".to_string(), container: true };
+        let mut spawn = account();
+        apply_container(&mut spawn, &endpoint, "C:/x/claude-endpoint/a-0a1b2c3d", &who, None);
+        assert_eq!((spawn["CLAUDE_CODE_OAUTH_TOKEN"].as_str(), spawn["ANTHROPIC_API_KEY"].as_str()), ("", ""));
+        assert!(!spawn.values().any(|v| v.contains("PERSONS") || v.contains("192.0.2.68")));
+        assert_eq!(crate::backend::model_gateway::own_endpoint::get("ae-def-2"), None);
     }
 
     #[test]

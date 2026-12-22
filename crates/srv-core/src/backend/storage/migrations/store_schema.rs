@@ -64,6 +64,7 @@ pub(super) const SHARED_STORE_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_
             description TEXT NOT NULL DEFAULT '',
             graph       TEXT NOT NULL DEFAULT '{\"nodes\":[],\"edges\":[]}',
             viewport    TEXT NOT NULL DEFAULT '{\"x\":0,\"y\":0,\"zoom\":1}',
+            triggers    TEXT NOT NULL DEFAULT '[]',
             created_at  INTEGER NOT NULL DEFAULT 0,
             updated_at  INTEGER NOT NULL DEFAULT 0
         );
@@ -78,6 +79,7 @@ pub(super) const SHARED_STORE_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_
             version  INTEGER NOT NULL,
             graph    TEXT NOT NULL,
             hash     TEXT NOT NULL,
+            triggers TEXT NOT NULL DEFAULT '[]',
             saved_at INTEGER NOT NULL,
             saved_by TEXT NOT NULL,
             PRIMARY KEY (drone_id, version)
@@ -92,6 +94,15 @@ pub(super) const SHARED_STORE_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_
             set_at   INTEGER NOT NULL,
             set_by   TEXT NOT NULL,
             PRIMARY KEY (drone_id, agent, kind)
+        );
+
+        -- Old job ids -> the trigger/drone they became (SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md §5.4): old links and
+        -- Schedule calls by a job id resolve through this, and a folded manual job points at its drone with no trigger.
+        CREATE TABLE IF NOT EXISTS db_drone_trigger_aliases (
+            old_job_id TEXT PRIMARY KEY,
+            trigger_id TEXT NOT NULL DEFAULT '',
+            drone_id   TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL DEFAULT 0
         );
 
         CREATE TABLE IF NOT EXISTS db_muxbus_credentials (
@@ -369,7 +380,11 @@ pub(super) const IDENTITY_STORE_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS d
             claimed_by_uid   TEXT NOT NULL DEFAULT '',
             -- v11 (identity M4c-1): the enqueuer's UID from the request's
             -- Caller, beside the created_by name. Empty when unattributed.
-            created_by_uid   TEXT NOT NULL DEFAULT ''
+            created_by_uid   TEXT NOT NULL DEFAULT '',
+            -- The holder a lease expiry left behind, until anyone claims the task again. Lets that
+            -- same agent complete, submit or re-claim its own work without waiting for the operator.
+            expired_holder     TEXT NOT NULL DEFAULT '',
+            expired_holder_uid TEXT NOT NULL DEFAULT ''
         );
         -- The claim query's exact predicate: state + readiness, ordered by
         -- priority then age. Without this the claim UPDATE degrades to a table
@@ -491,6 +506,29 @@ pub(super) const IDENTITY_STORE_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS d
             mcp_id     TEXT PRIMARY KEY,
             added_by   TEXT NOT NULL DEFAULT 'unknown',
             changed_by TEXT NOT NULL DEFAULT 'unknown'
+        );
+
+        -- A harness sign-in sealed with the Vault key (SPEC_HARNESS_SIGN_IN_ENCRYPTED_AT_REST_2026_12_13.md):
+        -- one row per provider, account and file role, the ciphertext only. Nothing here is a person-visible
+        -- Vault entry: these never sync, share, version or show in the pane. Additive, applied on every open.
+        CREATE TABLE IF NOT EXISTS db_sealed_signins (
+            provider   TEXT NOT NULL,
+            account_id TEXT NOT NULL,
+            role       TEXT NOT NULL,
+            sealed     BLOB NOT NULL,
+            updated_at INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (provider, account_id, role)
+        );
+
+        -- The journal of files currently materialized for a run: the startup sweep and the 15 s reconcile put
+        -- each one back sealed and delete it. `dir` is the account home the file lives in.
+        CREATE TABLE IF NOT EXISTS db_signin_materialized (
+            provider        TEXT NOT NULL,
+            account_id      TEXT NOT NULL,
+            role            TEXT NOT NULL,
+            dir             TEXT NOT NULL,
+            materialized_at INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (provider, account_id, role)
         );";
 
 /// The blank Bundle singleton in the shared store.
@@ -530,6 +568,9 @@ pub(super) fn add_shared_store_columns(conn: &Connection) -> Result<(), StoreErr
         "ALTER TABLE db_cron_jobs ADD COLUMN created_by_uid TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE db_bundle_versions ADD COLUMN written_by_uid TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE db_agent_native_memory ADD COLUMN last_seen_mtime_ms INTEGER NOT NULL DEFAULT 0", // a table made before this column
+        // The drone's "When to run" triggers, saved with the drone (no bump: an older build ignores the columns).
+        "ALTER TABLE db_drone_definitions ADD COLUMN triggers TEXT NOT NULL DEFAULT '[]'",
+        "ALTER TABLE db_drone_versions ADD COLUMN triggers TEXT NOT NULL DEFAULT '[]'",
     ].iter().chain(JOB_TABLES.iter()))?;
     Ok(())
 }
@@ -559,6 +600,9 @@ pub(super) fn add_identity_store_columns(conn: &Connection) -> Result<(), StoreE
         "ALTER TABLE db_cron_jobs ADD COLUMN target_uid TEXT NOT NULL DEFAULT ''",
         // v11: identity M4c-1 — the actor's UID beside each actor name.
         "ALTER TABLE db_work_queue ADD COLUMN created_by_uid TEXT NOT NULL DEFAULT ''",
+        // The holder a lease expiry left behind, until the task is claimed again.
+        "ALTER TABLE db_work_queue ADD COLUMN expired_holder TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE db_work_queue ADD COLUMN expired_holder_uid TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE db_cron_jobs ADD COLUMN created_by_uid TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE db_bundle_versions ADD COLUMN written_by_uid TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE db_agent_native_memory ADD COLUMN last_seen_mtime_ms INTEGER NOT NULL DEFAULT 0", // a table made before this column

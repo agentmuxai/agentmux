@@ -93,6 +93,18 @@ describe("agents' desktop requests", () => {
         await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
     });
 
+    it("is a Confirm card: red, with its label, and its main answer is the red button", async () => {
+        onEvent!({ requests: [{ ...REQUEST, id: "r3" }], grants: [] });
+        await Promise.resolve();
+        const card = cardOf()!;
+        const Card = card.Component;
+        render(() => <Card {...card.props} close={vi.fn()} />);
+        const section = screen.getByLabelText("QTest wants to control notepad");
+        expect(section.getAttribute("data-prompt-class")).toBe("confirm");
+        expect(section.querySelector(".prompt-frame__label")?.textContent).toBe("Confirm");
+        expect(screen.getByRole("button", { name: "Allow for 30 min" }).className).toContain("ui-tone-danger");
+    });
+
     it("has three answers: a while, the session, and no", async () => {
         onEvent!({ requests: [{ ...REQUEST, id: "r2" }], grants: [] });
         await Promise.resolve();

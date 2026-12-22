@@ -32,7 +32,7 @@ import { scrollTranscriptTo } from "../scroll/one-way-flow";
 import { firstHiddenIdOf } from "./verbosity";
 
 /** A row on screen, and how far the viewport top is past its start. */
-export interface OnScreenRow {
+interface OnScreenRow {
     nodeId: string;
     offsetPx: number;
 }
@@ -69,7 +69,7 @@ export function successorIds(id: string, nodes: readonly DocumentNode[]): string
 }
 
 /** Where the row `id` went in the slice's rows; null when it is nowhere (the row left the document). */
-export function successorRow(id: string, view: LayoutView, nodes: readonly DocumentNode[]): RowPosition | null {
+function successorRow(id: string, view: LayoutView, nodes: readonly DocumentNode[]): RowPosition | null {
     for (const next of successorIds(id, nodes).slice(1)) {
         const row = view.rows.find((r) => r.nodeId === next);
         if (row) return row;
@@ -158,7 +158,7 @@ function domShift(scroller: HTMLElement, anchor: DomAnchor, nodes: readonly Docu
 const SETTLE_FRAMES = 12;
 const settling = new Map<string, () => void>();
 
-export interface RestoreOnScreen {
+interface RestoreOnScreen {
     blockId: string;
     /** The slice's rows on screen before the change (captureOnScreen). */
     rows: readonly OnScreenRow[];

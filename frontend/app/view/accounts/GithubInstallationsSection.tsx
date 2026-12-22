@@ -19,6 +19,7 @@ import {
     waitingGivesUp,
     type GithubInstallations,
 } from "./github-installations";
+import { t } from "@/app/i18n/i18n";
 
 export function GithubInstallationsSection(): JSX.Element {
     const [data, setData] = createSignal<GithubInstallations | null>(null);
@@ -78,7 +79,7 @@ export function GithubInstallationsSection(): JSX.Element {
 
     return (
         <>
-            <div class="identity-detail-section">Installations</div>
+            <div class="identity-detail-section">{t("githubInstallations.title")}</div>
             <For each={rows()}>
                 {(row) => (
                     <div class="identity-detail-field">
@@ -88,7 +89,7 @@ export function GithubInstallationsSection(): JSX.Element {
                             <Show when={problemLine(row)}>{(why) => <> · {why()}</>}</Show>
                         </span>
                         <Button density="compact" icon="link-slash" disabled={busy()} onClick={() => unlink(row.installationId)}>
-                            Unlink
+                            {t("githubInstallations.unlink")}
                         </Button>
                     </div>
                 )}
@@ -97,7 +98,7 @@ export function GithubInstallationsSection(): JSX.Element {
                 <div class="identity-detail-hint">{NO_INSTALLATIONS_HINT}</div>
             </Show>
             <Show when={waitingSince() !== null}>
-                <div class="identity-detail-hint">Waiting for you to finish on GitHub. This list updates by itself.</div>
+                <div class="identity-detail-hint">{t("githubInstallations.waiting")}</div>
             </Show>
             <Show when={note()}>{(line) => <div class="identity-detail-hint">{line()}</div>}</Show>
             <Show when={error()}>
@@ -109,10 +110,10 @@ export function GithubInstallationsSection(): JSX.Element {
             </Show>
             <div class="identity-key-actions">
                 <Button tone="accent" icon="arrow-up-right-from-square" disabled={busy()} onClick={() => install()}>
-                    Install on repositories…
+                    {t("githubInstallations.install")}
                 </Button>
                 <Button icon="rotate-right" disabled={busy()} onClick={() => call("refresh")}>
-                    Check for installations
+                    {t("githubInstallations.check")}
                 </Button>
             </div>
         </>

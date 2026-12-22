@@ -19,6 +19,7 @@ pub(super) const ACTS: &[Act] = &[
     Act { action: "request_value", tool: "BrowserRequestValue", rename: &[] },
     Act { action: "capture", tool: "BrowserCapture", rename: &[] },
     Act { action: "signin", tool: "BrowserSignin", rename: &[] },
+    Act { action: "passkey", tool: "BrowserPasskey", rename: &[] },
     Act { action: "generate_password", tool: "BrowserGeneratePassword", rename: &[] },
     Act { action: "select", tool: "BrowserSelect", rename: &[] },
     Act { action: "check", tool: "BrowserCheck", rename: &[] },
@@ -158,7 +159,7 @@ async fn close(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     };
     let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
-    let req = agentmux_common::api_types::UiBrowserCloseRequest { auth: sign_ui_automation_auth()?, pane: Some(pane.to_string()) };
+    let req = agentmux_common::api_types::UiBrowserCloseRequest { auth: sign_ui_automation_auth()?, pane: Some(pane.to_string()), force: arguments.get("force").and_then(Value::as_bool) };
     let url = format!("{}/api/v1/ui/browser/close", local_url.trim_end_matches('/'));
     let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&req).send().await.map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
     let status = resp.status();
@@ -247,6 +248,11 @@ async fn take_control(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     } else {
         let limit = data["limited_to"].as_array().map(|l| l.iter().filter_map(|o| o.as_str()).collect::<Vec<_>>().join(", ")).filter(|l| !l.is_empty());
         let limit = limit.map_or_else(String::new, |l| format!(" It is limited to {l}."));
+        let limit = if data["unlimited"].as_bool() == Some(true) {
+            format!("{limit} No site limit applies to this window: it keeps its opener pane's sites.")
+        } else {
+            limit
+        };
         format!(
             "You drive pane {pane:?}, which you did not open; it browses as {}.{limit} The user sees you driving it and can take it back with Take over. Read the page before you act: it was not yours until now.",
             data["browsing_as"].as_str().unwrap_or("its own profile")
@@ -479,16 +485,26 @@ mod tests {
     fn a_hand_off_answer_says_how_long_the_banner_was_up_and_doubts_a_quick_done() {
         use super::super::browser::handoff_answer_text as text;
         assert_eq!(
-            text("done", Some(42)),
+            text("done", Some(42), None),
             "The user clicked Done after 42 s. Take a new snapshot: don't assume what they changed."
         );
-        let quick = text("done", Some(1));
+        let quick = text("done", Some(1), None);
         assert!(quick.contains("clicked Done after 1 s.") && quick.contains("That was quick") && quick.contains("really changed"), "{quick}");
-        assert!(!text("done", Some(5)).contains("quick"), "five seconds is the person's own pace");
+        assert!(!text("done", Some(5), None).contains("quick"), "five seconds is the person's own pace");
         // From an srv that does not say: the answer is as it was.
-        assert!(text("done", None).starts_with("The user clicked Done. Take a new snapshot"));
-        assert!(text("cancelled", Some(90)).starts_with("The user clicked Cancel after 1 min."));
-        assert!(text("timed_out", Some(15 * 60)).starts_with("The user didn't answer in time after 15 min."));
+        assert!(text("done", None, None).starts_with("The user clicked Done. Take a new snapshot"));
+        assert!(text("cancelled", Some(90), None).starts_with("The user clicked Cancel after 1 min."));
+        assert!(text("timed_out", Some(15 * 60), None).starts_with("The user didn't answer in time after 15 min."));
+        // How a Done was given replaces srv's open time, quick doubt included.
+        assert_eq!(
+            text("done", Some(900), Some((4, false))),
+            "The user pressed Done after 4 s, page unchanged. That was quick: confirm in the new snapshot that the page really changed before you go on. Take a new snapshot: don't assume what they changed."
+        );
+        assert_eq!(
+            text("done", Some(31), Some((31, true))),
+            "The user pressed Done after 31 s, page changed. Take a new snapshot: don't assume what they changed."
+        );
+        assert!(text("done", None, Some((95, true))).contains("pressed Done after 1 min, page changed."));
     }
 
     #[tokio::test]

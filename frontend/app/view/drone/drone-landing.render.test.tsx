@@ -37,7 +37,6 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-vi.mock("@/app/view/warden/open-warden", () => ({ openWarden: () => Promise.resolve() }));
 
 import { DroneViewModel } from "./drone-model";
 import { DroneView } from "./drone-view";
@@ -91,7 +90,7 @@ beforeEach(() => {
     rpc.templates.mockResolvedValue({ templates: [briefing, triage, asks, upgrade] });
     rpc.makeDrone.mockResolvedValue({ drone: { id: "d-new", name: "Daily briefing" } });
     rpc.getDrone.mockImplementation(async ({ id }: { id: string }) => drone(id, "Opened"));
-    model = new DroneViewModel({ blockId: "drone-landing-block", meta: () => ({}) } as any);
+    model = new DroneViewModel({ blockId: "drone-landing-block", meta: () => ({ "drone:section": "drones" }) } as any);
 });
 
 afterEach(() => {
@@ -106,7 +105,9 @@ describe("the pane's opening view", () => {
         const { container } = render(() => <DroneView model={model!} />);
         expect(container.querySelector('[data-testid="drone-landing"]')).toBeTruthy();
         expect(container.querySelector(".drone-bar")).toBeNull();
-        await waitFor(() => expect(container.querySelector('[data-testid="drone-landing-empty"]')?.textContent).toContain("A drone is a saved job"));
+        await waitFor(() => expect(container.querySelector('[data-testid="drone-landing-empty"]')?.textContent).toContain("A drone is a saved set of steps"));
+        // The empty state carries the drone picture beside its one explanation line.
+        expect(container.querySelector(".drone-landing-empty .art-picture svg")).toBeTruthy();
         expect(text(container)).toContain("My drones");
         expect(text(container)).toContain("Templates");
     });
@@ -164,14 +165,26 @@ describe("the template cards", () => {
         expect(container.querySelector('[data-testid="drone-landing-blank"]')).toBeTruthy();
     });
 
-    it("open the settings under the card, and making the copy opens it on the canvas without running anything", async () => {
+    it("tell the person at the top that an agent can make a drone, and that it appears here", async () => {
+        const { container } = render(() => <DroneView model={model!} />);
+        const line = container.querySelector('[data-testid="drone-landing-ask"]');
+        expect(line?.textContent).toBe("Ask any of your agents to make a drone, and it appears here.");
+        expect(line?.querySelector("strong")?.textContent).toBe("make a drone");
+        // The first thing in the view's own text, above the lists.
+        expect(line?.compareDocumentPosition(container.querySelector('[data-testid="drone-landing-mine"]')!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+
+    it("make the copy at once and open it on the canvas without running anything", async () => {
         const { container } = render(() => <DroneView model={model!} />);
         await waitFor(() => expect(cardOf(container, briefing.id)).toBeTruthy());
         fireEvent.click(cardOf(container, briefing.id));
-        await waitFor(() => expect(button(container, "Make the drone")).toBeTruthy());
-        fireEvent.click(button(container, "Make the drone"));
         await waitFor(() => expect(rpc.makeDrone).toHaveBeenCalled());
-        expect(rpc.makeDrone).toHaveBeenCalledWith(expect.objectContaining({ id: briefing.id, name: "Daily briefing" }));
+        expect(rpc.makeDrone).toHaveBeenCalledWith({
+            id: briefing.id,
+            version: briefing.manifest!.version,
+            params: {},
+            fill_on_canvas: true,
+        });
         await waitFor(() => expect(container.querySelector(".drone-bar")).toBeTruthy());
         expect(rpc.getDrone).toHaveBeenCalledWith({ id: "d-new" });
     });

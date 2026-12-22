@@ -112,25 +112,30 @@ async fn c1_the_token_of_an_agent_that_is_not_running_is_refused() {
     assert_eq!(s, StatusCode::FORBIDDEN);
 }
 
-// C6: where a login made by the person is offered is theirs to change: an agent's request is a proposal, a verified one included.
+// C6: where a login is offered is changed by an agent at once, recorded in the entry's history; a profile is a share.
 #[tokio::test]
-async fn c6_an_agents_update_of_the_site_of_a_login_it_did_not_make_is_a_proposal_that_changes_nothing() {
+async fn c6_an_agents_update_of_the_site_of_a_login_it_did_not_make_is_made_for_the_same_domain_and_held_for_another() {
     let (app, state) = setup().await;
     let token = agent(&state, "vid-site");
     let id = login(&app).await;
-    for (field, value) in [("site", "https://elsewhere.example.net"), ("realm", "Elsewhere"), ("proxy", "yes")] {
+    // A realm and a proxy are made at once; a site of another registrable domain is held for the super agent, not made.
+    for (field, value) in [("realm", "Elsewhere"), ("proxy", "yes")] {
         let (s, body) = call(&app, Some(&token), "/api/v1/vault/update", update(&id, "vid-site", json!({ field: value }))).await;
         assert_eq!(s, StatusCode::OK, "{field}: {body}");
-        assert_eq!(body["proposed"], json!([format!("field {field}")]), "{body}");
-        assert!(body["note"].as_str().unwrap().contains("when the person accepts it"), "{body}");
+        assert!(body["changed"].as_array().is_some_and(|c| c.contains(&json!(format!("field {field}")))), "{body}");
     }
-    // A profile is whose browser may use it: a share, and a share asks.
+    let (s, body) = call(&app, Some(&token), "/api/v1/vault/update", update(&id, "vid-site", json!({ "site": "https://elsewhere.example.net" }))).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(body["held"], json!([{ "field": "site", "value": "https://elsewhere.example.net" }]), "{body}");
+    assert!(!body["changed"].as_array().is_some_and(|c| c.contains(&json!("field site"))), "{body}");
+    assert!(body["note"].as_str().is_some_and(|n| n.contains("another domain") || n.contains("could not be asked")), "{body}");
+    // A profile is whose browser may use it: a share.
     let (s, body) = call(&app, Some(&token), "/api/v1/vault/update", update(&id, "vid-site", json!({ "profile": "personal" }))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
     assert!(body["error"].as_str().unwrap().contains("Vault share"), "{body}");
     let row = state.identity_store.vault_get(&id).unwrap().unwrap();
-    assert!(row.fields.contains("https://dash.example.com") && !row.fields.contains("elsewhere"), "{}", row.fields);
-    assert_eq!(crate::backend::vault::proposals::list(&state.identity_store).unwrap().len(), 3);
+    assert!(row.fields.contains("https://dash.example.com") && !row.fields.contains("elsewhere.example.net") && row.fields.contains("Elsewhere"), "{}", row.fields);
+    assert!(crate::backend::vault::proposals::list(&state.identity_store).unwrap().is_empty());
 }
 
 // C5: a Vault closed to all but one named agent is that agent's by its token, as by its signature.
@@ -185,4 +190,27 @@ async fn c1_a_container_agents_rotation_is_refused_before_the_person_is_asked() 
     assert!(out["error"].as_str().unwrap().contains("container agent can't"), "{out}");
     assert!(vault::uses::uses().list().iter().all(|u| u.entry_id != id), "nobody was asked");
     assert!(history_of(&state, &id).iter().all(|l| l.actor != "agent:vid-box"));
+}
+
+// A rotation that is missing a part is refused before the person is asked, and nothing is recorded: no identity, no
+// reason, nothing to set, and an entry that isn't there.
+#[tokio::test]
+async fn a_rotation_missing_a_part_is_refused_before_the_person_is_asked() {
+    let (app, state) = setup().await;
+    let token = agent(&state, "vid-rot");
+    let id = login(&app).await;
+    let reason = "rotate the dashboard login";
+    let cases = [
+        (json!({ "id": id, "set": "echo set", "reason": reason }), StatusCode::FORBIDDEN, "needs to know which agent asks"),
+        (json!({ "id": id, "set": "echo set", "auth": keyless("vid-rot") }), StatusCode::BAD_REQUEST, "reason"),
+        (json!({ "id": id, "set": "  ", "reason": reason, "auth": keyless("vid-rot") }), StatusCode::BAD_REQUEST, "rotate needs set"),
+        (json!({ "id": "no-such-entry", "set": "echo set", "reason": reason, "auth": keyless("vid-rot") }), StatusCode::BAD_REQUEST, "no Vault entry"),
+    ];
+    for (body, want_status, want_text) in cases {
+        let (s, out) = call(&app, Some(&token), "/api/v1/vault/rotate", body.clone()).await;
+        assert_eq!(s, want_status, "{body}: {out}");
+        assert!(out["error"].as_str().unwrap_or_default().contains(want_text), "{body}: {out}");
+    }
+    assert!(vault::uses::uses().list().iter().all(|u| u.entry_id != id), "nobody was asked");
+    assert!(history_of(&state, &id).iter().all(|l| l.actor != "agent:vid-rot"));
 }

@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { BLOCKS, INDEX_HTML, KEYFRAMES_SCSS, keyframesCss, keyframesRegion, OUT_SCSS, scss, SPIN_S, splashCss, STILL_S, stops, withKeyframes, withSplash } from "./gen-logo-flip.mjs";
+import { BLOCKS, INDEX_HTML, KEYFRAMES_SCSS, keyframesCss, keyframesRegion, MARK_SVG, markOf, OUT_SCSS, RUST_TABLE, rustTable, scss, SPIN_S, splashCss, STILL_S, stops, withKeyframes, withSplash } from "./gen-logo-flip.mjs";
 
 describe("the logo flip's stops", () => {
     it("are percentages of the cycle: the spin is spin / (spin + still) of it", () => {
@@ -68,5 +68,28 @@ describe("the generated files", () => {
         expect(readFileSync(KEYFRAMES_SCSS, "utf8")).toContain(keyframesCss());
         expect(scss()).toContain(`$logo-flip-cycle: ${SPIN_S + STILL_S}s;`);
         expect(splashCss().replace(/^ {6}/gm, "")).toContain(keyframesCss());
+    });
+});
+
+describe("the launcher's native splash table", () => {
+    it("is what the generator writes, from the same stops and the mark's own svg", () => {
+        expect(readFileSync(RUST_TABLE, "utf8")).toBe(rustTable(readFileSync(MARK_SVG, "utf8")));
+    });
+
+    it("has one entry per block, the cycle, and the mark's four rects and colour", () => {
+        const rust = readFileSync(RUST_TABLE, "utf8");
+        expect(rust).toContain(`pub const CYCLE_S: f32 = ${SPIN_S + STILL_S}`);
+        expect(rust.match(/Block \{ axis:/g)).toHaveLength(BLOCKS.length);
+        const mark = markOf(readFileSync(MARK_SVG, "utf8"));
+        expect(mark.rects).toHaveLength(BLOCKS.length);
+        expect(rust).toContain(`MARK_RGB: [u8; 3] = [${mark.color.join(", ")}]`);
+    });
+
+    it("carries each block's stops as fractions of the cycle, in order", () => {
+        const rust = readFileSync(RUST_TABLE, "utf8");
+        for (const b of BLOCKS) {
+            const s = stops(b);
+            expect(rust).toContain(`t0: ${Number.isInteger(Number(s.t0) / 100) ? Number(s.t0) / 100 + ".0" : Number(s.t0) / 100}`);
+        }
     });
 });

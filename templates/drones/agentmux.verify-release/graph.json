@@ -8,6 +8,7 @@
       },
       "data": {
         "kind": "api",
+        "label": "Fetch the release",
         "method": "GET",
         "url": "https://api.github.com/repos/{{param.repo}}/releases/{{trigger.item.id}}",
         "headers": {
@@ -29,6 +30,7 @@
       },
       "data": {
         "kind": "message",
+        "label": "Say it was skipped",
         "to": "{{param.leader}}",
         "body": "Release {{release.body.tag_name}} of {{param.repo}} is a draft or a pre-release, so it was not checked ({{release.body.html_url}}). Pull request #{{param.held_pr}} stays held. No reply needed."
       }
@@ -41,6 +43,7 @@
       },
       "data": {
         "kind": "condition",
+        "label": "Is it a published release?",
         "expr": "!{{release.body.draft}} && !{{release.body.prerelease}}"
       }
     },
@@ -52,6 +55,7 @@
       },
       "data": {
         "kind": "transform",
+        "label": "Read the release's manifest",
         "input": "{{release.body.assets}}",
         "ops": [
           {
@@ -72,6 +76,7 @@
       },
       "data": {
         "kind": "condition",
+        "label": "Is the manifest there?",
         "expr": "exists({{manifest.value.id}})"
       }
     },
@@ -83,6 +88,7 @@
       },
       "data": {
         "kind": "message",
+        "label": "Report the release is fine",
         "to": "{{param.leader}}",
         "body": "Release {{release.body.tag_name}} of {{param.repo}} was first seen two and a half hours ago and its manifest {{param.manifest_asset}} is among the assets ({{release.body.html_url}}). A card asks whether to merge pull request #{{param.held_pr}}. No reply needed."
       }
@@ -95,6 +101,7 @@
       },
       "data": {
         "kind": "message",
+        "label": "Report the manifest is missing",
         "to": "{{param.leader}}",
         "body": "Release {{release.body.tag_name}} of {{param.repo}} was first seen two and a half hours ago and {{param.manifest_asset}} is NOT among its assets ({{release.body.html_url}}). Pull request #{{param.held_pr}} stays held. No reply needed."
       }
@@ -107,6 +114,7 @@
       },
       "data": {
         "kind": "approval",
+        "label": "Ask the person to approve the merge",
         "title": "Merge pull request #{{param.held_pr}} into {{param.repo}}",
         "show": [
           {
@@ -129,6 +137,7 @@
       },
       "data": {
         "kind": "api",
+        "label": "Merge the pull request",
         "method": "PUT",
         "url": "https://api.github.com/repos/{{param.repo}}/pulls/{{param.held_pr}}/merge",
         "headers": {

@@ -8,7 +8,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { MOS, atoms, fetchMuxFile, getSettingsKeyAtom, openLink, setTermRendererAtom } from "@/app/store/global";
 import * as services from "@/app/store/services";
-import { PLATFORM, PlatformMacOS, PlatformWindows } from "@/util/platformutil";
+import { PLATFORM, PlatformWindows } from "@/util/platformutil";
 import { writeText as clipboardWriteText } from "@/util/clipboard";
 import { base64ToArray, fireAndForget } from "@/util/util";
 import { SearchAddon } from "@xterm/addon-search";
@@ -36,6 +36,7 @@ import { installFaintAsColour } from "./termfaint";
 import { paintRows, resizeAndPaint } from "./term-paint";
 import { resumeOffsetAfterTrim } from "./term-resume-offset";
 import { claimTermRenderer, forgetTermRenderer, setTermRendererOf } from "@/app/store/term-renderer";
+import { forgetCellSize, noteCellSize } from "./term-cell-size";
 import type { WSFileEventData } from "@/types/rpc/WSFileEventData";
 
 const dlog = debugLog("wave:termwrap");
@@ -544,6 +545,7 @@ export class TermWrap {
         }
         this.disposed = true;
         forgetTermRenderer(this.blockId, this);
+        forgetCellSize(this.blockId);
         // Cancel pending PSReadLine-thaw callbacks so they don't fire
         // on a disposed Terminal. dispose() doesn't null `this.terminal`
         // (xterm.Terminal stays in memory until its own dispose finishes
@@ -649,10 +651,6 @@ export class TermWrap {
         if (data.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
             this.terminal.scrollToBottom();
         }
-    }
-
-    addFocusListener(focusFn: () => void) {
-        this.terminal.textarea.addEventListener("focus", focusFn);
     }
 
     handleNewFileSubjectData(msg: WSFileEventData) {
@@ -845,6 +843,7 @@ export class TermWrap {
         if (!dims || !Number.isFinite(dims.cols) || !Number.isFinite(dims.rows)) return null;
         const core = (this.terminal as any)._core;
         const cellWidth: number = core?._renderService?.dimensions?.css?.cell?.width ?? 0;
+        noteCellSize(this.blockId, cellWidth, core?._renderService?.dimensions?.css?.cell?.height ?? 0);
         if (cellWidth > 0 && this.connectElem) {
             // FitAddon unconditionally subtracts a 14px scrollbar gutter from the available
             // width (`scrollback > 0 ? overviewRuler.width || 14 : 0`), leaving a permanent

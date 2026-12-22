@@ -71,7 +71,7 @@ function tokensOrNull(n: unknown): number | null {
 }
 
 /** The reading an `agentmux_context` frame carries. */
-export function agentmuxContext(rawEvent: unknown): ReportedContext | null {
+function agentmuxContext(rawEvent: unknown): ReportedContext | null {
     if (!rawEvent || typeof rawEvent !== "object") return null;
     const ev = rawEvent as { type?: unknown; tokens?: unknown; window?: unknown; model?: unknown };
     if (ev.type !== "agentmux_context") return null;
@@ -80,7 +80,7 @@ export function agentmuxContext(rawEvent: unknown): ReportedContext | null {
     return { tokens, window: windowOrNull(ev.window), model: stringOrUndefined(ev.model) ?? null };
 }
 
-export function createAcpContextReader(agent: string): ContextReader {
+function createAcpContextReader(agent: string): ContextReader {
     let model: string = agent;
     return {
         observe(rawEvent) {

@@ -436,15 +436,16 @@ mod tests {
             label: label.into(),
             icon: icon.into(),
         };
-        assert_eq!(section_entry_key(&req("warden", "lan", "LAN", "network-wired")).unwrap(), "section@warden-lan");
-        assert_eq!(section_entry_key(&req("warden", "vault/cards", "Cards", "credit-card")).unwrap(), "section@warden-vault-cards");
+        assert_eq!(section_entry_key(&req("drone", "jobs", "Jobs", "calendar-check")).unwrap(), "section@drone-jobs");
+        assert_eq!(section_entry_key(&req("drone", "drones", "Drones", "diagram-project")).unwrap(), "section@drone-drones");
+        assert_eq!(section_entry_key(&req("vault", "cards", "Cards", "credit-card")).unwrap(), "section@vault-cards");
         for bad in [
-            req("Warden", "lan", "LAN", "x"),
-            req("warden", "a/b/c", "LAN", "x"),
-            req("warden", "../lan", "LAN", "x"),
-            req("warden", "lan", " ", "x"),
-            req("warden", "lan", &"L".repeat(61), "x"),
-            req("warden", "lan", "LAN", "x\" onclick=\""),
+            req("Drone", "jobs", "Jobs", "x"),
+            req("drone", "a/b/c", "Jobs", "x"),
+            req("drone", "../jobs", "Jobs", "x"),
+            req("drone", "jobs", " ", "x"),
+            req("drone", "jobs", &"L".repeat(61), "x"),
+            req("drone", "jobs", "Jobs", "x\" onclick=\""),
         ] {
             assert!(section_entry_key(&bad).is_err(), "{bad:?}");
         }

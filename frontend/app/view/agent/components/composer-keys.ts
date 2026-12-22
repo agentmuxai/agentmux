@@ -11,6 +11,7 @@ import { caretAtSelectionEdge } from "./composer-caret";
 import { loadOlderAgentHistory } from "../agent-input-history";
 import type { ComposerCtx } from "./composer-context";
 import type { Recalled } from "../hooks/recall-waiting";
+import { noteSuggestionTaken } from "../hooks/next-prompt-feedback";
 import { acceptCompletion, handleSend, setComposerValue, undoComposer, writeComposerValue } from "./composer-actions";
 
 /** Backspace at the very start of the text, with nothing selected, moves into the attachment tray (Slack's pattern; spec §5.9). */
@@ -63,6 +64,7 @@ function keyAcceptSuggestion(c: ComposerCtx, e: KeyboardEvent): boolean {
         if (suggestion) {
             e.preventDefault();
             setComposerValue(c, suggestion);
+            if (c.draftBlockId) noteSuggestionTaken(c.draftBlockId); // counted with the pane's next suggestion request
             return true;
         }
     }

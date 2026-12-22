@@ -31,10 +31,11 @@ pub mod facts;
 pub mod lan_instances;
 pub mod one_per_instance;
 mod probe_version;
+mod recent_peers;
 pub mod udp_peers;
 pub mod uid_refetch;
 
-pub use events::{LanDiscoverability, LanDiscoveryError, LanInstanceList};
+pub use events::{LanDiscoverability, LanDiscoveryError, LanInstanceList, BLOCKED_BY_MACOS_LOCAL_NETWORK};
 pub use agent_names::{agent_names_body, parse_agent_names_body, PeerAgents};
 pub use one_per_instance::{one_per_instance, peer_base_url};
 pub(crate) use udp_peers::DESKTOP_DISCOVERY_PORT;
@@ -232,7 +233,7 @@ pub struct LanInstance {
     /// advertise it (SPEC_SWARM_REMOTE_AGENTS_PLATFORM_TAG_AND_SELECTION_2026_10_03.md §3).
     #[serde(default)] pub os: String,
     /// The install's WAN instance id as the peer advertises it, a well-formed one only; empty for a peer that predates it. An identifier, never proof (`peer_words::install_id_token`).
-    #[serde(default)] #[ts(skip)] pub install_id: String,
+    #[serde(default)] #[ts(as = "Option<String>", optional)] pub install_id: String,
     /// How the peer is installed (`InstallKind::label`, e.g. `windows-store`); empty when it predates advertising it.
     #[serde(default)] pub install: String,
     /// The kind of build the peer says its binary is (`BuildKind::label`), never read off its channel; empty when it predates advertising it.
@@ -290,6 +291,7 @@ struct LanCacheEntry {
     /// `None` = negative cache entry: agent is not on any LAN peer.
     peer_url: Option<String>,
     auth_key: String,
+    also: Vec<(String, String)>, // other peers that also have the agent, after `peer_url` (agent_lookup.rs)
     expires: std::time::Instant,
     /// Misses in a row in which a peer gave no answer, so a peer that stays down is asked less often (agent_lookup.rs).
     unheard_streak: u32,
@@ -411,6 +413,8 @@ pub struct LanDiscovery {
     monitored: bool,
     /// When this daemon was built, for the start-up grace in `health()`.
     started_at: std::time::Instant,
+    /// Directed-probe-on-miss and stale-crossing state (`udp_peers::ProbeState`).
+    probe_state: Arc<udp_peers::ProbeState>,
 }
 
 /// The mDNS *host record* (the A/AAAA name) this instance announces its addresses under: the instance label plus
@@ -604,6 +608,7 @@ impl LanDiscovery {
             announced_v4: announced_v4.clone(),
             monitored: monitor.is_some(),
             started_at: std::time::Instant::now(),
+            probe_state: Arc::new(udp_peers::ProbeState::default()),
         });
 
         if let Some(rx) = monitor {
@@ -705,29 +710,6 @@ impl LanDiscovery {
                 }
             }
 
-            // Garbage-collect entries `get_instances()` would already hide as
-            // stale. This is the only place `self.instances` actually shrinks
-            // now that `ServiceRemoved` no longer deletes (see
-            // `peer_staleness_window_secs`) — without it a genuinely departed
-            // peer would sit in the map forever and this very loop would keep
-            // polling it every cycle.
-            let any_pruned = {
-                let now = agentmux_common::time::now_secs_u64();
-                let mut instances = self.instances.write();
-                let before = instances.len();
-                instances.retain(|_, inst| now.saturating_sub(inst.last_seen) <= peer_staleness_window_secs(inst.other_ttl_secs));
-                one_per_instance::drop_superseded(&mut instances);
-                instances.len() != before
-            };
-            // A connected frontend only updates `lanInstancesAtom` on a
-            // `laninstances` WS event — without this, a peer pruned here
-            // would keep showing in an already-open client until some
-            // unrelated ServiceResolved happened to fire a broadcast
-            // [Codex P1 on PR #3245].
-            if any_pruned {
-                self.broadcast_instances();
-            }
-
             // Snapshot (key, url, lan_key) so the lock is not held across any
             // await — the map is read by every inject/discovery call.
             let targets: Vec<(String, String, String)> = {
@@ -783,6 +765,20 @@ impl LanDiscovery {
                         changed |= agent_names::apply_agent_names_poll(entry, peer, now);
                     }
                 }
+            }
+            // Garbage-collect entries `get_instances()` would hide as stale,
+            // after the polls above: a successful poll advances `last_seen`,
+            // and mdns-sd emits no event for an unchanged re-announce, so
+            // sweeping first would prune peers that still answer. A failed
+            // poll leaves `last_seen` alone, so a departed peer is swept
+            // this cycle (#3245).
+            {
+                let now = agentmux_common::time::now_secs_u64();
+                let mut instances = self.instances.write();
+                let before = instances.len();
+                recent_peers::sweep(&mut instances, now);
+                one_per_instance::drop_superseded(&mut instances);
+                changed |= instances.len() != before;
             }
             if changed {
                 self.broadcast_instances();
@@ -1437,6 +1433,9 @@ pub struct LanDiscoveryController {
     /// longer than one `apply`. It stays `true` when a start fails, which is how
     /// the watchdog tells "wanted but down" (retry) from "off" (leave alone).
     desired: std::sync::atomic::AtomicBool,
+    /// The last diagnosis found macOS's Local Network switch to be what stops the announce. Set when the watchdog rebuilds on that
+    /// finding, cleared when the host is announced again or LAN goes off; published with the health.
+    blocked_by_os: std::sync::atomic::AtomicBool,
     instance_id: String,
     hostname: String,
     version: String,
@@ -1581,6 +1580,7 @@ impl LanDiscoveryController {
         Self {
             slot: Arc::new(RwLock::new(None)),
             desired: std::sync::atomic::AtomicBool::new(false),
+            blocked_by_os: std::sync::atomic::AtomicBool::new(false),
             instance_id,
             hostname,
             version,
@@ -1617,21 +1617,8 @@ impl LanDiscoveryController {
     /// not about hiding it in transit — see the spec's LAN P1-1 for the
     /// separate, not-yet-implemented "encrypt/authenticate the transport
     /// too" hardening.
-    pub async fn find_agent(
-        &self,
-        agent_id: &str,
-        http: &reqwest::Client,
-    ) -> Option<(String, String)> {
-        // Fast path: valid cache hit (positive or negative)
-        if let Ok(cache) = self.agent_cache.read() {
-            if let Some(e) = cache.get(agent_id) {
-                if e.expires > std::time::Instant::now() {
-                    return e.peer_url.as_ref().map(|url| (url.clone(), e.auth_key.clone()));
-                }
-            }
-        }
-
-        self.find_agent_on_peers(agent_id, http).await
+    pub async fn find_agent(&self, agent_id: &str, http: &reqwest::Client) -> Option<(String, String)> {
+        self.find_agent_all(agent_id, http).await.into_iter().next()
     }
 
     /// Look up a claimed LAN sender's Ed25519 public key by fanning out to
@@ -1681,7 +1668,7 @@ impl LanDiscoveryController {
         // rule differs: a 2xx whose body has no `lan_public_key` means that
         // peer hosts the agent but hasn't minted a key, so we must keep
         // consuming the stream rather than stopping at the first 2xx.
-        self.pubkey_from_peers(&self.get_all_instances(), agent_id, http).await
+        self.pubkey_from_listed_or_quiet_with_probe_retry(agent_id, http).await
     }
 
     /// [`Self::find_agent_lan_pubkey`]'s fan-out over `peers`. A key is only
@@ -1941,6 +1928,7 @@ impl LanDiscoveryController {
                         continue;
                     }
                     watchdog.reset();
+                    self.blocked_by_os.store(false, std::sync::atomic::Ordering::Relaxed);
                     // LAN went off: clear whatever the indicator was showing.
                     if last_sent.as_ref().is_some_and(|(state, _, _)| state != "off") {
                         self.publish_health("off", &[], 0);
@@ -1957,9 +1945,10 @@ impl LanDiscoveryController {
                         // UDP 5353. `mdns-sd` knows, but only tells the log what it can, and
                         // on Area54 this took several cloud round trips to find by hand.
                         let probe_these = missing.clone();
-                        let diagnosis = tokio::task::spawn_blocking(move || mdns_diag::diagnose(&probe_these))
+                        let (diagnosis, blocked_by_os) = tokio::task::spawn_blocking(move || mdns_diag::diagnose_with_cause(&probe_these))
                             .await
-                            .unwrap_or_else(|e| format!("the diagnosis did not run ({e})"));
+                            .unwrap_or_else(|e| (format!("the diagnosis did not run ({e})"), false));
+                        self.blocked_by_os.store(blocked_by_os, std::sync::atomic::Ordering::Relaxed);
                         tracing::warn!(
                             missing = ?missing,
                             attempt = watchdog.rebuilds(),
@@ -1970,6 +1959,9 @@ impl LanDiscoveryController {
                         self.rebuild();
                     }
                     mdns_health::Action::Nothing => {
+                        if matches!(health, mdns_health::MdnsHealth::Healthy) {
+                            self.blocked_by_os.store(false, std::sync::atomic::Ordering::Relaxed);
+                        }
                         if matches!(health, mdns_health::MdnsHealth::Healthy) && rebuilds_before > 0 {
                             tracing::info!(rebuilds = rebuilds_before, "mDNS is announced on this host's IPv4 addresses again");
                         }
@@ -2001,10 +1993,12 @@ impl LanDiscoveryController {
     }
 
     fn publish_health(&self, state: &str, missing: &[Ipv4Addr], rebuilds: u32) {
+        let blocked = state != "healthy" && state != "off" && self.blocked_by_os.load(std::sync::atomic::Ordering::Relaxed);
         let health = LanDiscoverability {
             state: state.to_string(),
             missing: missing.iter().map(|a| a.to_string()).collect(),
             rebuilds,
+            blocked_by: blocked.then(|| BLOCKED_BY_MACOS_LOCAL_NETWORK.to_string()),
         };
         self.event_bus.broadcast_event(&EventBus::typed_ws_event::<crate::backend::mps_events::LanInstancesHealth>(&health, String::new()));
     }
@@ -2523,6 +2517,7 @@ mod handle_event_tests {
             announced_v4: Arc::new(Mutex::new(BTreeSet::new())),
             monitored: true,
             started_at: std::time::Instant::now(),
+            probe_state: Arc::new(super::udp_peers::ProbeState::default()),
         }
     }
 

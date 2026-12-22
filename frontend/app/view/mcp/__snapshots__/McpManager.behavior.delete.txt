@@ -111,8 +111,7 @@
                 <span class="mcp-use-status">
                   "connected"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
             <span class="mcp-detail-label">
               "Transport"
             <pre class="mcp-detail-value">
@@ -223,11 +222,15 @@
                   "1 agent"
             <span role="img" class="ui-status-dot ui-status-dot--ok ui-card-status" aria-label="Connected for 1 agent." title="Connected for 1 agent.">
   <div>
-    <div class="modal-root" role="dialog" aria-modal="true" data-scope="window" data-scope-fallback="pane" data-placement="center" aria-labelledby="modal-title-cl-N">
+    <div class="modal-root" data-theme-scope="" role="dialog" aria-modal="true" data-scope="window" data-scope-fallback="pane" data-placement="center" aria-labelledby="modal-title-cl-N">
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel " data-size="sm">
-        <header class="modal-panel-header">
+        <header class="modal-panel-header" data-prompt-class="confirm">
+          <div class="prompt-frame__head prompt-frame__head--inline" data-prompt-head="">
+            <i aria-hidden="true" class="fa-solid fa-shield-halved">
+            <span class="prompt-frame__label">
+              "Confirm"
           <h2 class="modal-panel-title">
             "Delete Ableton Live?"
         <div class="modal-panel-body ">
@@ -237,9 +240,7 @@
             <p>
               "Bound to 2 agents."
             <p>
-              "Running now in"
-              "Korp"
-              ", which keep it until they restart."
+              "Running now in Korp, which keep it until they restart."
         <footer class="modal-panel-footer ">
           <button data-modal-dismiss="true" type="button" class="ui-button ui-tone-neutral">
             "Cancel"
@@ -367,8 +368,7 @@
                 <span class="mcp-use-status">
                   "connected"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
             <span class="mcp-detail-label">
               "Bound to"
             <ul class="mcp-bound" aria-label="Agents it is bound to">
@@ -489,11 +489,15 @@
                   "1 agent"
             <span role="img" class="ui-status-dot ui-status-dot--ok ui-card-status" aria-label="Connected for 1 agent." title="Connected for 1 agent.">
   <div>
-    <div class="modal-root" role="dialog" aria-modal="true" data-scope="window" data-scope-fallback="pane" data-placement="center" aria-labelledby="modal-title-cl-N">
+    <div class="modal-root" data-theme-scope="" role="dialog" aria-modal="true" data-scope="window" data-scope-fallback="pane" data-placement="center" aria-labelledby="modal-title-cl-N">
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel " data-size="sm">
-        <header class="modal-panel-header">
+        <header class="modal-panel-header" data-prompt-class="confirm">
+          <div class="prompt-frame__head prompt-frame__head--inline" data-prompt-head="">
+            <i aria-hidden="true" class="fa-solid fa-shield-halved">
+            <span class="prompt-frame__label">
+              "Confirm"
           <h2 class="modal-panel-title">
             "Delete Ableton Live?"
         <div class="modal-panel-body ">
@@ -503,9 +507,7 @@
             <p>
               "Bound to Korp."
             <p>
-              "Running now in"
-              "Korp"
-              ", which keep it until they restart."
+              "Running now in Korp, which keep it until they restart."
         <footer class="modal-panel-footer ">
           <button data-modal-dismiss="true" type="button" class="ui-button ui-tone-neutral">
             "Cancel"
@@ -625,8 +627,7 @@
                 <span class="mcp-use-status">
                   "connected"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
             <span class="mcp-detail-label">
               "Bound to"
             <ul class="mcp-bound" aria-label="Agents it is bound to">
@@ -859,8 +860,7 @@
                 <span class="mcp-use-status">
                   "needs sign-in"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
               <li class="mcp-use" data-status="connected">
                 <span role="img" class="ui-status-dot ui-status-dot--ok" aria-label="connected" title="connected">
                 <span class="mcp-use-agent">
@@ -868,8 +868,7 @@
                 <span class="mcp-use-status">
                   "connected"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
             <span class="mcp-detail-label">
               "Transport"
             <pre class="mcp-detail-value">
@@ -980,11 +979,15 @@
                   "1 agent"
             <span role="img" class="ui-status-dot ui-status-dot--ok ui-card-status" aria-label="Connected for 1 agent." title="Connected for 1 agent.">
   <div>
-    <div class="modal-root" role="dialog" aria-modal="true" data-scope="window" data-scope-fallback="pane" data-placement="center" aria-labelledby="modal-title-cl-N">
+    <div class="modal-root" data-theme-scope="" role="dialog" aria-modal="true" data-scope="window" data-scope-fallback="pane" data-placement="center" aria-labelledby="modal-title-cl-N">
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel " data-size="sm">
-        <header class="modal-panel-header">
+        <header class="modal-panel-header" data-prompt-class="confirm">
+          <div class="prompt-frame__head prompt-frame__head--inline" data-prompt-head="">
+            <i aria-hidden="true" class="fa-solid fa-shield-halved">
+            <span class="prompt-frame__label">
+              "Confirm"
           <h2 class="modal-panel-title">
             "Delete git?"
         <div class="modal-panel-body ">
@@ -994,9 +997,7 @@
             <p>
               "Every agent gets it now."
             <p>
-              "Running now in"
-              "AgentY, Korp"
-              ", which keep it until they restart."
+              "Running now in AgentY, Korp, which keep it until they restart."
         <footer class="modal-panel-footer ">
           <button data-modal-dismiss="true" type="button" class="ui-button ui-tone-neutral">
             "Cancel"

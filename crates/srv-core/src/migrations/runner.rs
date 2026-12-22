@@ -21,8 +21,9 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::backend::storage::store::Store;
-use crate::registry::{resolve_global_shared_root, resolve_shared_store_path};
+use crate::registry::{resolve_agentmux_home, resolve_shared_store_path};
 
+use super::own_state::{back_up_if_pending, identity_store_beside, skip_if_reads_other_channels};
 use super::{MigrationContext, MigrationScope, REGISTRY};
 
 // ── Progress events (newline-delimited JSON → launcher reads these) ───────────
@@ -52,10 +53,10 @@ pub(super) fn emit_summary(applied: usize, skipped: usize) {
 /// must stay anchored to the real global root regardless of isolation;
 /// only `ctx.shared_store_path` itself is meant to vary. A single shared
 /// helper (not one inline derivation per call site) so the two can't
-/// drift apart. See `registry::resolve_global_shared_root`'s doc comment
+/// drift apart. See `registry::resolve_agentmux_home`'s doc comment
 /// and `docs/specs/SPEC_ISOLATED_AUTH_DEV_TESTING_2026_07_27.md`.
 fn resolve_home() -> Option<PathBuf> {
-    resolve_global_shared_root().and_then(|p| p.parent().map(Path::to_path_buf))
+    resolve_agentmux_home()
 }
 
 // ── Entry point ───────────────────────────────────────────────────────────────
@@ -168,7 +169,7 @@ pub fn run_migrate_command(data_dir: &Path, dry_run: bool, list: bool, verify: b
 
 /// Return the store that tracks applied state for a migration of the given scope.
 /// Global migrations → shared store; Channel migrations → channel store.
-fn tracking_store<'a>(
+pub(super) fn tracking_store<'a>(
     scope: super::MigrationScope,
     shared: &'a Store,
     channel: Option<&'a Store>,
@@ -370,7 +371,7 @@ pub(super) fn apply_pending(
     data_dir: &Path,
     progress: Option<&ApplyProgress<'_>>,
 ) -> Result<ApplyOutcome, String> {
-    super::gate::refuse_on_real_home(regs, shared_store_path, &home.join("shared").join("identity-store.db"))?;
+    super::gate::refuse_on_real_home(regs, shared_store_path, &identity_store_beside(home, shared_store_path))?;
     if let Some(parent) = shared_store_path.parent() {
         if let Err(e) = std::fs::create_dir_all(parent) {
             return Err(format!("run_pending_migrations: create shared dir: {}", e));
@@ -402,14 +403,9 @@ pub(super) fn apply_pending(
             Ok::<_, String>((shared, channel))
         })?;
 
-    // Back up BEFORE the stores are opened: opening runs schema setup, which
-    // changes the files. The decision is the boot gate's read-only check.
     let channel_store_path = channel_db_dir.join("objects.db");
-    let identity_store_path = home.join("shared").join("identity-store.db");
-    if super::gate::pending_reason(regs, shared_store_path, &channel_store_path, &identity_store_path).is_some() {
-        super::backup::backup_stores(home, shared_store_path, data_dir)
-            .map_err(|e| format!("run_pending_migrations: backup failed: {}", e))?;
-    }
+    let identity_store_path = identity_store_beside(home, shared_store_path);
+    back_up_if_pending(regs, home, shared_store_path, data_dir)?;
     let (shared_store, channel_store) = open_stores_for_preview(shared_store_path, data_dir)
         .map_err(|e| format!("run_pending_migrations: {}", e))?;
     // Its schema setup too, here under the backup rather than in srv's startup.
@@ -435,6 +431,10 @@ pub(super) fn apply_pending(
     let mut applied = 0;
     for m in &pending {
         let t = Instant::now();
+        if skip_if_reads_other_channels(*m, &shared_store, channel_store.as_ref())? {
+            applied += 1;
+            continue;
+        }
         tracing::info!(id = m.id(), description = m.description(), "run_pending_migrations: applying");
         if let Some(p) = progress {
             (p.on_start)(m.id(), m.description());
@@ -1301,7 +1301,7 @@ mod tests {
 
     // Process-global env access — shared with registry::paths and
     // migrations::m0011_shared_store_backfill's tests, which mutate the SAME
-    // AGENTMUX_ISOLATED_AUTH/AGENTMUX_INSTANCE_DIR vars. A module-local lock
+    // AGENTMUX_INSTANCE_DIR vars. A module-local lock
     // only serializes tests within this file; Cargo runs a crate's tests in
     // one multi-threaded process, so a local-only lock still let this
     // module's tests race against those two (reagent/codex on PR #2318).
@@ -1310,7 +1310,6 @@ mod tests {
     fn clear() {
         std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
         std::env::remove_var("AGENTMUX_SHARED_DIR");
-        std::env::remove_var("AGENTMUX_ISOLATED_AUTH");
         std::env::remove_var("AGENTMUX_INSTANCE_DIR");
         std::env::remove_var("AGENTMUX_CHANNEL");
     }
@@ -1415,51 +1414,10 @@ mod tests {
         assert!(msg.contains("disk I/O error"), "{msg}");
     }
 
-    /// The regression test that would have caught the `ctx.home` /
-    /// `shared_store_path` coupling bug before it shipped: `resolve_home()`
-    /// must return the SAME value whether or not isolated-auth is active,
-    /// even though `resolve_shared_store_path()` itself deliberately
-    /// returns a DIFFERENT (channel-scoped) path under isolation. Every
-    /// other Global migration, plus backups and the error log, anchor to
-    /// `home` and must never silently move just because one channel opted
-    /// into isolated auth.
+    /// The home does not depend on the channel, and neither does the shared store path when no state folder is exported:
+    /// the channel alone changes nothing.
     #[test]
-    fn home_is_invariant_to_isolated_auth() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        clear();
-        std::env::set_var("AGENTMUX_HOME_OVERRIDE", "/tmp/test-home");
-
-        let home_default = resolve_home().unwrap();
-        assert_eq!(home_default, PathBuf::from("/tmp/test-home"));
-
-        let shared_store_path_default = resolve_shared_store_path().unwrap();
-
-        std::env::set_var("AGENTMUX_ISOLATED_AUTH", "1");
-        std::env::set_var("AGENTMUX_INSTANCE_DIR", "/tmp/test-home/dev/some-branch");
-        let home_isolated = resolve_home().unwrap();
-        let shared_store_path_isolated = resolve_shared_store_path().unwrap();
-
-        assert_eq!(
-            home_default, home_isolated,
-            "resolve_home() must be invariant to AGENTMUX_ISOLATED_AUTH/AGENTMUX_INSTANCE_DIR"
-        );
-        // Meanwhile resolve_shared_store_path() DOES vary — confirms the two
-        // functions have genuinely diverged as designed, not that isolation
-        // silently does nothing.
-        assert_ne!(
-            shared_store_path_default, shared_store_path_isolated,
-            "resolve_shared_store_path() must actually change under isolation"
-        );
-
-        clear();
-    }
-
-    /// Same invariant as `home_is_invariant_to_isolated_auth`, with a
-    /// non-"stable" channel and an instance dir present. Auth is shared by
-    /// default on every channel now (SPEC_SHARED_AUTH_ACROSS_CHANNELS_2026_10_03.md),
-    /// so the channel alone changes nothing: neither the home nor the store path.
-    #[test]
-    fn home_and_store_are_invariant_to_the_channel_when_auth_is_shared() {
+    fn home_and_store_are_invariant_to_the_channel_name_alone() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         clear();
         std::env::set_var("AGENTMUX_HOME_OVERRIDE", "/tmp/test-home");
@@ -1467,7 +1425,7 @@ mod tests {
         let home_default = resolve_home().unwrap();
         let shared_store_path_default = resolve_shared_store_path().unwrap();
 
-        // No AGENTMUX_ISOLATED_AUTH set at all — only a non-"stable" channel.
+        // Only a non-"stable" channel name; no state folder is exported.
         std::env::set_var("AGENTMUX_CHANNEL", "dev-some-branch");
         std::env::set_var("AGENTMUX_INSTANCE_DIR", "/tmp/test-home/dev/some-branch");
         let home_isolated = resolve_home().unwrap();
@@ -1481,11 +1439,6 @@ mod tests {
             shared_store_path_default, shared_store_path_isolated,
             "a non-stable channel alone must not move the shared store"
         );
-
-        // An explicit opt-in still isolates, and still leaves the home alone.
-        std::env::set_var("AGENTMUX_ISOLATED_AUTH", "1");
-        assert_eq!(resolve_home().unwrap(), home_default);
-        assert_ne!(resolve_shared_store_path().unwrap(), shared_store_path_default);
 
         clear();
     }

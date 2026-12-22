@@ -75,6 +75,9 @@ async fn handle_register(state: &AppState, call: &WebCallType) -> WebReturnType 
         return refusal;
     }
 
+    // The host reports its version here too (an optional fourth argument; an older host sends none).
+    super::super::window_credential::note_host_version(call.args.get(3));
+
     // A conflicting re-registration is not rejected outright: srv survives a CEF host crash, and the relaunched
     // host legitimately gets a fresh ipc_port/ipc_token that must overwrite the dead registration. So the
     // registered host is probed on its own `/health`: alive, the claim is rejected (the hijack case);
@@ -82,7 +85,7 @@ async fn handle_register(state: &AppState, call: &WebCallType) -> WebReturnType 
     let mut guard = state.host_ipc.lock().await;
     if let Some(existing) = guard.as_ref() {
         if existing.port == port && secret_eq(existing.token.as_bytes(), token.as_bytes()) {
-            return WebReturnType::success_empty();
+            return registered();
         }
 
         if registered_host_is_alive(state, existing.port).await {
@@ -111,7 +114,13 @@ async fn handle_register(state: &AppState, call: &WebCallType) -> WebReturnType 
     tracing::info!(port, "[host_ipc] registered CEF host CDP-automation credentials");
     drop(guard);
     reset_host_state(state);
-    WebReturnType::success_empty()
+    registered()
+}
+
+/// The answer to a registration that passed the host's secret: the window credential of this srv start, for the host to give the app's
+/// page. Only a caller that proved the secret is answered with it.
+fn registered() -> WebReturnType {
+    WebReturnType::success(serde_json::json!({ "window_key": super::super::window_credential::window_key() }))
 }
 
 /// The port and token a Register call carries.
@@ -186,7 +195,7 @@ async fn registered_host_is_alive(state: &AppState, port: u16) -> bool {
 /// (SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §3–§4).
 fn reset_host_state(state: &AppState) {
     crate::server::browser_owner::changed().notify_one();
-    crate::server::ui_handlers::reset_popup_windows(state);
+    crate::server::ui_handoff_handlers::reset_popup_windows(state);
     // A bypass never outlives srv: clear a strip saved with a pane from before.
     crate::server::browser_bypass::reset_strips(state);
     // Nor does an action log or a pause: clear ones saved with a pane.

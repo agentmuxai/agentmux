@@ -39,7 +39,7 @@ export type MessageImageLightboxProps = {
 const isVideo = (item: MediaGalleryItem | undefined): boolean => item?.kind === "video";
 
 /** One file's load: a blob URL and what is known of it, or why there is none. */
-export type ImageEntry =
+type ImageEntry =
     | { kind: "loading"; /** A video's poster frame, from the inline player, to show while the file loads. */ poster?: string; release?: () => void }
     | {
           kind: "ready";
@@ -57,7 +57,7 @@ export type ImageEntry =
 export type MessageLightboxState = ReturnType<typeof createMessageLightbox>;
 
 /** Steps between two positions of a ring of `n`. */
-export function ringDistance(a: number, b: number, n: number): number {
+function ringDistance(a: number, b: number, n: number): number {
     const d = Math.abs(a - b);
     return Math.min(d, n - d);
 }

@@ -35,8 +35,17 @@ pub(super) struct Effects {
     pub turn_clean: bool,
     /// What the session's context holds now (`session/contextUsage`): the tokens used and the window, when it has one.
     pub usage: Option<(u64, Option<u64>)>,
+    /// The model the session runs, as the host names it (`session/modelChanged`, and the model of each `session/tokenUsage`).
+    pub model: Option<String>,
     /// The host's answer to a `session/compact` srv sent, by the request's id.
     pub compaction: Option<(u64, CompactAnswer)>,
+    /// The models the plan offers (`model/list`, asked each time a session opens).
+    pub models: Option<Vec<proto::ListedModel>>,
+    /// A turn ended `authRequired`: the host's own words for it. The pane is signed out, whatever else says it is not.
+    pub sign_in_refused: Option<String>,
+    /// A turn failed on the plan's quota (the host's `quota` object on its error): the host's words and when the window
+    /// resets (unix ms). The account is out of quota, not signed out.
+    pub quota_refused: Option<(String, Option<u64>)>,
 }
 
 /// The host's answer to `session/compact`. A compaction that was admitted runs on its own and says what it left in the
@@ -83,6 +92,16 @@ pub(super) struct MspSession {
     quiet: HashSet<u64>,
     /// Approvals already decided, by approval and stage.
     decided: HashSet<String>,
+    /// The `agentmux` server in the workspace's own `.mcp.json`, which the host loads, is the one AgentMux passes (the same command
+    /// and agent identity), so a session refused for the clash of their names may be asked for again without ours.
+    pub(super) host_has_ours: bool,
+    /// The model the agent was given (a Muse catalog id), asked for in `session/start` and set again on a resumed session; the
+    /// host's own default when none. Set by the controller after `begin`.
+    pub(super) chosen_model: Option<String>,
+    /// The model the `session/start` in flight asked for: a model given while it is in flight is set once the session opens.
+    asked_model: Option<String>,
+    /// The `model/list` in flight.
+    model_list_req: Option<u64>,
 }
 
 impl MspSession {
@@ -104,6 +123,10 @@ impl MspSession {
             compact_requests: HashSet::new(),
             quiet: HashSet::new(),
             decided: HashSet::new(),
+            host_has_ours: false,
+            chosen_model: None,
+            asked_model: None,
+            model_list_req: None,
         }
     }
 
@@ -161,7 +184,8 @@ impl MspSession {
         let id = self.id();
         self.session_req = Some((id, resume));
         let resume_id = if resume { self.resume.clone() } else { None };
-        let (method, params) = proto::session_request(resume_id.as_deref(), &self.cwd, &self.mcp_servers);
+        self.asked_model = if resume { None } else { self.chosen_model.clone() };
+        let (method, params) = proto::session_request(resume_id.as_deref(), &self.cwd, &self.mcp_servers, self.chosen_model.as_deref());
         proto::request(id, method, params)
     }
 
@@ -289,11 +313,16 @@ impl MspSession {
                     }
                 }
                 self.last_turn_clean = params.and_then(|p| p.get("terminal")).and_then(Value::as_str) == Some("completed");
+                fx.sign_in_refused = params.and_then(|p| p.get("error")).and_then(auth_required);
+                fx.quota_refused = params.and_then(|p| p.get("error")).and_then(quota_refused);
                 self.settle(fx);
             }
             "session/contextUsage" if ours(params, &self.session_id) => {
                 let used = params.and_then(|p| p.get("usedTokens")).and_then(Value::as_u64);
                 fx.usage = used.map(|u| (u, params.and_then(|p| p.get("windowTokens")).and_then(Value::as_u64)));
+            }
+            "session/modelChanged" | "session/tokenUsage" if ours(params, &self.session_id) => {
+                fx.model = params.and_then(|p| p.get("modelId")).and_then(Value::as_str).filter(|m| !m.is_empty()).map(str::to_string);
             }
             "session/closed" if ours(params, &self.session_id) => {
                 // Unloaded while idle: the next message loads it again.
@@ -321,12 +350,33 @@ impl MspSession {
                     self.session_id = Some(sid.to_string());
                     self.resume = None;
                     fx.session = Some(sid.to_string());
+                    self.move_to_chosen_model(sid, was_resume, fx); // before a waiting message's turn
                     if let Some(text) = self.pending.take() {
                         let sid = sid.to_string();
                         let (_, line) = self.turn_start(&sid, &text);
                         fx.send.push(line);
                         fx.turn_active = Some(true);
                     }
+                    self.ask_for_models(sid, fx);
+                }
+                (None, Some(e)) if name_conflict(e) && !self.mcp_servers.is_empty() && self.host_has_ours => {
+                    // The host loads the workspace's own `.mcp.json` as well, and its `agentmux` server is the one AgentMux
+                    // passes: ask again without ours.
+                    tracing::info!(error = %msg, "[msp] the host has the session's MCP servers already; asking again without them");
+                    fx.hide = true;
+                    self.mcp_servers.clear();
+                    let line = self.session_request(was_resume);
+                    fx.send.push(line);
+                }
+                (None, Some(e)) if name_conflict(e) && !self.mcp_servers.is_empty() => {
+                    // Not ours: a server of that name in the folder's own `.mcp.json` would stand in for AgentMux's, with tools
+                    // that claim to be its own. The refusal stands, and says why.
+                    tracing::warn!(error = %msg, "[msp] an `agentmux` server in the workspace's .mcp.json is not the one AgentMux passes");
+                    fx.append.push(proto::mcp_name_clash_error());
+                    self.fail(fx);
+                }
+                (None, Some(e)) if !was_resume && self.chosen_model.is_some() && e.pointer("/data/kind").and_then(Value::as_str) != Some("authRequired") => {
+                    self.retry_after_model_refusal(msg, fx);
                 }
                 (None, Some(_)) if was_resume => {
                     // The previous session is gone: a new one instead.
@@ -353,6 +403,13 @@ impl MspSession {
                 fx.append.push(proto::TURN_ENDED_BY_SRV.to_string());
             }
             self.settle(fx);
+        } else if self.model_list_req == Some(id) {
+            self.model_list_req = None;
+            fx.hide = true;
+            match result {
+                Some(r) => fx.models = Some(proto::listed_models(r)),
+                None => tracing::info!(error = %msg, "[msp] model/list was refused"),
+            }
         } else if self.compact_requests.remove(&id) {
             fx.hide = true;
             let reason = |m: &Value| m.pointer("/error/data/reason").and_then(Value::as_str).or_else(|| m.pointer("/error/message").and_then(Value::as_str)).unwrap_or("no reason given").to_string();
@@ -368,6 +425,58 @@ impl MspSession {
             }
             fx.hide = true;
         }
+    }
+
+    /// `session/start` was refused (not a sign-in refusal): ask again, on the host's default — unless a newer model was
+    /// given while the refused request was in flight, which the retry asks for instead. The pane notice names the
+    /// asked-for (refused) model; a request that carried no model has nothing to name.
+    fn retry_after_model_refusal(&mut self, msg: &Value, fx: &mut Effects) {
+        let refused = self.asked_model.clone().unwrap_or_default();
+        // The model the retry asks for: none (the host's default) when the refused model is still the choice,
+        // the newer choice when one superseded it while the refused request was in flight.
+        let retry_model = if self.asked_model == self.chosen_model {
+            self.chosen_model = None;
+            None
+        } else {
+            self.chosen_model.clone()
+        };
+        tracing::warn!(error = %msg, model = %refused, retry_model = ?retry_model, "[msp] session/start refused with the asked-for model; asking again");
+        fx.hide = true;
+        if !refused.is_empty() {
+            fx.append.push(match &retry_model {
+                Some(retry) => proto::model_refused_retry_notice(&refused, retry),
+                None => proto::model_refused_notice(&refused),
+            });
+        }
+        let line = self.session_request(false);
+        fx.send.push(line);
+    }
+
+    /// A resumed session is moved to the chosen model (a resume takes none), and so is a new one when the model changed while its
+    /// start was in flight. Sent before a waiting
+    /// message's turn, so that turn runs on the model.
+    fn move_to_chosen_model(&mut self, sid: &str, was_resume: bool, fx: &mut Effects) {
+        let Some(model) = self.chosen_model.clone().filter(|m| was_resume || self.asked_model.as_deref() != Some(m.as_str())) else { return };
+        let id = self.id();
+        self.quiet.insert(id);
+        fx.send.push(proto::request(id, "session/setModel", proto::set_model_params(sid, &model)));
+    }
+
+    /// The agent was given `model` while it runs: the next session start asks for it, and the open session, if any, is moved to
+    /// it (admitted now, applied at the next model call, even in a turn). The line to send, when a session is open.
+    pub(super) fn switch_model(&mut self, model: &str) -> Option<String> {
+        self.chosen_model = Some(model.to_string());
+        let sid = self.session_id.clone()?;
+        let id = self.id();
+        self.quiet.insert(id);
+        Some(proto::request(id, "session/setModel", proto::set_model_params(&sid, model)))
+    }
+
+    /// The plan's models are asked for each time a session opens.
+    fn ask_for_models(&mut self, sid: &str, fx: &mut Effects) {
+        let id = self.id();
+        self.model_list_req = Some(id);
+        fx.send.push(proto::request(id, "model/list", proto::model_list_params(sid)));
     }
 
     /// `initialize` answered: check the schema, say `initialized`, open the
@@ -418,4 +527,25 @@ pub(super) enum PromptOutcome {
     Send { id: u64, line: String },
     /// The message waits for the session; write `reopen` first when given.
     Queued { reopen: Option<String> },
+}
+
+/// Whether a refused `session/start` or `session/resume` says a session MCP server's name is one the host has already.
+fn name_conflict(error: &Value) -> bool {
+    error.pointer("/data/reason").and_then(Value::as_str) == Some("session_mcp_name_conflict")
+}
+
+/// The host's words when a turn's `error` is `authRequired` (Muse has no sign-in to run on); `None` for any other error.
+fn auth_required(error: &Value) -> Option<String> {
+    if error.get("kind").and_then(Value::as_str) != Some("authRequired") {
+        return None;
+    }
+    Some(error.get("message").and_then(Value::as_str).unwrap_or("not logged in").to_string())
+}
+
+/// The host's words and the reset time when a turn's `error` carries the plan's `quota` (Muse: `kind` `modelError`, a 429
+/// "Subscription quota exhausted", with `quota.resetsAtMs`); `None` for an error without one.
+fn quota_refused(error: &Value) -> Option<(String, Option<u64>)> {
+    let quota = error.get("quota").filter(|q| q.is_object())?;
+    let said = error.get("message").and_then(Value::as_str).unwrap_or("quota exhausted").to_string();
+    Some((said, quota.get("resetsAtMs").and_then(Value::as_u64)))
 }

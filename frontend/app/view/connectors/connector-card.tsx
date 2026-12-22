@@ -17,7 +17,7 @@ import { ProviderLogo } from "@/element/ProviderLogo";
 import type { ConnectorEntry } from "./connector-entries";
 import "./connector-card.scss";
 
-export interface ConnectorCardProps {
+interface ConnectorCardProps {
     entry: ConnectorEntry;
     /** Its details (or, before it is connected, its Connect section) are showing. */
     open: boolean;

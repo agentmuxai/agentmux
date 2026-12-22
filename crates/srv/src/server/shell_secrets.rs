@@ -104,6 +104,9 @@ fn deliveries(w: Wanted<'_>) -> Result<Vec<(Delivery, String)>, Refusal> {
     if let Some((name, _)) = files.iter().find(|(f, _)| env.iter().any(|(n, _)| n == f)) {
         return Err(refuse(StatusCode::BAD_REQUEST, format!("{name} is named in both secrets and secret_files")));
     }
+    if let Some((name, _)) = files.iter().find(|(_, e)| e.trim().ends_with(".totp")) {
+        return Err(refuse(StatusCode::BAD_REQUEST, format!("{name}: a one-time code is for this moment, not for a file: give it in secrets (an environment variable) or stdin_secret")));
+    }
     let mut out: Vec<(Delivery, String)> = env.into_iter().map(|(n, e)| (Delivery::Env(n), e)).collect();
     if let Some(entry) = w.stdin.map(str::trim).filter(|s| !s.is_empty()) {
         out.push((Delivery::Stdin, entry.to_string()));
@@ -220,11 +223,11 @@ async fn ask_all<'a>(state: &AppState, agent_block_id: &str, agent: &str, questi
                 for (_, t) in &waiting_on {
                     match vault_agent_grant::uid_for(state, agent, t.kind) {
                         // The agent's own standing grant, for this part: it needs the agent's uid.
-                        Some(uid) => vault_agent_grant::give(state, &vault_agent_grant::Entry { id: &t.id, label: &t.label, created_at: t.created_at }, (&uid, agent), vault::agent_grants::COMMAND, t.part).await,
+                        Some(uid) => vault_agent_grant::give(state, &vault_agent_grant::Entry { id: &t.id, label: &t.label, created_at: t.created_at, updated_at: t.updated_at }, (&uid, agent), vault::agent_grants::COMMAND, t.part).await,
                         // An ID or a card keeps the grant it had.
                         None => {
-                            let (store, id, key, created) = (state.identity_store.clone(), t.id.clone(), grant_key(agent, t.part), t.created_at);
-                            let _ = tokio::task::spawn_blocking(move || store.vault_grant_add(&id, &key, agentmux_common::time::now_ms(), created)).await;
+                            let (store, id, key, created, updated) = (state.identity_store.clone(), t.id.clone(), grant_key(agent, t.part), t.created_at, t.updated_at);
+                            let _ = tokio::task::spawn_blocking(move || store.vault_grant_add_unchanged(&id, &key, agentmux_common::time::now_ms(), created, updated)).await;
                         }
                     }
                 }
@@ -241,6 +244,19 @@ async fn ask_all<'a>(state: &AppState, agent_block_id: &str, agent: &str, questi
 /// it to [`inject`] directly; nothing an agent sends can.
 pub(super) struct Preapproved {
     pub env: std::collections::HashMap<String, String>,
+}
+
+/// The grants an in-time "Always" saves, one per part still waiting: the agent's own when it has a uid, else the name key.
+fn command_grants(agent: &str, uid: Option<&str>, waiting_on: &[(&Delivery, &FillTarget)]) -> Vec<crate::backend::vault::uses::StandingGrant> {
+    waiting_on.iter().map(|(_, t)| {
+        let mut grant = super::vault_ask::grant(&t.id, &t.label, &grant_key(agent, t.part), t.created_at, t.updated_at);
+        if let Some(uid) = uid {
+            let scope = t.part.to_string();
+            grant.key = vault::agent_grants::key(uid, vault::agent_grants::COMMAND, &scope);
+            grant.agent = Some(crate::backend::vault::uses::StandingAgent { uid: uid.to_string(), name: agent.to_string(), what: vault::agent_grants::COMMAND, scope });
+        }
+        grant
+    }).collect()
 }
 
 /// The question for the person about running `command` (cmd, cwd) with the parts of `first`'s entry that
@@ -339,14 +355,44 @@ pub(super) async fn inject(
     let went_ahead = match ask_all(state, agent_block_id, &agent, questions).await {
         Ok(w) => w,
         Err((first, ended)) => {
-            record(first, ended.outcome());
+            if ended.is_noted(&agent, agentmux_common::time::now_ms()) {
+                record(first, ended.outcome());
+            }
             return Err(refused(ended));
         }
     };
 
-    let values = read_values(state, &targets, &record).await?;
+    let codes = code_pace_admit(&agent, &targets)?;
+    let values = match read_values(state, &targets, &record).await {
+        Ok(v) => v,
+        Err(e) => {
+            // A code that was never made is not a use of the budget.
+            for (entry, at) in &codes {
+                vault::code_pace::code_pace().refund(entry, *at);
+            }
+            return Err(e);
+        }
+    };
     record_uses(state, &targets, &standing_used, &record).await;
     Ok(Some(Injected { env: values.env, stdin: values.stdin, files: values.files, scrubber: Scrubber::new(&values.known), went_ahead }))
+}
+
+/// Counts each one-time code the command is given against its login's pace: `(entry, time)` of each counted, or the refusal
+/// (and what was counted before it is given back).
+fn code_pace_admit(agent: &str, targets: &[(Delivery, FillTarget)]) -> Result<Vec<(String, i64)>, Refusal> {
+    let now = agentmux_common::time::now_ms();
+    let mut counted: Vec<(String, i64)> = Vec::new();
+    for (_, t) in targets.iter().filter(|(_, t)| vault::is_code_part(t.kind, t.part)) {
+        if let Err(why) = vault::code_pace::code_pace().admit(&t.id, now) {
+            for (entry, at) in &counted {
+                vault::code_pace::code_pace().refund(entry, *at);
+            }
+            tracing::info!(agent, "a one-time code for a command refused: pace");
+            return Err(refuse(StatusCode::TOO_MANY_REQUESTS, why));
+        }
+        counted.push((t.id.clone(), now));
+    }
+    Ok(counted)
 }
 
 /// The entry each wanted secret names, resolved for `agent`.
@@ -397,6 +443,17 @@ async fn questions_for<'a>(
         // An ID or a card keeps its grant by the agent's name; any other entry's is the agent's own, by its uid.
         request.offer_always = uid.is_some() || !vault::agent_grants::allowed_kind(first.kind);
         request.agent_grant = uid.is_some();
+        // A one-time code has no standing grant: each use goes on the agent's reason, or asks, and silence is no when the
+        // person keeps the entry behind a card.
+        if waiting_on.iter().any(|(_, t)| vault::is_code_part(t.kind, t.part)) {
+            request.offer_always = false;
+            request.agent_grant = false;
+            let (store, id) = (state.identity_store.clone(), first.id.clone());
+            request.silence_is_no = tokio::task::spawn_blocking(move || vault::no_card::holds_back(&store, &id)).await.unwrap_or(true);
+        }
+        if request.offer_always {
+            request.standing = command_grants(agent, uid.as_deref(), &waiting_on);
+        }
         questions.push((first, waiting_on, request, format!("{agent} wants to run a command with your {what}")));
     }
     (questions, standing_used)

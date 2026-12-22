@@ -100,7 +100,6 @@ pub struct ControlClient {
     lines: Receiver<String>,
     seen: Vec<String>,
     wait_cursor: usize,
-    recorder: Arc<Mutex<Option<RecordTarget>>>,
     // Joined in `detach` once the client has exited, so the last bytes are recorded.
     reader: Option<std::thread::JoinHandle<()>>,
     // The pty master must outlive the -CC client, or its terminal goes away under it.
@@ -113,13 +112,6 @@ impl ControlClient {
     pub fn attach(server: &TmuxServer, session: &str) -> Self {
         Self::try_attach(server, session, ControlMode::Pipes)
             .unwrap_or_else(|error| panic!("cannot attach tmux -C to {session:?}: {error}"))
-    }
-
-    /// Attach over a pty (`tmux -CC`), panicking with the reason when the client cannot start.
-    #[track_caller]
-    pub fn attach_pty(server: &TmuxServer, session: &str) -> Self {
-        Self::try_attach(server, session, ControlMode::ClientTerminal)
-            .unwrap_or_else(|error| panic!("cannot attach tmux -CC to {session:?}: {error}"))
     }
 
     /// Attach in `mode`, or say why not.
@@ -143,22 +135,6 @@ impl ControlClient {
         path: &Path,
     ) -> Result<Self, ControlError> {
         Self::open(server, session, mode, Some(path.to_path_buf()))
-    }
-
-    /// Start recording from now on; `path` is truncated.
-    pub fn record_to(&mut self, path: &Path) -> Result<(), ControlError> {
-        let target = RecordTarget::create(path)?;
-        *self.recorder.lock().expect("recording lock") = Some(target);
-        Ok(())
-    }
-
-    /// Stop recording, returning the file that holds what was recorded.
-    pub fn stop_recording(&mut self) -> Option<PathBuf> {
-        let target = self.recorder.lock().expect("recording lock").take();
-        target.map(|mut target| {
-            let _ = target.file.flush();
-            target.path
-        })
     }
 
     /// How this client is attached.
@@ -299,7 +275,6 @@ impl ControlClient {
             lines,
             seen: Vec::new(),
             wait_cursor: 0,
-            recorder,
             reader: Some(reader),
             _master: master,
         };

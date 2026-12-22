@@ -12,6 +12,7 @@
 import { LinkifiedText } from "@/app/element/linkified-text";
 import { Button } from "@/app/element/ui/Button";
 import { Show, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import type { UserMessageNode } from "../../../agent-model/types";
 import { previewBox } from "./scroll-handoff";
 
@@ -47,7 +48,7 @@ export function SetupNote(props: SetupNoteProps): JSX.Element {
                 class="agent-origin__setup-toggle"
                 onClick={props.onTogglePin}
                 aria-expanded={props.pinned}
-                aria-label={`${label()}: ${props.pinned ? "click to close" : "click to read"}`}
+                aria-label={props.pinned ? t("setupNote.close", { label: label() }) : t("setupNote.open", { label: label() })}
             >
                 <i
                     class={`fa-solid fa-chevron-${props.pinned ? "down" : "right"} agent-origin__setup-chevron`}

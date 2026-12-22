@@ -3,8 +3,9 @@
 
 import { Button, CloseButton, TextInput } from "@/app/element/ui";
 import { createEffect, Show, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 
-export interface NamePromptProps {
+interface NamePromptProps {
     /** Prompt above the input, e.g. "Rename to:". */
     label: string;
     placeholder: string;
@@ -62,7 +63,7 @@ export const NamePrompt = (props: NamePromptProps): JSX.Element => (
             </Button>
             <CloseButton
                 size="sm"
-                label="Cancel"
+                label={t("myAgentsRow.cancel")}
                 tooltip={false}
                 class="agent-fork-btn agent-fork-btn--ghost"
                 onClick={() => props.onCancel()}

@@ -219,6 +219,24 @@ describe("an agent's Vault requests as cards in its pane", () => {
         expect(scss).toMatch(/ \.vault-request-card \{[^{}]* scrollbar-gutter: stable;[^{}]*\}/);
     });
 
+    it("draws a use as an Allow card, with its label", async () => {
+        uses = [use()];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        await screen.findByTestId("pane-request-dock");
+        expect(document.querySelector(".vault-request-card")?.getAttribute("data-prompt-class")).toBe("allow");
+        expect(document.querySelector(".prompt-frame__label")?.textContent).toBe("Allow?");
+    });
+
+    it("draws a request for a new entry as a Your turn card, because the person fills a form", async () => {
+        requests = [request()];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        await screen.findByTestId("pane-request-dock");
+        expect(document.querySelector(".vault-request-card")?.getAttribute("data-prompt-class")).toBe("your-turn");
+        expect(document.querySelector(".prompt-frame__label")?.textContent).toBe("Your turn");
+    });
+
     it("denies all from an agent waiting on more than one, uses and asks for entries alike, whatever the agent's case", async () => {
         uses = [use(), use({ id: "use-2", entry_label: "Stripe key" })];
         requests = [request({ agent: "builder" })];
@@ -310,7 +328,7 @@ describe("an agent's Vault requests as cards in its pane", () => {
         fireEvent.click(within(line).getByRole("button", { name: "Answer" }));
         // The status bar lists them: one list with a row for each, and a button that opens the Vault on it.
         fireEvent.click(status);
-        const list = screen.getByRole("dialog", { name: "Waiting on you" });
+        const list = screen.getByRole("dialog", { name: "Vault" });
         fireEvent.click(within(list).getAllByRole("button", { name: /^Answer/ })[0]);
         expect(openedAt.mock.calls, "both open the Vault on the parked request").toEqual([["use-1"], ["use-1"]]);
         fireEvent.click(within(line).getByRole("button", { name: "Deny" }));

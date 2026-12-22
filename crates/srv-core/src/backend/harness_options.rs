@@ -8,6 +8,10 @@
 //! is `model` is its model select and the one whose category is `thought_level` its effort select; each choice is a
 //! `{value, name}` pair, listed flat or under groups. Nothing here names a model: the list is whatever the harness said last.
 //!
+//! A harness that lists no model option may still list its models in the older `models` block of the same answer
+//! (`availableModels[]` with `modelId` and `name`, and `currentModelId`; Hermes Agent does so): that is read as the model
+//! select, and a switch to one of its models is `session/set_model` (`switch_request`), not `session/set_config_option`.
+//!
 //! The lists are kept per harness (`record`, in memory and in a file under the data directory) so the create-agent form, which
 //! has no session to ask, offers the models the harness reported the last time it ran. Each pane's own model and effort,
 //! with the levels it can take, are written to its block meta (`agent:harness-options`) for the agent pane to show.
@@ -18,6 +22,7 @@ use std::sync::Mutex;
 use serde_json::{json, Value};
 
 use crate::backend::model_catalog::CatalogModel;
+use crate::backend::model_label::{canonical_choice_value, canonical_model_id, dsh_pair_model};
 
 /// The block meta key holding the pane's reported model and effort (`pane_meta`).
 pub const META_KEY: &str = "agent:harness-options";
@@ -45,6 +50,40 @@ impl Select {
     pub fn offers(&self, value: &str) -> bool {
         self.choices.iter().any(|c| c.value == value)
     }
+
+    /// The listed choice value `value` asks for: the same one, or the one a retired model id maps to (including the
+    /// DeepSeek Harness's retired `deepseek-v4-flash` inside its opaque `["provider","model"]` value, or a saved bare
+    /// model id beside those pairs). `None` when the harness does not list it.
+    pub fn resolve_value(&self, value: &str) -> Option<String> {
+        if self.offers(value) {
+            return Some(value.to_string());
+        }
+        let wanted = canonical_choice_value(value);
+        if self.offers(&wanted) {
+            return Some(wanted);
+        }
+        if dsh_pair_model(&wanted).is_some() {
+            return None;
+        }
+        let wanted_id = canonical_model_id(&wanted);
+        self.choices
+            .iter()
+            .find(|c| dsh_pair_model(&c.value).is_some_and(|id| canonical_model_id(&id).eq_ignore_ascii_case(&wanted_id)))
+            .map(|c| c.value.clone())
+    }
+
+    /// What is sent to switch to the listed `value`. Hermes Agent lists a model of its plain `custom` provider as
+    /// `custom:<model>` and takes the same text back, but reads `custom:<a>:<b>` as the named provider `custom:<a>` with the
+    /// model `<b>`: an Ollama tag (`custom:gpt-oss:20b`) went to the endpoint as `20b` (404). Given the model alone it keeps
+    /// its current provider, so a tag is sent as its name. A named provider's `custom:<name>:<model>` is not that shape (the
+    /// choice's name is the model alone) and is sent as listed.
+    pub fn wire_value(&self, value: &str) -> String {
+        let bare = self.choices.iter().find(|c| c.value == value).map(|c| c.name.as_str());
+        match bare {
+            Some(name) if self.config_id == MODELS_BLOCK_ID && name.contains(':') && value.strip_prefix("custom:") == Some(name) => name.to_string(),
+            _ => value.to_string(),
+        }
+    }
 }
 
 /// The model and effort selects of one answer; either is absent when the harness lists none.
@@ -54,6 +93,21 @@ pub struct Options {
     pub effort: Option<Select>,
 }
 
+impl Options {
+    /// What is sent to move the select addressed by `config_id` to the listed `value` (see [`Select::wire_value`]).
+    pub fn wire_value(&self, config_id: &str, value: &str) -> String {
+        [&self.model, &self.effort]
+            .into_iter()
+            .flatten()
+            .find(|s| s.config_id == config_id)
+            .map_or_else(|| value.to_string(), |s| s.wire_value(value))
+    }
+}
+
+/// The `config_id` of a model select read from the older `models` block: not an option id, the marker that its switch is
+/// `session/set_model`.
+pub const MODELS_BLOCK_ID: &str = "session/set_model";
+
 /// The `configOptions` of a JSON-RPC message: a result's, or a `config_option_update`'s.
 pub fn config_options_of(json: &Value) -> Option<&Value> {
     json.pointer("/result/configOptions").or_else(|| {
@@ -61,6 +115,45 @@ pub fn config_options_of(json: &Value) -> Option<&Value> {
             .filter(|u| u.get("sessionUpdate").and_then(|k| k.as_str()) == Some("config_option_update"))
             .and_then(|u| u.get("configOptions"))
     })
+}
+
+/// The model and effort selects a JSON-RPC message carries: its `configOptions`, and for a model the older `models` block of
+/// a result when the options list no model select. `None` when it carries neither.
+pub fn options_in(json: &Value) -> Option<Options> {
+    let listed = config_options_of(json).map(options_of);
+    let from_block = json.get("result").and_then(models_block_select);
+    match (listed, from_block) {
+        (None, None) => None,
+        (Some(options), None) => Some(options),
+        (None, Some(model)) => Some(Options { model: Some(model), effort: None }),
+        (Some(options), Some(model)) => Some(Options { model: options.model.or(Some(model)), effort: options.effort }),
+    }
+}
+
+/// The model select of a result's `models` block (`currentModelId`, `availableModels[]` of `{modelId, name}`).
+fn models_block_select(result: &Value) -> Option<Select> {
+    let block = result.get("models")?;
+    let current = block.get("currentModelId").and_then(|v| v.as_str())?;
+    let choices: Vec<Choice> = block
+        .get("availableModels")?
+        .as_array()?
+        .iter()
+        .filter_map(|m| {
+            let value = m.get("modelId").and_then(|v| v.as_str())?.to_string();
+            let name = m.get("name").and_then(|n| n.as_str()).map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&value).to_string();
+            Some(Choice { value, name })
+        })
+        .collect();
+    (!choices.is_empty()).then(|| Select { config_id: MODELS_BLOCK_ID.to_string(), current: current.to_string(), choices })
+}
+
+/// The request that moves `session` to `value` for the setting addressed by `config_id`: `session/set_model` for a model
+/// read from the `models` block, `session/set_config_option` for an option.
+pub fn switch_request(id: u64, session: &str, config_id: &str, value: &str) -> Value {
+    if config_id == MODELS_BLOCK_ID {
+        return json!({ "jsonrpc": "2.0", "id": id, "method": "session/set_model", "params": { "sessionId": session, "modelId": value } });
+    }
+    json!({ "jsonrpc": "2.0", "id": id, "method": "session/set_config_option", "params": { "sessionId": session, "configId": config_id, "value": value } })
 }
 
 /// The model and effort selects in a `configOptions` array.
@@ -137,14 +230,18 @@ pub fn switches_to_apply(options: &Options, choice: Option<&Value>) -> Vec<(Stri
     let mut out = Vec::new();
     for (select, key) in [(&options.model, "model"), (&options.effort, "effort")] {
         let (Some(select), Some(value)) = (select, wanted(key)) else { continue };
-        if select.current != value && select.offers(value) {
-            out.push((select.config_id.clone(), value.to_string()));
+        let Some(resolved) = select.resolve_value(value) else { continue };
+        if select.current != resolved {
+            out.push((select.config_id.clone(), resolved));
         }
     }
     out
 }
 
-/// The models each harness last reported, by provider id.
+/// Between a provider id and the sign-in its list came from, in the registry's keys (`agy#vertex`).
+const SIGN_IN_SEP: char = '#';
+
+/// The models each harness last reported, by provider id and sign-in.
 #[derive(Debug, Default)]
 pub struct Registry {
     models: HashMap<String, Vec<CatalogModel>>,
@@ -172,8 +269,27 @@ impl Registry {
         true
     }
 
+    /// What `provider`'s harness lists: the models of every sign-in it was seen on (`record_for`), each once, the first list's
+    /// order first. An agy agent on Vertex lists models another agy sign-in does not, so one sign-in's list must not stand for
+    /// the others.
     pub fn models(&self, provider: &str) -> Vec<CatalogModel> {
-        self.models.get(provider).cloned().unwrap_or_default()
+        let prefix = format!("{provider}{SIGN_IN_SEP}");
+        let mut keys: Vec<&String> = self.models.keys().filter(|k| k.as_str() == provider || k.starts_with(&prefix)).collect();
+        keys.sort();
+        let mut out: Vec<CatalogModel> = Vec::new();
+        for key in keys {
+            for model in &self.models[key] {
+                match out.iter_mut().find(|seen| seen.id == model.id) {
+                    Some(seen) if seen.efforts.is_empty() => {
+                        seen.efforts = model.efforts.clone();
+                        seen.default_effort = seen.default_effort.take().or_else(|| model.default_effort.clone());
+                    }
+                    Some(_) => {}
+                    None => out.push(model.clone()),
+                }
+            }
+        }
+        out
     }
 
     fn to_json(&self) -> String {
@@ -211,7 +327,32 @@ pub fn record(provider: &str, models: Vec<CatalogModel>) {
     }
 }
 
-/// The models `provider`'s harness last reported; empty when none has yet.
+/// The sign-in an ACP harness runs on, as its list of models depends on it: only agy's differ (its own sign-in, a Gemini API key, or
+/// Google Cloud's Application Default Credentials for Vertex), and `""` is the default for every other.
+pub fn sign_in_of(provider: &str, env: &HashMap<String, String>) -> &'static str {
+    if provider != "agy" {
+        return "";
+    }
+    let adc = env.get("AGY_ADC_AUTH").is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"));
+    if adc {
+        "vertex"
+    } else if env.get("GEMINI_API_KEY").is_some_and(|v| !v.trim().is_empty()) {
+        "key"
+    } else {
+        ""
+    }
+}
+
+/// [`record`] for the models `provider`'s harness reported on `sign_in` (`sign_in_of`): each sign-in keeps its own list, so a
+/// session on one does not replace what another reported.
+pub fn record_for(provider: &str, sign_in: &str, models: Vec<CatalogModel>) {
+    if sign_in.is_empty() {
+        return record(provider, models);
+    }
+    record(&format!("{provider}{SIGN_IN_SEP}{sign_in}"), models);
+}
+
+/// The models `provider`'s harness last reported, on every sign-in; empty when none has yet.
 pub fn models_for(provider: &str) -> Vec<CatalogModel> {
     with_registry(|r| r.models(provider))
 }
@@ -287,6 +428,108 @@ mod tests {
         }
     }
 
+    fn hermes() -> Vec<Value> {
+        lines(include_str!("blockcontroller/acp_fixtures/hermes-0.19.0-custom-endpoint.jsonl"))
+    }
+
+    fn hermes_session_answer() -> Value {
+        hermes().into_iter().find(|l| l.pointer("/result/sessionId").is_some()).expect("the session answer")
+    }
+
+    #[test]
+    fn a_harness_that_lists_its_models_only_in_the_models_block_gets_a_model_select_from_it() {
+        let answer = hermes_session_answer();
+        assert!(config_options_of(&answer).is_none(), "Hermes sends no configOptions");
+        let options = options_in(&answer).expect("the models block is read");
+        let model = options.model.as_ref().unwrap();
+        assert_eq!((model.config_id.as_str(), model.current.as_str()), (MODELS_BLOCK_ID, "custom:mock-model"));
+        assert_eq!(model.choices, [Choice { value: "custom:mock-model".into(), name: "mock-model".into() }]);
+        assert!(options.effort.is_none(), "no effort is invented");
+        let listed = catalog_models(answer.get("result").unwrap(), &options);
+        assert_eq!(listed.iter().map(|m| (m.id.as_str(), m.display_name.as_str())).collect::<Vec<_>>(), [("custom:mock-model", "mock-model")]);
+    }
+
+    #[test]
+    fn a_listed_model_option_wins_over_the_models_block() {
+        let answer = &grok()[0];
+        assert!(answer.pointer("/result/models/availableModels").is_some(), "the recorded answer has both");
+        let model = options_in(answer).unwrap().model.unwrap();
+        assert_eq!(model.config_id, "model", "its option, switched with set_config_option");
+        let blank = json!({ "result": { "configOptions": [{ "id": "mode", "category": "mode", "currentValue": "x", "options": [{ "value": "x" }] }], "models": { "currentModelId": "m", "availableModels": [{ "modelId": "m" }] } } });
+        let from_block = options_in(&blank).unwrap().model.unwrap();
+        assert_eq!((from_block.config_id.as_str(), from_block.current.as_str()), (MODELS_BLOCK_ID, "m"), "options with no model select fall back to the block");
+        assert_eq!(from_block.choices[0].name, "m", "a missing name falls back to the id");
+    }
+
+    #[test]
+    fn an_answer_that_lists_no_model_anywhere_has_no_options() {
+        assert!(options_in(&json!({ "result": { "sessionId": "s" } })).is_none());
+        assert!(options_in(&json!({ "result": { "models": { "currentModelId": "m", "availableModels": [] } } })).is_none(), "no choices, no select");
+        assert!(options_in(&json!({ "result": { "models": { "availableModels": [{ "modelId": "m" }] } } })).is_none(), "no current model, no select");
+        assert!(options_in(&json!({ "method": "session/update", "params": { "update": { "sessionUpdate": "usage_update" } } })).is_none());
+    }
+
+    #[test]
+    fn a_model_from_the_models_block_is_switched_with_set_model_and_an_option_with_set_config_option() {
+        assert_eq!(
+            switch_request(7, "s1", MODELS_BLOCK_ID, "openrouter:a/b"),
+            json!({ "jsonrpc": "2.0", "id": 7, "method": "session/set_model", "params": { "sessionId": "s1", "modelId": "openrouter:a/b" } })
+        );
+        assert_eq!(
+            switch_request(8, "s1", "model", "grok-4.6"),
+            json!({ "jsonrpc": "2.0", "id": 8, "method": "session/set_config_option", "params": { "sessionId": "s1", "configId": "model", "value": "grok-4.6" } })
+        );
+        let options = options_in(&hermes_session_answer()).unwrap();
+        let running = json!({ "model": "custom:mock-model", "effort": "high" });
+        assert!(switches_to_apply(&options, Some(&running)).is_empty(), "already running it, and no effort to move");
+        let unlisted = json!({ "model": "custom:other" });
+        assert!(switches_to_apply(&options, Some(&unlisted)).is_empty(), "a model the harness does not list is left alone");
+    }
+
+    /// Pi resumes a session on the model it began with, and its menu lists the route's model beside its own: the pane's
+    /// switch to the route's model is a `session/set_config_option` on the `model` option (what Pi answered when checked).
+    #[test]
+    fn a_pi_session_begun_off_the_route_is_moved_to_the_routes_model() {
+        let answer = json!({ "result": { "sessionId": "s1", "configOptions": [{
+            "type": "select", "id": "model", "category": "model", "currentValue": "amazon-bedrock/us.example-model",
+            "options": [{ "value": "amazon-bedrock/us.example-model", "name": "amazon-bedrock/Example" }, { "value": "agentmux/a/model", "name": "agentmux/A (Route)" }]
+        }] } });
+        let options = options_in(&answer).unwrap();
+        let wanted = json!({ "model": crate::backend::model_gateway::launch::route_model_in_menu("pi", "a/model").unwrap() });
+        let switches = switches_to_apply(&options, Some(&wanted));
+        assert_eq!(switches, vec![("model".to_string(), "agentmux/a/model".to_string())]);
+        assert_eq!(
+            switch_request(3, "s1", &switches[0].0, &options.wire_value(&switches[0].0, &switches[0].1)),
+            json!({ "jsonrpc": "2.0", "id": 3, "method": "session/set_config_option", "params": { "sessionId": "s1", "configId": "model", "value": "agentmux/a/model" } })
+        );
+        let running = json!({ "model": "agentmux/a/model" });
+        let on_it = json!({ "result": { "configOptions": [{ "type": "select", "id": "model", "category": "model", "currentValue": "agentmux/a/model", "options": [{ "value": "agentmux/a/model", "name": "A" }] }] } });
+        assert!(switches_to_apply(&options_in(&on_it).unwrap(), Some(&running)).is_empty(), "a session already on it is not switched");
+    }
+
+    #[test]
+    fn an_ollama_tag_is_sent_to_hermes_as_its_name_so_the_colon_is_not_read_as_a_named_provider() {
+        let select = Select {
+            config_id: MODELS_BLOCK_ID.to_string(),
+            current: "custom:gemma4:12b".into(),
+            choices: vec![
+                Choice { value: "custom:gemma4:12b".into(), name: "gemma4:12b".into() },
+                Choice { value: "custom:plain".into(), name: "plain".into() },
+                Choice { value: "custom:local:qwen".into(), name: "qwen".into() },
+            ],
+        };
+        assert_eq!(select.wire_value("custom:gemma4:12b"), "gemma4:12b");
+        assert_eq!(select.wire_value("custom:plain"), "custom:plain", "no colon in the model: as listed");
+        assert_eq!(select.wire_value("custom:local:qwen"), "custom:local:qwen", "a named provider: as listed");
+        assert_eq!(select.wire_value("custom:unlisted:x"), "custom:unlisted:x");
+        let options = Options { model: Some(select.clone()), effort: None };
+        assert_eq!(options.wire_value(MODELS_BLOCK_ID, "custom:gemma4:12b"), "gemma4:12b");
+        assert_eq!(options.wire_value("model", "custom:gemma4:12b"), "custom:gemma4:12b", "another select is not touched");
+        // An option of a harness's own list is never rewritten.
+        let option = Select { config_id: "model".into(), ..select };
+        assert_eq!(option.wire_value("custom:gemma4:12b"), "custom:gemma4:12b");
+    }
+
     #[test]
     fn the_pane_carries_the_model_and_the_levels_it_can_take() {
         let answer = &grok()[0];
@@ -294,6 +537,45 @@ mod tests {
         assert_eq!(meta["model"], json!({ "config_id": "model", "current": "grok-4.7" }));
         assert_eq!(meta["effort"]["current"], "high");
         assert_eq!(meta["effort"]["levels"][0], json!({ "value": "xhigh", "label": "Extra High" }));
+    }
+
+    #[test]
+    fn a_saved_deepseek_v4_flash_choice_maps_to_the_listed_deepseek_flash_and_v4_pro_is_offered() {
+        let answer = json!({ "result": { "sessionId": "s", "configOptions": [{
+            "id": "model", "category": "model", "type": "select",
+            "currentValue": "[\"deepseek-official\",\"deepseek-flash\"]",
+            "options": [{ "group": "deepseek-official", "name": "DeepSeek", "options": [
+                { "value": "[\"deepseek-official\",\"deepseek-flash\"]", "name": "DeepSeek-V4.1-Flash" },
+                { "value": "[\"deepseek-official\",\"deepseek-v4-pro\"]", "name": "DeepSeek-V4-Pro" }
+            ]}]
+        }]}});
+        let options = options_in(&answer).unwrap();
+        let model = options.model.as_ref().unwrap();
+        let flash = "[\"deepseek-official\",\"deepseek-flash\"]";
+        let pro = "[\"deepseek-official\",\"deepseek-v4-pro\"]";
+        assert_eq!(model.resolve_value("[\"deepseek-official\",\"deepseek-v4-flash\"]").as_deref(), Some(flash));
+        assert_eq!(model.resolve_value("deepseek-v4-flash").as_deref(), Some(flash), "a saved bare retired id");
+        assert_eq!(model.resolve_value("deepseek-flash").as_deref(), Some(flash), "a saved bare current id");
+        assert_eq!(model.resolve_value(pro).as_deref(), Some(pro), "deepseek-v4-pro is listed and pickable");
+        let old_pair = json!({ "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]" });
+        assert!(switches_to_apply(&options, Some(&old_pair)).is_empty(), "the retired pair is the model already running");
+        let old_bare = json!({ "model": "deepseek-v4-flash" });
+        assert!(switches_to_apply(&options, Some(&old_bare)).is_empty(), "the retired bare id is the model already running");
+        let pick_pro = json!({ "model": pro });
+        assert_eq!(switches_to_apply(&options, Some(&pick_pro)), vec![("model".to_string(), pro.to_string())]);
+        assert!(switches_to_apply(&options, Some(&json!({ "model": "deepseek-chat" }))).is_empty(), "an unlisted model is left alone");
+        // A harness that lists the raw retired id as its own choice still matches it exactly.
+        let raw = json!({ "result": { "configOptions": [{
+            "id": "model", "category": "model", "type": "select", "currentValue": "deepseek-v4-pro",
+            "options": [{ "value": "deepseek-v4-flash", "name": "deepseek-v4-flash" }, { "value": "deepseek-v4-pro", "name": "deepseek-v4-pro" }]
+        }]}});
+        let raw_options = options_in(&raw).unwrap();
+        assert_eq!(raw_options.model.as_ref().unwrap().resolve_value("deepseek-v4-flash").as_deref(), Some("deepseek-v4-flash"));
+        assert_eq!(
+            switches_to_apply(&raw_options, Some(&json!({ "model": "deepseek-v4-flash" }))),
+            vec![("model".to_string(), "deepseek-v4-flash".to_string())],
+            "a listed raw id is switched to as listed"
+        );
     }
 
     #[test]
@@ -320,6 +602,29 @@ mod tests {
         assert_eq!(registry.models("grok").iter().find(|m| m.id == "grok-4.5").unwrap().efforts, ["high", "medium", "low"]);
         assert!(!registry.record("grok", Vec::new()), "an empty list never replaces one");
         assert!(registry.models("pi").is_empty());
+    }
+
+    #[test]
+    fn each_sign_in_keeps_its_own_list_and_the_provider_offers_all_of_them() {
+        let model = |id: &str| CatalogModel { id: id.into(), display_name: id.into(), ..Default::default() };
+        let mut registry = Registry::default();
+        registry.record("agy", vec![model("gemini-4-hydrogen")]);
+        registry.record("agy#vertex", vec![model("gemini-4-carbon"), model("gemini-4-neon"), model("gemini-4-hydrogen")]);
+        // A later session on the first sign-in does not take the Vertex agent's models away.
+        registry.record("agy", vec![model("gemini-4-hydrogen"), model("gemini-3.5-flash")]);
+        let ids: Vec<String> = registry.models("agy").into_iter().map(|m| m.id).collect();
+        assert_eq!(ids, ["gemini-4-hydrogen", "gemini-3.5-flash", "gemini-4-carbon", "gemini-4-neon"]);
+        assert!(registry.models("ag").is_empty(), "a provider whose id is the start of another's is not it");
+    }
+
+    #[test]
+    fn only_agys_sign_in_changes_its_list() {
+        let env = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<HashMap<_, _>>();
+        assert_eq!(sign_in_of("agy", &env(&[("AGY_ADC_AUTH", "true")])), "vertex");
+        assert_eq!(sign_in_of("agy", &env(&[("GEMINI_API_KEY", "x")])), "key");
+        assert_eq!(sign_in_of("agy", &env(&[("GEMINI_API_KEY", " ")])), "");
+        assert_eq!(sign_in_of("agy", &env(&[])), "");
+        assert_eq!(sign_in_of("grok", &env(&[("AGY_ADC_AUTH", "true")])), "");
     }
 
     #[test]

@@ -83,6 +83,13 @@ describe("StatusBarTip", () => {
         vi.mocked(autoUpdate).mockClear();
     });
 
+    it("is drawn in the shared tooltip panel, so it wraps at the same width as every tooltip", async () => {
+        const anchor = mountTip();
+        fireEvent.mouseOver(anchor);
+        await tick();
+        expect(document.querySelector(".status-bar-tip-balloon")?.classList.contains("tip-panel")).toBe(true);
+    });
+
     it("starts autoUpdate once the balloon's frame runs", async () => {
         const anchor = mountTip();
         fireEvent.mouseOver(anchor);
@@ -159,5 +166,74 @@ describe("StatusBarTip", () => {
         await tick();
 
         expect(() => reference.getBoundingClientRect()).not.toThrow();
+    });
+
+    describe("a tip that is left showing", () => {
+        const balloon = () => document.querySelector(".status-bar-tip-balloon");
+        const shown = async (): Promise<HTMLElement> => {
+            const anchor = mountTip();
+            fireEvent.mouseOver(anchor);
+            await tick();
+            flushFrames();
+            expect(balloon()?.textContent).toBe("Disk usage");
+            return anchor;
+        };
+        beforeEach(() => {
+            vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        });
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        // The cause of the tooltip that stayed on screen: the item under the pointer was redrawn, the removed element
+        // gets no mouseout, and the balloon stayed, measured against an element that was no longer on the page.
+        it("goes when its item is taken off the page", async () => {
+            const anchor = await shown();
+            anchor.remove();
+            vi.advanceTimersByTime(300);
+            await tick();
+            expect(balloon()).toBeNull();
+        });
+
+        it("says what its item says now", async () => {
+            const anchor = await shown();
+            anchor.setAttribute("data-tip", "Disk usage: 91%");
+            vi.advanceTimersByTime(300);
+            await tick();
+            expect(balloon()?.textContent).toBe("Disk usage: 91%");
+        });
+
+        it("goes when its item has no tip left", async () => {
+            const anchor = await shown();
+            anchor.removeAttribute("data-tip");
+            vi.advanceTimersByTime(300);
+            await tick();
+            expect(balloon()).toBeNull();
+        });
+
+        it.each([
+            ["the window loses focus", () => window.dispatchEvent(new Event("blur"))],
+            ["the pointer leaves the window", () => document.documentElement.dispatchEvent(new Event("mouseleave"))],
+            ["Escape is pressed", () => fireEvent.keyDown(document.body, { key: "Escape" })],
+        ])("goes when %s", async (_what, act) => {
+            await shown();
+            act();
+            await tick();
+            expect(balloon()).toBeNull();
+        });
+
+        it("stays for other keys", async () => {
+            await shown();
+            fireEvent.keyDown(document.body, { key: "a" });
+            await tick();
+            expect(balloon()).not.toBeNull();
+        });
+
+        it("stops checking its item once it is gone", async () => {
+            const anchor = await shown();
+            fireEvent.mouseOut(anchor, { relatedTarget: document.body });
+            await tick();
+            expect(vi.getTimerCount()).toBe(0);
+        });
     });
 });

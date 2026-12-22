@@ -26,6 +26,7 @@ pub mod follower;
 pub mod from_template;
 pub mod incidents;
 pub mod paused;
+pub mod peer_presence;
 pub mod policy;
 pub mod poll;
 pub mod remote;
@@ -513,6 +514,24 @@ impl RunLedger {
 
     /// The followed turn ended (or never showed up).
     pub fn turn_finished(&self, run_id: &str, infra_status: &str, cost: Option<RunCost>, summary: &str) {
+        self.close_run(run_id, infra_status, cost, summary, None);
+    }
+
+    /// A run with no separate report (a Drone run): closes the row, decides retries as before, then records its
+    /// outcome. The outcome is written after `maybe_retry` so a transient infrastructure failure can still be
+    /// retried before the run is marked `failed`.
+    pub fn turn_finished_with_outcome(
+        &self,
+        run_id: &str,
+        infra_status: &str,
+        cost: Option<RunCost>,
+        summary: &str,
+        outcome: &str,
+    ) {
+        self.close_run(run_id, infra_status, cost, summary, Some(outcome));
+    }
+
+    fn close_run(&self, run_id: &str, infra_status: &str, cost: Option<RunCost>, summary: &str, outcome: Option<&str>) {
         // Only the call that closes the row retries and reaps: a run stopped on
         // purpose (overlap, timeout) is already closed, and its turn ending later
         // must not file a retry of a run nobody wants again.
@@ -520,6 +539,11 @@ impl RunLedger {
             Ok(true) => {
                 self.maybe_retry(run_id);
                 self.reap_worker(run_id);
+                if let Some(outcome) = outcome {
+                    if let Err(e) = self.store.job_run_report(run_id, outcome, summary, &Value::Null) {
+                        tracing::warn!(run_id, error = %e, "jobs: couldn't record a run's outcome");
+                    }
+                }
             }
             Ok(false) => {}
             Err(e) => tracing::warn!(run_id, error = %e, "jobs: couldn't close a run"),
@@ -597,8 +621,47 @@ impl RunLedger {
         self.run_changed(run_id);
     }
 
+    /// A one-step Message drone delivered to a pane: follow the receiver's turn to finish the job's ledger row, as the
+    /// old message action did, recording the receiver so it can report the run and counting the turn's cost on it.
+    pub fn follow_message_delivery(&self, run_id: &str, target_uid: &str, block_id: &str, now: i64) {
+        self.mark_running(run_id, target_uid, block_id, now);
+        self.run_changed(run_id);
+    }
+
+    /// Note the worker a Drone run's Spawn step opened, so closing the run reaps it unless it is kept.
+    pub fn note_worker(&self, run_id: &str, block_id: &str, def_id: &str, keep: bool) {
+        if block_id.is_empty() {
+            return;
+        }
+        if let Err(e) = self.store.job_run_add_links(
+            run_id,
+            &json!({ "worker": { "block_id": block_id, "def_id": def_id, "keep": keep } }),
+        ) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't note a Drone run's worker");
+        }
+    }
+
+    /// A job's `drone` action with `run_on` started a run on another machine: the job's row runs from `now` (so its timeout
+    /// applies) and links to the remote run. The row is closed by whoever follows that run.
+    pub fn run_on_attached(&self, run_id: &str, host: &str, remote_run: &str, now: i64) {
+        if let Err(e) = self.store.job_run_mark_running(run_id, "", "", "", "", now) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't mark a run_on run running");
+            return;
+        }
+        if let Err(e) = self.store.job_run_add_links(run_id, &json!({ "run_on": { "host": host, "run_id": remote_run } })) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't link a run_on run");
+        }
+        self.run_changed(run_id);
+    }
+
+    /// Whether the job's row `run_id` is still open (not ended). A row that can't be read counts as open.
+    pub fn run_is_open(&self, run_id: &str) -> bool {
+        !matches!(self.store.job_run_get(run_id), Ok(Some(r)) if r.ended_at_ms.is_some())
+    }
+
     /// A Drone run ended: `ok` and the summed cost of its Agent blocks, or
-    /// `error` with its message.
+    /// `error` with its message. Its ledger row concludes `ok` or `failed`
+    /// because no separate report sets a Drone run's outcome.
     pub fn drone_finished(
         &self,
         run_id: &str,
@@ -607,7 +670,8 @@ impl RunLedger {
         error: &str,
     ) {
         let infra_status = if ok { infra::OK } else { infra::ERROR };
-        self.turn_finished(run_id, infra_status, Some(drone_cost(block_states)), error);
+        let outcome = if ok { "ok" } else { "failed" };
+        self.turn_finished_with_outcome(run_id, infra_status, Some(drone_cost(block_states)), error, outcome);
     }
 
     /// A Drone run was cancelled: its row closes `interrupted` with the reason,

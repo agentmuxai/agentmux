@@ -215,6 +215,9 @@ const ALLOWED_NAMES: &[&str] = &[
     "GOOGLE_CLOUD_LOCATION",
     "CLOUD_ML_REGION",
     "GOOGLE_GENAI_USE_VERTEXAI",
+    // Antigravity CLI on Google Cloud's Application Default Credentials: on or off, and the project that is billed.
+    "AGY_ADC_AUTH",
+    "GOOGLE_CLOUD_QUOTA_PROJECT",
 ];
 
 /// The provider key variables an agent may set, each only to a Vault reference (`vault:<entry id>`),
@@ -222,12 +225,16 @@ const ALLOWED_NAMES: &[&str] = &[
 /// (`spawn_env/vault_refs.rs`). Spelled out, no pattern, and none of them names a server: the
 /// harness keeps its own endpoint, because an agent that could point a harness at a server of its
 /// own while a key is injected could collect the key there. A new harness's key name is added here.
-pub const VAULT_KEY_NAMES: &[&str] = &["GOOGLE_CLOUD_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "XAI_API_KEY"];
+///
+/// `AGY_VERTEX_CREDENTIALS_ENTRY` is not a key the harness reads: it names a Google service account key in the Vault
+/// that AgentMux itself signs with, to give the Antigravity CLI short-lived Vertex tokens (`agy_vertex`). The key
+/// never reaches the agent, and the reference is not put in as a value (the name does not look like a credential).
+pub const VAULT_KEY_NAMES: &[&str] = &["GOOGLE_CLOUD_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "XAI_API_KEY", "AGY_VERTEX_CREDENTIALS_ENTRY"];
 
 /// The [`VAULT_KEY_NAMES`] a Google harness reads in place of the sign-in of the account linked to the agent:
 /// a reference to one is refused on an agent that has such an account (`server/app_api/agent_env.rs`), so
 /// no agent can swap the account another agent works under.
-pub const GOOGLE_KEY_NAMES: &[&str] = &["GOOGLE_CLOUD_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY"];
+pub const GOOGLE_KEY_NAMES: &[&str] = &["GOOGLE_CLOUD_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "AGY_VERTEX_CREDENTIALS_ENTRY"];
 
 /// Whether `name` is one of [`GOOGLE_KEY_NAMES`] (any case).
 pub fn is_google_key_name(name: &str) -> bool {
@@ -401,10 +408,10 @@ pub fn value_problem(name: &str, value: &str) -> Option<String> {
     if is_vault_key_name(name) {
         return vault_key_value_problem(name, value);
     }
-    if matches!(name.to_ascii_uppercase().as_str(), "GOOGLE_CLOUD_PROJECT" | "GOOGLE_CLOUD_LOCATION" | "CLOUD_ML_REGION") {
+    if matches!(name.to_ascii_uppercase().as_str(), "GOOGLE_CLOUD_PROJECT" | "GOOGLE_CLOUD_LOCATION" | "CLOUD_ML_REGION" | "GOOGLE_CLOUD_QUOTA_PROJECT") {
         return provider_setting_problem(name, value);
     }
-    if name.eq_ignore_ascii_case("GOOGLE_GENAI_USE_VERTEXAI") {
+    if name.eq_ignore_ascii_case("GOOGLE_GENAI_USE_VERTEXAI") || name.eq_ignore_ascii_case("AGY_ADC_AUTH") {
         return (!matches!(value, "true" | "false")).then(|| format!("{name}: true or false"));
     }
     if looks_like_secret(value) {

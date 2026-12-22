@@ -13,7 +13,9 @@
  */
 
 import { hostHas } from "@/util/host-caps";
+import { openDestination } from "@/app/deeplinks/open";
 import { openViewInNewTab } from "@/app/tab/tab-presets";
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -22,18 +24,18 @@ import { openWindowInheriting } from "@/app/store/window-appearance";
 import { fireAndForget } from "@/util/util";
 import { keyOfPinId } from "./action-widgets-config";
 
-export interface WidgetOpenAction {
+interface WidgetOpenAction {
     label: string;
     icon: string;
     run: () => void;
 }
 
 /**
- * Returns the three "Open in ..." actions for the given leaf widget (only
- * "Open in New Tab" on a host without multiWindow), or an
- * empty array if `shortName` doesn't resolve to a widget with a view (e.g. a
- * parent/group widget — callers already special-case those before reaching
- * here, see action-widgets.tsx's `isParent` checks).
+ * Returns the "Open in ..." actions for the given leaf widget (only
+ * "Open in New Tab" on a host without multiWindow), with the Factory widget's
+ * "New factory" entry first, or an empty array if `shortName` doesn't resolve
+ * to a widget with a view (e.g. a parent/group widget — callers already
+ * special-case those before reaching here, see action-widgets.tsx's `isParent` checks).
  */
 export function buildWidgetOpenActions(
     shortName: string,
@@ -44,20 +46,33 @@ export function buildWidgetOpenActions(
     const view = (blockMeta?.["view"] as string) ?? null;
     if (!view) return [];
     const inNewTab: WidgetOpenAction = {
-        label: "Open in New Tab",
+        label: t("widgetMenu.openNewTab"),
         icon: MENU_ICON.open,
         run: () => fireAndForget(async () => openViewInNewTab(view, blockMeta)),
     };
+    // Setting up a factory starts in the Factory pane, at its template picker: the factory/new
+    // place carries the one-shot `factory:new` meta there, cleared on arrival.
+    const head: WidgetOpenAction[] =
+        view === "factory"
+            ? [
+                  {
+                      label: t("factory.newFactory"),
+                      icon: MENU_ICON.add,
+                      run: () => fireAndForget(async () => openDestination({ view: "factory", place: "new" }, { source: { kind: "person", via: "click" } })),
+                  },
+              ]
+            : [];
     // A new window and a floating pane are both native windows.
-    if (!hostHas("multiWindow")) return [inNewTab];
+    if (!hostHas("multiWindow")) return [...head, inNewTab];
     return [
+        ...head,
         {
-            label: "Open in New Window",
+            label: t("widgetMenu.openNewWindow"),
             icon: MENU_ICON.open,
             run: () => fireAndForget(() => openWindowInheriting(() => getApi().openNewWindowWithView(view, blockMeta))),
         },
         {
-            label: "Open in Floating Pane",
+            label: t("widgetMenu.openFloating"),
             icon: MENU_ICON.floatingPane,
             run: () =>
                 fireAndForget(async () =>

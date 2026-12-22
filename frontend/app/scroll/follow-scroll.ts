@@ -14,6 +14,8 @@
  * scrollTop per path (I3).
  */
 
+import { findBlockId } from "@/util/focusutil";
+import { onKeyDownOutsidePanes, onPaneKeyDown } from "@/util/pane-keydown";
 import { createFillPass, type FillPass } from "./fill-pass";
 import {
     FOLLOWING,
@@ -88,6 +90,8 @@ export interface FollowScroll extends ScrollInput {
     scrolled(geo: ScrollGeometry, user: boolean): void;
     jumpToBottom(reason: string): void;
     jumpToNode(nodeId: string): void;
+    /** Leave FOLLOWING for a named reason that is no gesture on this scroller (a search reveal moving its box). */
+    detach(reason: string): void;
     reset(): void;
     dispose(): void;
 }
@@ -276,6 +280,9 @@ export function createFollowScroll(
         jumpToNode(nodeId) {
             dispatch(c, { type: "JumpToNode", nodeId }, true);
         },
+        detach(reason) {
+            dispatch(c, { type: "Detach", reason }, true);
+        },
         reset() {
             c.fill.restart();
             dispatch(c, { type: "Reset" }, true);
@@ -318,6 +325,16 @@ function listenForGestures(scroller: HTMLElement, on: GestureHandlers): () => vo
     const onVisibility = (): void => {
         if (document.visibilityState === "hidden") on.onPointerUp();
     };
+    // A key in another pane is that pane's; the shared listener (pane-keydown.ts) sends this one only its
+    // own pane's keys and the ones aimed at no pane. The latter still reach onKey: with nothing focused
+    // Chromium scrolls the pane under the last press, and `pointerInside` picks it (the key tests).
+    const paneId = findBlockId(scroller);
+    const onPaneKey = (e: KeyboardEvent, ctx: { targetPane: string | null }): void => {
+        if (ctx.targetPane != null) on.onKey(e);
+    };
+    const onOutsideKey = (e: KeyboardEvent): void => on.onKey(e);
+    const removePaneKey = paneId ? onPaneKeyDown(paneId, onPaneKey) : undefined;
+    const removeOutsideKey = onKeyDownOutsidePanes(onOutsideKey);
     scroller.addEventListener("wheel", on.onWheel, passive);
     scroller.addEventListener("touchstart", on.onTouch, passive);
     scroller.addEventListener("touchmove", on.onTouch, passive);
@@ -328,7 +345,6 @@ function listenForGestures(scroller: HTMLElement, on: GestureHandlers): () => vo
     document.addEventListener("pointermove", onPointerMove, passive);
     document.addEventListener("visibilitychange", onVisibility, passive);
     document.addEventListener("pointerdown", on.onDocPointerDown, passive);
-    document.addEventListener("keydown", on.onKey, passive);
     document.addEventListener("selectionchange", on.onSelectionChange);
     return () => {
         scroller.removeEventListener("wheel", on.onWheel, passive);
@@ -341,7 +357,8 @@ function listenForGestures(scroller: HTMLElement, on: GestureHandlers): () => vo
         document.removeEventListener("pointermove", onPointerMove, passive);
         document.removeEventListener("visibilitychange", onVisibility, passive);
         document.removeEventListener("pointerdown", on.onDocPointerDown, passive);
-        document.removeEventListener("keydown", on.onKey, passive);
+        removePaneKey?.();
+        removeOutsideKey();
         document.removeEventListener("selectionchange", on.onSelectionChange);
     };
 }

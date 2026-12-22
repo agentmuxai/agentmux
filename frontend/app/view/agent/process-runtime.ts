@@ -30,7 +30,7 @@ import type { LaunchArgsProvider } from "./launch-args";
 import type { AgentRuntimeConfig } from "../../agent-model/types";
 
 /** The runtime flags of an argv; `undefined` where the argv has none (the CLI default). */
-export interface RuntimeFlags {
+interface RuntimeFlags {
     model?: string;
     effort?: string;
     permissionMode?: string;

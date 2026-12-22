@@ -280,6 +280,7 @@ fn definition() -> PortableDefinition {
         conversation_visibility: "private".into(),
         route: Some(RouteChoice { route: "anthropic".into(), model: "sonnet".into() }),
         seat: None,
+        cli_source: None,
         source_os: "windows".into(),
     }
 }
@@ -341,4 +342,38 @@ fn the_super_seat_is_never_carried_and_a_malformed_value_is_refused() {
     }
     assert!(PortableDefinition::parse(b"[]").is_err());
     assert!(PortableDefinition::parse(b"nope").is_err());
+}
+
+#[test]
+fn cli_source_is_carried_as_one_plain_word_and_a_malformed_one_is_refused() {
+    let mut with = definition();
+    with.cli_source = Some("system".into());
+    let parsed = PortableDefinition::parse(&with.to_json().unwrap()).unwrap();
+    assert_eq!(parsed.definition.cli_source.as_deref(), Some("system"));
+    assert!(parsed.dropped.is_empty(), "{:?}", parsed.dropped);
+    // An old file without it, and a new one for an agent on AgentMux's own copy, read the same.
+    assert_eq!(PortableDefinition::parse(&definition().to_json().unwrap()).unwrap().definition.cli_source, None);
+    for bad in ["", "/usr/bin/claude", "System", "a b"] {
+        let mut v: serde_json::Value = serde_json::from_slice(&definition().to_json().unwrap()).unwrap();
+        v["cli_source"] = json!(bad);
+        assert!(PortableDefinition::parse(&serde_json::to_vec(&v).unwrap()).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn the_computers_own_copy_is_kept_only_on_omarchy_and_anywhere_else_the_agent_runs_agentmuxs_copy_and_is_told_once() {
+    use super::definition::arriving_cli_source;
+    use crate::backend::storage::agent_cli_source::AgentCliSource::{Managed, System};
+    assert_eq!(arriving_cli_source(Some("system"), "claude", true), (System, None));
+    for omarchy in [true, false] {
+        assert_eq!(arriving_cli_source(None, "claude", omarchy), (Managed, None));
+        assert_eq!(arriving_cli_source(Some("managed"), "claude", omarchy), (Managed, None));
+    }
+    let (source, note) = arriving_cli_source(Some("system"), "claude", false);
+    assert_eq!(source, Managed);
+    let note = note.expect("it says so");
+    assert!(note.contains("not Omarchy") && note.contains("AgentMux's own copy of claude"), "{note}");
+    let (source, note) = arriving_cli_source(Some("bundled"), "codex", true);
+    assert_eq!(source, Managed);
+    assert!(note.unwrap().contains("not one this version"));
 }

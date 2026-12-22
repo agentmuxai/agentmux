@@ -29,6 +29,10 @@ pub struct Signals {
     pub cheaper_route: bool,
     /// The most one agent's passes may spend a day, in millionths of a dollar; `None` is no cap.
     pub daily_cap_micro_usd: Option<u64>,
+    /// The most all agents' passes may spend in a day on the private route, in millionths of a dollar; `None` is no cap.
+    pub fleet_cap_micro_usd: Option<u64>,
+    /// What all agents' passes spent in the last day, in millionths of a dollar.
+    pub fleet_spent_micro_usd: u64,
 }
 
 /// One queued dream and the facts about its memory.
@@ -58,6 +62,10 @@ pub mod hold {
     pub const UNCHANGED: &str = "nothing new since the last pass";
     pub const MID_TURN: &str = "the agent is in a turn";
     pub const DAILY_CAP: &str = "this agent's daily spend cap is reached";
+    /// All agents' passes reached the day's budget on the private route; the rest wait and go first the next day.
+    pub const NIGHTLY: &str = "nightly budget";
+    /// A pass spent its whole budget on the proposer's call, so the check was not made and nothing was applied.
+    pub const PASS_BUDGET: &str = "this pass reached its budget before the check";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +91,9 @@ pub fn verdict(c: &Candidate, s: &Signals) -> Verdict {
     }
     if s.daily_cap_micro_usd.is_some_and(|cap| c.spent_today_micro_usd >= cap) {
         return Verdict::Hold(hold::DAILY_CAP);
+    }
+    if s.fleet_cap_micro_usd.is_some_and(|cap| s.fleet_spent_micro_usd >= cap) {
+        return Verdict::Hold(hold::NIGHTLY);
     }
     if c.dream.trigger_kind == trigger::PERSON {
         return Verdict::Run;
@@ -120,6 +131,25 @@ pub fn pick(candidates: &[Candidate], s: &Signals) -> Option<usize> {
             )
         })
         .map(|(i, _)| i)
+}
+
+/// How long after the person last typed to an agent they still count as using the machine.
+pub const PERSON_ACTIVE_WINDOW_MS: i64 = 5 * 60_000;
+/// The processor use, in percent of all cores, from which the machine counts as busy.
+pub const HOST_BUSY_CPU_PERCENT: f32 = 80.0;
+/// The share of memory that must be free: below one in ten the machine counts as busy.
+pub const HOST_MIN_FREE_MEMORY_DIVISOR: u64 = 10;
+
+/// Whether the person is using the machine: they typed to an agent in the last `PERSON_ACTIVE_WINDOW_MS`. A time in the
+/// future (a clock that moved back) counts as active; no input yet since srv started does not.
+pub fn person_active(last_typed_ms: Option<i64>, now_ms: i64) -> bool {
+    last_typed_ms.is_some_and(|at| now_ms.saturating_sub(at) < PERSON_ACTIVE_WINDOW_MS)
+}
+
+/// Whether the machine is too busy for a background pass: processor use at or over `HOST_BUSY_CPU_PERCENT`, or less than a
+/// tenth of its memory free. A machine that reports no memory (`total_bytes` of 0) is judged by its processor alone.
+pub fn host_under_load(cpu_percent: f32, available_bytes: u64, total_bytes: u64) -> bool {
+    cpu_percent >= HOST_BUSY_CPU_PERCENT || (total_bytes > 0 && available_bytes < total_bytes / HOST_MIN_FREE_MEMORY_DIVISOR)
 }
 
 /// Whether the nightly sweep (T4) is due for a memory: its last sweep was on an earlier local day. Days are counted

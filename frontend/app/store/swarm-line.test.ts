@@ -399,6 +399,27 @@ describe("readPaneSummary", () => {
         expect(readPaneSummary(meta(said(60_000, "task")), now)).toBe(title);
     });
 
+    // 2026-12-20: a jekt-driven agent kept the title "Cut release 0.60.72" for eight days, because only
+    // a human message re-judges a title, while its own status line (hours old) named the real work.
+    it("a title last judged over a day ago is dropped, and the agent's own older line shows instead", () => {
+        const old = { "term:ambient_summary_at": now - 8 * 24 * 3_600_000 };
+        expect(readPaneSummary(meta({ ...old, ...said(8 * 3_600_000) }), now)).toBe(status);
+    });
+
+    it("a stale title with no status line from the agent shows nothing rather than the old goal", () => {
+        expect(readPaneSummary(meta({ "term:ambient_summary_at": now - 8 * 24 * 3_600_000 }), now)).toBeNull();
+    });
+
+    it("an agent line older than a day does not stand in for a missing title", () => {
+        const old = { "term:ambient_summary_at": now - 8 * 24 * 3_600_000 };
+        expect(readPaneSummary(meta({ ...old, ...said(25 * 3_600_000) }), now)).toBeNull();
+    });
+
+    it("a title just under a day old is still shown, and a compaction's zero stamp does not hide it", () => {
+        expect(readPaneSummary(meta({ "term:ambient_summary_at": now - 23 * 3_600_000 }), now)).toBe(title);
+        expect(readPaneSummary(meta({ "term:ambient_summary_at": 0 }), now)).toBe(title);
+    });
+
     it("with no title at all, a fresh status line is the line", () => {
         expect(readPaneSummary(said(60_000), now)).toBe(status);
         expect(readPaneSummary({}, now)).toBeNull();

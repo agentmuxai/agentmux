@@ -11,6 +11,8 @@
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 const all = vi.hoisted(() => ({ paused: false, by: null as string | null, resume: vi.fn(async () => {}) }));
 vi.mock("@/app/store/browser-pause-all", () => ({
@@ -53,6 +55,39 @@ function fakeModel(over: Partial<Record<string, unknown>> = {}) {
     } as unknown as BrowserViewModel;
     return { model, setBypass, setBypassMeta, setEnded, setActions, setPausedMeta, setPaused };
 }
+
+describe("the strip's icon and message are one unit", () => {
+    const scss = readFileSync(resolve(process.cwd(), "frontend/app/view/browser/browser-view.scss"), "utf8");
+
+    it("every strip holds its icon and its message in one `who` group, with the buttons outside it", () => {
+        const { model } = fakeModel();
+        const strips = [
+            render(() => <DrivenByStrip model={model} agent="Naki" />).container,
+            render(() => <ActionLogStrip model={model} />).container,
+        ];
+        for (const strip of strips) {
+            const who = strip.querySelector(".browser-driven-by-who")!;
+            expect(who, strip.innerHTML).not.toBeNull();
+            expect(who.querySelector(":scope > i")).not.toBeNull();
+            expect(who.querySelector(":scope > .browser-driven-by-message")).not.toBeNull();
+            // The icon is never a direct child of the strip, where it could wrap alone; the buttons are not in the unit.
+            expect(strip.querySelector(".browser-driven-by > i")).toBeNull();
+            expect(who.querySelector(".browser-driven-by-actions")).toBeNull();
+            expect(strip.querySelector(".browser-driven-by > .browser-driven-by-actions")).not.toBeNull();
+        }
+    });
+
+    it("the unit wraps as one flex item with the text beside its icon, and the buttons are right-aligned on their own line", () => {
+        const who = scss.match(/\.browser-driven-by-who \{([^}]*)\}/)![1];
+        expect(who).toMatch(/flex:\s*1 1 18em/);
+        expect(who).toMatch(/display:\s*flex/);
+        // The message inside it takes the rest of the unit; it no longer carries its own 18em basis.
+        expect(scss.match(/\.browser-driven-by-message \{([^}]*)\}/)![1]).toMatch(/flex:\s*1 1 auto/);
+        const actions = scss.match(/^ {4}\.browser-driven-by-actions \{([^}]*)\}/m)![1];
+        expect(actions).toMatch(/justify-content:\s*flex-end/);
+        expect(actions).toMatch(/margin-left:\s*auto/);
+    });
+});
 
 describe("DrivenByStrip", () => {
     it("says when the agent driving the pane took control of it rather than opened it", () => {

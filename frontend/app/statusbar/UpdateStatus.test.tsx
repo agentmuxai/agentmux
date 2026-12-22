@@ -83,6 +83,7 @@ import {
     stagedUrgency,
 } from "@/app/store/app-update";
 import { notifications, setNotifications } from "@/app/store/flash-notifications";
+import { noteSrvConnectionOpened, onSrvInfo, UI_VERSION } from "@/app/store/srv-info";
 import { MaintenanceSection } from "./MaintenanceSection";
 import { UpdateStatus } from "./UpdateStatus";
 import { restartingLine } from "./update-wait";
@@ -1106,5 +1107,67 @@ describe("the update controls take input from the person only", () => {
     it("a control that is not the person's stays within reach", () => {
         render(() => <button class="plain">ok</button>);
         expect(agentReach().allowed(document.querySelector(".plain")!)).toBe(true);
+    });
+});
+
+const CLOUD_LINE = "Updated by AgentMux Cloud: restart your workspace to get the newest";
+
+describe("a server the cloud updates", () => {
+    afterEach(() => noteSrvConnectionOpened());
+
+    function asWho(who: string): void {
+        onSrvInfo({ version: UI_VERSION, caps: { "update.who": who } });
+    }
+
+    it("hides the chip and the upgrade buttons, and names no installer", async () => {
+        asWho("cloud");
+        updateStatus.mockResolvedValue(AVAILABLE);
+        render(() => (
+            <>
+                <UpdateStatus />
+                <MaintenanceSection />
+            </>
+        ));
+        expect(await screen.findByText(CLOUD_LINE)).toBeTruthy();
+        expect(screen.queryByText("Update to 0.59.27")).toBeNull();
+        expect(screen.queryByText("Update available")).toBeNull();
+        expect(screen.queryByText("Restart to update")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Upgrade & restart" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "What's new" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Open the download page" })).toBeNull();
+        cleanup();
+
+        updateStatus.mockResolvedValue(download("ready", { folder: "C:/apps/x", installer: "C:/apps/x/setup.exe" }));
+        render(() => (
+            <>
+                <UpdateStatus />
+                <MaintenanceSection />
+            </>
+        ));
+        expect(await screen.findByText(CLOUD_LINE)).toBeTruthy();
+        expect(screen.queryByText("Restart to update")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Upgrade & restart" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Show installer" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Show folder" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Restart now" })).toBeNull();
+        expect(screen.queryByText("C:/apps/x/setup.exe")).toBeNull();
+        expect(screen.queryByText("C:/apps/x")).toBeNull();
+    });
+
+    it("still shows the chip and Upgrade & restart when the app or the person updates this server", async () => {
+        for (const who of ["app", "person"]) {
+            asWho(who);
+            updateStatus.mockResolvedValue(download("ready", { folder: "C:/apps/x", installer: "C:/apps/x/setup.exe" }));
+            render(() => (
+                <>
+                    <UpdateStatus />
+                    <MaintenanceSection />
+                </>
+            ));
+            expect(await screen.findByText("Restart to update")).toBeTruthy();
+            expect(screen.getByRole("button", { name: "Upgrade & restart" })).toBeTruthy();
+            cleanup();
+        }
     });
 });

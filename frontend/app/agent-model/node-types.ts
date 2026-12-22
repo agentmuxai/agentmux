@@ -48,26 +48,45 @@ export interface HiddenRunNode {
     /** The ids it hides, in order. */
     hiddenIds: string[];
     /**
-     * Set when the run is not rows a switch hides but a series of Browser calls folded into one live line
-     * (virtualization/tool-series.ts); the line is drawn from this, and `counts`/`failed` still describe the run.
+     * Set when the run is not rows a switch hides but calls folded into one live line
+     * (virtualization/tool-series.ts): a series of Browser calls, or a repeat of one call. The line is
+     * drawn from this, and `counts`/`failed` still describe the run.
      */
     series?: ToolSeries;
 }
 
-/** One Browser call in a series, as the hover list shows it. */
+/** One call in a series, as the hover list shows it. */
 export interface ToolSeriesStep {
     id: string;
-    /** The call as the row says it: "click · e12". */
+    /** The call as the row says it: "click · e12"; "" for a repeat group, whose calls all read the same. */
     label: string;
     status: ToolNode["status"];
     /** The call waits on the person (a hand-off, a click approval): its answer says so, or the provider gated it. */
     waiting: boolean;
 }
 
-/** A run of two or more consecutive Browser calls, folded into one line that follows the latest call. */
+/** The visible header of a repeat group's call, from its first row: the same on every row in the group. */
+export interface ToolSeriesHeader {
+    icon: string;
+    /** Tool name as shown; null when the icon and detail already say it. */
+    label: string | null;
+    /** The call's main argument (path, command, query, …); "" when none. */
+    detail: string;
+    /** `detail` is a file path, cut from the left so the file name shows. */
+    detailIsPath: boolean;
+    /** Which part of the file the call covers ("120:179 of 456"); null for any other call. */
+    range: string | null;
+}
+
+/**
+ * Two or more calls folded into one line: a series of Browser calls, which follows the latest step and
+ * names the site, or a repeat group, whose rows read the same and whose line carries their header.
+ */
 export interface ToolSeries {
-    /** The page's host, from the latest call that named a URL; null until one does. */
+    /** The page's host, from the latest call that named a URL; null until one does (always null for a repeat group). */
     site: string | null;
+    /** Set for a repeat group: its line shows the repeated call's own header instead of the Browser line. */
+    header?: ToolSeriesHeader;
     steps: ToolSeriesStep[];
     /** What the line itself must show whatever the latest step is: a step that failed, or one waiting on the person. */
     attention: "failed" | "waiting" | null;
@@ -139,6 +158,7 @@ export type JektTrust =
     | "lan-verified"
     | "person-verified"
     | "wan-verified"
+    | "service-verified"
     | "self-declared"
     | "unverified"
     | "network-claimed";

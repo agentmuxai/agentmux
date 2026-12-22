@@ -16,6 +16,8 @@ import { createSignal, For, Show, type JSX } from "solid-js";
 import { desktopGrants } from "@/app/block/desktop-requests";
 import { getApi } from "@/util/app-api";
 import { Button } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
+import { Rich } from "@/app/i18n/rich";
 
 export const DesktopDrivingBar = (props: { blockId: string }): JSX.Element => {
     const mine = () => desktopGrants().filter((g) => g.block_id === props.blockId);
@@ -36,15 +38,19 @@ export const DesktopDrivingBar = (props: { blockId: string }): JSX.Element => {
                         {(g, i) => (
                             <span class="agent-desktop-bar-app" classList={{ "is-active": g.active }}>
                                 {i() > 0 ? ", " : ""}
-                                {g.active ? "Driving " : "May drive "}
-                                <strong>{g.app}</strong>
+                                <Show
+                                    when={g.active}
+                                    fallback={<Rich k="desktopBar.mayDrive" params={{ app: g.app }} />}
+                                >
+                                    <Rich k="desktopBar.driving" params={{ app: g.app }} />
+                                </Show>
                             </span>
                         )}
                     </For>
                 </span>
                 {error() && <span class="agent-desktop-bar-error">{error()}</span>}
                 <Button tone="danger" onClick={() => stop()}>
-                    Stop
+                    {t("desktopBar.stop")}
                 </Button>
             </div>
         </Show>

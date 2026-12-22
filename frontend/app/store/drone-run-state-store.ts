@@ -29,6 +29,7 @@ import { type CommandSource, recordDispatch } from "./command-source";
 import { update } from "./drone-run-state/reducer";
 import {
     AgentBlockResult,
+    BlockRunStatus,
     initialState,
     DroneRunCommand,
     DroneRunEvent,
@@ -43,12 +44,14 @@ import {
  * using the model's existing accessors — only writes flow through
  * the slot.
  */
-export interface DroneRunProjections {
+interface DroneRunProjections {
     closed: (next: boolean) => void;
     runId: (next: string) => void;
     droneId: (next: string) => void;
     status: (next: DroneRunStatus) => void;
     blockResults: (next: Record<string, AgentBlockResult>) => void;
+    blockStatus: (next: Record<string, BlockRunStatus>) => void;
+    loopIterations: (next: Record<string, number>) => void;
     output: (next: string) => void;
     error: (next: string) => void;
 }
@@ -116,6 +119,10 @@ export function dispatch(
     if (slot.state.status !== prev.status) slot.proj.status(slot.state.status);
     if (slot.state.blockResults !== prev.blockResults)
         slot.proj.blockResults(slot.state.blockResults);
+    if (slot.state.blockStatus !== prev.blockStatus)
+        slot.proj.blockStatus(slot.state.blockStatus);
+    if (slot.state.loopIterations !== prev.loopIterations)
+        slot.proj.loopIterations(slot.state.loopIterations);
     if (slot.state.output !== prev.output) slot.proj.output(slot.state.output);
     if (slot.state.error !== prev.error) slot.proj.error(slot.state.error);
 
@@ -145,8 +152,6 @@ export function __resetAllSlots(): void {
 
 export type {
     AgentBlockResult,
-    DroneRunCommand,
-    DroneRunEvent,
-    DroneRunState,
+    BlockRunStatus,
     DroneRunStatus,
 };

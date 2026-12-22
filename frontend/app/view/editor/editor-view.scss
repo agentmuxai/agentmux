@@ -7,6 +7,7 @@
 // Spec: docs/specs/SPEC_EDITOR_FILE_TREE_2026-05-26.md
 
 @use "../../mixins.scss";
+@use "../agent/styles/search-bar";
 
 .editor-view {
     display: flex;
@@ -466,6 +467,12 @@
     margin-top: var(--space-2);
 }
 
+// The "macOS will ask" notice for a restored tab: the error card's layout, none of its alarm.
+.editor-protected-notice .editor-protected-notice-message {
+    background: none;
+    border: 0;
+}
+
 .editor-codemirror {
     flex: 1;
     overflow: hidden;
@@ -569,6 +576,53 @@
     border-top: 1px solid var(--border-color);
     min-height: 0;
     overflow: hidden;
+}
+
+// Find in the rendered preview: the agent pane's find bar, as a strip above the document. The words it finds are
+// painted by the page's `::highlight` rules (view/agent/styles/_search.scss).
+.editor-preview-find {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    padding: var(--space-1) var(--space-2);
+    border-bottom: 1px solid var(--border-color);
+    background: var(--main-bg-color);
+    // The strip's own width is what the narrow layout is measured against.
+    container-type: inline-size;
+    container-name: editor-preview-find;
+    min-width: 0;
+
+    @include search-bar.search-bar;
+
+    // At about 130px the field was shrunk to nothing and the close control was clipped. The row wraps, and the
+    // field keeps a width that can be typed in.
+    .agent-search-bar {
+        flex-wrap: wrap;
+        row-gap: var(--space-1);
+    }
+
+    // Basis 0, not the field's content width. A content-sized basis pushes the close onto its own row while the
+    // step buttons are still on the first.
+    .agent-search-input {
+        flex: 1 1 0%;
+        min-width: min(6em, 100%);
+    }
+
+    // Previous, next and close stay together, so a wrap takes all of them or none.
+    .agent-search-actions {
+        display: flex;
+        flex: 0 0 auto;
+        align-items: center;
+        flex-wrap: nowrap;
+        gap: var(--space-1);
+    }
+}
+
+// The step buttons leave before the field or the close control do. Enter and F3 still step.
+@container editor-preview-find (max-width: 220px) {
+    .ui-tooltip-anchor:has(> .ui-icon-button) {
+        display: none;
+    }
 }
 
 .editor-preview-content {
@@ -692,7 +746,8 @@
     background: var(--block-bg-color);
     font-size: var(--text-xs);
     color: var(--secondary-text-color);
-    user-select: none;
+    // The language server's name, version and error text are text to copy.
+    user-select: text;
 }
 
 .editor-lsp-status-dot {

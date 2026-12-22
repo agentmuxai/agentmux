@@ -11,12 +11,15 @@
  * history fallback, failure cleanup).
  */
 
+import { t } from "@/app/i18n/i18n";
 import type { SlashCommand, SlashResult } from "../types";
 
 export const forkCommand: SlashCommand = {
     name: "fork",
     category: "session",
-    description: "Fork this conversation into a new sibling tab",
+    get description() {
+        return t("slashCmd.fork.description");
+    },
     arg: { kind: "none" },
     availability: "any-agent",
     handler: async (ctx): Promise<SlashResult> => {
@@ -24,7 +27,7 @@ export const forkCommand: SlashCommand = {
         if (!launched) {
             // quickForkAgent already surfaces a toast + logs its own
             // failure reason — this is just the dispatcher-visible echo.
-            return { kind: "error", message: "/fork: could not fork this conversation" };
+            return { kind: "error", message: t("slashCmd.fork.failed") };
         }
         return { kind: "ok" };
     },

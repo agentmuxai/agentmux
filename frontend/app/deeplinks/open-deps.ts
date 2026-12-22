@@ -81,7 +81,7 @@ function claimStampOf(blockId: string): number | undefined {
 
 /** The window reads the claim a link writes into a pane's meta (util/link-focus.ts F1). Before the first open of a place
  *  in this window: the resolver's, and an opener of its own (the Audit's rows). */
-export function readPaneClaims(): void {
+function readPaneClaims(): void {
     readClaimStamps(claimStampOf);
 }
 
@@ -90,7 +90,7 @@ export function readPaneClaims(): void {
  * claiming the pane's default focus from the pane's first moment and asking the place to take focus once shown
  * (SPEC_DEEP_LINK_FOCUS_2026_11_30.md F1, G13), as the resolver does for a place it opens.
  */
-export function claimedForPerson(meta: Record<string, unknown>): MetaType {
+function claimedForPerson(meta: Record<string, unknown>): MetaType {
     return { ...claimedPlace(meta), [DEST_META.placeFocus]: true } as MetaType;
 }
 
@@ -113,6 +113,28 @@ function tabInWorkspace(tabId: string): boolean {
     return [...(ws?.pinnedtabids ?? []), ...(ws?.tabids ?? [])].includes(tabId);
 }
 
+/** A person's open: a new or floating pane through the host, else this window's own pane opener. */
+async function openPersonPane(
+    plan: PanePlan,
+    how: { newPane: boolean; floating: boolean; originBlockId?: string }
+): Promise<string | undefined> {
+    const def: BlockDef = { meta: plan.meta as MetaType };
+    if (how.floating || how.newPane) {
+        const res = await RpcApi.PaneOpenCommand(
+            TabRpcClient,
+            { view: plan.view, meta: plan.meta as MetaType, tab_id: atoms.activeTabId(), ...(how.floating ? { floating: true } : { new: true }) },
+            {}
+        );
+        return res?.block_id;
+    }
+    return openOrFocusPaneIdByView(
+        plan.view,
+        def,
+        plan.focusMeta as MetaType,
+        how.originBlockId ? { originBlockId: how.originBlockId } : undefined
+    );
+}
+
 export function windowDeps(): ExecutorDeps {
     watchPerson();
     readPaneClaims();
@@ -121,18 +143,7 @@ export function windowDeps(): ExecutorDeps {
         sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
         translate: (key) => t(key),
         gesture: runGesture,
-        async openForPerson(plan, how) {
-            const def: BlockDef = { meta: plan.meta as MetaType };
-            if (how.floating || how.newPane) {
-                const res = await RpcApi.PaneOpenCommand(
-                    TabRpcClient,
-                    { view: plan.view, meta: plan.meta as MetaType, tab_id: atoms.activeTabId(), ...(how.floating ? { floating: true } : { new: true }) },
-                    {}
-                );
-                return res?.block_id;
-            }
-            return openOrFocusPaneIdByView(plan.view, def, plan.focusMeta as MetaType);
-        },
+        openForPerson: openPersonPane,
         async findPane(plan, tabId) {
             const tab = tabId ?? atoms.activeTabId();
             const identity = identityOf(plan);
@@ -216,7 +227,7 @@ export function windowDeps(): ExecutorDeps {
 let region: HTMLElement | undefined;
 
 /** The executor's polite live region: one, made on first use, read by screen readers, never focused (G13). */
-export function announcePolite(text: string): void {
+function announcePolite(text: string): void {
     if (typeof document === "undefined") return;
     if (!region || !region.isConnected) {
         region = document.createElement("div");

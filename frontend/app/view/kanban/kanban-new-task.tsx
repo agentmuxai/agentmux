@@ -7,6 +7,7 @@
 import { createSignal, type JSX } from "solid-js";
 
 import { Button, Select, Switch, TextArea, TextInput } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 
 import { agentsByRecentUse } from "./kanban-agent-order";
 import { agentLabel, parseAfter } from "./kanban-columns";
@@ -47,8 +48,8 @@ export function KanbanNewTask(props: { model: KanbanModel; agents: KanbanAgent[]
         <form class="kanban-new" onSubmit={(e) => void submit(e)}>
             <TextInput
                 density="compact"
-                placeholder="What needs doing"
-                aria-label="Task title"
+                placeholder={t("kanbanBoard.newTask.titlePlaceholder")}
+                aria-label={t("kanbanBoard.newTask.titleLabel")}
                 value={title()}
                 onInput={(e) => setTitle(e.currentTarget.value)}
                 autofocus
@@ -56,39 +57,39 @@ export function KanbanNewTask(props: { model: KanbanModel; agents: KanbanAgent[]
             <TextArea variant="plain"
                 class="kanban-drawer__text"
                 rows={4}
-                placeholder="The full instruction, as a prompt the agent can act on alone (optional: the title is used when empty)"
-                aria-label="Task prompt"
+                placeholder={t("kanbanBoard.newTask.promptPlaceholder")}
+                aria-label={t("kanbanBoard.newTask.promptLabel")}
                 value={payload()}
                 onInput={(e) => setPayload(e.currentTarget.value)}
             />
             <div class="kanban-drawer__row">
                 <TextInput
                     density="compact"
-                    placeholder="Starts after (#12)"
-                    aria-label="Task numbers it starts after"
+                    placeholder={t("kanbanBoard.newTask.afterPlaceholder")}
+                    aria-label={t("kanbanBoard.after.numbersLabel")}
                     value={after()}
                     onInput={(e) => setAfter(e.currentTarget.value)}
                 />
                 <Select
                     density="compact"
-                    ariaLabel="Who it is for"
+                    ariaLabel={t("kanbanBoard.newTask.whoFor")}
                     value={agent()}
                     onChange={setAgent}
                     options={[
-                        { value: "", label: "For anyone" },
-                        ...agentsByRecentUse(props.agents).map((a) => ({ value: a.name, label: `For ${agentLabel(a)}` })),
+                        { value: "", label: t("kanbanBoard.newTask.forAnyone") },
+                        ...agentsByRecentUse(props.agents).map((a) => ({ value: a.name, label: t("kanbanBoard.newTask.forAgent", { name: agentLabel(a) }) })),
                     ]}
                 />
                 <label
                     class="kanban-new__hold"
-                    {...tip("Files a spec, and a build that starts after it once the spec is done. Untick for a small fix.")}
+                    {...tip(t("kanbanBoard.newTask.specFirstTip"))}
                 >
-                    <Switch checked={specFirst()} onChange={setSpecFirst} density="compact" ariaLabel="Spec first" />
-                    Spec first
+                    <Switch checked={specFirst()} onChange={setSpecFirst} density="compact" ariaLabel={t("kanbanBoard.newTask.specFirst")} />
+                    {t("kanbanBoard.newTask.specFirst")}
                 </label>
                 <label class="kanban-new__hold">
-                    <Switch checked={hold()} onChange={setHold} density="compact" ariaLabel="On hold" />
-                    On hold
+                    <Switch checked={hold()} onChange={setHold} density="compact" ariaLabel={t("kanbanBoard.newTask.onHold")} />
+                    {t("kanbanBoard.newTask.onHold")}
                 </label>
                 <Button
                     type="submit"
@@ -98,10 +99,10 @@ export function KanbanNewTask(props: { model: KanbanModel; agents: KanbanAgent[]
                     busy={busy()}
                     disabled={!title().trim()}
                 >
-                    Add task
+                    {t("kanbanBoard.newTask.add")}
                 </Button>
                 <Button density="compact" tone="quiet" onClick={props.onDone}>
-                    Cancel
+                    {t("kanbanBoard.newTask.cancel")}
                 </Button>
             </div>
         </form>

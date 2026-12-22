@@ -88,13 +88,19 @@ impl Store {
     /// Record that `work_id`'s PR merged at `merged_at`. Returns whether that
     /// was news.
     pub fn work_pr_merged(&self, work_id: &str, merged_at: i64, now_ms: i64) -> Result<bool, StoreError> {
-        let conn = self.conn().lock().unwrap();
-        let n = conn.execute(
+        let mut conn = self.conn().lock().unwrap();
+        let tx = conn.transaction()?;
+        let n = tx.execute(
             "INSERT INTO db_work_prs (work_id, merged_at, updated_at) VALUES (?1, ?2, ?3)
              ON CONFLICT(work_id) DO UPDATE SET merged_at = excluded.merged_at, updated_at = excluded.updated_at
               WHERE db_work_prs.merged_at IS NULL",
             params![work_id, merged_at, now_ms],
         )?;
+        if n > 0 {
+            tx.execute("UPDATE db_work_queue SET updated_at = MAX(updated_at, ?2) WHERE id = ?1", params![work_id, now_ms])?;
+            tx.execute("UPDATE db_work_cards SET updated_at = MAX(updated_at, ?2) WHERE work_id = ?1", params![work_id, now_ms])?;
+        }
+        tx.commit()?;
         Ok(n > 0)
     }
 
@@ -129,12 +135,16 @@ impl Store {
 
     /// Set the path of the document `work_id` wrote (`links.doc`).
     pub fn work_doc_set(&self, work_id: &str, path: &str, now_ms: i64) -> Result<(), StoreError> {
-        let conn = self.conn().lock().unwrap();
-        conn.execute(
+        let mut conn = self.conn().lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute(
             "INSERT INTO db_work_docs (work_id, path, updated_at) VALUES (?1, ?2, ?3)
              ON CONFLICT(work_id) DO UPDATE SET path = excluded.path, updated_at = excluded.updated_at",
             params![work_id, path, now_ms],
         )?;
+        tx.execute("UPDATE db_work_queue SET updated_at = MAX(updated_at, ?2) WHERE id = ?1", params![work_id, now_ms])?;
+        tx.execute("UPDATE db_work_cards SET updated_at = MAX(updated_at, ?2) WHERE work_id = ?1", params![work_id, now_ms])?;
+        tx.commit()?;
         Ok(())
     }
 }

@@ -5,7 +5,7 @@
 // banner shown when the server binary isn't on PATH.
 // Spec: docs/specs/SPEC_EDITOR_LSP_AND_THEMES_2026-05-26.md § Install hints per language
 
-export interface InstallHint {
+interface InstallHint {
     /** Human label for the server, e.g. "TypeScript language server" */
     serverName: string;
     /** The binary the supervisor tries to spawn */

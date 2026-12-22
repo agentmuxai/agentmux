@@ -8,6 +8,7 @@
 import { For, Show, type JSX } from "solid-js";
 
 import { Field, Select, Switch, TextArea, TextInput } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import type { JobTemplateManifest } from "@/types/rpc/JobTemplateManifest";
 import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
 
@@ -28,14 +29,14 @@ export function JobParamsForm(props: {
                 const p = props.manifest.params.properties[name];
                 const kind = paramKind(p);
                 const required = props.manifest.params.required.includes(name);
-                const label = `${p.title ?? name}${required ? "" : " (optional)"}`;
+                const label = `${p.title ?? name}${required ? "" : ` ${t("jobs.params.optional")}`}`;
                 return (
                     <Field
                         label={label}
                         description={p.description ?? undefined}
                         hint={
                             kind === "credential" && !props.vault
-                                ? "The Vault can't be read here: type the entry's id, never a secret itself."
+                                ? t("jobs.params.vaultUnreadable")
                                 : undefined
                         }
                         layout="compact"
@@ -60,7 +61,7 @@ export function JobParamsForm(props: {
                                 class="ui-input warden-jobs-textarea"
                                 rows={3}
                                 aria-label={label}
-                                placeholder="One per line"
+                                placeholder={t("jobs.params.onePerLine")}
                                 value={text(name)}
                                 onInput={(e) => props.onChange(name, e.currentTarget.value)}
                             />
@@ -71,7 +72,7 @@ export function JobParamsForm(props: {
                                 fallback={
                                     <TextInput
                                         value={text(name)}
-                                        placeholder="Vault entry id"
+                                        placeholder={t("jobs.params.entryId")}
                                         onInput={(e) => props.onChange(name, e.currentTarget.value)}
                                     />
                                 }
@@ -86,12 +87,12 @@ export function JobParamsForm(props: {
                                                 value: "",
                                                 label:
                                                     entries().length > 0
-                                                        ? "Choose a Vault entry"
-                                                        : "The Vault has no entries",
+                                                        ? t("jobs.params.chooseEntry")
+                                                        : t("jobs.params.noEntries"),
                                             },
                                             ...entries().map((e) => ({ value: e.id, label: e.label })),
                                             ...(text(name) && !entries().some((e) => e.id === text(name))
-                                                ? [{ value: text(name), label: `${text(name)} (not in the Vault)` }]
+                                                ? [{ value: text(name), label: t("jobs.params.notInVault", { id: text(name) }) }]
                                                 : []),
                                         ]}
                                     />

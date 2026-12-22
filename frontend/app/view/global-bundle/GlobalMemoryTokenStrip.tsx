@@ -8,31 +8,33 @@
 // §5.2, §5.5).
 
 import { For, Show, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
+import { Rich } from "@/app/i18n/rich";
 import { SegmentedControl } from "@/app/element/ui";
 import { topContributors, topContributorsLabel } from "@/app/view/native-memory/memory-aggregates";
 import { shareLabel, tokensLabel, tokensTitle, TOKEN_ESTIMATE_NOTE } from "@/app/view/native-memory/memory-tokens";
 import { agentKindLabel, type AgentKind, type GlobalBundleViewModel } from "./global-bundle-model";
 import { tip } from "@/app/element/tip";
 
-const KINDS: { value: AgentKind; label: string }[] = [
-    { value: "host", label: "Native" },
-    { value: "container", label: "Container" },
+const kinds = (): { value: AgentKind; label: string }[] => [
+    { value: "host", label: t("globalMemory.strip.native") },
+    { value: "container", label: t("globalMemory.strip.container") },
 ];
 
 type Order = "injection" | "largest";
-const ORDERS: { value: Order; label: string }[] = [
-    { value: "injection", label: "Injection order" },
-    { value: "largest", label: "Largest first" },
+const orders = (): { value: Order; label: string }[] => [
+    { value: "injection", label: t("globalMemory.strip.injection") },
+    { value: "largest", label: t("globalMemory.strip.largest") },
 ];
 
 export function GlobalMemoryTokenStrip(props: { model: GlobalBundleViewModel }): JSX.Element {
     const m = props.model;
     const parts = () => {
-        const t = m.deliveredTotalsAtom();
-        if (!t) return [];
+        const totals = m.deliveredTotalsAtom();
+        if (!totals) return [];
         return [
-            { key: "system", label: "Operator Config", tokens: t.system },
-            { key: "workspace", label: "Workspace", tokens: t.workspace },
+            { key: "system", label: t("globalMemory.strip.operatorConfig"), tokens: totals.system },
+            { key: "workspace", label: t("globalMemory.strip.workspace"), tokens: totals.workspace },
         ].filter((p) => p.tokens > 0);
     };
     const top = () => topContributors((m.deliveredAtom() ?? []).map((s) => s.tokens_est));
@@ -40,7 +42,7 @@ export function GlobalMemoryTokenStrip(props: { model: GlobalBundleViewModel }):
     const filesTitle = () =>
         [
             ...files().map((g) => `${g.filename}: ${g.providerNames.join(", ")}`),
-            ...(m.noFileProvidersAtom().length ? [`No startup file: ${m.noFileProvidersAtom().join(", ")}`] : []),
+            ...(m.noFileProvidersAtom().length ? [t("globalMemory.strip.noStartupFile", { providers: m.noFileProvidersAtom().join(", ") })] : []),
         ].join("\n");
 
     return (
@@ -48,27 +50,29 @@ export function GlobalMemoryTokenStrip(props: { model: GlobalBundleViewModel }):
             <div class="global-memory-token-strip-head">
                 <Show
                     when={m.deliveredTotalsAtom()}
-                    fallback={<span class="global-memory-token-strip-total">Counting tokens…</span>}
+                    fallback={<span class="global-memory-token-strip-total">{t("globalMemory.strip.counting")}</span>}
                 >
-                    {(t) => (
-                        <span class="global-memory-token-strip-total" {...tip(tokensTitle(t().total))}>
-                            Every {agentKindLabel(m.agentKindAtom())} agent starts with{" "}
-                            <strong>{tokensLabel(t().total)}</strong> of Global Memory
+                    {(totals) => (
+                        <span class="global-memory-token-strip-total" {...tip(tokensTitle(totals().total))}>
+                            <Rich
+                                k="globalMemory.strip.startsWith"
+                                params={{ kind: agentKindLabel(m.agentKindAtom()), tokens: tokensLabel(totals().total) }}
+                            />
                         </span>
                     )}
                 </Show>
                 <span class="global-memory-token-strip-toggles">
                     <SegmentedControl
                         density="compact"
-                        ariaLabel="Agent kind"
-                        options={KINDS}
+                        ariaLabel={t("globalMemory.strip.kindAria")}
+                        options={kinds()}
                         value={m.agentKindAtom()}
                         onChange={(kind) => m.setAgentKind(kind)}
                     />
                     <SegmentedControl
                         density="compact"
-                        ariaLabel="Order"
-                        options={ORDERS}
+                        ariaLabel={t("globalMemory.strip.orderAria")}
+                        options={orders()}
                         value={m.largestFirstAtom() ? "largest" : "injection"}
                         onChange={(order) => m.setLargestFirst(order === "largest")}
                     />
@@ -94,9 +98,9 @@ export function GlobalMemoryTokenStrip(props: { model: GlobalBundleViewModel }):
                         )}
                     </For>
                     <Show when={top()}>
-                        {(t) => (
+                        {(contrib) => (
                             <span class="global-memory-token-strip-top" data-testid="global-memory-token-strip-top">
-                                {topContributorsLabel(t(), "entries", "Global Memory")}
+                                {topContributorsLabel(contrib(), t("globalMemory.strip.entries"), t("globalMemory.strip.of"))}
                             </span>
                         )}
                     </Show>
@@ -106,10 +110,9 @@ export function GlobalMemoryTokenStrip(props: { model: GlobalBundleViewModel }):
                 the provider catalog, which says nothing about delivery. */}
             <Show when={files().length > 0 && (m.deliveredTotalsAtom()?.count ?? 0) > 0}>
                 <div class="global-memory-token-strip-files" {...tip(filesTitle())} data-testid="global-memory-token-strip-files">
-                    Sent in {files().map((g) => g.filename).join(", ")}, except to an agent whose startup file is its
-                    user's own
+                    {t("globalMemory.strip.sentIn", { files: files().map((g) => g.filename).join(", ") })}
                     <Show when={m.noFileProvidersAtom().length > 0}>
-                        {" "}· not sent to {m.noFileProvidersAtom().join(", ")} (no startup file)
+                        {" "}{t("globalMemory.strip.notSent", { providers: m.noFileProvidersAtom().join(", ") })}
                     </Show>
                 </div>
             </Show>

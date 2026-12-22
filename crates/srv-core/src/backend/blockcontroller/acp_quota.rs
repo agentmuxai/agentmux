@@ -1,0 +1,137 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! A harness whose provider refuses a turn for lack of balance or quota: its pane gets the same stored failure a
+//! Claude Code pane does, so the agent shows as limited, not idle, and routine messages are held for it. The next
+//! turn the harness answers clears it. The same goes for a harness that has no sign-in to run on (Hermes with no model
+//! provider): its turn error is stored as an `Auth` failure, so the pane shows as signed out and offers the login. The
+//! failure comes from a turn the person sent, so the login's own retry (`retryAfterLogin`) sends it again, and the answer
+//! clears it.
+
+use serde_json::Value;
+
+use super::*;
+use crate::agents::failure::{classify, AgentFailure, FailureClass, STARTER_QUOTA_TITLE};
+
+/// The failure a harness's turn error (the JSON-RPC `error` object) amounts to, when it says the balance or quota
+/// is used up, or that the agent is not signed in. Any other error is `None`.
+fn quota_failure(error: &Value) -> Option<AgentFailure> {
+    let status = ["/data/http_status", "/data/status"].iter().find_map(|p| error.pointer(p).and_then(Value::as_u64));
+    let mut said = error.to_string();
+    if status == Some(402) {
+        // The status alone says it, whatever words came with it.
+        said = format!("API error (status 402 Payment Required)\n{said}");
+    }
+    let failure = classify(None, None, &said, None);
+    // A harness with no sign-in to run on (Hermes: "No LLM provider configured") is stored too, so its pane shows the login.
+    matches!(failure.code, FailureClass::UsageLimit | FailureClass::Auth | FailureClass::AccountRefused).then_some(failure)
+}
+
+/// The most of a turn's reply kept, and the longest one that can be the gateway's refusal and nothing else.
+const REPLY_KEPT: usize = 600;
+
+/// The failure a whole turn's reply amounts to when it is the gateway turning the agent's request away (a token that is not the
+/// agent's: Hermes sent a placeholder). A harness may show it as an ordinary reply, the turn ending as an answered one, and
+/// the pane would read as idle and well. Only a short reply is taken for it: a long one is the agent talking.
+fn reply_failure(reply: &str) -> Option<AgentFailure> {
+    let reply = reply.trim();
+    if reply.is_empty() || reply.len() > REPLY_KEPT {
+        return None;
+    }
+    let failure = classify(None, None, reply, None);
+    (failure.code == FailureClass::RouteRefused).then_some(failure)
+}
+
+impl AcpStdoutReader {
+    /// The failure an Antigravity agent's whole reply amounts to when it is the harness's own warning that the plan's quota is
+    /// used up ("⚠ Individual quota reached ..."): agy says it as a reply and ends the turn as answered, so the pane would read
+    /// as idle and well, and clear any limit it had. Only a short reply that opens with the warning mark is taken for it.
+    fn warned_limit(&self, reply: &str) -> Option<AgentFailure> {
+        let reply = reply.trim();
+        if !reply.starts_with('\u{26a0}') || reply.len() > REPLY_KEPT || self.pane_provider().as_deref() != Some("agy") {
+            return None;
+        }
+        let failure = classify(None, None, reply, None);
+        matches!(failure.code, FailureClass::UsageLimit | FailureClass::AccountRefused).then(|| self.named_for_account(failure))
+    }
+
+    /// A used-up quota of an Antigravity agent on a Google Workspace account is the free starter quota: it is stored under its own
+    /// title, so the pane can say so and offer the business route. Any other failure, and any other account, is as it was.
+    fn named_for_account(&self, mut failure: AgentFailure) -> AgentFailure {
+        if failure.code != FailureClass::UsageLimit || self.pane_provider().as_deref() != Some("agy") {
+            return failure;
+        }
+        let block = self.mstore_clone.as_ref().and_then(|s| s.get::<crate::backend::obj::Block>(&self.block_id_stdout).ok().flatten());
+        let env = block.map(|b| crate::backend::blockcontroller::meta_string_map(&b.meta, crate::backend::blockcontroller::META_KEY_CMD_ENV)).unwrap_or_default();
+        if crate::backend::agy_signin::signed_in_address(&env).is_some_and(|a| crate::backend::agy_signin::is_workspace_address(&a)) {
+            failure.title = STARTER_QUOTA_TITLE.to_string();
+        }
+        failure
+    }
+
+    /// Add what the agent says to the turn's reply, while it is short.
+    fn keep_reply(&self, json: &Value) {
+        if json.pointer("/params/update/sessionUpdate").and_then(Value::as_str) != Some("agent_message_chunk") {
+            return;
+        }
+        let Some(text) = json.pointer("/params/update/content/text").and_then(Value::as_str) else { return };
+        let mut brakes = self.watch.lock().unwrap();
+        if brakes.reply.len() <= REPLY_KEPT {
+            brakes.reply.push_str(text);
+        }
+    }
+
+    /// Keep the pane's stored failure in step with a turn's end.
+    pub(super) fn note_provider_limit(&self, json: &Value, state: &LineState) {
+        let block_id = &self.block_id_stdout;
+        if !state.replaying {
+            self.keep_reply(json);
+        }
+        let reply = if state.turn_over || state.turn_ended_by_error { std::mem::take(&mut self.watch.lock().unwrap().reply) } else { String::new() };
+        if state.turn_ended_by_error {
+            // Only an error that answers a prompt: a refused handshake (`initialize`, `session/new`) is no turn to send again.
+            if state.turn_over && self.answer_busy_error(json) {
+                return;
+            }
+            if let Some(failure) = json.get("error").and_then(quota_failure).map(|f| self.named_for_account(f)) {
+                crate::backend::blockcontroller::persistent::surface_failure(
+                    block_id,
+                    &failure,
+                    self.broker_clone.as_deref(),
+                    &self.mstore_clone,
+                    &self.event_bus_clone,
+                );
+            }
+            return;
+        }
+        // A cancelled or failed turn says nothing about the balance.
+        let stop = json.pointer("/result/stopReason").and_then(Value::as_str);
+        if state.turn_over && stop.is_some_and(|s| s != "cancelled" && s != "error") {
+            // The provider said it is busy (Vertex's 429): the turn is sent again after a wait, not taken for done.
+            if self.pane_provider().as_deref() == Some("agy") && super::busy::busy_reply(&reply) && self.answer_busy(&reply, None) {
+                return;
+            }
+            // An answered turn whose whole answer is the gateway's refusal did not work: it shows as that, not as an agent at ease.
+            if let Some(failure) = reply_failure(&reply).or_else(|| self.warned_limit(&reply)) {
+                crate::backend::blockcontroller::persistent::surface_failure(
+                    block_id,
+                    &failure,
+                    self.broker_clone.as_deref(),
+                    &self.mstore_clone,
+                    &self.event_bus_clone,
+                );
+                return;
+            }
+            crate::backend::blockcontroller::core::persist_last_failure(block_id, None, &self.mstore_clone, &self.event_bus_clone);
+            self.watch.lock().unwrap().busy_attempts = 0;
+            if let Some(mstore) = &self.mstore_clone {
+                crate::backend::route_credits::turn_succeeded(mstore, self.broker_clone.as_ref(), block_id);
+            }
+            crate::backend::limit_evidence::clean_turn(block_id, &self.mstore_clone, &self.event_bus_clone);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "acp_quota_tests.rs"]
+mod tests;

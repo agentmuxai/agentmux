@@ -6,6 +6,7 @@
 // `keybindings` setting, written as a diff from the defaults (keybindings/edit.ts); Help, the palette and the
 // tooltips follow it at once (§6).
 
+import { t } from "@/app/i18n/i18n";
 import { createEffect, createMemo, on, Show, type JSX } from "solid-js";
 
 import { keyPlatform } from "@/app/keybindings";
@@ -101,11 +102,11 @@ export function KeyboardSection(): JSX.Element {
                 }
             />
             <p class="kb-live" role="status" aria-live="polite">
-                {blocks().reduce((n, b) => n + b.rows.length, 0)} shown
+                {t("settingsKeyboard.shown", { count: String(blocks().reduce((n, b) => n + b.rows.length, 0)) })}
             </p>
             <Show
                 when={blocks().length > 0}
-                fallback={<EmptyState title="No shortcut matches">Try another word, or clear the filters.</EmptyState>}
+                fallback={<EmptyState title={t("settingsKeyboard.noMatchTitle")}>{t("settingsKeyboard.noMatchBody")}</EmptyState>}
             >
                 <ShortcutList blocks={blocks()} edit={edit} />
             </Show>

@@ -13,6 +13,11 @@ describe("selfcheckProblems", () => {
         const r = launch({ valid: false, invalidReasons: ["marker t4Ms was not reached"] });
         expect(selfcheckProblems([r])).toEqual([]);
     });
+    it("reports a command-line run that never reached the end of the reply: that marker is measured in a terminal", () => {
+        const r = launch({ valid: false, invalidReasons: ["marker t4Ms was not reached"] });
+        r.product = { ...r.product, kind: "cli" };
+        expect(selfcheckProblems([r])[0]).toMatch(/marker t4Ms was not reached/);
+    });
     it("reports any other invalid reason, with the run it came from", () => {
         const r = launch({ invalidReasons: ["marker t1Ms was not reached"] });
         expect(selfcheckProblems([r])[0]).toMatch(/marker t1Ms was not reached/);

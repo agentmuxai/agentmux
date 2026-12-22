@@ -24,7 +24,7 @@
 // feature that only existed on three anchor types.
 export const PEEK_ENTER_DELAY_MS = 50;
 
-export interface VerticalRect {
+interface VerticalRect {
     /** Distance from viewport top to top edge, in px. */
     readonly top: number;
     /** Distance from viewport top to bottom edge, in px. */

@@ -17,10 +17,10 @@ import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
  */
 export type ModelSource = "effective" | "observed" | "route" | "requested" | "unknown";
 
-export type ModelFamily = "fable" | "opus" | "sonnet" | "haiku" | "gpt" | "gemini" | "other";
+type ModelFamily = "fable" | "opus" | "sonnet" | "haiku" | "gpt" | "gemini" | "other";
 
 /** The most characters a tag's words take; the full label is in the tooltip. */
-export const MODEL_TAG_MAX_CHARS = 16;
+const MODEL_TAG_MAX_CHARS = 16;
 
 export interface ModelFacts {
     /** srv's short display label ("Sonnet 5.5"), when it has one. */
@@ -37,7 +37,7 @@ export interface ModelFacts {
     effort?: string | null;
 }
 
-export interface ModelTag {
+interface ModelTag {
     /** The tag's words, cut to `MODEL_TAG_MAX_CHARS`. */
     text: string;
     family: ModelFamily;

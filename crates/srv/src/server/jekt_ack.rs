@@ -22,7 +22,8 @@ pub(super) fn refuse_empty_reply(state: &AppState, auth_via: super::auth::Reacti
             &canon(&state.mstore, source),
             &canon(&state.mstore, &req.target_agent),
             &req.message,
-            req.in_reply_to.as_deref(),
+            // A question that needs an answer may always be asked, even of a message that wanted no reply (draft 7.3 item 1).
+            req.in_reply_to.as_deref().filter(|_| !super::jekt_terms::needs_an_answer(req)),
             // A caption on an attachment is not a bare acknowledgement: the files are the news.
             ack_policy::refuses_bare_acks(&extra) && req.files.as_ref().is_none_or(|f| f.is_empty()),
         ) {

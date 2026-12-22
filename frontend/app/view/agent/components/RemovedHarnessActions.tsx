@@ -1,7 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-// What a person can do with an agent on a harness AgentMux no longer offers: move it to one that is offered, or delete it.
+// What a person can do with an agent on a harness AgentMux no longer offers: move it to one that is offered, or delete it. An
+// agent on a harness that another has replaced (Gemini CLI) is only offered the move, to its replacement.
 // Both ask inside the row that offered them (a confirm panel, not a window). Moving makes a copy on the chosen harness
 // (srv: `forkagentdefinition` with a provider): the old agent keeps its provider and its history until it is deleted.
 
@@ -30,11 +31,15 @@ function refusal(e: unknown): string {
 export function RemovedHarnessActions(props: {
     agentId: string;
     name: string;
+    /** The harness that replaces the agent's own, which still works: the move is offered to it, and there is no delete. */
+    replacedBy?: string;
     /** After the move or the delete: the list shows the change by itself, this is for what the caller keeps. */
     onChanged?: () => void;
 }): JSX.Element {
     const [mode, setMode] = createSignal<"move" | "delete" | null>(null);
-    const [target, setTarget] = createSignal(offeredHarnesses().find((h) => h.value === "claude")?.value ?? offeredHarnesses()[0]?.value ?? "");
+    const [target, setTarget] = createSignal(
+        offeredHarnesses().find((h) => h.value === (props.replacedBy ?? "claude"))?.value ?? offeredHarnesses()[0]?.value ?? "",
+    );
     const [failed, setFailed] = createSignal("");
     const run = async (work: () => Promise<unknown>) => {
         setFailed("");
@@ -56,11 +61,13 @@ export function RemovedHarnessActions(props: {
         >
             <Show when={mode() === null}>
                 <Button density="compact" data-testid="removed-harness-move" onClick={() => setMode("move")}>
-                    {t("removedHarness.move")}
+                    {props.replacedBy ? t("removedHarness.moveReplaced", { name: PROVIDERS[props.replacedBy]?.displayName ?? props.replacedBy }) : t("removedHarness.move")}
                 </Button>
-                <Button density="compact" tone="danger" data-testid="removed-harness-delete" onClick={() => setMode("delete")}>
-                    {t("removedHarness.delete")}
-                </Button>
+                <Show when={!props.replacedBy}>
+                    <Button density="compact" tone="danger" data-testid="removed-harness-delete" onClick={() => setMode("delete")}>
+                        {t("removedHarness.delete")}
+                    </Button>
+                </Show>
             </Show>
             <Show when={mode() === "move"}>
                 <ConfirmPanel

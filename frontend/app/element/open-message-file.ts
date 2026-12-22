@@ -15,12 +15,13 @@ import { atoms, pushNotification } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { fireAndForget } from "@/util/util";
+import { t } from "@/app/i18n/i18n";
 
 const NOTICE_MS = 10_000;
 
 export function openMessageFile(path: string, blockId: string | undefined, opts: { floating?: boolean } = {}): void {
     if (!blockId) {
-        notify("This message isn't tied to its agent's pane, so its file can't be opened from here.");
+        notify(t("openMessageFile.noPane"));
         return;
     }
     fireAndForget(async () => {
@@ -35,7 +36,7 @@ export function openMessageFile(path: string, blockId: string | undefined, opts:
 function notify(message: string): void {
     pushNotification({
         icon: "fa-triangle-exclamation",
-        title: "Couldn't open the file",
+        title: t("openMessageFile.failed"),
         message,
         timestamp: new Date().toISOString(),
         type: "info",

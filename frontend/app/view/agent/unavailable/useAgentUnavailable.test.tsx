@@ -1,0 +1,771 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+import { createSignal } from "solid-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render } from "@solidjs/testing-library";
+
+const h = vi.hoisted(() => ({
+    readMeta: null as (() => Record<string, unknown>) | null,
+    writeMeta: null as ((next: (prev: Record<string, unknown>) => Record<string, unknown>) => void) | null,
+    runtimeRow: null as Record<string, unknown> | null,
+    bumpTick: null as (() => void) | null,
+    onMux: null as ((e: { provider?: string }) => void) | null,
+    setServices: null as ((next: Array<{ service: string; state: string }>) => void) | null,
+    paneSink: null as ((blockId: string, event: { type: string; outcome?: string }) => void) | null,
+    calls: [] as Array<[string, Record<string, unknown>]>,
+    storedEnv: "" as string,
+}));
+
+vi.mock("@/app/store/global", async () => {
+    const { createSignal } = await import("solid-js");
+    const [meta, setMeta] = createSignal<Record<string, unknown>>({});
+    h.readMeta = meta;
+    h.writeMeta = (next) => setMeta(next);
+    return {
+        getBlockMetaKeyAtom: (_blockId: string, key: string) => () => meta()[key],
+        openLink: () => {},
+    };
+});
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+vi.mock("@/app/store/rpc-api", () => ({
+    RpcApi: {
+        GetAgentContentCommand: (_c: unknown, data: Record<string, unknown>) => {
+            h.calls.push(["get", data]);
+            return Promise.resolve({ content: h.storedEnv });
+        },
+        SetAgentContentCommand: (_c: unknown, data: Record<string, unknown>) => {
+            h.calls.push(["set", data]);
+            return Promise.resolve();
+        },
+        AgentStopCommand: (_c: unknown, data: Record<string, unknown>) => {
+            h.calls.push(["stop", data]);
+            return Promise.resolve();
+        },
+        AgentStartCommand: (_c: unknown, data: Record<string, unknown>) => {
+            h.calls.push(["start", data]);
+            return Promise.resolve({ agent_id: "a1", block_id: "b1" });
+        },
+    },
+}));
+vi.mock("@/app/store/block-meta", () => ({
+    mergeBlockEnv: (_blockId: string, env: Record<string, string>) => {
+        h.calls.push(["merge", env]);
+        h.writeMeta!((prev) => ({ ...prev, "cmd:env": { ...((prev["cmd:env"] as Record<string, string>) ?? {}), ...env } }));
+        return Promise.resolve();
+    },
+    setBlockMeta: (_blockId: string, update: Record<string, unknown>) => {
+        h.writeMeta!((prev) => ({ ...prev, ...update }));
+        return Promise.resolve();
+    },
+}));
+vi.mock("@/app/store/agent-runtime-live", () => ({
+    sharedAgentRuntime: () => ({ rowOfBlock: () => h.runtimeRow }),
+}));
+vi.mock("@/app/store/connectivity", async () => {
+    const { createSignal } = await import("solid-js");
+    const [services, setServices] = createSignal<Array<{ service: string; state: string }>>([]);
+    h.setServices = (next) => setServices(next);
+    return { connectivity: () => ({ services: services() }), loadConnectivity: () => Promise.resolve() };
+});
+vi.mock("@/app/store/mps", () => ({
+    onMuxEvent: (_event: string, cb: (e: { provider?: string }) => void) => {
+        h.onMux = cb;
+        return () => {};
+    },
+}));
+vi.mock("@/app/store/agent-pane-state-store", () => ({
+    addEventListener: (sink: (blockId: string, event: { type: string; outcome?: string }) => void) => {
+        h.paneSink = sink;
+        return () => {};
+    },
+}));
+vi.mock("@/app/hook/useTick", async () => {
+    const { createSignal } = await import("solid-js");
+    const [tick, setTick] = createSignal(0);
+    h.bumpTick = () => setTick((n) => n + 1);
+    return { useTick: () => tick };
+});
+vi.mock("@/app/deeplinks/open-view", () => ({ openViewForPerson: () => Promise.resolve() }));
+vi.mock("@/app/store/section-panes", () => ({ openConnectors: () => Promise.resolve() }));
+vi.mock("@/app/errors/CopyErrorButton", () => ({ copyErrorReport: () => Promise.resolve(true) }));
+vi.mock("@/app/view/accounts/provider-guide", () => ({ guideFor: () => undefined }));
+vi.mock("../providers", () => ({ resolveProviderAlias: (p: string) => p }));
+// The spend commands reject with srv's reason; the panel must show it instead of dropping it.
+vi.mock("../spend-stopped", async (importOriginal) => {
+    const actual = (await importOriginal()) as Record<string, unknown>;
+    return {
+        ...actual,
+        setSpendCap: () => Promise.reject(new Error("no agent runs in block b")),
+        resetSpendToday: () => Promise.reject(new Error("no agent runs in block b")),
+    };
+});
+
+import { useAgentUnavailable } from "./useAgentUnavailable";
+import { PANEL_DEBOUNCE_MS, UNAVAILABLE_DISMISSED_META_KEY } from "./agent-unavailable";
+
+const NOW = 1_700_000_000_000;
+
+function mount(over: Record<string, unknown> = {}) {
+    const [failure, setFailure] = createSignal<unknown>(null);
+    const [verdict, setVerdict] = createSignal<"active" | "healed" | "lapsed" | null>(null);
+    const [authUrl, setAuthUrl] = createSignal<string | null>(null);
+    const [held, setHeld] = createSignal<Array<{ id: string; text: string; heldAt: number }>>([]);
+    const paneModel = {
+        state: {
+            get failure() {
+                return failure();
+            },
+            turnPhase: { kind: "Idle" },
+        },
+        document: () => [],
+        dispatchPane: () => {},
+    };
+    const props = {
+        blockId: "b1",
+        agentId: "a1",
+        provider: () => ({ displayName: "Claude", supportedVendors: ["claude"] }),
+        providerId: () => "claude",
+        paneModel,
+        block: () => ({ meta: h.readMeta!() }),
+        status: {
+            authUrl,
+            flowRunning: () => false,
+            relogin: () => Promise.resolve(),
+            loginViaTerminal: () => Promise.resolve(),
+        },
+        signedOut: () => false,
+        account: {
+            currentAccount: () => undefined,
+            switchCandidates: () => [],
+            bindCandidates: () => [],
+            switchToAccount: () => {},
+            onBindAccount: () => {},
+            onSwitchAccount: () => {},
+            signInAnother: () => {},
+            authEmail: () => undefined,
+        },
+        offline: {
+            held,
+            apiRetry: () => null,
+            sendNow: () => Promise.resolve(),
+            cancel: () => {},
+            notices: () => [],
+        },
+        spendStopped: () => null,
+        verdict,
+        retryLastTurn: () => {},
+        onStop: () => {},
+        log: () => {},
+        ...over,
+    };
+    let result: ReturnType<typeof useAgentUnavailable> | undefined;
+    const Probe = () => {
+        result = useAgentUnavailable(props as any);
+        return null;
+    };
+    render(() => <Probe />);
+    return {
+        result: () => result!,
+        setFailure,
+        setVerdict,
+        setAuthUrl,
+        setHeld,
+    };
+}
+
+const quota = (at: number, resetsAtMs: number) => ({
+    data: { code: "usage_limit", title: "Usage limit reached", detail: "", retryable: true, resetsAtMs, limitWindow: "seven_day" },
+    at,
+    turnAttempted: true,
+});
+
+beforeEach(() => {
+    h.calls.length = 0;
+    h.storedEnv = "";
+    h.writeMeta!(() => ({}));
+    h.runtimeRow = null;
+    h.setServices!([]);
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+});
+
+afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+});
+
+describe("useAgentUnavailable: the Google Cloud project", () => {
+    const workspaceAgy = () => ({
+        providerId: () => "agy",
+        account: {
+            currentAccount: () => undefined,
+            switchCandidates: () => [],
+            bindCandidates: () => [],
+            switchToAccount: () => {},
+            onBindAccount: () => {},
+            onSwitchAccount: () => {},
+            signInAnother: () => {},
+            authEmail: () => "me@acme-example.com",
+        },
+    });
+
+    async function openForm() {
+        const c = mount(workspaceAgy());
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 10);
+        const view = c.result().view()!;
+        expect(view.descriptor.primary).toBe("use_cloud_project");
+        expect(view.cloudProject?.open).toBe(false);
+        view.primary.onClick();
+        return c;
+    }
+
+    it("is the primary of a Workspace agy account's starter quota, and opens a form under the sentence", async () => {
+        const c = await openForm();
+        expect(c.result().view()!.cloudProject?.open).toBe(true);
+    });
+
+    it("saves the project into the agent's environment, keeping its other lines, and starts the agent again", async () => {
+        h.storedEnv = "FOO=bar\nGOOGLE_CLOUD_PROJECT=old-project-1\n";
+        const c = await openForm();
+        c.result().view()!.cloudProject!.onSubmit(" proj-12345 ");
+        await vi.advanceTimersByTimeAsync(0);
+        const set = h.calls.find(([name]) => name === "set")![1];
+        expect(set.agent_id).toBe("a1");
+        expect(set.content_type).toBe("env");
+        expect(set.content).toBe("FOO=bar\nAGY_ADC_AUTH=true\nGOOGLE_CLOUD_PROJECT=proj-12345\nGOOGLE_CLOUD_QUOTA_PROJECT=proj-12345\nGOOGLE_CLOUD_LOCATION=global\n");
+        // The pane restarts on its own `cmd:env`, so that carries the project before the restart; its other lines stay.
+        expect(h.calls.map(([name]) => name)).toEqual(["get", "set", "merge", "stop", "start"]);
+        expect(h.calls[3][1]).toEqual({ blockid: "b1", force: false });
+        expect(h.calls[4][1]).toEqual({ agent_id: "a1" });
+        expect(h.readMeta!()["cmd:env"]).toEqual({
+            AGY_ADC_AUTH: "true",
+            GOOGLE_CLOUD_PROJECT: "proj-12345",
+            GOOGLE_CLOUD_QUOTA_PROJECT: "proj-12345",
+            GOOGLE_CLOUD_LOCATION: "global",
+        });
+        // With the project in its environment the agent is no longer on the account's starter quota: the form is gone.
+        expect(c.result().view()?.cloudProject?.open ?? false).toBe(false);
+        expect(c.result().view()?.descriptor.sentence ?? "").not.toContain("starter quota");
+    });
+
+    it("refuses what is not a project ID without touching the agent", async () => {
+        const c = await openForm();
+        c.result().view()!.cloudProject!.onSubmit("Not A Project");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(h.calls).toEqual([]);
+        expect(c.result().view()!.refused).toContain("not a project ID");
+        expect(c.result().view()!.cloudProject?.open).toBe(true);
+    });
+
+    it("takes srv's starter-quota title for a Workspace account even when no linked account says so (the machine's own sign-in)", async () => {
+        const c = mount({ ...workspaceAgy(), account: { ...workspaceAgy().account, authEmail: () => undefined } });
+        const failure = quota(NOW - 1000, NOW + 86_400_000);
+        c.setFailure({ ...failure, data: { ...failure.data, title: "Antigravity starter quota used up" } });
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 10);
+        const view = c.result().view()!;
+        expect(view.descriptor.primary).toBe("use_cloud_project");
+        expect(view.descriptor.sentence).toContain("free starter quota");
+    });
+
+    it("is not offered, and the quota is not called the starter quota, once the agent runs on a Google Cloud project or a key", async () => {
+        for (const env of [{ GOOGLE_CLOUD_PROJECT: "proj-12345", AGY_ADC_AUTH: "true" }, { GEMINI_API_KEY: "vault:k" }]) {
+            h.writeMeta!(() => ({ "cmd:env": env }));
+            const c = mount(workspaceAgy());
+            c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+            c.setVerdict("active");
+            await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 10);
+            const view = c.result().view()!;
+            expect(view.descriptor.sentence).not.toContain("starter quota");
+            expect(view.descriptor.primary).not.toBe("use_cloud_project");
+            cleanup();
+        }
+    });
+
+    it("is not offered to a personal account", async () => {
+        const c = mount({ ...workspaceAgy(), account: { ...workspaceAgy().account, authEmail: () => "me@gmail.com" } });
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 10);
+        const view = c.result().view()!;
+        expect(view.descriptor.secondaries).not.toContain("use_cloud_project");
+        expect(view.cloudProject).toBeUndefined();
+    });
+});
+
+describe("useAgentUnavailable", () => {
+    it("holds a blocking state for the debounce and shows it once it holds", async () => {
+        const c = mount();
+        expect(c.result().view()).toBeNull();
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS - 100);
+        expect(c.result().view()).toBeNull();
+        await vi.advanceTimersByTimeAsync(200);
+        expect(c.result().view()?.descriptor.kind).toBe("out_of_quota");
+        // The words are the panel's, with the reset and the window.
+        expect(c.result().view()?.descriptor.sentence).toContain("weekly limit is used up");
+    });
+
+    it("never shows a one-second blip", async () => {
+        const c = mount();
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(1000);
+        c.setFailure(null);
+        c.setVerdict(null);
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(c.result().view()).toBeNull();
+    });
+
+    it("heals at once when the fact that held it is gone", async () => {
+        const c = mount();
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()).not.toBeNull();
+        c.setVerdict("healed");
+        expect(c.result().view()).toBeNull();
+    });
+
+    it("yields to the sign-in card and the disconnect banner", async () => {
+        const c = mount();
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()).not.toBeNull();
+        c.setAuthUrl("https://example.com/login");
+        expect(c.result().view()).toBeNull();
+    });
+
+    it("writes one dismissal for the state, and a new state shows again", async () => {
+        const c = mount();
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        const view = c.result().view()!;
+        view.onDismiss();
+        await Promise.resolve();
+        expect(((h.readMeta!()[UNAVAILABLE_DISMISSED_META_KEY]) as { kind: string }).kind).toBe(view.descriptor.dismissKey);
+        expect(c.result().view()).toBeNull();
+        // A different reset is a new state: it shows again.
+        c.setFailure(quota(NOW - 500, NOW + 2 * 86_400_000));
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()?.descriptor.kind).toBe("out_of_quota");
+    });
+
+    it("counts the pane's held messages and the ones AgentMux holds for the agent", async () => {
+        h.runtimeRow = { state: "idle", desired: "running", runtime: "host", held_for_you: 2 };
+        const c = mount({ offline: { held: () => [{ id: "h1", text: "one", heldAt: 1 }], apiRetry: () => null, sendNow: () => Promise.resolve(), cancel: () => {}, notices: () => [] } });
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()?.waiting).toBe(3);
+    });
+
+    it("shows a failover's move until the pane completes a turn, and Undo goes back to where it came from", async () => {
+        const work = { id: "acc-1", name: "work", display_name: "Work", status: "ok" };
+        const personal = { id: "acc-2", name: "personal", display_name: "Personal", status: "ok" };
+        const switchToAccount = vi.fn();
+        h.writeMeta!(() => ({
+            "agent:account_move": {
+                from: "acc-1",
+                from_label: "Work",
+                to: "acc-2",
+                to_label: "Personal",
+                at: NOW - 1000,
+                by: "failover",
+            },
+        }));
+        const c = mount({
+            account: {
+                currentAccount: () => personal,
+                switchCandidates: () => [work, personal],
+                bindCandidates: () => [work, personal],
+                switchToAccount,
+                onBindAccount: () => {},
+                onSwitchAccount: () => {},
+                signInAnother: () => {},
+            authEmail: () => undefined,
+            },
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        const view = c.result().view()!;
+        expect(view.descriptor.kind).toBe("moved");
+        expect(view.descriptor.sentence).toContain("Personal");
+        // Undo picks the account the failover left, not just the first candidate.
+        view.primary.onClick();
+        expect(switchToAccount).toHaveBeenCalledWith(work);
+
+        // srv clears the move on the pane's first completed turn on the new account
+        // (`switch::clear_move_after_turn`), so the panel follows the meta: a completed turn, then srv's write.
+        h.paneSink!("b1", { type: "turn-ended", outcome: "completed" });
+        await vi.advanceTimersByTimeAsync(0);
+        h.writeMeta!(() => ({}));
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()).toBeNull();
+        // ...and a reload (a fresh hook on the same pane) does not revive the move.
+        cleanup();
+        const reloaded = mount({
+            account: {
+                currentAccount: () => personal,
+                switchCandidates: () => [work, personal],
+                bindCandidates: () => [work, personal],
+                switchToAccount,
+                onBindAccount: () => {},
+                onSwitchAccount: () => {},
+                signInAnother: () => {},
+            authEmail: () => undefined,
+            },
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(reloaded.result().view()).toBeNull();
+    });
+
+    it("reads the clock, not the tick counter", async () => {
+        const c = mount();
+        c.setFailure(quota(NOW - 1000, NOW + 3_600_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        const d = c.result().view()!.descriptor;
+        expect(d.resetAtMs).toBe(NOW + 3_600_000);
+        expect(d.sentence).toContain("in 1 h");
+    });
+
+    it("a facts change inside the window does not cancel the debounce", async () => {
+        const c = mount();
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(700);
+        c.setHeld([{ id: "h1", text: "one", heldAt: NOW }]);
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(c.result().view()).not.toBeNull();
+    });
+
+    it("a dismissal survives the clock ticking", async () => {
+        h.runtimeRow = { state: "signed_out", desired: "running", runtime: "host" };
+        const c = mount();
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()?.descriptor.kind).toBe("no_account");
+        c.result().view()!.onDismiss();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()).toBeNull();
+        h.bumpTick!();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(c.result().view()).toBeNull();
+    });
+
+    it("an errored agent is not a stopped agent", async () => {
+        h.runtimeRow = { state: "error", desired: "stopped", runtime: "host" };
+        const c = mount();
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()).toBeNull();
+        // Only the person's explicit stop (block meta) shows the stopped state.
+        h.writeMeta!((prev) => ({ ...prev, "agent:desired": "stopped" }));
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()?.descriptor.kind).toBe("stopped");
+    });
+
+    it("a new sign-in clears a removed-account notice", async () => {
+        const c = mount();
+        h.onMux!({ provider: "claude" });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()?.descriptor.kind).toBe("account_removed");
+        c.setAuthUrl("https://example.com/login");
+        await vi.advanceTimersByTimeAsync(0);
+        c.setAuthUrl(null);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()).toBeNull();
+    });
+
+    it("Retry now lifts the hold for an outage with no failed turn, and re-sends only a failed turn", async () => {
+        const sendNow = vi.fn(() => Promise.resolve());
+        const retryLastTurn = vi.fn();
+        h.setServices!([{ service: "model_api:claude", state: "offline" }]);
+        const offline = { held: () => [], apiRetry: () => null, sendNow, cancel: () => {}, notices: () => [] };
+        const c = mount({ offline, retryLastTurn });
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        const outage = c.result().view()!;
+        expect(outage.descriptor.kind).toBe("api_offline");
+        expect(outage.primary.id).toBe("retry_now");
+        outage.primary.onClick();
+        expect(sendNow).toHaveBeenCalledTimes(1);
+        expect(retryLastTurn).not.toHaveBeenCalled();
+
+        // With a failed turn behind it, the same action sends that turn again.
+        const failed = mount({
+            offline,
+            retryLastTurn,
+            paneModel: {
+                state: {
+                    failure: {
+                        at: NOW - 1000,
+                        turnAttempted: true,
+                        data: { code: "network", title: "Can't reach the API", detail: "", retryable: true },
+                    },
+                    turnPhase: { kind: "Idle" },
+                },
+                document: () => [],
+                dispatchPane: () => {},
+            },
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(failed.result().view()?.descriptor.kind).toBe("api_offline");
+        failed.result().view()!.primary.onClick();
+        expect(retryLastTurn).toHaveBeenCalledTimes(1);
+        expect(sendNow).toHaveBeenCalledTimes(1);
+    });
+
+    // Connectivity is back and nothing else is wrong, but a held message is still queued (its send
+    // was rejected or unconfirmed): the panel must stay for it alone, with its controls (#50057).
+    it("keeps a held message's controls after connectivity returns, until the queue empties", async () => {
+        const sendNow = vi.fn(() => Promise.resolve());
+        const cancel = vi.fn();
+        const [held, setHeld] = createSignal<Array<{ id: string; text: string; heldAt: number }>>([]);
+        const c = mount({ offline: { held, apiRetry: () => null, sendNow, cancel, notices: () => [] } });
+        // Healthy API, no failure: no panel while nothing is held.
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()).toBeNull();
+
+        // A held message remains (a rejected or unconfirmed send): the panel stays for it alone,
+        // at once — no entry debounce to wait out.
+        setHeld([{ id: "m1", text: "hello?", heldAt: NOW - 5000 }]);
+        await vi.advanceTimersByTimeAsync(0);
+        const view = c.result().view()!;
+        expect(view.descriptor.kind).toBe("held_waiting");
+        expect(view.held).toHaveLength(1);
+        expect(view.waiting).toBe(1);
+        expect(view.primary.id).toBe("send_now");
+        view.primary.onClick();
+        expect(sendNow).toHaveBeenCalledTimes(1);
+        view.onCancelHeld("m1");
+        expect(cancel).toHaveBeenCalledWith("m1");
+
+        // Queue empty: the panel goes.
+        setHeld([]);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()).toBeNull();
+    });
+
+    // A network-failed turn the recovery tracks is retried there — guarded, with its mark — not by
+    // a bare re-send; while that retry is in flight, Retry now sends nothing more (#50061).
+    it("Retry now on a tracked network failure goes through the guarded recovery and is a no-op while a retry is in flight", async () => {
+        const retryLastTurn = vi.fn();
+        let busy = false;
+        const retry = vi.fn(() => true);
+        h.setServices!([{ service: "model_api:claude", state: "offline" }]);
+        const c = mount({
+            retryLastTurn,
+            recovery: { retry, retryBusy: () => busy },
+            paneModel: {
+                state: {
+                    failure: {
+                        at: NOW - 1000,
+                        turnAttempted: true,
+                        data: { code: "network", title: "Can't reach the API", detail: "", retryable: true },
+                    },
+                    turnPhase: { kind: "Idle" },
+                },
+                document: () => [],
+                dispatchPane: () => {},
+            },
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()?.descriptor.kind).toBe("api_offline");
+        expect(c.result().view()!.primary.id).toBe("retry_now");
+        c.result().view()!.primary.onClick();
+        expect(retry).toHaveBeenCalledTimes(1);
+        expect(retryLastTurn).not.toHaveBeenCalled();
+
+        // A retry already on its way: the click sends nothing more.
+        busy = true;
+        c.result().view()!.primary.onClick();
+        expect(retry).toHaveBeenCalledTimes(1);
+        expect(retryLastTurn).not.toHaveBeenCalled();
+    });
+
+    it("Retry now falls back to the plain re-send when the recovery has no turn to retry", async () => {
+        const retryLastTurn = vi.fn();
+        const retry = vi.fn(() => false);
+        h.setServices!([{ service: "model_api:claude", state: "offline" }]);
+        const c = mount({
+            retryLastTurn,
+            recovery: { retry, retryBusy: () => false },
+            paneModel: {
+                state: {
+                    failure: {
+                        at: NOW - 1000,
+                        turnAttempted: true,
+                        data: { code: "network", title: "Can't reach the API", detail: "", retryable: true },
+                    },
+                    turnPhase: { kind: "Idle" },
+                },
+                document: () => [],
+                dispatchPane: () => {},
+            },
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        c.result().view()!.primary.onClick();
+        expect(retry).toHaveBeenCalledTimes(1);
+        expect(retryLastTurn).toHaveBeenCalledTimes(1);
+    });
+
+    it("clears a dismissal on the pane's next completed turn", async () => {
+        const c = mount();
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        const view = c.result().view()!;
+        view.onDismiss();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(h.readMeta!()[UNAVAILABLE_DISMISSED_META_KEY]).not.toBeNull();
+        expect(c.result().view()).toBeNull();
+        // A stopped or interrupted turn is not a completed one.
+        h.paneSink!("b1", { type: "turn-ended", outcome: "interrupted" });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(h.readMeta!()[UNAVAILABLE_DISMISSED_META_KEY]).not.toBeNull();
+        h.paneSink!("b1", { type: "turn-ended", outcome: "completed" });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(h.readMeta!()[UNAVAILABLE_DISMISSED_META_KEY]).toBeNull();
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()?.descriptor.kind).toBe("out_of_quota");
+    });
+
+    it("clears a dismissal when the state heals, so the same state can show again", async () => {
+        const c = mount();
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        c.result().view()!.onDismiss();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()).toBeNull();
+        // The limit lifts, then the very same limit is reported again: it is a new episode.
+        c.setVerdict("healed");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(h.readMeta!()[UNAVAILABLE_DISMISSED_META_KEY]).toBeNull();
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()?.descriptor.kind).toBe("out_of_quota");
+    });
+
+    it("keeps held messages reachable past a dismissal and the entry debounce", async () => {
+        const c = mount();
+        c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        c.result().view()!.onDismiss();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()).toBeNull();
+        // Held messages are only cancellable or sent from the panel now, so they keep it on screen.
+        c.setHeld([{ id: "h1", text: "one", heldAt: NOW }]);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()?.descriptor.kind).toBe("out_of_quota");
+        expect(c.result().view()?.held).toHaveLength(1);
+        // And while one waits, a fresh blocking state is not held back by the 1500 ms entry debounce.
+        c.setFailure(quota(NOW - 500, NOW + 2 * 86_400_000));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()?.descriptor.kind).toBe("out_of_quota");
+    });
+
+    it("shows srv's refusal when a Raise cap or Reset today is refused", async () => {
+        const spend = { at: 1, scope: "agent" as const, spent: 50, cap: 50, route: "", place: "Agent" };
+        const c = mount({ spendStopped: () => spend });
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        const view = c.result().view()!;
+        expect(view.descriptor.kind).toBe("spend_cap");
+        view.primary.onClick();
+        await vi.advanceTimersByTimeAsync(0);
+        await Promise.resolve();
+        expect(c.result().view()?.refused).toContain("no agent runs in block b");
+    });
+
+    it("keeps the failed-turn flag and the click for the sign-in it opens", async () => {
+        const relogin = vi.fn((_opts?: { retryAfterLogin?: boolean; event?: MouseEvent }) => Promise.resolve());
+        const expired = { id: "acct-1", name: "work", display_name: "work", status: "expired" };
+        const c = mount({
+            account: {
+                currentAccount: () => expired,
+                switchCandidates: () => [],
+                bindCandidates: () => [],
+                switchToAccount: () => {},
+                onBindAccount: () => {},
+                onSwitchAccount: () => {},
+                signInAnother: () => {},
+            authEmail: () => undefined,
+            },
+            status: { authUrl: () => null, flowRunning: () => false, relogin, loginViaTerminal: () => Promise.resolve() },
+        });
+        // A pre-launch auth record with an expired linked account is sign_in_expired, not no_account;
+        // no turn ran, so logging in must not resend an old message.
+        c.setFailure({ at: NOW - 1000, turnAttempted: false, data: { code: "auth", title: "Login required", detail: "", retryable: false } });
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        const prelaunch = c.result().view()!;
+        expect(prelaunch.descriptor.kind).toBe("sign_in_expired");
+        const click = new MouseEvent("click");
+        prelaunch.primary.onClick(click);
+        expect(relogin).toHaveBeenLastCalledWith({ retryAfterLogin: false, event: click });
+
+        // A real turn's 401 keeps the retry, and the click is still forwarded.
+        const signedOut = mount({
+            status: { authUrl: () => null, flowRunning: () => false, relogin, loginViaTerminal: () => Promise.resolve() },
+        });
+        signedOut.setFailure({ at: NOW - 1000, turnAttempted: true, data: { code: "auth", title: "Login required", detail: "", retryable: false } });
+        signedOut.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(signedOut.result().view()?.descriptor.kind).toBe("signed_out");
+        const click2 = new MouseEvent("click");
+        signedOut.result().view()!.primary.onClick(click2);
+        expect(relogin).toHaveBeenLastCalledWith({ retryAfterLogin: true, event: click2 });
+    });
+
+    it("signed out with a linked account it can adopt: Use an existing account binds it", async () => {
+        const onBindAccount = vi.fn();
+        const linked = { id: "acct-1", name: "work", display_name: "Work", status: "valid" };
+        const c = mount({
+            // switchCandidates excludes the linked account while signed out; bindCandidates includes it.
+            account: {
+                currentAccount: () => linked,
+                switchCandidates: () => [],
+                bindCandidates: () => [linked],
+                switchToAccount: () => {},
+                onBindAccount,
+                onSwitchAccount: () => {},
+                signInAnother: () => {},
+                authEmail: () => undefined,
+            },
+        });
+        c.setFailure({ at: NOW - 1000, turnAttempted: true, data: { code: "auth", title: "Login required", detail: "", retryable: false } });
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        const view = c.result().view()!;
+        expect(view.descriptor.kind).toBe("signed_out");
+        const use = view.actions.find((a) => a.id === "use_account");
+        expect(use).toBeDefined();
+        use!.onClick(new MouseEvent("click"));
+        expect(onBindAccount).toHaveBeenCalledTimes(1);
+    });
+});

@@ -22,7 +22,6 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-vi.mock("@/app/view/warden/open-warden", () => ({ openWarden: () => Promise.resolve() }));
 // Several parts of the pane listen for the same event: every listener hears it.
 const listeners = new Set<() => void>();
 const handlers = { get: (_event: string) => () => [...listeners].forEach((l) => l()), clear: () => listeners.clear() };
@@ -68,7 +67,7 @@ beforeEach(async () => {
     current = drone("Mine");
     rpc.state.mockImplementation(async () => ({ revision, saved_by: "agent:opaz", saved_at: 1 }));
     rpc.get.mockImplementation(async () => current);
-    model = new DroneViewModel({ blockId: "drone-changed-render-block", meta: () => ({}) } as any);
+    model = new DroneViewModel({ blockId: "drone-changed-render-block", meta: () => ({ "drone:section": "drones" }) } as any);
     await flush();
     await model.openDrone("d1");
     await flush();

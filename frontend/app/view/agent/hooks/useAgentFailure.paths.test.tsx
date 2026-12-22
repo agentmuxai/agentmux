@@ -258,7 +258,8 @@ describe("the stored failure seeded at mount", () => {
         await inRoot(async () => {
             mk({ blockId: "blk-7" });
             await flush();
-            expect(hub.atomCalls).toEqual([["blk-7", "agent:last_failure"]]);
+            // Read twice, both of its own block: the seed at mount, and the watch on the stored no-answer row.
+            expect(hub.atomCalls).toEqual([["blk-7", "agent:last_failure"], ["blk-7", "agent:last_failure"]]);
         });
     });
 
@@ -1327,7 +1328,7 @@ describe("the row hands each action to its caller", () => {
         });
     });
 
-    it("Login Again and Login via terminal pass turnAttempted on, defaulting to true", async () => {
+    it("Login Again and Sign in with terminal pass turnAttempted on, defaulting to true", async () => {
         for (const [turnAttempted, expected] of [
             [undefined, true],
             [false, false],
@@ -1337,8 +1338,8 @@ describe("the row hands each action to its caller", () => {
                 await flush();
                 external(fail("auth"), { turnAttempted });
                 click(ui, expected ? "Login Again" : "Log in");
-                click(ui, "Login via terminal");
-                expect(onLoginAgain).toHaveBeenCalledWith(expected);
+                click(ui, "Sign in with terminal");
+                expect(onLoginAgain.mock.calls[0][0]).toBe(expected);
                 expect(onLoginViaTerminal).toHaveBeenCalledWith(expected);
             });
         }

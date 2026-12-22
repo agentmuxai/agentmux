@@ -60,6 +60,8 @@ pub mod orphan_reaper;
 pub mod park_agents;
 #[cfg(test)]
 pub(crate) mod park_agents_tests;
+#[cfg(test)]
+mod run_saga_tests;
 pub mod promote_block_to_tab;
 pub mod recovery;
 pub mod pending_shutdown;
@@ -70,6 +72,8 @@ pub mod sensitive_runners;
 pub mod agent_notice;
 pub mod credential_notice;
 pub mod pane_confirm;
+pub mod turn_gate_answer;
+pub mod jekt_waiting_sync;
 pub mod capture_mask;
 pub mod deeplink_open;
 pub mod sensitive_window;
@@ -99,11 +103,14 @@ use serde_json::Value;
 use crate::sagas::log::{command_discriminant_name, SagaOutcome};
 use crate::server::AppState;
 
-/// Maximum wall-clock time a saga is allowed to run before the
-/// coordinator force-fails it. Tear-off sagas should complete in
-/// tens of milliseconds; the budget is generous to absorb SQLite
-/// write spikes without flapping in CI.
-const SAGA_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long a saga runs before the coordinator says so in the log. A slow saga is not
+/// failed: dropping it mid-run left part of its change applied with no compensation (a
+/// pane closed in the layout but not in the tab, a half-moved tab). Tear-off sagas
+/// should complete in tens of milliseconds; a SQLite write spike or a busy host can
+/// take longer, and the person's action still finishes.
+const SAGA_SLOW_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+/// How often a saga that is still running says so after that.
+const SAGA_STILL_RUNNING_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Read-only context passed to a saga's inner async function.
 /// Wraps the AppState handle and the saga's allocated id.
@@ -521,10 +528,9 @@ pub async fn emit_terminal(state: &AppState, saga_id: u64, terminal: SagaTermina
 pub fn classify_run_saga_result(result: &Result<serde_json::Value, String>) -> SagaTerminal<'_> {
     match result {
         Ok(_) => SagaTerminal::Completed,
-        // Timeouts/aborts: compensation never ran (run_saga's
-        // tokio::time::timeout cancels the inner future before it
-        // can compensate). Classify as Failed so recovery picks up
-        // the un-undone forward steps.
+        // A step that timed out or aborted: compensation never ran.
+        // Classify as Failed so recovery picks up the un-undone
+        // forward steps.
         Err(reason) if reason.contains("timed out") => SagaTerminal::Failed { reason },
         // Other Err: by convention, our sagas drive compensation
         // in their inner future before returning Err (each
@@ -540,11 +546,12 @@ pub fn classify_run_saga_result(result: &Result<serde_json::Value, String>) -> S
     }
 }
 
-/// Run a saga's inner future under a 5 s timeout. The inner future
-/// is responsible for emitting `SagaStarted` (the saga itself, since
-/// it owns the saga_id allocation) and any compensation it needs;
-/// `run_saga` only enforces the timeout and emits the terminal
-/// `SagaCompleted` / `SagaFailed`.
+/// Run a saga's inner future to its end. The inner future is
+/// responsible for emitting `SagaStarted` (the saga itself, since
+/// it owns the saga_id allocation) and any compensation it needs.
+/// A saga that takes longer than `SAGA_SLOW_AFTER` is logged, once and
+/// then every `SAGA_STILL_RUNNING_EVERY`, and keeps running: it ends
+/// with its own result, never with a clock.
 ///
 /// Concrete usage (per saga):
 /// ```ignore
@@ -561,8 +568,16 @@ pub async fn run_saga<Fut>(name: &'static str, fut: Fut) -> Result<Value, String
 where
     Fut: std::future::Future<Output = Result<Value, String>>,
 {
-    match tokio::time::timeout(SAGA_TIMEOUT, fut).await {
-        Ok(r) => r,
-        Err(_) => Err(format!("saga '{}' timed out after {:?}", name, SAGA_TIMEOUT)),
+    let started = std::time::Instant::now();
+    tokio::pin!(fut);
+    let mut wait = SAGA_SLOW_AFTER;
+    loop {
+        tokio::select! {
+            result = &mut fut => return result,
+            _ = tokio::time::sleep(wait) => {
+                tracing::warn!(saga = name, elapsed_ms = started.elapsed().as_millis() as u64, "[saga] still running; waiting for it to finish");
+                wait = SAGA_STILL_RUNNING_EVERY;
+            }
+        }
     }
 }

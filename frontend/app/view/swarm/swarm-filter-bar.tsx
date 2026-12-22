@@ -8,6 +8,7 @@ import { For, Show, type JSX } from "solid-js";
 import { splitMatches } from "./swarm-filter";
 import type { SwarmFilterState } from "./swarm-filter-state";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 
 /** `text` with the parts that match `words` marked; the same text when there are none. */
 export function Highlight(props: { text: string; words: readonly string[] }): JSX.Element {
@@ -50,13 +51,13 @@ export function SwarmFilterBar(props: { filter: SwarmFilterState; focusRef?: (fo
                 value={filter.text()}
                 onInput={filter.setText}
                 onClear={filter.clear}
-                placeholder="Filter agents and work…"
-                ariaLabel="Filter agents by name or what they are working on"
+                placeholder={t("swarm.filter.placeholder")}
+                ariaLabel={t("swarm.filter.aria")}
                 testId="swarm-filter"
             />
             <Show when={filtering()}>
-                <span class="swarm-filter-count" data-testid="swarm-filter-count" {...tip("Agents shown of the agents listed")}>
-                    {filter.counts().shown} of {filter.counts().total}
+                <span class="swarm-filter-count" data-testid="swarm-filter-count" {...tip(t("swarm.filter.countTip"))}>
+                    {t("swarm.filter.count", { shown: String(filter.counts().shown), total: String(filter.counts().total) })}
                 </span>
             </Show>
         </div>
@@ -67,9 +68,9 @@ export function SwarmFilterBar(props: { filter: SwarmFilterState; focusRef?: (fo
 export function SwarmFilterEmpty(props: { filter: SwarmFilterState }): JSX.Element {
     return (
         <div class="swarm-filter-empty" data-testid="swarm-filter-empty">
-            <span>No agents match “{props.filter.text().trim()}”</span>
+            <span>{t("swarm.filter.noMatch", { query: props.filter.text().trim() })}</span>
             <Button class="swarm-filter-empty-clear" onClick={() => props.filter.clear()}>
-                Clear
+                {t("swarm.filter.clear")}
             </Button>
         </div>
     );

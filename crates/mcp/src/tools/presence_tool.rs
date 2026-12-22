@@ -21,7 +21,8 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
     match name {
         "Presence" => {
             let (act, args) = pick("Presence", ACTS, arguments)?;
-            relabeled("Presence", ACTS, overlap::call(act.tool, &args, cx).await)
+            let result = relabeled("Presence", ACTS, overlap::call(act.tool, &args, cx).await)?;
+            Ok(cx.append_shared_folder_warning(result).await)
         }
         _ => Err(not_in_family()),
     }

@@ -86,7 +86,7 @@ fn facts(caller: &RemoteCaller, summary: &OfferSummary, route: &RouteCall, harne
         ("from".to_string(), fit(&caller.machine)),
         // Who asked, as the source signed it: the agent that sends the move may be another than the one that asked.
         ("asked_by".to_string(), fit(&format!("{} ({})", summary.requester, summary.asker_kind))),
-        ("runs".to_string(), fit(&summary.runtime)),
+        ("runs".to_string(), fit(&crate::server::app_api::agent_spawn::import::runtime::runs_line(&summary.runtime))),
         ("carries".to_string(), fit(&carries)),
         ("size".to_string(), size_text(summary.total_bytes)),
         // The move and the attempt the person is shown, so a higher attempt is a request of its own: a request is joined

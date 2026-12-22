@@ -127,11 +127,40 @@ pub(super) fn make_addressable(state: &AppState, uid: &str, block_id: &str, nonc
 }
 
 /// Whether the sender may start an agent: not one whose signature failed (`sig_verified` is `Some(false)`
-/// only for a sender that has a key and did not prove it). The hold's own test (`hold_applies`) has
-/// already kept LAN and WAN callers out.
+/// only for a sender that has a key and did not prove it). A message from another machine on the LAN never starts one: this
+/// machine holds it (`jekt_hold::peer_waits`), and the agent's own machine decides when it runs.
 fn may_start(req: &InjectionRequest) -> bool {
     // An unproven message never starts or wakes a stopped agent: it waits for the agent's next turn.
-    !req.unproven && req.sig_verified != Some(false)
+    !req.unproven && req.sig_verified != Some(false) && req.delivery_tier.as_deref() != Some("lan")
+}
+
+/// Whether a message asks no turn of its target: it wants no reply (`reply: none`) and is not urgent. A note like that waits for
+/// the agent's next turn, as it does for a running agent that has gone cold; it does not start a stopped agent, a paid session
+/// for a message that needed none. Work (any message that may be answered) and an urgent message do start it.
+fn asks_no_turn(req: &InjectionRequest) -> bool {
+    req.reply.as_deref() == Some("none") && !crate::backend::cold_hold::asks_to_wake(req.priority.as_deref())
+}
+
+/// Whether the agent `uid` is recorded as stopped (`agent:desired`): somebody stopped it, so a message is not a reason to run it.
+fn wanted_stopped(state: &AppState, uid: &str) -> bool {
+    super::app_api::agent_block::find_agent_block_by_uid(&state.mstore, uid)
+        .ok()
+        .flatten()
+        .is_some_and(|b| super::app_api::agent_attach::desired_of(&b.block).as_deref() == Some(super::app_api::agent_attach::DESIRED_STOPPED))
+}
+
+/// An urgent message from one of the agent's own leads: what starts an agent that is stopped on purpose.
+fn urgent_from_lead(state: &AppState, req: &InjectionRequest, target_uid: &str) -> bool {
+    crate::backend::cold_hold::asks_to_wake(req.priority.as_deref())
+        && !req.audit_source_uid.is_empty()
+        && crate::backend::agent_seat::lead_relation(&state.mstore, &req.audit_source_uid, target_uid).is_lead()
+}
+
+/// One line to the agent's lead that messages wait for it: a later message replaces it, and it starts no turn.
+fn tell_leader_it_waits(state: &AppState, uid: &str) {
+    let name = state.mstore.agent_def_get(uid).ok().flatten().map(|d| d.name).filter(|n| !n.is_empty()).unwrap_or_else(|| uid.to_string());
+    let note = format!("{name} is stopped, so messages to it wait (up to 24 h) and did not start it. Agents start, or an urgent message from you, starts it and delivers them.");
+    crate::backend::worker_notes::tell_leader_held(&state.mstore, uid, &note, &format!("held-for-stopped:{uid}"));
 }
 
 /// Whose starts per minute a message-started agent counts against: the sender's uid, which its token
@@ -156,6 +185,11 @@ pub(super) enum HeldStart {
     Blocked(String),
     /// The setting or the sender does not allow a start.
     No,
+    /// The message asks no turn ([`asks_no_turn`]): it waits for the agent's next turn, and `urgent` starts the agent now.
+    NoTurn,
+    /// The agent is recorded as stopped on purpose (`agent:desired`): the message waits for an explicit start, and its lead
+    /// was told once. Only an urgent message from the agent's own lead starts it.
+    Stopped,
 }
 
 impl HeldStart {
@@ -166,6 +200,8 @@ impl HeldStart {
             Self::Later(secs) => format!("agent {target} is not running — it starts in about {secs}s, once the sender's starts for this minute free up, and the message is delivered as soon as it is up (held for up to 24 h if the start fails)"),
             Self::Blocked(why) => format!("agent {target} is not running and was not started — held for up to 24 h, delivered when it starts. {why}"),
             Self::No => format!("agent {target} is not running — held for delivery on this AgentMux instance for up to 24 h"),
+            Self::NoTurn => format!("agent {target} is not running — held for up to 24 h and delivered when it next runs: a message that wants no reply does not start it (send it urgent to start it now)"),
+            Self::Stopped => format!("agent {target} is stopped on purpose — held for up to 24 h and delivered when it is started; a message does not start it (its lead's urgent message does)"),
         }
     }
 
@@ -175,7 +211,7 @@ impl HeldStart {
             Self::Starting => answer["starting"] = serde_json::json!(true),
             Self::Later(secs) => answer["starts_in_s"] = serde_json::json!(secs),
             Self::Blocked(why) => answer["start_blocked"] = serde_json::json!(why),
-            Self::No => {}
+            Self::No | Self::NoTurn | Self::Stopped => {}
         }
     }
 }
@@ -186,6 +222,13 @@ impl HeldStart {
 pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_uid: &str) -> HeldStart {
     if !starts_the_agent(enabled(state) && may_start(req)) {
         return HeldStart::No;
+    }
+    if wanted_stopped(state, target_uid) && !urgent_from_lead(state, req, target_uid) {
+        tell_leader_it_waits(state, target_uid);
+        return HeldStart::Stopped;
+    }
+    if asks_no_turn(req) {
+        return HeldStart::NoTurn;
     }
     if let Some(why) = super::agent_lifecycle::start_blocked(state, target_uid) {
         tracing::info!(target_uid = %target_uid, "message for a stopped agent: not starting it, the message stays held: {why}");

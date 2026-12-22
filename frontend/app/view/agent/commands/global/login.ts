@@ -18,6 +18,7 @@
  * is the exception. See spec §4.4 dispatcher note.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import { withLoginWindow } from "../../flows/login-window";
 import { notStoredNotice } from "@/app/agent-model/login-store-notice";
@@ -59,9 +60,7 @@ async function finalizeLoginSuccess(ctx: SlashCommandContext): Promise<SlashResu
     if (!refreshed) {
         return {
             kind: "error",
-            message:
-                "/login: signed in, but couldn't refresh the running agent with the new login. " +
-                "Reopen this pane if it still shows as logged out.",
+            message: t("slashCmd.login.notRefreshed"),
         };
     }
     // A pane that already showed the mount-time "Log in" bar (canRetry()
@@ -82,7 +81,9 @@ async function finalizeLoginSuccess(ctx: SlashCommandContext): Promise<SlashResu
 export const loginCommand: SlashCommand = {
     name: "login",
     category: "auth",
-    description: "Authenticate with the active provider (OAuth in browser)",
+    get description() {
+        return t("slashCmd.login.description");
+    },
     arg: { kind: "none" },
     availability: "any-agent",
     // The login's window opens inside the Enter that sent /login (its URL
@@ -91,33 +92,47 @@ export const loginCommand: SlashCommand = {
     handler: (ctx) => withLoginWindow(ctx.provider(), () => runLogin(ctx)),
 };
 
-const UNAVAILABLE_RESULT: SlashResult = {
-    kind: "error",
-    message: "/login: the CLI produced no login URL, and a terminal window couldn't be opened on this platform.",
-};
+function unavailableResult(): SlashResult {
+    return {
+        kind: "error",
+        message: t("slashCmd.login.unavailable"),
+    };
+}
 
 /** Never report success for a login that didn't complete
  *  (retro-agent-auth-relogin-noop-2026-07-01 §5.1). */
-function notDetectedResult(stage: "link" | "inapp" | "terminal"): SlashResult {
+function notDetectedResult(stage: "link" | "inapp" | "terminal" | "terminal-closed"): SlashResult {
     switch (stage) {
+        case "terminal-closed":
+            return {
+                kind: "error",
+                message: t("slashCmd.login.terminalClosed"),
+            };
         case "link":
             return {
                 kind: "error",
-                message:
-                    "/login: opened a login page, but no login was detected within 5 minutes. " +
-                    "Complete the login there, then run /login again.",
+                message: t("slashCmd.login.pageNotDetected"),
             };
         case "terminal":
             return {
                 kind: "error",
-                message:
-                    "/login: opened a terminal window, but no login was detected within 5 minutes. " +
-                    "Complete the login there, then run /login again.",
+                message: t("slashCmd.login.terminalNotDetected"),
             };
         case "inapp":
             // Another surface's login took the host's single login slot.
             return { kind: "ok" };
     }
+}
+
+function loginAuthEnv(ctx: SlashCommandContext): Record<string, string> {
+    const authEnv: Record<string, string> = {};
+    const envMeta = ctx.block()?.meta?.["cmd:env"];
+    if (envMeta && typeof envMeta === "object") {
+        for (const [k, v] of Object.entries(envMeta)) {
+            if (typeof v === "string") authEnv[k] = v;
+        }
+    }
+    return authEnv;
 }
 
 async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
@@ -129,11 +144,12 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
         try {
             cliPath = (await resolveProviderCli(prov, ctx.blockId)).cli_path;
         } catch (err: any) {
-            return { kind: "error", message: `/login: couldn't find the ${prov.cliCommand} CLI to run the login: ${err?.message ?? String(err)}` };
+            const message = t("slashCmd.login.cliNotFound", { cli: prov.cliCommand, error: String(err?.message ?? err) });
+            return { kind: "error", message };
         }
     }
     if (!prov || !cliPath) {
-        return { kind: "error", message: "/login: provider or CLI path not available" };
+        return { kind: "error", message: t("slashCmd.login.noCli") };
     }
     // reagent P1 on PR #2413 (round 3, third pass): mirrors the
     // cancel-flag reset every OTHER login-starting function
@@ -164,7 +180,7 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
     // the same "Use terminal instead". Without this, that escape read the
     // resting `false` and called onReady(), silently dropping a retry that
     // WAS owed when a real auth failure was pending — while clicking the
-    // row's own "Login via terminal" in the identical state retried. Same
+    // row's own "Sign in with terminal" in the identical state retried. Same
     // situation, opposite outcome, decided by which entry point the user
     // happened to use. Note this is also a behaviour CHANGE rather than a
     // pre-existing gap: before this PR that handler defaulted to true and
@@ -174,13 +190,7 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
     // credential operation with no turn owed a retry.
     ctx.beginRecoveryFlow(paneSnapshot(ctx.blockId)?.failure?.turnAttempted ?? false);
     try {
-        const authEnv: Record<string, string> = {};
-        const envMeta = ctx.block()?.meta?.["cmd:env"];
-        if (envMeta && typeof envMeta === "object") {
-            for (const [k, v] of Object.entries(envMeta)) {
-                if (typeof v === "string") authEnv[k] = v;
-            }
-        }
+        const authEnv = loginAuthEnv(ctx);
         // The same login-and-confirm core as the pane's own "Login Again"
         // (flows/login-and-confirm.ts): tier 1 opens the link in the
         // AuthUrlBox, and a tier-1 "opened" is polled and persisted there.
@@ -199,6 +209,7 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
             // SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.2 dropped it for
             // Claude, so /login runs the in-app tier 1 for Claude too.
             skipTier1: prov.headlessLoginUrlUnsupported === true,
+            allowTerminalFallback: prov.headlessLoginUrlUnsupported === true,
         });
         switch (result.kind) {
             case "signed-in":
@@ -211,9 +222,10 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
                 // spawn gate would still block the next turn.
                 return {
                     kind: "error",
-                    message:
-                        "/login: the login succeeded, but AgentMux couldn't save the account record. Try again in a moment.",
+                    message: t("slashCmd.login.saveFailed"),
                 };
+            case "error":
+                return { kind: "error", message: result.message };
             case "not-detected":
                 // The user left the flow (Cancel, "Use terminal instead", or
                 // closing the pane): nothing wrong to report.
@@ -222,10 +234,10 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
             case "not-stored":
                 return { kind: "error", message: `/login: ${notStoredNotice(result.why)}` };
             case "unavailable":
-                return UNAVAILABLE_RESULT;
+                return unavailableResult();
         }
     } catch (err: any) {
-        return { kind: "error", message: `/login failed: ${err?.message ?? String(err)}` };
+        return { kind: "error", message: t("slashCmd.login.failed", { error: String(err?.message ?? err) }) };
     } finally {
         ctx.endRecoveryFlow();
     }

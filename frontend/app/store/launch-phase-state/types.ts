@@ -26,7 +26,7 @@ export const LOGIN_LINK_CAPTURE_LABEL_MS = 15_000;
 export type AuthStatus = "authenticated" | "unauthenticated" | "unknown";
 
 /** Which pane action started a login: "Log in" / "Login Again" (relogin),
- *  or "Login via terminal". */
+ *  or "Sign in with terminal". */
 export type LoginVia = "relogin" | "terminal";
 
 /** One login the pane itself is running. At most one at a time. */
@@ -101,15 +101,17 @@ export type LoginStep =
     | { step: "provider-login"; linkCapture: boolean }
     /** Tier 1 gave up; a terminal is opening. */
     | { step: "fallback" }
+    /** A provider with only a key: nothing runs, the panel's key box waits for the person. */
+    | { step: "awaiting-key" }
     /** A login page or terminal is open; waiting for it to finish. */
-    | { step: "awaiting-completion"; deadlineMs: number };
+    | { step: "awaiting-completion"; deadlineMs: number; hint?: string };
 
 /** Why a pane login didn't sign in. Mirrors `LoginConfirmation` from
  *  flows/login-and-confirm.ts, plus "error" for a thrown failure or a CLI
  *  that couldn't be found (the hook supplies the text). */
 export type LoginFailure =
     | { kind: "save-failed" }
-    | { kind: "not-detected"; stage: "link" | "inapp" | "terminal" }
+    | { kind: "not-detected"; stage: "link" | "inapp" | "terminal" | "terminal-closed" }
     | { kind: "not-stored"; why: NotStoredWhy }
     | { kind: "unavailable" }
     | { kind: "error"; message: string };

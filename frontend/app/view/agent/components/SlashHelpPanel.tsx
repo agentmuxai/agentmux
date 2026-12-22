@@ -15,6 +15,7 @@
  */
 
 import { type JSX, createMemo, onCleanup, onMount } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import { For } from "solid-js/web";
 import { CloseButton } from "@/app/element/ui";
 import { eventBelongsToPaneOf } from "@/util/focusutil";
@@ -35,14 +36,23 @@ const CATEGORY_ORDER: SlashCommandCategory[] = [
     "help",
 ];
 
-const CATEGORY_LABEL: Record<SlashCommandCategory, string> = {
-    runtime: "Runtime",
-    session: "Session",
-    auth: "Auth",
-    query: "Query",
-    system: "System",
-    help: "Help",
-};
+/** A category's heading, in the person's language. */
+function categoryLabel(category: SlashCommandCategory): string {
+    switch (category) {
+        case "runtime":
+            return t("slashHelp.runtime");
+        case "session":
+            return t("slashHelp.session");
+        case "auth":
+            return t("slashHelp.auth");
+        case "query":
+            return t("slashHelp.query");
+        case "system":
+            return t("slashHelp.system");
+        case "help":
+            return t("slashHelp.help");
+    }
+}
 
 function argHint(cmd: SlashCommand): string {
     if (cmd.arg.kind === "none") return "";
@@ -66,7 +76,7 @@ export function SlashHelpPanel(props: SlashHelpPanelProps): JSX.Element {
         }
         return CATEGORY_ORDER.filter((cat) => byCategory.has(cat)).map((cat) => ({
             category: cat,
-            label: CATEGORY_LABEL[cat],
+            label: categoryLabel(cat),
             commands: (byCategory.get(cat) ?? []).sort((a, b) => a.name.localeCompare(b.name)),
         }));
     });
@@ -85,10 +95,10 @@ export function SlashHelpPanel(props: SlashHelpPanelProps): JSX.Element {
     onCleanup(() => document.removeEventListener("keydown", handleKeyDown, true));
 
     return (
-        <div class="slash-help" role="dialog" aria-label="Slash command help" ref={rootRef}>
+        <div class="slash-help" role="dialog" aria-label={t("slashHelp.label")} ref={rootRef}>
             <div class="slash-help__header">
-                <span class="slash-help__title">Slash commands</span>
-                <CloseButton size="sm" label="Close help" onClick={() => props.onClose()} />
+                <span class="slash-help__title">{t("slashHelp.title")}</span>
+                <CloseButton size="sm" label={t("slashHelp.close")} onClick={() => props.onClose()} />
             </div>
             <div class="slash-help__body">
                 <For each={grouped()}>
@@ -126,7 +136,7 @@ export function SlashHelpPanel(props: SlashHelpPanelProps): JSX.Element {
                 </For>
             </div>
             <div class="slash-help__hint">
-                <span>Click to run · Esc to close</span>
+                <span>{t("slashHelp.hint")}</span>
             </div>
         </div>
     );

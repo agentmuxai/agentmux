@@ -514,6 +514,36 @@ pub(crate) fn locate_bash() -> Result<PathBuf> {
     ))
 }
 
+/// The chunks still owed at EOF or a disconnected reader: the held CR override, the deferred line and
+/// the pending bytes, each with a dangling trailing `\r` dropped.
+fn flush_eof_chunks(
+    pending_cr_override: &mut Option<Vec<u8>>,
+    deferred_pending: &mut Option<Vec<u8>>,
+    pending: &mut Vec<u8>,
+) -> Vec<Vec<u8>> {
+    let mut chunks = Vec::new();
+    if let Some(mut held) = pending_cr_override.take() {
+        if held.last() == Some(&b'\r') {
+            held.pop();
+        }
+        if !held.is_empty() {
+            chunks.push(held);
+        }
+    }
+    if let Some(deferred) = deferred_pending.take() {
+        chunks.push(deferred);
+    }
+    if !pending.is_empty() {
+        if pending.last() == Some(&b'\r') {
+            pending.pop();
+        }
+        if !pending.is_empty() {
+            chunks.push(std::mem::take(pending));
+        }
+    }
+    chunks
+}
+
 /// Read raw bytes from a child stdio handle and forward chunks to
 /// the publisher with three flush triggers:
 ///
@@ -556,26 +586,8 @@ where
                 // EOF: flush any held CR override or A1 deferred line, then
                 // drain remainder, stripping a dangling lone \r (stream
                 // ended mid-spinner or mid-CRLF pair).
-                if let Some(mut held) = pending_cr_override.take() {
-                    if held.last() == Some(&b'\r') {
-                        held.pop();
-                    }
-                    if !held.is_empty() {
-                        let _ = tx.send(LineEvent { kind, bytes: held }).await;
-                    }
-                }
-                if let Some(deferred) = deferred_pending.take() {
-                    let _ = tx.send(LineEvent { kind, bytes: deferred }).await;
-                }
-                if !pending.is_empty() {
-                    if pending.last() == Some(&b'\r') {
-                        pending.pop();
-                    }
-                    if !pending.is_empty() {
-                        let _ = tx
-                            .send(LineEvent { kind, bytes: std::mem::take(&mut pending) })
-                            .await;
-                    }
+                for bytes in flush_eof_chunks(&mut pending_cr_override, &mut deferred_pending, &mut pending) {
+                    let _ = tx.send(LineEvent { kind, bytes }).await;
                 }
                 return;
             }
@@ -1335,27 +1347,8 @@ fn pty_reader_loop(
             Ok(None) => {
                 // EOF: flush any held CR override or A1 deferred line first,
                 // then drain remainder, stripping a dangling lone \r.
-                if let Some(mut held) = pending_cr_override.take() {
-                    if held.last() == Some(&b'\r') {
-                        held.pop();
-                    }
-                    if !held.is_empty() {
-                        let _ = tx.blocking_send(LineEvent { kind, bytes: held });
-                    }
-                }
-                if let Some(deferred) = deferred_pending.take() {
-                    let _ = tx.blocking_send(LineEvent { kind, bytes: deferred });
-                }
-                if !pending.is_empty() {
-                    if pending.last() == Some(&b'\r') {
-                        pending.pop();
-                    }
-                    if !pending.is_empty() {
-                        let _ = tx.blocking_send(LineEvent {
-                            kind,
-                            bytes: std::mem::take(&mut pending),
-                        });
-                    }
+                for bytes in flush_eof_chunks(&mut pending_cr_override, &mut deferred_pending, &mut pending) {
+                    let _ = tx.blocking_send(LineEvent { kind, bytes });
                 }
                 return;
             }
@@ -1425,27 +1418,8 @@ fn pty_reader_loop(
             Err(std_mpsc::RecvTimeoutError::Disconnected) => {
                 // Reader thread died without EOF — flush CR override / A1
                 // deferred line, then drain.
-                if let Some(mut held) = pending_cr_override.take() {
-                    if held.last() == Some(&b'\r') {
-                        held.pop();
-                    }
-                    if !held.is_empty() {
-                        let _ = tx.blocking_send(LineEvent { kind, bytes: held });
-                    }
-                }
-                if let Some(deferred) = deferred_pending.take() {
-                    let _ = tx.blocking_send(LineEvent { kind, bytes: deferred });
-                }
-                if !pending.is_empty() {
-                    if pending.last() == Some(&b'\r') {
-                        pending.pop();
-                    }
-                    if !pending.is_empty() {
-                        let _ = tx.blocking_send(LineEvent {
-                            kind,
-                            bytes: std::mem::take(&mut pending),
-                        });
-                    }
+                for bytes in flush_eof_chunks(&mut pending_cr_override, &mut deferred_pending, &mut pending) {
+                    let _ = tx.blocking_send(LineEvent { kind, bytes });
                 }
                 return;
             }

@@ -44,6 +44,18 @@ describe("RemovedHarnessActions", () => {
         expect(del).not.toHaveBeenCalled();
     });
 
+    it("offers an agent on a replaced harness only the move, to its replacement, with no delete", async () => {
+        fork.mockResolvedValue({ id: "new-1" });
+        const onChanged = vi.fn();
+        render(() => <RemovedHarnessActions agentId="gem-1" name="Vexa" replacedBy="agy" onChanged={onChanged} />);
+        expect(screen.queryByTestId("removed-harness-delete")).toBeNull();
+        expect(screen.getByTestId("removed-harness-move").textContent).toContain("Antigravity CLI");
+        fireEvent.click(screen.getByTestId("removed-harness-move"));
+        fireEvent.click(screen.getByText("Make the copy"));
+        await waitFor(() => expect(onChanged).toHaveBeenCalled());
+        expect(fork).toHaveBeenCalledWith({}, { source_id: "gem-1", branch_label: "", provider: "agy" });
+    });
+
     it("deletes the agent only after the confirm, and Cancel deletes nothing", async () => {
         del.mockResolvedValue(undefined);
         const onChanged = mount();

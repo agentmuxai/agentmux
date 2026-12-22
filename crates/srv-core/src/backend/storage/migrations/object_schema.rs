@@ -210,6 +210,7 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             description TEXT NOT NULL DEFAULT '',
             graph       TEXT NOT NULL DEFAULT '{\"nodes\":[],\"edges\":[]}',
             viewport    TEXT NOT NULL DEFAULT '{\"x\":0,\"y\":0,\"zoom\":1}',
+            triggers    TEXT NOT NULL DEFAULT '[]',
             created_at  INTEGER NOT NULL DEFAULT 0,
             updated_at  INTEGER NOT NULL DEFAULT 0
         );
@@ -252,6 +253,7 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             version  INTEGER NOT NULL,
             graph    TEXT NOT NULL,
             hash     TEXT NOT NULL,
+            triggers TEXT NOT NULL DEFAULT '[]',
             saved_at INTEGER NOT NULL,
             saved_by TEXT NOT NULL,
             PRIMARY KEY (drone_id, version)
@@ -266,6 +268,14 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             set_at   INTEGER NOT NULL,
             set_by   TEXT NOT NULL,
             PRIMARY KEY (drone_id, agent, kind)
+        );
+
+        -- Old job ids -> the trigger/drone they became (SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md §5.4).
+        CREATE TABLE IF NOT EXISTS db_drone_trigger_aliases (
+            old_job_id TEXT PRIMARY KEY,
+            trigger_id TEXT NOT NULL DEFAULT '',
+            drone_id   TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL DEFAULT 0
         );
 
         -- v10: Standalone skill and MCP server primitives (composable model).
@@ -525,6 +535,9 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
         CREATE TABLE IF NOT EXISTS db_agent_jekt_keys (
             agent_id   TEXT PRIMARY KEY,
             hmac_key   TEXT NOT NULL,
+            -- The key sealed with the Vault key (storage/signing_key_seal.rs), AAD `jekt:<agent_id>`;
+            -- hmac_key is empty for a sealed row. Additive: an older build reads hmac_key only.
+            sealed     BLOB NOT NULL DEFAULT x'',
             created_at INTEGER NOT NULL DEFAULT 0
         );
 
@@ -545,6 +558,9 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             agent_id    TEXT PRIMARY KEY,
             public_key  TEXT NOT NULL,
             private_key TEXT NOT NULL,
+            -- Sealed with the Vault key (storage/signing_key_seal.rs), AAD `lan:<agent_id>`; private_key
+            -- is empty for a sealed row. Additive: an older build reads private_key only.
+            sealed      BLOB NOT NULL DEFAULT x'',
             created_at  INTEGER NOT NULL DEFAULT 0
         );
 
@@ -567,6 +583,9 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             public_key  TEXT NOT NULL,
             private_key TEXT NOT NULL,
             key_version INTEGER NOT NULL DEFAULT 1,
+            -- Sealed with the Vault key (storage/signing_key_seal.rs), AAD `wan-legacy:<agent_id>`;
+            -- private_key is empty for a sealed row. Additive.
+            sealed      BLOB NOT NULL DEFAULT x'',
             created_at  INTEGER NOT NULL DEFAULT 0
         );
 
@@ -579,10 +598,36 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
         -- No FOREIGN KEY on purpose: a token must be mintable in the same
         -- critical section as the row it belongs to without ordering the
         -- two inserts, and purge_agent_dependents already owns cleanup.
+        --
+        -- `sealed` (added without a version bump) is where the token is
+        -- kept: sealed with the Vault key, AAD `agent-token:<agent_id>`.
+        -- `token` is empty for a sealed row and holds a value only for one
+        -- the one-time boot migration could not seal (no Vault key); an
+        -- older build ignores the column and reads the plaintext rows.
         CREATE TABLE IF NOT EXISTS db_agent_tokens (
             agent_id   TEXT PRIMARY KEY,
-            token      TEXT NOT NULL,
+            token      TEXT NOT NULL DEFAULT '',
+            sealed     BLOB NOT NULL DEFAULT x'',
             created_at INTEGER NOT NULL DEFAULT 0
+        );
+        -- One row (id 1): when the rewrite that scrubs what SQLite held of a
+        -- sealed agent token last finished (0 = not yet). It exists so a VACUUM
+        -- that could not run (a full disk, an I/O error) is retried at the next
+        -- start instead of forgotten. Additive, applied on every open: no
+        -- version bump, and an older build never reads it.
+        CREATE TABLE IF NOT EXISTS db_agent_token_seal (
+            id           INTEGER PRIMARY KEY CHECK (id = 1),
+            compacted_at INTEGER NOT NULL DEFAULT 0
+        );
+        -- The same marker for the pass that seals agent environments (storage/env_seal.rs).
+        CREATE TABLE IF NOT EXISTS db_agent_env_seal (
+            id           INTEGER PRIMARY KEY CHECK (id = 1),
+            compacted_at INTEGER NOT NULL DEFAULT 0
+        );
+        -- The same marker for the pass that seals the signing private keys (storage/signing_key_seal.rs).
+        CREATE TABLE IF NOT EXISTS db_signing_key_seal (
+            id           INTEGER PRIMARY KEY CHECK (id = 1),
+            compacted_at INTEGER NOT NULL DEFAULT 0
         );
 
         -- v38: names of deleted agents, lowercased -- identity M4a,
@@ -607,6 +652,8 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             uid         TEXT PRIMARY KEY,
             public_key  TEXT NOT NULL,
             private_key TEXT NOT NULL,
+            -- Sealed with the Vault key (storage/signing_key_seal.rs), AAD `lan-uid:<uid>`.
+            sealed      BLOB NOT NULL DEFAULT x'',
             created_at  INTEGER NOT NULL DEFAULT 0,
             copied_from TEXT NOT NULL DEFAULT ''
         );
@@ -614,6 +661,8 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             uid         TEXT PRIMARY KEY,
             public_key  TEXT NOT NULL,
             private_key TEXT NOT NULL,
+            -- Sealed with the Vault key (storage/signing_key_seal.rs), AAD `wan-uid:<uid>`.
+            sealed      BLOB NOT NULL DEFAULT x'',
             created_at  INTEGER NOT NULL DEFAULT 0,
             copied_from TEXT NOT NULL DEFAULT ''
         );
@@ -694,6 +743,25 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             device_key   TEXT NOT NULL DEFAULT '',
             created_ms   INTEGER NOT NULL,
             last_seen_ms INTEGER NOT NULL DEFAULT 0
+        );
+
+        -- AgentMux Away: the pairing ids this computer's own Pair a browser made (storage/away_offers.rs). Additive, applied on
+        -- every open, so no version bump.
+        CREATE TABLE IF NOT EXISTS db_away_offers (
+            pairing_id TEXT PRIMARY KEY,
+            created_ms INTEGER NOT NULL
+        );
+        -- The ones the person disconnected. Kept, not deleted: a Disconnect that the cloud did not take can be tried again.
+        CREATE TABLE IF NOT EXISTS db_away_ended (
+            pairing_id TEXT PRIMARY KEY,
+            ended_ms   INTEGER NOT NULL
+        );
+        -- The browser key (its RFC 7638 thumbprint) the person confirmed at pairing by comparing the check code on both screens. A
+        -- browser is let in only with a grant bound to this key. Never changed once written: another browser is another pairing.
+        CREATE TABLE IF NOT EXISTS db_away_confirmed (
+            pairing_id   TEXT PRIMARY KEY,
+            jkt          TEXT NOT NULL,
+            confirmed_ms INTEGER NOT NULL
         );
 
         -- The bundles picked for an agent, in order; its own bundle
@@ -996,6 +1064,28 @@ pub(super) fn add_agent_columns(conn: &Connection) -> Result<(), StoreError> {
         // replayed with TIER=info and never sensitive, as it was accepted. No bump: an older build ignores it.
         "ALTER TABLE db_jekt_held ADD COLUMN unproven INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE db_agent_native_memory ADD COLUMN last_seen_mtime_ms INTEGER NOT NULL DEFAULT 0", // a table made before this column
+        // The agent identity token sealed with the Vault key (storage/agent_tokens.rs): the plaintext
+        // `token` column is cleared once the boot migration has sealed and verified it. No bump: an
+        // older build ignores the column and reads the plaintext rows a failed seal leaves behind.
+        "ALTER TABLE db_agent_tokens ADD COLUMN sealed BLOB NOT NULL DEFAULT x''",
+        // The drone's "When to run" triggers, saved with the drone (no bump: an older build ignores the columns).
+        "ALTER TABLE db_drone_definitions ADD COLUMN triggers TEXT NOT NULL DEFAULT '[]'",
+        "ALTER TABLE db_drone_versions ADD COLUMN triggers TEXT NOT NULL DEFAULT '[]'",
+    ])?;
+    Ok(())
+}
+
+/// The signing private keys sealed with the Vault key (`storage/signing_key_seal.rs`): the plaintext
+/// column is cleared once the boot pass has sealed and verified it. No bump: before a row is sealed an
+/// older build reads the plaintext column and the boot pass leaves a row it could not seal plaintext;
+/// once sealed, a build older than this one reads an empty key, so a downgrade must not run.
+pub(super) fn add_signing_key_columns(conn: &Connection) -> Result<(), StoreError> {
+    apply_additive_columns(conn, [
+        "ALTER TABLE db_agent_jekt_keys ADD COLUMN sealed BLOB NOT NULL DEFAULT x''",
+        "ALTER TABLE db_agent_lan_keys ADD COLUMN sealed BLOB NOT NULL DEFAULT x''",
+        "ALTER TABLE db_agent_wan_keys ADD COLUMN sealed BLOB NOT NULL DEFAULT x''",
+        "ALTER TABLE db_agent_lan_keys_by_uid ADD COLUMN sealed BLOB NOT NULL DEFAULT x''",
+        "ALTER TABLE db_agent_wan_keys_by_uid ADD COLUMN sealed BLOB NOT NULL DEFAULT x''",
     ])?;
     Ok(())
 }

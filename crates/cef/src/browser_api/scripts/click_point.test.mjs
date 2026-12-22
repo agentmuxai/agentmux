@@ -65,7 +65,11 @@ function page({ vw = 800, vh = 600, topmost } = {}) {
             innerText: opts.text || "",
             labels: opts.labels || [],
             control: opts.control || null,
-            getAttribute: () => null,
+            getAttribute: k => (opts.attrs && opts.attrs[k]) ?? null,
+            assignedSlot: opts.assignedSlot || null,
+            host: opts.host || null,
+            getRootNode: () => ({ getElementById: id => els.find(c => c.id === id) || null }),
+            id: opts.id || "",
             getClientRects: () => (opts.noBox ? [] : [r]),
             contains: n => {
                 for (let x = n; x; x = x.parentNode) if (x === e) return true;
@@ -176,6 +180,42 @@ describe("click_point: a click that can't land says why", () => {
         const b = el("button", rect(100, 100, 200, 140), { text: "Buy" });
         el("div", rect(0, 0, 800, 200), { text: "Sticky header" });
         expect(clickPoint.call(b).error).toContain('<button "Buy"> is covered by <div "Sticky header">');
+    });
+
+    it("clicks a button whose own label span is what the click lands on", () => {
+        const { el } = page({ topmost: (x, y, els) => els[1] });
+        const b = el("button", rect(100, 100, 200, 140), { text: "View product details" });
+        el("span", rect(110, 110, 190, 130), { parent: b, text: "View product details" });
+        expect(clickPoint.call(b)).toEqual({ x: 150, y: 120 });
+    });
+
+    it("clicks a button whose label span is slotted into it from outside its shadow tree", () => {
+        // The button is in a component's shadow tree; the label span is the component's own child, slotted in.
+        const { el } = page({ topmost: (x, y, els) => els[3] });
+        const host = el("fluent-button", rect(100, 100, 200, 140), { text: "Add Entra application" });
+        const shadow = { parentNode: null, host };
+        const b = el("button", rect(100, 100, 200, 140), { text: "Add Entra application" });
+        b.parentNode = shadow;
+        const slot = el("slot", rect(100, 100, 200, 140));
+        slot.parentNode = b;
+        el("span", rect(110, 110, 190, 130), { parent: host, text: "Add Entra application", assignedSlot: slot });
+        expect(clickPoint.call(b)).toEqual({ x: 150, y: 120 });
+    });
+
+    it("clicks a button whose words are a span the page names with aria-labelledby", () => {
+        const { el } = page({ topmost: (x, y, els) => els[1] });
+        const b = el("button", rect(100, 100, 200, 140), { attrs: { "aria-labelledby": "lbl" } });
+        el("span", rect(100, 100, 200, 140), { id: "lbl", text: "Start update" });
+        expect(clickPoint.call(b)).toEqual({ x: 150, y: 120 });
+    });
+
+    it("still refuses a sibling that is not the target's own label, and a slotted node of another component", () => {
+        const { el } = page({ topmost: (x, y, els) => els[els.length - 1] });
+        const b = el("button", rect(100, 100, 200, 140), { text: "Buy" });
+        const other = el("div", rect(0, 0, 800, 200));
+        const slot = el("slot", rect(0, 0, 800, 200), { parent: other });
+        el("span", rect(0, 0, 800, 200), { text: "Sale ends today", assignedSlot: slot });
+        expect(clickPoint.call(b).error).toContain('<button "Buy"> is covered by <span "Sale ends today">');
     });
 
     it("names nothing when the point hits nothing", () => {

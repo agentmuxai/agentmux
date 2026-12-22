@@ -10,6 +10,9 @@
 
 import type { WidgetPackageInfo, WidgetPaneInfo } from "@/app/store/rpc-api/widgets";
 import { isSectionMeta, movedMeta, retiredSection, sectionKeyOf } from "@/app/store/pane-sections";
+import { isLightTheme } from "@/app/menu/base-menus";
+import { scopeTokenValue, themeTokens } from "@/app/themes/theme-tokens";
+import { settledWindowTheme } from "@/app/store/window-appearance";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import type { StatusLook, StatusTone } from "./widget-panes";
 
@@ -93,62 +96,55 @@ export function bridgeErrorOf(e: unknown): BridgeError {
     return new BridgeError(ERR.INTERNAL, message);
 }
 
-export type BridgeReply = { result: unknown } | { error: { code: number; message: string; data?: unknown } };
+type BridgeReply = { result: unknown } | { error: { code: number; message: string; data?: unknown } };
 
 const ok = (result: unknown = {}): BridgeReply => ({ result });
 const fail = (code: number, message: string, data?: unknown): BridgeReply => ({ error: { code, message, ...(data ? { data } : {}) } });
 
-/**
- * The value an app variable resolves to, as a concrete CSS value: a widget's
- * document can't see the app's variables, so a value that is itself a
- * `var(...)` (or a font shorthand) would mean nothing there. A hidden probe
- * element applies the variable to `property` and reads the computed result.
+/** The colors and fonts a widget's CSS variables carry (§6.3 `Theme`), from the generated token table (SPEC_INSTANT_THEME_SWITCH
+ * §4.4) rather than a probe element and a computed-style read per token: `scope` is its pane's frame, which carries the
+ * pane's backdrop as inline custom properties when it has one (docs/specs/SPEC_PANE_BACKGROUND_THEMES_2026_11_15.md §7.5),
+ * so a widget in a pane with a backdrop gets the backdrop's colors and its side as `mode`. Without a scope, or in a pane
+ * with no backdrop, they are the app theme's.
  */
-function resolveVar(name: string, property: "color" | "font-family" | "border-top-left-radius", fallback: string, root: Element = document.documentElement): string {
-    const probe = document.createElement("span");
-    probe.style.cssText = "position:absolute;visibility:hidden;pointer-events:none;border-style:solid;";
-    probe.style.setProperty(property, `var(${name})`);
-    root.appendChild(probe);
-    try {
-        const value = getComputedStyle(probe).getPropertyValue(property).trim();
-        // An unset variable leaves the property at its initial value.
-        return value && value !== "0px" && value !== "rgba(0, 0, 0, 0)" ? value : fallback;
-    } finally {
-        probe.remove();
-    }
-}
-
-/**
- * The colors and fonts a widget's CSS variables carry (§6.3 `Theme`), resolved where the widget lives: `scope` is its
- * pane's frame, which carries the pane's backdrop when it has one (docs/specs/SPEC_PANE_BACKGROUND_THEMES_2026_11_15.md
- * §7.5), so a widget in a pane with a backdrop gets the backdrop's colors and its side as `mode`. Without a scope, or in a
- * pane with no backdrop, they are the app's.
- */
-export function bridgeTheme(pkg: Pick<WidgetPackageInfo, "default_hue">, scope?: Element): { mode: "dark" | "light"; vars: Record<string, string> } {
-    const root = scope ?? document.documentElement;
-    const side = scope ? ((scope as HTMLElement).style?.getPropertyValue("color-scheme") || getComputedStyle(scope).colorScheme) : "";
-    const light = side.includes("light") || (!side.includes("dark") && (document.documentElement.classList.contains("light") || document.documentElement.dataset.theme === "light"));
-    const color = (name: string, fallback: string) => resolveVar(name, "color", fallback, root);
-    const bg = color("--main-bg-color", light ? "#ffffff" : "#1e1e1e");
-    const muted = color("--secondary-text-color", "#9a9a9a");
-    const accent = color("--accent-color", "#58c142");
+export function bridgeTheme(
+    pkg: Pick<WidgetPackageInfo, "default_hue">,
+    scope?: Element,
+    themeId?: string
+): { mode: "dark" | "light"; vars: Record<string, string> } {
+    const theme = themeId ?? settledWindowTheme();
+    const appTokens = themeTokens(theme);
+    const token = (name: string, fallback: string): string => {
+        if (scope) {
+            const scoped = scopeTokenValue(scope, name, appTokens);
+            if (scoped !== undefined) return scoped;
+        }
+        const value = appTokens[name];
+        return value !== undefined && value !== "" ? value : fallback;
+    };
+    const side = scope ? ((scope as HTMLElement).style?.getPropertyValue("color-scheme") ?? "").trim() : "";
+    const light = side ? side.includes("light") : isLightTheme(theme);
+    const bg = token("--main-bg-color", light ? "#ffffff" : "#1e1e1e");
+    const muted = token("--secondary-text-color", "#9a9a9a");
+    const accent = token("--accent-color", "#58c142");
+    const radius = token("--radius-md", "6px");
     return {
         mode: light ? "light" : "dark",
         vars: {
             "--am-bg": bg,
-            "--am-fg": color("--main-text-color", light ? "#1f1f1f" : "#e6e6e6"),
+            "--am-fg": token("--main-text-color", light ? "#1f1f1f" : "#e6e6e6"),
             "--am-muted": muted,
             "--am-accent": accent,
-            "--am-border": color("--border-color", "#3a3a3a"),
-            "--am-surface-raised": color("--elevated-bg-color", bg),
-            "--am-fg-faint": color("--tertiary-text-color", muted),
-            "--am-info": color("--info-color", accent),
-            "--am-error": color("--error-color", "#e5484d"),
-            "--am-warning": color("--warning-color", "#f5a623"),
-            "--am-success": color("--success-color", "#46a758"),
-            "--am-font": resolveVar("--font-sans", "font-family", "system-ui, sans-serif", root),
-            "--am-font-mono": resolveVar("--font-mono", "font-family", "ui-monospace, monospace", root),
-            "--am-radius": resolveVar("--radius-md", "border-top-left-radius", "6px", root),
+            "--am-border": token("--border-color", "#3a3a3a"),
+            "--am-surface-raised": token("--elevated-bg-color", bg),
+            "--am-fg-faint": token("--tertiary-text-color", muted),
+            "--am-info": token("--info-color", accent),
+            "--am-error": token("--error-color", "#e5484d"),
+            "--am-warning": token("--warning-color", "#f5a623"),
+            "--am-success": token("--success-color", "#46a758"),
+            "--am-font": token("--font-sans", "system-ui, sans-serif"),
+            "--am-font-mono": token("--font-mono", "ui-monospace, monospace"),
+            "--am-radius": radius === "0" || radius === "0px" ? "6px" : radius,
             "--am-pane-hue": String(pkg.default_hue ?? 210),
         },
     };
@@ -449,7 +445,7 @@ function otherViewAllows(view: string, key: string, value: unknown): boolean {
  * `otherViewAllows` allows: everything else (a controller, a command, a connection) is dropped, so
  * `panes` opens panes and never runs anything.
  */
-export function paneMetaForWidget(pkg: Pick<WidgetPackageInfo, "id" | "panes">, view: string, meta: Record<string, unknown>): Record<string, unknown> {
+function paneMetaForWidget(pkg: Pick<WidgetPackageInfo, "id" | "panes">, view: string, meta: Record<string, unknown>): Record<string, unknown> {
     const out: Record<string, unknown> = {};
     if (pkg.panes.some((p) => p.view === view)) {
         for (const [k, v] of Object.entries(meta)) if (v !== null && v !== undefined) out[`widget:${pkg.id}:${k}`] = v;

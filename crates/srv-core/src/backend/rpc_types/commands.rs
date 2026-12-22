@@ -4,30 +4,6 @@
 //! RPC command-name string constants (match Go's `wshrpc.Command_*` constants)
 //! plus assorted size/type/client constants.
 
-// ---- Size/type constants (match Go) ----
-
-pub const MAX_FILE_SIZE: usize = 50 * 1024 * 1024; // 50M
-pub const MAX_DIR_SIZE: usize = 1024;
-pub const FILE_CHUNK_SIZE: usize = 64 * 1024;
-pub const DIR_CHUNK_SIZE: usize = 128;
-
-pub const LOCAL_CONN_NAME: &str = "local";
-
-// ---- RPC type constants ----
-
-pub const RPC_TYPE_CALL: &str = "call";
-pub const RPC_TYPE_RESPONSE_STREAM: &str = "responsestream";
-pub const RPC_TYPE_STREAMING_REQUEST: &str = "streamingrequest";
-pub const RPC_TYPE_COMPLEX: &str = "complex";
-
-// ---- CreateBlock action constants ----
-
-pub const CREATE_BLOCK_ACTION_REPLACE: &str = "replace";
-pub const CREATE_BLOCK_ACTION_SPLIT_UP: &str = "splitup";
-pub const CREATE_BLOCK_ACTION_SPLIT_DOWN: &str = "splitdown";
-pub const CREATE_BLOCK_ACTION_SPLIT_LEFT: &str = "splitleft";
-pub const CREATE_BLOCK_ACTION_SPLIT_RIGHT: &str = "splitright";
-
 // ---- Command constants (match Go's wshrpc.Command_* constants) ----
 
 // Special commands
@@ -115,6 +91,10 @@ pub const COMMAND_PINS_ADOPT: &str = "pins.adopt";
 pub const COMMAND_PINS_ASKS: &str = "pins.asks";
 /// The person allows or refuses one agent's ask to change a pin (operator only).
 pub const COMMAND_PINS_ASK_ANSWER: &str = "pins.ask.answer";
+/// The services agents proposed for this install's Jekt registry, waiting for the person (the window only).
+pub const COMMAND_SERVICES_ASKS: &str = "services.asks";
+/// The person allows or refuses one agent's proposal to add a service (the window only).
+pub const COMMAND_SERVICES_ASK_ANSWER: &str = "services.ask.answer";
 /// The person's standing browser grants, the presets and the known powers (the user only).
 pub const COMMAND_BROWSER_GRANTS_LIST: &str = "browsergrants.list";
 /// Give an agent powers on one site, until revoked (the user only).
@@ -166,6 +146,7 @@ pub const COMMAND_CHAT_CREATE: &str = "chat.create";
 pub const COMMAND_CHAT_READ: &str = "chat.read";
 pub const COMMAND_CHAT_MESSAGE: &str = "chat.message";
 pub const COMMAND_CHAT_SEARCH: &str = "chat.search";
+pub const COMMAND_CHAT_PEOPLE: &str = "chat.people";
 pub const COMMAND_CHAT_POST: &str = "chat.post";
 pub const COMMAND_CHAT_MARKREAD: &str = "chat.markread";
 pub const COMMAND_CHAT_EDIT: &str = "chat.edit";
@@ -177,6 +158,9 @@ pub const COMMAND_CHAT_REMOVEMEMBER: &str = "chat.removemember";
 pub const COMMAND_CHAT_TYPING: &str = "chat.typing";
 pub const COMMAND_CHAT_PRESENCE: &str = "chat.presence";
 pub const COMMAND_CHAT_SETPRESENCE: &str = "chat.setpresence";
+pub const COMMAND_CHAT_BLOCK: &str = "chat.block";
+pub const COMMAND_CHAT_UNBLOCK: &str = "chat.unblock";
+pub const COMMAND_CHAT_BLOCKS: &str = "chat.blocks";
 /// The API retry a pane's CLI is waiting on, as of now (`backend::agent_api_retry`).
 pub const COMMAND_AGENT_API_RETRY: &str = "agentapiretry";
 /// Each service's reachability, as of now (`connectivity`).
@@ -413,8 +397,7 @@ pub const COMMAND_FORK_AGENT_DEFINITION_SUGGEST: &str = "forkagentdefinitionsugg
 pub const COMMAND_COPY_FORK_HISTORY: &str = "copyforkhistory";
 /// Renames a fork/agent tab's displayed title — SPEC_PANE_TAB_STRIP_COMPACT_SIZING_AND_RENAME_2026_07_22.md §4.
 /// Writes `branch_label` when the definition already has one set (a fork),
-/// else `name` (a lineage root) — whichever field `fork-set.ts`'s `titleOf()`
-/// actually displays. Deliberately separate from `updateagent`, which keeps
+/// else `name` (a lineage root). Deliberately separate from `updateagent`, which keeps
 /// `branch_label` immutable for every other caller.
 pub const COMMAND_RENAME_AGENT_DEFINITION_TITLE: &str = "renameagentdefinitiontitle";
 
@@ -483,6 +466,7 @@ pub const COMMAND_GET_DRONE_STATE: &str = "getdronestate";
 pub const COMMAND_UPSERT_DRONE: &str = "upsertdrone";
 pub const COMMAND_DELETE_DRONE: &str = "deletedrone";
 pub const COMMAND_RUN_DRONE: &str = "rundrone";
+pub const COMMAND_GET_DRONE_RUN: &str = "getdronerun";
 pub const COMMAND_LIST_DRONE_RUNS: &str = "listdroneruns";
 pub const COMMAND_LIST_DRONE_APPROVALS: &str = "listdroneapprovals";
 pub const COMMAND_ANSWER_DRONE_APPROVAL: &str = "answerdroneapproval";
@@ -532,13 +516,31 @@ pub const COMMAND_KANBAN_LIST: &str = "kanban.list";
 pub const COMMAND_KANBAN_TASK: &str = "kanban.task";
 /// The board's token roll-up (docs/specs/SPEC_TOKEN_ANALYSIS_PER_KANBAN_TASK_2026_11_22.md §5.3).
 pub const COMMAND_KANBAN_TOKENS: &str = "kanban.tokens";
+/// Per-stage task counts for the Factory flow views, without reading the whole board
+/// (docs/specs/SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §2.2).
+pub const COMMAND_KANBAN_STAGE_COUNTS: &str = "kanban.stage-counts";
 pub const COMMAND_KANBAN_ACT: &str = "kanban.act";
+/// Factory setup (docs/specs/SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §3.2): the built-in
+/// templates, one template, make a factory from one, change, retire or undo it, its ledger, and its export.
+pub const COMMAND_FACTORY_TEMPLATES: &str = "factory.templates";
+pub const COMMAND_FACTORY_TEMPLATE: &str = "factory.template";
+pub const COMMAND_FACTORY_CREATE: &str = "factory.create";
+pub const COMMAND_FACTORY_CHANGE: &str = "factory.change";
+pub const COMMAND_FACTORY_RETIRE: &str = "factory.retire";
+pub const COMMAND_FACTORY_UNDO: &str = "factory.undo";
+pub const COMMAND_FACTORY_EXPORT: &str = "factory.export";
+pub const COMMAND_FACTORY_LEDGER: &str = "factory.ledger";
+pub const COMMAND_FACTORY_LINE: &str = "factory.line";
+pub const COMMAND_FACTORY_BOTTLENECKS: &str = "factory.bottlenecks";
 /// The Warden Jobs tab (docs/specs/SPEC_JOBS_AND_TEMPLATES_2026_10_24.md
 /// §3.3): every job, one job's runs, and Run now / Pause / Resume / Delete /
 /// Pause all.
 pub const COMMAND_JOBS_LIST: &str = "jobs.list";
 pub const COMMAND_JOBS_RUNS: &str = "jobs.runs";
 pub const COMMAND_JOBS_ACT: &str = "jobs.act";
+/// Runs (the Drone pane's history, SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md §3.5): the unified run history, the
+/// next runs, and cloud rows. `jobs.list`/`jobs.runs` stay for one release for older callers.
+pub const COMMAND_RUNS_LIST: &str = "runs.list";
 /// The Jobs tab's editor (§5.1, §5.2, §5.4): a job's definition, create or
 /// edit one (the operator's window only), what one would do, and what a
 /// template's newer version would change in a job.
@@ -567,6 +569,11 @@ pub const COMMAND_CONN_DISCONNECT: &str = "conndisconnect";
 pub const COMMAND_CONN_SESSIONS: &str = "connsessions";
 /// `{ connname, sessionid, blockid? }`: end one; `true` if the host had it.
 pub const COMMAND_CONN_SESSION_END: &str = "connsessionend";
+/// tmux mirror (behind `tmux:control`): the sessions of a connection, attaching one as tabs, and detaching it.
+pub const COMMAND_TMUX_SESSIONS: &str = "tmux.sessions";
+pub const COMMAND_TMUX_ATTACH: &str = "tmux.attach";
+pub const COMMAND_TMUX_DETACH: &str = "tmux.detach";
+pub const COMMAND_TMUX_WINDOW: &str = "tmux.window";
 /// Connectors → Remotes (docs/specs/SPEC_REMOTES_PANE_2026_10_05.md §4.6).
 pub const COMMAND_REMOTES_LIST: &str = "remoteslist";
 pub const COMMAND_REMOTE_SET_CONFIG: &str = "remotesetconfig";
@@ -625,6 +632,9 @@ pub const COMMAND_AGENT_MOVE_TO_COMPUTER: &str = "agent.move-to-computer";
 /// `agent.bring-back`: the window brings an agent that was handed over or moved back to this computer
 /// (`CommandAgentBringBackData`, `AgentMoveAnswer`). The operator's client only.
 pub const COMMAND_AGENT_BRING_BACK: &str = "agent.bring-back";
+/// One step of retiring a lost agent from the window: the lists, Keep and Restore (`CommandAgentRetireData`, `AgentMoveAnswer`).
+/// The operator's client only.
+pub const COMMAND_AGENT_RETIRE: &str = "agent.retire";
 
 /// `agent.move-status`: where an agent's move stands (`CommandAgentMoveStatusData`, `AgentMoveAnswer`). The operator's client only.
 pub const COMMAND_AGENT_MOVE_STATUS: &str = "agent.move-status";
@@ -656,6 +666,11 @@ pub const COMMAND_VIEWER_AGENT_HIDDEN: &str = "viewer.agent-hidden";
 pub const COMMAND_VIEWER_CAN_SEND: &str = "viewer.can-send";
 pub const COMMAND_VIEWER_WATCHING: &str = "viewer.watching";
 pub const COMMAND_VIEWER_STOP_WATCHING: &str = "viewer.stop-watching";
+// AgentMux Away, this computer's side (server/app_api/away.rs): pair a browser, list the paired ones, disconnect one.
+pub const COMMAND_AWAY_CONFIRM: &str = "away.confirm";
+pub const COMMAND_AWAY_OFFER: &str = "away.offer";
+pub const COMMAND_AWAY_PAIRINGS: &str = "away.pairings";
+pub const COMMAND_AWAY_REVOKE: &str = "away.revoke";
 // What the user typed to an agent, kept with it (storage::agent_input_history,
 // SPEC_AGENT_INPUT_HISTORY_2026_10_18.md): the composer's ArrowUp and draft.
 pub const COMMAND_AGENT_INPUT_HISTORY: &str = "agent.input-history";
@@ -769,6 +784,9 @@ pub const COMMAND_IDENTITY_ACCOUNT_USAGE: &str = "identity.account.usage";
 /// The messages held for agents, by agent and reason, as counts (`server::jekt_held_summary`). The operator's window,
 /// and any registered agent: it names no sender and no body.
 pub const COMMAND_JEKT_HELD_SUMMARY: &str = "jekt.held.summary";
+/// This install's Jekt identity card and fingerprint, for Settings > Devices: the operator's window and any registered agent
+/// may read it (public values only).
+pub const COMMAND_JEKT_INSTALL_CARD: &str = "jekt.install_card";
 /// Move an episode's idle agents to another signed-in account. The operator's
 /// window only.
 pub const COMMAND_IDENTITY_ACCOUNT_MOVE_AGENTS: &str = "identity.account.move_agents";
@@ -1046,17 +1064,39 @@ pub const COMMAND_LAN_FIREWALL_SETUP: &str = "lan:firewall:setup";
 /// The Dreams record, read by the Memory pane (SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27.md §9). Window only.
 pub const COMMAND_DREAMS_LIST: &str = "agent:memory:dreams_list";
 pub const COMMAND_DREAM_GET: &str = "agent:memory:dream_get";
+/// The snapshots behind the metrics view: what each memory holds and what its Dreams did, by day (SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES §7a). Window only.
+pub const COMMAND_DREAMS_METRICS: &str = "agent:memory:dreams_metrics";
+/// The offers between agents (Pollination), newest first, for the Pollination tab of the Mind pane. Window only.
+pub const COMMAND_POLLINATION: &str = "agent:memory:pollination";
+/// The dream groups with the agents each picks now and each runner's privacy level; a `draft` is previewed unsaved. Read only. Window only.
+pub const COMMAND_DREAM_GROUPS: &str = "agent:memory:dream_groups";
+/// An agent's history layer: topics, entries with their links, and the passes that wrote them (SPEC_DREAMS_V2 §5.7). Read only. Window only.
+pub const COMMAND_HISTORY_LAYER: &str = "agent:memory:history_layer";
+/// Undo one pass of an agent's history: the entries it wrote are marked undone, not deleted (SPEC_DREAMS_V2 §5.7). Window only.
+pub const COMMAND_HISTORY_UNDO_PASS: &str = "agent:memory:history_undo_pass";
 /// A dream of one agent's memory, asked for now by the person (queued as a `person` dream). Window only.
 pub const COMMAND_DREAM_NOW: &str = "agent:memory:dream_now";
 /// What the person decides about a dream in the Memory pane: apply it, reject it, or revert an applied one. Window only.
 pub const COMMAND_DREAM_APPLY: &str = "agent:memory:dream_apply";
 pub const COMMAND_DREAM_REJECT: &str = "agent:memory:dream_reject";
 pub const COMMAND_DREAM_REVERT: &str = "agent:memory:dream_revert";
+/// The history of toasts (SPEC_NOTIFICATIONS_STATUS_BAR_ITEM_2026_12_17.md §4): the window records each toast it raises, reads
+/// the list when its panel opens, and marks, removes or clears rows. Window only.
+pub const COMMAND_NOTIFICATIONS_RECORD: &str = "notifications.record";
+pub const COMMAND_NOTIFICATIONS_LIST: &str = "notifications.list";
+pub const COMMAND_NOTIFICATIONS_MARK_READ: &str = "notifications.mark_read";
+pub const COMMAND_NOTIFICATIONS_REMOVE: &str = "notifications.remove";
+pub const COMMAND_NOTIFICATIONS_CLEAR: &str = "notifications.clear";
+pub const COMMAND_NOTIFICATIONS_NOTICES: &str = "notifications.notices";
+pub const COMMAND_NOTIFICATIONS_NOTICE_SET: &str = "notifications.notice_set";
 
-// ---- Client type constants ----
+// ---- Connected assistants (Connectors, Assistants) ----
 
-pub const CLIENT_TYPE_CONN_SERVER: &str = "connserver";
-pub const CLIENT_TYPE_BLOCK_CONTROLLER: &str = "blockcontroller";
+pub const COMMAND_LIST_ASSISTANTS: &str = "listassistants";
+pub const COMMAND_ASSISTANT_ACT: &str = "assistantact";
+pub const COMMAND_ASSISTANT_ACTIVITY: &str = "assistantactivity";
+pub const COMMAND_ASSISTANT_MINT: &str = "assistantmint";
+pub const COMMAND_ASSISTANT_SCOPES: &str = "assistantscopes";
 
 // ---- Tool store commands ----
 

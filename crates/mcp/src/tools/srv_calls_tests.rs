@@ -59,6 +59,7 @@ fn calls() -> Vec<Call> {
         c(Accounts, "IdentitySwitch", json!({ "account": "a" }), "identity/switch", true),
         // This one has always had a hyphen where the others have a dash.
         Call { mark: "-", ..c(Accounts, "IdentityCheckLimits", json!({}), "identity/check-limits", true) },
+        c(Accounts, "IdentityInstallCard", json!({}), "identity/install-card", true),
         c(Presets, "PresetList", json!({}), "preset/list", true),
         c(Presets, "PresetGet", json!({ "name": "p" }), "preset/get", true),
         c(History, "GetAgentTranscript", json!({ "agent": "a" }), "transcript fetch", true),
@@ -154,13 +155,47 @@ async fn an_answer_that_is_not_json_fails_only_a_call_that_reads_it() {
     }
 }
 
-/// No srv at the address: the plain transport words, not the longer ones other tools use.
-#[tokio::test]
-async fn no_srv_at_all_is_a_failed_request_in_plain_words() {
-    for call in calls() {
+/// No srv at the address: the plain transport words, not the longer ones other tools use. In three tests, each its own
+/// process under nextest: a refused connection takes about a second on Windows, and one test for the whole table
+/// outgrows its time limit.
+async fn no_srv_says_plain_words(part: usize) {
+    for call in calls().into_iter().skip(part).step_by(3) {
         let err = run(&call, &no_srv()).await.expect_err(call.tool).to_string();
         assert!(err.starts_with("request failed: error sending request"), "{}: {err}", call.tool);
         assert!(!err.contains("AgentMux"), "{}: {err}", call.tool);
+    }
+}
+
+#[tokio::test]
+async fn no_srv_at_all_is_a_failed_request_in_plain_words() {
+    no_srv_says_plain_words(0).await;
+}
+
+#[tokio::test]
+async fn no_srv_at_all_is_a_failed_request_in_plain_words_second_third() {
+    no_srv_says_plain_words(1).await;
+}
+
+#[tokio::test]
+async fn no_srv_at_all_is_a_failed_request_in_plain_words_last_third() {
+    no_srv_says_plain_words(2).await;
+}
+
+/// Presence and Identity answers carry the deferred shared-folder line when srv says it runs without the shared folder.
+#[tokio::test]
+async fn a_deferred_srv_appends_its_shared_folder_warning() {
+    let warning = "running without your accounts: AgentMux 0.60.20 (stable) (pid 42) holds the shared folder. Update it.";
+    {
+        let srv = stub_srv("200 OK", json!({ "channel": "stable", "agents": [], "shared_folder_warning": warning }));
+        let fx = Fixture::new(&srv);
+        let said = fx.cx().append_shared_folder_warning("{\"ok\":true}".to_string()).await;
+        assert_eq!(said, format!("{{\"ok\":true}}\n\nWarning: {warning}"));
+    }
+    {
+        let srv = stub_srv("200 OK", json!({ "channel": "stable", "agents": [] }));
+        let fx = Fixture::new(&srv);
+        let said = fx.cx().append_shared_folder_warning("{\"ok\":true}".to_string()).await;
+        assert_eq!(said, "{\"ok\":true}");
     }
 }
 
@@ -204,12 +239,25 @@ async fn a_call_with_its_own_limit_waits_longer_than_the_client_does() {
     assert_eq!(said, json!({ "shell_id": "s-1" }));
 }
 
+/// The `pins` read asks its own address and words srv's refusal like the other calls. It has its own test because
+/// `calls()` also drives every row against a freshly closed port (`no_srv`); this read is checked against a live stub,
+/// which pins the same words without another closed-port connection in that loop.
+#[tokio::test]
+async fn the_pins_read_asks_its_address_and_words_a_refusal() {
+    let srv = stub_srv_saying("403 Forbidden", "{\"error\": \"pins: only the person\"}".to_string());
+    let fx = Fixture::new(&srv);
+    let err = agents_tool::call("Agents", &json!({ "action": "pins" }), &fx.cx()).await.unwrap_err().to_string();
+    assert_eq!(err, "pins failed: HTTP 403 Forbidden — {\"error\": \"pins: only the person\"}");
+    assert_eq!(srv.seen.lock().unwrap().first().map(|(path, _)| path.as_str()), Some("/api/v1/agent/pins"));
+}
+
 /// The two GETs whose query depends on the arguments ask the address they always did.
 #[tokio::test]
 async fn a_get_with_a_query_asks_the_address_it_always_did() {
     for (tool, args, address) in [
         ("Agents", json!({ "action": "message_stats" }), "/api/v1/message-stats"),
         ("Agents", json!({ "action": "message_stats", "days": 3 }), "/api/v1/message-stats?days=3"),
+        ("Agents", json!({ "action": "pins" }), "/api/v1/agent/pins"),
         ("FleetList", json!({}), "/agentmux/discovery"),
         ("FleetList", json!({ "state": "working now", "limit": 5 }), "/agentmux/discovery?state=working+now&limit=5"),
     ] {

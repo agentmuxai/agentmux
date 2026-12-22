@@ -159,6 +159,7 @@ mod tests {
             agents_dir: channel_dir.join("agents"),
             instance_runtime_dir: version_dir.join("runtime"),
             shared_dir: root.join("shared"),
+            state_dir: root.join("shared"),
             mode: RuntimeMode::Installed,
         };
         DataPaths {

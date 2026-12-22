@@ -11,6 +11,7 @@
 /agentmux/agents/resolve	everyone	open
 /agentmux/agents/self/keys	app only	refused: srv signs for a container agent, which holds no key to fetch.
 /agentmux/audit/own	app only	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/chat/lan	app only	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/cron	everyone	open
 /agentmux/cron/runs/x/report	everyone	open
 /agentmux/cron/x	everyone	open
@@ -63,8 +64,13 @@
 /agentmux/reactive/register	app only	refused: srv does this for container agents itself.
 /agentmux/reactive/transcript	everyone	open
 /agentmux/reactive/unregister	app only	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/waiting/confirm	everyone	open
+/agentmux/reactive/waiting/dismiss	everyone	open
+/agentmux/reactive/waiting/raise	everyone	open
+/agentmux/reactive/waiting/verify	everyone	open
 /agentmux/remote/op	everyone	open
 /agentmux/service	native only (host_exec)	refused: this is a generic gateway to the host that container agents can't use. Use the specific tool for what you need.
+/agentmux/service/notice	app only	refused: this route is for the AgentMux app itself, not for agents.
 /agentmux/stream-file	everyone	open
 /agentmux/stream-file/x	everyone	open
 /agentmux/stream-local-file	native only (host_read)	refused: this reads files on the host for the app's windows. A container agent reads its own files in /workspace directly; to show one in a pane, open it with the editor.
@@ -145,6 +151,7 @@
 /api/v1/agent/history/reclaim	everyone	open
 /api/v1/agent/identity/accounts	everyone	open
 /api/v1/agent/identity/check-limits	everyone	open
+/api/v1/agent/identity/install-card	everyone	open
 /api/v1/agent/identity/signin/notice	everyone	open
 /api/v1/agent/identity/switch	everyone	open
 /api/v1/agent/identity/validate	everyone	open
@@ -158,8 +165,10 @@
 /api/v1/agent/memory/session-start/ack	everyone	open
 /api/v1/agent/memory/session-start/part	everyone	open
 /api/v1/agent/memory/write	everyone	open
+/api/v1/agent/message-receipt	everyone	open
 /api/v1/agent/migrate-ids	everyone	open
 /api/v1/agent/move	everyone	open
+/api/v1/agent/move-in	everyone	open
 /api/v1/agent/move_status	everyone	open
 /api/v1/agent/mute-quiet	everyone	open
 /api/v1/agent/open	everyone	open
@@ -167,10 +176,12 @@
 /api/v1/agent/open_view	everyone	open
 /api/v1/agent/pane/close	everyone	open
 /api/v1/agent/pin-ask	everyone	open
+/api/v1/agent/pins	everyone	open
 /api/v1/agent/preset/get	everyone	open
 /api/v1/agent/preset/list	everyone	open
 /api/v1/agent/remote/op	everyone	open
 /api/v1/agent/rename	everyone	open
+/api/v1/agent/retire	everyone	open
 /api/v1/agent/rotate-token	everyone	open
 /api/v1/agent/routes	everyone	open
 /api/v1/agent/seats	everyone	open
@@ -183,6 +194,7 @@
 /api/v1/agent/self/quit	everyone	open
 /api/v1/agent/self/ready	everyone	open
 /api/v1/agent/self/upgrade	native only (host_write)	refused: upgrading AgentMux replaces the app on the host, so container agents can't. Ask a native agent or your leader.
+/api/v1/agent/service-ask	everyone	open
 /api/v1/agent/shutdown/x	everyone	open
 /api/v1/agent/skill	everyone	open
 /api/v1/agent/spawn	everyone	open
@@ -190,19 +202,23 @@
 /api/v1/agent/start	everyone	open
 /api/v1/agent/status	everyone	open
 /api/v1/agent/stop	everyone	open
+/api/v1/agent/supervisor	everyone	open
 /api/v1/agent/takeover	everyone	open
 /api/v1/agent/tool-chunk	everyone	open
+/api/v1/agent/turn-gate/check	everyone	open
 /api/v1/agent/unhide	everyone	open
 /api/v1/agent/update	everyone	open
 /api/v1/agent/watch	everyone	open
 /api/v1/agent/workers	everyone	open
 /api/v1/app/connectivity	everyone	open
+/api/v1/app/disk-encryption	everyone	open
 /api/v1/app/health	everyone	open
 /api/v1/app/logs	everyone	open
 /api/v1/app/record	everyone	open
 /api/v1/app/update-status	everyone	open
 /api/v1/app/workspace	everyone	open
 /api/v1/askpass	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/assistants/x	everyone	open
 /api/v1/attachments/upload	everyone	open
 /api/v1/attachments/x/x	everyone	open
 /api/v1/aws/credentials	everyone	open
@@ -215,12 +231,17 @@
 /api/v1/conn/more	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
 /api/v1/containers	everyone	open
 /api/v1/coord/posts	everyone	open
+/api/v1/debug-attach/state	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/debug-attach/stop	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/debug/x	everyone	open
 /api/v1/drone/x	everyone	open
+/api/v1/factory/x	everyone	open
 /api/v1/file/rename	everyone	open
 /api/v1/fleet/bulk-stop	everyone	open
 /api/v1/github/pr-merge	everyone	open
 /api/v1/github/push-scan	everyone	open
 /api/v1/github/token	everyone	open
+/api/v1/github/workflow-grant	everyone	open
 /api/v1/google/calendar	everyone	open
 /api/v1/google/connect	everyone	open
 /api/v1/google/connect/cancel	everyone	open
@@ -264,6 +285,23 @@
 /api/v1/message-flow	everyone	open
 /api/v1/message-stats	everyone	open
 /api/v1/model/x/x	everyone	open
+/api/v1/move-in/	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/create	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/domains	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/domains/edit	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/dream	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/dream/action	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/dreams	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/ingest	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/inventory	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/more	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/ongoing	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/status	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/stores	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/team	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/team/edit	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/undo	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
+/api/v1/move-in/vault/action	native only (host_read)	refused: this reads the histories of the other agent tools on the host, which a container agent cannot read. Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.
 /api/v1/muxspect/background-tasks	everyone	open
 /api/v1/muxspect/browsers	everyone	open
 /api/v1/muxspect/conversations	everyone	open
@@ -287,6 +325,7 @@
 /api/v1/person/lan_pairing	app only	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/person/more	app only	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/person/upgrade_request	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/person/vault_key	app only	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/pr-flow	everyone	open
 /api/v1/ptyshell/	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
 /api/v1/ptyshell/create	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
@@ -334,6 +373,7 @@
 /api/v1/ui/browser/locate	everyone	open
 /api/v1/ui/browser/navigate	everyone	open
 /api/v1/ui/browser/open	everyone	open
+/api/v1/ui/browser/passkey	everyone	open
 /api/v1/ui/browser/release	everyone	open
 /api/v1/ui/browser/reload	everyone	open
 /api/v1/ui/browser/request	everyone	open
@@ -362,6 +402,8 @@
 /api/v1/ui/zoom/x	everyone	open
 /api/v1/vault	everyone	open
 /api/v1/vault/	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
+/api/v1/vault/add_code	everyone	open
+/api/v1/vault/archive	everyone	open
 /api/v1/vault/check	everyone	open
 /api/v1/vault/generate	everyone	open
 /api/v1/vault/health	everyone	open
@@ -369,6 +411,7 @@
 /api/v1/vault/import	everyone	open
 /api/v1/vault/import_batch	everyone	open
 /api/v1/vault/list	everyone	open
+/api/v1/vault/merge	everyone	open
 /api/v1/vault/more	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
 /api/v1/vault/on_screen	everyone	open
 /api/v1/vault/request	everyone	open
@@ -390,6 +433,7 @@
 /api/v1/work-facts/who	everyone	open
 /api/v1/workspace/name	everyone	open
 /api/v1/workspaces	everyone	open
+/apple-touch-icon-180.png	everyone	open
 /assets/index-abc.js	no entry	open
 /auth/enter	no entry	open
 /auth/enter.js	no entry	open
@@ -397,7 +441,10 @@
 /auth/sessions	no entry	open
 /docsite/	no entry	open
 /docsite/x	everyone	open
-/favicon.ico	no entry	open
+/favicon-32-dark-mode.png	everyone	open
+/favicon-32.png	everyone	open
+/favicon.ico	everyone	open
+/favicon.svg	everyone	open
 /health	everyone	open
 /index.html	no entry	open
 /nope	no entry	open

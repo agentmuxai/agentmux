@@ -117,8 +117,27 @@ fn card_question(agent: &str, pane: String, q: &Question, agent_reason: &str) ->
         kind: "card".to_string(),
         requested_ms: agentmux_common::time::now_ms_u64(),
         choices: (!q.picker.is_empty()).then(|| q.picker.iter().map(CardTarget::choice).collect()),
+        standing: card_grants(q),
         ..Default::default()
     }
+}
+
+/// The grants an in-time "Always" saves: the named card when the answer names none, and each other current card only when it is chosen.
+fn card_grants(q: &Question) -> Vec<crate::backend::vault::uses::StandingGrant> {
+    if !q.offer_always {
+        return Vec::new();
+    }
+    let key = grant_site(q.origin, q.page);
+    let mut grants = Vec::new();
+    if let Some(card) = q.card.filter(|c| !c.expired) {
+        grants.push(super::super::vault_ask::grant(&card.fill.id, &card.fill.label, &key, card.fill.created_at, card.fill.updated_at));
+    }
+    for card in q.picker.iter().filter(|c| !c.expired && !q.card.is_some_and(|named| named.fill.id == c.fill.id)) {
+        let mut grant = super::super::vault_ask::grant(&card.fill.id, &card.fill.label, &key, card.fill.created_at, card.fill.updated_at);
+        grant.only_if_chosen = true;
+        grants.push(grant);
+    }
+    grants
 }
 
 /// What fills one field: the host is told the text, or the month or year to choose, and the field it was approved for.
@@ -337,8 +356,8 @@ async fn fill_card(state: &AppState, caller: Option<&Caller>, req: &VaultFillReq
         Err(response) => return response,
     };
     if always {
-        let (store, entry, grant_origin, created) = (state.identity_store.clone(), card.fill.id.clone(), grant_key.clone(), card.fill.created_at);
-        let _ = tokio::task::spawn_blocking(move || store.vault_grant_add(&entry, &grant_origin, agentmux_common::time::now_ms(), created)).await;
+        let (store, entry, grant_origin, created, updated) = (state.identity_store.clone(), card.fill.id.clone(), grant_key.clone(), card.fill.created_at, card.fill.updated_at);
+        let _ = tokio::task::spawn_blocking(move || store.vault_grant_add_unchanged(&entry, &grant_origin, agentmux_common::time::now_ms(), created, updated)).await;
     }
 
     // The card leaves the sealed row only now.
@@ -376,7 +395,7 @@ mod tests {
 
     fn a_card() -> CardTarget {
         let kind = kinds::kind("card").expect("the card kind");
-        let fill = FillTarget { id: "card-a".into(), kind: kind.name, typed: false, kind_info: kind, label: "A".into(), part: "number", slot: None, what: "card".into(), created_at: 1, version: None };
+        let fill = FillTarget { id: "card-a".into(), kind: kind.name, typed: false, kind_info: kind, label: "A".into(), part: "number", slot: None, what: "card".into(), created_at: 1, updated_at: 1, version: None };
         CardTarget { fill, brand: "visa", last_four: "4242".into(), expiry: Some((3, 2027)), expired: false, default: false, sealed: vec![] }
     }
 

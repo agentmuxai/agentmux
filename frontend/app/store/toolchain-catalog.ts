@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { getPlatform } from "@/util/platformutil";
 
 /**
@@ -114,7 +115,7 @@ export const CORE_TOOLS: CoreTool[] = [
         icon: "cube",
         brandIcon: "node-js",
         minVersion: "18",
-        description: "JavaScript runtime — required to install & run the npm-based agent CLIs.",
+        get description() { return t("toolchainCatalog.node"); },
         docsUrl: "https://nodejs.org/",
         installUrls: { windows: NODE_DOWNLOAD, macos: NODE_DOWNLOAD, linux: NODE_DOWNLOAD },
         installCommand: {
@@ -131,7 +132,7 @@ export const CORE_TOOLS: CoreTool[] = [
         label: "npm",
         icon: "box",
         brandIcon: "npm",
-        description: "Node package manager — ships with Node.js; installs the agent CLIs.",
+        get description() { return t("toolchainCatalog.npm"); },
         docsUrl: "https://docs.npmjs.com/",
         installUrls: { windows: NODE_DOWNLOAD, macos: NODE_DOWNLOAD, linux: NODE_DOWNLOAD },
         // Same target as "node" above — npm ships bundled with Node, there
@@ -156,7 +157,7 @@ export const CORE_TOOLS: CoreTool[] = [
         icon: "code-branch",
         brandIcon: "git-alt",
         minVersion: "2.23",
-        description: "Version control — used by Claude/OpenClaw for project context.",
+        get description() { return t("toolchainCatalog.git"); },
         docsUrl: "https://git-scm.com/",
         installUrls: {
             windows: "https://git-scm.com/download/win",
@@ -178,7 +179,7 @@ export const CORE_TOOLS: CoreTool[] = [
         icon: "box-open",
         brandIcon: "docker",
         optional: true,
-        description: "Container runtime — only needed for container-mode agents.",
+        get description() { return t("toolchainCatalog.docker"); },
         docsUrl: "https://docs.docker.com/get-docker/",
         installUrls: {
             windows: "https://docs.docker.com/desktop/install/windows-install/",
@@ -200,7 +201,7 @@ export const CORE_TOOLS: CoreTool[] = [
         icon: "code",
         brandIcon: "python",
         minVersion: "3.10",
-        description: "Required runtime for ComfyUI, JupyterLab, MLflow, and other AI tools.",
+        get description() { return t("toolchainCatalog.python"); },
         docsUrl: "https://www.python.org/downloads/",
         installUrls: {
             windows: "https://www.python.org/downloads/windows/",
@@ -221,7 +222,7 @@ export const CORE_TOOLS: CoreTool[] = [
         label: "uv",
         icon: "bolt",
         optional: true,
-        description: "Fast Python package manager — 10–100× faster than pip. Recommended for widget installs.",
+        get description() { return t("toolchainCatalog.uv"); },
         docsUrl: "https://docs.astral.sh/uv/",
         installUrls: {
             windows: "https://docs.astral.sh/uv/getting-started/installation/",
@@ -256,7 +257,7 @@ export const LOCAL_MODEL_TOOLS: CoreTool[] = [
         label: "Ollama",
         icon: "server",
         optional: true,
-        description: "Local model runtime — serves OpenAI- and Anthropic-compatible APIs on :11434.",
+        get description() { return t("toolchainCatalog.ollama"); },
         docsUrl: "https://docs.ollama.com/",
         installUrls: {
             windows: "https://ollama.com/download/windows",
@@ -275,7 +276,7 @@ export const LOCAL_MODEL_TOOLS: CoreTool[] = [
         label: "llama.cpp",
         icon: "microchip",
         optional: true,
-        description: "Inference engine — llama-server serves GGUF models over OpenAI- and Anthropic-compatible APIs.",
+        get description() { return t("toolchainCatalog.llamaCpp"); },
         docsUrl: "https://github.com/ggml-org/llama.cpp/blob/master/docs/install.md",
         installUrls: {
             windows: "https://github.com/ggml-org/llama.cpp/releases",
@@ -294,7 +295,7 @@ export const LOCAL_MODEL_TOOLS: CoreTool[] = [
         label: "LM Studio",
         icon: "desktop",
         optional: true,
-        description: "Local model runtime (desktop app or headless daemon) — serves OpenAI, Responses, and Anthropic APIs on :1234.",
+        get description() { return t("toolchainCatalog.lmstudio"); },
         docsUrl: "https://lmstudio.ai/docs/developer/core/headless",
         installUrls: {
             windows: "https://lmstudio.ai/download",
@@ -313,7 +314,7 @@ export const LOCAL_MODEL_TOOLS: CoreTool[] = [
         label: "llmfit",
         icon: "gauge-high",
         optional: true,
-        description: "Hardware check — recommends which local models fit this machine's GPU/RAM.",
+        get description() { return t("toolchainCatalog.llmfit"); },
         docsUrl: "https://github.com/AlexsJones/llmfit",
         installUrls: {
             windows: "https://github.com/AlexsJones/llmfit#installation",

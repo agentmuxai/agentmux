@@ -30,7 +30,7 @@ export function tabPanelId(idPrefix: string): string {
     return `${idPrefix}-panel`;
 }
 
-export interface TabsProps<T extends string> {
+interface TabsProps<T extends string> {
     items: TabItem<T>[];
     value: T;
     onChange: (id: T) => void;
@@ -49,6 +49,12 @@ export interface TabsProps<T extends string> {
     idPrefix: string;
     ariaLabel: string;
     class?: string;
+}
+
+/** A tab's tooltip: its name, a blank line, then its description (the tooltip shows the name bold over the
+ *  description); the name alone when it has no description. */
+export function tabTip(item: { label: string; tooltip?: string }): string {
+    return item.tooltip ? `${item.label}\n\n${item.tooltip}` : item.label;
 }
 
 /**
@@ -87,7 +93,7 @@ export function Tabs<T extends string>(props: TabsProps<T>): JSX.Element {
                     const selected = () => item.id === props.value;
                     return (
                         <Tooltip
-                            content={item.tooltip ?? item.label}
+                            content={tabTip(item)}
                             placement={orientation() === "vertical" ? "right" : "bottom"}
                             disable={!props.iconOnly && props.tooltips !== "always" && !item.tooltip}
                             divClassName="ui-tooltip-anchor"
@@ -116,7 +122,7 @@ export function Tabs<T extends string>(props: TabsProps<T>): JSX.Element {
     );
 }
 
-export type TabbedPaneLayout = "top" | "top-icons";
+type TabbedPaneLayout = "top" | "top-icons";
 
 /** The width each tab needs before a TabbedPane shows the labels. */
 const TAB_LABEL_MIN_WIDTH = 112;
@@ -126,7 +132,12 @@ export function tabbedPaneLayout(width: number, tabCount: number, labelsFrom?: n
     return width < (labelsFrom ?? tabCount * TAB_LABEL_MIN_WIDTH) ? "top-icons" : "top";
 }
 
-export interface TabbedPaneProps<T extends string> {
+/** The width a TabbedPane needs to show every tab's full label, estimated from the label text. */
+export function labelsWidthOf(items: readonly { label: string }[]): number {
+    return items.reduce((total, item) => total + Math.max(TAB_LABEL_MIN_WIDTH, item.label.length * 8 + 56), 0);
+}
+
+interface TabbedPaneProps<T extends string> {
     items: TabItem<T>[];
     value: T;
     onChange: (id: T) => void;
@@ -134,7 +145,7 @@ export interface TabbedPaneProps<T extends string> {
     idPrefix?: string;
     ariaLabel: string;
     density?: UiDensity;
-    /** Width below which the tabs show icons only. Default: `TAB_LABEL_MIN_WIDTH` per tab. */
+    /** Width below which the tabs show icons only. Default: the full width of their labels (`labelsWidthOf`). */
     labelsFrom?: number;
     class?: string;
     /** Extra class on the panel that holds the content. */
@@ -159,8 +170,10 @@ export function TabbedPane<T extends string>(props: TabbedPaneProps<T>): JSX.Ele
         // jsdom (unit tests) has no ResizeObserver; labels are the default.
         if (!root || typeof ResizeObserver === "undefined") return;
         const observer = new ResizeObserver((entries) => {
-            const width = entries[entries.length - 1].contentRect.width;
-            setLayout(tabbedPaneLayout(width, props.items.length, props.labelsFrom));
+            const entry = entries[entries.length - 1];
+            if (!entry) return;
+            const width = entry.contentRect.width;
+            setLayout(tabbedPaneLayout(width, props.items.length, props.labelsFrom ?? labelsWidthOf(props.items)));
         });
         observer.observe(root);
         onCleanup(() => observer.disconnect());

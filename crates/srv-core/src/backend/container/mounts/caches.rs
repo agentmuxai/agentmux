@@ -132,7 +132,8 @@ impl ContainerManager {
     }
 
     /// Removes the container and every volume made for an agent, once the agent is deleted: its cache volumes
-    /// (by label), and the CLI and Claude home volumes older versions made without one. Best effort: what is
+    /// (by label), the CLI and Claude home volumes older versions made without one, and the Claude home volume of each
+    /// server of its own the agent was on (`agentmux-claude-<container>-<8 hex>`). Best effort: what is
     /// not there, or is still in use, is skipped and logged.
     pub async fn remove_agent_storage(&self, container_name: &str) {
         let _ = self.stop(container_name, 10).await;
@@ -143,6 +144,12 @@ impl ContainerManager {
             Ok(list) => names.extend(list.volumes.unwrap_or_default().into_iter().map(|v| v.name)),
             Err(e) => tracing::warn!(container = container_name, error = %e, "container storage: can't list the agent's volumes"),
         }
+        match self.docker().list_volumes(None::<ListVolumesOptions<String>>).await {
+            Ok(list) => names.extend(list.volumes.unwrap_or_default().into_iter().map(|v| v.name).filter(|n| is_server_volume_of(n, container_name))),
+            Err(e) => tracing::warn!(container = container_name, error = %e, "container storage: can't list the volumes of the agent's own servers"),
+        }
+        names.sort();
+        names.dedup();
         for name in names {
             match self.docker().remove_volume(&name, Some(RemoveVolumeOptions { force: true })).await {
                 Ok(()) => tracing::info!(container = container_name, volume = %name, "removed an agent's volume"),
@@ -153,9 +160,27 @@ impl ContainerManager {
     }
 }
 
+/// Whether `volume` is the Claude home of one of the servers of its own that the agent of `container_name` was on:
+/// `agentmux-claude-<container>-<8 hex>`, with nothing else after the eight digits (another agent's name is no match).
+pub(super) fn is_server_volume_of(volume: &str, container_name: &str) -> bool {
+    volume
+        .strip_prefix(&format!("agentmux-claude-{container_name}-"))
+        .is_some_and(|key| key.len() == 8 && key.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agents_server_volumes_are_found_by_name_and_no_other_agents_are() {
+        assert!(is_server_volume_of("agentmux-claude-agentmux-a1-0a1b2c3d", "agentmux-a1"));
+        assert!(!is_server_volume_of("agentmux-claude-agentmux-a1", "agentmux-a1"), "the container's own volume is removed by name");
+        assert!(!is_server_volume_of("agentmux-claude-agentmux-a1-b2-0a1b2c3d", "agentmux-a1"), "another agent whose name starts with this one's");
+        assert!(!is_server_volume_of("agentmux-claude-agentmux-a1-0a1b2c3", "agentmux-a1"));
+        assert!(!is_server_volume_of("agentmux-claude-agentmux-a1-0a1b2c3dd", "agentmux-a1"));
+        assert!(!is_server_volume_of("agentmux-cli-agentmux-a1-0a1b2c3d", "agentmux-a1"));
+    }
 
     #[test]
     fn a_label_lists_plain_absolute_directories_in_order() {

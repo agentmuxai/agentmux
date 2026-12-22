@@ -192,6 +192,237 @@ pub(super) fn sign_at_origin_why(
     (req, "signed by srv at the origin")
 }
 
+/// What a LAN peer says it speaks for an agent: its `jekt_versions` and `jekt_features`.
+pub(super) struct PeerJekt {
+    pub versions: Vec<u64>,
+    pub features: Vec<String>,
+}
+
+/// What the LAN peer at `url` says it speaks for `target` (its agent answer's `jekt_versions` and `jekt_features`), kept for a minute:
+/// `None` when it says no version or the question went unanswered, which is a version 1 peer to this sender.
+async fn peer_jekt(state: &AppState, url: &str, auth_key: &str, target: &str) -> Option<std::sync::Arc<PeerJekt>> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+    type Seen = Mutex<HashMap<(String, String), (Instant, Option<std::sync::Arc<PeerJekt>>)>>;
+    static SEEN: OnceLock<Seen> = OnceLock::new();
+    let seen = SEEN.get_or_init(Default::default);
+    let key = (url.to_string(), target.to_lowercase());
+    if let Some((at, answer)) = seen.lock().ok()?.get(&key) {
+        if at.elapsed() < Duration::from_secs(60) {
+            return answer.clone();
+        }
+    }
+    crate::backend::lan::envelope_send::may_send(url, crate::backend::lan::gate::Surface::Lookup).await.ok()?;
+    let mut get = state.http_client.get(format!("{url}/agentmux/reactive/agent")).query(&[("id", target)]);
+    if !auth_key.is_empty() {
+        get = get.header(agentmux_common::AUTH_KEY_HEADER, auth_key);
+    }
+    let resp = crate::backend::lan::envelope_send::attach(get, url).send().await.ok().filter(|r| r.status().is_success())?;
+    let body = resp.json::<serde_json::Value>().await.ok()?;
+    let versions = body.get("jekt_versions").and_then(|v| v.as_array()).map(|v| v.iter().filter_map(|n| n.as_u64()).collect::<Vec<_>>());
+    let features = body.get("jekt_features").and_then(|v| v.as_array()).map(|v| v.iter().filter_map(|n| n.as_str().map(str::to_string)).collect::<Vec<_>>());
+    let peer = versions.map(|versions| std::sync::Arc::new(PeerJekt { versions, features: features.unwrap_or_default() }));
+    if let Ok(mut seen) = seen.lock() {
+        if seen.len() > 512 {
+            seen.clear();
+        }
+        seen.insert(key, (Instant::now(), peer.clone()));
+    }
+    peer
+}
+
+/// A message from an agent here, for the LAN peer at `peer_url`: when the peer says it speaks Jekt v2 and nothing in the request
+/// stops it, the text becomes a signed envelope (`backend::jekt_v2`) and the signatures that covered the old text are dropped, so
+/// [`sign_and_log`] makes them again over the new one. Anything else goes as it came: a peer that says nothing, a message with
+/// files, one this srv did not see the sender's token for, or one the envelope cannot hold.
+pub(super) async fn wrap_for_peer(
+    state: &AppState,
+    caller_uid: &str,
+    req: InjectionRequest,
+    peer_url: &str,
+    peer_auth_key: &str,
+) -> InjectionRequest {
+    let (target, asked_quote) = (req.target_agent.clone(), crate::backend::jekt_v2::Terms::of(&req).quote_of.is_some());
+    // Boxed: the delivery path is awaited from a test's own thread, and what this future holds is not worth its stack.
+    let out = Box::pin(wrap_for_peer_inner(state, caller_uid, req, peer_url, peer_auth_key)).await;
+    if asked_quote && !out.message.starts_with(crate::backend::jekt_v2::PREFIX) {
+        // Version 1 carries no quote: the words arrive as the sender's claim only.
+        tracing::warn!(target = %target, peer = %peer_url, "a quote was asked for and goes without: the message did not go as a Jekt v2 envelope to this peer");
+    }
+    out
+}
+
+async fn wrap_for_peer_inner(
+    state: &AppState,
+    caller_uid: &str,
+    mut req: InjectionRequest,
+    peer_url: &str,
+    peer_auth_key: &str,
+) -> InjectionRequest {
+    use crate::backend::jekt_v2;
+    if req.delivery_tier.as_deref() != Some("host") || req.files.is_some() || req.message.starts_with(jekt_v2::PREFIX) || req.message.starts_with(crate::backend::jekt_receipts::PREFIX) {
+        return req;
+    }
+    let Some(signer) = crate::server::actor::wan_signer(&state.mstore, caller_uid, &req).map(str::to_string) else {
+        return req;
+    };
+    let request = serde_json::to_string(&req).ok();
+    let peer = peer_jekt(state, peer_url, peer_auth_key, &req.target_agent).await;
+    if !jekt_v2::peer_speaks_v2(peer.as_ref().map(|p| p.versions.as_slice())) {
+        return req;
+    }
+    let resend = peer.as_ref().is_some_and(|p| p.features.iter().any(|f| f == jekt_v2::RESEND_FEATURE));
+    let Some(seed) = state.mstore.agent_lan_key_ensure(&signer).ok().and_then(|k| agentmux_common::jekt_sign::decode_key(&k.private_key)) else {
+        return req;
+    };
+    let Some(instance) = crate::backend::storage::wan_identity::global().and_then(|w| w.instance_get().ok().flatten()) else {
+        return req;
+    };
+    let instance_id = instance.instance_id.clone();
+    let (msgid, ts) = msgid_and_ts(&req);
+    let mut terms = crate::backend::jekt_v2::Terms::of(&req);
+    // A full outbox takes no new message and drops none (Jekt 2.1, section 4.8): the sender is told, before anything is made or recorded. A message that already has its entry (tried on another candidate) reuses that entry instead.
+    if !crate::backend::jekt_outbox::may_send(&msgid) {
+        refuse_forward(&msgid, "outbox_full", "this machine keeps as many Jekt messages waiting for a receipt as it may: send it again when some have been answered");
+        req.request_id = Some(msgid);
+        return req;
+    }
+    // A message that asks for a sensitive action goes only to a machine that checks a chain (Jekt 2.2, section 7).
+    if terms.action.is_some() && !peer.as_ref().is_some_and(|p| p.features.iter().any(|f| f == jekt_v2::CHAIN_FEATURE)) {
+        refuse_forward(&msgid, "not_sent", "that machine does not check a signed chain (Jekt 2.2), and a message that asks for a `sensitive_action` goes only to one that does");
+        req.request_id = Some(msgid);
+        return req;
+    }
+    // Kept in the outbox, a message lives as long as its sender said, or a day (Jekt 2.1, section 4.1).
+    terms.expires_in = terms.expires_in.or(Some(crate::backend::jekt_outbox::LIFETIME_SECS));
+    // A peer that orders gets each message numbered in its conversation (Jekt 2.1, section 5.1); one that does not is sent no number.
+    // A number is taken here, before the envelope is made: if making it then fails, a number this call took
+    // fresh goes back (`give_back`), or the receiver would wait out its ordering timeout for a number that
+    // never arrives. A number an earlier candidate already gave this message is not fresh, and never goes
+    // back: it stays on the message that was made with it.
+    let mut taken: Option<(String, String, u64)> = None;
+    if peer.as_ref().is_some_and(|p| p.features.iter().any(|f| f == jekt_v2::SEQ_FEATURE)) {
+        let conversation = format!("{signer}\n{}\n{}\n{}", instance.instance_id, req.target_agent, terms.thread.unwrap_or(""));
+        match state.mstore.jekt_seq_take(&conversation, &msgid, ts) {
+            Ok(took) => {
+                terms.seq = took.map(|(n, _)| n);
+                taken = took.filter(|(_, fresh)| *fresh).map(|(n, _)| (conversation, msgid.clone(), n));
+            }
+            Err(e) => tracing::warn!(msg = %msgid, error = %e, "[lan_v2] could not take the conversation number: the message goes to this peer without one"),
+        }
+    }
+    let quote = crate::backend::jekt_quotes::for_send(&signer, terms.quote_of, &msgid, &req.target_agent, ts, Some(&instance.private_key));
+    // The signed chain of what the agent acts on, made from this machine's record of the delivery (Jekt 2.2): a message that asks for a
+    // sensitive action is not sent without it.
+    let chain = match crate::backend::jekt_chain::for_send(&signer, &terms, &msgid, &req.target_agent, ts, Some(&instance.private_key)) {
+        Ok(chain) => chain,
+        Err(why) => {
+            give_back(&state.mstore, &taken);
+            refuse_forward(&msgid, "not_sent", &why);
+            req.request_id = Some(msgid);
+            return req;
+        }
+    };
+    let outgoing = jekt_v2::Outgoing {
+        msgid: &msgid,
+        source: &signer,
+        target: &req.target_agent,
+        instance_id: &instance.instance_id,
+        created: ts,
+        text: &req.message,
+        priority: req.priority.as_deref(),
+        terms: crate::backend::jekt_v2::Terms { quote: quote.as_ref(), chain: chain.as_ref(), ..terms },
+        in_reply_to: req.in_reply_to.as_deref(),
+    };
+    let Some(wire) = jekt_v2::wrap(&outgoing, &seed) else {
+        give_back(&state.mstore, &taken);
+        return req;
+    };
+    let wire = jekt_v2::with_cert(&wire, &seed, &instance.private_key, &signer, ts);
+    if let Some(request) = request {
+        crate::backend::jekt_outbox::register(&request, caller_uid, &msgid, &wire, resend, ts);
+    }
+    req.request_id = Some(msgid);
+    req.ts_secs = Some(ts);
+    req.message = wire;
+    (req.lan_sig, req.lan_sig_v2, req.source_uid) = (None, None, None);
+    req
+}
+
+/// A conversation number taken for a message that was never made (its chain or envelope could not be built) goes
+/// back to the counter: a number burned with no message behind it leaves a gap the receiver waits out its ordering
+/// timeout for. `taken` is (conversation, msgid, number) as [`wrap_for_peer_inner`] took it.
+fn give_back(store: &crate::backend::storage::store::Store, taken: &Option<(String, String, u64)>) {
+    if let Some((conversation, msgid, seq)) = taken {
+        if let Err(e) = store.jekt_seq_give_back(conversation, msgid, *seq) {
+            tracing::warn!(msg = %msgid, error = %e, "[lan_v2] could not give back the conversation number of a message that was never made");
+        }
+    }
+}
+
+/// Messages this machine will not forward, by id, and why: set where the message is made, taken where it would be sent. Kept off the request,
+/// which the delivery futures carry by value and which must not grow.
+fn refused_forwards() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, (&'static str, String)>> {
+    static MAP: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (&'static str, String)>>> = std::sync::LazyLock::new(Default::default);
+    MAP.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn refuse_forward(msgid: &str, code: &'static str, why: &str) {
+    let mut map = refused_forwards();
+    if map.len() >= 1_000 {
+        map.clear(); // an entry is taken in the same send it is made in; this only bounds a mistake
+    }
+    map.insert(msgid.to_string(), (code, why.to_string()));
+}
+
+/// Why `req` is not forwarded, if it was refused when it was made (`refuse_forward`): said once.
+pub(super) fn refused_forward(req: &InjectionRequest) -> Option<(&'static str, String)> {
+    refused_forwards().remove(req.request_id.as_deref()?)
+}
+
+/// The answer to the sending agent for a message this machine will not forward.
+pub(super) fn refusal(req: &InjectionRequest, (code, why): &(&str, String)) -> serde_json::Value {
+    serde_json::json!({
+        "success": false,
+        "refused": true,
+        "refused_reason": code,
+        "request_id": req.request_id.clone().unwrap_or_default(),
+        "error": why,
+        "timestamp": agentmux_common::time::now_ms_u64(),
+    })
+}
+
+/// The message of an outbox row, as an envelope for its next attempt (Jekt 2.1, section 3): the same id and words, a new `created` and
+/// `attempt`, what the first envelope fixed said again, and a new signature. `None` when it can no longer be made (its agent is
+/// gone, or has no key).
+pub(super) fn wrap_again(state: &AppState, row: &crate::backend::jekt_outbox::Row, mut req: InjectionRequest) -> Option<InjectionRequest> {
+    use crate::backend::jekt_v2;
+    let signer = crate::server::actor::wan_signer(&state.mstore, &row.caller_uid, &req).map(str::to_string)?;
+    let seed = state.mstore.agent_lan_key_ensure(&signer).ok().and_then(|k| agentmux_common::jekt_sign::decode_key(&k.private_key))?;
+    let instance = crate::backend::storage::wan_identity::global().and_then(|w| w.instance_get().ok().flatten())?;
+    let (msgid, ts) = (row.state.msg.clone(), agentmux_common::time::now_secs());
+    let outgoing = jekt_v2::Outgoing {
+        msgid: &msgid,
+        source: &signer,
+        target: &req.target_agent,
+        instance_id: &instance.instance_id,
+        created: ts,
+        text: &req.message,
+        priority: req.priority.as_deref(),
+        terms: jekt_v2::Terms { quote: None, ..jekt_v2::Terms::of(&req) },
+        in_reply_to: req.in_reply_to.as_deref(),
+    };
+    let wire = jekt_v2::wrap_again(&outgoing, &seed, &row.again())?;
+    let wire = jekt_v2::with_cert(&wire, &seed, &instance.private_key, &signer, ts);
+    req.request_id = Some(msgid);
+    req.ts_secs = Some(ts);
+    req.message = wire;
+    req.resent = true;
+    (req.lan_sig, req.lan_sig_v2, req.source_uid) = (None, None, None);
+    Some(req)
+}
+
 /// The message id and time a signature covers. The MCP sets both; a sender that did not (a shell's
 /// `muxsh agent send`) gets them here, so the signature has something to cover.
 fn msgid_and_ts(req: &InjectionRequest) -> (String, i64) {

@@ -215,11 +215,15 @@
                   "1 agent"
             <span role="img" class="ui-status-dot ui-status-dot--ok ui-card-status" aria-label="Connected for 1 agent." title="Connected for 1 agent.">
   <div>
-    <div class="modal-root" role="dialog" aria-modal="true" data-scope="window" data-scope-fallback="pane" data-placement="center" aria-labelledby="modal-title-cl-N">
+    <div class="modal-root" data-theme-scope="" role="dialog" aria-modal="true" data-scope="window" data-scope-fallback="pane" data-placement="center" aria-labelledby="modal-title-cl-N">
       <div class="modal-backdrop">
       <span class="modal-focus-sentinel" aria-hidden="true">
       <div class="modal-panel " data-size="sm">
-        <header class="modal-panel-header">
+        <header class="modal-panel-header" data-prompt-class="confirm">
+          <div class="prompt-frame__head prompt-frame__head--inline" data-prompt-head="">
+            <i aria-hidden="true" class="fa-solid fa-shield-halved">
+            <span class="prompt-frame__label">
+              "Confirm"
           <h2 class="modal-panel-title">
             "Delete fetch?"
         <div class="modal-panel-body ">
@@ -257,7 +261,11 @@
         <button type="button" class="ui-button ui-tone-accent mcp-cards-add">
           <i aria-hidden="true" class="fa-solid fa-plus">
           "Add server"
-      <div class="ui-notice ui-notice--danger" role="alert">
+      <div class="ui-notice ui-notice--danger" data-prompt-class="blocked" role="alert">
+        <div class="prompt-frame__head prompt-frame__head--inline" data-prompt-head="">
+          <i aria-hidden="true" class="fa-solid fa-triangle-exclamation">
+          <span class="prompt-frame__label">
+            "Blocked"
         <div class="ui-notice-body">
           "Delete failed: nope"
       <div class="ui-card-grid ui-card-grid--chip mcp-add-gallery" style="--ui-card-min: 124px;" role="group" aria-label="Add an MCP server">

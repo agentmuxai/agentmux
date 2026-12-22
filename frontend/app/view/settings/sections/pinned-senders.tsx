@@ -30,7 +30,7 @@ export const PINNED_SENDERS_SETTING = settingEntry({
 });
 
 /** What one button press does to one pin. */
-export type PinChange = { kind: "lan" | "wan"; agentId: string; channel?: string; how: "adopt" | "forget"; expect?: string };
+type PinChange = { kind: "lan" | "wan"; agentId: string; channel?: string; how: "adopt" | "forget"; expect?: string };
 
 /** "3 days ago", "just now": when a pin was set or a refusal last seen. */
 export function ago(epochSecs: number, nowSecs: number): string {
@@ -79,6 +79,7 @@ function LanPinDetails(props: { pin: LanPinInfo; now: number }): JSX.Element {
                         })}{" "}
                         {pinned() ? t("settings.pins.lan.acceptNote") : t("settings.pins.lan.unprovenNote")}
                         <Show when={r().why}>{(why) => <> {t("settings.pins.lan.why", { why: why() })}</>}</Show>
+                        <Show when={r().host_says}>{(says) => <> {t("settings.pins.lan.hostSays", { says: t(`settings.pins.lan.hostSays.${says().replace(/_([a-z])/g, (_m, c: string) => c.toUpperCase())}`) })}</>}</Show>
                     </div>
                 )}
             </Show>

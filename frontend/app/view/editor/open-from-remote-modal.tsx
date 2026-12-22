@@ -11,8 +11,9 @@ import { refreshRemotes, remotesList } from "@/app/store/remotes-store";
 import * as keyutil from "@/util/keyutil";
 import { createMemo, createSignal, onMount, Show, type JSX } from "solid-js";
 import { editorHostScopes } from "./open-from-remote";
+import { t } from "@/app/i18n/i18n";
 
-export interface OpenFromRemoteModalProps {
+interface OpenFromRemoteModalProps {
     blockRef: { current: HTMLDivElement };
     anchorRef: { current: HTMLElement };
     /** The editor's own host, if it is on one: it is marked in the list. */
@@ -46,7 +47,7 @@ export function OpenFromRemoteModal(props: OpenFromRemoteModalProps): JSX.Elemen
         props.onOpen(h, path()).then(props.onClose, (e) =>
             pushNotification({
                 icon: "fa-triangle-exclamation",
-                title: `Couldn't open the file on ${h}`,
+                title: t("openFromRemote.failed", { host: h }),
                 message: e instanceof Error ? e.message : String(e),
                 timestamp: new Date().toISOString(),
                 type: "error",
@@ -93,7 +94,7 @@ export function OpenFromRemoteModal(props: OpenFromRemoteModalProps): JSX.Elemen
                     onChange={setTyped}
                     onSelect={choose}
                     onKeyDown={(e) => keyutil.keydownWrapper(onKeyDown)(e)}
-                    label="Open a file on (host or user@host)..."
+                    label={t("editorRemote.hostLabel")}
                     autoFocus
                     onClickBackdrop={props.onClose}
                 />
@@ -106,7 +107,7 @@ export function OpenFromRemoteModal(props: OpenFromRemoteModalProps): JSX.Elemen
                     value={path()}
                     onChange={setPath}
                     onKeyDown={(e) => keyutil.keydownWrapper(onKeyDown)(e)}
-                    label={`Path of a file on ${h()}, then Enter`}
+                    label={t("editorRemote.pathLabel", { host: h() })}
                     autoFocus
                     onClickBackdrop={props.onClose}
                 />

@@ -34,7 +34,7 @@ export interface PaneTearOffRequest {
 }
 
 /** `rolled-back`: the window did not open and the pane is back in its tab. `failed`: nothing moved, or the pane could not be put back. */
-export type PaneTearOffResult = "torn-off" | "rolled-back" | "failed";
+type PaneTearOffResult = "torn-off" | "rolled-back" | "failed";
 
 export async function tearOffPane(req: PaneTearOffRequest): Promise<PaneTearOffResult> {
     const { pane, sourceTabId, sourceWsId } = req;

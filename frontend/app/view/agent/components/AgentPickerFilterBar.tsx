@@ -33,7 +33,7 @@ export type AgentSortOption = "recent" | "name" | "type";
 
 export const DEFAULT_AGENT_SORT: AgentSortOption = "recent";
 
-export interface AgentPickerFilterBarProps {
+interface AgentPickerFilterBarProps {
     value: Accessor<string>;
     onInput: (query: string) => void;
     onClear: () => void;

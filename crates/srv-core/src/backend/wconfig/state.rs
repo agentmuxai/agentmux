@@ -62,6 +62,11 @@ impl ConfigState {
         self.config.read().unwrap().settings.extra.get(key).and_then(serde_json::Value::as_bool)
     }
 
+    /// A text setting, or `None` when unset or not text.
+    pub fn extra_str(&self, key: &str) -> Option<String> {
+        self.config.read().unwrap().settings.extra.get(key).and_then(serde_json::Value::as_str).map(str::to_string)
+    }
+
     /// A whole, non-negative number setting, or `None` when unset or not one.
     pub fn extra_u64(&self, key: &str) -> Option<u64> {
         self.config.read().unwrap().settings.extra.get(key).and_then(serde_json::Value::as_u64)

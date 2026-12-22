@@ -110,6 +110,7 @@ impl World {
             wan_source_channel: Some("stable".into()),
             wan_key_fp: Some(self.record.key_fp.clone()),
             sender_same_account: Some(true),
+            ..Default::default()
         }
     }
 

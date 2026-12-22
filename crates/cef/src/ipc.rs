@@ -194,6 +194,41 @@ async fn handle_ipc(
 }
 
 
+/// Relay the person's popup-window take-back to srv as the host, like the
+/// attention answer: window ownership lives there, not in the host.
+async fn relay_popup_take_back(state: &Arc<AppState>, id: &str) -> Result<(), String> {
+    let body = serde_json::json!({ "event": "take_back", "popup": id, "opener": "", "url": "" });
+    let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
+    let auth_key = state.auth_key.lock().clone();
+    let ipc_token = state.ipc_token.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::client::backend_browser_popup_window(&web_endpoint, &auth_key, &ipc_token, &body)
+    })
+    .await
+    .map_err(|e| format!("browser_popup_take_back: {e}"))?
+}
+
+/// The body `browser_attention_resolve` relays to srv: the banner's pane, id
+/// and decision, plus — on a hand-off's `done` only — how Done was given
+/// (seconds since the card appeared, whether the page had changed), when the
+/// frontend sent them (SPEC_PROMPT_CARDS_COLOURED_BY_TYPE_2026_12_15.md §4).
+/// Numbers and a flag only; anything else is dropped here.
+fn browser_attention_body(args: &serde_json::Value) -> serde_json::Value {
+    let mut body = serde_json::json!({
+        "block_id": args.get("block_id").and_then(|v| v.as_str()).unwrap_or(""),
+        "id": args.get("id").and_then(|v| v.as_str()).unwrap_or(""),
+        "decision": args.get("decision").and_then(|v| v.as_str()).unwrap_or(""),
+        "handoff_seconds": args.get("handoff_seconds").and_then(|v| v.as_u64()),
+        "handoff_changed": args.get("handoff_changed").and_then(|v| v.as_bool()),
+    });
+    if body["decision"] != "done" {
+        let object = body.as_object_mut().expect("object literal");
+        object.remove("handoff_seconds");
+        object.remove("handoff_changed");
+    }
+    body
+}
+
 /// Route a command to the appropriate handler.
 ///
 /// Command names use snake_case to match the Tauri command names.
@@ -234,11 +269,10 @@ async fn route_command(
         "get_backend_info" => Ok(commands::backend::get_backend_info(state)),
         "get_health_signals" => Ok(crate::health_signals::snapshot(state)),
         "restart_backend" => commands::backend::restart_backend(state.clone()).await,
-        "close_window" | "close_request_seen" => commands::window::close_command(cmd, state, args),
-        // Issue #2977 Workstream 1 — the tray's "Quit AgentMux". Explicit,
-        // user-initiated shutdown that bypasses the background-service gate
-        // (see `quit_app`'s doc for why the ordinary last-window path and
-        // `Event::HostShouldQuit` both cannot serve here).
+        "close_window" | "close_request_seen" | "hide_floater" => commands::window::close_command(cmd, state, args),
+        // Stalled-frontend acceptance hook (env-gated; client/frontend_stalled.rs).
+        "debug_freeze_renderer" => crate::client::frontend_stalled::debug_freeze_renderer(state, args).await,
+        // Tray "Quit AgentMux": explicit, user-initiated, bypasses the background-service gate (#2977).
         "quit_app" => commands::window::quit_app(state),
         // Issue #2977 WS3 — the tray panel: a small top-level window, pool-first.
         "open_panel" => commands::window::open_panel(state),
@@ -343,7 +377,7 @@ async fn route_command(
         "get_instance_number" => Ok(commands::window::get_instance_number(state, args)),
         "register_backend_window" => Ok(commands::window::register_backend_window(state, args)),
         "get_env" => Ok(commands::platform::get_env(args)),
-        "open_external" => commands::platform::open_external(args),
+        "open_external" => commands::platform::open_external_blocking(args).await,
         "reveal_in_file_explorer" => commands::platform::reveal_in_file_explorer(args),
         "show_open_file_dialog" => commands::platform::show_open_file_dialog(args).await,
         "show_open_bundle_dialog" => commands::platform::show_open_bundle_dialog(args).await,
@@ -480,7 +514,7 @@ async fn route_command(
         "vault_reveal" => commands::vault::reveal(state, args).await,
         "vault_copy" => commands::vault::copy(state, args).await,
         "vault_confirm_begin" | "vault_confirm_answer" | "vault_confirm_status" | "vault_confirm_passphrase" => commands::vault_confirm::route(state, cmd, args).await,
-        "vault_export" => commands::vault_files::export(state, args).await,
+        "vault_export" | "vault_key_backup" | "vault_key_restore" => commands::vault_files::route(state, cmd, args).await,
         "vault_import" => commands::vault_files::import(state, args).await,
         "vault_import_delete" => commands::vault_files::delete_picked(args).await,
         // ---- Clipboard (CEF can't use navigator.clipboard without permission policy) ----
@@ -494,7 +528,6 @@ async fn route_command(
         "run_cli_login" => commands::cli_login::run_cli_login(state.clone(), args).await,
         "cancel_cli_login" => commands::cli_login::cancel_cli_login(state),
         "get_cli_login_status" => commands::cli_login::get_cli_login_status(state),
-        "open_login_terminal" => commands::cli_login::open_login_terminal(args),
         "ensure_settings_file" => commands::platform::ensure_settings_file(state),
         "open_in_editor" => commands::platform::open_in_editor(args),
         "open_in_file_manager" => commands::platform::open_in_file_manager(state, args),
@@ -726,11 +759,9 @@ async fn route_command(
             // The user's Done/Approve/Cancel on an agent's browser-pane
             // banner. Relayed to srv as the host, so no agent can answer its
             // own request (SPEC_AGENT_DRIVEN_BROWSER_PANES_2026_10_07.md §5.2, §5.4).
-            let body = serde_json::json!({
-                "block_id": args.get("block_id").and_then(|v| v.as_str()).unwrap_or(""),
-                "id": args.get("id").and_then(|v| v.as_str()).unwrap_or(""),
-                "decision": args.get("decision").and_then(|v| v.as_str()).unwrap_or(""),
-            });
+            // A hand-off's Done also carries how it was given (see
+            // `browser_attention_body`).
+            let body = browser_attention_body(args);
             let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
             let auth_key = state.auth_key.lock().clone();
             let ipc_token = state.ipc_token.clone();
@@ -824,10 +855,10 @@ async fn route_command(
             if matches!(op.as_str(), "reveal" | "record_copy" | "pass") {
                 return Err("that is only done by Reveal and Copy, after the person has been confirmed".to_string());
             }
-            // A file path is only ever one the person chose in the host's own
-            // dialog (vault_export, vault_import), never one the page names.
-            if matches!(op.as_str(), "export" | "import_inspect") {
-                return Err("export and import choose their file in a window of their own".to_string());
+            // A file path is only ever one the person chose in the host's own dialog
+            // (vault_export, vault_import, vault_key_backup, vault_key_restore), never the page's.
+            if matches!(op.as_str(), "export" | "import_inspect" | "key_backup" | "key_restore") {
+                return Err("export, import and Vault key backup choose their file in a window of their own".to_string());
             }
             let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
             let auth_key = state.auth_key.lock().clone();
@@ -838,9 +869,8 @@ async fn route_command(
                 .map_err(|e| format!("vault_op: {e}"))?
         }
         "google_op" => {
-            // A Google account panel's operations (who may use which
-            // service), relayed to srv as the host: srv refuses them without
-            // this host's IPC token, so an agent can't grant itself access.
+            // A Google account panel's operations (who may use which service), relayed to srv as the host: srv refuses them
+            // without this host's IPC token, so an agent can't grant itself access.
             let body = args.clone();
             let op = body.get("op").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
@@ -851,6 +881,7 @@ async fn route_command(
                 .await
                 .map_err(|e| format!("google_op: {e}"))?
         }
+        "lan_pairing_op" => lan_pairing_op(state, args).await?,
         "app_update_action" => {
             // Download, Upgrade & restart (or Restart now) and Cancel in the
             // version panel, relayed to srv as the host: an agent holding the
@@ -957,20 +988,19 @@ async fn route_command(
             state.browser_panes.focus(block_id, state);
             Ok(serde_json::json!(true))
         }
-        // Show and Close on an opener's popup-windows strip
+        // Show, Close and Take back on an opener's popup-windows strip
         // (SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §7). Only
-        // a live popup window's label does anything.
-        "browser_popup_show" | "browser_popup_close" => {
-            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
-            if state.live_popup_label(id).is_none() {
+        // a live popup window's label does anything. Take back is relayed to
+        // srv as the host, like the attention answer: ownership lives there.
+        "browser_popup_show" | "browser_popup_close" | "browser_popup_take_back" => {
+            let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if state.live_popup_label(&id).is_none() {
                 return Err(format!("{cmd}: no popup window {id:?}"));
             }
             tracing::info!("[ipc] {} id={}", cmd, id);
-            if cmd == "browser_popup_show" {
-                crate::ui_tasks::post_show_popup(state, id);
-            } else {
-                crate::ui_tasks::post_close_popup(state, id);
-            }
+            if cmd == "browser_popup_show" { crate::ui_tasks::post_show_popup(state, &id); }
+            else if cmd == "browser_popup_close" { crate::ui_tasks::post_close_popup(state, &id); }
+            else { relay_popup_take_back(state, &id).await?; }
             Ok(serde_json::json!(true))
         }
         "browser_pane_auth_submit" => {
@@ -1016,14 +1046,14 @@ async fn route_command(
         "browser_pane_auth_save" => crate::credential_broker::save_from_ipc(state, args).await,
         "credential_remembered" => crate::credential_broker::remembered_from_ipc(state, args).await,
         "ssh_approval_decide" => {
-            // Only the SSH approval subwindow knows the approval_id; its
-            // answer goes to srv's waiting request (`ssh_approval`).
+            // A panel answers (`ssh_approval`).
             let approval_id = args.get("approval_id").and_then(|v| v.as_str()).unwrap_or("");
             let approve = args.get("approve").and_then(|v| v.as_bool()).unwrap_or(false);
             let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let checkbox = args.get("checkbox").and_then(|v| v.as_bool()).unwrap_or(false);
             Ok(serde_json::json!(crate::ssh_approval::decide(approval_id, approve, text, checkbox)))
         }
+        "ssh_approval_pending" => Ok(crate::ssh_approval::pending_panels()),
         "credential_approval_decide" => crate::credential_broker::decide(state, args).await,
         "credential_approval_pending" => Ok(crate::credential_broker::pending(args)),
         "browser_panes_set_overlay_clip" => Ok(set_overlay_clip(state, args)),
@@ -1134,33 +1164,29 @@ async fn route_command(
 }
 
 /// `browser_panes_set_overlay_clip`: the overlay rects of a window, to cut out of its browser panes.
+/** A pairing panel's action, relayed to srv as the host: srv refuses it without this host's IPC token, so an agent can't pair a machine or
+ * answer a request to (SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md 4.4). */
+async fn lan_pairing_op(state: &Arc<AppState>, args: &serde_json::Value) -> Result<Result<serde_json::Value, String>, String> {
+    let body = args.clone();
+    let action = body.get("action").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
+    let auth_key = state.auth_key.lock().clone();
+    let ipc_token = state.ipc_token.clone();
+    tracing::info!("[ipc] lan_pairing_op action={action}");
+    tokio::task::spawn_blocking(move || crate::client::backend_lan_pairing(&web_endpoint, &auth_key, &ipc_token, &body))
+        .await
+        .map_err(|e| format!("lan_pairing_op: {e}"))
+}
+
 fn set_overlay_clip(state: &Arc<AppState>, args: &serde_json::Value) -> serde_json::Value {
     // Cuts every pane's window around the given overlay rects, so DOM overlays render through the
     // holes; an empty list restores full visibility. `window_label` scopes the clip to the requesting
     // window's panes, so a modal in window B does not clip window A's (#544); it defaults to "main"
     // for older frontends. Each rect: { x, y, w, h } in main-window client pixels, and `passive: true`
     // for an overlay shown over the page without taking it over (a toast; only macOS acts on it).
-    let window_label = args
-        .get("window_label")
-        .and_then(|v| v.as_str())
-        .unwrap_or("main")
-        .to_string();
-    let (rects, passive): (Vec<(i32, i32, i32, i32)>, Vec<bool>) = args
-        .get("rects")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| {
-                    let x = item.get("x")?.as_i64()? as i32;
-                    let y = item.get("y")?.as_i64()? as i32;
-                    let w = item.get("w")?.as_i64()? as i32;
-                    let h = item.get("h")?.as_i64()? as i32;
-                    let passive = item.get("passive").and_then(|v| v.as_bool()).unwrap_or(false);
-                    Some(((x, y, w, h), passive))
-                })
-                .unzip()
-        })
-        .unwrap_or_default();
+    // The same args reach the process-message lane (`ipc_query.rs`), which applies the clip inline on the UI thread
+    // (Views and child-window panes alike); this path stays for a page without the lane and as the lane's fallback.
+    let (window_label, rects, passive) = crate::browser_panes::parse_overlay_clip_args(args);
     state
         .browser_panes
         .set_pane_overlay_clip(state, &window_label, &rects, &passive);
@@ -1210,7 +1236,7 @@ mod access_tests {
     #[tokio::test]
     async fn the_forwarding_token_does_not_open_an_operator_command() {
         let forward = crate::ipc_forward::forward_token();
-        for cmd in ["vault_op", "desktop_request", "upgrade_request", "ssh_approval_decide", "credential_remembered"] {
+        for cmd in ["vault_op", "desktop_request", "upgrade_request", "ssh_approval_decide", "ssh_approval_pending", "credential_remembered"] {
             assert_eq!(status_of(Some(forward), cmd).await, StatusCode::UNAUTHORIZED, "{cmd}");
         }
     }

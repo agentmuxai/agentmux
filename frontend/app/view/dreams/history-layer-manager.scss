@@ -1,0 +1,266 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// Memory → History: the topic index on the left, the entries beside it, the passes under them. The topic column keeps its
+// width and the entries take the rest; a narrow pane puts the topics above the entries.
+
+.history-manager {
+    min-height: 0;
+    // The same inset as the Dreams section's content.
+    padding-inline: var(--space-3);
+    // Inside the pane zoom, and narrower than the pane. Measured: about 52 CSS px at 168 px and 200%,
+    // about 98 CSS px at 260 px and 200%. A container outside the zoom would still read the pane's own
+    // width, and could not tell 200% from 100%.
+    container-type: inline-size;
+    container-name: history-manager;
+}
+
+.history-manager--embedded {
+    padding-inline: 0;
+}
+
+// The layer's own blocker notice (“Blocked”). The shared head is one nowrap line, wider than this notice
+// at 168 px and 200% zoom, so the word was cut. Inside History only, the head may be no wider than the
+// notice: the icon and the word stack when they do not fit together, and the word itself stays whole.
+// The body still sits beside the head when there is room, and takes the notice's full width when it drops
+// below. At widths where the head fits on one line, nothing else moves.
+.history-manager .ui-notice {
+    flex-wrap: wrap;
+
+    .prompt-frame__head--inline {
+        flex: 0 1 auto;
+        flex-wrap: wrap;
+        max-width: 100%;
+        min-width: 0;
+        white-space: normal;
+
+        .prompt-frame__label {
+            white-space: nowrap;
+        }
+    }
+
+    .ui-notice-body {
+        flex: 1 1 12em;
+        max-width: 100%;
+        min-width: 0;
+    }
+}
+
+// 5rem (80 px) sits between those two widths. The clipped word is the 52 CSS px notice; the 98 CSS px
+// notice already held the ordinary word, so it keeps that size. 168 px at 100% is wider than both.
+// A step smaller, with less side padding, the clipped word fits on one line. The word is not broken.
+@container history-manager (max-width: 5rem) {
+    .ui-notice {
+        padding-inline: var(--space-0-5);
+
+        .prompt-frame__label {
+            font-size: var(--text-3xs);
+        }
+    }
+}
+
+.history-header--embedded {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding-bottom: var(--space-1);
+
+    button {
+        flex: none;
+    }
+}
+
+.history-compact-note {
+    flex: 1 1 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+}
+
+// The header wraps in a narrow or zoomed pane, and a long agent name does not make the picker wider than the pane.
+.history-header {
+    flex-wrap: wrap;
+
+    select {
+        max-width: min(16rem, 100%);
+    }
+
+    button {
+        flex: none;
+    }
+}
+
+.history-explainer {
+    margin: 0;
+    padding-block: var(--space-1);
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+}
+
+.history-failed {
+    display: block;
+    margin-top: var(--space-1);
+    color: var(--error-text-color);
+}
+
+.history-layout {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    align-items: flex-start;
+}
+
+// Twelve rem when there is room, and narrower rather than past the pane's edge when there is not (at 200% zoom a pane of 378 px
+// is under twelve rem).
+.history-topics {
+    flex: 0 1 12rem;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.history-entries {
+    flex: 1 1 18rem;
+    min-width: 0;
+}
+
+.history-topics,
+.history-entries,
+.history-passes {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.history-topic {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-2);
+    width: 100%;
+    text-align: start;
+
+    &.is-active {
+        background: var(--panel-bg-color);
+        font-weight: 600;
+    }
+}
+
+// A long name, a path or a link with no break points wraps instead of widening its column or the pane.
+.history-topic-name,
+.history-entry-topic,
+.history-entry-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.history-topic-count {
+    flex: none;
+    color: var(--secondary-text-color);
+}
+
+.history-entry {
+    padding: var(--space-2) var(--space-1-5);
+    border-bottom: 1px solid var(--border-color);
+}
+
+.history-entry-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+
+    // The kind pill keeps its whole words: it does not shrink (`flex: none`), and at 200% zoom in a narrow pane its
+    // text wraps inside the pill instead of being clipped at the pill's edge (the shared pill's nowrap + overflow
+    // hidden, overridden here only). The header wraps whole items to their own rows first.
+    .ui-pill {
+        flex: none;
+        white-space: normal;
+        overflow: visible;
+        overflow-wrap: anywhere;
+    }
+}
+
+.history-entry-topic {
+    font-weight: 600;
+}
+
+.history-entry-when,
+.history-link,
+.history-pass-when,
+.history-pass-tokens {
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+}
+
+.history-entry-text {
+    margin: var(--space-1) 0;
+}
+
+// What was said, word for word: set apart from the entry's own words so the two are never mistaken for each other.
+.history-quote {
+    margin: 0 0 var(--space-1);
+    padding-inline-start: var(--space-2);
+    border-inline-start: 2px solid var(--border-color);
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+}
+
+.history-heading {
+    margin: var(--space-3) 0 var(--space-1);
+    font-size: var(--text-sm);
+    font-weight: 600;
+}
+
+.history-pass {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-1-5);
+    border-bottom: 1px solid var(--border-color);
+
+    // The pass line's words wrap on their own line in a narrow pane instead of running past the edge (only the
+    // timestamp and token count wrapped before); the failed/held pills wrap inside themselves, as on an entry.
+    > span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .ui-pill {
+        flex: none;
+        white-space: normal;
+        overflow: visible;
+        overflow-wrap: anywhere;
+    }
+
+    // The row's facts take the room they need and shrink inside their own text; no child holds the row wider than the pane.
+    > * {
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    // The undo button is a row item, not a toolbar control: its label wraps instead of pushing past a narrow or zoomed pane.
+    > .ui-button {
+        flex: 0 1 auto;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-align: center;
+    }
+}
+
+// The undo question takes the row's full width below its facts, so the row stays readable in a narrow or zoomed pane.
+.history-pass-undo {
+    flex: 1 0 100%;
+    min-width: 0;
+    max-width: 100%;
+    margin-top: var(--space-1);
+
+    .ui-confirm-panel__body {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+}

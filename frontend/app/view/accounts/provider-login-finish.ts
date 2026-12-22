@@ -10,6 +10,7 @@ import { refreshAccountCache } from "@/app/view/identity/identity-model";
 import type { ProviderLoginOutcome } from "@/app/view/agent/flows/run-provider-login";
 import { loginProviderOf } from "./provider-login-model";
 import type { LoginState } from "./provider-login-state";
+import { t } from "@/app/i18n/i18n";
 
 /**
  * Whether the account is really linked to the agent. finalizeAccount (run-provider-login.ts) catches and logs
@@ -103,16 +104,22 @@ export function applyOutcome(s: LoginState, outcome: ProviderLoginOutcome, linkC
         case "inapp-ended":
             s.setError("The sign-in ended before it finished. Try again; if it asks for a code, paste the whole code.");
             break;
+        case "browser-unavailable":
+            s.setError(t("login.browserUnavailable"));
+            break;
         case "inapp-no-keychain":
         case "inapp-unfinished":
             s.setError(notStoredNotice(outcome === "inapp-no-keychain" ? "no-keychain" : "unfinished"));
             break;
         case "terminal-timeout":
-            s.setError("Opened a terminal window, but no login was detected within 5 minutes.");
+            s.setError("Opened the Sign in pane, but no login was detected within 5 minutes.");
+            break;
+        case "terminal-closed":
+            s.setError("The Sign in pane was closed before a login was detected. Try again.");
             break;
         case "terminal-unavailable":
             s.setError(
-                "Couldn't start a browser login or open a terminal window. The provider's CLI may also not be installed correctly (see the host log).",
+                "Couldn't start a browser login or open the Sign in pane. The provider's CLI may also not be installed correctly (see the host log).",
             );
             break;
     }

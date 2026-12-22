@@ -40,6 +40,28 @@ fn launch_env_has_the_agents_identity_and_auth_and_the_definitions_variables_nev
 }
 
 #[test]
+fn an_agent_with_no_auth_dir_gets_no_config_dir_variable_of_ours() {
+    let mut def = test_agent_def("agent-env-3", "Env Three", "claude", "host", 1, "");
+    let store = store_with(&mut def);
+    let env = launch_env(&store, &def, claude(), "", "env-three", "persistent").unwrap();
+    assert!(!env.contains_key(claude().auth_config_dir_env_var), "the CLI uses the login the person already has");
+    assert_eq!(env["AGENTMUX_AGENT_ID"], "env-three", "everything else is the same");
+}
+
+#[test]
+fn only_omarchys_own_copy_of_claude_codex_and_grok_signs_in_at_home() {
+    use crate::backend::storage::agent_cli_source::AgentCliSource;
+    let pi = providers::get_provider("pi").expect("the pi provider");
+    let mut def = test_agent_def("agent-home-1", "Home One", "claude", "host", 1, "");
+    let store = store_with(&mut def);
+    assert!(!signs_in_at_home(&store, &def, claude()), "AgentMux's own copy keeps its own config dir");
+    store.agent_cli_source_set(&def.id, AgentCliSource::System).unwrap();
+    // True on an Omarchy computer and nowhere else (`omarchy_tests` covers both on a made-up one).
+    assert_eq!(signs_in_at_home(&store, &def, claude()), crate::backend::omarchy::Roots::here().is_omarchy());
+    assert!(!signs_in_at_home(&store, &def, pi), "Pi has no account switching in Omarchy");
+}
+
+#[test]
 fn a_subprocess_controller_gets_the_exit_delay() {
     let mut def = test_agent_def("agent-env-2", "Env Two", "claude", "host", 1, "");
     let store = store_with(&mut def);
@@ -59,7 +81,7 @@ fn pane_identity_meta_names_the_agent_and_keeps_one_colour_across_opens() {
     assert_eq!(first["view"], "agent");
     assert_eq!(first["agentId"], "agent-meta-1");
     assert_eq!(first["agentName"], "Meta One");
-    assert_eq!(first["agentIcon"], "wand-magic-sparkles", "the default icon");
+    assert_eq!(first["agentIcon"], "robot", "the default icon");
     assert_eq!(first["agent:container_image"], "img:1");
     assert_eq!(first["agent:container_volumes"], def.container_volumes);
     assert_eq!(first["term:zoom"], 1.5);
@@ -113,6 +135,28 @@ fn a_host_agent_opens_persistent_and_a_container_agent_opens_a_subprocess() {
     assert_eq!(open_controller_type(&host, claude()).unwrap(), "persistent");
     let container = test_agent_def("agent-ct-2", "Boxed", "claude", "container", 1, "");
     assert_eq!(open_controller_type(&container, claude()).unwrap(), "subprocess");
+}
+
+/// A container agent of a harness that has no copy in the container (agy here, and Codex, which is not ACP) is refused with
+/// where it runs, one wording for all, not opened as a Claude turn that dies with "claude: command not found" (#49916) or a
+/// signed-out card with a Working timer that never ends. One that does run there is driven by ACP.
+#[test]
+fn a_container_agent_of_a_harness_with_no_container_copy_is_refused_and_one_with_a_copy_is_not() {
+    let agy = providers::get_provider("agy").expect("agy is a provider");
+    let boxed = test_agent_def("agent-ct-agy", "Boxed agy", "agy", "container", 1, "");
+    let why = open_controller_type(&boxed, agy).unwrap_err();
+    assert!(why.contains("agy runs on this computer, not in a container") && why.contains("Native"), "{why}");
+    let codex = providers::get_provider("codex").expect("codex is a provider");
+    let boxed_codex = test_agent_def("agent-ct-codex", "Boxed codex", "codex", "container", 1, "");
+    let why = open_controller_type(&boxed_codex, codex).unwrap_err();
+    assert_eq!(why, "codex runs on this computer, not in a container. Set this agent's runtime to Native to run it.");
+    let codex_on_host = test_agent_def("agent-ct-codex2", "Host codex", "codex", "host", 1, "");
+    assert!(open_controller_type(&codex_on_host, codex).is_ok());
+    let on_host = test_agent_def("agent-ct-agy2", "Host agy", "agy", "host", 1, "");
+    assert_eq!(open_controller_type(&on_host, agy).unwrap(), "acp");
+    let hermes = providers::get_provider("hermes").expect("hermes is a provider");
+    let boxed_hermes = test_agent_def("agent-ct-hermes", "Boxed hermes", "hermes", "container", 1, "");
+    assert_eq!(open_controller_type(&boxed_hermes, hermes).unwrap(), "acp");
 }
 
 #[tokio::test]
@@ -192,6 +236,33 @@ fn a_harness_this_version_does_not_have_is_said_in_one_sentence_and_a_known_one_
     assert!(retired.contains("no longer available"), "a harness AgentMux retired keeps its own sentence: {retired}");
 }
 
+/// An agent on Antigravity CLI with no copy of it on this computer is told where AgentMux looked and where Google's own
+/// installer is, never a path inside AgentMux's version folder, and nothing is installed.
+#[tokio::test]
+async fn an_agy_agent_with_no_agy_on_this_computer_is_told_where_it_looked_and_where_to_get_it() {
+    let _guard = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
+    let agy = providers::get_provider("agy").expect("the agy provider");
+    let found_on_this_machine = crate::server::cli_handlers::locate_provider_cli("agy").await.is_some();
+    let mut def = test_agent_def("agy-missing", "Agy Missing", "agy", "host", 1, "");
+    let store = store_with(&mut def);
+
+    let result = resolve_cli_path(&store, &def.id, agy).await;
+    std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
+
+    if found_on_this_machine {
+        assert!(result.is_ok(), "{result:?}");
+    } else {
+        let err = result.unwrap_err();
+        assert!(err.starts_with("CLI_NOT_AVAILABLE") && err.contains("PATH") && err.contains("https://antigravity.google/cli"), "{err}");
+        let folder = providers::known_install_paths("agy")[0].display().to_string();
+        assert!(err.contains(&folder), "names where it looked: {err}");
+        assert!(!err.contains("node_modules") && !err.contains("versions"), "no path inside AgentMux's own folder: {err}");
+        assert!(!home.path().join("cli").exists(), "nothing was installed");
+    }
+}
+
 /// An agent made to run the copy on this computer gets that copy or an error saying so: never an install of AgentMux's own.
 /// `dsh` is a harness AgentMux installs itself, so a missing copy would otherwise start an install.
 #[tokio::test]
@@ -216,4 +287,14 @@ async fn an_agent_that_runs_the_copy_on_this_computer_is_refused_rather_than_giv
         assert!(err.starts_with("CLI_NOT_AVAILABLE") && err.contains("this computer"), "{err}");
         assert!(!home.path().join("cli").exists(), "nothing was installed");
     }
+}
+
+#[test]
+fn a_sealed_environment_that_cannot_be_opened_stops_the_launch() {
+    let mut def = test_agent_def("agent-env-3", "Env Three", "claude", "host", 1, "");
+    let store = store_with(&mut def);
+    // A cell no key opens: the launch must say so, not start the agent without its environment.
+    set_content(&store, "agent-env-3", "env", "agentmux-sealed-env:1:00ff");
+    let err = launch_env(&store, &def, claude(), "/auth/dir", "env-three", "persistent").unwrap_err();
+    assert!(err.contains("Env Three") && err.contains("Vault key"), "{err}");
 }

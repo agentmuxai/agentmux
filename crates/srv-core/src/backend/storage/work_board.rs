@@ -26,7 +26,8 @@ use serde::{Deserialize, Serialize};
 
 use super::store::Store;
 use super::work_deps::{attach_after, AfterTask, WAITS_ON_UNFINISHED};
-use super::work_queue::{holder_update, row_to_item, work_state, ClaimFilter, HolderMatch, WorkItem, COLS};
+use super::work_queue::{row_to_item, work_state, ClaimFilter, HolderMatch, WorkItem, COLS};
+use super::work_queue_holder::{holder_or_expired_update, holder_update};
 use super::work_boards::{
     alloc_num, attach_boards, default_board_id, now_ms_clock, number_unboarded, parse_ref, resolve, BoardError,
 };
@@ -425,6 +426,169 @@ impl Store {
         Ok(out)
     }
 
+    /// The rows changed at or since `since_ms` (by queue or card update), among the tasks the list shows, and the
+    /// newest update time read under the same connection lock so an incremental read cannot skip a concurrent write.
+    pub fn work_board_list_since_in(
+        &self,
+        board_id: Option<&str>,
+        finished_since_ms: i64,
+        since_ms: i64,
+        limit: usize,
+        now_ms: i64,
+    ) -> Result<(Vec<BoardTask>, i64), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        number_unboarded(&conn)?;
+        let mut stmt =
+            conn.prepare("SELECT id FROM db_work_queue WHERE id NOT IN (SELECT work_id FROM db_work_cards) ORDER BY created_at")?;
+        let missing = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+        for id in &missing {
+            ensure_card(&conn, id, now_ms)?;
+        }
+        let sql = format!(
+            "SELECT {q}, {CARD_COLS} FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
+              WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)
+                AND (
+                    q.updated_at >= ?4 OR c.updated_at >= ?4
+                    OR (q.state NOT IN ('{done}', '{cancelled}', '{failed}') AND (q.claimed_by != '' OR q.claimed_by_uid != ''))
+                    OR EXISTS (
+                        SELECT 1 FROM db_work_deps d JOIN db_work_queue p ON p.id = d.after_id
+                         WHERE d.work_id = q.id AND p.updated_at >= ?4
+                    )
+                    OR EXISTS (
+                        SELECT 1 FROM db_work_deps d JOIN db_work_cards pc ON pc.work_id = d.after_id
+                         WHERE d.work_id = q.id AND pc.updated_at >= ?4
+                    )
+                )
+                AND (?3 = '' OR c.board_id = ?3)
+              ORDER BY q.updated_at DESC
+              LIMIT ?2",
+            q = q_cols(),
+            done = work_state::DONE,
+            cancelled = work_state::CANCELLED,
+            failed = work_state::FAILED,
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![finished_since_ms, limit as i64, board_id.unwrap_or(""), since_ms], |r| {
+            Ok(BoardTask { item: row_to_item(r)?, card: row_to_card(r)? })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        attach_boards(&conn, &mut out)?;
+        attach_after(&conn, &mut out)?;
+        super::work_prs::attach_prs(&conn, &mut out)?;
+        super::work_card_prs::attach_card_prs(&conn, &mut out)?;
+        super::work_media::attach_media(&conn, &mut out)?;
+        super::work_spend::attach_tokens(&conn, &mut out)?;
+        let q: i64 = conn.query_row("SELECT COALESCE(MAX(updated_at), 0) FROM db_work_queue", [], |r| r.get(0))?;
+        let c: i64 = conn.query_row("SELECT COALESCE(MAX(updated_at), 0) FROM db_work_cards", [], |r| r.get(0))?;
+        Ok((out, q.max(c)))
+    }
+
+    /// Finished tasks (done, cancelled, failed) last changed before the `(before_ms, before_id)` cursor (or before
+    /// `before_ms` when no id is given), newest first, at most `limit`; the bool says whether older finished tasks
+    /// remain after this page. The tie-breaker on `id` means rows sharing one millisecond are paged, never skipped.
+    pub fn work_board_finished_before(
+        &self,
+        board_id: Option<&str>,
+        before_ms: i64,
+        before_id: Option<&str>,
+        limit: usize,
+        now_ms: i64,
+    ) -> Result<(Vec<BoardTask>, bool), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        number_unboarded(&conn)?;
+        let mut stmt =
+            conn.prepare("SELECT id FROM db_work_queue WHERE id NOT IN (SELECT work_id FROM db_work_cards) ORDER BY created_at")?;
+        let missing = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+        for id in &missing {
+            ensure_card(&conn, id, now_ms)?;
+        }
+        let cursor = match before_id {
+            Some(_) => "q.updated_at < ?1 OR (q.updated_at = ?1 AND q.id < ?4)",
+            None => "q.updated_at < ?1",
+        };
+        let sql = format!(
+            "SELECT {q}, {CARD_COLS} FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
+              WHERE q.state IN ('{done}', '{cancelled}', '{failed}')
+                AND ({cursor})
+                AND (?3 = '' OR c.board_id = ?3)
+              ORDER BY q.updated_at DESC, q.id DESC
+              LIMIT ?2",
+            q = q_cols(),
+            cursor = cursor,
+            done = work_state::DONE,
+            cancelled = work_state::CANCELLED,
+            failed = work_state::FAILED,
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let mut out = Vec::new();
+        if let Some(before_id) = before_id {
+            let rows = stmt.query_map(params![before_ms, (limit + 1) as i64, board_id.unwrap_or(""), before_id], |r| {
+                Ok(BoardTask { item: row_to_item(r)?, card: row_to_card(r)? })
+            })?;
+            for r in rows {
+                out.push(r?);
+            }
+        } else {
+            let rows = stmt.query_map(params![before_ms, (limit + 1) as i64, board_id.unwrap_or("")], |r| {
+                Ok(BoardTask { item: row_to_item(r)?, card: row_to_card(r)? })
+            })?;
+            for r in rows {
+                out.push(r?);
+            }
+        }
+        let more = out.len() > limit;
+        out.truncate(limit);
+        attach_boards(&conn, &mut out)?;
+        attach_after(&conn, &mut out)?;
+        super::work_prs::attach_prs(&conn, &mut out)?;
+        super::work_card_prs::attach_card_prs(&conn, &mut out)?;
+        super::work_media::attach_media(&conn, &mut out)?;
+        super::work_spend::attach_tokens(&conn, &mut out)?;
+        Ok((out, more))
+    }
+
+    /// How many tasks the full list shows (the same rows and limit as `work_board_list_in`), for a delta's client to
+    /// notice a purged/deleted task and resync the board.
+    pub fn work_board_count_in(&self, board_id: Option<&str>, finished_since_ms: i64, limit: usize) -> Result<i64, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let sql = format!(
+            "SELECT COUNT(*) FROM (
+                SELECT 1 FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
+                 WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)
+                   AND (?3 = '' OR c.board_id = ?3)
+                 LIMIT ?2
+             )",
+            done = work_state::DONE,
+            cancelled = work_state::CANCELLED,
+            failed = work_state::FAILED,
+        );
+        let n: i64 = conn.query_row(&sql, params![finished_since_ms, limit as i64, board_id.unwrap_or("")], |r| r.get(0))?;
+        Ok(n)
+    }
+
+    /// Whether any finished task last changed before `before_ms` (for the "show older" control).
+    pub fn work_board_has_finished_before(&self, board_id: Option<&str>, before_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let sql = format!(
+            "SELECT EXISTS(
+                SELECT 1 FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
+                WHERE q.state IN ('{done}', '{cancelled}', '{failed}')
+                  AND q.updated_at < ?1
+                  AND (?2 = '' OR c.board_id = ?2)
+             )",
+            done = work_state::DONE,
+            cancelled = work_state::CANCELLED,
+            failed = work_state::FAILED,
+        );
+        let found: i64 = conn.query_row(&sql, params![before_ms, board_id.unwrap_or("")], |r| r.get(0))?;
+        Ok(found != 0)
+    }
+
     /// Every task held under a lease (state `claimed`), with its card, on every board and with no row limit: who holds
     /// what, for the quiet watch. Without the board's attachments (after, PR, media), which it does not read.
     pub fn work_claimed_list(&self, now_ms: i64) -> Result<Vec<BoardTask>, StoreError> {
@@ -711,7 +875,7 @@ impl Store {
         }
         let set = if set.is_empty() { String::new() } else { format!(", {set}") };
         let sql = format!(
-            "UPDATE db_work_queue SET state = ?1, updated_at = ?2{set} WHERE id = ?3 AND state = ?4"
+            "UPDATE db_work_queue SET state = ?1, updated_at = ?2, expired_holder = '', expired_holder_uid = ''{set} WHERE id = ?3 AND state = ?4"
         );
         let mut binds: Vec<&dyn rusqlite::ToSql> = vec![&to, &now_ms, &work_id, &before];
         binds.extend_from_slice(extra);
@@ -759,7 +923,8 @@ impl Store {
                             target_agent_uid = CASE WHEN target_agent = '' AND target_agent_uid = ''
                                                     THEN claimed_by_uid ELSE target_agent_uid END,
                             target_group = '',
-                            claimed_by = '', claimed_by_uid = '', claim_expires = NULL, updated_at = ?4
+                            claimed_by = '', claimed_by_uid = '', claim_expires = NULL,
+                            expired_holder = '', expired_holder_uid = '', updated_at = ?4
                       WHERE id = ?1 AND {holder} AND attempts = ?3 AND state = '{c}'",
                     h = work_state::HELD,
                     c = work_state::CLAIMED,
@@ -788,40 +953,87 @@ impl Store {
         let before: Option<String> = conn
             .query_row("SELECT state FROM db_work_queue WHERE id = ?1", params![id], |r| r.get(0))
             .optional()?;
-        let Some(before) = before.filter(|s| s == work_state::OPEN || s == work_state::HELD) else {
-            return Ok(None);
-        };
-        // Bound, never interpolated, as in the queue's own claim.
-        let groups: String = if filter.groups.is_empty() {
-            String::new()
-        } else {
-            let marks: Vec<String> = (0..filter.groups.len()).map(|i| format!("?{}", i + 8)).collect();
-            format!(" OR q.target_group IN ({})", marks.join(","))
-        };
-        let sql = format!(
-            "UPDATE db_work_queue AS q
-                SET state = '{claimed}', claimed_by = ?1, claimed_by_uid = ?5, claim_expires = ?2,
-                    attempts = attempts + 1, updated_at = ?3
-              WHERE q.id = ?4 AND q.state = ?6
-                AND q.attempts < q.max_attempts
-                AND (q.not_before IS NULL OR q.not_before <= ?3)
-                AND ((q.target_agent_uid <> '' AND q.target_agent_uid = ?5)
-                     OR (q.target_agent_uid = '' AND (q.target_agent = '' OR q.target_agent = ?1)))
-                AND (q.target_group = ''{groups})
-                AND (?7 = '' OR q.kind = ?7)
-                AND NOT {waits}
-              RETURNING {COLS}",
-            claimed = work_state::CLAIMED,
-            waits = WAITS_ON_UNFINISHED,
-        );
-        let expires = now_ms + lease_ms;
-        let kind = filter.kind.clone().unwrap_or_default();
-        let mut binds: Vec<&dyn rusqlite::ToSql> =
-            vec![&filter.agent_id, &expires, &now_ms, &id, &filter.agent_uid, &before, &kind];
-        for g in &filter.groups {
-            binds.push(g);
+        if let Some(before) = before.filter(|s| s == work_state::OPEN || s == work_state::HELD) {
+            // Bound, never interpolated, as in the queue's own claim.
+            let groups: String = if filter.groups.is_empty() {
+                String::new()
+            } else {
+                let marks: Vec<String> = (0..filter.groups.len()).map(|i| format!("?{}", i + 8)).collect();
+                format!(" OR q.target_group IN ({})", marks.join(","))
+            };
+            let sql = format!(
+                "UPDATE db_work_queue AS q
+                    SET state = '{claimed}', claimed_by = ?1, claimed_by_uid = ?5, claim_expires = ?2,
+                        attempts = attempts + 1, expired_holder = '', expired_holder_uid = '', updated_at = ?3
+                  WHERE q.id = ?4 AND q.state = ?6
+                    AND q.attempts < q.max_attempts
+                    AND (q.not_before IS NULL OR q.not_before <= ?3)
+                    AND ((q.target_agent_uid <> '' AND q.target_agent_uid = ?5)
+                         OR (q.target_agent_uid = '' AND (q.target_agent = '' OR q.target_agent = ?1)))
+                    AND (q.target_group = ''{groups})
+                    AND (?7 = '' OR q.kind = ?7)
+                    AND {hold}
+                    AND NOT {waits}
+                  RETURNING {COLS}",
+                claimed = work_state::CLAIMED,
+                hold = super::work_factory_stages::hold_exclusion_sql("q"),
+                waits = WAITS_ON_UNFINISHED,
+            );
+            let expires = now_ms + lease_ms;
+            let kind = filter.kind.clone().unwrap_or_default();
+            let mut binds: Vec<&dyn rusqlite::ToSql> =
+                vec![&filter.agent_id, &expires, &now_ms, &id, &filter.agent_uid, &before, &kind];
+            for g in &filter.groups {
+                binds.push(g);
+            }
+            if let Some(item) = conn.query_row(&sql, binds.as_slice(), row_to_item).optional()? {
+                return Ok(Some((item, before)));
+            }
         }
-        Ok(conn.query_row(&sql, binds.as_slice(), row_to_item).optional()?.map(|item| (item, before)))
+        claim_expired_locked(&conn, id, filter, now_ms, lease_ms)
+    }
+
+    /// An agent re-claims by id the task it last held whose lease expired, while nobody else has claimed it
+    /// since. A new attempt fences that expired claim; any new claim clears the expired-holder memory.
+    pub fn work_claim_expired(
+        &self,
+        id: &str,
+        filter: &ClaimFilter,
+        now_ms: i64,
+        lease_ms: i64,
+    ) -> Result<Option<(WorkItem, String)>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        claim_expired_locked(&conn, id, filter, now_ms, lease_ms)
+    }
+
+    /// Whether `agent_id` is the last holder whose lease expired on this task, with the old attempt number and
+    /// nobody else having claimed it since (the same holder rule: UID when both sides have one, else name).
+    pub fn work_expired_holder_match(
+        &self,
+        id: &str,
+        agent_id: &str,
+        caller_uid: &str,
+        attempt: i64,
+    ) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let found: Option<i64> = conn
+            .query_row(
+                &format!(
+                    "SELECT 1 FROM db_work_queue
+                      WHERE id = ?1 AND attempts = ?3
+                        AND ((expired_holder_uid <> '' AND expired_holder_uid = ?4)
+                             OR ((expired_holder_uid = '' OR ?4 = '') AND expired_holder <> '' AND expired_holder = ?2))
+                        AND state IN ('{open}', '{held}', '{failed}', '{review}')",
+                    open = work_state::OPEN,
+                    held = work_state::HELD,
+                    failed = work_state::FAILED,
+                    review = work_state::REVIEW,
+                ),
+                params![id, agent_id, attempt, caller_uid],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(found.is_some())
     }
 
     /// Give a waiting task to an agent (`agent`, its UID when known), or to
@@ -830,7 +1042,8 @@ impl Store {
         let conn = self.conn().lock().unwrap();
         Ok(conn.execute(
             &format!(
-                "UPDATE db_work_queue SET target_agent = ?2, target_agent_uid = ?3, target_group = '', updated_at = ?4
+                "UPDATE db_work_queue SET target_agent = ?2, target_agent_uid = ?3, target_group = '',
+                        expired_holder = '', expired_holder_uid = '', updated_at = ?4
                   WHERE id = ?1 AND state IN ('{open}', '{held}')",
                 open = work_state::OPEN,
                 held = work_state::HELD,
@@ -851,17 +1064,19 @@ impl Store {
     ) -> Result<Option<WorkItem>, StoreError> {
         let conn = self.conn().lock().unwrap();
         let sql = format!(
-            "UPDATE db_work_queue
+            "UPDATE db_work_queue AS q
                 SET state = '{claimed}', claimed_by = ?2, claimed_by_uid = ?3, claim_expires = ?4,
                     target_agent = ?2, target_agent_uid = ?3, target_group = '',
                     attempts = attempts + 1,
                     max_attempts = MAX(max_attempts, attempts + 1),
-                    updated_at = ?5
-              WHERE id = ?1 AND state IN ('{open}', '{held}')
+                    expired_holder = '', expired_holder_uid = '', updated_at = ?5
+              WHERE q.id = ?1 AND q.state IN ('{open}', '{held}')
+                AND {hold}
               RETURNING {COLS}",
             claimed = work_state::CLAIMED,
             open = work_state::OPEN,
             held = work_state::HELD,
+            hold = super::work_factory_stages::hold_exclusion_sql("q"),
         );
         Ok(conn
             .query_row(&sql, params![work_id, agent, uid, now_ms + lease_ms, now_ms], row_to_item)
@@ -870,7 +1085,9 @@ impl Store {
 
     /// Undo [`Store::work_start_for`] when the task couldn't be delivered: it
     /// waits again as it did before (`state`, `target_agent`, its UID), and
-    /// the attempt it was given is taken back. Only while that claim stands.
+    /// the attempt it was given is taken back. The group aim that start
+    /// cleared stays empty; the caller writes it back with
+    /// [`Store::work_restore_group`]. Only while that claim stands.
     pub fn work_unstart(
         &self,
         work_id: &str,
@@ -891,6 +1108,22 @@ impl Store {
                 c = work_state::CLAIMED
             ),
             params![work_id, agent, attempt, state, target_agent, target_uid, now_ms],
+        )? > 0)
+    }
+
+    /// Put back the group aim [`Store::work_start_for`] cleared, after
+    /// [`Store::work_unstart`] has returned the task to waiting. Only while
+    /// nobody holds it.
+    pub fn work_restore_group(&self, work_id: &str, group: &str, now_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn.execute(
+            &format!(
+                "UPDATE db_work_queue SET target_group = ?2, updated_at = ?3
+                  WHERE id = ?1 AND claimed_by = '' AND state IN ('{open}', '{held}')",
+                open = work_state::OPEN,
+                held = work_state::HELD,
+            ),
+            params![work_id, group, now_ms],
         )? > 0)
     }
 
@@ -931,15 +1164,25 @@ impl Store {
         now_ms: i64,
     ) -> Result<Option<HolderMatch>, StoreError> {
         let conn = self.conn().lock().unwrap();
-        holder_update(
+        holder_or_expired_update(
             &conn,
-            |holder| {
+            |holder, expired| {
                 format!(
-                    "UPDATE db_work_queue SET state = '{r}', result = ?4, claim_expires = NULL, updated_at = ?5
-                      WHERE id = ?1 AND {holder} AND attempts = ?3 AND state IN ('{c}', '{b}')",
+                    "UPDATE db_work_queue
+                        SET state = '{r}', result = ?4, claim_expires = NULL,
+                            claimed_by = CASE WHEN claimed_by = '' THEN ?2 ELSE claimed_by END,
+                            claimed_by_uid = CASE WHEN claimed_by_uid = '' THEN ?6 ELSE claimed_by_uid END,
+                            expired_holder = '', expired_holder_uid = '', updated_at = ?5
+                      WHERE id = ?1 AND attempts = ?3
+                        AND (({holder} AND state IN ('{c}', '{b}'))
+                             OR ({expired} AND state IN ('{open}', '{held}', '{failed}', '{review}')))",
                     r = work_state::REVIEW,
                     c = work_state::CLAIMED,
                     b = work_state::BLOCKED,
+                    open = work_state::OPEN,
+                    held = work_state::HELD,
+                    failed = work_state::FAILED,
+                    review = work_state::REVIEW,
                 )
             },
             params![id, agent_id, attempt, result, now_ms, caller_uid],
@@ -962,13 +1205,15 @@ impl Store {
     /// holds it (same attempt, fresh lease).
     pub fn work_send_back(&self, work_id: &str, now_ms: i64, lease_ms: i64) -> Result<Option<Moved>, StoreError> {
         let expires = now_ms + lease_ms;
-        self.work_move(work_id, &[work_state::REVIEW], work_state::CLAIMED, "claim_expires = ?5", &[&expires], now_ms)
+        let moved = self.work_move(work_id, &[work_state::REVIEW], work_state::CLAIMED, "claim_expires = ?5", &[&expires], now_ms)?;
+        self.factory_gates_undone_by_send_back(work_id, moved.is_some(), now_ms);
+        Ok(moved)
     }
 
     /// The operator sends a handed-in task back when its holder is gone: it
     /// waits again, for that agent.
     pub fn work_send_back_waiting(&self, work_id: &str, now_ms: i64) -> Result<Option<Moved>, StoreError> {
-        self.work_move(
+        let moved = self.work_move(
             work_id,
             &[work_state::REVIEW, work_state::BLOCKED],
             work_state::OPEN,
@@ -976,7 +1221,9 @@ impl Store {
              claim_expires = NULL, max_attempts = MAX(max_attempts, attempts + 1)",
             &[],
             now_ms,
-        )
+        )?;
+        self.factory_gates_undone_by_send_back(work_id, moved.is_some(), now_ms);
+        Ok(moved)
     }
 
     /// Whether one of the tasks numbered `nums` is waiting on `agent`: open,
@@ -1080,6 +1327,7 @@ impl Store {
         let sql = format!(
             "UPDATE db_work_queue
                 SET state = '{open}', claimed_by = '', claimed_by_uid = '', claim_expires = NULL,
+                    expired_holder = '', expired_holder_uid = '',
                     max_attempts = max_attempts + 1,
                     target_agent = CASE WHEN ?2 THEN ?3 ELSE target_agent END,
                     target_agent_uid = CASE WHEN ?2 THEN ?4 ELSE target_agent_uid END,
@@ -1140,6 +1388,48 @@ impl Store {
         )?;
         Ok(n > 0)
     }
+}
+
+/// Claim an expired task by id for the agent that last held it, as a new attempt.
+fn claim_expired_locked(
+    conn: &rusqlite::Connection,
+    id: &str,
+    filter: &ClaimFilter,
+    now_ms: i64,
+    lease_ms: i64,
+) -> Result<Option<(WorkItem, String)>, StoreError> {
+    let before: Option<String> = conn
+        .query_row("SELECT state FROM db_work_queue WHERE id = ?1", params![id], |r| r.get(0))
+        .optional()?;
+    let Some(before) = before.filter(|s| {
+        s == work_state::OPEN
+            || s == work_state::HELD
+            || s == work_state::FAILED
+            || s == work_state::REVIEW
+    }) else {
+        return Ok(None);
+    };
+    let sql = format!(
+        "UPDATE db_work_queue AS q
+            SET state = '{claimed}', claimed_by = ?1, claimed_by_uid = ?5, claim_expires = ?2,
+                attempts = attempts + 1, max_attempts = MAX(max_attempts, attempts + 1),
+                expired_holder = '', expired_holder_uid = '', updated_at = ?3
+          WHERE q.id = ?4 AND q.state = ?6
+            AND ((q.expired_holder_uid <> '' AND q.expired_holder_uid = ?5)
+                 OR ((q.expired_holder_uid = '' OR ?5 = '') AND q.expired_holder <> '' AND q.expired_holder = ?1))
+            AND (?7 = '' OR q.kind = ?7)
+            AND {hold}
+            AND NOT {waits}
+          RETURNING {COLS}",
+        claimed = work_state::CLAIMED,
+        hold = super::work_factory_stages::hold_exclusion_sql("q"),
+        waits = WAITS_ON_UNFINISHED,
+    );
+    let expires = now_ms + lease_ms;
+    let kind = filter.kind.clone().unwrap_or_default();
+    let binds: Vec<&dyn rusqlite::ToSql> =
+        vec![&filter.agent_id, &expires, &now_ms, &id, &filter.agent_uid, &before, &kind];
+    Ok(conn.query_row(&sql, binds.as_slice(), row_to_item).optional()?.map(|item| (item, before)))
 }
 
 #[cfg(test)]

@@ -23,6 +23,7 @@ import { ProviderLoginPanel } from "./ProviderLoginPanel";
 import { guideFor, optionForMode, shown } from "./provider-guide";
 import { githubStatusLine } from "./github-account-copy";
 import "./accounts-gallery.scss";
+import { t } from "@/app/i18n/i18n";
 
 /** The ways to connect, when there is more than one: a button for each, with what it means. */
 function ModeChooser(props: {
@@ -102,12 +103,12 @@ export function AddAccountSection(props: {
     onCleanup(() => openedForm && model.formOpenAtom() && model.addPresetAtom()?.provider === tile.id && model.cancelForm());
 
     return (
-        <div class="accounts-add-section" role="group" aria-label={`Connect ${name()}`}>
+        <div class="accounts-add-section" role="group" aria-label={t("addAccount.connectName", { name: name() })}>
             <div class="accounts-add-header">
                 <span class="account-tile-logo">
                     <ProviderLogo provider={tile.id} size={20} />
                 </span>
-                <span class="accounts-chooser-title">Connect {name()}</span>
+                <span class="accounts-chooser-title">{t("addAccount.connectName", { name: name() })}</span>
                 <CloseButton tooltip={false} onClick={() => props.onClose()} />
             </div>
             <Show when={tile.id === "agentmux"}>

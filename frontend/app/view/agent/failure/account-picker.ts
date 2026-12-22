@@ -17,7 +17,7 @@ import { accountLabel, type Account } from "@/app/view/identity/identity-model";
 
 export type BindMode = "adopt" | "switch";
 
-export type BindPlan =
+type BindPlan =
     | { kind: "none" }
     | { kind: "bind"; account: Account }
     | { kind: "pick"; candidates: Account[] };

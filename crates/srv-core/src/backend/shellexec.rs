@@ -12,12 +12,9 @@
 //! - Tests can use mock implementations
 //! - SSH/WSL connections implement the same interface
 
-use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::oneshot;
-
-use super::obj::TermSize;
 
 // ---- Constants ----
 
@@ -26,25 +23,6 @@ pub const DEFAULT_TERM_ROWS: i64 = 25;
 
 /// Default terminal columns (matches Go's shellutil.DefaultTermCols).
 pub const DEFAULT_TERM_COLS: i64 = 80;
-
-/// Connection type constants (match Go's conncontroller types).
-pub const CONN_TYPE_LOCAL: &str = "local";
-pub const CONN_TYPE_WSL: &str = "wsl";
-pub const CONN_TYPE_SSH: &str = "ssh";
-
-/// Block file name constants (match Go's base.BlockFile_*).
-pub const BLOCK_FILE_TERM: &str = "term";
-pub const BLOCK_FILE_CACHE: &str = "cache";
-pub const BLOCK_FILE_ENV: &str = "env";
-
-/// Default max file size for terminal circular buffer (256KB).
-pub const DEFAULT_TERM_MAX_FILE_SIZE: usize = 256 * 1024;
-
-/// Default max file size for HTML content (256KB).
-pub const DEFAULT_HTML_MAX_FILE_SIZE: usize = 256 * 1024;
-
-/// Max init script size (50KB).
-pub const MAX_INIT_SCRIPT_SIZE: usize = 50 * 1024;
 
 // ---- ConnInterface trait ----
 
@@ -85,26 +63,6 @@ pub trait ConnInterface: Send + Sync {
 }
 
 // ---- Command options ----
-
-/// Options for shell command execution.
-/// Port of Go's `shellexec.CommandOptsType`.
-#[derive(Debug, Clone, Default)]
-pub struct CommandOpts {
-    /// Whether the shell should be interactive (-i flag).
-    pub interactive: bool,
-    /// Whether the shell should be a login shell (-l flag).
-    pub login: bool,
-    /// Working directory for the process.
-    pub cwd: String,
-    /// Path to the shell binary (e.g., /bin/bash).
-    pub shell_path: String,
-    /// Additional shell options/flags.
-    pub shell_opts: Vec<String>,
-    /// Environment variables to inject.
-    pub env: HashMap<String, String>,
-    /// Whether to include JWT token in environment.
-    pub force_jwt: bool,
-}
 
 // ---- ShellProc ----
 
@@ -316,14 +274,6 @@ impl ConnInterface for MockConn {
 
 // ---- Helper functions ----
 
-/// Get the default TermSize.
-pub fn default_term_size() -> TermSize {
-    TermSize {
-        rows: DEFAULT_TERM_ROWS,
-        cols: DEFAULT_TERM_COLS,
-    }
-}
-
 /// Determine the shell type from a shell path.
 /// Returns one of: "bash", "zsh", "fish", "pwsh", "unknown".
 pub fn detect_shell_type(shell_path: &str) -> &'static str {
@@ -338,39 +288,9 @@ pub fn detect_shell_type(shell_path: &str) -> &'static str {
     }
 }
 
-/// Build standard AGENTMUX_* environment variables.
-pub fn build_mux_env(
-    block_id: &str,
-    tab_id: &str,
-    workspace_id: &str,
-    client_id: &str,
-    conn_name: &str,
-    version: &str,
-) -> HashMap<String, String> {
-    let mut env = HashMap::new();
-    env.insert("AGENTMUX".to_string(), "1".to_string());
-    env.insert("AGENTMUX_BLOCKID".to_string(), block_id.to_string());
-    env.insert("AGENTMUX_TABID".to_string(), tab_id.to_string());
-    env.insert(
-        "AGENTMUX_WORKSPACEID".to_string(),
-        workspace_id.to_string(),
-    );
-    env.insert("AGENTMUX_CLIENTID".to_string(), client_id.to_string());
-    env.insert("AGENTMUX_CONN".to_string(), conn_name.to_string());
-    env.insert("AGENTMUX_VERSION".to_string(), version.to_string());
-    env
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_default_term_size() {
-        let ts = default_term_size();
-        assert_eq!(ts.rows, 25);
-        assert_eq!(ts.cols, 80);
-    }
 
     #[test]
     fn test_detect_shell_type() {
@@ -381,19 +301,6 @@ mod tests {
         assert_eq!(detect_shell_type("C:\\Windows\\pwsh.exe"), "pwsh");
         assert_eq!(detect_shell_type("/bin/sh"), "unknown");
         assert_eq!(detect_shell_type("bash"), "bash");
-    }
-
-    #[test]
-    fn test_build_mux_env() {
-        let env = build_mux_env("block1", "tab1", "ws1", "client1", "local", "0.19.0");
-        assert_eq!(env.get("AGENTMUX").unwrap(), "1");
-        assert_eq!(env.get("AGENTMUX_BLOCKID").unwrap(), "block1");
-        assert_eq!(env.get("AGENTMUX_TABID").unwrap(), "tab1");
-        assert_eq!(env.get("AGENTMUX_WORKSPACEID").unwrap(), "ws1");
-        assert_eq!(env.get("AGENTMUX_CLIENTID").unwrap(), "client1");
-        assert_eq!(env.get("AGENTMUX_CONN").unwrap(), "local");
-        assert_eq!(env.get("AGENTMUX_VERSION").unwrap(), "0.19.0");
-        assert_eq!(env.len(), 7);
     }
 
     #[test]
@@ -477,26 +384,5 @@ mod tests {
         assert!(proc.take_done_rx().is_some());
         // Second take should return None
         assert!(proc.take_done_rx().is_none());
-    }
-
-    #[test]
-    fn test_command_opts_default() {
-        let opts = CommandOpts::default();
-        assert!(!opts.interactive);
-        assert!(!opts.login);
-        assert!(opts.cwd.is_empty());
-        assert!(opts.shell_path.is_empty());
-        assert!(opts.shell_opts.is_empty());
-        assert!(opts.env.is_empty());
-        assert!(!opts.force_jwt);
-    }
-
-    #[test]
-    fn test_constants() {
-        assert_eq!(CONN_TYPE_LOCAL, "local");
-        assert_eq!(CONN_TYPE_WSL, "wsl");
-        assert_eq!(CONN_TYPE_SSH, "ssh");
-        assert_eq!(BLOCK_FILE_TERM, "term");
-        assert_eq!(DEFAULT_TERM_MAX_FILE_SIZE, 256 * 1024);
     }
 }

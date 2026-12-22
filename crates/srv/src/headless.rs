@@ -178,7 +178,11 @@ pub fn prepare_env() -> Result<Option<PathBuf>, String> {
     // Secrets: one store per machine, like the keychain, so under the shared
     // dir rather than any one version's data dir.
     if cli.secret_store.unwrap_or(SecretStoreKind::File) == SecretStoreKind::File {
-        crate::identity::secret_store::use_file_store(paths.shared_dir.join("secrets"))?;
+        crate::identity::secret_store::use_file_store(paths.state_dir.join("secrets"))?;
+        // Where `systemd-creds` or Windows DPAPI works, each entry is sealed with it. Logging is not up yet: the start-up log says which.
+        crate::identity::secret_sealing::enable();
+        // Whatever an older build left plain is sealed now: by the way found usable, else by the Vault key once it is read.
+        crate::identity::secret_store::seal_plain_entries_at_startup();
     }
 
     let mut generated = None;
@@ -280,6 +284,12 @@ pub(crate) fn normalize_public_origin(origin: &str) -> Result<String, String> {
     let url = url::Url::parse(&normalized).map_err(|e| e.to_string())?;
     let loopback = url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port().is_some();
     if loopback { Ok(normalized) } else { Err("must be http://127.0.0.1:<port>".into()) }
+}
+
+/// The key file this process generated or was given for its own UI (`None` when the key came only
+/// from the environment): the Headless tray helper is passed this path to prove its local channel.
+pub(crate) fn key_file() -> Option<PathBuf> {
+    KEY_FILE.get().cloned()
 }
 
 /// Does this headless srv serve its own UI, so a browser signs in to it? (`--frontend-dir`.)

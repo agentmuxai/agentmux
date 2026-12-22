@@ -5,11 +5,13 @@
 // each board's count of tasks needing the operator is, and how a task is named. srv lists every board's
 // tasks in one answer (`kanban.list` with `board: "all"`); the pane shows the selected board's.
 
+import { t as tr } from "@/app/i18n/i18n";
+
 import { needsCountOf } from "./kanban-columns";
 import type { KanbanBoard, KanbanBoardInfo, KanbanTask } from "./kanban-types";
 
 /** The slug the default board has when srv names none (an older srv has one board, "main"). */
-export const FALLBACK_BOARD = "main";
+const FALLBACK_BOARD = "main";
 
 export function defaultSlugOf(raw: KanbanBoard | null): string {
     return raw?.default_board ?? raw?.boards?.find((b) => b.default)?.slug ?? FALLBACK_BOARD;
@@ -82,15 +84,15 @@ export function refOf(t: KanbanTask): string {
 }
 
 /** A task that is on a board other than the default one shows its full ref. */
-export function isOffDefault(t: KanbanTask): boolean {
+function isOffDefault(t: KanbanTask): boolean {
     return !!t.card.task_ref && !t.card.task_ref.startsWith("#");
 }
 
 /** The tier's words and icon for the picker. */
 export function tierOf(tier: string): { icon: string; label: string } {
-    if (tier === "cloud") return { icon: "cloud", label: "This machine and AgentMux Cloud" };
-    if (tier === "lan") return { icon: "network-wired", label: "My machines" };
-    return { icon: "desktop", label: "This machine only" };
+    if (tier === "cloud") return { icon: "cloud", label: tr("kanban.tier.cloud") };
+    if (tier === "lan") return { icon: "network-wired", label: tr("kanban.tier.lan") };
+    return { icon: "desktop", label: tr("globalMemory.full.reach.machine") };
 }
 
 /** Seconds left of a pending delete, never below zero. */

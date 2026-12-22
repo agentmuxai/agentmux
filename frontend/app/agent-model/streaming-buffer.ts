@@ -30,7 +30,7 @@ export const STREAMING_BUFFER_SIZE = 50;
  */
 const EMPTY_NODES: readonly DocumentNode[] = Object.freeze([]);
 
-export interface VirtualizationPartition {
+interface VirtualizationPartition {
     /** Nodes that go through the virtualizer (may be empty). */
     virtualizedNodes: readonly DocumentNode[];
     /** Trailing nodes rendered as a normal flex list. */

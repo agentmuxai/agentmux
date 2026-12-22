@@ -12,6 +12,7 @@ import { t } from "@/app/i18n/i18n";
 import { MuxBusSignInChoices } from "@/app/view/accounts/muxbus-sign-in-choices";
 import { MuxBusSignOutButton } from "@/app/view/accounts/muxbus-sign-out";
 import { muxbusDelivery, muxbusDeliveryLine, muxbusOffersSignIn } from "@/store/muxbus-delivery";
+import { accountSignInOffered } from "@/app/store/server-caps";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 
 export const MUXBUS_SIGN_IN_SETTING = settingEntry({
@@ -25,7 +26,7 @@ export const MUXBUS_SIGN_IN_SETTING = settingEntry({
 export function MuxBusSignIn(): JSX.Element {
     const muxbus = useMuxBusStatus();
     onMount(() => void muxbus.refresh());
-    const offersSignIn = () => muxbusOffersSignIn(muxbusDelivery());
+    const offersSignIn = () => accountSignInOffered() && muxbusOffersSignIn(muxbusDelivery());
 
     return (
         <div id={`setting-${MUXBUS_SIGN_IN_SETTING.id}`} class="setting-row">
@@ -34,7 +35,10 @@ export function MuxBusSignIn(): JSX.Element {
                 <span class="setting-presence-line" role="status">
                     {muxbusDeliveryLine(muxbusDelivery())}
                 </span>
-                <Show when={!offersSignIn()}>
+                <Show when={!accountSignInOffered()}>
+                    <div class="setting-presence-note">{t("settings.devices.muxbus.workspaceProvided")}</div>
+                </Show>
+                <Show when={accountSignInOffered() && !offersSignIn()}>
                     <MuxBusSignOutButton muxbus={muxbus} />
                 </Show>
             </div>

@@ -59,6 +59,72 @@ use super::{
 };
 use crate::server::AppState;
 
+/// The pre-conditions: the tab is in the workspace, is not its last, and has a record.
+///
+/// **Last-tab pre-check is best-effort.** A reducer-level guard
+/// would be atomic but it broke legitimate CreateTab compensation
+/// (codex P1 round 2 #633) and frontend keyboard flow (codex P1
+/// round 1 #633). Round 3 walked back the reducer guard. The
+/// saga keeps a soft pre-check here as a UX guard; the TOCTOU
+/// window (two concurrent CloseTabs on different tabs in a 2-tab
+/// workspace) is reachable in theory but the user-facing call
+/// sites (the tabbar close button and the keyboard handler
+/// `simpleCloseStaticTab` in keymodel-nav.ts, both routed through
+/// tabbar.tsx's `requestClose`) refuse once only one tab is left,
+/// so user-driven concurrent CloseTabs can't reach this saga.
+/// Automated test harnesses could still race; document the
+/// limitation, accept it.
+async fn check_deletable(state: &AppState, workspace_id: &str, tab_id: &str) -> Result<(), String> {
+    let s = state.srv_state.lock().await;
+    let Some(workspace) = s.workspaces.get(workspace_id) else {
+        return Err(format!("DeleteTab: workspace not found: {}", workspace_id));
+    };
+    if !workspace.tab_ids.iter().any(|t| t == tab_id) {
+        return Err(format!("DeleteTab: tab {} is not in workspace {}", tab_id, workspace_id));
+    }
+    if workspace.tab_ids.len() <= 1 {
+        return Err(format!("DeleteTab: cannot delete last tab in workspace {}", workspace_id));
+    }
+    if !s.tabs.contains_key(tab_id) {
+        // Inconsistent state — workspace.tab_ids references a
+        // tab that's not in state.tabs. Reject; bootstrap-rebuild
+        // gap is a separate concern.
+        return Err(format!("DeleteTab: tab record missing: {}", tab_id));
+    }
+    Ok(())
+}
+
+/// Stop every agent in the tab — gracefully, concurrently, one deadline —
+/// before its records go (pane-close spec §9.5). The persist step's
+/// `delete_tab_inner` still calls `delete_controller` per block; it finds
+/// nothing left to stop.
+/// Not the agents' blocks that stay: with `agents:always_available` on they are parked first, so
+/// neither this stop nor the tab's delete reaches them. Returns the parked blocks.
+async fn stop_tab_agents(ctx: &SagaCtx<'_>, block_ids: &[String]) -> Vec<String> {
+    let parked = super::park_agents::park_agent_blocks(ctx, block_ids, false).await;
+    super::agent_teardown::run_many(
+        ctx.state,
+        &super::park_agents::not_parked(block_ids, &parked),
+        super::agent_teardown::Policy::close(),
+    )
+    .await;
+    parked
+}
+
+/// If the tab is gone from reducer state, the reducer dispatched
+/// (whether or not SQLite apply succeeded). Kill controllers for
+/// every block that was in the tab. Idempotent on missing
+/// controllers. Same pattern as `delete_block::run` (codex P2
+/// round 2 + 3).
+async fn discard_unparked_if_gone(state: &AppState, tab_id: &str, block_ids: &[String], parked: &[String]) {
+    let tab_still_in_reducer = state.srv_state.lock().await.tabs.contains_key(tab_id);
+    if !tab_still_in_reducer {
+        for block_id in super::park_agents::not_parked(block_ids, parked) {
+            crate::sagas::agent_teardown::discard(&block_id);
+        }
+    }
+}
+
 /// Run the DeleteTab saga. On success returns
 /// `{"workspace_id": "...", "tab_id": "..."}`.
 pub async fn run(
@@ -73,48 +139,7 @@ pub async fn run(
     // the loser would leave a tab full of stopped agents.
     let _close_guard = super::close_pane::workspace_close_lock(&workspace_id).await;
 
-    // Pre-conditions: tab exists in workspace; not the last tab.
-    //
-    // **Last-tab pre-check is best-effort.** A reducer-level guard
-    // would be atomic but it broke legitimate CreateTab compensation
-    // (codex P1 round 2 #633) and frontend keyboard flow (codex P1
-    // round 1 #633). Round 3 walked back the reducer guard. The
-    // saga keeps a soft pre-check here as a UX guard; the TOCTOU
-    // window (two concurrent CloseTabs on different tabs in a 2-tab
-    // workspace) is reachable in theory but the user-facing call
-    // sites (the tabbar close button and the keyboard handler
-    // `simpleCloseStaticTab` in keymodel-nav.ts, both routed through
-    // tabbar.tsx's `requestClose`) refuse once only one tab is left,
-    // so user-driven concurrent CloseTabs can't reach this saga.
-    // Automated test harnesses could still race; document the
-    // limitation, accept it.
-    {
-        let s = state.srv_state.lock().await;
-        let Some(workspace) = s.workspaces.get(&workspace_id) else {
-            return Err(format!(
-                "DeleteTab: workspace not found: {}",
-                workspace_id
-            ));
-        };
-        if !workspace.tab_ids.iter().any(|t| t == &tab_id) {
-            return Err(format!(
-                "DeleteTab: tab {} is not in workspace {}",
-                tab_id, workspace_id
-            ));
-        }
-        if workspace.tab_ids.len() <= 1 {
-            return Err(format!(
-                "DeleteTab: cannot delete last tab in workspace {}",
-                workspace_id
-            ));
-        }
-        if !s.tabs.contains_key(&tab_id) {
-            // Inconsistent state — workspace.tab_ids references a
-            // tab that's not in state.tabs. Reject; bootstrap-rebuild
-            // gap is a separate concern.
-            return Err(format!("DeleteTab: tab record missing: {}", tab_id));
-        }
-    }
+    check_deletable(state, &workspace_id, &tab_id).await?;
 
     // Capture the tab's block_ids before dispatch — we'll use these
     // to clean up PTY controllers if the saga partially succeeds
@@ -129,47 +154,11 @@ pub async fn run(
     };
 
     let saga_id = alloc_saga_id(state);
-    if let Err(e) = emit_saga_started(
-        state,
-        saga_id,
-        "delete_tab",
-        json!({
-            "workspace_id": &workspace_id,
-            "tab_id": &tab_id,
-        }),
-    )
-    .await
-    {
-        return Err(e);
-    }
-    // Stop every agent in the tab — gracefully, concurrently, one deadline —
-    // before its records go (pane-close spec §9.5). The persist step's
-    // `delete_tab_inner` still calls `delete_controller` per block; it finds
-    // nothing left to stop.
-    // Not the agents' blocks that stay: with `agents:always_available` on they are parked first, so
-    // neither this stop nor the tab's delete reaches them.
+    emit_saga_started(state, saga_id, "delete_tab", json!({ "workspace_id": &workspace_id, "tab_id": &tab_id })).await?;
     let ctx = SagaCtx::new(state, saga_id);
-    let parked = super::park_agents::park_agent_blocks(&ctx, &block_ids_to_cleanup, false).await;
-    super::agent_teardown::run_many(
-        state,
-        &super::park_agents::not_parked(&block_ids_to_cleanup, &parked),
-        super::agent_teardown::Policy::close(),
-    )
-    .await;
+    let parked = stop_tab_agents(&ctx, &block_ids_to_cleanup).await;
     let result = run_saga("delete_tab", run_inner(ctx, workspace_id, tab_id.clone())).await;
-    // If the tab is gone from reducer state, the reducer dispatched
-    // (whether or not SQLite apply succeeded). Kill controllers for
-    // every block that was in the tab. Idempotent on missing
-    // controllers. Same pattern as `delete_block::run` (codex P2
-    // round 2 + 3).
-    {
-        let tab_still_in_reducer = state.srv_state.lock().await.tabs.contains_key(&tab_id);
-        if !tab_still_in_reducer {
-            for block_id in super::park_agents::not_parked(&block_ids_to_cleanup, &parked) {
-                crate::sagas::agent_teardown::discard(&block_id);
-            }
-        }
-    }
+    discard_unparked_if_gone(state, &tab_id, &block_ids_to_cleanup, &parked).await;
     for block_id in &block_ids_to_cleanup {
         super::close_pane::finish_close(state, block_id).await;
     }

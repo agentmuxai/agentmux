@@ -43,7 +43,8 @@ pub(crate) const SCHEMA: &str = "
         started_at_ms  INTEGER,
         ended_at_ms    INTEGER,
         decided_at_ms  INTEGER,
-        decided_by     TEXT NOT NULL DEFAULT ''
+        decided_by     TEXT NOT NULL DEFAULT '',
+        scope          TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_ids_dreams_created ON db_dreams(created_at_ms);
     CREATE INDEX IF NOT EXISTS idx_ids_dreams_memory ON db_dreams(memory_kind, agent_id, created_at_ms);
@@ -64,15 +65,48 @@ pub(crate) const SCHEMA: &str = "
         applied_version_id TEXT NOT NULL DEFAULT '',
         merged_bases       TEXT NOT NULL DEFAULT '[]'
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_ids_dream_ops_seq ON db_dream_ops(dream_id, seq);";
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_ids_dream_ops_seq ON db_dream_ops(dream_id, seq);
+    CREATE TABLE IF NOT EXISTS db_dream_checks (
+        op_id         TEXT PRIMARY KEY,
+        dream_id      TEXT NOT NULL,
+        outcome       TEXT NOT NULL,
+        refused_by    TEXT NOT NULL DEFAULT '',
+        why           TEXT NOT NULL DEFAULT '',
+        problems      TEXT NOT NULL DEFAULT '[]',
+        checker_model TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_ids_dream_checks_dream ON db_dream_checks(dream_id);
+    CREATE TABLE IF NOT EXISTS db_dream_undos (
+        op_id      TEXT PRIMARY KEY,
+        dream_id   TEXT NOT NULL,
+        undone_by  TEXT NOT NULL DEFAULT '',
+        undone_at_ms INTEGER NOT NULL,
+        restored   INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_ids_dream_undos_dream ON db_dream_undos(dream_id);";
 
 /// Columns added after the tables' first shape, run on every open as the other stores' are: a table an earlier build
 /// created gains them, and "duplicate column" is the column already being there.
-const COLUMNS: [&str; 1] = ["ALTER TABLE db_dream_ops ADD COLUMN merged_bases TEXT NOT NULL DEFAULT '[]'"];
+const COLUMNS: [&str; 3] = [
+    "ALTER TABLE db_dream_ops ADD COLUMN merged_bases TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE db_dreams ADD COLUMN scope TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE db_dream_runs ADD COLUMN asked_model TEXT NOT NULL DEFAULT ''",
+];
 
 /// Create the tables, then add any column an earlier build's table lacks.
 pub(crate) fn apply_schema(conn: &rusqlite::Connection) -> Result<(), StoreError> {
     conn.execute_batch(SCHEMA)?;
+    // The record of retiring lost agents is kept beside the record of passes, so it is created wherever that is.
+    super::agent_retirements::apply_schema(conn)?;
+    // So is the daily snapshot of what each memory holds, which the metrics view draws its trend from.
+    super::dream_snapshots::apply_schema(conn)?;
+    // And the layer a history dream writes of what it understood, kept apart from the record it read.
+    super::history_layer::apply_schema(conn)?;
+    // And the offers between agents (Pollination), which are rows here and never files in a memory.
+    super::pollination_offers::apply_schema(conn)?;
+    // And which runner made each attempt of a pass (SPEC_DREAMS_ANY_RUNNER §4.1).
+    super::dream_runs::apply_schema(conn)?;
+    super::dream_trust_rows::apply_schema(conn)?;
     super::migrations::apply_additive_columns(conn, COLUMNS)
 }
 
@@ -88,34 +122,64 @@ pub mod memory_kind {
 pub mod trigger {
     pub const COMPACTION: &str = "compaction";
     pub const IDLE: &str = "idle";
-    pub const BUILT_UP: &str = "built_up";
     pub const NIGHTLY: &str = "nightly";
     pub const PERSON: &str = "person";
+    /// A pass that reads the messages the history layer's entries stand on and proposes lessons (v2 §5.6).
+    pub const LESSONS: &str = "lessons";
 }
 
-/// A dream's states (§9). `held` carries a `hold_reason`, `failed` an `error`.
+/// A dream's states (§9; v2 §2.1). `held` carries a `hold_reason`, `failed` and `refused` an `error`.
+///
+/// v2 adds `checking` (proposed and recorded, the second model reading it, or an autonomous apply running), `refused` (a
+/// check stopped it: nothing was applied) and `partly_applied` (some operations were refused, the rest applied).
 pub mod state {
     pub const QUEUED: &str = "queued";
     pub const RUNNING: &str = "running";
+    pub const CHECKING: &str = "checking";
     pub const READY: &str = "ready";
     pub const APPLIED: &str = "applied";
+    pub const PARTLY: &str = "partly_applied";
+    pub const REFUSED: &str = "refused";
     pub const REJECTED: &str = "rejected";
     pub const REVERTED: &str = "reverted";
     pub const HELD: &str = "held";
     pub const FAILED: &str = "failed";
 
-    /// Where a dream may go from `from`. A decided dream (rejected, reverted, failed) never moves again; an applied one
-    /// can only be reverted; a held one goes back to the queue when what held it passes.
+    /// Where a dream may go from `from`. A decided dream (rejected, reverted, refused, failed) never moves again; an
+    /// applied or partly applied one can only be reverted; a held one goes back to the queue when what held it passes.
+    /// A `checking` dream goes to `ready` when it waits for a person (review mode, or an apply that stopped half way).
     pub fn can_move(from: &str, to: &str) -> bool {
         match from {
             QUEUED => matches!(to, RUNNING | HELD),
-            RUNNING => matches!(to, READY | HELD | FAILED),
+            RUNNING => matches!(to, READY | HELD | FAILED | CHECKING),
+            CHECKING => matches!(to, READY | APPLIED | PARTLY | REFUSED | FAILED),
             HELD => matches!(to, QUEUED),
-            READY => matches!(to, APPLIED | REJECTED),
-            APPLIED => matches!(to, REVERTED),
+            READY => matches!(to, APPLIED | PARTLY | REJECTED),
+            // A person applying a refused operation anyway.
+            REFUSED => matches!(to, PARTLY),
+            APPLIED | PARTLY => matches!(to, REVERTED),
             _ => false,
         }
     }
+
+    /// A dream that has written files and can be undone.
+    pub fn is_applied(s: &str) -> bool {
+        s == APPLIED || s == PARTLY
+    }
+}
+
+/// What the checks said of one operation.
+pub mod verdict {
+    /// Every check passed: the operation may be applied.
+    pub const APPROVED: &str = "approved";
+    /// A check stopped it: it is recorded and never applied by a pass. `by` says which.
+    pub const REFUSED: &str = "refused";
+    /// No second check was made (review mode with no checker reachable): a person decides.
+    pub const UNCHECKED: &str = "unchecked";
+    /// What refused it.
+    pub const BY_FLAG: &str = "flag";
+    pub const BY_CHECKER: &str = "checker";
+    pub const BY_RULE: &str = "rule";
 }
 
 /// A file operation a dream proposes (§2.5).
@@ -151,6 +215,8 @@ pub struct Dream {
     pub ended_at_ms: Option<i64>,
     pub decided_at_ms: Option<i64>,
     pub decided_by: String,
+    /// The input scope a Move in pass reads, as JSON; empty for a dream of the agent's own memory files.
+    pub scope: String,
 }
 
 impl Dream {
@@ -184,6 +250,7 @@ impl Dream {
             ended_at_ms: None,
             decided_at_ms: None,
             decided_by: String::new(),
+            scope: String::new(),
         }
     }
 }
@@ -212,6 +279,32 @@ pub struct DreamOp {
     pub merged_bases: String,
 }
 
+/// What the checks decided about one operation (`verdict::*`). `problems` is JSON, the checker's own list for the operation
+/// (`[{"kind","quote","checked","note"}]`); `checker_model` is the model that read it, empty when none did.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpCheck {
+    pub op_id: String,
+    pub outcome: String,
+    pub by: String,
+    pub why: String,
+    pub problems: String,
+    pub checker_model: String,
+}
+
+impl OpCheck {
+    pub fn approved(op_id: &str, problems: &str, checker_model: &str) -> Self {
+        Self { op_id: op_id.into(), outcome: verdict::APPROVED.into(), by: String::new(), why: String::new(), problems: problems.into(), checker_model: checker_model.into() }
+    }
+
+    pub fn refused(op_id: &str, by: &str, why: &str, problems: &str, checker_model: &str) -> Self {
+        Self { op_id: op_id.into(), outcome: verdict::REFUSED.into(), by: by.into(), why: why.into(), problems: problems.into(), checker_model: checker_model.into() }
+    }
+
+    pub fn unchecked(op_id: &str, why: &str) -> Self {
+        Self { op_id: op_id.into(), outcome: verdict::UNCHECKED.into(), by: String::new(), why: why.into(), problems: "[]".into(), checker_model: String::new() }
+    }
+}
+
 /// What a pass reports when its model call ends. `cost` is `None` when the price is not known (a login's quota is not dollars).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DreamResult {
@@ -226,7 +319,7 @@ pub struct DreamResult {
 
 const DREAM_COLS: &str = "id, memory_kind, agent_id, trigger_kind, state, hold_reason, error, model, account_id, \
      requested_by, read_set, caps_hit, input_tokens, output_tokens, cost_usd, cost_known, created_at_ms, started_at_ms, \
-     ended_at_ms, decided_at_ms, decided_by";
+     ended_at_ms, decided_at_ms, decided_by, scope";
 const OP_COLS: &str = "id, dream_id, seq, op, filename, merged_from, base_hash, base_text, new_text, reason, evidence, \
      flags, applied_version_id, merged_bases";
 
@@ -253,6 +346,7 @@ fn dream_from(r: &Row<'_>) -> rusqlite::Result<Dream> {
         ended_at_ms: r.get(18)?,
         decided_at_ms: r.get(19)?,
         decided_by: r.get(20)?,
+        scope: r.get(21)?,
     })
 }
 
@@ -280,13 +374,15 @@ impl Store {
     pub fn dream_insert(&self, d: &Dream) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            &format!("INSERT INTO db_dreams ({DREAM_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)"),
+            &format!("INSERT INTO db_dreams ({DREAM_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)"),
             params![
                 d.id, d.memory_kind, d.agent_id, d.trigger_kind, d.state, d.hold_reason, d.error, d.model, d.account_id,
                 d.requested_by, d.read_set, d.caps_hit, d.input_tokens, d.output_tokens, d.cost_usd, d.cost_known as i64,
-                d.created_at_ms, d.started_at_ms, d.ended_at_ms, d.decided_at_ms, d.decided_by,
+                d.created_at_ms, d.started_at_ms, d.ended_at_ms, d.decided_at_ms, d.decided_by, d.scope,
             ],
         )?;
+        drop(conn);
+        self.notify_dream_changed();
         Ok(())
     }
 
@@ -342,18 +438,22 @@ impl Store {
             return Ok(false);
         }
         let hold = if to == state::HELD { detail } else { "" };
-        let error = if to == state::FAILED { detail } else { "" };
-        let decided = matches!(to, state::APPLIED | state::REJECTED | state::REVERTED);
+        let error = if matches!(to, state::FAILED | state::REFUSED) { detail } else { "" };
+        let decided = matches!(to, state::APPLIED | state::PARTLY | state::REJECTED | state::REVERTED | state::REFUSED);
         let conn = self.conn.lock().unwrap();
         let n = conn.execute(
             "UPDATE db_dreams SET state = ?3, hold_reason = ?4, error = ?5,
                  started_at_ms = CASE WHEN ?3 = 'running' THEN ?8 ELSE started_at_ms END,
-                 ended_at_ms = CASE WHEN ?2 = 'running' THEN ?8 ELSE ended_at_ms END,
+                 ended_at_ms = CASE WHEN ?2 IN ('running', 'checking') THEN ?8 ELSE ended_at_ms END,
                  decided_at_ms = CASE WHEN ?6 THEN ?8 ELSE decided_at_ms END,
                  decided_by = CASE WHEN ?6 THEN ?7 ELSE decided_by END
              WHERE id = ?1 AND state = ?2",
             params![id, from, to, hold, error, decided, by, now_ms],
         )?;
+        drop(conn);
+        if n == 1 {
+            self.notify_dream_changed();
+        }
         Ok(n == 1)
     }
 
@@ -404,6 +504,89 @@ impl Store {
             "UPDATE db_dream_ops SET applied_version_id = ?2 WHERE id = ?1 AND applied_version_id = ''",
             params![op_id, version_id],
         )?;
+        Ok(n == 1)
+    }
+
+    /// Record what the checks decided about a dream's operations, all or none. An operation has one decision: a second
+    /// call naming the same operation fails.
+    pub fn dream_checks_insert(&self, dream_id: &str, checks: &[OpCheck]) -> Result<(), StoreError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        for c in checks {
+            // Only an operation of this dream takes a decision: one named under another dream would be stored and never read.
+            let n = tx.execute(
+                "INSERT INTO db_dream_checks (op_id, dream_id, outcome, refused_by, why, problems, checker_model)
+                 SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE EXISTS (SELECT 1 FROM db_dream_ops WHERE id = ?1 AND dream_id = ?2)",
+                params![c.op_id, dream_id, c.outcome, c.by, c.why, c.problems, c.checker_model],
+            )?;
+            if n != 1 {
+                return Err(StoreError::Other(format!("operation {} is not an operation of dream {dream_id}", c.op_id)));
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Name the checker that read a dream's operations, where their rows carry a placeholder: a pass whose checker was picked
+    /// after its proposer answered knows the model only once the check is over. Returns how many rows changed.
+    pub fn dream_checks_set_model(&self, dream_id: &str, from: &str, to: &str) -> Result<usize, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute("UPDATE db_dream_checks SET checker_model = ?3 WHERE dream_id = ?1 AND checker_model = ?2", params![dream_id, from, to])?)
+    }
+
+    /// What the checks decided about a dream's operations. An operation with no row was never checked (a v1 dream).
+    pub fn dream_checks(&self, dream_id: &str) -> Result<Vec<OpCheck>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT c.op_id, c.outcome, c.refused_by, c.why, c.problems, c.checker_model FROM db_dream_checks c
+             JOIN db_dream_ops o ON o.id = c.op_id WHERE c.dream_id = ?1 ORDER BY o.seq",
+        )?;
+        let rows = stmt.query_map(params![dream_id], |r| {
+            Ok(OpCheck { op_id: r.get(0)?, outcome: r.get(1)?, by: r.get(2)?, why: r.get(3)?, problems: r.get(4)?, checker_model: r.get(5)? })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Note that an applied operation was undone, by whom and whether by a restore (a new version over later edits). One
+    /// undo per operation: `Ok(false)` when it already has one.
+    pub fn dream_op_set_undone(&self, op_id: &str, dream_id: &str, by: &str, restored: bool, now_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "INSERT OR IGNORE INTO db_dream_undos (op_id, dream_id, undone_by, undone_at_ms, restored) VALUES (?1,?2,?3,?4,?5)",
+            params![op_id, dream_id, by, now_ms, restored as i64],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// The operations of a dream that were undone, by their ids.
+    pub fn dream_undone(&self, dream_id: &str) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT op_id FROM db_dream_undos WHERE dream_id = ?1")?;
+        let rows = stmt.query_map(params![dream_id], |r| r.get::<_, String>(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Add what a second call used to the dream's totals (the checker's tokens and cost). The cost stays known only while every
+    /// call of the pass was priced: a total with an unpriced call in it is not a price.
+    pub fn dream_add_usage(&self, id: &str, input_tokens: i64, output_tokens: i64, cost: Option<f64>) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "UPDATE db_dreams SET input_tokens = input_tokens + ?2, output_tokens = output_tokens + ?3,
+                 cost_usd = cost_usd + ?4, cost_known = CASE WHEN ?5 AND cost_known = 1 THEN 1 ELSE 0 END WHERE id = ?1",
+            params![id, input_tokens, output_tokens, cost.unwrap_or(0.0), cost.is_some()],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// Add one line to what the pass tells the person (`caps_hit`, a JSON list of sentences).
+    pub fn dream_note(&self, id: &str, line: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let Some(old) = conn.query_row("SELECT caps_hit FROM db_dreams WHERE id = ?1", params![id], |r| r.get::<_, String>(0)).optional()? else {
+            return Ok(false);
+        };
+        let mut list: Vec<String> = serde_json::from_str(&old).unwrap_or_default();
+        list.push(line.to_string());
+        let n = conn.execute("UPDATE db_dreams SET caps_hit = ?2 WHERE id = ?1", params![id, serde_json::json!(list).to_string()])?;
         Ok(n == 1)
     }
 }

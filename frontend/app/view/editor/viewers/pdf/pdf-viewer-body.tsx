@@ -6,20 +6,21 @@
 import { Button, TextInput } from "@/app/element/ui";
 import { Show, type JSX } from "solid-js";
 import type { PdfViewerState } from "./pdf-viewer-state";
+import { t } from "@/app/i18n/i18n";
 
 export function PdfViewerBody(props: { s: PdfViewerState }): JSX.Element {
     const s = props.s;
     return (
         <div class="pdf-viewer-body">
-            <div ref={(el) => (s.container = el)} class="pdf-viewer-container" data-zoom-scope="content" classList={{ "pdf-viewer-inverted": s.invert() }} tabIndex={0} aria-label="PDF pages">
+            <div ref={(el) => (s.container = el)} class="pdf-viewer-container" data-zoom-scope="content" classList={{ "pdf-viewer-inverted": s.invert() }} tabIndex={0} aria-label={t("editorPdf.pagesAria")}>
                 <div ref={(el) => (s.viewerEl = el)} class="pdfViewer" />
             </div>
             <Show when={s.status() === "loading"}>
-                <div class="editor-viewer-message">Loading…</div>
+                <div class="editor-viewer-message">{t("editorPdf.loading")}</div>
             </Show>
             <Show when={s.status() === "error"}>
                 <div class="editor-viewer-message" role="alert">
-                    Couldn't open this PDF: {s.error()}
+                    {t("editorPdf.openFailed", { reason: s.error() })}
                 </div>
             </Show>
             <Show when={s.status() === "password"}>
@@ -32,10 +33,10 @@ export function PdfViewerBody(props: { s: PdfViewerState }): JSX.Element {
                         s.sendPassword?.(pw);
                     }}
                 >
-                    <div>{s.wrongPassword() ? "That password didn't open it. Try again:" : "This PDF is protected. Its password:"}</div>
-                    <TextInput variant="plain" ref={(el) => (s.passwordInput = el)} type="password" aria-label="PDF password" autocomplete="off" />
+                    <div>{s.wrongPassword() ? t("editorPdf.wrongPassword") : t("editorPdf.protected")}</div>
+                    <TextInput variant="plain" ref={(el) => (s.passwordInput = el)} type="password" aria-label={t("editorPdf.passwordAria")} autocomplete="off" />
                     <Button type="submit" tone="accent">
-                        Open
+                        {t("editorPdf.open")}
                     </Button>
                 </form>
             </Show>

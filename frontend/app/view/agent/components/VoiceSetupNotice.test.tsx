@@ -57,6 +57,28 @@ describe("VoiceSetupNotice", () => {
         expect(screen.getByRole("button", { name: "Open Recording settings" })).toBeTruthy();
     });
 
+    it("says a refused Groq key as that, with the link to fix it (#49549)", () => {
+        notSetUp._set(gap({ missing: "groq-key-refused", detail: "Voice input: Groq refused the key. Choose a valid key in Settings > Recording" }));
+        render(() => <VoiceSetupNotice blockId="blk" />);
+        const text = screen.getByRole("status").textContent;
+        expect(text).toContain("Groq refused the key");
+        expect(text).not.toContain("isn't set up");
+        expect(screen.getByRole("link", { name: "Settings › Recording" }).getAttribute("href")).toBe("agentmux://settings/recording#recording.engine");
+        expect(screen.getByRole("button", { name: "Open Recording settings" })).toBeTruthy();
+    });
+
+    it("says a busy, silent or unreachable Groq without sending the person to settings", () => {
+        for (const missing of ["groq-rate-limited", "groq-unavailable", "groq-network"]) {
+            notSetUp._set(gap({ missing, detail: null }));
+            const { unmount } = render(() => <VoiceSetupNotice blockId="blk" />);
+            const text = screen.getByRole("status").textContent;
+            expect(text).toContain("nothing was transcribed");
+            expect(screen.queryByRole("link")).toBeNull();
+            expect(screen.queryByRole("button", { name: "Open Recording settings" })).toBeNull();
+            unmount();
+        }
+    });
+
     it("stays out of a pane whose mic was not the one asked for", () => {
         notSetUp._set(gap({ blockId: "other" }));
         render(() => <VoiceSetupNotice blockId="blk" />);

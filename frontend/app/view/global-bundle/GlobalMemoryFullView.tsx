@@ -11,7 +11,7 @@
  * (global-bundle-manager.tsx), same pattern as Personal Memory.
  */
 
-import { createEffect, createMemo, on, onCleanup, Show, untrack, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from "solid-js";
 import { createConfirm, type PaneConfirm } from "@/app/element/create-confirm";
 import { Markdown } from "@/app/element/markdown";
 import { t } from "@/app/i18n/i18n";
@@ -30,7 +30,7 @@ import {
     type GlobalMemoryReach,
 } from "./global-bundle-model";
 import { keyLabel } from "@/app/keybindings";
-import { Button, SegmentedControl, TextInput } from "@/app/element/ui";
+import { Button, SegmentedControl, Switch, TextInput } from "@/app/element/ui";
 import { focusOnOpen } from "@/util/focusutil";
 import { tip } from "@/app/element/tip";
 
@@ -40,6 +40,39 @@ const reachOptions = (): { value: GlobalMemoryReach; label: string; title: strin
     { value: "fleet", label: t("globalMemory.full.reach.fleet"), title: t("globalMemory.full.reach.fleetTip") },
     { value: "machine", label: t("globalMemory.full.reach.machine"), title: t("globalMemory.full.reach.machineTip") },
 ];
+
+/** Where an entry goes (every machine, or this one): the switch, or nothing before srv has said. */
+function ReachSwitch(props: { model: GlobalBundleViewModel; id: string; reach: GlobalMemoryReach | null }): JSX.Element {
+    return (
+        <Show when={props.reach}>
+            {(current) => (
+                <SegmentedControl
+                    density="compact"
+                    ariaLabel={t("globalMemory.full.reachAria")}
+                    options={reachOptions()}
+                    value={current()}
+                    onChange={(next) => void props.model.setReach(props.id, next)}
+                />
+            )}
+        </Show>
+    );
+}
+
+/** The switch that marks a workspace entry "share with limited providers", with how many entries are marked. */
+function ShareSwitch(props: { model: GlobalBundleViewModel; id: string }): JSX.Element {
+    const shared = () => props.model.ordinarySectionsAtom().filter((s) => props.model.sharedIdsAtom().has(s.id)).length;
+    return (
+        <span class="memory-editor-share" {...tip(t("globalMemory.full.shareTip"))}>
+            <Switch
+                density="compact"
+                ariaLabel={t("globalMemory.full.shareAria")}
+                checked={props.model.sharedIdsAtom().has(props.id)}
+                onChange={(on) => void props.model.setShared(props.id, on)}
+            />
+            <span>{t("globalMemory.full.share", { shared: shared(), total: props.model.ordinarySectionsAtom().length })}</span>
+        </span>
+    );
+}
 
 const draftText = (v: GlobalMemoryDraft) => `# ${v.name}\n\n${v.instructions}`;
 
@@ -161,16 +194,9 @@ function EntryView(props: { model: GlobalBundleViewModel; id: string; confirm: P
                                 ↓
                             </Button>
                         </Show>
-                        <Show when={reach()}>
-                            {(current) => (
-                                <SegmentedControl
-                                    density="compact"
-                                    ariaLabel={t("globalMemory.full.reachAria")}
-                                    options={reachOptions()}
-                                    value={current()}
-                                    onChange={(next) => void model.setReach(id, next)}
-                                />
-                            )}
+                        <ReachSwitch model={model} id={id} reach={reach()} />
+                        <Show when={!isSystem()}>
+                            <ShareSwitch model={model} id={id} />
                         </Show>
                         <span class="memory-editor-actions-spacer" />
                         <Button
@@ -224,6 +250,21 @@ function EntryView(props: { model: GlobalBundleViewModel; id: string; confirm: P
     );
 
     return <PinnedEditorLayout surface={SURFACE} top={top} bottom={bottom} onKeyDown={(e) => keys(e, model, props.confirm)} />;
+}
+
+/** The entry's view, once the list has had the entry. An id the list does not have yet (a save whose list has
+ *  not landed) waits and mounts the moment it does; one that was in the list and is deleted stays mounted, as
+ *  `EntryView` keeps its last copy. An id the list never gets says it is gone. */
+function OpenEntry(props: { model: GlobalBundleViewModel; id: string; confirm: PaneConfirm }): JSX.Element {
+    const [seen, setSeen] = createSignal(untrack(props.model.openEntryAtom) != null);
+    createEffect(() => {
+        if (props.model.openEntryAtom()) setSeen(true);
+    });
+    return (
+        <Show when={seen()} fallback={<p class="memory-content-status">{t("globalMemory.full.gone")}</p>}>
+            <EntryView model={props.model} id={props.id} confirm={props.confirm} />
+        </Show>
+    );
 }
 
 function keys(e: KeyboardEvent, model: GlobalBundleViewModel, confirm: PaneConfirm) {
@@ -335,12 +376,7 @@ export function GlobalMemoryFullView(props: { model: GlobalBundleViewModel }): J
                             return <PreviewView model={props.model} />;
                         default:
                             return (
-                                <Show
-                                    when={untrack(props.model.openEntryAtom)}
-                                    fallback={<p class="memory-content-status">{t("globalMemory.full.gone")}</p>}
-                                >
-                                    <EntryView model={props.model} id={key.slice("entry:".length)} confirm={confirm} />
-                                </Show>
+                                <OpenEntry model={props.model} id={key.slice("entry:".length)} confirm={confirm} />
                             );
                     }
                 }}

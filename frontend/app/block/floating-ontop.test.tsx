@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Floating-pane "Always on top" — the header tack.
+ * Floating-pane "Always on top" — a row of the pane's right-click menu.
  * docs/specs/SPEC_FLOATING_PANE_ALWAYS_ON_TOP_2026_09_27.md §4–§6.
  *
- * The block meta `pane:floating_ontop` is the source of truth: the button
+ * The block meta `pane:floating_ontop` is the source of truth: the menu row
  * reflects it and asks the host to change it; a (re)loaded floater re-applies
  * a stored `true`.
  */
@@ -26,6 +26,7 @@ import * as MOS from "@/app/store/mos";
 import {
     canTackFloatingPane,
     FloatingAlwaysOnTopButton,
+    floatingOnTopMenuItems,
     isFloatingOnTop,
     useReapplyFloatingOnTop,
 } from "./floating-ontop";
@@ -34,6 +35,11 @@ import type { MuxObjUpdate } from "@/types/rpc/MuxObjUpdate";
 const realApi = window.api;
 let setOnTop: ReturnType<typeof vi.fn>;
 let seq = 0;
+
+/** The window this page is: a floating one, or the main one. */
+function setWindowLabel(label: string | null): void {
+    window.history.replaceState({}, "", label ? `/?windowLabel=${label}` : "/");
+}
 
 /** A fresh block id per test, seeded into the object store. */
 function seedBlock(meta: Record<string, unknown>): string {
@@ -49,6 +55,7 @@ function seedBlock(meta: Record<string, unknown>): string {
 
 beforeEach(() => {
     h.windows = true;
+    setWindowLabel("floating-7");
     setOnTop = vi.fn(() => Promise.resolve());
     window.api = makeTestHostApi(
         { windows: { setFloatingAlwaysOnTop: setOnTop } as unknown as WindowHostApi },
@@ -58,6 +65,7 @@ beforeEach(() => {
 afterEach(() => {
     cleanup();
     window.api = realApi;
+    setWindowLabel(null);
 });
 
 describe("isFloatingOnTop", () => {
@@ -91,29 +99,19 @@ describe("FloatingAlwaysOnTopButton", () => {
         expect(btn.classList.contains("ui-button--toggle")).toBe(true);
         expect(btn.getAttribute("aria-pressed")).toBe("true");
         expect(btn.classList.contains("block-frame-ontop")).toBe(true);
-        expect(btn.getAttribute("title")).toBe("Always on top (Active)");
         expect(btn.querySelector("i")!.className).toContain("fa-thumbtack");
 
         btn.click();
         expect(setOnTop).toHaveBeenCalledWith("floating-7", blockId, false);
     });
 
-    it("is off when the meta is absent and tacks on click", () => {
+    it("is off when the meta is absent, tacks on click, and follows the meta when the host's write-through lands", () => {
         const blockId = seedBlock({ view: "term" });
         const { container } = render(() => <FloatingAlwaysOnTopButton label="floating-8" blockId={blockId} />);
         const btn = container.querySelector("button")!;
-
         expect(btn.getAttribute("aria-pressed")).toBe("false");
-        expect(btn.getAttribute("title")).toBe("Always on top");
         btn.click();
         expect(setOnTop).toHaveBeenCalledWith("floating-8", blockId, true);
-    });
-
-    it("follows the meta when the host's write-through lands", () => {
-        const blockId = seedBlock({ view: "term" });
-        const { container } = render(() => <FloatingAlwaysOnTopButton label="floating-9" blockId={blockId} />);
-        const btn = container.querySelector("button")!;
-        expect(btn.getAttribute("aria-pressed")).toBe("false");
 
         MOS.updateMuxObject({
             updatetype: "update",
@@ -121,8 +119,42 @@ describe("FloatingAlwaysOnTopButton", () => {
             oid: blockId,
             obj: { otype: "block", oid: blockId, version: 2, meta: { view: "term", "pane:floating_ontop": true } },
         } as unknown as MuxObjUpdate);
-
         expect(btn.getAttribute("aria-pressed")).toBe("true");
+    });
+});
+
+describe("floatingOnTopMenuItems", () => {
+    it("is one checked row in a tacked floating window, and asks the host to untack", () => {
+        const blockId = seedBlock({ view: "term", "pane:floating_ontop": true });
+        const [row] = floatingOnTopMenuItems(blockId);
+        expect(row.type).toBe("checkbox");
+        expect(row.label).toBe("Always on Top");
+        expect(row.icon).toBe("thumbtack");
+        expect(row.checked).toBe(true);
+
+        row.click!();
+        expect(setOnTop).toHaveBeenCalledWith("floating-7", blockId, false);
+    });
+
+    it("is unchecked when the meta is absent and tacks on click", () => {
+        const blockId = seedBlock({ view: "term" });
+        const [row] = floatingOnTopMenuItems(blockId);
+        expect(row.checked).toBe(false);
+        row.click!();
+        expect(setOnTop).toHaveBeenCalledWith("floating-7", blockId, true);
+    });
+
+    it("is nothing on a docked pane, or on a host without the tack", () => {
+        setWindowLabel(null);
+        expect(floatingOnTopMenuItems(seedBlock({ view: "term" }))).toEqual([]);
+
+        setWindowLabel("floating-1");
+        h.windows = false;
+        expect(floatingOnTopMenuItems(seedBlock({ view: "term" }))).toEqual([]);
+
+        h.windows = true;
+        window.api = makeTestHostApi({}, { ...CEF_HOST_CAPS, floatingAlwaysOnTop: false });
+        expect(floatingOnTopMenuItems(seedBlock({ view: "term" }))).toEqual([]);
     });
 });
 

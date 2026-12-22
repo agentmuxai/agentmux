@@ -422,6 +422,12 @@
         box-shadow: inset -2px 0 0 0 var(--drop-target-border);
     }
 
+    // The first pill of a pane sits under the pane's 2px ring (`.pane-stack::after`, drawn over it), which hid the line
+    // at its own edge: the line starts at the ring's inner edge there.
+    @at-root .pane-stack .pane-tab-tip:first-child .pane-tab--drop-before {
+        box-shadow: inset 4px 0 0 0 var(--drop-target-border);
+    }
+
     // The slot a tab dragged from another pane lands in: a dashed ghost pill after the last tab, where the
     // drop appends it (PaneTabStrip.tsx `incoming`). Not a real tab: nothing here takes the pointer.
     &--incoming {
@@ -719,13 +725,8 @@
     white-space: nowrap;
 }
 
-// The pill tooltip for an agent: its name, then its summary (the same line the Swarm
-// row shows). The Tooltip box itself has no width limit, so a long summary would
-// stretch it across the screen; cap it and let the summary wrap.
-.pane-tab-tip-body {
-    max-width: 320px;
-}
-
+// The pill tooltip for an agent: its name, then its summary (the same line the Swarm row shows). The tooltip panel
+// (`.tip-panel`) wraps a long summary.
 .pane-tab-tip-label {
     font-weight: 600;
 }

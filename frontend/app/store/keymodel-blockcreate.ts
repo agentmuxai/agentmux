@@ -7,6 +7,7 @@ import { getSettingsKeyAtom, MOS } from "@/app/store/global";
 import { createBlock, createBlockSplitHorizontally, createBlockSplitVertically } from "@/app/store/block-layout-actions";
 import { getLayoutModelForStaticTab } from "@/layout/index";
 import { inPinnedPaneOverAnotherTab } from "@/app/store/pin-focus";
+import { dockFocusedToSide } from "@/layout/lib/layoutKeyboard";
 
 function getDefaultNewBlockDef(): BlockDef {
     const adnbAtom = getSettingsKeyAtom("app:defaultnewblock");
@@ -50,6 +51,14 @@ function focusedBlock(blockId: string): Block | undefined {
 export async function handleCmdN() {
     const blockDef = getDefaultNewBlockDef();
     await createBlock(blockDef);
+}
+
+/** Dock the focused pane to a side (the chord and the palette entry). The pinned pane drawn over another tab belongs to a tab
+ *  that is not showing, and the showing tab's own focused pane is not the one the person is working in, so nothing moves
+ *  there (the pane menu does not offer it either). True: the key is handled. */
+export function dockFocusedPane(side: "left" | "right"): boolean {
+    if (inPinnedPaneOverAnotherTab()) return true;
+    return dockFocusedToSide(getLayoutModelForStaticTab(), side);
 }
 
 export async function handleSplitHorizontal(position: "before" | "after") {

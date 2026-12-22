@@ -28,6 +28,7 @@
 
 import { splitProps, type Accessor, type JSX } from "solid-js";
 import { BlockFrame_Header } from "@/app/block/blockframe";
+import { useSurfaceTheme } from "@/app/store/surface-theme";
 import { NodeModel } from "@/layout/index";
 import { PaneTabStrip, type PaneTabStripProps } from "./PaneTabStrip";
 
@@ -70,12 +71,13 @@ const HEADER_OWN_PROPS = [
  * A strip's props, less the ones a Pane's header decides itself (`flashOnActivity`, `paneKey`, `sourceTabId`) and the two
  * that are for strips inside a pane's content (`zoomFactor`, `docDrag`), plus the header row's own.
  */
-export type PaneHeaderTabStripProps<T> = PaneHeaderOwnProps &
+type PaneHeaderTabStripProps<T> = PaneHeaderOwnProps &
     Omit<PaneTabStripProps<T>, "flashOnActivity" | "paneKey" | "sourceTabId" | "zoomFactor" | "docDrag">;
 
 export function PaneHeaderTabStrip<T>(props: PaneHeaderTabStripProps<T>): JSX.Element {
     // Every strip prop goes through as it was given: a prop added to the strip reaches a Pane's header with no line here.
     const [, strip] = splitProps(props, HEADER_OWN_PROPS);
+    const surfaceTheme = useSurfaceTheme();
     const pillStrip = (
         <PaneTabStrip<T>
             {...strip}
@@ -104,6 +106,7 @@ export function PaneHeaderTabStrip<T>(props: PaneHeaderTabStripProps<T>): JSX.El
             error={props.error}
             leadingTabStrip={pillStrip}
             headerBgOverride={props.headerBgOverride}
+            surfaceTheme={surfaceTheme}
         />
     );
 }

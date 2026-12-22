@@ -8,7 +8,10 @@
 
 import { createEffect, createSignal, type Accessor } from "solid-js";
 import { loginBackend } from "../flows/login-backend";
+import type { LoginSubject } from "../flows/login-subject";
+import type { LoginKeyEntryProps } from "./InAppLoginKeyEntry";
 import { readText as clipboardReadText } from "@/util/clipboard";
+import { t } from "@/app/i18n/i18n";
 
 /** Live phase of the in-app login session, surfaced as a status line. */
 export type InAppLoginPhase = "starting" | "waiting-authorize" | "fallback" | "terminal-polling";
@@ -22,6 +25,10 @@ export interface InAppLoginPanelProps {
     pasteCode?: boolean;
     onCancel: () => void;
     onUseTerminal: () => void;
+    /** The provider a harness that fronts several signs the person in to: it names the panel in place of `providerLabel` (the harness). */
+    subject?: LoginSubject;
+    /** An API key in place of the sign-in, for a subject that takes one. Without it the panel offers none. */
+    keyEntry?: Omit<LoginKeyEntryProps, "subject">;
 }
 
 export type LoginPasteState = {
@@ -41,9 +48,9 @@ export function phaseText(phase: InAppLoginPhase, providerLabel: string): string
         case "waiting-authorize":
             return "Waiting for you to authorize in the browser — we'll detect it automatically.";
         case "fallback":
-            return "No sign-in link appeared — trying your existing login, then a terminal…";
+            return t("login.fallback");
         case "terminal-polling":
-            return "A terminal window opened — finish the login there.";
+            return "The Sign in pane opened — finish the login there.";
     }
 }
 
@@ -78,7 +85,7 @@ export function createLoginPaste(p: InAppLoginPanelProps): LoginPasteState {
             // observes the CLI finishing. SECURITY: the code is single-use
             // and PKCE-bound to the spawned process (spec §5) — never logged.
             await loginBackend().submitCode(p.providerId, code);
-            setPasteResult("Code accepted — signing you in…");
+            setPasteResult("Code sent — signing you in…");
             setPasteCode("");
         } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);

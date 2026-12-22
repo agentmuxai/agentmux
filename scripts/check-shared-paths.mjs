@@ -12,10 +12,15 @@
 // Two AgentMux installs on one machine share `shared/` on purpose (agents, history, accounts), so
 // a new path there is a decision: what is it, why is it shared, how is it versioned, what keeps two
 // writers apart. The gate fails when a non-test source file mentions a shared-folder resolver
-// (`resolve_global_shared_root`, `resolve_shared_*`, `resolve_identity_store_path`, a `shared_dir`
-// field, `.join("shared")`, the `AGENTMUX_SHARED_DIR` variable or a `DataPaths` accessor that resolves under it:
-// `identities_dir`, `identity_dir`, `identity_history_dir`, `provider_auth_dir`) and no entry in the manifest names it, when an entry is missing a
-// field, and when an entry names a file that no longer does that (so the list does not rot).
+// (`resolve_state_root`, `resolve_host_root`, `resolve_agentmux_home`, `*_root_ignoring_deferral`,
+// `resolve_shared_*`, `resolve_identity_store_path`, a `shared_dir` or `state_dir` field,
+// `shared_guard::host_dir` / `state_dir`, `state_dir_env`, `.join("shared")`, the
+// `AGENTMUX_SHARED_DIR` / `AGENTMUX_STATE_DIR` variables or a `DataPaths` accessor that resolves
+// under it: `identities_dir`, `identity_dir`, `identity_history_dir`, `provider_auth_dir`,
+// `providers_dir`) and no entry in the manifest names it; when an entry is missing a field (`name`,
+// `scope`, `paths`, `why`, `gate`, `lock`, `users`); when its `scope` is not `host` or `state`; when
+// a `host` entry's path is not in `HOST_COORDINATION` in `state_scope.rs`; and when an entry names a
+// file that no longer does that (so the list does not rot).
 // A line in a comment is not a use. Test files and inline `#[cfg(test)]` modules are not scanned.
 
 import fs from "node:fs";
@@ -24,8 +29,10 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MANIFEST = "docs/shared-paths.json";
-const USE = /resolve_global_shared_root|resolve_shared_[a-z_]+\(|resolve_identity_store_path\(|\bshared_dir\b|join\("shared"\)|AGENTMUX_SHARED_DIR|\b(?:identities_dir|identity_dir|identity_history_dir|provider_auth_dir)\(/;
-const FIELDS = ["name", "paths", "why", "gate", "lock", "users"];
+const USE = /resolve_state_root|resolve_host_root|resolve_agentmux_home|_root_ignoring_deferral|resolve_shared_[a-z_]+\(|resolve_identity_store_path\(|\bshared_dir\b|\.state_dir\b|shared_guard::(?:host|state)_dir|state_dir_env|join\("shared"\)|AGENTMUX_SHARED_DIR|AGENTMUX_STATE_DIR|\b(?:identities_dir|identity_dir|identity_history_dir|provider_auth_dir|providers_dir)\(/;
+const FIELDS = ["name", "scope", "paths", "why", "gate", "lock", "users"];
+const SCOPES = ["host", "state"];
+const STATE_SCOPE_RS = "crates/common/src/data_paths/state_scope.rs";
 
 function walk(dir, out) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -70,7 +77,19 @@ function globToRegex(glob) {
   return new RegExp(`^${re}$`);
 }
 
-export function check(manifest, users) {
+/** The folder names the machine shares between channels, from `HOST_COORDINATION` in state_scope.rs. */
+export function hostCoordination(rustSource) {
+  const body = /HOST_COORDINATION: &\[&str\] = &\[([^\]]*)\]/.exec(rustSource)?.[1] ?? "";
+  return [...body.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+}
+
+/** A host entry's path must be one of those folders or inside one; `shared/` itself names the folder. */
+export function onHostList(entryPath, host) {
+  const p = entryPath.replace(/\/$/, "");
+  return p === "shared" || host.some((h) => p === h || p.startsWith(`${h}/`));
+}
+
+export function check(manifest, users, host = []) {
   const errors = [];
   const entries = manifest.entries ?? [];
   const claimed = new Map();
@@ -80,6 +99,16 @@ export function check(manifest, users) {
       const v = e[f];
       if (v === undefined || v === null || (typeof v === "string" && !v.trim()) || (Array.isArray(v) && v.length === 0)) {
         errors.push(`${MANIFEST}: ${label} has no ${f}`);
+      }
+    }
+    if (e.scope !== undefined && !SCOPES.includes(e.scope)) {
+      errors.push(`${MANIFEST}: ${label} has scope "${e.scope}": it is one of ${SCOPES.join(", ")}`);
+    }
+    if (e.scope === "host") {
+      for (const ep of e.paths ?? []) {
+        if (!onHostList(ep, host)) {
+          errors.push(`${MANIFEST}: ${label} is host-wide but ${ep} is not on HOST_COORDINATION in ${STATE_SCOPE_RS}: a folder every channel shares holds no user state; add it there only if it holds none`);
+        }
       }
     }
     for (const glob of e.users ?? []) {
@@ -112,7 +141,8 @@ function main() {
     }
     return;
   }
-  const { errors } = check(manifest, users);
+  const host = hostCoordination(fs.readFileSync(path.join(root, STATE_SCOPE_RS), "utf8"));
+  const { errors } = check(manifest, users, host);
   if (errors.length) {
     console.error(errors.map((e) => `check-shared-paths: ${e}`).join("\n"));
     process.exit(1);

@@ -3,6 +3,7 @@
 
 /** What a pane's frame keeps wired up for its block: the connection, and the right-click menu on its body. */
 
+import { floatingOnTopMenuItems } from "./floating-ontop";
 import { pinMenuItems, pinnedMenuOmit } from "./pin-menu";
 import { createEffect, onCleanup, onMount, type Accessor } from "solid-js";
 import { openMenuAt } from "@/app/element/ui";
@@ -113,17 +114,23 @@ export function useBodyContextMenu(opts: {
         const region = resolveContextMenuRegion(e.target, frameEl());
         const omit = new Set<PaneMenuSection>(typeof region?.omit === "function" ? region.omit() : region?.omit);
         for (const section of pinnedMenuOmit(blockData().oid)) omit.add(section);
+        // A view with its own layout (the agent conversation) drops pane sections and adds its last rows, with its
+        // own items: a region that leaves the view's items out (the shell drawer) leaves its layout out too.
+        const layout = omit.has("viewItems") ? undefined : viewModel?.bodyMenuLayout?.();
+        for (const section of layout?.omit ?? []) omit.add(section as PaneMenuSection);
+        // A floating window's own row ("Always on Top") is the menu's first, ahead of the region's and the view's rows, so a
+        // short floater that scrolls its menu shows it without scrolling.
         const menu = joinMenuGroups([
+            floatingOnTopMenuItems(blockData().oid),
             region?.items?.() ?? [],
             omit.has("viewItems") ? [] : (viewModel?.getBodyContextMenuItems?.(browserCtx) ?? []),
             buildPaneContextMenu(
                 blockData(),
                 {
-                    magnified: nodeModel.isMagnified(),
-                    onMagnifyToggle: nodeModel.toggleMagnify,
                     onClose: nodeModel.onClose,
                     onMinimizeToHeader: minimizeToHeader(nodeModel),
                     pinItems: pinMenuItems(blockData().oid),
+                    tail: layout?.tail,
                     inspectAt: { x: e.clientX, y: e.clientY },
                     omit,
                 },

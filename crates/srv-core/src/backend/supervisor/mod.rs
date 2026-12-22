@@ -8,16 +8,28 @@
 //! - `policy`: the rules, pure: when a turn is judged, the limits, and what a
 //!   verdict leads to.
 //! - `judge`: the prompt and the one reader of its reply.
+//! - `runner`: who runs the judge, and on whose sign-in.
+//! - `send_gate`: whether a continuation may go now, and how it reaches a controller that starts a turn per message.
 //! - `message`: the continuation the agent receives.
+//! - `stuck`: a turn that is running but going nowhere: the evidence, the ladder and what the look at it leads to.
+//! - `task_facts`: what the Kanban says about the agent: the tasks it holds, and the default mode of a worker that holds one.
 //! - `watcher`: listens for completed turns and carries a decision out.
 //!
 //! docs/specs/SPEC_SWARM_SUPERVISOR_2026_10_16.md.
 
+pub mod caps;
+pub mod control;
 pub mod judge;
+mod lead_note;
 pub mod message;
 pub mod pacing;
 pub mod policy;
+pub mod remote;
+pub mod runner;
+pub mod send_gate;
 pub mod settings;
+pub mod stuck;
+pub mod task_facts;
 pub mod watcher;
 
 #[cfg(test)]
@@ -94,6 +106,7 @@ pub enum Verdict {
     Done,
     NeedsUser,
     Blocked,
+    Waiting,
 }
 
 impl Verdict {
@@ -103,6 +116,7 @@ impl Verdict {
             "done" => Some(Verdict::Done),
             "needs_user" | "needs_you" => Some(Verdict::NeedsUser),
             "blocked" => Some(Verdict::Blocked),
+            "waiting" | "wait" => Some(Verdict::Waiting),
             _ => None,
         }
     }
@@ -126,6 +140,8 @@ pub enum SupervisorStatus {
     Paused,
     /// The judge found the work done.
     Done,
+    /// The turn in flight is going nowhere (`stuck`); `reason` says how.
+    Stuck,
 }
 
 /// What the Supervisor did after a turn, for the history.
@@ -144,6 +160,10 @@ pub enum SupervisorAction {
     ModeSet,
     /// The user's Stop ended the turn: nothing was judged or sent.
     Stopped,
+    /// A turn in flight was flagged as stuck.
+    Stuck,
+    /// A stuck turn was cancelled, to be continued.
+    Cancelled,
 }
 
 /// One decision, newest last in `SupervisorState::history`.
@@ -197,6 +217,19 @@ pub struct SupervisorState {
     pub updated_at_ms: u64,
     #[serde(default)]
     pub history: Vec<SupervisorDecision>,
+    // Nobody set the mode: the agent is a worker holding a Kanban task, which `supervisor:autoworkers` puts in Steady.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub auto: bool,
+    /// Continuations sent in this run: each doubles the wait before the next (`pacing::backed_off`). Reset when a person
+    /// or another agent starts a turn.
+    #[serde(default)]
+    #[ts(skip)]
+    pub backoff: u32,
+    /// Decisions recorded over the pane's life, never reset: the decision log writes the ones past what it has.
+    #[serde(default)]
+    #[ts(skip)]
+    pub decisions: u64,
 }
 
 impl SupervisorState {
@@ -215,10 +248,12 @@ impl SupervisorState {
         self.continuations = 0;
         self.run_started_at_ms = 0;
         self.no_progress = 0;
+        self.backoff = 0;
         self.last_reply.clear();
     }
 
     pub fn record(&mut self, decision: SupervisorDecision) {
+        self.decisions += 1;
         self.updated_at_ms = decision.at_ms;
         self.history.push(decision);
         if self.history.len() > HISTORY_MAX {
@@ -241,11 +276,16 @@ pub fn stopped_since(block_id: &str, since_ms: u64) -> bool {
     crate::backend::user_stop::stopped_since(block_id, since_ms as i64)
 }
 
-/// Whether the Supervisor can work on this pane at all: a Claude agent, whose
-/// conversation srv can read and whose CLI runs the judge (spec §2.1).
+/// Whether the Supervisor can work on this pane at all: an agent whose conversation srv can read, in Claude's stream or
+/// in the shape of another harness's record (`ambient::digest_neutral`). A pane with no agent provider (a terminal)
+/// publishes no turns and is not one. Who runs the judge is `runner`'s question, not the agent's harness's.
 pub fn supports(meta: &MetaMapType) -> bool {
-    obj::meta_get_string(meta, "agentProvider", "") == "claude"
-        && crate::ambient::digest::reads_output_format(&obj::meta_get_string(meta, "agentOutputFormat", ""))
+    let format = obj::meta_get_string(meta, "agentOutputFormat", "");
+    match obj::meta_get_string(meta, "agentProvider", "").as_str() {
+        "" => false,
+        "claude" => crate::ambient::digest::reads_output_format(&format),
+        _ => crate::ambient::digest_neutral::neutral_format(&format),
+    }
 }
 
 /// Whether a pane is supervised now: a mode is set and the pane supports it.
@@ -254,4 +294,10 @@ pub fn supports(meta: &MetaMapType) -> bool {
 /// off: a stored mode is not read then.
 pub fn is_supervised(meta: &MetaMapType) -> bool {
     settings::enabled() && SupervisorMode::from_meta(meta) != SupervisorMode::Off && supports(meta)
+}
+
+/// [`is_supervised`] for a pane read from the store: a worker holding a Kanban task is supervised too
+/// (`supervisor:autoworkers`). Blocking reads.
+pub fn is_supervised_in(mstore: &crate::backend::storage::store::Store, block: &obj::Block) -> bool {
+    settings::enabled() && supports(&block.meta) && task_facts::mode_in_force(mstore, block).0 != SupervisorMode::Off
 }

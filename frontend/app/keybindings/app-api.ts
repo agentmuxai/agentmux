@@ -8,10 +8,11 @@
 
 import type { KeyBindingRow, KeyCategory } from "./defaults";
 import { formatKey, parseKey, sameKey, type KeyPlatform, type KeySpec } from "./keys";
+import { englishCommandLabel } from "./labels";
 import { bindingsView, effectiveRows } from "./registry";
 
-/** A shortcut as the Help pane shows it on this platform. */
-export interface ShortcutInfo {
+/** A shortcut as the Help pane shows it on this platform, with its name in English: it is told to an agent. */
+interface ShortcutInfo {
     command: string;
     label: string;
     category: KeyCategory;
@@ -37,7 +38,7 @@ export interface RunResult {
 }
 
 /** What the dispatcher last resolved a key press to, for PressKeys. */
-export interface ResolvedNote {
+interface ResolvedNote {
     command: string;
     /** "global" (the dispatcher) or the pane that matched its own row. */
     by: string;
@@ -77,9 +78,9 @@ const TERMINAL_OWN = new Set(["term:copy", "term:paste", "term:clear"]);
 let lastResolved: ResolvedNote | null = null;
 
 /** A pane's own command runner: true/false, or a result when it needs to say why (or to wait). */
-export type PaneRun = (command: string) => boolean | RunResult | Promise<RunResult>;
+type PaneRun = (command: string) => boolean | RunResult | Promise<RunResult>;
 /** Why a pane won't let MuxAPI run `command` right now, or undefined. */
-export type PaneRefuse = (command: string) => Promise<string | undefined>;
+type PaneRefuse = (command: string) => Promise<string | undefined>;
 
 const paneRunners = new Map<string, { run: PaneRun; refuse?: PaneRefuse }>();
 
@@ -124,7 +125,7 @@ export function listShortcuts(platform: KeyPlatform): ShortcutInfo[] {
         if (row.devOnly) continue;
         let info = byRow.get(row);
         if (!info) {
-            info = { command: row.command, label: row.label, category: row.category, keys: [], raw: [], defaults: [], changed: false, unbound: false };
+            info = { command: row.command, label: englishCommandLabel(row.command), category: row.category, keys: [], raw: [], defaults: [], changed: false, unbound: false };
             if (row.when) info.when = row.when;
             if (row.pane) info.pane = row.pane;
             byRow.set(row, info);
@@ -141,7 +142,7 @@ export function listShortcuts(platform: KeyPlatform): ShortcutInfo[] {
     // A command the person left with no key is still a command: it runs by name and the list says so.
     for (const v of view.values()) {
         if (!(v.unbound && v.changed) || v.devOnly) continue;
-        const info: ShortcutInfo = { command: v.command, label: v.label, category: v.category, keys: [], raw: [], defaults: v.defaults, changed: v.changed, unbound: true };
+        const info: ShortcutInfo = { command: v.command, label: englishCommandLabel(v.command), category: v.category, keys: [], raw: [], defaults: v.defaults, changed: v.changed, unbound: true };
         if (v.pane) info.pane = v.pane;
         out.push(info);
     }

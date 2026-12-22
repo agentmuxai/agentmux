@@ -15,13 +15,11 @@ import { MOS } from "@/app/store/global";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { awaitsBrowserAnswer, isAwaitingUser } from "@/app/store/swarm-line";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
-import type { SharedAtlas } from "@/types/rpc/SharedAtlas";
 import { parseRuntimeKind, runtimeKindOfBlockMeta } from "@/util/runtime-kind";
 import { createMemo, type Accessor } from "solid-js";
 import { containerRuntimeNote, containersByAgent, orphanContainers } from "./atlas-containers";
 import type { AtlasFlow } from "./atlas-flow";
 import { useAtlasFlows } from "./atlas-flow-store";
-import { redactAtlasGraph, sameSharedAtlas } from "./atlas-share";
 import {
     buildAtlasGraph,
     type AtlasAgent,
@@ -37,9 +35,10 @@ import type { AgentTreeNode, SwarmViewModel } from "../swarm/swarm-model";
 import { remoteSections, type RemoteAgentState, type RemoteRow } from "../swarm/swarm-remote";
 import { useSwarmSeats } from "../swarm/swarm-seats";
 import { chipStatus } from "../swarm/swarm-status-chip";
+import { t } from "@/app/i18n/i18n";
 
 /** The key of the machine this window's AgentMux runs on. */
-export const LOCAL_MACHINE = "local";
+const LOCAL_MACHINE = "local";
 
 const REMOTE_STATES: Record<RemoteAgentState, AtlasState> = {
     working: "working",
@@ -52,7 +51,7 @@ const REMOTE_STATES: Record<RemoteAgentState, AtlasState> = {
 };
 
 /** A remote agent's state; one its instance did not report, or this build does not know, reads as idle. */
-export function remoteAtlasState(status: string | null | undefined): AtlasState {
+function remoteAtlasState(status: string | null | undefined): AtlasState {
     return status && Object.hasOwn(REMOTE_STATES, status) ? REMOTE_STATES[status as RemoteAgentState] : "idle";
 }
 
@@ -67,7 +66,7 @@ const RUNTIME_STATES: Record<AgentRuntime["state"], AtlasState> = {
     error: "error",
 };
 
-export function runtimeAtlasState(state: AgentRuntime["state"]): AtlasState {
+function runtimeAtlasState(state: AgentRuntime["state"]): AtlasState {
     return RUNTIME_STATES[state] ?? "stopped";
 }
 
@@ -177,8 +176,6 @@ function remoteAgent(row: RemoteRow, key: string, agentId: string | null, seat: 
 
 export interface AtlasData {
     graph: Accessor<AtlasGraph>;
-    /** The map as it is shared with another person (atlas-share.ts). */
-    shared: Accessor<SharedAtlas>;
     /** The Swarm's model: its selection and fleet actions are the map's too. */
     model: SwarmViewModel;
     /** The Swarm's list, for its filter bar. */
@@ -201,8 +198,8 @@ export function useAtlasData(model: SwarmViewModel, ctx: PaneTabHostContext): At
         const other = model.otherInstancesAtom();
         const local: AtlasMachine = {
             key: LOCAL_MACHINE,
-            title: other?.hostname || "This computer",
-            badge: "this machine",
+            title: other?.hostname || t("statusBar.hostPanel.thisComputer"),
+            badge: t("atlasModel.thisMachine"),
             platform: null,
             stale: false,
             seenAtMs: null,
@@ -256,12 +253,8 @@ export function useAtlasData(model: SwarmViewModel, ctx: PaneTabHostContext): At
     const live = useAtlasFlows();
 
     const graph = createMemo(() => buildAtlasGraph(notedMachines(), agentList(), { orphans: orphans() }));
-    // What another person is shown: every agent, whatever this pane's Swarm filter hides, and no more than names, states and lines.
-    const shared = createMemo(() => redactAtlasGraph(swarm.filter.shown() ? buildAtlasGraph(notedMachines(), collectAgents(null)) : graph()), undefined, {
-        equals: sameSharedAtlas,
-    });
     const agents = createMemo(() => new Map(agentList().map((a) => [a.key, a] as const)));
     const machineMap = createMemo(() => new Map(machines().map((m) => [m.key, m] as const)));
     const cloudUnavailable = () => model.otherInstancesAtom()?.cloud === "unavailable";
-    return { graph, shared, model, swarm, agents, machines: machineMap, flows: live.flows, cloudUnavailable };
+    return { graph, model, swarm, agents, machines: machineMap, flows: live.flows, cloudUnavailable };
 }

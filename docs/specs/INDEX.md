@@ -208,6 +208,7 @@ partial list.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_AGENT_PANE_JUMP_TO_LAST_MESSAGE_2026_12_19`](SPEC_AGENT_PANE_JUMP_TO_LAST_MESSAGE_2026_12_19.md) | Spec: jump between the person's messages in an agent pane | active | 2026-12-19 |  |
 | [`SPEC_MESSAGES_CARRY_THE_RUNTIME_OF_THEIR_WRITER_2026_11_20`](SPEC_MESSAGES_CARRY_THE_RUNTIME_OF_THEIR_WRITER_2026_11_20.md) | Spec: a message carries the runtime of the agent that wrote it | active | 2026-11-20 |  |
 
 ### browser panes
@@ -260,11 +261,23 @@ partial list.
 |---|---|---|---|---|
 | [`SPEC_AGENT_WAITING_AMBIENT_SOUND_2026_06_19`](SPEC_AGENT_WAITING_AMBIENT_SOUND_2026_06_19.md) | SPEC: Agent Waiting Ambient Sound | proposed | 2026-06-19 |  |
 
+### status bar
+
+| Spec | Title | Status | Date | Replaces / replaced by |
+|---|---|---|---|---|
+| [`SPEC_STATUS_BAR_SEPARATE_ITEMS_2026_12_17`](SPEC_STATUS_BAR_SEPARATE_ITEMS_2026_12_17.md) | Spec: each status-bar part is its own item, with its own panel | active | 2026-12-17 |  |
+
 ### themes
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
 | [`SPEC_OMARCHY_THEMES_2026_12_04`](SPEC_OMARCHY_THEMES_2026_12_04.md) | SPEC: The Omarchy themes for AgentMux (2026-12-04) | implemented | 2026-12-04 |  |
+
+### vault
+
+| Spec | Title | Status | Date | Replaces / replaced by |
+|---|---|---|---|---|
+| [`SPEC_VAULT_AGENTS_USE_SECRETS_WITHOUT_APPROVAL_RECORDED_2026_12_14`](SPEC_VAULT_AGENTS_USE_SECRETS_WITHOUT_APPROVAL_RECORDED_2026_12_14.md) | Spec: agents use a Vault secret without a person's approval; every use is recorded with its reason | active | 2026-12-14 |  |
 
 ### unsorted
 
@@ -274,11 +287,63 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_AGENTS_WITH_MORE_THAN_ONE_LEAD_2026_12_20`](SPEC_AGENTS_WITH_MORE_THAN_ONE_LEAD_2026_12_20.md) | Spec: an agent can report to more than one lead | active | 2026-12-20 |  |
+| [`SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL_2026_12_20`](SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL_2026_12_20.md) | SPEC: Dreams on any harness, model and credential, as drones: an Agents node, a Dream template and a Pollination template, recorded per pass | active | 2026-12-20 |  |
+| [`SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20`](SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md) | Spec: Drones own "When to run"; Jobs becomes Runs; prompt-only jobs become one-step drones | active | 2026-12-20 |  |
+| [`SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20`](SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md) | SPEC: Factories that agents set up and run: a Factory MuxAPI, factory templates, and a first-run offer | active | 2026-12-20 |  |
+| [`SPEC_FACTORY_UPGRADES_CEF_LINE_2026_12_20`](SPEC_FACTORY_UPGRADES_CEF_LINE_2026_12_20.md) | Spec: the "Upgrades" factory, with CEF upgrades as its first line | active | 2026-12-20 |  |
+| [`SPEC_KANBAN_SECTION_SORT_2026_12_20`](SPEC_KANBAN_SECTION_SORT_2026_12_20.md) | Spec: a sort button on each Kanban section (date, agent, task, state) | implemented | 2026-12-20 |  |
+| [`SPEC_SENSITIVE_CONFIRM_TO_LEADER_2026_12_20`](SPEC_SENSITIVE_CONFIRM_TO_LEADER_2026_12_20.md) | Spec: a sensitive message from an unproven sender goes to the receiving agent's leader first | active | 2026-12-20 |  |
+| [`SPEC_UNATTENDED_UPGRADES_NEVER_WAIT_ON_A_PERSON_2026_12_20`](SPEC_UNATTENDED_UPGRADES_NEVER_WAIT_ON_A_PERSON_2026_12_20.md) | Spec: an in-app upgrade on Windows never waits on a person | active | 2026-12-20 |  |
+| [`SPEC_UNVOUCHED_PIN_CHANGES_REVIEWED_BY_THE_SUPER_AGENT_2026_12_20`](SPEC_UNVOUCHED_PIN_CHANGES_REVIEWED_BY_THE_SUPER_AGENT_2026_12_20.md) | Spec: a pin change nobody vouched for goes to the super agent, with a countdown and a veto for the person | active | 2026-12-20 |  |
+| [`SPEC_ATTACH_TO_LIVE_INSTANCE_2026_12_19`](SPEC_ATTACH_TO_LIVE_INSTANCE_2026_12_19.md) | Spec: Attach to a live instance: agents safely observe, profile and benchmark the running AgentMux | active | 2026-12-19 |  |
+| [`SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19`](SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md) | Spec: Factory flow — the whole workflow as a live, read-only graph | active | 2026-12-19 |  |
+| [`SPEC_HEADLESS_TRAY_2026_12_19`](SPEC_HEADLESS_TRAY_2026_12_19.md) | Spec: Headless shows a system tray icon on every platform, with "Open in browser" | active | 2026-12-19 |  |
+| [`SPEC_PRE_PUBLISH_UPGRADE_REHEARSAL_2026_12_19`](SPEC_PRE_PUBLISH_UPGRADE_REHEARSAL_2026_12_19.md) | Spec: Rehearse the real upgrade to the signed candidate before the release is published | active | 2026-12-19 |  |
+| [`SPEC_RUNTIME_FOLDER_PER_VERSION_2026_12_19`](SPEC_RUNTIME_FOLDER_PER_VERSION_2026_12_19.md) | Spec: A setup.exe install keeps a program folder per version, so a running version's files are never replaced | implemented | 2026-12-19 |  |
+| [`SPEC_ACCOUNT_MENU_ON_EVERY_HARNESS_2026_12_18`](SPEC_ACCOUNT_MENU_ON_EVERY_HARNESS_2026_12_18.md) | SPEC: one account menu on the agent pane's login chip for every harness that has accounts (Copilot first) | active | 2026-12-18 |  |
+| [`SPEC_COMMAND_PALETTE_REACH_ANYTHING_2026_12_18`](SPEC_COMMAND_PALETTE_REACH_ANYTHING_2026_12_18.md) | SPEC: Command palette reaches anything — every menu item, settings, and global search | implemented | 2026-12-18 |  |
+| [`SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18`](SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18.md) | Spec: one Drone pane: Jobs move into it, and the separate Jobs pane goes away | active | 2026-12-18 |  |
+| [`SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17`](SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17.md) | SPEC: Channels fully isolated: nothing shared between channels, one explicit import instead | active | 2026-12-17 |  |
+| [`SPEC_NOTIFICATIONS_STATUS_BAR_ITEM_2026_12_17`](SPEC_NOTIFICATIONS_STATUS_BAR_ITEM_2026_12_17.md) | Spec: a notifications item in the status bar: the history of every toast, and notices raised at start | active | 2026-12-17 |  |
+| [`SPEC_WINDOWS_VAULT_KEY_ONLY_AGENTMUX_CAN_UNLOCK_2026_12_17`](SPEC_WINDOWS_VAULT_KEY_ONLY_AGENTMUX_CAN_UNLOCK_2026_12_17.md) | SPEC: Windows: the Vault key only AgentMux's own signed server can unlock | active | 2026-12-17 |  |
+| [`SPEC_MOVE_IN_TEST_KIT_2026_12_16`](SPEC_MOVE_IN_TEST_KIT_2026_12_16.md) | Spec: Move in test kit — fake messy laptops with a known answer, fresh-user testbed runs, a persona agent, and scored runs | active | 2026-12-16 |  |
+| [`SPEC_VAULT_AUTHENTICATOR_CODES_AND_PASSKEYS_2026_12_16`](SPEC_VAULT_AUTHENTICATOR_CODES_AND_PASSKEYS_2026_12_16.md) | Spec: Vault authenticator codes (bring them in every common way, generate them for use) and passkeys (a built-in authenticator in the Browser pane) | active | 2026-12-16 |  |
+| [`SPEC_CONNECT_AN_ASSISTANT_REMOTE_MCP_2026_12_15`](SPEC_CONNECT_AN_ASSISTANT_REMOTE_MCP_2026_12_15.md) | SPEC: Connect an assistant: one remote MCP endpoint and one flow for any assistant a person uses (Claude Duet first), with Kanban tasks and dream passes | active | 2026-12-15 |  |
+| [`SPEC_PRIVACY_LEVEL_PER_PROVIDER_2026_12_15`](SPEC_PRIVACY_LEVEL_PER_PROVIDER_2026_12_15.md) | Spec: a privacy level per provider and route, and a trimmed startup context for agents on providers we trust less | active | 2026-12-15 |  |
+| [`SPEC_PROMPT_CARDS_COLOURED_BY_TYPE_2026_12_15`](SPEC_PROMPT_CARDS_COLOURED_BY_TYPE_2026_12_15.md) | Spec: prompt cards coloured by type, so what the person must do is clear at a glance | active | 2026-12-15 |  |
+| [`SPEC_CONNECTOR_TOKENS_SEALED_AT_REST_2026_12_14`](SPEC_CONNECTOR_TOKENS_SEALED_AT_REST_2026_12_14.md) | SPEC: Connector OAuth tokens are sealed at rest with the Vault key | active | 2026-12-14 |  |
+| [`SPEC_HEADLESS_VAULT_KEY_PROTECTED_BY_THE_MACHINE_2026_12_14`](SPEC_HEADLESS_VAULT_KEY_PROTECTED_BY_THE_MACHINE_2026_12_14.md) | SPEC: The headless Vault key is protected by the machine where it can be | active | 2026-12-14 |  |
+| [`SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES_2026_12_14`](SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES_2026_12_14.md) | Pollination: knowledge moves from the agent that picked it up to the specialist who owns it, and a lost agent is pollinated, then retired | active | 2026-12-14 |  |
+| [`SPEC_SIGNING_KEYS_SEALED_AT_REST_2026_12_14`](SPEC_SIGNING_KEYS_SEALED_AT_REST_2026_12_14.md) | SPEC: The machine's signing keys are sealed at rest | active | 2026-12-14 |  |
+| [`SPEC_VAULT_KEY_AGAINST_OTHER_PROGRAMS_OF_THE_SAME_USER_2026_12_14`](SPEC_VAULT_KEY_AGAINST_OTHER_PROGRAMS_OF_THE_SAME_USER_2026_12_14.md) | SPEC: The Vault key against other programs of the same user | active | 2026-12-14 |  |
+| [`SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14`](SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14.md) | SPEC: The Vault key has a backup and a restore | active | 2026-12-14 |  |
+| [`SPEC_AGENT_ENV_SEALED_AT_REST_2026_12_13`](SPEC_AGENT_ENV_SEALED_AT_REST_2026_12_13.md) | SPEC: An agent's environment is sealed at rest | active | 2026-12-13 |  |
+| [`SPEC_AGENT_IDENTITY_TOKEN_SEALED_AT_REST_2026_12_13`](SPEC_AGENT_IDENTITY_TOKEN_SEALED_AT_REST_2026_12_13.md) | SPEC: An agent's identity token is sealed at rest | active | 2026-12-13 |  |
+| [`SPEC_CONTAINER_AGENT_MODEL_ENDPOINT_2026_12_13`](SPEC_CONTAINER_AGENT_MODEL_ENDPOINT_2026_12_13.md) | Spec: a container agent on a model server of its own | active | 2026-12-13 |  |
+| [`SPEC_HARNESS_SIGN_IN_ENCRYPTED_AT_REST_2026_12_13`](SPEC_HARNESS_SIGN_IN_ENCRYPTED_AT_REST_2026_12_13.md) | SPEC: Every harness's sign-in is sealed at rest (Codex first) | active | 2026-12-13 |  |
+| [`SPEC_KANBAN_PERFORMANCE_2026_12_13`](SPEC_KANBAN_PERFORMANCE_2026_12_13.md) | Spec: Kanban performance, very snappy, efficient, and no slowdown anywhere else | active | 2026-12-13 |  |
+| [`SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13`](SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md) | Spec: the Swarm Supervisor for every harness, with a MuxAPI interface and stuck-turn recovery | active | 2026-12-13 |  |
+| [`SPEC_AGENT_SIGN_IN_AUTONOMY_2026_12_12`](SPEC_AGENT_SIGN_IN_AUTONOMY_2026_12_12.md) | Spec: agent sign-in autonomy: a built-in authenticator, leases for real accounts, and tests that sign in only through the AgentMux browser | active | 2026-12-12 |  |
+| [`SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12`](SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md) | Spec: one "agent can't run" panel in the agent pane | active | 2026-12-12 |  |
+| [`SPEC_AGY_MULTIPLE_ACCOUNTS_2026_12_12`](SPEC_AGY_MULTIPLE_ACCOUNTS_2026_12_12.md) | SPEC: Antigravity (agy) agents get accounts, as Claude Code's do | active | 2026-12-12 |  |
+| [`SPEC_BUNDLES_BECOME_INSTRUCTION_SETS_IN_ADVANCED_2026_12_12`](SPEC_BUNDLES_BECOME_INSTRUCTION_SETS_IN_ADVANCED_2026_12_12.md) | Spec: "bundles" leave the everyday UI and become "Instruction sets" under Advanced | implemented | 2026-12-12 |  |
+| [`SPEC_MOVE_IN_MIGRATION_2026_12_11`](SPEC_MOVE_IN_MIGRATION_2026_12_11.md) | Spec: Move in — bring a person's scattered agent history into AgentMux | active | 2026-12-11 |  |
+| [`SPEC_HOST_GRANT_HOLDERS_2026_12_10`](SPEC_HOST_GRANT_HOLDERS_2026_12_10.md) | A host agent's credential works from that agent's processes | draft | 2026-12-10 |  |
+| [`SPEC_INSTANT_THEME_SWITCH_2026_12_10`](SPEC_INSTANT_THEME_SWITCH_2026_12_10.md) | SPEC: A theme click paints the window at once; the rest of the theme work follows | active | 2026-12-10 |  |
+| [`SPEC_ACP_AGENTS_IN_CONTAINERS_2026_12_09`](SPEC_ACP_AGENTS_IN_CONTAINERS_2026_12_09.md) | Spec: ACP agents run in containers (Hermes first, then the other ACP harnesses) | active | 2026-12-09 |  |
+| [`SPEC_AGENT_FIRST_REPLY_INTRODUCTION_2026_12_09`](SPEC_AGENT_FIRST_REPLY_INTRODUCTION_2026_12_09.md) | Spec: A new agent's first reply says it is an AgentMux agent and gives three or four pointers (task #49636) | active | 2026-12-09 |  |
+| [`SPEC_DREAMS_V2_AUTONOMOUS_PASSES_AND_HISTORY_2026_12_09`](SPEC_DREAMS_V2_AUTONOMOUS_PASSES_AND_HISTORY_2026_12_09.md) | Dreams v2: autonomous passes with a cross-provider check, a layer over conversation history, and a private hosted model | active | 2026-12-09 |  |
+| [`SPEC_HERMES_AGENT_HARNESS_2026_12_09`](SPEC_HERMES_AGENT_HARNESS_2026_12_09.md) | Spec: Hermes Agent (Nous Research) as an agent harness over ACP | active | 2026-12-09 |  |
+| [`SPEC_MODEL_ROUTES_ON_EVERY_HARNESS_2026_12_09`](SPEC_MODEL_ROUTES_ON_EVERY_HARNESS_2026_12_09.md) | Spec: model routes (OpenRouter, Bedrock) on every harness that can use them | active | 2026-12-09 |  |
+| [`SPEC_OMARCHY_NATIVE_AGENTS_2026_12_09`](SPEC_OMARCHY_NATIVE_AGENTS_2026_12_09.md) | Spec: Omarchy's own agents work inside AgentMux | active | 2026-12-09 |  |
+| [`SPEC_VAULT_AGENTS_FIND_CREDENTIALS_SAVE_WITHOUT_CARDS_TIDY_AND_IN_PANE_CARDS_2026_12_09`](SPEC_VAULT_AGENTS_FIND_CREDENTIALS_SAVE_WITHOUT_CARDS_TIDY_AND_IN_PANE_CARDS_2026_12_09.md) | Spec: Vault: agents find credentials themselves, saving asks nobody, agents tidy the Vault, no full-window cards | active | 2026-12-09 |  |
 | [`SPEC_PACMAN_REPOSITORY_FOR_ARCH_AND_OMARCHY_2026_12_08`](SPEC_PACMAN_REPOSITORY_FOR_ARCH_AND_OMARCHY_2026_12_08.md) | Spec: a signed pacman repository for Arch and Omarchy, next to apt and dnf | draft | 2026-12-08 |  |
 | [`SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07`](SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md) | Spec: Chat, conversations in the People pane: channels, private messages and group messages | active | 2026-12-07 |  |
 | [`SPEC_COMPETITIVE_BENCHMARK_MEMORY_AND_LOAD_TIME_2026_12_07`](SPEC_COMPETITIVE_BENCHMARK_MEMORY_AND_LOAD_TIME_2026_12_07.md) | Competitive benchmark: a standing harness for memory and load time, AgentMux against other agent apps, on Windows, macOS and Linux | active | 2026-12-07 |  |
 | [`SPEC_DEPENDENCY_UPGRADES_BEFORE_BETA_2026_12_07`](SPEC_DEPENDENCY_UPGRADES_BEFORE_BETA_2026_12_07.md) | Dependency upgrades before beta: CEF, security libraries, toolchains, agent CLIs, and the majors | active | 2026-12-07 |  |
 | [`SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07`](SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md) | Spec: Several people on one LAN, and a pairing-code gate before another machine is trusted (task #2848; build #2849) | active | 2026-12-07 |  |
+| [`SPEC_PANE_DROP_FULL_HEIGHT_SIDE_DOCKS_2026_12_07`](SPEC_PANE_DROP_FULL_HEIGHT_SIDE_DOCKS_2026_12_07.md) | Spec: Pane drop, full-height left and right docks | active | 2026-12-07 |  |
 | [`SPEC_PEOPLE_2026_12_07`](SPEC_PEOPLE_2026_12_07.md) | Spec: People, one place for the people you know and what you share with each of them | active | 2026-12-07 |  |
 | [`SPEC_DRONE_AGENT_FIRST_2026_12_05`](SPEC_DRONE_AGENT_FIRST_2026_12_05.md) | SPEC: Drone, agent-first: agents build, check, run and repair drones through MuxAPI | active | 2026-12-05 |  |
 | [`SPEC_PANE_ATTACHED_PANEL_SIZE_TAG_2026_12_05`](SPEC_PANE_ATTACHED_PANEL_SIZE_TAG_2026_12_05.md) | A small panel over a browser page: the size tag, as a reusable "pane-attached panel" | active | 2026-12-05 |  |
@@ -307,9 +372,12 @@ than none. Add the line when you touch one and know which area it belongs to.
 | [`SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27`](SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27.md) | Dreams: AgentMux organizes agents' memory in the background, and the Memory tab records every pass | active | 2026-11-27 |  |
 | [`SPEC_INSTANT_CONTROL_PATH_MINIMIZE_MAXIMIZE_CLOSE_2026_11_27`](SPEC_INSTANT_CONTROL_PATH_MINIMIZE_MAXIMIZE_CLOSE_2026_11_27.md) | Minimize, maximize and close: one control path that paints first, with guards | active | 2026-11-27 |  |
 | [`SPEC_BACK_FORWARD_FOLLOW_THE_WHOLE_TRAIL_2026_11_26`](SPEC_BACK_FORWARD_FOLLOW_THE_WHOLE_TRAIL_2026_11_26.md) | Back and Forward follow the whole trail: pane selections and link-driven moves, one history per window | active | 2026-11-26 |  |
+| [`SPEC_SENSITIVE_JEKT_TURN_GATE_2026_11_26`](SPEC_SENSITIVE_JEKT_TURN_GATE_2026_11_26.md) | Spec: a turn marked by a message that needs the person cannot make dangerous calls until the person confirms | active | 2026-11-26 |  |
 | [`SPEC_TEAROFF_HOST_ARMED_PICTURE_2026_11_25`](SPEC_TEAROFF_HOST_ARMED_PICTURE_2026_11_25.md) | Spec: tear-off, the host arms the pane's picture at the press (#48707) | active | 2026-11-25 |  |
 | [`SPEC_VAULT_AGENT_ADDS_AND_EDITS_WITHOUT_ASKING_2026_11_25`](SPEC_VAULT_AGENT_ADDS_AND_EDITS_WITHOUT_ASKING_2026_11_25.md) | Spec: An agent adds or edits a Vault entry without asking the person; the history line is the record | active | 2026-11-25 |  |
+| [`SPEC_WINDOW_OWN_CREDENTIAL_2026_11_25`](SPEC_WINDOW_OWN_CREDENTIAL_2026_11_25.md) | Spec: the window's channel has its own credential | active | 2026-11-25 |  |
 | [`SPEC_AGENT_INPUT_ORIGIN_MARKS_2026_11_24`](SPEC_AGENT_INPUT_ORIGIN_MARKS_2026_11_24.md) | Spec: a message the person types reaches the agent marked as theirs; agent messages and notes are never presented as theirs | active | 2026-11-24 |  |
+| [`SPEC_BROWSER_PANE_NOT_ON_SCREEN_2026_11_24`](SPEC_BROWSER_PANE_NOT_ON_SCREEN_2026_11_24.md) | Spec: a browser pane the agent opened that is not on screen, or too small to use | active | 2026-11-24 |  |
 | [`SPEC_MUXAPI_ZOOM_2026_11_24`](SPEC_MUXAPI_ZOOM_2026_11_24.md) | Spec: MuxAPI zoom: an agent reads and sets pane and chrome zoom by value, fits a pane to its content, checks what is cut off, and does the same on another AgentMux instance | active | 2026-11-24 |  |
 | [`SPEC_PIN_PANE_TO_WINDOW_2026_11_23`](SPEC_PIN_PANE_TO_WINDOW_2026_11_23.md) | Spec: Pin a pane to the window: it stays on screen, in the same place, in every window tab | superseded | 2026-11-23 | replaced by [`SPEC_PIN_TRANSFORM_FACILITY_2026_12_02`](SPEC_PIN_TRANSFORM_FACILITY_2026_12_02.md) |
 | [`SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22`](SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22.md) | Spec: Agents place their panes: open floating (browser included), with a size and position, then resize, move and dock them | active | 2026-11-22 |  |
@@ -318,6 +386,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 | [`SPEC_SIGN_IN_BROWSER_PERSON_DRIVEN_SCREEN_MODE_2026_11_22`](SPEC_SIGN_IN_BROWSER_PERSON_DRIVEN_SCREEN_MODE_2026_11_22.md) | Spec: a sign-in browser a person drives (the Browser pane's screen mode), production build | active | 2026-11-22 |  |
 | [`SPEC_TOKEN_ANALYSIS_PER_KANBAN_TASK_2026_11_22`](SPEC_TOKEN_ANALYSIS_PER_KANBAN_TASK_2026_11_22.md) | Spec: a token analysis on every Kanban task | active | 2026-11-22 |  |
 | [`SPEC_KANBAN_PULL_REQUEST_ACTIONS_2026_11_21`](SPEC_KANBAN_PULL_REQUEST_ACTIONS_2026_11_21.md) | Spec: Kanban pull request actions: unlink, add by name, and pull requests not matched to a task | active | 2026-11-21 |  |
+| [`SPEC_VAULT_SYNC_WITH_CONSENT_2026_11_21`](SPEC_VAULT_SYNC_WITH_CONSENT_2026_11_21.md) | Spec: Vault sync with the person's consent: LAN Vaults appear at once, a cloud sync stage, a change history | active | 2026-11-21 |  |
 | [`SPEC_BUTTON_PRESSED_AND_PENDING_FEEDBACK_2026_11_20`](SPEC_BUTTON_PRESSED_AND_PENDING_FEEDBACK_2026_11_20.md) | Spec: Every button answers the press at once and shows a spinner while its action runs | implemented | 2026-11-20 |  |
 | [`SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20`](SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md) | Deep links: one framework by which any view opens at a named place, in any pane | active | 2026-11-20 |  |
 | [`SPEC_LINKS_ON_EVERYTHING_2026_11_20`](SPEC_LINKS_ON_EVERYTHING_2026_11_20.md) | Links on nearly everything: one recognition layer that turns agent names, task numbers, files, pull requests and URLs into correct links | active | 2026-11-20 |  |

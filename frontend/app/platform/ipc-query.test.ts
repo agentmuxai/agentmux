@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invokeCommand } from "./ipc";
-import { invokeFastCommand, queryLaneAvailable, resetQueryLane } from "./ipc-query";
+import { invokeFastCommand, invokeLaneOnly, queryLaneAvailable, resetQueryLane } from "./ipc-query";
 
 vi.mock("./ipc", () => ({ invokeCommand: vi.fn(async () => "over-http") }));
 vi.mock("@/perf", () => ({ recordIpcRoundtrip: vi.fn() }));
@@ -52,13 +52,17 @@ describe("invokeFastCommand", () => {
         expect(invokeCommand).not.toHaveBeenCalled();
     });
 
-    it("falls back to HTTP when the host has no handler, and stops asking", async () => {
+    it("falls back to HTTP when the host has no handler, and stops asking for that command only", async () => {
         const fn = host((q) => q.onFailure(-1, "canceled"));
         expect(await invokeFastCommand("browser_panes_set_rects", {})).toBe("over-http");
         expect(await invokeFastCommand("browser_panes_set_rects", {})).toBe("over-http");
         expect(fn).toHaveBeenCalledTimes(1);
         expect(invokeCommand).toHaveBeenCalledTimes(2);
-        expect(queryLaneAvailable()).toBe(false);
+        // An older host may know one lane command and not the other: the one it answered keeps the lane.
+        expect(queryLaneAvailable()).toBe(true);
+        expect(await invokeFastCommand("browser_panes_set_overlay_clip", {})).toBe("over-http");
+        expect(fn).toHaveBeenCalledTimes(2);
+        expect(invokeCommand).toHaveBeenCalledTimes(3);
     });
 
     it("falls back to HTTP for a refused query but tries the lane again next time", async () => {
@@ -74,5 +78,31 @@ describe("invokeFastCommand", () => {
         delete window.__AGENTMUX_IPC_TOKEN__;
         expect(await invokeFastCommand("browser_panes_set_rects", {})).toBe("over-http");
         expect(fn).not.toHaveBeenCalled();
+    });
+});
+
+describe("invokeLaneOnly", () => {
+    it("answers from the lane and never goes over HTTP", async () => {
+        const fn = host((q) => q.onSuccess('"the-key"'));
+        expect(await invokeLaneOnly<string>("get_window_key")).toBe("the-key");
+        expect(JSON.parse(fn.mock.calls[0][0].request)).toEqual({ cmd: "get_window_key", token: "tok", args: {} });
+        expect(invokeCommand).not.toHaveBeenCalled();
+    });
+
+    it("gives null, with no HTTP call, when the window has no lane or no token", async () => {
+        delete window.agentmuxQuery;
+        expect(await invokeLaneOnly("get_window_key")).toBeNull();
+        host((q) => q.onSuccess('"x"'));
+        delete window.__AGENTMUX_IPC_TOKEN__;
+        expect(await invokeLaneOnly("get_window_key")).toBeNull();
+        expect(invokeCommand).not.toHaveBeenCalled();
+    });
+
+    it("gives null, with no HTTP call, when the host refuses or has no answer", async () => {
+        for (const code of [-1, 403, 404]) {
+            host((q) => q.onFailure(code, "refused"));
+            expect(await invokeLaneOnly("get_window_key")).toBeNull();
+        }
+        expect(invokeCommand).not.toHaveBeenCalled();
     });
 });

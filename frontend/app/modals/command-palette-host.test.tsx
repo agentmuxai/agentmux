@@ -32,6 +32,12 @@ vi.mock("@/app/store/command-registry", () => ({
     isCommandAvailable: () => true,
 }));
 vi.mock("./palette-agents", () => ({ usePaletteAgents: () => () => [] }));
+vi.mock("./palette-destinations", () => ({ destinationEntries: () => [] }));
+vi.mock("./palette-tasks", () => ({ usePaletteTasks: () => () => [] }));
+vi.mock("./palette-files", () => ({ FILES_GROUP: "WorkspaceFiles", usePaletteFiles: () => () => [] }));
+vi.mock("./palette-vault", () => ({ usePaletteVault: () => () => [] }));
+vi.mock("./palette-history", () => ({ usePaletteHistory: () => () => [] }));
+vi.mock("./palette-settings", () => ({ peekSettingsEntries: () => [], loadSettingsEntries: async () => {} }));
 vi.mock("@/app/store/keymodel", () => ({
     disableGlobalKeybindings: () => void h.keys.off++,
     enableGlobalKeybindings: () => void h.keys.on++,

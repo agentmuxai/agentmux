@@ -1,0 +1,364 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The Factory pane (SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §4.2, §4.4): toolbar, the counted strip
+// as header, the stage graph as a horizontal chain (a vertical pipeline in a narrow pane), and the
+// detail panel beside it. Gates are drawn as diamonds after the node they gate.
+
+.factory {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-height: 100%;
+    min-width: 0;
+    max-width: 100%;
+    padding: var(--space-2);
+    box-sizing: border-box;
+}
+
+.factory-toolbar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+}
+
+.factory-zoom {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    margin-inline-start: auto;
+}
+
+.factory-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+// The strip aligns to the start in the Kanban grid it shares; here it must take the pane's width,
+// not its own max-content width (which pushed the pane wider than the pane itself when narrow).
+.factory > .kanban-stage-strip {
+    align-self: stretch;
+}
+
+.factory-graph {
+    // Basis 0: the graph takes the space the detail panel leaves, and wraps below it when the
+    // pane cannot hold both side by side — so stacking never depends on the narrow signal alone.
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: auto;
+}
+
+.factory-graph__canvas {
+    padding: var(--space-2);
+}
+
+// The laid-out drawing: tiles absolutely placed by the layout engine inside a stage sized to them.
+.factory-graph__stage {
+    position: relative;
+}
+
+.factory-graph__edges {
+    position: absolute;
+    inset: 0;
+    overflow: visible;
+    pointer-events: none;
+}
+
+.factory-edge {
+    stroke: var(--secondary-text-color);
+    stroke-width: 2;
+    fill: none;
+}
+
+// Mirrors FACTORY_TILE in factory-graph.ts (the fixed tile the layout engine places).
+.factory-graph__tile {
+    position: absolute;
+    width: 176px;
+    height: 88px;
+}
+
+.factory-graph__tile > * {
+    width: 100%;
+    height: 100%;
+}
+
+.factory-node {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
+    min-width: 0;
+    padding: var(--space-2);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--main-bg-color);
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    text-align: start;
+}
+
+.factory-node__name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
+}
+
+.factory-node__count {
+    font-weight: 600;
+    font-size: 1.25em;
+}
+
+.factory-node__oldest {
+    color: var(--secondary-text-color);
+    white-space: nowrap;
+}
+
+.factory-gate {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--main-bg-color);
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    min-width: 0;
+}
+
+.factory-gate--rule-only {
+    border-style: dashed;
+    color: var(--secondary-text-color);
+}
+
+// A gate with a failed mark: the diamond and border take the warning colour.
+.factory-gate--failing {
+    border-color: var(--warning-color);
+
+    .factory-gate__diamond {
+        color: var(--warning-text-color);
+    }
+}
+
+.factory-gate__diamond {
+    color: var(--secondary-text-color);
+    flex: 0 0 auto;
+}
+
+// The label yields first when a very narrow pane (e.g. 200% zoom) cannot fit the whole chip:
+// the diamond and the count stay, the label ellipsizes instead of pushing the chip out.
+.factory-gate__label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.factory-gate__count {
+    font-weight: 600;
+}
+
+.factory-gate__failing {
+    color: var(--warning-text-color);
+}
+
+.factory-marks {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+
+    ul {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-1);
+    }
+}
+
+.factory-mark {
+    display: flex;
+    flex-direction: column;
+    padding: var(--space-1);
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    overflow-wrap: anywhere;
+}
+
+// A mark that does not count is outlined, not filled: an agent's say-so with no quote, an old quote, a new head.
+.factory-mark--passed_unattested,
+.factory-mark--passed_stale,
+.factory-mark--reset {
+    border: 1px dashed var(--border-color);
+    color: var(--secondary-text-color);
+}
+
+.factory-mark--failed {
+    border-color: var(--warning-color);
+}
+
+.factory-mark__quote,
+.factory-mark__note {
+    color: var(--secondary-text-color);
+}
+
+.factory-needs {
+    display: inline-flex;
+    flex-basis: 100%;
+    margin-top: var(--space-2);
+}
+
+.factory-detail {
+    flex: 0 1 18rem;
+    max-width: 100%;
+    padding: var(--space-2);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--main-bg-color);
+    box-sizing: border-box;
+}
+
+// No wrap here: in the column layout a wrapped line takes the graph's max-content width, defeating
+// the stretch below (the row wrap above is only for dropping the detail panel in the wide layout).
+.factory--narrow .factory-main {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+}
+
+.factory--narrow .factory-detail {
+    flex-basis: auto;
+}
+
+// In the narrow column the main axis is vertical, so the graph's zero basis above would size its
+// height (collapsing it); the automatic basis restores its content height there.
+.factory--narrow .factory-graph {
+    flex-basis: auto;
+}
+
+// The "New factory" picker (§3.2): the template rows a type is picked from, then the name-and-create
+// row once one is picked. Rows are buttons stretched to the panel's width, text at the start.
+.factory-new {
+    min-width: 0;
+    padding: var(--space-2);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--main-bg-color);
+    box-sizing: border-box;
+}
+
+.factory-new__head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.factory-new__head h3 {
+    margin: 0;
+    min-width: 0;
+}
+
+.factory-new__hint {
+    color: var(--secondary-text-color);
+    margin: var(--space-1) 0 var(--space-2);
+}
+
+// The template rows live in factory-template-options.scss, imported by the component.
+.factory-new__create {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+    margin-top: var(--space-2);
+}
+
+.factory-new__error {
+    color: var(--error-text-color);
+    margin: var(--space-2) 0 0;
+}
+
+// The note a creation leaves behind ("<summary>"), dismissible, above the graph it just switched to.
+.factory-created-note {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--main-bg-color);
+}
+
+.factory-created-note p {
+    margin: 0;
+    flex: 1;
+    min-width: 0;
+}
+
+// The board's factory ledger (§3.4): a section beside the graph and its detail, never a modal.
+.factory-ledger {
+    flex: 0 1 18rem;
+    max-width: 100%;
+    min-width: 0;
+    padding: var(--space-2);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--main-bg-color);
+    box-sizing: border-box;
+}
+
+.factory--narrow .factory-ledger {
+    flex-basis: auto;
+}
+
+.factory-ledger h3 {
+    margin: 0 0 var(--space-1);
+}
+
+.factory-ledger__from {
+    color: var(--secondary-text-color);
+    margin: 0 0 var(--space-2);
+}
+
+.factory-ledger__error {
+    color: var(--error-text-color);
+    margin: 0 0 var(--space-2);
+}
+
+.factory-ledger__list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.factory-ledger__entry {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
+}
+
+.factory-ledger__summary,
+.factory-ledger__who {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.factory-ledger__who {
+    color: var(--secondary-text-color);
+}
+
+.factory-ledger__undone {
+    color: var(--secondary-text-color);
+}

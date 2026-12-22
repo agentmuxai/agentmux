@@ -2,7 +2,7 @@
     "defwidget@agent": {
         "display:order": 1,
         "display:pinned": true,
-        "icon": "wand-magic-sparkles",
+        "icon": "robot",
         "label": "Agent",
         "description": "Unified AI agent with streaming output and tool execution",
         "blockdef": {
@@ -22,7 +22,7 @@
         "display:pinned": true,
         "icon": "people-group",
         "label": "Swarm",
-        "description": "Multi-agent orchestration",
+        "description": "See every agent and what it is doing",
         "blockdef": {
             "meta": {
                 "view": "swarm"
@@ -152,6 +152,19 @@
         "blockdef": {
             "meta": {
                 "view": "kanban"
+            }
+        }
+    },
+    "defwidget@factory": {
+        "singleton": true,
+        "display:order": 26,
+        "display:pinned": true,
+        "icon": "custom@factory",
+        "label": "Factory",
+        "description": "Your board's stages as one graph, with the count in each and the gates between them",
+        "blockdef": {
+            "meta": {
+                "view": "factory"
             }
         }
     },
@@ -287,7 +300,7 @@
         "display:pinned": false,
         "icon": "wrench",
         "label": "Toolchain",
-        "description": "Inspect and manage dev tools — Node, npm, Git, Docker, provider CLIs, and external widgets",
+        "description": "Inspect and manage dev tools — Node, npm, Git, Docker, and provider CLIs",
         "blockdef": {
             "meta": {
                 "view": "toolchain"
@@ -312,8 +325,8 @@
         "display:order": 3,
         "display:pinned": true,
         "icon": "brain",
-        "label": "Memory",
-        "description": "Global and Personal Memory, Skills and Bundles: what agents know and carry",
+        "label": "Mind",
+        "description": "Skills, Workspace instructions, Agent memory, Dreams, Pollination and Conversation history: what agents know and carry",
         "blockdef": {
             "meta": {
                 "view": "memory"

@@ -222,6 +222,11 @@
     // that keeps the words legible on the lighter squares goes the other way, so it is --on-error-edge, not black.
     --on-error-color: #fff;
     --on-error-edge: #000;
+    // The status bar's Cloud pill while the instance's Cloud gateway is not production (staging): a bright yellow fill with dark
+    // words, the same in every theme so it is always plain which Cloud an instance talks to (themes/staging-pill.test.ts holds
+    // every theme to 4.5:1).
+    --staging-pill-bg: #ffd60a;
+    --staging-pill-text: #1a1400;
     // The Remote banner of a pane that shows an agent on another computer (view/agent/RemotePaneBanner.tsx): a bright red
     // with dark words here (the dark themes), a deep red with white words in the light themes, each at 4.5:1 for the words
     // and 3:1 against the pane (themes/remote-banner.test.ts holds every theme to both).
@@ -290,12 +295,36 @@
     --menu-row-font-size: var(--text-sm);
     --menu-icon-col: 14px;
     --menu-icon-gap: var(--space-1);
+    // The least room between a row's label and the hint after it (a key chord, a short note), in every theme: a long chord
+    // ("Ctrl+Shift+S then Alt+←/→") must not touch the name beside it.
+    --menu-hint-gap: 12px;
     --menu-divider-margin: var(--space-0-5) var(--space-1);
     --menu-separator-color: color-mix(in srgb, var(--menu-edge-color, var(--border-color)) 55%, var(--menu-bg-color, var(--modal-bg-color)));
     --modal-border-radius: 0; /* SPEC_HARD_CORNERS_2026_05_26 */
     --toggle-bg-color: var(--border-color);
     --modal-shadow-color: rgba(0, 0, 0, 0.8);
     --modal-box-shadow: 0px 8px 24px 0px var(--modal-shadow-color);
+
+    // The inverted surface a toast paints on (#49797): the theme's text colour as the surface, and the colour
+    // of its raised floating surface (a menu, a modal) as the text — the pair swapped, so a toast is dark on a
+    // light theme and light on a dark one, never the theme's own surface colour where it would be missed
+    // against the page behind it. Both are the theme's tokens, so every theme, a custom one included, gets a
+    // pair that stands off its own background; a toast about a pane with a backdrop gets that pane's inversion
+    // through the backdrop aliases (backdrop/_aliases.scss, generated). The content tokens re-point the colours
+    // a component inside the toast reads (a link, a status title or icon, a line-style button's label and line):
+    // each is the theme's colour pulled a fifth toward the inverted surface's text, the way
+    // --menu-danger-text-color is, so it reads on the inverted surface at AA whichever way round the theme is
+    // (themes/inverse-toast.test.ts measures every theme).
+    --inverse-bg-color: var(--main-text-color);
+    --inverse-text-color: var(--modal-bg-color);
+    --inverse-secondary-text-color: color-mix(in srgb, var(--secondary-text-color) 20%, var(--inverse-text-color));
+    --inverse-link-color: color-mix(in srgb, var(--link-color) 20%, var(--inverse-text-color));
+    --inverse-accent-color: color-mix(in srgb, var(--accent-color) 20%, var(--inverse-text-color));
+    --inverse-accent-fg-color: color-mix(in srgb, var(--accent-fg-color) 20%, var(--inverse-text-color));
+    --inverse-success-text-color: color-mix(in srgb, var(--success-text-color) 20%, var(--inverse-text-color));
+    --inverse-warning-text-color: color-mix(in srgb, var(--warning-text-color) 20%, var(--inverse-text-color));
+    --inverse-error-text-color: color-mix(in srgb, var(--error-text-color) 20%, var(--inverse-text-color));
+    --inverse-error-color: color-mix(in srgb, var(--error-color) 20%, var(--inverse-text-color));
 
     --toggle-thumb-color: var(--main-text-color);
     --toggle-checked-bg-color: var(--accent-color);
@@ -685,9 +714,16 @@
     // text still reads at 4.5:1 on its surface, so a theme that cannot reach it at 0.5 sets its own. The words
     // the query finds are washed with `--search-mark-bg`, and the current row's with the stronger one; the
     // text keeps its colour on both, so each wash has to leave 4.5:1.
+    // The find in an agent pane uses its own pair, so the editor's marks keep theirs: `--find-mark-bg` washes the other
+    // matches (a light wash of the warning colour; the text keeps its colour, so it has to leave 4.5:1), and the
+    // current match is `--find-current-bg` with its own dark `--find-current-text`, the same in every theme and apart
+    // from the accent blue and from selection.
     --search-dim-opacity: 0.5;
     --search-mark-bg: color-mix(in srgb, var(--accent-color) 20%, transparent);
     --search-mark-current-bg: color-mix(in srgb, var(--accent-color) 28%, transparent);
+    --find-mark-bg: color-mix(in srgb, var(--warning-color) 22%, transparent);
+    --find-current-bg: rgba(255, 196, 0, 1);
+    --find-current-text: rgb(20, 20, 20);
     --success-bg-subtle:   color-mix(in srgb, var(--success-color) 6%, transparent);
     --success-bg-strong:   color-mix(in srgb, var(--success-color) 16%, transparent);
     --success-bg-heavy:    color-mix(in srgb, var(--success-color) 23%, transparent);
@@ -729,6 +765,10 @@
     --z-layout-ephemeral:          9;
     --z-layout-magnify:            20;
 
+    // Over the window's whole tab content, so it is ordered against the tab containers (z-index 1) and the pin
+    // layer (z-index 2) beside it: the tab-switch cover (workspace/tab-switch-cover.scss).
+    --z-tab-switch-cover: 3;
+
     // Inside a pane or a tab. xterm.css's own layers, inside the terminal,
     // run from -5 to 10.
     --z-tab-name:      3;   // a tab's name and controls, over its activity flash
@@ -757,6 +797,7 @@
     --z-drone-banner:       5;   // the Drone canvas's error banner
     --z-drone-run-panel:    8;   // the Drone run panel
     --z-drone-controls:     12;  // the Drone zoom controls, over the run-log overlay so they stay reachable
+    --z-drone-editor:       16;  // the selected node's editor overlay over the tile's ports (the docked editor insets clear of the zoom controls, a sibling context no z here can beat)
     --z-shutdown-overlay:   30;  // the agent pane's shutdown overlay over its content
     --z-address-suggestions: 40; // the browser pane's address suggestions over the page
     --z-node-peek:          50;  // the agent pane's node peek over the transcript
@@ -777,6 +818,11 @@
     --z-transient:          9999;  // the floating pane's drop preview and the "copied" note (menus sit at --z-flyout-menu)
     --z-top:                10000; // the delete confirmation and the zoom level
     --z-tooltip:            10001; // a tooltip, over every dialog, popover and menu it can be hovering inside
+
+    // The widest a tooltip grows (`.tip-panel`, anchored-popover.scss), for every tooltip: about 45 characters a
+    // line (the 40 to 60 that reads best), and never wider than the window. The panel carries chrome zoom, so the
+    // window's width is divided by it. A short tip stays as wide as its text.
+    --tooltip-max-width:    min(45ch, calc((100vw - 2rem) / var(--zoomfactor)));
 
     // Over everything the app draws, its dialogs included. TypeScript sets
     // these inline (zindex.ts); index.html repeats the splash's number,
@@ -858,6 +904,13 @@ select option,
 select optgroup {
     background-color: var(--modal-bg-color);
     color: var(--main-text-color);
+}
+
+// The window's background layer paints the theme's own colour while a theme is scoped to the
+// on-screen elements (instant theme switch, spec §4.8): a translucent header or status bar then
+// composites over the new colour, not over the old `<body>` behind it.
+.app-bg[data-theme] {
+    background-color: var(--main-bg-color);
 }
 
 // The default theme (no `data-theme`): its terminal blue is 2.68:1 on its

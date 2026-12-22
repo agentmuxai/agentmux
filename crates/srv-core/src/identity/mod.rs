@@ -29,6 +29,7 @@
 //! is deferred.
 
 pub mod account_email;
+mod account_identity_files;
 pub mod sign_in_hook;
 pub mod auth_dirs;
 pub mod accounts_changed;
@@ -39,23 +40,32 @@ pub mod auth_patterns;
 pub mod auth_session;
 pub mod browser_credential_store;
 pub mod cleanup;
+pub mod linux_keyring;
+mod keychain_names;
 pub mod credential_watch;
 pub mod sign_in_watch;
 pub mod staged_watch;
+pub mod signin_seal;
 pub mod foreign_dir;
 pub mod aws_broker;
 pub mod github_connect;
+pub mod gmail_early;
 pub mod google_offered;
 pub mod github_installs;
 pub mod github_trip;
 pub mod gh_agent_token;
 pub mod github_hooks;
 pub mod github_tokens;
+pub mod workflow_grants;
+pub mod key_home;
 pub mod key_validator;
 pub mod oauth_client;
 pub mod oauth_tokens;
 pub mod resolver;
+pub mod secret_dpapi;
+pub mod secret_sealing;
 pub mod secret_store;
+mod secret_store_lock;
 pub mod stable_account;
 pub mod token_warmup;
 

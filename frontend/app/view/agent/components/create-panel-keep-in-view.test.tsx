@@ -42,6 +42,7 @@ function build() {
     const p = {
         s: {
             name: () => "Claude Code",
+            providerId: () => "claude",
             userInstalled: () => false,
             props: { template: { name: "Claude Code" }, onClose: vi.fn(), recheckInstalled: vi.fn() },
             runtime: { pickRuntime: vi.fn() },

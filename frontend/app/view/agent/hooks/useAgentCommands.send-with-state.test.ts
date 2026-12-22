@@ -149,6 +149,18 @@ describe("escapeOnEmptyComposer", () => {
         });
     });
 
+    it("stamps a delivered held message with srv's answer, which is what settles it if the acceptance event is lost", async () => {
+        const model = ready();
+        model.dispatchPane({ type: "TurnStart", at: Date.now(), content: "first" }, "user");
+        await withCommands(model, async (c) => {
+            await c.sendWithState("steer");
+            expect(model.state.pending[0].delivered).toBeUndefined();
+            c.escapeOnEmptyComposer();
+            await vi.waitFor(() => expect(model.state.pending[0].delivered).toBeGreaterThan(0));
+            expect(model.state.pending[0].flushing).toBe(true);
+        });
+    });
+
     it("stops a running turn when nothing is held", async () => {
         const model = ready();
         model.dispatchPane({ type: "TurnStart", at: Date.now(), content: "first" }, "user");

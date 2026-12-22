@@ -1,0 +1,26 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// Text a person may want to copy (a URL, an id, a path, an error, a version) is selectable and Ctrl+C (Cmd+C on macOS)
+// copies it. AgentMux chrome is `user-select: none` by default so that a click or a drag on a row, tab or handle never
+// selects; a card, panel, popover or banner opts its words back in here, in one place, and keeps buttons, summaries and
+// drag handles unselectable. A new card uses the `selectable-text` mixin, or the `.selectable-text` class in markup.
+// Pinned by element/selectable-text.test.ts.
+
+/// Selectable words; controls inside stay unselectable (the cursor is left as the surface sets it).
+@mixin selectable-text {
+    user-select: text;
+
+    button,
+    [role="button"],
+    summary,
+    select,
+    [draggable="true"],
+    .no-select {
+        user-select: none;
+    }
+}
+
+.selectable-text {
+    @include selectable-text;
+}

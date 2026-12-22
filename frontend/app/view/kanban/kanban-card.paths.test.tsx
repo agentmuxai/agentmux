@@ -683,7 +683,21 @@ describe("KanbanCard: the foot", () => {
         const foot = container.querySelector(".kanban-card__foot") as HTMLElement;
         expect(foot.children[0]).toHaveTextContent(/^from you$/);
         expect(foot.children[1]).toHaveTextContent(/^5m$/);
-        expect(foot.children[1].getAttribute("data-hover-tip")).toBe("Since it last moved");
+        expect(foot.children[1].getAttribute("data-hover-tip")).toMatch(/^Last moved 5 minutes ago, .*\d/);
+    });
+
+    it("counts a card moved days or weeks ago in days or weeks, and the tooltip says so in words", () => {
+        const DAY = 24 * 3_600_000;
+        const days = mount(task(5, "open", { updated_at: NOW - 8 * DAY - 6 * 3_600_000 }), { now: NOW });
+        const dayAge = days.container.querySelectorAll(".kanban-card__foot span")[1] as HTMLElement;
+        expect(dayAge).toHaveTextContent(/^8d$/);
+        expect(dayAge.getAttribute("data-hover-tip")).toMatch(/^Last moved 8 days ago, /);
+        cleanup();
+        const weeks = mount(task(6, "open", { updated_at: NOW - 51 * DAY }), { now: NOW });
+        const weekAge = weeks.container.querySelectorAll(".kanban-card__foot span")[1] as HTMLElement;
+        expect(weekAge).toHaveTextContent(/^7w$/);
+        expect(weekAge.getAttribute("data-hover-tip")).toMatch(/^Last moved 7 weeks ago, /);
+        expect(weekAge).toHaveClass("kanban-card__age");
     });
 
     it("says an agent asked, by name", () => {

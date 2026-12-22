@@ -41,7 +41,7 @@ const mount = () =>
             fullConfig={{
                 settings: { "widget:pinned": ["agent"] },
                 widgets: {
-                    "defwidget@agent": widget("Agent", "wand-magic-sparkles", 1, "#f0a020"),
+                    "defwidget@agent": widget("Agent", "robot", 1, "#f0a020"),
                     "defwidget@files": widget("Files", "folder", 2, "#33aadd"),
                 },
             }}
@@ -70,7 +70,7 @@ describe("the window header's right-click menu", () => {
         const rows = [...document.body.querySelectorAll<HTMLElement>(".popover-menu-section-items .popover-menu-action")];
         expect(rows.map((r) => r.querySelector(".label")?.textContent)).toEqual(["Agent", "Files"]);
         for (const [row, glyph] of [
-            [rows[0], "fa-wand-magic-sparkles"],
+            [rows[0], "fa-robot"],
             [rows[1], "fa-folder"],
         ] as const) {
             const [check, icon] = [...row.querySelectorAll<HTMLElement>(".menu-item-icon")];

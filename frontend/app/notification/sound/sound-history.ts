@@ -15,6 +15,8 @@ export interface PlayedSound {
     event: SoundId | "tool";
     /** The tool, for a tool tone: its short words for a readout ("Reading a.ts"), not a whole command line. */
     tool?: string;
+    /** The same words whole, for the readout's tooltip (a description the harness wrote, or a title with the command). */
+    full?: string;
     /** Unix ms. */
     at: number;
 }

@@ -39,7 +39,7 @@ export function shareLabel(part: number, total: number): string {
 
 /** What Claude Code loads of an agent's `MEMORY.md`: its first 200 lines,
  *  and no more than 25 KB (SPEC_MEMORY_PANE_TOKENS_2026_10_15.md §5.3). */
-export const CLAUDE_MEMORY_INDEX_LIMIT = { lines: 200, bytes: 25 * 1024 } as const;
+const CLAUDE_MEMORY_INDEX_LIMIT = { lines: 200, bytes: 25 * 1024 } as const;
 
 /** What Claude Code leaves out of an index file this size, or "" when it
  *  loads all of it. */

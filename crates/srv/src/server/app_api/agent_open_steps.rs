@@ -96,32 +96,55 @@ pub(super) async fn resolve_cli_path(mstore: &Store, agent_id: &str, provider: &
             )
         });
     }
+    // The one lookup the picker and the Toolchain pane use too: AgentMux's install, else the user's own copy for a
+    // provider AgentMux doesn't install (agy). A harness AgentMux installs nothing of is answered here, before any
+    // install folder is looked at.
+    let located = crate::server::cli_handlers::locate_provider_cli(provider.id).await.map(|l| l.path);
+    if located.is_none() && crate::backend::cli_download::is_person_installed(provider.id) {
+        return Err(person_installed_missing(provider));
+    }
     let paths = agentmux_common::DataPaths::from_env()
         .ok_or_else(|| "DataPaths::from_env() failed".to_string())?;
-    let npm_bin = crate::backend::cli_install::npm_bin(
+    let npm_bin = crate::backend::cli_install::expected_bin(
         &crate::backend::cli_install::install_dir(&paths, &provider.id, provider.pinned_version),
+        provider.id,
         provider.cli_command,
     )
     .to_string_lossy()
     .to_string();
-    // The one lookup the picker and the Toolchain pane use too:
-    // AgentMux's install, else the user's own copy for a provider
-    // AgentMux doesn't install (Kimi, Goose, …).
-    let mut resolved_cli_path = crate::server::cli_handlers::locate_provider_cli(provider.id)
-        .await
-        .map(|l| l.path)
-        .unwrap_or_else(|| npm_bin.clone());
+    let mut resolved_cli_path = located.unwrap_or_else(|| npm_bin.clone());
     if !std::path::Path::new(&resolved_cli_path).exists() {
-        // An npm-backed provider whose pinned CLI isn't there yet
-        // (a fresh install, or the minute or two after an upgrade
-        // moved the pin): install it, as the UI's launch flow does,
-        // instead of making the caller go and do that first.
-        if provider.npm_package.is_empty() || provider.pinned_version.is_empty() {
-            return Err(format!(
-                "CLI_NOT_AVAILABLE: {} not found at {}. Install it, then try again.",
-                provider.cli_command, npm_bin
-            ));
-        }
+        resolved_cli_path = install_missing_cli(&paths, provider, &npm_bin).await?;
+    }
+    Ok(resolved_cli_path)
+}
+
+/// A harness AgentMux installs nothing of, and the person has no copy of: where it looked, and Google's own way to get one.
+fn person_installed_missing(provider: &providers::ProviderConfig) -> String {
+    let folders: Vec<String> = providers::known_install_paths(provider.id).iter().map(|p| p.display().to_string()).collect();
+    let looked = if folders.is_empty() { "this computer's PATH".to_string() } else { format!("this computer's PATH or in {}", folders.join(", ")) };
+    format!(
+        "CLI_NOT_AVAILABLE: {} not found on {looked}. AgentMux does not install it: get it from Google (https://antigravity.google/cli), then try again.",
+        provider.cli_command
+    )
+}
+
+/// Install the provider's pinned CLI because it is not on disk: the path of the new install, or why it could not be had.
+async fn install_missing_cli(paths: &agentmux_common::DataPaths, provider: &providers::ProviderConfig, npm_bin: &str) -> Result<String, String> {
+    // A provider whose pinned CLI isn't there yet (a fresh install, or the minute or two after an upgrade moved
+    // the pin): install it, as the UI's launch flow does, instead of making the caller go and do that first. An
+    // npm package, a release download (Grok, Muse) and a uv venv (Hermes) are all AgentMux's own installs.
+    let wait = std::time::Duration::from_secs(AGENT_OPEN_INSTALL_WAIT_SECS);
+    let managed = crate::backend::cli_download::is_managed_install(provider.id);
+    if !managed && (provider.npm_package.is_empty() || provider.pinned_version.is_empty()) {
+        return Err(format!(
+            "CLI_NOT_AVAILABLE: {} not found at {}. Install it, then try again.",
+            provider.cli_command, npm_bin
+        ));
+    }
+    let ensured = if managed {
+        crate::backend::cli_download::ensure_managed_installed(paths.clone(), provider.id, wait).await
+    } else {
         let req = crate::backend::cli_install::NpmInstallRequest {
             provider_id: provider.id.to_string(),
             npm_package: provider.npm_package.to_string(),
@@ -129,30 +152,24 @@ pub(super) async fn resolve_cli_path(mstore: &Store, agent_id: &str, provider: &
             cli_command: provider.cli_command.to_string(),
             background: false,
         };
-        match crate::backend::cli_install::ensure_installed(
-            paths.clone(),
-            req,
-            std::time::Duration::from_secs(AGENT_OPEN_INSTALL_WAIT_SECS),
-        )
-        .await
-        {
-            Ok(bin) => resolved_cli_path = bin.to_string_lossy().to_string(),
-            Err(crate::backend::cli_install::EnsureError::StillInstalling) => {
-                return Err(format!(
-                    "CLI_INSTALLING: {} {} is still being installed. Try again in a minute; \
-                     the install carries on in the background.",
-                    provider.cli_command, provider.pinned_version
-                ));
-            }
-            Err(crate::backend::cli_install::EnsureError::Failed(why)) => {
-                return Err(format!(
-                    "CLI_NOT_AVAILABLE: {} {} could not be installed: {why}",
-                    provider.cli_command, provider.pinned_version
-                ));
-            }
+        crate::backend::cli_install::ensure_installed(paths.clone(), req, wait).await
+    };
+    match ensured {
+        Ok(bin) => Ok(bin.to_string_lossy().to_string()),
+        Err(crate::backend::cli_install::EnsureError::StillInstalling) => {
+            Err(format!(
+                "CLI_INSTALLING: {} {} is still being installed. Try again in a minute; \
+                 the install carries on in the background.",
+                provider.cli_command, provider.pinned_version
+            ))
+        }
+        Err(crate::backend::cli_install::EnsureError::Failed(why)) => {
+            Err(format!(
+                "CLI_NOT_AVAILABLE: {} {} could not be installed: {why}",
+                provider.cli_command, provider.pinned_version
+            ))
         }
     }
-    Ok(resolved_cli_path)
 }
 
 /// The CLI args for the pane: catalog args, the runtime the menu shows, then the definition's own flags.
@@ -190,20 +207,29 @@ pub(super) fn seed_runtime_args(
 }
 
 /// A pane on an ACP harness starts on the model and effort the agent last had picked (the menu's, or `Agents update`'s),
-/// as a pick made on the pane: the harness applies it when its session opens, if it lists it.
+/// as a pick made on the pane: the harness applies it when its session opens, if it lists it. A Muse Code pane (MSP) takes
+/// the model alone, which its `session/start` asks for.
 pub(super) fn seed_harness_choice(meta: &mut MetaMapType, mstore: &Store, agent: &AgentDefinition, controller_type: &str) {
     let key = crate::backend::harness_options::CHOICE_META_KEY;
-    if controller_type != "acp" || meta.contains_key(key) {
+    if !matches!(controller_type, "acp" | "msp") || meta.contains_key(key) {
         return;
     }
+    let keys: &[&str] = if controller_type == "msp" { &["model"] } else { &["model", "effort"] };
     let remembered = serde_json::from_str::<serde_json::Value>(&mstore.agent_last_runtime_get(&agent.id).unwrap_or_default()).ok();
-    let choice: serde_json::Map<String, serde_json::Value> = ["model", "effort"]
-        .into_iter()
+    let choice: serde_json::Map<String, serde_json::Value> = keys
+        .iter()
+        .copied()
         .filter_map(|k| Some((k.to_string(), remembered.as_ref()?.get(k)?.clone())))
         .collect();
     if !choice.is_empty() {
         meta.insert(key.to_string(), serde_json::Value::Object(choice));
     }
+}
+
+/// Whether this agent runs Omarchy's own copy of a harness whose sign-in Omarchy keeps (Claude Code, Codex, Grok), and so
+/// gets no config folder of AgentMux's: the login the person has is the one it uses.
+pub(super) fn signs_in_at_home(mstore: &Store, agent: &AgentDefinition, provider: &providers::ProviderConfig) -> bool {
+    crate::backend::omarchy::agent_signs_in_at_home(mstore, &agent.id, provider.id)
 }
 
 /// The provider's default auth directory, created with the isolation it needs before a CLI is pointed at it.
@@ -251,7 +277,8 @@ pub(super) fn launch_env(
     for key in provider.unset_env {
         env_vars.insert(key.to_string(), json!(""));
     }
-    if !provider.auth_config_dir_env_var.is_empty() { env_vars.insert(provider.auth_config_dir_env_var.to_string(), json!(auth_dir)); }
+    // An empty `auth_dir` is an agent that signs in at home (`signs_in_at_home`): it sets no config folder.
+    if !provider.auth_config_dir_env_var.is_empty() && !auth_dir.is_empty() { env_vars.insert(provider.auth_config_dir_env_var.to_string(), json!(auth_dir)); }
     for (k, v) in provider.auth_extra_env {
         env_vars.insert(k.to_string(), json!(v));
     }
@@ -268,7 +295,12 @@ pub(super) fn launch_env(
     // Merge env vars from the definition's persisted env content blob (KEY=VALUE lines).
     // Provider/auth entries inserted above take precedence; definition-level vars
     // are merged after so they can extend (but not override) the auth env.
-    if let Ok(Some(env_blob)) = mstore.agent_content_get(&agent.id, "env") {
+    // An environment that can't be read (sealed with a Vault key this AgentMux does not have) stops the launch: an agent
+    // started without it would run against the provider's defaults instead of the endpoint and keys it was given.
+    let env_blob = mstore.agent_content_get(&agent.id, "env").map_err(|e| {
+        format!("{}'s environment can't be read: {e}. The agent is not started without it; restore the Vault key and open it again", agent.name)
+    })?;
+    if let Some(env_blob) = env_blob {
         // Read the way the My Agents editor shows it (`backend::agent_env`): comments
         // and lines without a valid `NAME=` are skipped, and a repeated name takes its last value.
         for (k, v) in crate::backend::agent_env::effective(&env_blob.content) {
@@ -433,7 +465,7 @@ pub(super) fn pane_identity_meta(mstore: &Store, agent: &AgentDefinition, provid
     meta.insert("agentName".to_string(), json!(&agent.name));
     // Its seat, for the header tooltip; agent.setSeat refreshes it (SPEC_AGENT_SEATS_IN_THE_UI_2026_10_23.md §4).
     crate::backend::agent_seat::seed_meta(&mstore, &agent.id, &mut meta);
-    meta.insert("agentIcon".to_string(), json!(if agent.icon.is_empty() { "wand-magic-sparkles" } else { &agent.icon }));
+    meta.insert("agentIcon".to_string(), json!(if agent.icon.is_empty() { "robot" } else { &agent.icon }));
     meta.insert("agentMode".to_string(), json!(if agent.agent_type.is_empty() { "host" } else { &agent.agent_type }));
     if !agent.container_image.is_empty() {
         meta.insert("agent:container_image".to_string(), json!(&agent.container_image));
@@ -594,6 +626,17 @@ pub(super) fn open_controller_type(agent: &AgentDefinition, provider: &providers
     let runtime = crate::backend::runtime_adapter::RuntimeKind::of_agent_type(&agent.agent_type).adapter();
     if !runtime.can_host(provider.controller_type) { return Err(format!("{} runs on the host, not in a container", provider.id)); }
     let controller_type = provider.controller_type_str();
+    // An ACP harness that runs in a container is driven by the ACP controller, which starts it there.
+    if runtime.kind().is_container() && controller_type == "acp" && crate::backend::container::acp_start::runs_in_container(provider.id) {
+        return Ok("acp");
+    }
+    // A harness with no container build (Antigravity, Gemini, Copilot, Codex, ...) has nothing to run in the container: the
+    // per-turn exec below runs Claude Code's command, which the image has and the harness's is not, so the agent failed at once
+    // with "claude: command not found" (or, for Codex, took a first message into a signed-out card and a Working timer that never
+    // ended) and no way to sign in. Say where it runs instead, here, once, for every such harness.
+    if runtime.kind().is_container() && !crate::backend::container::acp_start::has_container_build(provider.id) {
+        return Err(format!("{} runs on this computer, not in a container. Set this agent's runtime to Native to run it.", provider.id));
+    }
     // Container agents use per-turn docker exec; the subprocess controller
     // is required regardless of what the provider defaults to (claude returns
     // "persistent", which causes AgentInput to skip the container exec path).

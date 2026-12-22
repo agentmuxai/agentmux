@@ -20,6 +20,12 @@
 //!   is never shown from it taken out on the host (`filter`).
 
 pub mod audit;
+pub mod away;
+pub mod away_check;
+pub mod away_computer;
+pub mod away_grant;
+pub mod away_proof;
+pub mod away_seal;
 pub mod cert;
 pub mod client;
 pub mod feed;
@@ -34,7 +40,7 @@ pub mod terminal;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU16, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use tokio_util::sync::CancellationToken;
@@ -167,6 +173,10 @@ pub struct ViewerService {
     pub nonces: parking_lot::Mutex<signing::NonceLog>,
     /// When each device last sent each agent a message: `(device, agent)` -> unix ms.
     sent_to: parking_lot::Mutex<HashMap<(String, String), i64>>,
+    /// The grants AgentMux Away has used lately (see [`away`]).
+    away_seen: parking_lot::Mutex<away::SeenGrants>,
+    /// When this viewer service started (unix ms): a grant issued before it is refused (see [`away`]).
+    away_since: AtomicI64,
 }
 
 impl ViewerService {
@@ -198,6 +208,8 @@ impl ViewerService {
             sends: parking_lot::Mutex::new(sends::SendLedger::default()),
             nonces: parking_lot::Mutex::new(signing::NonceLog::default()),
             sent_to: parking_lot::Mutex::new(HashMap::new()),
+            away_seen: parking_lot::Mutex::new(away::SeenGrants::default()),
+            away_since: AtomicI64::new(agentmux_common::time::now_ms()),
         })
     }
 
@@ -206,6 +218,7 @@ impl ViewerService {
     /// strip and chip.
     pub fn install_global(&self, broker: Arc<crate::backend::mps::Broker>) {
         let _ = ADVERTISED_PORT.set(Arc::clone(&self.advertised_port));
+        self.install_away();
         self.set_watching_hook(Arc::new(move || {
             broker.publish_event::<crate::backend::mps_events::ViewerWatchingChanged>(&(), vec![], 0);
         }));

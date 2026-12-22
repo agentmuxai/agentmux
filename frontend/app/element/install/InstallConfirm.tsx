@@ -8,6 +8,7 @@
  * caller supplies the action button as children.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { Show, type JSX } from "solid-js";
 
 import "./install-confirm.scss";
@@ -26,13 +27,12 @@ export const InstallConfirm = (props: InstallConfirmProps): JSX.Element => (
             <Show when={props.brandIcon}>
                 <i class={`install-confirm-brand-icon fa-brands fa-${props.brandIcon}`} aria-hidden="true" />
             </Show>
-            This will run:
+            {t("installConfirm.willRun")}
         </p>
         <code class="install-confirm-command">{props.commandPreview}</code>
         <Show when={props.needsElevation}>
             <p class="install-confirm-elevation">
-                <i class="fa-solid fa-shield-halved" aria-hidden="true" /> This will ask for your password or show a
-                system permission prompt.
+                <i class="fa-solid fa-shield-halved" aria-hidden="true" /> {t("installConfirm.elevation")}
             </p>
         </Show>
         {props.children}

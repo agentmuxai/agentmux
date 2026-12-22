@@ -49,6 +49,9 @@ vi.mock("./AgentBundlesTab", () => ({
         </div>
     ),
 }));
+vi.mock("./MyAgentsAdvancedView", () => ({
+    MyAgentsAdvancedView: (p: { row: { definition_id: string } }) => <div data-testid="advanced-view" data-agent-id={p.row.definition_id} />,
+}));
 vi.mock("./AgentEnvPanel", () => ({
     AgentEnvPanel: (p: { agentId: string; agentName: string; draft: { tag: string }; onClose?: () => void }) => (
         <div data-testid="env-editor" data-agent-id={p.agentId} data-agent-name={p.agentName} data-draft={p.draft.tag}>
@@ -84,6 +87,8 @@ interface Setup {
     noPane?: boolean;
     locations?: Map<string, { label: string }>;
     busy?: boolean;
+    switchState?: { busy: boolean; error: string | null };
+    signedOut?: boolean;
     sub?: { id: string; kind: SubView } | null;
     rename?: RenameState | null;
     fork?: ForkState;
@@ -116,6 +121,7 @@ function mount(opts: Setup = {}) {
         seatFormOf: vi.fn((id: string) => ({ tag: `seat-form:${id}` })),
         envDraftOf: vi.fn((id: string) => ({ tag: `env-draft:${id}` })),
         setOpenMenuId: vi.fn(),
+        openSubView: vi.fn(),
         getRenameState: vi.fn(() => rename()),
         setRenameState: vi.fn((_id: string, state: RenameState | null) => setRename(state)),
         getForkState: vi.fn(() => fork()),
@@ -128,6 +134,9 @@ function mount(opts: Setup = {}) {
         handleAttachNoPane: vi.fn(),
         handleOpenNewSession: vi.fn(() => Promise.resolve()),
         handleSwitchToExisting: vi.fn(() => Promise.resolve()),
+        switchState: vi.fn(() => opts.switchState ?? { busy: false, error: null }),
+        signedOut: vi.fn(() => opts.signedOut ?? false),
+        handleLogin: vi.fn(() => Promise.resolve()),
         handleOpenHere: vi.fn(() => Promise.resolve()),
         canOpenHere: vi.fn(() => false),
         handleForkStart: vi.fn(() => Promise.resolve()),
@@ -182,7 +191,8 @@ describe("MyAgentsRowPanel: the frame", () => {
             [{ rename: { label: "n", loading: false, error: null } }, "rename", "Rename"],
             [{ fork: { kind: "naming", label: "s", loading: false, error: null } }, "fork-name", "New session"],
             [{ sub: { id: ID, kind: "seat" } }, "seat", "Seat"],
-            [{ sub: { id: ID, kind: "bundles" } }, "bundles", "Bundles"],
+            [{ sub: { id: ID, kind: "advanced" } }, "advanced", "Advanced"],
+            [{ sub: { id: ID, kind: "bundles" } }, "bundles", "Instruction sets"],
             [{ sub: { id: ID, kind: "env" } }, "env", "Environment"],
             [{ sub: { id: ID, kind: "delete" } }, "delete", "Delete"],
         ];
@@ -304,6 +314,59 @@ describe("MyAgentsRowPanel: the actions", () => {
         expect(document.querySelector(".agent-row-panel-note")).toHaveTextContent(
             "Nickname is already open in another pane."
         );
+    });
+
+    it("says in the panel why Switch did not switch, and offers Open here", () => {
+        const { panels, row } = mount({
+            open: true,
+            switchState: { busy: false, error: "Couldn't switch to its pane: it is no longer open." },
+        });
+        expect(screen.getByTestId("agent-switch-error")).toHaveTextContent(
+            "Couldn't switch to its pane: it is no longer open."
+        );
+        expect(screen.getByRole("alert")).toHaveTextContent("it is no longer open");
+        const openHere = screen.getByTestId("agent-open-here");
+        expect(openHere).toHaveTextContent("Open here");
+        fireEvent.click(openHere);
+        expect(panels.handleOpenHere).toHaveBeenCalledWith(row);
+    });
+
+    it("locks Switch while the switch is in flight", () => {
+        const { panels } = mount({ open: true, switchState: { busy: true, error: null } });
+        const switchTo = screen.getByTestId("agent-fork-switch");
+        expect(switchTo).toBeDisabled();
+        fireEvent.click(switchTo);
+        expect(panels.handleSwitchToExisting).not.toHaveBeenCalled();
+    });
+
+    it("says a signed-out agent needs a sign-in and offers Login instead of Switch", () => {
+        const { panels, row } = mount({ open: true, signedOut: true });
+        expect(screen.getByTestId("agent-signed-out-note")).toHaveTextContent(
+            "Nickname is signed out and needs you to sign in again."
+        );
+        expect(screen.queryByTestId("agent-fork-switch")).toBeNull();
+        const login = screen.getByTestId("agent-login");
+        expect(login).toHaveTextContent("Login");
+        fireEvent.click(login);
+        expect(panels.handleLogin).toHaveBeenCalledWith(row);
+        expect(panels.handleSwitchToExisting).not.toHaveBeenCalled();
+    });
+
+    it("offers Login for a signed-out agent running with no pane, and shows Open here if Login fails", () => {
+        const { panels, row } = mount({
+            noPane: true,
+            signedOut: true,
+            switchState: { busy: false, error: "its window could not be brought to the front" },
+        });
+        expect(screen.getByTestId("agent-signed-out-note")).toHaveTextContent("signed out");
+        expect(screen.queryByTestId("agent-fork-attach")).toBeNull();
+        expect(screen.getByTestId("agent-switch-error")).toHaveTextContent("could not be brought to the front");
+        const login = screen.getByTestId("agent-login");
+        fireEvent.click(login);
+        expect(panels.handleLogin).toHaveBeenCalledWith(row);
+        const openHere = screen.getByTestId("agent-open-here");
+        fireEvent.click(openHere);
+        expect(panels.handleOpenHere).toHaveBeenCalledWith(row);
     });
 
     it("offers Open it and Fork for an agent running with no pane", () => {
@@ -533,15 +596,22 @@ describe("MyAgentsRowPanel: Seat, Bundles and Environment", () => {
         expect(panels.setOpenMenuId).toHaveBeenCalledWith(ID);
     });
 
-    it("opens the Bundles tab for the agent", () => {
-        const { panels } = mount({ sub: { id: ID, kind: "bundles" } });
+    it("opens the Advanced view for the agent", () => {
+        mount({ sub: { id: ID, kind: "advanced" } });
+        expect(screen.getByTestId("advanced-view")).toHaveAttribute("data-agent-id", ID);
+        expect(screen.queryByTestId("bundles-editor")).toBeNull();
+    });
+
+    it("opens the instruction sets tab for the agent, and goes back to Advanced from it", () => {
+        const { panels, row } = mount({ sub: { id: ID, kind: "bundles" } });
         const editor = screen.getByTestId("bundles-editor");
         expect(editor).toHaveAttribute("data-agent-id", ID);
         expect(editor.parentElement).toHaveClass("agent-row-panel-embed");
         expect(screen.queryByTestId("seat-editor")).toBeNull();
         fireEvent.click(screen.getByTestId("bundles-editor-close"));
-        expect(panels.closePanels).toHaveBeenCalledWith();
-        expect(panels.setOpenMenuId).toHaveBeenCalledWith(ID);
+        expect(panels.openSubView).toHaveBeenLastCalledWith(row, "advanced");
+        fireEvent.click(screen.getByTestId("frame-back"));
+        expect(panels.openSubView).toHaveBeenLastCalledWith(row, "advanced");
     });
 
     it("opens the Environment editor for the agent, with its draft kept by id", () => {
@@ -564,7 +634,7 @@ describe("MyAgentsRowPanel: the delete confirmation", () => {
         mount({ sub: { id: ID, kind: "delete" } });
         const confirm = screen.getByTestId("agent-delete-confirm");
         expect(confirm.querySelector(".agent-row-panel-note")?.textContent?.replace(/\s+/g, " ")).toBe(
-            "This permanently deletes the agent and its credentials, skills, and activity history. Its bundle and any manually-saved transcripts are not affected. This cannot be undone."
+            "This permanently deletes the agent and its credentials, skills, and activity history. Its instruction set and any manually-saved transcripts are not affected. This cannot be undone."
         );
         const yes = within(confirm).getByTestId("agent-delete-confirm-yes");
         expect(yes).toHaveTextContent("Delete Nickname");

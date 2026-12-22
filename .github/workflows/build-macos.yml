@@ -140,6 +140,30 @@ jobs:
         with:
           ref: ${{ steps.in.outputs.ref }}
           persist-credentials: false
+        id: checkout_the_ref
+        continue-on-error: true
+      - name: Wait before retrying Checkout the ref
+        if: steps.checkout_the_ref.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout the ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.in.outputs.ref }}
+          persist-credentials: false
+        id: retry_checkout_the_ref
+        if: steps.checkout_the_ref.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout the ref attempt
+        if: steps.retry_checkout_the_ref.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout the ref attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.in.outputs.ref }}
+          persist-credentials: false
+        if: steps.retry_checkout_the_ref.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
@@ -269,18 +293,55 @@ jobs:
           [ -n "$value" ]
           echo "::add-mask::$value"
           echo "value=$value" >> "$GITHUB_OUTPUT"
+      # Gmail for early users runs on a Google client of its own, so Drive and Calendar never show an
+      # unverified-app screen. Its secret rides in the same grant. It is optional: a grant without it builds
+      # with no Gmail early access (the connect says so), and never fails a release.
+      - name: Read the Gmail early-access client secret from the grant
+        id: gmail_early
+        shell: bash
+        env:
+          GRANT_FILE: ${{ steps.google_grant.outputs.grant-file }}
+        run: |
+          set -euo pipefail
+          value="$(jq -r '.build_secrets.AGENTMUX_GMAIL_EARLY_CLIENT_SECRET // empty' "$GRANT_FILE")"
+          if [ -n "$value" ]; then echo "::add-mask::$value"; fi
+          echo "value=$value" >> "$GITHUB_OUTPUT"
 
       - name: Checkout agentmux source (the commit the gate checked)
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
+        id: checkout_agentmux_source_the_commit_the_gate_che
+        continue-on-error: true
+      - name: Wait before retrying Checkout agentmux source (the commit the gate checked)
+        if: steps.checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout agentmux source (the commit the gate checked)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+        id: retry_checkout_agentmux_source_the_commit_the_gate_che
+        if: steps.checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout agentmux source (the commit the gate checked) attempt
+        if: steps.retry_checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout agentmux source (the commit the gate checked) attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+        if: steps.retry_checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
           node-version: 24
 
-      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
       # A release (a tag run) keeps no build cache and takes none: it builds from what it downloads.
@@ -301,6 +362,44 @@ jobs:
             scripts/ci-require-tools.sh
             scripts/go-task.pins
           sparse-checkout-cone-mode: false
+        id: fetch_the_ci_helpers_from_the_workflow_revision
+        continue-on-error: true
+      - name: Wait before retrying Fetch the CI helpers from the workflow revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Fetch the CI helpers from the workflow revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        id: retry_fetch_the_ci_helpers_from_the_workflow_revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Fetch the CI helpers from the workflow revision attempt
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Fetch the CI helpers from the workflow revision attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
 
       # The release pinned in scripts/go-task.pins, hash-checked, with retries; not Homebrew's formula.
       - name: Install go-task
@@ -320,6 +419,7 @@ jobs:
       - name: Build the server (RELEASE_CHANNEL=stable)
         env:
           AGENTMUX_GOOGLE_CLIENT_SECRET: ${{ steps.google.outputs.value }}
+          AGENTMUX_GMAIL_EARLY_CLIENT_SECRET: ${{ steps.gmail_early.outputs.value }}
         run: |
           mkdir -p "$OUT"
           # The server's release build ends in a link of many minutes that prints nothing. A line every
@@ -340,7 +440,23 @@ jobs:
 
       - name: Upload the srv piece for the build job
         uses: actions/upload-artifact@v4
+        id: upload_macos_piece_srv
+        continue-on-error: true
         with:
+          name: macos-piece-srv
+          path: ${{ env.OUT }}/macos-srv.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+      - name: Wait before retrying uploading the srv piece for the build job
+        if: steps.upload_macos_piece_srv.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading the srv piece for the build job
+        uses: actions/upload-artifact@v4
+        if: steps.upload_macos_piece_srv.outcome == 'failure'
+        with:
+          overwrite: true
           name: macos-piece-srv
           path: ${{ env.OUT }}/macos-srv.tar
           if-no-files-found: error
@@ -370,12 +486,36 @@ jobs:
         with:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
+        id: checkout_agentmux_source_the_commit_the_gate_che
+        continue-on-error: true
+      - name: Wait before retrying Checkout agentmux source (the commit the gate checked)
+        if: steps.checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout agentmux source (the commit the gate checked)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+        id: retry_checkout_agentmux_source_the_commit_the_gate_che
+        if: steps.checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout agentmux source (the commit the gate checked) attempt
+        if: steps.retry_checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout agentmux source (the commit the gate checked) attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+        if: steps.retry_checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
           node-version: 24
 
-      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
       # No build cache here: this job is short, and the cache of a job that runs the commit's own scripts (npm, cargo) is
@@ -395,6 +535,44 @@ jobs:
             scripts/ci-require-tools.sh
             scripts/go-task.pins
           sparse-checkout-cone-mode: false
+        id: fetch_the_ci_helpers_from_the_workflow_revision
+        continue-on-error: true
+      - name: Wait before retrying Fetch the CI helpers from the workflow revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Fetch the CI helpers from the workflow revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        id: retry_fetch_the_ci_helpers_from_the_workflow_revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Fetch the CI helpers from the workflow revision attempt
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Fetch the CI helpers from the workflow revision attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
 
       - name: Install frontend dependencies
         run: npm install
@@ -424,7 +602,23 @@ jobs:
 
       - name: Upload the host piece for the build job
         uses: actions/upload-artifact@v4
+        id: upload_macos_piece_host
+        continue-on-error: true
         with:
+          name: macos-piece-host
+          path: ${{ env.OUT }}/macos-host.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+      - name: Wait before retrying uploading the host piece for the build job
+        if: steps.upload_macos_piece_host.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading the host piece for the build job
+        uses: actions/upload-artifact@v4
+        if: steps.upload_macos_piece_host.outcome == 'failure'
+        with:
+          overwrite: true
           name: macos-piece-host
           path: ${{ env.OUT }}/macos-host.tar
           if-no-files-found: error
@@ -454,12 +648,36 @@ jobs:
         with:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
+        id: checkout_agentmux_source_the_commit_the_gate_che
+        continue-on-error: true
+      - name: Wait before retrying Checkout agentmux source (the commit the gate checked)
+        if: steps.checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout agentmux source (the commit the gate checked)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+        id: retry_checkout_agentmux_source_the_commit_the_gate_che
+        if: steps.checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout agentmux source (the commit the gate checked) attempt
+        if: steps.retry_checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout agentmux source (the commit the gate checked) attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+        if: steps.retry_checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
           node-version: 24
 
-      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
       # No build cache here: this job is short, and the cache of a job that runs the commit's own scripts (npm, cargo) is
@@ -479,6 +697,44 @@ jobs:
             scripts/ci-require-tools.sh
             scripts/go-task.pins
           sparse-checkout-cone-mode: false
+        id: fetch_the_ci_helpers_from_the_workflow_revision
+        continue-on-error: true
+      - name: Wait before retrying Fetch the CI helpers from the workflow revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Fetch the CI helpers from the workflow revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        id: retry_fetch_the_ci_helpers_from_the_workflow_revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Fetch the CI helpers from the workflow revision attempt
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Fetch the CI helpers from the workflow revision attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
 
       # Every package carries agentmux-remote for all four SSH host platforms
       # (scripts/build-remote-helpers.sh; spec
@@ -504,7 +760,23 @@ jobs:
 
       - name: Upload the helpers piece for the build job
         uses: actions/upload-artifact@v4
+        id: upload_macos_piece_helpers
+        continue-on-error: true
         with:
+          name: macos-piece-helpers
+          path: ${{ env.OUT }}/macos-helpers.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+      - name: Wait before retrying uploading the helpers piece for the build job
+        if: steps.upload_macos_piece_helpers.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading the helpers piece for the build job
+        uses: actions/upload-artifact@v4
+        if: steps.upload_macos_piece_helpers.outcome == 'failure'
+        with:
+          overwrite: true
           name: macos-piece-helpers
           path: ${{ env.OUT }}/macos-helpers.tar
           if-no-files-found: error
@@ -583,17 +855,56 @@ jobs:
           echo "::add-mask::$value"
           echo "value=$value" >> "$GITHUB_OUTPUT"
 
+      # Gmail for early users runs on a Google client of its own, so Drive and Calendar never show an
+      # unverified-app screen. Its secret rides in the same grant. It is optional: a grant without it builds
+      # with no Gmail early access (the connect says so), and never fails a release.
+      - name: Read the Gmail early-access client secret from the grant
+        if: needs.gate.outputs.pieces != 'true'
+        id: gmail_early
+        shell: bash
+        env:
+          GRANT_FILE: ${{ steps.google_grant.outputs.grant-file }}
+        run: |
+          set -euo pipefail
+          value="$(jq -r '.build_secrets.AGENTMUX_GMAIL_EARLY_CLIENT_SECRET // empty' "$GRANT_FILE")"
+          if [ -n "$value" ]; then echo "::add-mask::$value"; fi
+          echo "value=$value" >> "$GITHUB_OUTPUT"
+
       - name: Checkout agentmux source (the commit the gate checked)
         uses: actions/checkout@v4
         with:
           ref: ${{ needs.gate.outputs.sha }}
           persist-credentials: false
+        id: checkout_agentmux_source_the_commit_the_gate_che
+        continue-on-error: true
+      - name: Wait before retrying Checkout agentmux source (the commit the gate checked)
+        if: steps.checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout agentmux source (the commit the gate checked)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+        id: retry_checkout_agentmux_source_the_commit_the_gate_che
+        if: steps.checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout agentmux source (the commit the gate checked) attempt
+        if: steps.retry_checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout agentmux source (the commit the gate checked) attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+        if: steps.retry_checkout_agentmux_source_the_commit_the_gate_che.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
           node-version: 24
 
-      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
       # No build cache here: this job compiles nothing (the pieces were built by their own jobs).
@@ -612,6 +923,44 @@ jobs:
             scripts/ci-require-tools.sh
             scripts/go-task.pins
           sparse-checkout-cone-mode: false
+        id: fetch_the_ci_helpers_from_the_workflow_revision
+        continue-on-error: true
+      - name: Wait before retrying Fetch the CI helpers from the workflow revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Fetch the CI helpers from the workflow revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        id: retry_fetch_the_ci_helpers_from_the_workflow_revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Fetch the CI helpers from the workflow revision attempt
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Fetch the CI helpers from the workflow revision attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
 
       - name: Install frontend dependencies
         run: npm install
@@ -732,6 +1081,7 @@ jobs:
         env:
           # Only a ref from before the pieces compiles the server here; for any other the step has no secret.
           AGENTMUX_GOOGLE_CLIENT_SECRET: ${{ steps.google.outputs.value }}
+          AGENTMUX_GMAIL_EARLY_CLIENT_SECRET: ${{ steps.gmail_early.outputs.value }}
           PREBUILT_SRV: ${{ runner.temp }}/pieces/macos-srv.tar
           PREBUILT_HOST: ${{ runner.temp }}/pieces/macos-host.tar
           PREBUILT_HELPERS: ${{ runner.temp }}/pieces/macos-helpers.tar
@@ -758,7 +1108,23 @@ jobs:
 
       - name: Upload the unsigned app for the signing job
         uses: actions/upload-artifact@v4
+        id: upload_macos_app_unsigned
+        continue-on-error: true
         with:
+          name: macos-app-unsigned
+          path: ${{ env.OUT }}/AgentMux-unsigned-app.zip
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - name: Wait before retrying uploading the unsigned app for the signing job
+        if: steps.upload_macos_app_unsigned.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading the unsigned app for the signing job
+        uses: actions/upload-artifact@v4
+        if: steps.upload_macos_app_unsigned.outcome == 'failure'
+        with:
+          overwrite: true
           name: macos-app-unsigned
           path: ${{ env.OUT }}/AgentMux-unsigned-app.zip
           if-no-files-found: error
@@ -770,7 +1136,22 @@ jobs:
       # archive like the other files. It holds no executable and is not signed.
       - name: Upload the frontend's source maps for the release
         uses: actions/upload-artifact@v4
+        id: upload_macos_frontend_maps
+        continue-on-error: true
         with:
+          name: macos-frontend-maps
+          path: ${{ env.OUT }}/AgentMux_*_macos-frontend-maps.tar.xz
+          if-no-files-found: error
+          retention-days: 7
+      - name: Wait before retrying uploading the frontend's source maps for the release
+        if: steps.upload_macos_frontend_maps.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading the frontend's source maps for the release
+        uses: actions/upload-artifact@v4
+        if: steps.upload_macos_frontend_maps.outcome == 'failure'
+        with:
+          overwrite: true
           name: macos-frontend-maps
           path: ${{ env.OUT }}/AgentMux_*_macos-frontend-maps.tar.xz
           if-no-files-found: error
@@ -839,6 +1220,52 @@ jobs:
       # The signing scripts and the entitlements, as data and scripts of main's reviewed workflow revision: this job
       # runs nothing that came from the commit that was built.
       - name: Fetch the signing scripts from the workflow revision
+        id: fetch_signing_scripts
+        continue-on-error: true
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.identity.outputs.sha }}
+          path: signing-scripts
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/unpack-macos-app.sh
+            scripts/sign-macos-app.sh
+            scripts/notarize-macos.sh
+            scripts/make-macos-dmg.sh
+            scripts/verify-srv-identity-darwin.sh
+            scripts/verify-app-identity-darwin.sh
+            build/entitlements.mac.plist
+          sparse-checkout-cone-mode: false
+
+      - name: Wait before retrying the signing scripts checkout
+        if: steps.fetch_signing_scripts.outcome == 'failure'
+        run: sleep 60
+
+      - name: Retry the signing scripts checkout
+        id: retry_fetch_signing_scripts
+        if: steps.fetch_signing_scripts.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.identity.outputs.sha }}
+          path: signing-scripts
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/unpack-macos-app.sh
+            scripts/sign-macos-app.sh
+            scripts/notarize-macos.sh
+            scripts/make-macos-dmg.sh
+            scripts/verify-srv-identity-darwin.sh
+            scripts/verify-app-identity-darwin.sh
+            build/entitlements.mac.plist
+          sparse-checkout-cone-mode: false
+
+      - name: Wait before the final signing scripts checkout attempt
+        if: steps.retry_fetch_signing_scripts.outcome == 'failure'
+        run: sleep 60
+
+      - name: Final signing scripts checkout attempt
+        if: steps.retry_fetch_signing_scripts.outcome == 'failure'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ steps.identity.outputs.sha }}
@@ -1027,7 +1454,23 @@ jobs:
 
       - name: Upload the signed DMG for the publish job
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_macos_dmg_signed
+        continue-on-error: true
         with:
+          name: macos-dmg-signed
+          path: ${{ env.WORK }}/dmg/*.dmg.pending
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - name: Wait before retrying uploading the signed DMG for the publish job
+        if: steps.upload_macos_dmg_signed.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading the signed DMG for the publish job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.upload_macos_dmg_signed.outcome == 'failure'
+        with:
+          overwrite: true
           name: macos-dmg-signed
           path: ${{ env.WORK }}/dmg/*.dmg.pending
           if-no-files-found: error
@@ -1105,7 +1548,21 @@ jobs:
       # ── Upload to GitHub Actions artifacts (always) ────────────────────────
       - name: Upload DMG as workflow artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_macos_dmg
+        continue-on-error: true
         with:
+          name: macos-dmg
+          path: ${{ steps.dmg.outputs.path }}
+          if-no-files-found: error
+      - name: Wait before retrying uploading DMG as workflow artifact
+        if: steps.upload_macos_dmg.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading DMG as workflow artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.upload_macos_dmg.outcome == 'failure'
+        with:
+          overwrite: true
           name: macos-dmg
           path: ${{ steps.dmg.outputs.path }}
           if-no-files-found: error

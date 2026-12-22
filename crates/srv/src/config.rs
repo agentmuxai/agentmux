@@ -29,6 +29,12 @@ pub struct CliArgs {
     #[arg(long = "server-kind", value_name = "KIND")]
     pub server_kind: Option<String>,
 
+    /// A test build: copy the test account's Vault entries (only those) from `stable` on this computer at start
+    /// (docs/specs/SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17.md section 4.3). A launcher passes it as
+    /// `AGENTMUX_IMPORT_TEST_ACCOUNT=1`, which every server it starts inherits. Read by `bootstrap::import_test_account`.
+    #[arg(long = "import-test-account")]
+    pub import_test_account: bool,
+
     /// Headless: read the auth key from this file instead of generating one.
     #[arg(long = "auth-key-file")]
     pub auth_key_file: Option<PathBuf>,
@@ -196,8 +202,9 @@ pub enum SrvCommand {
         #[arg(long, hide = true)]
         offline: bool,
     },
-    /// Print how many browsers are open on a headless srv that serves its own UI: one number. Proves the
-    /// key to the server the way `open` does. Run by the same user; `agentmux status` shows it.
+    /// Print the browsers signed in to a headless srv that serves its own UI: one number, then one line per live session (its
+    /// label, when it was signed in, when it was last used and when it ends), then the recent confirms. Proves the key to the
+    /// server the way `open` does. Run by the same user; `agentmux sessions` and `agentmux status` show it.
     Sessions {
         /// The server's web port (`--web-port`). By default read from the file the server writes
         /// beside its key file.
@@ -206,11 +213,74 @@ pub enum SrvCommand {
         /// The server's key file (default: `srv-auth-key` in its data folder).
         #[arg(long, value_name = "FILE")]
         key_file: Option<PathBuf>,
+        /// End the one live session this label names (from a `sessions` listing), instead of listing them.
+        #[arg(long, value_name = "LABEL")]
+        end: Option<String>,
     },
     /// Try the operating system's keychain the way the server would use it: store, read back and delete one test entry, waiting
     /// a few seconds at most and showing no prompt. Prints one word (`works`, `absent`, `no-answer` or `failed`), then
     /// optionally `: why`. Run by `agentmux setup` on Linux to choose between the keychain and owner-only files.
     ProbeKeychain,
+    /// Back up the Vault key to a `.vaultkey` file, or restore it from one. Run by `agentmux vault-key`; it
+    /// runs as this program so the OS keychain item (macOS) is the one it is trusted for. No server is started.
+    VaultKey {
+        #[arg(value_parser = ["backup", "restore"])]
+        action: String,
+        /// The backup file to write (backup) or read (restore).
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+        /// Which secret store the server uses.
+        #[arg(long, value_enum)]
+        secret_store: SecretStoreKind,
+        /// The shared folder (identity store and file-store secrets).
+        #[arg(long, value_name = "DIR")]
+        shared_dir: PathBuf,
+        /// The channel's versioned data folder (db/objects.db).
+        #[arg(long, value_name = "DIR")]
+        data_dir: PathBuf,
+        /// The channel's instance folder (wan-identity/wan.db).
+        #[arg(long, value_name = "DIR")]
+        instance_dir: PathBuf,
+        /// The AgentMux home folder (every channel and version's stores are under it).
+        #[arg(long, value_name = "DIR")]
+        home_dir: PathBuf,
+        /// A file holding the passphrase (its first line), instead of typing it at the terminal.
+        #[arg(long, value_name = "FILE")]
+        passphrase_file: Option<PathBuf>,
+    },
+    /// Copy accounts, agents, memory and Vault entries from another channel on this computer into this one, once. Run by
+    /// `agentmux channel import`; it runs as this program so the OS keychain items are the ones it is trusted for.
+    ChannelImport {
+        /// The channel to copy from (`stable`, or another channel's name).
+        #[arg(long)]
+        from: String,
+        #[arg(long)]
+        accounts: bool,
+        /// Also copy a provider's own sign-in (it can sign the original out); by default those are signed in again here.
+        #[arg(long)]
+        copy_oauth: bool,
+        #[arg(long)]
+        agents: bool,
+        #[arg(long)]
+        memory: bool,
+        /// Vault entries to copy: `all`, `tag:<tag>`, `kind:<kind>` or `id:<entry id>`.
+        #[arg(long, value_name = "FILTER")]
+        vault: Option<String>,
+        /// Answer yes to every question (the person's own to type).
+        #[arg(long)]
+        yes: bool,
+        #[arg(long, value_enum)]
+        secret_store: SecretStoreKind,
+        /// This channel's user-state folder.
+        #[arg(long, value_name = "DIR")]
+        state_dir: PathBuf,
+        /// This channel's versioned data folder (db/objects.db).
+        #[arg(long, value_name = "DIR")]
+        data_dir: PathBuf,
+        /// The AgentMux home folder.
+        #[arg(long, value_name = "DIR")]
+        home_dir: PathBuf,
+    },
     /// Ask a headless srv that serves its own UI to shut down, as a termination signal does (`agentmux stop` on
     /// Windows, which has no such signal). Proves the key to the server the way `open` does. Run by the same user.
     Shutdown {

@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const PANELS = [
+    "AgentsPanel",
     "BackendStatus",
     "CpuCoresPopover",
     "DiskVolumesPopover",
@@ -22,9 +23,12 @@ const PANELS = [
     "HostPopover",
     "InstancePanel",
     "LowDiskNotice",
+    "NotificationsPanel",
     "RestartToUpdatePopover",
+    "SharedFolderStatus",
     "SummaryPopover",
     "TokenBreakdownPopover",
+    "UpgradeNoticePanel",
     "ViewingStatus",
     "WorkspaceStopStatus",
 ];

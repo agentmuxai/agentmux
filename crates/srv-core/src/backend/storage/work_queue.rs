@@ -34,11 +34,16 @@ use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use super::store::Store;
+use super::work_queue_holder::{holder_or_expired_update, holder_update};
 use super::StoreError;
 
 /// The note on a task whose last lease expired after a pull request of it merged: held, not failed.
 pub const LEASE_EXPIRED_MERGED: &str =
     "lease expired after every claim was used, but a pull request of this task merged: check what is left, then complete it or take it back";
+
+/// The same, for a task with a linked pull request or its holder's progress and no merge recorded.
+pub const LEASE_EXPIRED_STARTED: &str =
+    "lease expired after every claim was used, but this task has a pull request or progress on it: check what is left, then complete it or take it back";
 
 /// Lifecycle state of a queue item. Stored as TEXT.
 pub mod work_state {
@@ -182,36 +187,6 @@ pub enum HolderMatch {
     Name,
 }
 
-/// The holder predicates, tried in order. When the row's `claimed_by_uid`
-/// and the caller's UID (`?6`) are both known, only the UID decides — a name
-/// two agents share no longer lets either drive the other's item. Otherwise
-/// the name (`?2`) decides, as it always has: a tokenless holder keeps
-/// working. Each is its own conditional UPDATE, so each is a complete
-/// authorization on its own; the second runs only when the first matched
-/// nothing.
-pub(super) const HOLDER_BY_UID: &str = "(claimed_by_uid <> '' AND claimed_by_uid = ?6)";
-pub(super) const HOLDER_BY_NAME: &str = "((claimed_by_uid = '' OR ?6 = '') AND claimed_by = ?2)";
-
-/// Run a holder-only UPDATE (`sql` renders it around a holder predicate)
-/// with the UID predicate, then the name one. Every holder statement binds
-/// `?1` id, `?2` the request's name, `?3` the fence and `?6` the caller's UID
-/// (`''` when Unattributed).
-pub(super) fn holder_update(
-    conn: &rusqlite::Connection,
-    sql: impl Fn(&str) -> String,
-    params: &[&dyn rusqlite::ToSql],
-) -> Result<Option<HolderMatch>, StoreError> {
-    for (holder, how) in [
-        (HOLDER_BY_UID, HolderMatch::Uid),
-        (HOLDER_BY_NAME, HolderMatch::Name),
-    ] {
-        if conn.execute(&sql(holder), params)? > 0 {
-            return Ok(Some(how));
-        }
-    }
-    Ok(None)
-}
-
 pub(super) const COLS: &str = "id, title, payload, kind, target_agent, target_group, priority, state, \
                     claimed_by, claim_expires, attempts, max_attempts, created_by, \
                     created_at, updated_at, not_before, result, \
@@ -331,6 +306,8 @@ impl Store {
                     claimed_by_uid = ?5,
                     claim_expires = ?2,
                     attempts = attempts + 1,
+                    expired_holder = '',
+                    expired_holder_uid = '',
                     updated_at = ?3
               WHERE id = (
                     SELECT q.id FROM db_work_queue q
@@ -363,6 +340,8 @@ impl Store {
                             OR NOT EXISTS (SELECT 1 FROM db_work_events e
                                             WHERE e.work_id = q.id AND e.actor = ?1 AND e.kind = '{handed_back}'))
                        {quota}
+                       -- A stage hold skips every task sitting in that stage (Factory operate).
+                       AND {hold}
                        -- Several boards: not an archived board, nor one whose
                        -- agent list leaves this claimer out; and only the
                        -- board the claim names, when it names one.
@@ -390,6 +369,7 @@ impl Store {
             quota = quota,
             visible = super::work_boards::card_visible_to_agent("?1", "?5"),
             board = board_mark,
+            hold = super::work_factory_stages::hold_exclusion_sql("q"),
             waits = super::work_deps::WAITS_ON_UNFINISHED,
             cols = COLS,
         )
@@ -478,16 +458,22 @@ impl Store {
         now_ms: i64,
     ) -> Result<Option<HolderMatch>, StoreError> {
         let conn = self.conn().lock().unwrap();
-        holder_update(
+        holder_or_expired_update(
             &conn,
-            |holder| {
+            |holder, expired| {
                 format!(
                     "UPDATE db_work_queue
-                        SET state = '{done}', result = ?4, claim_expires = NULL, updated_at = ?5
-                      WHERE id = ?1 AND {holder} AND attempts = ?3
-                        AND state = '{c}'",
+                        SET state = '{done}', result = ?4, claim_expires = NULL,
+                            expired_holder = '', expired_holder_uid = '', updated_at = ?5
+                      WHERE id = ?1 AND attempts = ?3
+                        AND (({holder} AND state = '{c}')
+                             OR ({expired} AND state IN ('{open}', '{held}', '{failed}', '{review}')))",
                     done = work_state::DONE,
-                    c = work_state::CLAIMED
+                    c = work_state::CLAIMED,
+                    open = work_state::OPEN,
+                    held = work_state::HELD,
+                    failed = work_state::FAILED,
+                    review = work_state::REVIEW,
                 )
             },
             params![id, agent_id, attempt, result, now_ms, caller_uid],
@@ -523,6 +509,7 @@ impl Store {
                         SET state = CASE WHEN attempts >= max_attempts
                                          THEN '{failed}' ELSE '{open}' END,
                             claimed_by = '', claimed_by_uid = '', claim_expires = NULL,
+                            expired_holder = '', expired_holder_uid = '',
                             result = ?4, updated_at = ?5
                       WHERE id = ?1 AND {holder} AND attempts = ?3
                         AND state = '{c}'",
@@ -562,6 +549,7 @@ impl Store {
                     "UPDATE db_work_queue
                         SET state = '{open}', attempts = MAX(attempts - 1, 0),
                             claimed_by = '', claimed_by_uid = '', claim_expires = NULL,
+                            expired_holder = '', expired_holder_uid = '',
                             result = ?4, updated_at = ?5
                       WHERE id = ?1 AND {holder} AND attempts = ?3
                         AND state = '{c}'",
@@ -583,42 +571,50 @@ impl Store {
         Ok(matched)
     }
 
-    /// Reclaim every item whose lease expired: back to `open`, or once
-    /// `attempts >= max_attempts` to `held` when one of its pull requests has
-    /// merged (the work shipped; a person decides what is left, and the card says
-    /// why), else to `failed`.
+    /// Reclaim every item whose lease expired: to Review with its holder while a pull request of it is open, else back to
+    /// `open`, or once `attempts >= max_attempts` to `held` when it has a pull request or its holder's progress (a person
+    /// decides what is left, and the card says why), else to `failed`.
     ///
     /// Returns `(reopened, failed)`. Safe to call on any interval; it is
     /// idempotent because an already-reaped row is no longer `claimed`.
     pub fn work_queue_reap(&self, now_ms: i64) -> Result<(usize, usize), StoreError> {
         let conn = self.conn().lock().unwrap();
+        super::work_queue_review::expired_with_open_pr_to_review(&conn, now_ms)?;
         // Park the poison items FIRST — otherwise the reopen below would put a
         // row that has already exhausted its attempts back into the pool for
         // one more doomed round-trip.
-        // A task that ran out of claims because its holder was not running, but whose work merged, is not a failure:
+        // A task that ran out of claims because its holder was not running, but that has work on it, is not a failure:
         // held, with the reason on the card. One attempt is added, never taken back (the attempt number fences a claim's own calls), so lifting the hold lets someone claim it again.
-        conn.execute(
-            &format!(
-                "UPDATE db_work_queue
-                    SET state = '{held}', claimed_by = '', claimed_by_uid = '', claim_expires = NULL,
-                        result = CASE WHEN result = '' THEN '{why}' ELSE result END,
-                        max_attempts = MAX(max_attempts, attempts + 1),
-                        updated_at = ?1
-                  WHERE state = '{c}' AND claim_expires IS NOT NULL
-                    AND claim_expires <= ?1 AND attempts >= max_attempts
-                    AND (EXISTS (SELECT 1 FROM db_work_card_prs p
-                                  WHERE p.work_id = db_work_queue.id AND p.merged_at IS NOT NULL AND p.unlinked = 0)
-                         OR EXISTS (SELECT 1 FROM db_work_prs p WHERE p.work_id = db_work_queue.id AND p.merged_at IS NOT NULL))",
-                held = work_state::HELD,
-                why = LEASE_EXPIRED_MERGED,
-                c = work_state::CLAIMED
-            ),
-            params![now_ms],
-        )?;
+        let merged = "EXISTS (SELECT 1 FROM db_work_card_prs p
+                               WHERE p.work_id = db_work_queue.id AND p.merged_at IS NOT NULL AND p.unlinked = 0)
+                      OR EXISTS (SELECT 1 FROM db_work_prs p WHERE p.work_id = db_work_queue.id AND p.merged_at IS NOT NULL)";
+        // A merge may never be recorded (a pull request linked after it merged), so the link alone counts too.
+        let started = "EXISTS (SELECT 1 FROM db_work_card_prs p WHERE p.work_id = db_work_queue.id AND p.unlinked = 0)
+                       OR EXISTS (SELECT 1 FROM db_work_cards c
+                                   WHERE c.work_id = db_work_queue.id AND (c.note <> '' OR c.checklist NOT IN ('', '[]')))";
+        for (has_work, why) in [(merged, LEASE_EXPIRED_MERGED), (started, LEASE_EXPIRED_STARTED)] {
+            conn.execute(
+                &format!(
+                    "UPDATE db_work_queue
+                        SET state = '{held}', claimed_by = '', claimed_by_uid = '', claim_expires = NULL,
+                            expired_holder = claimed_by, expired_holder_uid = claimed_by_uid,
+                            result = CASE WHEN result = '' THEN '{why}' ELSE result END,
+                            max_attempts = MAX(max_attempts, attempts + 1),
+                            updated_at = ?1
+                      WHERE state = '{c}' AND claim_expires IS NOT NULL
+                        AND claim_expires <= ?1 AND attempts >= max_attempts
+                        AND ({has_work})",
+                    held = work_state::HELD,
+                    c = work_state::CLAIMED
+                ),
+                params![now_ms],
+            )?;
+        }
         let failed = conn.execute(
             &format!(
                 "UPDATE db_work_queue
                     SET state = '{failed}', claimed_by = '', claimed_by_uid = '', claim_expires = NULL,
+                        expired_holder = claimed_by, expired_holder_uid = claimed_by_uid,
                         result = CASE WHEN result = '' THEN 'lease expired; max_attempts exhausted' ELSE result END,
                         updated_at = ?1
                   WHERE state = '{c}' AND claim_expires IS NOT NULL
@@ -631,7 +627,8 @@ impl Store {
         let reopened = conn.execute(
             &format!(
                 "UPDATE db_work_queue
-                    SET state = '{open}', claimed_by = '', claimed_by_uid = '', claim_expires = NULL, updated_at = ?1
+                    SET state = '{open}', claimed_by = '', claimed_by_uid = '', claim_expires = NULL,
+                        expired_holder = claimed_by, expired_holder_uid = claimed_by_uid, updated_at = ?1
                   WHERE state = '{c}' AND claim_expires IS NOT NULL
                     AND claim_expires <= ?1",
                 open = work_state::OPEN,
@@ -649,6 +646,7 @@ impl Store {
             &format!(
                 "UPDATE db_work_queue
                     SET state = '{cancelled}', claimed_by = '', claimed_by_uid = '', claim_expires = NULL,
+                        expired_holder = '', expired_holder_uid = '',
                         result = ?2, updated_at = ?3
                   WHERE id = ?1 AND state IN ('{open}','{c}','{held}','{blocked}','{review}')",
                 cancelled = work_state::CANCELLED,
@@ -696,20 +694,39 @@ impl Store {
         Ok(out)
     }
 
-    /// The newest task of `kind` that is still open (not done, failed or
-    /// cancelled) whose text starts with `prefix`. Looks at every such task, not a
-    /// window of the latest ones.
-    pub fn work_queue_find_open_with_prefix(&self, kind: &str, prefix: &str) -> Result<Option<WorkItem>, StoreError> {
+    /// How many tasks are assigned to or held by this agent and not finished: open (also one that is not claimable yet, for a later
+    /// time or after another task), claimed, held, blocked on a question, or waiting in review. By name or by UID, as
+    /// [`work_queue_claimed_by`](Self::work_queue_claimed_by) matches a holder. What retiring an agent asks.
+    pub fn work_queue_unfinished_for(&self, agent_id: &str, uid: &str) -> Result<usize, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let n: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM db_work_queue
+              WHERE state IN ('open', 'claimed', 'held', 'blocked', 'review')
+                AND ((?2 != '' AND (target_agent_uid = ?2 OR claimed_by_uid = ?2))
+                  OR (?1 != '' AND ((target_agent_uid = '' AND target_agent = ?1) OR claimed_by = ?1)))",
+            params![agent_id, uid],
+            |r| r.get(0),
+        )?;
+        Ok(n.max(0) as usize)
+    }
+
+    /// The newest task of any kind that `owner_uid` filed and that is still open (not done, failed or
+    /// cancelled) whose text starts with `prefix`. Looks at every such task, not a window of the latest
+    /// ones; an empty owner matches nothing.
+    pub fn work_queue_find_open_with_prefix_for_owner(&self, owner_uid: &str, prefix: &str) -> Result<Option<WorkItem>, StoreError> {
+        if owner_uid.is_empty() {
+            return Ok(None);
+        }
         let conn = self.conn().lock().unwrap();
         let mut stmt = conn.prepare(&format!(
             "SELECT {COLS} FROM db_work_queue
-              WHERE kind = ?1
+              WHERE created_by_uid = ?1
                 AND state IN ('open', 'claimed', 'held', 'blocked', 'review')
                 AND substr(payload, 1, length(?2)) = ?2
               ORDER BY created_at DESC
               LIMIT 1"
         ))?;
-        let mut rows = stmt.query_map(params![kind, prefix], row_to_item)?;
+        let mut rows = stmt.query_map(params![owner_uid, prefix], row_to_item)?;
         rows.next().transpose().map_err(Into::into)
     }
 

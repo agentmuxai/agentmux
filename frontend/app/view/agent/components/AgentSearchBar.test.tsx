@@ -8,13 +8,13 @@ import { AgentSearchBar, LIVE_COUNT_MS } from "./AgentSearchBar";
 
 afterEach(cleanup);
 
-function bar(count: number, index: number, searching = false) {
+function bar(count: number, index: number, searching = false, unseen = false) {
     const [c, setC] = createSignal(count);
     const [i, setI] = createSignal(index);
     const [s, setS] = createSignal(searching);
     const props = { onSearch: vi.fn(), onNext: vi.fn(), onPrev: vi.fn(), onClose: vi.fn() };
     const view = render(() => (
-        <AgentSearchBar visible={() => true} matchIndex={i} matchCount={c} searching={s} {...props} />
+        <AgentSearchBar visible={() => true} matchIndex={i} matchCount={c} searching={s} unseen={() => unseen} {...props} />
     ));
     const counter = () => view.container.querySelector(".agent-search-counter")?.textContent;
     return { counter, setC, setI, setS, props, view };
@@ -38,11 +38,24 @@ describe("AgentSearchBar", () => {
         expect(bar(1, -1).counter()).toBe("1 match");
     });
 
+    it("says beside the count that the match is not shown, when its row cannot show it", () => {
+        expect(bar(2, 0, false, true).counter()).toBe("1 of 2 · match not shown");
+        expect(bar(2, 0, false, false).counter()).toBe("1 of 2");
+    });
+
     it("says Searching… while a long pass runs, then the count", () => {
         const { counter, setS } = bar(3, 0, true);
         expect(counter()).toBe("Searching…");
         setS(false);
         expect(counter()).toBe("1 of 3");
+    });
+
+    it("keeps the close control with the step buttons", () => {
+        const { view } = bar(3, 0);
+        const actions = view.container.querySelector(".agent-search-actions");
+        expect(actions?.querySelector(".ui-close")).toBeTruthy();
+        expect(actions?.querySelectorAll(".ui-icon-button")).toHaveLength(2);
+        expect(view.container.querySelector(".agent-search-input")?.closest(".agent-search-actions")).toBeNull();
     });
 
     it("steps and closes from the keyboard", () => {

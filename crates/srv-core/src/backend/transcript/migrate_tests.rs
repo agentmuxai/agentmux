@@ -784,6 +784,88 @@ fn an_in_place_pass_whose_boundary_record_holds_pending_fragments_builds_the_who
 }
 
 #[test]
+fn a_zone_with_pending_fragments_that_nothing_was_appended_to_is_not_swapped_again() {
+    let fs = store(&old_transcript(2));
+    // A reply that never finishes (its agent stopped): the pass keeps its fragments, and the record says they are pending.
+    let mut live = vec![init(), user("stopped mid reply")];
+    live.extend(fragments("live", "half an answer"));
+    fs.append_lines(ZONE, "output", join(&live).as_bytes()).unwrap();
+    let opts = Options { max_tail: 0, ..quick() };
+    assert!(matches!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::Swapped { .. }));
+    assert_eq!(done(&fs)["pending_fragments"], 6);
+    let (gen_then, text_then) = (gen(&fs), text(&fs, "output"));
+    let consol_then = text(&fs, "output.consol");
+    // Every later pass finds the same file and leaves it as it is (before, each one built and swapped the whole file again,
+    // with the same bytes_after, and held the store for as long as the file is large).
+    for _ in 0..3 {
+        let report = migrate_zone(&fs, ZONE, &opts, &never());
+        assert!(matches!(report.outcome, Outcome::AlreadyCompact), "{:?}", report.outcome);
+    }
+    assert_eq!(gen(&fs), gen_then, "the file was not swapped");
+    assert_eq!(text(&fs, "output"), text_then);
+    assert_eq!(text(&fs, "output.consol"), consol_then, "no record was written either");
+    // The reply does finish: that is an append, and the next pass takes it.
+    fs.append_lines(ZONE, "output", join(&[assistant("live", "half an answer"), result()]).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &opts, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    assert!(!text(&fs, "output").contains("\"stream_event\""));
+    assert_eq!(done(&fs)["pending_fragments"], 0);
+}
+
+#[test]
+fn a_reply_that_never_finished_is_settled_once_a_later_reply_completes_or_the_zone_has_been_idle() {
+    let fs = store(&old_transcript(2));
+    let mut live = vec![init(), user("stopped mid reply")];
+    live.extend(fragments("live", "half an answer"));
+    fs.append_lines(ZONE, "output", join(&live).as_bytes()).unwrap();
+    let opts = Options { max_tail: 0, ..quick() };
+    assert!(matches!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::Swapped { .. }));
+    assert_eq!(done(&fs)["pending_fragments"], 6, "the reply is still open: its fragments stay");
+    // Not idle, nothing after it: left as it is (#50997).
+    assert!(matches!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::AlreadyCompact));
+    // The zone sits idle for the settle time: the reply is not going to finish, and the next pass closes it.
+    std::thread::sleep(Duration::from_millis(30));
+    let idle = Options { settle_ms: 1, ..opts.clone() };
+    let report = migrate_zone(&fs, ZONE, &idle, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let settled = text(&fs, "output");
+    assert!(!settled.contains("\"stream_event\""), "{settled}");
+    assert!(settled.contains("half an answer") && settled.contains("interrupted"));
+    assert_eq!(done(&fs)["pending_fragments"], 0);
+    // And it stays settled.
+    assert!(matches!(migrate_zone(&fs, ZONE, &idle, &never()).outcome, Outcome::AlreadyCompact));
+}
+
+#[test]
+fn a_zone_that_keeps_growing_after_a_reply_that_never_finished_settles_it_at_the_next_completed_reply() {
+    let fs = store(&old_transcript(2));
+    let mut live = vec![init(), user("stopped mid reply")];
+    live.extend(fragments("live", "half an answer"));
+    fs.append_lines(ZONE, "output", join(&live).as_bytes()).unwrap();
+    let opts = Options { max_tail: 0, ..quick() };
+    assert!(matches!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::Swapped { .. }));
+    assert_eq!(done(&fs)["pending_fragments"], 6);
+    // The zone grows: another reply completes on the stream (its fragments are in the live file, not here).
+    fs.append_lines(ZONE, "output", join(&[assistant("later", "the next answer")]).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &opts, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let settled = text(&fs, "output");
+    assert!(!settled.contains("\"stream_event\""), "{settled}");
+    assert!(settled.contains("half an answer") && settled.contains("the next answer"));
+    assert_eq!(done(&fs)["pending_fragments"], 0, "no pending fragments are left to rebuild for");
+    assert!(matches!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::AlreadyCompact));
+}
+
+#[test]
+fn a_record_without_size_after_reads_the_swap_s_copied_tail_instead() {
+    // What a record written before #50997 holds: bytes_after and tail_bytes, no size_after.
+    let done = json!({ "bytes_after": 1000, "tail_bytes": 385 });
+    assert_eq!(left_by_the_pass(&done, 1000), Some(1385));
+    assert_eq!(left_by_the_pass(&json!({ "bytes_after": 1000, "tail_bytes": 385, "size_after": 1300 }), 1000), Some(1300));
+    assert_eq!(left_by_the_pass(&json!({ "bytes_after": 1000 }), 1000), None);
+}
+
+#[test]
 fn a_gap_larger_than_the_in_place_cap_builds_the_whole_file_and_the_next_pass_is_in_place() {
     let fs = store(&old_transcript(2));
     // The first pass makes the zone compact, so every later pass would be in place.
@@ -932,4 +1014,170 @@ fn the_sidecar_scan_finds_a_record_past_the_first_chunk() {
     assert_eq!(sidecar_at(&fs, ZONE, 5000).unwrap(), size - last.len() as i64);
     assert_eq!(sidecar_at(&fs, ZONE, 0).unwrap(), 0, "the first record is at byte 0");
     assert_eq!(sidecar_at(&fs, ZONE, 6000).unwrap(), size, "no record: the sidecar's end");
+}
+
+#[test]
+fn the_scan_of_a_long_gap_stops_when_asked_pauses_between_chunks_and_finds_a_mark_across_two() {
+    const CHUNK: usize = 8 << 20;
+    let whole_line = |n: usize| format!("{{\"type\":\"x\",\"pad\":\"{}\"}}", "a".repeat(n));
+    // Three chunks of whole lines with no fragment in them.
+    let lines: Vec<String> = (0..17).map(|_| whole_line(1 << 20)).collect();
+    let fs = store(&lines);
+    let size = fs.line_state(ZONE, "output").unwrap().unwrap().size;
+    assert!(size > 2 * CHUNK as i64);
+
+    assert_eq!(no_fragment_between(&fs, ZONE, 0, size, &quick(), &never()), Compact::Yes);
+    assert_eq!(no_fragment_between(&fs, ZONE, 0, size, &quick(), &AtomicBool::new(true)), Compact::Stopped, "a stop is seen before the next chunk");
+    let limit = Options { already_scan_bytes: size - 1, ..quick() };
+    assert_eq!(no_fragment_between(&fs, ZONE, 0, size, &limit, &never()), Compact::No, "a gap past the limit is not read at all");
+
+    // The pause is taken between chunks, not after the last one.
+    let slow = Options { pause: Duration::from_millis(40), ..quick() };
+    let at = Instant::now();
+    assert_eq!(no_fragment_between(&fs, ZONE, 0, size, &slow, &never()), Compact::Yes);
+    let chunks = (size as usize).div_ceil(CHUNK);
+    assert!(at.elapsed() >= Duration::from_millis(40 * (chunks as u64 - 1)), "paused between {chunks} chunks: {:?}", at.elapsed());
+
+    // A mark that starts five bytes before the end of the first chunk and ends in the second is found.
+    let mark = "\"stream_event\"";
+    let head = "{\"k\":";
+    let pad = " ".repeat(CHUNK - 5 - head.len());
+    let straddling = vec![format!("{head}{pad}{mark}}}"), whole_line(1 << 20)];
+    let fs = store(&straddling);
+    let size = fs.line_state(ZONE, "output").unwrap().unwrap().size;
+    let first = fs.read_bytes_db(ZONE, "output", (CHUNK - 5) as i64, mark.len() as i64).unwrap();
+    assert_eq!(first, mark.as_bytes(), "the mark begins five bytes before the chunk ends");
+    assert_eq!(no_fragment_between(&fs, ZONE, 0, size, &quick(), &never()), Compact::No);
+}
+
+#[test]
+fn a_pass_asked_to_stop_while_it_reads_a_long_gap_ends_as_stopped_and_writes_nothing() {
+    let fs = store(&old_transcript(2));
+    assert!(matches!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::Swapped { .. }));
+    fs.append_lines(ZONE, "output", join(&[init(), user("later"), assistant("z", "fine"), result()]).as_bytes()).unwrap();
+    let before = text(&fs, "output");
+    let report = migrate_zone(&fs, ZONE, &quick(), &AtomicBool::new(true));
+    assert_eq!(report.outcome, Outcome::Stopped);
+    assert_eq!(text(&fs, "output"), before);
+    assert!(!exists(&fs, "output.next"));
+}
+
+// ---- ACP chunk coalescing: incremental, lossless -------------------------------------------------
+
+fn acp_update(u: Value) -> String {
+    line(json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "x", "update": u } }))
+}
+
+fn acp_chunk(kind: &str, text: &str) -> String {
+    acp_update(json!({ "sessionUpdate": kind, "content": { "type": "text", "text": text } }))
+}
+
+/// A turn of an ACP harness: the question, a few thought chunks, the reply in `pieces` chunks, a tool call and its
+/// update, the answer. With `closed` false it ends in the reply's chunks (the turn is still streaming).
+fn acp_turn(n: usize, pieces: usize, closed: bool) -> Vec<String> {
+    let mut v = vec![user(&format!("question {n}"))];
+    v.extend(["hm ", "let me ", "see"].iter().map(|t| acp_chunk("agent_thought_chunk", t)));
+    v.extend((0..pieces).map(|i| acp_chunk("agent_message_chunk", &format!("w{n}.{i} wörld 日本 \"q\" \\ \n "))));
+    if closed {
+        v.push(acp_update(json!({ "sessionUpdate": "tool_call", "toolCallId": format!("c{n}"), "title": "ls", "status": "pending", "rawInput": { "command": "ls" } })));
+        v.push(acp_update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": format!("c{n}"), "status": "completed" })));
+        v.push(line(json!({ "jsonrpc": "2.0", "id": n, "result": { "stopReason": "end_turn" } })));
+    }
+    v
+}
+
+fn acp_text(lines: &[String], kind: &str) -> String {
+    lines.iter().filter_map(|l| coalesce_text(l, kind)).collect()
+}
+
+fn coalesce_text(l: &str, kind: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(l).ok()?;
+    let u = v.pointer("/params/update")?;
+    (u.get("sessionUpdate")?.as_str()? == kind).then(|| u.pointer("/content/text").and_then(Value::as_str).unwrap_or_default().to_string())
+}
+
+fn stored_lines(fs: &FileStore) -> Vec<String> {
+    text(fs, "output").lines().map(str::to_string).collect()
+}
+
+#[test]
+fn a_streamed_acp_reply_becomes_one_line_with_the_exact_text_and_everything_else_is_the_line_it_was() {
+    let raw: Vec<String> = (0..4).flat_map(|n| acp_turn(n, 40, true)).collect();
+    let fs = store(&raw);
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let got = stored_lines(&fs);
+    assert_eq!(got.len(), 4 * 6, "per turn: the question, one thought, one reply, the tool call, its update and the answer");
+    for kind in ["agent_message_chunk", "agent_thought_chunk"] {
+        assert_eq!(acp_text(&got, kind), acp_text(&raw, kind), "{kind}: the text is the concatenation of the chunks, to the byte");
+    }
+    let others = |ls: &[String]| ls.iter().filter(|l| !l.contains("_chunk\"")).cloned().collect::<Vec<_>>();
+    assert_eq!(others(&got), others(&raw), "the lines that are not chunks are byte for byte what they were");
+    let d = done(&fs);
+    assert_eq!(d["coalesced_chunks"], 4 * 43, "the pass says how many chunks it joined");
+    assert_eq!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::AlreadyCompact);
+}
+
+#[test]
+fn a_pass_joins_only_the_chunks_appended_since_the_last_one_and_leaves_the_rest_of_the_file_alone() {
+    let first: Vec<String> = (0..3).flat_map(|n| acp_turn(n, 30, true)).collect();
+    let fs = store(&first);
+    migrate_zone(&fs, ZONE, &quick(), &never());
+    let prefix = text(&fs, "output");
+    let g1 = gen(&fs);
+    let more: Vec<String> = (3..6).flat_map(|n| acp_turn(n, 30, true)).collect();
+    fs.append_lines(ZONE, "output", join(&more).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let after = text(&fs, "output");
+    assert!(after.starts_with(&prefix), "what an earlier pass wrote is not rewritten");
+    let d = done(&fs);
+    assert_eq!(d["scope"], "window", "the appended lines were rewritten in place, not the whole zone");
+    assert_eq!(d["gen_before"], g1.as_str());
+    assert_eq!(d["coalesced_chunks"], 3 * 33);
+    // The same file as one pass over every line.
+    let all: Vec<String> = first.iter().chain(&more).cloned().collect();
+    assert_eq!(after, join(&compact::compact_lines(&all, WindowEnd::Final).0));
+}
+
+#[test]
+fn a_reply_still_streaming_is_joined_once_it_is_closed_and_never_loses_a_piece_between_passes() {
+    let fs = store(&acp_turn(0, 10, true));
+    migrate_zone(&fs, ZONE, &quick(), &never());
+    let mut raw = acp_turn(0, 10, true);
+    // The next turn is streaming: its chunks are the end of the file.
+    let streaming = acp_turn(1, 25, false);
+    fs.append_lines(ZONE, "output", join(&streaming).as_bytes()).unwrap();
+    raw.extend(streaming.clone());
+    migrate_zone(&fs, ZONE, &quick(), &never());
+    let mid = stored_lines(&fs);
+    assert_eq!(acp_text(&mid, "agent_message_chunk"), acp_text(&raw, "agent_message_chunk"), "nothing lost while it streams");
+    assert!(mid.len() <= raw.len(), "{} lines for {}", mid.len(), raw.len());
+    // More of it arrives, then it closes.
+    let rest = {
+        let mut r: Vec<String> = (25..40).map(|i| acp_chunk("agent_message_chunk", &format!("w1.{i} wörld 日本 \"q\" \\ \n "))).collect();
+        r.extend(acp_turn(1, 0, true).into_iter().skip(4));
+        r
+    };
+    fs.append_lines(ZONE, "output", join(&rest).as_bytes()).unwrap();
+    raw.extend(rest);
+    migrate_zone(&fs, ZONE, &quick(), &never());
+    let got = stored_lines(&fs);
+    assert_eq!(acp_text(&got, "agent_message_chunk"), acp_text(&raw, "agent_message_chunk"));
+    assert_eq!(acp_text(&got, "agent_thought_chunk"), acp_text(&raw, "agent_thought_chunk"));
+    // A reader that appends chunks sees the same conversation; the check of the store's lines against the old ones holds.
+    compact::verify(&raw, &got).expect("the stored lines are the conversation that was streamed");
+    assert!(got.len() < raw.len() / 2, "the closed reply is joined ({} of {} lines)", got.len(), raw.len());
+    assert_eq!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::AlreadyCompact);
+}
+
+#[test]
+fn a_pass_that_sees_a_dropped_chunk_in_its_result_writes_nothing() {
+    // The check can fail: a plan whose result lost a piece of the text is refused by `verify`, so a bug in the joining
+    // can never reach the store. (The planner's own result is proven in `coalesce_tests`; here, the store's side.)
+    let raw: Vec<String> = acp_turn(0, 12, true);
+    let mut wrong = compact::compact_lines(&raw, WindowEnd::Final).0;
+    let at = wrong.iter().position(|l| l.contains("agent_message_chunk")).unwrap();
+    wrong[at] = wrong[at].replacen("w0.7 ", "w0.7", 1);
+    assert!(compact::verify(&raw, &wrong).is_err());
 }

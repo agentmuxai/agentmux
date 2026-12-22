@@ -18,7 +18,7 @@ interface RowAnchor {
     offsetY: number;
 }
 
-export interface TreeZoomAnchorDeps {
+interface TreeZoomAnchorDeps {
     scroller: () => HTMLElement | null | undefined;
     /** The tree's zoom now: after the change when restoring. */
     zoom: () => number;

@@ -15,7 +15,7 @@ const LAUNCH_KINDS = new Set(["first", "cold", "warm"]);
 
 /**
  * The reasons `run` is not valid, from the run itself and the facts the driver observed about it:
- * `{ quiesced: boolean, withinCap: boolean, processGaps: number, agentReady: boolean, contentShown: boolean }`. An empty list means the run counts.
+ * `{ quiesced: boolean, withinCap: boolean, processGaps: number, agentReady: boolean, contentShown: boolean, agentReadyMarker?: boolean }` (`agentReadyMarker: false` says the product has no agent-ready detector yet, so T4 is not expected). An empty list means the run counts.
  */
 export function invalidReasons(run, facts = {}) {
     const reasons = [];
@@ -28,6 +28,7 @@ export function invalidReasons(run, facts = {}) {
     if (versionAtEnd && versionAtEnd !== version) reasons.push(`the product changed version during the run (${version} to ${versionAtEnd})`);
     if (LAUNCH_KINDS.has(run.kind)) {
         for (const m of ["t1Ms", "t2Ms", "t3Ms", "t4Ms"]) {
+            if (m === "t4Ms" && facts.agentReadyMarker === false) continue;
             if (run.markers[m] == null) reasons.push(`marker ${m} was not reached`);
         }
         const m = run.markers;

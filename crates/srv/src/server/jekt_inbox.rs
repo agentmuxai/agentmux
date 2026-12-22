@@ -114,11 +114,20 @@ pub(crate) async fn mark_read(state: &AppState, uid: &str, msgids: Vec<String>) 
     tokio::task::spawn_blocking(move || {
         // The client's own filter is not the guard: an id for a withheld message (or another agent's)
         // is refused here, so an agent cannot acknowledge away a message it was never given.
-        let released: Vec<String> = msgids
+        let rows: Vec<_> = msgids
             .into_iter()
-            .filter(|id| mstore.jekt_held_unread_get(&uid, id).ok().flatten().is_some_and(|row| !held_requires_stop(&row)))
+            .filter_map(|id| mstore.jekt_held_unread_get(&uid, &id).ok().flatten())
+            .filter(|row| !held_requires_stop(row))
             .collect();
-        mstore.jekt_held_mark_read(&uid, &released, now)
+        let released: Vec<String> = rows.iter().map(|row| row.request_id.clone()).collect();
+        let marked = mstore.jekt_held_mark_read(&uid, &released, now)?;
+        // Read through the inbox is received: the sender is told `delivered`, as for a message the replay delivers.
+        for owed in rows.iter().filter_map(|row| row.owed()) {
+            owed.send(crate::backend::jekt_receipts::State::Delivered);
+        }
+        // A held urgent resend that was read: the copies it replaced are told too.
+        rows.iter().for_each(|row| crate::backend::jekt_receipts::resend_landed(Some(&row.request_id)));
+        Ok::<_, crate::backend::storage::StoreError>(marked)
     })
     .await
     .map_err(|e| format!("could not mark the inbox read: {e}"))?

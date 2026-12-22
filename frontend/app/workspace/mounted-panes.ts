@@ -7,7 +7,7 @@
  * (which has its own Reload pane and Close controls): that pane is showing, and is not what the offer is for. A drag
  * preview's frame is not a pane.
  */
-export const MOUNTED_PANE_SELECTOR = ".block-frame-default[data-blockid]:not(.block-preview), .block-error-fallback[data-blockid]";
+const MOUNTED_PANE_SELECTOR = ".block-frame-default[data-blockid]:not(.block-preview), .block-error-fallback[data-blockid]";
 
 /** Where the window's pinned pane is mounted while it is drawn over the tabs (pin-layer.tsx): the showing tab's own
  *  pinned pane is there, and not in the tab's container, while another of the tab's panes is maximized. */

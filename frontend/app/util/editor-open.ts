@@ -37,7 +37,7 @@ function isLocalEditor(id: string | undefined): id is string {
  * of any kind (the open then shows it). A background tab of a stack counts,
  * so a second Editor is not opened.
  */
-export function editorPaneOnScreen(): string | null {
+function editorPaneOnScreen(): string | null {
     const model = getLayoutModelForStaticTab();
     if (!model) return null;
     const focusedData = model.focusedNode()?.data;
@@ -57,7 +57,7 @@ export function editorPaneOnScreen(): string | null {
     return firstAny;
 }
 
-export interface EditorOpenOpts {
+interface EditorOpenOpts {
     /** The tab follows newer files in the file's folder (an image or video
      *  from an agent's render folder). */
     followFolder?: boolean;

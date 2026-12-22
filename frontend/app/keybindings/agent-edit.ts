@@ -10,6 +10,7 @@
 import { DEFAULT_KEYBINDINGS } from "./defaults";
 import { choicesOf, isPlainKey, ownWhen, planChange } from "./edit";
 import { formatKey, parseKey, type KeyPlatform } from "./keys";
+import { englishCommandLabel } from "./labels";
 import { bindingsView, defaultKeysOf, validEntries } from "./registry";
 import { reservedFor } from "./reserved";
 
@@ -52,7 +53,6 @@ export type AgentEdit =
 const refuse = (reason: string, taken?: Taken[]): AgentEdit => ({ changed: false, reason, ...(taken ? { taken } : {}) });
 
 const isTableCommand = (command: string): boolean => DEFAULT_KEYBINDINGS.some((r) => r.command === command);
-const labelOf = (command: string): string => DEFAULT_KEYBINDINGS.find((r) => r.command === command)?.label ?? command;
 const same = (a: unknown[], b: unknown[]): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /** The parse error of a key, or null: a key is steps joined by one space, at most two. */
@@ -111,12 +111,13 @@ export function planAgentSet(entries: unknown[], req: AgentSetRequest, platform:
     }
     const blocking = plan.conflicts.filter((c) => c.blocking);
     if (blocking.length > 0) {
-        const taken = blocking.map((c) => ({ command: c.command, label: c.label, key: c.key }));
-        return refuse(`${blocking.map((c) => `${formatKey(c.key, platform)} is ${c.label}`).join("; ")}; an agent does not take a key from another command (ask the person, or use another key)`, taken);
+        // The conflict's own label is in the person's language; an agent is told the English one.
+        const taken = blocking.map((c) => ({ command: c.command, label: englishCommandLabel(c.command), key: c.key }));
+        return refuse(`${taken.map((c) => `${formatKey(c.key, platform)} is ${c.label}`).join("; ")}; an agent does not take a key from another command (ask the person, or use another key)`, taken);
     }
-    if (same(plan.entries, entries)) return refuse(`${labelOf(command)} already has ${keys.length > 0 ? keys.map((k) => formatKey(k, platform)).join(", ") : "no key"}`);
+    if (same(plan.entries, entries)) return refuse(`${englishCommandLabel(command)} already has ${keys.length > 0 ? keys.map((k) => formatKey(k, platform)).join(", ") : "no key"}`);
     const now = choicesOf(plan.entries, command, platform).map((c) => c.key);
-    return { changed: true, entries: plan.entries, count: 1, keys: now, summary: `${labelOf(command)}: ${now.length > 0 ? now.map((k) => formatKey(k, platform)).join(", ") : "no key"}` };
+    return { changed: true, entries: plan.entries, count: 1, keys: now, summary: `${englishCommandLabel(command)}: ${now.length > 0 ? now.map((k) => formatKey(k, platform)).join(", ") : "no key"}` };
 }
 
 /** What `req` does to `entries`, or why not. */
@@ -133,7 +134,7 @@ export function planAgentReset(entries: unknown[], req: AgentResetRequest, platf
     const command = req.command?.trim();
     if (!command || !isTableCommand(command)) return refuse(`unknown command "${req.command ?? ""}": give a command, or \`all\` to reset every shortcut`);
     const plan = planChange(entries, command, defaultKeysOf(command, platform), platform);
-    if (same(plan.entries, entries)) return refuse(`${labelOf(command)} is already on its defaults`);
+    if (same(plan.entries, entries)) return refuse(`${englishCommandLabel(command)} is already on its defaults`);
     const now = choicesOf(plan.entries, command, platform).map((c) => c.key);
-    return { changed: true, entries: plan.entries, count: 1, keys: now, summary: `${labelOf(command)} back on its default: ${now.map((k) => formatKey(k, platform)).join(", ") || "no key"}` };
+    return { changed: true, entries: plan.entries, count: 1, keys: now, summary: `${englishCommandLabel(command)} back on its default: ${now.map((k) => formatKey(k, platform)).join(", ") || "no key"}` };
 }

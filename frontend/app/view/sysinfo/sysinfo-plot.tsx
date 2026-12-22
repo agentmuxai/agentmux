@@ -15,7 +15,8 @@ import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, u
 import { throttle } from "throttle-debounce";
 import uPlot from "uplot";
 
-import { appliedWindowTheme } from "@/app/store/window-appearance";
+import { useSurfaceTheme } from "@/app/store/surface-theme";
+import { afterIdle } from "@/perf/idle";
 
 import "uplot/dist/uPlot.min.css";
 import "./sysinfo-plot.scss";
@@ -86,17 +87,24 @@ function placeYLabels(u: uPlot, into: HTMLElement, labels: YLabel[]): void {
     fadeLeftEnd(u, (widest + TEXT_INSET_PX + FADE_EXTRA_PX) * uPlot.pxRatio);
     // The title shares the top line with the top label: it keeps to the right of it.
     into.parentElement?.style.setProperty(YLABEL_WIDTH_VAR, `${Math.ceil(widest) + TEXT_INSET_PX}px`);
-    into.replaceChildren(
-        ...labels.map((l) => {
-            const el = document.createElement("div");
-            el.className = "sysinfo-chart-ylabel";
-            el.textContent = l.text;
-            el.style.top = `${u.over.offsetTop + u.valToPos(l.value, "y")}px`;
-            // The lowest hangs above its line, not over the time axis.
-            el.style.transform = l.lowest ? "translateY(-100%)" : "translateY(-50%)";
-            return el;
-        })
-    );
+    // Drawn on every sample: the same labels are kept and only what changed is written, so a sample that moves nothing
+    // makes no DOM change (made again each time, they were a few hundred DOM changes a minute per chart).
+    const kept = into.children.length === labels.length ? Array.from(into.children) : null;
+    const place = (l: YLabel, el: HTMLElement) => {
+        if (el.className !== "sysinfo-chart-ylabel") el.className = "sysinfo-chart-ylabel";
+        if (el.textContent !== l.text) el.textContent = l.text;
+        const top = `${u.over.offsetTop + u.valToPos(l.value, "y")}px`;
+        if (el.style.top !== top) el.style.top = top;
+        // The lowest hangs above its line, not over the time axis.
+        const transform = l.lowest ? "translateY(-100%)" : "translateY(-50%)";
+        if (el.style.transform !== transform) el.style.transform = transform;
+        return el;
+    };
+    if (kept) {
+        labels.forEach((l, i) => place(l, kept[i] as HTMLElement));
+        return;
+    }
+    into.replaceChildren(...labels.map((l) => place(l, document.createElement("div"))));
 }
 
 /**
@@ -376,6 +384,8 @@ function watchSize(c: ChartState) {
 
 function drawOnChange(c: ChartState) {
     const { props, bare, zoom } = c;
+    // The pane's gated theme: a hidden chart is not rebuilt on the settle and is rebuilt when shown (§4.5).
+    const surfaceTheme = useSurfaceTheme();
     // A new chart when what it draws changes (series, colors, axes, or the
     // theme, whose colors the canvas resolved when it was built), or when it
     // has none yet; otherwise only a new size, or new data. A getter that reads a
@@ -385,6 +395,8 @@ function drawOnChange(c: ChartState) {
     // series compared by content: a rebuild replaces uPlot's `.u-over`, and a
     // press that straddled it lost its click (Kanban #615).
     let drawn: unknown[] | undefined;
+    let cancelThemeRebuild: (() => void) | undefined;
+    onCleanup(() => cancelThemeRebuild?.());
     createEffect(
         on(
             [
@@ -393,12 +405,27 @@ function drawOnChange(c: ChartState) {
                 () => props.timeAxis,
                 () => props.yLabels,
                 zoom,
-                appliedWindowTheme,
+                surfaceTheme,
             ],
             (deps) => {
                 const before = drawn;
                 drawn = deps;
-                if (before?.some((d, i) => d !== deps[i])) build(c);
+                if (!before) return;
+                const changed = before.map((d, i) => d !== deps[i]);
+                if (!changed.some(Boolean)) return;
+                // A theme change only rebuilds the canvas: do it at idle time so the visible JS settle doesn't wait
+                // on uPlot (SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.3/§4.5).
+                if (changed.filter(Boolean).length === 1 && changed[changed.length - 1]) {
+                    cancelThemeRebuild?.();
+                    cancelThemeRebuild = afterIdle(() => {
+                        cancelThemeRebuild = undefined;
+                        build(c);
+                    });
+                    return;
+                }
+                cancelThemeRebuild?.();
+                cancelThemeRebuild = undefined;
+                build(c);
             }
         )
     );

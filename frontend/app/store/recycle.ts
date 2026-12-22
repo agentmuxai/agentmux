@@ -13,6 +13,7 @@
  * 4. Reload; the new document shows that picture while it boots (`showReloadCover`).
  */
 
+import { t } from "@/app/i18n/i18n";
 import { getApi } from "@/app/store/global";
 import { pushFlashError } from "@/app/store/flash-notifications";
 import { reasonWithHold, recycleBlockers, registerRecycleBlocker } from "@/app/store/recycle-blockers";
@@ -26,8 +27,8 @@ function refuse(reasons: string[]): void {
     pushFlashError({
         id: "",
         icon: "triangle-exclamation",
-        title: "Can't reload the window yet",
-        message: `${reasons.join("; ")}. Try again when that's done.`,
+        title: t("recycle.cantReload"),
+        message: t("recycle.tryAgain", { reasons: reasons.join("; ") }),
         expiration: Date.now() + 8_000,
     });
 }
@@ -139,7 +140,7 @@ let governorBlockersInstalled: Promise<void> | null = null;
  * text see them and say how long each has held): an agent waiting for an answer, an open dialog, a drag. No time
  * limit: a form in a dialog may hold what the person typed and has not saved. Loaded on first use, not at startup.
  */
-export function installGovernorBlockers(): Promise<void> {
+function installGovernorBlockers(): Promise<void> {
     governorBlockersInstalled ??= (async () => {
         const [{ anyAgentWaitingForYou }, { modalsModel }, { anyModalOpen }, { isAnyUnderway, ALL_DRAG_KINDS }] = await Promise.all([
             import("@/app/notification/waiting-for-you"),

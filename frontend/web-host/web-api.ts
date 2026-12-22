@@ -52,39 +52,57 @@ function webUrl(url: string): string {
     return u.href;
 }
 
+/** The page a reserved login window shows until its URL arrives (public/login-wait.html). */
+const LOGIN_WAIT_PAGE = "/login-wait.html";
+
 /**
  * A provider login's window, opened during the click that started the login
  * (app/view/agent/flows/login-window.ts): its URL comes seconds later, and a
- * browser blocks a window opened then. It shows a short waiting page until
- * `navigate`, which cuts it off from this page (no opener, no referrer) and
- * accepts only http(s). Null when the browser refused the window: the login
- * then shows its link to click instead.
+ * browser blocks a window opened then. It opens the waiting page, which asks
+ * for nothing but the URL: this page tells it over a BroadcastChannel (same
+ * origin only), so it does not need the handle `window.open` returns. A host
+ * that gives a page none (a pane of AgentMux's own Browser) still opens the
+ * tab, and an empty window there would stay blank for good. The waiting page
+ * cuts itself off from this page (no opener, no referrer) and accepts only
+ * http(s). Null when the browser can't do it; `navigate` refuses when the
+ * browser blocked the window, so the login then shows its link to click instead.
  */
 function reserveExternalWindow(): ExternalWindow | null {
-    // Without "noopener": the handle is what lets us send it to the URL later.
-    // `navigate` drops the opener before the provider's page loads in it.
-    const w = window.open("", "_blank");
-    if (!w) return null;
-    try {
-        const doc = w.document;
-        doc.title = "Signing in…";
-        const meta = doc.createElement("meta");
-        meta.name = "referrer";
-        meta.content = "no-referrer";
-        doc.head.append(meta);
-        doc.body.style.cssText = "margin:48px;font:15px/1.5 system-ui,sans-serif;color:GrayText";
-        doc.body.textContent = "Opening the sign-in page…";
-    } catch {
-        // Only the waiting page; the window itself is what matters.
-    }
+    if (typeof BroadcastChannel === "undefined") return null;
+    const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+    const channel = new BroadcastChannel(`agentmux-login-window-${id}`);
+    const w = window.open(`${LOGIN_WAIT_PAGE}?c=${id}`, "_blank");
+    let ready = false;
+    let waiting: string | null = null;
+    const finish = () => setTimeout(() => channel.close(), 1000);
+    const go = (href: string) => {
+        channel.postMessage({ type: "go", url: href });
+        finish();
+    };
+    channel.onmessage = (e: MessageEvent) => {
+        if (e.data?.type !== "ready") return;
+        ready = true;
+        if (waiting) go(waiting);
+    };
     return {
         navigate(url) {
             const href = webUrl(url);
-            w.opener = null;
-            w.location.replace(href);
+            if (ready) return go(href);
+            // The page has not said it is up: it may still be loading, unless the browser blocked the window.
+            if (!w) {
+                channel.close();
+                throw new Error("the sign-in window did not open");
+            }
+            waiting = href;
         },
         close() {
-            w.close();
+            channel.postMessage({ type: "close" });
+            try {
+                w?.close();
+            } catch {
+                // Already gone.
+            }
+            finish();
         },
     };
 }
@@ -107,6 +125,7 @@ function desktopOnlyApi() {
                 "navigate",
                 "showPopup",
                 "closePopup",
+                "takeBackPopup",
                 "goBack",
                 "goForward",
                 "reload",
@@ -173,6 +192,10 @@ function desktopOnlyApi() {
             // The version panel's buttons and the answer to an agent's upgrade request. A browser has no host to relay
             // them, so they are the person's own requests from this signed-in tab (a route only that session opens).
             appUpdate: (action, now) => personRequest("/api/v1/person/app_update", { action, now: now ?? false }),
+            lanPairing: (args) => personRequest("/api/v1/person/lan_pairing", args),
+            // A Headless page has no host, so the Vault pane itself cannot open; the DeepSeek key's request can still be
+            // answered, through the person's own route, which creates that one entry and nothing else.
+            vaultKey: (args) => personRequest("/api/v1/person/vault_key", args),
             decideUpgrade: async (id, version, accept) => {
                 await personRequest("/api/v1/person/upgrade_request", { id, version, accept });
             },
@@ -185,7 +208,7 @@ function desktopOnlyApi() {
  * the session cookie with the request, and the browser itself adds the word that it is this page asking. srv answers
  * `{ ok, data }` or `{ ok: false, error }`; the data is returned and an error thrown with srv's own words.
  */
-export async function personRequest(path: string, body: unknown): Promise<unknown> {
+async function personRequest(path: string, body: unknown): Promise<unknown> {
     let token = "";
     try {
         token = window.sessionStorage.getItem("amx-session") ?? "";
@@ -365,7 +388,6 @@ function loginApi() {
         runCliLogin: notInBrowser("Host sign-in"),
         cancelCliLogin: resolved(undefined),
         getCliLoginStatus: resolved({ active: false, credential_changed: false, generation: 0 }),
-        openLoginTerminal: notInBrowser("A login terminal"),
 
         // No host events.
         listen: async () => noop,
@@ -383,6 +405,7 @@ function dragApi() {
         tearOffPoolPromote: notInBrowser("Tear-off"),
         tearOffSCMoveHandshake: notInBrowser("Tear-off"),
         closeWindowByLabel: resolved(undefined),
+        hideFloater: resolved(undefined),
         startTabDragTracking: resolved(undefined),
         stopTabDragTracking: resolved(undefined),
         setDragCursor: resolved(undefined),

@@ -4,6 +4,7 @@
 // The keyboard-shortcuts reference (docs/keybindings.md, and the docs site's
 // page), generated from the shortcut table so it can't drift from the keys.
 
+import { t as tr } from "@/app/i18n/i18n";
 import { helpSections } from "./help";
 import { formatKey } from "./keys";
 import { gestureLabels, TIPS, type TipRow } from "./tips";
@@ -12,7 +13,7 @@ import { gestureLabels, TIPS, type TipRow } from "./tips";
 function tipGesture(tip: TipRow, platform: "mac" | "other", applies: boolean): string {
     if (!applies) return "—";
     return gestureLabels(tip, platform)
-        .map((alt) => (alt[0] === "hold" ? `hold ${alt.slice(1).join(" + ")}` : alt.join(" + ")))
+        .map((alt) => (alt[0] === tr("tips.gesture.hold") ? `${alt[0]} ${alt.slice(1).join(" + ")}` : alt.join(" + ")))
         .join(" or ");
 }
 

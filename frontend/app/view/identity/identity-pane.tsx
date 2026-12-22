@@ -7,10 +7,11 @@
 
 import type { PaneTabManifest } from "@/app/store/pane-tab-registry";
 import { IdentityPaneView } from "./identity-pane-view";
+import { t } from "@/app/i18n/i18n";
 
 /** The pane's title: its `frame:title`, else "Identity". */
 function identityTitle(meta: MetaType | undefined): string {
-    return (meta?.["frame:title"] as string | undefined) ?? "Identity";
+    return (meta?.["frame:title"] as string | undefined) ?? t("identity.pane.label");
 }
 
 /**
@@ -22,13 +23,15 @@ function identityTitle(meta: MetaType | undefined): string {
 export const identityPaneTab: PaneTabManifest = {
     apiVersion: 1,
     view: "identity",
-    label: "Identity",
+    get label() {
+        return t("identity.pane.label");
+    },
     title: identityTitle,
     icon: "user",
     defaultColor: "yellow",
     create: (ctx) => ({
         component: () => <IdentityPaneView agentId={() => ctx.meta()?.["agentId"] as string | undefined} />,
         liveTitle: () => ({ text: identityTitle(ctx.meta()) }),
-        headerText: () => "Identity",
+        headerText: () => t("identity.pane.label"),
     }),
 };

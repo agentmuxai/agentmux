@@ -14,13 +14,13 @@ import { agentMountSettled } from "@/app/tab/agent-mount-watch";
 import { agentOpenRevealed, beginAgentOpenOnMount, finishAgentOpen, markAgentOpen, noteAgentOpen } from "../open-trace";
 
 /** The launch-flow state the reveal waits on (useAgentControllerStatus). */
-export interface RevealLaunchStatus {
+interface RevealLaunchStatus {
     launchPhase: Accessor<{ kind: string } | null>;
     authStatus: Accessor<string>;
 }
 
 /** Timing primitives, injectable for tests; the real ones by default. */
-export interface PaneRevealDeps {
+interface PaneRevealDeps {
     scheduleOnSettle: (onSettled: () => void) => () => void;
     frame: (cb: () => void) => number;
     cancelFrame: (id: number) => void;
@@ -38,7 +38,7 @@ const defaultDeps: PaneRevealDeps = {
  */
 export const AGENT_REVEAL_TIMEOUT_MS = PANE_REVEAL_BOUND_MS;
 
-export interface PaneReveal {
+interface PaneReveal {
     readiness: PaneReadiness;
     /** History has been dispatched: wait for it to actually paint, then release the history gate. */
     startPaintWait: () => void;

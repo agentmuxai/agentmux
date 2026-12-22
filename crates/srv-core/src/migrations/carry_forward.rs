@@ -208,6 +208,7 @@ pub fn try_from_previous_version(db_dir: &Path, version: &str) -> Result<Option<
         }
         Ok(())
     })?;
+    carry_data_root_files(&source, db_dir);
     // Best-effort: without it the first start after this upgrade reports that
     // the data didn't come from the previous version (`continuity_problem`),
     // which is wrong but harmless; failing the copy over it would not be.
@@ -217,6 +218,58 @@ pub fn try_from_previous_version(db_dir: &Path, version: &str) -> Result<Option<
     CARRIED_FORWARD.store(true, std::sync::atomic::Ordering::Relaxed);
     tracing::info!(from = %from.display(), "carry-forward: started from the previous version's data");
     Ok(Some(from))
+}
+
+/// Files in a version's data root (beside `db/`) that the next version continues with, not databases:
+/// - `lan-seen-agents.json`: the agents other machines on the LAN were last seen with, which tells "that machine is down" from "no
+///   such name" (`backend/lan/seen_agents.rs`); without it the first answers after an upgrade are wrong until every machine is seen again.
+/// - `sessions.bin`: the browser sign-ins of a Headless server (`server/local_session_file.rs`); without it every browser is signed out
+///   by each upgrade. Owner-only as it was (the reader refuses a file others can open).
+const DATA_ROOT_FILES: [&str; 2] = ["lan-seen-agents.json", "sessions.bin"];
+
+/// Copies [`DATA_ROOT_FILES`] from the data root of `source` (a previous version's `data/db/`) into the one of `db_dir`. Best-effort,
+/// one at a time: a file that is missing is nothing to carry, one that is already here stays, and one that cannot be copied is logged and
+/// left (the version starts without it, as it did before).
+fn carry_data_root_files(source: &Path, db_dir: &Path) {
+    let (Some(from), Some(to)) = (source.parent(), db_dir.parent()) else { return };
+    for name in DATA_ROOT_FILES {
+        let (src, dst) = (from.join(name), to.join(name));
+        if !src.is_file() || dst.exists() {
+            continue;
+        }
+        if let Err(e) = copy_private(&src, &dst) {
+            tracing::warn!(file = name, error = %e, "carry-forward: couldn't carry the file forward; this version starts without it");
+        }
+    }
+}
+
+/// `src` as `dst` through a temporary file in the same folder, so a reader never sees half of it; owner-only, as every file here is
+/// (mode 0600 from the start, the user's own access list on Windows).
+fn copy_private(src: &Path, dst: &Path) -> Result<(), String> {
+    use std::io::Write;
+    let tmp = dst.with_extension("carrying");
+    let bytes = std::fs::read(src).map_err(|e| e.to_string())?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let done = opts
+        .open(&tmp)
+        .and_then(|mut f| {
+            f.write_all(&bytes)?;
+            f.sync_all()
+        })
+        .map_err(|e| e.to_string());
+    #[cfg(windows)]
+    let done = done.and_then(|()| agentmux_common::owner_only::restrict_to_user(&tmp));
+    let done = done.and_then(|()| std::fs::rename(&tmp, dst).map_err(|e| e.to_string()));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
 }
 
 /// The `data/db` of the newest older version in the same channel to copy
@@ -289,6 +342,40 @@ mod tests {
         assert!(from.ends_with("versions/0.59.26"));
         assert_eq!(marker(&new), "previous");
         assert!(!new.join("objects.db.copying").exists());
+    }
+
+    #[test]
+    fn the_lan_memory_and_the_browser_sign_ins_come_along_and_a_file_already_there_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let _prev = seed(root.path(), "0.59.26", "previous");
+        let old_data = db_dir(root.path(), "0.59.26").parent().unwrap().to_path_buf();
+        std::fs::write(old_data.join("lan-seen-agents.json"), b"{\"seen\":1}").unwrap();
+        std::fs::write(old_data.join("sessions.bin"), b"AMXSESS1-bytes").unwrap();
+        let new = db_dir(root.path(), "0.59.27");
+        let new_data = new.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&new_data).unwrap();
+        std::fs::write(new_data.join("lan-seen-agents.json"), b"mine").unwrap();
+
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+
+        assert_eq!(std::fs::read(new_data.join("sessions.bin")).unwrap(), b"AMXSESS1-bytes");
+        assert_eq!(std::fs::read(new_data.join("lan-seen-agents.json")).unwrap(), b"mine", "a file the new version already has is not replaced");
+        assert!(!new_data.join("sessions.carrying").exists(), "no half-written leftover");
+        assert!(old_data.join("sessions.bin").is_file(), "the previous version's file is untouched");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(new_data.join("sessions.bin")).unwrap().permissions().mode() & 0o077, 0, "owner-only");
+        }
+    }
+
+    #[test]
+    fn an_upgrade_from_a_version_without_those_files_is_not_an_error() {
+        let root = tempfile::tempdir().unwrap();
+        let _prev = seed(root.path(), "0.59.26", "previous");
+        let new = db_dir(root.path(), "0.59.27");
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+        assert!(!new.parent().unwrap().join("sessions.bin").exists());
     }
 
     #[test]

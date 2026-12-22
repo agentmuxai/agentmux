@@ -1,0 +1,148 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The host popover's AgentMux Away block (host-popover-away.tsx): the one-time code a person gets from "Pair a browser", the
+ * browsers paired from this computer, and what Disconnect does. Every call is the person's own gesture in this window; srv
+ * refuses any other caller.
+ */
+
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
+import type { AwayPairingInfo } from "@/types/rpc/AwayPairingInfo";
+import { createSignal, onCleanup } from "solid-js";
+
+/** The setting that turns AgentMux Away on for this computer. Absent means off. */
+export const AWAY_SETTING = "away:allow";
+
+/** How often the list is read while a code is showing, so a browser that just paired appears without a click. */
+export const WATCH_MS = 4000;
+
+/** A pairing code on screen: what to type, and the unix ms its time is up. */
+export type AwayCode = { code: string; expiresAt: number };
+
+/** Minutes and seconds left, as `1:42`. */
+export function countdownText(ms: number): string {
+    const total = Math.max(0, Math.ceil(ms / 1000));
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/** The words of a refusal, without srv's class prefix (`FORBIDDEN: …`). */
+export function refusalText(e: unknown): string {
+    const text = e instanceof Error ? e.message : String(e);
+    return text.replace(/^[A-Z_]+:\s*/, "");
+}
+
+/** Turns AgentMux Away on or off for this computer. Resolves to an error text, or null when it went through. */
+export async function setAwayAllowed(on: boolean): Promise<string | null> {
+    try {
+        await RpcApi.SetConfigCommand(TabRpcClient, { [AWAY_SETTING]: on } as any);
+        return null;
+    } catch (e) {
+        return refusalText(e);
+    }
+}
+
+/** The block's state. Call it once inside the component: its timers end with the component. */
+export function createAwayPanel(now: () => number = Date.now) {
+    const [code, setCode] = createSignal<AwayCode | null>(null);
+    const [pairings, setPairings] = createSignal<AwayPairingInfo[]>([]);
+    const [error, setError] = createSignal<string | null>(null);
+    const [busy, setBusy] = createSignal(false);
+    // Milliseconds left on the code on screen; ticks each second.
+    const [left, setLeft] = createSignal(0);
+    let tick: ReturnType<typeof setInterval> | undefined;
+    let expiry: ReturnType<typeof setTimeout> | undefined;
+    let watch: ReturnType<typeof setInterval> | undefined;
+
+    const stopTimers = () => {
+        if (expiry !== undefined) clearTimeout(expiry);
+        if (watch !== undefined) clearInterval(watch);
+        if (tick !== undefined) clearInterval(tick);
+        expiry = watch = tick = undefined;
+    };
+    // Bumped when AgentMux Away is turned off or the block goes away: an answer that comes after that is dropped.
+    let generation = 0;
+    onCleanup(() => {
+        generation++;
+        stopTimers();
+    });
+
+    /** Reads the browsers paired from this computer. A failure is shown; the list stays as it was. */
+    const refresh = async (): Promise<void> => {
+        try {
+            const out = await RpcApi.AwayPairingsCommand(TabRpcClient);
+            setPairings(out.pairings.filter((p) => !p.revoked));
+        } catch (e) {
+            setError(refusalText(e));
+        }
+    };
+
+    /** Drops the code from the screen: its time is up, or AgentMux Away was turned off. */
+    const clearCode = () => {
+        stopTimers();
+        setCode(null);
+    };
+
+    /** "Pair a browser": asks for a code and shows it until its time is up. */
+    const pair = async (): Promise<void> => {
+        if (busy()) return;
+        setBusy(true);
+        setError(null);
+        const started = generation;
+        try {
+            const out = await RpcApi.AwayOfferCommand(TabRpcClient);
+            // Turned off, or the panel closed, while the code was being made: nothing is shown and no timer starts.
+            if (started !== generation) return;
+            stopTimers();
+            setCode({ code: out.code, expiresAt: out.expires_at });
+            setLeft(Math.max(0, out.expires_at - now()));
+            tick = setInterval(() => setLeft(Math.max(0, out.expires_at - now())), 1000);
+            expiry = setTimeout(() => {
+                clearCode();
+                void refresh();
+            }, Math.max(0, out.expires_at - now()));
+            watch = setInterval(() => void refresh(), WATCH_MS);
+        } catch (e) {
+            if (started === generation) setError(refusalText(e));
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    /** One of the person's gestures on a pairing: the call, its refusal shown if there is one, then the list read again. */
+    const act = async (call: () => Promise<unknown>): Promise<void> => {
+        setError(null);
+        try {
+            await call();
+        } catch (e) {
+            setError(refusalText(e));
+        }
+        await refresh();
+    };
+
+    /** "Disconnect": ends one pairing, then reads the list again. */
+    const disconnect = (pairingId: string) => act(() => RpcApi.AwayRevokeCommand(TabRpcClient, { pairing_id: pairingId }));
+
+    /** "It matches": the person compared the check codes. srv works the code out again from the cloud's list before it confirms. */
+    const confirm = (pairingId: string, shown: string) => act(() => RpcApi.AwayConfirmCommand(TabRpcClient, { pairing_id: pairingId, code: shown }));
+
+    /** "It doesn't match": the codes differ, so this pairing is ended and a line is logged for whoever looks at this computer. */
+    const noMatch = async (pairingId: string): Promise<void> => {
+        console.warn("[away] the person says the check codes do not match; disconnecting the pairing", pairingId);
+        await disconnect(pairingId);
+    };
+
+    /** AgentMux Away was turned off: nothing stays on screen. */
+    const reset = () => {
+        generation++;
+        clearCode();
+        setPairings([]);
+        setError(null);
+    };
+
+    return { code, left, pairings, error, busy, refresh, pair, confirm, noMatch, disconnect, reset, setError };
+}
+
+/** What `createAwayPanel` returns. */
+export type AwayPanel = ReturnType<typeof createAwayPanel>;

@@ -142,6 +142,16 @@ pub fn record_timed(purpose: &'static str, entity: &str, outcome: Outcome, text:
     );
 }
 
+/// Count how a result the person saw ended, beside the call outcomes of the same purpose (the ghost-text
+/// suggestion: taken with Tab, or dismissed). Not an [`Outcome`]: no call ended, and the label is one the
+/// pane reported, from a fixed set (`suggestion::feedback_label`). Counts only, no text.
+pub fn record_feedback(purpose: &'static str, label: &'static str) {
+    if let Ok(mut map) = counts().lock() {
+        *map.entry(purpose).or_default().entry(label).or_default() += 1;
+    }
+    tracing::info!(purpose, feedback = label, "ambient feedback");
+}
+
 /// Every count since this srv started, by purpose then outcome label.
 pub fn snapshot() -> BTreeMap<String, BTreeMap<String, u64>> {
     let Ok(map) = counts().lock() else {
@@ -197,6 +207,18 @@ mod tests {
         assert_eq!(by["accepted"], 2);
         assert_eq!(by["rejected:format"], 1);
         assert_eq!(by["skipped"], 1);
+    }
+
+    #[test]
+    fn feedback_is_counted_beside_the_outcomes_of_its_purpose() {
+        let p = "test_purpose_feedback_counts";
+        record(p, "b1", Outcome::Accepted, None);
+        record_feedback(p, "tab_taken");
+        record_feedback(p, "dismissed");
+        record_feedback(p, "dismissed");
+        let snap = snapshot();
+        let by = &snap[p];
+        assert_eq!((by["accepted"], by["tab_taken"], by["dismissed"]), (1, 1, 2));
     }
 
     #[test]

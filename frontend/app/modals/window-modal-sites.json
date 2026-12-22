@@ -21,16 +21,10 @@
   "modals/messagemodal.tsx": {
     "default-scope": 1
   },
-  "modals/userinputmodal.tsx": {
-    "default-scope": 1
-  },
   "statusbar/ConfigStatus.tsx": {
     "open-modal": 1
   },
   "store/open-command-palette.ts": {
-    "open-modal": 1
-  },
-  "store/ui-event-subs.ts": {
     "open-modal": 1
   },
   "tab/tab-close-confirm-modal.tsx": {
@@ -43,9 +37,9 @@
     "open-modal": 2
   },
   "window/workspace-modals.tsx": {
-    "default-scope": 4
+    "default-scope": 3
   },
   "window/workspaces.ts": {
-    "open-modal": 7
+    "open-modal": 6
   }
 }

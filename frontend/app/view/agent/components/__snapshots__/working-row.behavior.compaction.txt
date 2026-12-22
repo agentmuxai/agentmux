@@ -12,7 +12,7 @@
       "Compacting 0s"
   <div class="agent-working-row-right">
     "0s / ~1m 15s"
-  <span class="agent-working-row-progress" role="progressbar" aria-label="Estimated compaction progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="About 0 percent, estimated">
+  <span class="agent-working-row-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Estimated compaction progress" aria-valuenow="0" aria-valuetext="About 0 percent, estimated">
     <span class="agent-working-row-progress-fill" style="width: 0%;">
 tooltip: ["Estimate: a compaction usually takes about a minute. Claude Code doesn't report compaction progress."]
 == +21000ms 20s in (timers: 4)
@@ -30,7 +30,7 @@ tooltip: ["Estimate: a compaction usually takes about a minute. Claude Code does
       "Compacting 21s"
   <div class="agent-working-row-right">
     "21s / ~1m 15s"
-  <span class="agent-working-row-progress" role="progressbar" aria-label="Estimated compaction progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="28" aria-valuetext="About 28 percent, estimated">
+  <span class="agent-working-row-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Estimated compaction progress" aria-valuenow="28" aria-valuetext="About 28 percent, estimated">
     <span class="agent-working-row-progress-fill" style="width: 28.000000000000004%;">
 == +141000ms over the estimate (timers: 4)
 <span class="agent-working-row agent-working-row--loading">
@@ -47,7 +47,7 @@ tooltip: ["Estimate: a compaction usually takes about a minute. Claude Code does
       "Compacting 2m 21s"
   <div class="agent-working-row-right">
     "2m 21s · longer than usual"
-  <span class="agent-working-row-progress is-over" role="progressbar" aria-label="Estimated compaction progress" aria-valuemin="0" aria-valuemax="100" aria-valuetext="Taking longer than the estimate">
+  <span class="agent-working-row-progress is-over" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Estimated compaction progress" aria-valuetext="Taking longer than the estimate">
     <span class="agent-working-row-progress-fill" style="width: 95%;">
 == +142000ms compaction over (timers: 3)
 <span class="agent-working-row agent-working-row--loading">
@@ -72,7 +72,7 @@ tooltip: ["Estimate: a compaction usually takes about a minute. Claude Code does
       "Compacting 0s"
   <div class="agent-working-row-right">
     "0s / ~32s"
-  <span class="agent-working-row-progress" role="progressbar" aria-label="Estimated compaction progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="About 0 percent, estimated">
+  <span class="agent-working-row-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Estimated compaction progress" aria-valuenow="0" aria-valuetext="About 0 percent, estimated">
     <span class="agent-working-row-progress-fill" style="width: 0%;">
 tooltip: ["Estimate from your earlier compactions. Claude Code doesn't report compaction progress."]
 == +158000ms halfway (timers: 4)
@@ -90,7 +90,7 @@ tooltip: ["Estimate from your earlier compactions. Claude Code doesn't report co
       "Compacting 16s"
   <div class="agent-working-row-right">
     "16s / ~32s"
-  <span class="agent-working-row-progress" role="progressbar" aria-label="Estimated compaction progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" aria-valuetext="About 50 percent, estimated">
+  <span class="agent-working-row-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Estimated compaction progress" aria-valuenow="50" aria-valuetext="About 50 percent, estimated">
     <span class="agent-working-row-progress-fill" style="width: 50%;">
 == +158000ms reconnecting takes over: no bar (timers: 5)
 <span class="agent-working-row agent-working-row--loading">
@@ -132,5 +132,5 @@ tooltip: ["Estimate from your earlier compactions. Claude Code doesn't report co
       "Compacting 2s"
   <div class="agent-working-row-right">
     "2s / ~40s"
-  <span class="agent-working-row-progress" role="progressbar" aria-label="Estimated compaction progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="5" aria-valuetext="About 5 percent, estimated">
+  <span class="agent-working-row-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Estimated compaction progress" aria-valuenow="5" aria-valuetext="About 5 percent, estimated">
     <span class="agent-working-row-progress-fill" style="width: 5%;">

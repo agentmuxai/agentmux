@@ -30,7 +30,7 @@ vi.mock("@floating-ui/dom", () => ({
     shift: vi.fn(() => ({})),
 }));
 
-import { AgentSeatPanel, NO_SHARED_DEFINITION_NOTE } from "./AgentSeatPanel";
+import { AgentSeatPanel, noSharedDefinitionNote } from "./AgentSeatPanel";
 
 const def = (id: string, name: string, seat?: AgentSeat, is_seeded = 0) => ({ id, name, is_seeded, seat });
 
@@ -113,7 +113,7 @@ describe("AgentSeatPanel", () => {
         render(() => <AgentSeatPanel agentId="uid-x" agentName="AgentX" />);
         await waitFor(() => expect(roleSelect().value).toBe("worker"));
         fireEvent.click(screen.getByRole("button", { name: "Save" }));
-        expect(await screen.findByText(NO_SHARED_DEFINITION_NOTE)).toBeInTheDocument();
+        expect(await screen.findByText(noSharedDefinitionNote())).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Clear" }));
         expect(await screen.findByText(/already reports to this agent/)).toBeInTheDocument();
     });
@@ -153,5 +153,68 @@ describe("AgentSeatPanel", () => {
         listAgents.mockResolvedValue(AGENTS());
         render(() => <AgentSeatPanel agentId="quick-launch" agentName="Claude" />);
         expect(await screen.findByText(/no saved agent/)).toBeInTheDocument();
+    });
+});
+
+describe("AgentSeatPanel: the further leads", () => {
+    beforeEach(() => {
+        listAgents.mockReset();
+        setSeat.mockReset();
+        setSeat.mockResolvedValue({ seat: null });
+    });
+    afterEach(() => cleanup());
+
+    const rows = () => [...screen.getByTestId("agent-seat-also").querySelectorAll("select")] as HTMLSelectElement[];
+    const savedSeat = () => (setSeat.mock.calls.at(-1)?.[1] as { seat: Record<string, unknown> }).seat;
+
+    it("adds a row, offers the other agents and saves the pick with the seat", async () => {
+        listAgents.mockResolvedValue(AGENTS({ role: "worker", set_at_ms: 5 }));
+        render(() => <AgentSeatPanel agentId="uid-x" agentName="AgentX" />);
+        await waitFor(() => expect(roleSelect().value).toBe("worker"));
+        expect(rows()).toHaveLength(0);
+        fireEvent.click(screen.getByRole("button", { name: "Add" }));
+        expect(rows()).toHaveLength(1);
+        // Not itself, not a template.
+        expect([...rows()[0].options].map((o) => o.textContent)).toEqual(["Choose an agent", "Camper", "Opaz"]);
+        fireEvent.change(rows()[0], { target: { value: "uid-c" } });
+        // Once chosen, the other row cannot take it; and the primary lead is not offered.
+        fireEvent.change(leadSelect(), { target: { value: "uid-o" } });
+        expect([...rows()[0].options].map((o) => o.textContent)).toEqual(["Choose an agent", "Camper"]);
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(setSeat).toHaveBeenCalled());
+        expect(savedSeat()).toEqual({ role: "worker", qualifier: "", lead: "uid-o", area: "", also_leads: ["uid-c"] });
+    });
+
+    it("sends the list only when it changed, so an edit of another field leaves it alone", async () => {
+        listAgents.mockResolvedValue(AGENTS({ role: "worker", also_leads: ["uid-c"], set_at_ms: 5 }));
+        render(() => <AgentSeatPanel agentId="uid-x" agentName="AgentX" />);
+        await waitFor(() => expect(rows()).toHaveLength(1));
+        expect(rows()[0].value).toBe("uid-c");
+        fireEvent.input(screen.getByLabelText("Area"), { target: { value: "docs" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(setSeat).toHaveBeenCalled());
+        expect(savedSeat()).toEqual({ role: "worker", qualifier: "", lead: "", area: "docs" });
+        expect(savedSeat()).not.toHaveProperty("also_leads");
+    });
+
+    it("clears the list with Remove, and sends it empty", async () => {
+        listAgents.mockResolvedValue(AGENTS({ role: "worker", also_leads: ["uid-c", "AgentY@narko"], set_at_ms: 5 }));
+        render(() => <AgentSeatPanel agentId="uid-x" agentName="AgentX" />);
+        await waitFor(() => expect(rows()).toHaveLength(2));
+        // An agent on another machine keeps its name; a row not yet chosen is dropped on save.
+        expect([...rows()[1].options].map((o) => o.textContent)).toContain("AgentY@narko");
+        fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[1]);
+        fireEvent.click(screen.getAllByRole("button", { name: "Remove" })[0]);
+        expect(rows()).toHaveLength(0);
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(setSeat).toHaveBeenCalled());
+        expect(savedSeat().also_leads).toEqual([]);
+    });
+
+    it("stops offering a row at four", async () => {
+        listAgents.mockResolvedValue(AGENTS({ role: "worker", also_leads: ["uid-c", "uid-o", "a@x", "b@x"], set_at_ms: 5 }));
+        render(() => <AgentSeatPanel agentId="uid-x" agentName="AgentX" />);
+        await waitFor(() => expect(rows()).toHaveLength(4));
+        expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
     });
 });

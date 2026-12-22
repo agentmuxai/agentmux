@@ -93,16 +93,6 @@ pub fn card_asked(store: &Store, vault: &str, agent: Option<&str>) -> Result<Ask
     open_row(row).map(|c| Asked::One(Box::new(c)))
 }
 
-/// A card named by its id, among the Vaults the agent may use: what the person picked.
-pub fn card_by_id(store: &Store, id: &str, agent: Option<&str>) -> Result<CardTarget, String> {
-    let row = store.vault_get(id).map_err(|e| e.to_string())?.filter(|r| r.kind == card::KIND);
-    let row = row.ok_or_else(|| format!("no card {id:?}"))?;
-    if !vaults::entry_row_usable(store, &row.vault_id, agent)? {
-        return Err(format!("no card {id:?}"));
-    }
-    open_row(row)
-}
-
 /// Every card among the Vaults the agent may use, for the person's picker: the default first, then the
 /// most recently saved. A card that can't be opened (changed, or sealed with another Vault key) is left out
 /// of the list: it can't be filled, and it must not stop a fill of another card.
@@ -156,6 +146,7 @@ fn open_row(row: super::VaultRow) -> Result<CardTarget, String> {
             slot: None,
             what: "card".to_string(),
             created_at: row.created_at,
+            updated_at: row.updated_at,
             version: None,
         },
     })
@@ -194,7 +185,7 @@ mod tests {
     fn target(brand: &'static str, last_four: &str, expiry: Option<(u32, i32)>, expired: bool) -> CardTarget {
         let kind = kinds::kind(card::KIND).expect("card kind");
         CardTarget {
-            fill: FillTarget { id: "card-a".into(), kind: kind.name, typed: false, kind_info: kind, label: "A".into(), part: "number", slot: None, what: "card".into(), created_at: 1, version: None },
+            fill: FillTarget { id: "card-a".into(), kind: kind.name, typed: false, kind_info: kind, label: "A".into(), part: "number", slot: None, what: "card".into(), created_at: 1, updated_at: 1, version: None },
             brand,
             last_four: last_four.into(),
             expiry,
@@ -251,8 +242,6 @@ mod tests {
         assert_eq!(all.iter().map(|c| c.fill.id.as_str()).collect::<Vec<_>>(), [default.as_str(), plain.as_str()], "the default first");
         assert!(all[0].choice().default && !all[1].choice().default);
         assert_eq!(all[1].choice().detail, "Visa •••• 1111, expires 03/99");
-        assert!(card_by_id(&store, &plain, None).is_ok());
-        assert!(card_by_id(&store, "nope", None).is_err());
     }
 
     #[tokio::test]
@@ -272,6 +261,5 @@ mod tests {
         assert!(store.vault_update(&row).unwrap());
         let all = card_choices(&store, None).expect("one card that does not open does not fail the list");
         assert_eq!(all.iter().map(|c| c.fill.id.as_str()).collect::<Vec<_>>(), [good.as_str()]);
-        assert!(card_by_id(&store, &bad, None).is_err());
     }
 }

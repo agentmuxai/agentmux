@@ -48,6 +48,8 @@
         margin-top: var(--space-0-5);
         line-height: 1.35;
         opacity: 0.85;
+        // A path or drive name in the advice has no spaces to wrap at: break it rather than let it run past the card.
+        overflow-wrap: break-word;
     }
 }
 

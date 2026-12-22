@@ -175,6 +175,11 @@ pub fn build_codex_side_question_argv(model: Option<&str>) -> Vec<String> {
     }
     argv.push("-c".to_string());
     argv.push("web_search=\"disabled\"".to_string());
+    // The account's config.toml is ignored here, so the file-store setting has to
+    // be repeated or the turn would look for the keyring (and a sealed sign-in
+    // with no auth.json would look signed out).
+    argv.push("-c".to_string());
+    argv.push("cli_auth_credentials_store=\"file\"".to_string());
     if let Some(model) = model {
         argv.push("-m".to_string());
         argv.push(model.to_string());
@@ -185,10 +190,13 @@ pub fn build_codex_side_question_argv(model: Option<&str>) -> Vec<String> {
 }
 
 /// The Gemini policy that denies every tool, built-in and MCP. Written to
-/// disk for `--policy`. Checked against the pinned CLI (0.72.1) by
-/// capturing its request: with this policy the request declares no tools
-/// at all (an empty `functionDeclarations`), where the same CLI without it
-/// declares its built-in tools.
+/// disk for `--policy`. Checked against CLI 0.72.1 by capturing its
+/// request: with this policy the request declares no tools at all (an
+/// empty `functionDeclarations`), where the same CLI without it declares
+/// its built-in tools. The pin has moved to 0.73.0 and then 0.74.1, whose
+/// release notes change nothing in the policy format (0.73.0 fixed how
+/// shell-wrapper commands are checked; 0.74 is container and dependency
+/// work); the capture has not been repeated on either.
 pub const GEMINI_DENY_ALL_TOOLS_POLICY: &str = "\
 [[rule]]
 toolName = \"*\"

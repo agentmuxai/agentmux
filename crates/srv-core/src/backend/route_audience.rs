@@ -36,6 +36,9 @@ pub const STREAMED_BROWSER: &str = "a streamed page runs with the server's own n
 /// Reading host files for the windows.
 pub const HOST_FILES: &str = "this reads files on the host for the app's windows. A container agent reads its own files in /workspace directly; \
                           to show one in a pane, open it with the editor.";
+/// Reading the other agent tools' histories on this computer.
+pub const HOST_HISTORY: &str = "this reads the histories of the other agent tools on the host, which a container agent cannot read. \
+                             Use the MoveIn tool, whose actions the host carries out, ask a native agent or your leader, or open the Move in pane on the host.";
 /// Replacing the app.
 pub const UPGRADE: &str = "upgrading AgentMux replaces the app on the host, so container agents can't. Ask a native agent or your leader.";
 /// Global Memory is composed into every native agent's context at launch.
@@ -99,6 +102,8 @@ pub const EXCEPTIONS: &[(Match, Audience)] = &[
     (Match::Exact("/api/v1/askpass"), Audience::NativeOnly(HostCap::Exec, HOST_COMMANDS)),
     // Driving the OS
     (Match::Prefix("/api/v1/agent/desktop/"), Audience::NativeOnly(HostCap::Exec, DESKTOP)),
+    // The other agent tools' histories on this computer
+    (Match::Prefix("/api/v1/move-in/"), Audience::NativeOnly(HostCap::Read, HOST_HISTORY)),
     // The app's own plumbing
     (Match::Prefix("/api/v1/host/"), Audience::AppOnly(APP_ONLY)),
     (Match::Prefix("/api/v1/person/"), Audience::AppOnly(APP_ONLY)),
@@ -109,6 +114,10 @@ pub const EXCEPTIONS: &[(Match, Audience)] = &[
     (Match::Exact("/agentmux/reactive/agents"), Audience::AppOnly(APP_ONLY)),
     (Match::Exact("/agentmux/reactive/audit"), Audience::AppOnly(APP_ONLY)),
     (Match::Exact("/agentmux/audit/own"), Audience::AppOnly(APP_ONLY)),
+    // The status-bar chip of an attach (Debug tool): the window reads it and presses Stop; an agent has `Debug status` and `detach`.
+    (Match::Exact("/api/v1/debug-attach/state"), Audience::AppOnly(APP_ONLY)),
+    (Match::Exact("/api/v1/debug-attach/stop"), Audience::AppOnly(APP_ONLY)),
+    (Match::Exact("/agentmux/service/notice"), Audience::AppOnly(APP_ONLY)),
     (Match::Exact("/agentmux/agent/holding"), Audience::AppOnly(APP_ONLY)),
     (Match::Exact("/agentmux/diag/sagas"), Audience::AppOnly(APP_ONLY)),
     (Match::Prefix("/api/messaging/"), Audience::AppOnly(APP_ONLY)),
@@ -140,6 +149,7 @@ pub const EXCEPTIONS: &[(Match, Audience)] = &[
     (Match::Exact("/agentmux/jobs/stop-run"), Audience::AppOnly(INSTANCE_ONLY)),
     (Match::Prefix("/agentmux/viewer/"), Audience::AppOnly(INSTANCE_ONLY)),
     (Match::Prefix("/agentmux/lan/pair/"), Audience::AppOnly(INSTANCE_ONLY)),
+    (Match::Exact("/agentmux/chat/lan"), Audience::AppOnly(INSTANCE_ONLY)),
     (Match::Prefix("/.well-known/"), Audience::AppOnly(INSTANCE_ONLY)),
     // A job's local hook
     (Match::Route("/agentmux/hook/:job"), Audience::AppOnly(LOCAL_SCRIPTS)),

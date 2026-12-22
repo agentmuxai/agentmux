@@ -549,6 +549,13 @@
     }
   },
   {
+    "event": "debug:attach:changed",
+    "payloadTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
     "event": "deeplink:open",
     "payloadTs": {
       "imports": [
@@ -585,6 +592,13 @@
     }
   },
   {
+    "event": "dreams:changed",
+    "payloadTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
     "event": "dronerun:",
     "payloadTs": {
       "imports": [
@@ -608,6 +622,24 @@
         "PathChangedEvent"
       ],
       "name": "PathChangedEvent"
+    }
+  },
+  {
+    "event": "factory:gate",
+    "payloadTs": {
+      "imports": [
+        "FactoryGateEvent"
+      ],
+      "name": "FactoryGateEvent"
+    }
+  },
+  {
+    "event": "factory:limit",
+    "payloadTs": {
+      "imports": [
+        "FactoryLimitEvent"
+      ],
+      "name": "FactoryLimitEvent"
     }
   },
   {
@@ -721,6 +753,15 @@
         "InstallProgressEvent"
       ],
       "name": "InstallProgressEvent"
+    }
+  },
+  {
+    "event": "jekt:waiting",
+    "payloadTs": {
+      "imports": [
+        "JektWaitView"
+      ],
+      "name": "JektWaitView"
     }
   },
   {
@@ -907,6 +948,15 @@
     }
   },
   {
+    "event": "notifications:changed",
+    "payloadTs": {
+      "imports": [
+        "NotificationsUnread"
+      ],
+      "name": "NotificationsUnread"
+    }
+  },
+  {
     "event": "openfloatingpane",
     "payloadTs": {
       "imports": [
@@ -1043,6 +1093,15 @@
         "SensitiveView"
       ],
       "name": "SensitiveView"
+    }
+  },
+  {
+    "event": "serviceasks",
+    "payloadTs": {
+      "imports": [
+        "ServiceAsksEvent"
+      ],
+      "name": "ServiceAsksEvent"
     }
   },
   {
@@ -1194,6 +1253,15 @@
         "ToolChunk"
       ],
       "name": "ToolChunk"
+    }
+  },
+  {
+    "event": "turn:gate",
+    "payloadTs": {
+      "imports": [
+        "TurnGateView"
+      ],
+      "name": "TurnGateView"
     }
   },
   {

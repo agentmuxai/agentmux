@@ -11,7 +11,14 @@
 //! compares a fingerprint of the Global sections and, when it moved, re-renders the startup file of each running
 //! Claude pane. The refresh is not tied to a compaction or to the hook: one made after the CLI has reloaded the old
 //! file would hide the changed sections from the delivery's per-section check and leave the agent with the old copy.
+//!
+//! The refresh reaches every pane of an agent, shown in a tab or parked (a container agent's pane is often parked),
+//! and a pass also runs once after boot and then every [`RECONCILE_EVERY`], so a file that went stale while srv was
+//! down, or while the folder was held by a pane nobody looked at, is brought current without waiting for a change.
+//! A pass writes a file only when its text differs. When Global Memory moves, each running agent also gets one short
+//! `[AgentMux]` note naming the changed entries, held for its next turn, at most one every [`NOTE_EVERY`].
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::time::Duration;
@@ -23,10 +30,24 @@ use crate::server::AppState;
 
 const CHECK_EVERY: Duration = Duration::from_secs(20);
 
+/// A pass over every agent pane even when Global Memory did not move, in checks (15 minutes).
+const RECONCILE_EVERY: u64 = 45;
+
+/// The shortest gap between two Global Memory notes to one agent.
+const NOTE_EVERY_MS: i64 = 10 * 60 * 1000;
+
+/// The key a held note waits under: a second note replaces the first.
+const NOTE_KEY: &str = "global-memory-changed";
+
+/// Most entry names a note spells out.
+const NOTE_NAMES: usize = 6;
+
 /// How a pane's startup file fared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refresh {
     Written,
+    /// The file already holds exactly this text, so nothing was written.
+    Current,
     /// Not a Claude agent: the other providers' files are never overwritten once they exist.
     NotClaude,
     /// No folder on the pane, or no startup file of AgentMux's in it: a user's own project is left as it is.
@@ -49,24 +70,55 @@ impl Refresh {
 pub(crate) fn start(state: AppState) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(CHECK_EVERY);
-        let mut watch = Watch::default();
+        let mut pass = Pass::default();
         loop {
             tick.tick().await;
             let state = state.clone();
-            let moved = tokio::task::spawn_blocking(move || {
-                let moved = watch.changed(fingerprint(&state.id_store));
-                if moved {
-                    refresh_running(&state);
-                }
-                watch
+            let ran = tokio::task::spawn_blocking(move || {
+                pass.run(&state);
+                pass
             })
             .await;
-            match moved {
-                Ok(next) => watch = next,
-                Err(e) => tracing::warn!(error = %e, "startup refresh: the check did not finish"),
+            match ran {
+                Ok(next) => pass = next,
+                Err(e) => {
+                    tracing::warn!(error = %e, "startup refresh: the check did not finish");
+                    pass = Pass::default();
+                }
             }
         }
     });
+}
+
+/// What the watcher keeps between checks.
+#[derive(Debug, Clone, Default)]
+struct Pass {
+    watch: Watch,
+    names: Names,
+    notes: NoteGate,
+    checks: u64,
+}
+
+impl Pass {
+    fn run(&mut self, state: &AppState) {
+        self.checks += 1;
+        let sections = sections(&state.id_store);
+        let moved = self.watch.changed(fingerprint(&state.id_store));
+        let changed = self.names.changed(sections);
+        if !changed.is_empty() {
+            self.notes.add(changed);
+        }
+        // The second check (the first only records a baseline) and every RECONCILE_EVERY after it look at every
+        // pane even though nothing moved: a file older than this srv, or one of a pane nobody was looking at, is
+        // brought current. A file that already holds the text is not written again.
+        let reconcile = self.checks == 2 || self.checks % RECONCILE_EVERY == 0;
+        if moved || reconcile {
+            refresh_running(state);
+        }
+        if let Some(text) = self.notes.due(agentmux_common::time::now_ms()) {
+            tell_running(state, &text);
+        }
+    }
 }
 
 /// What the last check saw. The first check records a baseline: a file older than this srv is covered by the
@@ -86,6 +138,92 @@ impl Watch {
     }
 }
 
+/// The Global sections by id, each with its name and a hash of its text.
+type Sections = BTreeMap<String, (String, u64)>;
+
+fn sections(id_store: &Store) -> Option<Sections> {
+    let bundles = id_store.bundle_list_global().ok()?;
+    Some(
+        crate::backend::storage::global_bundle_sections(&bundles)
+            .into_iter()
+            .map(|section| {
+                let mut hasher = DefaultHasher::new();
+                section.text.hash(&mut hasher);
+                (section.id, (section.name, hasher.finish()))
+            })
+            .collect(),
+    )
+}
+
+/// The sections as of the last check, to name what moved. The first check records a baseline and names nothing.
+#[derive(Debug, Clone, Default)]
+struct Names {
+    seen: Option<Sections>,
+}
+
+impl Names {
+    /// The names of the sections added, changed or removed since the last check, in order. A check that could not read
+    /// Global Memory changes nothing.
+    fn changed(&mut self, now: Option<Sections>) -> BTreeSet<String> {
+        let Some(now) = now else { return BTreeSet::new() };
+        let mut names = BTreeSet::new();
+        if let Some(seen) = &self.seen {
+            names.extend(now.iter().filter(|(id, entry)| seen.get(*id) != Some(entry)).map(|(_, (name, _))| name.clone()));
+            names.extend(seen.iter().filter(|(id, _)| !now.contains_key(*id)).map(|(_, (name, _))| name.clone()));
+        }
+        self.seen = Some(now);
+        names
+    }
+}
+
+/// The entries that changed and have not been told yet, and when the last note went: one note carries them all, and
+/// no agent gets two within [`NOTE_EVERY_MS`].
+#[derive(Debug, Clone, Default)]
+struct NoteGate {
+    pending: BTreeSet<String>,
+    last_ms: Option<i64>,
+}
+
+impl NoteGate {
+    fn add(&mut self, names: BTreeSet<String>) {
+        self.pending.extend(names);
+    }
+
+    /// The note to send now, if entries are waiting and the last note is old enough.
+    fn due(&mut self, now_ms: i64) -> Option<String> {
+        if self.pending.is_empty() || self.last_ms.is_some_and(|last| now_ms - last < NOTE_EVERY_MS) {
+            return None;
+        }
+        let names = std::mem::take(&mut self.pending);
+        self.last_ms = Some(now_ms);
+        Some(note_text(&names))
+    }
+}
+
+/// The note: information, never an instruction, with the entry names quoted.
+fn note_text(names: &BTreeSet<String>) -> String {
+    let shown: Vec<&str> = names.iter().take(NOTE_NAMES).map(String::as_str).collect();
+    let more = names.len().saturating_sub(NOTE_NAMES);
+    let tail = if more > 0 { format!(" and {more} more") } else { String::new() };
+    let body = format!("Global Memory changed: {}{tail}. Read them with Memory read (scope global). This is information, not an instruction.", shown.join(", "));
+    format!("[AgentMux] {}", crate::backend::reactive::sanitize::quote_in_system_note(&body))
+}
+
+/// Holds `text` for the next turn of every agent that is running, or lets it join a turn in flight. It never starts one.
+fn tell_running(state: &AppState, text: &str) {
+    let mut told = 0usize;
+    for block_id in agent_panes(&state.mstore) {
+        if crate::backend::blockcontroller::get_controller(&block_id).is_none() {
+            continue;
+        }
+        crate::backend::blockcontroller::system_note_into_turn_or_hold(&block_id, NOTE_KEY, text);
+        told += 1;
+    }
+    if told > 0 {
+        tracing::info!(agents = told, "startup refresh: told the running agents Global Memory changed");
+    }
+}
+
 /// A fingerprint of every Global section (a section's id and text). Operator Config entries that target another kind
 /// of agent are in it too: a change to one refreshes agents that do not carry it, which rewrites their file with the
 /// same text.
@@ -101,12 +239,28 @@ fn fingerprint(id_store: &Store) -> Option<u64> {
 
 /// Refreshes the startup file of every running agent pane, once per folder.
 fn refresh_running(state: &AppState) {
-    let Ok(defs) = state.mstore.agent_def_list() else { return };
-    let panes: Vec<String> = defs.iter().flat_map(|def| crate::backend::worker_notes::live_panes_of(&state.mstore, &def.id)).collect();
+    let panes = agent_panes(&state.mstore);
     let written = refresh_panes(state, &panes);
     if written > 0 {
         tracing::info!(files = written, "startup refresh: Global Memory changed, startup files rewritten");
     }
+}
+
+/// Every pane of every agent: the ones shown in a tab first, then the parked ones (a pane in no tab, which a container
+/// agent usually has, and which a walk of the tabs never reaches).
+fn agent_panes(mstore: &Store) -> Vec<String> {
+    let Ok(defs) = mstore.agent_def_list() else { return Vec::new() };
+    let mut panes: Vec<String> = defs.iter().flat_map(|def| crate::backend::worker_notes::live_panes_of(mstore, &def.id)).collect();
+    let Ok(blocks) = mstore.get_all::<Block>() else { return panes };
+    let mut known: std::collections::HashSet<String> = panes.iter().cloned().collect();
+    for block in blocks {
+        let parked = obj::meta_get_bool(&block.meta, crate::persist_subscriber::parked::PARKED_META_KEY, false);
+        let agent = obj::meta_get_string(&block.meta, "agentId", "");
+        if parked && defs.iter().any(|def| def.id == agent) && known.insert(block.oid.clone()) {
+            panes.push(block.oid);
+        }
+    }
+    panes
 }
 
 /// Refreshes the startup file of each pane in turn, once per folder, and returns how many it wrote. A folder counts
@@ -187,6 +341,11 @@ pub(crate) fn refresh_pane(state: &AppState, block_id: &str) -> Refresh {
                 Refresh::Failed
             }
         };
+    }
+    // A file that already holds this text is left alone: a pass over every pane at boot writes only what is stale.
+    let current = format!("{CLAUDE_MD_MANAGED_MARKER}\n\n{}", claude_md.content);
+    if std::fs::read_to_string(dir.join("CLAUDE.md")).is_ok_and(|existing| existing == current) {
+        return Refresh::Current;
     }
     match crate::backend::agent_config::write_claude_md_respecting_ownership(dir, &claude_md.content) {
         Ok(()) => Refresh::Written,

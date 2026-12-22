@@ -16,15 +16,16 @@ import { atoms, getApi } from "@/store/global";
 import { DeclIconButton } from "@/app/element/ui/DeclIconButton";
 import type { JSX } from "solid-js";
 import { createMemo, createSignal, onCleanup, onMount, Show } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 
 /** A window that can take a docked pane: its host label and its backend window id. */
-export interface RedockTarget {
+interface RedockTarget {
     label: string;
     windowId: string;
 }
 
 /** A floater's label, from its URL (`?windowLabel=floating-…`), or null in any other window. */
-export function floatingWindowLabel(): string | null {
+function floatingWindowLabel(): string | null {
     const label = new URLSearchParams(window.location.search).get("windowLabel") ?? "";
     return label.startsWith("floating-") ? label : null;
 }
@@ -56,7 +57,7 @@ export async function findRedockTarget(): Promise<RedockTarget | null> {
 
 /** Where a redock put the pane: the workspace of the window that shows it, and how it was placed
  *  (`fallback`: no origin was found, so it went into the target's active tab). */
-export interface RedockResult {
+interface RedockResult {
     workspaceId: string;
     placed: "stack" | "neighbour" | "fallback";
 }
@@ -168,7 +169,7 @@ export function FloatingRedockButton(): JSX.Element {
     const decl: IconButtonDecl = {
         elemtype: "iconbutton",
         icon: <PaneRestoreGlyph />,
-        title: "Redock",
+        get title() { return t("floatingRedock.redock"); },
         click: () => {
             void redockThisFloater().then((ok) => {
                 if (!ok) refresh(); // the target may have gone: hide the button if so

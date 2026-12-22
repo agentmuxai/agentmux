@@ -64,6 +64,16 @@ pub(super) async fn auth_middleware(
         return next.run(req).await;
     }
 
+    // A single-use ticket opens the app's socket (`window_credential`): its URL carries the ticket and no key.
+    if let Some(ticket) = super::window_credential::ticket_in(req.uri()) {
+        if !super::window_credential::redeem_ticket(&ticket) {
+            return unauthorized();
+        }
+        req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
+        req.extensions_mut().insert(super::window_credential::Credential::Window);
+        return next.run(req).await;
+    }
+
     let auth_key = req
         .headers()
         .get(AUTH_KEY_HEADER)
@@ -105,14 +115,125 @@ pub(super) async fn auth_middleware(
 
     match auth_key {
         Some(key) if secret_eq(key.as_bytes(), state.auth_key.as_bytes()) => {
+            // The app's own socket is not the instance key's (`channel_policy`).
+            if let Some(refusal) = socket_refusal(&req) {
+                return refusal;
+            }
+            let external_host = request_external_host(&req);
+            if req.uri().path() == super::window_credential::SERVICE_ROUTE && request_mode(&req).external_host {
+                if let Some(external_host) = external_host {
+                    return admit_external_service_call(req, next, external_host).await;
+                }
+            }
             // Identity M4a: `caller_middleware` derives a `Caller` only for a
             // request marked as full-key authenticated — never by default.
             req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
+            // The service route decides what the instance key reaches, per method (`channel_policy`).
+            req.extensions_mut().insert(super::window_credential::Credential::Instance);
             next.run(req).await
         }
-        Some(key) => admit_grant(&key, req, next).await,
+        Some(key) => match admit_app_credential(&state, &key, req.uri().path()) {
+            // The app's own credentials: each is admitted on the route it is for.
+            Some(credential) => {
+                req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
+                req.extensions_mut().insert(credential);
+                next.run(req).await
+            }
+            None => admit_grant(&key, req, next).await,
+        },
         None => unauthorized(),
     }
+}
+
+enum AuthHost {
+    Registered(&'static super::external_host::Host),
+    #[cfg(test)]
+    Test(Arc<super::external_host::Host>),
+}
+
+impl AuthHost {
+    fn as_ref(&self) -> &super::external_host::Host {
+        match self {
+            Self::Registered(host) => host,
+            #[cfg(test)]
+            Self::Test(host) => host.as_ref(),
+        }
+    }
+}
+
+fn request_external_host(req: &Request<Body>) -> Option<AuthHost> {
+    #[cfg(test)]
+    if let Some(host) = req.extensions().get::<super::external_host::TestHost>() {
+        return Some(AuthHost::Test(host.0.clone()));
+    }
+    super::external_host::host().map(AuthHost::Registered)
+}
+
+fn request_mode(req: &Request<Body>) -> super::dispatch_guard::Mode {
+    #[cfg(test)]
+    if let Some(mode) = req.extensions().get::<super::dispatch_guard::Mode>() {
+        return *mode;
+    }
+    super::dispatch_guard::current_mode()
+}
+
+async fn admit_external_service_call(req: Request<Body>, next: Next, host: AuthHost) -> Response {
+    let Some(header) = req
+        .headers()
+        .get(super::external_host::SERVICE_CALL_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
+    else {
+        let mut req = req;
+        req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
+        req.extensions_mut().insert(super::window_credential::Credential::Instance);
+        return next.run(req).await;
+    };
+
+    let (mut parts, body) = req.into_parts();
+    let bytes = match axum::body::to_bytes(body, super::external_host::SERVICE_BODY_MAX + 1).await {
+        Ok(bytes) if bytes.len() <= super::external_host::SERVICE_BODY_MAX => bytes,
+        _ => {
+            return (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(json!({ "error": "the service call is too large" })),
+            )
+                .into_response();
+        }
+    };
+    let target = parts.uri.path_and_query().map_or_else(|| parts.uri.path().to_string(), |value| value.as_str().to_string());
+    let valid = host.as_ref().check_service_call(&header, parts.method.as_str(), &target, &bytes, agentmux_common::time::now_secs_u64()).is_ok();
+    parts.extensions.insert(ReactiveAuthVia::FullAuthKey);
+    parts.extensions.insert(if valid {
+        super::window_credential::Credential::Window
+    } else {
+        super::window_credential::Credential::Instance
+    });
+    next.run(Request::from_parts(parts, Body::from(bytes))).await
+}
+
+/// A refusal of the instance key on the app's own socket, or `None` when it is admitted there (`channel_policy`).
+fn socket_refusal(req: &Request<Body>) -> Option<Response> {
+    if req.uri().path() != "/ws" {
+        return None;
+    }
+    let carries_host_proof = req.headers().contains_key(super::external_host::CONN_HEADER);
+    if super::channel_policy::socket_admits_instance_key(super::dispatch_guard::current_mode(), carries_host_proof) {
+        return None;
+    }
+    super::channel_policy::record_refusal("instance-key", "/ws", "upgrade");
+    Some((StatusCode::FORBIDDEN, Json(json!({"error": super::channel_policy::SOCKET_REFUSED}))).into_response())
+}
+
+/// The app's own credentials other than the instance key: the window's and the launcher's ([`super::window_credential::admits`]), and
+/// the host's registration secret on the service route.
+fn admit_app_credential(state: &AppState, presented: &str, path: &str) -> Option<super::window_credential::Credential> {
+    if let Some(credential) = super::window_credential::admits(presented, path) {
+        return Some(credential);
+    }
+    let known = state.host_reg_secret.as_deref().filter(|known| !known.is_empty())?;
+    (path == super::window_credential::SERVICE_ROUTE && secret_eq(presented.as_bytes(), known.as_bytes()))
+        .then_some(super::window_credential::Credential::Host)
 }
 
 /// A credential that is not the instance key: a container agent's grant or a host agent's, else refused.
@@ -139,6 +260,12 @@ pub(super) async fn admit_host_agent(grant: crate::backend::host_grant::HostGran
     if let Some(why) = crate::backend::route_audience::host_grant_refusal(req.uri().path(), super::route_table::serves) {
         tracing::warn!(block_id = %grant.block_id, path = %req.uri().path(), "host agent request refused");
         return (StatusCode::FORBIDDEN, Json(json!({"error": format!("this route is not available to a host agent's credential: {why}")}))).into_response();
+    }
+    // From the grant's own processes ([`super::grant_origin`]).
+    let conn = req.extensions().get::<axum::extract::ConnectInfo<super::confirm_peer::Conn>>().map(|c| c.0);
+    if !super::grant_origin::admit(conn, &grant, req.uri().path()).await {
+        let error = format!("FORBIDDEN: {}", super::grant_origin::REFUSED_TEXT);
+        return (StatusCode::FORBIDDEN, Json(json!({"error": error}))).into_response();
     }
     req.extensions_mut().insert(ReactiveAuthVia::FullAuthKey);
     req.extensions_mut().insert(grant);

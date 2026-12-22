@@ -10,7 +10,14 @@ import { flightRecorder } from "@/perf/flight-recorder";
 import { commandForResponse, createSlowHandlerWatch } from "./ws-slow-handler";
 import { layoutReadProbe } from "./layout-read-probe";
 import { createHandlerCostTally } from "./ws-handler-cost";
-import { isOperatorProofSettled, operatorProofReady, reproveAfterRefusedInput, waitsForProof } from "./operator-proof";
+import {
+    isOperatorProofSettled,
+    onOperatorProofAfterFailure,
+    operatorProofOutcome,
+    operatorProofReady,
+    reproveAfterRefusedInput,
+    waitsForProof,
+} from "./operator-proof";
 
 const dlog = debugLog("wave:ws");
 
@@ -20,6 +27,12 @@ const watchSlowHandler = createSlowHandlerWatch();
 const noteHandlerCost = createHandlerCostTally();
 const reconnectHandlers: (() => void)[] = [];
 const StableConnTime = 2000;
+// No frame at all from srv for this long means the stream is wedged (a window that stopped reading
+// its socket, a srv write stuck behind it): srv pings every 10 s and answers this window's 5 s
+// pings, so silence this long is not a quiet moment. Two minutes also rides out a long main-thread
+// task, after which the queued frames arrive at once. Closing the socket reconnects and re-syncs;
+// before this, a window could sit on a stale frame until someone restarted it.
+const StreamSilenceMs = 120_000;
 // Gap between queued `blockinput` chunks when the queue drains after a
 // reconnect. Mirrors PASTE_CHUNK_DELAY_MS in block-input-sender.ts (not
 // imported: that module imports this one).
@@ -36,6 +49,15 @@ function addWSReconnectHandler(handler: () => void) {
     reconnectHandlers.push(handler);
 }
 
+/** The handlers that only repeat the window's event subscriptions: run on every reconnect (as with `addWSReconnectHandler`)
+ *  and, alone, when a proof lands after the subscriptions went out unproven. */
+const subscriptionHandlers: (() => void)[] = [];
+
+function addWSSubscriptionHandler(handler: () => void) {
+    reconnectHandlers.push(handler);
+    subscriptionHandlers.push(handler);
+}
+
 const closeHandlers: (() => void)[] = [];
 
 /** `handler` runs when an open connection closes, before the reconnect is scheduled. */
@@ -47,6 +69,11 @@ type WSEventCallback = (arg0: WSEventType) => void;
 
 type WSAuthOpts = {
     authKey: string;
+    /** Asks srv for a single-use ticket to open one connection with, read again at every connect. A connection that has this
+     *  never opens with `authKey`: when it gives no ticket, the connection waits and asks again (the window's channel is not
+     *  the key's). `authKey` is for a connection that has no way to ask. */
+    ticket?: () => Promise<string | null>;
+    windowLabel?: string;
 };
 
 class WSControl {
@@ -59,6 +86,9 @@ class WSControl {
     waitingForProof: boolean = false;
     /** The proof did not come in time: the window's own input goes out anyway (srv's answer is the refusal). */
     proofGaveUp: boolean = false;
+    /** The proof whose landing already repeats the subscriptions (subscribeAgainOnProof). */
+    subscribedAgainFor: Promise<boolean> | null = null;
+    stopListeningForProof: (() => void) | null = null;
 
     holdsForProof(msg: any): boolean {
         return isWindowOnlyWsCommand(msg) && !this.proofGaveUp && !isOperatorProofSettled();
@@ -71,9 +101,14 @@ class WSControl {
     wsLog: string[] = [];
     baseHostPort: string;
     lastReconnectTime: number = 0;
+    /** When the last frame from srv arrived; [`sendPing`] closes a stream that has gone silent. */
+    lastInboundMs: number = 0;
     authOpts: WSAuthOpts;
     noReconnect: boolean = false;
     onOpenTimeoutId: NodeJS.Timeout = null;
+    /** The ticket the next connection is opened with (`connectWithTicket`). */
+    pendingTicket: string | null = null;
+    gettingTicket: boolean = false;
 
     constructor(
         baseHostPort: string,
@@ -87,9 +122,12 @@ class WSControl {
         this.open = false;
         this.authOpts = wsAuthOpts;
         setInterval(this.sendPing.bind(this), 5000);
+        // A proof that failed at once (not only one that timed out) and landed on a retry: what was sent unproven was refused.
+        this.stopListeningForProof = onOperatorProofAfterFailure(() => this.subscribeAgainOnProof(operatorProofOutcome()));
     }
 
     shutdown() {
+        this.stopListeningForProof?.();
         this.noReconnect = true;
         this.wsConn.close();
     }
@@ -111,7 +149,36 @@ class WSControl {
         }
         this.open = false;
         this.opening = false;
-        this.connectNow("changeEndpoint");
+        void this.connectWithTicket("changeEndpoint");
+    }
+
+    /** `connectNow`, with a ticket asked for first when this connection has a way to ask. */
+    async connectWithTicket(desc: string) {
+        if (!this.authOpts?.ticket) {
+            this.connectNow(desc);
+            return;
+        }
+        if (this.gettingTicket || this.open || this.noReconnect) {
+            return;
+        }
+        this.gettingTicket = true;
+        try {
+            this.pendingTicket = (await this.authOpts.ticket().catch(() => null)) ?? null;
+        } finally {
+            this.gettingTicket = false;
+        }
+        // A connection made while the ticket was awaited stands; a second one would leave it open beside it.
+        if (this.open || this.opening) {
+            return;
+        }
+        if (!this.pendingTicket) {
+            // No ticket: the window's credential is not there yet (srv answers the host's registration a moment after it
+            // starts) or srv refused it. The instance key does not open this socket, so ask again after the usual wait.
+            dlog("no ticket for the socket; asking again");
+            this.reconnect();
+            return;
+        }
+        this.connectNow(desc);
     }
 
     connectNow(desc: string) {
@@ -121,14 +188,15 @@ class WSControl {
         this.lastReconnectTime = Date.now();
         dlog("try reconnect:", desc);
         this.opening = true;
-        this.wsConn = newWebSocket(
-            this.baseHostPort + "/ws?tabid=" + this.tabId,
-            this.authOpts
-                ? {
-                      [AUTH_KEY_HEADER]: this.authOpts.authKey,
-                  }
-                : null
-        );
+        const ticket = this.pendingTicket;
+        this.pendingTicket = null;
+        let url = this.baseHostPort + "/ws?tabid=" + this.tabId;
+        if (this.authOpts?.windowLabel) {
+            url += "&windowLabel=" + encodeURIComponent(this.authOpts.windowLabel);
+        }
+        this.wsConn = ticket
+            ? newWebSocket(url + "&ticket=" + encodeURIComponent(ticket), null)
+            : newWebSocket(url, this.authOpts && !this.authOpts.ticket ? { [AUTH_KEY_HEADER]: this.authOpts.authKey } : null);
         this.wsConn.onopen = (e: Event) => {
             this.onopen(e);
         };
@@ -140,6 +208,23 @@ class WSControl {
         };
         // turns out onerror is not necessary (onclose always follows onerror)
         // this.wsConn.onerror = this.onerror;
+    }
+
+    /** A pane-pool floater adopts the host's new label on promotion; reconnect so srv identifies it. */
+    updateWindowLabel(label: string) {
+        if (!this.authOpts || !label || this.authOpts.windowLabel === label) {
+            return;
+        }
+        this.authOpts = { ...this.authOpts, windowLabel: label };
+        if (this.gettingTicket) {
+            // The connection that is waiting for its ticket names the window by the new label when it opens.
+            return;
+        }
+        if (this.open || this.opening) {
+            this.wsConn?.close();
+        } else {
+            void this.connectWithTicket("windowLabel");
+        }
     }
 
     reconnect(forceClose?: boolean) {
@@ -169,7 +254,7 @@ class WSControl {
             dlog(`sleeping ${timeout}s`);
         }
         setTimeout(() => {
-            this.connectNow(String(this.reconnectTimes));
+            void this.connectWithTicket(String(this.reconnectTimes));
         }, timeout * 1000);
     }
 
@@ -194,6 +279,7 @@ class WSControl {
     onopen(e: Event) {
         dlog("connection open");
         this.open = true;
+        this.lastInboundMs = Date.now();
         this.proofGaveUp = false;
         this.opening = false;
         this.onOpenTimeoutId = setTimeout(() => {
@@ -203,15 +289,34 @@ class WSControl {
         // What the reconnect handlers send (re-subscriptions above all) goes
         // out straight away, ahead of anything queued while disconnected, so
         // the new connection is subscribed before queued input or RPCs run.
+        this.runReconnectHandlers();
+        this.runMsgQueue();
+    }
+
+    private runReconnectHandlers(handlers: (() => void)[] = reconnectHandlers) {
         this.inReconnectHandlers = true;
         try {
-            for (let handler of reconnectHandlers) {
+            for (let handler of handlers) {
                 handler();
             }
         } finally {
             this.inReconnectHandlers = false;
         }
-        this.runMsgQueue();
+    }
+
+    /**
+     * Every subscription is repeated once the proof lands after all. A subscription for an event srv keeps for the
+     * window waits for the proof, but only so long (`operatorProofReady`): one sent after that is refused as unproven
+     * and nothing asks for it again, so a pane that subscribed in that window (one restored by a restart) never
+     * got its output pushed and fell back on the poll for it.
+     */
+    private subscribeAgainOnProof(proof: Promise<boolean> | null) {
+        // One repeat per proof: every refused input in a burst hands on the same in-flight promise.
+        if (!proof || proof === this.subscribedAgainFor) return;
+        this.subscribedAgainFor = proof;
+        void proof.then((proven) => {
+            if (proven && this.open) this.runReconnectHandlers(subscriptionHandlers);
+        });
     }
 
     /// Send what was queued while the socket wasn't open, in order. Control
@@ -231,6 +336,7 @@ class WSControl {
                 void operatorProofReady().then(() => {
                     this.waitingForProof = false;
                     this.proofGaveUp = !isOperatorProofSettled();
+                    if (this.proofGaveUp) this.subscribeAgainOnProof(operatorProofOutcome());
                     this.runMsgQueue();
                 });
                 return;
@@ -249,6 +355,7 @@ class WSControl {
 
     onmessage(event: MessageEvent) {
         const handlingStart = performance.now();
+        this.lastInboundMs = Date.now();
         let eventData = null;
         let parseMs = 0;
         let command: string | undefined;
@@ -272,7 +379,7 @@ class WSControl {
             }
             if (eventData.type == "bus:error") {
                 // A keystroke or resize srv refused for a lapsed proof: prove the connection again.
-                reproveAfterRefusedInput(eventData.error);
+                this.subscribeAgainOnProof(reproveAfterRefusedInput(eventData.error));
             }
             command = commandForResponse(eventData);
             if (this.messageCallback) {
@@ -299,6 +406,11 @@ class WSControl {
 
     sendPing() {
         if (!this.open) {
+            return;
+        }
+        if (Date.now() - this.lastInboundMs > StreamSilenceMs) {
+            dlog("no frame from srv in", Date.now() - this.lastInboundMs, "ms — reconnecting");
+            this.wsConn.close(); // onclose schedules the reconnect
             return;
         }
         this.wsConn.send(JSON.stringify({ type: "ping", stime: Date.now() }));
@@ -362,6 +474,7 @@ export {
     WSControl,
     addWSCloseHandler,
     addWSReconnectHandler,
+    addWSSubscriptionHandler,
     globalWS,
     initGlobalWS,
     reconnectWS,

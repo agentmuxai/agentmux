@@ -34,6 +34,12 @@ pub(crate) fn install(state: &AppState) {
         let st = st.clone();
         Box::pin(async move { run_action(&st, job, &run_id).await })
     }));
+    // A scheduler self-disable (max_fires, max_age_secs, once fired) is mirrored into the drone trigger that owns the
+    // row, so a later drone save does not turn the ended trigger back on.
+    let st_sync = state.clone();
+    state.cron_scheduler.install_trigger_sync(Arc::new(move |trigger_id, enabled, reason| {
+        super::drone_triggers::set_trigger_enabled(&st_sync, trigger_id, enabled, reason);
+    }));
 }
 
 /// Carry out `job`'s action for run `run_id`.
@@ -61,12 +67,26 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
                 Err(e) => ActionOutcome::Failed(e),
             }
         }
-        Ok(Action::Drone { drone_id }) => {
-            // A drone run can spend (its Agent blocks) and a timer repeats it. Until
-            // an agent's drone job gets a notice with a veto window and run limits,
-            // only the person's runs (a temporary gate, not a rule).
+        Ok(Action::Drone { drone_id, run_on }) => {
+            // An agent's drone job runs only when its drone starts nothing that spends (no Agent or spawn step) and
+            // passes the same check an agent's `Drone fire` does. A drone that spends stays refused until an agent's
+            // drone job gets a notice with a veto window and run limits (a temporary gate, not a rule).
             if !operator_made(&job) {
-                return ActionOutcome::Failed("a drone job made by an agent doesn't run yet (temporary: its Agent blocks spend, and agent-made drone jobs get a notice with a veto window and run limits in the next change). Ask the person to create it in the Jobs tab".to_string());
+                use crate::backend::storage::drone_store::DroneStore;
+                let Some(drone) = state.id_store.drone_get(&drone_id).ok().flatten() else {
+                    return ActionOutcome::Failed(format!(
+                        "a drone an agent made doesn't run yet: no drone {drone_id:?} on this computer. Ask the person to create it in the Drones tab"
+                    ));
+                };
+                if job.created_by_uid.is_empty() {
+                    return ActionOutcome::Failed(
+                        "a drone an agent made doesn't run yet (its creator is unknown). Ask the person to create it in the Drones tab".to_string(),
+                    );
+                }
+                let who = (job.created_by_uid.as_str(), job.created_by.as_str());
+                if let Some(why) = crate::server::drone_agent::job_check(state, who, &drone) {
+                    return ActionOutcome::Failed(why);
+                }
             }
             if run_id.is_empty() {
                 return ActionOutcome::Failed("a drone job runs only with a ledger row to follow it".to_string());
@@ -75,6 +95,10 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
                 Ok(trigger) => trigger,
                 Err(e) => return ActionOutcome::Failed(e),
             };
+            // On another machine: its own drone of this one's name, followed here (Drone spec §3.3).
+            if let Some(run_on) = run_on {
+                return super::drone_run_on::start(state, &job, run_id, &drone_id, &run_on, trigger).await;
+            }
             let cap = state.cron_scheduler.runs().map(|l| l.run_cap_usd(&job));
             match super::drone_handlers::start_job_drone_run(state, &drone_id, trigger, (run_id, cap)).await {
                 Ok(_) => ActionOutcome::Drone,
@@ -111,6 +135,8 @@ fn drone_trigger(state: &AppState, job: &CronJob, run_id: &str) -> Result<serde_
     }
     fields.insert("kind".to_string(), serde_json::json!(kind));
     fields.insert("job".to_string(), serde_json::json!({ "id": job.id, "name": job.name }));
+    // The preferred alias of `job`: the trigger is the drone's own now; `job` keeps the old shape for existing graphs.
+    fields.insert("trigger".to_string(), serde_json::json!({ "id": job.id, "name": job.name }));
     fields.insert("run_id".to_string(), serde_json::json!(run_id));
     fields.insert("scheduled_for_ms".to_string(), serde_json::json!(run.as_ref().and_then(|r| r.scheduled_for_ms)));
     fields.insert("fired_at_ms".to_string(), serde_json::json!(now_ms()));
@@ -173,11 +199,12 @@ pub(crate) fn file_task_as(
     target: (String, String),
     first_line: &str,
 ) -> Result<(String, i64), crate::backend::storage::StoreError> {
-    file_task_by(store, filed_by, "", kind, title, payload, target, first_line)
+    file_task_by(store, filed_by, "", kind, title, payload, target, first_line, "")
 }
 
 /// [`file_task_as`], with the task's `created_by_uid` set to `filed_by_uid`: a tag the code that filed it can find it
-/// by later (a drone's Task block, to add a note only to a task that drone filed). Nothing authorises on it.
+/// by later (a drone's Task block, to add a note only to a task that drone filed). Nothing authorises on it. `board_id` is the board
+/// it is filed on; empty is the default board.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn file_task_by(
     store: &Store,
@@ -188,6 +215,7 @@ pub(crate) fn file_task_by(
     payload: &str,
     (target, target_uid): (String, String),
     first_line: &str,
+    board_id: &str,
 ) -> Result<(String, i64), crate::backend::storage::StoreError> {
     let now = now_ms();
     let item = WorkItem {
@@ -220,6 +248,7 @@ pub(crate) fn file_task_by(
         requested_by: filed_by.to_string(),
         requested_by_kind: requested::OTHER.to_string(),
         filed_by: filed_by.to_string(),
+        board: board_id.to_string(),
         ..Default::default()
     };
     let num = store.work_card_create(&item.id, &card, now)?;

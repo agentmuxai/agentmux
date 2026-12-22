@@ -34,16 +34,44 @@
     color: var(--secondary-text-color);
 }
 
+.agent-row-panel-note.agent-row-panel-error {
+    color: var(--error-text-color);
+}
+
 // A panel's actions: the same wrapping row of buttons the New Agent panel ends with.
+// At 200% zoom in a narrow pane a nowrap button (“Switch to existing”, “Environment…”) is wider than the
+// panel: let its words wrap inside the button (capped at the panel) instead of being cut with an ellipsis
+// at the pane's edge. Panel actions only; the shared button keeps its one-line look elsewhere.
 .agent-row-panel-actions {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
+
+    > .ui-button {
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-align: center;
+    }
 }
 
 // Seat, Bundles and Environment were modals; their bodies are the same components, now in the panel.
 .agent-row-panel-embed {
     min-width: 0;
+}
+
+// How many instruction sets the agent has picked, beside the Advanced view's button (it wraps under it in a narrow pane).
+.agent-row-panel-count {
+    align-self: center;
+    color: var(--secondary-text-color);
+}
+
+// The Advanced view's button keeps inside the panel and wraps its label when the pane is very narrow, like the words
+// around the links in the modal notes.
+.agent-row-panel-advanced .ui-button {
+    max-width: 100%;
+    white-space: normal;
+    text-align: left;
 }
 
 // The first view: what the agent's state says, then what to do with it (open, switch, fork), then the

@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import type { PaneTabManifest } from "@/app/store/pane-tab-registry";
 import { AgentViewModel } from "./agent-model";
 import { agentPaneTab } from "./agent-pane-tab";
@@ -18,8 +19,10 @@ export const agentPaneTabManifest: PaneTabManifest = {
     view: "agent",
     // "forge" was folded into the agent pane in v0.33.197.
     aliases: ["forge"],
-    label: "Agent",
-    icon: "wand-magic-sparkles",
+    get label() {
+        return t("deeplinks.views.agent");
+    },
+    icon: "robot",
     defaultColor: "amber",
     capabilities: {
         // Keep-alive per the repo owner's decision (SPEC_PANE_TAB_CONTRACT_V1
@@ -45,6 +48,7 @@ export const agentPaneTabManifest: PaneTabManifest = {
             headerText: () => model.viewText(),
             headerActions: () => model.endIconButtons(),
             contextMenu: () => model.getBodyContextMenuItems(),
+            menuLayout: () => model.bodyMenuLayout(),
             // Voice lands beside the composer (AgentFooter), not in the
             // header, and Ctrl+Shift+V still targets it.
             voice: () => model.voiceHandle(),

@@ -2,23 +2,22 @@
 <div>
   <div class="in-app-login-waiting">
     <div class="in-app-login-waiting-title">
-      "🔐 Sign in to"
-      "Claude"
+      "🔐 Sign in to Claude"
     <div class="in-app-login-hint">
       "Waiting for you to authorize in the browser — we'll detect it automatically."
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "1 · Authorize in your browser"
       <div class="in-app-login-hint">
-        "Your browser should have opened automatically. If it didn't, copy this backup link and open it manually:"
+        "No browser opened? Use Open link to open the sign-in page, or copy this link and open it yourself:"
       <div class="in-app-login-url-row">
         <code class="in-app-login-url-text" data-hover-tip="https://claude.com/cai/oauth/authorize?code=true&state=abc" aria-description="https://claude.com/cai/oauth/authorize?code=true&state=abc">
           "https://claude.com/cai/oauth/authorize?code=true&state=abc"
-      <div class="in-app-login-url-actions">
-        <span data-stand="Button" data-class="grey solid" data-disabled="false">
-          "Open link"
-        <span data-stand="Button" data-class="grey solid" data-disabled="false">
-          "Copy link"
+        <div class="in-app-login-field-actions">
+          <span data-stand="Button" data-class="grey solid" data-disabled="false">
+            "Open link"
+          <span data-stand="Button" data-class="grey solid" data-disabled="false">
+            "Copy link"
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "2 · Paste the authorization code"
@@ -41,23 +40,22 @@ submitCode claude "abc-123"
 <div>
   <div class="in-app-login-waiting">
     <div class="in-app-login-waiting-title">
-      "🔐 Sign in to"
-      "Claude"
+      "🔐 Sign in to Claude"
     <div class="in-app-login-hint">
       "Waiting for you to authorize in the browser — we'll detect it automatically."
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "1 · Authorize in your browser"
       <div class="in-app-login-hint">
-        "Your browser should have opened automatically. If it didn't, copy this backup link and open it manually:"
+        "No browser opened? Use Open link to open the sign-in page, or copy this link and open it yourself:"
       <div class="in-app-login-url-row">
         <code class="in-app-login-url-text" data-hover-tip="https://claude.com/cai/oauth/authorize?code=true&state=abc" aria-description="https://claude.com/cai/oauth/authorize?code=true&state=abc">
           "https://claude.com/cai/oauth/authorize?code=true&state=abc"
-      <div class="in-app-login-url-actions">
-        <span data-stand="Button" data-class="grey solid" data-disabled="false">
-          "Open link"
-        <span data-stand="Button" data-class="grey solid" data-disabled="false">
-          "Copy link"
+        <div class="in-app-login-field-actions">
+          <span data-stand="Button" data-class="grey solid" data-disabled="false">
+            "Open link"
+          <span data-stand="Button" data-class="grey solid" data-disabled="false">
+            "Copy link"
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "2 · Paste the authorization code"
@@ -78,23 +76,22 @@ submitCode claude "abc-123"
 <div>
   <div class="in-app-login-waiting">
     <div class="in-app-login-waiting-title">
-      "🔐 Sign in to"
-      "Claude"
+      "🔐 Sign in to Claude"
     <div class="in-app-login-hint">
       "Waiting for you to authorize in the browser — we'll detect it automatically."
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "1 · Authorize in your browser"
       <div class="in-app-login-hint">
-        "Your browser should have opened automatically. If it didn't, copy this backup link and open it manually:"
+        "No browser opened? Use Open link to open the sign-in page, or copy this link and open it yourself:"
       <div class="in-app-login-url-row">
         <code class="in-app-login-url-text" data-hover-tip="https://claude.com/cai/oauth/authorize?code=true&state=abc" aria-description="https://claude.com/cai/oauth/authorize?code=true&state=abc">
           "https://claude.com/cai/oauth/authorize?code=true&state=abc"
-      <div class="in-app-login-url-actions">
-        <span data-stand="Button" data-class="grey solid" data-disabled="false">
-          "Open link"
-        <span data-stand="Button" data-class="grey solid" data-disabled="false">
-          "Copy link"
+        <div class="in-app-login-field-actions">
+          <span data-stand="Button" data-class="grey solid" data-disabled="false">
+            "Open link"
+          <span data-stand="Button" data-class="grey solid" data-disabled="false">
+            "Copy link"
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "2 · Paste the authorization code"
@@ -107,7 +104,7 @@ submitCode claude "abc-123"
         <span data-stand="Button" data-class="grey solid" data-disabled="false">
           "Submit"
       <div class="in-app-login-hint">
-        "Code accepted — signing you in…"
+        "Code sent — signing you in…"
     <div class="in-app-login-actions">
       <span data-stand="Button" data-disabled="false">
         "Cancel login"
@@ -118,23 +115,22 @@ submitCode claude "second"
 <div>
   <div class="in-app-login-waiting">
     <div class="in-app-login-waiting-title">
-      "🔐 Sign in to"
-      "Claude"
+      "🔐 Sign in to Claude"
     <div class="in-app-login-hint">
       "Waiting for you to authorize in the browser — we'll detect it automatically."
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "1 · Authorize in your browser"
       <div class="in-app-login-hint">
-        "Your browser should have opened automatically. If it didn't, copy this backup link and open it manually:"
+        "No browser opened? Use Open link to open the sign-in page, or copy this link and open it yourself:"
       <div class="in-app-login-url-row">
         <code class="in-app-login-url-text" data-hover-tip="https://claude.com/cai/oauth/authorize?code=true&state=abc" aria-description="https://claude.com/cai/oauth/authorize?code=true&state=abc">
           "https://claude.com/cai/oauth/authorize?code=true&state=abc"
-      <div class="in-app-login-url-actions">
-        <span data-stand="Button" data-class="grey solid" data-disabled="false">
-          "Open link"
-        <span data-stand="Button" data-class="grey solid" data-disabled="false">
-          "Copy link"
+        <div class="in-app-login-field-actions">
+          <span data-stand="Button" data-class="grey solid" data-disabled="false">
+            "Open link"
+          <span data-stand="Button" data-class="grey solid" data-disabled="false">
+            "Copy link"
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "2 · Paste the authorization code"
@@ -160,23 +156,22 @@ submitCode claude "third"
 <div>
   <div class="in-app-login-waiting">
     <div class="in-app-login-waiting-title">
-      "🔐 Sign in to"
-      "Claude"
+      "🔐 Sign in to Claude"
     <div class="in-app-login-hint">
       "Waiting for you to authorize in the browser — we'll detect it automatically."
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "1 · Authorize in your browser"
       <div class="in-app-login-hint">
-        "Your browser should have opened automatically. If it didn't, copy this backup link and open it manually:"
+        "No browser opened? Use Open link to open the sign-in page, or copy this link and open it yourself:"
       <div class="in-app-login-url-row">
         <code class="in-app-login-url-text" data-hover-tip="https://claude.com/cai/oauth/authorize?code=true&state=abc" aria-description="https://claude.com/cai/oauth/authorize?code=true&state=abc">
           "https://claude.com/cai/oauth/authorize?code=true&state=abc"
-      <div class="in-app-login-url-actions">
-        <span data-stand="Button" data-class="grey solid" data-disabled="false">
-          "Open link"
-        <span data-stand="Button" data-class="grey solid" data-disabled="false">
-          "Copy link"
+        <div class="in-app-login-field-actions">
+          <span data-stand="Button" data-class="grey solid" data-disabled="false">
+            "Open link"
+          <span data-stand="Button" data-class="grey solid" data-disabled="false">
+            "Copy link"
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "2 · Paste the authorization code"
@@ -197,23 +192,22 @@ submitCode claude "third"
 <div>
   <div class="in-app-login-waiting">
     <div class="in-app-login-waiting-title">
-      "🔐 Sign in to"
-      "Claude"
+      "🔐 Sign in to Claude"
     <div class="in-app-login-hint">
       "Waiting for you to authorize in the browser — we'll detect it automatically."
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "1 · Authorize in your browser"
       <div class="in-app-login-hint">
-        "Your browser should have opened automatically. If it didn't, copy this backup link and open it manually:"
+        "No browser opened? Use Open link to open the sign-in page, or copy this link and open it yourself:"
       <div class="in-app-login-url-row">
         <code class="in-app-login-url-text" data-hover-tip="https://claude.com/cai/oauth/authorize?code=true&state=abc" aria-description="https://claude.com/cai/oauth/authorize?code=true&state=abc">
           "https://claude.com/cai/oauth/authorize?code=true&state=abc"
-      <div class="in-app-login-url-actions">
-        <span data-stand="Button" data-class="grey solid" data-disabled="false">
-          "Open link"
-        <span data-stand="Button" data-class="grey solid" data-disabled="false">
-          "Copy link"
+        <div class="in-app-login-field-actions">
+          <span data-stand="Button" data-class="grey solid" data-disabled="false">
+            "Open link"
+          <span data-stand="Button" data-class="grey solid" data-disabled="false">
+            "Copy link"
     <div class="in-app-login-step">
       <div class="in-app-login-url-label">
         "2 · Paste the authorization code"

@@ -110,6 +110,7 @@ pub fn cleanup_account_secrets(
     match &acct.secret_ref {
         SecretRef::Keychain { .. } => match crate::identity::secret_store::delete(&acct.id) {
             Ok(()) => {
+                crate::identity::oauth_tokens::delete_sealed_connector_token(&acct.id);
                 tracing::info!(
                     account_id = %acct.id,
                     provider = %acct.provider,
@@ -118,6 +119,7 @@ pub fn cleanup_account_secrets(
                 SecretCleanup::KeychainRemoved
             }
             Err(e) => {
+                crate::identity::oauth_tokens::delete_sealed_connector_token(&acct.id);
                 tracing::warn!(
                     account_id = %acct.id,
                     provider = %acct.provider,
@@ -254,11 +256,11 @@ fn history_subdir_for_auth_dir(auth_dir_name: &str) -> Option<&'static str> {
 /// non-empty directory. Returns the kept path, or `None` when the whole
 /// tree was removed.
 ///
-/// A history child that is a link (a symlink, or a Windows junction — the
-/// isolated-auth redirect to the always-global history, see
-/// `identity_auth_dirs::link_history_if_isolated`) does not hold the
-/// history itself, so the whole tree goes; `remove_dir_all` removes the
-/// link without following it. An empty history child is nothing to keep.
+/// A history child that is a link (a symlink, or a Windows junction — an
+/// older build's redirect from a channel's credential dir to the
+/// always-global history) does not hold the history itself, so the whole
+/// tree goes; `remove_dir_all` removes the link without following it. An
+/// empty history child is nothing to keep.
 ///
 /// Keeps removing the other entries after one fails, so one locked file
 /// doesn't leave the rest of the credential behind, then reports the first

@@ -32,9 +32,7 @@ revokeObjectURL blob:img-1
     <pre data-highlighted="" data-lang="text" class="files-preview-code">
       "x"
     <div class="files-preview-more">
-      "Showing the first"
-      "256 KB"
-      "."
+      "Showing the first 256 KB."
       <button type="button" class="ui-button ui-tone-accent ui-button--link">
         "Open the whole file"
 -- press Open the whole file

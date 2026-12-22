@@ -48,6 +48,13 @@ fn each_hold_names_its_reason() {
     let capped = Candidate { spent_today_micro_usd: 500, ..cand(&d) };
     assert_eq!(hold_of(&capped, Signals { daily_cap_micro_usd: Some(500), ..quiet() }), hold::DAILY_CAP);
     assert_eq!(hold_of(&capped, Signals { daily_cap_micro_usd: Some(501), ..quiet() }), "ran");
+    // The fleet's budget holds every agent's dream, a person's too, and an unreached one holds nothing.
+    let fleet = |cap, spent| Signals { fleet_cap_micro_usd: cap, fleet_spent_micro_usd: spent, ..quiet() };
+    assert_eq!(hold_of(&cand(&d), fleet(Some(5_000), 5_000)), hold::NIGHTLY);
+    assert_eq!(hold_of(&cand(&d), fleet(Some(5_000), 4_999)), "ran");
+    assert_eq!(hold_of(&cand(&d), fleet(None, u64::MAX)), "ran", "no cap is no hold");
+    let asked = dream("d2", memory_kind::PERSONAL, trigger::PERSON, NOW);
+    assert_eq!(hold_of(&cand(&asked), fleet(Some(5_000), 5_000)), hold::NIGHTLY, "a dream a person asked for waits for the budget too");
 }
 
 #[test]
@@ -124,4 +131,23 @@ fn the_nightly_sweep_is_due_once_per_local_day() {
     assert!(nightly_due(Some(20_799), 20_800));
     assert!(!nightly_due(Some(20_800), 20_800));
     assert!(!nightly_due(Some(20_801), 20_800), "a clock that moved back does not sweep twice");
+}
+
+#[test]
+fn a_person_who_typed_in_the_last_five_minutes_is_using_the_machine() {
+    assert!(!person_active(None, NOW), "no input since srv started");
+    assert!(person_active(Some(NOW - 4 * 60_000), NOW));
+    assert!(!person_active(Some(NOW - 5 * 60_000), NOW), "five minutes is no longer active");
+    assert!(person_active(Some(NOW + 1_000), NOW), "a clock that moved back counts as active");
+}
+
+#[test]
+fn a_machine_is_busy_by_its_processor_or_by_running_short_of_memory() {
+    let gb = 1u64 << 30;
+    assert!(!host_under_load(20.0, 8 * gb, 16 * gb));
+    assert!(host_under_load(80.0, 8 * gb, 16 * gb), "at the processor limit");
+    assert!(!host_under_load(79.9, 8 * gb, 16 * gb));
+    assert!(host_under_load(10.0, gb, 16 * gb), "under a tenth of the memory free");
+    assert!(!host_under_load(10.0, 2 * gb, 16 * gb));
+    assert!(!host_under_load(10.0, 0, 0), "no memory figure: the processor alone decides");
 }

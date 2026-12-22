@@ -15,6 +15,8 @@ import { CardGrid } from "@/app/element/ui/CardGrid";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import { formatTimeAgo } from "@/util/format-time";
+import { makeIconClass } from "@/util/util";
+import { ArtPicture } from "@/app/view/art/ArtGlyph";
 import { TemplateApproval } from "@/app/view/warden-jobs/job-template-approval";
 import type { DroneCardInfo } from "@/types/rpc/DroneCardInfo";
 import type { DroneDefinition } from "@/types/rpc/DroneDefinition";
@@ -28,8 +30,10 @@ import {
     runWord,
     shownDrones,
     startsOn,
+    startsOnIcon,
     templateMatches,
     templateStatus,
+    touchClass,
     touches,
     type DroneSort,
 } from "./drone-landing-cards";
@@ -70,9 +74,12 @@ const MyDrones = (p: { model: DroneViewModel; query: () => string; sort: () => D
             <Show
                 when={m.listAtom().length > 0}
                 fallback={
-                    <p class="drone-landing-explain" data-testid="drone-landing-empty">
-                        {t("drone.landing.empty")}
-                    </p>
+                    <div class="drone-landing-empty">
+                        <ArtPicture />
+                        <p class="drone-landing-explain" data-testid="drone-landing-empty">
+                            <Rich k="drone.landing.empty" />
+                        </p>
+                    </div>
                 }
             >
                 <Show when={shown().length > 0} fallback={<p class="drone-landing-explain">{t("drone.landing.noMatch")}</p>}>
@@ -110,7 +117,11 @@ const TemplateCardView = (p: { card: TemplateCard; open: boolean; onSelect: () =
                 <Card
                     title={t("drone.landing.blank")}
                     subtitle={t("drone.landing.blankHint")}
-                    meta={[<span>{t("drone.landing.starts.manual")}</span>]}
+                    meta={[
+                        <span>
+                            <i class={makeIconClass("hand", false)} aria-hidden="true" /> {t("drone.landing.starts.manual")}
+                        </span>,
+                    ]}
                     onSelect={p.onSelect}
                     data-testid="drone-landing-blank"
                 />
@@ -121,7 +132,12 @@ const TemplateCardView = (p: { card: TemplateCard; open: boolean; onSelect: () =
                     title={i().manifest?.name ?? i().id}
                     subtitle={i().manifest?.description ?? i().error ?? ""}
                     status={templateStatus(i())}
-                    meta={[<span>{startsOn(i())}</span>, <For each={touches(i())}>{(x) => <span>{x}</span>}</For>]}
+                    meta={[
+                        <span class="drone-meta-trigger">
+                            <i class={makeIconClass(startsOnIcon(i()), false)} aria-hidden="true" /> {startsOn(i())}
+                        </span>,
+                        <For each={touches(i())}>{(x) => <span class={touchClass(x)}>{x}</span>}</For>,
+                    ]}
                     selected={p.open}
                     onSelect={p.onSelect}
                     data-testid={`drone-landing-template-${i().id}`}
@@ -152,14 +168,8 @@ const Templates = (p: { model: DroneViewModel; query: () => string }): JSX.Eleme
         }
         picker.cancelApproval();
         picker.back();
-        if (card.info.state === "approved") picker.choose(card.info);
+        if (card.info.state === "approved") void picker.makeAtOnce(card.info);
         else if (card.info.state === "needs_approval" || card.info.state === "changed") picker.setApproving(card.info);
-    };
-    const approve = async () => {
-        const was = picker.approving();
-        await picker.approve();
-        const now = was ? picker.templates().find((i) => i.id === was.id) : undefined;
-        if (now?.state === "approved") picker.choose(now);
     };
     const close = () => {
         picker.cancelApproval();
@@ -171,17 +181,15 @@ const Templates = (p: { model: DroneViewModel; query: () => string }): JSX.Eleme
                 <>
                     <Show when={picker.approving()?.id === card.key}>
                         <div data-operator-only="">
-                            <TemplateApproval info={info()} busy={picker.busy()} error={null} onApprove={() => void approve()} onCancel={close} />
+                            <TemplateApproval info={info()} busy={picker.busy()} error={null} onApprove={() => void picker.approve()} onCancel={close} />
                         </div>
                     </Show>
                     <Show when={picker.chosen()?.id === card.key}>
                         <TemplateForm
                             info={info()}
-                            name={picker.name()}
                             values={picker.values()}
                             errors={picker.errors()}
                             busy={picker.busy()}
-                            onName={picker.setName}
                             onChange={(key, value) => picker.setValues({ ...picker.values(), [key]: value })}
                             onMake={() => void picker.make()}
                             onBack={close}
@@ -225,7 +233,9 @@ const Templates = (p: { model: DroneViewModel; query: () => string }): JSX.Eleme
                     <Show when={showDev()}>{grid(development, t("drone.landing.dev"))}</Show>
                 </Show>
             </Show>
-            <p class="drone-landing-note">{t("drone.landing.note")}</p>
+            <p class="drone-landing-note">
+                <Rich k="drone.landing.note" />
+            </p>
         </section>
     );
 };
@@ -248,6 +258,9 @@ export const DroneLanding = (p: { model: DroneViewModel }): JSX.Element => {
                     ]}
                 />
             </div>
+            <p class="drone-landing-ask" data-testid="drone-landing-ask">
+                <Rich k="drone.landing.askAgent" />
+            </p>
             <Show when={p.model.errorAtom()}>
                 <div class="drone-error" role="alert">
                     {p.model.errorAtom()}

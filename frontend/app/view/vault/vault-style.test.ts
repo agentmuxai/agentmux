@@ -49,15 +49,31 @@ describe("the Vault's stylesheets", () => {
         expect(css).toMatch(/\.vault-too-narrow\s*\{[^}]*display:\s*none;/);
     });
 
-    it("scrolls the requests when they are taller than the pane, so a card's buttons stay in reach", () => {
+    it("scrolls the whole pane once, so a card's buttons stay in reach and no panel scrolls on its own", () => {
         const css = sass.compile(join(dir, "vault-view.scss"), { loadPaths: [join(dir, "../../..")] }).css;
-        // The view never scrolls; the requests do, within the pane's height, and are not squeezed by the list.
+        // The view itself never scrolls; its one scroll container does, within the pane's height.
         expect(css).toMatch(/\.vault-view\s*\{[^}]*overflow:\s*hidden;/);
-        const requests = css.match(/\.vault-requests\s*\{([^}]*)\}/);
-        expect(requests).not.toBeNull();
-        expect(requests![1]).toMatch(/overflow-y:\s*auto;/);
-        expect(requests![1]).toMatch(/max-height:\s*100%;/);
-        expect(requests![1]).toMatch(/flex:\s*0 0 auto;/);
+        const scroll = css.match(/(?:^|\n)\.vault-scroll\s*\{([^}]*)\}/);
+        expect(scroll).not.toBeNull();
+        expect(scroll![1]).toMatch(/overflow-y:\s*auto;/);
+        const body = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/\./g, "\\.")}\\s*\\{([^}]*)\\}`));
+        // Nothing the pane holds is capped or scrolls inside itself: the wheel over it scrolls the pane.
+        for (const selector of [".vault-requests", ".vault-manage", ".vault-changes", ".vault-list__sections", ".vault-export-entries", ".vault-import-preview"]) {
+            const rule = body(selector);
+            expect(rule, selector).not.toBeNull();
+            expect(rule![1], selector).not.toMatch(/overflow-y:\s*auto;/);
+            expect(rule![1], selector).not.toMatch(/max-height:/);
+        }
+    });
+
+    it("flows the sections into columns of about 22rem, each whole in its column, with the wide ones across all of them", () => {
+        const css = sass.compile(join(dir, "vault-view.scss"), { loadPaths: [join(dir, "../../..")] }).css;
+        const sections = css.match(/\.vault-list__sections\s*\{([^}]*)\}/);
+        expect(sections![1]).toMatch(/column-width:\s*22rem;/);
+        const section = css.match(/(?:^|\n)\.vault-section\s*\{([^}]*)\}/);
+        expect(section![1]).toMatch(/break-inside:\s*avoid;/);
+        expect(section![1]).toMatch(/container-name:\s*vault;/);
+        expect(css).toMatch(/\.vault-section--kept,\s*\.vault-section--activity,\s*\.vault-section--archived,\s*\.vault-section--review\s*\{[^}]*column-span:\s*all;/);
     });
 
     it("keeps a chip's words in one box, so a narrow column wraps them at spaces and not inside the name", () => {
@@ -75,13 +91,14 @@ describe("the Vault's stylesheets", () => {
         expect(chip![1]).toMatch(/text-overflow:\s*ellipsis;/);
     });
 
-    it("lays an entry's row out as one grid at every width, the value and the buttons under the title in a narrow list", () => {
+    it("lays an entry's row out as the label's line, then everything else wrapping to the right", () => {
         const css = sass.compile(join(dir, "vault-view.scss"), { loadPaths: [join(dir, "../../..")] }).css;
-        const grid = css.match(/\.vault-table\.vault-entry-table tr\s*\{([^}]*)\}/);
-        expect(grid![1]).toMatch(/display:\s*grid;/);
-        expect(grid![1]).toMatch(/grid-template-areas:\s*"main value actions";/);
-        expect(css).toContain("@container vault (max-width: 36em)");
-        expect(css).toMatch(/"main main"\s*"value actions"/);
+        const row = css.match(/\.vault-table\.vault-entry-table tr\s*\{([^}]*)\}/);
+        expect(row![1]).toMatch(/flex-wrap:\s*wrap;/);
+        expect(row![1]).toMatch(/justify-content:\s*flex-end;/);
+        expect(css).toMatch(/\.vault-table\.vault-entry-table tbody td\.vault-entry-main\s*\{[^}]*flex:\s*1 0 100%;/);
+        expect(css).toMatch(/\.vault-table\.vault-entry-table tbody td\.vault-entry-meta\s*\{[^}]*display:\s*contents;/);
+        expect(css).toMatch(/\.vault-table\.vault-entry-table tbody td\.vault-actions\s*\{[^}]*flex:\s*0 0 auto;/);
     });
 
     it("clears a stacked cell's own line and padding with a rule that outranks the shared table's", () => {

@@ -146,10 +146,8 @@ pub fn build_config_files(
     let instructions_filename = crate::backend::providers::get_provider(provider_id)
         .and_then(|p| p.startup_instructions_filename);
     if let Some(filename) = instructions_filename {
-        files.push(AgentConfigFile {
-            filename: filename.to_string(),
-            content: instructions_parts.join(""),
-        });
+        // A harness that reads only so much of its startup file (agy) gets it composed to fit, the rest in a second file.
+        files.extend(crate::backend::startup_fit::startup_files(filename, provider_id, instructions_parts.join("")));
     }
 
     // ----------------------------------------------------------------
@@ -548,7 +546,7 @@ pub fn build_settings_with_hooks(
     // Append our entries last so user matchers (deny rules etc.) get a chance
     // to short-circuit before our rewrite / observation hooks. PreCompact
     // gets both matcher entries, in matcher order (manual, then auto).
-    pretooluse_entries.push(agentmux_pretooluse);
+    pretooluse_entries.extend([crate::backend::turn_gate_rows::hook_entry(), agentmux_pretooluse]);
     hooks_obj.insert("PreToolUse".to_string(), Value::Array(pretooluse_entries));
     precompact_entries.push(agentmux_precompact_manual);
     precompact_entries.push(agentmux_precompact_auto);

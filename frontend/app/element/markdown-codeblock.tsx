@@ -1,6 +1,7 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { CopyButton } from "@/app/element/copybutton";
 import { ErrorBoundary } from "@/app/element/errorboundary";
 import {
@@ -9,7 +10,8 @@ import {
     type ColoredRun,
 } from "@/util/embedded-highlight";
 import { writeText as clipboardWriteText } from "@/util/clipboard";
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createSignal, For, Show, type Accessor, type JSX } from "solid-js";
+import type { PaneTabVisibility } from "@/app/block/pane-tab-visibility";
 import { DeclIconButton } from "@/app/element/ui/DeclIconButton";
 import { Mermaid, MermaidErrorFallback } from "./markdown-mermaid";
 import "./shiki-themed.scss";
@@ -46,7 +48,7 @@ function ShikiCode(props: { className: string; lang: string; text: string; child
     );
 }
 
-const Code = (props: { className?: string; children: any; "data-highlight"?: string }) => {
+const Code = (props: { className?: string; children: any; "data-highlight"?: string; visibility?: Accessor<PaneTabVisibility> }) => {
     const className = props.className ?? "";
     const children = props.children;
     if (/\blanguage-mermaid\b/.test(className)) {
@@ -59,7 +61,7 @@ const Code = (props: { className?: string; children: any; "data-highlight"?: str
         return (
             <div data-raw-code={text}>
                 <ErrorBoundary fallback={<MermaidErrorFallback chart={text} />}>
-                    <Mermaid chart={text} />
+                    <Mermaid chart={text} visibility={props.visibility} />
                 </ErrorBoundary>
             </div>
         );
@@ -107,7 +109,7 @@ const CodeBlock = ({ children, onClickExecute }: CodeBlockProps) => {
                 {children}
             </div>
             <div class="codeblock-actions">
-                <CopyButton onClick={handleCopy} title="Copy" />
+                <CopyButton onClick={handleCopy} title={t("markdownCodeblock.copy")} />
                 {onClickExecute && (
                     <DeclIconButton
                         decl={{

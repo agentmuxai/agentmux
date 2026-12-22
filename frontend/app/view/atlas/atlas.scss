@@ -79,6 +79,11 @@
     border-radius: var(--radius-sm);
 }
 
+.atlas-legend__line {
+    flex: none;
+    overflow: visible;
+}
+
 .atlas-legend__name {
     color: var(--main-text-color);
     font-weight: 600;
@@ -213,6 +218,13 @@
 
     &--spawned {
         stroke-dasharray: 4 3;
+    }
+
+    // A further lead: a long dash, so it is not taken for the spawned line's short one or a task's dotted one, at 60% of the
+    // reports-to line's strength.
+    &--also {
+        stroke-dasharray: 8 5;
+        stroke-opacity: 0.33;
     }
 }
 
@@ -441,6 +453,22 @@
     min-width: 0;
 }
 
+// The agent's two icons: its harness, with the model answering as the small badge, as every other agent row draws
+// them. It keeps its own size and never shrinks; the name is what is cut.
+.atlas-node__icon {
+    flex: none;
+    overflow: visible;
+}
+
+// The harness was not reported: a muted ring the size of a mark, where the pair would be, so the name keeps its place.
+.atlas-node__icon--unknown {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--secondary-text-color);
+    font-size: var(--text-2xs);
+}
+
 .atlas-node__name {
     min-width: 0;
     overflow: hidden;
@@ -582,19 +610,37 @@
 }
 
 .atlas-node__sub {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
     overflow: hidden;
     color: var(--secondary-text-color);
     font-size: var(--text-2xs);
-    text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-// The seat as its coloured tag (agent-model/seat-tag.tsx), cut with an ellipsis inside the node's one line; the line
-// takes the tag's own tight height, so the node (a fixed height in atlas-layout.ts) does not grow.
+// The seat as its coloured tag (agent-model/seat-tag.tsx). The line takes the tag's own tight height, so the node
+// (a fixed height in atlas-layout.ts) does not grow. The tag keeps its words; only a tag wider than the line is cut.
+// The specialty beside it is what shrinks.
 .atlas-node__sub .atlas-node__seat {
     display: block;
+    flex: 0 0 auto;
+    min-width: 0;
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.atlas-node__specialty {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.atlas-node__muted {
+    color: var(--secondary-text-color);
 }
 
 .atlas-node__dot {
@@ -736,6 +782,36 @@
         margin: 0;
         overflow-wrap: anywhere;
     }
+}
+
+.atlas-card__seat-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
+    // A qualifier lives on the tag. A long one is wider than the card, so the tag shrinks and cuts
+    // and the line does not scroll sideways.
+    overflow: hidden;
+}
+
+// The seat tag (element/ui/tag.scss) is an inline flex, which will not cut its words. A block
+// with a capped width does, the same way the node tag does.
+.atlas-card__tag {
+    display: block;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.atlas-card__specialty {
+    min-width: 0;
+}
+
+.atlas-card__muted {
+    color: var(--secondary-text-color);
 }
 
 // A second line under a row's value, such as who else is on an account.

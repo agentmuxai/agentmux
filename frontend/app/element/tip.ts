@@ -15,7 +15,7 @@
 // Button / IconButton, and a tip never goes on an element that is itself `disabled` (a disabled
 // control gets no pointer events): put it on a wrapper (`span.ui-tooltip-anchor`).
 
-export interface TipAttributes {
+interface TipAttributes {
     "data-hover-tip"?: string;
     "data-hover-tip-instant"?: "";
     "aria-description"?: string;

@@ -13,6 +13,14 @@
 
 pub mod acp;
 pub mod acp_prelaunch;
+mod acp_auth;
+mod agy_home;
+mod grok_route;
+mod hermes_default_model;
+mod hermes_home;
+mod hermes_model_block;
+mod pi_route;
+mod route_home;
 pub mod acp_mcp;
 pub mod agent_lock;
 pub mod app_server;
@@ -20,12 +28,14 @@ mod app_server_input;
 pub mod app_server_controller;
 pub mod app_server_protocol;
 pub mod core;
+pub(crate) mod launch_note;
 pub mod durable_mode;
 pub mod durable_ssh;
 pub mod durable_tmux;
 pub mod health;
 pub mod loop_stop;
 pub mod msp;
+mod msp_workspace_mcp;
 pub mod msp_protocol;
 pub mod msp_session;
 pub mod persistent;
@@ -43,6 +53,7 @@ pub(crate) mod stderr_log;
 pub mod subprocess;
 pub mod term_size;
 pub mod tmux_pane;
+pub mod first_answer_watch;
 pub mod watchdog;
 
 use std::any::Any;
@@ -93,8 +104,6 @@ pub const META_KEY_CONTROLLER: &str = "controller";
 pub const META_KEY_CONNECTION: &str = "connection";
 pub const META_KEY_CMD: &str = "cmd";
 pub const META_KEY_CMD_CWD: &str = "cmd:cwd";
-#[allow(dead_code)]
-pub const META_KEY_CMD_SHELL: &str = "cmd:shell";
 pub const META_KEY_CMD_ARGS: &str = "cmd:args";
 pub const META_KEY_CMD_ENV: &str = "cmd:env";
 /// On an agent block: the block id of its shell drawer, the headless terminal
@@ -103,14 +112,29 @@ pub const META_KEY_SHELL_SUBBLOCK_ID: &str = "term:shellsubblockid";
 
 /// A meta value that is an object of strings, or a JSON string encoding one,
 /// as a string map. Non-string values are skipped; any other shape is empty.
+/// A value still sealed with the Vault key (the key could not open it when the block was read) is skipped too:
+/// a process never gets the ciphertext in place of the value. [`refuse_sealed_env`] stops the launch before that matters.
 pub fn meta_string_map(meta: &MetaMapType, key: &str) -> HashMap<String, String> {
-    match meta.get(key) {
+    let mut map: HashMap<String, String> = match meta.get(key) {
         Some(serde_json::Value::Object(values)) => values
             .iter()
             .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
             .collect(),
         Some(serde_json::Value::String(s)) => serde_json::from_str(s).unwrap_or_default(),
         _ => HashMap::new(),
+    };
+    map.retain(|_, v| !crate::backend::storage::block_env_seal::is_unopened(v));
+    map
+}
+
+/// Stops a launch whose pane environment holds a value the Vault key could not open (it is still sealed text): the
+/// process would run without it, against the provider's defaults. Names the pane and says how to fix it.
+pub fn refuse_sealed_env(block_id: &str, meta: &MetaMapType) -> Result<(), String> {
+    match crate::backend::storage::block_env_seal::unopened_var(meta) {
+        Some(name) => Err(format!(
+            "pane {block_id} is not started: its environment variable {name} is sealed with the Vault key, which is not available to AgentMux right now. Restore the Vault key and open it again"
+        )),
+        None => Ok(()),
     }
 }
 
@@ -149,16 +173,6 @@ pub const META_KEY_CMD_CLEAR_ON_START: &str = "cmd:clearonstart";
 pub const META_KEY_CMD_CLOSE_ON_EXIT: &str = "cmd:closeonexit";
 pub const META_KEY_CMD_CLOSE_ON_EXIT_FORCE: &str = "cmd:closeonexitforce";
 pub const META_KEY_CMD_CLOSE_ON_EXIT_DELAY: &str = "cmd:closeonexitdelay";
-#[allow(dead_code)]
-pub const META_KEY_CMD_INIT_SCRIPT: &str = "cmd:initscript";
-#[allow(dead_code)]
-pub const META_KEY_CMD_INIT_SCRIPT_BASH: &str = "cmd:initscript.bash";
-#[allow(dead_code)]
-pub const META_KEY_CMD_INIT_SCRIPT_ZSH: &str = "cmd:initscript.zsh";
-#[allow(dead_code)]
-pub const META_KEY_CMD_INIT_SCRIPT_FISH: &str = "cmd:initscript.fish";
-#[allow(dead_code)]
-pub const META_KEY_CMD_INIT_SCRIPT_PWSH: &str = "cmd:initscript.pwsh";
 pub const META_KEY_TERM_LOCAL_SHELL_PATH: &str = "term:localshellpath";
 pub const META_KEY_TERM_LOCAL_SHELL_OPTS: &str = "term:localshellopts";
 
@@ -369,6 +383,12 @@ pub trait Controller: Send + Sync {
     /// the Stop button's: `send_input(SIGINT)`, which kills the process (the session resumes at the next message).
     fn interrupt_turn(&self) -> Result<(), String> {
         self.send_input(BlockInputUnion::signal("SIGINT"), None)
+    }
+
+    /// [`Self::interrupt_turn`], for a turn the Supervisor found stuck: a controller that records why it ended the turn says
+    /// so as the Supervisor's, and answers `Err` when no turn is in flight.
+    fn interrupt_stuck_turn(&self) -> Result<(), String> {
+        self.interrupt_turn()
     }
 
     /// Ask the harness to end the turn in progress and keep its session, as the protocol offers it (ACP's `session/cancel`).
@@ -636,6 +656,7 @@ pub fn delete_controller(block_id: &str) {
     }
     release_block_processes(block_id);
     term_size::forget(block_id);
+    launch_note::forget(block_id);
     // Messages a replaced subprocess controller left for a replacement that will not come.
     subprocess::forget_left_for_replacement(block_id);
 }
@@ -732,15 +753,6 @@ pub(crate) fn close_on_exit(tab_id: String, block_id: String) {
 /// Get all controllers (snapshot).
 pub fn get_all_controllers() -> HashMap<String, Arc<dyn Controller>> {
     CONTROLLER_REGISTRY.read().unwrap().clone()
-}
-
-/// Stop all running controllers gracefully.
-#[allow(dead_code)]
-pub fn stop_all_controllers() {
-    let controllers = get_all_controllers();
-    for (_, ctrl) in controllers {
-        let _ = ctrl.stop(true, STATUS_DONE);
-    }
 }
 
 // ---- Public API functions ----
@@ -867,7 +879,11 @@ pub fn deliver_agent_message_from(
     let ctrl =
         get_controller(block_id).ok_or_else(|| format!("no controller for block {block_id}"))?;
     // The person's own words carry the mark only srv writes; every other origin has its marker in the text already.
-    let message = from.as_model_text(message);
+    let marked = from.as_model_text(message);
+    let names = [ctrl.agent_id(), ctrl.stable_agent_id()];
+    let names: Vec<&str> = names.iter().flatten().map(String::as_str).collect();
+    crate::backend::jekt_quotes::note_person_input(&from, &names, message, &marked);
+    let message = marked;
     // srv's held `[AgentMux]` notes go with this message; they are held
     // again if it doesn't go, or goes as keystrokes.
     let (message, held) = crate::backend::reactive::held_notes::attach(block_id, &message);
@@ -1037,6 +1053,8 @@ pub fn resync_controller(
         return Err(why.to_string());
     }
 
+    refuse_sealed_env(block_id, &block.meta)?;
+
     let controller_type = resync_steps::effective_controller_type(block, controller_type)?;
 
     tracing::info!(
@@ -1180,6 +1198,25 @@ mod cmd_env_tests {
         assert!(trimmed.contains("\x1b[38;2;128;128;128m[") && !trimmed.contains("\x1b[2m"));
     }
 
+
+    #[test]
+    fn a_pane_environment_value_the_key_could_not_open_stops_the_launch_and_never_reaches_a_process() {
+        let sealed = format!("{}00ff", crate::backend::storage::block_env_seal::PREFIX);
+        let mut meta = MetaMapType::new();
+        meta.insert(META_KEY_CMD_ENV.to_string(), serde_json::json!({"K": "v", "TOKEN": sealed}));
+        let err = super::refuse_sealed_env("blk-9", &meta).unwrap_err();
+        assert!(err.contains("blk-9") && err.contains("TOKEN") && err.contains("Vault key"), "{err}");
+        let env = cmd_env_of(&meta);
+        assert_eq!(env.get("K").map(String::as_str), Some("v"));
+        assert!(!env.contains_key("TOKEN"), "no ciphertext is handed to a process");
+
+        meta.insert(META_KEY_CMD_ENV.to_string(), serde_json::json!(format!("{{\"TOKEN\":\"{sealed}\"}}")));
+        assert!(super::refuse_sealed_env("blk-9", &meta).is_err(), "the JSON-string form too");
+
+        meta.insert(META_KEY_CMD_ENV.to_string(), serde_json::json!({"K": "v"}));
+        assert!(super::refuse_sealed_env("blk-9", &meta).is_ok());
+        assert!(super::refuse_sealed_env("blk-9", &MetaMapType::new()).is_ok());
+    }
 
     #[test]
     fn cmd_env_reads_the_object_form_and_the_json_string_form() {

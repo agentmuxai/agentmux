@@ -23,6 +23,7 @@ import { FileTreeModel } from "./file-tree-model";
 import { createFileTreeState, type FileTreeProps } from "./file-tree-state";
 import { NodeAfter, NodeRow, type TreeNodeProps } from "./file-tree-node";
 import { listRows, pathOfId } from "./file-tree-list-rows";
+import { t } from "@/app/i18n/i18n";
 
 export function FileTree(props: FileTreeProps): JSX.Element {
     const s = createFileTreeState(props);
@@ -42,7 +43,7 @@ export function FileTree(props: FileTreeProps): JSX.Element {
                 class="file-tree-body"
                 itemClass="file-tree-item"
                 idAttr="data-path"
-                label="Files"
+                label={t("editorTree.files")}
                 rows={listRows(s.rows())}
                 tabStop={s.tabStop()}
                 isSelected={(id) => props.model.selectedPath() === pathOfId(id)}
@@ -82,27 +83,27 @@ function FileTreeToolbar(props: FileTreeToolbarProps): JSX.Element {
             <Show when={props.onHideTree}>
                 <IconButton
                     icon="angles-left"
-                    label="Hide file tree"
+                    label={t("editorTree.hide")}
                     density="compact"
                     onClick={() => props.onHideTree?.()}
                 />
             </Show>
             <IconButton
                 icon={props.showHidden ? "eye" : "eye-slash"}
-                label={props.showHidden ? "Hide hidden files" : "Show hidden files"}
+                label={props.showHidden ? t("editorTree.hideHidden") : t("editorTree.showHidden")}
                 density="compact"
                 pressed={props.showHidden}
                 onClick={props.onToggleHidden}
             />
             <IconButton
                 icon="square-minus"
-                label="Collapse all folders"
+                label={t("editorTree.collapseAll")}
                 density="compact"
                 onClick={() => props.model.collapseAll()}
             />
             <IconButton
                 icon="arrows-rotate"
-                label="Refresh tree"
+                label={t("editorTree.refresh")}
                 density="compact"
                 onClick={() => props.model.refresh()}
             />

@@ -65,67 +65,67 @@ pub struct DownloadSpec {
 
 /// Grok and Muse Code are pinned below: each asset carries the hash taken for it.
 pub static SPECS: &[DownloadSpec] = &[
-// xAI publishes no checksum for Grok, so these were taken once on 2026-11-25
-// from x.ai itself and are the pin: a changed file fails the install. The Windows
+// xAI publishes no checksum for Grok, so these were taken once on 2026-12-13
+// (1.0.112; 2026-11-25 for 1.0.92) from x.ai itself and are the pin: a changed file fails the install. The Windows
 // builds are Authenticode-signed (X.AI LLC). The installer's extras
 // (`grove*` and a MinGit on Windows) are not fetched: grove falls back to the
 // git on PATH.
 DownloadSpec {
     provider_id: "grok",
-    version: "1.0.92",
-    url_prefix: "https://x.ai/cli/grok-1.0.92-",
+    version: "1.0.112",
+    url_prefix: "https://x.ai/cli/grok-1.0.112-",
     assets: &[
         Asset {
             os: "windows",
             arch: "x86_64",
-            url: "https://x.ai/cli/grok-1.0.92-windows-x86_64.exe",
-            sha256: "060e51f93743b540e59c5cf9c81c0ce7b48b61c263f09235d981a6ababb1c9d7",
-            size: 187_417_232,
+            url: "https://x.ai/cli/grok-1.0.112-windows-x86_64.exe",
+            sha256: "9cd389579967435c9275ce39557fdd8d90bb297cc80e994468b01b5b3f0acb3f",
+            size: 191_944_336,
             archive: Archive::Raw,
             exe_in_archive: "",
         },
         Asset {
             os: "windows",
             arch: "aarch64",
-            url: "https://x.ai/cli/grok-1.0.92-windows-aarch64.exe",
-            sha256: "5fe563f7edb357a81d7f42022f5a23a471f43efbc62c5d595c592e0fe1c0b2f4",
-            size: 159_494_800,
+            url: "https://x.ai/cli/grok-1.0.112-windows-aarch64.exe",
+            sha256: "5fc439b9422fc204349e21acd1374923e5c9798d5e06cae0ce238dbb8bbdddaf",
+            size: 163_416_720,
             archive: Archive::Raw,
             exe_in_archive: "",
         },
         Asset {
             os: "macos",
             arch: "aarch64",
-            url: "https://x.ai/cli/grok-1.0.92-macos-aarch64",
-            sha256: "8b5f67b24f2cc9a4341d8e2eb7f67e3228d7d647ed04752a4f932f7133e5ab08",
-            size: 190_640_272,
+            url: "https://x.ai/cli/grok-1.0.112-macos-aarch64",
+            sha256: "ac589c5944722f099731e54e6e8ed13964c87a84440efc97fe7a73105c04dbd0",
+            size: 193_596_768,
             archive: Archive::Raw,
             exe_in_archive: "",
         },
         Asset {
             os: "macos",
             arch: "x86_64",
-            url: "https://x.ai/cli/grok-1.0.92-macos-x86_64",
-            sha256: "66b7a3ef1d647280ac649b68d89b5a3d4800b1ae9df76707c011e2d400858ea9",
-            size: 205_385_984,
+            url: "https://x.ai/cli/grok-1.0.112-macos-x86_64",
+            sha256: "7216ae4fbdde3ed0aac383c7857e672d4b2e1e2425b1b41038967cfe5b45d75b",
+            size: 205_465_472,
             archive: Archive::Raw,
             exe_in_archive: "",
         },
         Asset {
             os: "linux",
             arch: "x86_64",
-            url: "https://x.ai/cli/grok-1.0.92-linux-x86_64",
-            sha256: "add4d201dbf2c0bd6077a36feb55a76939de30bae48dbb06f16b2307d38ceacb",
-            size: 208_487_936,
+            url: "https://x.ai/cli/grok-1.0.112-linux-x86_64",
+            sha256: "ceafd11e39f97a608b7ff467bc7830a4f2102ae5ca2465445f032c12e2233145",
+            size: 213_046_504,
             archive: Archive::Raw,
             exe_in_archive: "",
         },
         Asset {
             os: "linux",
             arch: "aarch64",
-            url: "https://x.ai/cli/grok-1.0.92-linux-aarch64",
-            sha256: "8c74f1dc6cdc1befff6b9faada06bec4cf6759d04f2a60cdc28ece5ff696b44f",
-            size: 178_160_184,
+            url: "https://x.ai/cli/grok-1.0.112-linux-aarch64",
+            sha256: "9c6df4f65f27989298260b52bc206404472b2b878b803cf094115fbac07b9d27",
+            size: 181_980_320,
             archive: Archive::Raw,
             exe_in_archive: "",
         },
@@ -276,14 +276,26 @@ impl std::fmt::Display for DownloadError {
     }
 }
 
-/// Whether AgentMux installs `provider_id` itself without npm: a pinned release download.
+/// Whether AgentMux installs `provider_id` itself without npm: a pinned release
+/// download (Grok, Muse) or a hash-locked Python venv through uv (Hermes).
 pub fn is_managed_install(provider_id: &str) -> bool {
-    download_spec(provider_id).is_some()
+    download_spec(provider_id).is_some() || crate::backend::cli_uv::uv_spec(provider_id).is_some()
+}
+
+/// A harness AgentMux installs nothing of (no npm package, no managed download: Antigravity CLI, a closed binary from Google's
+/// own installer). The copy the person has is the only one there is, so it is found on PATH or in its installer's folder
+/// whatever `cli:usepath` says: that setting chooses between AgentMux's copy and the person's, and here there is no first.
+pub fn is_person_installed(provider_id: &str) -> bool {
+    crate::backend::providers::get_provider(provider_id)
+        .is_some_and(|p| p.tier != crate::backend::providers::Tier::Custom && p.npm_package.is_empty())
+        && !is_managed_install(provider_id)
 }
 
 /// The pin a managed install of `provider_id` is keyed by.
 fn managed_version(provider_id: &str) -> Option<&'static str> {
-    download_spec(provider_id).map(|s| s.version)
+    download_spec(provider_id)
+        .map(|s| s.version)
+        .or_else(|| crate::backend::cli_uv::uv_spec(provider_id).map(|s| s.version))
 }
 
 /// Install `provider_id`'s pinned copy, **async**: take the cross-instance
@@ -315,6 +327,32 @@ pub async fn install_managed_cli(
     install_managed_into(paths, provider.id, provider.cli_command, on_line, cancel).await
 }
 
+/// The managed CLI of `provider_id`, installed on demand for `agent.open`: install it (as `install.start` does) and
+/// wait up to `wait`. A wait that runs out is [`cli_install::EnsureError::StillInstalling`] and does not stop the install:
+/// it carries on in its own task, and a later call waits on its lock and reuses the result.
+pub async fn ensure_managed_installed(paths: DataPaths, provider_id: &str, wait: Duration) -> Result<PathBuf, cli_install::EnsureError> {
+    let id = provider_id.to_string();
+    ensure_managed_with(wait, async move {
+        // Nothing cancels it: an open that stops waiting leaves the install running.
+        let cancel = AtomicBool::new(false);
+        install_managed_cli(&paths, &id, &|_, _| {}, &cancel).await
+    })
+    .await
+}
+
+/// [`ensure_managed_installed`] over any install, so a test needs no network.
+pub async fn ensure_managed_with<F>(wait: Duration, install: F) -> Result<PathBuf, cli_install::EnsureError>
+where
+    F: std::future::Future<Output = Result<InstallOutcome, DownloadError>> + Send + 'static,
+{
+    match tokio::time::timeout(wait, tokio::spawn(install)).await {
+        Ok(Ok(Ok(InstallOutcome::Installed(bin) | InstallOutcome::AlreadyInstalled(bin)))) => Ok(bin),
+        Ok(Ok(Err(e))) => Err(cli_install::EnsureError::Failed(e.to_string())),
+        Ok(Err(join)) => Err(cli_install::EnsureError::Failed(format!("the install task failed: {join}"))),
+        Err(_elapsed) => Err(cli_install::EnsureError::StillInstalling),
+    }
+}
+
 /// Install into the install dir; the caller holds the lock and has cleared
 /// leftovers. A failure removes the partial dir, so nothing unmarked is left.
 pub async fn install_managed_into(
@@ -324,6 +362,9 @@ pub async fn install_managed_into(
     on_line: &(dyn Fn(&'static str, &str) + Sync),
     cancel: &AtomicBool,
 ) -> Result<InstallOutcome, DownloadError> {
+    if let Some(spec) = crate::backend::cli_uv::uv_spec(provider_id) {
+        return crate::backend::cli_uv::install_into(paths, spec, cli_command, on_line, cancel).await;
+    }
     let spec = download_spec(provider_id).ok_or_else(|| DownloadError::NoSource(provider_id.to_string()))?;
     install_into(paths, spec, cli_command, on_line, cancel).await
 }
@@ -380,6 +421,25 @@ pub(crate) async fn install_asset(
     on_line("stdout", &format!("{} {version} is installed", spec.provider_id));
     cli_install::mark_complete(dir, spec.version).map_err(|e| DownloadError::Mark(dir.to_path_buf(), e))?;
     Ok(InstallOutcome::Installed(bin))
+}
+
+/// The program of `asset`, a pinned release for another platform (the Linux `uv` that a container's install helper runs):
+/// downloaded, checked against its size and SHA-256, unpacked here and read into memory. Nothing runs it on this machine.
+pub(crate) async fn fetch_exe_bytes(
+    spec: &DownloadSpec,
+    asset: &Asset,
+    on_line: &(dyn Fn(&'static str, &str) + Sync),
+    cancel: &AtomicBool,
+) -> Result<Vec<u8>, DownloadError> {
+    let work = tempfile::tempdir().map_err(|e| DownloadError::Unpack(e.to_string()))?;
+    let archive = work.path().join("download.part");
+    fetch_verified(asset, &archive, spec, on_line, cancel).await?;
+    let out = work.path().join("exe");
+    let (src, exe, kind, dest) = (archive, asset.exe_in_archive, asset.archive, out.clone());
+    tokio::task::spawn_blocking(move || extract_exe(&src, kind, exe, &dest))
+        .await
+        .map_err(|e| DownloadError::Unpack(e.to_string()))??;
+    std::fs::read(&out).map_err(|e| DownloadError::Unpack(e.to_string()))
 }
 
 /// Stream `asset.url` into `dest`, hashing as it arrives. Refuses more bytes

@@ -19,7 +19,7 @@
 import type { LongFrame, LongFrameScript } from "./long-frames";
 
 /** A promise continuation that ran this long, or longer, is named. */
-export const SLOW_JSON_CONTINUATION_MS = 250;
+const SLOW_JSON_CONTINUATION_MS = 250;
 /** The answers remembered: a frame is described within a second or two of its end, and few answers arrive in one. */
 export const KEPT_ANSWERS = 64;
 /** At most this many lines in a window, so a slow stretch does not make the log pipe part of the problem. */

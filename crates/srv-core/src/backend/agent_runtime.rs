@@ -606,7 +606,7 @@ pub fn with_runtime_flags(meta: &MetaMapType, args: Vec<String>) -> Vec<String> 
     let raw_provider = crate::backend::obj::meta_get_string(meta, "agentProvider", "");
     let listed = account_listed_models(crate::backend::providers::resolve_provider_alias(&raw_provider));
     let args = with_runtime_flags_listed(meta, args, &listed);
-    crate::backend::agent_mcp_flag::with_mcp_config_flag(meta, args)
+    crate::backend::turn_gate_rows::with_hook_flag(meta, crate::backend::agent_mcp_flag::with_mcp_config_flag(meta, args))
 }
 
 /// [`with_runtime_flags`], given the models the provider's accounts list.

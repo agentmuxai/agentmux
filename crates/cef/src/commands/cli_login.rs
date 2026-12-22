@@ -9,6 +9,7 @@
 // cluster is a self-contained subsystem with its own state fields
 // (`AppState::cli_login_*`) and its own dedicated test modules.
 
+use super::cli_login_group as group;
 use agentmux_common::login_pty::{extract_auth_url, DsrRespondingReader, DSR_CURSOR_POSITION_REPLY, LOGIN_PTY_COLS};
 #[cfg(windows)]
 use agentmux_common::win32::NoWindow;
@@ -33,11 +34,17 @@ pub enum CliLoginStdin {
     Pty(Box<dyn std::io::Write + Send>),
 }
 
+/// What ends a line sent to a login child: a pipe's reader wants the newline, a terminal's Enter is the carriage return (a
+/// raw-mode prompt such as Antigravity's takes a bare newline as Ctrl+J and never submits the code typed before it).
+fn line_end(pty: bool) -> &'static str {
+    if pty { "\r" } else { "\n" }
+}
+
 impl CliLoginStdin {
-    /// Write a line (terminated with `\n`) to the child's stdin. Used
+    /// Write a line to the child's stdin, ended as its kind of stdin ends a line (`line_end`). Used
     /// by `set_provider_auth` to deliver an OAuth code.
     pub async fn write_line(&mut self, line: &str) -> std::io::Result<()> {
-        let payload = format!("{}\n", line);
+        let payload = format!("{}{}", line, line_end(matches!(self, CliLoginStdin::Pty(_))));
         match self {
             CliLoginStdin::Pipe(s) => {
                 use tokio::io::AsyncWriteExt;
@@ -109,16 +116,10 @@ pub async fn run_cli_login(
         })
         .unwrap_or_default();
 
-    let auth_env: std::collections::HashMap<String, String> = args
-        .get("auth_env")
-        .or_else(|| args.get("authEnv"))
-        .and_then(|v| v.as_object())
-        .map(|obj| {
-            obj.iter()
-                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
-                .collect()
-        })
-        .unwrap_or_default();
+    // Claimed before the login PATH is waited for: a cancel, or a newer attempt, during that wait is then seen below.
+    let Some((generation, auth_env)) = group::begin_attempt(&state, args).await else {
+        return Err("the sign-in was cancelled or replaced before its CLI started".to_string());
+    };
 
     // `requires_tty` (passed by the frontend from the provider config)
     // selects the PTY-spawn branch below. Providers like OpenClaw
@@ -177,16 +178,9 @@ pub async fn run_cli_login(
         );
     }
 
-    // Supersede any in-progress login so we never accumulate orphaned
-    // `auth login` children (one per attempt — the confirmed leak). cancel_cli_login
-    // kills both transports (pipe oneshot + PTY kill-by-PID) and is idempotent —
-    // a no-op when nothing is in flight. We then bump the generation so this
-    // attempt's reaper can tell itself apart from the one we just superseded.
-    let _ = cancel_cli_login(&state);
-    let generation = state
-        .cli_login_generation
-        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-        + 1;
+    // `begin_attempt` already superseded any in-progress login (cancel_cli_login kills both transports and is
+    // idempotent, so no `auth login` child is orphaned) and bumped the generation, which lets this attempt's reaper
+    // tell itself apart from the one it superseded.
 
     // Capture the credential-freshness baseline BEFORE either spawn path
     // launches its child — see cli_login_cred_baseline's own doc comment.
@@ -209,9 +203,7 @@ pub async fn run_cli_login(
         cmd.no_window(); // CREATE_NO_WINDOW
     }
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("failed to spawn {cli_path}: {e}"))?;
+    let mut child = group::spawn_in_own_group(cmd, &cli_path)?;
 
     tracing::info!(cli = %cli_path, "run_cli_login: spawned (pipes), browser should open");
 
@@ -246,30 +238,10 @@ pub async fn run_cli_login(
         .take()
         .map(|s| tokio::io::BufReader::new(s).lines());
 
+    // Both streams are read at once: Codex prints its URL on stderr.
     let auth_url: Option<String> = tokio::time::timeout(
         std::time::Duration::from_secs(2),
-        async {
-            let mut count = 0usize;
-            if let Some(lines) = stdout_lines.as_mut() {
-                while let Ok(Some(line)) = lines.next_line().await {
-                    if let Some(url) = extract_auth_url(&line) {
-                        return Some(url);
-                    }
-                    count += 1;
-                    if count > 20 { break; }
-                }
-            }
-            if let Some(lines) = stderr_lines.as_mut() {
-                while let Ok(Some(line)) = lines.next_line().await {
-                    if let Some(url) = extract_auth_url(&line) {
-                        return Some(url);
-                    }
-                    count += 1;
-                    if count > 40 { break; }
-                }
-            }
-            None
-        },
+        super::cli_login_pipe_url::capture(&mut stdout_lines, &mut stderr_lines),
     )
     .await
     .ok()
@@ -302,13 +274,14 @@ pub async fn run_cli_login(
 
     let state_for_cleanup = state.clone();
     tokio::spawn(async move {
+        let mut clean_exit = false;
         tokio::select! {
             result = child.wait() => {
                 match result {
-                    Ok(status) => tracing::info!(
-                        exit_code = ?status.code(),
-                        "run_cli_login: child exited"
-                    ),
+                    Ok(status) => {
+                        clean_exit = status.success();
+                        tracing::info!(exit_code = ?status.code(), "run_cli_login: child exited");
+                    }
                     Err(e) => tracing::warn!(
                         error = %e,
                         "run_cli_login: child wait error"
@@ -317,11 +290,11 @@ pub async fn run_cli_login(
             }
             _ = cancel_rx => {
                 tracing::info!("run_cli_login: cancel signal received, killing child");
-                let _ = child.kill().await;
+                group::stop_login_child(&mut child).await;
             }
             _ = tokio::time::sleep(std::time::Duration::from_secs(LOGIN_REAP_TIMEOUT_SECS)) => {
                 tracing::warn!("run_cli_login: login timed out, killing child");
-                let _ = child.kill().await;
+                group::stop_login_child(&mut child).await;
             }
         }
         // Clear the stored stdin handle once the process is done — but only if a
@@ -332,6 +305,7 @@ pub async fn run_cli_login(
             == generation
         {
             *state_for_cleanup.cli_login_stdin.lock() = None;
+            super::cli_login_marker::record_clean_exit(clean_exit, &state_for_cleanup.cli_login_cred_baseline.lock());
             state_for_cleanup
                 .cli_login_active
                 .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -843,9 +817,11 @@ async fn run_cli_login_pty(
         // forever — the confirmed process leak.
         let deadline =
             std::time::Instant::now() + std::time::Duration::from_secs(LOGIN_REAP_TIMEOUT_SECS);
+        let mut clean_exit = false;
         loop {
             match child.try_exit_code() {
                 Ok(Some(exit_code)) => {
+                    clean_exit = exit_code == 0;
                     tracing::info!(
                         exit_code,
                         "run_cli_login_pty: child exited"
@@ -890,6 +866,7 @@ async fn run_cli_login_pty(
             .load(std::sync::atomic::Ordering::SeqCst)
             == generation
         {
+            super::cli_login_marker::record_clean_exit(clean_exit, &state_for_cleanup.cli_login_cred_baseline.lock());
             state_for_cleanup
                 .cli_login_active
                 .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -979,6 +956,14 @@ fn redact_url_query(url: &str) -> String {
 /// kill-by-PID because the `portable_pty::Child` lives inside a
 /// `spawn_blocking` task that doesn't react to outer-task abort.
 pub fn cancel_cli_login(state: &Arc<AppState>) -> Result<serde_json::Value, String> {
+    let _claim = group::claim_lock();
+    cancel_cli_login_locked(state)
+}
+
+/// The cancel itself, for a caller that holds the claim lock (`group::claim_lock`).
+pub(super) fn cancel_cli_login_locked(state: &Arc<AppState>) -> Result<serde_json::Value, String> {
+    // An attempt still waiting to start its CLI is not wanted any more.
+    group::cancel_starting();
     // Pipe path.
     let sender = {
         let mut stored = state.cli_login_cancel.lock();
@@ -999,6 +984,7 @@ pub fn cancel_cli_login(state: &Arc<AppState>) -> Result<serde_json::Value, Stri
         } else {
             tracing::info!(pid, "cancel_cli_login: PTY child killed");
         }
+        group::kill_group_of(Some(pid));
     }
     Ok(serde_json::Value::Null)
 }
@@ -1024,10 +1010,28 @@ fn capture_cred_baseline(
     config_dir_env_var: &str,
 ) -> Option<(std::path::PathBuf, Option<std::time::SystemTime>)> {
     let dir = auth_env.get(config_dir_env_var)?;
-    let file = if matches!(config_dir_env_var, "CODEX_HOME" | "GROK_HOME") { "auth.json" } else { ".credentials.json" };
-    let path = std::path::Path::new(dir).join(file);
-    let mtime = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+    // The one table of where each harness keeps its sign-in; a harness it does not list keeps the Claude file name.
+    let dir = std::path::Path::new(dir);
+    let path = super::cli_login_marker::marker_for_env_var(config_dir_env_var, dir)
+        .or_else(|| agentmux_common::sign_in::credential_file_for_env_var(config_dir_env_var, dir))
+        .unwrap_or_else(|| dir.join(".credentials.json"));
+    let mtime = cred_stamp(&path);
     Some((path, mtime))
+}
+
+/// The credential's timestamp: the file's mtime, or the sealed marker's when the file is not
+/// materialized, whichever is newer. A sealed sign-in is only the marker between runs, and a login
+/// written while it is sealed is re-sealed into the marker, so the file alone would never look
+/// changed (SPEC_HARNESS_SIGN_IN_ENCRYPTED_AT_REST_2026_12_13.md).
+fn cred_stamp(path: &std::path::Path) -> Option<std::time::SystemTime> {
+    let stamp = |p: &std::path::Path| std::fs::metadata(p).ok().and_then(|m| m.modified().ok());
+    let file = stamp(path);
+    let marker = path.file_name().map(|n| path.with_file_name(format!("{}.sealed", n.to_string_lossy())));
+    let marker = marker.and_then(|m| stamp(&m));
+    match (file, marker) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
 }
 
 /// Report whether a CLI login child is still in flight.
@@ -1068,7 +1072,7 @@ pub fn get_cli_login_status(state: &Arc<AppState>) -> Result<serde_json::Value, 
     let credential_changed = match &*state.cli_login_cred_baseline.lock() {
         None => true,
         Some((path, baseline_mtime)) => {
-            let current_mtime = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+            let current_mtime = cred_stamp(path);
             current_mtime != *baseline_mtime
         }
     };
@@ -1086,159 +1090,6 @@ pub fn get_cli_login_status(state: &Arc<AppState>) -> Result<serde_json::Value, 
     Ok(serde_json::json!({ "active": active, "credential_changed": credential_changed, "generation": generation }))
 }
 
-/// Spawn the CLI login command in a NEW visible console window so the OS can
-/// open a browser (the piped/PTY paths used by `run_cli_login` are headless
-/// and block the browser from launching — confirmed for Claude v2.1.x).
-///
-/// Fire-and-forget: returns immediately; the frontend polls the CLI's own
-/// auth-check command (`pollForCliAuthReady`) against the isolated config dir
-/// the login was pointed at, and registers the account once it reports
-/// authenticated. It previously polled `seed_provider_auth_from_global`, which
-/// copied the credential in from the user's personal `~/.claude` — removed
-/// 2026-08-31 (per-channel auth enforcement).
-pub fn open_login_terminal(args: &serde_json::Value) -> Result<serde_json::Value, String> {
-    let cli_path = args
-        .get("cli_path")
-        .or_else(|| args.get("cliPath"))
-        .and_then(|v| v.as_str())
-        .ok_or("open_login_terminal: missing cliPath")?;
-
-    let login_args: Vec<String> = args
-        .get("loginArgs")
-        .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let auth_env: std::collections::HashMap<String, String> = args
-        .get("authEnv")
-        .and_then(|v| v.as_object())
-        .map(|obj| {
-            obj.iter()
-                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
-                .collect()
-        })
-        .unwrap_or_default();
-
-    // Quote the CLI path if it contains spaces (cmd.exe /k token split).
-    let quoted_cli = if cli_path.contains(' ') {
-        format!("\"{}\"", cli_path.replace('"', ""))
-    } else {
-        cli_path.to_string()
-    };
-    let cmd_str = if login_args.is_empty() {
-        quoted_cli
-    } else {
-        format!("{} {}", quoted_cli, login_args.join(" "))
-    };
-
-    tracing::info!(cmd = %cmd_str, "open_login_terminal: spawning new console");
-
-    // A console window of its own, with real console handles: the CLI's TTY
-    // detection, its browser-open call and its "Paste code here" prompt all
-    // need them (login_console.rs).
-    #[cfg(windows)]
-    super::login_console::spawn(&cmd_str, &auth_env)?;
-
-    #[cfg(target_os = "macos")]
-    {
-        // `open -a Terminal` can't carry env vars or a shell command directly,
-        // so write a disposable script and open Terminal.app on that instead.
-        // The script self-deletes on exit so repeated logins don't litter tmp.
-        //
-        // reagent P1 on #2255: the old name (`agentmux-login-{pid}.command`,
-        // just the host process's own PID) is CONSTANT for the process's
-        // whole lifetime — a second login attempt (a different agent, or a
-        // retry) before the first script finishes executing overwrote the
-        // same path, so a running/about-to-run shell could execute mixed or
-        // wrong content, or the self-delete (`rm -f -- "$0"`) could remove
-        // the file out from under a concurrent attempt. A UUID per call
-        // makes every attempt's script path unique regardless of timing.
-        let script_path = std::env::temp_dir().join(format!(
-            "agentmux-login-{}-{}.command",
-            std::process::id(),
-            uuid::Uuid::new_v4(),
-        ));
-        let mut script = String::from("#!/bin/sh\n");
-        for (k, v) in &auth_env {
-            script.push_str(&format!("export {}={}\n", k, agentmux_common::shell_quote::posix_single_quote(v)));
-        }
-        script.push_str(&format!("{}\nrm -f -- \"$0\"\n", cmd_str));
-        // reagent P1 on #2260 (surfaced via this file's inclusion in that
-        // PR's diff, but the code — and the fix — belong here): the old
-        // `fs::write` then `set_permissions(0o700)` sequence left a TOCTOU
-        // window where the pid-named script, containing exported auth_env
-        // values, was briefly world-readable in the shared temp dir under a
-        // default umask. Setting the mode AT CREATION via OpenOptions closes
-        // that window — the file never exists with broader permissions.
-        use std::os::unix::fs::OpenOptionsExt;
-        use std::io::Write;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o700)
-            .open(&script_path)
-            .map_err(|e| format!("open_login_terminal: failed to create launch script: {e}"))?;
-        file.write_all(script.as_bytes())
-            .map_err(|e| format!("open_login_terminal: failed to write launch script: {e}"))?;
-        drop(file);
-        std::process::Command::new("open")
-            .args(["-a", "Terminal", script_path.to_string_lossy().as_ref()])
-            .spawn()
-            .map_err(|e| format!("open_login_terminal: spawn failed: {e}"))?;
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        // No single terminal emulator is guaranteed present; try common ones
-        // in order and use whichever spawns successfully. `-e` runs the
-        // command and the shell stays open after exit so any CLI error is
-        // visible instead of the window vanishing immediately.
-        //
-        // reagent P2 on #2255: single-instance terminal emulators like
-        // gnome-terminal proxy the "open a window" request to an
-        // already-running server process via D-Bus — the freshly spawned
-        // client process just sends that message and exits, so `.envs()`
-        // on THIS Command never reaches the shell the server process
-        // actually runs. Embed the env vars as `export` lines in the shell
-        // command text itself instead (same approach the macOS branch
-        // already uses) — that text is what actually gets relayed to the
-        // server-owned shell, regardless of which process env it came from.
-        let mut export_prelude = String::new();
-        for (k, v) in &auth_env {
-            export_prelude.push_str(&format!("export {}='{}'; ", k, v.replace('\'', "'\\''")));
-        }
-        let sh_cmd = format!(
-            "{}{}; echo; echo '[login finished — press Enter to close]'; read _",
-            export_prelude, cmd_str,
-        );
-        let mut spawned = false;
-        for (bin, prefix_args) in super::cli_login_terminal::linux_terminal_candidates(std::env::var("TERMINAL").ok().as_deref()) {
-            let mut command = std::process::Command::new(bin);
-            // Still set .envs() too — harmless for emulators that DON'T
-            // proxy via a persistent server (xterm, konsole typically
-            // fork a fresh process per invocation and would inherit it),
-            // and costs nothing for the ones that ignore it.
-            command.args(prefix_args).arg(&sh_cmd).envs(&auth_env);
-            if command.spawn().is_ok() {
-                spawned = true;
-                break;
-            }
-        }
-        if !spawned {
-            return Err(
-                "open_login_terminal: no terminal emulator found (tried xdg-terminal-exec, $TERMINAL, foot, alacritty, ghostty, kitty, x-terminal-emulator, gnome-terminal, konsole, xterm)"
-                    .to_string(),
-            );
-        }
-    }
-
-    Ok(serde_json::json!({ "opened": true }))
-}
-
 /// Best-effort kill of a child process by PID — `SIGTERM` on Unix (an
 /// aborting subprocess gets a chance to clean up); `taskkill /F /T /PID`
 /// on Windows so the whole tree dies (`openclaw models auth login`
@@ -1250,6 +1101,17 @@ use agentmux_common::process::kill_pid;
 
 fn make_cli_cmd(cli_path: &str) -> tokio::process::Command {
     agentmux_common::make_cli_cmd(cli_path)
+}
+
+#[cfg(test)]
+mod line_end_tests {
+    use super::line_end;
+
+    #[test]
+    fn a_terminal_gets_enter_and_a_pipe_gets_a_newline() {
+        assert_eq!(line_end(true), "\r");
+        assert_eq!(line_end(false), "\n");
+    }
 }
 
 #[cfg(test)]
@@ -1362,56 +1224,8 @@ mod redact_url_queries_in_line_tests {
 }
 
 #[cfg(test)]
-mod capture_cred_baseline_tests {
-    use super::capture_cred_baseline;
-    use std::collections::HashMap;
-
-    #[test]
-    fn returns_none_when_no_config_dir_env_var_is_present() {
-        let auth_env = HashMap::new();
-        assert!(capture_cred_baseline(&auth_env, "CLAUDE_CONFIG_DIR").is_none());
-    }
-
-    #[test]
-    fn reports_none_mtime_for_a_credential_file_that_does_not_exist_yet() {
-        let dir = std::env::temp_dir().join(format!("cli-login-baseline-test-{}", std::process::id()));
-        for (var, file) in [("CLAUDE_CONFIG_DIR", ".credentials.json"), ("CODEX_HOME", "auth.json"), ("GROK_HOME", "auth.json")] {
-            let env = HashMap::from([(var.to_string(), dir.to_string_lossy().to_string())]);
-            let (path, mtime) = capture_cred_baseline(&env, var).expect("config dir was set");
-            assert!(path == dir.join(file) && mtime.is_none(), "{var}: {path:?}; fresh mint: no file yet");
-        }
-    }
-
-    #[test]
-    fn reports_a_real_mtime_for_an_existing_credential_file() {
-        let dir = std::env::temp_dir().join(format!("cli-login-baseline-test-existing-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let cred_path = dir.join(".credentials.json");
-        std::fs::write(&cred_path, "{}").unwrap();
-
-        let mut auth_env = HashMap::new();
-        auth_env.insert("CLAUDE_CONFIG_DIR".to_string(), dir.to_string_lossy().to_string());
-
-        let (_, mtime) = capture_cred_baseline(&auth_env, "CLAUDE_CONFIG_DIR").expect("config dir was set");
-        assert!(mtime.is_some(), "reconnect: the stale credential's baseline mtime must be captured");
-
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn reagent_p1_on_pr_2410_uses_the_providers_own_env_var_not_a_hardcoded_claude_one() {
-        // OpenClaw uses OPENCLAW_HOME, not CLAUDE_CONFIG_DIR — before this
-        // fix, capture_cred_baseline hardcoded the latter, so this exact
-        // auth_env (a real OpenClaw spawn's) always returned None,
-        // silently disabling the freshness guard for OpenClaw entirely.
-        let dir = std::env::temp_dir().join(format!("cli-login-baseline-test-openclaw-{}", std::process::id()));
-        let mut auth_env = HashMap::new();
-        auth_env.insert("OPENCLAW_HOME".to_string(), dir.to_string_lossy().to_string());
-
-        assert!(capture_cred_baseline(&auth_env, "CLAUDE_CONFIG_DIR").is_none());
-        assert!(capture_cred_baseline(&auth_env, "OPENCLAW_HOME").is_some());
-    }
-}
+#[path = "cli_login_baseline_tests.rs"]
+mod capture_cred_baseline_tests;
 
 #[cfg(all(test, unix))]
 mod spawn_login_pty_tests {

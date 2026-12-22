@@ -7,12 +7,12 @@
 //
 // Spec: docs/specs/SPEC_EDITOR_LSP_AND_THEMES_2026-05-26.md
 
-export interface LspPosition {
+interface LspPosition {
     line: number; // 0-based
     character: number; // 0-based UTF-16 code units (LSP convention)
 }
 
-export interface LspRange {
+interface LspRange {
     start: LspPosition;
     end: LspPosition;
 }

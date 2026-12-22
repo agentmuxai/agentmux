@@ -14,7 +14,7 @@
  * drag to settle.
  */
 
-export interface GridSize {
+interface GridSize {
     cols: number;
     rows: number;
 }
@@ -26,7 +26,7 @@ export const LARGE_BUFFER_COLS_THROTTLE_MS = 100;
 /** The PTY hears the new size this long after the last change (matches usePtyWidth). */
 export const PTY_RESIZE_DEBOUNCE_MS = 150;
 
-export type LiveRefit = "none" | "now" | "throttle";
+type LiveRefit = "none" | "now" | "throttle";
 
 /**
  * What a live resize should do with a proposed grid size.
@@ -62,7 +62,7 @@ const LIVE_REFIT_TIME_SHARE = 0.25;
 /** The most credit that builds up while nothing refits: about one frame's share at 60 Hz. */
 const LIVE_REFIT_MAX_CREDIT_MS = 4;
 
-export interface RefitScheduler {
+interface RefitScheduler {
     /** Run `job` this frame if the frame has room, otherwise on a later frame. One job per key. */
     schedule(key: object, job: () => void): void;
     /** Drop a key's waiting job, e.g. when its terminal is disposed. */

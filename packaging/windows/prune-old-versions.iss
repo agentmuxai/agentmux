@@ -1,13 +1,15 @@
 // Included into [Code] of agentmux.iss.
 //
-// Each version's setup puts agentmux-<ver>.exe, agentmux-<ver>.dll and agentmux-srv-<ver>-windows.<arch>.exe into
-// runtime\ beside the others (a running old version's files are never overwritten), and nothing took the old ones
-// away: about 95 MB a version. The launcher prunes them itself, but in an all-users install under Program Files it
-// runs unelevated and every removal is refused. Setup runs elevated there, so it does the same work after its own
-// files are in place: it keeps the version being installed and the newest older one (the way back), and removes the
-// files of every other older version. The rule is the launcher's (crates/launcher/src/old_versions.rs): only those
-// three names, only versions older than the one being installed, compared as numbers (0.60.9 is older than 0.60.10).
-// A file still in use cannot be deleted while it runs; it is skipped and a later setup tries again.
+// Each version's setup puts its files into their own folder, runtime\<ver>\ (an install made before that layout has
+// agentmux-<ver>.exe, agentmux-<ver>.dll and agentmux-srv-<ver>-windows.<arch>.exe directly in runtime\), so a running old
+// version's files are never overwritten, and nothing took the old ones away: about 555 MB a version folder. The launcher prunes them itself, but only ten minutes into a run, and in an all-users
+// install under Program Files it runs unelevated and every removal is refused. Setup does the same work after its own
+// files are in place, for a per-user and an all-users install alike: it keeps the version being installed and the
+// newest older one (the way back, the launcher's KEEP_PREVIOUS = 1), and removes the files of every other older version.
+// The rule is the launcher's (crates/launcher/src/old_versions.rs): only those three names, only plain files directly in
+// runtime\ (no folder, no data, no channels\...\versions\<v> folder), only versions older than the one being installed,
+// compared as numbers (0.60.9 is older than 0.60.10). A file still in use cannot be deleted while it runs; it is skipped,
+// logged, and a later setup tries again. Nothing here can fail setup.
 
 { major.minor.patch, digits only, at most six digits each, as one number; -1 for anything else. }
 function VersionKey(const S: String): Int64;
@@ -69,28 +71,36 @@ begin
   end;
 end;
 
-{ Removes the files of the versions older than Running from RuntimeDir, except those of the newest older one.
+{ Removes the versions older than Running from RuntimeDir, except the newest older one (the way back): the files of an install made
+  before the per-version layout (agentmux-<ver>.exe, .dll and the server, directly in RuntimeDir), and the version folders
+  (RuntimeDir\<ver>\). The newest older version is counted across both, so a migrated install keeps the one way back, whichever
+  layout it is in. A version folder that a running program uses is left whole (ProgramRunsUnder) and is tried again by the next setup
+  or launcher start; one that is not in use is renamed aside and then deleted (the launcher also removes the flat
+  shared files once no flat versioned file is left).
   Returns how many files it removed. }
 function PruneOldVersions(const RuntimeDir, Running: String): Integer;
 var
   Find: TFindRec;
   RunningKey, Key, Keep: Int64;
+  Folders: Integer;
+  Aside: String;
 begin
   Result := 0;
+  Folders := 0;
   RunningKey := VersionKey(Running);
   if RunningKey < 0 then
     Exit;
   Keep := -1;
-  if FindFirst(RuntimeDir + '\agentmux-*', Find) then
+  if FindFirst(RuntimeDir + '\*', Find) then
   begin
     try
       repeat
         if (Find.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
-        begin
-          Key := VersionOfRuntimeName(Find.Name);
-          if (Key >= 0) and (Key < RunningKey) and (Key > Keep) then
-            Keep := Key;
-        end;
+          Key := VersionOfRuntimeName(Find.Name)
+        else
+          Key := VersionKey(Find.Name);
+        if (Key >= 0) and (Key < RunningKey) and (Key > Keep) then
+          Keep := Key;
       until not FindNext(Find);
     finally
       FindClose(Find);
@@ -116,5 +126,35 @@ begin
       FindClose(Find);
     end;
   end;
+  if FindFirst(RuntimeDir + '\*', Find) then
+  begin
+    try
+      repeat
+        if (Find.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+        begin
+          Key := VersionKey(Find.Name);
+          if (Key >= 0) and (Key < RunningKey) and (Key <> Keep) then
+          begin
+            Aside := RuntimeDir + '\' + Find.Name + '.pruning';
+            if DirExists(Aside) then
+              DelTree(Aside, True, True, True);
+            // A folder that a running program uses is left whole: a delete would take what it can and leave the rest.
+            if ProgramRunsUnder(RuntimeDir + '\' + Find.Name + '\') then
+              Log('old versions: ' + Find.Name + ' is in use; left whole')
+            else if RenameFile(RuntimeDir + '\' + Find.Name, Aside) then
+            begin
+              DelTree(Aside, True, True, True);
+              Folders := Folders + 1;
+            end
+            else
+              Log('old versions: could not remove the folder ' + Find.Name);
+          end;
+        end;
+      until not FindNext(Find);
+    finally
+      FindClose(Find);
+    end;
+  end;
   Log('old versions: removed ' + IntToStr(Result) + ' files from ' + RuntimeDir);
+  Log('old versions: removed ' + IntToStr(Folders) + ' version folders from ' + RuntimeDir);
 end;

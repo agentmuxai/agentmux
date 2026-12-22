@@ -30,24 +30,27 @@ fold. See docs/specs/SPEC_EARLY_ALPHA_WARNING_2026_06_05.md. -->
 
 # AgentMux
 
-**The agent operating environment**
+**A software factory for people and agents**
 
-Run any agent as a first-class pane — Claude Code, Codex, Gemini, Copilot, and more — each with its own identity, native memory, and a structured view of tool calls and diffs. Agents can drive the workspace itself through a local API. Multi-provider, local-first, with a Rust core. Free and open source.
+AgentMux is a software factory, and more broadly a knowledge factory: people and agents take work from shared boards, write specs, build, check and review, and you see every step and decide what gets made. It is recursive: AgentMux is built inside AgentMux, so if you want to contribute, it is the IDE. It does work that is not software too, such as research, reading, writing and analysis. AgentMux is the premier choice for a developer who wants to promote themselves to software factory manager.
+
+Claude Code, Codex, Gemini, Copilot and more work in it as agents, each with its own seat, identity, native memory, and a structured view of tool calls and diffs. Multi-provider, local-first, with a Rust core. Free and open source.
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![Website](https://img.shields.io/badge/Website-agentmux.ai-blue)](https://agentmux.ai)
 
 ## The Problem
 
-Today's agents run inside terminal wrappers — raw stdout, no real identity, no shared context, and no way to talk to each other. You re-onboard a stranger every session, you can't see what an agent is actually doing mid-task, and long-lived provider CLIs sit there hogging memory the whole time.
+A factory needs a line and a person who can see it. Today's agents work in a pile instead: many agents, each in a terminal wrapper with raw stdout, no real identity, no shared context, no queue, no review and no way to talk to each other. You re-onboard a stranger every session, you can't see what an agent is actually doing mid-task, and nothing records who did what.
 
-- **Agents are afterthoughts.** A terminal wrapper hands you raw output, not a structured view of tool calls, reasoning steps, and file diffs.
+- **Work without a queue.** An agent gets a prompt, not a task from a shared board, so nobody can say what is being built, in what order or by whom.
+- **No review, no trace.** A terminal wrapper hands you raw output, not a structured view of tool calls, reasoning steps, and file diffs, and nothing proves who sent a message.
 - **Every provider is a silo.** Claude, Codex, and Gemini each run in isolation — no shared workspace, no interop, no way for one agent to hand off to another.
 - **You're the integration layer.** Copy-pasting between windows, re-explaining the same context, babysitting heavyweight CLI processes.
 
 ## What AgentMux Does
 
-AgentMux is an open-source agent operating environment. Run any agent as a first-class pane — with its own identity, native memory, and a structured view of tool calls and file diffs — and let agents drive the workspace itself through a local API. AgentMux owns the session state, so many provider CLIs run one-shot per turn instead of as long-lived processes, and one Rust core holds many agents at once.
+AgentMux is an open-source software factory. Agents take work from shared Kanban boards and run as first-class panes — each with a seat, its own identity, native memory, and a structured view of tool calls and file diffs — and drive the workspace itself through a local API. AgentMux owns the session state, so many provider CLIs run one-shot per turn instead of as long-lived processes, and one Rust core holds many agents at once.
 
 Cross-platform (Windows, macOS, Linux). Rust backend (Tokio + Axum). CEF host (bundled Chromium). Apache 2.0.
 
@@ -57,14 +60,14 @@ Cross-platform (Windows, macOS, Linux). Rust backend (Tokio + Axum). CEF host (b
 - **Interagent comms** — the `Message` tool sends one agent's message into another agent's conversation, on this machine or another, so you can build hand-offs and broadcasts; its repository channel lets agents tell each other what they are changing.
 - **Swarm** — A live view of every agent and its subagents, background tasks and todos, including agents on other machines you're connected to. Follow one agent, or broadcast a message to several at once.
 - **Accounts** — Sign-ins and keys for providers and services (Claude, Codex, GitHub, AWS, API keys and more), kept in Connectors → Accounts and bound to each agent, at most one per provider. They survive renames; switching an agent's account restarts that agent.
-- **Bundles** — A collection of instructions, context files and skills, captured once and reused across agents. MCP servers aren't part of a bundle; they're bound to agents in Connectors. Backend: `db_bundles`; managed in the Memory pane (the widget bar's Memory, then Bundles).
-- **Memory** — The Memory pane holds **Global Memory** (instructions every agent gets at launch), each agent's **Personal Memory** (its own memory files, with history, `agent:memory:*`), Skills and Bundles. Right-click an Agent pane and choose **Personal memory** to open that agent's memory there.
+- **Bundles** — A collection of instructions, context files and skills, captured once and reused across agents. MCP servers aren't part of a bundle; they're bound to agents in Connectors. Backend: `db_bundles`; managed in the Mind pane (the widget bar's Mind, then Bundles).
+- **Mind** — The Mind pane holds **Global Memory** (instructions every agent gets at launch), each agent's **Personal Memory** (its own memory files, with history, `agent:memory:*`), Skills and Bundles. Right-click an Agent pane and choose **Personal memory** to open that agent's memory there.
 - **AgentMux owns the session state** — Codex and Gemini are invoked once per turn. Claude Code runs as a persistent stream, and Copilot, Pi, OpenCode, Grok Build and DeepSeek Harness as long-lived [ACP](https://agentclientprotocol.com/) processes, and Muse Code as a long-lived `muse serve` process speaking its own protocol, MSP. Either way AgentMux holds the durable session state, so a conversation survives a restart of its CLI.
 - **Reducer stack** — The launcher, host and sidecar each keep their state in a reducer with a structured event log, so "what mutated this state?" has one place to look.
 - **Browser pane** — A native Chromium view, not an iframe: a child window of the AgentMux frame on Windows, a CEF Views overlay on Linux and macOS. Full Chromium fidelity (links, popups, DRM).
 - **MuxAPI** (formerly the App API) — Local WebSocket RPC with an intent-based layer (`agent.open`, `agent.send`, `pane.open`) and about 450 lower-level commands (panes, files, memory, skills, bundles, fleet, and more). Agents reach it through the built-in `agentmux` MCP server; external tools can call it directly. See [MuxAPI](#muxapi).
 - **Build your own widgets** — A widget is a folder with a `widget.json` and web files. It runs sandboxed, and installing it asks you to approve each permission it wants; an agent can build one and install it the same way. Manage them in Settings → Widgets. See [Build a widget](https://docs.agentmux.ai/build-a-widget/) and [`sdk/widget-sdk/`](sdk/widget-sdk).
-- **Kanban, Vault and Audit** — Three panes for overseeing agents. The **Kanban** shows what every agent is working on, what waits for them, and what needs you; agents keep their cards current through the `Tasks` tool. The **Vault** holds your secrets (ID numbers, cards and bank accounts, API keys, logins, notes), which agents use by name without ever seeing a value. The **Audit** has four sections: **Events** (what agents did: every jekt, fleet and pane action, and what they did with your secrets), **Conversations** (every agent's recorded conversation), **Typed** (what you typed) and **Storage** (where it is all kept). Jobs (what runs by itself) are in the **Jobs** pane. See [Kanban](https://docs.agentmux.ai/kanban/), [Vault](https://docs.agentmux.ai/vault/), [Audit](https://docs.agentmux.ai/audit/) and [Jobs](https://docs.agentmux.ai/jobs/).
+- **Kanban, Vault and Audit** — Three panes for overseeing agents. The **Kanban** shows what every agent is working on, what waits for them, and what needs you; agents keep their cards current through the `Tasks` tool. The **Factory pane** draws the board's stages as one graph with the gates between them, under the Kanban's counted strip. The **Vault** holds your secrets (ID numbers, cards and bank accounts, API keys, logins, notes), which agents use by name without ever seeing a value. The **Audit** has four sections: **Events** (what agents did: every jekt, fleet and pane action, and what they did with your secrets), **Conversations** (every agent's recorded conversation), **Typed** (what you typed) and **Storage** (where it is all kept). Jobs (what runs by itself) live in the **Drone** pane's Jobs section. See [Kanban](https://docs.agentmux.ai/kanban/), [Factory pane](https://docs.agentmux.ai/factory/), [Vault](https://docs.agentmux.ai/vault/), [Audit](https://docs.agentmux.ai/audit/) and [Drone](https://docs.agentmux.ai/drone/).
 - **Pin any section** — Panes with sections (Connectors, Memory, Settings, the Vault, Audit, Swarm) can be opened on one from the widget bar. Right-click the pane's header and choose **Pin “Remotes” to bar**, or add an entry with `"section"` to your `widgets.json`. See [Sections](#sections).
 - **Across machines** — Find other AgentMux instances on your network (opt-in), message agents across machines over MuxBus, run terminals on SSH and WSL hosts (Connectors → Remotes), and watch a live agent feed from a paired phone. See [LAN discovery](https://docs.agentmux.ai/lan-discovery/) and [Connectors](https://docs.agentmux.ai/connectors/).
 - **Work queue and schedules** — Agents can enqueue, claim and finish shared tasks, and run prompts on a schedule with cron; a run missed while the app was closed is recorded as missed, and a schedule can ask for the latest one to be delivered when the agent returns.
@@ -141,7 +144,7 @@ The canonical list is [`crates/srv-core/src/config/widgets.json`](crates/srv-cor
 
 | Widget | Icon | View | What it is |
 |--------|------|------|-------------|
-| **Agent** | wand-magic-sparkles | `agent` | An AI agent with streaming output and tool execution |
+| **Agent** | robot | `agent` | An AI agent with streaming output and tool execution |
 | **Swarm** | people-group | `swarm` | Every agent, its subagents and background work, across machines |
 | **Memory** | brain | `memory` | Global and Personal Memory, Skills and Bundles |
 | **Connectors** | plug | `connectors` | Accounts, MCP servers, and SSH/WSL remotes |
@@ -166,8 +169,9 @@ The canonical list is [`crates/srv-core/src/config/widgets.json`](crates/srv-cor
 | **Audit** | list-check | `audit` | Sections: Events (what agents did: every jekt, fleet and pane action, and what they did with your secrets), Conversations, Typed and Storage (where history is kept) |
 | **Atlas** | map | `atlas` | Every agent on every machine, as a map |
 | **Reviews** | code-pull-request | `reviews` | Every task's pull request and review state |
+| **Factory** | industry | `factory` | Your board's stages as one graph, with the count in each and the gates between them |
 
-**Jobs** (what runs by itself: scheduled jobs, their runs and what they cost) is not a widget: open it from the command palette ("Open Jobs"). Its view id is `warden`.
+**Jobs** (what runs by itself: scheduled jobs, their runs and what they cost) live in the **Drone** pane's Jobs section, its default view: open the Drone pane and choose **Jobs** at its top. See [Drone](https://docs.agentmux.ai/drone/).
 
 Right-click a widget to pin it to the bar or unpin it, or to hide it. Opening one of the management panes (Settings, Memory, Vault and the like) focuses it if it is already open in the window; Shift-click opens another. As the title bar narrows, the widget bar drops its labels, then moves what doesn't fit into a "…" overflow button. Widgets you [build yourself](https://docs.agentmux.ai/build-a-widget/) appear alongside these.
 

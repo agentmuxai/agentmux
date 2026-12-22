@@ -121,6 +121,18 @@ describe("a card with a countdown", () => {
         expect(screen.getByRole("timer").textContent).toContain("Goes ahead in");
     });
 
+    it("a Move in card waits for an answer: no Always, no 'goes ahead' on a timeout", () => {
+        onEvent!({ ...CARD, id: "n3", kind: "move_in", headline: "Move in: import 3 sessions", always_label: "" });
+        const r = requestOf("agent-notice")!;
+        const Card = r.Component;
+        render(() => <Card {...r.props} close={vi.fn()} />);
+        expect(screen.queryByRole("button", { name: /Always/ })).toBeNull();
+        const timer = screen.getByRole("timer").textContent!;
+        expect(timer).toContain("Needs your answer within 0:30");
+        expect(timer).toContain("silence is a no");
+        expect(timer).not.toContain("Goes ahead in");
+    });
+
     it("shows a failed answer and stays", async () => {
         onEvent!(CARD);
         const r = requestOf("agent-notice")!;
@@ -243,9 +255,87 @@ describe("a container agent refused a credential", () => {
     });
 });
 
+describe("an agent at its memory limit", () => {
+    const LIMIT: NoticeView = {
+        ...LINE,
+        id: "m1",
+        kind: "memorylimit",
+        headline: "Posa's processes reached their memory limit (11.0 of 11.0 GB). Raise `agent:jobmemorylimitgb` in Settings.",
+        body: "",
+        quote: "",
+    };
+
+    it("stays in the pane, named by what it is about in the dock's \"N more\" row", () => {
+        onEvent!(LIMIT);
+        vi.advanceTimersByTime(LINE_SHOWN_MS * 10);
+        expect(requestOf("agent-notice-line"), "a sentence to read, not a note that goes by").toBeTruthy();
+        expect(paneRequests.of("b1").map((r) => r.summary)).toEqual(["Memory limit reached"]);
+    });
+
+    it("says srv's sentence with no Connectors link, and can be dismissed", () => {
+        onEvent!(LIMIT);
+        const r = requestOf("agent-notice-line")!;
+        const Line = r.Component;
+        render(() => <Line {...r.props} close={vi.fn()} />);
+        expect(screen.getByText(/reached their memory limit/)).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Open Connectors" })).toBeNull();
+        expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+    });
+});
+
+describe("two agents stopped from messaging each other with nobody to tell", () => {
+    const STOPPED: NoticeView = {
+        ...LINE,
+        id: "x1",
+        kind: "exchangelimit",
+        headline: "Quen and Loap have sent each other 12 messages in 15 min with nobody else in between, so their next message to each other is refused.",
+        body: "",
+        quote: "",
+    };
+
+    it("stays in the pane, named by what it is about in the dock's \"N more\" row", () => {
+        onEvent!(STOPPED);
+        vi.advanceTimersByTime(LINE_SHOWN_MS * 10);
+        expect(requestOf("agent-notice-line"), "a sentence to read, not a note that goes by").toBeTruthy();
+        expect(paneRequests.of("b1").map((r) => r.summary)).toEqual(["Messages between two agents stopped"]);
+    });
+
+    it("says srv's sentence and can be dismissed", () => {
+        onEvent!(STOPPED);
+        const r = requestOf("agent-notice-line")!;
+        const Line = r.Component;
+        render(() => <Line {...r.props} close={vi.fn()} />);
+        expect(screen.getByText(/sent each other 12 messages/)).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+    });
+});
+
 describe("an event with no pane", () => {
     it("shows nothing: there is no pane to put it in", () => {
         onEvent!({ ...CARD, id: "n9", block_id: "" });
         expect(paneRequests.of("")).toEqual([]);
+    });
+});
+
+describe("the class of an agent notice", () => {
+    const classOf = (source: string, notice: NoticeView): string | null => {
+        onEvent!(notice);
+        const r = requestOf(source)!;
+        const View = r.Component;
+        const { container } = render(() => <View {...r.props} close={vi.fn()} />);
+        return container.querySelector("[data-prompt-class]")?.getAttribute("data-prompt-class") ?? null;
+    };
+
+    it("is Allow for a start that goes ahead unless stopped, with its label", () => {
+        expect(classOf("agent-notice", CARD)).toBe("allow");
+        expect(document.body.querySelector(".prompt-frame__label")?.textContent).toBe("Allow?");
+    });
+
+    it("is Blocked for a refused credential, and a Notice for a start that needed no answer", () => {
+        const refused: NoticeView = { ...LINE, id: "c9", kind: "github", headline: "GitHub isn't connected", body: "", quote: "" };
+        expect(classOf("agent-notice-line", refused)).toBe("blocked");
+        cleanup();
+        onEvent!({ ...refused, status: "cleared" });
+        expect(classOf("agent-notice-line", { ...LINE, id: "l9" })).toBe("notice");
     });
 });

@@ -19,7 +19,11 @@ import { focusComposerWhenReady, takeComposerFocusRequest } from "../../../agent
 // last appended-final state) — interim updates render *after* it
 // without committing, final updates fold in and become the new
 // base. Cleared on unmount.
-export function useComposerVoiceHandle(vm: AgentViewModel | undefined, textarea: () => HTMLTextAreaElement | undefined): void {
+export function useComposerVoiceHandle(
+    vm: AgentViewModel | undefined,
+    textarea: () => HTMLTextAreaElement | undefined,
+    send?: () => void,
+): void {
     onMount(() => {
         if (!vm) return;
         // Two pieces of state interleave with the user's manual typing:
@@ -58,6 +62,7 @@ export function useComposerVoiceHandle(vm: AgentViewModel | undefined, textarea:
                 ta.dispatchEvent(new Event("input", { bubbles: true }));
                 lastVoiceWrite = next;
             },
+            submit: send,
         };
         vm.voiceTargetRef.current = handle;
         onCleanup(() => {

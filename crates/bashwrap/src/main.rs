@@ -41,7 +41,7 @@
 //! - `git-credential <op>` and `github-token -- <gh args>` — GitHub tokens for an agent's `git`
 //!   and `gh`, from srv. See `github.rs`.
 //!
-//! - `github-container -- <gh args>` — a container's `gh pr merge` (srv does it) and the raw `gh api` writes its token
+//! - `github-container -- <gh args>` — a container's `gh pr merge` (srv does it), `gh push-workflows` (a reasoned ten-minute grant to push workflow files) and the raw `gh api` writes its token
 //!   cannot make (refused, with the command that does the job). See `container_verbs.rs`.
 //!
 //! - `git-hook <name>`, `git-env -- <git args>` and `github-owner-tag -- <gh args>` — the guards
@@ -68,6 +68,7 @@ mod background_hint;
 mod container_verbs;
 mod bash_path;
 mod bash_wrap;
+mod gate;
 mod cwd_state;
 mod exec_args;
 mod aws;
@@ -105,6 +106,9 @@ enum Command {
     /// Read a PreToolUse JSON payload on stdin (from Claude Code) and
     /// emit a hook response that rewrites the command to invoke `exec`.
     Hook,
+    /// Registered as Claude Code's `PreToolUse` hook for the agent's own tools (a shell, a write, a fetch): asks srv whether this
+    /// agent may make the call now, and refuses it when srv says no (or, with the gate on `enforce`, does not answer).
+    Gate(gate::Args),
     /// Registered as Claude Code's `PreCompact` hook. Publishes a
     /// `compaction_started` MPS event and exits 0 with no stdout
     /// output — observe-only, never blocks compaction.
@@ -233,6 +237,7 @@ fn main() -> Result<()> {
             std::process::exit(exit_code);
         }
         Command::Hook => hook::run_pretooluse_bash(),
+        Command::Gate(args) => rt.block_on(gate::run(args)),
         Command::Precompact(args) => rt.block_on(precompact::run(args)),
         Command::Sessionstart(args) => rt.block_on(sessionstart::run(args)),
         // Handled above.

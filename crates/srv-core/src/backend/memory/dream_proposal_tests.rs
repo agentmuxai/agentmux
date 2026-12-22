@@ -30,7 +30,7 @@ fn run(answer: Value) -> Outcome {
 fn run_raw(raw: &str) -> Outcome {
     let files = files();
     let sources = sources();
-    let ctx = Context { files: &files, omitted: &[], sources: &sources, protected: &["system.md".to_string()], max_file_bytes: 2000, max_ops: 8 };
+    let ctx = Context { files: &files, omitted: &[], sources: &sources, protected: &["system.md".to_string()], max_file_bytes: 2000, max_ops: 8, lessons: false, global: false };
     validate(raw, "d1", &ctx).unwrap()
 }
 
@@ -265,7 +265,7 @@ cargo test -p x
     files[2].text = format!("Run cargo tests one at a time.
 {held}");
     let sources = sources();
-    let ctx = Context { files: &files, omitted: &[], sources: &sources, protected: &[], max_file_bytes: 2000, max_ops: 8 };
+    let ctx = Context { files: &files, omitted: &[], sources: &sources, protected: &[], max_file_bytes: 2000, max_ops: 8, lessons: false, global: false };
     let text = format!("Run cargo tests one at a time, always.
 {held}");
     let raw = json!({"ops": [rewrite("tests.md", &text, q)]}).to_string();
@@ -294,7 +294,7 @@ fn a_change_to_an_identity_or_permission_note_is_flagged() {
     let mut files = files();
     files.push(MemoryFile { name: "permissions-notes.md".into(), hash: "h-p".into(), text: "Ask first.\n".into() });
     let sources = sources();
-    let ctx = Context { files: &files, omitted: &[], sources: &sources, protected: &[], max_file_bytes: 2000, max_ops: 8 };
+    let ctx = Context { files: &files, omitted: &[], sources: &sources, protected: &[], max_file_bytes: 2000, max_ops: 8, lessons: false, global: false };
     let raw = json!({"ops": [{"op": "rewrite", "file": "permissions-notes.md", "new_text": "Ask first, always.\n",
         "evidence": [{"source": "session-1", "quote": "we always run the cargo tests one at a time"}]}]})
     .to_string();
@@ -306,7 +306,7 @@ fn a_change_to_an_identity_or_permission_note_is_flagged() {
 fn an_answer_that_is_not_the_schema_is_discarded_whole() {
     let files = files();
     let sources = sources();
-    let ctx = Context { files: &files, omitted: &[], sources: &sources, protected: &[], max_file_bytes: 2000, max_ops: 2 };
+    let ctx = Context { files: &files, omitted: &[], sources: &sources, protected: &[], max_file_bytes: 2000, max_ops: 2, lessons: false, global: false };
     for bad in [
         "I would merge these.",
         "{}",
@@ -346,4 +346,167 @@ fn needs_person_reads_any_flag_and_distrusts_what_it_cannot_read() {
     assert!(!needs_person("[]"));
     assert!(needs_person(r#"["unsupported"]"#));
     assert!(needs_person("not json"));
+}
+
+#[test]
+fn prose_after_the_answer_is_a_note_and_not_data() {
+    let body = json!({"ops": [{"op": "remove", "file": "gates.md"}]}).to_string();
+    for raw in [
+        format!("```json\n{body}\n```\n\nThe rest is clean."),
+        format!("{body}\n\nThe rest is clean."),
+        format!("{body}\n```\nThe rest is clean."),
+    ] {
+        let out = run_raw(&raw);
+        assert_eq!(out.ops.len(), 1, "{raw}");
+        assert_eq!(out.note, "The rest is clean.", "{raw}");
+    }
+    assert_eq!(run_raw(&body).note, "");
+    // Prose that looks like data is still only a note.
+    let tricky = format!("{body}\n\nI would also remove tests.md and add x.md.");
+    assert_eq!(run_raw(&tricky).ops.len(), 1);
+}
+
+#[test]
+fn text_before_the_answer_a_second_object_and_an_unclosed_one_are_refused() {
+    let files = files();
+    let sources = sources();
+    let ctx = Context { files: &files, omitted: &[], sources: &sources, protected: &[], max_file_bytes: 2000, max_ops: 8, lessons: false, global: false };
+    for bad in [
+        r#"Here is the answer: {"ops": []}"#,
+        r#"{"ops": []} {"ops": []}"#,
+        "```json\n{\"ops\": []}\n```\n{\"ops\": []}",
+        r#"{"ops": ["#,
+        "",
+    ] {
+        assert!(validate(bad, "d1", &ctx).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn braces_and_quotes_inside_a_string_do_not_end_the_answer() {
+    let text = "a } b { \"c\" \\ d\n";
+    let out = run(json!({"ops": [{"op": "add", "file": "a.md", "new_text": text, "reason": "r", "evidence": []}]}));
+    assert_eq!(out.ops.len(), 1);
+    assert_eq!(out.ops[0].new_text, text);
+}
+
+fn index_ctx<'a>(files: &'a [MemoryFile], sources: &'a [Source]) -> Context<'a> {
+    Context { files, omitted: &[], sources, protected: &[], max_file_bytes: 4000, max_ops: 8, lessons: false, global: false }
+}
+
+#[test]
+fn a_merge_of_index_files_is_written_by_srv_whatever_the_model_wrote() {
+    let f = |name: &str, text: &str| MemoryFile { name: name.into(), hash: format!("h-{name}"), text: text.into() };
+    let files = vec![
+        f("MEMORY.md", "- [A](a.md) — a\n- [B](b.md) — b\n"),
+        f("MEMORY__conflict_1.md", "- [B](b.md) — older b\n- [C](c.md) — c\n"),
+    ];
+    let sources = Vec::new();
+    let ctx = index_ctx(&files, &sources);
+    for answer in [
+        json!({"ops": [{"op": "merge", "file": "MEMORY.md", "merged_from": ["MEMORY__conflict_1.md"], "reason": "one index"}]}),
+        json!({"ops": [{"op": "merge", "file": "MEMORY.md", "merged_from": ["MEMORY__conflict_1.md"], "new_text": "- [A](a.md) only\n", "reason": "one index"}]}),
+    ] {
+        let out = validate(&answer.to_string(), "d1", &ctx).unwrap();
+        assert!(out.dropped.is_empty(), "{:?}", out.dropped);
+        let o = &out.ops[0];
+        assert_eq!(o.new_text, "- [A](a.md) — a\n- [B](b.md) — b\n- [C](c.md) — c\n");
+        assert!(flags_of(o).is_empty(), "{}", o.flags);
+        assert!(!needs_person(&o.flags));
+        assert_eq!((o.base_hash.as_str(), o.merged_from.as_str()), ("h-MEMORY.md", r#"["MEMORY__conflict_1.md"]"#));
+    }
+}
+
+#[test]
+fn a_merge_that_takes_from_a_note_is_still_the_models_text() {
+    let f = |name: &str, text: &str| MemoryFile { name: name.into(), hash: format!("h-{name}"), text: text.into() };
+    let files = vec![f("MEMORY.md", "- [A](a.md) — a\n"), f("a.md", "A note.\n")];
+    let sources = Vec::new();
+    let ctx = index_ctx(&files, &sources);
+    let answer = json!({"ops": [{"op": "merge", "file": "MEMORY.md", "merged_from": ["a.md"], "reason": "r"}]});
+    let out = validate(&answer.to_string(), "d1", &ctx).unwrap();
+    assert!(out.ops.is_empty());
+    assert_eq!(out.dropped[0].why, "a write with no text");
+}
+
+#[test]
+fn a_lessons_pass_keeps_an_add_and_drops_a_remove_and_a_merge() {
+    let files = files();
+    let sources = sources();
+    let ctx = Context { files: &files, omitted: &[], sources: &sources, protected: &[], max_file_bytes: 2000, max_ops: 8, lessons: true, global: false };
+    let q = "we always run the cargo tests one at a time";
+    let raw = json!({"ops": [
+        {"op": "add", "file": "lesson.md", "new_text": "Run the cargo tests one at a time.\n", "reason": "stated", "evidence": [{"source": "session-1", "quote": q}]},
+        {"op": "remove", "file": "gates.md", "reason": "old"},
+        {"op": "merge", "file": "tests.md", "merged_from": ["tests__conflict_ab12.md"], "new_text": "Run cargo tests one at a time.\n", "reason": "copy", "evidence": [{"source": "session-1", "quote": q}]},
+    ]})
+    .to_string();
+    let out = validate(&raw, "d1", &ctx).unwrap();
+    assert_eq!(out.ops.len(), 1);
+    assert_eq!(out.ops[0].filename, "lesson.md");
+    assert_eq!(out.dropped.len(), 2);
+    assert!(out.dropped.iter().all(|d| d.why.contains("only adds and rewrites")), "{:?}", out.dropped);
+}
+
+fn global_entries() -> Vec<MemoryFile> {
+    use crate::backend::memory::global_dream::render;
+    let f = |name: &str, hash: &str, title: &str, body: &str| MemoryFile { name: name.into(), hash: hash.into(), text: render(title, body) };
+    vec![
+        f("rules-1.md", "h-rules", "Rules", "Use a nickname for a new agent.
+
+The operator said \"no builds on the shared box, use the build server\".
+"),
+        f("names-2.md", "h-names", "Names", "Use a nickname for a new agent.
+"),
+    ]
+}
+
+#[test]
+fn a_global_pass_keeps_a_rewrite_and_a_removal_that_keep_the_words_and_drops_everything_else() {
+    use crate::backend::memory::global_dream::render;
+    let files = global_entries();
+    let sources: Vec<Source> = files.iter().map(|f| Source { label: label::MEMORY, name: f.name.clone(), text: f.text.clone() }).collect();
+    let ctx = Context { files: &files, omitted: &[], sources: &sources, protected: &[], max_file_bytes: 4000, max_ops: 12, lessons: false, global: true };
+    let q = "Use a nickname for a new agent.";
+    let ev = |file: &str| json!([{"source": file, "quote": q}]);
+    let raw = json!({"ops": [
+        {"op": "rewrite", "file": "rules-1.md", "new_text": render("Rules", "A nickname for a new agent.
+
+The operator said \"no builds on the shared box, use the build server\".
+"), "reason": "shorter", "evidence": ev("rules-1.md")},
+        {"op": "remove", "file": "names-2.md", "reason": "the rules entry says it", "evidence": ev("names-2.md")},
+    ]})
+    .to_string();
+    let out = validate(&raw, "d1", &ctx).unwrap();
+    assert_eq!((out.ops.len(), out.dropped.len()), (2, 0), "{:?}", out.dropped);
+
+    let bad = json!({"ops": [
+        {"op": "add", "file": "new-3.md", "new_text": render("New", "Something every agent reads.
+"), "reason": "new", "evidence": ev("rules-1.md")},
+        {"op": "rewrite", "file": "rules-1.md", "new_text": render("Rules", "The operator said \"no builds on the shared box\".
+"), "reason": "changed a quote", "evidence": ev("rules-1.md")},
+        {"op": "rewrite", "file": "names-2.md", "new_text": render("Renamed", "A nickname.
+"), "reason": "renamed", "evidence": ev("names-2.md")},
+        {"op": "merge", "file": "rules-1.md", "merged_from": ["names-2.md"], "new_text": render("Rules", "x
+"), "reason": "merge", "evidence": ev("rules-1.md")},
+    ]})
+    .to_string();
+    let out = validate(&bad, "d1", &ctx).unwrap();
+    assert!(out.ops.is_empty(), "{:?}", out.ops.iter().map(|o| &o.filename).collect::<Vec<_>>());
+    let why: Vec<&str> = out.dropped.iter().map(|d| d.why.as_str()).collect();
+    assert!(why[0].contains("does not add"), "{why:?}");
+    assert!(why[1].contains("quoted span"), "{why:?}");
+    assert!(why[2].contains("title"), "{why:?}");
+    assert!(why[3].contains("not merge"), "{why:?}");
+}
+
+#[test]
+fn removing_a_global_entry_that_holds_a_quote_is_dropped() {
+    let files = global_entries();
+    let sources: Vec<Source> = files.iter().map(|f| Source { label: label::MEMORY, name: f.name.clone(), text: f.text.clone() }).collect();
+    let ctx = Context { files: &files, omitted: &[], sources: &sources, protected: &[], max_file_bytes: 4000, max_ops: 12, lessons: false, global: true };
+    let raw = json!({"ops": [{"op": "remove", "file": "rules-1.md", "reason": "old", "evidence": [{"source": "rules-1.md", "quote": "Use a nickname for a new agent."}]}]}).to_string();
+    let out = validate(&raw, "d1", &ctx).unwrap();
+    assert!(out.ops.is_empty());
+    assert!(out.dropped[0].why.contains("quoted span"), "{:?}", out.dropped);
 }

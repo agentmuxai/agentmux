@@ -29,13 +29,13 @@ import { ContextDeliveryCard } from "../components/ContextDeliveryCard";
 import { SetupNote } from "../components/SetupNote";
 import { UserMessageBlock } from "../components/UserMessageBlock";
 import { useNodePeek } from "../hooks/useNodePeek";
-import type { ContextDeliveryNode, DocumentNode, DocumentState, ShellNode, UserMessageNode } from "../../../agent-model/types";
+import type { ContextDeliveryNode, DocumentNode, DocumentState, HiddenRunNode, ShellNode, UserMessageNode } from "../../../agent-model/types";
 import { markRowMount } from "../../../agent-model/perf-probe";
 import { useTick } from "@/app/hook/useTick";
-import { createRowHighlights } from "../search/search-highlights";
+import { createCurrentMatchReveal, createRowHighlights } from "../search/search-highlights";
 import { useSearchPaint } from "../search/search-paint";
 
-export interface DocumentRowProps {
+interface DocumentRowProps {
     /**
      * Reactive accessor for the current node at this row's slot. Must
      * be an accessor (not a value) so streaming updates that replace
@@ -44,6 +44,8 @@ export interface DocumentRowProps {
     node: Accessor<DocumentNode>;
     documentState: Accessor<DocumentState>;
     highlightNodeId?: Accessor<string | null>;
+    /** The person message the jump currently marks, drawn with a yellow border. */
+    jumpTargetId?: Accessor<string | null>;
     onToggleCollapse: (id: string) => void;
     onTogglePin: (id: string) => void;
     /** Hold a tool expanded after it completes live on screen (ToolBlock calls
@@ -82,13 +84,28 @@ function flipRow(
     else if (t === "collapse") on.onToggleCollapse(node.id);
 }
 
+/**
+ * A hidden run's header click: closed, it pins the run open. Open, it closes the run by dropping the run's
+ * own pin and any pin on the rows it reveals — a repeat group is open when one of its calls is pinned
+ * (virtualization/tool-series.ts), so toggling only the synthetic id would leave it open and flip an
+ * invisible pin. A run held open by a gated call has no pin to drop and stays open, as it must.
+ */
+function toggleHiddenRun(node: HiddenRunNode, state: DocumentState, onTogglePin: (id: string) => void): void {
+    if (!node.open) {
+        onTogglePin(node.id);
+        return;
+    }
+    if (state.pinnedNodes.has(node.id)) onTogglePin(node.id);
+    for (const id of node.hiddenIds) if (state.pinnedNodes.has(id)) onTogglePin(id);
+}
+
 /** The last time each distinct row error was logged, so a row that throws on
  *  every store write doesn't flood the log. */
 const rowErrorLoggedAt = new Map<string, number>();
 const ROW_ERROR_LOG_EVERY_MS = 10_000;
 
 /** Log a row's render error, naming the row, at most once per message per 10 s. */
-export function logRowError(kind: string, id: string, err: unknown): void {
+function logRowError(kind: string, id: string, err: unknown): void {
     const message = err instanceof Error ? err.message : String(err);
     const key = `${kind}:${message}`;
     const now = Date.now();
@@ -147,6 +164,14 @@ function DocumentRowBody(props: DocumentRowProps): JSX.Element {
     // isn't toggleable at all (normal user input, fixed rows).
     const canExpand = (): boolean => rowDisclosureIn(props.node(), props.documentState()).toggle !== null;
     const onExpand = (): void => flipRow(props.node(), props.documentState(), props);
+    // The match the search is on may sit in a part of the row that is shut: the search opens it, and says so when it cannot.
+    if (paint) {
+        createCurrentMatchReveal(() => rowEl, paint, () => props.node().id, {
+            canOpen: canExpand,
+            isOpen: () => rowDisclosureIn(props.node(), props.documentState()).open,
+            toggle: onExpand,
+        });
+    }
 
     const handleRowKey = (e: KeyboardEvent): void => {
         if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -171,6 +196,7 @@ function DocumentRowBody(props: DocumentRowProps): JSX.Element {
             class="agent-document-row"
             classList={{
                 "agent-node-search-match": isSearchMatch(),
+                "agent-jump-target": props.jumpTargetId?.() === props.node().id,
             }}
             aria-current={isSearchMatch() ? "location" : undefined}
             data-search-match={isMatch ? String(isMatch()) : undefined}
@@ -291,7 +317,9 @@ function renderMessageRows(s: NodeBodyState): JSX.Element {
             <Show when={props.node() && props.node().type === "hidden_run"}>
                 <HiddenRunBlock
                     node={props.node() as Extract<DocumentNode, { type: "hidden_run" }>}
-                    onToggle={() => props.onTogglePin(props.node().id)}
+                    onToggle={() =>
+                        toggleHiddenRun(props.node() as HiddenRunNode, props.documentState(), props.onTogglePin)
+                    }
                 />
             </Show>
             <Show when={props.node() && props.node().type === "ambient_narration"}>

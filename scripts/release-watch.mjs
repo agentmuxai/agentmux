@@ -53,7 +53,7 @@ async function main(argv) {
     const res = await get(`https://api.github.com/repos/${repo}/releases/latest`);
     if (res.status !== 200) throw new Error(`the latest release could not be read (${res.status})`);
     const rel = JSON.parse(Buffer.from(res.bytes).toString("utf8"));
-    const results = await checkChannels({ tag: rel.tag_name, repo, get, advisory: ["homebrew"], off: Object.fromEntries(args(argv, "--off").map((x) => x.split("="))) });
+    const results = await checkChannels({ tag: rel.tag_name, repo, get, advisory: ["homebrew", "aur"], off: Object.fromEntries(args(argv, "--off").map((x) => x.split("="))) });
     const now = arg(argv, "--now") ? Date.parse(arg(argv, "--now")) : Date.now();
     const body = render({ tag: rel.tag_name, publishedAt: rel.published_at, results, now, boundMs: Number(arg(argv, "--bound-minutes", 30)) * MINUTE, runUrl: arg(argv, "--run-url", "") });
     if (body) process.stdout.write(body);

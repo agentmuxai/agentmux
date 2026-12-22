@@ -34,7 +34,7 @@ import { firstSaveNotice } from "./vault-prompts";
 import { MachineCopyFields, offersSource, sourceFields } from "./vault-source";
 import { isBacked, isLinked, LinkedFields, linkFields } from "./vault-linked";
 import { t } from "@/app/i18n/i18n";
-import { createEntry, updateEntry, vaultEntries } from "./vault-store";
+import { createEntry, deepSeekKeyRequestIds, loadMoveInSecret, saveDeepSeekKey, updateEntry, vaultAvailable, vaultEntries } from "./vault-store";
 import { VaultField } from "./vault-vaults";
 // Loaded with the form, which an agent's pane opens without a Vault pane: a
 // secret note is masked as it is typed (`.vault-secret-text`).
@@ -124,6 +124,15 @@ function createFormState(props: FormProps): FormState {
         (t.mode === "new" ? kindsIn(kind()?.section ?? t.section) : []).map((k) => ({ value: k.name, label: k.label }));
     const isSet = (part: string) => editing?.parts_set.includes(part) ?? false;
     const main = () => kind()?.parts[0]?.name ?? "";
+    // A Move in request starts with the value the pre-ingest scan withheld (host-only, never in the request list).
+    if (request?.id.startsWith("move-in:")) {
+        void loadMoveInSecret(request.id)
+            .then((answer) => {
+                const name = main();
+                if (name && answer?.value) setParts(name, answer.value);
+            })
+            .catch(() => {});
+    }
     return {
         props,
         t,
@@ -185,6 +194,12 @@ function save(s: FormState): Promise<unknown> {
                     clear: isLinked(s.fields) ? [] : k.parts.filter((p) => s.clear[p.name]).map((p) => p.name),
                 });
                 s.props.onClose(s.editing.id);
+            } else if (s.request && !vaultAvailable()) {
+                // A page with no host (a Headless instance) can answer the DeepSeek key's request and no other: its own
+                // route creates that one entry, so another kind's value never leaves this form.
+                if (k.name !== "api-key" || !deepSeekKeyRequestIds().includes(s.request.id)) throw new Error(t("vault.form.needsDesktop"));
+                await saveDeepSeekKey(String(savedParts(s, k).value ?? ""), s.request.id);
+                s.props.onClose("");
             } else {
                 const res = await createEntry({
                     kind: k.name,
@@ -313,10 +328,12 @@ function FormFields({ s }: { s: FormState }) {
  * A login's realm, kept out of the form's main rows: AgentMux records it itself the first time a site's sign-in box
  * accepts the login, so a person has no reason to type one. It is here for the two cases that can't be decided for
  * them: several logins for one site that name no realm, and a login that is also used on the site's forms.
- * A realm that is already set starts open, so it is not hidden from the person who has to change it.
+ * A realm that is already set starts open, so it is not hidden from the person who has to change it. So do the extra
+ * origins the login may also be used on: exact https origins the person lists, or accepts from an agent's proposal;
+ * emptied here, the login is used on its site alone again.
  */
 function AdvancedLoginFields({ s }: { s: FormState }) {
-    const [open, setOpen] = createSignal(!!s.fields.realm?.trim());
+    const [open, setOpen] = createSignal(!!s.fields.realm?.trim() || !!s.fields.also_sites?.trim());
     return (
         <>
             <div class="vault-advanced-toggle">
@@ -341,6 +358,16 @@ function AdvancedLoginFields({ s }: { s: FormState }) {
                             onInput={(e) => s.setFields("realm", e.currentTarget.value)}
                         />
                     </Field>
+                    <Field label={t("vault.form.alsoSites")} layout="compact" description={t("vault.form.alsoSitesHelp")}>
+                        <TextInput
+                            value={s.fields.also_sites ?? ""}
+                            spellcheck={false}
+                            autocomplete="off"
+                            placeholder={t("vault.form.alsoSitesExample")}
+                            maxLength={800}
+                            onInput={(e) => s.setFields("also_sites", e.currentTarget.value)}
+                        />
+                    </Field>
                 </div>
             </Show>
         </>
@@ -354,7 +381,8 @@ function partExample(s: FormState, p: VaultInput): string | undefined {
 
 function partHint(s: FormState, p: VaultInput): string | undefined {
     if (s.editing && s.isSet(p.name)) return s.clear[p.name] ? t("vault.form.willClear") : t("vault.form.partSet");
-    return p.name === s.main() ? t("vault.form.required") : undefined;
+    // Required until the main part has a value, typed or given (a Move in request starts with its own).
+    return p.name === s.main() && !s.parts[p.name] ? t("vault.form.required") : undefined;
 }
 
 /** The brand the number typed so far belongs to; before anything is typed, the saved card's. */

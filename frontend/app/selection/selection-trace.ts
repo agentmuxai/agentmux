@@ -10,7 +10,7 @@
 
 import type { FailReason, SelectionStateKind } from "./selection-machine";
 
-export const TRACE_MAX = 50;
+const TRACE_MAX = 50;
 
 export interface SelectionTraceEntry {
     at: number;

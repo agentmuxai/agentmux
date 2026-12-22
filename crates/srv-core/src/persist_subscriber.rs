@@ -1012,18 +1012,43 @@ mod tests {
         Arc::new(store)
     }
 
-    #[test]
-    fn workspace_created_inserts_row() {
-        let s = store();
+    fn apply_workspace_created(s: &Store) {
         apply_event_to_mstore(
             &Event::WorkspaceCreated {
                 workspace_id: "ws-1".into(),
                 name: "Alpha".into(),
                 version: 1,
             },
-            &s,
+            s,
         )
         .unwrap();
+    }
+
+    fn apply_tab_created(s: &Store) {
+        apply_event_to_mstore(
+            &Event::TabCreated {
+                workspace_id: "ws-1".into(),
+                tab_id: "tab-1".into(),
+                name: "Tab".into(),
+                version: 2,
+            },
+            s,
+        )
+        .unwrap();
+    }
+
+    fn apply_block_created(s: &Store) {
+        apply_event_to_mstore(
+            &Event::BlockCreated { tab_id: "tab-1".into(), block_id: "block-1".into(), meta: serde_json::Value::Null, version: 3 },
+            s,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn workspace_created_inserts_row() {
+        let s = store();
+        apply_workspace_created(&s);
         let ws = s.get::<Workspace>("ws-1").unwrap().unwrap();
         assert_eq!(ws.name, "Alpha");
     }
@@ -1061,25 +1086,8 @@ mod tests {
     #[test]
     fn tab_created_links_into_workspace() {
         let s = store();
-        apply_event_to_mstore(
-            &Event::WorkspaceCreated {
-                workspace_id: "ws-1".into(),
-                name: "Alpha".into(),
-                version: 1,
-            },
-            &s,
-        )
-        .unwrap();
-        apply_event_to_mstore(
-            &Event::TabCreated {
-                workspace_id: "ws-1".into(),
-                tab_id: "tab-1".into(),
-                name: "Tab".into(),
-                version: 2,
-            },
-            &s,
-        )
-        .unwrap();
+        apply_workspace_created(&s);
+        apply_tab_created(&s);
         let ws = s.get::<Workspace>("ws-1").unwrap().unwrap();
         assert_eq!(ws.tabids, vec!["tab-1".to_string()]);
         let tab = s.get::<Tab>("tab-1").unwrap().unwrap();
@@ -1089,15 +1097,7 @@ mod tests {
     #[test]
     fn tab_created_idempotent_on_duplicate_link() {
         let s = store();
-        apply_event_to_mstore(
-            &Event::WorkspaceCreated {
-                workspace_id: "ws-1".into(),
-                name: "Alpha".into(),
-                version: 1,
-            },
-            &s,
-        )
-        .unwrap();
+        apply_workspace_created(&s);
         let ev = Event::TabCreated {
             workspace_id: "ws-1".into(),
             tab_id: "tab-1".into(),
@@ -1113,25 +1113,8 @@ mod tests {
     #[test]
     fn active_tab_changed_updates_workspace() {
         let s = store();
-        apply_event_to_mstore(
-            &Event::WorkspaceCreated {
-                workspace_id: "ws-1".into(),
-                name: "Alpha".into(),
-                version: 1,
-            },
-            &s,
-        )
-        .unwrap();
-        apply_event_to_mstore(
-            &Event::TabCreated {
-                workspace_id: "ws-1".into(),
-                tab_id: "tab-1".into(),
-                name: "Tab".into(),
-                version: 2,
-            },
-            &s,
-        )
-        .unwrap();
+        apply_workspace_created(&s);
+        apply_tab_created(&s);
         apply_event_to_mstore(
             &Event::ActiveTabChanged {
                 workspace_id: "ws-1".into(),
@@ -1148,25 +1131,8 @@ mod tests {
     #[test]
     fn active_tab_changed_to_none_clears_activetabid() {
         let s = store();
-        apply_event_to_mstore(
-            &Event::WorkspaceCreated {
-                workspace_id: "ws-1".into(),
-                name: "Alpha".into(),
-                version: 1,
-            },
-            &s,
-        )
-        .unwrap();
-        apply_event_to_mstore(
-            &Event::TabCreated {
-                workspace_id: "ws-1".into(),
-                tab_id: "tab-1".into(),
-                name: "Tab".into(),
-                version: 2,
-            },
-            &s,
-        )
-        .unwrap();
+        apply_workspace_created(&s);
+        apply_tab_created(&s);
         apply_event_to_mstore(
             &Event::ActiveTabChanged {
                 workspace_id: "ws-1".into(),
@@ -1192,25 +1158,8 @@ mod tests {
     #[test]
     fn tab_created_provisions_layoutstate() {
         let s = store();
-        apply_event_to_mstore(
-            &Event::WorkspaceCreated {
-                workspace_id: "ws-1".into(),
-                name: "Alpha".into(),
-                version: 1,
-            },
-            &s,
-        )
-        .unwrap();
-        apply_event_to_mstore(
-            &Event::TabCreated {
-                workspace_id: "ws-1".into(),
-                tab_id: "tab-1".into(),
-                name: "Tab".into(),
-                version: 2,
-            },
-            &s,
-        )
-        .unwrap();
+        apply_workspace_created(&s);
+        apply_tab_created(&s);
         let tab = s.get::<Tab>("tab-1").unwrap().unwrap();
         // codex P2 #614: tab must reference a real LayoutState row,
         // not be left with empty layoutstate.
@@ -1665,30 +1614,9 @@ mod tests {
     #[test]
     fn block_created_links_into_tab() {
         let s = store();
-        apply_event_to_mstore(
-            &Event::WorkspaceCreated {
-                workspace_id: "ws-1".into(),
-                name: "Alpha".into(),
-                version: 1,
-            },
-            &s,
-        )
-        .unwrap();
-        apply_event_to_mstore(
-            &Event::TabCreated {
-                workspace_id: "ws-1".into(),
-                tab_id: "tab-1".into(),
-                name: "Tab".into(),
-                version: 2,
-            },
-            &s,
-        )
-        .unwrap();
-        apply_event_to_mstore(
-            &Event::BlockCreated { tab_id: "tab-1".into(), block_id: "block-1".into(), meta: serde_json::Value::Null, version: 3 },
-            &s,
-        )
-        .unwrap();
+        apply_workspace_created(&s);
+        apply_tab_created(&s);
+        apply_block_created(&s);
         let tab = s.get::<Tab>("tab-1").unwrap().unwrap();
         assert_eq!(tab.blockids, vec!["block-1".to_string()]);
         let block = s.get::<Block>("block-1").unwrap().unwrap();
@@ -1698,30 +1626,9 @@ mod tests {
     #[test]
     fn block_deleted_unlinks_from_tab() {
         let s = store();
-        apply_event_to_mstore(
-            &Event::WorkspaceCreated {
-                workspace_id: "ws-1".into(),
-                name: "Alpha".into(),
-                version: 1,
-            },
-            &s,
-        )
-        .unwrap();
-        apply_event_to_mstore(
-            &Event::TabCreated {
-                workspace_id: "ws-1".into(),
-                tab_id: "tab-1".into(),
-                name: "Tab".into(),
-                version: 2,
-            },
-            &s,
-        )
-        .unwrap();
-        apply_event_to_mstore(
-            &Event::BlockCreated { tab_id: "tab-1".into(), block_id: "block-1".into(), meta: serde_json::Value::Null, version: 3 },
-            &s,
-        )
-        .unwrap();
+        apply_workspace_created(&s);
+        apply_tab_created(&s);
+        apply_block_created(&s);
         apply_event_to_mstore(
             &Event::BlockDeleted {
                 tab_id: "tab-1".into(),
@@ -1793,15 +1700,7 @@ mod tests {
             &s,
         )
         .unwrap();
-        apply_event_to_mstore(
-            &Event::WorkspaceCreated {
-                workspace_id: "ws-1".into(),
-                name: "Alpha".into(),
-                version: 1,
-            },
-            &s,
-        )
-        .unwrap();
+        apply_workspace_created(&s);
         // Seed the tab with grouped meta entries.
         let mut tab = s.get::<Tab>("tab-1").unwrap().unwrap();
         tab.meta

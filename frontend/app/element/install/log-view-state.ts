@@ -13,6 +13,7 @@ import { writeText as clipboardWriteText } from "@/util/clipboard";
 import { createFollowScroll, type FollowScroll } from "@/app/scroll/follow-scroll";
 
 import type { LogLine } from "./install-session";
+import { t } from "@/app/i18n/i18n";
 
 /** Must match `.install-log-line` line-height in log-view.scss. */
 export const LOG_ROW_PX = 16;
@@ -35,7 +36,7 @@ export interface LogViewProps {
     apiRef?: (api: LogViewApi) => void;
 }
 
-export interface Row {
+interface Row {
     text: string;
     tone: LogLine["tone"] | "marker";
 }
@@ -171,13 +172,13 @@ function openLogMenu(props: LogViewProps, e: MouseEvent): void {
     openMenuAt(
         [
             {
-                label: "Copy",
+                label: t("blockFrame.copy"),
                 icon: MENU_ICON.copy,
                 enabled: sel.length > 0,
                 click: () => void clipboardWriteText(redactSecrets(sel)).catch((err) => console.log("clipboard write failed", err)),
             },
             {
-                label: "Copy All",
+                label: t("logView.copyAll"),
                 icon: MENU_ICON.copy,
                 enabled: props.lines().length > 0,
                 click: () =>

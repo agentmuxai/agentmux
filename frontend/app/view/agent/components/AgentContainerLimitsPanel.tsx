@@ -9,6 +9,7 @@
  */
 
 import type { JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 
 import { cpuNotes, memoryNotes } from "../container-limits";
 import { AgentContainerCaches } from "./AgentContainerCaches";
@@ -24,12 +25,11 @@ export const AgentContainerLimitsPanel = (props: AgentContainerLimitsPanelProps)
         <div class="agent-primitive-modal-detail agent-container-limits-panel" data-testid="agent-container-limits-panel">
             <div class="agent-primitive-modal-readonly">
                 <p class="agent-primitive-modal-global-note">
-                    How much of Docker's memory and CPU {props.agentName}'s container may use. A change reaches the
-                    running container at once; nothing restarts.
+                    {t("agentContainerLimits.intro", { name: props.agentName })}
                 </p>
                 <LimitRow
                     s={s}
-                    label="Memory"
+                    label={t("agentContainerLimits.memory")}
                     draft={s.memory}
                     set={s.setMemory}
                     suffix="GB"
@@ -38,10 +38,10 @@ export const AgentContainerLimitsPanel = (props: AgentContainerLimitsPanelProps)
                 />
                 <LimitRow
                     s={s}
-                    label="CPUs"
+                    label={t("agentContainerLimits.cpus")}
                     draft={s.cpus}
                     set={s.setCpus}
-                    suffix="CPUs"
+                    suffix={t("agentContainerLimits.cpus")}
                     notes={() => cpuNotes(s.cpus(), s.limits()?.effective_cpus, s.limits()?.daemon_cpus)}
                     testid="container-limits-cpus"
                 />

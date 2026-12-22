@@ -38,6 +38,7 @@ import {
 } from "./downloads";
 import { createDownloadHistory } from "./download-history";
 import { errorPageFailedUrl } from "./error-page-url";
+import type { HandoffAnswer } from "./handoff-done";
 import { findTabHolding } from "@/app/util/reveal-block";
 import { getLayoutModelForStaticTab, getLayoutModelForTabById } from "@/layout/lib/layoutModelHooks";
 import { closeBlockInStack, effectiveStack } from "@/layout/lib/layoutStack";
@@ -53,6 +54,7 @@ import {
     type SleepReason,
 } from "./hibernation";
 import { recordLoad } from "./load-history";
+import { t } from "@/app/i18n/i18n";
 
 /** Close `blockId` the way its × would: just its tab when the pane holds
  *  others, else the pane. Looks in the window tab on screen, then in the
@@ -183,6 +185,11 @@ export class BrowserViewModel {
     faviconUrlAtom: Accessor<string> = this._favicon[0];
     private setFavicon = this._favicon[1];
 
+    /** The person has answered a request in the pane and the answer is on its way: the bar's progress mark turns on. */
+    private _answering = createSignal<boolean>(false);
+    answeringAtom: Accessor<boolean> = this._answering[0];
+    setAnswering = this._answering[1];
+
     private _loading = createSignal<boolean>(false);
     loadingAtom: Accessor<boolean> = this._loading[0];
     setLoading = this._loading[1];
@@ -262,7 +269,7 @@ export class BrowserViewModel {
     popupFromAtom!: Accessor<string | undefined>;
     /** The popup windows this pane's page has open (`browser:popup_windows`,
      *  written by srv; SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §7). */
-    popupWindowsAtom!: Accessor<{ id: string; url: string }[]>;
+    popupWindowsAtom!: Accessor<{ id: string; url: string; owner?: string }[]>;
     /** The driving agent's pending request to the user (hand-off, approval,
      *  or a navigation off the pane's sites), or a notice of one stopped. */
     attentionAtom!: Accessor<BrowserAttention | undefined>;
@@ -897,15 +904,15 @@ export class BrowserViewModel {
         canGoForward?: boolean;
     }): ContextMenuItem[] {
         const items: ContextMenuItem[] = [
-            { label: "Back", icon: MENU_ICON.back, enabled: browserCtx?.canGoBack ?? this.canGoBackAtom(), click: () => this.goBack() },
+            { label: t("browserNav.back"), icon: MENU_ICON.back, enabled: browserCtx?.canGoBack ?? this.canGoBackAtom(), click: () => this.goBack() },
             {
-                label: "Forward",
+                label: t("browserNav.forward"),
                 icon: MENU_ICON.forward,
                 enabled: browserCtx?.canGoForward ?? this.canGoForwardAtom(),
                 click: () => this.goForward(),
             },
             {
-                label: "Reload",
+                label: t("browser.streamed.reload"),
                 icon: MENU_ICON.reload,
                 // NOT this.reload() -- that method only does local reducer
                 // state tricks (UrlCleared + re-Navigate) and never touches
@@ -928,21 +935,21 @@ export class BrowserViewModel {
             const editItems: ContextMenuItem[] = [];
             if (browserCtx.isEditable && browserCtx.selectionText) {
                 editItems.push({
-                    label: "Cut",
+                    label: t("browserMenu.cut"),
                     icon: MENU_ICON.cut,
                     click: () => { getApi().browserPanes.cut(this.blockId).catch(() => {}); },
                 });
             }
             if (browserCtx.selectionText) {
                 editItems.push({
-                    label: "Copy",
+                    label: t("blockFrame.copy"),
                     icon: MENU_ICON.copy,
                     click: () => { getApi().browserPanes.copy(this.blockId).catch(() => {}); },
                 });
             }
             if (browserCtx.isEditable) {
                 editItems.push({
-                    label: "Paste",
+                    label: t("browserMenu.paste"),
                     icon: MENU_ICON.paste,
                     click: () => { getApi().browserPanes.paste(this.blockId).catch(() => {}); },
                 });
@@ -953,7 +960,7 @@ export class BrowserViewModel {
         items.push(
             { type: "separator" },
             {
-                label: "Print",
+                label: t("browserMenu.print"),
                 icon: MENU_ICON.print,
                 click: () => { getApi().browserPanes.print(this.blockId).catch(() => {}); },
             },
@@ -962,14 +969,14 @@ export class BrowserViewModel {
         if (devModeOn()) {
             items.push(
                 {
-                    label: "View Page Source",
+                    label: t("browserMenu.viewSource"),
                     icon: MENU_ICON.viewSource,
                     click: () => {
                         getApi().browserPanes.viewSource(this.blockId).catch(() => {});
                     },
                 },
                 {
-                    label: "Inspect Element",
+                    label: t("browserMenu.inspect"),
                     icon: MENU_ICON.inspect,
                     click: () => {
                         getApi()
@@ -1027,10 +1034,20 @@ export class BrowserViewModel {
         return getApi().browserPanes.closePopup(popupId);
     }
 
+    /** Take a popup window an agent took over back from that agent; the window stays open. */
+    takeBackPopup(popupId: string): Promise<void> {
+        return getApi().browserPanes.takeBackPopup(popupId);
+    }
+
     /** The human answers the pane's banner (a hand-off, an approval, a
      *  question or a notice). Back is a notice's: the pane goes back, and the
-     *  notice comes down as dismissed. */
-    resolveAttention(decision: "done" | "approve" | "approve_always" | "approve_ask" | "cancel" | "back"): Promise<void> {
+     *  notice comes down as dismissed. `handoff` is how a hand-off's Done was
+     *  given (seconds since the card appeared, whether the page had changed):
+     *  relayed so the agent is told, not just the log. */
+    resolveAttention(
+        decision: "done" | "approve" | "approve_always" | "approve_ask" | "cancel" | "back",
+        handoff?: HandoffAnswer,
+    ): Promise<void> {
         const a = this.attentionAtom();
         if (!a) return Promise.resolve();
         if (decision === "back") {
@@ -1045,7 +1062,7 @@ export class BrowserViewModel {
         // from the host, so no agent can approve its own request (§5.4).
         // If srv no longer knows the request (it restarted), it takes the
         // banner down itself; the banner key is srv's alone to write.
-        return getApi().approvals.decideBrowserAttention(this.blockId, a.id, decision);
+        return getApi().approvals.decideBrowserAttention(this.blockId, a.id, decision, handoff);
     }
 
     /** The sites a bypass turned on now would cover: the page's own site and
@@ -1080,7 +1097,7 @@ export class BrowserViewModel {
     setPaused(paused: boolean): Promise<void> {
         const approvals = getApi().approvals;
         if (typeof approvals?.setBrowserPaused !== "function") {
-            return Promise.reject(new Error("This build of AgentMux can't pause an agent."));
+            return Promise.reject(new Error(t("browserMenu.cantPause")));
         }
         return approvals.setBrowserPaused(this.blockId, paused);
     }
@@ -1092,7 +1109,7 @@ export class BrowserViewModel {
     setBypass(on: boolean, minutes?: number): Promise<void> {
         const approvals = getApi().approvals;
         if (typeof approvals?.setBrowserBypass !== "function") {
-            return Promise.reject(new Error("This build of AgentMux can't turn auto-approve on."));
+            return Promise.reject(new Error(t("browserMenu.cantAutoApprove")));
         }
         return approvals.setBrowserBypass(
             this.blockId,
@@ -1170,12 +1187,12 @@ export class BrowserViewModel {
         const imageUrl = browserCtx?.imageUrl;
         if (linkUrl) {
             items.push(
-                { label: "Copy Link Address", icon: MENU_ICON.copyLink, click: () => { this.copyLink(linkUrl); } },
-                { label: "Save link as…", icon: MENU_ICON.saveAs, click: () => { this.saveAs(linkUrl); } },
+                { label: t("browserMenu.copyLink"), icon: MENU_ICON.copyLink, click: () => { this.copyLink(linkUrl); } },
+                { label: t("browserMenu.saveLink"), icon: MENU_ICON.saveAs, click: () => { this.saveAs(linkUrl); } },
             );
         }
         if (imageUrl) {
-            items.push({ label: "Save image as…", icon: MENU_ICON.saveAs, click: () => { this.saveAs(imageUrl); } });
+            items.push({ label: t("browserMenu.saveImage"), icon: MENU_ICON.saveAs, click: () => { this.saveAs(imageUrl); } });
         }
         return items.length ? [{ type: "separator" }, ...items] : [];
     }
@@ -1188,7 +1205,7 @@ export class BrowserViewModel {
                 id: `local-${Date.now()}`,
                 kind: "notice",
                 local: true,
-                message: "Couldn't copy the link: this computer has no clipboard tool. Install wl-clipboard (Wayland) or xclip or xsel (X11).",
+                message: t("browserMenu.noClipboard"),
             });
         });
     }

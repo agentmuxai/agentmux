@@ -13,6 +13,7 @@
  * spawn" so the operator can give it a real one.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { Show, type JSX } from "solid-js";
 
 import { CloseButton } from "@/app/element/ui";
@@ -21,10 +22,10 @@ import "./AgentSeatPanel.scss";
 import { RosterRow, SeatEditor, SeatIntro } from "./AgentSeatPanelParts";
 import { createAgentSeat, type AgentSeatPanelProps } from "./AgentSeatPanelState";
 
-export { createSeatForm, NO_SHARED_DEFINITION_NOTE, type SeatForm } from "./AgentSeatPanelState";
+export { createSeatForm, noSharedDefinitionNote, type SeatForm } from "./AgentSeatPanelState";
 
 /** The marker's value: what the refusal tells an agent to do instead (an agent sets a seat as itself through its own API). */
-export const SEAT_PANEL_AGENT_ROUTE = "An agent sets a seat as itself with Agents set_seat.";
+const SEAT_PANEL_AGENT_ROUTE = "An agent sets a seat as itself with Agents set_seat.";
 
 export const AgentSeatPanel = (props: AgentSeatPanelProps): JSX.Element => {
     const s = createAgentSeat(props);
@@ -43,7 +44,7 @@ export const AgentSeatPanel = (props: AgentSeatPanelProps): JSX.Element => {
                 <Show when={props.onClose}>
                     {(close) => (
                         <div class="agent-primitive-modal-actions">
-                            <CloseButton text="Close" onClick={() => close()()} />
+                            <CloseButton text={t("agentSeatPanel.close")} onClick={() => close()()} />
                         </div>
                     )}
                 </Show>

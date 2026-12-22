@@ -17,6 +17,8 @@ import type { VaultActivity } from "@/types/rpc/VaultActivity";
 import type { VaultChain } from "@/types/rpc/VaultChain";
 import { errorText } from "./vault-action";
 import { formatWhen } from "./vault-format";
+import { splitRefs } from "./vault-history-refs";
+import { HistoryShot } from "./vault-history-shot";
 import { loadChain, loadEntryChanges, loadHistory, undoChange } from "./vault-store";
 
 type Filter = "all" | "changes" | "uses";
@@ -60,6 +62,7 @@ export function chainNote(c: VaultChain | undefined): string {
 
 function HistoryRow(props: { row: VaultActivity; showHost: boolean; undo?: AgentChange; onUndo: (seq: number) => void; busy: boolean }): JSX.Element {
     const a = () => props.row;
+    const refs = () => splitRefs(a().refs);
     return (
         <tr data-outcome={a().outcome} data-seq={a().seq}>
             <td class="warden-manager-dim" {...tip(new Date(a().at).toLocaleString())}>
@@ -73,11 +76,15 @@ function HistoryRow(props: { row: VaultActivity; showHost: boolean; undo?: Agent
             </td>
             <td>{a().action}</td>
             <td class="warden-manager-dim">{a().target}</td>
-            <td class="warden-manager-mono">{a().version > 0 ? `v${a().version}` : ""}</td>
+            <td class="warden-manager-mono">{a().version > 0 ? t("vaultHistory.version", { version: String(a().version) }) : ""}</td>
             <td>
                 {whyOf(a())}
-                <Show when={a().refs.length > 0}>
-                    <div class="warden-manager-dim">{a().refs.join(" · ")}</div>
+                <Show when={refs().others.length > 0}>
+                    <div class="warden-manager-dim">{refs().others.join(" · ")}</div>
+                </Show>
+                <Show when={refs().file}>{(file) => <HistoryShot file={file()} />}</Show>
+                <Show when={refs().noShot}>
+                    <div class="warden-manager-dim">{t("vault.history.noShot", { why: refs().noShot })}</div>
                 </Show>
             </td>
             <td class="warden-manager-dim">{a().outcome}</td>

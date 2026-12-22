@@ -18,6 +18,7 @@ import { requestCloseWindow } from "./window-close";
 import { useWindowDrag } from "@/app/hook/useWindowDrag.platform";
 import { type JSX } from "solid-js";
 import "./window-controls.win32.scss";
+import { t } from "@/app/i18n/i18n";
 
 // Windows 11 caption-button glyphs rendered as inline SVG so they are
 // pixel-accurate regardless of which icon font happens to be installed.
@@ -52,8 +53,8 @@ const Win11CaptionButtons = (): JSX.Element => {
             <button
                 class="window-action-btn minimize-btn"
                 onClick={() => getApi().minimizeWindow()}
-                title="Minimize"
-                aria-label="Minimize"
+                title={t("windowControls.minimize")}
+                aria-label={t("windowControls.minimize")}
                 data-testid="window-minimize-btn"
                 data-drag-region="false"
             >
@@ -62,8 +63,8 @@ const Win11CaptionButtons = (): JSX.Element => {
             <button
                 class="window-action-btn maximize-btn"
                 onClick={() => getApi().maximizeWindow()}
-                title="Maximize"
-                aria-label="Maximize"
+                title={t("windowControls.maximize")}
+                aria-label={t("windowControls.maximize")}
                 data-testid="window-maximize-btn"
                 data-drag-region="false"
             >
@@ -72,8 +73,8 @@ const Win11CaptionButtons = (): JSX.Element => {
             <button
                 class="window-action-btn close-btn"
                 onClick={() => requestCloseWindow().catch(console.error)}
-                title="Close"
-                aria-label="Close"
+                title={t("windowControls.close")}
+                aria-label={t("windowControls.close")}
                 data-testid="window-close-btn"
                 data-drag-region="false"
             >

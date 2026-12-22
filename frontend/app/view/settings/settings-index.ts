@@ -8,7 +8,9 @@
 // and the search over it.
 
 import { literalFirstSearch } from "@/app/util/fuzzysearch";
-import { SETTINGS_SECTION_LABELS, type SettingsIndexEntry } from "./settings-model";
+import { settingsPath, type SettingsIndexEntry } from "./settings-model";
+
+export { settingsPath };
 import { APPEARANCE_SETTINGS } from "./sections/appearance-section";
 import { ANIMATIONS_SETTINGS } from "./sections/animations-section";
 import { WINDOW_SETTINGS } from "./sections/window-panes-section";
@@ -51,16 +53,6 @@ const FUZZY_KEYS = [
     { name: "keywords", weight: 0.35 },
     { name: "description", weight: 0.2 },
 ];
-
-/** Where a setting sits in the pane, outermost first, ending in its own name:
- *  ["Sounds", "Tool-call tones", "Volume"]. Two settings with the same name are told apart by this. */
-export function settingsPath(e: Pick<SettingsIndexEntry, "section" | "group" | "label">): string[] {
-    const section = SETTINGS_SECTION_LABELS[e.section];
-    const path = [section];
-    if (e.group && e.group !== section && e.group !== e.label) path.push(e.group);
-    path.push(e.label);
-    return path;
-}
 
 const textOf = (e: SettingsIndexEntry): string[] => [e.label, ...e.keywords, e.description ?? "", settingsPath(e).join(" ")];
 

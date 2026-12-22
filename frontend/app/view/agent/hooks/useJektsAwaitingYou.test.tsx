@@ -16,8 +16,12 @@ vi.mock("./awaiting-user", () => ({ syncAwaitingConfirm: (...a: unknown[]) => sy
 const flag = vi.hoisted(() => ({ on: false }));
 vi.mock("@/app/store/block-atom-cache", () => ({ getBlockMetaKeyAtom: () => () => (flag.on ? true : undefined) }));
 vi.mock("@/app/store/global", () => ({ MOS: { getMuxObjectAtom: () => () => ({ oid: "pane" }) } }));
+const sync = vi.hoisted(() => vi.fn());
+vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { JektWaitingSyncCommand: (...a: unknown[]) => sync(...a) } }));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
 import type { DocumentNode, JektMessageNode } from "@/app/agent-model/node-types";
+import { __resetJektWaitState, noteJektWait } from "@/app/store/jekt-wait-state";
 import { __resetPaneRequests, paneRequests } from "@/app/store/pane-requests";
 import { PaneRequestDock } from "../pane-requests/PaneRequestDock";
 import { useJektsAwaitingYou } from "./useJektsAwaitingYou";
@@ -49,6 +53,7 @@ afterEach(() => {
     ended.mockClear();
     synced.mockClear();
     flag.on = false;
+    __resetJektWaitState();
 });
 
 /** One mount of the hook for pane `blockId` over a document the test edits. */
@@ -81,6 +86,92 @@ describe("useJektsAwaitingYou", () => {
         // ...and cleared when it ends.
         expect(synced).toHaveBeenCalledTimes(2);
         expect(synced).toHaveBeenLastCalledWith("p1", false);
+    });
+
+    it("draws no card for a message in its leader's hands, and draws it after a Raise", () => {
+        const waiting = jekt();
+        const person = () => paneRequests.of("p10").filter((r) => r.source === "jekt-needs-you");
+        noteJektWait({ block_id: "p10", led: [waiting.msgId], waiting: 1, lead: "AgentY", raised: [], collided: [] });
+        mount("p10", () => [waiting]);
+        expect(person()).toEqual([]);
+        expect(started).not.toHaveBeenCalled();
+        // The lead answered it: still not the person's.
+        noteJektWait({ block_id: "p10", led: [waiting.msgId], waiting: 0, lead: "", raised: [], collided: [] });
+        expect(person()).toEqual([]);
+        // Raised: srv stops naming it, and the person's card comes.
+        noteJektWait({ block_id: "p10", led: [], waiting: 0, lead: "", raised: [], collided: [] });
+        expect(person()).toHaveLength(1);
+        expect(started).toHaveBeenCalledTimes(1);
+    });
+
+    it("draws the card for a message passed to the person even if it came before this window opened", () => {
+        const old = jekt({ timestamp: 1_000, msgId: "old-1" });
+        const person = () => paneRequests.of("p11").filter((r) => r.source === "jekt-needs-you");
+        mount("p11", () => [old]);
+        // History, as before: nothing waits on the person.
+        expect(person()).toEqual([]);
+        noteJektWait({ block_id: "p11", led: [], waiting: 0, lead: "", raised: ["old-1"], collided: [] });
+        expect(person()).toHaveLength(1);
+    });
+
+    it("tells srv when the person dismisses a message that was passed to them, so a reload does not bring it back", () => {
+        sync.mockReset();
+        sync.mockResolvedValue({ panes: [] });
+        const old = jekt({ timestamp: 1_000, msgId: "old-2" });
+        const person = () => paneRequests.of("p12").filter((r) => r.source === "jekt-needs-you");
+        const dispose = mount("p12", () => [old]);
+        noteJektWait({ block_id: "p12", led: [], waiting: 0, lead: "", raised: ["old-2"], collided: [] });
+        render(() => <PaneRequestDock blockId="p12" />);
+        fireEvent.click(screen.getByText("Dismiss"));
+        expect(person()).toEqual([]);
+        expect(sync).toHaveBeenCalledTimes(1);
+        expect(sync).toHaveBeenCalledWith({}, { block_id: "p12", seen: ["old-2"] });
+        dispose();
+    });
+
+    it("brings the card back, saying so, when a second message comes under an id the person dismissed", () => {
+        sync.mockReset();
+        sync.mockResolvedValue({ panes: [] });
+        const first = jekt({ timestamp: 1_000, msgId: "dup-1" });
+        const dispose = mount("p14", () => [first]);
+        const person = () => paneRequests.of("p14").filter((r) => r.source === "jekt-needs-you");
+        noteJektWait({ block_id: "p14", led: [], waiting: 0, lead: "", raised: ["dup-1"], collided: [] });
+        render(() => <PaneRequestDock blockId="p14" />);
+        fireEvent.click(screen.getByText("Dismiss"));
+        expect(person()).toEqual([]);
+        // srv names the collision: the dismissal does not cover the second message.
+        noteJektWait({ block_id: "p14", led: [], waiting: 0, lead: "", raised: ["dup-1"], collided: [{ msg_id: "dup-1", first: "dismissed", at: 100 }] });
+        expect(person()).toHaveLength(1);
+        expect(screen.getByText(/Your leader dismissed the first one/)).toBeTruthy();
+        // The same collision again changes nothing for a card the person dismissed again.
+        fireEvent.click(screen.getByText("Dismiss"));
+        noteJektWait({ block_id: "p14", led: [], waiting: 0, lead: "", raised: ["dup-1"], collided: [{ msg_id: "dup-1", first: "dismissed", at: 100 }] });
+        expect(person()).toEqual([]);
+        dispose();
+    });
+
+    it("adds the warning to a card that is already up when srv names the collision after it", () => {
+        sync.mockReset();
+        sync.mockResolvedValue({ panes: [] });
+        const first = jekt({ timestamp: 1_000, msgId: "dup-2" });
+        const dispose = mount("p15", () => [first]);
+        noteJektWait({ block_id: "p15", led: [], waiting: 0, lead: "", raised: ["dup-2"], collided: [] });
+        render(() => <PaneRequestDock blockId="p15" />);
+        expect(screen.queryByText(/Two different messages arrived/)).toBeNull();
+        // Nothing was dismissed and the list of messages is the same: only the view changed.
+        noteJektWait({ block_id: "p15", led: [], waiting: 0, lead: "", raised: ["dup-2"], collided: [{ msg_id: "dup-2", first: "waiting", at: 100 }] });
+        expect(paneRequests.of("p15").filter((r) => r.source === "jekt-needs-you")).toHaveLength(1);
+        expect(screen.getByText(/Your leader had not answered the first one/)).toBeTruthy();
+        dispose();
+    });
+
+    it("tells srv nothing when the person dismisses a message that was not passed to them", () => {
+        sync.mockReset();
+        const dispose = mount("p13", () => [jekt()]);
+        render(() => <PaneRequestDock blockId="p13" />);
+        fireEvent.click(screen.getByText("Dismiss"));
+        expect(sync).not.toHaveBeenCalled();
+        dispose();
     });
 
     it("clears a flag a closed window left behind when it mounts with nothing waiting", () => {

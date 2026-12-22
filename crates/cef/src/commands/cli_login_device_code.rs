@@ -1,41 +1,25 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// A device-code login (`grok login --device-auth`) prints its sign-in URL, and a few lines later a code the person
-// confirms on that page. The login capture (cli_login.rs) reads the URL; this reads the code, so the page the host
+// A device-code login (`grok login --device-auth`, `copilot login --device-code`) prints its sign-in URL, and a code the
+// person confirms on that page: a few lines later (Grok), or on the URL's own line (Copilot). The login capture (cli_login.rs) reads the URL; this reads the code, so the page the host
 // opens has the code filled in and nobody has to type one.
 
-use agentmux_common::login_pty::strip_terminal_codes;
+use agentmux_common::login_pty::{device_code_line as code_of, is_device_code_prompt as is_prompt, strip_terminal_codes, url_with_user_code};
 use tokio::sync::oneshot::{channel, Receiver, Sender};
 
-/// The code is on the line after one of these prompts (Grok Build, xai-grok-login `prompt_and_poll`).
-const PROMPTS: [&str; 2] = ["Confirm this code in your browser:", "Then enter this code:"];
+/// Copilot prints the URL and the code together: "To authenticate, visit <url> and enter code ABCD-1234"; Pi's
+/// `auth login --no-browser` prints "Open <url> and enter code: ABCD-1234".
+const INLINE_PROMPT: &str = "enter code";
 
 /// How long the capture waits for the code once it has the URL: Grok prints it a few lines later.
 const WAIT_SECS: u64 = 3;
 
-fn is_prompt(line: &str) -> bool {
+/// The code after "enter code " on `line`, when the URL and the code share a line (Copilot).
+fn inline_code(line: &str) -> Option<String> {
     let clean = strip_terminal_codes(line).text;
-    PROMPTS.iter().any(|p| clean.contains(p))
-}
-
-/// The code on `line`: capital letters, digits and hyphens, 4 to 32 of them (what Grok accepts from the server).
-fn code_of(line: &str) -> Option<String> {
-    let clean = strip_terminal_codes(line).text;
-    let code = clean.trim();
-    let shaped = (4..=32).contains(&code.len())
-        && code.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-');
-    shaped.then(|| code.to_string())
-}
-
-/// The sign-in URL with the code in it when the URL doesn't carry it: the page then opens with the code filled in.
-/// Grok's own terminal UI does the same when the server sends no pre-filled URL.
-fn url_with_user_code(url: &str, code: &str) -> String {
-    if url.contains("user_code=") || url.contains(code) {
-        return url.to_string();
-    }
-    let sep = if url.contains('?') { '&' } else { '?' };
-    format!("{url}{sep}user_code={code}")
+    let after = clean[clean.find(INLINE_PROMPT)? + INLINE_PROMPT.len()..].trim_start_matches(':');
+    code_of(after.split_whitespace().next()?.trim_end_matches(['.', ',']))
 }
 
 /// Reads a login's output line by line for its device code.
@@ -48,7 +32,7 @@ impl DeviceCodeScan {
     /// A scan for a login run with these args, and the receiver its code arrives on. Any other login gets a scan
     /// that never matches and no receiver.
     pub(super) fn for_login(login_args: &[String]) -> (Self, Option<Receiver<Option<String>>>) {
-        if !login_args.iter().any(|a| a == "--device-auth") {
+        if !login_args.iter().any(|a| matches!(a.as_str(), "--device-auth" | "--device-code" | "--no-browser")) {
             return (Self { tx: None, awaiting: false }, None);
         }
         let (tx, rx) = channel();
@@ -60,11 +44,11 @@ impl DeviceCodeScan {
         if self.tx.is_none() {
             return false;
         }
-        if !self.awaiting {
+        let code = if self.awaiting { code_of(line) } else { inline_code(line) };
+        if !self.awaiting && code.is_none() {
             self.awaiting = is_prompt(line);
-            return false;
         }
-        let Some(code) = code_of(line) else { return false };
+        let Some(code) = code else { return false };
         if let Some(tx) = self.tx.take() {
             let _ = tx.send(Some(code));
         }
@@ -136,6 +120,42 @@ mod tests {
         ] {
             assert_eq!(url_with_user_code(url, "ABCD-EFGH"), url);
         }
+    }
+
+    #[test]
+    fn reads_the_code_that_shares_a_line_with_the_url() {
+        assert_eq!(
+            inline_code("To authenticate, visit https://github.com/login/device and enter code 6E53-41CF").as_deref(),
+            Some("6E53-41CF")
+        );
+        assert_eq!(inline_code("\u{1b}[1m... and enter code ABCD-1234.\u{1b}[0m").as_deref(), Some("ABCD-1234"));
+        assert_eq!(
+            inline_code("Open https://github.com/login/device and enter code: 6E53-41CF").as_deref(),
+            Some("6E53-41CF")
+        );
+        assert_eq!(
+            inline_code("Open https://auth.openai.com/codex/device and enter code: ABCD-12345").as_deref(),
+            Some("ABCD-12345")
+        );
+        assert_eq!(inline_code("Waiting for authorization..."), None);
+        assert_eq!(inline_code("and enter code please"), None);
+    }
+
+    #[test]
+    fn a_device_code_login_takes_the_inline_code() {
+        let (mut scan, rx) = DeviceCodeScan::for_login(&args(&["login", "--device-code"]));
+        let mut rx = rx.expect("a device-code login has a receiver");
+        assert!(!scan.feed("Waiting for authorization..."));
+        assert!(scan.feed("To authenticate, visit https://github.com/login/device and enter code 6E53-41CF"));
+        assert_eq!(rx.try_recv().ok().flatten().as_deref(), Some("6E53-41CF"));
+    }
+
+    #[test]
+    fn a_pi_login_without_a_browser_takes_the_inline_code() {
+        let (mut scan, rx) = DeviceCodeScan::for_login(&args(&["auth", "login", "--no-browser", "github-copilot"]));
+        let mut rx = rx.expect("a login without a browser has a receiver");
+        assert!(scan.feed("Open https://github.com/login/device and enter code: 6E53-41CF"));
+        assert_eq!(rx.try_recv().ok().flatten().as_deref(), Some("6E53-41CF"));
     }
 
     #[test]

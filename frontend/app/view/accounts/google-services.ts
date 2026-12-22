@@ -9,6 +9,8 @@
 import { getApi } from "@/util/app-api";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { t } from "@/app/i18n/i18n";
+import type { GmailEarlyInfo } from "@/types/rpc/GmailEarlyInfo";
 
 const PREFIX = "https://www.googleapis.com/auth/";
 
@@ -31,7 +33,9 @@ export const SERVICES: ServiceInfo[] = [
     {
         service: "calendar",
         label: "Calendar",
-        line: "Agents you allow can read your calendars, events and free/busy times.",
+        get line() {
+            return t("googleServices.calendarLine");
+        },
         readScopes: ["calendar.calendarlist.readonly", "calendar.events.readonly", "calendar.events.freebusy"].map(
             (s) => PREFIX + s
         ),
@@ -39,17 +43,25 @@ export const SERVICES: ServiceInfo[] = [
     {
         service: "drive",
         label: "Drive",
-        line: "Agents you allow can read the files you pick for them in Google's file picker, and the ones AgentMux makes. Never the rest of your Drive.",
+        get line() {
+            return t("googleServices.driveLine");
+        },
         readScopes: [PREFIX + "drive.file"],
     },
     {
         service: "gmail",
         label: "Gmail",
-        line: "Agents you allow can search and read your mail.",
+        get line() {
+            return t("googleServices.gmailLine");
+        },
         readScopes: [PREFIX + "gmail.readonly"],
         write: {
-            label: "Drafts, labels and sending",
-            line: "Agents you allow to write can write drafts, put labels on threads and take them off. To send a mail, or move a thread to the trash, an agent has to ask you: a window shows you the mail as it will go, and nothing happens until you approve it.",
+            get label() {
+                return t("googleServices.gmailWriteLabel");
+            },
+            get line() {
+                return t("googleServices.gmailWriteLine");
+            },
             scopes: [PREFIX + "gmail.compose", PREFIX + "gmail.modify"],
         },
     },
@@ -65,24 +77,61 @@ export function serviceOffered(info: ServiceInfo, clientMode: string | undefined
     return offered.includes(info.service);
 }
 
-let offeredAsked: Promise<string[] | null> | null = null;
+interface ClientOffer {
+    /** The services AgentMux's own Google client offers in this build, or null when srv doesn't say. */
+    offered: string[] | null;
+    /** Gmail for early users, on a client of its own; null when srv doesn't say. */
+    gmailEarly: GmailEarlyInfo | null;
+}
 
-/** The services AgentMux's own Google client offers in this build, or null when srv doesn't say. The list is
- *  fixed for a running srv, so every row of every account shares one question; an unanswered one is asked again. */
-export function loadOfferedServices(): Promise<string[] | null> {
-    offeredAsked ??= RpcApi.AccountOAuthClientGetCommand(TabRpcClient, { provider: "google" }).then(
-        (info) => info.offeredServices ?? null,
+let offerAsked: Promise<ClientOffer | null> | null = null;
+
+/** What AgentMux's own Google client offers in this build. It is fixed for a running srv, so every row of every
+ *  account shares one question; an unanswered one is asked again. */
+function loadClientOffer(): Promise<ClientOffer | null> {
+    offerAsked ??= RpcApi.AccountOAuthClientGetCommand(TabRpcClient, { provider: "google" }).then(
+        (info): ClientOffer => ({ offered: info.offeredServices ?? null, gmailEarly: info.gmailEarly ?? null }),
         () => null,
-    ).then((offered) => {
-        if (offered == null) offeredAsked = null;
-        return offered;
+    ).then((offer) => {
+        if (offer == null || offer.offered == null) offerAsked = null;
+        return offer;
     });
-    return offeredAsked;
+    return offerAsked;
+}
+
+/** The services AgentMux's own Google client offers in this build, or null when srv doesn't say. */
+export function loadOfferedServices(): Promise<string[] | null> {
+    return loadClientOffer().then((offer) => offer?.offered ?? null);
+}
+
+/** Gmail early access in this build, or null when srv doesn't say. */
+export function loadGmailEarly(): Promise<GmailEarlyInfo | null> {
+    return loadClientOffer().then((offer) => offer?.gmailEarly ?? null);
 }
 
 /** Forget the answer, so the next question goes to srv (tests). */
 export function forgetOfferedServices(): void {
-    offeredAsked = null;
+    offerAsked = null;
+}
+
+/** Whether a Gmail connect runs on the early-access client: the build has it, and the person has not brought a client of their own. */
+export function gmailRunsOnEarlyClient(clientMode: string | undefined, early: GmailEarlyInfo | null): boolean {
+    return early?.available === true && clientMode !== "byo" && clientMode !== "workspace";
+}
+
+/**
+ * Whether Gmail is its own connection for `account`: the build connects Gmail on the early-access client, and
+ * this account is a Drive or Calendar one made on AgentMux's other client, which Gmail is never added to.
+ */
+export function gmailIsOwnConnection(
+    info: ServiceInfo,
+    early: GmailEarlyInfo | null,
+    clientMode: string | undefined,
+    clientId: string | undefined,
+): boolean {
+    if (info.service !== "gmail" || !early?.available) return false;
+    if (clientMode === "byo" || clientMode === "workspace") return false;
+    return clientId !== early.clientId;
 }
 
 /** Whether the account's token covers `scopes`: all, some or none of them. */
@@ -107,10 +156,10 @@ export interface PanelAgent {
  *  level, Read and write. */
 export function levelOptions(info: ServiceInfo): { value: GrantLevel | "off"; label: string }[] {
     const base: { value: GrantLevel | "off"; label: string }[] = [
-        { value: "off", label: "Off" },
-        { value: "read", label: "Read" },
+        { value: "off", label: t("googleServices.stateOff") },
+        { value: "read", label: t("googleServices.levelRead") },
     ];
-    return info.write ? [...base, { value: "write", label: "Read and write" }] : base;
+    return info.write ? [...base, { value: "write", label: t("googleServices.levelWrite") }] : base;
 }
 
 export interface GoogleCall {
@@ -131,7 +180,7 @@ export interface GooglePanel {
 
 /** One log line in words: "Naki: list_events (primary)". */
 export function callLine(c: GoogleCall): string {
-    const who = c.agent_name || c.agent_id || "An agent";
+    const who = c.agent_name || c.agent_id || t("browser.attention.anAgent");
     return `${who}: ${c.action}${c.ids ? ` (${c.ids})` : ""}`;
 }
 
@@ -146,7 +195,7 @@ export function canManageGrants(): boolean {
 
 export async function loadGooglePanel(accountId: string): Promise<GooglePanel> {
     const r = relay();
-    if (!r) throw new Error("Open AgentMux's desktop app to choose which agents use this account.");
+    if (!r) throw new Error(t("googleServices.openDesktop"));
     const data = (await r("account", { account_id: accountId })) as Partial<GooglePanel> | null;
     return { agents: data?.agents ?? [], calls: data?.calls ?? [], services: data?.services ?? [] };
 }
@@ -158,7 +207,7 @@ export async function setGoogleGrant(
     level: GrantLevel | "off"
 ): Promise<void> {
     const r = relay();
-    if (!r) throw new Error("Open AgentMux's desktop app to choose which agents use this account.");
+    if (!r) throw new Error(t("googleServices.openDesktop"));
     await r("set", { account_id: accountId, agent_id: agentId, service, level });
 }
 
@@ -174,10 +223,10 @@ const PICK_WAIT_MS = 6 * 60 * 1000;
  */
 export async function pickDriveFiles(accountId: string, cancelled: () => boolean = () => false): Promise<string[]> {
     const r = relay();
-    if (!r) throw new Error("Open AgentMux's desktop app to give agents files from Drive.");
+    if (!r) throw new Error(t("googleServices.needDesktopDrive"));
     const started = (await r("pick", { account_id: accountId })) as { session_id?: string } | null;
     const sessionId = started?.session_id;
-    if (!sessionId) throw new Error("Google's file picker didn't open.");
+    if (!sessionId) throw new Error(t("googleServices.pickerNotOpen"));
     const until = Date.now() + PICK_WAIT_MS;
     while (Date.now() < until) {
         if (cancelled()) {
@@ -186,9 +235,9 @@ export async function pickDriveFiles(accountId: string, cancelled: () => boolean
         }
         const s = (await RpcApi.AccountOAuthPollCommand(TabRpcClient, { sessionId })) as { status: string; fileIds?: string[]; error?: string };
         if (s.status === "picked") return s.fileIds ?? [];
-        if (s.status === "failed") throw new Error(s.error || "Google's file picker failed.");
+        if (s.status === "failed") throw new Error(s.error || t("googleServices.pickerFailed"));
         await new Promise((resolve) => setTimeout(resolve, PICK_POLL_MS));
     }
     void RpcApi.AccountOAuthCancelCommand(TabRpcClient, { sessionId });
-    throw new Error("Nothing was picked in time. Try again.");
+    throw new Error(t("googleServices.pickerTimeout"));
 }

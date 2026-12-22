@@ -11,6 +11,7 @@
 
 import { fetchMediaBlob, IMAGE_EXTENSIONS, INLINE_IMAGE_MAX_BYTES } from "@/app/element/local-media";
 import { extensionOf } from "./files-sort";
+import { createObjectUrlCache } from "./object-url-cache";
 
 /** The longer side of a thumbnail, in pixels (2× a 96 px tile). */
 const THUMB_PX = 192;
@@ -19,19 +20,7 @@ const MAX_CACHED = 300;
 /** Images decoded at once. */
 const MAX_ACTIVE = 4;
 
-const cache = new Map<string, string>();
-/** A job in progress, shared by every tile that wants it; aborted once no
- *  tile does (scrolled past before it finished). */
-interface Job {
-    promise: Promise<string | null>;
-    controller: AbortController;
-    interest: number;
-}
-const inflight = new Map<string, Job>();
-/** Images that couldn't be read or decoded: not tried again this session. */
-const failed = new Set<string>();
-let active = 0;
-const waiting: (() => void)[] = [];
+const cache = createObjectUrlCache({ maxCached: MAX_CACHED, maxActive: MAX_ACTIVE });
 
 /** Whether a file gets a thumbnail rather than an icon. */
 export function hasThumbnail(name: string, size: number | undefined): boolean {
@@ -42,29 +31,7 @@ const keyOf = (path: string, mtime?: number) => `${path}\u0000${mtime ?? ""}`;
 
 /** A cached thumbnail, without making one. */
 export function cachedThumbnail(path: string, mtime?: number): string | undefined {
-    const key = keyOf(path, mtime);
-    const url = cache.get(key);
-    if (url) {
-        // Most recently used goes last.
-        cache.delete(key);
-        cache.set(key, url);
-    }
-    return url;
-}
-
-/** Run `work` once fewer than MAX_ACTIVE are running. A finishing job hands
- *  its slot straight to the next waiter, so no new caller can slip in
- *  between (ReAgent on #4225). */
-async function slot<T>(work: () => Promise<T>): Promise<T> {
-    if (active >= MAX_ACTIVE) await new Promise<void>((r) => waiting.push(r));
-    else active++;
-    try {
-        return await work();
-    } finally {
-        const next = waiting.shift();
-        if (next) next();
-        else active--;
-    }
+    return cache.cached(keyOf(path, mtime));
 }
 
 /** Scale `blob` so its longer side is THUMB_PX; the blob itself when it is
@@ -98,65 +65,21 @@ async function shrink(blob: Blob): Promise<Blob> {
  * gone, the fetch is abandoned, queued or not (ReAgent on #4225).
  */
 export function thumbnail(path: string, mtime?: number, signal?: AbortSignal): Promise<string | null> {
-    const key = keyOf(path, mtime);
-    const hit = cachedThumbnail(path, mtime);
-    if (hit) return Promise.resolve(hit);
-    if (failed.has(key)) return Promise.resolve(null);
-    let job = inflight.get(key);
-    if (!job) {
-        const controller = new AbortController();
-        job = { controller, interest: 0, promise: make(path, key, controller.signal) };
-        inflight.set(key, job);
-    }
-    const j = job;
-    j.interest++;
-    signal?.addEventListener(
-        "abort",
-        () => {
-            if (--j.interest <= 0 && inflight.get(key) === j) {
-                inflight.delete(key);
-                j.controller.abort();
-            }
-        },
-        { once: true }
-    );
-    return j.promise;
+    return cache.load(keyOf(path, mtime), (reqSignal) => makeThumb(path, reqSignal), signal);
 }
 
-function make(path: string, key: string, signal: AbortSignal): Promise<string | null> {
-    return slot(async () => {
-        if (signal.aborted) return null;
-        try {
-            const ext = extensionOf(path);
-            const blob = await fetchMediaBlob(path, {
-                maxBytes: INLINE_IMAGE_MAX_BYTES,
-                type: ext === "svg" ? "image/svg+xml" : undefined,
-                signal,
-            });
-            if (signal.aborted) return null;
-            const url = URL.createObjectURL(await shrink(blob));
-            cache.set(key, url);
-            while (cache.size > MAX_CACHED) {
-                const [oldKey, oldUrl] = cache.entries().next().value!;
-                cache.delete(oldKey);
-                URL.revokeObjectURL(oldUrl);
-            }
-            return url;
-        } catch {
-            if (!signal.aborted) failed.add(key);
-            return null;
-        } finally {
-            if (inflight.get(key)?.controller.signal === signal) inflight.delete(key);
-        }
+async function makeThumb(path: string, signal: AbortSignal): Promise<Blob | null> {
+    const ext = extensionOf(path);
+    const blob = await fetchMediaBlob(path, {
+        maxBytes: INLINE_IMAGE_MAX_BYTES,
+        type: ext === "svg" ? "image/svg+xml" : undefined,
+        signal,
     });
+    if (signal.aborted) return null;
+    return await shrink(blob);
 }
 
 /** Test hook. */
 export function resetThumbnailsForTests(): void {
-    for (const url of cache.values()) URL.revokeObjectURL(url);
-    cache.clear();
-    inflight.clear();
-    failed.clear();
-    active = 0;
-    waiting.length = 0;
+    cache.reset();
 }

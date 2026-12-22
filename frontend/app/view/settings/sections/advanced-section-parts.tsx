@@ -6,15 +6,22 @@
 
 import { t } from "@/app/i18n/i18n";
 import { Button, SegmentedControl, TextInput } from "@/app/element/ui";
-import { For, type JSX } from "solid-js";
+import { For, Show, type JSX } from "solid-js";
 
 import { DEV_MODE_KEY, devModeOn, setDevMode } from "@/app/store/dev-mode";
 import { settingsAtom } from "@/app/store/global";
 import { KANBAN_REMINDERS_SETTING, kanbanRemindersOn } from "@/app/view/kanban/kanban-reminders";
 import { resolveSkidNotches, SKID_NOTCHES_MAX, SKID_NOTCHES_SETTING } from "@/app/view/agent/components/scroll-handoff";
-import { KeyValueEditor, NumberControl, SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
+import {
+    resolveToolRowLineHeight,
+    TOOL_ROW_LINE_HEIGHT_MAX,
+    TOOL_ROW_LINE_HEIGHT_MIN,
+    TOOL_ROW_LINE_HEIGHT_SETTING,
+    TOOL_ROW_LINE_HEIGHT_STEP,
+} from "@/app/view/agent/tool-row-line-height";
+import { KeyValueEditor, NumberControl, SectionHeader, set, setMany, SettingRow, ToggleControl } from "../settings-controls";
 import { trackSave } from "../settings-saved";
-import { ADVANCED_SETTINGS, openHistoryStorage } from "./advanced-settings-index";
+import { ADVANCED_SETTINGS, openHistoryStorage, openMoveIn } from "./advanced-settings-index";
 
 const s = () => settingsAtom() ?? ({} as any);
 
@@ -37,6 +44,12 @@ const ROUTE_CAPS = [
 const BEDROCK_REGION = "model:bedrock_region";
 const BEDROCK_PROFILE = "model:bedrock_profile";
 const DEFAULT_BEDROCK_REGION = "us-east-1";
+const AGY_VERTEX_CAP = "agy:vertex:monthly_cap_usd";
+const AGY_VERTEX_CONFIRMED = "agy:vertex:owner_confirmed";
+const AGY_VERTEX_CONFIRMED_PROJECT = "agy:vertex:confirmed_project";
+const AGY_VERTEX_PROJECT = "agy:vertex:project";
+const AGY_VERTEX_SERVICE_ACCOUNT = "agy:vertex:service_account";
+const DEFAULT_AGY_VERTEX_CAP_USD = 150;
 /** A region as AWS names it: lower-case words and a number (`us-east-1`, `ap-southeast-2`). srv reads anything else as the default. */
 const REGION_NAME = /^[a-z]{2,}(-[a-z]{2,})+-\d{1,2}$/;
 
@@ -72,7 +85,8 @@ function LimitInput(props: { settingKey: "agent:container_memory" | "agent:conta
     );
 }
 
-/** Conversation history: where it is kept and for how long is the Audit pane's Storage section; this row opens it. */
+/** Conversation history: where it is kept and for how long is the Audit pane's Storage section, and
+ *  bringing another tool's history in is the Move in pane; these rows open them. */
 export function HistoryGroup(): JSX.Element {
     return (
         <>
@@ -82,6 +96,12 @@ export function HistoryGroup(): JSX.Element {
                 label={ADVANCED_SETTINGS.historyStorage.label}
                 description={ADVANCED_SETTINGS.historyStorage.description}
                 control={<Button onClick={openHistoryStorage}>{t("settings.advanced.historyStorage.open")}</Button>}
+            />
+            <SettingRow
+                id={ADVANCED_SETTINGS.moveIn.id}
+                label={ADVANCED_SETTINGS.moveIn.label}
+                description={ADVANCED_SETTINGS.moveIn.description}
+                control={<Button onClick={openMoveIn}>{t("settings.advanced.moveIn.open")}</Button>}
             />
         </>
     );
@@ -152,6 +172,103 @@ function BedrockRouteSettings(): JSX.Element {
     );
 }
 
+/** Local guardrails for the agy Vertex route. The server enforces the cap; this panel records the owner's acknowledgement. */
+function AgyVertexSpendSettings(): JSX.Element {
+    const cap = () => {
+        const value = Number(s()[AGY_VERTEX_CAP]);
+        return Number.isFinite(value) && value >= 0 ? value : DEFAULT_AGY_VERTEX_CAP_USD;
+    };
+    const project = () => {
+        const value = s()[AGY_VERTEX_PROJECT];
+        return typeof value === "string" && value.trim() ? value.trim() : undefined;
+    };
+    const serviceAccount = () => {
+        const value = s()[AGY_VERTEX_SERVICE_ACCOUNT];
+        return typeof value === "string" && value.trim() ? value.trim() : t("settings.advanced.agyVertexSpend.ownerUnknown");
+    };
+    const confirmed = () => s()[AGY_VERTEX_CONFIRMED] === true && s()[AGY_VERTEX_CONFIRMED_PROJECT] === project();
+    return (
+        <>
+            <SectionHeader label={t("settings.advanced.agyVertexSpend.group")} />
+            <SettingRow
+                id={ADVANCED_SETTINGS.agyVertexSpend.id}
+                settingKey={AGY_VERTEX_CAP}
+                label={ADVANCED_SETTINGS.agyVertexSpend.label}
+                description={ADVANCED_SETTINGS.agyVertexSpend.description}
+                control={
+                    <div>
+                        <div>
+                            <strong>{t("settings.advanced.agyVertexSpend.project")}</strong>
+                            <span>{project() ?? t("settings.advanced.agyVertexSpend.notConnected")}</span>
+                        </div>
+                        <div>
+                            <strong>{t("settings.advanced.agyVertexSpend.owner")}</strong>
+                            <span>{serviceAccount()}</span>
+                        </div>
+                        <div>
+                            <strong>{t("settings.advanced.agyVertexSpend.cap")}</strong>
+                        </div>
+                        <NumberControl
+                            class="setting-number setting-number--wide"
+                            min={0}
+                            step={1}
+                            value={cap()}
+                            onChange={(value) => {
+                                // The cap and the lost acknowledgement are one write: the new cap cannot take effect
+                                // while the old owner_confirmed=true still stands before reconfirmation.
+                                setMany({ [AGY_VERTEX_CAP]: Math.max(0, value), [AGY_VERTEX_CONFIRMED]: false });
+                            }}
+                        />
+                        <div>{t("settings.advanced.agyVertexSpend.monthReset")}</div>
+                        <Show
+                            when={confirmed()}
+                            fallback={
+                                <Button
+                                    disabled={!project()}
+                                    onClick={() => {
+                                        const connectedProject = project();
+                                        if (!connectedProject) return;
+                                        set(AGY_VERTEX_CONFIRMED, true);
+                                        set(AGY_VERTEX_CONFIRMED_PROJECT, connectedProject);
+                                    }}
+                                >
+                                    {t("settings.advanced.agyVertexSpend.confirm")}
+                                </Button>
+                            }
+                        >
+                            <span class="setting-saved-flag" role="status">
+                                {t("settings.advanced.agyVertexSpend.confirmed")}
+                            </span>
+                        </Show>
+                    </div>
+                }
+            />
+        </>
+    );
+}
+
+/** The line height of the tool-call rows of an agent pane (a multiple of the font size; tool-row-line-height.ts). */
+function ToolRowLineHeightSetting(): JSX.Element {
+    return (
+        <SettingRow
+            id={ADVANCED_SETTINGS.toolRowLineHeight.id}
+            settingKey={TOOL_ROW_LINE_HEIGHT_SETTING}
+            label={ADVANCED_SETTINGS.toolRowLineHeight.label}
+            description={ADVANCED_SETTINGS.toolRowLineHeight.description}
+            control={
+                <NumberControl
+                    class="setting-number"
+                    min={TOOL_ROW_LINE_HEIGHT_MIN}
+                    max={TOOL_ROW_LINE_HEIGHT_MAX}
+                    step={TOOL_ROW_LINE_HEIGHT_STEP}
+                    value={resolveToolRowLineHeight(s()[TOOL_ROW_LINE_HEIGHT_SETTING])}
+                    onChange={(v) => set(TOOL_ROW_LINE_HEIGHT_SETTING, resolveToolRowLineHeight(Math.round(v * 100) / 100))}
+                />
+            }
+        />
+    );
+}
+
 /** Agent panes: how long a question waits, when to compact, the scroll skid, and the container limits. */
 export function AgentPaneLimits(): JSX.Element {
     return (
@@ -204,6 +321,7 @@ export function AgentPaneLimits(): JSX.Element {
                 )}
             </For>
             <BedrockRouteSettings />
+            <AgyVertexSpendSettings />
             <SettingRow
                 id={ADVANCED_SETTINGS.previewSkidNotches.id}
                 settingKey={SKID_NOTCHES_SETTING}
@@ -221,6 +339,7 @@ export function AgentPaneLimits(): JSX.Element {
                     />
                 }
             />
+            <ToolRowLineHeightSetting />
             <SettingRow
                 id={ADVANCED_SETTINGS.containerMemory.id}
                 settingKey="agent:container_memory"

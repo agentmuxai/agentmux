@@ -15,12 +15,10 @@ import { keyLabel } from "@/app/keybindings";
 import { For, Show, type JSX } from "solid-js";
 import { ViewerBar } from "../viewer-bar";
 import { contentHeight, ROW_H } from "../hex/hex-layout";
-import { LargeFindBar } from "./large-find-bar";
+import { ViewerFindBar } from "../viewer-find-bar";
 import { splitHits } from "./large-find";
 import { createLargeText, type LargeTextProps, type LargeTextState } from "./large-text-state";
 import "./large-text-viewer.scss";
-
-export type { LargeTextProps } from "./large-text-state";
 
 export function LargeTextViewer(props: LargeTextProps): JSX.Element {
     const t = createLargeText(props);
@@ -31,15 +29,15 @@ export function LargeTextViewer(props: LargeTextProps): JSX.Element {
                 <div class="large-text-error" role="alert">
                     <span>{t.error()}</span>
                     <Button density="compact" onClick={t.retry}>
-                        Try again
+                        {tr("hexViewer.retry")}
                     </Button>
                 </div>
             </Show>
             <Show when={t.find.open()}>
-                <LargeFindBar find={t.find} />
+                <ViewerFindBar find={t.find} variant="large" />
             </Show>
             <div class="large-text-body">
-                <Show when={t.total() !== 0} fallback={<div class="editor-viewer-message">This file is empty.</div>}>
+                <Show when={t.total() !== 0} fallback={<div class="editor-viewer-message">{tr("editor.table.empty")}</div>}>
                     <LineGrid t={t} />
                 </Show>
             </div>
@@ -56,10 +54,10 @@ function LargeTextTools(props: { t: LargeTextState }): JSX.Element {
                 ref={t.bindLineBox}
                 class="large-text-line-input"
                 data-raw-text-field="the viewer bar's line box: a short number beside the other bar controls, with its own mod+g focus and Enter to go, not a form field"
-                placeholder="Line"
-                aria-label="Go to line"
+                placeholder={tr("editorLarge.line")}
+                aria-label={tr("editorLarge.goToLine")}
                 aria-invalid={t.badLine()}
-                {...tip(`Go to a line (${keyLabel("mod+g")})`)}
+                {...tip(tr("editorLarge.goToTip", { key: keyLabel("mod+g") }))}
                 onInput={t.clearBadLine}
                 onKeyDown={(e) => e.key === "Enter" && t.goToTyped(e.currentTarget.value)}
             />
@@ -86,7 +84,7 @@ function LineGrid(props: { t: LargeTextState }): JSX.Element {
             class="large-text-grid"
             role="region"
             tabIndex={0}
-            aria-label="The file's lines"
+            aria-label={tr("editorLarge.linesAria")}
             style={{ "--large-digits": digits() }}
             onScroll={t.onScroll}
             onKeyDown={t.onKeyDown}

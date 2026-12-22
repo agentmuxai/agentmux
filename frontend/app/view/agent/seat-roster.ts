@@ -24,7 +24,7 @@ export interface RosterAgent {
 }
 
 /** One roster line as written. */
-export interface RosterEntry {
+interface RosterEntry {
     agent: string;
     role: unknown;
     qualifier?: unknown;

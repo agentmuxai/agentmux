@@ -34,9 +34,9 @@ pub(super) fn command_id() -> String {
         .to_string()
 }
 
-/// `session/start` in `cwd` with `mcp_servers`, or `session/resume` of
-/// `resume`. A resume asks for no history: the pane already shows it.
-pub(super) fn session_request(resume: Option<&str>, cwd: &str, mcp_servers: &Map<String, Value>) -> (&'static str, Value) {
+/// `session/start` in `cwd` with `mcp_servers` on `model` (the host's own default when none), or `session/resume` of
+/// `resume`. A resume asks for no history: the pane already shows it, and keeps the model the session ran.
+pub(super) fn session_request(resume: Option<&str>, cwd: &str, mcp_servers: &Map<String, Value>, model: Option<&str>) -> (&'static str, Value) {
     let mut params = json!({ "commandId": command_id() });
     if !mcp_servers.is_empty() {
         params["config"] = json!({ "mcpServers": mcp_servers });
@@ -49,9 +49,70 @@ pub(super) fn session_request(resume: Option<&str>, cwd: &str, mcp_servers: &Map
         }
         None => {
             params["workspaceRoot"] = json!(cwd);
+            if let Some(model) = model {
+                params["modelId"] = json!(model);
+            }
             ("session/start", params)
         }
     }
+}
+
+/// Whether `id` can be a Muse catalog model id (`muse-spark-1.3`). The definition of a Muse agent may still carry a Claude
+/// alias (`sonnet`) it was made with, which Muse does not know and which must never be sent as the model.
+pub fn is_muse_model_id(id: &str) -> bool {
+    id.len() > 5 && id.len() <= 64 && id.starts_with("muse-") && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.' | b'_'))
+}
+
+/// `model/list` for the session: the catalog the signed-in plan offers, with the session's own model marked active.
+pub(super) fn model_list_params(session_id: &str) -> Value {
+    json!({ "sessionId": session_id })
+}
+
+/// `session/setModel`: the session runs `model_id` from its next model call.
+pub(super) fn set_model_params(session_id: &str, model_id: &str) -> Value {
+    json!({ "sessionId": session_id, "commandId": command_id(), "model": { "modelId": model_id } })
+}
+
+/// A model the plan offers, as `model/list` names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ListedModel {
+    pub id: String,
+    pub label: String,
+    pub active: bool,
+    pub default: bool,
+}
+
+/// The models a `model/list` answer lists, newest first as the host sends them.
+pub(super) fn listed_models(result: &Value) -> Vec<ListedModel> {
+    let flag = |m: &Value, key: &str| m.get(key).and_then(Value::as_bool).unwrap_or(false);
+    result
+        .get("models")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|m| {
+            let id = m.get("modelId").and_then(Value::as_str).filter(|id| !id.is_empty())?;
+            let label = m.get("displayLabel").and_then(Value::as_str).filter(|l| !l.is_empty()).unwrap_or(id);
+            Some(ListedModel { id: id.to_string(), label: label.to_string(), active: flag(m, "isActive"), default: flag(m, "isDefault") })
+        })
+        .collect()
+}
+
+fn pane_error_line(message: String) -> String {
+    json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32603, "message": message } }).to_string()
+}
+
+/// An error line for the pane when the host did not open the session on the model AgentMux asked for: the session is asked for
+/// again on the host's own default.
+pub(super) fn model_refused_notice(model: &str) -> String {
+    pane_error_line(format!("Muse Code did not open the session on the model {model}, so it runs the model Muse chooses. If that model is not on your plan, choose one Muse lists for it."))
+}
+
+/// The same refusal line when the session is asked for again on a newer model chosen while the refused request was in
+/// flight: the choice is honored if the retry opens, so it must not claim a fallback to the host's default.
+pub(super) fn model_refused_retry_notice(refused: &str, retry: &str) -> String {
+    pane_error_line(format!("Muse Code did not open the session on the model {refused}, so it asks again on the model {retry}."))
 }
 
 /// `turn/start` with the user's text. A message sent while a turn runs joins
@@ -149,6 +210,13 @@ pub(super) fn reply_to_host_request(id: &Value, method: &str) -> String {
 pub(super) const TURN_ENDED_BY_SRV: &str =
     r#"{"jsonrpc":"2.0","method":"turn/completed","params":{"turnId":"","terminal":"failed"}}"#;
 
+/// An error line for the pane when the session was refused because the workspace's own `.mcp.json` names an `agentmux` server that
+/// is not the one AgentMux passes.
+pub(super) fn mcp_name_clash_error() -> String {
+    let message = "An \"agentmux\" server in this folder's .mcp.json clashes with AgentMux's own, so Muse Code can't open a session. Rename or remove it there.";
+    json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32603, "message": message } }).to_string()
+}
+
 /// An error line for the pane when `muse serve` exited while it had work:
 /// its exit code and the last of what it wrote to stderr, which is where it
 /// says why (a broken config file, a missing credential store).
@@ -166,9 +234,12 @@ pub(super) fn process_exit_error(exit_code: i32, stderr_tail: &[String]) -> Stri
 /// the ACP list (`acp_mcp`, which expands placeholders and resolves commands).
 /// MSP takes stdio and streamable-HTTP servers, keyed by name. Each is
 /// `optional`: one that fails to start leaves the agent without its tools
-/// rather than failing every turn.
+/// rather than failing every turn. `muse serve` starts a stdio server with only the `env` given here,
+/// so `agentmux-mcp` gets the agent's `AGENTMUX_*` variables (its auth key and address) added the same
+/// way the ACP agents' do; without them every call is refused.
 pub(super) fn msp_mcp_servers(
     mcp_json: &str,
+    agent_env: &std::collections::HashMap<String, String>,
     resolve: impl Fn(&str) -> Option<String>,
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Map<String, Value> {
@@ -182,7 +253,9 @@ pub(super) fn msp_mcp_servers(
             .unwrap_or_default()
     };
     let mut out = Map::new();
-    for s in super::acp_mcp::acp_mcp_servers(mcp_json, true, false, resolve, lookup) {
+    let mut servers = super::acp_mcp::acp_mcp_servers(mcp_json, true, false, resolve, lookup);
+    super::acp_mcp::carry_agentmux_env(&mut servers, agent_env);
+    for s in servers {
         let Some(name) = s.get("name").and_then(Value::as_str) else { continue };
         let server = if s.get("type").and_then(Value::as_str) == Some("http") {
             json!({ "transport": "streamableHttp", "url": s["url"], "headers": pairs(&s["headers"]), "mode": "optional" })
@@ -222,17 +295,21 @@ mod tests {
     fn a_session_starts_in_the_cwd_or_resumes_without_history() {
         let mut mcp = Map::new();
         mcp.insert("agentmux".into(), json!({"transport": "stdio", "command": "x"}));
-        let (method, p) = session_request(None, "C:/agents/a", &mcp);
+        let (method, p) = session_request(None, "C:/agents/a", &mcp, None);
         assert_eq!(method, "session/start");
         assert_eq!(p["workspaceRoot"], "C:/agents/a");
         assert_eq!(p["config"]["mcpServers"]["agentmux"]["command"], "x");
         assert!(p["commandId"].is_string());
-        let (method, p) = session_request(Some("s1"), "C:/agents/a", &Map::new());
+        let (method, p) = session_request(Some("s1"), "C:/agents/a", &Map::new(), Some("muse-spark-1.3"));
         assert_eq!(method, "session/resume");
         assert_eq!(p["sessionId"], "s1");
         assert_eq!(p["excludeItems"], true);
         assert!(p.get("config").is_none(), "no servers, no config");
         assert!(p.get("workspaceRoot").is_none());
+        assert!(p.get("modelId").is_none(), "a resume keeps the model its session ran");
+        let (_, p) = session_request(None, "C:/agents/a", &Map::new(), Some("muse-spark-1.3"));
+        assert_eq!(p["modelId"], "muse-spark-1.3");
+        assert!(session_request(None, "C:/agents/a", &Map::new(), None).1.get("modelId").is_none());
     }
 
     #[test]
@@ -311,7 +388,7 @@ mod tests {
         }}"#;
         let resolve = |c: &str| (c == "agentmux-mcp").then(|| "C:/AgentMux/agentmux-mcp.exe".to_string());
         let lookup = |k: &str| (k == "T").then(|| "t0k".to_string());
-        let s = msp_mcp_servers(raw, resolve, lookup);
+        let s = msp_mcp_servers(raw, &Default::default(), resolve, lookup);
         assert_eq!(
             s["agentmux"],
             json!({"transport": "stdio", "command": "C:/AgentMux/agentmux-mcp.exe", "args": [],
@@ -323,6 +400,31 @@ mod tests {
                    "headers": {"Authorization": "Bearer t0k"}, "mode": "optional"})
         );
         assert!(s.get("feed").is_none(), "MSP has no SSE transport");
-        assert!(msp_mcp_servers("not json", |_| None, |_| None).is_empty());
+        assert!(msp_mcp_servers("not json", &Default::default(), |_| None, |_| None).is_empty());
+    }
+
+    #[test]
+    fn agentmux_mcp_gets_the_agents_address_and_key_but_another_server_does_not() {
+        let raw = r#"{"mcpServers":{
+            "agentmux":{"type":"stdio","command":"agentmux-mcp","args":[],"env":{"AGENTMUX_AGENT_ID":"aria"}},
+            "git":{"type":"stdio","command":"uvx","args":["mcp-server-git"]}
+        }}"#;
+        let env: std::collections::HashMap<String, String> = [
+            ("AGENTMUX_AUTH_KEY", "the-key"),
+            ("AGENTMUX_LOCAL_URL", "http://127.0.0.1:1"),
+            ("AGENTMUX_AGENT_ID", "from-process"),
+            ("AWS_PROFILE", "p"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let resolve = |c: &str| Some(format!("/bin/{c}"));
+        let s = msp_mcp_servers(raw, &env, resolve, |_| None);
+        assert_eq!(
+            s["agentmux"]["env"],
+            json!({"AGENTMUX_AGENT_ID": "aria", "AGENTMUX_AUTH_KEY": "the-key", "AGENTMUX_LOCAL_URL": "http://127.0.0.1:1"}),
+            "the entry's own identity wins; the key and address are added; nothing else of the agent's env"
+        );
+        assert_eq!(s["git"]["env"], json!({}), "only agentmux-mcp is given the agent's variables");
     }
 }

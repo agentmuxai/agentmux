@@ -52,12 +52,50 @@ fn claim(s: &Store, agent: &str) -> Option<WorkItem> {
 }
 
 #[test]
+fn board_sizes_count_open_and_all_tasks_and_change_nothing() {
+    let (s, _d) = store();
+    assert_eq!(s.work_boards_sizes().unwrap(), BoardSizes { boards: vec![BoardSize { is_default: true, archived: false, open: 0, total: 0 }], unboarded: 0 });
+    file(&s, "a", "");
+    file(&s, "b", "");
+    s.work_queue_cancel("b", "no longer needed", 2000).unwrap();
+    let sizes = s.work_boards_sizes().unwrap();
+    assert_eq!(sizes.boards, vec![BoardSize { is_default: true, archived: false, open: 1, total: 2 }]);
+    // A task filed without a card is counted apart, and reading does not give it one.
+    s.work_queue_enqueue(&item("c", 1000)).unwrap();
+    assert_eq!(s.work_boards_sizes().unwrap().unboarded, 1);
+    assert_eq!(s.work_boards_sizes().unwrap().unboarded, 1);
+    // So is a card an older build wrote with no board, and it stays so after reading.
+    s.work_queue_enqueue(&item("d", 1000)).unwrap();
+    s.conn().lock().unwrap().execute("INSERT INTO db_work_cards (num, work_id, updated_at) VALUES (900, 'd', 1)", []).unwrap();
+    assert_eq!(s.work_boards_sizes().unwrap().unboarded, 2);
+    assert_eq!(s.work_boards_sizes().unwrap().boards[0].total, 2, "the board's own total does not take it");
+}
+
+#[test]
 fn a_fresh_store_has_main_as_the_default_board() {
     let (s, _d) = store();
     let boards = s.work_boards_list(true, 1).unwrap();
     assert_eq!(boards.len(), 1);
     assert_eq!((boards[0].slug.as_str(), boards[0].name.as_str()), ("main", "Main"));
     assert!(boards[0].is_default && !boards[0].archived);
+}
+
+#[test]
+fn renaming_a_board_bumps_its_tasks_for_the_incremental_list() {
+    let (s, _d) = store();
+    let work = s.work_board_create(&edit("Work"), "t", 1).unwrap();
+    file(&s, "w1", &work.id);
+    {
+        let conn = s.conn().lock().unwrap();
+        conn.execute("UPDATE db_work_queue SET updated_at = 1000 WHERE id = 'w1'", []).unwrap();
+        conn.execute("UPDATE db_work_cards SET updated_at = 1000 WHERE work_id = 'w1'", []).unwrap();
+    }
+    let (before, _) = s.work_board_list_since_in(Some(&work.id), 0, 1001, 10, 1500).unwrap();
+    assert!(before.is_empty(), "unchanged task is not in the delta");
+    s.work_board_edit("work", &BoardEdit { slug: Some("job".into()), ..Default::default() }, 2000).unwrap();
+    let (after, _) = s.work_board_list_since_in(Some(&work.id), 0, 1001, 10, 2000).unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].card.board, "job");
 }
 
 #[test]

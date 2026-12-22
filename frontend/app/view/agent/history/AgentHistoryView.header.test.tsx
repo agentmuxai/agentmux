@@ -46,11 +46,20 @@ vi.mock("@/app/workspace/window-tab-visibility", () => ({ useWindowTabDisplayed:
 vi.mock("@/app/store/agent-pane-layout-store", () => ({ registerPane: () => {}, unregisterPane: () => {} }));
 
 let shown: DocumentNode[] = [];
+type HistoryDoc = {
+    documentNodes: () => DocumentNode[];
+    jumpTargetId?: () => string | null;
+    scrollCommand?: () => { nodeId: string; align?: string } | null;
+};
+let docView: HistoryDoc | null = null;
 vi.mock("../components/AgentDocumentView", () => ({
-    AgentDocumentView: (p: { documentNodes: () => DocumentNode[] }) => (
+    AgentDocumentView: (p: HistoryDoc) => (
         <div>
             {(() => {
+                docView = p;
                 shown = p.documentNodes().filter((n) => n.type !== "day_divider");
+                // Read the mark so a click that moves it re-renders this stand-in.
+                p.jumpTargetId?.();
                 return shown.length;
             })()}
         </div>
@@ -86,6 +95,7 @@ beforeEach(() => {
     setDormant(false);
     shown = [];
     nav = null;
+    docView = null;
 });
 afterEach(() => {
     cleanup();
@@ -185,5 +195,65 @@ describe("the poll for lines no event brings", () => {
         const before = counts.n;
         await flush(20_000);
         expect(counts.n).toBe(before);
+    });
+});
+
+const jumpButton = (): HTMLButtonElement | null => document.querySelector(".agent-jump-last-message");
+const people = () => shown.filter((n) => n.type === "user_message");
+
+describe("the jump to your last message", () => {
+    it("is absent when the transcript has no message of the person's", async () => {
+        disk.lines = [];
+        mount();
+        await flush();
+        expect(jumpButton()).toBeNull();
+        expect(docView!.jumpTargetId?.()).toBeNull();
+    });
+
+    it("stays and says there is no earlier message when the only one is already marked", async () => {
+        mount();
+        await flush();
+        const btn = jumpButton();
+        expect(btn).not.toBeNull();
+        expect(btn!.disabled).toBe(true);
+        expect(btn!.getAttribute("aria-label")).toBe("No earlier message");
+        expect(btn!.getAttribute("data-hover-tip")).toBe("No earlier message");
+        expect(docView!.jumpTargetId?.()).toBe(people()[0].id);
+    });
+
+    it("steps to the earlier message on the first click, and a second click in the same turn steps again", async () => {
+        disk.lines = [user("one"), user("two"), user("three")];
+        mount();
+        await flush();
+        const ids = people().map((n) => n.id);
+        expect(ids).toHaveLength(3);
+        expect(docView!.jumpTargetId?.()).toBe(ids[2]);
+        const btn = jumpButton()!;
+        expect(btn.disabled).toBe(false);
+        btn.click();
+        btn.click();
+        await flush();
+        expect(docView!.jumpTargetId?.()).toBe(ids[0]);
+        expect(docView!.scrollCommand?.()).toMatchObject({ nodeId: ids[0], align: "top" });
+        expect(jumpButton()!.disabled).toBe(true);
+        expect(jumpButton()!.getAttribute("aria-label")).toBe("No earlier message");
+    });
+
+    it("follows a newer message that arrives while the jump is in flight", async () => {
+        disk.lines = [user("first"), user("second")];
+        mount();
+        await flush();
+        const first = people()[0].id;
+        jumpButton()!.click();
+        expect(docView!.jumpTargetId?.()).toBe(first);
+        disk.lines.push(user("third"));
+        await flush(5_000);
+        await flush(5_000);
+        await flush(1_000);
+        const third = people().find((n) => n.message === "third");
+        expect(third).toBeDefined();
+        expect(docView!.jumpTargetId?.()).toBe(third!.id);
+        expect(docView!.scrollCommand?.()).toMatchObject({ nodeId: third!.id, align: "top" });
+        expect(jumpButton()!.disabled).toBe(false);
     });
 });

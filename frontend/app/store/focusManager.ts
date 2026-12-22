@@ -32,6 +32,24 @@ const DELIBERATE_PRESS_MS = 300;
  * reaches the page.
  */
 export const WINDOW_FOCUS_SETTLE_MS = 100;
+/**
+ * A window `focus` event this soon after the net gave the selection the caret is
+ * the echo of that request, not the person coming back. Asking a browser pane for
+ * the keyboard can bounce focus off the pane at once (its overlay can't take key
+ * status, or the page gives it back), and the window's `focus` that follows would
+ * ask again: a ten-a-second loop that showed as a page's focus flickering (a skip
+ * link showing and hiding) and as a second window's click taken back (#50176,
+ * #50179). A real return arrives after the person did something else, well past this.
+ */
+export const WINDOW_FOCUS_ECHO_MS = 1500;
+
+/** When a focus request last went out (`giveBlockFocus` past its early returns), for the echo check. */
+let lastFocusRequestAt = Number.NEGATIVE_INFINITY;
+
+/** Forget the last request (tests). */
+export function resetFocusEchoGuard(): void {
+    lastFocusRequestAt = Number.NEGATIVE_INFINITY;
+}
 
 /** The layout whose selected pane the caret follows. The pinned pane is a pane of its own tab's layout and is drawn over
  *  the other tabs, so the showing tab's layout is not always the answer:
@@ -180,6 +198,31 @@ class FocusManager {
     }
 }
 
+/** Bumped by every focus action, so a focus deferred past a frame can tell that a later one already ran. */
+let focusActionEpoch = 0;
+
+/**
+ * Focus `blockId` once the shown frame has painted. The frame callback itself
+ * still runs before paint, so the focus is the timer after it. The same guards
+ * as `focusShownTab`: a blur, a caret outside the panes, a modal, or a menu
+ * drops it, and so does `cancel` or any focus action in the gap.
+ * `stillThere` is the caller's own check (the pane still active and focused).
+ */
+export function focusBlockAfterShown(blockId: string, stillThere: () => boolean): () => void {
+    const epoch = focusActionEpoch;
+    let cancelled = false;
+    requestAnimationFrame(() => setTimeout(() => {
+        if (cancelled || focusActionEpoch !== epoch || !stillThere()) return;
+        if (!windowHasFocus() || caretInEditableOutsidePanes()) return;
+        if (modalInTheWay(blockId) || overlayCoversPane(blockId)) return;
+        if (!stillThere()) return;
+        giveBlockFocus(blockId);
+    }, 0));
+    return () => {
+        cancelled = true;
+    };
+}
+
 /**
  * Put the caret in `blockId`'s default focus target — the view's
  * `giveFocus()`, else the block's hidden dummy input — UNLESS the user
@@ -192,6 +235,7 @@ class FocusManager {
  * (SPEC_PANE_CLICK_THROUGH_INPUT_FOCUS_2026_09_23.md).
  */
 export function giveBlockFocus(blockId: string, model?: LayoutModelLike): void {
+    focusActionEpoch++;
     cancelFocusRetry();
     if (userCaretInBlock(blockId)) return;
     if (pressOnDraggable) {
@@ -204,6 +248,7 @@ export function giveBlockFocus(blockId: string, model?: LayoutModelLike): void {
         };
         return;
     }
+    lastFocusRequestAt = performance.now();
     if (focusBlockTarget(blockId)) return;
     // Nothing to type into yet: the block's dummy input keeps the keys in the
     // pane (its shortcuts work) instead of on <body>, and the target is tried
@@ -394,6 +439,10 @@ export function installFocusFollowsSelection(): void {
             const active = document.activeElement;
             if (active != null && active !== document.body) return;
             if (presses !== pressesAtFocus) return;
+            // The echo of a request that just went out: not a return to the window. Only a request
+            // that was really made counts (the checks in `ensureSelectionFocused` can return
+            // without asking), so a genuine return is never dropped for a request that didn't go.
+            if (performance.now() - lastFocusRequestAt < WINDOW_FOCUS_ECHO_MS) return;
             focusManager.ensureSelectionFocused("window-focus");
         }, WINDOW_FOCUS_SETTLE_MS);
     });

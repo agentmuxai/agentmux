@@ -23,6 +23,8 @@ const h = vi.hoisted(() => {
         keys: {} as Record<string, string>,
         clipEls: [] as (() => HTMLElement | null | undefined)[],
         agents: [] as { id: string; label: string; category: string; detail?: string; keywords?: string; execute: () => void }[],
+        files: [] as { id: string; label: string; category: string; detail?: string; keywords?: string; execute: () => void }[],
+        history: [] as { id: string; label: string; category: string; detail?: string; keywords?: string; execute: () => void }[],
         caps: { multiWindow: false } as Record<string, boolean>,
         commands: [
             cmd("tab:new", "New Tab", "Tab"),
@@ -40,7 +42,14 @@ vi.mock("@/app/store/command-registry", () => ({
     commandRegistry: { all: () => h.commands },
     isCommandAvailable: (c: { requires?: string }) => c.requires == null || h.caps[c.requires] === true,
 }));
+vi.mock("@/app/store/ui-pref", async () => (await import("@/app/store/ui-pref-test-utils")).fakeUiPref());
 vi.mock("./palette-agents", () => ({ usePaletteAgents: () => () => h.agents }));
+vi.mock("./palette-destinations", () => ({ destinationEntries: () => [] }));
+vi.mock("./palette-tasks", () => ({ usePaletteTasks: () => () => [] }));
+vi.mock("./palette-files", () => ({ FILES_GROUP: "WorkspaceFiles", usePaletteFiles: () => () => h.files }));
+vi.mock("./palette-vault", () => ({ usePaletteVault: () => () => [] }));
+vi.mock("./palette-history", () => ({ usePaletteHistory: () => () => h.history }));
+vi.mock("./palette-settings", () => ({ peekSettingsEntries: () => [], loadSettingsEntries: async () => {} }));
 vi.mock("@/app/store/keymodel", () => ({ disableGlobalKeybindings: () => {}, enableGlobalKeybindings: () => {} }));
 vi.mock("@/app/keybindings", () => ({
     shortcutFor: (id: string) => h.keys[id] ?? "",
@@ -61,6 +70,7 @@ afterEach(() => {
     cleanup();
     clearRecentCommands();
     h.agents = [];
+    h.files = [];
     h.ran = [];
     h.keys = {};
     h.clipEls = [];
@@ -94,6 +104,32 @@ describe("CommandPaletteModal search", () => {
         } finally {
             h.caps.multiWindow = false;
         }
+    });
+});
+
+describe("CommandPaletteModal files", () => {
+    it("lists no files while browsing, and a typed query reaches them", () => {
+        h.files = [
+            { id: "file:src/main.ts", label: "main.ts", category: "WorkspaceFiles", detail: "src", keywords: "src/main.ts", execute: () => {} },
+        ];
+        // Browsing builds every listed row: the crawl's thousands of files stay out until asked for.
+        expect(typeQuery("")).not.toContain("main.ts");
+        cleanup();
+        expect(typeQuery("main.ts")).toContain("main.ts");
+    });
+});
+
+describe("CommandPaletteModal history", () => {
+    const past = (label: string) => ({ id: `history:a1:${label}`, label, category: "History", detail: "Korp", keywords: "Korp", execute: () => {} });
+
+    it("lists no history while browsing, and a typed query puts it below the local results", () => {
+        h.history = [past("typed earlier words")];
+        expect(typeQuery("")).not.toContain("typed earlier words");
+        cleanup();
+        expect(typeQuery("new")).toEqual(["New Tab", "typed earlier words"]);
+        // The selection stays on the first local row: history landing below it moved nothing.
+        expect(document.querySelector(".command-palette-item.selected")?.textContent).toContain("New Tab");
+        h.history = [];
     });
 });
 

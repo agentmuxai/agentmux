@@ -33,13 +33,6 @@ export const LIVE_FEED_DEFAULT_TURNS = Number.POSITIVE_INFINITY;
  */
 export const LIVE_FEED_MAX_FINISHED_BYTES = 1_000_000;
 /**
- * Transcript bytes a pane restores when it opens (`tail_bytes`): about what
- * the feed keeps, instead of a fixed line window that was ~5 MB on a
- * streaming agent and rolled off right after the restore. Older turns page in
- * by scrolling up.
- */
-export const LIVE_FEED_RESTORE_BYTES = LIVE_FEED_MAX_FINISHED_BYTES;
-/**
  * And by rows: the layout keeps a position and height per row, so a budget of
  * many tiny rows is bounded too. At least one finished turn always stays.
  */
@@ -71,7 +64,7 @@ export function resolveLiveFeedTurns(setting: unknown): number {
 }
 
 /** A turn: nodes `[start, end)`. */
-export interface Turn {
+interface Turn {
     start: number;
     end: number;
 }
@@ -145,7 +138,7 @@ export function feedOverLimits(nodes: readonly DocumentNode[], keepTurns: number
 }
 
 /** What the limits are measured in: rows, turns (user messages) and bytes. */
-export interface FeedSize {
+interface FeedSize {
     rows: number;
     turns: number;
     bytes: number;
@@ -180,7 +173,7 @@ export function sizeOverLimits(size: FeedSize, keepTurns: number): boolean {
  * paging older turns in and History takes over. No headroom: paging that
  * reached the budget would only be rolled off again.
  *
- * A pane opens with about its budget (`LIVE_FEED_RESTORE_BYTES`), so before
+ * A pane opens with about its budget (`LIVE_FEED_MAX_FINISHED_BYTES`), so before
  * this, nothing had rolled off yet, scrolling up kept paging the whole
  * transcript in, and the "Show agent history" row only appeared once the
  * reader came back down and the overdue pass trimmed it
@@ -191,7 +184,7 @@ export function sizeAtBudget(size: FeedSize, keepTurns: number): boolean {
     return size.rows >= LIVE_FEED_MAX_ROWS || size.turns > keepTurns || size.bytes >= LIVE_FEED_MAX_FINISHED_BYTES;
 }
 
-export interface RollOffInput {
+interface RollOffInput {
     /** Finished turns to keep (≥ 1; `Infinity` for no turn limit). */
     keepTurns: number;
     maxFinishedBytes?: number;
@@ -204,7 +197,7 @@ export interface RollOffInput {
     pinned: boolean;
 }
 
-export interface RollOffPlan {
+interface RollOffPlan {
     /** Node index ranges `[start, end)` to remove (ascending, non-adjacent) and the whole turns in each. */
     ranges: Array<{ start: number; end: number; turns: number }>;
     /** Whole turns removed. */

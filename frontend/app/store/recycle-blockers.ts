@@ -21,7 +21,7 @@ import { msSinceLastInput } from "./last-input";
 
 type RecycleBlocker = () => string | null;
 
-export interface RecycleBlockerOptions {
+interface RecycleBlockerOptions {
     /**
      * Stop counting once the window has had no input for this long (ms). Absent: the blocker counts for as long as
      * it says it does.
@@ -77,7 +77,7 @@ export function recycleBlockers(now = Date.now(), forGovernor = false): string[]
     return [...shown];
 }
 
-export interface BlockerHold {
+interface BlockerHold {
     reason: string;
     /** How long it has been seen blocking, as far as the window has looked (each request and each state line looks). */
     heldMs: number;

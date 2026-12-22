@@ -4,7 +4,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import { createPreviewFollow } from "./preview-follow";
+import { createPreviewFollow, scrollPreviewTo } from "./preview-follow";
 
 /** A scroller with the three geometry reads counted and a settable position. */
 function box(scrollHeight: number, clientHeight: number, scrollTop = 0) {
@@ -73,6 +73,46 @@ describe("a preview's resize, in two halves for a batch of callbacks", () => {
         const f = follow(el, false);
         f.applyResize(f.measureResize());
         expect(top()).toBe(0);
+    });
+
+    it("a search reveal detaches first, so the next streamed chunk does not pin back over the match", () => {
+        const { el, top } = box(1000, 200);
+        const f = follow(el);
+        f.resized();
+        expect(top()).toBe(800);
+        f.revealTo(120);
+        expect(top()).toBe(120);
+        expect(f.following()).toBe(false);
+        // The next chunk lands: a resize while following would pin to the new bottom (1200 - 200).
+        f.applyResize({ scrollTop: 120, scrollHeight: 1200, clientHeight: 200 });
+        expect(top()).toBe(120);
+        expect(f.following()).toBe(false);
+    });
+
+    it("a search reveal of a preview that starts at the top is a deliberate jump, not the default", () => {
+        const { el, top } = box(1000, 200);
+        const f = follow(el, false);
+        expect(f.detachedByDefault()).toBe(true);
+        f.revealTo(100);
+        expect(top()).toBe(100);
+        expect(f.detachedByDefault()).toBe(false);
+        // Still streaming must not follow it again (streamingStarted checks detachedByDefault), and a
+        // resize of overflowing content leaves the revealed position alone either way.
+        f.applyResize({ scrollTop: 100, scrollHeight: 1200, clientHeight: 200 });
+        expect(top()).toBe(100);
+    });
+
+    it("scrollPreviewTo routes through the bound controller, and writes any other box directly", () => {
+        const { el, top } = box(1000, 200);
+        const f = follow(el);
+        scrollPreviewTo(el, 150);
+        expect(top()).toBe(150);
+        expect(f.following()).toBe(false);
+        f.applyResize({ scrollTop: 150, scrollHeight: 1200, clientHeight: 200 });
+        expect(top()).toBe(150);
+        const bare = box(1000, 200);
+        scrollPreviewTo(bare.el, 300);
+        expect(bare.top()).toBe(300);
     });
 
     it("a rAF pin still reads the box itself (it has no geometry from a callback)", () => {

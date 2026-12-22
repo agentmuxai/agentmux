@@ -470,7 +470,7 @@ pub fn remove(plan: &Plan, layout: &Layout, policy: &Policy, now: SystemTime, in
         // Images and files an old conversation shows live in that version's attachments store;
         // carry them into the running version before the folder goes, so no old image vanishes.
         if c.kind == Kind::VersionData {
-            if let Err(e) = carry_attachments(&c.dir, &current_data) {
+            if let Err(e) = carry_attachments(&c.dir, &current_data, &Carry::ALL) {
                 report.skipped.push((c.dir.clone(), format!("could not carry its attachments forward: {e}")));
                 continue;
             }
@@ -498,8 +498,8 @@ pub fn remove(plan: &Plan, layout: &Layout, policy: &Policy, now: SystemTime, in
 /// Copy an old version's `data/attachments` into the running version's, keeping what is already
 /// there. A file, directory or link that cannot be read stops the copy: the caller then keeps the
 /// old folder rather than lose something an old conversation shows. Returns the bytes copied.
-fn carry_attachments(from_version: &Path, current_data: &Path) -> Result<u64, String> {
-    fn copy(src: &Path, dst: &Path) -> Result<u64, String> {
+fn carry_attachments(from_version: &Path, current_data: &Path, how: &Carry) -> Result<u64, String> {
+    fn copy(src: &Path, dst: &Path, how: &Carry, top: bool) -> Result<u64, String> {
         std::fs::create_dir_all(dst).map_err(|e| format!("create {}: {e}", dst.display()))?;
         let mut bytes = 0;
         for entry in std::fs::read_dir(src).map_err(|e| format!("read {}: {e}", src.display()))? {
@@ -512,12 +512,15 @@ fn carry_attachments(from_version: &Path, current_data: &Path) -> Result<u64, St
             }
             let to = dst.join(entry.file_name());
             if file_type.is_dir() {
-                bytes += copy(&entry.path(), &to)?;
+                if top && how.only.is_some_and(|only| !only.iter().any(|d| entry.file_name() == *d)) {
+                    continue;
+                }
+                bytes += copy(&entry.path(), &to, how, false)?;
                 continue;
             }
             // A file already in the running version's store is the newer one (derived metadata and
             // session files are mutable): leave it untouched.
-            if to.exists() {
+            if to.exists() || (how.by_id && has_original_of(dst, &entry.file_name().to_string_lossy())) {
                 continue;
             }
             let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
@@ -542,7 +545,98 @@ fn carry_attachments(from_version: &Path, current_data: &Path) -> Result<u64, St
     if !src.is_dir() {
         return Ok(0);
     }
-    copy(&src, &current_data.join("attachments"))
+    copy(&src, &current_data.join("attachments"), how, true)
+}
+
+/// What a carry takes of an older version's attachment folder.
+struct Carry {
+    /// Only these top-level folders (`None`: everything).
+    only: Option<&'static [&'static str]>,
+    /// A file whose id (the name up to its first dot) already has a file in the destination folder, under any extension,
+    /// is the same attachment: the store reads whichever one it finds first.
+    by_id: bool,
+}
+
+impl Carry {
+    /// An old folder's removal carries everything it has.
+    const ALL: Carry = Carry { only: None, by_id: false };
+    /// Adoption takes what a conversation opens: the originals and what is derived from them. Not `incoming/` (copies still
+    /// being written, or cut short), nor `named/`, `sessions/` and `unread/`, which the running store keeps by its own rules.
+    const HISTORY: Carry = Carry { only: Some(&["blobs", "derived"]), by_id: true };
+}
+
+/// Whether `dir` holds a file for the same id as `name` (`<id>.<ext>`, or `<id>.<fp>.<kind>` in `derived/`), if `name` is one.
+fn has_original_of(dir: &Path, name: &str) -> bool {
+    if dir.parent().and_then(Path::file_name).is_none_or(|p| p.to_string_lossy() != "blobs") {
+        return false;
+    }
+    let Some((id, _)) = name.split_once('.') else { return false };
+    let prefix = format!("{id}.");
+    std::fs::read_dir(dir).is_ok_and(|entries| entries.flatten().any(|e| e.file_name().to_string_lossy().starts_with(&prefix)))
+}
+
+/// The versions whose attachments the running version has adopted: one name a line.
+const ADOPTED_FILE: &str = "attachments-adopted";
+
+/// What an adoption pass did.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+pub struct Adopted {
+    /// The older version folders adopted by this pass (each is adopted once).
+    pub folders: usize,
+    /// Bytes put in the running version's store.
+    pub bytes: u64,
+    /// `(version, why)` for each folder whose copy stopped: what it copied before stays, the folder is untouched.
+    pub failed: Vec<(String, String)>,
+}
+
+/// Brings every older version's attachments into the running version's store, keeping what is already there.
+///
+/// An upgrade carries the databases forward and not the attachment folder, so each version starts with the files
+/// attached while it ran, and the history of an agent names files an older version holds. Nothing is removed: the
+/// older folders stay exactly as they were (their own removal carries what is left, as it always did), and a pass
+/// that finds everything already there copies nothing. The newest older version goes first, so where a file differs
+/// by version (derived metadata) the newer one is kept.
+pub fn adopt_attachments(layout: &Layout) -> Adopted {
+    adopt_attachments_in(layout, &Carry::HISTORY)
+}
+
+fn adopt_attachments_in(layout: &Layout, how: &Carry) -> Adopted {
+    let mut out = Adopted::default();
+    let Some(running) = parse_version(&layout.running) else { return out };
+    let current_data = layout.versions_root.join(&layout.running).join("data");
+    let Ok(entries) = std::fs::read_dir(&layout.versions_root) else { return out };
+    let mut older: Vec<((u64, u64, u64), PathBuf, String)> = entries
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let key = parse_version(&name)?;
+            (key < running).then(|| (key, e.path(), name))
+        })
+        .collect();
+    older.sort_by(|a, b| b.0.cmp(&a.0));
+    // A version is adopted once: what the running store deletes afterwards (its retention sweep, a cleared marker) must not
+    // come back from a folder that is never emptied.
+    let marker = current_data.join(ADOPTED_FILE);
+    let done: std::collections::HashSet<String> = std::fs::read_to_string(&marker).unwrap_or_default().lines().map(|l| l.trim().to_string()).collect();
+    for (_, dir, name) in older {
+        if done.contains(&name) || !dir.join("data").join("attachments").is_dir() {
+            continue;
+        }
+        match carry_attachments(&dir, &current_data, how) {
+            Ok(bytes) => {
+                out.folders += 1;
+                out.bytes += bytes;
+                use std::io::Write;
+                let recorded = std::fs::OpenOptions::new().create(true).append(true).open(&marker).and_then(|mut f| writeln!(f, "{name}"));
+                if let Err(e) = recorded {
+                    out.failed.push((name, format!("recording it: {e}")));
+                }
+            }
+            Err(why) => out.failed.push((name, why)),
+        }
+    }
+    out
 }
 
 /// Give a finished copy its real name only if nothing has that name, and drop the temporary copy.

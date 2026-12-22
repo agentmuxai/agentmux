@@ -20,24 +20,27 @@
  *   whether AgentMux is repairing them or has given up (SPEC_AGENT_MCP_SELF_HEAL_2026_10_10.md §4.2).
  */
 
-import { unavailableChipText, unavailableTitle, type AgentUnavailable } from "@/app/store/agent-unavailable";
+import { type AgentUnavailable } from "@/app/store/agent-unavailable";
+import { projectUnavailable } from "@/app/view/agent/unavailable/unavailable-projection";
 import { Tooltip } from "@/app/element/tooltip";
 import { HELD_INPUT_META_KEY } from "@/app/view/agent/offline/useOfflineInput";
 import { Show, type Accessor, type JSX } from "solid-js";
 import { buildSlotText, buildSlotTitle, useBuildSlotHolder } from "./swarm-build-slot";
 import type { LongRunningToolRow } from "./swarm-longrunning";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 
 /** The chip for an agent that can't start a turn, with the reset time when it is known. */
 export function UnavailableChip(props: { unavailable: AgentUnavailable; now?: Accessor<number> }): JSX.Element {
     const now = () => props.now?.() ?? Date.now();
+    const projected = () => projectUnavailable(props.unavailable, now());
     return (
         <span
             class={`swarm-unavailable-chip swarm-unavailable-chip--${props.unavailable.reason}`}
-            {...tip(unavailableTitle(props.unavailable))}
+            {...tip(projected().tooltip)}
         >
             <i class="fa-solid fa-circle-exclamation swarm-unavailable-icon" />
-            <span class="swarm-unavailable-label">{unavailableChipText(props.unavailable, now())}</span>
+            <span class="swarm-unavailable-label">{projected().chip}</span>
         </span>
     );
 }
@@ -46,12 +49,12 @@ export function UnavailableChip(props: { unavailable: AgentUnavailable; now?: Ac
 const MAX_COMMAND_CHARS = 28;
 
 /** Whole minutes a call has run, or 0 under a minute. */
-export function minutesRunning(startedAt: number, now: number): number {
+function minutesRunning(startedAt: number, now: number): number {
     return Math.max(0, Math.floor((now - startedAt) / 60_000));
 }
 
 /** `Running <command> · 12 min` for the longest-running call, or null when none has run a minute. */
-export function longToolText(rows: readonly LongRunningToolRow[], now: number): string | null {
+function longToolText(rows: readonly LongRunningToolRow[], now: number): string | null {
     let oldest: LongRunningToolRow | undefined;
     for (const row of rows) if (!oldest || row.startedAt < oldest.startedAt) oldest = row;
     if (!oldest) return null;
@@ -112,7 +115,7 @@ export function heldCount(meta: Record<string, any> | undefined): number {
 }
 
 /** The block meta key srv stores the state of the agent's AgentMux tools under (`mcp_health_meta`). */
-export const MCP_HEALTH_META_KEY = "agent:mcp_health";
+const MCP_HEALTH_META_KEY = "agent:mcp_health";
 
 /** The state of the agent's AgentMux tools while they are down or being repaired, else `null`. */
 export function mcpHealthState(meta: Record<string, any> | undefined): "repairing" | "down" | null {
@@ -131,11 +134,11 @@ export function McpHealthNote(props: { meta: Record<string, any> | undefined }):
                     divClassName={`swarm-mcp-health swarm-mcp-health--${s()}`}
                     content={
                         s() === "repairing"
-                            ? "This agent's AgentMux tools (Message, Memory, Tasks...) are not connected. AgentMux is repairing them."
-                            : "This agent's AgentMux tools (Message, Memory, Tasks...) are not connected and AgentMux could not repair them. Run `agentmux-mcp doctor` in its shell to see why."
+                            ? t("swarm.mcp.repairingTip")
+                            : t("swarm.mcp.downTip")
                     }
                 >
-                    {s() === "repairing" ? "Repairing tools" : "Tools down"}
+                    {s() === "repairing" ? t("swarm.mcp.repairing") : t("swarm.mcp.down")}
                 </Tooltip>
             )}
         </Show>
@@ -159,9 +162,9 @@ export function HeldNote(props: { meta: Record<string, any> | undefined }): JSX.
         <Show when={count() > 0}>
             <Tooltip
                 divClassName="swarm-held"
-                content={`${count()} message${count() === 1 ? "" : "s"} typed to this agent wait to be sent, in order, once its model API answers and the agent is running.`}
+                content={t("swarm.held.tip", { count: count() })}
             >
-                {count()} held
+                {t("swarm.held.label", { n: String(count()) })}
             </Tooltip>
         </Show>
     );

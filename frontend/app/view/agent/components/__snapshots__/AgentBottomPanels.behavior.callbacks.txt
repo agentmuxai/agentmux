@@ -15,11 +15,5 @@ AgentQuestionPanel.onCancel(["q-1"])
 onCancel ran ["q-1"]
 AgentDisconnectedBanner.onReconnect([])
 paneModel.dispatchPane({"type":"StreamSubscribe","at":1700000000000}, user)
-ApiRetryRow.onStop([])
-onStop ran
-HeldInputPanel.onSendNow([])
-offline.sendNow()
-HeldInputPanel.onCancel([])
-offline.cancel()
-HeldInputPanel.onDismissNotice(["n-1"])
+OfflineNotices.onDismissNotice(["n-1"])
 offline.dismissNotice(n-1)

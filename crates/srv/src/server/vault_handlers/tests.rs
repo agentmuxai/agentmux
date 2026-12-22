@@ -53,6 +53,41 @@ async fn only_the_host_reaches_the_panes_route() {
 }
 
 #[tokio::test]
+async fn vault_key_backup_and_restore_are_host_only_and_the_kept_row_names_the_key_home() {
+    let app = app().await;
+    let path = std::env::temp_dir().join(format!("agentmux-key-test-{}.vaultkey", std::process::id()));
+    let path_s = path.to_string_lossy().into_owned();
+    for op in [
+        json!({ "op": "key_backup", "path": path_s.as_str(), "passphrase": "correct horse battery" }),
+        json!({ "op": "key_restore", "path": path_s.as_str(), "passphrase": "correct horse battery" }),
+    ] {
+        let (s, body) = send(&app, post("/api/v1/host/vault", &[], op.clone())).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{op}: {body}");
+        let (s, body) = send(&app, post("/api/v1/vault", &[], op)).await;
+        assert_ne!(s, StatusCode::OK, "the agent route does not reach the key: {body}");
+    }
+    // A refused backup is still a line in the Vault's activity.
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "key_backup", "path": path_s.as_str(), "passphrase": "short" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("at least"), "{body}");
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "kept" }))).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let key = body["data"]["kept"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["managed_in"] == "vault-key")
+        .expect("the Vault key's row");
+    assert_eq!(key["label"], "Vault key");
+    assert!(key["key_home"].as_str().is_some_and(|s| !s.is_empty()));
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "activity", "limit": 20 }))).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let text = body.to_string();
+    assert!(text.contains("backed up the Vault key"), "{text}");
+    assert!(text.contains("refused:"), "{text}");
+}
+
+#[tokio::test]
 async fn the_pane_saves_and_lists_and_agents_see_only_names() {
     let app = app().await;
     let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], new_ssn())).await;
@@ -148,6 +183,27 @@ async fn an_agents_request_is_answered_with_the_new_entrys_id_only() {
     assert_eq!(answer["status"], "created");
     assert_eq!(answer["id"], "api-key-stripe-test-key");
     assert!(!answer.to_string().contains("sk_test"), "{answer}");
+}
+
+#[tokio::test]
+async fn a_request_for_what_the_vault_holds_is_answered_with_the_match_and_asks_nobody() {
+    let app = app().await;
+    let login = json!({ "op": "create", "kind": "login", "label": "Staging admin", "fields": { "site": "https://staging.example.com", "username": "alexander" }, "parts": { "password": "request-sentinel-6620" } });
+    let (s, made) = send(&app, post("/api/v1/host/vault", &[HOST], login)).await;
+    assert_eq!(s, StatusCode::OK, "{made}");
+    let id = made["data"]["id"].as_str().unwrap().to_string();
+
+    let ask = |fields: Value| post("/api/v1/vault/request", &[], json!({ "kind": "login", "label": "Staging login", "why": "sign in to the staging site", "fields": fields, "wait_secs": 1 }));
+    let (s, answer) = send(&app, ask(json!({ "site": "https://staging.example.com" }))).await;
+    assert_eq!(s, StatusCode::OK, "{answer}");
+    assert_eq!(answer["status"], "found", "{answer}");
+    assert_eq!(answer["matches"][0]["id"], id.as_str());
+    assert!(!answer.to_string().contains("request-sentinel"), "no value in the answer: {answer}");
+    assert!(requests::requests().list().iter().all(|r| r.label != "Staging login"), "no form was opened for the person");
+
+    // Another site fits nothing: a form opens (and times out unanswered here).
+    let (_, answer) = send(&app, ask(json!({ "site": "https://other.example.com" }))).await;
+    assert_eq!(answer["status"], "pending", "{answer}");
 }
 
 #[tokio::test]
@@ -542,8 +598,9 @@ async fn asking_again_for_the_same_entry_opens_no_second_form() {
     let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], fill)).await;
     assert_eq!(s, StatusCode::OK, "{body}");
     let (_, third) = send(&app, post("/api/v1/vault/request", &[], ask)).await;
-    assert_eq!(third["status"], "created", "{third}");
-    assert_eq!(third["id"], body["data"]["id"]);
+    // The entry the person saved now fits the request, so the retry is answered with it, as an entry found.
+    assert_eq!(third["status"], "found", "{third}");
+    assert_eq!(third["matches"][0]["id"], body["data"]["id"]);
     assert!(!third.to_string().contains("client-secret-value"));
 }
 
@@ -681,4 +738,59 @@ async fn an_import_with_a_bad_column_mapping_or_a_key_file_that_is_not_base64_is
     let (s, body) = send(&app, host(json!({ "op": "import_inspect", "path": p, "keyfile": "!!not base64!!" }))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
     assert!(body.to_string().contains("wasn't passed on intact"), "{body}");
+}
+
+// The person's switch for an agent is the window's: the host's token reaches it, the agent route and a guess do not, and
+// the list shows an agent turned off even with no line of its own.
+#[tokio::test]
+async fn the_switch_that_turns_an_agent_off_is_the_hosts_and_the_list_shows_it() {
+    let app = app().await;
+    let off = json!({ "op": "agent_use_off", "agent": "switch-a" });
+    let (s, _) = send(&app, post("/api/v1/host/vault", &[], off.clone())).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, body) = send(&app, post("/api/v1/vault", &[], off.clone())).await;
+    assert_ne!(s, StatusCode::OK, "the agent route does not reach the switch: {body}");
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], off)).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let (_, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "agent_use_list" }))).await;
+    let listed = body["data"]["agents"].as_array().cloned().unwrap_or_default();
+    assert!(listed.iter().any(|a| a["agent"] == "switch-a" && a["off"] == true), "{body}");
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "agent_use_on", "agent": "switch-a" }))).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let (_, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "agent_use_list" }))).await;
+    assert!(!body["data"]["agents"].as_array().cloned().unwrap_or_default().iter().any(|a| a["agent"] == "switch-a"), "{body}");
+}
+
+// A notice on unusual use is read and answered only through the window's route; an answer for a kind that is not one is refused.
+#[tokio::test]
+async fn the_notices_are_the_hosts_and_a_made_up_kind_is_refused() {
+    let app = app().await;
+    let (s, _) = send(&app, post("/api/v1/host/vault", &[], json!({ "op": "notice_list" }))).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, body) = send(&app, post("/api/v1/vault", &[], json!({ "op": "notice_list" }))).await;
+    assert_ne!(s, StatusCode::OK, "the agent route does not reach the notices: {body}");
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "notice_list" }))).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert!(body["data"]["notices"].is_array(), "{body}");
+    let (s, _) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "notice_fine", "agent": "a", "entry_id": "e", "kind": "bogus" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+// What is worth the person's review is the window's: the host's token reaches it, the agent route does not, and the answer
+// names entries by id and label with the counts of each group.
+#[tokio::test]
+async fn the_review_is_the_hosts_and_answers_each_group_with_a_count() {
+    let app = app().await;
+    let ask = json!({ "op": "review" });
+    let (s, _) = send(&app, post("/api/v1/host/vault", &[], ask.clone())).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, body) = send(&app, post("/api/v1/vault", &[], ask.clone())).await;
+    assert_ne!(s, StatusCode::OK, "the agent route does not reach the review: {body}");
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], ask)).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    for group in ["expired", "refused", "no_site", "unused", "never_used", "proposals"] {
+        assert_eq!(body["data"][group]["count"], 0, "{group}: {body}");
+        assert!(body["data"][group]["entries"].is_array(), "{group}: {body}");
+    }
+    assert!(body["data"]["duplicates"]["groups"].is_array() && body["data"]["agent_changes"]["seqs"].is_array(), "{body}");
 }

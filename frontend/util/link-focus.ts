@@ -20,7 +20,7 @@ export const LINK_CLAIM_META = "deeplink:claim";
 /** As long as the mark is shown (place-mark.ts). */
 export const LINK_FOCUS_HOLD_MS = 3000;
 /** A pending claim no view resolves ends after this (D2). */
-export const LINK_FOCUS_PENDING_MS = 2000;
+const LINK_FOCUS_PENDING_MS = 2000;
 
 /** `el` null: pending, the place not shown yet. */
 const claims = new Map<string, { el: HTMLElement | null; until: number }>();

@@ -86,7 +86,7 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 
 use super::eventbus::EventBus;
-use parse::{derive_session_id, nearest_existing_ancestor};
+use parse::{derive_session_id, watch_dir_for_missing};
 use types::{DispatchState, PendingDispatchActivity, SessionWatch, WatchedAgent};
 
 /// Flush cadence for buffered dispatch activity (SPEC §9.5 — 250ms-1s was
@@ -487,7 +487,7 @@ impl SubagentWatcher {
         } else if config_dir.exists() {
             config_dir.to_path_buf()
         } else {
-            match nearest_existing_ancestor(config_dir) {
+            match watch_dir_for_missing(config_dir) {
                 Some(dir) => {
                     tracing::info!(
                         agent = %agent_id,

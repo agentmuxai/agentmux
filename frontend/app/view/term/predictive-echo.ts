@@ -26,7 +26,7 @@
  */
 
 /** xterm-facing side effects, injected for testability. */
-export interface PredictSink {
+interface PredictSink {
     /** Paint one predicted glyph at the cursor (xterm `write`); advances cursor. */
     paint(glyph: string): void;
     /** Erase the last `count` predicted glyphs, restoring authoritative state.
@@ -215,11 +215,6 @@ export class PredictiveEcho {
             this.rollback();
             this.enterStallCooldown(now);
         }
-    }
-
-    /** Rolling p50 round-trip (ms); Infinity until the first confirmation. */
-    get roundTripP50(): number {
-        return this.rttP50;
     }
 
     /** Outstanding (unconfirmed) prediction count — for diagnostics/tests. */

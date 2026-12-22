@@ -17,7 +17,6 @@ startRendererStateReports();
 import { Workspace } from "@/app/workspace/workspace";
 import { FloatingPaneWorkspace } from "@/app/workspace/floating-pane-workspace";
 import { showTextInputContextMenu } from "@/store/contextmenu";
-import { isLightTheme } from "@/app/menu/base-menus";
 import { atoms, getSettingsPrefixAtom, isDev, removeFlashError, flashErrors } from "@/store/global";
 import { appHandleKeyDown, keyboardMouseDownHandler } from "@/store/keymodel";
 import {
@@ -40,12 +39,7 @@ import clsx from "clsx";
 import { debugLog } from "@/util/debuglog";
 import { createEffect, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import { useTick } from "@/app/hook/useTick";
-import {
-    currentWindowLabel,
-    currentWindowOpacity,
-    currentWindowTheme,
-    markWindowThemeApplied,
-} from "@/app/store/window-appearance";
+import { currentWindowLabel, currentWindowOpacity, syncWindowTheme } from "@/app/store/window-appearance";
 import { dispatchWindowOpacity } from "@/app/store/window-opacity-store";
 import { AppBackground } from "./app-bg";
 import { appShellState } from "./app-shell-state";
@@ -63,8 +57,6 @@ import { checkSeparatorParity, setupDprTracking } from "./init/dpr";
 import { NotificationBubbles } from "./notification/notificationbubbles";
 import { UpgradeOverlay } from "./upgrade/UpgradeOverlay";
 import { BrowserPaneOutsideClickBridge } from "./window/browser-pane-outside-click-bridge";
-import { CredentialApprovalWindow } from "./view/credential-approval/CredentialApprovalWindow";
-import { SshApprovalWindow } from "./view/ssh-approval/SshApprovalWindow";
 
 import "./app.scss";
 import "./element/custom-glyphs.scss";
@@ -76,6 +68,7 @@ if (import.meta.env.DEV) checkSeparatorParity();
 // tailwindsetup.css should come *after* app.scss (don't remove the newline above otherwise prettier will reorder these imports)
 import "../tailwindsetup.css";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 
 const dlog = debugLog("wave:app");
 const focusLog = debugLog("wave:focus");
@@ -137,19 +130,13 @@ function AppSettingsUpdater() {
             document.body.style.removeProperty("--main-bg-color");
         }
         // Apply color theme: this window's own, else the channel default
-        // (SPEC_PER_WINDOW_THEME_AND_OPACITY_2026_10_12 §5.1).
-        const theme = currentWindowTheme();
-        document.documentElement.setAttribute("data-theme", theme);
-        // The Omarchy skin's shape layer (themes/omarchy/_skin.scss) goes with every theme.
-        document.documentElement.setAttribute("data-skin", "omarchy");
-        // Generic light/dark polarity marker, independent of which specific
-        // theme is active — see LIGHT_THEME_IDS for why this exists.
-        if (isLightTheme(theme)) {
-            document.documentElement.setAttribute("data-theme-polarity", "light");
-        } else {
-            document.documentElement.removeAttribute("data-theme-polarity");
-        }
-        markWindowThemeApplied(theme);
+        // (SPEC_PER_WINDOW_THEME_AND_OPACITY_2026_10_12 §5.1). A theme the logo menu
+        // just chose has already written the attributes in its own click and settles
+        // after the paint (SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.2/§4.3); this
+        // reaction covers every other writer (a settings change, another window,
+        // startup) through the same two phases. Reading the theme inside is what
+        // keeps the effect reactive to it.
+        syncWindowTheme();
     });
 
     // The window's native opacity (whole-window alpha). Only this window's
@@ -402,29 +389,9 @@ const AppInner = () => {
     // Cold path (open_floating_pane_window) opens the window with floatingPaneId
     // in the URL from the start, so both paths are correct here.
     const IS_FLOATING_PANE = new URLSearchParams(window.location.search).has("floatingPaneId");
-    // The credential-approval subwindow (`open_subwindow` with
-    // `initial_view=credential-approval` — see `credential_broker` in
-    // agentmux-cef) is a cold-path-only window: unlike floatingPaneId,
-    // there's no pool-promote path that could inject this param after
-    // module load, so reading it once here (rather than at mount time) is
-    // safe. Checked BEFORE the client/windowData gate below — this window
-    // never opens a workspace/backend window object at all (see
-    // app-init.ts's guard against firing `pane.open` for this view), so it
-    // must never wait on atoms that will never populate.
-    const IS_CREDENTIAL_APPROVAL = new URLSearchParams(window.location.search).get("initialView") === "credential-approval";
-    // Same shape, for an agent's SSH access and its ssh's prompts (agentmux-cef
-    // `ssh_approval`).
-    const IS_SSH_APPROVAL = new URLSearchParams(window.location.search).get("initialView") === "ssh-approval";
     const client = atoms.client;
     const windowData = atoms.muxWindow;
     const isFullScreen = atoms.isFullScreen;
-
-    if (IS_CREDENTIAL_APPROVAL) {
-        return <CredentialApprovalWindow />;
-    }
-    if (IS_SSH_APPROVAL) {
-        return <SshApprovalWindow />;
-    }
 
     // Latches once client and window have both loaded; never resets (a
     // window's page is never re-initialized in place). Lets the fallback tell
@@ -444,7 +411,7 @@ const AppInner = () => {
                 <div class="flex flex-col w-full h-full">
                     <AppBackground />
                     <Show when={shellState() === "invalid"}>
-                        <CenteredDiv>invalid configuration, client or window was not loaded</CenteredDiv>
+                        <CenteredDiv>{t("appShell.invalidConfig")}</CenteredDiv>
                     </Show>
                 </div>
             }

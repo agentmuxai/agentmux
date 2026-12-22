@@ -13,7 +13,7 @@ import "./card.scss";
  */
 export type StatusTone = "ok" | "busy" | "warn" | "error" | "idle";
 
-export interface StatusDotProps {
+interface StatusDotProps {
     tone: StatusTone;
     /** Spoken and shown as the tooltip: "Connected", "Expired", … */
     label: string;

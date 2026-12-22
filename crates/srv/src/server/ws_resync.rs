@@ -10,7 +10,7 @@
 
 use std::collections::VecDeque;
 
-use axum::extract::ws::{Message, WebSocket};
+use axum::extract::ws::WebSocket;
 use tokio::sync::mpsc::Receiver;
 
 use crate::backend::eventbus::{EventBus, EventsDroppedEvent, LaneDrops};
@@ -37,6 +37,8 @@ pub(super) async fn report_when_drained(
     drops: &LaneDrops,
     priority_rx: &Receiver<serde_json::Value>,
     pending: &VecDeque<serde_json::Value>,
+    conn_id: &str,
+    liveness: Option<&super::ws_stall::WindowLiveness>,
 ) -> bool {
     if !drops.has_unreported() || !drained(priority_rx, pending) {
         return false;
@@ -49,7 +51,7 @@ pub(super) async fn report_when_drained(
     let Ok(msg) = serde_json::to_string(&events_dropped_frame(dropped)) else {
         return false;
     };
-    socket.send(Message::Text(msg.into())).await.is_err()
+    !super::websocket::send_text(socket, msg, conn_id, liveness).await
 }
 
 #[cfg(test)]

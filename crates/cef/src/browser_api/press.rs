@@ -190,7 +190,7 @@ async fn press(root: &mut super::cdp::CdpSession, req: &PressReq) -> Result<Valu
     let Some(target) = found.target.as_deref() else { return Err(refused(&req.key, &found.why)) };
     let backend = backend_of(root, target).await.ok_or("the control is gone from the page")?;
     let facts = describe(root, backend).await.ok_or("the control is gone from the page")?;
-    match check_click(root, target, &facts, "", &now, req.approved_as.as_ref(), req.approved).await? {
+    match check_click(root, target, &facts, "", "", &now, req.approved_as.as_ref(), req.approved).await? {
         ClickCheck::Ask(ask) => return Ok(json!({ "after": { "needs_approval": ask }, "resolved": found.why })),
         ClickCheck::Click => {}
     }

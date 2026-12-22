@@ -3,13 +3,12 @@
 
 import { describe, expect, it } from "vitest";
 import {
+    PROVIDER_BUSY_TITLE,
     ROUTE_CREDITS_TITLE,
     formatResetTime,
+    isProviderBusy,
     isRouteCredits,
-    unavailableChipText,
-    unavailableLineText,
     unavailableOfMeta,
-    unavailableTitle,
 } from "./agent-unavailable";
 
 const NOW = new Date(2026, 9, 24, 10, 0).getTime();
@@ -86,44 +85,17 @@ describe("formatResetTime", () => {
     });
 });
 
-describe("the words", () => {
-    const limited = { reason: "limited" as const, resetsAtMs: at(24, 19), limitWindow: "seven_day" };
-
-    it("says out of quota with the reset, or without one", () => {
-        expect(unavailableChipText(limited, NOW)).toBe(`Out of quota · until ${formatResetTime(at(24, 19), NOW)}`);
-        expect(unavailableLineText(limited, NOW)).toBe(`Out of quota until ${formatResetTime(at(24, 19), NOW)}`);
-        expect(unavailableChipText({ reason: "limited" }, NOW)).toBe("Out of quota");
-        expect(unavailableLineText({ reason: "limited" }, NOW)).toBe("Out of quota");
-    });
-
-    it("says signed out and needs sign-in", () => {
-        expect(unavailableChipText({ reason: "signed_out" }, NOW)).toBe("Signed out");
-        expect(unavailableLineText({ reason: "signed_out" }, NOW)).toBe("Needs sign-in");
-    });
-
-    it("explains what the state means in the tooltip, naming the window", () => {
-        expect(unavailableTitle(limited)).toContain("seven day limit");
-        expect(unavailableTitle({ reason: "limited" })).not.toContain("limit)");
-        expect(unavailableTitle({ reason: "signed_out" })).toContain("signed in again");
-    });
-});
-
 describe("a route out of credits (#47477)", () => {
     const credits = failure({ code: "usage_limit", title: ROUTE_CREDITS_TITLE, resetsAtMs: at(24, 10, 10) });
 
-    it("is limited, marked as the route's balance, and never worded as a plan's quota", () => {
+    it("is limited and marked as the route's balance, not a plan's quota", () => {
         const u = unavailableOfMeta(credits, false, NOW)!;
         expect(u).toEqual({ reason: "limited", routeCredits: true, resetsAtMs: at(24, 10, 10) });
-        expect(unavailableChipText(u, NOW)).toBe("Route out of credits");
-        expect(unavailableLineText(u, NOW)).toBe("Route out of credits");
-        expect(unavailableTitle(u)).toContain("no credits left");
-        expect(unavailableTitle(u)).not.toContain("plan");
     });
 
-    it("leaves a plan's quota worded as before", () => {
+    it("leaves a plan's quota unmarked", () => {
         const u = unavailableOfMeta(failure({ code: "usage_limit", title: "Usage limit reached", resetsAtMs: at(26, 19) }), false, NOW)!;
         expect(u.routeCredits).toBeUndefined();
-        expect(unavailableChipText(u, NOW)).toContain("Out of quota");
     });
 
     it("is read from the stored failure's code and title only", () => {
@@ -131,5 +103,39 @@ describe("a route out of credits (#47477)", () => {
         expect(isRouteCredits(failure({ code: "auth", title: ROUTE_CREDITS_TITLE }))).toBe(false);
         expect(isRouteCredits(failure({ code: "usage_limit" }))).toBe(false);
         expect(isRouteCredits(undefined)).toBe(false);
+    });
+});
+
+describe("a provider-busy hold (#50472)", () => {
+    const busy = (resetsAtMs: number) => failure({ code: "rate_limited", title: PROVIDER_BUSY_TITLE, resetsAtMs });
+
+    it("is limited and marked busy while its reset is still ahead", () => {
+        expect(unavailableOfMeta(busy(at(24, 10, 10)), false, NOW)).toEqual({
+            reason: "limited",
+            providerBusy: true,
+            resetsAtMs: at(24, 10, 10),
+        });
+    });
+
+    it("stops counting once the reset passes", () => {
+        expect(unavailableOfMeta(busy(NOW - 1), false, NOW)).toBeNull();
+        expect(unavailableOfMeta(busy(NOW), false, NOW)).toBeNull();
+    });
+
+    it("needs the busy title and a reset: an ordinary rate limit stays transient", () => {
+        expect(unavailableOfMeta(failure({ code: "rate_limited", title: PROVIDER_BUSY_TITLE }), false, NOW)).toBeNull();
+        expect(unavailableOfMeta(failure({ code: "rate_limited", title: "Slow down", resetsAtMs: at(24, 11) }), false, NOW)).toBeNull();
+        expect(unavailableOfMeta(failure({ code: "rate_limited", resetsAtMs: at(24, 11) }), false, NOW)).toBeNull();
+    });
+
+    it("is neither while a turn is in flight", () => {
+        expect(unavailableOfMeta(busy(at(24, 10, 10)), true, NOW)).toBeNull();
+    });
+
+    it("is read from the stored failure's code and title only", () => {
+        expect(isProviderBusy(busy(at(24, 10, 10)))).toBe(true);
+        expect(isProviderBusy(failure({ code: "usage_limit", title: PROVIDER_BUSY_TITLE }))).toBe(false);
+        expect(isProviderBusy(failure({ code: "rate_limited", title: "Slow down" }))).toBe(false);
+        expect(isProviderBusy(undefined)).toBe(false);
     });
 });

@@ -393,7 +393,7 @@ pub(crate) fn check(
 /// banner that asks the person something, the bypass the person granted,
 /// what the agent did and whether the person paused it, what opened a
 /// popup, the sites a pane is limited to, and which agent coaches a worker.
-pub(crate) fn srv_only_keys() -> [&'static str; 14] {
+pub(crate) fn srv_only_keys() -> [&'static str; 15] {
     [
         OWNER_META_KEY,
         LAST_DRIVER_META_KEY,
@@ -409,6 +409,7 @@ pub(crate) fn srv_only_keys() -> [&'static str; 14] {
         crate::server::browser_popup::POPUP_WINDOWS_META_KEY,
         crate::server::app_api::agent_spawn::COACHED_BY_META_KEY,
         crate::backend::host_grant::META_KEY_OPENED_BY_AGENT,
+        crate::server::identity_handlers::signin_pane::SIGNIN_TEST_META_KEY,
     ]
 }
 
@@ -464,6 +465,8 @@ pub(crate) fn guard_client_meta_write(oref: &str, meta: &MetaMapType) -> Result<
         crate::server::files_root::FILES_ROOT_META_KEY,
         // Which agent opened a pane, and so whose grant it holds: a client that could write it could hold another agent's.
         crate::backend::host_grant::META_KEY_OPENED_BY_AGENT,
+        // Which panes sign-in test mode opened: a client that could write it could make any pane skip the person's ask.
+        crate::server::identity_handlers::signin_pane::SIGNIN_TEST_META_KEY,
     ] {
         if meta.contains_key(key) {
             return Err(format!("{key} is written only by AgentMux itself"));
@@ -649,6 +652,16 @@ mod tests {
             assert!(guard_client_meta_write("block:test-guard-popup", &meta(key, json!("x"))).is_err());
             assert!(guard_client_meta_write("block:test-guard-popup", &meta(key, serde_json::Value::Null)).is_err());
         }
+    }
+
+    #[test]
+    fn a_client_cannot_mark_a_pane_as_opened_by_sign_in_test_mode() {
+        let key = crate::server::identity_handlers::signin_pane::SIGNIN_TEST_META_KEY;
+        assert!(guard_client_meta_write("block:test-guard-signin", &meta(key, json!(true))).is_err());
+        assert!(guard_client_meta_write("block:test-guard-signin", &meta(key, serde_json::Value::Null)).is_err());
+        let mut m = MetaMapType::new();
+        m.insert(key.into(), json!(true));
+        assert_eq!(strip_srv_only_keys(&mut m), vec![key], "a new pane from a client starts without it");
     }
 
     #[test]

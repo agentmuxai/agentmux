@@ -22,7 +22,7 @@ import { ProviderLogo } from "@/element/ProviderLogo";
 import { Show, type JSX } from "solid-js";
 import { tip } from "@/app/element/tip";
 
-export interface DualProviderLogoProps {
+interface DualProviderLogoProps {
     /** Harness/provider id (e.g. "claude", "gemini", "codex", "pi"). */
     harness: string;
     /** Model vendor id (e.g. "anthropic", "google", "openai", "custom"). */
@@ -47,11 +47,16 @@ const HARNESS_NAMES: Record<string, string> = {
     grok: "Grok Build",
     dsh: "DeepSeek Harness",
     muse: "Muse Code",
+    hermes: "Hermes Agent",
+    agy: "Antigravity CLI",
 };
 
 const VENDOR_NAMES: Record<string, string> = {
     anthropic: "Anthropic",
     google: "Google",
+    // The Gemini family's own mark and name: a model badge says which family answers, so a Gemini model is
+    // Gemini, not the company's G (the Google mark stays for Google models that are not Gemini).
+    gemini: "Google Gemini",
     openai: "OpenAI",
     openrouter: "OpenRouter",
     bedrock: "Amazon Bedrock",
@@ -97,7 +102,10 @@ export const DualProviderLogo = (props: DualProviderLogoProps): JSX.Element => {
             {...(props.bare ? {} : tip(tooltip()))}
             aria-label={props.bare ? undefined : tooltip()}
         >
-            <ProviderLogo provider={props.harness} size={size()} />
+            {/* Keyed on the harness: ProviderLogo picks its artwork once, so a move to another harness at runtime needs a new one. */}
+            <Show when={props.harness} keyed fallback={<ProviderLogo provider={props.harness} size={size()} />}>
+                {(harness) => <ProviderLogo provider={harness} size={size()} />}
+            </Show>
             {/* Keyed on the vendor: ProviderLogo picks its artwork once, so a model switched in place needs a new one. */}
             <Show when={showBadge() ? props.vendor : undefined} keyed>
                 {(vendor) => (

@@ -19,10 +19,21 @@ use crate::backend::rpc_types::{LanFirewallSetupResult, SetupOutcome};
 /// this, so the answer is never cut off by the default five seconds.
 const HELPER_WAIT: Duration = Duration::from_secs(300);
 
-/// The helper that goes with the program at `srv_exe`, if its folder has one.
+/// The helper that goes with the program at `srv_exe`, if its folder has one: the launcher above the desktop install's
+/// `runtime` folder (or, in a `setup.exe` install with one folder per version, above `runtime\<version>`), else the
+/// `agentmux` command beside the server in AgentMux Headless' `bin` folder.
 pub fn helper_exe(srv_exe: &Path) -> Option<PathBuf> {
-    let exe = srv_exe.parent()?.parent()?.join("agentmux.exe");
-    exe.is_file().then_some(exe)
+    let dir = srv_exe.parent()?;
+    let parent = dir.parent()?;
+    let mut places = vec![parent.join("agentmux.exe")];
+    // Only through a folder named `runtime`, so no other layout reaches two levels up.
+    if parent.file_name().is_some_and(|n| n == "runtime") {
+        if let Some(grand) = parent.parent() {
+            places.push(grand.join("agentmux.exe"));
+        }
+    }
+    places.push(dir.join("agentmux.exe"));
+    places.into_iter().find(|exe| exe.is_file())
 }
 
 /// What the person is told for how the helper ended. `code` is its exit code (`None`: it was ended by something else),
@@ -148,6 +159,21 @@ mod tests {
         assert_eq!(helper_exe(&srv), None, "no launcher beside it: nothing to run");
         std::fs::write(dir.path().join("agentmux.exe"), b"").unwrap();
         assert_eq!(helper_exe(&srv), Some(dir.path().join("agentmux.exe")));
+        // AgentMux Headless keeps the command beside the server, in `bin`.
+        let bin = dir.path().join("headless").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let headless_srv = bin.join("agentmux-srv.exe");
+        assert_eq!(helper_exe(&headless_srv), None);
+        std::fs::write(bin.join("agentmux.exe"), b"").unwrap();
+        assert_eq!(helper_exe(&headless_srv), Some(bin.join("agentmux.exe")));
+        // A `setup.exe` install with one folder per version: the launcher is above `runtime\<version>`.
+        let versioned = dir.path().join("runtime").join("0.60.88");
+        std::fs::create_dir_all(&versioned).unwrap();
+        assert_eq!(helper_exe(&versioned.join("agentmux-srv-0.60.88-windows.x64.exe")), Some(dir.path().join("agentmux.exe")));
+        // Two levels up only through a folder named `runtime`.
+        let elsewhere = dir.path().join("elsewhere").join("0.60.88");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        assert_eq!(helper_exe(&elsewhere.join("srv.exe")), None);
         // A folder named like the launcher is not it.
         let other = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(other.path().join("agentmux.exe")).unwrap();

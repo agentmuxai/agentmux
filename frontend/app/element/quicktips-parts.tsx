@@ -5,6 +5,7 @@
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import { shortcutFor } from "@/app/keybindings";
+import { areaName, categoryName } from "@/app/keybindings/labels";
 import { Button } from "@/app/element/ui";
 import { openKeyboardSettings } from "@/app/store/keyboard-focus-request";
 import { cn } from "@/util/util";
@@ -111,7 +112,7 @@ export const ShortcutsCard = ({ s }: { s: QuickTipsState }): JSX.Element => {
                     {(section) => (
                         <div class="flex flex-col gap-1.5 mb-6 break-inside-avoid">
                             <div class="text-sm text-accent-400 font-semibold uppercase tracking-wide mb-1">
-                                {section.category}
+                                {categoryName(section.category)}
                             </div>
                             <For each={section.entries}>
                                 {(entry) => (
@@ -151,7 +152,7 @@ export const GesturesCard = ({ s }: { s: QuickTipsState }): JSX.Element => {
                 <For each={s.gestureSections()}>
                     {(section) => (
                         <div class="quicktips-gestures flex flex-col gap-1.5 mb-6 break-inside-avoid">
-                            <div class="text-sm text-accent-400 font-semibold uppercase tracking-wide mb-1">{section.area}</div>
+                            <div class="text-sm text-accent-400 font-semibold uppercase tracking-wide mb-1">{areaName(section.area)}</div>
                             <For each={section.entries}>
                                 {(entry) => (
                                     <div class="flex flex-col gap-0.5 p-2 rounded-md hover:bg-hover transition-colors">

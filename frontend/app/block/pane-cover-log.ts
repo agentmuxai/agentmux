@@ -23,7 +23,7 @@ import { takeDrawnAhead } from "@/app/store/agent-prewarm";
 import { isParkedMeta } from "@/app/store/agent-parked";
 import type { PaneReadiness, PaneReadinessPhase } from "@/app/store/pane-readiness";
 
-export type CoverSource = "controller" | "re-cover";
+type CoverSource = "controller" | "re-cover";
 
 /** A cover up this long gets a `settled` line when it lifts. */
 export const SLOW_COVER_MS = 3000;
@@ -33,7 +33,7 @@ export const SETTLED_AFTER_MS = 2000;
 const STILL_COVERED_MAX = 60;
 
 /** What the log reads from the block, each when the line is written (the agent's name arrives with the block's meta). */
-export interface CoverLogContext {
+interface CoverLogContext {
     agent?: () => string | undefined;
     /** The gates the readiness controller is still waiting on. */
     pending?: () => string[];
@@ -50,7 +50,7 @@ export function agentNameOf(block: { meta?: Record<string, unknown> } | undefine
 }
 
 /** What the log reads from a block: its agent's name, why its view went away, and where to look at it, each when a line is written. */
-export function blockCoverContext(
+function blockCoverContext(
     blockId: string,
     block: () => { meta?: Record<string, unknown> } | undefined,
     tabDisplayed: () => boolean,
@@ -189,7 +189,7 @@ export function logCoverPhases(
 }
 
 /** The line for a show that needed no cover because an intent draw had the pane current (`tab-intent` in agent-prewarm.ts). */
-export function skippedLine(blockId: string, agent?: string): string {
+function skippedLine(blockId: string, agent?: string): string {
     return `${head(blockId, agent)} show-cover skipped (drawn ahead)`;
 }
 

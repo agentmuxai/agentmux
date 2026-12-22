@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use serde_json::{json, Value};
 
-use super::query::{apply, status, Params};
+use super::query::{apply, degraded_list, degraded_status, status, Params};
 use super::*;
 use crate::backend::agent_runtime::agent_runtime_event;
 use crate::server::tests::test_state;
@@ -190,4 +190,19 @@ async fn a_model_switch_asked_for_during_a_turn_is_pending_on_the_agents_model_u
     assert_eq!(applied.label.as_deref(), Some("Opus 5.5"));
     assert!(!applied.pending_switch && applied.pending_label.is_none());
     crate::backend::agent_runtime_latest::forget(&block_id);
+}
+
+#[test]
+fn without_their_facts_the_agents_are_still_listed_by_name_and_state() {
+    let rows = vec![row("u1", "Alpha", "b1", "working", "native"), row("u2", "Beta", "b2", "idle", "container"), row("u3", "Gamma", "b3", "idle", "native")];
+    let p = params(&[("limit", "2")]);
+    let out = degraded_status("charlie", &rows, &p);
+    assert_eq!(out["host"], "charlie");
+    assert_eq!(out["total"], 3);
+    assert_eq!(out["lines"], json!(["Alpha | working | facts unavailable", "Beta | idle | facts unavailable"]));
+    assert_eq!(out["counts"]["by_state"], json!({ "idle": 1, "working": 1 }));
+    let (agents, page) = degraded_list(rows, &params(&[("offset", "1")]));
+    assert_eq!(agents.len(), 2, "the page starts at the offset");
+    assert_eq!(page["total"], 3);
+    assert_eq!(page["partial"], true);
 }

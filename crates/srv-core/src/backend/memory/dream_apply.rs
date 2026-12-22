@@ -150,6 +150,39 @@ pub fn plan_revert(ops: &[DreamOp], heads: Heads) -> Plan {
     settle(steps, heads)
 }
 
+/// The steps that put every file an applied operation changed back as the pass read it, whatever the files are now: a
+/// revert that does not stop at a file edited since (a person has seen the difference and chose it). Each step expects the
+/// file as it is now; a file already as the pass read it is left out. Only an applied operation is restored.
+pub fn plan_restore(ops: &[DreamOp], heads: Heads) -> Plan {
+    let mut changes: Vec<(&DreamOp, String, Change)> = Vec::new();
+    for o in ops.iter().filter(|o| !o.applied_version_id.is_empty()) {
+        match o.op.as_str() {
+            op::ADD => changes.push((o, o.filename.clone(), Change::Delete)),
+            op::REWRITE | op::REMOVE => changes.push((o, o.filename.clone(), Change::Write(o.base_text.clone()))),
+            op::MERGE => {
+                let back = if o.base_hash.is_empty() { Change::Delete } else { Change::Write(o.base_text.clone()) };
+                changes.push((o, o.filename.clone(), back));
+                match merged_bases(o) {
+                    Ok(bases) => changes.extend(bases.into_iter().map(|b| (o, b.file, Change::Write(b.text)))),
+                    Err(e) => return Plan::Malformed(e),
+                }
+            }
+            other => return Plan::Malformed(format!("{}: unknown operation {other:?}", o.id)),
+        }
+    }
+    let steps = changes
+        .into_iter()
+        .map(|(o, file, change)| {
+            let expect = match heads(&file) {
+                Some(h) => Expect::Hash(h),
+                None => Expect::Absent,
+            };
+            step(o, &file, expect, change)
+        })
+        .collect();
+    settle(steps, heads)
+}
+
 /// Check the steps against the heads: a file named twice is malformed, a step already done is left out, a file that is
 /// neither as the step expects nor as it leaves it is stale.
 fn settle(steps: Vec<Step>, heads: Heads) -> Plan {

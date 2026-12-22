@@ -26,12 +26,21 @@
 //! kept the watching thread's sleep honest. The `cpu_` and `io_` figures (Windows, `stall_load`) say which: the share of
 //! all cores the machine used and srv used over the last two seconds, srv's reads and writes in MB, and how full memory
 //! was. A machine at 95% and srv at 2% is a machine with no CPU for srv; both low is a blocked worker.
+//!
+//! When both are low, `stall_probe` says on what: a stall's start also starts three probes (a file written and flushed in the
+//! data folder, a line written to stderr, a closure run on the blocking pool), and the end writes
+//!
+//! ```text
+//! runtime-stall: probes probe_file_ms=2 probe_fsync_ms=14800 probe_stderr_ms=0 probe_blocking_ms=0
+//! ```
+//!
+//! A probe that took about as long as the stall (or says `pending`) is the resource that was frozen.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::backend::stall_load;
+use crate::backend::{stall_load, stall_probe};
 
 /// Every line this watch writes starts with it, so a log search finds them all.
 pub const PREFIX: &str = "runtime-stall:";
@@ -245,11 +254,21 @@ pub fn record_fields(lasted_ms: u64, worst_late_ms: u64, stalls: u32, machine: b
 /// (`agentmux_common::record_events`: a stall of a month ago is as findable as one of a minute ago).
 pub fn start() {
     let machine = AtomicBool::new(false);
-    watch(tokio::runtime::Handle::current(), Config::default(), move |ev| {
+    let runtime = tokio::runtime::Handle::current();
+    let probes: std::sync::Mutex<Option<Arc<stall_probe::Probes>>> = std::sync::Mutex::new(None);
+    watch(runtime.clone(), Config::default(), move |ev| {
+        // The probes start before the line is written: a write to stderr may be the very thing that is stuck.
+        if let Event::Start { .. } = ev {
+            let dir = agentmux_common::DataPaths::from_env().map(|p| p.instance_dir);
+            *probes.lock().unwrap_or_else(|e| e.into_inner()) = Some(stall_probe::Probes::start(dir, &runtime));
+        }
         tracing::warn!("{}", ev.line());
         match ev {
             Event::Start { machine: m, .. } => machine.store(m, Ordering::Relaxed),
             Event::End { lasted_ms, worst_late_ms, stalls } => {
+                if let Some(p) = probes.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    tracing::warn!("{PREFIX} probes{}", p.reading().fields());
+                }
                 let Some(dir) = agentmux_common::record_events::record_dir() else { return };
                 let fields = record_fields(lasted_ms, worst_late_ms, stalls, machine.load(Ordering::Relaxed));
                 if let Err(e) = agentmux_common::record_events::append_event(&dir, agentmux_common::time::now_ms_u64(), "srv_stall", fields) {

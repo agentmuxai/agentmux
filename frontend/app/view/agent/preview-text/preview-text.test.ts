@@ -23,7 +23,7 @@ import {
     splitGutter,
 } from "./docs";
 import { CODE_TAB_WIDTH, expandTabs, OUTPUT_TAB_WIDTH } from "./tabs";
-import { decodeTerminal } from "./terminal";
+import { decodeTerminal, MAX_TERMINAL_COLUMNS } from "./terminal";
 
 const texts = (lines: { text: string }[]) => lines.map((l) => l.text);
 const ESC = "\x1b";
@@ -84,6 +84,35 @@ describe("decodeTerminal", () => {
     it("expands tabs against the terminal column", () => {
         expect(texts(decodeTerminal("a\tb\nab\tc", OUTPUT_TAB_WIDTH))).toEqual(["a       b", "ab      c"]);
         expect(texts(decodeTerminal(`${ESC}[1mab${ESC}[0m\tc`, OUTPUT_TAB_WIDTH))).toEqual(["ab      c"]);
+    });
+
+    it("clamps an absolute-column escape to the column cap and the cell budget", () => {
+        const [defaultLine] = decodeTerminal(`${ESC}[1000000Gx`, OUTPUT_TAB_WIDTH);
+        expect(defaultLine.text.length).toBe(MAX_TERMINAL_COLUMNS);
+        expect(defaultLine.text.endsWith("x")).toBe(true);
+        const [budgeted] = decodeTerminal(`${ESC}[1000000Gx`, OUTPUT_TAB_WIDTH, 50);
+        expect(budgeted.text).toBe(`${" ".repeat(49)}x`);
+        // Across lines, the budget is shared: four cells on the first line leaves one on the second.
+        expect(texts(decodeTerminal(`${ESC}[31mabcd\n${ESC}[32mefgh`, OUTPUT_TAB_WIDTH, 5))).toEqual(["abcd", "e"]);
+    });
+
+    it("returns erased cells to the budget, so spinner redraws do not exhaust it", () => {
+        const spinner = "\r\x1b[Kabc".repeat(20) + "end";
+        expect(texts(decodeTerminal(spinner, OUTPUT_TAB_WIDTH, 10))).toEqual(["abcend"]);
+        const cleared = "\r\x1b[2Kabc".repeat(20) + "end";
+        expect(texts(decodeTerminal(cleared, OUTPUT_TAB_WIDTH, 10))).toEqual(["abcend"]);
+    });
+
+    it("advances the logical cursor for characters dropped over the cell budget", () => {
+        // Decoding in full and retaining the first five cells: "abcdef\bX" is "abcdeX", retained "abcde" —
+        // the dropped "f" still counts, so the backspace lands after the retained prefix, not inside it.
+        expect(texts(decodeTerminal("abcdef\bX", 8, 5))).toEqual(["abcde"]);
+        expect(texts(decodeTerminal("abcdef\b\x1b[K", 8, 5))).toEqual(["abcde"]);
+        // Several dropped characters, then enough backspaces to overwrite inside the retained prefix.
+        expect(texts(decodeTerminal("abcdefg\b\b\b\bX", 8, 5))).toEqual(["abcXe"]);
+        // Erasing the line refunds the budget, but the cursor stays where the full decode left it: the
+        // write is past the retained cells, which are the padding the retained prefix is made of.
+        expect(texts(decodeTerminal("abcdef\x1b[2KZ", 8, 5))).toEqual(["     "]);
     });
 });
 

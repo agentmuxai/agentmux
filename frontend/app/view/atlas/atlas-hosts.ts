@@ -17,9 +17,9 @@
 import { machineHost, type AtlasMachine } from "./atlas-graph";
 
 /** The ring colours (atlas.scss `--atlas-host-1` to `-3`): hues no state, line or selection uses. */
-export const HOST_COLOURS = 3;
+const HOST_COLOURS = 3;
 /** How the ring is drawn, in the order slots run out of colours. */
-export const HOST_LINES = ["solid", "dashed", "dotted"] as const;
+const HOST_LINES = ["solid", "dashed", "dotted"] as const;
 export type HostLine = (typeof HOST_LINES)[number];
 /** How many hosts can have a ring of their own. */
 export const HOST_SLOTS = HOST_COLOURS * HOST_LINES.length;

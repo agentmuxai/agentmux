@@ -9,7 +9,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 const PAGE = 1000;
 
 /** Which connection and block a listing is for (the model's own). */
-export type ListScope = { connection?: string; block_id?: string };
+type ListScope = { connection?: string; block_id?: string };
 
 /** The lower-case names in `dir`, or null when it can't be listed or is too big to be sure of. */
 export async function namesIn(dir: string, scope: ListScope): Promise<Set<string> | null> {

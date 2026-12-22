@@ -16,6 +16,9 @@ const PROOF_WAIT_MS = 10_000;
 /** A host that vouches for a lease (an external host: five minutes, six at most) is asked again this often, well
  *  before the lease lapses, so the window's keystrokes are never refused for it. */
 const PROOF_RENEW_MS = 3 * 60_000;
+/** A proof that failed (the host or srv did not answer yet, as on a start with everything restoring at once) is tried
+ *  again after each of these waits, then given up on: the connection stays unproven until the next reconnect. */
+const PROOF_RETRY_DELAYS_MS = [5_000, 15_000, 45_000, 120_000];
 
 type OperatorProofDeps = {
     /** `operator.challenge` on the connection that just opened. */
@@ -28,6 +31,8 @@ type OperatorProofDeps = {
 
 let generation = 0;
 let current: Promise<boolean> = Promise.resolve(false);
+/** How the proof ends once its retries are counted: true when it is given on any try, false when none is left. */
+let eventual: Promise<boolean> = Promise.resolve(false);
 /** The current connection's proof has settled (given or refused); false while it is awaited. */
 let proofSettled = true;
 let settleExpected: ((proven: boolean) => void) | null = null;
@@ -38,7 +43,7 @@ let renewTimer: ReturnType<typeof setTimeout> | null = null;
 let refusalHandler: ((refusal: OperatorRefusal) => void) | null = null;
 
 /** An operator-only action srv refused that the app could not put right: the person must be told. */
-export type OperatorRefusal = {
+type OperatorRefusal = {
     /** srv's words, "FORBIDDEN: ..." */
     message: string;
     /** The connection's proof is missing or lapsed and proving it again did not help. */
@@ -61,11 +66,12 @@ export function expectOperatorProof(): void {
     generation++;
     proofSettled = false;
     current = new Promise<boolean>((resolve) => (settleExpected = resolve));
+    eventual = current;
 }
 
 /** Prove the connection that just opened. Call it on every (re)connect: a new
  *  connection starts unproven. Without a host it does nothing. */
-export function proveOperatorConnection(deps: OperatorProofDeps): Promise<boolean> {
+export function proveOperatorConnection(deps: OperatorProofDeps, isRetry = false): Promise<boolean> {
     generation++;
     lastDeps = deps;
     const attest = deps.attest;
@@ -92,7 +98,36 @@ export function proveOperatorConnection(deps: OperatorProofDeps): Promise<boolea
     if (renewTimer) clearTimeout(renewTimer);
     renewTimer = null;
     if (attest) void attempt.then((proven) => proven && current === attempt && scheduleRenewal(deps));
+    if (!isRetry) eventual = proveUntilGiven(deps, attempt, generation);
     return attempt;
+}
+
+const lateProofListeners = new Set<() => void>();
+
+/** Called when a proof is given on a retry, after the first try failed: whatever was sent while the connection was
+ *  unproven was refused and nothing asked for it again. Returns how to stop listening. */
+export function onOperatorProofAfterFailure(listener: () => void): () => void {
+    lateProofListeners.add(listener);
+    return () => lateProofListeners.delete(listener);
+}
+
+/** Wait for a first proof and, if it failed, try again after growing waits while this connection is still the
+ *  current one and no newer proof has taken over (that one has retries of its own). `startedAt` is the generation
+ *  of the first try, read when it began: a takeover during an attempt must not be taken for this loop's own. */
+async function proveUntilGiven(deps: OperatorProofDeps, first: Promise<boolean>, startedAt: number): Promise<boolean> {
+    if (await first) return true;
+    if (!deps.attest) return false;
+    for (const delay of PROOF_RETRY_DELAYS_MS) {
+        await new Promise<void>((resolve) => setTimeout(resolve, delay));
+        if (generation !== startedAt || lastDeps !== deps || deps.connected?.() === false) return false;
+        const attempt = proveOperatorConnection(deps, true);
+        startedAt = generation;
+        if (await attempt) {
+            lateProofListeners.forEach((listener) => listener());
+            return true;
+        }
+    }
+    return false;
 }
 
 /** Prove the connection again before its lease lapses. Stops when the connection has closed or a proof fails. */
@@ -145,8 +180,16 @@ export function waitsForProof(command: string, data: unknown): boolean {
 /** srv refused one of the window's own keystrokes or resizes (a `bus:error` frame, not an RPC answer) because this
  *  connection's proof had lapsed: prove it again, so the input that follows is held until it has. The refused input
  *  itself is not repeated. Anything else in the frame is not this module's. */
-export function reproveAfterRefusedInput(error: unknown): void {
-    if (isUnproven(error)) void reprove();
+export function reproveAfterRefusedInput(error: unknown): Promise<boolean> | null {
+    if (!isUnproven(error) || !lastDeps?.attest || settleExpected) return null;
+    void reprove();
+    return eventual;
+}
+
+/** How the current connection's proof ends (true if it was given on any try), however long it takes: unlike
+ *  `operatorProofReady` it does not stop waiting after `PROOF_WAIT_MS`, and it outlasts a failed first try. */
+export function operatorProofOutcome(): Promise<boolean> {
+    return eventual;
 }
 
 function isUnproven(e: unknown): boolean {
@@ -205,10 +248,12 @@ export function resetOperatorProofForTests(): void {
     generation = 0;
     proofSettled = true;
     current = Promise.resolve(false);
+    eventual = Promise.resolve(false);
     settleExpected = null;
     lastDeps = null;
     reproving = null;
     if (renewTimer) clearTimeout(renewTimer);
     renewTimer = null;
     refusalHandler = null;
+    lateProofListeners.clear();
 }

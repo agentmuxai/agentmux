@@ -34,9 +34,20 @@ function membersMatch(manifest: PaneTabManifest, real: PaneTabInstance, ctx: Pan
 describe("dronePaneTab", () => {
     it("is native, full-bleed, and keeps the workflows alias", () => {
         expect(dronePaneTab.view).toBe("drone");
-        expect(dronePaneTab.aliases).toEqual(["workflows"]);
+        expect(dronePaneTab.aliases).toEqual(["workflows", "warden"]);
         expect(dronePaneTab.create).toBeTypeOf("function");
         expect(dronePaneTab.capabilities).toEqual({ noPadding: true, paneZoom: { baseFontSize: 13 } });
+    });
+
+    it("declares its two sections, Drones (default) and Runs, and titles itself from the selected one", () => {
+        expect(dronePaneTab.sections?.default).toBe("drones");
+        expect(dronePaneTab.sections?.items.map((s) => [s.id, s.label])).toEqual([
+            ["drones", "Drones"],
+            ["runs", "Runs"],
+        ]);
+        expect(dronePaneTab.title!({})).toBe("Drones");
+        expect(dronePaneTab.title!({ "drone:section": "runs" })).toBe("Runs");
+        expect(dronePaneTab.title!({ "drone:section": "jobs" } as never)).toBe("Drones");
     });
 
     it("titles the pane from its model and disposes the model with the instance", () => {

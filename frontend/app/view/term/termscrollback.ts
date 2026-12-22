@@ -35,10 +35,10 @@ export const DEFAULT_TERM_SCROLLBACK = 2000;
 export const MAX_TERM_SCROLLBACK = 50000;
 
 /** A bag of `term:*` settings, as returned by `getSettingsPrefixAtom("term")`. */
-export type TermSettingsLike = Record<string, unknown> | null | undefined;
+type TermSettingsLike = Record<string, unknown> | null | undefined;
 
 /** A block's `meta`, which may carry a per-block `term:scrollback` override. */
-export type BlockMetaLike = Record<string, unknown> | null | undefined;
+type BlockMetaLike = Record<string, unknown> | null | undefined;
 
 function readPositiveInt(source: TermSettingsLike | BlockMetaLike): number | null {
     const raw = source?.["term:scrollback"];

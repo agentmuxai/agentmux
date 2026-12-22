@@ -20,7 +20,7 @@ import { getApi } from "@/util/app-api";
 
 export type HiddenFillPressure = "normal" | "warn" | "critical";
 
-export interface HiddenFillDeps {
+interface HiddenFillDeps {
     pressure: () => Promise<HiddenFillPressure>;
     now: () => number;
 }

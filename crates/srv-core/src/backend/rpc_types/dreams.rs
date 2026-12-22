@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::backend::storage::dreams::{Dream, DreamOp};
+use crate::backend::storage::dreams::{Dream, DreamOp, OpCheck};
 
 /// `agent:memory:dreams_list`: newest first. `memory_kind` (`personal` or `global`) and `agent_id` narrow the list;
 /// `before_ms` and `before_id` are the last dream of the previous page (its `created_at_ms` and `id`), to continue it.
@@ -94,10 +94,79 @@ impl From<Dream> for DreamView {
     }
 }
 
+/// `agent:memory:history_layer`: an agent's history layer, read only. `topic` limits the entries to one topic's. The answer is
+/// `AgentMoveAnswer`'s object: `{ agent: { id, name }, history_on, lessons_on, dreams_on, route_ready, topics: [...], entries: [...],
+/// entries_total, passes: [...] }`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandHistoryLayerData {
+    pub agent_id: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub topic: Option<String>,
+}
+
+/// `agent:memory:history_undo_pass`: undo one pass of an agent's history as a whole (SPEC_DREAMS_V2 §5.7). Window only.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandHistoryUndoPassData {
+    pub agent_id: String,
+    pub pass_id: String,
+}
+
+/// What `agent:memory:history_undo_pass` changed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct HistoryUndoPassResult {
+    /// How many entry versions this pass wrote were marked undone.
+    pub undone: usize,
+}
+
+/// `agent:memory:dreams_metrics`: the snapshots of the last `days` days (7, 30 or 90; anything else is 30). `refresh` takes them
+/// again first. The answer is `AgentMoveAnswer`'s object: `{ today, days, taken_at_ms, agents: [{ id, name }], snapshots: [...] }`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandDreamsMetricsData {
+    #[serde(default)]
+    #[ts(optional, type = "number")]
+    pub days: Option<u32>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub refresh: Option<bool>,
+}
+
+/// `agent:memory:pollination`: the offers between agents, newest first, at most `limit` (50 at most). The answer is
+/// `AgentMoveAnswer`'s object: `{ offers: [{ id, source_agent, source_name, receiver_agent, receiver_name, source_note, kind,
+/// intent, reason, text, state, outcome_reason, receipt, receiver_dream_id, receiver_op_id, pointer_dream_id, pointer_op_id,
+/// created_at_ms, decided_at_ms, expires_at_ms }] }`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandPollinationData {
+    #[serde(default)]
+    #[ts(optional, type = "number")]
+    pub limit: Option<u32>,
+}
+
+/// `agent:memory:dream_groups`: the dream groups, in the order that ranks them. The answer is `AgentMoveAnswer`'s object:
+/// `{ groups: [{ id, name, selector, mode, order, proposers, checkers, preview }], never, error, draft }`; `preview` is the
+/// selector's answer (`count`, `agents`, `excluded`) plus `dreams_here`, the agents that dream under the group. With `draft`
+/// (a `dreams:groups` value not yet saved) it answers for that, so a panel previews an edit; a draft that cannot be read gives
+/// `error` and no groups.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandDreamGroupsData {
+    #[serde(default)]
+    #[ts(optional, type = "any")]
+    pub draft: Option<serde_json::Value>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct DreamsListResult {
     pub dreams: Vec<DreamView>,
+    /// A second model can check a pass: the mode a person has not chosen means "apply on their own" when this is true, and
+    /// "wait for me" when it is false.
+    pub second_model: bool,
 }
 
 /// `agent:memory:dream_get`: one dream with its proposed operations.
@@ -125,6 +194,32 @@ pub struct DreamOpView {
     pub evidence: String,
     pub flags: String,
     pub applied_version_id: String,
+    /// What the checks decided: `approved`, `refused`, `unchecked`, or empty for a dream no check read (v1's).
+    pub check: String,
+    /// What refused it, when refused: `flag`, `checker` or `rule`.
+    pub check_by: String,
+    pub check_why: String,
+    /// The checker's own list of problems with this operation, JSON `[{"kind","quote","checked","note"}]`.
+    pub check_problems: String,
+    /// The model that read the operation, empty when none did.
+    pub checker_model: String,
+    /// The operation was applied and has been undone since.
+    pub undone: bool,
+}
+
+impl DreamOpView {
+    /// The operation with what the checks decided about it and whether it was undone since.
+    pub fn with_decision(mut self, check: Option<&OpCheck>, undone: bool) -> Self {
+        if let Some(c) = check {
+            self.check = c.outcome.clone();
+            self.check_by = c.by.clone();
+            self.check_why = c.why.clone();
+            self.check_problems = c.problems.clone();
+            self.checker_model = c.checker_model.clone();
+        }
+        self.undone = undone;
+        self
+    }
 }
 
 impl From<DreamOp> for DreamOpView {
@@ -142,6 +237,12 @@ impl From<DreamOp> for DreamOpView {
             evidence: o.evidence,
             flags: o.flags,
             applied_version_id: o.applied_version_id,
+            check: String::new(),
+            check_by: String::new(),
+            check_why: String::new(),
+            check_problems: "[]".to_string(),
+            checker_model: String::new(),
+            undone: false,
         }
     }
 }
@@ -159,6 +260,10 @@ pub struct DreamGetResult {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct CommandDreamApplyData {
     pub id: String,
+    /// With an operation's id: apply that one operation although a check refused it (recorded as the person).
+    #[serde(default)]
+    #[ts(optional)]
+    pub op_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
@@ -171,6 +276,14 @@ pub struct CommandDreamRejectData {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct CommandDreamRevertData {
     pub id: String,
+    /// With an operation's id: undo only that operation.
+    #[serde(default)]
+    #[ts(optional)]
+    pub op_id: Option<String>,
+    /// With `op_id`: write the operation's earlier text as the newest version although the file was edited since.
+    #[serde(default)]
+    #[ts(optional)]
+    pub restore: Option<bool>,
 }
 
 /// How a decision ended. `stale` names the files that are not as the plan needs them (changed since the pass read

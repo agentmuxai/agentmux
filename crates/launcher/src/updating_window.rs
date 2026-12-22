@@ -17,14 +17,16 @@
 //! (its signature covers the bundle's `Info.plist`, and `AppleSystemPolicy` refuses it); a clone of the bundle keeps
 //! the signature valid and notarized, so Gatekeeper accepts it, and it never carries the quarantine flag. Where the
 //! bundle can't be cloned (a volume without `clonefile`), there is no window and the upgrade goes on without one.
-//! The new launcher's splash tells the window it is up by creating [`new_splash_marker`] in the window's folder, and
-//! the hand-off script (the macOS one) leaves [`failed_marker`] when the swap failed.
+//! The new launcher's splash tells the window it is up by creating [`new_splash_marker`] for its version in the
+//! window's folder, and the hand-off script (the macOS one) leaves [`failed_marker`] when the swap failed.
 //! It shows nothing but that text and ends by itself, never by waiting on anything that may not come:
 //!
-//! - the new launcher's splash is on screen (it sets the event [`event_name`]): the normal end;
+//! - the new launcher's splash is on screen (it sets the versioned event [`event_name`]): the normal end;
 //! - the hand-off script has ended and the new splash has not come within [`QUIET_END`]: gone quietly;
-//! - the script ended after an install that did not succeed (it leaves [`failed_marker`]): it says so for
-//!   [`FAILED_HOLD`], while the script starts the version the person had, then ends;
+//! - the script ended after an install that did not succeed or a post-install check failed (it leaves
+//!   [`failed_marker`]): it says so for [`FAILED_HOLD`], while the script starts the version the person had
+//!   only if its own frontend (`runtime/<its version>/frontend/index.html`, or the flat `runtime/frontend/index.html` of an
+//!   install from before the per-version layout) is still in place, then ends;
 //! - [`SLOW_AFTER`]: the text says it is taking longer; [`HARD_CAP`]: it ends whatever happens.
 //!
 //! The upgrade does not depend on it: if the copy cannot be made or started, the upgrade goes on without it.
@@ -56,17 +58,18 @@ pub fn dir() -> PathBuf {
     std::env::temp_dir().join(format!("{DIR_PREFIX}{}", std::process::id()))
 }
 
-/// The file the hand-off script leaves when the install did not succeed (the installer's exit code was not 0, or the
-/// installer was not the one checked): the window then says so.
+/// The file the hand-off script leaves when the install did not succeed (non-zero exit, unchecked installer, or a
+/// missing/incorrect new host, frontend or root launcher version): the window then says so.
 pub fn failed_marker(dir: &Path) -> PathBuf {
     dir.join("failed")
 }
 
 /// The file the new launcher's splash leaves in the window's folder when it is on screen (macOS: the Windows window
-/// uses [`event_name`] instead).
+/// uses [`event_name`] instead). Only the splash of that version leaves it, so the old version's splash cannot end the
+/// window for a failed hand-off.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn new_splash_marker(dir: &Path) -> PathBuf {
-    dir.join("new-splash")
+pub fn new_splash_marker(dir: &Path, version: &str) -> PathBuf {
+    dir.join(format!("new-splash-{version}"))
 }
 
 /// Whether `name` is the folder name of a hand-off's window ([`dir`]).
@@ -74,15 +77,17 @@ fn is_hand_off_dir_name(name: &str) -> bool {
     name.strip_prefix(DIR_PREFIX).is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Tell every hand-off window with a folder in `root` that the new launcher's splash is on screen. Nothing happens
-/// when none is up (the usual case: it is one directory listing). A marker is created new, never over a link.
+/// Tell every hand-off window with a folder in `root` that the launcher of `version` has its splash on screen.
+/// Only a launcher of the window's target version matches the versioned marker; the old version's splash leaves
+/// one for its own version and cannot dismiss a failed hand-off's card. Nothing happens when none is up (the usual
+/// case: it is one directory listing). A marker is created new, never over a link.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn signal_new_splash_in(root: &Path) {
+pub fn signal_new_splash_in(root: &Path, version: &str) {
     let Ok(entries) = std::fs::read_dir(root) else { return };
     for e in entries.flatten() {
         let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
         if is_dir && is_hand_off_dir_name(&e.file_name().to_string_lossy()) {
-            let _ = std::fs::OpenOptions::new().write(true).create_new(true).open(new_splash_marker(&e.path()));
+            let _ = std::fs::OpenOptions::new().write(true).create_new(true).open(new_splash_marker(&e.path(), version));
         }
     }
 }
@@ -115,10 +120,11 @@ fn parse_request(args: &[String]) -> Option<Result<(String, u32, PathBuf), ()>> 
     Some(if valid_version(version) { Ok((version.clone(), pid, PathBuf::from(dir))) } else { Err(()) })
 }
 
-/// The name of the event the new launcher's splash sets when it is on screen (the session's own namespace).
+/// The name of the event the launcher of `version` sets when its splash is on screen (the session's own namespace).
+/// Versioned so the old launcher's splash cannot dismiss the window for a failed hand-off.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn event_name() -> &'static str {
-    "Local\\AgentMuxUpdatingWindow"
+pub fn event_name(version: &str) -> String {
+    format!("Local\\AgentMuxUpdatingWindow-{version}")
 }
 
 /// A version the window will show: what a release is called (digits, dots, and a `-`/`+` suffix), and no longer than
@@ -184,7 +190,7 @@ pub fn headline(p: Phase) -> &'static str {
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn footer(version: &str, p: Phase) -> Vec<String> {
     match p {
-        Phase::Failed => vec![format!("Could not update to v{version}"), "Opening the version you had".into()],
+        Phase::Failed => vec![format!("Could not update to v{version}"), "The update did not complete".into()],
         Phase::Slow => vec![format!("Updating to v{version}"), "Taking longer than usual".into()],
         _ => vec![format!("Updating to v{version}"), "AgentMux opens again by itself".into()],
     }
@@ -195,7 +201,7 @@ pub fn footer(version: &str, p: Phase) -> Vec<String> {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn footer_mac(version: &str, p: Phase) -> Vec<String> {
     match p {
-        Phase::Failed => vec![format!("Update to v{version} failed"), "Opening your old version".into()],
+        Phase::Failed => vec![format!("Update to v{version} failed"), "The update did not finish".into()],
         Phase::Slow => vec![format!("Updating to v{version}"), "Taking longer than usual".into()],
         _ => vec![format!("Updating to v{version}"), "Opens again by itself".into()],
     }
@@ -206,11 +212,12 @@ mod win {
     use super::*;
     use agentmux_common::win32::NoWindow;
 
-    /// Called by the new launcher once its splash is on screen: ends the window, if one is up.
+    /// Called by this launcher once its splash is on screen: ends the window only if this launcher is the version
+    /// the update was for (an older launcher's splash does not dismiss a failed hand-off's card).
     pub fn signal_new_splash() {
         use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
-        let name: Vec<u16> = format!("{}\0", event_name()).encode_utf16().collect();
+        let name: Vec<u16> = format!("{}\0", event_name(env!("CARGO_PKG_VERSION"))).encode_utf16().collect();
         unsafe {
             let ev = OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr());
             if !ev.is_null() {
@@ -270,10 +277,10 @@ mod mac {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::process::CommandExt;
 
-    /// Called by the new launcher once its splash (or, with the splash off, its menu-bar item) is up: ends the
-    /// window, if one is up.
+    /// Called by this launcher once its splash (or, with the splash off, its menu-bar item) is up: ends the window
+    /// only if this launcher is the version the update was for.
     pub fn signal_new_splash() {
-        signal_new_splash_in(&std::env::temp_dir());
+        signal_new_splash_in(&std::env::temp_dir(), env!("CARGO_PKG_VERSION"));
     }
 
     /// `to` as a clone of the directory tree `from`: `clonefile(2)`, which shares the blocks (nothing is read or
@@ -417,7 +424,8 @@ mod tests {
     fn the_footer_names_the_version_coming_and_never_the_one_leaving() {
         assert_eq!(footer("0.60.35", Phase::Updating), vec!["Updating to v0.60.35", "AgentMux opens again by itself"]);
         assert_eq!(footer("0.60.35", Phase::Slow)[0], "Updating to v0.60.35");
-        assert_eq!(footer("0.60.35", Phase::Failed), vec!["Could not update to v0.60.35", "Opening the version you had"]);
+        assert_eq!(footer("0.60.35", Phase::Failed), vec!["Could not update to v0.60.35", "The update did not complete"]);
+        assert!(!footer("0.60.35", Phase::Failed).join(" ").contains("Opening"), "the old version may not have started");
         for p in [Phase::Updating, Phase::Slow, Phase::Failed] {
             assert!(headline(p).is_ascii() && footer("0.60.35", p).iter().all(|l| l.is_ascii()), "{p:?}");
         }
@@ -454,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn the_new_splash_tells_every_window_folder_and_nothing_else() {
+    fn the_new_splash_tells_every_window_folder_for_its_version_and_nothing_else() {
         let root = tempfile::tempdir().unwrap();
         let a = root.path().join("agentmux-updating-4242");
         let b = root.path().join("agentmux-updating-77");
@@ -464,13 +472,20 @@ mod tests {
             std::fs::create_dir(d).unwrap();
         }
         std::fs::write(&file, b"").unwrap();
-        signal_new_splash_in(root.path());
-        assert!(new_splash_marker(&a).exists() && new_splash_marker(&b).exists());
-        assert!(!new_splash_marker(&not_ours).exists(), "only <prefix><pid> folders");
+        signal_new_splash_in(root.path(), "0.60.36");
+        assert!(new_splash_marker(&a, "0.60.36").exists() && new_splash_marker(&b, "0.60.36").exists());
+        assert!(!new_splash_marker(&a, "0.60.35").exists(), "an older version's splash must not match");
+        assert!(!new_splash_marker(&not_ours, "0.60.36").exists(), "only <prefix><pid> folders");
         assert!(file.is_file(), "a file of that name is left alone");
         // Again, and with no window up: nothing breaks.
-        signal_new_splash_in(root.path());
-        signal_new_splash_in(&root.path().join("missing"));
+        signal_new_splash_in(root.path(), "0.60.36");
+        signal_new_splash_in(&root.path().join("missing"), "0.60.36");
+    }
+
+    #[test]
+    fn the_new_splash_event_names_are_per_version() {
+        assert_ne!(event_name("0.60.35"), event_name("0.60.36"));
+        assert!(event_name("0.60.35").ends_with("0.60.35"));
     }
 
     #[cfg(unix)]
@@ -481,8 +496,8 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         let target = root.path().join("precious");
         std::fs::write(&target, b"keep").unwrap();
-        std::os::unix::fs::symlink(&target, new_splash_marker(&dir)).unwrap();
-        signal_new_splash_in(root.path());
+        std::os::unix::fs::symlink(&target, new_splash_marker(&dir, "0.60.36")).unwrap();
+        signal_new_splash_in(root.path(), "0.60.36");
         assert_eq!(std::fs::read(&target).unwrap(), b"keep");
     }
 

@@ -14,7 +14,9 @@ import type { AgentDefinition } from "@/app/store/rpc-api";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import { MENU_ICON } from "@/app/util/menu-icons";
-import { Show, type JSX } from "solid-js";
+import { onMount, Show, type JSX } from "solid-js";
+import { isWindows } from "@/util/platformutil";
+import { museSandboxSetupNeeded, refreshMuseSandbox } from "../defaults/muse-sandbox-store";
 import { isAgentInstalling } from "../install-sessions";
 import { AgentCard } from "./AgentCard";
 import { AgentCardFilters } from "./AgentCardFilters";
@@ -22,23 +24,72 @@ import { AgentCreatePanel } from "./AgentCreatePanel";
 import { AgentPickerFilterBar } from "./AgentPickerFilterBar";
 import { SharedFolderPanel } from "./SharedFolderPanel";
 import { HiddenTemplatesSection } from "./HiddenTemplatesSection";
+import { RetiredAgentsSection } from "./RetiredAgentsSection";
 import { MyAgentsList } from "./MyAgentsList";
-import { omarchyTags, type OmarchyEntry } from "./agent-picker-omarchy";
+import { omarchyTags, type OmarchyDefaultNote, type OmarchyEntry } from "./agent-picker-omarchy";
 import { createComputerChipName } from "./my-agents-computer-live";
 import type { AgentPickerProps, AgentPickerState } from "./agent-picker-state";
 
-/** The note under the harness list (SPEC_AGENT_CLI_ISOLATION_NOTE_2026_10_18.md §4.1): AgentMux
- * installs every agent CLI itself, so it has no exceptions to list
- * (SPEC_ISOLATED_INSTALL_FOR_NON_NPM_CLIS_2026_11_05.md §4). */
-const ManagedCliNote = (): JSX.Element => (
-    <p class="agent-picker-templates-hint" data-testid="agent-templates-managed-note">
-        {t("agentPicker.templates.managedNote")}
-    </p>
+/** The intro above the harness cards. The words are the operator-approved draft: short
+ * paragraphs and lists, with the important words in bold. The Windows item stays in the
+ * list on every platform, as the previous sentence did. */
+const TemplatesIntro = (): JSX.Element => (
+    <div class="agent-picker-templates-intro">
+        <div data-testid="agent-templates-hint">
+            <p>
+                <Rich k="agentPicker.templates.intro.factory" />
+            </p>
+            <ul>
+                <li>
+                    <Rich k="agentPicker.templates.intro.harness" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.model" />
+                </li>
+            </ul>
+        </div>
+        <div data-testid="agent-templates-managed-note">
+            <p>
+                <Rich k="agentPicker.templates.intro.ownCopy" />
+            </p>
+            <p>
+                <Rich k="agentPicker.templates.intro.login" />
+            </p>
+            <p>
+                <Rich k="agentPicker.templates.intro.files" />
+            </p>
+            <ul>
+                <li>
+                    <Rich k="agentPicker.templates.intro.path" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.start" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.pairing" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.vault" />
+                </li>
+            </ul>
+            <p>
+                <Rich k="agentPicker.templates.intro.agents" />
+            </p>
+            <ul>
+                <li>
+                    <Rich k="agentPicker.templates.intro.native" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.container" />
+                </li>
+            </ul>
+        </div>
+    </div>
 );
 
 /** Shared between both branches (fallback and real content) — see agent-picker-readiness.ts for why a single
  *  combined overlay replaced each branch's previous independent partial reflow. */
-export function PickerOverlay(part: { s: AgentPickerState }): JSX.Element {
+function PickerOverlay(part: { s: AgentPickerState }): JSX.Element {
     return <PaneLoadingCover phase={part.s.pickerReadiness.phase} />;
 }
 
@@ -111,10 +162,7 @@ function TemplatesTier(part: { s: AgentPickerState; props: AgentPickerProps }): 
             <div class="agent-picker-templates-header" data-testid="agent-templates-header">
                 <span>{t("agentPicker.templates.header")}</span>
             </div>
-            <p class="agent-picker-templates-hint" data-testid="agent-templates-hint">
-                <Rich k="agentPicker.templates.hint" />
-            </p>
-            <ManagedCliNote />
+            <TemplatesIntro />
             <AgentCardFilters
                 cards={templates.filterableCards()}
                 selected={templates.cardFilters()}
@@ -157,6 +205,11 @@ function TemplateGrid(part: {
 }): JSX.Element {
     const { s, props } = part;
     const { templates, launch, install } = s;
+    const museSetupNeeded = (agent: AgentDefinition) =>
+        agent.provider === "muse" && install.installState()[agent.id] === true && museSandboxSetupNeeded();
+    onMount(() => {
+        if (isWindows() && part.items.some((agent) => agent.provider === "muse")) void refreshMuseSandbox();
+    });
     return (
         <CardGrid
             class="agent-picker-list"
@@ -181,6 +234,7 @@ function TemplateGrid(part: {
                     }
                     expanded={templates.openGroup() === null && templates.openTemplate() === agent.id}
                     drift={install.driftState()[agent.id]}
+                    setupNeeded={museSetupNeeded(agent) || undefined}
                     onLaunch={templates.handleTemplateSelect}
                     // Right-click → Hide template. Only
                     // template cards; my-agent rows live in
@@ -189,8 +243,8 @@ function TemplateGrid(part: {
                     // Templates have no session zone: no
                     // "+ New" pill.
                     hasCurrentSession={false}
-                    // The first card is the picker's default choice.
-                    defaultFocus={part.items[0]?.id === agent.id}
+                    // The first card is the picker's default choice, unless the person's Omarchy default has a card above.
+                    defaultFocus={part.items[0]?.id === agent.id && !s.omarchy.defaultEntry()}
                     blockId={props.model.blockId}
                 />
             )}
@@ -219,9 +273,16 @@ function OmarchyCard(part: { s: AgentPickerState; props: AgentPickerProps; entry
             expanded={templates.openGroup() === "omarchy" && templates.openTemplate() === agent.id}
             onLaunch={(a, evt) => templates.handleTemplateSelect(a, evt, "omarchy")}
             hasCurrentSession={false}
+            // The person's Omarchy default takes the keyboard, so Enter starts it.
+            defaultFocus={s.omarchy.defaultEntry()?.omarchy.id === entry.omarchy.id}
             blockId={props.model.blockId}
         />
     );
+}
+
+/** What the Omarchy group says when the person's default agent is not one of its cards. */
+function defaultNoteText(note: OmarchyDefaultNote): string {
+    return note.kind === "none" ? t("agentPicker.omarchy.noDefault") : t("agentPicker.omarchy.unsupportedDefault", { name: note.name });
 }
 
 /** The Omarchy group: the agents Omarchy installed that AgentMux can run. Absent unless Omarchy is here. */
@@ -235,11 +296,22 @@ function OmarchyTier(part: { s: AgentPickerState; props: AgentPickerProps }): JS
     return (
         <Show when={omarchy.entries().length > 0}>
             <div class="agent-picker-templates-header" data-testid="agent-omarchy-header">
-                <span>{t("agentPicker.omarchy.header")}</span>
+                <span>
+                    {omarchy.version()
+                        ? t("agentPicker.omarchy.headerVersion", { version: omarchy.version() as string })
+                        : t("agentPicker.omarchy.header")}
+                </span>
             </div>
             <p class="agent-picker-templates-hint" data-testid="agent-omarchy-hint">
                 {t("agentPicker.omarchy.hint")}
             </p>
+            <Show when={omarchy.defaultNote()}>
+                {(note) => (
+                    <p class="agent-picker-templates-hint" data-testid="agent-omarchy-default-note">
+                        {defaultNoteText(note())}
+                    </p>
+                )}
+            </Show>
             <div data-testid="agent-omarchy-list">
                 <CardGrid
                     class="agent-picker-list"
@@ -340,6 +412,8 @@ export function PickerContent(part: { s: AgentPickerState; props: AgentPickerPro
         <div class="agent-view" style={{ zoom: s.zoomFactor() }}>
             <div class="agent-picker">
                 <MyAgentsTier s={s} props={part.props} />
+                {/* Lost agents sit right under My Agents: a countdown asks for a look, so it is not left below the template cards. */}
+                <RetiredAgentsSection />
                 <OmarchyTier s={s} props={part.props} />
                 <TemplatesTier s={s} props={part.props} />
                 {/* Phase 2 (Q2 Decision Y): collapsible

@@ -16,7 +16,12 @@ vi.mock("@/app/store/rpc-api", () => ({
         PresencePublishNowCommand: (...args: unknown[]) => publishNow(...args),
     },
 }));
-vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+const tab = vi.hoisted(() => ({ client: {} as unknown }));
+vi.mock("@/app/store/rpc-util", () => ({
+    get TabRpcClient() {
+        return tab.client;
+    },
+}));
 
 import { CloudPresence, POLL_MS, presenceLine, span } from "./cloud-presence";
 
@@ -69,6 +74,7 @@ describe("CloudPresence", () => {
     beforeEach(() => {
         status.mockReset();
         publishNow.mockReset();
+        tab.client = {};
     });
     afterEach(() => {
         cleanup();
@@ -121,6 +127,22 @@ describe("CloudPresence", () => {
         render(() => <CloudPresence />);
         expect(await screen.findByRole("status")).toHaveTextContent("Cloud presence hasn't started on this install.");
         expect(screen.getByRole("button", { name: "Publish now" })).toBeDisabled();
+    });
+
+    it("waits for the page's RPC client instead of calling through an undefined one", async () => {
+        // A browser page has no client until initWshrpc runs; asking before then
+        // threw "Cannot read properties of undefined (reading 'rpcCall')".
+        vi.useFakeTimers();
+        tab.client = undefined;
+        status.mockResolvedValue(at("publishing", { last_ok_ms: Date.now() }));
+        render(() => <CloudPresence />);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(status).not.toHaveBeenCalled();
+        expect(screen.getByRole("status")).toHaveTextContent(/^Loading/);
+        tab.client = {};
+        await vi.advanceTimersByTimeAsync(POLL_MS);
+        expect(status).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole("status")).toHaveTextContent(/^Published/);
     });
 
     it("reads the status again while it is shown, and stops when it isn't", async () => {

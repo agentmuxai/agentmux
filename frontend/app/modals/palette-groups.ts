@@ -5,10 +5,11 @@
 // R12, R13). Browsing, the list is in groups, one per category; a group's name is said once, on its first row, and a
 // hairline sets it off from the group above. Typing, the list is the search's ranking and says no category at all.
 
+import { t } from "@/app/i18n/i18n";
 import type { CommandEntry } from "@/app/store/command-registry";
 
 /** The categories in the order the palette lists them; any other follows, by name. */
-export const CATEGORY_ORDER: string[] = ["Open", "Split", "Window", "Tab", "Pane", "Agent", "Dev"];
+const CATEGORY_ORDER: string[] = ["Open", "View", "Settings", "Split", "Window", "Tab", "Pane", "Agent", "Tasks", "WorkspaceFiles", "Vault", "Dev"];
 
 function categoryRank(category: string): number {
     const i = CATEGORY_ORDER.indexOf(category);
@@ -41,8 +42,6 @@ export interface PaletteRowModel {
 
 /** How many recently used commands the unfiltered list shows (R30). */
 export const RECENT_SHOWN = 8;
-export const RECENT_GROUP = "recently used";
-export const OTHER_GROUP = "other commands";
 
 /**
  * `cmds` (the commands to list now: the available ones, or the search's matches in its ranking) with the remembered
@@ -79,16 +78,44 @@ export function paletteRows(cmds: CommandEntry[], typing: boolean, recent = 0): 
     });
 }
 
+/** Each category's name as its group says it. A category is an id (it ranks and sorts the rows), so only this is translated. */
+const GROUP_NAMES: Record<string, () => string> = {
+    Open: () => t("palette.group.open"),
+    Split: () => t("palette.group.split"),
+    Window: () => t("palette.group.window"),
+    Workspace: () => t("palette.group.workspace"),
+    Tab: () => t("palette.group.tab"),
+    Pane: () => t("palette.group.pane"),
+    View: () => t("palette.group.view"),
+    Settings: () => t("palette.group.settings"),
+    App: () => t("palette.group.app"),
+    Help: () => t("palette.group.help"),
+    Agent: () => t("palette.group.agent"),
+    Tasks: () => t("palette.group.tasks"),
+    Dev: () => t("palette.group.dev"),
+    Widgets: () => t("palette.group.widgets"),
+    Browser: () => t("palette.group.browser"),
+    Documents: () => t("palette.group.documents"),
+    Editor: () => t("palette.group.editor"),
+    Files: () => t("palette.group.files"),
+    WorkspaceFiles: () => t("palette.group.files"),
+    Vault: () => t("palette.group.vault"),
+    History: () => t("palette.group.history"),
+    Terminal: () => t("palette.group.terminal"),
+};
+
+const groupNameOf = (category: string): string => GROUP_NAMES[category]?.() ?? category.toLowerCase();
+
 /** The name of the group that begins at row `i`, if one does. */
 function groupStartingAt(cmds: CommandEntry[], i: number, typing: boolean, recent: number): string | undefined {
-    if (recent > 0 && i < recent) return i === 0 ? RECENT_GROUP : undefined;
-    if (typing) return recent > 0 && i === recent ? OTHER_GROUP : undefined;
+    if (recent > 0 && i < recent) return i === 0 ? t("palette.group.recentlyUsed") : undefined;
+    if (typing) return recent > 0 && i === recent ? t("palette.group.otherCommands") : undefined;
     const starts = i === recent || cmds[i - 1].category !== cmds[i].category;
-    return starts ? cmds[i].category.toLowerCase() : undefined;
+    return starts ? groupNameOf(cmds[i].category) : undefined;
 }
 
 /** A run of rows the screen reader reads as one named group (R26). Typing, the list is one run with no name. */
-export interface PaletteSegment {
+interface PaletteSegment {
     label?: string;
     rows: PaletteRowModel[];
 }

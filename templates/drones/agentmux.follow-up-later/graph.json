@@ -8,6 +8,7 @@
       },
       "data": {
         "kind": "message",
+        "label": "Send the question",
         "to": "{{param.to}}",
         "body": "{{param.message}}"
       }
@@ -20,6 +21,7 @@
       },
       "data": {
         "kind": "wait",
+        "label": "Wait",
         "for": "{{param.after}}"
       }
     },
@@ -31,6 +33,7 @@
       },
       "data": {
         "kind": "agent",
+        "label": "Has it been answered?",
         "max_turns": 6,
         "task": "I asked {{param.to}}: {{param.message}}\nHas there been an answer since? Answer with the verdict only.",
         "output_schema": {
@@ -51,6 +54,7 @@
       },
       "data": {
         "kind": "condition",
+        "label": "Still waiting?",
         "expr": "{{check.output.state}} == waiting"
       }
     },
@@ -62,6 +66,7 @@
       },
       "data": {
         "kind": "message",
+        "label": "Send a reminder",
         "to": "{{param.to}}",
         "body": "A reminder, in case it was missed: {{param.message}}"
       }

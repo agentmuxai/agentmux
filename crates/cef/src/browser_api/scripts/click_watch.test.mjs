@@ -16,15 +16,17 @@ const watch = load("click_watch.js");
 const seen = load("click_seen.js");
 
 // A window that keeps its listeners, and an element in its document.
-function page(visibilityState = "visible") {
+function page(visibilityState = "visible", size = { innerWidth: 1280, innerHeight: 720 }) {
     const listeners = new Map();
     const win = {
+        ...size,
         addEventListener: (t, f, capture) => {
             if (capture !== true) throw new Error("the watch must listen in the capture phase");
             listeners.set(t, [...(listeners.get(t) ?? []), f]);
         },
         removeEventListener: (t, f) => listeners.set(t, (listeners.get(t) ?? []).filter((g) => g !== f)),
     };
+    win.top = win;
     const el = { ownerDocument: { defaultView: win, visibilityState } };
     const fire = (t) => (listeners.get(t) ?? []).forEach((f) => f({ type: t }));
     const count = () => [...listeners.values()].reduce((n, l) => n + l.length, 0);
@@ -36,6 +38,21 @@ describe("click_watch.js", () => {
         const p = page("hidden");
         expect(watch.call(p.el)).toEqual({ hidden: true });
         expect(p.count()).toBe(0);
+    });
+
+    it("says a shown page whose window has no size is unsized, with its size, and listens to nothing", () => {
+        for (const [w, h] of [[0, 0], [0, 600], [800, 0]]) {
+            const p = page("visible", { innerWidth: w, innerHeight: h });
+            expect(watch.call(p.el)).toEqual({ hidden: false, unsized: true, width: w, height: h });
+            expect(p.count()).toBe(0);
+        }
+    });
+
+    it("measures a frame by the page's own window: a frame with no size yet is clicked as before", () => {
+        const p = page("visible", { innerWidth: 0, innerHeight: 0 });
+        p.win.top = { another: "window" };
+        expect(watch.call(p.el)).toEqual({ hidden: false });
+        expect(p.count()).toBe(4);
     });
 
     it("listens for the four mouse events on a page that is shown", () => {

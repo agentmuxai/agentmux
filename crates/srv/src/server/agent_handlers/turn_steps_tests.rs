@@ -73,7 +73,7 @@ async fn a_pane_opened_with_a_retired_harness_runs_no_turn_and_the_pane_says_why
     let mut block = block_with(&[("agentOutputFormat", json!("agy-stream-json")), ("cmd", json!("agy"))]);
     state.mstore.insert(&mut block).unwrap();
     let err = refuse_retired_harness(&deps, &block.oid, &block.meta).err().expect("refused");
-    assert!(err.contains("Google's terms") && err.contains("API key"), "{err}");
+    assert!(err.contains("Google's own") && err.contains("Antigravity CLI") && err.contains("another harness"), "{err}");
     let stored: Block = state.mstore.must_get(&block.oid).unwrap();
     let failure = stored.meta.get(crate::backend::blockcontroller::core::META_LAST_FAILURE).expect("the pane is told");
     assert!(failure.to_string().contains(&err), "{failure}");
@@ -89,6 +89,9 @@ async fn a_pane_opened_with_a_retired_harness_runs_no_turn_and_the_pane_says_why
     }
     let offered = block_with(&[("agentProvider", json!("pi")), ("agentOutputFormat", json!("acp"))]);
     assert!(refuse_retired_harness(&deps, &offered.oid, &offered.meta).is_ok());
+    // Antigravity CLI (`agy`), which runs Google's own program over ACP, is offered.
+    let agy = block_with(&[("agentProvider", json!("agy")), ("agentOutputFormat", json!("acp"))]);
+    assert!(refuse_retired_harness(&deps, &agy.oid, &agy.meta).is_ok());
 }
 
 #[tokio::test]

@@ -6,15 +6,25 @@ import { mpsReconnectHandler } from "@/app/store/mps";
 import { TabClient } from "@/app/store/tabrpcclient";
 import { makeTabRouteId, RpcRouter } from "@/app/store/rpc-router";
 import { getWSServerEndpoint } from "@/util/endpoints";
-import { addWSCloseHandler, addWSReconnectHandler, globalWS, initGlobalWS, WSControl } from "./ws";
+import { addWSCloseHandler, addWSReconnectHandler, addWSSubscriptionHandler, globalWS, initGlobalWS, WSControl } from "./ws";
 import { DefaultRouter, setDefaultRouter } from "./rpc-util-base";
 import { getApi } from "./global";
 import { noteSrvConnectionLost, noteSrvConnectionOpened, noteSrvInfoMessage } from "./srv-info";
-import { noteEventsDroppedMessage } from "./resync";
+import { noteEventsDroppedMessage, noteWSReconnected } from "./resync";
 import { expectOperatorProof, proveOperatorConnection } from "./operator-proof";
 import { RpcApi } from "./rpc-api";
+import { windowSocketTicket } from "./ws-ticket";
 
 let TabRpcClient: TabClient;
+
+/// This CEF window's browser label (its boot URL's `windowLabel`, default "main").
+function currentWindowLabel(): string {
+    try {
+        return new URLSearchParams(window.location.search).get("windowLabel") || "main";
+    } catch {
+        return "main";
+    }
+}
 
 function initWshrpc(tabId: string): WSControl {
     const router = new RpcRouter(new UpstreamRpcProxy());
@@ -30,8 +40,9 @@ function initWshrpc(tabId: string): WSControl {
     // Browser WebSocket doesn't support custom headers, so wsutil.ts will
     // append it as a query parameter: ws://endpoint?authkey=xxx
     const authKey = getApi().getAuthKey();
-    const authOpts = authKey ? { authKey } : undefined;
-
+    // Only the CEF app window has a host auth key; a web-host page has none and
+    // must not be named as a window (srv reports a stalled window only to the host).
+    const authOpts = authKey ? { authKey, ticket: windowSocketTicket, windowLabel: currentWindowLabel() } : undefined;
     initGlobalWS(getWSServerEndpoint(), tabId, handleFn, authOpts);
     // Each connection reports its own srvinfo (a reconnect can reach another srv).
     addWSReconnectHandler(noteSrvConnectionOpened);
@@ -47,13 +58,15 @@ function initWshrpc(tabId: string): WSControl {
             connected: () => globalWS?.open === true,
         });
     });
-    globalWS.connectNow("connectWshrpc");
+    void globalWS.connectWithTicket("connectWshrpc");
     TabRpcClient = new TabClient(makeTabRouteId(tabId));
     DefaultRouter.registerRoute(TabRpcClient.routeId, TabRpcClient);
     addWSReconnectHandler(() => {
         DefaultRouter.reannounceRoutes();
     });
-    addWSReconnectHandler(mpsReconnectHandler);
+    addWSSubscriptionHandler(mpsReconnectHandler);
+    // A reconnect may have missed object updates while the socket was closed; fetch what is in use.
+    addWSReconnectHandler(noteWSReconnected);
     return globalWS;
 }
 

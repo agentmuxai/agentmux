@@ -77,7 +77,7 @@ $browser-nav-stack-below: 388px;
         grid-area: nav;
     }
 
-    // Just left of Profile, at the right end, at every width.
+    // Just left of Profile in the single row; at the right of the address bar when the bar has its own row.
     &--bookmarks {
         grid-area: bookmarks;
     }
@@ -95,16 +95,26 @@ $browser-nav-stack-below: 388px;
     grid-area: break;
 }
 
-// Thin pane: the buttons on top (navigation on the left, Bookmarks and
-// Profile on the right), a line, then the address bar at full width. There is
-// no Go button: Enter submits.
+// Thin pane: the address bar on the first row, with Bookmarks at its right,
+// then a line, then the control buttons (navigation on the left, Profile and
+// its neighbours on the right). Bookmarks belongs to the address bar, so it
+// stays on that row. The child order is moved to match while wrapped
+// (browser-nav-order.ts), so Tab starts at the address field. The child that
+// holds focus is not moved, so a resize keeps the caret, the IME and the
+// suggestions. The property inside this query does the same where the engine
+// follows the rows. A wide pane keeps the source order.
+// There is no Go button: Enter submits.
 @container browser-nav (max-width: #{$browser-nav-stack-below - 0.02px}) {
     .browser-nav-bar-grid {
         grid-template-columns: auto minmax(0, 1fr) auto auto;
+        // Follow the rows: the address field, then Bookmarks, then the buttons.
+        reading-flow: grid-rows;
+        // Profile spans the last two columns, so the last one is only as wide as
+        // Bookmarks, which sits above Profile's right edge; the address bar reaches it.
         grid-template-areas:
-            "nav     .       bookmarks profile"
-            "break   break   break     break"
-            "address address address   address";
+            "address address address bookmarks"
+            "break   break   break   break"
+            "nav     .       profile profile";
     }
 
     // Full width, the bar's own border colour and weight: the rows read as two
@@ -196,6 +206,10 @@ $browser-nav-stack-below: 388px;
     position: relative;
     display: flex;
     min-width: 0;
+    // Flush against the Bookmarks button at its right, in both layouts: the grid's
+    // gap is taken back, so the field ends where the button begins. The gaps to the
+    // navigation buttons and to Profile stay.
+    margin-inline-end: calc(-1 * var(--space-1));
 }
 
 .browser-address-suggestions {
@@ -347,16 +361,21 @@ $browser-nav-stack-below: 388px;
     color: var(--error-text-color);
 }
 
+// A request is a card of its class (prompt-frame.scss: the 4px bar, the tinted header with the class icon and label,
+// and the body in the neutral panel colour). Only magenta is the hand-off's: a card in it waits for the person's hands.
 .browser-attention {
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-4);
-    background: var(--highlight-bg-color);
-    color: var(--main-text-color);
     font-size: var(--text-base);
     border-bottom: 1px solid var(--border-color);
     flex-shrink: 0;
+
+    .browser-attention-body {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
+        padding: var(--space-2) var(--space-4);
+    }
 
     .browser-attention-head {
         display: flex;
@@ -364,21 +383,11 @@ $browser-nav-stack-below: 388px;
         gap: var(--space-2);
     }
 
-    // An agent waits on the user: the attention colour, a heavy left line,
-    // and a larger head (REPORT_AGENT_ATTENTION_CTA_CONTRAST_AND_TONE_2026_10_10.md §1).
-    &--agent {
-        background: var(--attention-bg-color);
-        border-left: 3px solid var(--attention-color);
-        border-bottom-color: color-mix(in srgb, var(--attention-color) 45%, transparent);
-
-        .browser-attention-head {
-            font-size: var(--text-md);
-
-            > i {
-                color: var(--attention-color);
-                font-size: var(--text-lg);
-            }
-        }
+    // "Nothing in the page has changed yet. Did you finish?": the hand-off's Done check, inside the card.
+    .browser-attention-check {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
     }
 
     // The canvas an approval is about, with the point marked: small, in a frame of its own.
@@ -420,9 +429,17 @@ $browser-nav-stack-below: 388px;
         }
     }
 
+    // A long address or sentence breaks inside the card instead of running past its edge (a 260 px pane).
     .browser-attention-target {
         font-size: var(--text-sm);
         color: var(--secondary-text-color);
+        overflow-wrap: anywhere;
+    }
+
+    // A Stripe test payment says so in the card's own colour of text, heavier than the lines around it.
+    .browser-attention-test-payment {
+        color: var(--main-text-color);
+        font-weight: 600;
     }
 
     // A page's own dialog text: quoted, as text, apart from AgentMux's words.
@@ -452,23 +469,35 @@ $browser-nav-stack-below: 388px;
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-2);
+
+        // A long label ("Always for Korp on this site") wraps inside its button instead of being cut at the card's edge.
+        > button {
+            box-sizing: border-box;
+            max-width: 100%;
+            white-space: normal;
+            text-align: center;
+        }
     }
 
-    // Why a navigation stopped: information, not a question, so it stays
-    // quieter than one (REPORT_BROWSER_PANE_BLANK_AFTER_BLOCKED_SIGN_IN_REDIRECT_RCA_2026_10_16.md §6.2).
-    &[data-kind="notice"] {
-        background: var(--highlight-bg-color);
+    // The person answered: the banner is fading out (opacity, on the compositor) and takes no more clicks; once it has
+    // faded it leaves the layout.
+    &--answering {
+        pointer-events: none;
+    }
 
-        .browser-attention-head > i {
-            color: var(--accent-color);
-        }
+    &--gone {
+        display: none;
+    }
+
+    .browser-attention-error {
+        color: var(--error-text-color);
     }
 }
 
-// The message reads as one line of text and the buttons stay together at the
-// right. When the pane is too narrow for both, the buttons move to a row of
-// their own, still at the right, rather than squeezing the message into a
-// column a word wide.
+// The icon and the message are one unit ("who"), on line 1 at the left, and never split: the icon is not left alone
+// above its text. The buttons stay together at the right; when the pane is too narrow for both, they move to a row of
+// their own, still at the right, rather than squeezing the message into a column a word wide. Only when the buttons
+// themselves run out of width do they wrap on.
 .browser-driven-by {
     display: flex;
     flex-wrap: wrap;
@@ -483,14 +512,25 @@ $browser-nav-stack-below: 388px;
     border-bottom: 1px solid var(--border-color);
     flex-shrink: 0;
 
-    > i {
-        flex: none;
+    // The icon and the message, side by side; the unit is what wraps, never one of its two.
+    .browser-driven-by-who {
+        flex: 1 1 18em;
+        min-width: 0;
+        display: flex;
+        align-items: flex-start;
+        column-gap: var(--space-2);
+
+        > i {
+            flex: none;
+            // The icon sits on the message's first line, not centred on a message that wraps to several.
+            line-height: inherit;
+        }
     }
 
     // Text, wrapping like a sentence; it gives up its width to the buttons
     // only down to about 18 characters, then the buttons wrap instead.
     .browser-driven-by-message {
-        flex: 1 1 18em;
+        flex: 1 1 auto;
         min-width: 0;
         display: flex;
         flex-wrap: wrap;
@@ -549,7 +589,7 @@ $browser-nav-stack-below: 388px;
         border-left: 3px solid var(--error-color);
         border-bottom-color: var(--error-line);
 
-        > i {
+        .browser-driven-by-who > i {
             color: var(--error-text-color);
         }
     }
@@ -560,7 +600,7 @@ $browser-nav-stack-below: 388px;
         background: var(--attention-bg-color);
         border-left-color: var(--attention-color);
 
-        > i {
+        .browser-driven-by-who > i {
             color: var(--attention-color);
         }
     }
@@ -576,7 +616,7 @@ $browser-nav-stack-below: 388px;
         background: var(--attention-bg-color);
         border-left: 3px solid var(--attention-color);
 
-        > i {
+        .browser-driven-by-who > i {
             color: var(--attention-color);
         }
     }
@@ -905,8 +945,8 @@ $browser-nav-stack-below: 388px;
 
 // The loading mark in the nav bar (browser-nav-parts.tsx's LoadMark) shown for a load after the pane has painted: the
 // four blocks alone, no background of any kind, at 90% opacity (the operator's number), over the bar's own colour. It
-// takes no clicks. Its slot is always there, so the bar does not shift while a page loads. The spinner's own loading
-// animation (the blocks flipping) runs at this size.
+// takes no clicks. Its slot is always there, so the bar does not shift while a page loads. The mark is the fixed logo: it
+// does not turn (only the splash and the window-tab switch cover do, #49953).
 .browser-load-mark {
     flex: 0 0 auto;
     width: 20px;
@@ -994,12 +1034,6 @@ $browser-nav-stack-below: 388px;
     display: flex;
     align-items: center;
     gap: 8px;
-}
-
-.browser-sleep-card-spinner {
-    width: 18px;
-    height: 18px;
-    flex: none;
 }
 
 .browser-sleep-card-why,

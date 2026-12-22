@@ -51,6 +51,10 @@ SetupIconFile={#IconFile}
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName} {#AppVersion}
 WizardStyle=modern
+; Setup never closes a running AgentMux: each version has its own folder and the one shared file, the root launcher, is
+; renamed aside (MoveLauncherAside), so a running version, of any channel, goes on running and starts the new one next time.
+; The Restart Manager's close would only end a person's running AgentMux for nothing.
+CloseApplications=no
 Compression=lzma2/max
 SolidCompression=yes
 
@@ -61,12 +65,20 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 Name: "lanfirewall"; Description: "Allow &LAN access (asks for administrator permission)"; GroupDescription: "Network:"; Flags: unchecked
 
 [Files]
-; agentmux.exe (root launcher) + the whole runtime\ tree. Deliberately NOT shipping
-; the portable marker / seed data\ / README.txt (→ installed-mode data dir).
+; agentmux.exe (root launcher) + this version's own folder, runtime\<version>\ (the host, the server, the CEF files, tools\ and
+; frontend\). One folder per version: a running version's files are never replaced, so another channel or window on an older
+; version no longer makes this setup fail (SPEC_RUNTIME_FOLDER_PER_VERSION_2026_12_19.md). Deliberately NOT shipping the seed
+; data\ / README.txt (-> installed-mode data dir).
 Source: "{#SourceDir}\agentmux.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\runtime\*"; DestDir: "{app}\runtime\{#AppVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Ship the icon so shortcuts reference a stable file (independent of exe icon embedding).
 Source: "{#IconFile}"; DestDir: "{app}"; DestName: "agentmux.ico"; Flags: ignoreversion
+
+[UninstallDelete]
+; The version folders of earlier setups, whatever pruning left, the flat layout's files and the old launchers moved aside are
+; not all in this install's file list: remove the whole runtime folder and the launchers set aside (`agentmux.exe.old-*`).
+Type: filesandordirs; Name: "{app}\runtime"
+Type: files; Name: "{app}\agentmux.exe.old-*"
 
 [Icons]
 ; /NOICONS means no Start Menu folder. Setup only honours that switch itself on the program group page,
@@ -99,6 +111,11 @@ Filename: "{app}\{#AppExe}"; Parameters: "--remove-autostart-for-this-install"; 
 Filename: "{app}\{#AppExe}"; Parameters: "--remove-lan-firewall"; Flags: runhidden skipifdoesntexist; RunOnceId: "RemoveLanFirewall"
 
 [Code]
+var
+  { The old root launcher, moved aside so the new one can be copied while it runs; '' when none was. }
+  LauncherAside: String;
+
+#include "running-instances.iss"
 #include "prune-old-versions.iss"
 
 // True when setup was started with /NOICONS (winget or a script may pass it).
@@ -112,10 +129,127 @@ begin
       Result := True;
 end;
 
-// An all-users install runs the launcher unelevated, so it cannot remove old versions' files from runtime\; setup
-// runs elevated there and does it once its own files are in place. A per-user install keeps the launcher's own prune.
-procedure CurStepChanged(CurStep: TSetupStep);
+// The root launcher is the one file every version shares, and a running executable cannot be overwritten but can be renamed:
+// move it aside (agentmux.exe.old-<its version>) so the new one is copied beside it, and the old launcher goes on running from
+// its own file. A launcher moved aside that is not running is deleted at the end of setup, a running one by the launcher's next
+// start or the next setup. Returns False when the rename is refused, which (with a running launcher) is what
+// running-instances.iss then names.
+function MoveLauncherAside: Boolean;
+var
+  Launcher, Version, Aside: String;
+  N: Integer;
 begin
-  if (CurStep = ssPostInstall) and IsAdminInstallMode then
-    PruneOldVersions(ExpandConstant('{app}\runtime'), '{#AppVersion}');
+  Result := True;
+  Launcher := ExpandConstant('{app}\{#AppExe}');
+  if not FileExists(Launcher) then
+    Exit;
+  if not GetVersionNumbersString(Launcher, Version) then
+    Version := '0';
+  Aside := Launcher + '.old-' + Version;
+  N := 0;
+  while FileExists(Aside) do
+  begin
+    N := N + 1;
+    Aside := Launcher + '.old-' + Version + '-' + IntToStr(N);
+  end;
+  if RenameFile(Launcher, Aside) then
+  begin
+    LauncherAside := Aside;
+    Log('launcher: moved ' + Launcher + ' aside to ' + Aside);
+  end
+  else
+  begin
+    Log('launcher: could not move ' + Launcher + ' aside (a running launcher holds it?)');
+    Result := False;
+  end;
+end;
+
+// An install that comes from the flat layout is upgraded by the OLD launcher's hand-off script (the running launcher's own, which
+// this setup cannot change). It verifies the upgrade by looking for runtime\agentmux-<version>.exe and runtime\frontend\index.html
+// at the flat paths; the old frontend is still there, and the host is in this version's folder, so without a file at the flat
+// path the upgrade ends in a false "update failed" although the app comes back. Leave a hard link (a copy where the volume has
+// no hard links) to the host at the flat path, only when the install still has the flat frontend. It is one more name for the
+// same file: the launcher runs the version folder, and the prune treats the link as the flat file of this version, so it goes
+// with the flat layout (spec section 8).
+procedure PlaceTransitionLink;
+var
+  Runtime, Name, Flat, InFolder: String;
+  Code: Integer;
+begin
+  Runtime := ExpandConstant('{app}\runtime');
+  if not FileExists(Runtime + '\frontend\index.html') then
+    Exit;
+  Name := 'agentmux-{#AppVersion}.exe';
+  Flat := Runtime + '\' + Name;
+  InFolder := Runtime + '\{#AppVersion}\' + Name;
+  if FileExists(Flat) or (not FileExists(InFolder)) then
+    Exit;
+  if Exec(ExpandConstant('{cmd}'), '/c mklink /H "' + Flat + '" "' + InFolder + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) and FileExists(Flat) then
+    Log('transition: linked ' + Flat + ' to ' + InFolder)
+  else if FileCopy(InFolder, Flat, False) then
+    Log('transition: copied ' + InFolder + ' to ' + Flat + ' (no hard link)')
+  else
+    Log('transition: could not place ' + Flat + '; the old launcher will report a failed update although the app starts');
+end;
+
+// Removes every agentmux.exe.old-* the earlier setups set aside and that is not running (a running one cannot be deleted).
+procedure RemoveOldLaunchers;
+var
+  Find: TFindRec;
+  App: String;
+begin
+  App := ExpandConstant('{app}');
+  if FindFirst(App + '\{#AppExe}.old-*', Find) then
+  begin
+    try
+      repeat
+        if (Find.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+          if not DeleteFile(App + '\' + Find.Name) then
+            Log('launcher: ' + Find.Name + ' is still running; the next setup or launcher start removes it');
+      until not FindNext(Find);
+    finally
+      FindClose(Find);
+    end;
+  end;
+end;
+
+// If setup stops after the launcher was moved aside and before the new one is in place, put the old one back: shortcuts and
+// the login entry point at it.
+procedure DeinitializeSetup;
+var
+  Launcher: String;
+begin
+  if LauncherAside <> '' then
+  begin
+    Launcher := ExpandConstant('{app}\{#AppExe}');
+    if (not FileExists(Launcher)) and FileExists(LauncherAside) then
+      if RenameFile(LauncherAside, Launcher) then
+        Log('launcher: restored the previous launcher');
+  end;
+end;
+
+// Every earlier version keeps its own folder, runtime\<v>\ (about 555 MB), after an upgrade: a running old version's files are
+// never overwritten. The launcher prunes them too, but only ten minutes into a run and only when it can delete (an all-users
+// install under Program Files runs it unelevated and every removal is refused), so setup does it once its own files are in
+// place, for a per-user and an all-users install alike. It keeps this version and the newest older one (the way back), in
+// either layout; a folder or a file in use is skipped and setup never fails on it.
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  RuntimeDir: String;
+begin
+  RuntimeDir := ExpandConstant('{app}\runtime');
+  if CurStep = ssInstall then
+  begin
+    // Before any file is copied: move the running launcher aside (it cannot be overwritten, only renamed). Then, if a program still
+    // holds the launcher (the rename was refused) or runs from this version's own folder (the same version installed again while it
+    // runs), say which one and stop with nothing changed (running-instances.iss).
+    MoveLauncherAside;
+    StopIfAgentMuxRuns;
+  end
+  else if CurStep = ssPostInstall then
+  begin
+    PlaceTransitionLink;
+    PruneOldVersions(RuntimeDir, '{#AppVersion}');
+    RemoveOldLaunchers;
+  end;
 end;

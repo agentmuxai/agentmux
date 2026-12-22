@@ -93,7 +93,7 @@ const Json = (p: Props & { name: string; label: string; example: string; empty: 
 
 /** The command a Run row's text says: one argument per line, every line kept, an empty or spaces-only one included (an argument
  * can be either), except the one empty line after the last newline, which is only the cursor waiting for the next argument. */
-export function commandFromText(text: string): string[] {
+function commandFromText(text: string): string[] {
     if (text === "") return [];
     const lines = text.split("\n").map((l) => l.replace(/\r$/, ""));
     if (lines[lines.length - 1] === "") lines.pop();

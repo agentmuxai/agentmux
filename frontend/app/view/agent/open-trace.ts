@@ -58,9 +58,9 @@ const OPEN_PHASES = [
     "quiet",
     "rest_loaded",
 ] as const;
-export type OpenPhase = (typeof OPEN_PHASES)[number];
+type OpenPhase = (typeof OPEN_PHASES)[number];
 
-export type OpenOutcome =
+type OpenOutcome =
     /** Revealed, then quiet. */
     | "quiet"
     /** Revealed, but never quiet within {@link QUIET_CAP_MS}. */
@@ -74,7 +74,7 @@ export type OpenOutcome =
     /** Another open of the same block replaced this one. */
     | "superseded";
 
-export interface OpenTrace {
+interface OpenTrace {
     blockId: string;
     agent: string;
     source: "my-agents" | "mount";

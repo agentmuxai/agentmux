@@ -6,10 +6,48 @@
 //! `db_vault_activity` (what was done with them, never a value).
 //! docs/specs/SPEC_VAULT_PANE_AGENTS_USE_SECRETS_UNSEEN_2026_10_19.md §5.5.
 
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use super::error::StoreError;
+use super::seal_probe::{column_exists, table_exists, SealedProbe};
 use super::store::Store;
+
+use crate::backend::vault::seal;
+
+/// Opens every sealed Vault row (every entry in every Vault, archived or not, and every earlier value)
+/// with `key`; a row that is still plain passes (`SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14.md`).
+pub(crate) fn probe_sealed(conn: &Connection, key: &seal::Key) -> Result<SealedProbe, StoreError> {
+    let mut probe = SealedProbe::default();
+    if table_exists(conn, "db_vault_entries")? && column_exists(conn, "db_vault_entries", "sealed")? {
+        let mut stmt = conn.prepare("SELECT id, sealed FROM db_vault_entries")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+        for row in rows {
+            let (id, sealed) = row?;
+            if sealed.is_empty() {
+                continue;
+            }
+            probe.note_checked(1);
+            if seal::open(key, &id, &sealed).is_err() {
+                probe.note_failure(format!("the Vault entry {id:?}"));
+            }
+        }
+    }
+    if table_exists(conn, "db_vault_versions")? && column_exists(conn, "db_vault_versions", "sealed")? {
+        let mut stmt = conn.prepare("SELECT entry_id, sealed FROM db_vault_versions")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+        for row in rows {
+            let (entry_id, sealed) = row?;
+            if sealed.is_empty() {
+                continue;
+            }
+            probe.note_checked(1);
+            if seal::open(key, &entry_id, &sealed).is_err() {
+                probe.note_failure(format!("an earlier value of the Vault entry {entry_id:?}"));
+            }
+        }
+    }
+    Ok(probe)
+}
 
 /// The Vault's tables, in the identity store (`run_identity_store_schema`
 /// runs it): one store for every AgentMux on the computer, like the Vault key
@@ -174,8 +212,8 @@ pub fn schema_revision() -> usize {
 pub const VALUE_SETTING: [&str; 7] = ["generated", "captured", "rotated", "replaced", "restored", "created", "imported"];
 
 /// The actions that hand an entry's value to a process, a form or a sign-in: each is made under the version then current.
-pub const VALUE_USES: [&str; 8] =
-    ["filled a web form", "signed in", "signed in at a prompt", "ran a command", "revealed", "copied", "sent on sign-up", "filled on sign-up"];
+pub const VALUE_USES: [&str; 9] =
+    ["filled a web form", "signed in", "signed in at a prompt", "typed a one-time code", "ran a command", "revealed", "copied", "sent on sign-up", "filled on sign-up"];
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct VaultActivityRow {
@@ -246,6 +284,9 @@ fn activity_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<VaultActivityRow> {
         hash: r.get(14)?,
     })
 }
+
+/// The test that leaves archived entries out (`vault_archive`): every read of the Vault for use goes through it.
+pub(super) const NOT_ARCHIVED: &str = "id NOT IN (SELECT entry_id FROM db_vault_archived)";
 
 pub(super) const COLUMNS: &str = "id, kind, label, fields, tags, sealed, created_at, updated_at, last_used_at, vault_id";
 
@@ -326,6 +367,7 @@ impl Store {
                 return Ok(false);
             }
         }
+        tx.execute("DELETE FROM db_vault_archived WHERE entry_id = ?1", params![id])?;
         tx.execute("DELETE FROM db_vault_grants WHERE entry_id = ?1", params![id])?;
         tx.execute("DELETE FROM db_vault_versions WHERE entry_id = ?1", params![id])?;
         tx.execute("DELETE FROM db_vault_details_kept WHERE entry_id = ?1", params![id])?;
@@ -407,13 +449,14 @@ impl Store {
 
     /// [`Self::vault_grant_add`], only if the entry is also still as the person was shown it (`entry_updated_at`): one
     /// edited meanwhile, a share removed and made again included, gets no grant from an answer given to the old question.
-    pub fn vault_grant_add_unchanged(&self, entry_id: &str, origin: &str, at_ms: i64, entry_created_at: i64, entry_updated_at: i64) -> Result<(), StoreError> {
+    /// The count is how many rows changed: `0` means nothing was saved.
+    pub fn vault_grant_add_unchanged(&self, entry_id: &str, origin: &str, at_ms: i64, entry_created_at: i64, entry_updated_at: i64) -> Result<usize, StoreError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute(
+        let changed = conn.execute(
             "INSERT OR REPLACE INTO db_vault_grants (entry_id, origin, granted_at) SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM db_vault_entries WHERE id = ?1 AND created_at = ?4 AND updated_at = ?5)",
             params![entry_id, origin, at_ms, entry_created_at, entry_updated_at],
         )?;
-        Ok(())
+        Ok(changed)
     }
 
     pub fn vault_grant_revoke(&self, entry_id: &str, origin: &str) -> Result<bool, StoreError> {
@@ -451,14 +494,14 @@ impl Store {
     pub fn vault_get(&self, id: &str) -> Result<Option<VaultRow>, StoreError> {
         let conn = self.conn.lock().unwrap();
         Ok(conn
-            .query_row(&format!("SELECT {COLUMNS} FROM db_vault_entries WHERE id = ?1"), params![id], row_of)
+            .query_row(&format!("SELECT {COLUMNS} FROM db_vault_entries WHERE id = ?1 AND {NOT_ARCHIVED}"), params![id], row_of)
             .optional()?)
     }
 
     /// Every entry, by label.
     pub fn vault_list(&self) -> Result<Vec<VaultRow>, StoreError> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(&format!("SELECT {COLUMNS} FROM db_vault_entries ORDER BY label COLLATE NOCASE, id"))?;
+        let mut stmt = conn.prepare(&format!("SELECT {COLUMNS} FROM db_vault_entries WHERE {NOT_ARCHIVED} ORDER BY label COLLATE NOCASE, id"))?;
         let rows = stmt.query_map([], row_of)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -634,6 +677,18 @@ impl Store {
         Ok(conn
             .query_row(
                 "SELECT l.entry_id FROM (SELECT entry_id, link_id FROM db_vault_link_ids UNION ALL SELECT entry_id, link_id FROM db_vault_link_aliases) l JOIN db_vault_entries e ON e.id = l.entry_id WHERE l.link_id = ?1",
+                params![link_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// The entry a link id opens: one that exists and is not archived.
+    pub fn vault_open_entry_of_link(&self, link_id: &str) -> Result<Option<String>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn
+            .query_row(
+                "SELECT l.entry_id FROM (SELECT entry_id, link_id FROM db_vault_link_ids UNION ALL SELECT entry_id, link_id FROM db_vault_link_aliases) l JOIN db_vault_entries e ON e.id = l.entry_id WHERE l.link_id = ?1 AND e.id NOT IN (SELECT entry_id FROM db_vault_archived)",
                 params![link_id],
                 |r| r.get(0),
             )

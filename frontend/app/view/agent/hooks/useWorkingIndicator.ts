@@ -7,7 +7,7 @@ import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { createMemo, type Accessor } from "solid-js";
 import { busyInputFromState, paneBusyForInput } from "../working-indicator";
 
-export interface WorkingIndicator {
+interface WorkingIndicator {
     /** THE busy predicate: the progress ring, the working row and the composer strip all read it. */
     paneBusy: Accessor<boolean>;
     /** The working row shows while busy, and after a turn while it has stats, a compaction or a reconnect to show. */

@@ -10,6 +10,7 @@ import { SystemToolInstallInline } from "@/app/view/toolchain/SystemToolInstallI
 import { open, type MissingPrereq } from "./create-panel-model";
 import type { PanelParts } from "./create-panel-view";
 import { SYSTEM_INSTALLABLE_IDS } from "./use-tool-install-info";
+import { t } from "@/app/i18n/i18n";
 
 function ToolRow(props: { p: PanelParts; req: MissingPrereq }): JSX.Element {
     const { tools, info } = props.p;
@@ -24,7 +25,7 @@ function ToolRow(props: { p: PanelParts; req: MissingPrereq }): JSX.Element {
                         <div class="agent-create-tool-tool">
                             {req.label}
                             <span class="agent-create-tool-tool-status agent-create-tool-tool-status-ok">
-                                {" "}— installed, restart AgentMux to use it
+                                {" "}{t("createPanelTools.installedRestart")}
                             </span>
                         </div>
                     </div>
@@ -33,7 +34,7 @@ function ToolRow(props: { p: PanelParts; req: MissingPrereq }): JSX.Element {
                 <div class="agent-create-tool-info">
                     <div class="agent-create-tool-tool">
                         {req.label}
-                        <span class="agent-create-tool-tool-status"> — not found</span>
+                        <span class="agent-create-tool-tool-status"> {t("createPanelTools.notFound")}</span>
                     </div>
                     <a
                         class="agent-create-tool-link"
@@ -50,7 +51,7 @@ function ToolRow(props: { p: PanelParts; req: MissingPrereq }): JSX.Element {
                         <Button tone="quiet" onClick={() => toggle(req.tool)}>
                             {(() => {
                                 const v = resolvedInstalls().get(req.tool)?.resolvedVersion;
-                                return v ? `Install v${v} now ↓` : "or install it now ↓";
+                                return v ? t("createPanelTools.installVersion", { version: v }) : t("createPanelTools.installNow");
                             })()}
                         </Button>
                         <Show when={expanded().has(req.tool)}>
@@ -74,27 +75,26 @@ function ToolRow(props: { p: PanelParts; req: MissingPrereq }): JSX.Element {
 export function ToolsStep(props: { p: PanelParts }): JSX.Element {
     const { s, tools } = props.p;
     return (
-        <Show when={tools.missing() !== null && !s.runtime.deciding()} fallback={<p class="agent-create-panel-text">Checking what {s.props.template.name} needs…</p>}>
+        <Show when={tools.missing() !== null && !s.runtime.deciding()} fallback={<p class="agent-create-panel-text">{t("createPanelTools.checking", { name: s.props.template.name })}</p>}>
             <div class="agent-create-tools" data-testid="agent-create-tools">
                 <p class="agent-create-panel-text">
-                    {s.props.template.name} needs tools that aren't on your PATH. Install them, then check
-                    again.
+                    {t("createPanelTools.needs", { name: s.props.template.name })}
                 </p>
                 <ul class="agent-create-tool-list">
                     <For each={tools.missing() ?? []}>{(req) => <ToolRow p={props.p} req={req} />}</For>
                 </ul>
                 <p class="agent-create-tool-hint">
-                    Installed somewhere AgentMux can't see? Continue anyway: your CLI might still find it.
+                    {t("createPanelTools.hint")}
                 </p>
                 <div class="agent-create-actions">
                     <Button tone="neutral" onClick={() => s.props.onClose()}>
-                        Cancel
+                        {t("createPanelTools.cancel")}
                     </Button>
                     <Button tone="neutral" onClick={() => tools.checkTools(true)}>
-                        Check again
+                        {t("createPanelTools.checkAgain")}
                     </Button>
                     <Button tone="accent" onClick={() => tools.setSkipTools(true)} data-testid="agent-create-tools-continue">
-                        Continue anyway
+                        {t("createPanelTools.continueAnyway")}
                     </Button>
                 </div>
             </div>

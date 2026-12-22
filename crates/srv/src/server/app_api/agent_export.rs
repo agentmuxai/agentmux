@@ -76,8 +76,18 @@ async fn run(state: &AppState, caller: Option<&Caller>, req: ExportRequest) -> R
     let actor = actor_of(state, caller, "export")?;
     let named = req.agent.clone().unwrap_or_else(|| actor.uid().to_string());
     match run_as(state, &actor, req).await {
-        Ok(body) => {
+        Ok(mut body) => {
             audit(state, &actor, &named, true, None, &format!("wrote {}", body["path"].as_str().unwrap_or("")));
+            // A container agent reads the file where its container sees its working folder, not where the host keeps it.
+            if !actor.is_person() {
+                let def = state.mstore.agent_def_get(actor.uid()).ok().flatten();
+                if let Some(def) = def.filter(|d| d.runtime().is_container()) {
+                    let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&def.working_directory, &def.name));
+                    if let Some(inside) = body["path"].as_str().and_then(|host| container_path_for(&base, host)) {
+                        body["path"] = json!(inside);
+                    }
+                }
+            }
             Ok(body)
         }
         Err(r) => {
@@ -115,7 +125,7 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
     let target = target.ok_or_else(|| refuse(StatusCode::NOT_FOUND, "no such agent on this machine"))?;
     let caller_def = caller_def.ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "the agent token names no agent on this machine"))?;
 
-    if !actor.is_person() && target.id != caller_def.id && crate::backend::agent_seat::effective_seat_by_id(&state.mstore, &target.id).and_then(|s| s.lead).as_deref() != Some(caller_def.id.as_str()) {
+    if !actor.is_person() && target.id != caller_def.id && !crate::backend::agent_seat::lead_relation(&state.mstore, &caller_def.id, &target.id).is_primary() {
         return Err(refuse(
             StatusCode::FORBIDDEN,
             format!("Agents export saves your own conversation, or that of an agent you lead; {} is neither. Its conversation is shared through its own visibility setting.", target.name),
@@ -123,13 +133,6 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
     }
     // The file is written on this computer for the agent the person named, not for the agent that signs for them.
     let writer = if actor.is_person() { &target } else { &caller_def };
-    if writer.runtime() != crate::backend::runtime_adapter::RuntimeKind::Host {
-        return Err(refuse(
-            StatusCode::FORBIDDEN,
-            "a container agent has no folder on this computer to write the file to; exporting from a container agent arrives with the container step of the move build. Ask an agent that runs natively, or the person in My Agents.",
-        ));
-    }
-
     if req.hand_over && !actor.is_person() && target.id == actor.uid() {
         return Err(refuse(
             StatusCode::CONFLICT,
@@ -183,11 +186,23 @@ async fn write_archive(
     to: Option<&str>,
     (memory, history, scrub_shape): (bool, bool, bool),
 ) -> Result<(PathBuf, build::Report, u64), Refusal> {
-    let internal = |e: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}"));
     let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&caller_def.working_directory, &caller_def.name));
     let stamp = agentmux_common::time::now_ms();
-    let file = resolve_output(&base, to, &format!("{}-{stamp}.{EXTENSION}", target.slug))?;
+    let to = to.map(|t| host_path_for(caller_def, &base, t));
+    let file = resolve_output(&base, to.as_deref(), &format!("{}-{stamp}.{EXTENSION}", target.slug))?;
+    let (report, bytes) = write_archive_file(state, target, &file, (memory, history, scrub_shape)).await?;
+    Ok((file, report, bytes))
+}
 
+/// Builds the archive of `target` into `file` (a new file: never over one) from a frozen read of its stores. The place is the
+/// caller's to choose and check: an agent's export writes under its own working folder, a retirement into the retired store.
+pub(super) async fn write_archive_file(
+    state: &AppState,
+    target: &crate::backend::storage::AgentDefinition,
+    file: &Path,
+    (memory, history, scrub_shape): (bool, bool, bool),
+) -> Result<(build::Report, u64), Refusal> {
+    let internal = |e: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}"));
     let (instance_id, host_hint, key) = match crate::backend::storage::wan_identity::global().and_then(|w| w.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok()) {
         Some(i) => (i.instance_id, i.host_hint, Some(i.private_key)),
         None => (String::new(), String::new(), None),
@@ -196,7 +211,7 @@ async fn write_archive(
     let mstore = state.mstore.clone();
     let id_store = state.id_store.clone();
     let transcripts = state.global_transcript_store.clone();
-    let out_path = file.clone();
+    let out_path = file.to_path_buf();
     let build_target = target.clone();
     let (report, bytes) = tokio::task::spawn_blocking(move || -> Result<_, String> {
         let handle = std::fs::OpenOptions::new().write(true).create_new(true).open(&out_path).map_err(|e| format!("cannot create {}: {e}", out_path.display()))?;
@@ -224,13 +239,13 @@ async fn write_archive(
     .await
     .map_err(|e| internal(e.to_string()))?
     .map_err(internal)?;
-    Ok((file, report, bytes))
+    Ok((report, bytes))
 }
 
 /// A move by file marks the agent handed over first, then stops it through the normal stop path, so nothing can start it or
 /// reach a live process between the stop and the file, and nothing writes to its conversation after the file is made.
 /// Returns the mark it had before, to put back if the export fails. A refusal puts it back too.
-async fn raise_fence(state: &AppState, actor: &Actor, target: &crate::backend::storage::AgentDefinition) -> Result<Option<crate::registry::Handover>, Refusal> {
+pub(super) async fn raise_fence(state: &AppState, actor: &Actor, target: &crate::backend::storage::AgentDefinition) -> Result<Option<crate::registry::Handover>, Refusal> {
     refuse_if_shutdown_unconfirmable(state, target)?;
     let prior = state.mstore.agent_handover_get(&target.id).map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}")))?;
     if prior.as_ref().is_some_and(|m| m.state == crate::registry::Handover::MOVED) {
@@ -275,7 +290,7 @@ pub(super) fn claim_hand_over(target: &crate::backend::storage::AgentDefinition)
 /// This build can confirm that a stopped agent has finished shutting down only for the controller most agents run on. An
 /// agent in a pane with another kind of controller (ACP, App Server, a plain subprocess) stops asynchronously with nothing
 /// to wait on, so a file made right after could lack its last output: refused until those controllers report it.
-fn refuse_if_shutdown_unconfirmable(state: &AppState, target: &crate::backend::storage::AgentDefinition) -> Result<(), Refusal> {
+pub(super) fn refuse_if_shutdown_unconfirmable(state: &AppState, target: &crate::backend::storage::AgentDefinition) -> Result<(), Refusal> {
     let Some(ctrl) = state.reactive_handler.block_for_uid(&target.id).and_then(|b| crate::backend::blockcontroller::get_controller(&b)) else {
         return Ok(()); // no pane: nothing of it is running here
     };
@@ -303,7 +318,7 @@ pub(super) async fn wait_for_teardown(uid: &str, limit: std::time::Duration) -> 
     Ok(())
 }
 
-async fn quiesce(state: &AppState, actor: &Actor, target: &crate::backend::storage::AgentDefinition) -> Result<(), Refusal> {
+pub(super) async fn quiesce(state: &AppState, actor: &Actor, target: &crate::backend::storage::AgentDefinition) -> Result<(), Refusal> {
     let stopped = super::agent_lifecycle::stop(state, actor, &super::agent_lifecycle::LifecycleRequest::of(&target.id)).await?;
     if stopped.get("pending").is_some_and(|p| !p.is_null()) {
         return Err(refuse(
@@ -394,6 +409,34 @@ pub(crate) fn resolve_output(base: &Path, to: Option<&str>, default_name: &str) 
     Ok(file)
 }
 
+/// Where a container agent's working folder appears in its container. The folder is bound there, so a path under it is the
+/// same file on both sides.
+const IN_CONTAINER: &str = crate::backend::container::CONTAINER_WORKSPACE_DIR;
+
+/// `path` as the caller wrote it, as the host sees it: a container agent names its files as its container does (`/workspace/...`),
+/// and the same file is under its working folder on the host. Any other path, and any path of a host agent, is unchanged.
+pub(crate) fn host_path_for(caller: &crate::backend::storage::AgentDefinition, base: &Path, path: &str) -> String {
+    if !caller.runtime().is_container() {
+        return path.to_string();
+    }
+    let path = path.trim();
+    match path.strip_prefix(IN_CONTAINER) {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => base.join(rest.trim_start_matches('/')).to_string_lossy().into_owned(),
+        _ => path.to_string(),
+    }
+}
+
+/// The reverse: the file at host path `host` under `base`, as the container names it. `None` when it is not under `base`.
+/// `host` comes from `resolve_output`, which builds it from the canonical form of the working folder, so `base` is tried as
+/// written and in its canonical spelling (a link in it, or a Windows short name like `RUNNER~1`, makes the two differ).
+pub(crate) fn container_path_for(base: &Path, host: &str) -> Option<String> {
+    let host = Path::new(host);
+    let canonical = base.canonicalize().ok().map(plain);
+    let rest = host.strip_prefix(base).ok().or_else(|| canonical.as_deref().and_then(|c| host.strip_prefix(c).ok()))?;
+    let rest: Vec<String> = rest.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    Some(format!("{IN_CONTAINER}/{}", rest.join("/")))
+}
+
 /// The archive to read: `file` under `base` (relative, or absolute inside it), an existing regular `.abf` file, reached by
 /// no `..` and no link that leaves `base`. The same folder `Agents export` writes to, so a file an agent or the person put
 /// there is the one it imports.
@@ -434,6 +477,21 @@ fn plain(path: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_container_names_the_file_by_where_its_working_folder_is_bound_however_the_folder_is_spelled() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("work").join("exports")).unwrap();
+        let canonical = plain(dir.path().join("work").canonicalize().unwrap());
+        let file = canonical.join("exports").join("a.abf");
+        // As written, and spelled another way that is the same folder (`..` is not folded by the path comparison).
+        let respelled = dir.path().join("work").join("exports").join("..");
+        for base in [canonical.clone(), respelled] {
+            assert_eq!(container_path_for(&base, file.to_str().unwrap()).as_deref(), Some("/workspace/exports/a.abf"), "{base:?}");
+        }
+        let elsewhere = tempfile::tempdir().unwrap();
+        assert_eq!(container_path_for(&canonical, elsewhere.path().join("a.abf").to_str().unwrap()), None);
+    }
 
     #[test]
     fn the_file_goes_under_the_working_folder_and_nowhere_else() {

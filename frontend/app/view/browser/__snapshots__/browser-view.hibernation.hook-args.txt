@@ -1,5 +1,5 @@
 window label win-2
-rect keys asleep,diag,held,model,onWakeWithoutLoad,placeholderRef,windowLabel
+rect keys asleep,diag,held,keepInside,model,onWakeWithoutLoad,placeholderRef,windowLabel
 rect.model is model true
 drag keys diag,model,paneCreated,paneRect,placeholderRef,unavailable
 rect.held follows the drag false true

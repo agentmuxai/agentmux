@@ -37,7 +37,7 @@ export interface FileTreeProps {
     onFocusEditor?: () => void;
 }
 
-export type FileTreeState = {
+type FileTreeState = {
     rows: Accessor<TreeRow[]>;
     tabStop: Accessor<string | null>;
     setTreeRef: (el: HTMLDivElement) => void;

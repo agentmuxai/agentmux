@@ -10,10 +10,9 @@
 import { createSignal, For, Show, type JSX } from "solid-js";
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
 import { Button } from "@/app/element/ui";
-import { t } from "@/app/i18n/i18n";
-import { openAuditSection } from "@/app/view/audit/open-audit";
+import { formatLocale, t } from "@/app/i18n/i18n";
+import { openMemory } from "@/app/store/section-panes";
 import type { HistoryUsage } from "@/types/rpc/HistoryUsage";
-import { formatLocale } from "@/app/i18n/i18n";
 import { formatBytes } from "@/util/format-bytes";
 import { formatRelativeTime } from "@/util/format-time";
 import { tip } from "@/app/element/tip";
@@ -102,7 +101,7 @@ export const HistoryUsagePopover = (props: HistoryUsagePopoverProps): JSX.Elemen
                                 density="compact"
                                 onClick={() => {
                                     props.onClose();
-                                    void openAuditSection("storage");
+                                    void openMemory("conversation-history");
                                 }}
                             >
                                 {t("historyUsage.openHistory")}

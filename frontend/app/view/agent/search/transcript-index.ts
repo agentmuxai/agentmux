@@ -12,13 +12,34 @@
 
 import { sessionOutcomeDetail, sessionOutcomeLabel } from "../../../agent-model/session-outcome-text";
 import type { DocumentNode } from "../../../agent-model/types";
+import { toolResultText } from "./tool-result-text";
 
 /** The most characters of one row that are folded and searched. */
 export const FOLD_CAP = 64 * 1024;
 /** How long a pass may run before it yields to the page. */
-export const SLICE_MS = 8;
+const SLICE_MS = 8;
 /** Rows between clock reads inside a slice. */
 const CLOCK_EVERY = 32;
+
+/** Tool names with a custom renderer that draws result strings as prose/JSON/markdown, not through the terminal preview. */
+const NON_TERMINAL_TOOL_NAMES = new Set(["WebSearch", "web_search", "WebFetch", "web_fetch", "ToolSearch"]);
+
+/** Whether the tool's panel draws its result strings as terminal text (so ANSI and controls must be decoded first). */
+function resultIsTerminal(node: Extract<DocumentNode, { type: "tool" }>): boolean {
+    const name = node.toolName ?? node.tool;
+    if (NON_TERMINAL_TOOL_NAMES.has(name)) return false;
+    const result = node.result;
+    if (result && typeof result === "object" && !Array.isArray(result)) {
+        const r = result as Record<string, unknown>;
+        if (typeof r.stdout === "string" || typeof r.stderr === "string" || typeof r.output === "string") return true;
+    }
+    if (node.tool === "Read" || node.tool === "Write" || node.tool === "Edit" || node.tool === "Agent") {
+        // Their structured results are drawn as code, diff or markdown; a bare string result falls back to the
+        // terminal preview (except an Agent report, which is markdown).
+        return typeof result === "string" && node.tool !== "Agent";
+    }
+    return true;
+}
 
 /** The text of a row the search reads: the one list that the index, the tests and the highlighter share. */
 export function searchableText(node: DocumentNode): string {
@@ -28,8 +49,14 @@ export function searchableText(node: DocumentNode): string {
         case "user_message":
         case "agent_message":
             return node.message;
-        case "tool":
-            return node.tool + " " + JSON.stringify(node.params ?? {});
+        case "tool": {
+            const head = node.tool + " " + JSON.stringify(node.params ?? {});
+            // A tool's output is searched too (bounded like the rest of the row): the words only its result has
+            // would otherwise never match. Its room is what the row cap leaves after the name and parameters.
+            const room = Math.max(0, FOLD_CAP - head.length - 1);
+            const result = toolResultText(node.result, room, resultIsTerminal(node));
+            return result ? `${head}\n${result}` : head;
+        }
         case "shell":
             return node.cmd + " " + node.title;
         case "jekt_message":
@@ -55,7 +82,7 @@ export interface PassClock {
 }
 
 /** `scheduler.yield` where the engine has it, else a zero timeout. */
-export const pageClock: PassClock = {
+const pageClock: PassClock = {
     now: () => performance.now(),
     yieldNow: () => {
         const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
@@ -70,22 +97,45 @@ interface Folded {
     pass: number;
 }
 
-export interface TranscriptIndex {
+/** One row the query hits, with how many times its text holds the query (non-overlapping, as the highlighter paints). */
+export interface SearchMatch {
+    id: string;
+    count: number;
+}
+
+/** What the index holds: rows in the cache, and the characters of their folded text. */
+interface IndexStats {
+    rows: number;
+    chars: number;
+}
+
+interface TranscriptIndex {
     /**
-     * The ids of the rows whose text holds `query` (already lower case), in document order, or null when
-     * `cancelled()` turned true during the pass. Rows unchanged since they were folded are not folded again.
+     * The rows whose text holds `query` (already lower case), in document order, each with its occurrence count;
+     * null when `cancelled()` turned true during the pass. Rows unchanged since they were folded are not folded again.
      */
-    search(nodes: readonly DocumentNode[], query: string, cancelled: () => boolean): Promise<string[] | null>;
+    search(nodes: readonly DocumentNode[], query: string, cancelled: () => boolean): Promise<SearchMatch[] | null>;
     /** How many rows have been folded so far (a row folded again counts again). */
     folds(): number;
+    /** The cached rows and the size of their folded text, for tests and diagnostics. */
+    stats(): IndexStats;
     /** Forget every row. */
     clear(): void;
+}
+
+/** Non-overlapping occurrences of `query` in `text`, the same count `findRanges` paints. */
+export function countOccurrences(text: string, query: string): number {
+    if (!query) return 0;
+    let count = 0;
+    for (let at = text.indexOf(query); at >= 0; at = text.indexOf(query, at + query.length)) count++;
+    return count;
 }
 
 export function createTranscriptIndex(clock: PassClock = pageClock, sliceMs: number = SLICE_MS): TranscriptIndex {
     const cache = new Map<string, Folded>();
     let folds = 0;
     let passes = 0;
+    let chars = 0;
 
     const folded = (node: DocumentNode, pass: number): string => {
         const hit = cache.get(node.id);
@@ -95,13 +145,14 @@ export function createTranscriptIndex(clock: PassClock = pageClock, sliceMs: num
         }
         folds++;
         const text = searchableText(node).slice(0, FOLD_CAP).toLowerCase();
+        chars += text.length - (hit?.text.length ?? 0);
         cache.set(node.id, { ref: node, text, pass });
         return text;
     };
 
     return {
         async search(nodes, query, cancelled) {
-            const out: string[] = [];
+            const out: SearchMatch[] = [];
             // Rows are marked as they are read, so a pass allocates nothing per row (a Set of every id, five times a
             // second while a streaming pane's bar is open, was megabytes of garbage a second on a long transcript).
             const pass = ++passes;
@@ -113,17 +164,28 @@ export function createTranscriptIndex(clock: PassClock = pageClock, sliceMs: num
                     sliceStart = clock.now();
                 }
                 const node = nodes[i];
-                if (folded(node, pass).includes(query)) out.push(node.id);
+                const count = countOccurrences(folded(node, pass), query);
+                if (count > 0) out.push({ id: node.id, count });
             }
             if (cancelled()) return null;
             // Rows that left the document (a different slice loaded) stop costing memory.
             // Only when the cache holds more rows than the document has: otherwise nothing has left, and the scan
             // (and its entry arrays) is skipped on the passes of a steadily growing transcript.
-            if (cache.size > nodes.length) cache.forEach((row, id) => (row.pass === pass ? undefined : cache.delete(id)));
+            if (cache.size > nodes.length) {
+                cache.forEach((row, id) => {
+                    if (row.pass === pass) return;
+                    chars -= row.text.length;
+                    cache.delete(id);
+                });
+            }
             return out;
         },
         folds: () => folds,
-        clear: () => cache.clear(),
+        stats: () => ({ rows: cache.size, chars }),
+        clear: () => {
+            cache.clear();
+            chars = 0;
+        },
     };
 }
 

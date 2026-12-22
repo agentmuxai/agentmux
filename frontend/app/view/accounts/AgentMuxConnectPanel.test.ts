@@ -11,7 +11,13 @@ const rpc = vi.hoisted(() => ({
     MuxBusLoginCancelCommand: vi.fn(),
 }));
 
+const host = vi.hoisted(() => ({ openExternalChecked: vi.fn() }));
+
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
+vi.mock("@/util/app-api", async (original) => ({
+    ...(await original<Record<string, unknown>>()),
+    getApi: () => ({ openExternalChecked: host.openExternalChecked, writeClipboardText: async () => {} }),
+}));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
 const SIGNED_OUT = { connected: false, email: "", cognitoDomain: "", expiresAt: 0, valid: false, needsReauth: false };
@@ -34,10 +40,12 @@ beforeEach(() => {
 
 // The controller's one cloud config lives at module level, so each test gets
 // a fresh module with its own build env.
-async function controller(compiledClientId: string) {
+async function controller(compiledClientId: string, platform?: NodeJS.Platform) {
     vi.stubEnv("VITE_MUXBUS_CLIENT_ID", compiledClientId);
     vi.stubEnv("VITE_MUXBUS_COGNITO_DOMAIN", "https://auth.compiled.test");
     vi.resetModules();
+    // Set on the module instance the panel is about to import.
+    if (platform) (await import("@/util/platformutil")).setPlatform(platform);
     const { useMuxBusStatus } = await import("./AgentMuxConnectPanel");
     return useMuxBusStatus();
 }
@@ -202,5 +210,102 @@ describe("useMuxBusStatus on a Headless server's page", () => {
         expect(rpc.MuxBusLoginCancelCommand).toHaveBeenCalledTimes(1);
         expect(muxbus.error()).toContain("timed out");
         expect(muxbus.signInUrl()).toBeNull();
+    });
+});
+
+describe("useMuxBusStatus on a Linux desktop", () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.clearAllMocks();
+    });
+
+    const linuxController = () => controller("compiled-id", "linux");
+
+    it("opens the address the server gives through the host, not in the server", async () => {
+        host.openExternalChecked.mockResolvedValue(undefined);
+        rpc.MuxBusLoginBeginCommand.mockResolvedValue({ url: "https://auth.example.test/oauth2/authorize?x=1" });
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, connected: true, email: "p@example.test", valid: true, loginState: "idle" });
+        const muxbus = await linuxController();
+        await muxbus.connect("Google");
+        expect(rpc.MuxBusLoginCommand).not.toHaveBeenCalled();
+        expect(host.openExternalChecked).toHaveBeenCalledWith("https://auth.example.test/oauth2/authorize?x=1");
+        expect(muxbus.status()?.connected).toBe(true);
+        expect(muxbus.error()).toBeNull();
+    });
+
+    it("says why no browser opened and keeps the address, until the sign-in ends", async () => {
+        host.openExternalChecked.mockRejectedValue(new Error("Could not open the link in a browser: xdg-open: exited with exit status: 3"));
+        rpc.MuxBusLoginBeginCommand.mockResolvedValue({ url: "https://auth.example.test/a" });
+        let shown: { url: string | null; error: string | null } | null = null;
+        const muxbus = await linuxController();
+        rpc.MuxBusStatusCommand.mockImplementation(async () => {
+            shown ??= { url: muxbus.signInUrl(), error: muxbus.error() };
+            return { ...SIGNED_OUT, loginState: "failed", loginError: "the sign-in was cancelled" };
+        });
+        await muxbus.connect();
+        expect(shown).toEqual({ url: "https://auth.example.test/a", error: expect.stringContaining("xdg-open") });
+        expect(muxbus.signInUrl()).toBeNull();
+        expect(muxbus.error()).toBe("the sign-in was cancelled");
+    });
+});
+
+// A sign-in in one window reaches another only as srv's `muxbus:status` event (each window is its own runtime):
+// the second window's controller, with no panel open, asks srv again.
+describe("useMuxBusStatus follows the session across windows", () => {
+    const SIGNED_IN = { connected: true, email: "a@example.test", cognitoDomain: "", expiresAt: 1, valid: true, needsReauth: false };
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.clearAllMocks();
+    });
+
+    async function openWindow() {
+        vi.resetModules();
+        const { createRoot } = await import("solid-js");
+        const panel = await import("./AgentMuxConnectPanel");
+        const store = await import("@/store/muxbus-delivery");
+        let controller!: ReturnType<typeof panel.useMuxBusStatus>;
+        const dispose = createRoot((d) => {
+            controller = panel.useMuxBusStatus();
+            return d;
+        });
+        return { controller, store, dispose };
+    }
+
+    it("turns the session from signed out to signed in on the event, without a refresh of its own", async () => {
+        rpc.MuxBusStatusCommand.mockResolvedValue(SIGNED_OUT);
+        const { controller, store, dispose } = await openWindow();
+        await controller.refresh();
+        expect(controller.status()?.connected).toBe(false);
+
+        vi.useFakeTimers();
+        rpc.MuxBusStatusCommand.mockResolvedValue(SIGNED_IN);
+        store.acceptMuxbusEvent({ state: "connected", since_ms: 1, account_email: "a@example.test" });
+        store.acceptMuxbusEvent({ state: "connected", since_ms: 2, account_email: "a@example.test" });
+        await vi.advanceTimersByTimeAsync(300);
+
+        expect(controller.status()?.connected).toBe(true);
+        // The two events in a row were one refresh, plus the one before them.
+        expect(rpc.MuxBusStatusCommand).toHaveBeenCalledTimes(2);
+        dispose();
+    });
+
+    it("asks again when its window gets the focus, and stops once its owner is gone", async () => {
+        rpc.MuxBusStatusCommand.mockResolvedValue(SIGNED_OUT);
+        const { controller, store, dispose } = await openWindow();
+        await controller.refresh();
+        vi.useFakeTimers();
+        rpc.MuxBusStatusCommand.mockResolvedValue(SIGNED_IN);
+
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(controller.status()?.connected).toBe(true);
+
+        dispose();
+        rpc.MuxBusStatusCommand.mockClear();
+        store.acceptMuxbusEvent({ state: "signed_out", since_ms: 3 });
+        window.dispatchEvent(new Event("focus"));
+        await vi.advanceTimersByTimeAsync(300);
+        expect(rpc.MuxBusStatusCommand).not.toHaveBeenCalled();
     });
 });

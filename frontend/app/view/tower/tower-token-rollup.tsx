@@ -17,12 +17,12 @@ import { stageWords } from "@/app/view/kanban/kanban-tokens";
 import "./tower-token-rollup.scss";
 
 export type RollupRange = KanbanTokensRollup["range"];
-export const ROLLUP_RANGES: RollupRange[] = ["7d", "30d", "all"];
+const ROLLUP_RANGES: RollupRange[] = ["7d", "30d", "all"];
 
 /** What srv answers to `kanban.tokens` for a board and a range (the generated type). */
 export type TokenRollup = KanbanTokensRollup;
 
-export interface RollupLine {
+interface RollupLine {
     key: string;
     label: string;
     value: string;
@@ -67,7 +67,7 @@ export function apartLines(r: TokenRollup): string[] {
     return out;
 }
 
-export interface TokenRollupProps {
+interface TokenRollupProps {
     /** Null while the first answer is awaited; an older srv that has no `kanban.tokens` never fills it. */
     rollup: TokenRollup | null;
     range: RollupRange;

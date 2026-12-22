@@ -10,11 +10,7 @@ handler returned true
       <div style="font-weight:bold;color:#7af">
         "🔬 Reducer Dispatch Ring"
       <span style="color:#777">
-        "("
-        "3"
-        "total —"
-        "<dev:diagnostics>"
-        ")"
+        "(3 total — <dev:diagnostics>)"
     <div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
       <select style="background-color:#222;color:#d0d0d0;border:1px solid #444;border-radius:3px;padding:2px 4px;font-family:inherit;font-size:inherit">
         <option value="">
@@ -82,11 +78,7 @@ select.value="layout"
       <div style="font-weight:bold;color:#7af">
         "🔬 Reducer Dispatch Ring"
       <span style="color:#777">
-        "("
-        "3"
-        "total —"
-        "<dev:diagnostics>"
-        ")"
+        "(3 total — <dev:diagnostics>)"
     <div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
       <select style="background-color:#222;color:#d0d0d0;border:1px solid #444;border-radius:3px;padding:2px 4px;font-family:inherit;font-size:inherit">
         <option value="">
@@ -139,11 +131,7 @@ select.value="layout"
       <div style="font-weight:bold;color:#7af">
         "🔬 Reducer Dispatch Ring"
       <span style="color:#777">
-        "("
-        "3"
-        "total —"
-        "<dev:diagnostics>"
-        ")"
+        "(3 total — <dev:diagnostics>)"
     <div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
       <select style="background-color:#222;color:#d0d0d0;border:1px solid #444;border-radius:3px;padding:2px 4px;font-family:inherit;font-size:inherit">
         <option value="">
@@ -167,11 +155,7 @@ select.value="browser-pane-state"
       <div style="font-weight:bold;color:#7af">
         "🔬 Reducer Dispatch Ring"
       <span style="color:#777">
-        "("
-        "3"
-        "total —"
-        "<dev:diagnostics>"
-        ")"
+        "(3 total — <dev:diagnostics>)"
     <div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
       <select style="background-color:#222;color:#d0d0d0;border:1px solid #444;border-radius:3px;padding:2px 4px;font-family:inherit;font-size:inherit">
         <option value="">
@@ -247,6 +231,7 @@ select.value="browser-pane-state"
               "1"
     <div data-stand="AgentPanePerfSection">
 select.value=""
+shortcutFor dev:diagnostics
 -- a new slice appears in the dropdown
 <div>
   <div style="position: fixed; bottom: 8px; left: 8px; background-color: rgba(20, 20, 20, 0.94); color: rgb(208, 208, 208); font-family: Menlo, Consolas, monospace; font-size: 11px; padding: 8px 10px; border-radius: 6px; width: 560px; max-height: 60vh; display: flex; flex-direction: column; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5); border: 1px solid rgb(68, 68, 68); z-index: 999998;">
@@ -254,11 +239,7 @@ select.value=""
       <div style="font-weight:bold;color:#7af">
         "🔬 Reducer Dispatch Ring"
       <span style="color:#777">
-        "("
-        "4"
-        "total —"
-        "<dev:diagnostics>"
-        ")"
+        "(4 total — <dev:diagnostics>)"
     <div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
       <select style="background-color:#222;color:#d0d0d0;border:1px solid #444;border-radius:3px;padding:2px 4px;font-family:inherit;font-size:inherit">
         <option value="">
@@ -353,6 +334,7 @@ select.value=""
 select.value=""
 Button onClick
 __resetDispatchLog
+shortcutFor dev:diagnostics
 -- after clear
 <div>
   <div style="position: fixed; bottom: 8px; left: 8px; background-color: rgba(20, 20, 20, 0.94); color: rgb(208, 208, 208); font-family: Menlo, Consolas, monospace; font-size: 11px; padding: 8px 10px; border-radius: 6px; width: 560px; max-height: 60vh; display: flex; flex-direction: column; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5); border: 1px solid rgb(68, 68, 68); z-index: 999998;">
@@ -360,11 +342,7 @@ __resetDispatchLog
       <div style="font-weight:bold;color:#7af">
         "🔬 Reducer Dispatch Ring"
       <span style="color:#777">
-        "("
-        "0"
-        "total —"
-        "<dev:diagnostics>"
-        ")"
+        "(0 total — <dev:diagnostics>)"
     <div style="display:flex;gap:6px;margin-bottom:6px;align-items:center">
       <select style="background-color:#222;color:#d0d0d0;border:1px solid #444;border-radius:3px;padding:2px 4px;font-family:inherit;font-size:inherit">
         <option value="">

@@ -37,6 +37,7 @@
  * docs/specs/SPEC_ASK_USER_QUESTION_ACCEPT_RECOMMENDED_BUTTON_2026_09_03.md.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { Markdown } from "@/app/element/markdown";
 import { LinkifiedText } from "@/app/element/linkified-text";
 import { Show, type JSX } from "solid-js";
@@ -61,7 +62,7 @@ export const AnsweredQuestionMessage = (props: AnsweredQuestionMessageProps): JS
             </Show>
             <Show
                 when={!props.cancelled}
-                fallback={<div class="agent-question-panel-cancelled-note">🚫 Cancelled — no answer provided</div>}
+                fallback={<div class="agent-question-panel-cancelled-note">{t("answeredQuestion.cancelled")}</div>}
             >
                 <div class="agent-user-message">
                     <div class="agent-user-message-content agent-user-message-content--flow">

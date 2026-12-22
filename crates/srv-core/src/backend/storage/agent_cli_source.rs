@@ -122,6 +122,16 @@ mod tests {
     }
 
     #[test]
+    fn deleting_an_agent_takes_its_row_so_a_later_agent_of_the_same_id_starts_on_the_managed_copy() {
+        let store = store();
+        let mut def = crate::backend::storage::agents::test_agent_def("moved-agent", "Mover", "claude", "host", 1, "");
+        store.agent_def_insert(&mut def).unwrap();
+        store.agent_cli_source_set(&def.id, AgentCliSource::System).unwrap();
+        store.agent_def_delete(&def.id).unwrap();
+        assert_eq!(store.agent_cli_source_get(&def.id), AgentCliSource::Managed);
+    }
+
+    #[test]
     fn the_request_word_is_managed_or_system_and_nothing_else() {
         assert_eq!(AgentCliSource::parse(None), Ok(AgentCliSource::Managed));
         assert_eq!(AgentCliSource::parse(Some("")), Ok(AgentCliSource::Managed));

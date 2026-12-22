@@ -12,10 +12,10 @@ import { WpsEvent } from "@/app/store/mps-events";
 import { onReconnectRefresh } from "@/app/store/domain-store";
 
 /** How often the pane asks again while shown, for the rows no event announces. */
-export const AUDIT_SAFETY_POLL_MS = 30_000;
+const AUDIT_SAFETY_POLL_MS = 30_000;
 
 /** A busy agent makes ten events a second; the pane asks again at most this often for them. */
-export const AUDIT_EVENT_THROTTLE_MS = 500;
+const AUDIT_EVENT_THROTTLE_MS = 500;
 
 /** `refresh` when the pane is shown, when srv writes a row, after a reconnect, and on the slow timer. */
 export function useAuditLive(visible: () => boolean, refresh: () => void): void {

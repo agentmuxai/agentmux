@@ -136,7 +136,10 @@ fn write_file(wd: &crate::backend::workdir_fs::Workdir, base_path: &Path, canoni
     // the frontend already resolved everything), so a non-Claude provider's startup-instructions file
     // (AGENTS.md, GEMINI.md, QWEN.md, .pi/APPEND_SYSTEM.md, ...) is recognized by filename membership against
     // the provider registry, not a literal string match.
-    if crate::backend::providers::is_known_startup_instructions_filename(&file.path) {
+    // The second file of a startup file too long for its harness (`startup_fit`) is written the same way.
+    if crate::backend::providers::is_known_startup_instructions_filename(&file.path)
+        || crate::backend::startup_fit::is_startup_overflow_filename(&file.path)
+    {
         // Never overwrites a pre-existing file (#2788): a simpler exists-guard than CLAUDE.md's full
         // ownership-aware materialization. See write_startup_instructions_respecting_existing for why a fuller
         // mechanism (the @import-based side-file fallback) isn't attempted here.

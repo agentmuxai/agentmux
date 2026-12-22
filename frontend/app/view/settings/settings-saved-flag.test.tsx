@@ -14,7 +14,7 @@ vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { SetConfigCommand: (...args: un
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
 import { DURATION_LINGER_MS } from "@/app/motion/tokens";
-import { set, SettingRow } from "./settings-controls";
+import { set, setMany, SettingRow } from "./settings-controls";
 import { resetSaveResults, trackSave } from "./settings-saved";
 
 const KEY = "model:spend_cap_usd:anthropic";
@@ -44,6 +44,23 @@ describe("the Saved flag", () => {
         fireEvent.click(getByRole("button"));
         await flush();
         expect(h.setConfig).toHaveBeenCalledWith({}, { [KEY]: 500 });
+    });
+
+    it("writes several settings in one command and reports a row named for any of them", async () => {
+        const CONFIRMED = "agy:vertex:owner_confirmed";
+        const { getByRole, queryByText } = render(() => (
+            <SettingRow
+                id="multi"
+                settingKey={KEY}
+                label="Cap"
+                control={<button onClick={() => setMany({ [KEY]: 500, [CONFIRMED]: false })}>write</button>}
+            />
+        ));
+        fireEvent.click(getByRole("button"));
+        await flush();
+        expect(h.setConfig).toHaveBeenCalledTimes(1);
+        expect(h.setConfig).toHaveBeenCalledWith({}, { [KEY]: 500, [CONFIRMED]: false });
+        expect(queryByText("Saved")).not.toBeNull();
     });
 
     it("shows once the write has succeeded, not before", async () => {

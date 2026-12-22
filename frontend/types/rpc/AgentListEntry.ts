@@ -10,4 +10,9 @@ export type AgentListEntry = { block_id: string, tab_id: string, agent_id: strin
  * Claude-priced estimate (#30143). `None` off a route, or before its first
  * priced response.
  */
-route_cost_usd?: number, };
+route_cost_usd?: number, 
+/**
+ * `muxapi_only` when the turn gate (docs/specs/SPEC_SENSITIVE_JEKT_TURN_GATE_2026_11_26.md section 4A) is on and this agent's
+ * own tools are not covered by it, only its MuxAPI calls. Absent when the gate is off or the agent's tools are covered.
+ */
+gate?: string, };

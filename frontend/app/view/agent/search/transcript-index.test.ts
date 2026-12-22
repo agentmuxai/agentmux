@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { DocumentNode } from "../../../agent-model/types";
 import {
     createTranscriptIndex,
+    countOccurrences,
     firstMatchFrom,
     FOLD_CAP,
     rawIdAtOrAfter,
@@ -39,6 +40,68 @@ describe("searchableText", () => {
             'Read {"file_path":"/a/b.ts"}'
         );
         expect(text({ type: "tool", id: "a", tool: "Read" })).toBe("Read {}");
+        expect(
+            text({
+                type: "tool",
+                id: "a",
+                tool: "Bash",
+                params: { command: "ls" },
+                status: "success",
+                result: { stdout: "alpha", stderr: "beta", exitCode: 0 },
+            })
+        ).toBe('Bash {"command":"ls"}\nalpha\nbeta');
+        expect(
+            text({ type: "tool", id: "a", tool: "Read", params: {}, result: { content: "the file body" } })
+        ).toBe('Read {}\nthe file body');
+        expect(
+            text({
+                type: "tool",
+                id: "a",
+                tool: "Read",
+                params: {},
+                result: {
+                    content: "caption",
+                    images: [{ mediaType: "image/png", data: "A".repeat(5000) }],
+                    file: { kind: "image", size: 42 },
+                },
+            })
+        ).toBe("Read {}\ncaption\nimage\n42");
+        expect(
+            text({
+                type: "tool",
+                id: "a",
+                tool: "Glob",
+                params: {},
+                result: { files: ["src/a.ts", "src/b.ts"] },
+            })
+        ).toBe("Glob {}\nsrc/a.ts\nsrc/b.ts");
+        expect(
+            text({
+                type: "tool",
+                id: "a",
+                tool: "Other",
+                params: {},
+                result: { content: [{ type: "text", text: "from a content block" }] },
+            })
+        ).toBe("Other {}\nfrom a content block");
+        expect(
+            text({
+                type: "tool",
+                id: "a",
+                tool: "Bash",
+                params: {},
+                result: { stdout: "hello \x1b[31mworld\x1b[0m", stderr: "" },
+            })
+        ).toBe("Bash {}\nhello world");
+        expect(
+            text({
+                type: "tool",
+                id: "a",
+                tool: "Read",
+                params: {},
+                result: { content: "hello \x1b[31mworld\x1b[0m" },
+            })
+        ).toBe("Read {}\nhello \x1b[31mworld\x1b[0m");
         expect(text({ type: "shell", id: "a", cmd: "ls -la", title: "List" })).toBe("ls -la List");
         expect(text({ type: "jekt_message", id: "a", from: "x", to: "y", message: "hi" })).toBe("x y hi");
         expect(text({ type: "system_note", id: "a", text: "compacted" })).toBe("compacted");
@@ -77,7 +140,70 @@ describe("createTranscriptIndex", () => {
     it("finds the rows holding the query, ignoring case, in document order", async () => {
         const index = createTranscriptIndex(immediate);
         const nodes = [md("a", "Hello World"), md("b", "nothing"), md("c", "say HELLO"), md("d", "hell")];
-        expect(await index.search(nodes, "hello", never)).toEqual(["a", "c"]);
+        expect(await index.search(nodes, "hello", never)).toEqual([
+            { id: "a", count: 1 },
+            { id: "c", count: 1 },
+        ]);
+    });
+
+    it("counts every occurrence in a row, the same non-overlapping matches the highlighter paints", async () => {
+        const index = createTranscriptIndex(immediate);
+        const nodes = [md("a", "hit hit HIT"), md("b", "nothing"), md("c", "hit")];
+        expect(await index.search(nodes, "hit", never)).toEqual([
+            { id: "a", count: 3 },
+            { id: "c", count: 1 },
+        ]);
+        expect(countOccurrences("aaaa", "aa")).toBe(2);
+        expect(countOccurrences("abc", "")).toBe(0);
+    });
+
+    it("finds the words only a tool's output has, and bounds the result text at the row cap", async () => {
+        const index = createTranscriptIndex(immediate);
+        const tool = (id: string, result: unknown) =>
+            ({ type: "tool", id, tool: "Bash", params: { command: "ls" }, status: "success", result }) as DocumentNode;
+        const nodes = [
+            tool("out", { stdout: "only in the output needle", stderr: "", exitCode: 0 }),
+            tool("big", { stdout: "x".repeat(FOLD_CAP) + "needle", stderr: "", exitCode: 0 }),
+        ];
+        expect(await index.search(nodes, "needle", never)).toEqual([{ id: "out", count: 1 }]);
+        // A result word near the start still fits after the name and parameters.
+        const near = [tool("near", { stdout: "needle" + "x".repeat(FOLD_CAP), stderr: "", exitCode: 0 })];
+        expect(await index.search(near, "needle", never)).toEqual([{ id: "near", count: 1 }]);
+        expect(searchableText(near[0] as never).length).toBeLessThanOrEqual(FOLD_CAP);
+    });
+
+    it("finds a phrase that ANSI colour codes only interrupt in the raw terminal output", async () => {
+        const index = createTranscriptIndex(immediate);
+        const colored = { stdout: "hello \x1b[31mworld\x1b[0m", stderr: "", exitCode: 0 };
+        const nodes = [
+            { type: "tool", id: "t", tool: "Bash", params: { command: "echo hi" }, status: "success", result: colored } as DocumentNode,
+        ];
+        expect(await index.search(nodes, "hello world", never)).toEqual([{ id: "t", count: 1 }]);
+    });
+
+    it("keeps the indexed text bounded on a long conversation, folding each row once", async () => {
+        const index = createTranscriptIndex(immediate);
+        const output = { stdout: `needle\n${"line of output\n".repeat(80)}`, stderr: "", exitCode: 0 };
+        const nodes: DocumentNode[] = [];
+        for (let i = 0; i < 2_000; i++) {
+            nodes.push(
+                i % 2 === 0
+                    ? md(`m${i}`, "message text ".repeat(200))
+                    : ({ type: "tool", id: `t${i}`, tool: "Bash", params: { command: "run" }, status: "success", result: output } as DocumentNode)
+            );
+        }
+        expect(await index.search(nodes, "needle", never)).toHaveLength(1_000);
+        expect(index.folds()).toBe(2_000);
+        const { rows, chars } = index.stats();
+        expect(rows).toBe(2_000);
+        // The folded copy is about the rows' own text (2.6k of message + ~1.3k of output each), not more.
+        expect(chars).toBeGreaterThan(3_000_000);
+        expect(chars).toBeLessThan(5_000_000);
+        // A no-hit query costs no new folds.
+        await index.search(nodes, "absent", never);
+        expect(index.folds()).toBe(2_000);
+        index.clear();
+        expect(index.stats()).toEqual({ rows: 0, chars: 0 });
     });
 
     it("folds a row once: a second query reads the cache, a changed row is folded alone", async () => {
@@ -89,7 +215,7 @@ describe("createTranscriptIndex", () => {
         expect(index.folds()).toBe(3);
         // A streamed row: the same id, a new object.
         const grown = [nodes[0], md("b", "two more"), nodes[2]];
-        expect(await index.search(grown, "more", never)).toEqual(["b"]);
+        expect(await index.search(grown, "more", never)).toEqual([{ id: "b", count: 1 }]);
         expect(index.folds()).toBe(4);
     });
 
@@ -107,14 +233,23 @@ describe("createTranscriptIndex", () => {
         const index = createTranscriptIndex(immediate);
         const row = md("a", "x".repeat(FOLD_CAP) + "needle");
         expect(await index.search([row], "needle", never)).toEqual([]);
-        expect(await index.search([md("b", "x".repeat(FOLD_CAP - 6) + "needle")], "needle", never)).toEqual(["b"]);
+        expect(await index.search([md("b", "x".repeat(FOLD_CAP - 6) + "needle")], "needle", never)).toEqual([
+            { id: "b", count: 1 },
+        ]);
     });
 
     it("keeps ids and order stable when rows are added before a match", async () => {
         const index = createTranscriptIndex(immediate);
         const base = [md("b", "hit"), md("c", "hit")];
-        expect(await index.search(base, "hit", never)).toEqual(["b", "c"]);
-        expect(await index.search([md("a", "hit"), ...base], "hit", never)).toEqual(["a", "b", "c"]);
+        expect(await index.search(base, "hit", never)).toEqual([
+            { id: "b", count: 1 },
+            { id: "c", count: 1 },
+        ]);
+        expect(await index.search([md("a", "hit"), ...base], "hit", never)).toEqual([
+            { id: "a", count: 1 },
+            { id: "b", count: 1 },
+            { id: "c", count: 1 },
+        ]);
     });
 
     it("yields between slices, scans no row twice, and never runs a slice past its budget", async () => {

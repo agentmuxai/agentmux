@@ -20,18 +20,20 @@ const KIND_ICON: Record<ChatConversationKind, string> = {
 };
 
 /** The conversations of a section, most recent first, then by name. */
-export function sectionConversations(all: readonly ChatConversation[], kinds: readonly ChatConversationKind[]): ChatConversation[] {
+function sectionConversations(all: readonly ChatConversation[], kinds: readonly ChatConversationKind[]): ChatConversation[] {
     return all
         .filter((c) => kinds.includes(c.kind))
         .slice()
         .sort((a, b) => b.last_message_at - a.last_message_at || a.name.localeCompare(b.name));
 }
 
-export interface ChatRailProps {
+interface ChatRailProps {
     conversations: readonly ChatConversation[];
     selected: string | null;
     onSelect: (id: string) => void;
     onOpenInPane: (id: string) => void;
+    /** Starts a new conversation (the plus above the list). */
+    onNew?: () => void;
 }
 
 function unreadLabel(c: ChatConversation): string {
@@ -45,6 +47,13 @@ function unreadLabel(c: ChatConversation): string {
 export function ChatRail(props: ChatRailProps): JSX.Element {
     return (
         <nav class="chat-rail" aria-label={t("chat.rail.aria")}>
+            <Show when={props.onNew}>
+                <div class="chat-rail-tools">
+                    <Button density="compact" icon="plus" onClick={() => props.onNew?.()}>
+                        {t("chat.rail.new")}
+                    </Button>
+                </div>
+            </Show>
             <Show when={props.conversations.length > 0} fallback={<p class="chat-rail-empty">{t("chat.rail.empty")}</p>}>
                 <For each={RAIL_SECTIONS}>
                     {(section) => {

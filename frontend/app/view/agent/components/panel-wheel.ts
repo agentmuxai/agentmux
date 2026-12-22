@@ -12,10 +12,10 @@
  * left to scroll-handoff.ts, which hands the wheel to the transcript.
  */
 
-export type Axis = "x" | "y";
+type Axis = "x" | "y";
 
 /** What the panel does with one wheel event it keeps. */
-export type PanelWheel =
+type PanelWheel =
     /** The browser scrolls the part under the pointer, which has room. */
     | { kind: "native" }
     /** Nothing in the panel can move that way: the event is cancelled and nothing moves. */

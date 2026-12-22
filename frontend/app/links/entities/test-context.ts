@@ -6,7 +6,7 @@
 import { buildAgentIndex, buildTaskIndex } from "./indexes";
 import type { AgentEntry, LinkContext, Segment, TaskEntry } from "./types";
 
-export const ROSTER: AgentEntry[] = [
+const ROSTER: AgentEntry[] = [
     { id: "opaz-0909m", slug: "opaz", name: "Opaz" },
     { id: "camper-0622h", slug: "camper", name: "Camper" },
     { id: "posa-1", slug: "posa", name: "Posa" },

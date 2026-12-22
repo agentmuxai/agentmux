@@ -30,7 +30,7 @@ type ProcessListResult = Awaited<ReturnType<typeof RpcApi.AgentProcessListComman
 export type TrackedProcessInfo = ProcessListResult["processes"][number];
 export type TrackingConfidence = ProcessListResult["confidence"];
 
-export interface TrackedProcesses {
+interface TrackedProcesses {
     /** Current members, newest additions appended. */
     list: Accessor<TrackedProcessInfo[]>;
     /** How reliable this platform's tracking is; `none` = no tracker. */

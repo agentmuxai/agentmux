@@ -187,6 +187,119 @@ async fn any_agent_holds_and_unholds_a_waiting_task_and_the_history_says_who() {
 }
 
 #[tokio::test]
+async fn a_claim_recovers_a_task_whose_lease_ran_out_and_the_history_says_so() {
+    let (app, state) = app_and_state();
+    let (_, v) = post(&app, "/agentmux/work", json!({"title": "t", "payload": "p"})).await;
+    let num = v["num"].as_i64().unwrap();
+    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a1", "lease_ms": 1})).await;
+    assert_eq!(c["num"].as_i64(), Some(num));
+    let first = c["attempt"].as_i64().unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+
+    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a2"})).await;
+    assert_eq!(c["num"].as_i64(), Some(num), "the next claimer gets the expired task: {c}");
+    assert!(c["attempt"].as_i64().unwrap() > first, "a new attempt: {c}");
+    let rows = history(&state, num);
+    assert!(rows.iter().any(|(k, _, why)| k == "expired" && why == "lease expired"), "{rows:?}");
+}
+
+/// Reap the expired claims without taking the task itself: a claim for a kind nothing matches.
+async fn reap_expired(app: &Api) {
+    let (s, v) = post(app, "/agentmux/work/claim", json!({"agent_id": "reaper", "kind": "no-such-kind"})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+}
+
+#[tokio::test]
+async fn a_holder_can_complete_its_own_task_after_its_lease_expired() {
+    let app = app();
+    let (_, v) = post(&app, "/agentmux/work", json!({"title": "t", "payload": "p", "max_attempts": 1})).await;
+    let num = v["num"].as_i64().unwrap();
+    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a1", "lease_ms": 1})).await;
+    let attempt = c["attempt"].as_i64().unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    reap_expired(&app).await;
+
+    let (s, v) = post(
+        &app,
+        &format!("/agentmux/work/{num}/complete"),
+        json!({"agent_id": "a1", "attempt": attempt, "result": "done"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["state"], "done", "{v}");
+}
+
+#[tokio::test]
+async fn a_holder_can_submit_its_own_task_after_its_lease_expired() {
+    let app = app();
+    let (_, v) = post(
+        &app,
+        "/agentmux/work",
+        json!({"title": "t", "payload": "p", "max_attempts": 1, "review": true}),
+    )
+    .await;
+    let num = v["num"].as_i64().unwrap();
+    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a1", "lease_ms": 1})).await;
+    let attempt = c["attempt"].as_i64().unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    reap_expired(&app).await;
+
+    let (s, v) = post(
+        &app,
+        &format!("/agentmux/work/{num}/submit"),
+        json!({"agent_id": "a1", "attempt": attempt, "text": "PR #1"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["state"], "review", "{v}");
+}
+
+#[tokio::test]
+async fn a_holder_can_reclaim_by_id_its_own_task_after_its_lease_expired() {
+    let app = app();
+    let (_, v) = post(&app, "/agentmux/work", json!({"title": "t", "payload": "p", "max_attempts": 1})).await;
+    let num = v["num"].as_i64().unwrap();
+    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a1", "lease_ms": 1})).await;
+    let first = c["attempt"].as_i64().unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+
+    let (s, again) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a1", "id": num.to_string()})).await;
+    assert_eq!(s, StatusCode::OK, "{again}");
+    assert_eq!(again["claimed"], true, "{again}");
+    assert_eq!(again["num"].as_i64(), Some(num));
+    assert!(again["attempt"].as_i64().unwrap() > first, "a new attempt: {again}");
+}
+
+#[tokio::test]
+async fn another_agents_claim_after_expiry_wins_and_the_old_holder_is_refused() {
+    let app = app();
+    let (_, v) = post(&app, "/agentmux/work", json!({"title": "t", "payload": "p"})).await;
+    let num = v["num"].as_i64().unwrap();
+    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a1", "lease_ms": 1})).await;
+    let old_attempt = c["attempt"].as_i64().unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+
+    let (_, c2) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a2", "id": num.to_string()})).await;
+    assert_eq!(c2["claimed"], true, "{c2}");
+    let (s, v) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a1", "id": num.to_string()})).await;
+    assert_eq!((s, v["claimed"].as_bool()), (StatusCode::OK, Some(false)), "{v}");
+    let (s, v) = post(
+        &app,
+        &format!("/agentmux/work/{num}/complete"),
+        json!({"agent_id": "a1", "attempt": old_attempt, "result": "stale"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    let (s, v) = post(
+        &app,
+        &format!("/agentmux/work/{num}/complete"),
+        json!({"agent_id": "a2", "attempt": c2["attempt"], "result": "done"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+}
+
+#[tokio::test]
 async fn only_its_holder_can_put_a_claimed_task_on_hold_and_the_pause_costs_no_attempt() {
     let app = app();
     post(&app, "/agentmux/work", json!({"title": "t", "payload": "p"})).await;

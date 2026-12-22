@@ -10,17 +10,17 @@ import type { ApiRetryState } from "@/types/rpc/ApiRetryState";
 import { createSignal, onCleanup, type Accessor } from "solid-js";
 
 /** A retry with its next attempt on this renderer's clock. */
-export type ApiRetryView = Omit<ApiRetryState, "retryInMs"> & { nextRetryAt: number };
+type ApiRetryView = Omit<ApiRetryState, "retryInMs"> & { nextRetryAt: number };
 
 /** srv sends the time remaining, not a deadline: the two clocks need not agree. */
-export function toApiRetryView(retry: ApiRetryState | null, receivedAt: number): ApiRetryView | null {
+function toApiRetryView(retry: ApiRetryState | null, receivedAt: number): ApiRetryView | null {
     if (!retry) return null;
     const { retryInMs, ...rest } = retry;
     return { ...rest, nextRetryAt: receivedAt + retryInMs };
 }
 
 /** What the pane shows, and the revision it came from. */
-export interface AppliedApiRetry {
+interface AppliedApiRetry {
     revision: number;
     view: ApiRetryView | null;
 }
@@ -30,7 +30,7 @@ export interface AppliedApiRetry {
  * the mount-time answer can arrive out of order, and srv's revision says
  * which is current.
  */
-export function applyApiRetryEvent(
+function applyApiRetryEvent(
     applied: AppliedApiRetry | null,
     event: ApiRetryEvent,
     receivedAt: number

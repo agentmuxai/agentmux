@@ -229,6 +229,13 @@ struct AcpInner {
     kill_tx: Option<tokio::sync::oneshot::Sender<bool>>,
     /// First user prompt, deferred until session/create completes.
     pending_prompt: Option<String>,
+    /// Whether `pending_prompt` holds a message whose send failed after a reservation was taken for it
+    /// (`write_prompt`): a resubmission of the same words is a retry of that message, and the queued copy
+    /// is dropped at the join instead of sent twice. Any other queued prompt is the person's own message,
+    /// and an identical later message is a second message, not a retry.
+    pending_failed_write: bool,
+    /// The text of the last prompt sent (not `/compact`): what srv sends again when the provider says it is busy (`acp_busy`).
+    last_prompt: Option<String>,
     /// A first prompt held for the person to accept the hosted model the harness runs instead of the local one asked
     /// for: `flush_pending_prompt` sends nothing while it is set (#49491).
     pending_model_choice: Option<PendingModelChoice>,
@@ -238,6 +245,10 @@ struct AcpInner {
     /// ACP v1 handshake: the `initialize` request, whose result decides
     /// between `session/new` and `session/load`.
     init_request_id: Option<u64>,
+    /// The `authenticate` request in flight (an agent that signs in with Application Default Credentials), and the session
+    /// request it holds back until the agent has answered it.
+    authenticate_request_id: Option<u64>,
+    after_authenticate: Option<((&'static str, serde_json::Value), Option<String>)>,
     /// The `session/new` or `session/load` request in flight.
     session_request_id: Option<u64>,
     /// The session being loaded: its result carries no id of its own.
@@ -261,10 +272,41 @@ struct AcpInner {
     /// The agent's `cmd:env`, which `.mcp.json`'s `${VAR}` placeholders expand from
     /// (then srv's own environment, which the agent inherits).
     mcp_env: HashMap<String, String>,
+    /// The token endpoint of an Antigravity agent on a Vertex service account (`agy_vertex`): it serves while the
+    /// agent's process lives, and ends when the agent stops or starts again.
+    agy_vertex: Option<crate::backend::agy_vertex::Running>,
+    /// The harness runs in the agent's container: its MCP servers keep the command names the image knows, and none
+    /// of this machine's environment expands into them.
+    in_container: bool,
     /// The model and effort selects the harness last reported (`harness_options`): what a switch is addressed to.
     harness: crate::backend::harness_options::Options,
     /// Switches of a setting sent to the harness and not yet answered, by request id: the answer ends the wait.
-    option_switches: HashMap<u64, tokio::sync::oneshot::Sender<Result<(), String>>>,
+    option_switches: HashMap<u64, (tokio::sync::oneshot::Sender<Result<(), String>>, Option<String>)>,
+    /// Conservative local Vertex reservations, keyed by ACP prompt id.
+    vertex_reservations: HashMap<u64, u64>,
+}
+
+fn reserve_vertex_prompt(inner: &AcpInner, block_id: &str, prompt: &str) -> Result<Option<u64>, String> {
+    let Some(vertex) = inner.agy_vertex.as_ref() else {
+        return Ok(None);
+    };
+    let reading = crate::backend::context_reading::get(block_id);
+    let model = reading
+        .as_ref()
+        .and_then(|r| r.model.as_deref())
+        .or(inner.harness.model.as_ref().map(|model| model.current.as_str()))
+        .unwrap_or(crate::backend::agy_vertex::spend::GEMINI_4_ARGON);
+    let context_tokens = reading.as_ref().and_then(|r| r.tokens);
+    let first_prompt = reading.as_ref().is_none_or(|r| r.calls_since_compaction == 0);
+    let prompt_tokens = prompt.len().saturating_add(3) as u64 / 4;
+    crate::backend::agy_vertex::spend::reserve_prompt(
+        vertex.billing_project(),
+        model,
+        prompt_tokens,
+        context_tokens,
+        first_prompt,
+    )
+    .map(Some)
 }
 
 /// What `submit_input` says to a slash command that arrives while a turn is running: a harness takes `/compact` only
@@ -302,8 +344,34 @@ impl AcpInner {
         true
     }
 
+    /// [`Self::joined_with_queue`] for a prompt about to be sent: the text is kept as the last prompt, for the turn to be sent
+    /// again when the provider says it is busy (`acp_busy`).
+    fn joined_to_send(&mut self, message: String) -> String {
+        // A retry of a message whose send failed and was queued (reported deferred, not sent) takes the
+        // queued copy as the text: joining would send the same words twice in one prompt. A prompt queued
+        // any other way is the person's own message; identical words then are a second message.
+        if self.pending_failed_write && self.pending_prompt.as_deref() == Some(message.as_str()) {
+            self.pending_prompt = None;
+        }
+        let text = self.joined_with_queue(message);
+        self.last_prompt = Some(text.clone());
+        text
+    }
+
+    fn peek_joined_with_queue(&self, message: &str) -> String {
+        match self.pending_prompt.as_deref() {
+            // A retry of a failed-send message already queued goes as the one copy, not two.
+            Some(earlier) if self.pending_failed_write && earlier == message => earlier.to_string(),
+            Some(earlier) => format!("{earlier}\n\n{message}"),
+            None => message.to_string(),
+        }
+    }
+
     /// The queue, if any, followed by `message`, taken as one text.
     fn joined_with_queue(&mut self, message: String) -> String {
+        // Whatever was queued is being taken into a send or a new queueing now: it is no longer the
+        // untouched failed-send copy a retry may dedup against.
+        self.pending_failed_write = false;
         match self.pending_prompt.take() {
             Some(earlier) => format!("{earlier}\n\n{message}"),
             None => message,
@@ -341,7 +409,7 @@ pub struct AcpController {
     /// restart): their answer's `stopReason: "cancelled"` is srv's doing, not the harness aborting
     /// mid-task, so it is not recorded as a cancelled turn (and not resumed).
     srv_cancelled_prompts: Arc<Mutex<HashSet<u64>>>,
-    /// Serializes `ensure_started`, so two deliveries that find the agent
+    /// Serializes `start` (a resync's and a message delivery's alike), so two that find the agent
     /// stopped can't both start it.
     start_lock: Mutex<()>,
     /// srv's auth key, for the agent's `agentmux-mcp` (`with_auth_key`):
@@ -373,6 +441,7 @@ impl AcpController {
         mstore: Option<Arc<Store>>,
         filestore: Option<Arc<FileStore>>,
     ) -> Self {
+        crate::backend::agy_vertex::spend::install_store(mstore.clone());
         let health_monitor = Arc::new(TurnActivityTracker::for_block(block_id.clone(), broker.as_ref()));
         Self {
             tab_id,
@@ -386,9 +455,13 @@ impl AcpController {
                 stdin_tx: None,
                 kill_tx: None,
                 pending_prompt: None,
+                pending_failed_write: false,
+                last_prompt: None,
                 pending_model_choice: None,
                 announced_commands: None,
                 init_request_id: None,
+                authenticate_request_id: None,
+                after_authenticate: None,
                 session_request_id: None,
                 loading_session: None,
                 session_failed: false,
@@ -398,8 +471,11 @@ impl AcpController {
                 mcp_json: None,
                 mcp_servers: Vec::new(),
                 mcp_env: HashMap::new(),
+                agy_vertex: None,
+                in_container: false,
                 harness: Default::default(),
                 option_switches: HashMap::new(),
+                vertex_reservations: HashMap::new(),
             })),
             broker,
             event_bus,
@@ -465,17 +541,6 @@ impl AcpController {
         Ok(old)
     }
 
-    /// Build a JSON-RPC 2.0 request.
-    fn make_request(&self, method: &str, params: serde_json::Value) -> String {
-        let id = self.next_id();
-        serde_json::json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": method,
-            "params": params,
-        }).to_string()
-    }
-
     /// Build a JSON-RPC 2.0 notification (no id field).
     fn make_notification(&self, method: &str, params: serde_json::Value) -> String {
         serde_json::json!({
@@ -502,7 +567,7 @@ impl AcpController {
         let msg_rx = self.register_running(pid, kill_tx);
         self.spawn_stdin_writer(stdin, msg_rx);
         self.spawn_stdout_reader(stdout);
-        self.spawn_process_waiter(child, kill_rx);
+        self.spawn_process_waiter(spawn_steps::AcpProcess::Host(child), kill_rx);
         self.send_initialize(&working_dir);
 
         Ok(())
@@ -543,13 +608,8 @@ impl AcpController {
     }
 
     /// Start the agent again if its process has exited, from the pane's
-    /// meta; a no-op when it is running. One start at a time: a second
-    /// delivery waits here and then finds it running.
+    /// meta; a no-op when it is running (`Controller::start` takes the one-start-at-a-time lock and checks).
     pub fn ensure_started(&self, block_meta: super::super::obj::MetaMapType) -> Result<(), String> {
-        let _one_at_a_time = self.start_lock.lock().unwrap();
-        if self.is_running() {
-            return Ok(());
-        }
         Controller::start(self, block_meta, None, false)
     }
 
@@ -579,6 +639,7 @@ impl AcpController {
     /// [`Controller::send_input`], saying whether the agent has the message or it waits: for the pane to
     /// start (`Deferred`: no session yet) or for the turn in flight to end.
     fn submit_input(&self, input: BlockInputUnion) -> Result<SendOutcome, String> {
+        let mut outcome = SendOutcome::Sent;
         if let Some(data) = input.input_data {
             // Raw input from the frontend — treat as a user message.
             // The frontend sends the user prompt as UTF-8 bytes.
@@ -607,8 +668,8 @@ impl AcpController {
                         // A turn in flight: an ACP agent takes one prompt at a time, so the message waits for the
                         // turn's end (`flush_queued_prompt`); the outstanding set is locked so it cannot end in between.
                         {
-                            let outstanding = self.outstanding_prompt_ids.lock().unwrap();
-                            if !outstanding.is_empty() {
+                            let mut outstanding = self.outstanding_prompt_ids.lock().unwrap();
+                            if !outstanding.is_empty() && !self.replace_unanswered(&inner, &mut outstanding) {
                                 if is_compact_command(&message) {
                                     return Err(TURN_RUNNING.to_string());
                                 }
@@ -616,7 +677,7 @@ impl AcpController {
                                 return Ok(SendOutcome::Deferred);
                             }
                         }
-                        // Not built via make_request: the id must be captured so it can be tracked as outstanding
+                        // The request is built here: the id must be captured so it can be tracked as outstanding
                         // (see outstanding_prompt_ids's doc comment). Inserted before the turn is marked active
                         // and before the enqueue below, so the prompt's answer always finds both.
                         let prompt_id = self.next_id();
@@ -624,10 +685,13 @@ impl AcpController {
                         // Atomic read-and-write (as persistent/input.rs's guard), and before the stdin enqueue: a fast
                         // agent can have the reader publish its `stopReason` before this thread would reach the mark (#2338).
                         self.health_monitor.mark_turn_active_returning_was_active();
-                        // What waited for a turn that has since ended goes ahead of this message, in the one prompt:
-                        // sent apart, the queued text would be a second prompt while this one is in flight.
-                        // `/compact` goes alone, as a command: what waited goes after it, at the turn's end.
-                        let message = if is_compact_command(&message) { self.carries_compaction(prompt_id); message } else { inner.joined_with_queue(message) };
+                        let prompt = inner.peek_joined_with_queue(&message);
+                        if let Err(error) = self.reserve_prompt(&mut inner, prompt_id, &prompt) {
+                            return self.reject_prompt(inner, prompt_id, message, error);
+                        }
+                        // What waited for a turn that has since ended goes ahead of this message in one prompt.
+                        // `/compact` goes alone, as a command.
+                        let message = if is_compact_command(&message) { inner.last_prompt = None; self.carries_compaction(prompt_id); message } else { inner.joined_to_send(message) };
                         (sid, prompt_id, message)
                     }
                     None if inner.session_failed => {
@@ -642,32 +706,17 @@ impl AcpController {
                         // it; the stdout reader sends it once the session
                         // exists. Sent with no session id, the agent would
                         // reject it and the message would be lost.
+                        // An agent on Vertex whose billing guardrails are not confirmed would be refused when the queue
+                        // flushes, after the sender was told "delivered": it is told now.
+                        if let Some(error) = inner.agy_vertex.as_ref().and_then(|v| crate::backend::agy_vertex::spend::confirmation_error(v.billing_project())) {
+                            return Err(error);
+                        }
                         inner.queue(message);
                         return Ok(SendOutcome::Deferred);
                     }
                 }
             };
-            let req = serde_json::json!({
-                "jsonrpc": "2.0",
-                "id": prompt_id,
-                "method": "session/prompt",
-                "params": prompt_params(&session_id, &message),
-            }).to_string();
-            // Publish the turn_active flip, mirroring persistent/queue.rs's
-            // send_message and persistent/input.rs's send_user_message
-            // (which both call self.publish_status() right after the same
-            // atomic turn-active mark). Without this,
-            // wasTurnActive === false left over from an EARLIER turn's
-            // end-of-turn publish (or the initial spawn publish) is
-            // indistinguishable from genuine current idleness — a `/login`
-            // that defers a controller refresh during THIS turn, followed
-            // by a premature frontend Done transition, would see
-            // isBackendTurnConfirmedIdle() read true from that stale
-            // signal and force-restart the controller, killing the
-            // actually-active turn (#2338).
-            self.publish_status();
-
-            self.write_prompt(prompt_id, req)?;
+            outcome = self.send_prompt(&session_id, prompt_id, message)?;
         }
 
         if let Some(sig) = input.sig_name {
@@ -676,7 +725,66 @@ impl AcpController {
             }
         }
 
-        Ok(SendOutcome::Sent)
+        Ok(outcome)
+    }
+
+    /// Whether the prompts in flight are ones the harness has not answered at all for [`first_answer_watch::SILENT_AFTER_MS`]
+    /// (the pane says "No answer yet"). A new message, the row's Retry or one the person types, then takes their place instead
+    /// of waiting behind them for good: they are asked to cancel (`session/cancel`), forgotten, and a late answer to them is
+    /// srv's own cancel. The pass is timed again from the new prompt.
+    fn replace_unanswered(&self, inner: &AcpInner, outstanding: &mut HashSet<u64>) -> bool {
+        let tracker = &self.health_monitor;
+        let pane = super::first_answer_watch::Pane {
+            turn_active: true,
+            awaiting_user: self.awaiting_user_reply(),
+            pass_started_ms: tracker.pass_started_ms(),
+            last_answer_ms: tracker.last_answer_ms(),
+        };
+        let now_ms = agentmux_common::time::now_ms();
+        if super::first_answer_watch::silent_for(now_ms, &pane, super::first_answer_watch::SILENT_AFTER_MS).is_none() {
+            return false;
+        }
+        if let (Some(tx), Some(session_id)) = (inner.stdin_tx.as_ref(), inner.session_id.as_ref()) {
+            let cancel = serde_json::json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session_id } });
+            let _ = tx.try_send(cancel.to_string());
+        }
+        self.srv_cancelled_prompts.lock().unwrap().extend(outstanding.iter().copied());
+        outstanding.clear();
+        tracker.restart_pass_clock();
+        true
+    }
+
+    fn reserve_prompt(&self, inner: &mut AcpInner, prompt_id: u64, prompt: &str) -> Result<(), String> {
+        let Some(reservation) = reserve_vertex_prompt(inner, &self.block_id, prompt)? else {
+            return Ok(());
+        };
+        inner.vertex_reservations.insert(prompt_id, reservation);
+        Ok(())
+    }
+
+    fn reject_prompt(
+        &self,
+        inner: std::sync::MutexGuard<'_, AcpInner>,
+        prompt_id: u64,
+        _message: String,
+        error: String,
+    ) -> Result<SendOutcome, String> {
+        drop(inner);
+        self.outstanding_prompt_ids.lock().unwrap().remove(&prompt_id);
+        self.health_monitor.set_active_turn(false);
+        self.publish_status();
+        Err(error)
+    }
+
+    fn send_prompt(&self, session_id: &str, prompt_id: u64, message: String) -> Result<SendOutcome, String> {
+        let req = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": prompt_id,
+            "method": "session/prompt",
+            "params": prompt_params(session_id, &message),
+        }).to_string();
+        self.publish_status();
+        self.write_prompt(prompt_id, req, message)
     }
 
     /// The `/compact` written as prompt `prompt_id` is the one a compaction in progress waits for.
@@ -686,7 +794,7 @@ impl AcpController {
 
     /// Write the prompt `prompt_id` to the agent's stdin. When that fails, the prompt is taken out of the
     /// outstanding set again and the turn is over unless another prompt is still in flight.
-    fn write_prompt(&self, prompt_id: u64, req: String) -> Result<(), String> {
+    fn write_prompt(&self, prompt_id: u64, req: String, message: String) -> Result<SendOutcome, String> {
         let send_result = {
             let inner = self.inner.lock().unwrap();
             if let Some(ref tx) = inner.stdin_tx {
@@ -729,9 +837,38 @@ impl AcpController {
                 self.health_monitor.set_active_turn(false);
                 self.publish_status();
             }
+            let mut requeued = false;
+            let reservation = {
+                let mut inner = self.inner.lock().unwrap();
+                let reservation = inner.vertex_reservations.remove(&prompt_id);
+                if reservation.is_some() {
+                    inner.last_prompt = None;
+                    if !is_compact_command(&message) {
+                        let queued_after_send_attempt = inner.pending_prompt.take();
+                        inner.pending_prompt = Some(match queued_after_send_attempt {
+                            Some(queued) => format!("{message}\n\n{queued}"),
+                            None => message,
+                        });
+                        inner.pending_failed_write = true;
+                        requeued = true;
+                    }
+                }
+                reservation
+            };
+            if let Some(reservation) = reservation {
+                crate::backend::agy_vertex::spend::release_prompt(reservation);
+            }
+            if requeued {
+                // The Vertex prompt is queued for a later flush, and the outcome says so (`Deferred`,
+                // not `Sent`): the caller still acknowledges and records the message (`send_message_from`
+                // does both on an `Ok`), the pane/MCP caller sees it waits rather than went, and the
+                // flush sends it once. A retry of the same words drops the queued copy at the join
+                // (`joined_to_send`), so it still goes once.
+                return Ok(SendOutcome::Deferred);
+            }
             return Err(e);
         }
-        Ok(())
+        Ok(SendOutcome::Sent)
     }
 
     /// Whether `Agents compact` can compact this agent: the harness announced a `compact` command, and `Ok(takes_input)` says
@@ -748,7 +885,8 @@ impl AcpController {
     }
 
     /// Moves the running session to the model (`kind` "model") or reasoning effort ("effort") `value`, as the harness itself
-    /// lists it: `session/set_config_option` with the value as plain text. Answers when the harness has, with its own
+    /// lists it: `session/set_config_option` with the value as plain text (`session/set_model` for a model the harness lists in
+    /// its older `models` block). Answers when the harness has, with its own
     /// reason when it refuses. Refused here, before anything is sent, when no session is open or the harness does not list
     /// the value, so a pick the harness never offered is told as such.
     pub async fn switch_harness_option(&self, kind: &str, value: &str) -> Result<(), String> {
@@ -763,31 +901,35 @@ impl AcpController {
                 _ => return Err(format!("unknown setting: {kind}")),
             }
             .ok_or_else(|| format!("this harness lists no {kind} to switch"))?;
-            if !select.offers(value) {
+            let Some(value) = select.resolve_value(value) else {
                 return Err(format!("the harness does not list {value} as a {kind}"));
-            }
+            };
             let config_id = select.config_id.clone();
             let id = self.next_id();
-            let request = serde_json::json!({
-                "jsonrpc": "2.0", "id": id, "method": "session/set_config_option",
-                "params": { "sessionId": session_id, "configId": config_id, "value": value },
-            })
-            .to_string();
+            let request = crate::backend::harness_options::switch_request(id, &session_id, &config_id, &select.wire_value(&value)).to_string();
+            // A model read from the `models` block is answered with no options: the answer's handler shows the new one.
+            let moved_model = (kind == "model" && config_id == crate::backend::harness_options::MODELS_BLOCK_ID).then(|| value.clone());
             let (answer_tx, rx) = tokio::sync::oneshot::channel();
-            inner.option_switches.insert(id, answer_tx);
+            inner.option_switches.insert(id, (answer_tx, moved_model));
             if tx.try_send(request).is_err() {
                 inner.option_switches.remove(&id);
                 return Err("the agent's input is full or closed".to_string());
             }
             (rx, id)
         };
-        match tokio::time::timeout(std::time::Duration::from_secs(15), rx).await {
-            Ok(Ok(answer)) => answer,
-            Ok(Err(_)) => Err("the agent stopped before it answered".to_string()),
+        // A slow harness is waited for: the switch ends with its answer, or with the agent stopping (which drops
+        // the sender). Giving up at a clock left the pick unknown (a late answer still applied it).
+        let mut rx = rx;
+        let answered = match tokio::time::timeout(std::time::Duration::from_secs(15), &mut rx).await {
+            Ok(answered) => answered,
             Err(_) => {
-                self.inner.lock().unwrap().option_switches.remove(&id);
-                Err("the harness did not answer the switch within 15 seconds".to_string())
+                tracing::warn!(block_id = %self.block_id, kind, request_id = id, "[acp] the harness has not answered a switch after 15 s; still waiting for it or for the agent to stop");
+                rx.await
             }
+        };
+        match answered {
+            Ok(answer) => answer,
+            Err(_) => Err("the agent stopped before it answered".to_string()),
         }
     }
 
@@ -821,7 +963,12 @@ pub(super) fn session_agent_env(
     // A `vault:<id>` key in the agent's own environment, for the variables that look like a credential.
     crate::backend::spawn_env::vault_refs::resolve_for_launch(&mut env_vars, block_meta, block_id, mstore.as_deref(), identity_store.as_deref());
     if let Some(mstore) = mstore {
+        // The route the agent's own environment chose (a Gemini API key, a Google Cloud project): a launch on another one drops the
+        // last route's usage limit, which would otherwise hold the agent's messages (the persistent spawn does the same).
+        crate::backend::spawn_env::run_account::note_run_route(mstore, block_id, &env_vars);
         crate::backend::spawn_env::block_identity::carry_block_identity_env(mstore, block_id, &mut env_vars);
+        // An agent on a model route is pointed at the gateway, over what `cmd:env` carried (as on the persistent path).
+        crate::backend::model_gateway::launch::carry_for_block(mstore, block_id, &mut env_vars);
     }
     // The workspace the "Your workspace" Operator Config entry points at.
     crate::backend::spawn_env::block_identity::carry_agent_workdir_env(&mut env_vars, block_meta);
@@ -852,11 +999,19 @@ impl Controller for AcpController {
         _rt_opts: Option<serde_json::Value>,
         _force: bool,
     ) -> Result<(), String> {
+        // One start at a time, and none over a process that is running: the resync that follows a sign-in and a message that
+        // finds the agent not running each start it, and the second used to start a second process for the same pane.
+        let _one_at_a_time = self.start_lock.lock().unwrap();
+        if self.is_running() {
+            return Ok(());
+        }
         crate::backend::mcp_folder_rule::not_refused(&block_meta)?;
         // Extract spawn config from block metadata
         let cmd = super::super::obj::meta_get_string(&block_meta, super::META_KEY_CMD, "");
         let cwd = super::super::obj::meta_get_string(&block_meta, super::META_KEY_CMD_CWD, "");
-        if cmd.is_empty() {
+        // A container agent's harness is the image's own: its pane names no command of this computer's.
+        let in_container = crate::backend::runtime_adapter::RuntimeKind::of_block_meta(&block_meta).is_container();
+        if cmd.is_empty() && !in_container {
             return Err("ACP controller: no cmd specified in block meta".to_string());
         }
 
@@ -873,6 +1028,8 @@ impl Controller for AcpController {
             inner.session_id = None;
             inner.option_switches.clear();
             inner.init_request_id = None;
+            inner.authenticate_request_id = None;
+            inner.after_authenticate = None;
             inner.session_request_id = None;
             inner.loading_session = None;
             inner.session_failed = false;
@@ -882,46 +1039,80 @@ impl Controller for AcpController {
         // AgentMux's MCP servers: the config the launch wrote for this agent, which is
         // outside the working directory when that is the user's own project (#3680).
         // None when there is none.
-        let mcp_json = crate::backend::mcp_config_file::read_for_turn(&session_cwd(&cwd));
+        // A container agent's harness starts them in its container: it reads what its launch wrote, not the host agents' config.
+        let mcp_json = if in_container {
+            crate::backend::mcp_config_file::read_for_container_turn(&session_cwd(&cwd))
+        } else {
+            crate::backend::mcp_config_file::read_for_turn(&session_cwd(&cwd))
+        };
+        let provider = super::super::obj::meta_get_string(&block_meta, "agentProvider", "");
+        if in_container {
+            return self.start_in_container(&block_meta, &provider, &cwd, args, mcp_json);
+        }
         let mut env_vars = self.spawn_env(&block_meta);
         if let Some(pi) = crate::backend::providers::pi_beside_pi_acp(&cmd) {
             env_vars.entry("PI_ACP_PI_COMMAND".to_string()).or_insert(pi);
         }
-        let provider = super::super::obj::meta_get_string(&block_meta, "agentProvider", "");
-        super::acp_prelaunch::prepare_env(&provider, &mut env_vars);
+        super::acp_prelaunch::prepare_env(&provider, &mut env_vars)?;
+        // A Hermes agent signed in to the Nous Portal, with no model picked, is given Hermes's own default (it sends an empty one).
+        if provider == "hermes" {
+            super::hermes_default_model::at_launch(&cmd, &env_vars);
+        }
+        // An Antigravity CLI agent with a Vertex service account in the Vault is given tokens from it, not the key.
+        let vertex = crate::backend::agy_vertex::at_launch(&provider, &mut env_vars, &self.block_id, self.mstore.as_deref(), self.identity_store.clone())?;
+        // An Antigravity CLI agent whose account folder holds a sign-in runs on it, whatever its own environment says.
+        crate::backend::agy_signin::claim_signed_in_account(&provider, &mut env_vars);
+        // An Antigravity CLI agent with no sign-in of its own is given Google Cloud's, when this computer has one.
+        crate::backend::agy_signin::apply_to_launch(&provider, &cmd, &mut env_vars);
+        let own = meta_string_map(&block_meta, super::META_KEY_CMD_ENV);
+        let args = super::agy_home::launch_args(&provider, &env_vars, &own, args)?;
         super::acp_prelaunch::prepare(&provider, &env_vars, &session_cwd(&cwd));
         super::acp_prelaunch::check_runtime(&provider, &env_vars)?;
+        // DeepSeek Harness signs in with a key, not an account: the Vault's key goes into the harness's own credential
+        // store before it starts, so it runs signed in without the key in the agent's environment or definition.
+        if provider == "dsh" {
+            let name = super::super::obj::meta_get_string(&block_meta, "agentName", "");
+            crate::backend::dsh_key::at_launch(self.identity_store.as_deref(), &env_vars, &name);
+        }
         {
             let mut inner = self.inner.lock().unwrap();
             inner.mcp_json = mcp_json;
             inner.mcp_env = env_vars.clone();
+            inner.agy_vertex = vertex;
         }
 
-        self.spawn_process(cmd, args, cwd, env_vars)
+        let started = self.spawn_process(cmd, args, cwd, env_vars);
+        if started.is_err() {
+            // No harness is running: no token endpoint either.
+            self.inner.lock().unwrap().agy_vertex = None;
+        }
+        started
     }
 
     fn stop(&self, _graceful: bool, _new_status: &str) -> Result<(), String> {
-        // Send shutdown request before killing
+        // Tell the process it is ending, before killing it. ACP has no `shutdown` request (that is LSP's): a harness answers
+        // it "Method not found", and the pane keeps that line and shows it as an error at the next open (Hermes does). The
+        // `exit` notification has no answer.
         {
             let inner = self.inner.lock().unwrap();
             if let Some(ref tx) = inner.stdin_tx {
-                let shutdown = self.make_request("shutdown", serde_json::json!({}));
-                let exit = self.make_notification("exit", serde_json::json!({}));
-                for (label, msg) in [("shutdown", shutdown), ("exit", exit)] {
-                    if tx.try_send(msg).is_err() {
-                        tracing::debug!(block_id = %self.block_id, method = label, "[acp] shutdown message dropped — process likely already gone");
-                    }
+                if tx.try_send(self.make_notification("exit", serde_json::json!({}))).is_err() {
+                    tracing::debug!(block_id = %self.block_id, "[acp] exit notice dropped — process likely already gone");
                 }
             }
         }
 
         // Kill the process
-        let kill_tx = {
+        let (kill_tx, vertex_reservations) = {
             let mut inner = self.inner.lock().unwrap();
             inner.stdin_tx = None;
             inner.pending_model_choice = None;
-            inner.kill_tx.take()
+            inner.agy_vertex = None;
+            (inner.kill_tx.take(), inner.vertex_reservations.drain().map(|(_, reservation)| reservation).collect::<Vec<_>>())
         };
+        for reservation in vertex_reservations {
+            crate::backend::agy_vertex::spend::settle_prompt(reservation, "");
+        }
         self.write_model_choice(None);
         if let Some(tx) = kill_tx {
             let _ = tx.send(true);
@@ -948,7 +1139,9 @@ impl Controller for AcpController {
     }
 
     fn cancel_turn(&self) -> Result<(), String> {
-        let inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock().unwrap();
+        // A stopped turn is not sent again after a busy wait (`acp_busy`).
+        inner.last_prompt = None;
         let (Some(tx), Some(session_id)) = (inner.stdin_tx.as_ref(), inner.session_id.as_ref()) else {
             return Err("the harness has no open session to cancel".to_string());
         };
@@ -975,6 +1168,9 @@ impl Controller for AcpController {
 
 #[path = "acp_spawn.rs"]
 pub mod spawn_steps;
+
+#[path = "acp_container.rs"]
+mod container_start;
 
 #[cfg(test)]
 #[path = "acp_tests.rs"]

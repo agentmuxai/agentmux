@@ -259,7 +259,10 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                 "mcp",
                 "servers",
                 "remotes",
-                "ssh"
+                "ssh",
+                "assistants",
+                "claude",
+                "chatgpt"
             ],
             group: "views",
             places: [
@@ -281,6 +284,10 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                                 {
                                     id: "remotes",
                                     labelKey: "deeplinks.places.connectors.remotes"
+                                },
+                                {
+                                    id: "assistants",
+                                    labelKey: "deeplinks.places.connectors.assistants"
                                 }
                             ]
                         }
@@ -307,13 +314,17 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             ],
             command: "app:memory",
             keywords: [
+                "mind",
                 "instructions",
-                "global",
+                "workspace",
+                "agent memory",
                 "personal",
                 "memory",
                 "skills",
-                "bundles",
-                "abf"
+                "dreams",
+                "pollination",
+                "history",
+                "conversation history"
             ],
             group: "views",
             places: [
@@ -324,6 +335,10 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                             var: "section",
                             kind: "enum",
                             values: [
+                                {
+                                    id: "skills",
+                                    labelKey: "deeplinks.places.memory.skills"
+                                },
                                 {
                                     id: "global",
                                     labelKey: "deeplinks.places.memory.global"
@@ -337,12 +352,20 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                                     labelKey: "deeplinks.places.memory.dreams"
                                 },
                                 {
-                                    id: "skills",
-                                    labelKey: "deeplinks.places.memory.skills"
+                                    id: "pollination",
+                                    labelKey: "deeplinks.places.memory.pollination"
                                 },
                                 {
-                                    id: "bundles",
-                                    labelKey: "deeplinks.places.memory.bundles"
+                                    id: "conversation-history",
+                                    labelKey: "deeplinks.places.memory.conversation-history"
+                                },
+                                {
+                                    id: "history",
+                                    labelKey: "deeplinks.places.memory.history"
+                                },
+                                {
+                                    id: "metrics",
+                                    labelKey: "deeplinks.places.memory.metrics"
                                 }
                             ]
                         }
@@ -431,6 +454,70 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                             min: 1,
                             max: 999999999
                         }
+                    ]
+                },
+                {
+                    id: "stage",
+                    labelKey: "deeplinks.places.kanban.stage",
+                    segments: [
+                        "board",
+                        {
+                            var: "board",
+                            kind: "slug"
+                        },
+                        "stage",
+                        {
+                            var: "stage",
+                            kind: "slug"
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            id: "factory",
+            labelKey: "deeplinks.views.factory",
+            icon: "custom@factory",
+            build: 1,
+            effect: "none",
+            sensitivity: "public",
+            agent: "yes",
+            surfaces: [
+                "desktop",
+                "web"
+            ],
+            command: "open:factory",
+            keywords: [
+                "factory",
+                "flow",
+                "stages",
+                "gates"
+            ],
+            group: "views",
+            places: [
+                {
+                    id: "board",
+                    labelKey: "deeplinks.places.kanban.board",
+                    segments: [
+                        "board",
+                        {
+                            var: "board",
+                            kind: "slug"
+                        }
+                    ]
+                },
+                {
+                    id: "new",
+                    labelKey: "deeplinks.places.factory.new",
+                    segments: [
+                        "new"
+                    ]
+                },
+                {
+                    id: "setup",
+                    labelKey: "deeplinks.places.factory.setup",
+                    segments: [
+                        "setup"
                     ]
                 }
             ]
@@ -602,6 +689,37 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             group: "views",
             places: [
                 {
+                    id: "section",
+                    sections: true,
+                    segments: [
+                        {
+                            var: "section",
+                            kind: "enum",
+                            values: [
+                                {
+                                    id: "drones",
+                                    labelKey: "deeplinks.places.drone.section.drones"
+                                },
+                                {
+                                    id: "runs",
+                                    labelKey: "deeplinks.places.drone.section.runs"
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    id: "run",
+                    labelKey: "deeplinks.places.drone.run",
+                    segments: [
+                        "run",
+                        {
+                            var: "run",
+                            kind: "id"
+                        }
+                    ]
+                },
+                {
                     id: "graph",
                     labelKey: "deeplinks.places.drone.graph",
                     segments: [
@@ -670,6 +788,30 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             surfaces: [
                 "desktop",
                 "web"
+            ],
+            group: "views",
+            places: []
+        },
+        {
+            id: "move-in",
+            labelKey: "deeplinks.views.moveIn",
+            icon: "truck-ramp-box",
+            build: 1,
+            effect: "none",
+            sensitivity: "private",
+            agent: "yes",
+            surfaces: [
+                "desktop",
+                "web"
+            ],
+            keywords: [
+                "history",
+                "import",
+                "migrate",
+                "export",
+                "claude",
+                "codex",
+                "cursor"
             ],
             group: "views",
             places: []
@@ -796,7 +938,7 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
         {
             id: "agent",
             labelKey: "deeplinks.views.agent",
-            icon: "wand-magic-sparkles",
+            icon: "robot",
             build: 2,
             effect: "starts",
             sensitivity: "private",
@@ -973,16 +1115,79 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                 "audit",
                 "conversations"
             ]
+        },
+        {
+            from: [
+                "jobs"
+            ],
+            to: [
+                "drone",
+                "runs"
+            ],
+            hidden: true
+        },
+        {
+            from: [
+                "job",
+                "{job}"
+            ],
+            to: [
+                "drone",
+                "run",
+                "{job}"
+            ],
+            hidden: true
+        },
+        {
+            from: [
+                "warden"
+            ],
+            to: [
+                "drone",
+                "runs"
+            ],
+            hidden: true
+        },
+        {
+            from: [
+                "warden",
+                "jobs"
+            ],
+            to: [
+                "drone",
+                "runs"
+            ],
+            hidden: true
+        },
+        {
+            from: [
+                "drone",
+                "jobs"
+            ],
+            to: [
+                "drone",
+                "runs"
+            ],
+            hidden: true
+        },
+        {
+            from: [
+                "drone",
+                "job",
+                "{job}"
+            ],
+            to: [
+                "drone",
+                "run",
+                "{job}"
+            ],
+            hidden: true
         }
     ],
     unlinked: [
         {
             view: "identity",
             reason: "retired: its parts live in Connectors and the agent pane"
-        },
-        {
-            view: "warden",
-            reason: "Jobs only, reached through the drone view"
         },
         {
             view: "people",

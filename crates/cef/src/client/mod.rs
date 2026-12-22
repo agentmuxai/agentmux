@@ -87,10 +87,12 @@ mod display;
 pub(crate) mod navigation;
 mod crash_recovery;
 mod unresponsive;
+pub(crate) mod frontend_stalled;
 pub(crate) mod host_page;
 mod recovery_pages;
 pub(crate) mod error_catalog;
 mod context_menu;
+pub(crate) mod shift_menu;
 // Both call sites are Windows-only, but the module is also built for tests on
 // every target: it is pure integer geometry with no Win32 types, so its tests
 // run on every CI target instead of only windows-latest. See the module's own
@@ -108,10 +110,11 @@ pub(crate) use wndproc::install_main_window_floater_cascade_hook;
 // `on_before_close`'s backend cleanup (which never fires for parked
 // pool-window browsers).
 pub(crate) use helpers::{
-    backend_browser_attention, backend_browser_bypass, backend_browser_pause, backend_vault, backend_google, backend_widget_approval, backend_upgrade_request, backend_desktop_request, backend_desktop_stop, backend_operator_attest, backend_app_update, backend_browser_navigation, backend_browser_popup, backend_browser_popup_window,
+    backend_browser_attention, backend_browser_bypass, backend_browser_pause, backend_vault, backend_google, backend_lan_pairing, backend_widget_approval, backend_upgrade_request, backend_desktop_request, backend_desktop_stop, backend_operator_attest, backend_app_update, backend_browser_navigation, backend_browser_popup, backend_browser_popup_window,
     backend_browser_dialog, backend_browser_permission, backend_deeplink_open,
 };
 pub(crate) use helpers::backend_close_window;
+pub(crate) use service_call::hold_host_credential;
 // Saving every window before a quit closes them (`commands/window/lifecycle.rs`).
 pub(crate) use helpers::{backend_save_session_snapshot, save_session_snapshot_with};
 // SPEC_PILLAR1_STEP2 Slice A Phase 2 — durable opacity mirror write-through

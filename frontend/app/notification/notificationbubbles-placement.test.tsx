@@ -132,7 +132,7 @@ describe("NotificationBubbles placement and blocks that are not shown", () => {
         setNotifications([{ id: "t", icon: "bell", title: "t", message: "", timestamp: "" }]);
         render(() => <NotificationBubbles />);
         vi.advanceTimersByTime(50);
-        expect(checkVisibility).toHaveBeenCalledWith({ checkVisibilityCSS: true });
+        expect(checkVisibility).toHaveBeenCalledWith(expect.objectContaining({ checkVisibilityCSS: true, checkOpacity: true }));
         expect(stackBottom()).toBe("34px");
     });
 });
@@ -157,29 +157,32 @@ describe("the stack's measured height", () => {
         // A stack shortened to fit above the status bar reports its shortened height; placed from that, the next
         // measure would lift the cap and the stack would grow back, and the two would alternate.
         const stack = document.createElement("div");
-        const body = document.createElement("div");
-        stack.appendChild(body);
-        body.style.maxHeight = "calc(192px / var(--zoomfactor))";
-        Object.defineProperty(stack, "offsetHeight", { get: () => (body.style.maxHeight ? 192 : 400) });
+        stack.style.maxHeight = "192px";
+        Object.defineProperty(stack, "offsetHeight", { get: () => (stack.style.maxHeight === "none" ? 400 : 192) });
         expect(naturalHeight(stack)).toBe(400);
-        expect(body.style.maxHeight).toBe("calc(192px / var(--zoomfactor))");
+        expect(stack.style.maxHeight).toBe("192px");
     });
 
-    it("keeps the body's scroll position: with the cap lifted a browser clamps it to 0", () => {
+    it("lifts the stylesheet cap too, and leaves no inline max-height behind", () => {
         const stack = document.createElement("div");
-        const body = document.createElement("div");
-        stack.appendChild(body);
-        body.style.maxHeight = "calc(192px / var(--zoomfactor))";
-        // A body that can only scroll while capped, as a real one does.
+        Object.defineProperty(stack, "offsetHeight", { get: () => (stack.style.maxHeight === "none" ? 400 : 180) });
+        expect(naturalHeight(stack)).toBe(400);
+        expect(stack.style.maxHeight).toBe("");
+    });
+
+    it("keeps the shell's scroll position: with the cap lifted a browser clamps it to 0", () => {
+        const stack = document.createElement("div");
+        stack.style.maxHeight = "192px";
+        // A shell that can only scroll while capped, as a real one does.
         let scrollTop = 120;
-        Object.defineProperty(body, "scrollTop", {
-            get: () => (body.style.maxHeight ? scrollTop : 0),
+        Object.defineProperty(stack, "scrollTop", {
+            get: () => (stack.style.maxHeight === "none" ? 0 : scrollTop),
             set: (v: number) => {
-                if (body.style.maxHeight) scrollTop = v;
+                if (stack.style.maxHeight !== "none") scrollTop = v;
             },
         });
-        Object.defineProperty(stack, "offsetHeight", { get: () => (body.style.maxHeight ? 192 : 400) });
+        Object.defineProperty(stack, "offsetHeight", { get: () => (stack.style.maxHeight === "none" ? 400 : 192) });
         naturalHeight(stack);
-        expect(body.scrollTop).toBe(120);
+        expect(stack.scrollTop).toBe(120);
     });
 });

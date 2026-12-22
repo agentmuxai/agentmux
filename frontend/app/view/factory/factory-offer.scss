@@ -1,0 +1,93 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The first-run factory card. It stays within 60% of its pane so the board or the New-tab
+// tiles under it keep the rest; the title and the links stay in view and the type list
+// absorbs the remaining height and scrolls on its own. In a short pane the line goes first.
+
+.factory-offer {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+    max-width: 100%;
+    max-height: 60%;
+    box-sizing: border-box;
+    padding: var(--space-2);
+    border-bottom: 1px solid var(--border-color);
+    background: var(--main-bg-color);
+    overflow: hidden;
+}
+
+.factory-offer[data-compact] {
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-2);
+}
+
+.factory-offer[data-compact] .factory-offer__line,
+.factory-offer[data-compact] .factory-offer__stopped {
+    display: none;
+}
+
+.factory-offer[data-compact] .factory-offer__links {
+    gap: var(--space-2);
+}
+
+.factory-offer > * {
+    flex: 0 0 auto;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.factory-offer__title {
+    margin: 0;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.factory-offer__line,
+.factory-offer__stopped,
+.factory-offer__error {
+    margin: 0;
+    min-width: 0;
+    max-width: 100%;
+    color: var(--secondary-text-color);
+}
+
+.factory-offer > .factory-offer__types {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+// The outer wrapper is the list's one scroller here; the reusable list keeps its own cap
+// where a panel embeds it without the offer wrapper.
+.factory-offer__types .factory-template-options {
+    max-height: none;
+    overflow: visible;
+}
+
+.factory-offer__links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.factory-offer__docs {
+    color: var(--accent-color);
+    min-width: 0;
+}
+
+// At a very narrow pane the link labels may wrap rather than widen the card; this also lets the
+// Start an agent button wrap in compact mode.
+.factory-offer .ui-button.ui-button--link,
+.factory-offer__links .factory-offer__docs {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}

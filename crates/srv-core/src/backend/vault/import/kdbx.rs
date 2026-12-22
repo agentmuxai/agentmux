@@ -241,7 +241,7 @@ fn entry_into(e: &keepass::db::Entry, tag: &str, entries: &mut Vec<Incoming>, sk
         t => t.to_string(),
     };
     let label = if label.is_empty() { "(unnamed)".to_string() } else { label };
-    let mut made = Vec::new();
+    let mut made = Vec::new(); take_passkey(e, &label, site, &mut made, skipped);
     // A password is kept exactly as saved, spaces and all.
     let password = e.get("Password").unwrap_or("");
     if !password.is_empty() {
@@ -343,12 +343,23 @@ fn entry_into(e: &keepass::db::Entry, tag: &str, entries: &mut Vec<Incoming>, sk
     entries.extend(with_link(made, link).into_iter().map(|m| m.tag(tag)));
 }
 
+/// A KeePassXC passkey on the entry (its `KPEX_PASSKEY_*` attributes), as an entry of its own or as skipped with the reason. The
+/// attributes are the passkey's whatever became of it, and are kept out of the entry's note (`custom_fields`).
+fn take_passkey(e: &keepass::db::Entry, label: &str, site: &str, made: &mut Vec<Incoming>, skipped: &mut Vec<(String, String)>) {
+    let attribute = |k: &str| e.get(k).map(str::trim).unwrap_or("").to_string();
+    match super::passkey::from_keepass(label, site, &attribute) {
+        Some(Ok(passkey)) => made.push(passkey),
+        Some(Err(why)) => skipped.push((format!("{label} (passkey)"), why)),
+        None => {}
+    }
+}
+
 /// The entry's custom fields that hold something, by name: not the standard ones, nor another app's own.
 fn custom_fields(e: &keepass::db::Entry) -> Vec<(String, String)> {
     let mut custom: Vec<(String, String)> = e
         .fields
         .keys()
-        .filter(|k| !STANDARD.contains(&k.as_str()) && !k.starts_with("TimeOtp-") && !k.starts_with("KPH: ") && !k.starts_with("_etm_"))
+        .filter(|k| !STANDARD.contains(&k.as_str()) && !super::passkey::is_keepass_attribute(k) && !k.starts_with("TimeOtp-") && !k.starts_with("KPH: ") && !k.starts_with("_etm_"))
         .filter_map(|k| {
             let v = e.get(k).map(str::trim).unwrap_or("");
             (!v.is_empty()).then(|| (k.clone(), v.to_string()))

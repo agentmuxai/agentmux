@@ -36,16 +36,77 @@ setTemplateMenu {"x":10,"y":20,"agent":{"id":"c1","name":"","slug":"c1","is_seed
       <div class="agent-picker-templates-header" data-testid="agent-templates-header">
         <span>
           "New Agent"
-      <p class="agent-picker-templates-hint" data-testid="agent-templates-hint">
-        "Each card is a"
-        <strong>
-          "harness"
-        "(the CLI that runs the agent, e.g. Claude Code, Codex) — you'll pick which"
-        <strong>
-          "model"
-        "it uses next."
-      <p class="agent-picker-templates-hint" data-testid="agent-templates-managed-note">
-        "AgentMux installs and runs its own copy of each agent CLI, kept apart from any you installed yourself (to run yours instead, switch on "Use the CLI on my PATH" for it in Toolchain), and keeps each agent's login and settings in its own folders. This isolates the tools, not what an agent can do on your computer."
+      <div class="agent-picker-templates-intro">
+        <div data-testid="agent-templates-hint">
+          <p>
+            "Your agents work in a"
+            <strong>
+              "software factory"
+            "."
+          <ul>
+            <li>
+              "Each card is a"
+              <strong>
+                "harness"
+              ": the machine that does the work (Claude Code, Codex and others)."
+            <li>
+              "Next, you pick the"
+              <strong>
+                "model"
+              ": the brain that drives it."
+        <div data-testid="agent-templates-managed-note">
+          <p>
+            <strong>
+              "AgentMux sets up and keeps its own copy of each harness"
+            ", apart from any you installed yourself. To use yours instead, switch on"
+            <strong>
+              ""Use my own installed harness""
+            "for it in"
+            <strong>
+              "Toolchain"
+            "."
+          <p>
+            "Each agent's"
+            <strong>
+              "login and settings"
+            "are kept in its own folders."
+          <p>
+            <strong>
+              "AgentMux keeps its files in its own folders."
+            "What it does outside them is what you choose or what the installer sets up:"
+          <ul>
+            <li>
+              "its folder on your"
+              <strong>
+                "PATH"
+            <li>
+              "a"
+              <strong>
+                "start-at-login"
+              "entry, if you switch it on"
+            <li>
+              "optional"
+              <strong>
+                "pairing"
+              "with your other computers (your system may ask about it)"
+            <li>
+              "on Windows, a small"
+              <strong>
+                "service that guards the Vault key"
+          <p>
+            <strong>
+              "Agents are the one thing to know about:"
+          <ul>
+            <li>
+              "A"
+              <strong>
+                "native agent"
+              "works with your account's permissions, like any program you run."
+            <li>
+              "A"
+              <strong>
+                "container agent"
+              "stays inside its fence and cannot leave it."
       <div data-stand="AgentCardFilters" data-props="{\"cards\":\"[\\\"fc\\\"]\",\"disabled\":\"false\",\"installedKnown\":\"true\",\"onChange\":\"<fn>\",\"selected\":\"[\\\"f1\\\"]\",\"shown\":\"1\"}">
         <span data-cb="onChange">
           "onChange"
@@ -98,16 +159,77 @@ setTemplateMenu {"x":1,"y":2,"agent":{"id":"c1","name":"","slug":"","is_seeded":
       <div class="agent-picker-templates-header" data-testid="agent-templates-header">
         <span>
           "New Agent"
-      <p class="agent-picker-templates-hint" data-testid="agent-templates-hint">
-        "Each card is a"
-        <strong>
-          "harness"
-        "(the CLI that runs the agent, e.g. Claude Code, Codex) — you'll pick which"
-        <strong>
-          "model"
-        "it uses next."
-      <p class="agent-picker-templates-hint" data-testid="agent-templates-managed-note">
-        "AgentMux installs and runs its own copy of each agent CLI, kept apart from any you installed yourself (to run yours instead, switch on "Use the CLI on my PATH" for it in Toolchain), and keeps each agent's login and settings in its own folders. This isolates the tools, not what an agent can do on your computer."
+      <div class="agent-picker-templates-intro">
+        <div data-testid="agent-templates-hint">
+          <p>
+            "Your agents work in a"
+            <strong>
+              "software factory"
+            "."
+          <ul>
+            <li>
+              "Each card is a"
+              <strong>
+                "harness"
+              ": the machine that does the work (Claude Code, Codex and others)."
+            <li>
+              "Next, you pick the"
+              <strong>
+                "model"
+              ": the brain that drives it."
+        <div data-testid="agent-templates-managed-note">
+          <p>
+            <strong>
+              "AgentMux sets up and keeps its own copy of each harness"
+            ", apart from any you installed yourself. To use yours instead, switch on"
+            <strong>
+              ""Use my own installed harness""
+            "for it in"
+            <strong>
+              "Toolchain"
+            "."
+          <p>
+            "Each agent's"
+            <strong>
+              "login and settings"
+            "are kept in its own folders."
+          <p>
+            <strong>
+              "AgentMux keeps its files in its own folders."
+            "What it does outside them is what you choose or what the installer sets up:"
+          <ul>
+            <li>
+              "its folder on your"
+              <strong>
+                "PATH"
+            <li>
+              "a"
+              <strong>
+                "start-at-login"
+              "entry, if you switch it on"
+            <li>
+              "optional"
+              <strong>
+                "pairing"
+              "with your other computers (your system may ask about it)"
+            <li>
+              "on Windows, a small"
+              <strong>
+                "service that guards the Vault key"
+          <p>
+            <strong>
+              "Agents are the one thing to know about:"
+          <ul>
+            <li>
+              "A"
+              <strong>
+                "native agent"
+              "works with your account's permissions, like any program you run."
+            <li>
+              "A"
+              <strong>
+                "container agent"
+              "stays inside its fence and cannot leave it."
       <div data-stand="AgentCardFilters" data-props="{\"cards\":\"[\\\"fc\\\"]\",\"disabled\":\"false\",\"installedKnown\":\"true\",\"onChange\":\"<fn>\",\"selected\":\"[\\\"f1\\\"]\",\"shown\":\"1\"}">
         <span data-cb="onChange">
           "onChange"
@@ -159,16 +281,77 @@ setTemplateMenu null
       <div class="agent-picker-templates-header" data-testid="agent-templates-header">
         <span>
           "New Agent"
-      <p class="agent-picker-templates-hint" data-testid="agent-templates-hint">
-        "Each card is a"
-        <strong>
-          "harness"
-        "(the CLI that runs the agent, e.g. Claude Code, Codex) — you'll pick which"
-        <strong>
-          "model"
-        "it uses next."
-      <p class="agent-picker-templates-hint" data-testid="agent-templates-managed-note">
-        "AgentMux installs and runs its own copy of each agent CLI, kept apart from any you installed yourself (to run yours instead, switch on "Use the CLI on my PATH" for it in Toolchain), and keeps each agent's login and settings in its own folders. This isolates the tools, not what an agent can do on your computer."
+      <div class="agent-picker-templates-intro">
+        <div data-testid="agent-templates-hint">
+          <p>
+            "Your agents work in a"
+            <strong>
+              "software factory"
+            "."
+          <ul>
+            <li>
+              "Each card is a"
+              <strong>
+                "harness"
+              ": the machine that does the work (Claude Code, Codex and others)."
+            <li>
+              "Next, you pick the"
+              <strong>
+                "model"
+              ": the brain that drives it."
+        <div data-testid="agent-templates-managed-note">
+          <p>
+            <strong>
+              "AgentMux sets up and keeps its own copy of each harness"
+            ", apart from any you installed yourself. To use yours instead, switch on"
+            <strong>
+              ""Use my own installed harness""
+            "for it in"
+            <strong>
+              "Toolchain"
+            "."
+          <p>
+            "Each agent's"
+            <strong>
+              "login and settings"
+            "are kept in its own folders."
+          <p>
+            <strong>
+              "AgentMux keeps its files in its own folders."
+            "What it does outside them is what you choose or what the installer sets up:"
+          <ul>
+            <li>
+              "its folder on your"
+              <strong>
+                "PATH"
+            <li>
+              "a"
+              <strong>
+                "start-at-login"
+              "entry, if you switch it on"
+            <li>
+              "optional"
+              <strong>
+                "pairing"
+              "with your other computers (your system may ask about it)"
+            <li>
+              "on Windows, a small"
+              <strong>
+                "service that guards the Vault key"
+          <p>
+            <strong>
+              "Agents are the one thing to know about:"
+          <ul>
+            <li>
+              "A"
+              <strong>
+                "native agent"
+              "works with your account's permissions, like any program you run."
+            <li>
+              "A"
+              <strong>
+                "container agent"
+              "stays inside its fence and cannot leave it."
       <div data-stand="AgentCardFilters" data-props="{\"cards\":\"[\\\"fc\\\"]\",\"disabled\":\"false\",\"installedKnown\":\"true\",\"onChange\":\"<fn>\",\"selected\":\"[\\\"f1\\\"]\",\"shown\":\"1\"}">
         <span data-cb="onChange">
           "onChange"

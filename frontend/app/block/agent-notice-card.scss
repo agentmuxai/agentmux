@@ -63,7 +63,8 @@
 
 .agent-notice-bar-fill {
     height: 100%;
-    background: var(--attention-color);
+    // The countdown is the mark of "goes ahead unless you stop it": in the card's class colour, not magenta.
+    background: var(--prompt-edge);
     transition: width var(--duration-base) linear;
 
     @include mixins.when-motion-reduced(feedback) {
@@ -89,17 +90,20 @@
 
 .agent-notice-line {
     display: flex;
+    // Wraps in a narrow pane: the class word, the text, the link and the close button never squeeze the text to a few pixels.
+    flex-wrap: wrap;
     align-items: flex-start;
     gap: var(--space-2);
     padding: var(--space-2) var(--space-3);
     border: 1px solid var(--border-color);
+    border-left: 4px solid var(--prompt-edge);
     border-radius: var(--radius-md);
     background: var(--modal-bg-color);
     color: var(--secondary-text-color);
 }
 
 .agent-notice-line-text {
-    flex: 1;
+    flex: 1 1 8em;
     min-width: 0;
     margin: 0;
     overflow: hidden;

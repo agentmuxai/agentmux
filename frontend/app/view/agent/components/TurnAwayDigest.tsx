@@ -8,7 +8,7 @@ import { markTurnsSeen, unseenTurnsFor } from "@/app/store/turn-awareness";
 import { awaySummary } from "../turn-trigger-text";
 
 /** How long the "While you were away" line stays before it hides itself. */
-export const AWAY_DIGEST_SHOW_SECONDS = 10;
+const AWAY_DIGEST_SHOW_SECONDS = 10;
 
 /**
  * When you come back to a pane where turns you didn't start finished unseen,
@@ -65,7 +65,7 @@ export function TurnAwayDigest(props: {
                     <span class="agent-away-digest-timer" aria-hidden="true">
                         {t("agentAway.secondsLeft", { count: secondsLeft() })}
                     </span>
-                    <CloseButton label="Dismiss" class="agent-away-digest-dismiss" onClick={() => setLine(null)} />
+                    <CloseButton label={t("agentAway.dismiss")} class="agent-away-digest-dismiss" onClick={() => setLine(null)} />
                 </div>
             )}
         </Show>

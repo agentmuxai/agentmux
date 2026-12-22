@@ -53,17 +53,28 @@ fn report_block_in_no_tab(block: &Block, stored: &[Block]) {
     );
 }
 
+/// The ids of the parked blocks that were parked from `tab_id`: out of its `blockids`, with their leaf still in its tree.
+fn parked_from_tab(blocks: &[Block], tab_id: &str) -> std::collections::HashSet<String> {
+    use crate::persist_subscriber::parked::PARKED_FROM_TAB_META_KEY;
+    blocks
+        .iter()
+        .filter(|b| is_parked(b) && crate::backend::obj::meta_get_string(&b.meta, PARKED_FROM_TAB_META_KEY, "") == tab_id)
+        .map(|b| b.oid.clone())
+        .collect()
+}
+
 /// A row written by an earlier build can hold a leaf for a block the tab no longer owns, or the
 /// pre-display-mode minimize fields; heal it before any window loads it, and store the healed row
 /// through the same write an intent's events take. Without the block list nothing is pruned (the
 /// tabs' block ids are incomplete), but the minimize fields are still converted: that needs no blocks.
-fn heal_loaded_layouts(state: &mut State, mstore: &Store, blocks_loaded: bool) {
+fn heal_loaded_layouts(state: &mut State, mstore: &Store, blocks_loaded: bool, blocks: &[Block]) {
     if !blocks_loaded {
         tracing::warn!(target: "srv-persist", "[srv-persist] bootstrap: blocks could not be read; healing the layouts without pruning");
     }
     let tab_ids: Vec<String> = state.tabs.keys().cloned().collect();
     for tab_id in tab_ids {
-        for ev in crate::reducer::heal_loaded_layout(state, &tab_id, blocks_loaded) {
+        let parked_here = parked_from_tab(blocks, &tab_id);
+        for ev in crate::reducer::heal_loaded_layout(state, &tab_id, blocks_loaded, &parked_here) {
             if let Err(e) = crate::persist_subscriber::apply_event_to_mstore(&ev, mstore) {
                 tracing::warn!(target: "srv-persist", tab_id = %tab_id, "[srv-persist] bootstrap: storing the healed layout failed: {}", e);
             }
@@ -211,7 +222,7 @@ pub async fn bootstrap_state_from_mstore(state: &Arc<Mutex<State>>, mstore: &Sto
             },
         );
     }
-    heal_loaded_layouts(&mut state, mstore, blocks_loaded);
+    heal_loaded_layouts(&mut state, mstore, blocks_loaded, &blocks);
     for block in &blocks {
         // Phase E.3 — recover each block's parent tab via reverse
         // lookup against `state.tabs` (NOT raw `tabs` from SQLite):

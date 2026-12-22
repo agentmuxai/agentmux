@@ -12,16 +12,24 @@ import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DocumentRow } from "../virtualization/DocumentRow";
-import { findRanges, HIGHLIGHT_ALL, HIGHLIGHT_CURRENT, MAX_RANGES_PER_ROW, paintRanges } from "./search-highlights";
+import { findRangeAt, findRanges, HIGHLIGHT_ALL, HIGHLIGHT_CURRENT, MAX_RANGES_PER_ROW, paintRanges } from "./search-highlights";
 import { SearchPaintContext, type SearchPaint } from "./search-paint";
 import type { DocumentNode, DocumentState } from "../../../agent-model/types";
 
-class FakeHighlight extends Set<Range> {}
+const painted: string[] = [];
+
+class FakeHighlight extends Set<Range> {
+    override add(range: Range): this {
+        painted.push(range.toString());
+        return super.add(range);
+    }
+}
 
 let registry: Map<string, FakeHighlight>;
 
 beforeEach(() => {
     registry = new Map();
+    painted.length = 0;
     vi.stubGlobal("CSS", { highlights: registry });
     vi.stubGlobal("Highlight", FakeHighlight);
 });
@@ -62,6 +70,18 @@ describe("finding the words", () => {
         const root = el("<p>fi<em>nd</em></p>");
         expect(findRanges(root, "find")).toEqual([]);
     });
+
+    it("finds the range of a given occurrence without building the earlier ones", () => {
+        const root = el("<p>one two one</p>");
+        const first = findRangeAt(root, "one", 0);
+        const second = findRangeAt(root, "one", 1);
+        expect(first?.toString()).toBe("one");
+        expect(second?.toString()).toBe("one");
+        expect(first?.startOffset).toBe(0);
+        expect(second?.startOffset).toBe(8);
+        expect(findRangeAt(root, "one", 2)).toBeNull();
+        expect(findRangeAt(root, "", 0)).toBeNull();
+    });
 });
 
 describe("painting", () => {
@@ -94,7 +114,7 @@ function mountRows(nodes: DocumentNode[]) {
     const [matches, setMatches] = createSignal<ReadonlySet<string>>(new Set());
     const [searched, setSearched] = createSignal("");
     const [currentId, setCurrentId] = createSignal<string | null>(null);
-    const paint: SearchPaint = { matches, searched, dim: () => false, currentId };
+    const paint: SearchPaint = { matches, searched, dim: () => false, currentId, currentOffset: () => 0, reportUnseen: () => {} };
     const [state] = createSignal(docState());
     const utils = render(() => (
         <SearchPaintContext.Provider value={paint}>
@@ -133,6 +153,70 @@ describe("a mounted row", () => {
         expect(textsOf(HIGHLIGHT_ALL)).toEqual(["beta"]);
         s.setSearched("");
         expect(registry.get(HIGHLIGHT_ALL)?.size).toBe(0);
+    });
+
+    it("paints the words again when an ancestor of the row is moved", async () => {
+        const s = mountRows([md("a", "alpha beta")]);
+        s.setMatches(new Set(["a"]));
+        s.setSearched("beta");
+        expect(textsOf(HIGHLIGHT_ALL)).toEqual(["beta"]);
+        painted.length = 0;
+        // Maximize moves the pane leaf, which contains the row. The row's own parent stays the same.
+        const leaf = s.utils.container;
+        const row = leaf.querySelector(".agent-document-row")!;
+        const parent = row.parentNode;
+        const slot = document.createElement("div");
+        document.body.append(slot);
+        slot.appendChild(leaf);
+        await Promise.resolve();
+        expect(row.parentNode).toBe(parent);
+        expect(painted).toEqual(["beta"]);
+        expect(textsOf(HIGHLIGHT_ALL)).toEqual(["beta"]);
+        painted.length = 0;
+        document.body.appendChild(leaf);
+        await Promise.resolve();
+        expect(row.parentNode).toBe(parent);
+        expect(painted).toEqual(["beta"]);
+        slot.remove();
+    });
+
+    it("drops a frame that was waiting when an ancestor of the row moves", async () => {
+        const s = mountRows([md("a", "alpha beta")]);
+        s.setMatches(new Set(["a"]));
+        s.setSearched("beta");
+        expect(textsOf(HIGHLIGHT_ALL)).toEqual(["beta"]);
+        const pending = new Map<number, FrameRequestCallback>();
+        let next = 1;
+        const realFrame = window.requestAnimationFrame;
+        const realCancel = window.cancelAnimationFrame;
+        window.requestAnimationFrame = (cb) => {
+            const id = next++;
+            pending.set(id, cb);
+            return id;
+        };
+        window.cancelAnimationFrame = (id) => {
+            pending.delete(id);
+        };
+        try {
+            const leaf = s.utils.container;
+            const row = leaf.querySelector(".agent-document-row")!;
+            row.append(" gamma");
+            await Promise.resolve();
+            expect(pending.size).toBe(1);
+            const slot = document.createElement("div");
+            document.body.append(slot);
+            slot.appendChild(leaf);
+            await Promise.resolve();
+            expect(pending.size).toBe(0);
+            s.setSearched("");
+            for (const cb of pending.values()) cb(0);
+            expect(registry.get(HIGHLIGHT_ALL)?.size ?? 0).toBe(0);
+            expect(registry.get(HIGHLIGHT_CURRENT)?.size ?? 0).toBe(0);
+            slot.remove();
+        } finally {
+            window.requestAnimationFrame = realFrame;
+            window.cancelAnimationFrame = realCancel;
+        }
     });
 
     it("takes its ranges back when it unmounts", () => {

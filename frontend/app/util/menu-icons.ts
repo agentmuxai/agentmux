@@ -16,6 +16,7 @@ export const MENU_ICON = {
     cut: "scissors",
     undo: "rotate-left",
     // Open and reveal
+    find: "magnifying-glass",
     open: "arrow-up-right-from-square",
     openFolder: "folder-open",
     openInEditor: "pen-to-square",
@@ -39,8 +40,6 @@ export const MENU_ICON = {
     show: "eye",
     // Panes
     minimize: "regular@window-minimize",
-    magnify: "regular@window-maximize",
-    unmagnify: "regular@window-restore",
     splitDown: "table-rows",
     splitRight: "table-columns",
     floatingPane: "window-restore",
@@ -73,7 +72,7 @@ export const MENU_ICON = {
     more: "ellipsis",
 } as const;
 
-export type MenuIconName = (typeof MENU_ICON)[keyof typeof MENU_ICON];
+type MenuIconName = (typeof MENU_ICON)[keyof typeof MENU_ICON];
 
 /**
  * The class list of a menu row's leading icon: a fixed-width Font Awesome glyph in the shared

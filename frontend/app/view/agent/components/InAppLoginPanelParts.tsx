@@ -10,7 +10,27 @@ import { writeText as clipboardWriteText } from "@/util/clipboard";
 import { Show, type Accessor, type JSX } from "solid-js";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
+import { userCodeOf } from "../flows/device-code";
 import type { InAppLoginPanelProps, LoginPasteState } from "./InAppLoginPanelState";
+
+/** A device-code sign-in's code, to enter on the page, with Copy: the link alone leaves the person nothing to enter. */
+function DeviceCodeRow(props: { code: string | undefined }): JSX.Element {
+    return (
+        <Show when={props.code}>
+            {(code) => (
+                <div class="in-app-login-device-code-row">
+                    <div class="in-app-login-hint">{t("login.deviceCodeHint")}</div>
+                    <div class="in-app-login-url-row">
+                        <code class="in-app-login-device-code">{code()}</code>
+                        <Button className="grey solid" onClick={() => clipboardWriteText(code()).catch((err) => console.log("clipboard write failed", err))}>
+                            {t("login.copyCode")}
+                        </Button>
+                    </div>
+                </div>
+            )}
+        </Show>
+    );
+}
 
 /** The sign-in link, to open in the browser or copy. `solo` drops the step number when there is no paste step after it. */
 export function AuthorizeStep(props: { url: Accessor<string>; solo?: boolean }): JSX.Element {
@@ -27,33 +47,34 @@ export function AuthorizeStep(props: { url: Accessor<string>; solo?: boolean }):
                 <code class="in-app-login-url-text" {...tip(url())}>
                     {url()}
                 </code>
+                <div class="in-app-login-field-actions">
+                    <Button
+                        className="grey solid"
+                        onClick={() => {
+                            try {
+                                getApi().openExternal(url());
+                            } catch (e) {
+                                console.warn(`[auth-diag] openExternal failed: ${(e as Error)?.message ?? String(e)}`);
+                            }
+                        }}
+                    >
+                        {t("login.openLink")}
+                    </Button>
+                    <Button
+                        className="grey solid"
+                        onClick={() => {
+                            // CEF clipboard wrapper, not navigator.clipboard —
+                            // SPEC_UNIFIED_CLIPBOARD_2026_05_18.md §3.3.
+                            void clipboardWriteText(url()).catch((err) =>
+                                console.log("clipboard write failed", err),
+                            );
+                        }}
+                    >
+                        {t("login.copyLink")}
+                    </Button>
+                </div>
             </div>
-            <div class="in-app-login-url-actions">
-                <Button
-                    className="grey solid"
-                    onClick={() => {
-                        try {
-                            getApi().openExternal(url());
-                        } catch (e) {
-                            console.warn(`[auth-diag] openExternal failed: ${(e as Error)?.message ?? String(e)}`);
-                        }
-                    }}
-                >
-                    {t("login.openLink")}
-                </Button>
-                <Button
-                    className="grey solid"
-                    onClick={() => {
-                        // CEF clipboard wrapper, not navigator.clipboard —
-                        // SPEC_UNIFIED_CLIPBOARD_2026_05_18.md §3.3.
-                        void clipboardWriteText(url()).catch((err) =>
-                            console.log("clipboard write failed", err),
-                        );
-                    }}
-                >
-                    {t("login.copyLink")}
-                </Button>
-            </div>
+            <DeviceCodeRow code={userCodeOf(url())} />
         </div>
     );
 }
@@ -123,7 +144,7 @@ export function LoginActions(props: { p: InAppLoginPanelProps }): JSX.Element {
             {/* Explicit terminal fallback — never auto-launched (spec
                 §3.2). Hidden once the flow is already in the terminal
                 tiers, where the request would only abort a live poll. */}
-            <Show when={p.phase === "starting" || p.phase === "waiting-authorize"}>
+            <Show when={!p.subject?.keyOnly && (p.phase === "starting" || p.phase === "waiting-authorize")}>
                 <Button className="grey" onClick={() => p.onUseTerminal()}>
                     {t("login.useTerminal")}
                 </Button>

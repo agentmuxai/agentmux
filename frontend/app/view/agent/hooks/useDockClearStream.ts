@@ -26,7 +26,7 @@ import type { AgentPaneModel } from "@/app/store/agent-pane-model";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 
-export interface UseDockClearStreamOptions {
+interface UseDockClearStreamOptions {
     blockId: string;
     model: AgentPaneModel;
 }

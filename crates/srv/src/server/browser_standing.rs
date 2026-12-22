@@ -296,6 +296,26 @@ pub(crate) fn stop_by_person(state: &AppState, pane: &str) -> bool {
     standing
 }
 
+/// The agent ended its own auto-approve on `pane`: no row makes it again until the person turns it on or
+/// answers the agent's next request, whether the grant it ended came from a row or the person gave it by
+/// hand (a row for the agent would otherwise answer the very next click), and also when none is live. A grant
+/// that is another agent's is left alone. Returns whether a grant of the agent's ended, and whether a row was
+/// held off.
+pub(crate) fn stop_by_agent(state: &AppState, pane: &str, agent: &str) -> (bool, bool) {
+    let mine = bypass::active_for(pane, agent);
+    // Held off even when no grant is live now (it went idle): the next click would make one from the row.
+    let held = mine.as_ref().is_some_and(|g| g.standing.is_some()) || has_row_for(agent);
+    if held {
+        stopped().insert(pane.to_string());
+    }
+    let ended = mine.is_some() && bypass::end(state, pane, "the agent turned it off", true, crate::server::browser_actions::How::Allowed);
+    (ended, held)
+}
+
+fn has_row_for(agent: &str) -> bool {
+    store().rows.iter().any(|r| r.agent.eq_ignore_ascii_case(agent))
+}
+
 /// The person turned auto-approve on again, or answered the agent's request:
 /// a standing row may make `pane`'s grant again.
 pub(crate) fn resume(pane: &str) {
@@ -318,6 +338,14 @@ pub(crate) fn activate_at(state: &AppState, pane: &str, agent: &str, url: &str) 
     let s = store();
     let row = find(&s.rows, agent, url)?;
     Some(bypass::grant_standing(state, pane, agent, row.origins.clone(), row.powers(), &row.id))
+}
+
+/// A row for `agent` on `site` in the in-memory store (nowhere on disk), for other modules' tests.
+#[cfg(test)]
+pub(crate) fn tests_row(agent: &str, site: &str) -> String {
+    let mut s = store();
+    s.path = None;
+    upsert_in(&mut s.rows, agent, &[site.to_string()], &["terminal".to_string()], false, 1).unwrap().id
 }
 
 #[cfg(test)]
@@ -475,6 +503,42 @@ mod tests {
         assert!(revoke(&state, &id).unwrap());
         assert!(bypass::active_for(pane, agent).is_none());
         assert!(activate_at(&state, pane, agent, url).is_none());
+    }
+
+    #[tokio::test]
+    async fn the_agents_own_stop_holds_off_the_standing_grant_until_the_person_turns_it_on_again() {
+        let state = crate::server::tests::test_state();
+        let (agent, url, pane) = ("agent-stop-agent", "https://agent-stop.example.com/x", "agent-stop-pane");
+        let id = row_in_store(agent, "agent-stop.example.com");
+        assert!(activate_at(&state, pane, agent, url).is_some());
+        assert_eq!(stop_by_agent(&state, pane, agent), (true, true));
+        assert!(bypass::active_for(pane, agent).is_none());
+        assert!(activate_at(&state, pane, agent, url).is_none(), "the next click does not make the grant again");
+        // The person turns it on again (or answers the agent's request).
+        resume(pane);
+        assert!(activate_at(&state, pane, agent, url).is_some());
+        revoke(&state, &id);
+    }
+
+    #[tokio::test]
+    async fn the_agents_stop_holds_off_a_row_even_when_its_grant_had_ended() {
+        let state = crate::server::tests::test_state();
+        let (agent, url, pane) = ("agent-idle-agent", "https://agent-idle.example.com/x", "agent-idle-pane");
+        let id = row_in_store(agent, "agent-idle.example.com");
+        // No grant is live (it went idle): the stop ends nothing, and still holds the row off.
+        assert_eq!(stop_by_agent(&state, pane, agent), (false, true));
+        assert!(activate_at(&state, pane, agent, url).is_none());
+        revoke(&state, &id);
+    }
+
+    #[tokio::test]
+    async fn the_agents_stop_with_no_row_for_it_holds_nothing_and_leaves_another_agents_grant() {
+        let state = crate::server::tests::test_state();
+        let (pane, other) = ("agent-none-pane", "agent-none-other");
+        bypass::grant(&state, pane, other, vec!["https://agent-none.example.com".to_string()], vec![Power::Clicks], 15, crate::server::browser_actions::How::ByUser);
+        assert_eq!(stop_by_agent(&state, pane, "agent-none-agent"), (false, false));
+        assert!(bypass::active_for(pane, other).is_some(), "another agent's grant is not the stopper's to end");
+        bypass::end(&state, pane, "test", false, crate::server::browser_actions::How::ByUser);
     }
 
     #[tokio::test]

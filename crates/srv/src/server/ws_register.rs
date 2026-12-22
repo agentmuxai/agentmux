@@ -1003,7 +1003,7 @@ fn register_feature_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // Tool store handlers (gettoolstatus, installtool)
     super::tool_handlers::register_tool_handlers(engine, &state);
 
-    // Provider model catalog (providers.models → authoritative /v1/models list)
+    // Provider model catalog (providers.models → Codex's and ACP harnesses' lists; Claude keeps the bundled catalog)
     super::providers_handlers::register_providers_handlers(engine, &state);
 
     // reactive.registrations → Stash "Registration" tab live status (#2696)
@@ -1097,6 +1097,9 @@ fn register_service_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_
     super::drone_handlers::register_drone_handlers(engine, &state);
     super::drone_template_handlers::register(engine, &state);
 
+    // Connected assistants: the person's window lists them and pauses, resumes, revokes and sets their scopes.
+    super::assistant::register(engine, &state);
+
     // Pre-launch OAuth handlers (auth.start / poll / submitcallback /
     // cancel — see docs/specs/SPEC_PRE_LAUNCH_OAUTH_FLOW_2026_05_14.md)
     super::identity_handlers::register_identity_handlers(engine, &state);
@@ -1127,6 +1130,7 @@ fn register_service_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_
     super::native_memory_handlers::register_native_memory_handlers(engine, &state);
     super::native_memory_adopt_handlers::register(engine, &state);
     super::dreams_handlers::register(engine, &state);
+    super::notifications_handlers::register(engine, &state);
     super::lan_firewall_handlers::register(engine);
 
     // Memory delivery: the hidden reinjection's claim against the

@@ -26,6 +26,18 @@ fn store_over(file: &Value, id: &str) -> (tempfile::TempDir, Store, Arc<Definiti
     (tmp, store, defs)
 }
 
+/// A saved definition with its environment opened. Saving seals an environment when this process holds the Vault key,
+/// and another test in the same process (the nightly's `cargo test` runs them all in one) may have left it held: the
+/// words are what is compared, not whether the key was held.
+fn opened_env(id: &str, data: &Value) -> Value {
+    let mut data = data.clone();
+    for c in data["content"].as_array_mut().unwrap() {
+        let (content_type, stored) = (c["content_type"].as_str().unwrap().to_string(), c["content"].as_str().unwrap().to_string());
+        c["content"] = Value::String(super::env_seal::text_from_storage(id, &content_type, stored).unwrap());
+    }
+    data
+}
+
 fn on_disk(defs: &DefinitionStore, id: &str) -> Value {
     serde_json::from_slice(&std::fs::read(defs.root().join(format!("{id}.json"))).unwrap()).unwrap()
 }
@@ -94,13 +106,14 @@ fn an_edit_in_a_channel_that_has_its_own_row_keeps_what_only_the_file_holds() {
             assert_kept(&what, &file["data"], &saved["data"], &["description", "updated_at", "slug", "content", "skills"]);
             // The instructions and skills are keyed by their type and id, so the database hands them back in its own order:
             // the same set, none lost.
+            let saved_data = opened_env(&id, &saved["data"]);
             for key in ["content", "skills"] {
                 let sorted = |v: &Value| {
                     let mut items: Vec<String> = v[key].as_array().unwrap().iter().map(Value::to_string).collect();
                     items.sort();
                     items
                 };
-                assert_eq!(sorted(&saved["data"]), sorted(&file["data"]), "{what}: {key}");
+                assert_eq!(sorted(&saved_data), sorted(&file["data"]), "{what}: {key}");
             }
         }
     }

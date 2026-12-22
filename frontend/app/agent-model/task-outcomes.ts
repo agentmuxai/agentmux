@@ -31,7 +31,7 @@
 import { createSignal, type Accessor } from "solid-js";
 import type { ActivityStatus, PinnedActivity } from "./activity-types";
 
-export interface TaskOutcome {
+interface TaskOutcome {
     status: ActivityStatus;
     /** Unix ms the end was observed, when the frame had a usable stamp. */
     endedAt?: number;

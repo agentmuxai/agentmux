@@ -24,6 +24,7 @@ import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { BlockService } from "@/app/store/services";
 import { META_AWAITING_CONFIRM, rankAgentStatus } from "@/app/store/agent-status";
+import { signInStateOf } from "@/app/store/agent-sign-in";
 import { unavailableOfMeta } from "@/app/store/agent-unavailable";
 import { createMemo, createRoot, createSignal, onCleanup, type Accessor } from "solid-js";
 
@@ -36,7 +37,7 @@ export interface PaneTabProgress {
 }
 
 /** What the rule reads: the controller's two turn fields and the block's meta. */
-export interface ProgressFacts {
+interface ProgressFacts {
     /** `is_agent_pane` of the block's controller status. False for a terminal pane. */
     isAgentPane: boolean;
     turnActive: boolean;
@@ -45,7 +46,7 @@ export interface ProgressFacts {
 }
 
 /** The META key a question sets while it waits for the user (srv's `META_AWAITING_USER`). */
-export const META_AWAITING_USER = "term:awaiting_user";
+const META_AWAITING_USER = "term:awaiting_user";
 
 /** srv's `decide()`, as far as a pill shows it: working, waiting or signed out, else nothing. */
 export function progressOf(facts: ProgressFacts): PaneTabProgress | null {
@@ -60,7 +61,9 @@ export function progressOf(facts: ProgressFacts): PaneTabProgress | null {
     });
     if (status.kind === "needs-you") return { state: "waiting", text: "Waiting for you" };
     if (status.kind === "working") return { state: "working", text: "Working" };
-    if (status.kind === "unavailable" && unavailable?.reason === "signed_out") return { state: "signed_out", text: "Signed out" };
+    // "Signed out" is the pane's one sign-in answer (agent-sign-in.ts), so the pill and the footer tag agree.
+    const signIn = signInStateOf({ live, liveAuthFailure: false, meta: facts.meta, launch: "unknown", now: facts.now });
+    if (status.kind === "unavailable" && signIn === "unauthenticated") return { state: "signed_out", text: "Signed out" };
     return null;
 }
 

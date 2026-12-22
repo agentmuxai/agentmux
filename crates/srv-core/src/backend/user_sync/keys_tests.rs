@@ -15,7 +15,7 @@ use super::hlc::Clock;
 use super::keys::{self, KeyStore, SqlKeys, StoreKeys};
 use super::log::{self, Outcome, Signer};
 use super::members::{Change, Chain, Entry, Policy, Subject};
-use super::ops::{self, Ctx, JoinReq, Joined, KeyDelivery, KeysReq, Me, MembersReq, OpError, PendingJoin, Proof};
+use super::ops::{self, Ctx, JoinReq, Joined, KeyDelivery, KeysAns, KeysReq, Me, MembersReq, OpError, PendingJoin, Proof};
 use super::seal;
 
 const NOW: i64 = 1_800_000_000_000;
@@ -24,6 +24,9 @@ const C: &str = "board.k";
 struct Yes;
 impl Proof for Yes {
     fn auto_proven(&self, _: &str) -> bool {
+        true
+    }
+    fn paired(&self, _: &str) -> bool {
         true
     }
 }
@@ -105,9 +108,10 @@ impl N {
 fn join(host: &mut N, joiner: &mut N, kind: &str) -> Vec<(u32, String)> {
     let req = JoinReq { collection: C.into(), subject: joiner.subject.clone() };
     let id = joiner.id.clone();
-    let Joined::Added { entries, keys } = host.with(|ctx| ops::join(ctx, &id, &req)).unwrap() else { panic!("added") };
+    let Joined::Added { entries, keys, sigs } = host.with(|ctx| ops::join(ctx, &id, &req)).unwrap() else { panic!("added") };
     let host_id = host.id.clone();
     let chain = ops::take_join(C, &joiner.id, entries, &|m| m == host_id).unwrap();
+    assert!(ops::join_keys_signed(&chain, C, &host_id, &id, &keys, &sigs), "the host signed the keys it gave");
     ops::adopt(&joiner.conn, &mut joiner.chains, C, kind, chain, NOW).unwrap();
     let taken = joiner.with(|ctx| ctx.keys.take(C, &keys));
     assert_eq!(taken, keys.len());
@@ -315,4 +319,44 @@ fn a_removal_that_is_not_taken_leaves_no_key_and_a_joiner_is_never_given_an_epoc
     a.with(|ctx| ops::change(ctx, C, Change::Remove { id: bid, ended: gone })).unwrap();
     let fresh = SqlKeys(&a.conn).get(C, 1).unwrap();
     assert_ne!(stale.as_slice(), fresh.as_slice(), "the removed machine never held the key of the epoch that excludes it");
+}
+
+#[test]
+fn a_delivered_key_is_kept_only_when_a_member_signed_it_for_this_machine_and_it_opens_what_is_held() {
+    let (mut a, mut b, mut c) = (n(1), n(2), n(3));
+    a.found("kanban", Policy::AutoProven);
+    join(&mut a, &mut b, "kanban");
+    join(&mut a, &mut c, "kanban");
+    catch_up(&mut b, &mut a);
+    // Removing c starts the next epoch; a writes at it, and b takes the record without the key.
+    let (gone, cid) = (ended(&[(&a, 0), (&b, 0)]), c.id.clone());
+    a.with(|ctx| ops::change(ctx, C, Change::Remove { id: cid, ended: gone })).unwrap();
+    let after = a.write("card", "after the removal");
+    catch_up(&mut b, &mut a);
+    take_record(&mut b, &after);
+    let bid = b.id.clone();
+    let ans = a.with(|ctx| ops::keys(ctx, &bid, &KeysReq { collection: C.into(), have: vec![0] })).unwrap();
+    assert_eq!((ans.keys.len(), ans.sigs.len(), ans.signer.as_str()), (1, 1, a.id.as_str()), "a delivery is signed by the member that makes it");
+
+    // Not signed, signed in the name of a machine that is no member, or signed for another machine: nothing is kept.
+    let unsigned = KeysAns { sigs: Vec::new(), ..ans.clone() };
+    assert_eq!(b.with(|ctx| ops::accept_keys(ctx, C, &unsigned)), 0);
+    let by_a_removed_machine = KeysAns { signer: c.id.clone(), ..ans.clone() };
+    assert_eq!(b.with(|ctx| ops::accept_keys(ctx, C, &by_a_removed_machine)), 0);
+    let for_c = a.with(|ctx| ops::keys(ctx, &c.id, &KeysReq { collection: C.into(), have: vec![0] }));
+    assert_eq!(for_c, Err(OpError::NotMember), "a machine that is removed is given none");
+    let meant_for_another = KeysAns { sigs: vec![keys::sign_delivery(&a.seed, C, 1, &ans.keys[0].1, &c.id).unwrap()], ..ans.clone() };
+    assert_eq!(b.with(|ctx| ops::accept_keys(ctx, C, &meant_for_another)), 0);
+
+    // A member signs a key that is not the epoch's: it does not open the record b holds at that epoch, so it is not kept.
+    let wrong = seal::generate_key().unwrap();
+    let sealed = keys::seal_to(&wrong, C, 1, &b.subject).unwrap();
+    let sig = keys::sign_delivery(&a.seed, C, 1, &sealed, &bid).unwrap();
+    let evil = KeysAns { keys: vec![(1, sealed)], signer: a.id.clone(), sigs: vec![sig] };
+    assert_eq!(b.with(|ctx| ops::accept_keys(ctx, C, &evil)), 0);
+    assert_eq!(b.epochs(), vec![0], "the wrong key was not kept, so the right one can still come");
+
+    // The honest delivery is kept, and opens the record.
+    assert_eq!(b.with(|ctx| ops::accept_keys(ctx, C, &ans)), 1);
+    assert_eq!(b.open(&after).as_deref(), Some(&b"after the removal"[..]));
 }

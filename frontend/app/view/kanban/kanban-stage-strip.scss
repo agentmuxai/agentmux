@@ -1,0 +1,81 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The counted stage strip (kanban-stage-strip.tsx): one connected pipeline above the board, spanning
+// every column. It wraps in a narrow pane instead of scrolling sideways, so every count stays visible
+// at any width or zoom.
+
+.kanban-stage-strip {
+    // Ahead of the section bar (order: -2) and the Needs you section (order: -1) in the narrow
+    // list, so the overview stays at the top of the board at any width.
+    order: -3;
+    align-self: start;
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
+    // Never wider than its grid area. (The area itself is pane-sized now — the narrow board's
+    // column is `minmax(0, 1fr)` in kanban.scss — so this cap is the pane's width, and the cells
+    // wrap onto more rows below it instead of being cut.)
+    max-width: 100%;
+    padding: var(--space-1) 0;
+}
+
+.kanban-stage-strip__arrow {
+    color: var(--secondary-text-color);
+    flex: none;
+}
+
+.kanban-stage-strip__stage {
+    display: inline-flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    // A stage cell never wider than the strip, and never clipped: the shared button is nowrap with a
+    // min-height, which on a wider font (macOS) cut a wrapped cell's last line instead of growing.
+    // Let the cell grow and its words wrap whole (name, count, oldest) inside the strip.
+    max-width: 100%;
+    min-width: 0;
+    min-height: 0;
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background: var(--main-bg-color);
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+}
+
+.kanban-stage-strip__name {
+    // Shrink so a phrase wraps between words ("Ready to merge" at 168 px / 200%), and stop at the
+    // longest word so "Backlog" stays whole. `anywhere` is not used. `--break` is a word longer
+    // than a normal stage word, and that word may split inside the cell.
+    flex: 0 1 auto;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: normal;
+    word-break: normal;
+
+    &--break {
+        min-width: 0;
+        overflow-wrap: break-word;
+    }
+}
+
+.kanban-stage-strip__count {
+    font-weight: 600;
+    flex: none;
+}
+
+.kanban-stage-strip__oldest {
+    color: var(--secondary-text-color);
+    min-width: 0;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
+}

@@ -3,8 +3,10 @@
 
 import { createMemo, type Accessor } from "solid-js";
 import { blockRoleColor, isLightThemeActive } from "@/app/block/pane-identity";
+import { isKnownTheme } from "@/app/menu/base-menus";
 import { getSettingsKeyAtom } from "@/app/store/block-atom-cache";
-import { appliedWindowTheme } from "@/app/store/window-appearance";
+import { themeToken } from "@/app/themes/theme-tokens";
+import { settledWindowTheme } from "@/app/store/window-appearance";
 import { watermarkUrl } from "./watermark-tile";
 import { FALLBACK_INK, REFERENCE_SURFACE, rgbToHex, watermarkAlpha, watermarkLevel, WATERMARK_KEY } from "./watermark-tone";
 
@@ -12,8 +14,10 @@ import { FALLBACK_INK, REFERENCE_SURFACE, rgbToHex, watermarkAlpha, watermarkLev
  * The pane surface now: `--main-bg-color` as the body draws it (the theme's, or the person's `window:bgcolor`, which the app sets on
  * the body), else the default theme's of its kind. Read when the theme or that setting changes.
  */
-function paneSurface(light: boolean): string {
-    const drawn = typeof document === "undefined" ? undefined : getComputedStyle(document.body ?? document.documentElement).getPropertyValue("--main-bg-color");
+function paneSurface(light: boolean, themeId: string): string {
+    // The person's window bgcolor is set on body inline; otherwise the settled theme's own surface from the token table.
+    const inline = typeof document === "undefined" ? undefined : document.body?.style.getPropertyValue("--main-bg-color").trim();
+    const drawn = inline || (isKnownTheme(themeId) ? themeToken(themeId, "--main-bg-color") : undefined);
     return rgbToHex(drawn) ?? REFERENCE_SURFACE[light ? "light" : "dark"];
 }
 
@@ -39,8 +43,8 @@ export function useAgentWatermark(pane: {
         const light = isLightThemeActive();
         const ink = blockRoleColor(pane.block()?.meta, light, "identity") ?? FALLBACK_INK[light ? "light" : "dark"];
         // The surface is read after the theme's attribute is on the document, and again whenever the theme changes.
-        void appliedWindowTheme();
+        const themeId = settledWindowTheme();
         void customBackground();
-        return watermarkUrl(pane.agentName(), ink, watermarkAlpha(level, ink, paneSurface(light)));
+        return watermarkUrl(pane.agentName(), ink, watermarkAlpha(level, ink, paneSurface(light, themeId)));
     });
 }

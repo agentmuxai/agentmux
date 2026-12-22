@@ -13,7 +13,7 @@ import { createSignal, Show, type Accessor, type JSX } from "solid-js";
 import type { RemoteRow } from "./swarm-remote";
 import { isOpenable, openRemoteComputer, openRemoteRow, pairRemoteRow, realOpenDeps, type RemoteOpenDeps } from "./swarm-remote-open";
 
-export interface RemoteOpenState {
+interface RemoteOpenState {
     openable: Accessor<boolean>;
     /** The row is asking for the host's pairing link. */
     pairing: Accessor<boolean>;

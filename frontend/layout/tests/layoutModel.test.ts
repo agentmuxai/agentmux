@@ -416,6 +416,70 @@ describe("LayoutModel", () => {
         expect(ensureSelectionFocusedCalls).toHaveLength(0);
     });
 
+    // A pane maximized and then moved to another window tab leaves through the delete srv queues for the source
+    // tab. The maximize has to end with it: a maximize that named a pane no longer there hid every pane left and
+    // drew nothing in its place, so the tab showed blank.
+    describe("when the maximized pane leaves the tab", () => {
+        function tabOfPanes(ids: string[]) {
+            const model = createLayoutModel();
+            const nodes = ids.map((blockId) => newLayoutNode(undefined, undefined, undefined, { blockId }));
+            model.treeReducer({
+                type: LayoutTreeActionType.InsertNode,
+                node: nodes[0],
+                magnified: false,
+                focused: true,
+            } as LayoutTreeInsertNodeAction);
+            for (const node of nodes.slice(1)) {
+                model.treeReducer(
+                    {
+                        type: LayoutTreeActionType.SplitHorizontal,
+                        targetNodeId: model.treeState.rootNode!.id,
+                        newNode: node,
+                        position: "after",
+                        focused: false,
+                    } as LayoutTreeSplitHorizontalAction,
+                    false
+                );
+            }
+            model.updateTree();
+            return { model, nodes };
+        }
+
+        it("ends the maximize when other panes stay", () => {
+            const { model, nodes } = tabOfPanes(["a", "b", "c"]);
+            model.magnifyNodeToggle(nodes[1].id);
+            expect(model.magnifiedNodeId).toBe(nodes[1].id);
+
+            model.treeReducer({ type: LayoutTreeActionType.DeleteNode, nodeId: nodes[1].id } as LayoutTreeDeleteNodeAction);
+
+            expect(model.treeState.magnifiedNodeId).toBeUndefined();
+            expect(model.magnifiedNodeId).toBeUndefined();
+            expect(model.localTreeStateAtom().magnifiedNodeId).toBeUndefined();
+            expect(model.leafs()).toHaveLength(2);
+        });
+
+        it("ends the maximize when it was the last pane", () => {
+            const { model, nodes } = tabOfPanes(["a", "b"]);
+            model.magnifyNodeToggle(nodes[1].id);
+            model.treeReducer({ type: LayoutTreeActionType.DeleteNode, nodeId: nodes[0].id } as LayoutTreeDeleteNodeAction);
+            model.treeReducer({ type: LayoutTreeActionType.DeleteNode, nodeId: nodes[1].id } as LayoutTreeDeleteNodeAction);
+
+            expect(model.treeState.magnifiedNodeId).toBeUndefined();
+            expect(model.localTreeStateAtom().magnifiedNodeId).toBeUndefined();
+            expect(model.leafs()).toHaveLength(0);
+        });
+
+        it("keeps the maximize when another pane leaves", () => {
+            const { model, nodes } = tabOfPanes(["a", "b", "c"]);
+            model.magnifyNodeToggle(nodes[1].id);
+
+            model.treeReducer({ type: LayoutTreeActionType.DeleteNode, nodeId: nodes[2].id } as LayoutTreeDeleteNodeAction);
+
+            expect(model.treeState.magnifiedNodeId).toBe(nodes[1].id);
+            expect(model.localTreeStateAtom().magnifiedNodeId).toBe(nodes[1].id);
+        });
+    });
+
     it("creates a root node and focuses it when inserting the first block", () => {
         const model = createLayoutModel();
         const node = newLayoutNode(undefined, undefined, undefined, { blockId: "block-1" });

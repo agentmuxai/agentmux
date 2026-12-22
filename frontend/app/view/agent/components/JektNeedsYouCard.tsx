@@ -11,6 +11,8 @@
  */
 
 import { Show, type JSX } from "solid-js";
+import { promptClassOf } from "@/app/element/ui/prompt-class";
+import { PromptHeader } from "@/app/element/ui/PromptFrame";
 
 import type { JektMessageNode } from "@/app/agent-model/node-types";
 import { Button } from "@/app/element/ui";
@@ -28,17 +30,31 @@ export interface JektNeedsYouProps {
     onShow: (nodeId: string) => void;
     /** The person has seen them: end the wait for every one waiting now. */
     onDismiss: () => void;
+    /** Two different messages came under this one's id: where the first stood when the second came (`waiting`, `confirmed`, `dismissed`, `raised`). */
+    collision?: string;
 }
+
+/** The sentence for a collision, by where the first message stood; a state this build does not know is said without it. */
+const COLLISION_KEYS: Record<string, string> = {
+    waiting: "jektNeedsYou.collided.waiting",
+    confirmed: "jektNeedsYou.collided.confirmed",
+    dismissed: "jektNeedsYou.collided.dismissed",
+    raised: "jektNeedsYou.collided.raised",
+};
 
 export function JektNeedsYouCard(props: JektNeedsYouProps & PaneRequestProps): JSX.Element {
     const sender = () => props.jekt.from;
     return (
-        <section class="jekt-needs-you-card" aria-label={t("jektNeedsYou.label", { sender: sender() })}>
+        <section class="jekt-needs-you-card" data-prompt-class={promptClassOf("jekt.needs-you")} aria-label={t("jektNeedsYou.label", { sender: sender() })}>
+            <PromptHeader class={promptClassOf("jekt.needs-you")} />
             <h3 class="jekt-needs-you-title">{t("jektNeedsYou.title", { sender: sender() })}</h3>
             <div class="jekt-needs-you-body">
                 <p class="jekt-needs-you-trust" data-trust={trustState(props.jekt.trust, props.jekt.sig)}>
                     {trustLine(props.jekt.trust, props.jekt.sig)}
                 </p>
+                <Show when={props.collision !== undefined}>
+                    <p class="jekt-needs-you-collision">{t(COLLISION_KEYS[props.collision ?? ""] ?? "jektNeedsYou.collided.other")}</p>
+                </Show>
                 <Show when={props.earlier > 0}>
                     <p class="jekt-needs-you-more">{t("jektNeedsYou.earlier", { count: props.earlier })}</p>
                 </Show>
@@ -55,7 +71,7 @@ export function JektNeedsYouCard(props: JektNeedsYouProps & PaneRequestProps): J
                 >
                     {t("jektNeedsYou.dismiss")}
                 </Button>
-                <Button tone="attention" onClick={() => props.onShow(props.jekt.id)}>
+                <Button tone="accent" onClick={() => props.onShow(props.jekt.id)}>
                     {t("jektNeedsYou.show")}
                 </Button>
             </div>

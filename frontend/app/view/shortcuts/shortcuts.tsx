@@ -4,6 +4,7 @@
 
 import { EmptyPaneLogo } from "@/app/element/EmptyPaneLogo";
 import { FilterInput, Kbd } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { atoms, MOS } from "@/app/store/global";
 import { replaceBlock } from "@/app/store/block-layout-actions";
 import { closeBlockInStack, getLayoutModelForStaticTab } from "@/layout/index";
@@ -30,6 +31,8 @@ import { matchesEveryWord } from "@/app/util/fuzzysearch";
 import { tip } from "@/app/element/tip";
 import { paneZoom } from "@/app/store/pane-zoom-local";
 import { moveOpenPaneHere } from "./move-singleton-here";
+import { fitGrid } from "./shortcuts-fit";
+import { FactoryOfferSlot } from "@/app/view/factory/factory-offer";
 import "./shortcuts.scss";
 
 function sortByDisplayOrder(
@@ -260,6 +263,81 @@ export class ShortcutsViewModel {
     }
 }
 
+/** What Escape does now, for the hint line: clear the filter, go back, close, or nothing. */
+function escapeHintText(filtering: boolean, hasParent: boolean, openedBySplit: boolean): string | null {
+    if (filtering) return t("shortcuts.hint.clearFilter");
+    if (hasParent) return t("shortcuts.hint.goBack");
+    return openedBySplit ? t("shortcuts.hint.close") : null;
+}
+
+/** The keys row at the bottom edge of the pane: what the arrows and Enter do, or how to clear a filter that matched nothing. */
+function ShortcutsHints(props: {
+    filtered: () => WidgetConfigType[];
+    term: () => string;
+    escapeHint: () => string | null;
+}): JSX.Element {
+    return (
+        <div
+            class="shortcuts-hints flex items-center justify-center gap-x-2 text-foreground"
+            data-testid="shortcuts-hints"
+        >
+            <Show
+                when={props.filtered().length > 0}
+                fallback={
+                    <span class="shortcuts-hint-nomatch">
+                        {t("shortcuts.noMatch", { term: props.term() })} <Kbd>{t("shortcuts.key.esc")}</Kbd>{" "}
+                        {t("shortcuts.noMatchClear")}
+                    </span>
+                }
+            >
+                <span class="inline-flex items-center gap-1">
+                    <Kbd>↑</Kbd>
+                    <Kbd>↓</Kbd>
+                    <Kbd>←</Kbd>
+                    <Kbd>→</Kbd>
+                    <span class="ml-1">{t("shortcuts.hint.move")}</span>
+                </span>
+                <span class="inline-flex items-center gap-1.5">
+                    <Kbd>{t("shortcuts.key.enter")}</Kbd> {t("shortcuts.hint.open")}
+                </span>
+                <Show when={props.escapeHint()}>
+                    {(hint) => (
+                        <span class="shortcuts-hint-esc inline-flex items-center gap-1.5">
+                            <Kbd>{t("shortcuts.key.esc")}</Kbd> {hint()}
+                        </span>
+                    )}
+                </Show>
+            </Show>
+        </div>
+    );
+}
+
+/** One tile of the grid: the widget's icon and label; a click (Shift-click: a new pane) opens it or drills into its group. */
+function ShortcutsTile(props: { model: ShortcutsViewModel; widget: WidgetConfigType; selected: () => boolean }): JSX.Element {
+    const widget = props.widget;
+    return (
+        <div
+            onClick={(e) => void props.model.handleWidgetSelect(widget, { forceNew: e.shiftKey })}
+            {...tip(widget.description || widget.label)}
+            class={clsx(
+                "shortcuts-tile rounded-md text-center",
+                "transition-colors duration-150",
+                props.selected() ? "bg-highlightbg text-foreground" : "bg-hover hover:bg-highlightbg text-secondary hover:text-foreground"
+            )}
+        >
+            <div class="shortcuts-tile-icon relative" style={{ color: widgetEntryColor(widget, "identity") }}>
+                <i class={makeIconClass(widget.icon, true, { defaultIcon: "window-maximize" })} />
+                <Show when={props.model.isParentWidget(widget)}>
+                    <i class="fa-solid fa-chevron-right absolute -right-2.5 top-1/2 -translate-y-1/2 text-[8px] opacity-60" />
+                </Show>
+            </div>
+            <Show when={!isBlank(widget.label)}>
+                <div class="shortcuts-tile-label">{widget.label}</div>
+            </Show>
+        </div>
+    );
+}
+
 /** `zoom`: the pane's zoom (`term:zoom`), applied to the whole view, so the tiles, their icons and
  *  labels, the filter and the hints all scale with it; 1 when not given. */
 function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }): JSX.Element {
@@ -270,9 +348,14 @@ function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }
     const filteredWidgets = createMemo(() => model.filteredWidgets());
 
     let gridRef!: HTMLDivElement;
+    let areaRef!: HTMLDivElement;
+    // The room the tiles have (the area between the filter and the hints), in the grid's own px (not the pane's zoom).
+    const [area, setArea] = createSignal({ w: 0, h: 0 });
+    const measureArea = () => setArea({ w: areaRef.clientWidth, h: areaRef.clientHeight });
+    // The columns, tile and gap that put every tile in that room: they shrink with the pane, never a scrollbar.
+    const fit = createMemo(() => fitGrid(filteredWidgets().length, area().w, area().h));
 
-    // The tiles are a fixed size and wrap (`.shortcuts-grid`), so how many sit in a row is the
-    // browser's to work out. The arrow keys read it back from the grid's resolved tracks.
+    // The columns are the fit's (`.shortcuts-grid` has that many tracks). The arrow keys read them back from the grid's tracks.
     const measureColumns = () => {
         const tracks = getComputedStyle(gridRef).gridTemplateColumns.split(/\s+/).filter((t) => t.endsWith("px")).length;
         model.gridLayout = { columns: Math.max(1, tracks) };
@@ -281,10 +364,20 @@ function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }
     onMount(() => {
         // The filter is the pane's keyboard: it has the focus as soon as the pane opens.
         queueMicrotask(() => model.giveFocus());
+        measureArea();
         measureColumns();
-        const resizeObserver = new ResizeObserver(measureColumns);
-        resizeObserver.observe(gridRef);
+        const resizeObserver = new ResizeObserver(() => {
+            measureArea();
+            measureColumns();
+        });
+        resizeObserver.observe(areaRef);
         return () => resizeObserver.disconnect();
+    });
+
+    // A new fit (a resize, a filter that drops tiles) has new tracks: the arrows read them again.
+    createEffect(() => {
+        fit();
+        if (gridRef) measureColumns();
     });
 
     // Reset selection when search term changes
@@ -293,108 +386,56 @@ function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }
         selectedIndex._set(0);
     });
 
-    // The grid scrolls, so the tile the arrows land on may be out of sight.
-    createEffect(() => {
-        const tile = gridRef?.children[selectedIndex()] as HTMLElement | undefined;
-        tile?.scrollIntoView?.({ block: "nearest" });
-    });
-
     // What Escape does now, for the hint line (the stages are in keyDownHandler).
-    const escapeHint = () =>
-        searchTerm() !== "" ? "clear the filter" : model.activeParent() ? "go back" : model.openedBySplit() ? "close" : null;
-
-    // A column: the filter on top, the tiles scrolling in the middle, the hints below. Each has a
-    // row of its own, so none can sit over another however small the pane is (shortcuts.scss).
+    const escapeHint = () => escapeHintText(searchTerm() !== "", !!model.activeParent(), model.openedBySplit());
+    // The whole pane, top to bottom: the filter, the tiles in the room between, the hints on the bottom edge. The tiles are
+    // sized to fit that room (`fitGrid`), so they scale with the pane and never scroll. The faded logo behind is its own size.
     return (
         <div class="shortcuts-view" style={{ zoom: zoom() }}>
-            {/* Faded logo behind the tiles, as in an empty Editor */}
-            <EmptyPaneLogo />
-            <div class="shortcuts-top">
-                <div class="w-full max-w-[420px] flex">
-                    <FilterInput
-                        value={searchTerm()}
-                        onInput={(q) => model.searchTerm._set(q)}
-                        onKeyDown={keydownWrapper(model.keyDownHandler.bind(model))}
-                        inputRef={(el) => (model.inputRef.current = el)}
-                        placeholder="Filter shortcuts"
-                        testId="shortcuts-filter"
-                    />
-                </div>
-                {/* Breadcrumb — shown only once drilled into a parent widget
-                    (e.g. "Messengers"). Escape does the same thing; this is the
-                    mouse-driven equivalent for discoverability. */}
-                <Show when={model.activeParent()}>
-                    {(parent) => (
-                        <div
-                            class="mt-2 flex items-center gap-1 text-secondary text-xs cursor-pointer hover:text-foreground"
-                            onClick={() => model.goBack()}
-                        >
-                            <i class="fa-solid fa-chevron-left" />
-                            <span>{parent().label}</span>
-                        </div>
-                    )}
-                </Show>
-            </div>
-            <div class="shortcuts-scroll">
-                {/* Grid of widgets */}
-                <div ref={gridRef!} class="shortcuts-grid" data-testid="shortcuts-grid">
-                    <For each={filteredWidgets()}>
-                        {(widget, index) => (
+            <div class="shortcuts-body" data-testid="shortcuts-body">
+                <FactoryOfferSlot />
+                {/* Faded logo behind the tiles, as in an empty Editor */}
+                <EmptyPaneLogo />
+                <div class="shortcuts-top">
+                    <div class="w-full max-w-[420px] flex">
+                        <FilterInput
+                            value={searchTerm()}
+                            onInput={(q) => model.searchTerm._set(q)}
+                            onKeyDown={keydownWrapper(model.keyDownHandler.bind(model))}
+                            inputRef={(el) => (model.inputRef.current = el)}
+                            placeholder={t("shortcuts.filter")}
+                            testId="shortcuts-filter"
+                        />
+                    </div>
+                    {/* Breadcrumb — shown only once drilled into a parent widget
+                        (e.g. "Messengers"). Escape does the same thing; this is the
+                        mouse-driven equivalent for discoverability. */}
+                    <Show when={model.activeParent()}>
+                        {(parent) => (
                             <div
-                                onClick={(e) => void model.handleWidgetSelect(widget, { forceNew: e.shiftKey })}
-                                {...tip(widget.description || widget.label)}
-                                class={clsx(
-                                    "shortcuts-tile rounded-md text-center",
-                                    "transition-colors duration-150",
-                                    index() === selectedIndex()
-                                        ? "bg-highlightbg text-foreground"
-                                        : "bg-hover hover:bg-highlightbg text-secondary hover:text-foreground"
-                                )}
+                                class="mt-2 flex items-center gap-1 text-secondary text-xs cursor-pointer hover:text-foreground"
+                                onClick={() => model.goBack()}
                             >
-                                <div class="shortcuts-tile-icon relative" style={{ color: widgetEntryColor(widget, "identity") }}>
-                                    <i class={makeIconClass(widget.icon, true, { defaultIcon: "window-maximize" })} />
-                                    <Show when={model.isParentWidget(widget)}>
-                                        <i class="fa-solid fa-chevron-right absolute -right-2.5 top-1/2 -translate-y-1/2 text-[8px] opacity-60" />
-                                    </Show>
-                                </div>
-                                <Show when={!isBlank(widget.label)}>
-                                    <div class="shortcuts-tile-label">{widget.label}</div>
-                                </Show>
+                                <i class="fa-solid fa-chevron-left" />
+                                <span>{parent().label}</span>
                             </div>
                         )}
-                    </For>
-                </div>
-            </div>
-            <div
-                class="shortcuts-hints flex flex-wrap items-center justify-center gap-x-5 gap-y-1 text-sm text-foreground"
-                data-testid="shortcuts-hints"
-            >
-                <Show
-                    when={filteredWidgets().length > 0}
-                    fallback={
-                        <span>
-                            Nothing matches "{searchTerm()}". Press <Kbd>Esc</Kbd> to clear the filter.
-                        </span>
-                    }
-                >
-                    <span class="inline-flex items-center gap-1">
-                        <Kbd>↑</Kbd>
-                        <Kbd>↓</Kbd>
-                        <Kbd>←</Kbd>
-                        <Kbd>→</Kbd>
-                        <span class="ml-1">move</span>
-                    </span>
-                    <span class="inline-flex items-center gap-1.5">
-                        <Kbd>Enter</Kbd> open
-                    </span>
-                    <Show when={escapeHint()}>
-                        {(hint) => (
-                            <span class="inline-flex items-center gap-1.5">
-                                <Kbd>Esc</Kbd> {hint()}
-                            </span>
-                        )}
                     </Show>
-                </Show>
+                </div>
+                <div ref={areaRef!} class="shortcuts-scroll">
+                    {/* Grid of widgets */}
+                    <div
+                        ref={gridRef!}
+                        class="shortcuts-grid"
+                        data-testid="shortcuts-grid"
+                        style={{ "--shortcuts-cols": fit().cols, "--shortcuts-tile": `${fit().tile}px`, "--shortcuts-gap": `${fit().gap}px` }}
+                    >
+                        <For each={filteredWidgets()}>
+                            {(widget, index) => <ShortcutsTile model={model} widget={widget} selected={() => index() === selectedIndex()} />}
+                        </For>
+                    </div>
+                </div>
+                <ShortcutsHints filtered={filteredWidgets} term={searchTerm} escapeHint={escapeHint} />
             </div>
         </div>
     );
@@ -407,7 +448,9 @@ export const shortcutsPaneTab: PaneTabManifest = {
     apiVersion: 1,
     view: "shortcuts",
     aliases: ["launcher"],
-    label: "Shortcuts",
+    get label() {
+        return t("deeplinks.views.shortcuts");
+    },
     icon: "shapes",
     defaultColor: "rose",
     // The shared per-pane zoom (Ctrl+scroll, Ctrl/Cmd +/-/0, the all-panes gesture); 12 px is its
@@ -417,7 +460,7 @@ export const shortcutsPaneTab: PaneTabManifest = {
         const model = new ShortcutsViewModel(ctx.blockId);
         return {
             component: () => <ShortcutsView model={model} zoom={() => paneZoom(ctx.blockId, ctx.meta())} />,
-            liveTitle: () => ({ text: "Shortcuts" }),
+            liveTitle: () => ({ text: t("deeplinks.views.shortcuts") }),
             focus: () => model.giveFocus(),
             onKeyDown: (e) => model.keyDownHandler(e),
         };

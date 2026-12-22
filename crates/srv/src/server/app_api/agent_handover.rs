@@ -61,7 +61,7 @@ pub(super) fn target_for(state: &AppState, actor: &Actor, named: Option<&str>, a
         .agent_def_get(&uid)
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents {action}: {e}")))?
         .ok_or_else(|| refuse(StatusCode::NOT_FOUND, "no such agent on this machine"))?;
-    let leads = crate::backend::agent_seat::effective_seat_by_id(&state.mstore, &target.id).and_then(|s| s.lead).as_deref() == Some(actor.uid());
+    let leads = crate::backend::agent_seat::lead_relation(&state.mstore, actor.uid(), &target.id).is_primary();
     if !actor.is_person() && target.id != actor.uid() && !leads {
         return Err(refuse(StatusCode::FORBIDDEN, format!("Agents {action} is for your own agent or one you lead; {} is neither.", target.name)));
     }
@@ -83,6 +83,9 @@ pub(super) fn bring_back(state: &AppState, actor: &Actor, req: &HandoverRequest)
     let Some(mark) = mark_of(state, &target)? else {
         return Ok(json!({ "agent": target.name, "agent_id": target.id, "brought_back": false, "note": "it is not handed over: nothing to bring back" }));
     };
+    if mark.state == Handover::RETIRED {
+        return Err(refuse(StatusCode::CONFLICT, format!("{} is retired: Agents retire_restore shows it again and clears the mark.", target.name)));
+    }
     if mark.state == Handover::MOVED && !req.force {
         return Err(refuse(
             StatusCode::CONFLICT,
@@ -98,12 +101,21 @@ pub(super) fn bring_back(state: &AppState, actor: &Actor, req: &HandoverRequest)
         .agent_handover_set(&target.id, None)
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents bring_back: the mark could not be cleared: {e}")))?;
     state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
+    let paused = crate::server::cron_authority::paused_jobs_of(state, &target.id, &target.slug);
+    let paused_json: Vec<Value> = paused.iter().map(|(id, name, reason)| json!({ "id": id, "name": name, "reason": reason })).collect();
+    let paused_note = if paused.is_empty() {
+        String::new()
+    } else {
+        let jobs: Vec<String> = paused.iter().map(|(id, name, reason)| format!("{name} [{id}]: {reason}")).collect();
+        format!("; {} scheduled job(s) stay paused ({}); resume them with Schedule resume", paused.len(), jobs.join(", "))
+    };
     Ok(json!({
         "agent": target.name,
         "agent_id": target.id,
         "brought_back": true,
         "was": describe(&mark),
-        "note": "the mark is cleared; the agent starts here again when someone starts it or sends it a message. A copy that was imported elsewhere from its file is a separate agent there and is not touched.",
+        "paused_jobs": paused_json,
+        "note": format!("the mark is cleared; the agent starts here again when someone starts it or sends it a message. A copy that was imported elsewhere from its file is a separate agent there and is not touched.{paused_note}"),
     }))
 }
 

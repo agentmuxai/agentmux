@@ -83,6 +83,13 @@ pub struct AgentRuntime {
     /// `agent_type`, so a stopped agent says it too. Anything unknown is `host`.
     #[serde(default)]
     pub runtime: RuntimeKind,
+    /// Messages AgentMux holds for this agent (jekt held and not yet read): what the pane's one
+    /// "agent can't run" panel counts beside its own held messages, so a leader sees a no-pane worker's
+    /// waiting messages before it has a pane. Counts only, never a body or a sender; absent when none
+    /// are held (the agent pane's one can't-run panel, §10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub held_for_you: Option<u32>,
     /// The model it runs, as its harness names it, when anything says (live facts spec §4.1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

@@ -21,7 +21,7 @@ mod fork_history;
 pub(crate) mod fork_slugs;
 // Builds a fork's and a worker's definition ("Fork, spawn and worker" above).
 pub(crate) use template::{copy_definition, name_available};
-pub(crate) use template_create::create_from_template;
+pub(crate) use template_create::{create_from_template, create_from_template_linked, AccountLink};
 // The image a created container agent runs in (`Agents create` checks the same choices as the picker).
 pub(crate) use template_image::chosen_container_image;
 // Deletes an agent definition and what belongs to it (the `deleteagent` RPC and `Agents delete`).
@@ -38,6 +38,8 @@ mod identity_delete;
 pub(crate) use identity_delete::delete_identity_account;
 mod endpoint;
 mod instance;
+#[cfg(test)]
+pub(crate) use instance::delete_agent_instance;
 mod session;
 pub(crate) mod seat;
 #[cfg(test)]
@@ -88,6 +90,8 @@ pub fn register_agent_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     crate::sagas::sensitive_window::register(engine, state);
     crate::sagas::agent_notice::register(engine, state);
     crate::sagas::pane_confirm::register(engine);
+    crate::sagas::turn_gate_answer::register(engine);
+    crate::sagas::jekt_waiting_sync::register(engine);
     crate::server::browser_sessions::register(engine, state);
     crate::sagas::deeplink_open::register(engine);
     crate::sagas::capture_mask::register(engine);
@@ -353,11 +357,7 @@ mod recent_sessions_tests {
         serde_json::from_value(payload).expect("response deserialize")
     }
 
-    fn build_state_with_seed() -> (
-        AppState,
-        Arc<WshRpcEngine>,
-        tokio::sync::mpsc::UnboundedReceiver<crate::backend::rpc_types::RpcMessage>,
-    ) {
+    fn build_base_state() -> (AppState, Arc<Store>, Arc<FileStore>) {
         let mstore = Arc::new(Store::open_in_memory().unwrap());
         let filestore = Arc::new(FileStore::open_in_memory().unwrap());
         let event_bus = Arc::new(crate::backend::eventbus::EventBus::new());
@@ -456,6 +456,27 @@ mod recent_sessions_tests {
             ),
             fs_watch_pool: fs_watch_pool.clone(),
         };
+        (state, mstore, filestore)
+    }
+
+    fn finish_state(
+        state: AppState,
+    ) -> (
+        AppState,
+        Arc<WshRpcEngine>,
+        tokio::sync::mpsc::UnboundedReceiver<crate::backend::rpc_types::RpcMessage>,
+    ) {
+        let (engine, rx) = WshRpcEngine::new();
+        super::register_agent_handlers(&engine, &state);
+        (state, engine, rx)
+    }
+
+    fn build_state_with_seed() -> (
+        AppState,
+        Arc<WshRpcEngine>,
+        tokio::sync::mpsc::UnboundedReceiver<crate::backend::rpc_types::RpcMessage>,
+    ) {
+        let (state, mstore, filestore) = build_base_state();
 
         // Seed: 1 SEEDED definition (template), 1 account + direct
         // identity link, 1 bundle. Phase 3b note: seeded as a
@@ -571,9 +592,7 @@ mod recent_sessions_tests {
         });
         write_snapshot(&filestore, "blk-recent", &snap_recent.to_string());
 
-        let (engine, rx) = WshRpcEngine::new();
-        super::register_agent_handlers(&engine, &state);
-        (state, engine, rx)
+        finish_state(state)
     }
 
     #[tokio::test]
@@ -684,104 +703,7 @@ mod recent_sessions_tests {
         Arc<WshRpcEngine>,
         tokio::sync::mpsc::UnboundedReceiver<crate::backend::rpc_types::RpcMessage>,
     ) {
-        let mstore = Arc::new(Store::open_in_memory().unwrap());
-        let filestore = Arc::new(FileStore::open_in_memory().unwrap());
-        let event_bus = Arc::new(crate::backend::eventbus::EventBus::new());
-        let broker = Arc::new(crate::backend::mps::Broker::new());
-        let reactive_handler = crate::backend::reactive::get_global_handler();
-        let poller = Arc::new(crate::backend::reactive::Poller::new(
-            crate::backend::reactive::PollerConfig {
-                muxbus_url: None,
-                muxbus_token: None,
-                poll_interval_secs: 30,
-            },
-            reactive_handler,
-        ));
-        crate::backend::wcore::ensure_initial_data(&mstore).unwrap();
-        let config_watcher = Arc::new(crate::backend::wconfig::ConfigState::new());
-        let process_tracker = Arc::new(
-            crate::backend::process_tracker::registry::AgentProcessRegistry::new(Some(broker.clone())),
-        );
-        let process_broker = Arc::new(crate::broker::ProcessBroker::new(Some(broker.clone())));
-        let fs_watch_pool = crate::backend::fs_watch::FsWatchPool::new();
-        let state = AppState {
-            auth_key: "test".to_string(),
-            lan_key: "test-lan".to_string(),
-            boot_id: std::sync::Arc::from("test-boot"),
-            version: "test".to_string(),
-            hostname: "test-host".to_string(),
-            app_path: String::new(),
-            mstore: mstore.clone(),
-            shared_store: None,
-            move_staging: None,
-            id_store: mstore.clone(),
-            identity_store: mstore.clone(),
-            work_store: mstore.clone(),
-            cron_store: None,
-            filestore: filestore.clone(),
-            global_transcript_store: None,
-            event_bus: event_bus.clone(),
-            broker: broker.clone(),
-            reactive_handler,
-            poller,
-            config_watcher,
-            messagebus: Arc::new(crate::backend::messagebus::MessageBus::new()),
-            http_client: reqwest::Client::new(),
-            host_ipc: Arc::new(tokio::sync::Mutex::new(None)),
-            host_reg_secret: None,
-            local_web_url: String::new(),
-            subagent_watcher: Arc::new(crate::backend::subagent_watcher::SubagentWatcher::new(event_bus.clone(), mstore.clone(), mstore.clone(), mstore.clone())),
-            history_service: Arc::new(crate::backend::history::HistoryService::new()),
-            lan_discovery: Arc::new(crate::backend::lan::discovery::LanDiscoveryController::new(
-                "test-instance".to_string(),
-                "test-host".to_string(),
-                "0.28.20".to_string(),
-                0,
-                event_bus.clone(),
-                String::new(),
-            )),
-            lan_listeners: Arc::new(crate::backend::lan::listeners::LanListenerSupervisor::new(0, 0)),
-            fleet_feed: Arc::new(crate::backend::fleet_feed::FleetFeed::new(
-                "test-host".to_string(),
-                "test-channel".to_string(),
-                "0.0.0-test".to_string(),
-            )),
-            viewer: crate::backend::viewer::ViewerService::new(None, &broker),
-            lsp_supervisor: Arc::new(crate::backend::lsp::LspSupervisor::new(event_bus.clone())),
-            process_tracker,
-            process_broker,
-            dock_snapshots: Arc::new(crate::backend::dock_snapshot::DockSnapshotCache::new()),
-            narrated_events: Arc::new(crate::backend::narrated_events::NarratedEvents::new()),
-            srv_state: Arc::new(tokio::sync::Mutex::new(crate::state::State::default())),
-            srv_events_tx: tokio::sync::broadcast::channel::<agentmux_common::ipc::Event>(64).0,
-            saga_id_alloc: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-            saga_log: Arc::new(crate::sagas::log::SagaLog::open_in_memory().unwrap()),
-            auth_session_manager: Arc::new(crate::identity::auth_session::AuthSessionManager::new()),
-            install_sessions: crate::server::install_handlers::InstallSessionRegistry::new(),
-            container_manager: Arc::new(crate::backend::container::ContainerRuntimeHandle::disabled()),
-            dev_proxy: crate::backend::dev_proxy::DevProxyRegistry::new(),
-            shell_sessions: crate::backend::shell_node::ShellSessionRegistry::new(),
-            cron_scheduler: crate::backend::cron::CronScheduler::new(
-                None,
-                reqwest::Client::new(),
-                String::new(),
-                "test".to_string(),
-                broker.clone(),
-            ),
-            editor_file_watcher: crate::backend::editor_file_watcher::EditorFileWatcher::new(
-                fs_watch_pool.clone(),
-                broker.clone(),
-            ),
-            media_file_watcher: crate::backend::media_file_watcher::MediaFileWatcher::new(
-                fs_watch_pool.clone(),
-                broker.clone(),
-            ),
-            files_watcher: crate::backend::files_watcher::FilesWatcher::new(
-                fs_watch_pool.clone(),
-                broker.clone(),
-            ),
-            fs_watch_pool: fs_watch_pool.clone(),
-        };
+        let (state, mstore, _filestore) = build_base_state();
 
         // One seeded template + one already-user-owned definition.
         let mut tpl = AgentDefinition {
@@ -799,9 +721,7 @@ mod recent_sessions_tests {
         };
         mstore.agent_def_insert(&mut user_a).unwrap();
 
-        let (engine, rx) = WshRpcEngine::new();
-        super::register_agent_handlers(&engine, &state);
-        (state, engine, rx)
+        finish_state(state)
     }
 
     #[tokio::test]

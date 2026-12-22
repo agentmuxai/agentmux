@@ -11,6 +11,8 @@
 
 pub mod account_key;
 pub mod agent_changes;
+pub mod agent_off;
+pub mod notices;
 pub mod agent_grants;
 pub mod agent_set;
 pub mod aws_import;
@@ -21,6 +23,11 @@ pub mod changes;
 pub mod card;
 pub mod card_fill;
 pub mod card_target;
+pub mod code_add;
+pub mod code_backup;
+pub mod code_files;
+pub mod code_import;
+pub mod code_pace;
 pub mod expiry;
 pub mod files;
 pub mod generate;
@@ -30,14 +37,21 @@ pub mod import;
 pub mod inspect;
 pub mod kdbx_export;
 pub mod kdbx_names;
+pub mod key_backup;
 pub mod kinds;
 pub mod linked;
+pub mod login_tags;
+pub mod no_card;
 pub mod pace;
 pub mod pass;
+pub mod passkeys;
 pub mod proposals;
+pub mod qr_read;
 pub mod plain_export;
 pub mod prompt_match;
+pub mod request_match;
 pub mod requests;
+pub mod review;
 pub mod endpoint_key;
 pub mod route_key;
 pub mod scrub;
@@ -48,9 +62,15 @@ pub mod signins;
 pub mod signups;
 pub mod slots;
 pub mod source_link;
+pub mod sharing;
+pub mod sharing_history;
+pub mod sharing_rejoin;
+pub mod sharing_remove;
+pub mod sharing_stop;
 pub mod sync_activity;
 pub mod sync_adapter;
 pub mod sync_capture;
+pub mod sync_pass;
 mod sync_capture_kinds;
 pub mod sync_grant;
 pub mod sync_links;
@@ -60,13 +80,18 @@ pub mod sync_seal;
 pub mod sync_store;
 pub mod sync_take;
 mod sync_take_grants;
+pub mod tidy;
+pub mod totp;
 pub mod transfer;
+pub mod use_pace;
 pub mod uses;
 pub mod vaults;
 pub mod versions;
 pub mod wordlist;
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use agentmux_common::time::now_ms;
 use serde::{Deserialize, Serialize};
@@ -78,6 +103,71 @@ use seal::Parts;
 
 /// The actor the activity log names for the person.
 pub const PERSON: &str = "you";
+
+/// Serializes a Vault write that seals a row with the Vault key against a key restore's
+/// verify-then-write (`SPEC_VAULT_KEY_BACKUP_AND_RESTORE_2026_12_14.md` §3.4 step 5): a row written
+/// while the key is being restored cannot be sealed with the old key and land under the new one.
+/// Re-entrant within one thread, so a write that calls another write does not deadlock.
+static VAULT_KEY_LOCK: RwLock<()> = RwLock::new(());
+thread_local! {
+    static VAULT_RESTORE_HELD: Cell<bool> = Cell::new(false);
+    static VAULT_READ_DEPTH: Cell<usize> = Cell::new(0);
+}
+
+/// Holds the shared side of the Vault key lock for a write that seals with the Vault key, until dropped.
+/// Writers run beside one another; only a restore's exclusive side excludes them.
+pub(crate) struct VaultWriteLock {
+    read: Option<RwLockReadGuard<'static, ()>>,
+    counted: bool,
+}
+
+impl Drop for VaultWriteLock {
+    fn drop(&mut self) {
+        if self.counted {
+            VAULT_READ_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+        }
+    }
+}
+
+/// Takes the shared side of the Vault key lock for a write that seals a row with the Vault key. A restore's
+/// exclusive lock excludes every such write; writes do not exclude each other. Re-entrant on its thread.
+pub(crate) fn write_lock() -> VaultWriteLock {
+    if VAULT_RESTORE_HELD.with(|held| held.get()) {
+        return VaultWriteLock { read: None, counted: false };
+    }
+    let depth = VAULT_READ_DEPTH.with(|d| d.get());
+    if depth > 0 {
+        VAULT_READ_DEPTH.with(|d| d.set(depth + 1));
+        return VaultWriteLock { read: None, counted: true };
+    }
+    let guard = VAULT_KEY_LOCK.read().unwrap_or_else(|e| e.into_inner());
+    VAULT_READ_DEPTH.with(|d| d.set(1));
+    VaultWriteLock { read: Some(guard), counted: true }
+}
+
+/// Holds the exclusive side of the Vault key lock for a restore's verify-then-write, until dropped.
+pub(crate) struct VaultRestoreLock {
+    guard: Option<RwLockWriteGuard<'static, ()>>,
+}
+
+impl Drop for VaultRestoreLock {
+    fn drop(&mut self) {
+        if self.guard.is_some() {
+            VAULT_RESTORE_HELD.with(|held| held.set(false));
+        }
+    }
+}
+
+/// Takes the Vault key lock exclusively for a restore's verify-then-write: every write that seals with
+/// the Vault key waits until the restore is done, and the restore waits for the writes already sealing.
+pub(crate) fn restore_lock() -> VaultRestoreLock {
+    if VAULT_RESTORE_HELD.with(|held| held.get()) {
+        return VaultRestoreLock { guard: None };
+    }
+    let guard = VAULT_KEY_LOCK.write().unwrap_or_else(|e| e.into_inner());
+    VAULT_RESTORE_HELD.with(|held| held.set(true));
+    VaultRestoreLock { guard: Some(guard) }
+}
 
 const MAX_LABEL: usize = 200;
 const MAX_FIELD: usize = 4096;
@@ -111,6 +201,9 @@ pub struct VaultEntryInfo {
     pub tail: String,
     /// Earlier values kept for 7 days, which the person can put back.
     pub versions: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub conflicts: Option<u32>,
     /// The newest check of the entry's machine copy (`source_link`) against its value; absent when the entry has no
     /// link, or the place it names now was never checked.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -149,6 +242,10 @@ pub struct VaultAgentEntry {
     /// A login the person shared with this agent's own browser profile (never with whom else, A8).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub shared_with_you: bool,
+    /// A login that holds a one-time code key, so `Browser signin` with `part: "totp"` and a command's `<id>.totp` can make
+    /// its codes. Only that: the key is never shown. Absent when the login has none, or the Vault key can't be read now.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub has_code: bool,
 }
 
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
@@ -256,6 +353,9 @@ fn validate(kind: &kinds::Kind, label: &str, fields: &BTreeMap<String, String>, 
         if k == signins::PROXY && v != "yes" {
             return Err("proxy is \"yes\" for a proxy's sign-in, or left out".into());
         }
+        if k == signins::ALSO {
+            signins::settle_also(v)?;
+        }
     }
     source_link::validate(fields)?;
     linked::validate(fields, !parts.0.is_empty())?;
@@ -329,7 +429,10 @@ pub(crate) fn resettle_card(store: &Store, id: &str) -> Result<(), String> {
 
 /// A part as a fill or a command asks for it: a card's older `expiry` is read from its month and year when it has no such part.
 fn part_of(kind: &str, parts: &Parts, part: &str) -> Option<String> {
-    if kind == card::KIND {
+    if kind == passkeys::KIND {
+        // A passkey's key is never given out: a use of it is `Browser` `passkey`, which hands it to the browser only.
+        None
+    } else if kind == card::KIND {
         card::part_value(parts, part)
     } else {
         parts.get(part).map(str::to_string)
@@ -358,7 +461,8 @@ fn new_id_besides(store: &Store, kind: &str, label: &str, taken: &[String]) -> R
     base = base.trim_end_matches('-').to_string();
     for n in 1..1000 {
         let id = if n == 1 { base.clone() } else { format!("{base}-{n}") };
-        if !taken.contains(&id) && store.vault_get(&id).map_err(|e| e.to_string())?.is_none() {
+        // An archived entry still holds its id: the new one must not take it.
+        if !taken.contains(&id) && store.vault_get_any(&id).map_err(|e| e.to_string())?.is_none() {
             return Ok(id);
         }
     }
@@ -366,7 +470,7 @@ fn new_id_besides(store: &Store, kind: &str, label: &str, taken: &[String]) -> R
 }
 
 /// The actions that use an entry's value: one of an expired entry says so.
-const USES: &[&str] = &["filled a web form", signins::SIGNED_IN, prompt_match::SIGNED_IN_AT_PROMPT, "ran a command", "revealed", "copied", route_key::USED];
+const USES: &[&str] = &["filled a web form", signins::SIGNED_IN, prompt_match::SIGNED_IN_AT_PROMPT, totp::TYPED, "ran a command", "revealed", "copied", route_key::USED];
 
 /// Adds a line to the activity log; a failure to is logged, not raised.
 pub fn record(store: &Store, entry_id: &str, entry_label: &str, actor: &str, action: &str, target: &str, outcome: &str) {
@@ -395,6 +499,11 @@ pub struct Line<'a> {
 
 /// [`record`] for an agent's use or change, with its reason.
 pub fn record_line(store: &Store, l: Line<'_>) {
+    record_line_with_refs(store, l, &[]);
+}
+
+/// [`record_line`] with references on the row (a sign-in's picture is `shot:<sha256>`, see `history::refs_text`).
+pub fn record_line_with_refs(store: &Store, l: Line<'_>, refs: &[String]) {
     record_row(
         store,
         VaultActivityRow {
@@ -405,6 +514,7 @@ pub fn record_line(store: &Store, l: Line<'_>) {
             target: l.target.into(),
             outcome: l.outcome.into(),
             reason: l.reason.into(),
+            refs: history::refs_text(refs),
             ..Default::default()
         },
     );
@@ -456,6 +566,7 @@ fn insert_unrecorded(store: &Store, entry: NewEntry, vault_id: &str) -> Result<(
 }
 
 fn insert_unrecorded_bound(store: &Store, mut entry: NewEntry, vault_id: &str, link_id: Option<&str>) -> Result<(String, String), String> {
+    let _writing = write_lock();
     store.vault_info(vault_id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no Vault {vault_id}"))?;
     let kind = kinds::kind(&entry.kind).ok_or_else(|| format!("unknown kind {:?}", entry.kind))?;
     drop_empty(&mut entry.parts);
@@ -464,11 +575,17 @@ fn insert_unrecorded_bound(store: &Store, mut entry: NewEntry, vault_id: &str, l
         return Err("a login is shared with an agent after it is saved (the Share button on its card), never when it is made".into());
     }
     signins::normalize_site(kind.name, &mut fields);
+    signins::normalize_also(kind.name, &mut fields);
     signins::settle_profile(kind.name, &mut fields);
     card::settle(kind.name, &mut fields, &mut entry.parts)?;
     validate(kind, &entry.label, &fields, &entry.tags, &entry.parts)?;
+    if let Some(code) = entry.parts.get("totp").filter(|_| kind.name == "login") {
+        totp::Totp::parse(code)?;
+    }
+    // A login that holds only a one-time code key (an authenticator account with no password yet) is a login too.
+    let code_only = kind.name == "login" && entry.parts.get("totp").is_some();
     // A linked entry is the one kind of entry with no value: it says where the key lives.
-    if !linked::is_linked(&fields) && entry.parts.get(kind.parts[0]).is_none() {
+    if !linked::is_linked(&fields) && !code_only && entry.parts.get(kind.parts[0]).is_none() {
         return Err(format!("a {} entry needs its {}", kind.name, kind.parts[0]));
     }
     let key = seal::key(store.vault_count().map_err(|e| e.to_string())? == 0)?;
@@ -549,7 +666,7 @@ pub fn generate_entry_in(store: &Store, req: GenerateRequest, actor: &str, own_p
         let names: Vec<&str> = GENERATED_KINDS.iter().map(|(k, _)| *k).collect();
         return Err(format!("generate makes {} entries, not {:?}: an ID number or a card is the person's, so ask for it with request", names.join(", "), req.kind));
     };
-    if let Some(name) = [shares::SHARED, signins::PROFILE].into_iter().find(|f| req.fields.contains_key(*f)) {
+    if let Some(name) = [shares::SHARED, signins::PROFILE, signins::ALSO].into_iter().find(|f| req.fields.contains_key(*f)) {
         return Err(inspect::person_only_refusal(name));
     }
     if let Some(site) = req.fields.get(signins::SITE).filter(|s| !s.trim().is_empty()) {
@@ -598,12 +715,25 @@ pub fn generate_entry_in(store: &Store, req: GenerateRequest, actor: &str, own_p
 }
 
 /// Changes an entry's label, fields, tags and the parts given.
-pub fn update(store: &Store, mut change: EntryChange) -> Result<(), String> {
+pub fn update(store: &Store, change: EntryChange) -> Result<(), String> {
+    update_as(store, change, PERSON, "", None)
+}
+
+/// [`update`] as `actor`, with the reason it gives, the history line saying `action` (when given) in place of "changed" or
+/// "replaced". A one-time code key that can't make codes is refused here, so a bad key fails when it is saved and not at a
+/// sign-in.
+pub fn update_as(store: &Store, mut change: EntryChange, actor: &str, reason: &str, action: Option<&str>) -> Result<(), String> {
+    let _writing = write_lock();
     let row = store.vault_get(&change.id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {}", change.id))?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
+    // A passkey's key is the browser's: whoever acts here, an agent never sets or clears it.
+    if row.kind == passkeys::KIND && actor != PERSON && (!change.parts.0.is_empty() || !change.clear.is_empty()) {
+        return Err(format!("{} is a passkey: its key is fixed when the browser makes it", row.label));
+    }
     drop_empty(&mut change.parts);
     let mut fields = trimmed(std::mem::take(&mut change.fields));
     signins::normalize_site(kind.name, &mut fields);
+    signins::normalize_also(kind.name, &mut fields);
     signins::settle_profile(kind.name, &mut fields);
     let old_fields: BTreeMap<String, String> = serde_json::from_str(&row.fields).unwrap_or_default();
     // Who a login is shared with changes only by `shares::add` and `shares::remove`, which check the Vault and end an
@@ -621,6 +751,9 @@ pub fn update(store: &Store, mut change: EntryChange) -> Result<(), String> {
     }
     let key = seal::key(false)?;
     let mut parts = seal::open(&key, &row.id, &row.sealed)?;
+    if let Some(new) = change.parts.0.get("totp").filter(|n| kind.name == "login" && parts.0.get("totp") != Some(*n)) {
+        totp::Totp::parse(new)?;
+    }
     for p in &change.clear {
         if let Some(mut v) = parts.0.remove(p) {
             zeroize::Zeroize::zeroize(&mut v);
@@ -633,8 +766,11 @@ pub fn update(store: &Store, mut change: EntryChange) -> Result<(), String> {
     if replaced && kind.name == "login" {
         change.tags.retain(|t| t != signins::APPROVED_USE);
     }
-    let kept = replaced.then(|| versions::of(&row, PERSON, "replaced"));
-    if replaced {
+    // A login's one-time code key is a second factor with no other copy: a different one replacing it is kept for 7 days
+    // like a replaced password, so a wrong key put on a login can be put back. The same key again changes nothing.
+    let key_replaced = kind.name == "login" && matches!((parts.0.get("totp"), change.parts.0.get("totp")), (Some(old), Some(new)) if old != new);
+    let kept = (replaced || key_replaced).then(|| versions::of(&row, &history::actor_label(actor), "replaced"));
+    if replaced || key_replaced {
         versions::prune(store);
     }
     let (was, was_fields) = (row.sealed.clone(), row.fields.clone());
@@ -666,7 +802,8 @@ pub fn update(store: &Store, mut change: EntryChange) -> Result<(), String> {
     if let Err(e) = keep_one_default(store, kind.name, &changed.vault_id, &changed.id, &fields) {
         tracing::warn!(entry = %changed.id, error = %e, "vault: the new default card is saved, but another card still has the default flag");
     }
-    record(store, &changed.id, &label, PERSON, if replaced { "replaced" } else { "changed" }, &target, "done");
+    let action = action.unwrap_or(if replaced || key_replaced { "replaced" } else { "changed" });
+    record_line(store, Line { entry_id: &changed.id, label: &label, actor, action, target: &target, outcome: "done", reason });
     Ok(())
 }
 
@@ -686,6 +823,10 @@ pub fn reveal(store: &Store, id: &str, part: &str, action: &str) -> Result<zeroi
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {id} has an unknown kind"))?;
     if !kind.parts.contains(&part) {
         return Err(format!("a {} entry has no part {part:?}", kind.name));
+    }
+    if row.kind == passkeys::KIND {
+        // Its key is of no use to read or copy, and one more place it could leak from: only the browser uses it.
+        return Err(format!("{} is a passkey: its key is shown to no one, the browser uses it", row.label));
     }
     if !pass::spend(id, part, action) {
         // Not as `revealed` or `copied`: the trail never says a value was shown when it was not.
@@ -709,6 +850,37 @@ pub fn reveal(store: &Store, id: &str, part: &str, action: &str) -> Result<zeroi
     Ok(value)
 }
 
+/// The name the person's "Show code" and "Copy code" give the one-time code a login's key makes: a part of the use, not of the
+/// entry, so the same confirmation and pass as Reveal and Copy apply to it and the key itself is never what is given.
+pub const CODE_PART: &str = "code";
+
+/// The one-time code the login `id` makes now, for the person who just confirmed it is them (`pass`, for the part [`CODE_PART`]),
+/// and the seconds left in its step. Never reaches an agent: only the host's reveal and copy ask for it.
+pub fn reveal_code(store: &Store, id: &str, action: &str) -> Result<(zeroize::Zeroizing<String>, u64), String> {
+    if action != "revealed" && action != "copied" {
+        return Err(format!("unknown use {action:?}"));
+    }
+    let row = store.vault_get(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
+    if row.kind != "login" || linked::is_backed_row(&row) {
+        return Err(format!("{} holds no one-time code key", row.label));
+    }
+    if !pass::spend(id, CODE_PART, action) {
+        let refused = if action == "copied" { "refused a copy" } else { "refused a reveal" };
+        record(store, &row.id, &row.label, PERSON, refused, CODE_PART, "refused");
+        return Err("the person hasn't confirmed it is them for this".to_string());
+    }
+    let key = seal::key(false)?;
+    let parts = seal::open(&key, &row.id, &row.sealed)?;
+    let seed = totp::Totp::parse(parts.get("totp").ok_or_else(|| format!("{} holds no one-time code key", row.label))?)?;
+    let now = now_ms() as u64 / 1000;
+    let code = seed.code_at(now)?;
+    if action == "revealed" {
+        store.vault_touch(&row.id, now_ms()).map_err(|e| e.to_string())?;
+        record(store, &row.id, &row.label, PERSON, action, CODE_PART, "done");
+    }
+    Ok((code, seed.seconds_left(now)))
+}
+
 /// For tests of other behaviour: `reveal` after the person's confirmation, as the host makes it.
 #[cfg(test)]
 pub(crate) fn reveal_confirmed(store: &Store, id: &str, part: &str, action: &str) -> Result<zeroize::Zeroizing<String>, String> {
@@ -723,8 +895,11 @@ pub(crate) fn reveal_confirmed(store: &Store, id: &str, part: &str, action: &str
 /// only says it didn't happen.
 pub fn record_copy(store: &Store, id: &str, part: &str, done: bool) -> Result<(), String> {
     let row = store.vault_get(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
-    if !kinds::kind(&row.kind).is_some_and(|k| k.parts.contains(&part)) {
+    if !kinds::kind(&row.kind).is_some_and(|k| k.parts.contains(&part) || (row.kind == "login" && part == CODE_PART)) {
         return Err(format!("{} has no part {part:?}", row.label));
+    }
+    if row.kind == passkeys::KIND {
+        return Err(format!("{} is a passkey: its key is shown to no one, the browser uses it", row.label));
     }
     if done {
         store.vault_touch(&row.id, now_ms()).map_err(|e| e.to_string())?;
@@ -753,6 +928,8 @@ pub struct FillTarget {
     /// new one of the same kind and label, and neither a grant nor a value may
     /// cross from one to the other while the person decides.
     pub created_at: i64,
+    /// The entry's `updated_at` as it was read. A grant is for that revision, so an edit that keeps `created_at` gets none.
+    pub updated_at: i64,
     /// A version a command names instead of the current value: `previous` (the
     /// value the last change replaced) or `pending` (a rotation's new value).
     pub version: Option<&'static str>,
@@ -780,7 +957,7 @@ pub fn fill_target(store: &Store, vault: &str, agent: Option<&str>) -> Result<Fi
     let part = slots::fillable_part(kind, part)?;
     let slot = slots::slot(kind, part);
     let what = slots::what(kind, part);
-    Ok(FillTarget { id: row.id, kind: kind.name, typed: false, kind_info: kind, label: row.label, part, slot, what, created_at: row.created_at, version: None })
+    Ok(FillTarget { id: row.id, kind: kind.name, typed: false, kind_info: kind, label: row.label, part, slot, what, created_at: row.created_at, updated_at: row.updated_at, version: None })
 }
 
 /// For a value no entry holds yet: the kind's main part, to be typed by the person.
@@ -791,7 +968,7 @@ pub fn request_target(kind: &str, label: &str) -> Result<FillTarget, String> {
         return Err("request_value needs a label saying what the value is, e.g. \"Alex's SSN\"".into());
     }
     let part = slots::fillable_part(kind, None)?;
-    Ok(FillTarget { id: String::new(), kind: kind.name, typed: true, kind_info: kind, label: label.to_string(), part, slot: slots::slot(kind, part), what: slots::what(kind, part), created_at: 0, version: None })
+    Ok(FillTarget { id: String::new(), kind: kind.name, typed: true, kind_info: kind, label: label.to_string(), part, slot: slots::slot(kind, part), what: slots::what(kind, part), created_at: 0, updated_at: 0, version: None })
 }
 
 /// What a command's `secrets` entry names (`"id"` or `"id.part"`): the entry and
@@ -824,11 +1001,14 @@ fn command_target_now(store: &Store, vault: &str, agent: Option<&str>) -> Result
     let (id, part) = slots::split(vault);
     let row = usable_entry(store, id, agent)?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {id} has an unknown kind"))?;
+    if kind.name == passkeys::KIND {
+        return Err(format!("{} is a passkey: its key is never given to a command, the browser uses it with Browser passkey", row.label));
+    }
     let part = match part {
         None => kind.parts[0],
         Some(p) => *kind.parts.iter().find(|x| **x == p).ok_or_else(|| format!("{} has no part {p:?}; its parts are {}", row.label, kind.parts.join(", ")))?,
     };
-    Ok(FillTarget { id: row.id, kind: kind.name, typed: false, kind_info: kind, label: row.label, part, slot: None, what: slots::what(kind, part), created_at: row.created_at, version: None })
+    Ok(FillTarget { id: row.id, kind: kind.name, typed: false, kind_info: kind, label: row.label, part, slot: None, what: slots::what(kind, part), created_at: row.created_at, updated_at: row.updated_at, version: None })
 }
 
 /// A part's value for the host to type; never returned to an agent. The use is
@@ -837,6 +1017,11 @@ pub fn value_for_fill(store: &Store, id: &str, created_at: i64, part: &str) -> R
     let row = store.vault_get(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
     if row.created_at != created_at {
         return Err(format!("{} was replaced while the person was deciding: nothing was typed", row.label));
+    }
+    // A login's user name is a plain field of the entry, not a sealed part: it is the one part of a login an agent may fill.
+    if row.kind == "login" && part == "username" {
+        let user = signins::fields_of(&row).get("username").cloned().filter(|u| !u.is_empty());
+        return user.map(zeroize::Zeroizing::new).ok_or_else(|| format!("{} has no user name saved", row.label));
     }
     if linked::is_backed_row(&row) {
         return backed_part(&row, part);
@@ -856,9 +1041,22 @@ fn backed_part(row: &VaultRow, part: &str) -> Result<zeroize::Zeroizing<String>,
     backed::value_of(row)
 }
 
+/// Whether `part` of a `kind` entry is a one-time code key, which makes codes and is never handed out as it is.
+pub fn is_code_part(kind: &str, part: &str) -> bool {
+    kind == "login" && part == "totp"
+}
+
 /// A part's value for a command: the current value, or the version `t` names
 /// (`id@previous`, a rotation's `id@pending`). Never returned to an agent.
 pub fn value_for_command(store: &Store, t: &FillTarget) -> Result<zeroize::Zeroizing<String>, String> {
+    // A login's `totp` part is a key: a command is given the code it makes now, never the key.
+    if is_code_part(t.kind, t.part) {
+        if t.version.is_some() {
+            return Err("a command is given the current one-time code, not an earlier key".to_string());
+        }
+        let key = value_for_fill(store, &t.id, t.created_at, t.part)?;
+        return totp::code_for_command(&key);
+    }
     let Some(which) = t.version else { return value_for_fill(store, &t.id, t.created_at, t.part) };
     let row = store.vault_get(&t.id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {}", t.id))?;
     if row.created_at != t.created_at {
@@ -875,7 +1073,8 @@ pub fn value_for_command(store: &Store, t: &FillTarget) -> Result<zeroize::Zeroi
 }
 
 pub fn delete(store: &Store, id: &str) -> Result<(), String> {
-    let row = store.vault_get(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
+    // An archived entry is deleted here too: the person emptying "Recently archived".
+    let row = store.vault_get_any(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
     store.vault_delete(id).map_err(|e| e.to_string())?;
     // An agent asking again for the entry it was given must not get this id.
     requests::requests().forget_entry(id);
@@ -911,16 +1110,18 @@ pub fn link_ids(store: &Store, ids: &[&str]) -> Result<std::collections::HashMap
 
 /// The entry a link id names, if it still exists.
 pub fn entry_of_link(store: &Store, link_id: &str) -> Result<Option<String>, String> {
-    store.vault_entry_of_link(link_id).map_err(|e| e.to_string())
+    store.vault_open_entry_of_link(link_id).map_err(|e| e.to_string())
 }
 
 /// Every entry for the pane, and why the values couldn't be opened if they
 /// couldn't (the tails are then empty).
 pub fn list_for_pane(store: &Store) -> Result<(Vec<VaultEntryInfo>, Option<String>), String> {
+    tidy::purge(store);
     let rows = store.vault_list().map_err(|e| e.to_string())?;
     let mut grants = store.vault_grants().map_err(|e| e.to_string())?;
     versions::prune(store);
     let counts = store.vault_version_counts().map_err(|e| e.to_string())?;
+    let conflicts = store.vault_kept_counts(versions::KEPT_PREFIX).map_err(|e| e.to_string())?;
     let mut links = link_ids(store, &rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>())?;
     let key = if rows.is_empty() { Ok(None) } else { seal::key(false).map(Some) };
     let mut problem = key.as_ref().err().cloned();
@@ -947,6 +1148,7 @@ pub fn list_for_pane(store: &Store) -> Result<(Vec<VaultEntryInfo>, Option<Strin
             section: kind.section,
             grants: grants.remove(&row.id).unwrap_or_default(),
             versions: counts.get(&row.id).filter(|(created, _)| *created == row.created_at).map(|(_, n)| *n).unwrap_or(0),
+            conflicts: conflicts.get(&row.id).filter(|(created, _)| *created == row.created_at).map(|(_, n)| *n),
             link_id: links.remove(&row.id),
             id: row.id,
             kind: row.kind,
@@ -973,6 +1175,8 @@ pub fn list_for_agent_as(store: &Store, agent: Option<&str>, uid: Option<&str>) 
     let vaults = store.vaults().map_err(|e| e.to_string())?;
     let rows = store.vault_list().map_err(|e| e.to_string())?;
     let mut links = link_ids(store, &rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>())?;
+    // Read once, and only if there is a login to ask about: a list of anything else never touches the key.
+    let key = rows.iter().any(|r| r.kind == "login").then(|| seal::key(false).ok()).flatten();
     Ok(rows
         .into_iter()
         .filter_map(|r| {
@@ -986,7 +1190,8 @@ pub fn list_for_agent_as(store: &Store, agent: Option<&str>, uid: Option<&str>) 
             let source = source_link::for_agent(store, &r);
             let shared_with_you = uid.is_some_and(|u| shares::names(&signins::fields_of(&r), u));
             let link_id = links.remove(&r.id).unwrap_or_default();
-            Some(VaultAgentEntry { id: r.id, link_id, label: r.label, kind: r.kind, section, vault, expires, source, shared_with_you })
+            let has_code = r.kind == "login" && key.as_ref().and_then(|k| seal::open(k, &r.id, &r.sealed).ok()).is_some_and(|p| p.get("totp").is_some_and(|t| !t.trim().is_empty()));
+            Some(VaultAgentEntry { id: r.id, link_id, label: r.label, kind: r.kind, section, vault, expires, source, shared_with_you, has_code })
         })
         .collect())
 }
@@ -1009,6 +1214,17 @@ mod card_scan_tests;
 #[cfg(test)]
 mod history_tests;
 #[cfg(test)]
+mod agent_off_tests;
+
+#[cfg(test)]
+mod notices_tests;
+#[cfg(test)]
+mod no_card_tests;
+#[cfg(test)]
+mod review_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tidy_tests;
 #[cfg(test)]
 mod transfer_tests;

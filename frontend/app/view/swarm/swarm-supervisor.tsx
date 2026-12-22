@@ -16,10 +16,10 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import {
     MODE_DESCRIPTIONS,
     MODE_LABELS,
-    readSupervisorMode,
     readSupervisorState,
     supervisorChipDetail,
     supervisorEnabled,
+    supervisorModeInForce,
     supervisorSupported,
     SUPERVISOR_MODES,
     SUPERVISOR_OFF_REASON,
@@ -75,29 +75,29 @@ export function supervisorChipTitle(mode: SupervisorMode, state: SupervisorState
         lines.push(t("swarm.supervisor.chipMenu"));
         return lines.join("\n");
     }
-    const lines = [`Supervisor: ${MODE_LABELS[mode]}`, MODE_DESCRIPTIONS[mode]];
+    const lines = [t("swarm.supervisor.modeLine", { mode: MODE_LABELS[mode] }), MODE_DESCRIPTIONS[mode]];
     if (mode !== "off" && state?.reason) lines.push(state.reason);
-    lines.push("Click to change.");
+    lines.push(t("swarm.supervisor.clickToChange"));
     return lines.join("\n");
 }
 
 /**
- * The chip on a Claude agent's row. Off shows only the icon, muted; a mode
- * shows its name and what the Supervisor is doing ("judging", "3/15",
- * "paused"). Clicking opens the mode menu; a refusal shows as the tooltip.
+ * The chip on an agent's row, whatever its harness. Off shows only the icon, muted; a mode
+ * shows its name and what the Supervisor is doing ("judging", "3/15", "paused", "stuck",
+ * "auto" for a worker's own Steady). Clicking opens the mode menu; a refusal shows as the tooltip.
  */
 export function SupervisorChip(props: {
     meta: Meta;
     live: boolean;
     onSet: (mode: SupervisorMode) => Promise<string | null>;
 }): JSX.Element {
-    const mode = createMemo(() => readSupervisorMode(props.meta));
+    const mode = createMemo(() => supervisorModeInForce(props.meta));
     const state = createMemo(() => readSupervisorState(props.meta));
     const detail = createMemo(() => supervisorChipDetail(state(), mode(), props.live));
     const [error, setError] = createSignal<string | null>(null);
-    // Off stays quiet; a mode shows in the accent; a pause asks for attention.
-    const tone = (): UiTone =>
-        error() ? "danger" : !on() ? "quiet" : detail() === "paused" ? "attention" : mode() === "off" ? "quiet" : "accent";
+    // Off stays quiet; a mode shows in the accent; a pause or a stuck turn asks for attention.
+    const asks = () => detail() === "paused" || detail() === "stuck";
+    const tone = (): UiTone => (error() ? "danger" : !on() ? "quiet" : asks() ? "attention" : mode() === "off" ? "quiet" : "accent");
     // The master switch is the person's, in Settings: while it is off every chip says so, whatever the agent's own mode.
     const on = () => supervisorEnabled(settingsAtom());
     const open = (e: MouseEvent) => {
@@ -128,10 +128,11 @@ export function SupervisorChip(props: {
                     `swarm-supervisor-chip--${mode()}`,
                     !on() && "swarm-supervisor-chip--switched-off",
                     detail() === "paused" && "swarm-supervisor-chip--paused",
+                    detail() === "stuck" && "swarm-supervisor-chip--stuck",
                     !!error() && "swarm-supervisor-chip--error"
                 )}
                 title={error() ?? supervisorChipTitle(mode(), state(), on())}
-                aria-label={on() ? `Supervisor: ${MODE_LABELS[mode()]}` : t("swarm.supervisor.chipOffLabel", { mode: MODE_LABELS[mode()] })}
+                aria-label={on() ? t("swarm.supervisor.modeLine", { mode: MODE_LABELS[mode()] }) : t("swarm.supervisor.chipOffLabel", { mode: MODE_LABELS[mode()] })}
                 onClick={open}
                 onContextMenu={open}
             >
@@ -149,18 +150,31 @@ export function SupervisorChip(props: {
 /** The decisions shown in the row's Supervisor bucket, newest first. Only
  *  while a mode is set: an Off pane's history stays in meta, out of the way. */
 export function supervisorRows(meta: Meta): SupervisorDecision[] {
-    if (readSupervisorMode(meta) === "off") return [];
+    if (supervisorModeInForce(meta) === "off") return [];
     return [...(readSupervisorState(meta)?.history ?? [])].reverse();
 }
 
-const ACTION_LABELS: Record<SupervisorDecision["action"], string> = {
-    continued: "continued",
-    paused: "paused",
-    done: "done",
-    waited: "waiting",
-    no_verdict: "no verdict",
-    mode_set: "set",
-    stopped: "stopped by you",
+const actionLabel = (action: SupervisorDecision["action"]): string => {
+    switch (action) {
+        case "continued":
+            return t("swarm.supervisor.action.continued");
+        case "paused":
+            return t("swarm.supervisor.action.paused");
+        case "done":
+            return t("swarm.supervisor.action.done");
+        case "waited":
+            return t("swarm.supervisor.action.waited");
+        case "no_verdict":
+            return t("swarm.supervisor.action.noVerdict");
+        case "mode_set":
+            return t("swarm.supervisor.action.modeSet");
+        case "stopped":
+            return t("swarm.supervisor.action.stopped");
+        case "stuck":
+            return t("swarm.supervisor.action.stuck");
+        case "cancelled":
+            return t("swarm.supervisor.action.cancelled");
+    }
 };
 
 function timeOf(ms: number): string {
@@ -172,7 +186,7 @@ export function SupervisorBucket(props: { rows: SupervisorDecision[] }): JSX.Ele
         <Show when={props.rows.length > 0}>
             <div class="swarm-bucket swarm-bucket--supervisor">
                 <div class="swarm-bucket-header">
-                    <span class="swarm-bucket-label">Supervisor</span>
+                    <span class="swarm-bucket-label">{t("swarm.supervisor.bucket")}</span>
                     <span class="swarm-bucket-count">{props.rows.length}</span>
                 </div>
                 <For each={props.rows}>
@@ -184,7 +198,7 @@ export function SupervisorBucket(props: { rows: SupervisorDecision[] }): JSX.Ele
                             }}
                         >
                             <span class="swarm-supervisor-time">{timeOf(row.at_ms)}</span>
-                            <span class="swarm-supervisor-action">{ACTION_LABELS[row.action]}</span>
+                            <span class="swarm-supervisor-action">{actionLabel(row.action)}</span>
                             <span class="swarm-supervisor-reason" {...tip(row.reason ?? "")}>
                                 {row.reason ?? ""}
                             </span>

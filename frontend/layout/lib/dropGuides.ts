@@ -48,7 +48,7 @@ export interface GuideSpot {
     join: boolean;
 }
 
-export interface GuideShown {
+interface GuideShown {
     targetId: string;
     spots: GuideSpot[];
     /** The spot whose drop is shown, or would be made by a release now. */
@@ -56,9 +56,10 @@ export interface GuideShown {
 }
 
 /**
- * A spot's width is this share of the hovered pane (its width, or its height over the picture's proportions,
- * whichever is smaller), so the guides grow with the pane they are over: a large pane has large guides and a
- * small one has small ones. Three across, the compass is then about half of the pane's width and less of its
+ * A spot's width is this share of the hovered pane: its height where the pane is taller than wide, else its width
+ * or its height over the picture's proportions, whichever is smaller. The guides grow with the pane they are over:
+ * a large pane has large guides and a small one has small ones, and a tall thin pane is not given small ones for
+ * its thin side (the spots are then as wide as fit across it). Three across, the compass is then about half of the pane's width and less of its
  * height, which leaves the panes under it, as the live reflow moves them, in view. A small pane keeps the size every
  * pane had before ([`SPOT_W_BASE`]), as far as it fits in it, so its guides are never smaller than they were.
  */
@@ -161,8 +162,11 @@ export function guideSpots(rect: Dimensions, targetId: string, options: DropOpti
     const ratio = Math.min(1, Math.max(0.5, bounds.height / bounds.width));
     const sized = (acrossX: number, acrossY: number): [number, number] => {
         const fit = Math.min(fitOf(rect.width, acrossX, 1), fitOf(rect.height, acrossY, ratio));
-        // As wide as the pane's size asks, and no wider than the spots standing side by side fit in it.
-        const wanted = Math.min(SPOT_W_MAX, Math.max(SPOT_W_BASE, SPOT_SHARE * Math.min(rect.width, rect.height / ratio)));
+        // As wide as the pane's size asks, and no wider than the spots standing side by side fit in it. A tall pane
+        // is as large as its height says, however thin (its width only limits how many spots stand across it); a
+        // wide pane is as large as the height its spots stand in.
+        const size = rect.height > rect.width ? rect.height : Math.min(rect.width, rect.height / ratio);
+        const wanted = Math.min(SPOT_W_MAX, Math.max(SPOT_W_BASE, SPOT_SHARE * size));
         const w = Math.round(Math.max(SPOT_W_MIN, Math.min(wanted, fit)));
         return [w, Math.round(w * ratio)];
     };
@@ -227,14 +231,40 @@ const boxOfSpots = (spots: GuideSpot[]): Box => {
     };
 };
 
-/** Where the wide set stands when it shows, at the layout's top centre and its bottom centre: three spots side by side, and their slop. */
-function wideBoxes(bounds: { width: number; height: number }): { top: Box; bottom: Box } | undefined {
+/** A place a set of guides stands in (and the slop around its spots), the way along a pane off it, and the ways beside it. */
+interface SetPlace {
+    box: Box;
+    /** The shift (dx, dy) that takes a box at `at` off this place, away from the layout's edge it stands at. */
+    off: (at: Box) => [number, number];
+    /** The shifts that take it to either side of this place, along the layout's edge. */
+    beside: (at: Box) => [number, number][];
+}
+
+/**
+ * Where the guide sets stand when they show: the wide set at the layout's top centre and its bottom centre (three spots side
+ * by side, and their slop), the tall set at its left middle and its right middle (two spots stacked, and their slop).
+ */
+function setPlaces(bounds: { width: number; height: number }): SetPlace[] {
+    const places: SetPlace[] = [];
     const size = wideSize(bounds);
-    if (!size) return undefined;
-    const half = 1.5 * size.width + size.gap + size.gap;
-    const [left, right] = [bounds.width / 2 - half, bounds.width / 2 + half];
-    const depth = size.inset + size.height + size.gap;
-    return { top: { left, right, top: 0, bottom: depth }, bottom: { left, right, top: bounds.height - depth, bottom: bounds.height } };
+    if (size) {
+        const half = 1.5 * size.width + size.gap + size.gap;
+        const [left, right] = [bounds.width / 2 - half, bounds.width / 2 + half];
+        const depth = size.inset + size.height + size.gap;
+        const [top, bottom] = [{ left, right, top: 0, bottom: depth }, { left, right, top: bounds.height - depth, bottom: bounds.height }];
+        const beside = (at: Box): [number, number][] => [[left - at.right, 0], [right - at.left, 0]];
+        places.push({ box: top, off: (at) => [0, top.bottom - at.top], beside }, { box: bottom, off: (at) => [0, bottom.top - at.bottom], beside });
+    }
+    const tall = tallSize(bounds);
+    if (tall) {
+        const half = tall.height + 1.5 * tall.gap;
+        const [top, bottom] = [bounds.height / 2 - half, bounds.height / 2 + half];
+        const depth = tall.inset + tall.width + tall.gap;
+        const [left, right] = [{ left: 0, right: depth, top, bottom }, { left: bounds.width - depth, right: bounds.width, top, bottom }];
+        const beside = (at: Box): [number, number][] => [[0, top - at.bottom], [0, bottom - at.top]];
+        places.push({ box: left, off: (at) => [left.right - at.left, 0], beside }, { box: right, off: (at) => [right.left - at.right, 0], beside });
+    }
+    return places;
 }
 
 const shiftSpots = (spots: GuideSpot[], dx: number, dy: number): GuideSpot[] => spots.map((s) => ({ ...s, x: s.x + dx, y: s.y + dy }));
@@ -243,33 +273,32 @@ const shiftSpots = (spots: GuideSpot[], dx: number, dy: number): GuideSpot[] => 
  * The compass of a pane that stands where the wide set shows (the pane's own guide and the wide one both show
  * there: the pointer is in the zone, the wide set appears, and the pane's guide must not be in its way). The rule:
  *
- *  1. Where the compass is clear of the wide set's places, it stays where it is.
- *  2. Otherwise it moves along the pane, away from the layout's edge the wide set is at: down from the top set, up from the bottom one,
- *     by as much as it takes to be clear, if it still is in the pane.
- *  3. A pane too short for that holds it beside the wide set instead: to the side the pane has room on, the nearer one when both have.
- *  4. A pane too small for either keeps it where it is, and the spots that are under the wide set while it shows go (`withWideSpots`).
+ *  1. Where the compass is clear of the sets' places (the wide set's, and the tall set's at the left and right), it stays where it is.
+ *  2. Otherwise it moves along the pane, away from the layout's edge a set is at: down from the top set, up from the bottom one, right
+ *     from the left (tall) one, left from the right one, by as much as it takes to be clear, if it still is in the pane.
+ *  3. A pane too short for that holds it beside the set instead: to the side the pane has room on, the nearer one when both have.
+ *  4. A pane too small for either keeps it where it is, and the spots that are under a set while it shows go (`withWideSpots`).
  *
  * It is by the pane and the layout only, never by the pointer, so a pointer that moves from the zone to the compass does not
  * move the compass under it. The spots beside the compass (at the pane's edges) stay at the edges.
  */
 function clearOfWide(spots: GuideSpot[], rect: Dimensions, bounds: { width: number; height: number }): GuideSpot[] {
-    const wide = wideBoxes(bounds);
+    const places = setPlaces(bounds);
     const compass = spots.filter((s) => COMPASS[s.direction]);
-    if (!wide || compass.length === 0) return spots;
-    const [top, bottom] = [wide.top, wide.bottom];
+    if (places.length === 0 || compass.length === 0) return spots;
     const at = boxOfSpots(compass);
-    const hit = [top, bottom].filter((b) => overlaps(at, b));
+    const hit = places.filter((p) => overlaps(at, p.box));
     if (hit.length === 0) return spots;
     const pane: Box = { left: rect.left, right: rect.left + rect.width, top: rect.top, bottom: rect.top + rect.height };
-    // The way along the pane first, then beside the wide set (the nearer side first).
-    const tries: [number, number][] = [];
-    for (const b of hit) tries.push(b === top ? [0, top.bottom - at.top] : [0, bottom.top - at.bottom]);
-    for (const dx of [wide.top.left - at.right, wide.top.right - at.left].sort((a, b) => Math.abs(a) - Math.abs(b))) tries.push([dx, 0]);
+    // The way along the pane first, then beside the set (the nearer side first, the wide set's sides before the tall set's).
+    const tries: [number, number][] = hit.map((p) => p.off(at));
+    const sides = (axis: 0 | 1) => places.flatMap((p) => p.beside(at)).filter((s) => s[axis] !== 0).sort((a, b) => Math.abs(a[axis]) - Math.abs(b[axis]));
+    for (const axis of [0, 1] as const) tries.push(...sides(axis));
     for (const [dx, dy] of tries) {
         const moved: Box = { left: at.left + dx, right: at.right + dx, top: at.top + dy, bottom: at.bottom + dy };
         // In the pane along the way it moved: a pane too short for the compass at all is held to its width only.
         const inside = dx !== 0 ? moved.left >= pane.left && moved.right <= pane.right : moved.top >= pane.top && moved.bottom <= pane.bottom;
-        if (inside && !overlaps(moved, top) && !overlaps(moved, bottom)) {
+        if (inside && !places.some((p) => overlaps(moved, p.box))) {
             return spots.map((s) => (COMPASS[s.direction] ? shiftSpots([s], dx, dy)[0] : s));
         }
     }
@@ -298,16 +327,35 @@ export function withWideSpots(own: GuideSpot[], wide: GuideSpot[]): GuideSpot[] 
  */
 const WIDE_SHARE = 0.09;
 
-/** The size of the wide set for a layout `bounds` big: its spots, and the zone it shows in; none where the layout is too small for it. */
-function wideSize(bounds: { width: number; height: number }) {
+/** The size of a spot of the wide and the tall sets for a layout `bounds` big (the layout's proportions), and the gap and inset it brings. */
+function layoutSpot(bounds: { width: number; height: number }) {
     const ratio = Math.min(1, Math.max(0.5, bounds.height / bounds.width));
     const width = Math.round(Math.max(SPOT_W_MIN, Math.min(SPOT_W_MAX, WIDE_SHARE * Math.min(bounds.width, bounds.height / ratio))));
-    const height = Math.round(width * ratio);
-    const [gap, inset] = [gapOf(width), insetOf(width)];
+    return { width, height: Math.round(width * ratio), gap: gapOf(width), inset: insetOf(width) };
+}
+
+/** The size of the wide set for a layout `bounds` big: its spots, and the zone it shows in; none where the layout is too small for it. */
+function wideSize(bounds: { width: number; height: number }) {
+    const { width, height, gap, inset } = layoutSpot(bounds);
     // The three spots stand side by side, and a zone is the room above (or below) them: the set leaves most of the layout to its panes.
     const zoneHeight = inset + 2 * height;
     if (3 * width + 2 * gap > 0.6 * bounds.width || 2 * zoneHeight > 0.45 * bounds.height) return undefined;
     return { width, height, gap, inset, zoneHeight, halfWidth: 2 * width + gap };
+}
+
+/**
+ * The size of the tall set: the wide set turned. Its two spots (the same size) stand stacked at the layout's left edge, and at its
+ * right, and a zone is the room beside them. None where the layout is too short for the stack or too narrow for the two zones, or
+ * where the tall zones would share ground with the wide set's (a layout that has room for only one of the two sets).
+ */
+function tallSize(bounds: { width: number; height: number }) {
+    const { width, height, gap, inset } = layoutSpot(bounds);
+    const zoneWidth = inset + 2 * width;
+    const halfHeight = 1.5 * height + gap;
+    if (2 * height + gap > 0.6 * bounds.height || 2 * zoneWidth > 0.45 * bounds.width) return undefined;
+    const wide = wideSize(bounds);
+    if (wide && bounds.height / 2 - halfHeight <= wide.zoneHeight && bounds.width / 2 - wide.halfWidth <= zoneWidth) return undefined;
+    return { width, height, gap, inset, zoneWidth, halfHeight };
 }
 
 /** The panes of the layout as it stands, in the layout container coordinates. */
@@ -318,13 +366,22 @@ function paneRects(model: LayoutModel): { id: string; rect: Dimensions }[] {
     });
 }
 
-/** The zone of the layout the pointer is in where the wide guides show: its top centre or its bottom centre. */
-export function wideZoneAt(model: LayoutModel, offset: { x: number; y: number }): "top" | "bottom" | undefined {
+/** Where the wide guides (top, bottom: bands across the layout) and the tall ones (left, right: full-height columns) show. */
+type WideZone = "top" | "bottom" | "left" | "right";
+
+/** The zone of the layout the pointer is in where the wide or tall guides show: its top or bottom centre, its left or right middle. */
+export function wideZoneAt(model: LayoutModel, offset: { x: number; y: number }): WideZone | undefined {
     const bounds = boundsOf(paneRects(model).map((p) => p.rect));
     const size = wideSize(bounds);
-    if (!size || Math.abs(offset.x - bounds.width / 2) > size.halfWidth) return undefined;
-    if (offset.y >= 0 && offset.y <= size.zoneHeight) return "top";
-    if (offset.y <= bounds.height && offset.y >= bounds.height - size.zoneHeight) return "bottom";
+    if (size && Math.abs(offset.x - bounds.width / 2) <= size.halfWidth) {
+        if (offset.y >= 0 && offset.y <= size.zoneHeight) return "top";
+        if (offset.y <= bounds.height && offset.y >= bounds.height - size.zoneHeight) return "bottom";
+    }
+    const tall = tallSize(bounds);
+    if (tall && Math.abs(offset.y - bounds.height / 2) <= tall.halfHeight) {
+        if (offset.x >= 0 && offset.x <= tall.zoneWidth) return "left";
+        if (offset.x <= bounds.width && offset.x >= bounds.width - tall.zoneWidth) return "right";
+    }
     return undefined;
 }
 
@@ -333,8 +390,9 @@ export function wideZoneAt(model: LayoutModel, offset: { x: number; y: number })
  * the middle, the bottom), in the middle of the layout width and at its top or its bottom edge. Each is the layout the
  * drop leaves, drawn small.
  */
-export function wideGuideSpots(zone: "top" | "bottom", targetId: string, options: DropOption[], now: { id: string; rect: Dimensions }[]): GuideSpot[] {
+export function wideGuideSpots(zone: WideZone, targetId: string, options: DropOption[], now: { id: string; rect: Dimensions }[]): GuideSpot[] {
     const bounds = boundsOf(now.map((p) => p.rect));
+    if (zone === "left" || zone === "right") return tallGuideSpots(zone, targetId, options, now, bounds);
     const size = wideSize(bounds);
     if (!size) return [];
     const y = zone === "top" ? size.inset + size.height / 2 : bounds.height - size.inset - size.height / 2;
@@ -343,6 +401,23 @@ export function wideGuideSpots(zone: "top" | "bottom", targetId: string, options
         direction: option.direction,
         x: bounds.width / 2 + (i - middle) * (size.width + size.gap),
         y,
+        width: size.width,
+        height: size.height,
+        panes: picture(option, targetId, now, bounds),
+        join: false,
+    }));
+}
+
+/** The spots of the tall set in `zone` for the drops `options`: stacked top to bottom in the middle of the layout height, at its left or right edge. */
+function tallGuideSpots(zone: "left" | "right", targetId: string, options: DropOption[], now: { id: string; rect: Dimensions }[], bounds: { width: number; height: number }): GuideSpot[] {
+    const size = tallSize(bounds);
+    if (!size) return [];
+    const x = zone === "left" ? size.inset + size.width / 2 : bounds.width - size.inset - size.width / 2;
+    const middle = (options.length - 1) / 2;
+    return options.map((option, i) => ({
+        direction: option.direction,
+        x,
+        y: bounds.height / 2 + (i - middle) * (size.height + size.gap),
         width: size.width,
         height: size.height,
         panes: picture(option, targetId, now, bounds),
@@ -380,7 +455,7 @@ export function guideSpotsFor(model: LayoutModel, rect: Dimensions, targetId: st
 }
 
 /** The wide set spots in `zone`, made once for the drops they stand for, like `guideSpotsFor`. */
-export function wideSpotsFor(model: LayoutModel, zone: "top" | "bottom", targetId: string, options: DropOption[]): GuideSpot[] {
+export function wideSpotsFor(model: LayoutModel, zone: WideZone, targetId: string, options: DropOption[]): GuideSpot[] {
     const key = `wide-${zone}:${targetId}`;
     const held = spotsOf.get(options);
     if (held?.key === key) return held.spots;

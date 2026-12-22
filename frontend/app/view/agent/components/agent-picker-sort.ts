@@ -3,30 +3,21 @@
 
 // The sort the person last chose in the agent picker, kept on this machine. Split out of AgentPicker.tsx (#13044 S6).
 
+import { getSettingPref, setSettingPref } from "@/app/store/ui-pref";
 import { DEFAULT_AGENT_SORT, type AgentSortOption } from "./AgentPickerFilterBar";
 
-/** This-machine-only preference — no cross-device sync, no existing
- *  localStorage precedent in this component tree to extend (a new small
- *  pattern, not a reuse). Wrapped defensively: localStorage can throw in
- *  some embedding contexts (private browsing, storage quota), and a sort
- *  preference is never worth a hard failure over. */
+/** Kept in the `agentpicker:sortby` setting, so it is the same in every window and browser and survives an upgrade.
+ *  The key below is where an older version kept it in the browser; it is read once if the setting has none. */
 const AGENT_SORT_STORAGE_KEY = "agentPicker:sortBy";
 
+/** What an older version kept in the browser. */
+const legacySort = (): string | undefined => localStorage.getItem(AGENT_SORT_STORAGE_KEY) ?? undefined;
+
 export function loadStoredSort(): AgentSortOption {
-    try {
-        const raw = localStorage.getItem(AGENT_SORT_STORAGE_KEY);
-        if (raw === "recent" || raw === "name" || raw === "type") return raw;
-    } catch {
-        // ignore — fall through to the default
-    }
-    return DEFAULT_AGENT_SORT;
+    const raw = getSettingPref("agentpicker:sortby", legacySort);
+    return raw === "recent" || raw === "name" || raw === "type" ? raw : DEFAULT_AGENT_SORT;
 }
 
 export function storeSort(sort: AgentSortOption): void {
-    try {
-        localStorage.setItem(AGENT_SORT_STORAGE_KEY, sort);
-    } catch {
-        // best-effort only — a failed write just means the preference
-        // doesn't survive to the next picker open, not a functional break
-    }
+    setSettingPref("agentpicker:sortby", sort);
 }

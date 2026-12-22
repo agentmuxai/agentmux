@@ -83,6 +83,25 @@ fn a_search_answer_carries_who_wrote_each_thread_and_the_next_page() {
     assert_eq!(out["next_page_token"], "next");
 }
 
+/// A sign-in code written in a subject or a snippet is never handed to the agent (wish#85), by the same
+/// rule the Browser tool uses (`pii_mask`); a number with no label that names it is kept.
+#[test]
+fn a_search_answer_hides_a_one_time_code_in_a_subject_or_snippet() {
+    let list = json!({ "threads": [
+        { "id": "code", "snippet": "Your verification code is 482913" },
+        { "id": "bare", "snippet": "Your code is 482913" },
+        { "id": "order", "snippet": "Order 40008 shipped" }
+    ] });
+    let summary = json!({ "messages": [
+        { "payload": { "headers": [{ "name": "Subject", "value": "Sign-in code 123-456" }] } }
+    ] });
+    let out = shape_search(&list, &[summary, serde_json::Value::Null, serde_json::Value::Null]);
+    assert_eq!(out["threads"][0]["snippet"], "Your verification code is [code hidden]");
+    assert_eq!(out["threads"][0]["subject"], "Sign-in code [code hidden]");
+    assert_eq!(out["threads"][1]["snippet"], "Your code is [code hidden]", "a bare \"code\" still names one");
+    assert_eq!(out["threads"][2]["snippet"], "Order 40008 shipped", "no code word and no label: the number is kept");
+}
+
 #[test]
 fn a_thread_shows_each_message_with_its_text_and_attachments_listed_not_fetched() {
     let thread = json!({ "id": "t1", "messages": [{
@@ -107,6 +126,20 @@ fn a_thread_shows_each_message_with_its_text_and_attachments_listed_not_fetched(
     assert_eq!(m["body"], "Hello,\n\nsee attached.");
     assert_eq!(m["attachments"][0], json!({ "filename": "report.pdf", "mime_type": "application/pdf", "size": 4096 }));
     assert!(!out.to_string().contains("att1"), "no attachment id or bytes in the answer");
+}
+
+/// The thread view hides a sign-in code in a message's subject too, so opening a search result does not
+/// bring back what the search hid (wish#85).
+#[test]
+fn a_thread_subject_hides_a_one_time_code() {
+    let thread = json!({ "id": "t", "messages": [{ "id": "m", "payload": {
+        "mimeType": "text/plain",
+        "headers": [{ "name": "From", "value": "Sign-in <no-reply@example.com>" }, { "name": "Subject", "value": "Your one-time code is 739201" }],
+        "body": { "data": b64("Use the code above to sign in.") }
+    } }] });
+    let out = shape("get_thread", &thread);
+    assert_eq!(out["messages"][0]["subject"], "Your one-time code is [code hidden]");
+    assert!(!out.to_string().contains("739201"));
 }
 
 #[test]

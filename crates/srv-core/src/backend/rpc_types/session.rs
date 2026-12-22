@@ -98,6 +98,16 @@ pub struct CommandNextPromptSuggestionData {
     /// which it can only parse for Claude-shaped streams.
     #[ts(optional)]
     pub activity: Option<Vec<String>>,
+    /// The person's own messages in this pane, oldest first, as they typed them: not a jekt, a
+    /// schedule, a note or the assistant's words. The suggestion is built from these only. When
+    /// present, even empty, it is the whole source (an empty list means nothing to build on);
+    /// without it the server derives the person's requests from `activity`, or the output file.
+    #[ts(optional)]
+    pub requests: Option<Vec<String>>,
+    /// How the suggestion before this one ended, counted beside the call outcomes: `tab` (taken
+    /// with Tab or Right Arrow) or `dismissed` (a new request was sent without it).
+    #[ts(optional)]
+    pub previous: Option<String>,
 }
 
 /// Response from session:next_prompt_suggestion. The FRONTEND writes

@@ -18,6 +18,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { showBlockWithoutFocus } from "@/app/util/reveal-block";
 import { getLayoutModelForStaticTab } from "@/layout/lib/layoutModelHooks";
 import NEW_WIDGETS_FILE from "./widgets-json-template.jsonc?raw";
+import { t } from "@/app/i18n/i18n";
 
 /** The config files that sit beside each other in the config folder. */
 export type ConfigFile = "settings.json" | "widgets.json";
@@ -93,7 +94,7 @@ export async function ensureConfigFile(file: ConfigFile, knownSettingsPath?: str
     return path;
 }
 
-export interface OpenConfigFileOptions {
+interface OpenConfigFileOptions {
     /** The pane the person acted in, to find the tab's Editor and to place a new one beside. Default: the focused pane. */
     fromBlockId?: string;
     /** A 1-based line to put the cursor on once the file is open (a problem srv found in it). Ignored when the file opens in the system editor. */
@@ -158,7 +159,7 @@ export async function openConfigFileOrTell(file: ConfigFile, opts: OpenConfigFil
         console.warn(`[config] couldn't open ${file}`, e);
         pushNotification({
             icon: "fa-triangle-exclamation",
-            title: `Couldn't open ${file}`,
+            title: t("openFailed.named", { name: file }),
             message: e instanceof Error ? e.message : String(e),
             timestamp: new Date().toISOString(),
             type: "error",

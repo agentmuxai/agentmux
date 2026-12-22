@@ -292,6 +292,7 @@ impl OutgoingJektSignatures {
             priority: None,
             reply: None,
             in_reply_to: None,
+            terms: None,
         }
     }
 }

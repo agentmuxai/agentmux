@@ -44,6 +44,31 @@ function card(over: Partial<JektMessageNode> = {}) {
     return container.querySelector(".jekt-needs-you-trust") as HTMLElement;
 }
 
+describe("the Needs-you card's collision line", () => {
+    const line = (collision?: string) => {
+        const { container } = render(() => (
+            <JektNeedsYouCard jekt={jekt()} earlier={0} collision={collision} onShow={vi.fn()} onDismiss={vi.fn()} close={vi.fn()} />
+        ));
+        return container.querySelector(".jekt-needs-you-collision")?.textContent ?? null;
+    };
+
+    it("says nothing when no second message came under the id", () => {
+        expect(line()).toBeNull();
+    });
+
+    it("says where the leader stood on the first of two messages under one id", () => {
+        expect(line("dismissed")).toContain("Your leader dismissed the first one");
+        cleanup();
+        expect(line("confirmed")).toContain("The first one was already confirmed");
+        cleanup();
+        expect(line("waiting")).toContain("had not answered the first one");
+        cleanup();
+        expect(line("raised")).toContain("The first had already been passed to you");
+        cleanup();
+        expect(line("something-new")).toBe("Two different messages arrived under this message's id.");
+    });
+});
+
 describe("the Needs-you card's trust line", () => {
     it("says a late but genuine signature expired and arrived late, muted", () => {
         const line = card({ sig: "expired" });
@@ -111,5 +136,16 @@ describe("a jekt's delivery tag and meta row", () => {
             expect(other.container.textContent).not.toContain("Signature:");
             cleanup();
         }
+    });
+});
+
+describe("the Needs-you card's class", () => {
+    it("is a Confirm card: a sensitive jekt that waits for the person", () => {
+        const { container } = render(() => (
+            <JektNeedsYouCard jekt={jekt()} earlier={0} onShow={vi.fn()} onDismiss={vi.fn()} close={vi.fn()} />
+        ));
+        const section = container.querySelector(".jekt-needs-you-card") as HTMLElement;
+        expect(section.getAttribute("data-prompt-class")).toBe("confirm");
+        expect(section.querySelector(".prompt-frame__label")?.textContent).toBe("Confirm");
     });
 });

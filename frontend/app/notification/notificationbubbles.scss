@@ -4,6 +4,19 @@
 
 // The stack is an unzoomed shell placed in real pixels (notificationbubbles.tsx); the body inside it
 // carries chrome zoom and every visual style, as AnchoredPopover does.
+//
+// The cap and the vertical scrollport are on the shell, in real pixels. A max-height on the zoomed
+// body is resolved before zoom, then the body is painted that many times larger and grows downward
+// from its top-left, past the shell, the status bar and the window. The body's own overflow never
+// scrolls that paint. 80px is the status-bar clearance at zoom 1 and grows with chrome zoom, as the
+// stack's bottom gap does. A negative cap is invalid and would drop the limit, so the floor is 0.
+.notification-bubbles {
+    max-height: max(0px, calc(100vh - 80px * var(--zoomfactor)));
+    overflow-y: auto;
+    // The vertical scrollbar takes room beside the stack: no sideways scrolling for it.
+    overflow-x: hidden;
+}
+
 .notification-bubbles-body {
     zoom: var(--zoomfactor);
     display: flex;
@@ -11,18 +24,12 @@
     flex-direction: column;
     align-items: flex-start;
     row-gap: var(--space-2);
-    // Expanded (+N more) the stack can outgrow a short window: it scrolls
-    // rather than running off the top, where a toast can't be read or closed. The window's height is in
-    // real pixels, the body's lengths are zoomed.
-    max-height: calc((100vh - 80px * var(--zoomfactor)) / var(--zoomfactor));
-    overflow-y: auto;
-    // The scrollbar of an expanded stack takes room from the fixed 380px width: no sideways scrolling for it.
-    overflow-x: hidden;
 }
 
 // The stack's own row, above the toasts: "+N more" (the toasts past the first few, shown on click) and
 // "Dismiss all". A card like the toasts, so its text sits on the toast surface and not on whatever the
-// stack floats over, where "+N more" could not be read.
+// stack floats over, where "+N more" could not be read. It is the same inverted surface as the toast
+// (#49797), and its two controls read the inverse tokens, as the toasts' content does.
 .notification-stack-bar {
     // In an expanded stack that scrolls, the row stays at the top edge and the toasts pass under it.
     position: sticky;
@@ -36,17 +43,25 @@
     gap: var(--space-3);
     min-height: 36px;
     padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4);
-    border: 0.5px solid var(--tint-4);
-    background: var(--modal-bg-color);
-    color: var(--main-text-color);
+    border: 0.5px solid color-mix(in srgb, var(--inverse-text-color) 14%, transparent);
+    background: var(--inverse-bg-color);
+    color: var(--inverse-text-color);
     box-shadow: 0px 8px 32px 0px rgba(0, 0, 0, 0.25);
     font-size: var(--text-base);
+    --main-text-color: var(--inverse-text-color);
+    --secondary-text-color: var(--inverse-secondary-text-color);
+    // The neutral line button's rest line is the theme's border and its hover line a faint theme accent, both drawn for the theme's surface: on this one they are the card's own.
+    --border-color: color-mix(in srgb, var(--inverse-text-color) 45%, transparent);
+    --accent-line: color-mix(in srgb, var(--inverse-accent-color) 55%, transparent);
+    // As on the toasts: the line buttons keep the tone on the line and the label, not a tint of it.
+    --ui-tint-rest: 0%;
+    --ui-tint-hover: 0%;
 
     .notification-more {
         // The row's label, in the toast title's size and weight; its padding is taken back so the text
         // lines up with the toasts' icons.
         margin-left: calc(-1 * var(--ui-pad-x));
-        color: var(--main-text-color);
+        color: var(--inverse-text-color);
         font-size: var(--text-base);
         font-weight: 500;
     }

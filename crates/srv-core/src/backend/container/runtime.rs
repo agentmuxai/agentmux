@@ -534,6 +534,8 @@ enum RuntimeSlot {
 
 /// How long a failed detection stands before the next call looks again.
 const RETRY_DETECT_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+/// How long a failed ping waits before it is asked once more, with a new connection if the daemon closed the old one.
+const PING_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// Self-healing holder for the container runtime connection.
 ///
@@ -699,9 +701,16 @@ impl ContainerRuntimeHandle {
     pub async fn is_available(&self) -> bool {
         match self.get().await {
             Some(mgr) => {
-                if mgr.check_available().await.is_ok() {
+                let Err(first) = mgr.check_available().await else { return true };
+                // One failed ping is not a runtime that is gone: a connection the daemon closed while nobody asked (a form that
+                // polls only while it is open) fails once, and the next request opens a new one. Ask again before saying so.
+                tokio::time::sleep(PING_AGAIN_AFTER).await;
+                let second = mgr.check_available().await;
+                if second.is_ok() {
+                    tracing::info!(error = %first, "container runtime: a ping failed and the next one answered");
                     return true;
                 }
+                tracing::warn!(first = %first, second = %second.as_ref().err().map(ToString::to_string).unwrap_or_default(), "container runtime: two pings failed in a row; forgetting the connection");
                 // The runtime stopped answering: forget it, so the next call looks again and can
                 // land on another one (Docker stopped, Podman running).
                 let mut slot = self.slot.write().await;

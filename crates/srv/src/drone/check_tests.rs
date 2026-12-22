@@ -296,7 +296,7 @@ fn an_app_query_names_what_its_mode_needs() {
         assert!(fields(q("presence", one.clone())).is_empty(), "{one}");
     }
     // The modes that need nothing, and a field for another mode, are left alone.
-    for mode in ["muxbus", "agents", "lan_peers", "tasks", "jobs"] {
+    for mode in ["muxbus", "agents", "lan_peers", "tasks", "runs"] {
         assert!(fields(q(mode, json!({}))).is_empty(), "{mode}");
     }
 }
@@ -322,6 +322,8 @@ fn a_reference_is_refused_where_the_executor_reads_the_field_as_written() {
     assert!(bad(json!({ "kind": "wait", "for": "{{trigger.delay}}" })).is_empty(), "a wait's length is a template");
     assert!(bad(json!({ "kind": "app_query", "query": "tasks", "idle_days": "{{trigger.days}}" })).is_empty());
     assert!(bad(json!({ "kind": "task", "note_task": "{{trigger.task}}", "note": "x" })).is_empty());
+    assert_eq!(bad(json!({ "kind": "task", "title": "x", "task_kind": "{{var.kind}}" })), [("task_kind".to_string(), "reference_not_allowed")]);
+    assert!(bad(json!({ "kind": "task", "title": "x", "task_kind": "research" })).is_empty());
     // A template's own `{{param.x}}` is filled in before the graph is kept, so it is no reference from outside.
     assert!(bad(agent(json!({ "max_turns": "{{param.turns}}" }))).is_empty());
 }

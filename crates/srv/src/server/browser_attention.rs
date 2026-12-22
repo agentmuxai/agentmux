@@ -15,9 +15,8 @@
 //!
 //! A pane's slot has two levels (REPORT_BROWSER_PANE_BLANK_AFTER_BLOCKED_SIGN_IN_REDIRECT_RCA_2026_10_16.md
 //! §6.1): below, one hand-off, approval, auto-approve question or page
-//! dialog; above it, one question or notice about a navigation the pane
-//! stopped. A sign-in redirect during a hand-off is asked about over the
-//! hand-off, whose banner returns when it's answered.
+//! dialog; above it, one notice about a navigation the pane stopped. The
+//! notice's banner returns to the request under it when it goes.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -36,13 +35,10 @@ pub(crate) const ATTENTION_META_KEY: &str = "browser:attention";
 pub(crate) enum Kind {
     Handoff,
     Approval,
-    /// The page tried to leave the sites the pane is limited to
-    /// (SPEC_BROWSER_PANE_ALLOWED_ORIGINS_2026_10_09.md §4).
-    Navigation,
     /// The agent asks to act without asking for a while
     /// (SPEC_BROWSER_PANE_BYPASS_2026_10_16.md §6).
     Bypass,
-    /// The page's own confirm or "Leave site?" box
+    /// The page's own confirm box (a "Leave site?" is never asked: it is answered Leave)
     /// (SPEC_BROWSER_PANE_NATIVE_DIALOGS_2026_10_17.md §5).
     Dialog,
     /// The agent typed a line in a web terminal and the person's grant says to
@@ -61,7 +57,6 @@ impl Kind {
         match self {
             Kind::Handoff => "handoff",
             Kind::Approval => "approval",
-            Kind::Navigation => "navigation",
             Kind::Bypass => "bypass",
             Kind::Dialog => "dialog",
             Kind::Line => "line",
@@ -70,10 +65,10 @@ impl Kind {
         }
     }
 
-    /// The slot's upper level: about a navigation the pane stopped, shown
-    /// over whatever the pane already waits on.
+    /// The slot's upper level: a notice about a navigation the pane
+    /// stopped, shown over whatever the pane already waits on.
     fn on_top(self) -> bool {
-        matches!(self, Kind::Navigation | Kind::Notice)
+        matches!(self, Kind::Notice)
     }
 
     /// Why the agent's tools on `pane` are refused while a request of this
@@ -82,9 +77,6 @@ impl Kind {
         let why = match self {
             Kind::Handoff => format!("the user is working in pane {pane:?} (your Browser handoff)"),
             Kind::Approval => format!("pane {pane:?} is waiting for the user to approve your click"),
-            Kind::Navigation => format!(
-                "the page in pane {pane:?} tried to leave its allowed_origins and the user is being asked whether to allow it"
-            ),
             Kind::Bypass => format!("pane {pane:?} is asking the user whether to auto-approve your clicks"),
             Kind::Dialog => format!(
                 "the page in pane {pane:?} is showing its own question (a confirm or \"Leave site?\" box) and the user is being asked to answer it"
@@ -128,18 +120,29 @@ impl Answer {
     }
 }
 
+/// How a hand-off's Done was given: seconds since its card appeared, and whether the page had changed
+/// (SPEC_PROMPT_CARDS_COLOURED_BY_TYPE_2026_12_15.md §4). srv holds nothing of its own about the page: these are
+/// the host's facts, relayed with the answer, so the agent can tell a real hand-off from a reflex click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HandoffFacts {
+    pub(crate) seconds: u64,
+    pub(crate) changed: bool,
+}
+
 /// How a request ended: the human's answer, or the lack of one, and whether the agent that asked took the
 /// request back itself ([`withdraw`]). Both are written in the one step that settles the request, so whoever
-/// waits on it reads who ended it from the answer, not from a table kept somewhere else.
+/// waits on it reads who ended it from the answer, not from a table kept somewhere else. A hand-off's Done
+/// also carries [`HandoffFacts`] when the host relayed them; every other ending leaves it `None`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Settled {
     pub(crate) answer: Answer,
     pub(crate) by_agent: bool,
+    pub(crate) handoff: Option<HandoffFacts>,
 }
 
 impl From<Answer> for Settled {
     fn from(answer: Answer) -> Settled {
-        Settled { answer, by_agent: false }
+        Settled { answer, by_agent: false, handoff: None }
     }
 }
 
@@ -223,9 +226,10 @@ pub(crate) fn asking(kind: Kind) -> Vec<String> {
 }
 
 /// Resolve request `id` on `block_id` with the human's answer. Called only
-/// by the host-authenticated route.
-pub(crate) fn resolve(id: &str, block_id: &str, answer: Answer) -> Result<(), String> {
-    settle(id, block_id, answer.into())
+/// by the host-authenticated route. `handoff` is how a hand-off's Done was
+/// given, when the host relayed it; it is kept only on a hand-off's Done.
+pub(crate) fn resolve(id: &str, block_id: &str, answer: Answer, handoff: Option<HandoffFacts>) -> Result<(), String> {
+    settle(id, block_id, Settled { answer, by_agent: false, handoff })
 }
 
 /// The agent that asked takes request `id` on `block_id` back: it ends as Cancelled, marked as the agent's own
@@ -233,13 +237,16 @@ pub(crate) fn resolve(id: &str, block_id: &str, answer: Answer) -> Result<(), St
 /// first is never read as the agent's, and the other way round. Fails like [`resolve`] when the request is
 /// already answered.
 pub(crate) fn withdraw(id: &str, block_id: &str) -> Result<(), String> {
-    settle(id, block_id, Settled { answer: Answer::Cancelled, by_agent: true })
+    settle(id, block_id, Settled { answer: Answer::Cancelled, by_agent: true, handoff: None })
 }
 
 fn settle(id: &str, block_id: &str, settled: Settled) -> Result<(), String> {
     let answer = settled.answer;
     let mut map = pending().lock().unwrap_or_else(|p| p.into_inner());
     let tx = match map.get_mut(id) {
+        Some(p) if p.block_id == block_id && settled.handoff.is_some() && !(p.kind == Kind::Handoff && answer == Answer::Yes) => {
+            return Err("only a hand-off's Done carries how it was given".to_string());
+        }
         Some(p) if p.block_id == block_id && answer == Answer::YesAlways && p.kind != Kind::Bypass => {
             return Err("only an auto-approve request can be answered with Always".to_string());
         }
@@ -351,13 +358,12 @@ pub(crate) fn clear_stale(state: &AppState, block_id: &str, id: &str) {
 /// Whether a new request of `kind` on `block_id` must wait, and on which
 /// kind. Each level holds one request at a time, except that a page dialog
 /// may follow one already answered (the approved click opened it). A notice
-/// holds nothing and is replaced by anything new, but doesn't cover a
-/// navigation question still unanswered.
+/// holds nothing and is replaced by anything new.
 fn slot_taken(map: &HashMap<String, Pending>, block_id: &str, kind: Kind) -> Option<Kind> {
     map.values()
         .filter(|p| p.block_id == block_id && p.kind != Kind::Notice)
         .find(|p| match kind {
-            Kind::Notice => p.kind == Kind::Navigation && p.tx.is_some(),
+            Kind::Notice => false,
             Kind::Dialog => !p.kind.on_top() && p.tx.is_some(),
             _ => p.kind.on_top() == kind.on_top(),
         })
@@ -524,27 +530,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_navigation_question_may_come_over_a_handoff_but_not_over_another() {
-        let _h = park("attn-test-10", "pane-k", Kind::Handoff);
-        let taken = |kind: Kind| slot_taken(&pending().lock().unwrap(), "pane-k", kind);
-        assert_eq!(taken(Kind::Navigation), None, "the upper level is free");
-        assert_eq!(taken(Kind::Approval), Some(Kind::Handoff), "the lower one isn't");
-        let _n = park("attn-test-11", "pane-k", Kind::Navigation);
-        assert_eq!(taken(Kind::Navigation), Some(Kind::Navigation), "one question about a navigation at a time");
-        assert_eq!(taken(Kind::Notice), Some(Kind::Navigation), "a notice doesn't cover an unanswered question");
-        // The hand-off is what the pane is locked for.
-        assert_eq!(waiting_on_user("pane-k"), Some(Kind::Handoff));
-        pending().lock().unwrap().remove("attn-test-10");
-        assert_eq!(waiting_on_user("pane-k"), Some(Kind::Navigation));
-        pending().lock().unwrap().remove("attn-test-11");
-    }
-
-    #[test]
     fn a_notice_locks_nothing_and_holds_no_slot() {
         let _rx = park("attn-test-12", "pane-l", Kind::Notice);
         assert_eq!(waiting_on_user("pane-l"), None, "the agent's tools aren't paused");
         let taken = |kind: Kind| slot_taken(&pending().lock().unwrap(), "pane-l", kind);
-        for kind in [Kind::Handoff, Kind::Approval, Kind::Navigation, Kind::Dialog, Kind::Notice] {
+        for kind in [Kind::Handoff, Kind::Approval, Kind::Bypass, Kind::Line, Kind::Take, Kind::Dialog, Kind::Notice] {
             assert_eq!(taken(kind), None, "{kind:?}");
         }
         pending().lock().unwrap().remove("attn-test-12");
@@ -556,26 +546,24 @@ pub(crate) mod tests {
         assert!(e.to_string().contains("already waiting") && e.to_string().contains("handoff"), "{e}");
     }
 
-    // The RCA's headline (§6.4), at this level: a question over a hand-off
-    // shows, and when it's answered the hand-off's banner returns while the
-    // hand-off itself still waits.
+    // A notice over a hand-off shows, and when it goes the hand-off's banner
+    // returns while the hand-off itself still waits.
     #[tokio::test]
-    async fn the_handoff_banner_returns_after_a_question_over_it() {
+    async fn the_handoff_banner_returns_after_a_notice_over_it() {
         let state = crate::server::tests::test_state();
         let pane = uuid::Uuid::new_v4().to_string();
         browser_block(&state, &pane);
         let handoff = raise(&state, &pane, "agent-m", Kind::Handoff, json!({ "reason": "sign in" })).unwrap();
         let h_id = banner(&state, &pane)["id"].as_str().unwrap().to_string();
         let handoff_wait = tokio::spawn(handoff.answer(Some(Duration::from_secs(30))));
-        let question = raise(&state, &pane, "agent-m", Kind::Navigation, json!({ "origin": "https://b.example" })).unwrap();
+        let notice = raise(&state, &pane, "", Kind::Notice, json!({ "why": "It isn't a web address." })).unwrap();
+        let n_id = banner(&state, &pane)["id"].as_str().unwrap().to_string();
         let shown = banner(&state, &pane);
-        assert_eq!(shown["kind"], "navigation");
-        assert!(matches!(
-            raise(&state, &pane, "agent-m", Kind::Navigation, json!({})),
-            Err(AskError::Busy { kind: Kind::Navigation })
-        ));
-        resolve(shown["id"].as_str().unwrap(), &pane, Answer::Yes).unwrap();
-        let (answer, waiting) = question.answer(Some(Duration::from_secs(5))).await;
+        assert_eq!(shown["kind"], "notice");
+        assert!(!handoff_wait.is_finished(), "the hand-off still waits under the notice");
+        assert_eq!(waiting_on_user(&pane), Some(Kind::Handoff), "the hand-off holds the pane's lock");
+        resolve(&n_id, &pane, Answer::Yes, None).unwrap();
+        let (answer, waiting) = notice.answer(Some(Duration::from_secs(5))).await;
         assert_eq!(answer, Answer::Yes);
         drop(waiting);
         let back = banner(&state, &pane);
@@ -583,7 +571,7 @@ pub(crate) mod tests {
         assert_eq!(back["reason"], "sign in");
         assert!(!handoff_wait.is_finished(), "the hand-off still waits");
         assert_eq!(waiting_on_user(&pane), Some(Kind::Handoff));
-        resolve(&h_id, &pane, Answer::Yes).unwrap();
+        resolve(&h_id, &pane, Answer::Yes, None).unwrap();
         let (answer, waiting) = handoff_wait.await.unwrap();
         assert_eq!(answer, Answer::Yes);
         drop(waiting);
@@ -598,11 +586,11 @@ pub(crate) mod tests {
         let state = crate::server::tests::test_state();
         let pane = uuid::Uuid::new_v4().to_string();
         browser_block(&state, &pane);
-        let question = raise(&state, &pane, "", Kind::Navigation, json!({ "origin": "https://b.example" })).unwrap();
+        let question = raise(&state, &pane, "", Kind::Handoff, json!({ "reason": "sign in" })).unwrap();
         let id = banner(&state, &pane)["id"].as_str().unwrap().to_string();
         let (answer, waiting) = question.answer(Some(Duration::from_millis(50))).await;
         assert_eq!(answer, Answer::TimedOut);
-        assert_eq!(resolve(&id, &pane, Answer::Yes), Err("that request was already answered".to_string()));
+        assert_eq!(resolve(&id, &pane, Answer::Yes, None), Err("that request was already answered".to_string()));
         assert_eq!(slot_taken(&pending().lock().unwrap(), &pane, Kind::Notice), None);
         let notice = raise(&state, &pane, "", Kind::Notice, json!({ "why": "Nobody answered." })).unwrap();
         assert_eq!(banner(&state, &pane)["kind"], "notice");
@@ -642,9 +630,9 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn resolve_answers_the_waiting_request_once() {
         let rx = park("attn-test-1", "pane-a", Kind::Approval);
-        resolve("attn-test-1", "pane-a", Answer::Yes).unwrap();
+        resolve("attn-test-1", "pane-a", Answer::Yes, None).unwrap();
         assert_eq!(rx.await.unwrap().answer, Answer::Yes);
-        assert!(resolve("attn-test-1", "pane-a", Answer::Yes).is_err(), "single use");
+        assert!(resolve("attn-test-1", "pane-a", Answer::Yes, None).is_err(), "single use");
         // Answered, but the asker hasn't finished acting on it: still locked.
         assert_eq!(waiting_on_user("pane-a"), Some(Kind::Approval));
         pending().lock().unwrap().remove("attn-test-1");
@@ -657,9 +645,9 @@ pub(crate) mod tests {
         cancel_for("pane-f");
         assert_eq!(rx.await.unwrap().answer, Answer::Cancelled);
         // A late Approve finds the request already answered.
-        assert!(resolve("attn-test-5", "pane-f", Answer::Yes).is_err());
+        assert!(resolve("attn-test-5", "pane-f", Answer::Yes, None).is_err());
         // Another pane's request is untouched.
-        assert!(resolve("attn-test-6", "pane-g", Answer::Yes).is_ok());
+        assert!(resolve("attn-test-6", "pane-g", Answer::Yes, None).is_ok());
         pending().lock().unwrap().remove("attn-test-5");
         pending().lock().unwrap().remove("attn-test-6");
     }
@@ -667,11 +655,11 @@ pub(crate) mod tests {
     #[test]
     fn only_an_auto_approve_request_takes_allow_but_ask_for_each_line() {
         let _a = park("attn-test-ask-1", "pane-ask", Kind::Approval);
-        let e = resolve("attn-test-ask-1", "pane-ask", Answer::YesAsking).unwrap_err();
+        let e = resolve("attn-test-ask-1", "pane-ask", Answer::YesAsking, None).unwrap_err();
         assert!(e.contains("auto-approve"), "{e}");
         pending().lock().unwrap().remove("attn-test-ask-1");
         let _b = park("attn-test-ask-2", "pane-ask", Kind::Bypass);
-        assert!(resolve("attn-test-ask-2", "pane-ask", Answer::YesAsking).is_ok());
+        assert!(resolve("attn-test-ask-2", "pane-ask", Answer::YesAsking, None).is_ok());
         pending().lock().unwrap().remove("attn-test-ask-2");
         assert_eq!(Answer::parse("approve_ask"), Some(Answer::YesAsking));
     }
@@ -679,7 +667,7 @@ pub(crate) mod tests {
     #[test]
     fn a_request_is_answered_only_for_its_own_pane() {
         let _rx = park("attn-test-2", "pane-b", Kind::Approval);
-        assert!(resolve("attn-test-2", "pane-other", Answer::Yes).is_err());
+        assert!(resolve("attn-test-2", "pane-other", Answer::Yes, None).is_err());
         pending().lock().unwrap().remove("attn-test-2");
     }
 
@@ -688,7 +676,7 @@ pub(crate) mod tests {
         let _rx = park("attn-test-7", "pane-h", Kind::Approval);
         let busy = |kind: Kind| slot_taken(&pending().lock().unwrap(), "pane-h", kind).is_some();
         assert!(busy(Kind::Dialog), "the approval is still up");
-        resolve("attn-test-7", "pane-h", Answer::Yes).unwrap();
+        resolve("attn-test-7", "pane-h", Answer::Yes, None).unwrap();
         assert!(!busy(Kind::Dialog), "approved, and the click it allowed opened the dialog");
         assert!(busy(Kind::Handoff), "anything else still waits its turn");
         pending().lock().unwrap().remove("attn-test-7");
@@ -701,7 +689,7 @@ pub(crate) mod tests {
         cancel_kind_for("pane-i", Kind::Approval);
         cancel_kind_for("pane-i", Kind::Dialog);
         assert_eq!(rx.await.unwrap().answer, Answer::Cancelled);
-        assert!(resolve("attn-test-9", "pane-j", Answer::Yes).is_ok());
+        assert!(resolve("attn-test-9", "pane-j", Answer::Yes, None).is_ok());
         pending().lock().unwrap().remove("attn-test-8");
         pending().lock().unwrap().remove("attn-test-9");
     }
@@ -724,7 +712,7 @@ pub(crate) mod tests {
         let pane = uuid::Uuid::new_v4().to_string();
         crate::server::browser_owner::record(&pane, "lark");
         let rx = park("attn-test-handoff-cancel", &pane, Kind::Handoff);
-        resolve("attn-test-handoff-cancel", &pane, Answer::Cancelled).unwrap();
+        resolve("attn-test-handoff-cancel", &pane, Answer::Cancelled, None).unwrap();
         assert_eq!(rx.await.unwrap().answer, Answer::Cancelled);
         assert_eq!(crate::server::browser_owner::owner_of(&pane).as_deref(), Some("lark"));
         pending().lock().unwrap().remove("attn-test-handoff-cancel");
@@ -735,20 +723,45 @@ pub(crate) mod tests {
     async fn a_request_the_agent_takes_back_says_so_in_its_answer_and_a_person_who_answered_first_stands() {
         let rx = park("attn-test-withdraw-1", "pane-w1", Kind::Approval);
         withdraw("attn-test-withdraw-1", "pane-w1").unwrap();
-        assert_eq!(rx.await.unwrap(), Settled { answer: Answer::Cancelled, by_agent: true });
+        assert_eq!(rx.await.unwrap(), Settled { answer: Answer::Cancelled, by_agent: true, handoff: None });
         assert!(withdraw("attn-test-withdraw-1", "pane-w1").is_err(), "single use");
 
         let rx = park("attn-test-withdraw-2", "pane-w2", Kind::Approval);
-        resolve("attn-test-withdraw-2", "pane-w2", Answer::Cancelled).unwrap();
+        resolve("attn-test-withdraw-2", "pane-w2", Answer::Cancelled, None).unwrap();
         assert!(withdraw("attn-test-withdraw-2", "pane-w2").is_err(), "the person got there first");
-        assert_eq!(rx.await.unwrap(), Settled { answer: Answer::Cancelled, by_agent: false });
+        assert_eq!(rx.await.unwrap(), Settled { answer: Answer::Cancelled, by_agent: false, handoff: None });
 
         let rx = park("attn-test-withdraw-3", "pane-w3", Kind::Approval);
         withdraw("attn-test-withdraw-3", "pane-w3").unwrap();
-        assert!(resolve("attn-test-withdraw-3", "pane-w3", Answer::Cancelled).is_err(), "the agent's cancel settled it");
+        assert!(resolve("attn-test-withdraw-3", "pane-w3", Answer::Cancelled, None).is_err(), "the agent's cancel settled it");
         assert_eq!(rx.await.unwrap().by_agent, true);
         assert!(withdraw("attn-test-withdraw-4", "pane-w3").is_err(), "no such request");
         let _rx = park("attn-test-withdraw-5", "pane-w5", Kind::Approval);
         assert!(withdraw("attn-test-withdraw-5", "pane-other").is_err(), "another pane's request");
+    }
+
+    #[tokio::test]
+    async fn a_handoffs_done_carries_how_it_was_given_and_nothing_else_may() {
+        let facts = HandoffFacts { seconds: 4, changed: false };
+        let rx = park("attn-test-handoff-facts", "pane-hf", Kind::Handoff);
+        resolve("attn-test-handoff-facts", "pane-hf", Answer::Yes, Some(facts)).unwrap();
+        assert_eq!(rx.await.unwrap(), Settled { answer: Answer::Yes, by_agent: false, handoff: Some(facts) });
+        pending().lock().unwrap().remove("attn-test-handoff-facts");
+
+        // The same facts on anything but a hand-off's Done are refused, and the request stays open.
+        let _rx = park("attn-test-approval-facts", "pane-hf2", Kind::Approval);
+        assert!(resolve("attn-test-approval-facts", "pane-hf2", Answer::Yes, Some(facts)).is_err(), "an approval carries no handoff facts");
+        resolve("attn-test-approval-facts", "pane-hf2", Answer::Yes, None).unwrap();
+        pending().lock().unwrap().remove("attn-test-approval-facts");
+
+        let _rx = park("attn-test-cancel-facts", "pane-hf3", Kind::Handoff);
+        assert!(resolve("attn-test-cancel-facts", "pane-hf3", Answer::Cancelled, Some(facts)).is_err(), "only a Done carries them");
+        pending().lock().unwrap().remove("attn-test-cancel-facts");
+
+        // A hand-off's Done without facts (an older host) is still a plain Done.
+        let rx = park("attn-test-handoff-plain", "pane-hf4", Kind::Handoff);
+        resolve("attn-test-handoff-plain", "pane-hf4", Answer::Yes, None).unwrap();
+        assert_eq!(rx.await.unwrap(), Settled { answer: Answer::Yes, by_agent: false, handoff: None });
+        pending().lock().unwrap().remove("attn-test-handoff-plain");
     }
 }

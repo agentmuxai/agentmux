@@ -15,7 +15,7 @@
  * the third-party notices instead (licenses/bundled/pdfjs-*.txt).
  */
 
-export type UrlLoaders = Record<string, () => Promise<string>>;
+type UrlLoaders = Record<string, () => Promise<string>>;
 
 // Vite reads glob options only as a literal written in the call.
 const cmaps = import.meta.glob("/node_modules/pdfjs-dist/cmaps/*.bcmap", { query: "?url", import: "default", exhaustive: true }) as UrlLoaders;

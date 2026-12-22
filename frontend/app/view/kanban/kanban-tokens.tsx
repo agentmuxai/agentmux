@@ -16,7 +16,7 @@ import { stageOfSource, type KanbanStage } from "./kanban-stages";
 import type { KanbanCardFields, KanbanCardTokens, KanbanTokenPart, KanbanTokensDetail } from "./kanban-types";
 import "./kanban-tokens.scss";
 
-export interface TokenLineView {
+interface TokenLineView {
     /** "No tokens counted yet" when srv counts for the task and has seen nothing; else the total in words. */
     total: string;
     /** The kinds, largest meaning first, only those with a count: "fresh input 80k". */
@@ -69,7 +69,7 @@ export function tokenLine(card: KanbanCardFields): TokenLineView | null {
 }
 
 /** A row of a breakdown: a name in words, its count and its share of the list. */
-export interface TokenRow {
+interface TokenRow {
     key: string;
     label: string;
     total: number;
@@ -79,7 +79,7 @@ export interface TokenRow {
 const percentOf = (n: number, whole: number): number => (whole > 0 ? Math.round((n / whole) * 100) : 0);
 
 /** The rows of `parts`, each with its share of the list's own sum (so the shares add up); the nameless ones are dropped. */
-export function rowsOf(parts: readonly KanbanTokenPart[], label: (name: string) => string): TokenRow[] {
+function rowsOf(parts: readonly KanbanTokenPart[], label: (name: string) => string): TokenRow[] {
     const live = parts.filter((p) => p.total > 0);
     const whole = live.reduce((sum, p) => sum + p.total, 0);
     return live.map((p) => ({ key: p.name, label: label(p.name), total: p.total, pct: percentOf(p.total, whole) }));
@@ -156,7 +156,7 @@ export function worthALook(detail: KanbanTokensDetail): string[] {
     return out;
 }
 
-export type TokenTab = "agents" | "kinds" | "causes";
+type TokenTab = "agents" | "kinds" | "causes";
 const TAB_IDS: TokenTab[] = ["agents", "kinds", "causes"];
 
 /** The drawer's Tokens section: the total, the kinds and the named notes; with the task's detail, the stage bar, the

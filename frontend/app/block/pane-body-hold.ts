@@ -26,7 +26,7 @@ import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "s
 import { MIN_MOVES, PERF_LOG_PREFIX, summarizeLags } from "@/app/element/ui/drag-lag";
 
 /** The size, in CSS px, of the box a pane's view is laid out in: its content box. */
-export interface BodyHold {
+interface BodyHold {
     width: number;
     height: number;
 }
@@ -80,7 +80,7 @@ export const STARVED_ROUNDS = 3;
  * resize lays it out. It sits under BEHIND_FRAME_MS so that the margin between "cheap" and "made the page late" is a
  * frame's jitter.
  */
-export const CHEAP_FRAME_MS = 24;
+const CHEAP_FRAME_MS = 24;
 /**
  * A body whose catch-up cost the next frame more than CHEAP_FRAME_MS but no more than this, in ms, is medium (a code
  * editor relaying out, about 32 ms): it makes one late frame, not a stall. Over this it is heavy. The bounds are a frame

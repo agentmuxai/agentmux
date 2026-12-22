@@ -24,6 +24,10 @@ describe("members", () => {
     it("adds what started after the launch and runs from the install folder", () => {
         expect(members(snapshot, { roots: [100], installPath: "C:\\Apps\\Demo" }, 1000).map((p) => p.pid)).toEqual([100, 101, 102, 301]);
     });
+    it("takes several install folders: a packaged app and the runtime it unpacks elsewhere", () => {
+        const s = [...snapshot, proc(500, 1, "gateway.exe", 1800, "D:/Data/Runtime/gateway.exe")];
+        expect(members(s, { roots: [100], installPath: ["C:\\Apps\\Demo", "D:\\Data\\Runtime"] }, 1000).map((p) => p.pid)).toEqual([100, 101, 102, 301, 500]);
+    });
     it("does not count a look-alike folder or a process that started before the launch", () => {
         const s = [...snapshot, proc(400, 1, "x.exe", 1700, "C:/Apps/DemoOther/x.exe"), proc(401, 1, "old.exe", 10, "C:/Apps/Demo/old.exe")];
         expect(members(s, { roots: [100], installPath: "C:/Apps/Demo" }, 1000).map((p) => p.pid)).not.toContain(400);

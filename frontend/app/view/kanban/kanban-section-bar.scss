@@ -19,6 +19,11 @@
     flex-direction: column;
     gap: var(--space-1);
     min-width: 0;
+    // Never wider than its grid area, for the same reason as the stage strip beside it: a flex
+    // column's max-content must not push the board past the pane at 200% zoom in a narrow pane.
+    // (No overflow clipping here: the bar's own links box already wraps and scrolls vertically
+    // inside its 6rem cap — kanban-section-bar.layout.test.ts measures that wrapping by height.)
+    max-width: 100%;
     padding: var(--space-1) 0;
     background: var(--main-bg-color);
     border-bottom: 1px solid var(--border-color);
@@ -44,8 +49,13 @@
 .kanban-section-bar__link {
     display: inline-flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: var(--space-1);
+    // A chip never wider than the bar, and never clipped: a long name wraps inside it.
     max-width: 100%;
+    min-width: 0;
+    height: auto;
+    white-space: normal;
     padding: 0 var(--space-2);
     border: 1px solid transparent;
     border-radius: var(--radius-full);
@@ -80,10 +90,19 @@
 }
 
 .kanban-section-bar__name {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    // A short name breaks only between words and keeps its own width. Breaking every name at
+    // 168 px / 200% turned "Backlog" into "Backl/og". A word longer than a normal stage word
+    // carries `--break` and may split inside the chip. `anywhere` is not used.
+    max-width: 100%;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: normal;
+    word-break: normal;
+
+    &--break {
+        min-width: 0;
+        overflow-wrap: break-word;
+    }
 }
 
 .kanban-section-bar__count {
@@ -91,7 +110,18 @@
     font-variant-numeric: tabular-nums;
 }
 
-.kanban-section-bar__all {
-    flex: none;
+// The shared button is nowrap, which kept "Collapse all" past a 168px pane at 200% zoom, and a
+// shrinkable height let the wrapped letters sit on the section under the bar. A short label breaks
+// only between words and keeps the height of those lines. It is never squeezed to one letter.
+.ui-button.kanban-section-bar__all {
+    display: inline-block;
+    flex: 0 0 auto;
     align-self: flex-start;
+    box-sizing: border-box;
+    width: fit-content;
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+    overflow-wrap: normal;
+    word-break: normal;
 }

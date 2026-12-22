@@ -4,6 +4,7 @@
 //
 // Global app state — migrated from Jotai atoms to SolidJS signals.
 
+import { t } from "@/app/i18n/i18n";
 import { placeMessage } from "@/app/deeplinks/place-markup";
 import { hostHas } from "@/util/host-caps";
 import { loadWindowSystem } from "@/app/host/window-system";
@@ -24,9 +25,9 @@ import { applyFullConfig, fullConfigAtom, hasCustomAIPresetsAtom, setFullConfigA
 import { allConnStatus } from "./conn-status";
 import { flashErrors, notificationPopoverMode, notifications, pushNotification } from "./flash-notifications";
 import * as MOS from "./mos";
-import { getFileSubject, onMuxEvent } from "./mps";
+import { onMuxEvent } from "./mps";
 import { enqueueMuxUpdate } from "./mos-update-queue";
-import { acceptMuxbusDelivery, MUXBUS_STATUS_EVENT } from "./muxbus-delivery";
+import { acceptMuxbusEvent, MUXBUS_STATUS_EVENT } from "./muxbus-delivery";
 import {
     activeTabId,
     client,
@@ -102,12 +103,12 @@ export const [lanDiscoverabilityAtom, setLanDiscoverabilityAtom] = createSignal<
 // (Windows only for now; elsewhere srv sends nothing and this stays `null`).
 // Set by `laninstances:firewall`. See SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.3.
 export type { LanFirewall };
-export type LanFirewallStatus = LanFirewall["status"];
+type LanFirewallStatus = LanFirewall["status"];
 export const [lanFirewallAtom, setLanFirewallAtom] = createSignal<LanFirewall | null>(null);
 // The device that paired most recently while this window was open, from srv's
 // `viewer:paired` (crates/srv/src/server/http_viewer.rs). The host popover's
 // pairing QR closes when it changes.
-export interface ViewerPaired {
+interface ViewerPaired {
     deviceId: string;
     deviceName: string;
 }
@@ -240,10 +241,7 @@ function initGlobalSignals(initOpts: GlobalInitOptions) {
 export function initGlobalEventSubs(initOpts: AgentMuxInitOpts) {
     // Applied at the next frame with the other updates pending then (mos-update-queue.ts), not one by one in this task.
     onMuxEvent(WpsEvent.MuxObjUpdate, (update) => enqueueMuxUpdate(update));
-    onMuxEvent(WpsEvent.BlockFile, (fileData) => {
-        const fileSubject = getFileSubject(fileData.zoneid, fileData.filename);
-        if (fileSubject != null) fileSubject.next(fileData);
-    });
+    // A block's output (`blockfile`) is followed per block by the panes that read it (getFileSubject in mps.ts).
     // The whole config arrives each time; only the parts that differ are published (config-signals.ts).
     onMuxEvent(WpsEvent.Config, (update) => applyFullConfig(update.fullconfig));
     // Server-initiated floating pane (e.g. OpenEditor(floating:true)).
@@ -303,13 +301,13 @@ export function initGlobalEventSubs(initOpts: AgentMuxInitOpts) {
         MOS.updateMuxObjects(updates);
     });
     // Cloud delivery's state changed (srv `muxbus::delivery_status`).
-    onMuxEvent(MUXBUS_STATUS_EVENT, (status) => acceptMuxbusDelivery(status));
+    onMuxEvent(MUXBUS_STATUS_EVENT, (status) => acceptMuxbusEvent(status));
     onMuxEvent(WpsEvent.ViewerPaired, (d) => {
-        const deviceName = String(d.device_name || "A device");
+        const deviceName = String(d.device_name || t("devices.paired.unnamed"));
         setViewerPairedAtom({ deviceId: d.device_id, deviceName });
         pushNotification({
             icon: "fa-mobile-screen",
-            title: "Device paired",
+            title: t("devices.paired.title"),
             ...placeMessage("devices.paired.toast", { device: deviceName }),
             timestamp: new Date().toISOString(),
             type: "info",

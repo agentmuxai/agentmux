@@ -16,6 +16,10 @@ impl Migration for M0011SharedStoreBackfill {
     fn scope(&self) -> MigrationScope { MigrationScope::Global }
     fn description(&self) -> &'static str { "Seed shared store from per-channel objects.db files" }
 
+    fn reads_other_channels(&self) -> bool {
+        true
+    }
+
     fn up(&self, ctx: &MigrationContext) -> Result<(), MigrationError> {
         let shared = Store::open_shared(&ctx.shared_store_path)
             .map_err(|e| MigrationError(format!("shared_store_backfill: open shared: {}", e)))?;
@@ -24,7 +28,7 @@ impl Migration for M0011SharedStoreBackfill {
         let skip_mem_bundles = !shared.bundle_list().map_err(|e| e.to_string()).map_err(MigrationError)?.iter().all(|b| b.id == "blank");
         let skip_drones      = !shared.drone_list().map_err(|e| e.to_string()).map_err(MigrationError)?.is_empty();
         let skip_links       = !shared.agent_identity_list_all().map_err(|e| e.to_string()).map_err(MigrationError)?.is_empty();
-        let skip_muxbus      = shared.muxbus_load().ok().flatten().is_some();
+        let skip_muxbus      = shared.muxbus_load_waiting(std::time::Duration::from_secs(5)).map(|v| v.is_some()).unwrap_or(true);
 
         // Always include the current channel's objects.db first.
         // enumerate_objects_dbs scans home/channels/<ch>/… and misses paths
@@ -37,20 +41,13 @@ impl Migration for M0011SharedStoreBackfill {
                 Err(e) => tracing::debug!(path = %ctx.channel_store_path.display(), error = %e, "shared_store_backfill: skip current channel store"),
             }
         }
-        // Isolation boundary, not a bug: an isolated shared store (see
-        // agentmux_common::isolated_auth_enabled) must start genuinely
-        // empty of every OTHER channel's real identity accounts/links —
-        // scanning every sibling objects.db on the machine (ctx.home is
-        // always the true global root, per resolve_home's doc comment)
-        // would defeat the entire point of a disposable test store. This
-        // channel's own local data (added above) is fine to carry in.
-        if !agentmux_common::isolated_auth_enabled() {
-            for path in registry::enumerate_objects_dbs(&ctx.home) {
-                if path == ctx.channel_store_path { continue; } // already added above
-                match Store::open_source_readonly(&path) {
-                    Ok(s) => sibling_stores.push(s),
-                    Err(e) => tracing::debug!(path = %path.display(), error = %e, "shared_store_backfill: skip sibling"),
-                }
+        // A channel with state of its own never runs this migration (it is recorded as applied without running), so a
+        // scan of every sibling objects.db on the machine only happens for the channels that keep the shared folder.
+        for path in registry::enumerate_objects_dbs(&ctx.home) {
+            if path == ctx.channel_store_path { continue; } // already added above
+            match Store::open_source_readonly(&path) {
+                Ok(s) => sibling_stores.push(s),
+                Err(e) => tracing::debug!(path = %path.display(), error = %e, "shared_store_backfill: skip sibling"),
             }
         }
 
@@ -90,7 +87,7 @@ impl Migration for M0011SharedStoreBackfill {
         }
         if !skip_muxbus {
             let best: Option<MuxBusCredentials> = sibling_stores.iter()
-                .filter_map(|src| src.muxbus_load().ok().flatten())
+                .filter_map(|src| src.muxbus_load_waiting(std::time::Duration::from_secs(5)).ok().flatten())
                 .max_by_key(|c| c.expires_at);
             if let Some(creds) = best {
                 let _ = shared.muxbus_save(&creds);
@@ -108,14 +105,13 @@ mod tests {
 
     // Process-global env access — shared with registry::paths and
     // migrations::runner's tests, which mutate the SAME
-    // AGENTMUX_ISOLATED_AUTH/AGENTMUX_INSTANCE_DIR vars. A module-local lock
+    // AGENTMUX_INSTANCE_DIR vars. A module-local lock
     // only serializes tests within this file; Cargo runs a crate's tests in
     // one multi-threaded process, so a local-only lock still let this
     // module's tests race against those two (reagent/codex on PR #2318).
     use crate::test_support::ISOLATED_AUTH_ENV_LOCK as ENV_LOCK;
 
     fn clear() {
-        std::env::remove_var("AGENTMUX_ISOLATED_AUTH");
         // Auth is shared on every channel by default, so a leaked channel no
         // longer changes isolation; cleared anyway so each test starts from a
         // known env.
@@ -168,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn backfills_sibling_accounts_when_not_isolated() {
+    fn backfills_sibling_accounts_for_a_channel_on_the_shared_folder() {
         let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         clear();
         let (_tmp, ctx) = setup();
@@ -181,23 +177,5 @@ mod tests {
             ids.contains(&"sibling-acct".to_string()),
             "default (non-isolated) backfill must pick up the sibling branch's real account, got: {ids:?}"
         );
-    }
-
-    #[test]
-    fn skips_sibling_accounts_when_isolated() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        clear();
-        std::env::set_var("AGENTMUX_ISOLATED_AUTH", "1");
-        let (_tmp, ctx) = setup();
-
-        M0011SharedStoreBackfill.up(&ctx).unwrap();
-
-        let shared = Store::open_shared(&ctx.shared_store_path).unwrap();
-        let ids: Vec<String> = shared.identity_list(None).unwrap().into_iter().map(|a| a.id).collect();
-        assert!(
-            ids.is_empty(),
-            "isolated backfill must NOT pick up any other channel's real account, got: {ids:?}"
-        );
-        clear();
     }
 }

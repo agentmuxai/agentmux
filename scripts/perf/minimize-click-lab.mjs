@@ -6,7 +6,8 @@
 // the result, in a window of many agent panes, with and without agents streaming, before and after a change.
 //
 //   node scripts/perf/minimize-click-lab.mjs --home .dev-home/5302 [--patch <change.patch>] [--agents 12]
-//        [--repeat 4] [--merge-repeat 2] [--max-repeat 4] [--close-repeat 2] [--streaming 4] [--lines 1500] [--out DIR]
+//        [--repeat 4] [--merge-repeat 2] [--max-repeat 4] [--restore-repeat 4] [--close-repeat 2] [--streaming 4]
+//        [--lines 1500] [--out DIR]
 //
 // Drives a `task dev` build on its own isolated home over CDP (never the machine's own instance), as tab-switch-lab.mjs
 // does: one window tab of --agents scripted agents, each given a transcript of --lines lines. A measurement is one real
@@ -22,7 +23,9 @@
 //   - a CPU profile of the same 3 s, reduced to the functions with the most self time.
 // Cases: `chip` (Shift + click: the pane becomes a header chip, restored by the next click) and `merge` (a plain click:
 // the pane's tabs move into a neighbour, which cannot be restored, so each merge uses a pane of its own), each idle and
-// `busy` (--streaming agents are given a turn just before the click, so their panes are mid-stream).
+// `busy` (--streaming agents are given a turn just before the click, so their panes are mid-stream). `maximize` clicks the
+// pane's Magnify button and `restore` clicks it again from the maximized state (each maximized first, not counted): the
+// restore is where a tab's other panes come back, so its number is the one to read for a pane that was maximized.
 // With --patch (a patch of the frontend that Vite serves from the clone) the lab applies it and takes it off between
 // measurements, as tab-switch-lab.mjs does, so before and after are measured in one session on the same transcripts; the
 // tree must start with the patch NOT applied and ends as it started.
@@ -31,6 +34,12 @@
 // and one neighbour for a merge to move its tabs into: --agents is raised when the repeats ask for more panes than it
 // allows (a --patch comparison with the default repeats needs 18, more than the default 12), so the command above runs as
 // documented. `--rounds` multiplies that, as it alternates before and after.
+//
+// A click is measured only when it lands on the control: just before the press (and again after the pointer's rest) the lab asks
+// the page what is at the click point (`document.elementFromPoint`), and when it is not the button or inside it (a notice
+// such as "restarted its window" covering the pane) the case reports `skipped: "another element covers the control: ..."`
+// instead of a measurement taken from the covering element's click. A cover that appears between that look and the press is
+// not seen (after the press the button may legitimately be gone).
 //
 // A lab: it takes the screen of the machine it runs on. The window it drives must be visible (a hidden page paints no
 // frames). Not for narko without the operator's yes.
@@ -136,6 +145,15 @@ export const PROBE = `(() => {
   return true;
 })()`;
 
+/** The first frame after the last slow frame (a gap over 32 ms) that began at or after the press, in ms from the press. */
+function settledFrame(frames, t0) {
+  if (t0 == null) return null;
+  const after = (frames ?? []).filter((f) => f >= t0);
+  let settled = null;
+  for (let i = 1; i < after.length; i++) if (after[i] - after[i - 1] > 32) settled = after[i];
+  return settled == null ? null : Math.round(settled - t0);
+}
+
 /** The first frame that starts after the motion's event, in ms from the press; null when no motion was seen or no frame followed. */
 function movedFrame(raw, t0) {
   if (raw.moveAt == null || t0 == null) return null;
@@ -157,6 +175,9 @@ export function summarizeClick(raw) {
     presentation: click ? Math.round(click.start + click.dur - click.procEnd) : null,
     clickMs: click ? Math.round(click.dur) : null,
     changedAfter: raw.changedAt != null && t0 != null ? Math.round(raw.changedAt - t0) : null,
+    // From the press to the first frame after the last slow frame (a gap over 32 ms) that began after the press: when the
+    // page has stopped paying for the click and is drawing again. Null when no frame after the press was slow.
+    settledAfter: settledFrame(raw.frames, t0),
     // From the press to the first frame in which the pane is visibly leaving (a close's fade, or its ghost).
     animAfter: raw.animAt != null && t0 != null ? Math.round(raw.animAt - t0) : null,
     // From the press to the first transition or animation the page starts on a tile or a ghost (any control), and to the
@@ -312,9 +333,11 @@ function parseArgs(argv) {
     rounds: Number(get("--rounds", 1)),
     // Maximize (the pane's Magnify button; restored by a second click, which is not counted) and Close (a pane of its own
     // each, as for a merge). 0 leaves them out; by default all four controls are measured (a run with the defaults once
-    // left Maximize and Close out and answered nothing about them).
+    // left Maximize and Close out and answered nothing about them). Restore clicks the Magnify button again from the
+    // maximized state, which is the click that brings the tab's other panes back.
     maxRepeat: Number(get("--max-repeat", 4)),
     closeRepeat: Number(get("--close-repeat", 2)),
+    restoreRepeat: Number(get("--restore-repeat", 4)),
   };
 }
 
@@ -353,6 +376,21 @@ export async function fillTranscripts(d, lines) {
   throw new Error("the transcripts did not reach the size asked for in 40 rounds");
 }
 
+/** The page-side look at what is at (`x`, `y`): whether that is the control `button` or inside it, and what else if not. */
+export function hitScript(button, x, y) {
+  return `(() => { const el = document.querySelector(${JSON.stringify(button)}); const hit = document.elementFromPoint(${x}, ${y}); return { onButton: !!el && !!hit && (hit === el || el.contains(hit)), tag: hit ? hit.tagName : null, cls: hit ? hit.getAttribute("class") : null }; })()`;
+}
+
+/** What covers the control, as text, or null when the click point is on the control. `hit` is what [hitScript] returned. */
+export function coveredBy(hit) {
+  if (!hit || hit.onButton) return null;
+  if (!hit.tag) return "nothing is there";
+  const cls = (hit.cls ?? "").trim().split(/\s+/).filter(Boolean).slice(0, 3).join(".");
+  return `${hit.tag.toLowerCase()}${cls ? `.${cls}` : ""}`;
+}
+
+const coverSkip = (hit) => ({ skipped: `another element covers the control: ${coveredBy(hit)}` });
+
 /** One measurement: a click on the Minimize (or Restore) button of the pane `blockId`. */
 async function clickOnce(d, blockId, chip, restMs = 0, control = ".block-frame-minimize") {
   if ((await d.eval("document.visibilityState")) !== "visible") throw new Error("the lab window is hidden (minimized or covered): it paints no frames, so nothing can be measured");
@@ -360,6 +398,8 @@ async function clickOnce(d, blockId, chip, restMs = 0, control = ".block-frame-m
   const button = `[data-role="pane"][data-blockid="${blockId}"] ${control}`;
   const where = await d.eval(`(() => { const el = document.querySelector(${JSON.stringify(button)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
   if (!where) return { skipped: `the pane has no ${control} button` };
+  const firstLook = await d.eval(hitScript(button, where.x, where.y));
+  if (coveredBy(firstLook)) return coverSkip(firstLook);
   if (!(await d.eval(`window.__minLab.arm(${JSON.stringify(blockId)}, ${control.includes("close")})`))) return { skipped: "the pane is not on screen" };
   await d.session.send("Profiler.enable");
   await d.session.send("Profiler.setSamplingInterval", { interval: 250 });
@@ -368,12 +408,22 @@ async function clickOnce(d, blockId, chip, restMs = 0, control = ".block-frame-m
   await d.session.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: where.x, y: where.y });
   // A person rests the pointer on the button before the click; a pane's drag picture starts after 250 ms of rest.
   if (restMs > 0) await sleep(restMs);
+  // A notice can appear while the pointer rests: look again at the click point before the press.
+  const lastLook = await d.eval(hitScript(button, where.x, where.y));
+  if (coveredBy(lastLook)) {
+    await d.session.send("Profiler.stop").catch(() => {});
+    await d.eval(`window.__minLab && window.__minLab.stop()`).catch(() => {}); // the armed probe would run through every later measurement
+    return coverSkip(lastLook);
+  }
   await d.session.send("Input.dispatchMouseEvent", { type: "mousePressed", x: where.x, y: where.y, button: "left", clickCount: 1, modifiers });
   await d.session.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: where.x, y: where.y, button: "left", clickCount: 1, modifiers });
   await sleep(WATCH_MS);
   const { profile } = await d.session.send("Profiler.stop");
   const raw = await d.eval(`window.__minLab.read()`);
-  return { click: summarizeClick(raw), top: topSelf(profile), callers: callersOf(profile, { n: 15 }), callers1s: callersOf(profile, { n: 15, windowMs: 1000 }) };
+  // What the app says about this same click, when the build carries the control timing line (controlTiming.ts): its `ms`
+  // is the click to the frame after the one that shows the result, which the page's own Event Timing cannot see.
+  const controlLine = await d.eval(`typeof __controlTrace === "function" ? (__controlTrace().slice(-1)[0] ?? null) : null`).catch(() => null);
+  return { click: summarizeClick(raw), controlLine, top: topSelf(profile), callers: callersOf(profile, { n: 15 }), callers1s: callersOf(profile, { n: 15, windowMs: 1000 }) };
 }
 
 /** Gives `n` agents a turn and lets their panes start streaming. */
@@ -445,6 +495,8 @@ async function main() {
           if (!down.skipped) (results[key][`chip-${label}`] ??= []).push(down);
           else console.log(`  chip-${label}: ${down.skipped}`);
           await sleep(1500);
+          // A skipped minimize left the pane as it was: a plain "restore" click on it would merge it into a neighbour.
+          if (down.skipped) continue;
           await clickOnce(d, chipPane.blockId, false); // restore, not counted
           await sleep(1500);
         }
@@ -463,7 +515,24 @@ async function main() {
           if (!up.skipped) (results[key][`maximize-${label}`] ??= []).push(up);
           else console.log(`  maximize-${label}: ${up.skipped}`);
           await sleep(1500);
+          // A skipped maximize left the pane as it was: the second toggle would maximize it, not restore it.
+          if (up.skipped) continue;
           await clickOnce(d, chipPane.blockId, false, 0, ".block-frame-magnify");
+          await sleep(1500);
+        }
+        // restore: maximize first (not counted), then click the same button from the maximized state and measure that
+        // click, which is the one that brings the tab's other panes back.
+        for (let i = 0; i < args.restoreRepeat; i++) {
+          if (busy) await startStreaming(d, panes, args.streaming);
+          const up = await clickOnce(d, chipPane.blockId, false, 0, ".block-frame-magnify");
+          if (up.skipped) {
+            console.log(`  restore-${label}: ${up.skipped}`);
+            break;
+          }
+          await sleep(1500);
+          const r = await clickOnce(d, chipPane.blockId, false, args.restMs, ".block-frame-magnify");
+          if (!r.skipped) (results[key][`restore-${label}`] ??= []).push(r);
+          else console.log(`  restore-${label}: ${r.skipped}`);
           await sleep(1500);
         }
         // close: a pane of its own each time, which cannot be brought back

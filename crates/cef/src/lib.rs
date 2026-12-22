@@ -12,6 +12,7 @@
 // this file must still compile on those platforms.
 
 mod app;
+mod console_ctrl;
 mod dev_home_check;
 #[cfg(test)]
 mod tls_test_init;
@@ -36,7 +37,6 @@ mod launcher_ipc;
 // below — this module deliberately mixes OS-agnostic pure logic (unit tested on
 // any host) with target_os = "linux"-gated OS interaction (gated within the file). See its own doc comment.
 mod linux_sandbox;
-#[cfg(target_os = "linux")]
 mod startup_error;
 mod logging;
 mod parent_process;
@@ -639,7 +639,8 @@ pub fn run(windows_sandbox_info: *mut std::ffi::c_void) -> i32 {
         log_dir = %log_dir.display(),
         "Initializing CEF browser process"
     );
-
+    console_ctrl::ignore_ctrl_c_when_launched();
+    startup_error::install_frontend_gate(is_dev, &log_dir);
     // macOS 26 Tahoe compat: CEF 146 calls private NSApplication selectors
     // (e.g. `isHandlingSendEvent`, `isSendingEvent`) during NSDraggingSession
     // setup. Apple removed them in macOS 26, so the calls go through
@@ -1218,7 +1219,7 @@ pub fn run(windows_sandbox_info: *mut std::ffi::c_void) -> i32 {
         "ok",
         None,
     );
-    let denied = agentmux_common::process_hardening::deny_memory_access(false);
+    let denied = agentmux_common::process_hardening::deny_memory_access();
     tracing::info!("CEF initialized, entering message loop; memory access denied to other processes: {denied}");
     // Claim a Dock tile, THEN paint the icon onto it. A bare Mach-O launched
     // outside an `.app` bundle (both `task dev` direct-invoke and the launcher

@@ -291,10 +291,29 @@ and recovery page as a crash, with the reason "renderer stopped responding".
 and unregistered browsers (DevTools) keep CEF's default, which under Alloy is
 to wait.
 
-**Remaining gap:** Chromium only measures while input is pending, so a hang
-nobody interacts with is never reported. That needs an srv-side
-stalled-frontend signal: N consecutive seconds of `ws egress lane full` on a
-connection → event to the host → the same terminate. Not built yet.
+**srv-side half, implemented** in `server/websocket.rs`: every write to a window's socket is
+bounded (60 s). A connection whose write the client has not accepted in that time is ended, so its
+egress lanes stop queueing behind a client that stopped reading, and a window whose renderer is
+still running reconnects and re-syncs.
+
+**Stalled-frontend signal, implemented** in `crates/srv/src/server/ws_stall.rs` and
+`crates/cef/src/client/frontend_stalled.rs`. Chromium only measures while input is pending, so a
+hang nobody interacts with was never reported. An app window now sends its CEF browser label with
+its WebSocket connect; srv watches that connection for client pings (the frontend sends one every
+5 s from the renderer's main thread) and unfinished writes. A window connection silent for 90 s
+(or with a write unfinished for 30 s) is reported, repeating every 10 s, as a typed
+`frontend_stalled` POST to the paired host's localhost IPC server
+(`/agentmux/browser/frontend_stalled`), authenticated with the host's registered IPC token — a
+channel that exists on Windows, Linux and macOS, without widening the Windows-only srv pipe. The
+host keeps the app-UI filter (TopLevel/Floater only; never panes, popups or DevTools) and sends a
+liveness probe process message to that renderer's main thread. A healthy renderer acknowledges it
+(even when its JS timers are throttled, and it does not need a DevTools client attached); two
+signals — the srv report and an unanswered host probe plus a second still-silent report — terminate
+only that renderer process, so the termination lands in `on_render_process_terminated`, the crash
+budget and the recovery page with the reason "renderer stopped responding". A dev-only host
+command `debug_freeze_renderer` (enabled by `AGENTMUX_DEBUG_FREEZE_RENDERER=1`) freezes an app-UI
+renderer's main thread through `frame.execute_java_script` (no DevTools attachment, which would
+make Chromium ignore unresponsive renderers) to exercise recovery with no input.
 
 ---
 

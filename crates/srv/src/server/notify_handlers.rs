@@ -154,9 +154,9 @@ pub struct NotifyOk {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct BlockRevealParams {
     pub block_id: String,
-    /// Wait for the window to say whether it showed the block (`block.revealed`), up to
-    /// `REVEAL_ACK_WAIT`; the answer is in `revealed`. Without it the call returns once the
-    /// window has been told.
+    /// Wait for the window to say whether it showed the block (`block.revealed`), for as long
+    /// as that window stays open; the answer is in `revealed`. Without it the call returns once
+    /// the window has been told.
     #[serde(default)]
     #[ts(optional)]
     pub await_ack: Option<bool>,
@@ -188,9 +188,12 @@ pub struct BlockRevealedResult {
     pub delivered: bool,
 }
 
-/// How long `block.reveal` with `await_ack` waits for the window. Less than the renderer's own
-/// deadline for a hand-over, so the caller hears a named failure rather than its own timeout.
-const REVEAL_ACK_WAIT: std::time::Duration = std::time::Duration::from_millis(2000);
+/// How often `block.reveal` with `await_ack` looks again at whether the window it waits on is still open.
+/// It is not a limit on the wait: a window that is slow to show the pane is waited for.
+const REVEAL_ACK_SLICE: std::time::Duration = std::time::Duration::from_millis(2000);
+
+/// The `reason` of a `revealed: false` answer when the window being waited on closed before it answered.
+pub(crate) const WINDOW_CLOSED: &str = "window-closed";
 
 #[derive(serde::Serialize, serde::Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -202,8 +205,8 @@ pub struct BlockRevealResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub window_id: Option<String>,
-    /// With `await_ack`: whether that window showed the block. Absent when it did not answer
-    /// in time, or the caller did not wait.
+    /// With `await_ack`: whether that window showed the block. Absent when the caller did not
+    /// wait, or the answer was lost.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub revealed: Option<bool>,
@@ -255,12 +258,41 @@ pub(crate) async fn reveal_block(
     r.publish_block_reveal(&target);
     let (mut revealed, mut reason) = (None, None);
     if let Some((id, rx)) = waiting {
-        match tokio::time::timeout(REVEAL_ACK_WAIT, rx).await {
-            Ok(Ok(ack)) => (revealed, reason) = (Some(ack.ok), ack.reason),
-            _ => r.forget_reveal_ack(&id),
-        }
+        (revealed, reason) = await_reveal_ack(r, &id, &target.window_id, rx, REVEAL_ACK_SLICE).await;
     }
     Ok(BlockRevealResult { found: true, window_id: Some(target.window_id), revealed, reason, workspace_id: None })
+}
+
+/// Drops the waiter for a reveal request however the wait ends, including the call itself being dropped.
+struct ForgetAckOnDrop<'a> {
+    router: &'a Arc<router::Router>,
+    request_id: &'a str,
+}
+
+impl Drop for ForgetAckOnDrop<'_> {
+    fn drop(&mut self) {
+        self.router.forget_reveal_ack(self.request_id);
+    }
+}
+
+/// The window's answer to `block:reveal`, waited for as long as the window is open: a slow window is not a
+/// failure, and a window that closed is, with its own named cause. Looks at the window every `slice`.
+async fn await_reveal_ack(
+    r: &Arc<router::Router>,
+    request_id: &str,
+    window_id: &str,
+    mut rx: tokio::sync::oneshot::Receiver<router::RevealAck>,
+    slice: std::time::Duration,
+) -> (Option<bool>, Option<String>) {
+    let _forget = ForgetAckOnDrop { router: r, request_id };
+    loop {
+        match tokio::time::timeout(slice, &mut rx).await {
+            Ok(Ok(ack)) => return (Some(ack.ok), ack.reason),
+            Ok(Err(_)) => return (None, None),
+            Err(_) if r.window_open(window_id) => {}
+            Err(_) => return (Some(false), Some(WINDOW_CLOSED.to_string())),
+        }
+    }
 }
 
 /// `block.reveal` as called: `reveal_block`, and for a block whose workspace is open in no window,
@@ -521,14 +553,14 @@ pub(crate) fn block_revealed(r: &Arc<router::Router>, p: BlockRevealedParams) ->
 mod block_reveal_tests {
     use std::sync::{Arc, Mutex};
 
-    use agentmux_common::ipc::{Command, Event};
+    use agentmux_common::ipc::Command;
 
     use crate::backend::mps::MuxEvent;
     use crate::backend::notify::policy::FocusReport;
     use crate::backend::notify::router::{self, BlockRevealEvent, EVENT_BLOCK_REVEAL};
     use crate::backend::obj::Window;
     use crate::server::AppState;
-    use crate::server::tests::dispatch_apply;
+    use crate::server::tests::{dispatch_apply, seed_block, seed_tab, seed_workspace};
 
     struct Fixture {
         state: AppState,
@@ -547,35 +579,10 @@ mod block_reveal_tests {
     /// `open`: a connected frontend reports being that window.
     async fn fixture(open: bool) -> Fixture {
         let state = crate::server::tests::test_state();
-        let ws_id = dispatch_apply(&state, Command::CreateWorkspace { name: "w".into() })
-            .await
-            .iter()
-            .find_map(|e| match e {
-                Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
-                _ => None,
-            })
-            .unwrap();
-        let tab_id = dispatch_apply(&state, Command::CreateTab { workspace_id: ws_id.clone(), name: "t".into() })
-            .await
-            .iter()
-            .find_map(|e| match e {
-                Event::TabCreated { tab_id, .. } => Some(tab_id.clone()),
-                _ => None,
-            })
-            .unwrap();
-        let mut ids = Vec::new();
-        for _ in 0..2 {
-            let id = dispatch_apply(&state, Command::CreateBlock { tab_id: tab_id.clone(), meta: serde_json::Value::Null })
-                .await
-                .iter()
-                .find_map(|e| match e {
-                    Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
-                    _ => None,
-                })
-                .unwrap();
-            ids.push(id);
-        }
-        let (a, b) = (ids[0].clone(), ids[1].clone());
+        let ws_id = seed_workspace(&state, "w").await;
+        let tab_id = seed_tab(&state, &ws_id, "t").await;
+        let a = seed_block(&state, &tab_id, serde_json::Value::Null).await;
+        let b = seed_block(&state, &tab_id, serde_json::Value::Null).await;
         dispatch_apply(
             &state,
             Command::LayoutSetTree {
@@ -676,6 +683,46 @@ mod block_reveal_tests {
         );
         let res = res.unwrap();
         assert_eq!((res.revealed, res.reason.as_deref()), (Some(false), Some("layout-timeout")));
+    }
+
+    #[tokio::test]
+    async fn a_window_that_is_slow_to_answer_is_waited_for() {
+        let f = fixture(true).await;
+        let slice = std::time::Duration::from_millis(20);
+        let rx = f.router.expect_reveal_ack("req-slow");
+        let (got, _) = tokio::join!(
+            super::await_reveal_ack(&f.router, "req-slow", &f.window_id, rx, slice),
+            async {
+                tokio::time::sleep(slice * 6).await;
+                f.router.reveal_acked("req-slow", router::RevealAck { ok: true, reason: None })
+            }
+        );
+        assert_eq!(got, (Some(true), None));
+    }
+
+    #[tokio::test]
+    async fn a_window_that_closes_before_it_answers_is_named() {
+        let f = fixture(true).await;
+        let slice = std::time::Duration::from_millis(20);
+        let rx = f.router.expect_reveal_ack("req-closed");
+        let (got, _) = tokio::join!(
+            super::await_reveal_ack(&f.router, "req-closed", &f.window_id, rx, slice),
+            async {
+                tokio::time::sleep(slice * 6).await;
+                f.router.disconnect("conn-1");
+            }
+        );
+        assert_eq!(got, (Some(false), Some(super::WINDOW_CLOSED.to_string())));
+        assert!(!f.router.reveal_acked("req-closed", router::RevealAck { ok: true, reason: None }), "nobody waits for it any more");
+    }
+
+    #[tokio::test]
+    async fn a_wait_that_is_dropped_leaves_no_waiter_behind() {
+        let f = fixture(true).await;
+        let rx = f.router.expect_reveal_ack("req-dropped");
+        let wait = super::await_reveal_ack(&f.router, "req-dropped", &f.window_id, rx, std::time::Duration::from_millis(20));
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(100), wait).await.is_err(), "the window is open, so the wait goes on");
+        assert!(!f.router.reveal_acked("req-dropped", router::RevealAck { ok: true, reason: None }), "nobody waits for it any more");
     }
 
     #[tokio::test]
@@ -784,8 +831,65 @@ mod block_reveal_tests {
 
 #[cfg(test)]
 mod live_tests {
+    use futures_util::stream::{SplitSink, SplitStream};
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::{ClientRequestBuilder, Message};
+
+    type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+    /// Serve the router on a free port, connect a window over `/ws`, and subscribe it to `events`.
+    async fn live_client(
+        state: crate::server::AppState,
+        events: &[&str],
+    ) -> (SplitSink<Ws, Message>, SplitStream<Ws>, crate::server::AppState) {
+        let auth = state.auth_key.clone();
+        let st = state.clone();
+        let app = crate::server::build_router(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
+                .await
+                .unwrap();
+        });
+        let uri: tokio_tungstenite::tungstenite::http::Uri = format!("ws://{addr}/ws").parse().unwrap();
+        let (ws, _) = tokio_tungstenite::connect_async(ClientRequestBuilder::new(uri).with_header("X-AuthKey", auth))
+            .await
+            .unwrap();
+        let (mut tx, rx) = ws.split();
+        for (i, ev) in events.iter().enumerate() {
+            tx.send(Message::Text(
+                serde_json::json!({"wscommand":"rpc","message":{"command":"eventsub","reqid":format!("s{i}"),"data":{"event":ev,"scopes":[],"allscopes":true}}})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+        }
+        (tx, rx, st)
+    }
+
+    /// Report focus and wait for the answer, so earlier subscriptions are in place.
+    async fn focus_and_wait(tx: &mut SplitSink<Ws, Message>, rx: &mut SplitStream<Ws>, payload: serde_json::Value) {
+        tx.send(Message::Text(
+            serde_json::json!({"wscommand":"rpc","message":{"command":"notify.focus","reqid":"f1","data":payload}})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+        loop {
+            let msg = tokio::time::timeout(std::time::Duration::from_secs(5), rx.next())
+                .await
+                .expect("focus answered")
+                .unwrap()
+                .unwrap();
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(msg.to_text().unwrap_or("")) else { continue };
+            if v["data"]["resid"] == "f1" {
+                break;
+            }
+        }
+    }
 
     async fn next_event<S>(rx: &mut S, want: &str) -> serde_json::Value
     where
@@ -818,29 +922,11 @@ mod live_tests {
         state
             .broker
             .set_client(Box::new(crate::backend::eventbus::EventBusBridge::new(state.event_bus.clone())));
-        let auth = state.auth_key.clone();
-        let app = crate::server::build_router(state);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-                .await
-                .unwrap();
-        });
-
-        let uri: tokio_tungstenite::tungstenite::http::Uri = format!("ws://{addr}/ws").parse().unwrap();
-        let req = ClientRequestBuilder::new(uri).with_header("X-AuthKey", auth);
-        let (ws, _) = tokio_tungstenite::connect_async(req).await.expect("header auth accepted on /ws");
-        let (mut tx, mut rx) = ws.split();
+        let (mut tx, mut rx, _st) = live_client(state, &["notification", "notification:retract"]).await;
 
         let send = |cmd: &str, reqid: &str, data: serde_json::Value| {
             serde_json::json!({"wscommand":"rpc","message":{"command":cmd,"reqid":reqid,"data":data}}).to_string()
         };
-        for (i, ev) in ["notification", "notification:retract"].iter().enumerate() {
-            tx.send(Message::Text(send("eventsub", &format!("s{i}"), serde_json::json!({"event":ev,"scopes":[],"allscopes":true})).into()))
-                .await
-                .unwrap();
-        }
         tx.send(Message::Text(send("notify.test", "t1", serde_json::json!({})).into())).await.unwrap();
 
         let n = next_event(&mut rx, "notification").await;
@@ -866,32 +952,15 @@ mod live_tests {
         state
             .broker
             .set_client(Box::new(crate::backend::eventbus::EventBusBridge::new(state.event_bus.clone())));
-        let (broker, store) = (state.broker.clone(), state.mstore.clone());
+        let store = state.mstore.clone();
         crate::backend::wcore::ensure_initial_data(&store).unwrap();
         let block = store.get_all::<Block>().unwrap().into_iter().next().expect("seeded block");
         let window = store.get_all::<Window>().unwrap().into_iter().next().expect("seeded window");
-        let auth = state.auth_key.clone();
-        let app = crate::server::build_router(state);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-                .await
-                .unwrap();
-        });
-        let uri: tokio_tungstenite::tungstenite::http::Uri = format!("ws://{addr}/ws").parse().unwrap();
-        let (ws, _) = tokio_tungstenite::connect_async(ClientRequestBuilder::new(uri).with_header("X-AuthKey", auth))
-            .await
-            .unwrap();
-        let (mut tx, mut rx) = ws.split();
+        let (mut tx, mut rx, st) = live_client(state, &["notification", "notification:activate"]).await;
+        let broker = st.broker.clone();
         let send = |cmd: &str, reqid: &str, data: serde_json::Value| {
             serde_json::json!({"wscommand":"rpc","message":{"command":cmd,"reqid":reqid,"data":data}}).to_string()
         };
-        for (i, ev) in ["notification", "notification:activate"].iter().enumerate() {
-            tx.send(Message::Text(send("eventsub", &format!("s{i}"), serde_json::json!({"event":ev,"scopes":[],"allscopes":true})).into()))
-                .await
-                .unwrap();
-        }
         // This connection is the seeded window, open but not focused.
         tx.send(Message::Text(send("notify.focus", "f1", serde_json::json!({"window_focused": false, "window_id": window.oid})).into()))
             .await
@@ -944,40 +1013,13 @@ mod live_tests {
             .set_client(Box::new(crate::backend::eventbus::EventBusBridge::new(state.event_bus.clone())));
         crate::backend::wcore::ensure_initial_data(&state.mstore).unwrap();
         let block = state.mstore.get_all::<Block>().unwrap().into_iter().next().expect("seeded block");
-        let (broker, auth) = (state.broker.clone(), state.auth_key.clone());
-        let st = state.clone();
-        let app = crate::server::build_router(state);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-                .await
-                .unwrap();
-        });
-        let uri: tokio_tungstenite::tungstenite::http::Uri = format!("ws://{addr}/ws").parse().unwrap();
-        let (ws, _) = tokio_tungstenite::connect_async(ClientRequestBuilder::new(uri).with_header("X-AuthKey", auth))
-            .await
-            .unwrap();
-        let (mut tx, mut rx) = ws.split();
+        let (mut tx, mut rx, st) = live_client(state, &["notification", "notification:retract"]).await;
+        let broker = st.broker.clone();
         let send = |cmd: &str, reqid: &str, data: serde_json::Value| {
             serde_json::json!({"wscommand":"rpc","message":{"command":cmd,"reqid":reqid,"data":data}}).to_string()
         };
-        for (i, ev) in ["notification", "notification:retract"].iter().enumerate() {
-            tx.send(Message::Text(send("eventsub", &format!("s{i}"), serde_json::json!({"event":ev,"scopes":[],"allscopes":true})).into()))
-                .await
-                .unwrap();
-        }
         // A round trip, so the subscriptions above are in place before anything is published.
-        tx.send(Message::Text(send("notify.focus", "f1", serde_json::json!({"window_focused": false})).into()))
-            .await
-            .unwrap();
-        loop {
-            let msg = tokio::time::timeout(std::time::Duration::from_secs(5), rx.next()).await.expect("focus answered").unwrap().unwrap();
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(msg.to_text().unwrap_or("")) else { continue };
-            if v["data"]["resid"] == "f1" {
-                break;
-            }
-        }
+        focus_and_wait(&mut tx, &mut rx, serde_json::json!({"window_focused": false})).await;
         assert!(crate::backend::notify::router::get(&broker).is_some(), "router created by the connection");
 
         let v = crate::sagas::pending_shutdown::request(
@@ -1045,37 +1087,12 @@ mod live_tests {
             .set_client(Box::new(crate::backend::eventbus::EventBusBridge::new(state.event_bus.clone())));
         crate::backend::wcore::ensure_initial_data(&state.mstore).unwrap();
         let block = state.mstore.get_all::<Block>().unwrap().into_iter().next().expect("seeded block");
-        let (broker, auth) = (state.broker.clone(), state.auth_key.clone());
-        let st = state.clone();
-        let app = crate::server::build_router(state);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-                .await
-                .unwrap();
-        });
-        let uri: tokio_tungstenite::tungstenite::http::Uri = format!("ws://{addr}/ws").parse().unwrap();
-        let (ws, _) = tokio_tungstenite::connect_async(ClientRequestBuilder::new(uri).with_header("X-AuthKey", auth))
-            .await
-            .unwrap();
-        let (mut tx, mut rx) = ws.split();
+        let (mut tx, mut rx, st) = live_client(state, &["notification"]).await;
+        let broker = st.broker.clone();
         let send = |cmd: &str, reqid: &str, data: serde_json::Value| {
             serde_json::json!({"wscommand":"rpc","message":{"command":cmd,"reqid":reqid,"data":data}}).to_string()
         };
-        tx.send(Message::Text(send("eventsub", "s0", serde_json::json!({"event":"notification","scopes":[],"allscopes":true})).into()))
-            .await
-            .unwrap();
-        tx.send(Message::Text(send("notify.focus", "f1", serde_json::json!({"window_focused": false})).into()))
-            .await
-            .unwrap();
-        loop {
-            let msg = tokio::time::timeout(std::time::Duration::from_secs(5), rx.next()).await.expect("focus answered").unwrap().unwrap();
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(msg.to_text().unwrap_or("")) else { continue };
-            if v["data"]["resid"] == "f1" {
-                break;
-            }
-        }
+        focus_and_wait(&mut tx, &mut rx, serde_json::json!({"window_focused": false})).await;
         assert!(crate::backend::notify::router::get(&broker).is_some(), "router created by the connection");
 
         // Request A raises a toast; the user keeps A from the pane banner.
@@ -1118,37 +1135,12 @@ mod live_tests {
             .set_client(Box::new(crate::backend::eventbus::EventBusBridge::new(state.event_bus.clone())));
         crate::backend::wcore::ensure_initial_data(&state.mstore).unwrap();
         let block = state.mstore.get_all::<Block>().unwrap().into_iter().next().expect("seeded block");
-        let (broker, auth) = (state.broker.clone(), state.auth_key.clone());
-        let st = state.clone();
-        let app = crate::server::build_router(state);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-                .await
-                .unwrap();
-        });
-        let uri: tokio_tungstenite::tungstenite::http::Uri = format!("ws://{addr}/ws").parse().unwrap();
-        let (ws, _) = tokio_tungstenite::connect_async(ClientRequestBuilder::new(uri).with_header("X-AuthKey", auth))
-            .await
-            .unwrap();
-        let (mut tx, mut rx) = ws.split();
+        let (mut tx, mut rx, st) = live_client(state, &["notification"]).await;
+        let broker = st.broker.clone();
         let send = |cmd: &str, reqid: &str, data: serde_json::Value| {
             serde_json::json!({"wscommand":"rpc","message":{"command":cmd,"reqid":reqid,"data":data}}).to_string()
         };
-        tx.send(Message::Text(send("eventsub", "s0", serde_json::json!({"event":"notification","scopes":[],"allscopes":true})).into()))
-            .await
-            .unwrap();
-        tx.send(Message::Text(send("notify.focus", "f1", serde_json::json!({"window_focused": false})).into()))
-            .await
-            .unwrap();
-        loop {
-            let msg = tokio::time::timeout(std::time::Duration::from_secs(5), rx.next()).await.expect("focus answered").unwrap().unwrap();
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(msg.to_text().unwrap_or("")) else { continue };
-            if v["data"]["resid"] == "f1" {
-                break;
-            }
-        }
+        focus_and_wait(&mut tx, &mut rx, serde_json::json!({"window_focused": false})).await;
         assert!(crate::backend::notify::router::get(&broker).is_some(), "router created by the connection");
 
         let stop = crate::sagas::pending_shutdown::request(
@@ -1202,37 +1194,9 @@ mod live_tests {
         add("toast-agent", &[("view", "agent"), ("agentName", "Lark"), ("agentId", "lark")]);
         add("toast-asker", &[("view", "agent"), ("agentName", "QTest"), ("agentId", "qtest")]);
         state.reactive_handler.register_agent("qtest", "toast-asker", None).unwrap();
-        let (broker, auth) = (state.broker.clone(), state.auth_key.clone());
-        let st = state.clone();
-        let app = crate::server::build_router(state);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-                .await
-                .unwrap();
-        });
-        let uri: tokio_tungstenite::tungstenite::http::Uri = format!("ws://{addr}/ws").parse().unwrap();
-        let (ws, _) = tokio_tungstenite::connect_async(ClientRequestBuilder::new(uri).with_header("X-AuthKey", auth))
-            .await
-            .unwrap();
-        let (mut tx, mut rx) = ws.split();
-        let send = |cmd: &str, reqid: &str, data: serde_json::Value| {
-            serde_json::json!({"wscommand":"rpc","message":{"command":cmd,"reqid":reqid,"data":data}}).to_string()
-        };
-        tx.send(Message::Text(send("eventsub", "s0", serde_json::json!({"event":"notification","scopes":[],"allscopes":true})).into()))
-            .await
-            .unwrap();
-        tx.send(Message::Text(send("notify.focus", "f1", serde_json::json!({"window_focused": false})).into()))
-            .await
-            .unwrap();
-        loop {
-            let msg = tokio::time::timeout(std::time::Duration::from_secs(5), rx.next()).await.expect("focus answered").unwrap().unwrap();
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(msg.to_text().unwrap_or("")) else { continue };
-            if v["data"]["resid"] == "f1" {
-                break;
-            }
-        }
+        let (mut tx, mut rx, st) = live_client(state, &["notification"]).await;
+        let broker = st.broker.clone();
+        focus_and_wait(&mut tx, &mut rx, serde_json::json!({"window_focused": false})).await;
         assert!(crate::backend::notify::router::get(&broker).is_some(), "router created by the connection");
 
         let close_pane = |id: &str| Action::ClosePane { block_ids: vec![id.to_string()] };

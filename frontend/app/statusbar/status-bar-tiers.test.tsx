@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import { fitToWidth } from "@/app/element/width-fit";
-import { barOverrun, FIT_ORDER, FIT_TIERS, ROW_TIERS } from "./status-bar-fit";
+import { barOverrun, FIT_TIERS, ROW_TIERS } from "./status-bar-fit";
 
 describe("the fit tiers", () => {
     // jsdom has no layout: the bar overflows while its `data-fit` is not yet one of `fits`.
@@ -16,8 +16,7 @@ describe("the fit tiers", () => {
     };
 
     it("gives up the least first: short forms, then the slots that drop at 0, then rows, then the shed tiers", () => {
-        expect([...FIT_ORDER]).toEqual(["short", "low", "rows", "1", "2", "3", "4"]);
-        expect(FIT_TIERS).toEqual([...FIT_ORDER]);
+        expect(FIT_TIERS).toEqual(["short", "low", "rows", "1", "2", "3", "4"]);
         expect(ROW_TIERS).toEqual(["rows", "1", "2", "3", "4"]);
     });
 

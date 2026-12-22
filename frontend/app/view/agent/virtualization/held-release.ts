@@ -25,7 +25,7 @@ import { SHOW_SETTLE_SAMPLE_MS, ShowSettle } from "./show-settle";
  * pane is shown. Then, if it is still off screen, it is released as it would
  * have been had the reader been watching, and its text can leave memory.
  */
-export const CARRY_MAX_MS = 60_000;
+const CARRY_MAX_MS = 60_000;
 
 /** The most ids kept of rows that finished or arrived while the pane was hidden. */
 export const AWAY_ARRIVALS_MAX = 200;
@@ -62,7 +62,7 @@ export class AwayArrivals {
     }
 }
 
-export interface AwayHoldInput {
+interface AwayHoldInput {
     ids: Iterable<string>;
     held: ReadonlySet<string>;
     pinned: ReadonlySet<string>;

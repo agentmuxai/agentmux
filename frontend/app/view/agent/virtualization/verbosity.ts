@@ -73,7 +73,7 @@ export function presetOf(view: AgentView): PresetName | "custom" {
     return "custom";
 }
 
-export function isFull(view: AgentView): boolean {
+function isFull(view: AgentView): boolean {
     return presetOf(view) === "full";
 }
 
@@ -118,7 +118,7 @@ export function nextPreset(view: AgentView): PresetName {
 type StoredNode = Exclude<DocumentNode, HiddenRunNode>;
 
 /** `key`: the switch (none: no switch, always shown). `forced`: the never-hide list. */
-export interface RowRule {
+interface RowRule {
     key: SwitchKey | null;
     kind?: HiddenKind;
     forced?: boolean;
@@ -222,7 +222,7 @@ export function pinStillHolds(id: string, present: ReadonlySet<string>): boolean
 }
 
 /** The state `deriveDisplayNodes` reads from `documentState`. */
-export interface ViewState {
+interface ViewState {
     /** A pinned row stays visible in any view; a pinned run is open. */
     pinnedNodes: ReadonlySet<string>;
     /** A tool held open after it finished on screen stays as a fold until it scrolls off. */

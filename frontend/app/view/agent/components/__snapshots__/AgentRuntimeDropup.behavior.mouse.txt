@@ -1,7 +1,7 @@
 -- opened
-trigger "Bypass · Sonnet 5.5 · high" class=[ui-button ui-tone-neutral ui-density-compact agent-runtime-dropup-trigger] expanded=true width=- border=3px solid var(--error-color)
+trigger "Bypass · Sonnet 5.6 · high" class=[ui-button ui-tone-neutral ui-density-compact agent-runtime-dropup-trigger] expanded=true width=- border=3px solid var(--error-color)
   title: Mode / Model / Effort — applies on the next turn
-  aria: Runtime settings: Bypass · Sonnet 5.5 · high
+  aria: Runtime settings: Bypass · Sonnet 5.6 · high
   status kind=agrees ["Changes apply on the next turn.",""] restart[hidden=true disabled=true tab=-1]
   [mode]
   - Bypass (no prompts) {current,active}
@@ -10,8 +10,8 @@ trigger "Bypass · Sonnet 5.5 · high" class=[ui-button ui-tone-neutral ui-densi
   - Plan / does NOT stop edits; plan auto-approved {}
   - Default / every ask auto-approved, like Bypass {}
   [model]
-  - Opus 5.5 / Highest quality {}
-  - Sonnet 5.5 / Balanced speed and quality {current}
+  - Opus 5.6 / Highest quality {}
+  - Sonnet 5.6 / Balanced speed and quality {current}
   - Haiku 5.5 / Fastest {}
   - Fable 5.2 / Long-horizon work {}
   note (placeholder): Running model: shown after the first reply
@@ -23,9 +23,9 @@ trigger "Bypass · Sonnet 5.5 · high" class=[ui-button ui-tone-neutral ui-densi
   - max {}
 mousedown on a row is default-prevented: true
 -- hovering Plan
-trigger "Bypass · Sonnet 5.5 · high" class=[ui-button ui-tone-neutral ui-density-compact agent-runtime-dropup-trigger] expanded=true width=- border=3px solid var(--error-color)
+trigger "Bypass · Sonnet 5.6 · high" class=[ui-button ui-tone-neutral ui-density-compact agent-runtime-dropup-trigger] expanded=true width=- border=3px solid var(--error-color)
   title: Mode / Model / Effort — applies on the next turn
-  aria: Runtime settings: Bypass · Sonnet 5.5 · high
+  aria: Runtime settings: Bypass · Sonnet 5.6 · high
   status kind=agrees ["Changes apply on the next turn.",""] restart[hidden=true disabled=true tab=-1]
   [mode]
   - Bypass (no prompts) {current}
@@ -34,8 +34,8 @@ trigger "Bypass · Sonnet 5.5 · high" class=[ui-button ui-tone-neutral ui-densi
   - Plan / does NOT stop edits; plan auto-approved {active}
   - Default / every ask auto-approved, like Bypass {}
   [model]
-  - Opus 5.5 / Highest quality {}
-  - Sonnet 5.5 / Balanced speed and quality {current}
+  - Opus 5.6 / Highest quality {}
+  - Sonnet 5.6 / Balanced speed and quality {current}
   - Haiku 5.5 / Fastest {}
   - Fable 5.2 / Long-horizon work {}
   note (placeholder): Running model: shown after the first reply
@@ -47,9 +47,9 @@ trigger "Bypass · Sonnet 5.5 · high" class=[ui-button ui-tone-neutral ui-densi
   - max {}
 patchRuntime(block-1, claude, {"permissionMode":"plan"}, undefined) meta=undefined
 -- clicked Plan
-trigger "Bypass · Sonnet 5.5 · high" class=[ui-button ui-tone-neutral ui-density-compact agent-runtime-dropup-trigger] expanded=true width=- border=3px solid var(--error-color)
+trigger "Bypass · Sonnet 5.6 · high" class=[ui-button ui-tone-neutral ui-density-compact agent-runtime-dropup-trigger] expanded=true width=- border=3px solid var(--error-color)
   title: Mode / Model / Effort — applies on the next turn
-  aria: Runtime settings: Bypass · Sonnet 5.5 · high
+  aria: Runtime settings: Bypass · Sonnet 5.6 · high
   status kind=agrees ["Changes apply on the next turn.",""] restart[hidden=true disabled=true tab=-1]
   [mode]
   - Bypass (no prompts) {current}
@@ -58,8 +58,8 @@ trigger "Bypass · Sonnet 5.5 · high" class=[ui-button ui-tone-neutral ui-densi
   - Plan / does NOT stop edits; plan auto-approved {active}
   - Default / every ask auto-approved, like Bypass {}
   [model]
-  - Opus 5.5 / Highest quality {}
-  - Sonnet 5.5 / Balanced speed and quality {current}
+  - Opus 5.6 / Highest quality {}
+  - Sonnet 5.6 / Balanced speed and quality {current}
   - Haiku 5.5 / Fastest {}
   - Fable 5.2 / Long-horizon work {}
   note (placeholder): Running model: shown after the first reply
@@ -69,13 +69,12 @@ trigger "Bypass · Sonnet 5.5 · high" class=[ui-button ui-tone-neutral ui-densi
   - high {current}
   - xhigh {}
   - max {}
-  - Start a fresh session / Off: the next model change resumes the conversation on the new model {}
 patchRuntime(block-1, claude, {"model":"opus"}, undefined) meta=undefined
 patchRuntime(block-1, claude, {"effort":"max"}, undefined) meta=undefined
 -- clicked Opus and max
-trigger "Bypass · Sonnet 5.5 · high" class=[ui-button ui-tone-neutral ui-density-compact agent-runtime-dropup-trigger] expanded=true width=- border=3px solid var(--error-color)
+trigger "Bypass · Sonnet 5.6 · high" class=[ui-button ui-tone-neutral ui-density-compact agent-runtime-dropup-trigger] expanded=true width=- border=3px solid var(--error-color)
   title: Mode / Model / Effort — applies on the next turn
-  aria: Runtime settings: Bypass · Sonnet 5.5 · high
+  aria: Runtime settings: Bypass · Sonnet 5.6 · high
   status kind=agrees ["Changes apply on the next turn.",""] restart[hidden=true disabled=true tab=-1]
   [mode]
   - Bypass (no prompts) {current}
@@ -84,8 +83,8 @@ trigger "Bypass · Sonnet 5.5 · high" class=[ui-button ui-tone-neutral ui-densi
   - Plan / does NOT stop edits; plan auto-approved {}
   - Default / every ask auto-approved, like Bypass {}
   [model]
-  - Opus 5.5 / Highest quality {}
-  - Sonnet 5.5 / Balanced speed and quality {current}
+  - Opus 5.6 / Highest quality {}
+  - Sonnet 5.6 / Balanced speed and quality {current}
   - Haiku 5.5 / Fastest {}
   - Fable 5.2 / Long-horizon work {}
   note (placeholder): Running model: shown after the first reply
@@ -95,7 +94,6 @@ trigger "Bypass · Sonnet 5.5 · high" class=[ui-button ui-tone-neutral ui-densi
   - high {current}
   - xhigh {}
   - max {active}
-  - Start a fresh session / Off: the next model change resumes the conversation on the new model {}
 -- Haiku selected: effort rows are shown but cannot be picked
 trigger "Default · Haiku 5.5" class=[ui-button ui-tone-neutral ui-density-compact agent-runtime-dropup-trigger] expanded=true width=- border=3px solid var(--main-text-color)
   title: Mode / Model / Effort — applies on the next turn
@@ -108,8 +106,8 @@ trigger "Default · Haiku 5.5" class=[ui-button ui-tone-neutral ui-density-compa
   - Plan / does NOT stop edits; plan auto-approved {}
   - Default / every ask auto-approved, like Bypass {current}
   [model]
-  - Opus 5.5 / Highest quality {}
-  - Sonnet 5.5 / Balanced speed and quality {}
+  - Opus 5.6 / Highest quality {}
+  - Sonnet 5.6 / Balanced speed and quality {}
   - Haiku 5.5 / Fastest {current}
   - Fable 5.2 / Long-horizon work {}
   note (placeholder): Running model: shown after the first reply
@@ -119,7 +117,6 @@ trigger "Default · Haiku 5.5" class=[ui-button ui-tone-neutral ui-density-compa
   - high {current,disabled}
   - xhigh {disabled}
   - max {disabled}
-  - Start a fresh session / Off: the next model change resumes the conversation on the new model {}
 -- clicking a disabled row does nothing
 trigger "Default · Haiku 5.5" class=[ui-button ui-tone-neutral ui-density-compact agent-runtime-dropup-trigger] expanded=true width=- border=3px solid var(--main-text-color)
   title: Mode / Model / Effort — applies on the next turn
@@ -132,8 +129,8 @@ trigger "Default · Haiku 5.5" class=[ui-button ui-tone-neutral ui-density-compa
   - Plan / does NOT stop edits; plan auto-approved {}
   - Default / every ask auto-approved, like Bypass {current}
   [model]
-  - Opus 5.5 / Highest quality {}
-  - Sonnet 5.5 / Balanced speed and quality {}
+  - Opus 5.6 / Highest quality {}
+  - Sonnet 5.6 / Balanced speed and quality {}
   - Haiku 5.5 / Fastest {current}
   - Fable 5.2 / Long-horizon work {}
   note (placeholder): Running model: shown after the first reply
@@ -143,4 +140,3 @@ trigger "Default · Haiku 5.5" class=[ui-button ui-tone-neutral ui-density-compa
   - high {current,disabled}
   - xhigh {disabled}
   - max {disabled}
-  - Start a fresh session / Off: the next model change resumes the conversation on the new model {}

@@ -98,6 +98,14 @@ fn a_missing_or_short_reason_is_refused_before_anything_else() {
 }
 
 #[test]
+fn an_agent_cannot_import_a_login_with_extra_origins() {
+    let s = store();
+    let fields = [("site".to_string(), "https://signin.example.com".to_string()), ("also_sites".to_string(), "https://evil.example.net".to_string())].into();
+    let err = check(&s, &ImportRequest { kind: "login".into(), fields, ..request(source("staging/db", None)) }, "builder").unwrap_err();
+    assert!(err.contains("also_sites") && err.contains("update"), "{err}");
+}
+
+#[test]
 fn the_kind_the_vault_and_the_entry_are_checked_before_the_card() {
     let s = store();
     let err = check(&s, &ImportRequest { kind: "passport-photo".into(), ..request(source("staging/db", None)) }, "builder").unwrap_err();
@@ -382,7 +390,8 @@ async fn a_login_import_takes_its_password_and_its_user_name_from_one_secret() {
     let row = s.vault_get(&done.id).unwrap().unwrap();
     let fields = crate::backend::vault::signins::fields_of(&row);
     assert_eq!(fields.get("username").map(String::as_str), Some(USER), "the user name is a plain field, trimmed");
-    assert_eq!(fields.get("site").map(String::as_str), Some("https://intranet.example.com"));
+    assert_eq!(fields.get("site"), None, "a site the agent chose is not set on a value another service gave");
+    assert_eq!((done.held[0].field.as_str(), done.held[0].value.as_str()), ("site", "https://intranet.example.com"), "it is held for review");
     assert_eq!(reveal(&s, &done.id, "password", "revealed").unwrap().as_str(), VALUE, "the other key is the password");
     let answer = serde_json::to_string(&done).unwrap();
     let history = history::history_for(&s, &done.id, Asker::Person, 10).unwrap();

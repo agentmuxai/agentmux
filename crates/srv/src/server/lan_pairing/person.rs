@@ -63,7 +63,12 @@ pub(crate) async fn act(state: &AppState, a: Action) -> Response {
         Err(why) => return no(StatusCode::SERVICE_UNAVAILABLE, &why),
     };
     match a.action.as_str() {
-        "list" => list(state, &me),
+        "list" => list(state, &me).await,
+        "people" => ok(json!({ "people": super::lists::people_now(state) })),
+        "peers" => ok(json!({ "peers": super::lists::peers_now(state).await })),
+        "legacy_mine" => super::legacy::confirm(state, &me, &a.install_id, Relation::Own).await,
+        "legacy_other" => super::legacy::confirm(state, &me, &a.install_id, Relation::Other).await,
+        "legacy_unpair" => super::legacy::forget(state, &a.install_id),
         "ask" => ask(state, &me, &a.install_id).await,
         "accept" => accept(state, &me, &a.sid).await,
         "ignore" => {
@@ -90,19 +95,28 @@ pub(crate) async fn act(state: &AppState, a: Action) -> Response {
 }
 
 /// The sessions (open, and failed ones kept for a while), the pairings and this machine's own person.
-fn list(state: &AppState, me: &Me) -> Response {
-    let pairings: Vec<_> = wan(state)
+async fn list(state: &AppState, me: &Me) -> Response {
+    let store = wan(state);
+    let pairings: Vec<_> = store
+        .as_ref()
         .map(|w| w.lan_pairings_list().unwrap_or_default())
         .unwrap_or_default()
         .into_iter()
-        .map(|p| json!({ "install_id": p.install_id, "host": p.host_hint, "person_id": p.person_id, "name": p.person_name, "nickname": p.nickname, "relation": p.relation, "made": p.made.as_str(), "paired_at": p.paired_at, "last_seen_at": p.last_seen_at }))
+        .map(|p| {
+            // What this machine shares with that person, and what that install shares with this one.
+            let mine = store.as_ref().and_then(|w| w.lan_shares_get(&p.person_id, crate::server::lan_gate::people::SHARE_AGENT).ok()).unwrap_or_default();
+            let theirs: Vec<String> = store.as_ref().and_then(|w| w.lan_person_agents_list(&p.install_id).ok()).unwrap_or_default().into_iter().map(|(name, _)| name).collect();
+            json!({ "install_id": p.install_id, "host": p.host_hint, "person_id": p.person_id, "name": p.person_name, "nickname": p.nickname, "relation": p.relation, "made": p.made.as_str(), "paired_at": p.paired_at, "last_seen_at": p.last_seen_at, "shared": mine, "shared_with_me": theirs })
+        })
         .collect();
     let sessions = {
         let mut r = registry();
         r.sweep(now());
         r.list(now())
     };
-    ok(json!({ "me": { "install_id": me.id, "person_id": me.person_id, "name": me.name }, "sessions": sessions, "pairings": pairings }))
+    let refusals: Vec<_> = crate::server::lan_gate::refusals::list().into_iter().map(|r| json!({ "install_id": r.install_id, "count": r.count, "last_at": r.last_at, "reason": r.reason })).collect();
+    let legacy = super::legacy::list(state).await;
+    ok(json!({ "me": { "install_id": me.id, "person_id": me.person_id, "name": me.name }, "sessions": sessions, "pairings": pairings, "refusals": refusals, "legacy": legacy }))
 }
 
 /// The person pressed Pair on a machine that is listed: a session, and the hello.
@@ -117,7 +131,7 @@ async fn ask(state: &AppState, me: &Me, install_id: &str) -> Response {
     if let Err(why) = registry().ask(now(), sid.clone(), install_id, ip_of(&peer), nonce) {
         return refused(&why);
     }
-    let hello = wire::sign(&me.seed, wire::HELLO, &me.head(&sid, install_id), &HelloData { person_id: me.person_id.clone(), name: me.name.clone(), host: me.host.clone(), commit: code::commitment(&nonce), seal_pub, seal_sig });
+    let hello = wire::sign(&me.seed, wire::HELLO, &me.head(&sid, install_id), &HelloData { person_id: me.person_id.clone(), name: me.name.clone(), host: me.host.clone(), commit: code::commitment(&nonce), seal_pub, seal_sig, account_proof: me.account_proof(&sid, install_id) });
     if let Err(why) = post(state, &peer, "hello", &hello).await {
         registry().cancel(&sid, &why, now());
         return no(StatusCode::BAD_GATEWAY, &why);
@@ -135,7 +149,7 @@ async fn accept(state: &AppState, me: &Me, sid: &str) -> Response {
     if let Err(why) = registry().accept(sid, nonce, now()) {
         return refused(&why);
     }
-    let msg = wire::sign(&me.seed, wire::ACCEPT, &me.head(sid, &peer.install_id), &AcceptData { person_id: me.person_id.clone(), name: me.name.clone(), host: me.host.clone(), nonce: hex::encode(nonce), seal_pub, seal_sig });
+    let msg = wire::sign(&me.seed, wire::ACCEPT, &me.head(sid, &peer.install_id), &AcceptData { person_id: me.person_id.clone(), name: me.name.clone(), host: me.host.clone(), nonce: hex::encode(nonce), seal_pub, seal_sig, account_proof: me.account_proof(sid, &peer.install_id) });
     if let Err(why) = post(state, &on_net, "accept", &msg).await {
         registry().cancel(sid, &why, now());
         return no(StatusCode::BAD_GATEWAY, &why);

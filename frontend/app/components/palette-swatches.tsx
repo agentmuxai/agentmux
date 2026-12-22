@@ -24,7 +24,7 @@ import { Button } from "@/element/ui";
 import { Tooltip } from "../element/tooltip";
 import "./palette-swatches.scss";
 
-export interface PaletteSwatchesProps {
+interface PaletteSwatchesProps {
     /** What is chosen now: a slot id, a stored hex or a legacy hue, which is read as its slot. `null`: "none" is chosen. */
     value: string | number | null | undefined;
     /** A slot was picked, or, with `null`, the "none" swatch. */

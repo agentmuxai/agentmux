@@ -98,13 +98,6 @@ pub struct CommandAgentOutputData {
     pub max_lines: Option<usize>,
 }
 
-/// Request for agent.stream — subscribe to live output from an agent pane.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub struct CommandAgentStreamData {
-    pub block_id: String,
-}
-
 /// Response from agent.open.
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -262,6 +255,11 @@ pub struct AgentListEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub route_cost_usd: Option<f64>,
+    /// `muxapi_only` when the turn gate (docs/specs/SPEC_SENSITIVE_JEKT_TURN_GATE_2026_11_26.md section 4A) is on and this agent's
+    /// own tools are not covered by it, only its MuxAPI calls. Absent when the gate is off or the agent's tools are covered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub gate: Option<String>,
 }
 
 /// Response from agent.list.
@@ -531,6 +529,11 @@ pub struct SeatInput {
     #[serde(default)]
     #[ts(optional)]
     pub lead: Option<String>,
+    /// Further leads, at most 4: agents on this machine (by uid, or slug through `Agents set_seat`) or `Name@host`. Absent leaves
+    /// the agent's list as it is, `[]` clears it, a list replaces it.
+    #[serde(default)]
+    #[ts(optional)]
+    pub also_leads: Option<Vec<String>>,
     /// One line, at most 120 characters; blank means none.
     #[serde(default)]
     #[ts(optional)]
@@ -624,6 +627,18 @@ pub struct CommandAgentBringBackData {
     pub force: Option<bool>,
 }
 
+/// Request for `agent.retire`: one step of retiring a lost agent from the window (SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES
+/// section 9). `step` is `retired` (what is counting down and what is retired; no agent), `retire_keep` or `retire_restore` (the
+/// agent). The person's own window only; the answer is what `Agents <step>` answers.
+#[derive(Debug, Clone, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandAgentRetireData {
+    pub step: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub agent: Option<String>,
+}
+
 /// Request for `agent.move-status`: where `agent`'s move stands. The operator's own client only.
 #[derive(Debug, Clone, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -657,6 +672,10 @@ pub struct SeatSummary {
     pub qualifier: Option<String>,
     /// `null`: the agent reports to the operator.
     pub lead: Option<SeatLead>,
+    /// The further leads, in the order they were set; left out when there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub also_leads: Option<Vec<SeatLead>>,
     pub area: Option<String>,
 }
 

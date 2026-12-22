@@ -44,6 +44,9 @@ import { InAppLoginPanel } from "./InAppLoginPanel";
 import { PROVIDERS } from "../providers/catalog";
 import type { LaunchPhase } from "../../../agent-model/launch-phase";
 import { toInAppLoginPhase } from "./to-in-app-login-phase";
+import { createLoginKeyEntry } from "./login-key-entry-state";
+import { loginSubjectOf } from "../flows/login-subject";
+import { t } from "@/app/i18n/i18n";
 
 interface AgentDocumentViewProps {
     /** Reactive accessor for the nodes to render (`model.document`, or a derived read of it). */
@@ -81,6 +84,8 @@ interface AgentDocumentViewProps {
     newActivityRef?: (newActivity: Accessor<boolean>) => void;
     /** The node id of the currently highlighted search match (if any). */
     highlightNodeId?: Accessor<string | null>;
+    /** The person message the jump marks: a yellow border, in the live pane and in History. */
+    jumpTargetId?: Accessor<string | null>;
     /**
      * Called synchronously during mount with the viewState.markHistoryReady
      * function so the parent can wire it to useHistoryPagination's
@@ -112,6 +117,11 @@ interface AgentDocumentViewProps {
      *  `history_link` synthetic row can act on click. See
      *  SPEC_AGENT_HISTORY_AS_TAB_AND_DRAFT_PRESERVATION_2026_08_11.md §3.2. */
     onOpenHistory?: () => void;
+}
+
+/** The two row marks the list paints: the search match, and the jump's yellow border. */
+function rowMarks(props: Pick<AgentDocumentViewProps, "highlightNodeId" | "jumpTargetId">): Pick<AgentDocumentViewProps, "highlightNodeId" | "jumpTargetId"> {
+    return { highlightNodeId: props.highlightNodeId, jumpTargetId: props.jumpTargetId };
 }
 
 export const AgentDocumentView = (props: AgentDocumentViewProps): JSX.Element => {
@@ -213,7 +223,7 @@ export const AgentDocumentView = (props: AgentDocumentViewProps): JSX.Element =>
             onLoadOlder={props.onLoadOlder}
             loadingOlder={props.loadingOlder}
             hasOlderHistory={props.hasOlderHistory}
-            highlightNodeId={props.highlightNodeId}
+            {...rowMarks(props)}
             scrollCommand={props.scrollCommand}
             scrollToBottomRef={props.scrollToBottomRef}
             onToggleCollapse={toggleCollapse}
@@ -235,7 +245,7 @@ AgentDocumentView.displayName = "AgentDocumentView";
 
 // ── Auth panel (bottom-docked, sibling of AgentQuestionPanel) ──────────────
 
-export interface AgentAuthPanelProps {
+interface AgentAuthPanelProps {
     authUrl?: Accessor<string | null>;
     /**
      * User-visible auth-recovery error (e.g. "Login Again" couldn't open a
@@ -260,6 +270,12 @@ export interface AgentAuthPanelProps {
      *  session's own login child itself (tier 1 starting a second one would
      *  race against the one still open in this box). */
     onUseTerminal?: () => void;
+    /** The pane: names who the sign-in is for and where an API key in place of it is saved. */
+    blockId?: string;
+    /** The agent's display name, for the account its key is kept under. */
+    agentName?: string;
+    /** A key was saved or chosen: the login in the panel is over and the agent starts on it. */
+    onKeyChosen?: () => void;
 }
 
 /**
@@ -276,35 +292,35 @@ export interface AgentAuthPanelProps {
  * codebase — just without the Modal wrapper those surfaces use.
  */
 export function AgentAuthPanel(props: AgentAuthPanelProps): JSX.Element {
+    const subject = () => (props.blockId ? loginSubjectOf(props.blockId)() : null);
+    const keyEntry = createLoginKeyEntry(subject, () => props.blockId, () => props.agentName, () => props.onKeyChosen?.());
     return (
         <>
-            <Show when={props.authUrl?.()}>
-                {(url) => (
-                    // AgentQuestionPanel-style card chrome (border/bg/shadow) —
-                    // InAppLoginPanel itself ships with none, since its other
-                    // caller (ProviderLoginPanel, in Connectors)
-                    // already provides its own box. This is the one context
-                    // that renders it bare in normal document flow, so it
-                    // needs its own card here to read as a distinct prompt
-                    // instead of loose, unbordered text.
-                    <div class="agent-auth-panel-card">
-                        <InAppLoginPanel
-                            providerId={props.authProviderId ?? ""}
-                            providerLabel={PROVIDERS[props.authProviderId ?? ""]?.displayName ?? props.authProviderId ?? "provider"}
-                            authUrl={url()}
-                            phase={toInAppLoginPhase(url(), props.launchPhase?.() ?? null)}
-                            pasteCode={PROVIDERS[props.authProviderId ?? ""]?.pasteLoginCode !== false}
-                            onCancel={() => props.onCancelLogin?.()}
-                            onUseTerminal={() => props.onUseTerminal?.()}
-                        />
-                    </div>
-                )}
+            {/* A provider with only a key (OpenRouter) has no sign-in link to wait for: its key box is the panel. */}
+            <Show when={props.authUrl?.() || subject()?.keyOnly}>
+                {/* AgentQuestionPanel-style card chrome (border/bg/shadow) — InAppLoginPanel itself ships with none, since its other
+                    caller (ProviderLoginPanel, in Connectors) already provides its own box. This is the one context that renders it
+                    bare in normal document flow, so it needs its own card here to read as a distinct prompt instead of loose,
+                    unbordered text. */}
+                <div class="agent-auth-panel-card">
+                    <InAppLoginPanel
+                        providerId={props.authProviderId ?? ""}
+                        providerLabel={PROVIDERS[props.authProviderId ?? ""]?.displayName ?? props.authProviderId ?? "provider"}
+                        authUrl={props.authUrl?.() || undefined}
+                        phase={toInAppLoginPhase(props.authUrl?.() || null, props.launchPhase?.() ?? null)}
+                        pasteCode={PROVIDERS[props.authProviderId ?? ""]?.pasteLoginCode !== false}
+                        onCancel={() => props.onCancelLogin?.()}
+                        onUseTerminal={() => props.onUseTerminal?.()}
+                        subject={subject() ?? undefined}
+                        keyEntry={keyEntry()}
+                    />
+                </div>
             </Show>
             <Show when={props.authNotice?.()}>
                 {(notice) => (
                     <div class="agent-auth-notice" role="alert">
                         <span class="agent-auth-notice-text">{notice()}</span>
-                        <CloseButton size="sm" label="Dismiss" onClick={() => props.onDismissAuthNotice?.()} />
+                        <CloseButton size="sm" label={t("agentDocView.dismiss")} onClick={() => props.onDismissAuthNotice?.()} />
                     </div>
                 )}
             </Show>

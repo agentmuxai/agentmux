@@ -16,6 +16,7 @@ import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { getApi, pushNotification, removeNotificationById } from "@/store/global";
 import { createSignal } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 
 export type Incident = {
     id: string;
@@ -30,7 +31,7 @@ export type Incident = {
 };
 
 /** The toast's id for an incident, shared by every window. */
-export function incidentToastId(id: string): string {
+function incidentToastId(id: string): string {
     return `incident-${id}`;
 }
 
@@ -40,7 +41,7 @@ export function incidentMessage(i: Incident): string {
     if (i.cause) parts.push(i.cause);
     // Each `did` line is a whole sentence saying what AgentMux did or kept.
     if (i.did?.length) parts.push(i.did.join(" "));
-    if (i.lost?.length) parts.push(`May be lost: ${i.lost.join(" ")}`);
+    if (i.lost?.length) parts.push(t("incidents.mayBeLost", { items: i.lost.join(" ") }));
     return parts.join(" ");
 }
 
@@ -53,7 +54,7 @@ export function incidentNotification(i: Incident, earlier: readonly string[] = [
         persistent: true,
         type: "warning",
         icon: "triangle-exclamation",
-        title: times > 1 ? `${i.what} (${times} times)` : i.what,
+        title: times > 1 ? t("incidents.repeated", { what: i.what, count: times }) : i.what,
         message: incidentMessage(i),
         timestamp: new Date(i.at_ms).toLocaleString(),
         onClose: () => {
@@ -67,7 +68,7 @@ export function incidentNotification(i: Incident, earlier: readonly string[] = [
 const RECOVERED_KINDS = new Set(["host_restarted", "host_restarted_safe_mode", "srv_restarted"]);
 
 /** How long a notice of a `RECOVERED_KINDS` kind stays unread before it is closed for the user. */
-export const RECOVERED_NOTICE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const RECOVERED_NOTICE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /** Everything a notice says, so a repeat of it is the same notice: two crashes of the window are one notice seen
  *  twice, while records that differ in what was kept or may be lost (a service restart that stopped one agent, another
@@ -106,7 +107,7 @@ function render(key: string): void {
 }
 
 /** How many incidents the status bar's history keeps (§4.3). */
-export const HISTORY_MAX = 20;
+const HISTORY_MAX = 20;
 
 const [history, setHistory] = createSignal<Incident[]>([]);
 

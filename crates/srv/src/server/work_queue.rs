@@ -131,20 +131,8 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
         Filer::Local(c) => (c, None),
         Filer::Remote(actor) => (None, Some(actor.to_string())),
     };
-    if req.title.trim().is_empty() {
-        return err(StatusCode::BAD_REQUEST, "title is required");
-    }
-    if let Some(why) = crate::server::work_tasks::payload_problem(&req.payload) {
-        return err(StatusCode::BAD_REQUEST, why);
-    }
-    // An item targeted at both a specific agent AND a group is ambiguous —
-    // reject rather than silently letting one win, which would look like the
-    // queue quietly ignored half the caller's intent.
-    if !req.target_agent.is_empty() && !req.target_group.is_empty() {
-        return err(
-            StatusCode::BAD_REQUEST,
-            "specify target_agent or target_group, not both",
-        );
+    if let Some(refused) = unfileable(&req) {
+        return refused;
     }
 
     // Identity M3: the target's UID is stored only if the caller CARRIED
@@ -170,33 +158,8 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
     // Who to tell the filer about if the target can't work now: looked up by the UID it was carried with,
     // else by its name, and named in the note as the filer typed it.
     let target = (if target_agent_uid.is_empty() { req.target_agent.clone() } else { target_agent_uid.clone() }, req.target_agent.clone());
-    let item = WorkItem {
-        id: Uuid::new_v4().to_string(),
-        title: req.title,
-        payload: req.payload,
-        kind: req.kind,
-        target_agent: req.target_agent,
-        target_group: req.target_group,
-        priority: req.priority,
-        // Set by the store: `open`, or `held` when filed on hold (never
-        // claimable, not even between the enqueue and a later hold).
-        state: if req.hold { crate::backend::storage::work_queue::work_state::HELD.into() } else { String::new() },
-        claimed_by: String::new(),
-        target_agent_uid,
-        claimed_by_uid: String::new(),
-        claim_expires: None,
-        attempts: 0,
-        max_attempts: req.max_attempts.unwrap_or(3),
-        created_by: req.created_by,
-        // Identity M4c-1 (§6.5.9): the enqueuer's UID is the request's
-        // `Caller` — its token — never a body field; `""` when Unattributed
-        // (and for an agent of another machine, which has no UID here).
-        created_by_uid: super::caller::attributed_uid(caller),
-        created_at: now,
-        updated_at: now,
-        not_before: req.not_before,
-        result: String::new(),
-    };
+    let item = new_work_item(&req, target_agent_uid, caller, now);
+    let filer = super::turn_gate_tasks::TaskFiler::of_caller(&state, caller); // a task a marked agent files carries its mark to whoever it reaches
 
     let after = match super::work_tasks::resolve_after(&state, &req.after) {
         Ok(a) => a,
@@ -215,19 +178,72 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
         Some(actor) => super::work_tasks::remote_card(actor, filing),
         None => super::work_tasks::prepare_card(&state, caller, &item.created_by, filing).await,
     };
+    // A task for a limited agent that names a private repository, or is of a kind the person treats as private.
+    let privacy = super::privacy_notice::enqueue_notice(&state, &target.0, &target.1, &item.kind, &card.repo).await;
     let Some(first) = first else {
         return match enqueue_one(&state, &item, &after, &card) {
             Ok(num) => {
+                filer.remember(&item.id);
                 let _ = state.work_store.work_ui_set(&item.id, ui_change, None, 0, now);
                 publish_changed(&state);
                 let note = super::availability_view::enqueue_note(&state, &target.0, &target.1).await;
                 let body = json!({ "id": item.id, "num": num, "ref": num.map(|n| board.task_ref(n)), "board": board.slug });
-                (StatusCode::OK, Json(super::availability_view::with_note(body, note)))
+                let body = super::availability_view::with_note(body, note);
+                (StatusCode::OK, Json(super::availability_view::with_note(body, privacy)))
             }
             Err(e) => e,
         };
     };
-    file_pair(&state, item, first, &after, &card, (&board, ui_change, now), &target).await
+    let (status, answer) = file_pair(&state, item, first, &after, &card, (&board, ui_change, now), &target).await;
+    filer.remember_filed(&answer);
+    (status, Json(super::availability_view::with_note(answer.0, privacy)))
+}
+
+/// Why a request can't be filed on any board, if so: a missing title, a payload that is no prompt, or
+/// a target that is both an agent and a group (ambiguous: rejected rather than letting one win,
+/// which would look like the queue quietly ignored half the caller's intent).
+fn unfileable(req: &EnqueueRequest) -> Option<(StatusCode, Json<Value>)> {
+    if req.title.trim().is_empty() {
+        return Some(err(StatusCode::BAD_REQUEST, "title is required"));
+    }
+    if let Some(why) = crate::server::work_tasks::payload_problem(&req.payload) {
+        return Some(err(StatusCode::BAD_REQUEST, why));
+    }
+    if !req.target_agent.is_empty() && !req.target_group.is_empty() {
+        return Some(err(StatusCode::BAD_REQUEST, "specify target_agent or target_group, not both"));
+    }
+    None
+}
+
+/// The item a request files, as of `now`.
+fn new_work_item(req: &EnqueueRequest, target_agent_uid: String, caller: Option<&super::caller::Caller>, now: i64) -> WorkItem {
+    WorkItem {
+        id: Uuid::new_v4().to_string(),
+        title: req.title.clone(),
+        payload: req.payload.clone(),
+        kind: req.kind.clone(),
+        target_agent: req.target_agent.clone(),
+        target_group: req.target_group.clone(),
+        priority: req.priority,
+        // Set by the store: `open`, or `held` when filed on hold (never
+        // claimable, not even between the enqueue and a later hold).
+        state: if req.hold { crate::backend::storage::work_queue::work_state::HELD.into() } else { String::new() },
+        claimed_by: String::new(),
+        target_agent_uid,
+        claimed_by_uid: String::new(),
+        claim_expires: None,
+        attempts: 0,
+        max_attempts: req.max_attempts.unwrap_or(3),
+        created_by: req.created_by.clone(),
+        // Identity M4c-1 (§6.5.9): the enqueuer's UID is the request's
+        // `Caller` — its token — never a body field; `""` when Unattributed
+        // (and for an agent of another machine, which has no UID here).
+        created_by_uid: super::caller::attributed_uid(caller),
+        created_at: now,
+        updated_at: now,
+        not_before: req.not_before,
+        result: String::new(),
+    }
 }
 
 /// Which board a filing goes to, if its filer sees it and the target agent is on its list. An agent
@@ -330,6 +346,12 @@ fn claimed_body(state: &AppState, item: &WorkItem, num: Option<i64>) -> Value {
                    Presence status (line), and again when your plan changes, when you are blocked or waiting, \
                    and when you are done.",
     });
+    // The repository the task names, for the claim's check that the agent's clone of it is not behind GitHub.
+    if let Ok(Some(task)) = state.work_store.work_board_get(&item.id) {
+        if !task.card.repo.is_empty() {
+            body["repo"] = json!(task.card.repo);
+        }
+    }
     if item.target_agent.is_empty() && item.target_agent_uid.is_empty() && item.target_group.is_empty() {
         body["unaimed"] = json!(
             "This task was not aimed at you. If it is outside your area, hand it back with Tasks release (id, attempt, \
@@ -373,6 +395,76 @@ fn enqueue_one(
         Ok(None) => Ok(super::work_tasks::file_card(state, item, card)),
         Err(e) => Err(err(StatusCode::INTERNAL_SERVER_ERROR, format!("enqueue failed: {e}"))),
     }
+}
+
+/// File one card on a board as Move in (a seeded "Move in" board card). It is recorded as asked by Move in
+/// itself (`other`), needs no review, and carries no agent credential.
+pub(crate) fn enqueue_seeded(
+    state: &AppState,
+    board: &crate::backend::storage::work_boards::Board,
+    title: &str,
+    payload: &str,
+    kind: &str,
+    target_agent: &str,
+    target_agent_uid: &str,
+    now: i64,
+) -> Result<(String, Option<i64>), String> {
+    file_seeded(state, board, "Move in", title, payload, (kind, target_agent, target_agent_uid), now)
+}
+
+/// A board's own first card (the Assistants board's "Start here"): filed as AgentMux, not as Move in, with no kind and no target.
+pub(crate) fn enqueue_board_card(
+    state: &AppState,
+    board: &crate::backend::storage::work_boards::Board,
+    title: &str,
+    payload: &str,
+    now: i64,
+) -> Result<(String, Option<i64>), String> {
+    file_seeded(state, board, "AgentMux", title, payload, ("", "", ""), now)
+}
+
+/// A card put on a board by the system, recorded as asked by `filer` (`other`): no review, no agent credential.
+fn file_seeded(
+    state: &AppState,
+    board: &crate::backend::storage::work_boards::Board,
+    filer: &str,
+    title: &str,
+    payload: &str,
+    (kind, target_agent, target_agent_uid): (&str, &str, &str),
+    now: i64,
+) -> Result<(String, Option<i64>), String> {
+    let item = WorkItem {
+        id: Uuid::new_v4().to_string(),
+        title: title.to_string(),
+        payload: payload.to_string(),
+        kind: kind.to_string(),
+        target_agent: target_agent.to_string(),
+        target_group: String::new(),
+        priority: 0,
+        state: String::new(),
+        claimed_by: String::new(),
+        target_agent_uid: target_agent_uid.to_string(),
+        claimed_by_uid: String::new(),
+        claim_expires: None,
+        attempts: 0,
+        max_attempts: 3,
+        created_by: filer.to_string(),
+        created_by_uid: String::new(),
+        created_at: now,
+        updated_at: now,
+        not_before: None,
+        result: String::new(),
+    };
+    state.work_store.work_queue_enqueue(&item).map_err(|e| format!("the card could not be filed: {e}"))?;
+    let card = crate::backend::storage::work_board::NewCard {
+        board: board.id.clone(),
+        requested_by: filer.to_string(),
+        requested_by_kind: crate::backend::storage::work_board::requested::OTHER.to_string(),
+        filed_by: filer.to_string(),
+        ..Default::default()
+    };
+    let num = super::work_tasks::file_card(state, &item, &card);
+    Ok((item.id, num))
 }
 
 #[derive(Debug, Deserialize)]
@@ -453,28 +545,7 @@ pub(super) async fn handle_work_claim(
     }
     let now = now_ms();
 
-    // Reap BEFORE claiming, so an expired lease is recovered by the very next
-    // agent that asks for work. This is why there is no background reaper
-    // task: the only moment a stale claim actually matters is when someone
-    // wants the item, and reaping here makes that self-healing. The predicate
-    // is indexed (idx_ids_work_queue_claim_expires) and no-ops when nothing
-    // has expired.
-    // A holder srv knows is alive keeps its lease whether or not it calls
-    // heartbeat (Kanban §6.8); what still expires is recorded as such.
-    super::work_tasks::extend_live_leases(&state, now);
-    let expiring = super::work_tasks::expiring(&state, now);
-    if let Err(e) = state.work_store.work_queue_reap(now) {
-        // Not fatal — a claim against a not-yet-reaped queue is still correct,
-        // just possibly emptier than it could be. Log and continue rather than
-        // failing the caller's request.
-        tracing::warn!(target: "workqueue", error = %e, "reap before claim failed");
-    }
-    for gone in expiring {
-        let to = state.work_store.work_queue_get(&gone.id).ok().flatten().map(|i| i.state).unwrap_or_default();
-        if to != crate::backend::storage::work_queue::work_state::CLAIMED {
-            super::work_tasks::record(&state, &gone.id, &gone.claimed_by, "system", "expired", "claimed", &to, "lease expired");
-        }
-    }
+    reap_before_claim(&state, now);
 
     // Identity M4c-1 (§6.5.9): an attributed claim's UID is the request's
     // `Caller` — its token. Only an Unattributed claim falls back to M3's
@@ -495,7 +566,7 @@ pub(super) async fn handle_work_claim(
     };
 
     let filter = ClaimFilter {
-        kind: req.kind.filter(|k| !k.is_empty()),
+        kind: req.kind.clone().filter(|k| !k.is_empty()),
         agent_id: req.agent_id.clone(),
         agent_uid,
         groups: req.groups.clone(),
@@ -511,48 +582,124 @@ pub(super) async fn handle_work_claim(
     };
 
     if let Some(named) = req.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        // With a board named, a bare number is that board's.
-        let named = match &on_board {
-            Some(b) if named.trim_start_matches('#').chars().all(|c| c.is_ascii_digit()) => format!("{}#{}", b.slug, named.trim_start_matches('#')),
-            _ => named.to_string(),
-        };
-        let id = super::work_tasks::resolve_id(&state, &named);
-        if let Some(why) = unclaimable_board(&state, &id, &named, &filter) {
-            return (StatusCode::OK, Json(json!({ "claimed": false, "why": why })));
-        }
-        return match state.work_store.work_claim_one(&id, &filter, now, lease) {
-            Ok(Some((item, from))) => {
-                let num = state.work_store.work_card_ensure(&item.id, now).ok();
-                if from == crate::backend::storage::work_queue::work_state::HELD {
-                    super::work_tasks::record(&state, &item.id, &item.claimed_by, "agent", "unheld", "held", "open", "claimed by name");
-                }
-                super::work_tasks::record(&state, &item.id, &item.claimed_by, "agent", "claimed", "open", "claimed", "");
-                publish_changed(&state);
-                claimed_reply(&state, &item, num, &req.block_id, (&req.agent_id, holder_uid(caller.as_deref())))
-            }
-            Ok(None) => {
-                let why = super::work_tasks::why_not_claimed(&state, &id, &filter, now);
-                (StatusCode::OK, Json(json!({ "claimed": false, "why": why })))
-            }
-            Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("claim failed: {e}")),
-        };
+        return claim_named(&state, named, on_board.as_ref(), &filter, &req, caller.as_deref(), (now, lease)).await;
     }
+    claim_next(&state, &filter, on_board.as_ref(), &req, caller.as_deref(), (now, lease))
+}
 
+/// Recover the leases that ran out, so the next agent that asks for work gets them; a claim is the
+/// only moment a stale one matters, which is why no background reaper exists.
+fn reap_before_claim(state: &AppState, now: i64) {
+    // A holder srv knows is alive keeps its lease whether or not it calls heartbeat (Kanban §6.8);
+    // what still expires is recorded as such.
+    super::work_tasks::extend_live_leases(state, now);
+    let expiring = super::work_tasks::expiring(state, now);
+    if let Err(e) = state.work_store.work_queue_reap(now) {
+        // Not fatal: a claim against a not-yet-reaped queue is still correct, only emptier.
+        tracing::warn!(target: "workqueue", error = %e, "reap before claim failed");
+    }
+    for gone in expiring {
+        let to = state.work_store.work_queue_get(&gone.id).ok().flatten().map(|i| i.state).unwrap_or_default();
+        if to != crate::backend::storage::work_queue::work_state::CLAIMED {
+            super::work_tasks::record(state, &gone.id, &gone.claimed_by, "system", "expired", "claimed", &to, "lease expired");
+        }
+        if to == crate::backend::storage::work_queue::work_state::REVIEW {
+            tell_leader_pr_open(state, &gone);
+        }
+    }
+}
+
+/// The words of the note to the lead of a holder that stopped with a pull request of its task still open.
+fn pr_open_note(holder: &str, title: &str, pr_url: &str) -> String {
+    format!(
+        "{holder} stopped while holding \"{title}\", whose pull request is still open ({pr_url}). The task is in Review, still {holder}'s: it closes when the pull request merges, and no claim gives it to another agent. If the pull request is approved and green, merge it; else {holder} or a new holder takes it up."
+    )
+}
+
+/// Tell the lead (once: the task has left Claimed) that the holder stopped with the pull request open.
+fn tell_leader_pr_open(state: &AppState, gone: &crate::backend::storage::work_queue::WorkItem) {
+    let Some(task) = state.work_store.work_board_get(&gone.id).ok().flatten() else { return };
+    if gone.claimed_by_uid.is_empty() {
+        return;
+    }
+    let note = pr_open_note(&gone.claimed_by, &task.item.title, &task.card.pr_url);
+    let key = format!("pr-open-{}", gone.id);
+    if !crate::backend::worker_notes::tell_leader_held(&state.mstore, &gone.claimed_by_uid, &note, &key) {
+        tracing::info!(target: "workqueue", task = %gone.id, "no leader to tell that the holder stopped with a pull request open");
+    }
+}
+
+/// Claim the one task a request names, even a held one (which lifts the hold).
+async fn claim_named(
+    state: &AppState,
+    named: &str,
+    on_board: Option<&crate::backend::storage::work_boards::Board>,
+    filter: &ClaimFilter,
+    req: &ClaimRequest,
+    caller: Option<&super::caller::Caller>,
+    (now, lease): (i64, i64),
+) -> (StatusCode, Json<Value>) {
+    // With a board named, a bare number is that board's.
+    let named = match on_board {
+        Some(b) if named.trim_start_matches('#').chars().all(|c| c.is_ascii_digit()) => format!("{}#{}", b.slug, named.trim_start_matches('#')),
+        _ => named.to_string(),
+    };
+    let id = super::work_tasks::resolve_id(state, &named);
+    if let Some(why) = unclaimable_board(state, &id, &named, filter) {
+        return (StatusCode::OK, Json(json!({ "claimed": false, "why": why })));
+    }
+    let claimed = match state.work_store.work_claim_one(&id, filter, now, lease) {
+        Ok(Some(found)) => Ok(Some(found)),
+        // A task whose lease expired may have been left in Review, a held/failed park or open; the agent
+        // that last held it may take it back by id while nobody else has claimed it since.
+        Ok(None) => state.work_store.work_claim_expired(&id, filter, now, lease),
+        Err(e) => Err(e),
+    };
+    match claimed {
+        Ok(Some((item, from))) => {
+            let num = state.work_store.work_card_ensure(&item.id, now).ok();
+            if from == crate::backend::storage::work_queue::work_state::HELD {
+                super::work_tasks::record(state, &item.id, &item.claimed_by, "agent", "unheld", "held", "open", "claimed by name");
+            }
+            let claim_from = if from == crate::backend::storage::work_queue::work_state::HELD {
+                crate::backend::storage::work_queue::work_state::OPEN
+            } else {
+                from.as_str()
+            };
+            super::work_tasks::record(state, &item.id, &item.claimed_by, "agent", "claimed", claim_from, "claimed", "");
+            publish_changed(state);
+            super::turn_gate_tasks::claimed(state, caller, &item.id);
+            claimed_reply(state, &item, num, &req.block_id, (&req.agent_id, holder_uid(caller)))
+        }
+        Ok(None) => {
+            let why = super::work_tasks::why_not_claimed(state, &id, filter, now);
+            (StatusCode::OK, Json(json!({ "claimed": false, "why": why })))
+        }
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("claim failed: {e}")),
+    }
+}
+
+/// Claim the next eligible task: the claimer's own backlog first, then anyone's.
+fn claim_next(
+    state: &AppState,
+    filter: &ClaimFilter,
+    on_board: Option<&crate::backend::storage::work_boards::Board>,
+    req: &ClaimRequest,
+    caller: Option<&super::caller::Caller>,
+    (now, lease): (i64, i64),
+) -> (StatusCode, Json<Value>) {
     let floor = crate::backend::quota_mode::claim_floor(&state.config_watcher.get_full_config().settings.extra);
-    match state.work_store.work_queue_claim_in(&filter, on_board.as_ref().map(|b| b.id.as_str()), now, lease, floor) {
+    match state.work_store.work_queue_claim_in(filter, on_board.map(|b| b.id.as_str()), now, lease, floor) {
         Ok(Some(item)) => {
             let num = state.work_store.work_card_ensure(&item.id, now).ok();
-            super::work_tasks::record(&state, &item.id, &item.claimed_by, "agent", "claimed", "open", "claimed", "");
-            publish_changed(&state);
-            // `attempt` is echoed at the top level as well as inside `item`
-            // because every subsequent call (heartbeat/complete/release) MUST
-            // pass it back as a fence — see work_queue.rs's ABA note. Making
-            // it prominent here is the difference between a caller that
-            // fences correctly and one that discovers the requirement from a
-            // 404-shaped "not the holder" response.
-            claimed_reply(&state, &item, num, &req.block_id, (&req.agent_id, holder_uid(caller.as_deref())))
+            super::work_tasks::record(state, &item.id, &item.claimed_by, "agent", "claimed", "open", "claimed", "");
+            publish_changed(state);
+            // `attempt` is echoed at the top level as well as inside `item`: every later call
+            // (heartbeat, complete, release) passes it back as a fence, see the ABA note above.
+            super::turn_gate_tasks::claimed(state, caller, &item.id);
+            claimed_reply(state, &item, num, &req.block_id, (&req.agent_id, holder_uid(caller)))
         }
-        Ok(None) => nothing_to_claim(&state, &filter, now, floor),
+        Ok(None) => nothing_to_claim(state, filter, now, floor),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("claim failed: {e}")),
     }
 }
@@ -830,5 +977,19 @@ mod review_for_tests {
         assert_eq!(review_for(Some(true), true), Some(true), "asked for stands");
         assert_eq!(review_for(None, false), None, "a single task keeps the provenance default");
         assert_eq!(review_for(Some(false), false), Some(false));
+    }
+}
+
+#[cfg(test)]
+mod pr_open_note_tests {
+    use super::pr_open_note;
+
+    #[test]
+    fn the_note_names_the_holder_the_task_the_pull_request_and_what_happens_next() {
+        let note = pr_open_note("Mirin", "Fix: the sign-in loop", "https://github.com/o/r/pull/7");
+        assert!(note.starts_with("Mirin stopped while holding \"Fix: the sign-in loop\""), "{note}");
+        assert!(note.contains("https://github.com/o/r/pull/7"), "{note}");
+        assert!(note.contains("in Review, still Mirin's"), "{note}");
+        assert!(note.contains("closes when the pull request merges"), "{note}");
     }
 }

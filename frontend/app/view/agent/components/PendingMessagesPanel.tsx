@@ -91,9 +91,7 @@ export const PendingMessagesPanel = (props: PendingMessagesPanelProps): JSX.Elem
                                     when={waiting()}
                                     fallback={
                                         <>
-                                            Sending — reaching the agent any moment (
-                                            {queuedMessages().length}
-                                            {queuedMessages().length === 1 ? " message" : " messages"})
+                                            {t("pendingPanel.sending", { count: queuedMessages().length })}
                                         </>
                                     }
                                 >
@@ -109,9 +107,7 @@ export const PendingMessagesPanel = (props: PendingMessagesPanelProps): JSX.Elem
                                 </Show>
                             }
                         >
-                            Queued — sends at the agent's next step; ↑ to edit, Esc to send now (
-                            {stillQueuedCount()}
-                            {stillQueuedCount() === 1 ? " message" : " messages"})
+                            {t("pendingPanel.queued", { count: stillQueuedCount() })}
                         </Show>
                     </span>
                     <Show when={stop()}>

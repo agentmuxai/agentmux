@@ -23,10 +23,11 @@ pub(super) static COPILOT: ProviderConfig = ProviderConfig {
     // ACP-native: no fixed on-disk history
     // directory to redirect.
     history_native_subdir: None,
-    auth_extra_env: &[],
+    // The CLI replaces itself with a newer release on its own: off, so the pin holds (the pane said it had updated itself).
+    auth_extra_env: &[("COPILOT_AUTO_UPDATE", "false")],
     unset_env: &[],
     npm_package: "@github/copilot",
-    pinned_version: "1.0.122",
+    pinned_version: "1.0.129",
     base_url_env_var: None,
     supported_vendors: &["github"],
     // Confirmed: GitHub Copilot CLI custom-instructions docs — supports

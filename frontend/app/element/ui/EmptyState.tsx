@@ -7,7 +7,7 @@ import { UiIcon } from "./shared";
 
 import "./pane-parts.scss";
 
-export interface EmptyStateProps {
+interface EmptyStateProps {
     /** A bold first line: "No remotes yet". The text goes in the children. */
     title?: JSX.Element;
     /** A Font Awesome solid icon name, above or before the text. Decorative. */

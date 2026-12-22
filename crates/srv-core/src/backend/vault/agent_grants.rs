@@ -50,7 +50,8 @@ pub fn parse(key: &str) -> Option<Parsed<'_>> {
 /// Whether an entry of `kind` may be given a standing grant: not a person's ID or a card (the Personal and Cards
 /// sections), which are asked about each time.
 pub fn allowed_kind(kind: &str) -> bool {
-    kinds::kind(kind).is_some_and(|k| !matches!(k.section, VaultSection::Personal | VaultSection::Cards))
+    // A passkey has no fill or command to grant: its one use asks for no standing grant.
+    kinds::kind(kind).is_some_and(|k| k.name != "passkey" && !matches!(k.section, VaultSection::Personal | VaultSection::Cards))
 }
 
 /// Whether `entry` has a standing grant for `uid` under `key`.
@@ -141,7 +142,7 @@ mod tests {
         for k in ["api-key", "login", "note"] {
             assert!(allowed_kind(k), "{k}");
         }
-        for k in ["ssn", "passport", "card", "bank-account", "nonsense"] {
+        for k in ["ssn", "passport", "card", "bank-account", "passkey", "nonsense"] {
             assert!(!allowed_kind(k), "{k}");
         }
     }

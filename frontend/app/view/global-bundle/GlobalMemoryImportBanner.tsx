@@ -17,11 +17,12 @@ import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 import { RpcApi, type GlobalMemoryImportSources } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { Button } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 
 /** How a scope is named to the human. */
 export function scopeLabel(scope: string): string {
-    if (scope === "shared") return "your main Global Memory";
-    if (scope.startsWith("channel:")) return `the "${scope.slice("channel:".length)}" channel`;
+    if (scope === "shared") return t("globalMemory.import.scopeShared");
+    if (scope.startsWith("channel:")) return t("globalMemory.import.scopeChannel", { name: scope.slice("channel:".length) });
     return scope;
 }
 
@@ -43,14 +44,15 @@ export const GlobalMemoryImportBanner = (props: { onImported?: () => void }): JS
         setMessage(null);
         try {
             const r = await RpcApi.GlobalMemoryImportCommand(TabRpcClient, { list_id: o.list_id, index });
+            const added = t("globalMemory.import.added", { count: r.added });
             setMessage(
-                `Added ${r.added} entr${r.added === 1 ? "y" : "ies"}` +
-                    (r.renamed ? ` (${r.renamed} renamed: an entry here already had that name)` : "") +
-                    ". Agents get them at their next launch.",
+                r.renamed
+                    ? t("globalMemory.import.doneRenamed", { added, renamed: r.renamed })
+                    : t("globalMemory.import.done", { added }),
             );
             props.onImported?.();
         } catch (e) {
-            setMessage(`Couldn't import: ${e}`);
+            setMessage(t("globalMemory.import.failed", { error: String(e) }));
         } finally {
             setBusy(null);
             void load();
@@ -59,13 +61,12 @@ export const GlobalMemoryImportBanner = (props: { onImported?: () => void }): JS
 
     return (
         <Show when={(offer()?.sources.length ?? 0) > 0 || message()}>
-            <section class="global-memory-import" aria-label="Bring Global Memory from elsewhere">
+            <section class="global-memory-import" aria-label={t("globalMemory.import.aria")}>
                 <For each={offer()?.sources ?? []}>
                     {(src) => (
                         <div class="global-memory-import-source">
                             <span class="global-memory-import-text">
-                                This channel keeps its own Global Memory. {scopeLabel(src.scope)} has{" "}
-                                {src.missing.length} entr{src.missing.length === 1 ? "y" : "ies"} it doesn't:{" "}
+                                {t("globalMemory.import.offer", { scope: scopeLabel(src.scope), count: src.missing.length })}{" "}
                                 <span class="global-memory-import-names">
                                     {src.missing.map((e) => e.name).join(", ")}
                                 </span>
@@ -75,7 +76,7 @@ export const GlobalMemoryImportBanner = (props: { onImported?: () => void }): JS
                                 disabled={busy() !== null}
                                 onClick={() => bring(src.index)}
                             >
-                                {busy() === src.index ? "Bringing…" : "Bring them here"}
+                                {busy() === src.index ? t("globalMemory.import.bringing") : t("globalMemory.import.bring")}
                             </Button>
                         </div>
                     )}

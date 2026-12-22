@@ -11,8 +11,9 @@
 import { isMacOS } from "@/util/platformutil";
 import type { SignalAtom } from "@/util/util";
 import { createSignal, type Accessor } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 
-export interface SearchControls {
+interface SearchControls {
     /** The bar is open. */
     visible: Accessor<boolean>;
     /** Open the bar and focus its field; with the bar already open, select the field's text. */
@@ -36,7 +37,7 @@ function magnifier(controls: SearchControls): ToggleIconButtonDecl {
     return {
         elemtype: "toggleiconbutton",
         icon: "magnifying-glass",
-        title: `Find in conversation (${isMacOS() ? "Cmd" : "Ctrl"}+F)`,
+        get title() { return t("agentFind.tooltip", { modifier: isMacOS() ? "Cmd" : "Ctrl" }); },
         active,
     };
 }

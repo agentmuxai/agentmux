@@ -14,6 +14,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const calls: string[] = [];
+/** What focus_window answers, when a test needs to say the raise did not bring the window to the front. */
+let focusWindowResult: FocusWindowResult | undefined;
 let ws: { oid: string; pinnedtabids: string[]; tabids: string[] } | null;
 let tabs: Record<string, { blockids: string[] }>;
 let models: Record<string, any>;
@@ -55,7 +57,10 @@ vi.mock("@/app/store/global", () => ({
     pushNotification: (n: { title: string; message: string }) => notices.push(n),
     getApi: () => ({
         listWindowInstances: async () => windowInstances,
-        focusWindow: async (label: string) => calls.push(`focusWindow:${label}`),
+        focusWindow: async (label: string) => {
+            calls.push(`focusWindow:${label}`);
+            return focusWindowResult;
+        },
         openWorkspaceInNewWindow: (workspaceId: string) => openWorkspaceInNewWindow(workspaceId),
     }),
 }));
@@ -80,6 +85,8 @@ vi.mock("@/app/util/pane-locate", () => ({
 }));
 vi.mock("@/layout/index", () => ({
     setActiveBlockInStack: (_m: unknown, nodeId: string, blockId: string) => calls.push(`stack:${nodeId}:${blockId}`),
+    LayoutTreeActionType: { InsertNode: "insert" },
+    newLayoutNode: (_a: unknown, _b: unknown, _c: unknown, data: { blockId: string }) => ({ id: `node-${data.blockId}`, data }),
 }));
 vi.mock("@/layout/lib/layoutModelHooks", () => ({ getLayoutModelForTabById: (id: string) => models[id] }));
 vi.mock("@/app/store/rpc-api", () => ({
@@ -126,8 +133,28 @@ function modelWithPane(nodeId: string, members: string[], magnified?: string, mi
     };
 }
 
+/** A shown tab whose layout has a tree but no pane for the block the tab lists: `treeReducer` gives it one. */
+function modelMissingAPane() {
+    const placed = new Set<string>();
+    const model: any = modelWithPane("n1", ["a"]);
+    model.treeState = { rootNode: { id: "root" }, focusedNodeId: "n1" };
+    const known = model.getNodeByBlockId;
+    model.getNodeByBlockId = (b: string) => (placed.has(b) ? { id: `node-${b}` } : known(b));
+    model.treeReducer = (action: { type: string; node: { id: string; data: { blockId: string } } }) => {
+        calls.push(`insert:${action.node.data.blockId}`);
+        placed.add(action.node.data.blockId);
+        model.treeState.focusedNodeId = action.node.id;
+    };
+    model.focusNode = (id: string) => {
+        model.treeState.focusedNodeId = id;
+        calls.push(`focusNode:${id}`);
+    };
+    return model;
+}
+
 beforeEach(() => {
     calls.length = 0;
+    focusWindowResult = undefined;
     located.length = 0;
     locateOpts.length = 0;
     notices.length = 0;
@@ -205,13 +232,61 @@ describe("revealBlock in this window only", () => {
         expect(notices).toEqual([]); // the caller has the answer; nothing to tell the user
     });
 
-    it("a this-window-only request that fails for another reason still says so", async () => {
-        models.t2 = undefined; // the tab's layout never arrives
+    it("a pane its tab lists but its layout has no node for is given one and shown", async () => {
+        vi.useFakeTimers();
+        tabs = { t1: { blockids: ["a", "orphan"] }, orphan: { meta: { view: "agent" } } } as unknown as typeof tabs;
+        models.t1 = modelMissingAPane();
+        const p = revealBlock("orphan", { localOnly: true });
+        await vi.advanceTimersByTimeAsync(1200);
+        expect((await p).ok).toBe(true);
+        expect(calls.filter((c) => c.startsWith("insert:"))).toEqual(["insert:orphan"]);
+        expect(calls).toContain("focusNode:node-orphan");
+        expect(notices).toEqual([]);
+    });
+
+    it("a parked agent has no pane by design: it is not given one, and the reveal ends saying so", async () => {
+        vi.useFakeTimers();
+        tabs = { t1: { blockids: ["a", "orphan"] }, orphan: { meta: { view: "agent", "agent:parked": true } } } as unknown as typeof tabs;
+        models.t1 = modelMissingAPane();
+        const p = revealBlock("orphan", { localOnly: true });
+        await vi.advanceTimersByTimeAsync(1200);
+        expect(await p).toMatchObject({ ok: false, reason: "unplaced" });
+        expect(calls.some((c) => c.startsWith("insert:"))).toBe(false);
+        expect(notices.map((n) => n.message)).toEqual(["it has no pane in its tab"]);
+    });
+
+    it("a layout that is slow to arrive is waited for, with one notice saying what for, and the pane shows when it comes", async () => {
+        models.t2 = undefined; // the tab's layout is not built yet
+        vi.useFakeTimers();
+        const p = revealBlock("agentB", { localOnly: true });
+        await vi.advanceTimersByTimeAsync(6000);
+        expect(notices.map((n) => n.message)).toEqual(["Still opening that pane: waiting for its tab to show it."]);
+        models.t2 = modelWithPane("pane", ["agentA", "agentB"]);
+        await vi.advanceTimersByTimeAsync(400);
+        expect((await p).ok).toBe(true);
+        expect(notices).toHaveLength(1);
+    });
+
+    it("a quiet request that waits still says what for: quiet keeps a failure to its caller, and this is not one", async () => {
+        models.t2 = undefined;
+        vi.useFakeTimers();
+        const p = revealBlock("agentB", { localOnly: true, quiet: true });
+        await vi.advanceTimersByTimeAsync(6000);
+        expect(notices.map((n) => n.message)).toEqual(["Still opening that pane: waiting for its tab to show it."]);
+        models.t2 = modelWithPane("pane", ["agentA", "agentB"]);
+        await vi.advanceTimersByTimeAsync(400);
+        expect((await p).ok).toBe(true);
+    });
+
+    it("a pane its tab no longer lists ends the wait, saying it was just closed", async () => {
+        models.t2 = undefined;
         vi.useFakeTimers();
         const p = revealBlock("agentB", { localOnly: true });
         await vi.advanceTimersByTimeAsync(2000);
+        tabs.t2.blockids = ["agentA"];
+        await vi.advanceTimersByTimeAsync(200);
         expect((await p).ok).toBe(false);
-        expect(notices.map((n) => n.message)).toEqual(["the tab did not show it in time. Click again"]);
+        expect(notices.map((n) => n.message)).toContain("it was just closed");
     });
 
     it("a tabId hint is tried first", async () => {
@@ -356,6 +431,23 @@ describe("revealBlock — a block in another window (spec §4.3)", () => {
         expect(calls).toEqual(["block.reveal:remote", "focusWindow:second"]);
     });
 
+    it("reports a window that showed the pane but could not be brought to the front, instead of pretending it was raised", async () => {
+        blockReveal = async () => ({ found: true, window_id: "win-other", revealed: true });
+        focusWindowResult = { found: true, raised: true, restored: false, moved: false, foreground: false };
+        const result = await revealBlock("remote", { source: "picker", quiet: true, requireRaised: true });
+        expect(result).toMatchObject({ ok: false, reason: "remote-failed", detail: "window-not-raised" });
+        expect(calls).toEqual(["block.reveal:remote", "focusWindow:second"]);
+        expect(notices).toEqual([]);
+    });
+
+    it("does not turn a refused raise into a failure for callers that do not require it", async () => {
+        blockReveal = async () => ({ found: true, window_id: "win-other", revealed: true });
+        focusWindowResult = { found: true, raised: true, restored: false, moved: false, foreground: false };
+        const result = await revealBlock("remote");
+        expect(result).toEqual({ ok: true });
+        expect(calls).toEqual(["block.reveal:remote", "focusWindow:second"]);
+    });
+
     it("waits for the other window's answer: it showed the pane, could not, or did not say", async () => {
         let asked: boolean | undefined;
         blockReveal = async (d) => ((asked = d.await_ack), { found: true, window_id: "win-other", revealed: false, reason: "layout-timeout" });
@@ -364,6 +456,12 @@ describe("revealBlock — a block in another window (spec §4.3)", () => {
         expect(notices.map((n) => n.message)).toEqual(["the other window could not show it"]);
         blockReveal = async () => ({ found: true, window_id: "win-other" });
         expect(await revealBlock("remote")).toMatchObject({ ok: false, reason: "remote-timeout" });
+    });
+
+    it("an other window that closed before it answered is named, not called slow", async () => {
+        blockReveal = async () => ({ found: true, window_id: "win-other", revealed: false, reason: "window-closed" });
+        expect(await revealBlock("remote")).toMatchObject({ ok: false, reason: "remote-failed", detail: "window-closed" });
+        expect(notices.map((n) => n.message)).toEqual(["the other window was closed"]);
     });
 
     it("a reveal an agent or the host asked for is not a step of the trail; a click (widget bar, a notice's Show) is", async () => {
@@ -514,9 +612,9 @@ describe("isWorkspaceClosedFailure", () => {
 describe("tellRevealFailure", () => {
     it("gives the notice a caller held back, with the true words, and none for a newer click or a block that is not here", () => {
         const before = notices.length;
-        tellRevealFailure("remote", { reason: "layout-timeout" }, "widget");
+        tellRevealFailure("remote", { reason: "stuck" }, "widget");
         expect(notices.slice(before)).toHaveLength(1);
-        expect(notices[before].message).toBe("the tab did not show it in time. Click again");
+        expect(notices[before].message).toBe("it did not respond in time");
         tellRevealFailure("remote", { reason: "superseded" }, "widget");
         tellRevealFailure("remote", { reason: "not-found" }, "widget");
         expect(notices).toHaveLength(before + 1);

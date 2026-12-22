@@ -20,8 +20,57 @@ struct Case {
 
 fn cases() -> Vec<Case> {
     let c = |tool, args, reply, path, sent, says| Case { tool, args, reply, path, sent, says };
+    let many: Vec<Value> = (0..21).map(|i| json!({ "id": format!("e{i}") })).collect();
     vec![
         c("GlobalMemoryList", json!({}), json!({ "entries": [{ "id": "e1" }] }), "/api/v1/agent/globalmemory/list", json!({}), &["\"id\": \"e1\""]),
+        c(
+            "GlobalMemoryList",
+            json!({ "query": "billing", "changed_since": 1_797_000_000_000_i64, "limit": 5 }),
+            json!({ "entries": [{ "id": "e1" }] }),
+            "/api/v1/agent/globalmemory/list?query=billing&changed_since=1797000000000&limit=5",
+            json!({}),
+            &["\"id\": \"e1\""],
+        ),
+        c(
+            "GlobalMemoryList",
+            json!({ "since": 1_797_000_000_000_i64 }),
+            json!({ "entries": [{ "id": "e1" }] }),
+            "/api/v1/agent/globalmemory/list?changed_since=1797000000000",
+            json!({}),
+            &["\"id\": \"e1\""],
+        ),
+        c(
+            "GlobalMemoryList",
+            json!({ "include": ["removed", "sync"] }),
+            json!({ "entries": [{ "id": "e1" }] }),
+            "/api/v1/agent/globalmemory/list?include=removed%2Csync",
+            json!({}),
+            &["\"id\": \"e1\""],
+        ),
+        c(
+            "GlobalMemoryList",
+            json!({ "limit": 5.0 }),
+            json!({ "entries": [{ "id": "e1" }] }),
+            "/api/v1/agent/globalmemory/list?limit=5",
+            json!({}),
+            &["\"id\": \"e1\""],
+        ),
+        c(
+            "GlobalMemoryList",
+            json!({ "limit": -1.0 }),
+            json!({ "entries": [{ "id": "e1" }] }),
+            "/api/v1/agent/globalmemory/list",
+            json!({}),
+            &["\"id\": \"e1\""],
+        ),
+        c(
+            "GlobalMemoryList",
+            json!({}),
+            json!({ "entries": many }),
+            "/api/v1/agent/globalmemory/list",
+            json!({}),
+            &["21 entries; narrow with query or changed_since"],
+        ),
         c(
             "GlobalMemoryRead",
             json!({ "id": "e1" }),

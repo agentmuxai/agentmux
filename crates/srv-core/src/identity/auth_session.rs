@@ -26,6 +26,9 @@ use serde::{Deserialize, Serialize};
 
 use super::auth_patterns::{grok_device_code, grok_device_prompt, match_line, url_with_user_code, AuthPatternMatch};
 
+/// The path of Codex's device-code page (`codex login --device-auth`).
+const CODEX_DEVICE_PAGE: &str = "/codex/device";
+
 /// Wall-clock cap on a single auth session. Past this, the session
 /// transitions to `Failed` and its CLI is killed, whether or not anyone is
 /// polling it (`sweep`).
@@ -304,6 +307,12 @@ impl AuthSessionManager {
             AuthPatternMatch::OAuthUrl(url) => {
                 if session.provider_id == "grok" && !url.contains("user_code=") {
                     session.hold_bare_grok_url(url);
+                } else if session.provider_id == "codex" && url.contains(CODEX_DEVICE_PAGE) {
+                    // Codex's device page asks for the one-time code printed on the line after it: the link is held until the code
+                    // arrives, so the sign-in panel is given both and never the link alone.
+                    if session.captured_url.is_none() {
+                        session.captured_url = Some(url.clone());
+                    }
                 } else if session.captured_url.is_none() {
                     session.captured_url = Some(url.clone());
                     if matches!(session.status, AuthSessionStatus::Pending) {
@@ -474,15 +483,19 @@ impl AuthSessionManager {
             handle.abort();
         }
         refs.stdin_senders.remove(session_id);
-        // PTY transport: abort() doesn't reach the spawn_blocking
-        // wait task, so kill the child by PID. Pipes path doesn't
-        // need this — its tokio Child uses kill_on_drop.
+        // abort() doesn't reach a PTY's spawn_blocking wait task, so the child is killed by PID; the pipe path's
+        // `kill_on_drop` reaches only the process it started. A harness that starts its sign-in through a wrapper (a
+        // node shim that runs the native binary) leaves that binary alive, holding its callback port: so the child's
+        // whole group goes too (it leads one: a PTY child is a session leader, a piped one is spawned with its own
+        // group). #49968.
         if let Some(pid) = refs.pty_pids.remove(session_id) {
             if let Err(e) = kill_pid(pid) {
                 tracing::warn!(pid, session_id, error = %e, "end_session: kill_pid failed");
             } else {
-                tracing::info!(pid, session_id, "end_session: PTY child killed");
+                tracing::info!(pid, session_id, "end_session: login child killed");
             }
+            // The group's TERM, a short grace, then KILL: on a thread of its own so ending a session does not wait.
+            std::thread::spawn(move || agentmux_common::process::kill_process_group(pid));
         }
     }
 
@@ -501,9 +514,9 @@ impl AuthSessionManager {
             .is_none_or(|s| s.status.is_terminal())
     }
 
-    /// Register the PID of a PTY-backed auth subprocess so
-    /// `cancel_session` can terminate it. Called by `auth.start`
-    /// after spawning a PTY login (in addition to `attach_process`).
+    /// Register the PID of an auth subprocess (a PTY login's, or a piped one's, which leads its own process group)
+    /// so `cancel_session` can terminate it and the group it started. Called by `auth.start` after spawning the
+    /// login (in addition to `attach_process`).
     pub fn attach_pty_pid(&self, session_id: &str, pid: u32) {
         self.process_refs.lock().unwrap().pty_pids.insert(session_id.to_string(), pid);
         // Registered first, checked second: a session ended (replaced,
@@ -964,12 +977,21 @@ mod tests {
         m.record_line(&id, "RC63-52E85");
         assert_eq!(m.poll_session(&id).unwrap().status, AuthSessionStatus::Pending);
         m.record_line(&id, "   https://auth.openai.com/codex/device");
-        assert!(matches!(m.poll_session(&id).unwrap().status, AuthSessionStatus::UrlAvailable { .. }));
+        assert_eq!(m.poll_session(&id).unwrap().status, AuthSessionStatus::Pending, "the link waits for its code");
         m.record_line(&id, "   RC63-52E85");
         assert_eq!(
             m.poll_session(&id).unwrap().status,
             AuthSessionStatus::CodeEmitted { device_code: "RC63-52E85".into(), verification_url: "https://auth.openai.com/codex/device".into() }
         );
+    }
+
+    /// A Codex sign-in that is not the device-code page (the browser flow) is offered as soon as its link is printed.
+    #[test]
+    fn a_codex_browser_link_is_offered_at_once() {
+        let m = AuthSessionManager::new();
+        let id = m.start_session("codex".into(), None).session_id;
+        m.record_line(&id, "   https://auth.openai.com/oauth/authorize?client_id=x&state=y");
+        assert!(matches!(m.poll_session(&id).unwrap().status, AuthSessionStatus::UrlAvailable { .. }));
     }
 
     /// Grok prints the URL, a prompt, then the code. The poll must not open the URL until the code is in it.

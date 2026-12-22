@@ -4,7 +4,7 @@
 //! Session-aware Linux startup splash.
 //!
 //! The launcher is up in milliseconds; `agentmux-cef` *is* the multi-second cold
-//! start (CEF init + GPU channel + page load). This paints a pulsing logo
+//! start (CEF init + GPU channel + page load). This paints the flipping four-block mark
 //! over a dark backdrop in that gap — the Linux analogue of `splash.rs` (Win32)
 //! and `splash_mac.rs` (Cocoa).
 //!
@@ -42,10 +42,6 @@ pub(crate) const BG_B: u8 = 0x1F;
 pub(crate) const PADDING: i32 = 28;
 /// ~60 fps animation tick.
 pub(crate) const FRAME_MS: u64 = 16;
-const FADE_IN_S: f32 = 0.2;
-const PULSE_HZ: f32 = 1.1;
-const PULSE_MIN: f32 = 0.73;
-const PULSE_MAX: f32 = 1.0;
 /// Self-dismiss if the host never signals first paint (crash before frame).
 pub(crate) const DISMISS_TIMEOUT: Duration = Duration::from_secs(10);
 /// Rounded-corner radius for the backdrop (px). Matches splash_mac.rs.
@@ -62,8 +58,6 @@ pub(crate) const BORDER_G: u8 = 0x0D;
 pub(crate) const BORDER_B: u8 = 0x10;
 pub(crate) const BORDER_WIDTH_PX: i32 = 2;
 
-/// Brain logo as straight (non-pre-multiplied) RGBA8, emitted by build.rs.
-pub(crate) static BRAIN_RGBA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/brain_rgba.bin"));
 include!(concat!(env!("OUT_DIR"), "/brain_dims.rs")); // pub const BRAIN_W / BRAIN_H (i32)
 
 // ── Stage list band (startup telemetry between brain and footer) ─────────────
@@ -254,16 +248,12 @@ pub(crate) fn min_hold() -> Duration {
         .unwrap_or(Duration::from_millis(450))
 }
 
-/// Pulse alpha in 0..=1 for elapsed seconds since the splash appeared: a linear
-/// ramp 0→1 over `FADE_IN_S`, then a `PULSE_HZ` sine between `PULSE_MIN..PULSE_MAX`
-/// (the backdrop stays opaque; only the brain's alpha breathes). Shared by both
-/// backends.
-pub(crate) fn pulse_alpha(t: f32) -> f32 {
-    if t < FADE_IN_S {
-        return t / FADE_IN_S;
-    }
-    let s = (((t - FADE_IN_S) * std::f32::consts::TAU * PULSE_HZ).sin() + 1.0) * 0.5;
-    PULSE_MIN + s * (PULSE_MAX - PULSE_MIN)
+/// The seconds the mark has been animating when `elapsed` has passed since the splash appeared, or None when the
+/// OS asks for less motion (the mark then rests whole). Read once. Shared by both backends.
+pub(crate) fn mark_time(elapsed: Duration) -> Option<f32> {
+    static STILL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let still = *STILL.get_or_init(crate::logo_flip::os_reduced_motion);
+    (!still).then(|| elapsed.as_secs_f32())
 }
 
 /// Global fade-out opacity in 0..=1. Returns 1.0 until `fade_start` is set, then
@@ -314,7 +304,7 @@ fn corner_coverage(x: i32, y: i32, w: i32, h: i32, radius: f32) -> f32 {
 }
 
 /// Composite one frame, **pre-multiplied**, into a 4-byte-per-pixel buffer: the
-/// dark backdrop with the centered brain blended at `brain_alpha`, the stage list
+/// dark backdrop with the centered mark (`mark_t`: seconds into its flip, None at rest), the stage list
 /// band, and the footer identity strip — all masked to a `radius`-rounded rect
 /// and scaled by the global `window_alpha` (fade-out). Pre-multiplied output is
 /// what both X Render compositors and `wl_shm` ARGB8888 expect. `bgr` selects
@@ -327,7 +317,7 @@ pub(crate) fn render_frame(
     buf: &mut [u8],
     w: i32,
     h: i32,
-    brain_alpha: f32,
+    mark_t: Option<f32>,
     window_alpha: f32,
     radius: f32,
     bgr: bool,
@@ -338,20 +328,23 @@ pub(crate) fn render_frame(
     // Center the brain in the brain region (above stage band and footer), not the
     // whole card — otherwise the stage band + footer would push it off-center.
     let oy = (h - FOOTER_H - STAGE_H - BRAIN_H) / 2;
+    // The mark on a clear, pre-multiplied BGRA square (logo_flip.rs), blended over the backdrop below.
+    let mut mark = vec![0u8; (BRAIN_W * BRAIN_H * 4) as usize];
+    crate::logo_flip::paint(&mut mark, BRAIN_W, BRAIN_H, 0.0, 0.0, BRAIN_W as f32, mark_t.unwrap_or(0.0), mark_t.is_none());
     for y in 0..h {
         for x in 0..w {
             // Backdrop, in RGB.
             let mut rr = BG_R as f32;
             let mut gg = BG_G as f32;
             let mut bb = BG_B as f32;
-            // Brain over backdrop (straight alpha).
+            // Mark over backdrop (pre-multiplied B, G, R, A).
             let (bx, by) = (x - ox, y - oy);
             if bx >= 0 && bx < BRAIN_W && by >= 0 && by < BRAIN_H {
                 let si = ((by * BRAIN_W + bx) * 4) as usize;
-                let ba = (BRAIN_RGBA[si + 3] as f32 / 255.0) * brain_alpha;
-                rr = rr * (1.0 - ba) + BRAIN_RGBA[si] as f32 * ba;
-                gg = gg * (1.0 - ba) + BRAIN_RGBA[si + 1] as f32 * ba;
-                bb = bb * (1.0 - ba) + BRAIN_RGBA[si + 2] as f32 * ba;
+                let inv = 1.0 - mark[si + 3] as f32 / 255.0;
+                rr = rr * inv + mark[si + 2] as f32;
+                gg = gg * inv + mark[si + 1] as f32;
+                bb = bb * inv + mark[si] as f32;
             }
             // Darkened border band: blend toward BORDER_* the further a pixel
             // falls outside the shrunk "interior" rect (inset by

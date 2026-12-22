@@ -6,6 +6,8 @@
  * the person never reads "Host" or "Sandbox" for an agent's runtime.
  */
 import { cleanup, render, screen } from "@solidjs/testing-library";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { RuntimeBadge } from "./RuntimeBadge";
 
@@ -51,5 +53,20 @@ describe("RuntimeBadge", () => {
     it("shows an unknown runtime as it is stored", () => {
         render(() => <RuntimeBadge runtime="standalone" />);
         expect(screen.getByText("standalone")).toBeTruthy();
+    });
+});
+
+describe("the composer strip's tag is one colour in every pane", () => {
+    // A pane's backdrop re-points the warning tokens and the tints, and a translucent wash of them let the pane's
+    // own colour show through (a red pane made the amber NATIVE tag read red). The tag's rules hold fixed colours.
+    const scss = readFileSync(resolve(process.cwd(), "frontend/app/view/agent/components/RuntimeBadge.scss"), "utf8");
+    const rule = (kind: "host" | "container") =>
+        scss.match(new RegExp(`&--tag#\\{&\\}--${kind}\\s*\\{([^}]*)\\}`))![1];
+
+    it.each(["host", "container"] as const)("paints the %s tag with fixed, opaque colours", (kind) => {
+        const body = rule(kind);
+        expect(body).not.toMatch(/var\(/);
+        expect(body).toMatch(/color:\s*#[0-9a-f]{6}/i);
+        expect(body).toMatch(/background:\s*#[0-9a-f]{6}\b/i);
     });
 });

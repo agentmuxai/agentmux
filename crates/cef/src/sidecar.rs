@@ -140,6 +140,8 @@ pub fn use_launcher_endpoints(
         // owns it) and we do NOT create a Job Object (launcher's J0
         // already covers srv via assignment, not inheritance).
         *state.auth_key.lock() = auth_key;
+        // The host shows srv's service route this secret, not the instance key (`client::service_call`).
+        crate::client::hold_host_credential(&host_reg_secret);
         *state.host_reg_secret.lock() = host_reg_secret;
         *state.backend_pid.lock() = Some(pid);
         *state.backend_started_at.lock() = Some(chrono::Utc::now().to_rfc3339());
@@ -153,6 +155,7 @@ pub fn use_launcher_endpoints(
         // Config dir is now known — materialize settings.json (see the
         // helper's doc comment for why this can't wait for the Settings pane).
         seed_settings_file(state);
+        warm_login_path();
 
         let version = env!("CARGO_PKG_VERSION").to_string();
         Ok(BackendSpawnResult {
@@ -214,6 +217,15 @@ pub(crate) fn may_adopt_launcher_backend(host_exe_dir: &std::path::Path) -> bool
     !agentmux_common::is_dev_build_exe(host_exe_dir) || crate::launcher_is_genuine_parent()
 }
 
+/// Build the user's login-shell PATH in the background when the app was opened from Finder or the Dock (launchd's bare
+/// PATH), so a sign-in started later gets it at once instead of waiting for a login shell. `spawn_backend` builds one
+/// itself; this is for the host that adopts the launcher's srv, which never calls it.
+pub(crate) fn warm_login_path() {
+    if agentmux_common::looks_like_launchd_default(&std::env::var("PATH").unwrap_or_default()) {
+        std::thread::spawn(|| drop(agentmux_common::resolve_login_path()));
+    }
+}
+
 /// The `settings.json` this host's srv reads: the launcher's paths when the
 /// host adopts the launcher's srv (the startup rule,
 /// [`may_adopt_launcher_backend`]), else the ones `spawn_backend`
@@ -236,6 +248,13 @@ pub(crate) fn settings_file() -> Option<std::path::PathBuf> {
         resolve_spawn_paths().ok()
     };
     paths.map(|p| p.settings_file())
+}
+
+/// The registration secret this host made for the srv it spawns. The host shows srv's service route this one, not the instance key.
+fn held_host_secret(state: &AppState) -> String {
+    let secret = state.host_reg_secret.lock().clone();
+    crate::client::hold_host_credential(&secret);
+    secret
 }
 
 /// Spawn the agentmux-srv backend sidecar and wait for it to signal
@@ -300,7 +319,7 @@ pub async fn spawn_backend(state: &Arc<AppState>) -> Result<BackendSpawnResult, 
 
     // Spawn the process
     let auth_key = state.auth_key.lock().clone();
-    let host_reg_secret = state.host_reg_secret.lock().clone();
+    let host_reg_secret = held_host_secret(state);
     // Never log any part of the auth key: it opens every instance route.
     tracing::info!("Spawning agentmux-srv");
 
@@ -475,7 +494,7 @@ pub async fn spawn_backend(state: &Arc<AppState>) -> Result<BackendSpawnResult, 
         let payload = serde_json::json!({
             "pid": pid,
         });
-        crate::events::emit_event_from_state(
+        crate::events::emit_event_to_top_level_windows(
             &state_for_monitor,
             "backend-terminated",
             &payload,

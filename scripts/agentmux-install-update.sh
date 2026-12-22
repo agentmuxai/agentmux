@@ -2,8 +2,8 @@
 # agentmux-install-update <file> <version> <launcher pid>
 # agentmux-install-update --go-back <version> <launcher pid>
 #
-# Installs an AgentMux .deb or .rpm that AgentMux downloaded for its own upgrade.
-# Shipped by both packages as /opt/agentmux/bin/agentmux-install-update and run as
+# Installs an AgentMux .deb, .rpm or Arch package that AgentMux downloaded for its own upgrade.
+# Shipped by all three packages as /opt/agentmux/bin/agentmux-install-update and run as
 # root through pkexec (polkit action ai.agentmux.install-update), so the desktop
 # asks for the user's password. See docs/specs/SPEC_LINUX_PACKAGE_UPGRADE_AND_REPOSITORY_2026_10_24.md §3.2.
 #
@@ -18,6 +18,11 @@
 #     manifest, is checked against the checksum GitHub lists for it);
 #   - the package must be `agentmux`, exactly <version>, for this architecture, and
 #     newer than the installed one;
+#   - an Arch package is installed only with the signature AgentMux's pacman repository
+#     made for it, checked against the key this computer's pacman trusts (never with the
+#     signature check off): the release asset itself is unsigned, so the signature is
+#     fetched from the repository (HTTPS) and the file is the one the signed manifest
+#     lists, which is the one the repository holds;
 #   - nothing may run from /opt/agentmux (any user's AgentMux) once the launcher has
 #     quit, since replacing libcef.so under a running CEF can crash it.
 #
@@ -47,6 +52,8 @@ STATE_DIR="${AGENTMUX_STATE_DIR:-/var/lib/agentmux}"
 PROC_DIR="${AGENTMUX_PROC_DIR:-/proc}"
 QUIT_WAIT="${AGENTMUX_QUIT_WAIT:-120}"
 DOWNLOAD_BASE="${AGENTMUX_DOWNLOAD_BASE:-https://github.com/agentmuxai/agentmux/releases/download}"
+PACKAGES_BASE="${AGENTMUX_PACKAGES_BASE:-https://packages.agentmux.ai}"
+PACMAN_CONF="${AGENTMUX_PACMAN_CONF:-/etc/pacman.conf}"
 
 die() {
     echo "agentmux-install-update: $*" >&2
@@ -86,9 +93,21 @@ if dpkg-query -S "$LAUNCHER" >/dev/null 2>&1; then
     OWNER=deb
 elif rpm -qf "$LAUNCHER" >/dev/null 2>&1; then
     OWNER=rpm
+elif [ "$(pacman -Qoq "$LAUNCHER" 2>/dev/null)" = agentmux ]; then
+    # The package named agentmux: an install from agentmux-bin or any other name is not this one.
+    OWNER=pacman
 else
-    die "AgentMux isn't installed by dpkg or rpm"
+    die "AgentMux isn't installed by dpkg, rpm or pacman"
 fi
+
+# The installed version, from the package database of the manager that owns the install (never from the caller).
+installed_version() {
+    case "$OWNER" in
+    deb) dpkg-query -W -f='${Version}' agentmux 2>/dev/null ;;
+    rpm) rpm -q --queryformat '%{VERSION}' agentmux 2>/dev/null ;;
+    pacman) pacman -Q agentmux 2>/dev/null | awk '{ sub(/-[^-]*$/, "", $2); print $2 }' ;;
+    esac
+}
 
 # --- the file: a regular file of the invoking user, copied into a directory only
 # root can enter, without following a symlink; or, going back, none ---
@@ -122,13 +141,13 @@ if [ "$GO_BACK" = 1 ]; then
     RECORD_TO=$(sed -n 's/^to=//p' "$STATE_DIR/last-upgrade" 2>/dev/null | head -n 1)
     [ -n "$RECORD_FROM" ] && [ -n "$RECORD_TO" ] || die "there is no upgrade to go back from"
     [ "$VERSION" = "$RECORD_FROM" ] || die "the last upgrade replaced $RECORD_FROM, not $VERSION"
-    if [ "$OWNER" = deb ]; then
-        NOW=$(dpkg-query -W -f='${Version}' agentmux 2>/dev/null)
-    else
-        NOW=$(rpm -q --queryformat '%{VERSION}' agentmux 2>/dev/null)
-    fi
+    NOW=$(installed_version)
     [ "$NOW" = "$RECORD_TO" ] || die "AgentMux $NOW is installed, not $RECORD_TO, so there is nothing to go back from"
-    if [ "$OWNER" = deb ]; then NAME="AgentMux_${VERSION}_amd64.deb"; else NAME="AgentMux-${VERSION}-1.x86_64.rpm"; fi
+    case "$OWNER" in
+    deb) NAME="AgentMux_${VERSION}_amd64.deb" ;;
+    rpm) NAME="AgentMux-${VERSION}-1.x86_64.rpm" ;;
+    pacman) NAME="agentmux-${VERSION}-1-x86_64.pkg.tar.zst" ;;
+    esac
     KIND=$OWNER
     COPY="$WORK/$NAME"
     fetch "$DOWNLOAD_BASE/v$VERSION/$NAME" 900 follow >"$COPY" || die "can't download AgentMux $VERSION to go back to it"
@@ -147,6 +166,7 @@ else
     case "$NAME" in
     "AgentMux_${VERSION}_amd64.deb") KIND=deb ;;
     "AgentMux-${VERSION}-1.x86_64.rpm") KIND=rpm ;;
+    "agentmux-${VERSION}-1-x86_64.pkg.tar.zst") KIND=pacman ;;
     *) die "$NAME isn't the AgentMux $VERSION package" ;;
     esac
     COPY="$WORK/$NAME"
@@ -199,11 +219,7 @@ get_release_file "AgentMux-$VERSION-envelope.json" \
 # caller). Going back to an older version is not an upgrade: it has no floor to hold.
 INSTALLED_ARG=
 if [ "$GO_BACK" != 1 ]; then
-    if [ "$OWNER" = deb ]; then
-        INSTALLED_NOW=$(dpkg-query -W -f='${Version}' agentmux 2>/dev/null)
-    else
-        INSTALLED_NOW=$(rpm -q --queryformat '%{VERSION}' agentmux 2>/dev/null)
-    fi
+    INSTALLED_NOW=$(installed_version)
     [ -n "$INSTALLED_NOW" ] || die "can't tell which AgentMux version is installed"
     INSTALLED_ARG="installed:$INSTALLED_NOW"
 fi
@@ -236,7 +252,7 @@ case "$VERIFY_RC" in
 *) die "${VERIFY_MSG:-can't check the signature of AgentMux $VERSION}" ;;
 esac
 
-[ "$OWNER" = "$KIND" ] || die "AgentMux was installed from a .$OWNER, not a .$KIND"
+[ "$OWNER" = "$KIND" ] || die "AgentMux was installed by $OWNER, and $NAME is a $KIND package"
 
 # --- the package itself ---
 ARCH_NOW=$(uname -m)
@@ -246,6 +262,16 @@ if [ "$KIND" = deb ]; then
     PKG_ARCH=$(dpkg-deb --field "$COPY" Architecture 2>/dev/null)
     [ "$ARCH_NOW" = x86_64 ] && [ "$PKG_ARCH" = amd64 ] || die "$NAME is for $PKG_ARCH, not this computer"
     INSTALLED=$(dpkg-query -W -f='${Version}' agentmux 2>/dev/null)
+elif [ "$KIND" = pacman ]; then
+    # An Arch package's own description is its .PKGINFO: `pkgver` is <version>-<release>.
+    PKGINFO=$(bsdtar -xOf "$COPY" .PKGINFO 2>/dev/null) || die "$NAME isn't an Arch package"
+    pkginfo() { printf '%s\n' "$PKGINFO" | sed -n "s/^$1 = //p" | head -n 1; }
+    PKG_NAME=$(pkginfo pkgname)
+    PKG_VERSION=$(pkginfo pkgver)
+    PKG_VERSION=${PKG_VERSION%-*}
+    PKG_ARCH=$(pkginfo arch)
+    [ "$ARCH_NOW" = x86_64 ] && [ "$PKG_ARCH" = x86_64 ] || die "$NAME is for $PKG_ARCH, not this computer"
+    INSTALLED=$(installed_version)
 else
     PKG_NAME=$(rpm -qp --queryformat '%{NAME}' "$COPY" 2>/dev/null) || die "$NAME isn't an .rpm"
     PKG_VERSION=$(rpm -qp --queryformat '%{VERSION}' "$COPY" 2>/dev/null)
@@ -259,6 +285,8 @@ fi
 newer() {
     if [ "$KIND" = deb ]; then
         dpkg --compare-versions "$1" gt "$2"
+    elif [ "$KIND" = pacman ]; then
+        [ "$(vercmp "$1" "$2")" = 1 ]
     else
         [ "$(rpm --eval "%{lua: print(rpm.vercmp('$1', '$2'))}" 2>/dev/null)" = 1 ]
     fi
@@ -267,6 +295,21 @@ if [ "$GO_BACK" = 1 ]; then
     newer "$INSTALLED" "$VERSION" || die "$VERSION isn't older than the installed $INSTALLED"
 else
     newer "$VERSION" "$INSTALLED" || die "$VERSION isn't newer than the installed $INSTALLED"
+fi
+
+# --- an Arch package: the repository's own signature for it, which pacman's keyring must trust ---
+# The release asset is unsigned; the repository (packages.agentmux.ai) holds the same file with a detached signature. Checking it here,
+# before the person is told all is well, means a computer whose pacman doesn't trust AgentMux's repository key refuses now, and says
+# what to do, instead of after AgentMux has quit.
+if [ "$KIND" = pacman ]; then
+    case "$PACKAGES_BASE" in
+    https://packages.agentmux.ai) ;;
+    *) { [ -n "${AGENTMUX_HELPER_TEST:-}" ] && [ -z "${AGENTMUX_HELPER_STRICT_BASE:-}" ]; } || die "the package address isn't AgentMux's repository" ;;
+    esac
+    fetch "$PACKAGES_BASE/arch/x86_64/$NAME.sig" 60 follow >"$COPY.sig" 2>/dev/null || die "can't download the signature of $NAME from AgentMux's repository (no network, or the repository doesn't have it yet); try again later"
+    [ -s "$COPY.sig" ] && [ "$(wc -c <"$COPY.sig")" -lt 4096 ] || die "the repository's signature for $NAME isn't one"
+    pacman-key --verify "$COPY.sig" >&2 2>&1 \
+        || die "pacman can't verify $NAME: its keyring doesn't trust AgentMux's repository key. Add and sign the key as the download page says, or run: sudo pacman -Syu"
 fi
 
 # --- everything checked: tell the launcher, then wait for AgentMux to quit ---
@@ -306,6 +349,14 @@ if [ "$KIND" = deb ]; then
     else
         dpkg --install "$COPY" >&2 || die "dpkg couldn't install $NAME"
     fi
+elif [ "$KIND" = pacman ]; then
+    # The signature is required for this file whatever the system's setting for local files says; a downgrade (going back) is what
+    # -U does when the file is older. No `pacman -Sy` here: a partial upgrade is not supported on Arch.
+    PACCONF="$WORK/pacman.conf"
+    sed '/^LocalFileSigLevel/d' "$PACMAN_CONF" | sed 's/^\[options\]/[options]\nLocalFileSigLevel = Required/' >"$PACCONF" \
+        || die "can't read $PACMAN_CONF"
+    grep -q '^LocalFileSigLevel = Required' "$PACCONF" || die "$PACMAN_CONF has no [options] section"
+    pacman --config "$PACCONF" -U --noconfirm "$COPY" >&2 || die "pacman couldn't install $NAME"
 else
     if [ "$GO_BACK" = 1 ]; then
         if command -v dnf >/dev/null 2>&1; then

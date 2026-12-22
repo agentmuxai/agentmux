@@ -5,8 +5,12 @@ use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
 use super::error::StoreError;
+use super::muxbus_lock::{lock_keychain, LOCAL_LOCK_WAIT, SAVE_LOCK_WAIT};
 use super::store::Store;
 use crate::identity::secret_store;
+
+/// Re-exported so `muxbus::KEYRING_BUSY` stays the one name callers use.
+pub use super::muxbus_lock::KEYRING_BUSY;
 
 /// The host-wide keychain namespace: the `stable` channel's (and any
 /// non-isolated channel's) MuxBus tokens. Same string as the broker's
@@ -25,10 +29,10 @@ fn sign_in_channel(channel: Option<&str>) -> Option<&str> {
 
 /// The keychain namespace this process's MuxBus tokens live under.
 pub(super) fn keychain_namespace() -> String {
-    namespace_for(std::env::var("AGENTMUX_CHANNEL").ok().as_deref())
+    crate::muxbus::gateway::scoped(namespace_for(std::env::var("AGENTMUX_CHANNEL").ok().as_deref()))
 }
 
-fn namespace_for(channel: Option<&str>) -> String {
+pub(super) fn namespace_for(channel: Option<&str>) -> String {
     match sign_in_channel(channel) {
         Some(ch) => format!("muxbus:channel:{ch}"),
         None => GLOBAL_KEYCHAIN_NS.to_string(),
@@ -36,11 +40,10 @@ fn namespace_for(channel: Option<&str>) -> String {
 }
 
 /// Whether the store this process reads is already this channel's own file
-/// (isolated auth with an instance dir: `registry::paths::resolve_shared_store_path`),
+/// (a channel with state of its own: `registry::paths::resolve_shared_store_path`),
 /// where the channel needs no per-row scoping.
-fn store_is_channel_local() -> bool {
-    agentmux_common::isolated_auth_enabled()
-        && std::env::var_os("AGENTMUX_INSTANCE_DIR").is_some_and(|d| !d.is_empty())
+pub(super) fn store_is_channel_local() -> bool {
+    agentmux_common::channel_state_is_own()
 }
 
 /// The `db_muxbus_credentials` row id: `global` for `stable` and for a store
@@ -54,13 +57,13 @@ pub(super) fn row_id_for(channel: Option<&str>, own_store: bool) -> String {
 }
 
 pub(super) fn current_row_id() -> String {
-    row_id_for(std::env::var("AGENTMUX_CHANNEL").ok().as_deref(), store_is_channel_local())
+    crate::muxbus::gateway::scoped(row_id_for(std::env::var("AGENTMUX_CHANNEL").ok().as_deref(), store_is_channel_local()))
 }
 
 /// Prefix for this channel's rows in `db_agent_credentials`, which is keyed by
 /// agent id alone: empty for `stable` and for the channel's own store. An agent
 /// id is `[A-Za-z0-9_-]`, so the `/` can't collide with one.
-fn agent_credential_prefix_for(channel: Option<&str>, own_store: bool) -> String {
+pub(super) fn agent_credential_prefix_for(channel: Option<&str>, own_store: bool) -> String {
     match sign_in_channel(channel) {
         Some(ch) if !own_store => format!("{ch}/"),
         _ => String::new(),
@@ -68,7 +71,7 @@ fn agent_credential_prefix_for(channel: Option<&str>, own_store: bool) -> String
 }
 
 pub(super) fn current_agent_credential_prefix() -> String {
-    agent_credential_prefix_for(std::env::var("AGENTMUX_CHANNEL").ok().as_deref(), store_is_channel_local())
+    crate::muxbus::gateway::scoped_prefix(agent_credential_prefix_for(std::env::var("AGENTMUX_CHANNEL").ok().as_deref(), store_is_channel_local()))
 }
 
 // ---- Cross-process lock ----------------------------------------------------
@@ -126,7 +129,7 @@ fn lock_in(
 }
 
 pub(super) fn lock_namespace(ns: &str) -> Result<Option<CrossProcessGuard>, StoreError> {
-    lock_in(crate::registry::resolve_global_shared_root(), ns, XPROC_LOCK_WAIT)
+    lock_in(crate::registry::resolve_state_root(), ns, XPROC_LOCK_WAIT)
 }
 
 /// How long a refresh waits for another process's refresh of the same
@@ -797,7 +800,15 @@ impl MuxBusCredentials {
 
 impl Store {
     pub fn muxbus_load(&self) -> Result<Option<MuxBusCredentials>, StoreError> {
-        self.muxbus_load_impl(true)
+        // A sign-in that is read is cloud state that exists: the channel belongs to the gateway in use from here on.
+        self.muxbus_load_impl(true).inspect(|c| if c.is_some() { crate::muxbus::gateway::bind_if_unbound() })
+    }
+
+    /// [`Self::muxbus_load`] for a caller where a busy store must not read as
+    /// "no sign-in" (a GitHub connect, LAN pairing, the backfill's skip
+    /// check): wait out a busy keychain for up to `wait`.
+    pub fn muxbus_load_waiting(&self, wait: std::time::Duration) -> Result<Option<MuxBusCredentials>, StoreError> {
+        super::muxbus_lock::wait_out_busy(|| self.muxbus_load(), wait)
     }
 
     /// Side-effect-free (no keychain/SQL WRITE, see `allow_migration` below)
@@ -823,11 +834,11 @@ impl Store {
             .unwrap_or(false)
     }
 
-    /// `allow_migration` gates only the lazy-migration self-heal WRITES in
-    /// `muxbus_load_tokens` below (`false` for `muxbus_is_fresh`'s
-    /// side-effect-free contract, `true` for the normal `muxbus_load`
-    /// path) — it does NOT gate the lock below, which every call takes.
+    /// `allow_migration` gates only the lazy-migration self-heal WRITES in `muxbus_load_tokens` below (`false` for
+    /// `muxbus_is_fresh`'s side-effect-free contract, `true` for the normal `muxbus_load` path), not the lock below.
     fn muxbus_load_impl(&self, allow_migration: bool) -> Result<Option<MuxBusCredentials>, StoreError> {
+        // A channel whose cloud state belongs to another gateway is signed out of the cloud: nothing is read.
+        if crate::muxbus::gateway::signed_out_by_binding() { return Ok(None); }
         // reagent P1 on #2260 (write-vs-write race) + reagent P1 on this PR
         // (torn read): held for the ENTIRE keychain-read sequence, not just
         // when `allow_migration` is true. Two independent reasons this must
@@ -853,7 +864,7 @@ impl Store {
         //     side effect (see `muxbus_is_fresh`'s own doc comment above);
         //     it only serializes this read against `muxbus_save`/
         //     `muxbus_clear`'s writes, which already take the same lock.
-        let _migration_guard = self.muxbus_save_lock.lock().unwrap();
+        let _migration_guard = lock_keychain(&self.muxbus_save_lock, LOCAL_LOCK_WAIT)?;
         let _xproc = lock_namespace(&keychain_namespace())?;
         let row_id = current_row_id();
         let row = {
@@ -902,7 +913,7 @@ impl Store {
     /// so reads aren't held up by the token request.
     pub fn muxbus_refresh_lock(&self) -> Result<Option<CrossProcessGuard>, StoreError> {
         let ns = format!("{}:refresh", keychain_namespace());
-        lock_in(crate::registry::resolve_global_shared_root(), &ns, REFRESH_LOCK_WAIT)
+        lock_in(crate::registry::resolve_state_root(), &ns, REFRESH_LOCK_WAIT)
     }
 
     pub fn muxbus_save(&self, creds: &MuxBusCredentials) -> Result<(), StoreError> {
@@ -913,7 +924,7 @@ impl Store {
         // without this a race between two concurrent calls could make one
         // call's rollback restore a stale snapshot over the OTHER call's
         // already-committed credential.
-        let _save_guard = self.muxbus_save_lock.lock().unwrap();
+        let _save_guard = lock_keychain(&self.muxbus_save_lock, SAVE_LOCK_WAIT)?;
         let ns = keychain_namespace();
         let _xproc = lock_namespace(&ns)?;
 
@@ -1003,41 +1014,17 @@ impl Store {
     }
 
     pub fn muxbus_clear(&self) -> Result<(), StoreError> {
-        // reagent P1 on #2260: without this lock, a concurrent muxbus_save
-        // (broker refresh or muxbus.login) can commit its keychain + SQL
-        // write after this function's own delete runs, silently
-        // resurrecting a credential right after the user disconnected —
-        // same race class muxbus_save/muxbus_load_impl already serialize
-        // against each other for.
-        let _clear_guard = self.muxbus_save_lock.lock().unwrap();
-        let ns = keychain_namespace();
-        let _xproc = lock_namespace(&ns)?;
-        // Best-effort — a missing/inaccessible keychain entry must not block
-        // clearing the (still-useful) SQL row. Clears every chunk + count/gen
-        // entry the Windows-only chunked layout could have written (harmless
-        // no-ops on macOS/Linux, which never write it, but a pre-fix install
-        // there may still have some left over — see `delete_split_tokens`),
-        // plus the single combined-blob key every platform's CURRENT write
-        // path (`write_single_blob` on macOS/Linux) or legacy migration
-        // source (Windows) uses.
-        delete_split_tokens(&ns);
-        let _ = secret_store::delete(&blob_key(&ns));
-        {
-            let conn = self.conn.lock().unwrap();
-            conn.execute("DELETE FROM db_muxbus_credentials WHERE id = ?1", params![current_row_id()])?;
-        }
-        // Logging out invalidates any per-agent credentials provisioned
-        // under this account too. reagentx P0 on PR #2342.
-        if let Err(e) = self.agent_credentials_clear_all() {
-            tracing::warn!(error = %e, "muxbus_clear: failed to clear per-agent credentials");
-        }
-        Ok(())
+        self.muxbus_clear_scoped(crate::muxbus::gateway::sign_in_scope().as_deref())
     }
 }
 
 #[cfg(all(test, not(windows)))]
 #[path = "muxbus_load_tests.rs"]
 mod load_tests;
+
+#[cfg(test)]
+#[path = "muxbus_clear_tests.rs"]
+mod clear_tests;
 
 #[cfg(test)]
 mod tests {

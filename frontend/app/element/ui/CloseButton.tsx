@@ -30,9 +30,9 @@ import { Tooltip } from "../tooltip";
 import { createPendingPress, type PendingMode } from "./pending-press";
 import "./close-button.scss";
 
-export type CloseButtonSize = "sm" | "md" | "tab" | "header";
+type CloseButtonSize = "sm" | "md" | "tab" | "header";
 
-export interface CloseButtonProps extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "class" | "classList" | "children" | "aria-label"> {
+interface CloseButtonProps extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "class" | "classList" | "children" | "aria-label"> {
     /** Words beside the ✕ ("Close menu"): the control is then as wide as its text, which is its accessible name. */
     text?: string;
     /** The accessible name and the tooltip. Default "Close"; say what it does when that helps ("Dismiss", "Remove <name>"). */

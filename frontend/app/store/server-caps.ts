@@ -9,7 +9,7 @@
 
 import { freshSrvInfo } from "@/app/store/srv-info";
 
-export type ServerKindName = "desktop" | "headless" | "web";
+type ServerKindName = "desktop" | "headless" | "web";
 
 /** The kind srv reported, or null while it is not known. For the status bar and the diagnostics, not for a feature to branch on. */
 export function serverKind(): ServerKindName | null {
@@ -30,4 +30,10 @@ export function serverCapOn(id: string): boolean {
 /** Whether a capability has this value; false while it is not known. */
 export function serverCapIs(id: string, value: string): boolean {
     return serverCap(id) === value;
+}
+
+/** Whether this server offers a person-driven account sign-in. Unknown keeps the legacy UI behavior. */
+export function accountSignInOffered(): boolean {
+    const value = serverCap("account.sign_in");
+    return value === undefined || value === "offered" || value === "optional-off-by-default";
 }

@@ -31,7 +31,9 @@ use crate::backend::storage::store::Store;
 use crate::server::AppState;
 
 use super::reducer_helpers::{dispatch_to_reducer, publish_events};
-use super::session_restore::{replay_tabs, replay_tabs_of, restore_active_tab, restore_workspace, SNAPSHOT_META_KEY};
+use super::session_restore::{
+    replay_tabs, replay_tabs_of, restore_active_tab, restore_workspace, ReplayTab, ReplayedTab, SNAPSHOT_META_KEY,
+};
 use super::session_windows::{patch_of, queue_restored_windows, set_client_meta, windows_of};
 
 /// The default layout a cold start seeded: `{workspace_id, tab_id, block_ids}`.
@@ -381,6 +383,82 @@ async fn apply_publish(state: &AppState, events: &[agentmux_common::ipc::Event])
     publish_events(state, events);
 }
 
+/// Put a tab of what came back in front when the saved layout named none: what came back, not the
+/// tab that was in front before. `active` holds the events of the active tab already restored.
+async fn show_restored(state: &AppState, ws_id: &str, first_tab: &str, mut active: Vec<agentmux_common::ipc::Event>) {
+    if active.is_empty() {
+        active =
+            dispatch_to_reducer(state, Command::SetActiveTab { workspace_id: ws_id.to_string(), tab_id: first_tab.to_string() }).await;
+        for ev in &active {
+            let _ = crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore);
+        }
+    }
+    publish_events(state, &active);
+}
+
+/// Remove the default tab the cold start seeded, now that the saved tabs are in. Whether it went.
+async fn drop_seeded_tab(state: &AppState, ws_id: &str, seeded_tab: Option<&String>) -> bool {
+    let Some(tab_id) = seeded_tab else { return false };
+    match crate::sagas::delete_tab::run(state, ws_id.to_string(), tab_id.clone()).await {
+        Ok(_) => true,
+        Err(e) => {
+            tracing::warn!(error = %e, "session_other_builds: couldn't remove the default tab");
+            false
+        }
+    }
+}
+
+/// With the default tab gone, the window becomes the saved one.
+async fn adopt_saved_window(state: &AppState, window_id: &str, first: &Value, saved_tabs: &[ReplayTab], replayed: &[Option<ReplayedTab>]) {
+    // The default tab held a name (say "Tab 1") while the saved tabs were
+    // made, so one with that name came back suffixed. It is gone now:
+    // give them back their saved names, where no other tab has them.
+    for (saved, came_back) in saved_tabs.iter().zip(replayed) {
+        let Some(came_back) = came_back else { continue };
+        let current = state.mstore.get::<Tab>(&came_back.tab_id).ok().flatten().map(|t| t.name);
+        if current.as_deref().is_some_and(|c| c != saved.name) && !saved.name.is_empty() {
+            let evs = dispatch_to_reducer(state, Command::RenameTab { tab_id: came_back.tab_id.clone(), name: saved.name.clone() }).await;
+            apply_publish(state, &evs).await;
+        }
+    }
+    // The window's name and appearance too.
+    let patch = first.get("window").map(patch_of).unwrap_or_default();
+    if !patch.is_empty() {
+        let evs = dispatch_to_reducer(
+            state,
+            Command::UpdateWindowMeta { window_id: window_id.to_string(), meta_patch: Value::Object(patch) },
+        )
+        .await;
+        apply_publish(state, &evs).await;
+    }
+}
+
+/// Each saved window after the first into a workspace of its own, queued for this window to open.
+/// How many came back.
+async fn restore_other_windows(state: &AppState, windows: &[Value]) -> u32 {
+    let mut waiting = Vec::new();
+    let mut metas = serde_json::Map::new();
+    for (i, window) in windows.iter().enumerate().skip(1) {
+        match restore_workspace(state, window).await {
+            Ok(Some((new_ws, evs))) => {
+                publish_events(state, &evs);
+                let mut entry = window.get("window").cloned().unwrap_or_else(|| json!({}));
+                entry["workspaceid"] = json!(new_ws);
+                waiting.push(entry);
+                let patch = window.get("window").map(patch_of).unwrap_or_default();
+                if !patch.is_empty() {
+                    metas.insert(new_ws, Value::Object(patch));
+                }
+            }
+            Ok(None) => tracing::warn!(window = i, "session_other_builds: a window's tabs didn't come back"),
+            Err(e) => tracing::warn!(window = i, error = %e, "session_other_builds: a window didn't come back"),
+        }
+    }
+    let count = waiting.len() as u32;
+    queue_restored_windows(&state.mstore, waiting, metas);
+    count
+}
+
 /// Rebuild the layout build `channel`/`version` saved into window
 /// `window_id`: its first window's tabs into this window, replacing the
 /// default tab when it is untouched and otherwise beside what is open; its
@@ -417,80 +495,17 @@ pub(crate) async fn restore(
     if tab_ids.is_empty() {
         return Err("none of the saved tabs could be created".to_string());
     }
-    let mut active = restore_active_tab(state, &ws_id, first, &by_index).await;
-    if active.is_empty() {
-        // Show what came back, not the tab that was in front before.
-        active = dispatch_to_reducer(
-            state,
-            Command::SetActiveTab { workspace_id: ws_id.clone(), tab_id: tab_ids[0].clone() },
-        )
-        .await;
-        for ev in &active {
-            let _ = crate::persist_subscriber::apply_event_to_mstore(ev, store);
-        }
-    }
-    publish_events(state, &active);
+    let active = restore_active_tab(state, &ws_id, first, &by_index).await;
+    show_restored(state, &ws_id, &tab_ids[0], active).await;
 
-    let replaced_default = match &seeded_tab {
-        Some(tab_id) => match crate::sagas::delete_tab::run(state, ws_id.clone(), tab_id.clone()).await {
-            Ok(_) => true,
-            Err(e) => {
-                tracing::warn!(error = %e, "session_other_builds: couldn't remove the default tab");
-                false
-            }
-        },
-        None => false,
-    };
+    let replaced_default = drop_seeded_tab(state, &ws_id, seeded_tab.as_ref()).await;
     if replaced_default {
-        // The default tab held a name (say "Tab 1") while the saved tabs were
-        // made, so one with that name came back suffixed. It is gone now:
-        // give them back their saved names, where no other tab has them.
-        for (saved, came_back) in saved_tabs.iter().zip(&replayed) {
-            let Some(came_back) = came_back else { continue };
-            let current = store.get::<Tab>(&came_back.tab_id).ok().flatten().map(|t| t.name);
-            if current.as_deref().is_some_and(|c| c != saved.name) && !saved.name.is_empty() {
-                let evs = dispatch_to_reducer(
-                    state,
-                    Command::RenameTab { tab_id: came_back.tab_id.clone(), name: saved.name.clone() },
-                )
-                .await;
-                apply_publish(state, &evs).await;
-            }
-        }
-        // The window becomes the saved one: its name and appearance too.
-        let patch = first.get("window").map(patch_of).unwrap_or_default();
-        if !patch.is_empty() {
-            let evs = dispatch_to_reducer(
-                state,
-                Command::UpdateWindowMeta { window_id: window_id.to_string(), meta_patch: Value::Object(patch) },
-            )
-            .await;
-            apply_publish(state, &evs).await;
-        }
+        adopt_saved_window(state, window_id, first, &saved_tabs, &replayed).await;
     }
     // Restoring answers the offer, whichever way it went.
     set_client_meta(store, SEEDED_META_KEY, None);
 
-    let mut waiting = Vec::new();
-    let mut metas = serde_json::Map::new();
-    for (i, window) in windows.iter().enumerate().skip(1) {
-        match restore_workspace(state, window).await {
-            Ok(Some((new_ws, evs))) => {
-                publish_events(state, &evs);
-                let mut entry = window.get("window").cloned().unwrap_or_else(|| json!({}));
-                entry["workspaceid"] = json!(new_ws);
-                waiting.push(entry);
-                let patch = window.get("window").map(patch_of).unwrap_or_default();
-                if !patch.is_empty() {
-                    metas.insert(new_ws, Value::Object(patch));
-                }
-            }
-            Ok(None) => tracing::warn!(window = i, "session_other_builds: a window's tabs didn't come back"),
-            Err(e) => tracing::warn!(window = i, error = %e, "session_other_builds: a window didn't come back"),
-        }
-    }
-    let other_windows = waiting.len() as u32;
-    queue_restored_windows(store, waiting, metas);
+    let other_windows = restore_other_windows(state, &windows).await;
     tracing::info!(
         channel,
         version,

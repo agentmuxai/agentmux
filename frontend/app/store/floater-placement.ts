@@ -19,7 +19,7 @@ export const CASCADE_STEP = 32;
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
-export type ResolvedRect = {
+type ResolvedRect = {
     /** Screen coordinates of the window's top-left corner (the same space as the work area's). */
     left: number;
     top: number;

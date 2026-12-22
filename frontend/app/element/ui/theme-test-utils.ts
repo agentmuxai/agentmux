@@ -84,7 +84,7 @@ export function paletteBlock(id: string): string {
     return generated.slice(start, generated.indexOf("}", start) + 1);
 }
 
-export interface ResolvedTheme {
+interface ResolvedTheme {
     id: string;
     light: boolean;
     /** A token's value text as the cascade yields it, or undefined. */

@@ -83,12 +83,30 @@ pub(crate) use tear_off::{handle_redock_floating_pane, handle_tear_off_block};
 pub(super) async fn handle_service(
     State(state): State<AppState>,
     caller: Option<Extension<super::caller::Caller>>,
+    credential: Option<Extension<super::window_credential::Credential>>,
+    mode: Option<Extension<super::dispatch_guard::Mode>>,
     body: axum::body::Bytes,
 ) -> Json<WebReturnType> {
     let call: WebCallType = match serde_json::from_slice(&body) {
         Ok(c) => c,
         Err(e) => return Json(WebReturnType::error(format!("invalid request body: {e}"))),
     };
+    let credential = credential.map(|Extension(c)| c);
+    // A ticket to open the app's socket is given to the window's own credential and to nothing else.
+    if call.service == "window_credential" {
+        return Json(super::window_credential::handle_service(&call, credential));
+    }
+    // The service route is the window's: every other credential reaches the methods `channel_policy` lists for it.
+    let mode = mode.map(|Extension(mode)| mode).unwrap_or_else(super::dispatch_guard::current_mode);
+    if let Some(refusal) = super::channel_policy::refuse_service_call(credential, mode, &call.service, &call.method) {
+        let kind = match credential {
+            Some(super::window_credential::Credential::Host) => "host",
+            Some(super::window_credential::Credential::Client) => "client",
+            _ => "instance-key",
+        };
+        super::channel_policy::record_refusal(kind, super::window_credential::SERVICE_ROUTE, &format!("{}.{}", call.service, call.method));
+        return Json(WebReturnType::error(refusal));
+    }
     let uid = caller.as_ref().and_then(|Extension(caller)| caller.uid());
     Json(run_service_call_as(&state, &call, uid).await)
 }

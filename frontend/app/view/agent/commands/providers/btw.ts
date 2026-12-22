@@ -16,18 +16,21 @@
  * translates a rejected request into a `SlashResult` error.
  */
 
+import { t } from "@/app/i18n/i18n";
 import type { SlashCommand, SlashResult } from "../types";
 
 export const btwCommand: SlashCommand = {
     name: "btw",
     category: "query",
-    description: "Ask a side question without interrupting the current turn",
+    get description() {
+        return t("slashCmd.btw.description");
+    },
     arg: { kind: "freeform", placeholder: "<question>", required: true },
     availability: "any-agent",
     handler: async (ctx, arg): Promise<SlashResult> => {
         const question = arg.trim();
         if (!question) {
-            return { kind: "error", message: "/btw: a question is required" };
+            return { kind: "error", message: t("slashCmd.btw.required") };
         }
         try {
             await ctx.askSideQuestion(question);

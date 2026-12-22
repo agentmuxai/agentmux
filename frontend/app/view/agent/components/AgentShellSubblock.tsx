@@ -16,6 +16,7 @@
 
 import { registerContextMenuRegion } from "@/app/block/context-menu-region";
 import { BrainSpinner } from "@/app/element/BrainSpinner";
+import { t } from "@/app/i18n/i18n";
 import { scaledMs, shouldReduceMotion } from "@/app/motion/motion";
 import { DURATION_BASE_MS } from "@/app/motion/tokens";
 import { getSettingsPrefixAtom, staticTabId, MOS } from "@/app/store/global";
@@ -359,7 +360,7 @@ export const AgentShellSubblock = (props: AgentShellSubblockProps): JSX.Element 
 
     return (
         <div class="agent-shell-subblock" ref={(el) => (s.containerRef = el)}>
-            {s.error() && <div class="agent-shell-subblock-error">Shell failed to start: {s.error()}</div>}
+            {s.error() && <div class="agent-shell-subblock-error">{t("agentShellSubblock.failed", { error: String(s.error()) })}</div>}
             <Show when={s.spinnerMounted()}>
                 <div class="agent-shell-loading-overlay" classList={{ "is-fading": s.spinnerFading() }}>
                     <BrainSpinner />
@@ -367,7 +368,7 @@ export const AgentShellSubblock = (props: AgentShellSubblockProps): JSX.Element 
             </Show>
             <Show when={s.agentLocked()}>
                 <Tag tone="warn" size="xs" class="agent-shell-agentlock-badge">
-                    Agent is using this shell
+                    {t("agentShellSubblock.agentLock")}
                 </Tag>
             </Show>
         </div>

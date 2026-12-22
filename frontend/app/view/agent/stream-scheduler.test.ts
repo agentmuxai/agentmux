@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { __resetTabSwitchCover, beginTabSwitchCover, revealTabSwitchCover } from "@/app/store/tab-switch-cover";
 import {
     BACKGROUND_DELAY_MS,
     FRAME_BUDGET_MS,
     HIDDEN_DELAY_MS,
     HIDDEN_DRAIN_MS,
     INPUT_WINDOW_MS,
+    INTERACTING_MIN_GAP_MS,
     MAX_PANES_PER_FRAME_IDLE,
     MAX_PANES_PER_FRAME_WHILE_INTERACTING,
     MAX_WAIT_MS,
@@ -42,12 +44,45 @@ beforeEach(() => {
         frames = [];
     });
     vi.spyOn(performance, "now").mockImplementation(() => clock);
+    __resetTabSwitchCover();
     __resetStreamSchedulerForTests();
 });
 afterEach(() => {
     __resetStreamSchedulerForTests();
+    __resetTabSwitchCover();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+});
+
+describe("the tab-switch cover animation gets the frames", () => {
+    it("flushes at most one pane a frame behind the opaque cover, none while it fades, and resumes after", () => {
+        const order: string[] = [];
+        beginTabSwitchCover("tab-2");
+        for (const id of ["a", "b", "c"]) requestStreamFlush(id, () => order.push(id));
+        frame();
+        expect(order).toEqual(["a"]);
+        frame();
+        expect(order).toEqual(["a", "b"]);
+        // The reveal's animation frames: nothing flushes until the cover has left the screen.
+        revealTabSwitchCover(1);
+        frame();
+        expect(order).toEqual(["a", "b"]);
+        __resetTabSwitchCover();
+        frame();
+        expect(order).toEqual(["a", "b", "c"]);
+    });
+
+    it("holds a request made during the fade until the cover is gone", () => {
+        beginTabSwitchCover("tab-2");
+        revealTabSwitchCover(1);
+        let flushed = 0;
+        requestStreamFlush("a", () => flushed++);
+        frame();
+        expect(flushed).toBe(0);
+        __resetTabSwitchCover();
+        frame();
+        expect(flushed).toBe(1);
+    });
 });
 
 describe("the lab's flush counter", () => {
@@ -70,6 +105,7 @@ describe("the lab's flush counter", () => {
         install();
         for (const id of ["a", "b", "c"]) requestStreamFlush(id, () => {});
         frame(); // no input: three panes in one frame
+        clock += INTERACTING_MIN_GAP_MS;
         for (const id of ["a", "b"]) requestStreamFlush(id, () => {});
         __markInputForTests();
         frame(); // interacting: one pane
@@ -476,5 +512,113 @@ describe("flush rates", () => {
         expect(s.panes).toBe(MAX_PANES_PER_FRAME_IDLE);
         expect(s.maxPanesInFrame).toBe(MAX_PANES_PER_FRAME_IDLE);
         expect(s.deferred).toBe(1);
+    });
+});
+
+describe("frames that overlap a keystroke", () => {
+    /** One pane that asks for a flush again each time it has flushed, as a streaming pane does, over `ms` of 16 ms frames. */
+    function streamFor(ms: number, typing: boolean): number {
+        let flushes = 0;
+        const ask = () => requestStreamFlush("p", () => { flushes++; ask(); });
+        ask();
+        for (let at = 0; at < ms; at += 16) {
+            if (typing) __markInputForTests();
+            frame();
+            clock += 16;
+        }
+        return flushes;
+    }
+
+    it("a streaming pane flushes every frame with nobody typing, and every other frame while typing", () => {
+        const idle = streamFor(960, false);
+        __resetStreamSchedulerForTests();
+        frames = [];
+        const typing = streamFor(960, true);
+        expect(idle).toBe(60);
+        expect(typing).toBeLessThanOrEqual(31);
+        expect(typing).toBeGreaterThanOrEqual(28);
+    });
+
+    it("the tokens that waited go out in the next flush: the pane is flushed again after the gap, never dropped", () => {
+        const order: number[] = [];
+        requestStreamFlush("p", () => order.push(clock));
+        __markInputForTests();
+        frame();
+        requestStreamFlush("p", () => order.push(clock));
+        clock += 16;
+        __markInputForTests();
+        frame();
+        expect(order).toHaveLength(1);
+        clock += 16;
+        __markInputForTests();
+        frame();
+        expect(order).toHaveLength(2);
+        expect(hasPendingStreamFlush("p")).toBe(false);
+    });
+
+    it("a pane that waits for the gap is woken by a frame, and the gap does not apply once typing has stopped", () => {
+        requestStreamFlush("p", () => {});
+        __markInputForTests();
+        frame();
+        const again = vi.fn();
+        requestStreamFlush("p", again);
+        clock += INPUT_WINDOW_MS;
+        frame();
+        expect(again).toHaveBeenCalledTimes(1);
+    });
+
+    describe("input the browser is holding", () => {
+        let pendingInput = false;
+        beforeEach(() => {
+            pendingInput = false;
+            vi.stubGlobal("navigator", { scheduling: { isInputPending: () => pendingInput } });
+        });
+
+        it("leaves the frame's flushes to the next one, and says so", () => {
+            const flush = vi.fn();
+            requestStreamFlush("p", flush);
+            pendingInput = true;
+            frame();
+            expect(flush).not.toHaveBeenCalled();
+            expect(streamSchedulerStats().yielded).toBe(1);
+            expect(frames).toHaveLength(1);
+            pendingInput = false;
+            clock += 16;
+            frame();
+            expect(flush).toHaveBeenCalledTimes(1);
+        });
+
+        it("does not hold a pane back once it has waited STARVATION_MS, however much input comes", () => {
+            const flush = vi.fn();
+            requestStreamFlush("p", flush);
+            pendingInput = true;
+            clock += STARVATION_MS;
+            frame();
+            expect(flush).toHaveBeenCalledTimes(1);
+        });
+
+        it("stops after the pane it is on when input arrives between panes", () => {
+            const order: string[] = [];
+            requestStreamFlush("a", () => {
+                order.push("a");
+                pendingInput = true;
+            });
+            requestStreamFlush("b", () => order.push("b"));
+            frame();
+            expect(order).toEqual(["a"]);
+            pendingInput = false;
+            clock += 16;
+            frame();
+            expect(order).toEqual(["a", "b"]);
+        });
+
+        it("asks nothing of a browser that has no way to say", () => {
+            vi.stubGlobal("navigator", {});
+            const flush = vi.fn();
+            requestStreamFlush("p", flush);
+            frame();
+            expect(flush).toHaveBeenCalledTimes(1);
+            expect(streamSchedulerStats().yielded).toBe(0);
+        });
     });
 });

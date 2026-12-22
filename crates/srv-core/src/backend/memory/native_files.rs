@@ -108,12 +108,15 @@ pub fn agent_claude_config_dir(mstore: &crate::backend::storage::store::Store, a
     if let Some(dir) = linked {
         return dir.to_string_lossy().into_owned();
     }
-    mstore
-        .agent_content_get(agent_id, "env")
-        .ok()
-        .flatten()
-        .map(|c| parse_claude_config_dir(&c.content))
-        .unwrap_or_default()
+    match mstore.agent_content_get(agent_id, "env") {
+        Ok(env) => env.map(|c| parse_claude_config_dir(&c.content)).unwrap_or_default(),
+        Err(e) => {
+            // A sealed environment this process can't open: no override is known, so memory is looked up in the default
+            // config folder. Nothing is written by this lookup; the launch of the agent itself stops (`launch_env`).
+            tracing::warn!(agent_id, error = %e, "memory: the agent's environment can't be read; its config folder override is not applied");
+            String::new()
+        }
+    }
 }
 
 /// The account a Dreams pass of an agent's memory runs on.
@@ -149,7 +152,13 @@ pub fn agent_dream_account(mstore: &crate::backend::storage::store::Store, agent
                 .map(|d| d.to_string_lossy().into_owned())
         })
     });
-    let env_dir = mstore.agent_content_get(agent_id, "env").ok().flatten().map(|c| parse_claude_config_dir(&c.content)).unwrap_or_default();
+    let env_dir = match mstore.agent_content_get(agent_id, "env") {
+        Ok(env) => env.map(|c| parse_claude_config_dir(&c.content)).unwrap_or_default(),
+        // A sealed environment that can't be opened may hold the agent's own config override: the pass is held rather than run
+        // on the machine's default sign-in. An agent with a recorded account does not need the override.
+        Err(e) if bound.is_none() => return DreamAccount::Unresolved(format!("the agent's environment can't be read: {e}")),
+        Err(_) => String::new(),
+    };
     dream_account_from(bound, env_dir)
 }
 
@@ -424,7 +433,7 @@ pub fn list_memory_targets_with(
 pub fn claude_config_dir_for_identity(identity_id: Option<&str>) -> String {
     match identity_id {
         Some(id) if !id.is_empty() && id != "default" => {
-            let shared = std::env::var_os("AGENTMUX_SHARED_DIR")
+            let shared = agentmux_common::state_dir_env()
                 .map(PathBuf::from)
                 .or_else(|| dirs::home_dir().map(|h| h.join(".agentmux").join("shared")));
             match shared {
@@ -692,9 +701,20 @@ pub fn memory_dir_from_latest_segment(
     Some(memory_dir_for_cwd(latest.start.config_dir.as_deref().unwrap_or(""), &latest.start.cwd))
 }
 
+/// The working dir of the agent's latest spawn of a harness other than Claude, from its continuity segments. Memory is
+/// kept the way Claude lays it out (`memory_dir_for_cwd`) whatever harness the agent runs, so only the folder is taken from
+/// such a segment: its config dir is the harness's own, not a Claude one.
+pub fn spawn_cwd_of_other_harness(fs: Option<&crate::backend::storage::filestore::FileStore>, agent_uid: &str) -> Option<String> {
+    crate::backend::continuity_segments::segments(fs?, agent_uid)
+        .into_iter()
+        .filter(|s| !s.start.provider.is_empty() && s.start.provider != "claude" && !s.start.cwd.is_empty())
+        .max_by_key(|s| s.start.started_at_ms)
+        .map(|s| s.start.cwd)
+}
+
 /// Resolve an agent's memory dir with how it was found: its latest spawn
-/// first, then its explicit working directory, then the blank-working-dir
-/// guess (read-only).
+/// first (a Claude one, else another harness's), then its explicit working
+/// directory, then the blank-working-dir guess (read-only).
 pub fn resolve_memory_dir_by_id(
     mstore: &crate::backend::storage::store::Store,
     agent: &crate::backend::storage::AgentDefinition,
@@ -709,6 +729,12 @@ pub fn resolve_memory_dir_with(
     segments_fs: Option<&crate::backend::storage::filestore::FileStore>,
 ) -> Option<ResolvedMemoryDir> {
     if let Some(path) = memory_dir_from_latest_segment(segments_fs, &agent.id) {
+        return Some(ResolvedMemoryDir { path, provenance: MemoryDirProvenance::Spawn });
+    }
+    // An agent of another harness (agy, Codex, ...) with no working directory of its own: the folder its spawn ran in is
+    // its verified one, so its first memory write is not refused until some later launch.
+    if let Some(cwd) = spawn_cwd_of_other_harness(segments_fs, &agent.id) {
+        let path = memory_dir_for_cwd(&agent_claude_config_dir(mstore, &agent.id), &cwd);
         return Some(ResolvedMemoryDir { path, provenance: MemoryDirProvenance::Spawn });
     }
     legacy_memory_dir_by_id(mstore, agent).map(|(path, provenance)| ResolvedMemoryDir { path, provenance })

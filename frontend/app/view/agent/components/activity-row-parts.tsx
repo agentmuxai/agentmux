@@ -10,6 +10,7 @@ import { KIND_SIGIL, type PinnedActivity } from "../../../agent-model/activity-t
 import { ActivitySigil } from "./ActivitySigil";
 import { ChunkPreview } from "./ChunkPreview";
 import type { ActivityRowProps, ActivityRowState } from "./activity-row-state";
+import { t } from "@/app/i18n/i18n";
 
 /** One-line text summary per subagent event kind — deliberately simpler than
  *  the Swarm pane's own `DispatchActivityFeedEntry` (no per-event expand/
@@ -65,7 +66,7 @@ export const ActivitySummary = ({ s, a, props }: PartProps): JSX.Element => {
             <Show when={a().canStop}>
                 <IconButton
                     icon="stop"
-                    label="Stop"
+                    label={t("activityRow.stop")}
                     tooltip={false}
                     tone="danger"
                     density="compact"
@@ -76,7 +77,7 @@ export const ActivitySummary = ({ s, a, props }: PartProps): JSX.Element => {
             <Show when={!a().canStop && a().status === "error"}>
                 <CloseButton
                     size="sm"
-                    label="Dismiss"
+                    label={t("activityRow.dismiss")}
                     tooltip={false}
                     class="agent-activity-dismiss"
                     onClick={(e) => { e.stopPropagation(); props.onDismiss(); }}
@@ -103,7 +104,7 @@ export const ShellLog = ({ s, a }: PartProps): JSX.Element => {
             </Show>
             <ChunkPreview chunks={s.logChunks()} />
             <Show when={s.logChunks().length === 0 && a().tool}>
-                <pre class="agent-tool-log-line">No output yet</pre>
+                <pre class="agent-tool-log-line">{t("activityRow.noOutput")}</pre>
             </Show>
             <Show when={a().shell?.log.open ?? a().tool?.log?.open ?? false}>
                 <div class="agent-shell-streaming-indicator" />
@@ -120,7 +121,7 @@ export const SubagentLog = ({ s }: PartProps): JSX.Element => {
             onClick={(e) => e.stopPropagation()}
         >
             <Show when={s.dispatchDetail() && s.dispatchDetail()!.entriesAtom().length === 0}>
-                <pre class="agent-tool-log-line">No activity yet</pre>
+                <pre class="agent-tool-log-line">{t("activityRow.noActivity")}</pre>
             </Show>
             <For each={s.dispatchDetail()?.entriesAtom() ?? []}>
                 {(entry) => <pre class="agent-tool-log-line">{subagentEventLine(entry.event)}</pre>}
@@ -145,7 +146,7 @@ export const GroupRoster = ({ a }: PartProps): JSX.Element => {
                     <pre class="agent-tool-log-line">
                         {memberSigil(member.status)} {subagentDisplayLabel(member)}
                         {member.event_count > 0
-                            ? ` — ${member.event_count} event${member.event_count === 1 ? "" : "s"}`
+                            ? ` ${t("activityRow.memberEvents", { count: member.event_count })}`
                             : ""}
                     </pre>
                 )}

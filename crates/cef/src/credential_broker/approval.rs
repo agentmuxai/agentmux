@@ -5,7 +5,7 @@
 //!
 //! Mirrors [`crate::browser_pane::auth`]'s TTL/epoch/HashMap shape, but is
 //! a distinct registry, not a shared one — the two have different
-//! cleanup triggers (this one's entries die with the *approval subwindow*;
+//! cleanup triggers (this one's entries die with the *question on screen*;
 //! `browser_pane::auth`'s entries die with the *pane*), and a
 //! forced-generic registry covering both would be worse than two small
 //! ones. See `docs/status/majestic-painting-minsky` plan, "Why this
@@ -14,7 +14,7 @@
 //! One entry here represents one *decision* pending human input — not one
 //! CEF auth challenge. Multiple simultaneous challenges for the same
 //! `(identity_id, origin, realm, is_proxy)` protection space coalesce
-//! into a single entry (and a single approval subwindow): see
+//! into a single entry (and a single question): see
 //! [`reserve_or_join`].
 //!
 //! The actual parked CEF `AuthCallback`s stay in `browser_pane::auth`,
@@ -70,7 +70,7 @@ struct Entry {
     realm: String,
     is_proxy: bool,
     /// `None` until the question is on screen. A pane panel stores
-    /// `panel:<approval_id>` here; an older approval window stores its label.
+    /// `panel:<approval_id>` here.
     window_id: Option<String>,
     /// Set once the question's words are known. Until then a pane that
     /// joins has nothing to draw.
@@ -165,18 +165,10 @@ pub fn reserve_or_join(
     Reservation::New { approval_id }
 }
 
-/// Record the approval subwindow's `window_id` once it has actually been
-/// created, so `cancel_for_window` can later find this entry when the
-/// window (or its parent, cascading down) closes.
-/// Returns `false` when the approval was already gone — the reservation was
-/// cancelled (pane closed) or timed out during the window-creation gap, so
-/// the window the caller just opened belongs to nothing and **the caller
-/// must close it**. `#[must_use]` because ignoring that answer is exactly
-/// the bug this return value exists to prevent (reagent P1 on PR #2824):
-/// the entry is gone, so `cancel_for_window` will never match it, the IPC
-/// decide-handler's `take` returns `None` and closes nothing, and the TTL
-/// timer has no entry left to fire on — leaving a dead, unresponsive
-/// subwindow open until the human closes it by hand.
+/// Record where the question is on screen (`window_id`, a pane panel's `panel:<approval_id>`).
+/// Returns `false` when the approval was already gone (the pane closed or it timed out while the
+/// question was being drawn), so **the caller must take the question down**. `#[must_use]` because
+/// ignoring that answer leaves a question on screen that no answer reaches.
 #[must_use]
 pub fn finalize_window(approval_id: &str, window_id: String) -> bool {
     let mut g = pending().lock();
@@ -186,8 +178,7 @@ pub fn finalize_window(approval_id: &str, window_id: String) -> bool {
     } else {
         tracing::warn!(
             "[credential-broker] finalize_window: approval {} no longer pending \
-             (already resolved or timed out) — the just-opened subwindow is \
-             orphaned; closing it",
+             (already resolved or timed out): taking the just-drawn question down",
             approval_id
         );
         false
@@ -287,27 +278,6 @@ pub fn abandon(approval_id: &str) -> Vec<ParkedRequest> {
         .remove(approval_id)
         .map(|e| e.auth_requests.into_iter().map(Into::into).collect())
         .unwrap_or_default()
-}
-
-/// Cancel whichever pending approval owns `window_id` — called when the
-/// approval subwindow itself closes (directly, or cascaded from its
-/// parent closing) before the human decided. Returns the auth request ids
-/// so the caller can cancel each parked `browser_pane::auth` callback
-/// (page falls back to its normal 401 body, same as clicking Cancel on
-/// the manual prompt today).
-pub fn cancel_for_window(window_id: &str) -> Vec<String> {
-    let mut g = pending().lock();
-    let approval_id = g
-        .iter()
-        .find(|(_, e)| e.window_id.as_deref() == Some(window_id))
-        .map(|(k, _)| k.clone());
-    match approval_id {
-        Some(id) => g
-            .remove(&id)
-            .map(|e| e.auth_requests.into_iter().map(|r| r.request_id).collect())
-            .unwrap_or_default(),
-        None => Vec::new(),
-    }
 }
 
 /// Un-join `block_id`'s auth request(s) from whichever pending approval(s)
@@ -481,22 +451,6 @@ mod tests {
         let resolved = take(&approval_id).expect("entry should exist");
         assert_eq!(resolved.window_id.as_deref(), Some("win-1"));
         assert!(take(&approval_id).is_none(), "take must remove the entry");
-        drain();
-    }
-
-    #[test]
-    fn cancel_for_window_finds_entry_by_window_id_not_approval_id() {
-        let _guard = TEST_LOCK.lock();
-        drain();
-        let approval_id = match reserve_or_join("id-a", "https://a", "host-a", 443, "realm", false, "req-1".into(), "block-1".into())
-        {
-            Reservation::New { approval_id } => approval_id,
-            Reservation::Joined => unreachable!(),
-        };
-        assert!(finalize_window(&approval_id, "win-1".into()));
-        let ids = cancel_for_window("win-1");
-        assert_eq!(ids, vec!["req-1".to_string()]);
-        assert!(take(&approval_id).is_none());
         drain();
     }
 

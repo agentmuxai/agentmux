@@ -130,6 +130,8 @@ pub(super) async fn handle_discovery(State(state): State<AppState>) -> Json<serd
             "local_url": local_url,
             "addressable": reachable,
             "agents": agents,
+            // The assistants the person connected: read-only entries, not agents (they have no pane or process).
+            "assistants": crate::server::assistant::discovery_rows(),
             "cross_channel": cross_channel, "unreadable": unreadable_records(&state),
         },
         "lan": lan,
@@ -355,10 +357,10 @@ mod discovery_tests {
         let body = discover(&state).await;
         let host = &body["host"];
         assert_eq!(host["hostname"], "test-host");
-        for key in ["version", "channel", "build_kind", "local_url", "addressable", "agents", "cross_channel", "unreadable"] {
+        for key in ["version", "channel", "build_kind", "local_url", "addressable", "agents", "assistants", "cross_channel", "unreadable"] {
             assert!(host.get(key).is_some(), "host.{key} missing: {host}");
         }
-        assert!(host["addressable"].is_array() && host["agents"].is_array() && host["unreadable"].is_array());
+        assert!(host["addressable"].is_array() && host["agents"].is_array() && host["assistants"].is_array() && host["unreadable"].is_array());
         assert!(body["lan"].is_array());
         assert!(body["wan"]["local_agents_subscribed"].is_array());
     }

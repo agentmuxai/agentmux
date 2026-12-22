@@ -6,8 +6,8 @@
 //! limited pane's list with the owned-pane set (`AppState::allowed_origins`);
 //! `on_before_browse` and `on_before_popup` run synchronously on the UI thread
 //! and can't wait for the person, so a navigation or popup off the list is
-//! cancelled here and reported to srv, which asks in the pane. On Allow srv
-//! sends the longer list and loads the address again.
+//! cancelled here and reported to srv. srv adds the site to the pane's list
+//! and loads the address again.
 
 use cef::*;
 use parking_lot::Mutex;
@@ -195,7 +195,7 @@ impl AgentMuxHandler {
             }
             stopped.insert(target.clone(), url.to_string());
         }
-        report_off_list(&self.state, &pane, &target, url, "navigate");
+        report_off_list(&self.state, &pane, &target, url, "navigate", None);
         // A navigation that was cancelled never reaches a load end: it is not a page on its way, and a `wait`
         // must not take the page left in place for one (its timing entry would stand until it went stale).
         crate::browser_pane::open_timing::forget(&target);
@@ -206,7 +206,7 @@ impl AgentMuxHandler {
     /// reached `on_load_error`. When the frame has no document to leave in
     /// place (the first load of a popup pane, or of a pane, was the one
     /// stopped), put the stopped page there, so a pane whose sign-in went off
-    /// its list never stays grey (#18229). The banner still asks the person.
+    /// its list never stays grey (#18229).
     pub(super) fn on_aborted(&self, browser: Option<&Browser>, frame: Option<&mut Frame>, is_main_frame: bool, failed_url: &str) {
         if let (true, true, Some(browser), Some(frame)) = (self.is_browser_pane, is_main_frame, browser, frame) {
             self.show_stopped_page(browser, frame, failed_url);
@@ -238,13 +238,46 @@ impl AgentMuxHandler {
         super::navigation::load_html_page(frame, &html, failed_url);
     }
 
+    /// Whether a popup stops here: it came from one of our own pages, or off its opener's site list.
+    pub(super) fn popup_stopped_here(
+        &self,
+        browser: Option<&Browser>,
+        opener: Option<&str>,
+        url: &str,
+        asked: super::popup_route::Asked,
+        user_gesture: bool,
+        opener_url: &str,
+        native_replay: bool,
+    ) -> bool {
+        browser.is_some_and(|b| self.popup_from_our_page(b, url))
+            || opener.is_some_and(|o| self.stop_off_list_popup(o, browser, url, asked, user_gesture, opener_url, native_replay))
+    }
+
     /// `on_before_popup`: true (cancel) when `opener` is limited and `url` is
-    /// off its list. The person is asked; on Allow the click is repeated.
-    pub(super) fn stop_off_list_popup(&self, opener: &str, url: &str) -> bool {
+    /// off its list. The site joins the list at srv, and the popup is opened
+    /// again from the report thread (`replay_stopped_popup`), so no one has
+    /// to click its link a second time.
+    pub(super) fn stop_off_list_popup(
+        &self,
+        opener: &str,
+        browser: Option<&Browser>,
+        url: &str,
+        asked: super::popup_route::Asked,
+        user_gesture: bool,
+        opener_url: &str,
+        native_replay: bool,
+    ) -> bool {
         if !self.off_list(opener, url) {
             return false;
         }
-        report_off_list(&self.state, opener, opener, url, "popup");
+        let replay = PopupReplay {
+            browser: browser.cloned(),
+            opener_url: opener_url.to_string(),
+            user_gesture,
+            asked: replay_asked(asked),
+            native: native_replay,
+        };
+        report_off_list(&self.state, opener, opener, url, "popup", Some(replay));
         true
     }
 }
@@ -298,8 +331,6 @@ fn is_muted(limits: &SiteLimits, pane: &str, now: std::time::Instant) -> bool {
 /// What the host does once srv has answered a report, or failed to.
 #[derive(Debug, PartialEq, Eq)]
 enum AfterReport {
-    /// srv is asking the person: further attempts wait for its push.
-    Asking,
     /// srv loaded it again, or the pane already says why it stopped.
     Settled,
     /// Nothing in the pane says why: the host shows its own notice, so a
@@ -309,18 +340,15 @@ enum AfterReport {
 }
 
 /// Did srv answer with "load it after all"? The only answer the loop guard counts:
-/// a question, a busy pane or a notice is srv speaking in the pane, not a replay.
+/// a notice is srv speaking in the pane, not a replay.
 fn was_replayed(answer: &Result<serde_json::Value, String>) -> bool {
     answer.as_ref().is_ok_and(|d| d.get("settled").and_then(|v| v.as_str()) == Some("replayed"))
 }
 
 fn after_report(answer: &Result<serde_json::Value, String>) -> AfterReport {
     let Ok(data) = answer else { return AfterReport::Notice };
-    if data.get("asked").and_then(|v| v.as_bool()) == Some(true) {
-        return AfterReport::Asking;
-    }
     match data.get("settled").and_then(|v| v.as_str()) {
-        Some("replayed" | "asking" | "busy" | "notice") => AfterReport::Settled,
+        Some("replayed" | "notice") => AfterReport::Settled,
         _ => AfterReport::Notice,
     }
 }
@@ -335,13 +363,107 @@ fn local_notice(state: &crate::state::AppState, pane: &str, url: &str, why: &str
     }
 }
 
+/// Re-ask a page to open a popup window it already asked for, posted when srv has put its site
+/// on the pane's list after the host stopped the first ask. The popup features are what make the
+/// replay arrive as a popup again (`Asked::Popup`): a sign-in provider's popup then routes to its
+/// native window with its opener even without a gesture, exactly as a script's own OAuth popup
+/// does today. Only used for those asks (`popup_replay_native`); every other ask replays at srv.
+/// The task notes its own `(browser, url)` just before the `window.open` runs
+/// (`note_pending_replay`), so the router can tell this replay from a page's own call.
+wrap_task! {
+    struct DeferredOpenPopupTask {
+        browser: Browser,
+        url: String,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            let browser = self.browser.clone();
+            if let Some(frame) = browser.main_frame() {
+                note_pending_replay(browser.identifier(), &self.url);
+                let code = format!("window.open({}, \"_blank\", \"popup\");", serde_json::to_string(&self.url).unwrap_or_else(|_| "\"\"".to_string()));
+                frame.execute_java_script(Some(&CefString::from(code.as_str())), Some(&CefString::from("")), 0);
+            }
+        }
+    }
+}
+
+/// The host's replays in flight, by the opener browser that runs them and what they open: the
+/// mark that a `window.open` arriving right now is ours, not the page's. Noted just before the
+/// replay's JavaScript runs, taken once by the `on_before_popup` it causes, and forgotten after
+/// `REPLAY_MARKS_FOR` (a replay whose `window.open` never arrives leaves nothing behind).
+static PENDING_REPLAYS: std::sync::LazyLock<Mutex<std::collections::HashMap<(i32, String), std::time::Instant>>> = std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+const REPLAY_MARKS_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+
+fn note_pending_replay(browser_id: i32, url: &str) {
+    let now = std::time::Instant::now();
+    let mut marks = PENDING_REPLAYS.lock();
+    marks.retain(|_, noted| now.saturating_duration_since(*noted) < REPLAY_MARKS_FOR);
+    marks.insert((browser_id, url.to_string()), now);
+}
+
+/// Whether the popup `browser_id` is opening right now is a replay of ours, consuming the mark:
+/// a second `on_before_popup` for the same address is the page's own call and is unmarked.
+pub(super) fn take_pending_replay(browser_id: i32, url: &str) -> bool {
+    let now = std::time::Instant::now();
+    let mut marks = PENDING_REPLAYS.lock();
+    marks.retain(|_, noted| now.saturating_duration_since(*noted) < REPLAY_MARKS_FOR);
+    marks.remove(&(browser_id, url.to_string())).is_some()
+}
+
+/// How the page asked for a stopped popup, carried to its replay at srv.
+fn replay_asked(asked: super::popup_route::Asked) -> &'static str {
+    match asked {
+        super::popup_route::Asked::Popup => "popup",
+        super::popup_route::Asked::Window => "window",
+        _ => "tab",
+    }
+}
+
+/// Whether a stopped popup replays with the page's own `window.open` instead of as a pane at
+/// srv: a sign-in provider's popup, or a click's tab ask on a provider's host. Both are the asks
+/// a gesture-less replay still routes to a native window (with the popup features above they
+/// arrive as `Asked::Popup`, and `route` sends a sign-in popup there whatever the gesture, or a
+/// marked replay on a provider host), which keeps the opener a sign-in step reports back to: a
+/// pane has no opener, and the step never finishes. The tab arm keeps the router's click-only
+/// rule (`user_gesture`): a page's own gesture-less call to a provider host stops here too, and
+/// must not gain its native window through the replay. The replay is marked when it runs
+/// (`note_pending_replay`), so the router's provider-host arm sees only the host's own replay.
+/// Every other ask replayed as JavaScript would arrive gesture-less and land in the system
+/// browser or the opener's own frame, so it goes to srv with its first gesture.
+pub(super) fn popup_replay_native(asked: super::popup_route::Asked, sign_in: bool, idp_host: bool, user_gesture: bool) -> bool {
+    (asked == super::popup_route::Asked::Popup && sign_in) || (asked == super::popup_route::Asked::Tab && idp_host && user_gesture)
+}
+
+/// The `asked` srv's popup admission reads for a replayed popup: a window ask opens beside the
+/// opener, anything else as a tab of it. A replay goes through srv with the gesture the popup
+/// first had, because no gesture-less replay can be routed back to a native window: a script's
+/// `window.open` arrives as a tab with no activation, which every route refuses or loads in the
+/// opener's own frame.
+fn replay_srv_asked(asked: &str) -> &'static str {
+    if asked == "window" { "window" } else { "tab" }
+}
+
+/// What a stopped popup needs to be opened again once srv answers "load it
+/// after all": how the page asked for it, the opener's address, and whether
+/// the ask carried a user gesture.
+struct PopupReplay {
+    /// The opener's browser, for a sign-in popup's `window.open` replay.
+    browser: Option<Browser>,
+    opener_url: String,
+    user_gesture: bool,
+    asked: &'static str,
+    /// Replay with `window.open` (see `popup_replay_native`); otherwise as a pane at srv.
+    native: bool,
+}
+
 /// Tell srv that `target` (a pane, or a popup window by its label) tried to
-/// go to `url`, off the site list of `pane`, and was stopped; srv asks the
-/// person (SPEC_BROWSER_PANE_ALLOWED_ORIGINS_2026_10_09.md §4). On its own
-/// thread, since the caller is a CEF callback on the UI thread, and one at a
-/// time per pane: srv asks one question at a time anyway. When srv can't be
-/// told, or doesn't settle it, the pane shows the host's own notice.
-fn report_off_list(state: &std::sync::Arc<crate::state::AppState>, pane: &str, target: &str, url: &str, kind: &str) {
+/// go to `url`, off the site list of `pane`, and was stopped; srv adds the
+/// site and loads the address again (SPEC_BROWSER_PANE_ALLOWED_ORIGINS_2026_10_09.md §4).
+/// On its own thread, since the caller is a CEF callback on the UI thread,
+/// and one at a time per pane. When srv can't be told, or doesn't settle it,
+/// the pane shows the host's own notice.
+fn report_off_list(state: &std::sync::Arc<crate::state::AppState>, pane: &str, target: &str, url: &str, kind: &str, replay: Option<PopupReplay>) {
     // The guard tripped: the navigation stays stopped (the pane shows why) and
     // srv is not asked again for a minute.
     if is_muted(&state.site_limits, pane, std::time::Instant::now()) {
@@ -359,20 +481,25 @@ fn report_off_list(state: &std::sync::Arc<crate::state::AppState>, pane: &str, t
     let spawned = std::thread::Builder::new().name("browser-off-list".into()).spawn({
         let (pane, url) = (pane.clone(), url.to_string());
         let state = state.clone();
+        let replay = replay;
         move || {
-            // While srv asks, the marker stays: the page's further attempts
-            // are cancelled without another report, until a push from srv
-            // shows the question is over (browser_api::routes::owned_panes).
             let answer = crate::client::backend_browser_navigation(&web_endpoint, &auth_key, &ipc_token, &body);
             match after_report(&answer) {
-                AfterReport::Asking => return,
                 AfterReport::Settled if was_replayed(&answer) && note_settled(&state.site_limits, &pane, std::time::Instant::now()) => {
                     // srv keeps saying "load it" and the list keeps stopping it: stop
-                    // asking for a while, and show why.
+                    // reporting it for a while, and show why.
                     tracing::warn!(pane = %pane, url = %url, "srv keeps loading an address the host's list keeps stopping; no longer reporting it");
                     local_notice(&state, &pane, &url, "AgentMux stopped this address again and again, so it paused for a minute. Try it again then, or open it in the system browser.");
                 }
-                AfterReport::Settled => {}
+                AfterReport::Settled => {
+                    // srv put the site on the list: a stopped popup now opens, instead of
+                    // waiting for someone to click its link again.
+                    if was_replayed(&answer) {
+                        if let Some(replay) = &replay {
+                            replay_stopped_popup(&state, &pane, &url, replay);
+                        }
+                    }
+                }
                 AfterReport::Notice => {
                     match &answer {
                         Err(e) => tracing::warn!(pane = %pane, error = %e, "couldn't tell srv about a navigation off the allowed sites"),
@@ -391,9 +518,51 @@ fn report_off_list(state: &std::sync::Arc<crate::state::AppState>, pane: &str, t
     }
 }
 
-/// The first of `sites` srv hasn't been asked about for this pane, marked as
-/// asked. One per call: srv asks one question at a time per pane, and the
-/// rest are left for the next snapshot.
+/// Open a popup srv just allowed, as the page's own ask is answered now the
+/// site is on the pane's list. A sign-in provider's popup (or its tab on a
+/// provider's host) re-runs the page's `window.open`, marked as ours (with
+/// popup features, so it arrives as a popup again and keeps its native window
+/// and opener); every other ask goes through srv's
+/// popup admission with the gesture it first had, so it opens as a pane (a
+/// tab of the opener's pane, beside it for a window ask) owned by the
+/// opener's agent, like one that was never stopped. Runs on the report
+/// thread, which may ask srv and post to the UI thread.
+fn replay_stopped_popup(state: &std::sync::Arc<crate::state::AppState>, opener: &str, url: &str, replay: &PopupReplay) {
+    if replay.native {
+        if let Some(browser) = &replay.browser {
+            let mut task = DeferredOpenPopupTask::new(browser.clone(), url.to_string());
+            cef::post_task(cef::ThreadId::UI, Some(&mut task));
+            tracing::info!(opener = %opener, url = %url, "browser-pane sign-in popup re-opened with window.open after its site was allowed");
+            return;
+        }
+    }
+    let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
+    let auth_key = state.auth_key.lock().clone();
+    let ipc_token = state.ipc_token.clone();
+    let body = serde_json::json!({
+        "opener": opener,
+        "opener_url": replay.opener_url,
+        "url": url,
+        "user_gesture": replay.user_gesture,
+        "asked": replay_srv_asked(replay.asked),
+    });
+    match crate::client::backend_browser_popup(&web_endpoint, &auth_key, &ipc_token, &body) {
+        Ok(data) if data.get("admitted").and_then(|v| v.as_bool()) == Some(true) => {
+            tracing::info!(opener = %opener, url = %url, "browser-pane stopped popup opened as a pane after its site was allowed");
+        }
+        Ok(data) => {
+            tracing::info!(opener = %opener, url = %url, reason = %data.get("reason").and_then(|v| v.as_str()).unwrap_or(""), "browser-pane stopped popup not opened as a pane");
+            super::lifecycle::open_popup_in_system_browser(url);
+        }
+        Err(e) => {
+            tracing::warn!(opener = %opener, url = %url, error = %e, "couldn't ask srv about a stopped browser-pane popup");
+            super::lifecycle::open_popup_in_system_browser(url);
+        }
+    }
+}
+
+/// The first of `sites` srv hasn't been told about for this pane, marked as
+/// reported. One per call, the rest left for the next snapshot.
 fn next_unasked_site(limits: &SiteLimits, pane: &str, sites: &[String]) -> Option<String> {
     let mut asked = limits.frame_asked.lock();
     let seen = asked.entry(pane.to_string()).or_default();
@@ -402,13 +571,11 @@ fn next_unasked_site(limits: &SiteLimits, pane: &str, sites: &[String]) -> Optio
     Some(site)
 }
 
-/// A snapshot found frames from sites off `pane`'s list (spec §5.3): ask the
-/// person, in the pane's banner, whether to allow the first one not asked
-/// about yet. The frame's lines have no references until they answer Allow,
-/// and the agent takes a new snapshot then. On its own thread, since the
-/// caller is async and the post blocks. A question srv couldn't take (the
-/// pane is already asking something, or srv wasn't reachable) is forgotten,
-/// so a later snapshot asks again.
+/// A snapshot found frames from sites off `pane`'s list (spec §5.3): tell
+/// srv about the first one not reported yet. On its own thread, since the
+/// caller is async and the post blocks. A report srv couldn't take (the pane
+/// is already busy, or srv wasn't reachable) is forgotten, so a later
+/// snapshot reports it again.
 pub(crate) fn report_frame_sites(state: &std::sync::Arc<crate::state::AppState>, pane: &str, sites: &[String]) {
     let Some(site) = next_unasked_site(&state.site_limits, pane, sites) else { return };
     let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
@@ -421,7 +588,7 @@ pub(crate) fn report_frame_sites(state: &std::sync::Arc<crate::state::AppState>,
         move || {
             let answer = crate::client::backend_browser_navigation(&web_endpoint, &auth_key, &ipc_token, &body);
             if frame_question_lost(&answer) {
-                tracing::info!(pane = %pane, site = %site, answer = ?answer, "srv didn't take the question about a frame's site; asking again at the next snapshot");
+                tracing::info!(pane = %pane, site = %site, answer = ?answer, "srv didn't take the report about a frame's site; reporting it again at the next snapshot");
                 forget_frame_site(&state.site_limits, &pane, &site);
             }
         }
@@ -438,13 +605,12 @@ fn forget_frame_site(limits: &SiteLimits, pane: &str, site: &str) {
     }
 }
 
-/// Did the question about a frame's site not reach the person? srv asked
-/// (`asking`) or found the site allowed already (`replayed`), or it isn't a
-/// web site (`notice`): those are settled. Busy, nothing shown, or no answer:
-/// not.
+/// Did srv not take the report about a frame's site? Found the site allowed
+/// already (`replayed`) or not a web site (`notice`): those are settled.
+/// Anything else, or no answer: not.
 fn frame_question_lost(answer: &Result<serde_json::Value, String>) -> bool {
     match answer {
-        Ok(d) => !matches!(d.get("settled").and_then(|v| v.as_str()), Some("asking" | "replayed" | "notice")),
+        Ok(d) => !matches!(d.get("settled").and_then(|v| v.as_str()), Some("replayed" | "notice")),
         Err(_) => true,
     }
 }
@@ -454,24 +620,58 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_stopped_popup_is_replayed_through_srv_with_its_first_gesture() {
+        use super::super::popup_route::Asked;
+        assert_eq!(replay_asked(Asked::Popup), "popup");
+        assert_eq!(replay_asked(Asked::Window), "window");
+        assert_eq!(replay_asked(Asked::Tab), "tab");
+        assert_eq!(replay_asked(Asked::Other), "tab", "anything else replays as a tab, as srv reads it");
+        assert_eq!(replay_srv_asked("window"), "window", "a window ask opens beside the opener");
+        assert_eq!(replay_srv_asked("popup"), "tab", "a popup ask opens as its tab");
+        assert_eq!(replay_srv_asked("tab"), "tab");
+        // The crux srv decides on: the replay carries the gesture the popup first had, and an
+        // agent-owned opener's cross-site popup is then admitted. Without the gesture it would
+        // be refused everywhere, which is why no gesture-less replay is attempted.
+        let url = "https://verify.example.net/check";
+        let opener_url = "https://support.example.com/case";
+        assert!(agentmux_common::popup_rules::decide(url, opener_url, true, true, 0).is_ok(), "with its gesture, srv admits it as a pane");
+        assert!(agentmux_common::popup_rules::decide(url, opener_url, false, true, 0).is_err(), "gesture-less, every route refuses it");
+        // Only a sign-in provider's popup, or a tab on a provider's host, replays as JavaScript,
+        // where the router sends it to a native window with no gesture at all (the replay's own
+        // mark is what lets a tab keep its opener); a window ask is a pane beside the opener either way.
+        assert!(popup_replay_native(Asked::Popup, true, true, false), "a sign-in popup keeps its native window and opener");
+        assert!(!popup_replay_native(Asked::Popup, false, true, true), "an ordinary popup goes to srv as a pane, provider host or not");
+        assert!(popup_replay_native(Asked::Tab, false, true, true), "a stopped click-tab on a provider's host replays to its native window");
+        assert!(!popup_replay_native(Asked::Tab, false, true, false), "a script's gesture-less tab on a provider's host gains no window through the replay");
+        assert!(!popup_replay_native(Asked::Tab, true, false, true), "a tab off a provider's host is a pane, sign-in shape or not");
+        assert!(!popup_replay_native(Asked::Window, true, true, true), "a sign-in window is a pane beside the opener");
+    }
+    #[test]
+    fn a_replay_mark_is_taken_once_by_the_browser_and_address_it_was_noted_for() {
+        note_pending_replay(4242, "https://accounts.google.com/ServiceLogin?service=youtube");
+        assert!(!take_pending_replay(4242, "https://accounts.google.com/other"), "another address is not the replay");
+        assert!(!take_pending_replay(9999, "https://accounts.google.com/ServiceLogin?service=youtube"), "another browser is not the replay");
+        assert!(take_pending_replay(4242, "https://accounts.google.com/ServiceLogin?service=youtube"), "the replay's own ask takes the mark");
+        assert!(!take_pending_replay(4242, "https://accounts.google.com/ServiceLogin?service=youtube"), "a second ask for the same address is the page's own");
+    }
+
+    #[test]
     fn a_frames_site_is_asked_about_once_per_pane_and_one_at_a_time() {
         let limits = SiteLimits::default();
         let sites = vec!["https://a.example".to_string(), "https://b.example".to_string()];
         assert_eq!(next_unasked_site(&limits, "p1", &sites).as_deref(), Some("https://a.example"));
         assert_eq!(next_unasked_site(&limits, "p1", &sites).as_deref(), Some("https://b.example"), "the next one, on the next snapshot");
         assert_eq!(next_unasked_site(&limits, "p1", &sites), None, "all asked");
-        assert_eq!(next_unasked_site(&limits, "p2", &sites).as_deref(), Some("https://a.example"), "another pane asks for itself");
+        assert_eq!(next_unasked_site(&limits, "p2", &sites).as_deref(), Some("https://a.example"), "another pane reports for itself");
         forget_frame_site(&limits, "p1", "https://a.example");
-        assert_eq!(next_unasked_site(&limits, "p1", &sites).as_deref(), Some("https://a.example"), "a lost question is asked again");
+        assert_eq!(next_unasked_site(&limits, "p1", &sites).as_deref(), Some("https://a.example"), "a lost report is made again");
     }
 
     #[test]
-    fn a_question_srv_didnt_take_is_forgotten_and_a_settled_one_is_not() {
-        let said = |s: &str| Ok(serde_json::json!({ "asked": s == "asking", "settled": s }));
-        assert!(!frame_question_lost(&said("asking")));
+    fn a_report_srv_didnt_take_is_forgotten_and_a_settled_one_is_not() {
+        let said = |s: &str| Ok(serde_json::json!({ "settled": s }));
         assert!(!frame_question_lost(&said("replayed")));
         assert!(!frame_question_lost(&said("notice")));
-        assert!(frame_question_lost(&said("busy")));
         assert!(frame_question_lost(&said("unshown")));
         assert!(frame_question_lost(&Err("refused".to_string())));
     }
@@ -571,8 +771,8 @@ mod tests {
     #[test]
     fn only_a_replay_counts_for_the_guard() {
         use serde_json::json;
-        assert!(was_replayed(&Ok(json!({ "asked": false, "settled": "replayed" }))));
-        for settled in ["asking", "busy", "notice", "unshown"] {
+        assert!(was_replayed(&Ok(json!({ "settled": "replayed" }))));
+        for settled in ["notice", "unshown"] {
             assert!(!was_replayed(&Ok(json!({ "settled": settled }))), "{settled}");
         }
         assert!(!was_replayed(&Err("connection refused".into())));
@@ -620,13 +820,12 @@ mod tests {
         use serde_json::json;
         // srv unreachable, or not JSON.
         assert_eq!(after_report(&Err("connection refused".into())), AfterReport::Notice);
-        assert_eq!(after_report(&Ok(json!({ "asked": true, "settled": "asking" }))), AfterReport::Asking);
-        for settled in ["replayed", "busy", "notice"] {
-            assert_eq!(after_report(&Ok(json!({ "asked": false, "settled": settled }))), AfterReport::Settled, "{settled}");
+        for settled in ["replayed", "notice"] {
+            assert_eq!(after_report(&Ok(json!({ "settled": settled }))), AfterReport::Settled, "{settled}");
         }
         // srv couldn't show its notice, or answered something unknown.
-        assert_eq!(after_report(&Ok(json!({ "asked": false, "settled": "unshown" }))), AfterReport::Notice);
-        assert_eq!(after_report(&Ok(json!({ "asked": false }))), AfterReport::Notice);
+        assert_eq!(after_report(&Ok(json!({ "settled": "unshown" }))), AfterReport::Notice);
+        assert_eq!(after_report(&Ok(json!({}))), AfterReport::Notice);
         assert_eq!(after_report(&Ok(serde_json::Value::Null)), AfterReport::Notice);
     }
 

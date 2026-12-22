@@ -42,18 +42,11 @@ To condense comments in a file, make it a comment-only PR (don't mix it with a m
 - For minor changes, open a pull request directly.
 - For major changes, [create an issue](https://github.com/agentmuxai/agentmux/issues/new) first to discuss the approach.
 - Branch naming: `agenta/feature-name` (e.g., `agenta/fix-terminal-scroll`)
+- Automated reviews read `.claude/REVIEW_CONTEXT.md` from the PR's base branch. It is reviewer-only context, not an agent startup file: update it there when a rule a reviewer should check changes.
 
 ### Development Environment
 
 To build and run AgentMux locally, see [BUILD.md](./BUILD.md).
-
-### UI Component Library
-
-We use [Storybook](https://storybook.js.org/docs) to document and test UI components in isolation. Run it with:
-
-```bash
-task storybook
-```
 
 ### Calling srv from the frontend
 

@@ -116,6 +116,9 @@ export const cefBrowserPanes: BrowserPaneHostApi = {
     async closePopup(popupId) {
         await invokeCommand("browser_popup_close", { id: popupId });
     },
+    async takeBackPopup(popupId) {
+        await invokeCommand("browser_popup_take_back", { id: popupId });
+    },
     cut: async (blockId) => {
         await invokeCommand("browser_pane_cut", { block_id: blockId });
     },
@@ -155,7 +158,11 @@ export const cefBrowserPanes: BrowserPaneHostApi = {
         });
     },
     setOverlayClip: async (rects, windowLabel) => {
-        await invokeCommand("browser_panes_set_overlay_clip", { rects, window_label: windowLabel });
+        // The process-message lane where the window has it: the host applies the clip inline on its UI thread — a
+        // Views pane's and a child-window pane's alike — so the tab-switch cover does not leave the old native page
+        // over itself for a frame or two (tasks #49761, #50045). The page falls back to HTTP only when the lane
+        // cannot apply it on that thread (its clip cache was busy).
+        await invokeFastCommand("browser_panes_set_overlay_clip", { rects, window_label: windowLabel });
     },
     setBadge: async (blockId, badge) => {
         await invokeCommand("browser_pane_set_badge", { block_id: blockId, badge });
@@ -276,11 +283,17 @@ export const cefApprovals: ApprovalHostApi = {
         await invokeCommand("credential_approval_decide", { approval_id: approvalId, approve });
     },
     pendingCredential: (blockId) => invokeCommand("credential_approval_pending", { block_id: blockId }),
+    pendingSsh: () => invokeCommand("ssh_approval_pending", {}),
     decideSsh: async (approvalId, approve, text, checkbox) => {
         await invokeCommand("ssh_approval_decide", { approval_id: approvalId, approve, text, checkbox });
     },
-    decideBrowserAttention: async (blockId, id, decision) => {
-        await invokeCommand("browser_attention_resolve", { block_id: blockId, id, decision });
+    decideBrowserAttention: async (blockId, id, decision, handoff) => {
+        await invokeCommand("browser_attention_resolve", {
+            block_id: blockId,
+            id,
+            decision,
+            ...(handoff ? { handoff_seconds: handoff.seconds, handoff_changed: handoff.changed } : {}),
+        });
     },
     setBrowserBypass: async (blockId, args) => {
         await invokeCommand("browser_bypass_set", { block_id: blockId, ...args });
@@ -316,6 +329,7 @@ export const cefApprovals: ApprovalHostApi = {
     rememberedSignins: (args) => invokeCommand("credential_remembered", args),
     vault: (op, args) => invokeCommand("vault_op", { ...args, op }),
     google: (op, args) => invokeCommand("google_op", { ...args, op }),
+    lanPairing: (args) => invokeCommand("lan_pairing_op", args),
     vaultReveal: (args) => invokeCommand("vault_reveal", args),
     vaultCopy: (args) => invokeCommand("vault_copy", args),
     vaultConfirmBegin: (args) => invokeCommand("vault_confirm_begin", args),
@@ -323,6 +337,8 @@ export const cefApprovals: ApprovalHostApi = {
     vaultConfirmStatus: () => invokeCommand("vault_confirm_status", {}),
     vaultConfirmPassphrase: (args) => invokeCommand("vault_confirm_passphrase", args),
     vaultExport: (args) => invokeCommand("vault_export", args),
+    vaultKeyBackup: (args) => invokeCommand("vault_key_backup", args),
+    vaultKeyRestore: (args) => invokeCommand("vault_key_restore", args),
     vaultImport: (args) => invokeCommand("vault_import", args),
     vaultImportDelete: (args) => invokeCommand("vault_import_delete", args),
 };

@@ -71,78 +71,12 @@ pub(crate) fn global_memory_write_inner(
     before_write: BeforeWrite<'_>,
 ) -> Result<serde_json::Value, ApiError> {
     let name = name.trim();
-    if name.is_empty() {
-        return Err(ApiError::bad_request("globalmemory.write: name is required"));
-    }
-    // Generous but bounded — Global Memory entries are meant to be readable
-    // instructions text, not arbitrary file storage (memory.write's own
-    // 10MB cap is for markdown notes files; this is an order of magnitude
-    // tighter since every agent's launch has to parse and inject this).
-    const MAX: usize = 1024 * 1024;
-    if content.len() > MAX {
-        return Err(ApiError::bad_request(format!("globalmemory.write: content too large ({} bytes, max {MAX})", content.len())));
-    }
-
+    check_write_input(name, content)?;
     let now = agentmux_common::time::now_ms();
     let is_new = id.map(|v| v.is_empty()).unwrap_or(true);
     let bundle = match id {
-        Some(existing_id) if !existing_id.is_empty() => {
-            let mut existing = state.id_store.bundle_get(existing_id)
-                .map_err(|e| format!("globalmemory.write: {e}"))?
-                .ok_or_else(|| ApiError::not_found(format!("globalmemory.write: not found id={existing_id}")))?;
-            // Belt-and-suspenders with bundle_upsert's own guard (see this
-            // section's top-of-block comment) — refuse here too, before
-            // even attempting the write, so the error message is specific
-            // to this API rather than bundle_upsert's generic one.
-            if existing.is_system {
-                return Err(ApiError::refused("globalmemory.write: cannot modify a system Global Memory entry through this API"));
-            }
-            // reagent P0, PR #3237: `id` is caller-supplied and bundle ids
-            // for EVERY bundle in the system (not just global ones) are
-            // already enumerable by any agent via PresetList
-            // (bundle_list_impl, unfiltered). Without these two checks, an
-            // agent could target any other agent's private preset — or the
-            // seeded 'blank' singleton — by id, rename/replace its content,
-            // and force it into is_global=true, hijacking it into every
-            // agent's launch instructions workspace-wide. Mirrors
-            // upsertmemory's own already-fixed blank-singleton guard
-            // (agent_handlers/bundle.rs, reagent P1, 2026-05-08) and adds
-            // the is_global check that guard alone doesn't cover: this API
-            // may only ever EDIT an entry that was already a Global Memory
-            // entry BEFORE this call, never silently promote/adopt an
-            // unrelated bundle into one.
-            if existing.is_blank || existing.id == "blank" {
-                return Err(ApiError::refused("globalmemory.write: cannot mutate the blank Bundle singleton"));
-            }
-            if !existing.is_global {
-                return Err(ApiError::not_found(format!(
-                    "globalmemory.write: id={existing_id} is not a Global Memory entry — this API cannot adopt an unrelated bundle, only create a new entry (omit id) or edit an existing Global Memory one"
-                )));
-            }
-            existing.name = name.to_string();
-            existing.instructions = content.to_string();
-            existing.is_global = true;
-            existing.updated_at = now;
-            existing
-        }
-        _ => Bundle {
-            id: uuid::Uuid::new_v4().to_string(),
-            name: name.to_string(),
-            description: String::new(),
-            is_blank: false,
-            is_global: true,
-            provider: String::new(),
-            model: String::new(),
-            instructions: content.to_string(),
-            instructions_by_provider: "{}".to_string(),
-            context_files: "[]".to_string(),
-            mcp_servers: "[]".to_string(),
-            skills: "[]".to_string(),
-            sort_order: 0,
-            is_system: false,
-            created_at: now,
-            updated_at: now,
-        },
+        Some(existing_id) if !existing_id.is_empty() => edited_entry(state, existing_id, name, content, now)?,
+        _ => new_entry(name, content, now),
     };
 
     // `written_by` is the TRUSTED `agent_id` this function received
@@ -176,6 +110,66 @@ pub(crate) fn global_memory_write_inner(
     state.broker.publish_event::<crate::backend::mps_events::MemoriesChanged>(&(), vec![], 0);
     tracing::info!(agent_id, bundle_id = %bundle.id, name = %bundle.name, "globalmemory.write");
     Ok(with_peers_not_in_step(json!({ "id": bundle.id, "name": bundle.name })))
+}
+
+/// A write needs a name and content small enough to be read as instructions: Global Memory is
+/// parsed and injected at every agent's launch, so its cap is far below `memory.write`'s 10 MB.
+fn check_write_input(name: &str, content: &str) -> Result<(), ApiError> {
+    const MAX: usize = 1024 * 1024;
+    if name.is_empty() {
+        return Err(ApiError::bad_request("globalmemory.write: name is required"));
+    }
+    if content.len() > MAX {
+        return Err(ApiError::bad_request(format!("globalmemory.write: content too large ({} bytes, max {MAX})", content.len())));
+    }
+    Ok(())
+}
+
+/// The entry `existing_id` with the new name and content. `id` is caller-supplied and every
+/// bundle id is listable by any agent, so the write refuses a system entry, the blank singleton
+/// and any bundle that was not already a Global Memory entry: it edits, never adopts.
+fn edited_entry(state: &AppState, existing_id: &str, name: &str, content: &str, now: i64) -> Result<Bundle, ApiError> {
+    let mut existing = state.id_store.bundle_get(existing_id)
+        .map_err(|e| format!("globalmemory.write: {e}"))?
+        .ok_or_else(|| ApiError::not_found(format!("globalmemory.write: not found id={existing_id}")))?;
+    if existing.is_system {
+        return Err(ApiError::refused("globalmemory.write: cannot modify a system Global Memory entry through this API"));
+    }
+    if existing.is_blank || existing.id == "blank" {
+        return Err(ApiError::refused("globalmemory.write: cannot mutate the blank Bundle singleton"));
+    }
+    if !existing.is_global {
+        return Err(ApiError::not_found(format!(
+            "globalmemory.write: id={existing_id} is not a Global Memory entry — this API cannot adopt an unrelated bundle, only create a new entry (omit id) or edit an existing Global Memory one"
+        )));
+    }
+    existing.name = name.to_string();
+    existing.instructions = content.to_string();
+    existing.is_global = true;
+    existing.updated_at = now;
+    Ok(existing)
+}
+
+/// A fresh ordinary Global Memory entry; the caller puts it last in the order once it is saved.
+fn new_entry(name: &str, content: &str, now: i64) -> Bundle {
+    Bundle {
+        id: uuid::Uuid::new_v4().to_string(),
+        name: name.to_string(),
+        description: String::new(),
+        is_blank: false,
+        is_global: true,
+        provider: String::new(),
+        model: String::new(),
+        instructions: content.to_string(),
+        instructions_by_provider: "{}".to_string(),
+        context_files: "[]".to_string(),
+        mcp_servers: "[]".to_string(),
+        skills: "[]".to_string(),
+        sort_order: 0,
+        is_system: false,
+        created_at: now,
+        updated_at: now,
+    }
 }
 
 /// A write's answer, with the machines the last sync did not bring up to date (one that could not be
@@ -238,7 +232,22 @@ fn reach_of(b: &Bundle, machine_only: &std::collections::HashSet<String>) -> &'s
     if b.is_system || machine_only.contains(&b.id) { SCOPE_MACHINE } else { SCOPE_FLEET }
 }
 
-/// Every Global Memory entry Memory → Global shows — id/name/updated_at/system,
+/// How [`global_memory_list_impl`] narrows the entries it returns; `None` everywhere keeps every entry.
+#[derive(Debug, Default)]
+pub(crate) struct GlobalListFilter<'a> {
+    /// Case-insensitive substring of an entry's name or description.
+    pub query: Option<&'a str>,
+    /// Only entries changed after this unix time in milliseconds (the unit `updated_at` uses in the answer).
+    pub since: Option<i64>,
+    /// At most this many non-system entries; system rows are always listed and do not spend the limit.
+    pub limit: Option<usize>,
+    /// Also return `removed` (entries taken out of Global Memory and not restored).
+    pub include_removed: bool,
+    /// Also return `sync` (what fleet sync did with each peer).
+    pub include_sync: bool,
+}
+
+/// Every Global Memory entry Memory → Global shows — id/name/size_bytes/updated_at/system,
 /// no content (mirrors `memory_list_impl`'s summary shape), system rows first
 /// as `bundle_list_global` orders them. System-tier rows are listed so an empty
 /// result means "nothing" and not "nothing you may touch" (the pane lists them
@@ -246,23 +255,51 @@ fn reach_of(b: &Bundle, machine_only: &std::collections::HashSet<String>) -> &'s
 /// stays structural is that read, write and remove refuse a system id. `removed`
 /// lists the entries taken out of Global Memory and not restored, most recent
 /// first, with when and by whom: each one's id works with `history`, `diff` and
-/// `revert`. Backs the `GlobalMemoryList` MCP tool.
+/// `revert`; it is returned only when `include_removed` is asked for. `sync` is
+/// returned only when `include_sync` is asked for. The `filter` narrows `entries`
+/// only (the removed list is kept whole), and `limit` caps the non-system entries
+/// so a small limit is never spent on system rows the caller already has in context. Backs the `GlobalMemoryList` MCP tool.
 /// docs/specs/SPEC_GLOBAL_MEMORY_LIST_SYSTEM_ROWS_2026_10_02.md
-pub(crate) fn global_memory_list_impl(state: &AppState) -> Result<serde_json::Value, ApiError> {
+pub(crate) fn global_memory_list_impl(state: &AppState, filter: &GlobalListFilter<'_>) -> Result<serde_json::Value, ApiError> {
     let machine_only = state.id_store.bundle_scope_machine_ids().map_err(|e| format!("globalmemory.list: {e}"))?;
-    let entries: Vec<_> = state.id_store.bundle_list_global()
-        .map_err(|e| format!("globalmemory.list: {e}"))?
+    let mut bundles = state.id_store.bundle_list_global().map_err(|e| format!("globalmemory.list: {e}"))?;
+    if let Some(needle) = filter.query.map(str::to_lowercase) {
+        bundles.retain(|b| b.name.to_lowercase().contains(&needle) || b.description.to_lowercase().contains(&needle));
+    }
+    if let Some(since) = filter.since {
+        bundles.retain(|b| b.updated_at > since);
+    }
+    if let Some(limit) = filter.limit {
+        let mut ordinary_left = limit;
+        bundles.retain(|b| {
+            if b.is_system {
+                true
+            } else if ordinary_left > 0 {
+                ordinary_left -= 1;
+                true
+            } else {
+                false
+            }
+        });
+    }
+    let entries: Vec<_> = bundles
         .into_iter()
-        .map(|b| json!({ "id": b.id, "name": b.name, "updated_at": b.updated_at, "system": b.is_system, "reach": reach_of(&b, &machine_only) }))
+        .map(|b| json!({ "id": b.id, "name": b.name, "size_bytes": b.instructions.len() as u64, "updated_at": b.updated_at, "system": b.is_system, "reach": reach_of(&b, &machine_only) }))
         .collect();
-    let removed: Vec<_> = removed_global_entries(&state.id_store)
-        .map_err(|e| format!("globalmemory.list: {e}"))?
-        .into_iter()
-        .map(|r| json!({ "id": r.id, "name": r.name, "removed_at": r.removed_at, "removed_by": r.removed_by }))
-        .collect();
-    // What the fleet sync did with each peer, and what a newer write from the fleet replaced here.
-    let sync = crate::server::remote_ops::fleet_sync::status::global().snapshot();
-    Ok(json!({ "entries": entries, "removed": removed, "sync": sync }))
+    let mut out = json!({ "entries": entries });
+    if filter.include_removed {
+        let removed: Vec<_> = removed_global_entries(&state.id_store)
+            .map_err(|e| format!("globalmemory.list: {e}"))?
+            .into_iter()
+            .map(|r| json!({ "id": r.id, "name": r.name, "removed_at": r.removed_at, "removed_by": r.removed_by }))
+            .collect();
+        out["removed"] = json!(removed);
+    }
+    if filter.include_sync {
+        // What the fleet sync did with each peer, and what a newer write from the fleet replaced here.
+        out["sync"] = crate::server::remote_ops::fleet_sync::status::global().snapshot();
+    }
+    Ok(out)
 }
 
 /// Every Global Memory entry's reach, for the Memory pane. Backs `globalmemory:reach_list`.

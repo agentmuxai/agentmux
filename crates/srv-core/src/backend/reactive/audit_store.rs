@@ -27,13 +27,13 @@ static SINK: OnceLock<Sender<AuditLogEntry>> = OnceLock::new();
 
 /// `<shared root>/audit/jekt-audit.jsonl`, or `None` while this srv has given the shared folder up.
 pub fn default_path() -> Option<PathBuf> {
-    crate::registry::resolve_global_shared_root().map(|root| root.join("audit").join("jekt-audit.jsonl"))
+    crate::registry::resolve_state_root().map(|root| root.join("audit").join("jekt-audit.jsonl"))
 }
 
 /// The shared file to read, whether or not this srv may write to it: a srv that gave the folder up
 /// still lists what the account's other srvs recorded.
 pub fn shared_path_for_reading() -> Option<PathBuf> {
-    crate::registry::shared_root_ignoring_deferral().map(|root| root.join("audit").join("jekt-audit.jsonl"))
+    crate::registry::state_root_ignoring_deferral().map(|root| root.join("audit").join("jekt-audit.jsonl"))
 }
 
 /// `<this channel's folder>/audit/jekt-audit.jsonl`: where a srv that gave the shared folder up keeps its own

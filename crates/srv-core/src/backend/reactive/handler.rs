@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use super::sanitize::{format_injected_message, is_sensitive_message, sanitize_message, validate_agent_id, wrap_jekt_message_full};
+use super::sanitize::{format_injected_message, is_sensitive_message, sanitize_message, validate_agent_id, Marker};
 use super::types::*;
 use super::{now_unix_millis, AUDIT_LOG_MAX, RATE_LIMIT_MAX};
 
@@ -32,6 +32,8 @@ pub struct Handler {
     /// panes, PTY shells), which are then reachable by name only.
     uid_to_block: HashMap<String, String>,
     block_to_uid: HashMap<String, String>,
+    /// A stored agent's UID → the reserved names it had when srv started, which it keeps (`reserved_names::kept_names`).
+    pub(super) reserved_kept: HashMap<String, Vec<String>>,
     /// Lowercased name → every block bound to it. A name may hold several
     /// blocks for the first time: two agents whose names collide both stay
     /// registered (today one silently evicts the other), and delivery to
@@ -170,6 +172,7 @@ impl Handler {
         Self {
             uid_to_block: HashMap::new(),
             block_to_uid: HashMap::new(),
+            reserved_kept: HashMap::new(),
             name_to_blocks: HashMap::new(),
             block_names: HashMap::new(),
             agent_info: HashMap::new(),
@@ -319,10 +322,9 @@ impl Handler {
     ) -> Result<(), String> {
         // A display name that isn't a valid id ("Loap #3") binds by route name.
         let display = &super::sanitize::registrable_id(display).ok_or_else(|| format!("invalid agent ID: {display}"))?;
+        crate::backend::reserved_names::check_registration(display, stable, uid.and_then(|u| self.reserved_kept.get(u)).map_or(&[], Vec::as_slice))?;
         let stable = stable.filter(|s| validate_agent_id(s));
-        let uid = uid
-            .map(str::trim)
-            .filter(|u| !u.is_empty() && validate_agent_id(u));
+        let uid = uid.map(str::trim).filter(|u| !u.is_empty() && validate_agent_id(u));
 
         let mut evicted_block: Option<String> = None;
         let mut evicted_agent: Option<String> = None;
@@ -875,9 +877,12 @@ impl Handler {
             return refusal;
         }
 
+        if let Some(duplicate) = super::cross_tier_dup::duplicate_response(&req, &sanitized, &request_id, &block_id, now) {
+            return duplicate;
+        }
+
         let deliver_steps::TierDecision { effective_tier, requires_stop } = deliver_steps::decide_tier(&req, &sanitized);
         let delivery_tier = req.delivery_tier.as_deref().unwrap_or("host");
-        let priority = req.priority.as_deref().unwrap_or("normal");
 
         // Wrap in JEKT marker block (structured tag + human-readable header).
         // Note: `req.sig_verified` (three-state) is passed through as-is for
@@ -887,29 +892,9 @@ impl Handler {
         // checked," e.g. a Slack-bridge message) from `Some(true)`
         // ("actually verified") rather than collapsing both to the same
         // label — see `wrap_jekt_message`'s doc comment.
-        let wrapped = wrap_jekt_message_full(
-            &super::sanitize::with_wan_pin_note(&sanitized, delivery_tier, &req),
-            req.source_agent.as_deref(),
-            req.marker_target.as_deref().unwrap_or(&req.target_agent),
-            effective_tier,
-            delivery_tier,
-            req.sig_verified,
-            req.reagent_verified,
-            req.reagent_expired,
-            req.lan_verified,
-            req.channel_verified,
-            req.wan_instance.as_ref().filter(|_| req.wan_verified == Some(true)),
-            req.wan_verified == Some(false),
-            requires_stop,
-            &request_id,
-            priority,
-            req.held_sent_at_ms,
-            req.files_delivery.as_ref(),
-            req.reply.as_deref() == Some("none"),
-            req.scheduler_fire.as_ref(),
-            req.unproven,
-            req.lan_person.as_ref(), req.chat.as_ref(),
-        );
+        let body = super::sanitize::with_wan_pin_note(&sanitized, delivery_tier, &req);
+        let sender = crate::backend::turn_gate_send::Sender::of(self, &self.delivery_source_uid); // a sender that needs the person says so in its marker
+        let wrapped = sender.wrap(Marker::from_request(&req, &body, effective_tier, requires_stop, &request_id).wrap());
 
         // Legacy source-prefix format preserved for PTY controllers that don't
         // parse the JEKT block — the wrap_jekt_message output already includes
@@ -929,7 +914,20 @@ impl Handler {
             outcome_on_success,
             outcome_on_failure,
         };
+        let expected = if requires_stop { crate::backend::leader_waiting::expect(&delivery.block_id, &delivery.request_id) } else { None }; // announced before the message is visible
         let response = self.deliver_structured(&delivery, &final_msg).unwrap_or_else(|| self.deliver_to_pty(&delivery, &final_msg));
+        if response.success && requires_stop { // the mark is set by the decision that rendered the marker, so the two cannot differ (`turn_gate`)
+            let trust = Marker::from_request(&req, &body, effective_tier, requires_stop, &delivery.request_id).trust();
+            crate::backend::turn_gate::mark(&delivery.block_id, req.source_agent.as_deref().unwrap_or("unknown"), trust.label(), &delivery.request_id, now);
+            crate::backend::leader_waiting::arrived_for(&req, &sanitized, &delivery.block_id, trust.label(), &delivery.request_id, expected);
+        }
+        if response.success {
+            sender.delivered(&req, &delivery.block_id, &delivery.request_id, now);
+            crate::backend::jekt_delivered::note_delivery(&req, &delivery.block_id, &delivery.request_id, Marker::from_request(&req, &body, effective_tier, requires_stop, &delivery.request_id).trust().label(), agentmux_common::time::now_secs());
+        }
+        if response.success && !super::cross_tier_dup::carries_files(&req) {
+            super::cross_tier_dup::note_delivered(&delivery.block_id, req.source_agent.as_deref().unwrap_or(""), delivery_tier, &sanitized, now);
+        }
         // The quiet watch's record of an urgent message that names a task, made once the delivery is decided (backend::urgent_asks).
         crate::backend::urgent_asks::note_delivery(&req, &response);
         response
@@ -1129,6 +1127,11 @@ impl ReactiveHandler {
     /// See the inner [`Handler::set_block_liveness`] (identity M2).
     pub fn set_block_liveness(&self, probe: BlockLivenessProbe) {
         self.inner.lock().set_block_liveness(probe);
+    }
+
+    /// The reserved names stored agents keep, by UID, as found when srv starts.
+    pub fn set_reserved_kept(&self, kept: HashMap<String, Vec<String>>) {
+        self.inner.lock().reserved_kept = kept;
     }
 
     /// See the inner [`Handler::register_agent_full`] (identity M2).
@@ -1493,5 +1496,5 @@ pub fn get_global_handler() -> &'static ReactiveHandler {
 }
 
 #[cfg(test)]
-#[path = "handler_needs_review_tests.rs"]
-mod needs_review_hook_tests;
+#[path = "handler_needs_review_tests.rs"] mod needs_review_hook_tests;
+#[path = "handler_if_absent.rs"] mod if_absent;

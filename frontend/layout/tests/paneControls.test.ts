@@ -6,7 +6,7 @@
  * The pane header's Maximize, Minimize and Close on a real layout model: the click says it was heard in its own frame
  * (Maximize and Minimize dim the pane's tile, Close starts its exit), and the layout change, the send to srv and the
  * caret move follow the frame (docs/specs/SPEC_INSTANT_CONTROL_PATH_MINIMIZE_MAXIMIZE_CLOSE_2026_11_27.md
- * §2, §3(b)).
+ * §2, §3(b)). A Restore from the maximized pane draws the restored layout in the click (layoutRestorePreview.ts).
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +15,7 @@ import { LayoutModel } from "@/layout/lib/layoutModel";
 import { findNode, newLayoutNode } from "@/layout/lib/layoutNode";
 import { paneControlHandlers } from "@/layout/lib/controls/paneControls";
 import { isLeaving } from "@/layout/lib/layoutClosing";
+import { isRestorePreview } from "@/layout/lib/layoutRestorePreview";
 import { CONTROL_MARK_OPACITY, beginControlMark, endControlMark, isControlMarked, markedGhostCarryMs } from "@/layout/lib/layoutControlMark";
 import { LayoutTreeActionType, LayoutTreeInsertNodeAction } from "@/layout/lib/types";
 import type { SignalAtom } from "@/util/util";
@@ -191,18 +192,66 @@ describe("pane controls: the click paints first", () => {
         expect(intentCall).toHaveBeenCalledTimes(1);
     });
 
-    it("Restore from the maximized pane is made in the click: its tile is not on screen, so there is nothing to dim", async () => {
+    it("Restore from the maximized pane shows the restored layout in the click; the change follows the frame", async () => {
         const model = createLayoutModel();
         const { a: nodeId } = twoPanes(model);
         await afterTheFrame();
         paneControlHandlers(model, nodeId).toggleMagnify();
         await afterTheFrame();
         expect(model.localTreeStateAtom().magnifiedNodeId).toBe(nodeId);
+        intentCall.mockClear();
 
+        const watch = watchLayoutReads();
         paneControlHandlers(model, nodeId).toggleMagnify();
-        expect(model.localTreeStateAtom().magnifiedNodeId).toBeUndefined();
+        watch.stop();
+
+        // The click's own task: the restored layout is previewed (its tiles draw their frames with the loading logo), nothing was
+        // read from the page, and the change that gives every pane back has not been made, nor sent.
+        expect(isRestorePreview(model)).toBe(true);
+        expect(model.localTreeStateAtom().magnifiedNodeId).toBe(nodeId);
         expect(isControlMarked(model, nodeId)).toBe(false);
+        expect(watch.reads.count).toBe(0);
+        expect(intentCall).not.toHaveBeenCalled();
+
         await afterTheFrame();
+        expect(model.localTreeStateAtom().magnifiedNodeId).toBeUndefined();
+        expect(isRestorePreview(model)).toBe(false);
+        expect(intentCall).toHaveBeenCalledTimes(1);
+    });
+
+    it("a restore whose change throws still ends the preview, and a later restore works", async () => {
+        const model = createLayoutModel();
+        const { a: nodeId } = twoPanes(model);
+        await afterTheFrame();
+        paneControlHandlers(model, nodeId).toggleMagnify();
+        await afterTheFrame();
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const real = model.restoreMaximizedNode.bind(model);
+        model.restoreMaximizedNode = () => {
+            throw new Error("the layout refused");
+        };
+        paneControlHandlers(model, nodeId).toggleMagnify();
+        expect(isRestorePreview(model)).toBe(true);
+        await afterTheFrame();
+        expect(isRestorePreview(model)).toBe(false);
+        expect(warn.mock.calls.some((c) => String(c[0]).includes("after-paint control step"))).toBe(true);
+
+        model.restoreMaximizedNode = real;
+        paneControlHandlers(model, nodeId).toggleMagnify();
+        await afterTheFrame();
+        expect(model.localTreeStateAtom().magnifiedNodeId).toBeUndefined();
+    });
+
+    it("a restore of a pane that is not in the tree has no tile to preview: its change is made in the click", async () => {
+        const model = createLayoutModel();
+        twoPanes(model);
+        await afterTheFrame();
+        const restore = vi.fn();
+        model.restoreMaximizedNode = restore;
+        model.localTreeStateAtom = (() => ({ magnifiedNodeId: "a-floating-pane" })) as unknown as typeof model.localTreeStateAtom;
+        paneControlHandlers(model, "a-floating-pane").toggleMagnify();
+        expect(restore).toHaveBeenCalledWith("a-floating-pane");
+        expect(isRestorePreview(model)).toBe(false);
     });
 
     it("two clicks before the frame make the change once and move the caret once", async () => {

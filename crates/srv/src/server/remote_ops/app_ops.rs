@@ -84,14 +84,22 @@ pub(super) async fn health(state: &AppState, _caller: &RemoteCaller, _params: Va
 }
 
 /// The upgrade spec's health report, on demand: the identity above, and what a steward checks
-/// after an upgrade (MuxBus, LAN peers, free disk, how many agents are in which state). Also
-/// what `GET /api/v1/app/health` gives this machine's own agents. `status` is `ok` or `degraded` (the messaging path stuck, or srv
-/// panicking in bulk), with the detail under `messaging`.
+/// after an upgrade (MuxBus, LAN peers, free disk, disk encryption, how many agents are in which
+/// state). Also what `GET /api/v1/app/health` gives this machine's own agents. `status` is `ok` or
+/// `degraded` (the messaging path stuck, or srv panicking in bulk), with the detail under `messaging`.
 pub(crate) fn health_report(state: &AppState, messaging: &MessagingHealth) -> Value {
     let mut report = identity(state);
-    let disk = agentmux_common::data_paths::DataPaths::from_env()
+    let paths = agentmux_common::data_paths::DataPaths::from_env();
+    let disk = paths
+        .as_ref()
         .and_then(|paths| agentmux_common::disk_space::volume_free_total_bytes(&paths.data_dir))
         .map(|(free, total)| json!({ "free_bytes": free, "total_bytes": total }));
+    // Whether the disk holding the provider sign-ins is encrypted at rest. A read, no elevation, no
+    // prompt; `unknown` is reported as such, never guessed.
+    let disk_encryption = paths
+        .as_ref()
+        .map(|paths| crate::backend::disk_encryption::for_paths(&credential_locations(paths)))
+        .unwrap_or(crate::backend::disk_encryption::DiskEncryption::Unknown);
     let agents = agents_by_state(&state.fleet_feed.snapshot().agent_status);
     if let Value::Object(map) = &mut report {
         map.insert("status".into(), json!(messaging.status()));
@@ -99,6 +107,7 @@ pub(crate) fn health_report(state: &AppState, messaging: &MessagingHealth) -> Va
         map.insert("lan_peers".into(), json!(state.lan_discovery.get_instances().len()));
         map.insert("muxbus".into(), muxbus_summary());
         map.insert("disk".into(), disk.unwrap_or(Value::Null));
+        map.insert("disk_encryption".into(), json!(disk_encryption.as_str()));
         map.insert("agents".into(), agents);
         map.insert("remote_ops".into(), json!(if super::enabled(state) { "on" } else { "off" }));
         // Incoming LAN requests refused, still unanswered after a few seconds, or timed out since this srv started.
@@ -124,6 +133,32 @@ pub(crate) async fn handle_health(axum::extract::State(state): axum::extract::St
     axum::Json(health_report(&state, &messaging))
 }
 
+/// Whether the volumes holding this machine's provider sign-ins are encrypted at rest, with no
+/// elevation and no prompt. Read by `app.health`, and on its own by the notices a person sees
+/// (`GET /api/v1/app/disk-encryption`), so neither has to build the whole health report.
+pub(crate) fn disk_encryption_state() -> crate::backend::disk_encryption::DiskEncryption {
+    agentmux_common::data_paths::DataPaths::from_env()
+        .map(|paths| crate::backend::disk_encryption::for_paths_cached(&credential_locations(&paths)))
+        .unwrap_or(crate::backend::disk_encryption::DiskEncryption::Unknown)
+}
+
+/// Where the sign-ins are kept: the providers' own folders and the identities' folder. They are normally on
+/// the same volume as the data directory, but an isolated home override or a profile on another volume can
+/// put them elsewhere, so they are asked about themselves.
+fn credential_locations(paths: &agentmux_common::data_paths::DataPaths) -> Vec<std::path::PathBuf> {
+    vec![paths.providers_dir(), paths.identities_dir()]
+}
+
+/// `GET /api/v1/app/disk-encryption`: `{ "state": "on" | "off" | "unknown", "platform": the server's OS }`.
+/// The platform travels with the answer so a page opened from another computer names the server's own
+/// tool (BitLocker/FileVault/LUKS), not the browser's.
+pub(crate) async fn handle_disk_encryption() -> axum::Json<Value> {
+    let state = tokio::task::spawn_blocking(disk_encryption_state)
+        .await
+        .unwrap_or(crate::backend::disk_encryption::DiskEncryption::Unknown);
+    axum::Json(json!({ "state": state.as_str(), "platform": std::env::consts::OS }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,5 +178,15 @@ mod tests {
         ]);
         assert_eq!(agents_by_state(&fleet), json!({ "working": 1, "idle": 2, "limited": 1, "signed_out": 1 }));
         assert_eq!(agents_by_state(&Default::default()), json!({}));
+    }
+
+    /// The notice's one read: always one of the three words, plus the answering server's OS, never an
+    /// error the page has to catch.
+    #[tokio::test]
+    async fn disk_encryption_answers_one_of_three_words() {
+        let axum::Json(body) = handle_disk_encryption().await;
+        let state = body["state"].as_str().expect("a state word");
+        assert!(["on", "off", "unknown"].contains(&state), "{state}");
+        assert!(body["platform"].is_string(), "the server's OS travels with the answer: {body}");
     }
 }

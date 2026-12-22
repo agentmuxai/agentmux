@@ -26,7 +26,7 @@ function afterNextPaint(cb: () => void): void {
     requestAnimationFrame(() => setTimeout(cb, 0));
 }
 
-export interface DragLagTimer {
+interface DragLagTimer {
     /** The first move of a drag: starts timing against the pointer. Nothing when one is on already. */
     begin(): void;
     /** The release: stops timing and logs the line. */
@@ -79,7 +79,7 @@ export const beginSelectDrag = (): void => select.begin();
 /** The release of a text selection drag: logs its line. */
 export const endSelectDrag = (log?: (line: string) => void): void => select.end(log);
 
-export interface LagSummary {
+interface LagSummary {
     moves: number;
     drawn: number;
     p50: number;

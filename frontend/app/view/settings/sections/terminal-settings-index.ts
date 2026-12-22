@@ -82,6 +82,13 @@ export const TERMINAL_SETTINGS = {
         section: "terminal",
         keywords: ["tmux", "path", "where tmux is", "login shell", "homebrew", "tmux:path"],
     }),
+    tmuxControl: settingEntry({
+        id: "terminal.tmux_control",
+        labelKey: "settings.terminal.tmuxControl.label",
+        descriptionKey: "settings.terminal.tmuxControl.description",
+        section: "terminal",
+        keywords: ["tmux", "control mode", "mirror", "attach", "session", "windows", "tabs", "tmux:control"],
+    }),
     helperInstall: settingEntry({
         id: "terminal.helper_install",
         labelKey: "settings.terminal.helperInstall.label",

@@ -33,12 +33,14 @@ import { keyLabel } from "@/app/keybindings";
 import { OpenFromRemoteModal } from "./open-from-remote-modal";
 import { EditorEmptyState } from "./EditorEmptyState";
 import { EditorDiskConflictPanel } from "./editor-disk-conflict-panel";
-import { EditorErrorPanel, EditorLspBanner, EditorLspStatusChip, EditorMarkdownPreview, EditorModeToolbar } from "./EditorPanels";
+import { gatedPlaceOf } from "./editor-protected-gate";
+import { EditorErrorPanel, EditorLspBanner, EditorProtectedNotice, EditorLspStatusChip, EditorMarkdownPreview, EditorModeToolbar } from "./EditorPanels";
 import { lspStatusChipText } from "./editor-lsp-status";
 import type { EditorViewModel } from "./editor-model";
 import { tip } from "@/app/element/tip";
 import type { LspState } from "./lsp/lsp-client";
 import type { CmHandle } from "./editor-cm-handle";
+import { createPreviewFind } from "./editor-preview-find";
 import { CodeMirrorSession } from "./editor-codemirror";
 import {
     createNameBoxes,
@@ -51,6 +53,8 @@ import {
 } from "./editor-commands";
 import { copyToClipboard, useLspBanner, useTreeMenu, type TreeMenu } from "./editor-tree-state";
 import { previewResizeHandler, treeResizeHandler, useEditorZoom } from "./editor-zoom-resize";
+import { t } from "@/app/i18n/i18n";
+import { useSurfaceTheme } from "@/app/store/surface-theme";
 
 // ── Editor View Component ───────────────────────────────────────────────────
 
@@ -60,9 +64,9 @@ import { previewResizeHandler, treeResizeHandler, useEditorZoom } from "./editor
  */
 function editorEmptyShortcuts(): { keys: string[]; label: string }[] {
     return [
-        { keys: [keyLabel("mod+f")], label: "Find" },
-        { keys: [keyLabel("mod+shift+v")], label: "Toggle .md preview" },
-        { keys: [keyLabel("mod+="), keyLabel("mod+-")], label: "Zoom" },
+        { keys: [keyLabel("mod+f")], label: t("editorView.shortcutFind") },
+        { keys: [keyLabel("mod+shift+v")], label: t("editorView.shortcutPreview") },
+        { keys: [keyLabel("mod+="), keyLabel("mod+-")], label: t("editorView.shortcutZoom") },
     ];
 }
 
@@ -92,7 +96,7 @@ export function EditorViewComponent(props: { model: EditorViewModel }): JSX.Elem
     const root = () => rootRef;
     const cm: CmHandle = { view: null };
 
-    const emptyShortcuts = editorEmptyShortcuts();
+    const emptyShortcuts = editorEmptyShortcuts;
 
     // Live CodeMirror doc text for the active tab — the markdown preview binds to this, NOT
     // model.contentAtom(): that memo only recomputes on file load / tab change (onContentChange
@@ -103,18 +107,19 @@ export function EditorViewComponent(props: { model: EditorViewModel }): JSX.Elem
     // an image or a PDF tab shows its own viewer (viewers/viewer-host.tsx).
     const showsText = (): boolean => model.activeViewer() === "text";
     const isMarkdown = (): boolean => showsText() && model.languageAtom() === "markdown";
-    const shows: EditorShows = { showsText, isMarkdown };
+    const { contentZoomed, mainZoom, treeZoom } = useEditorZoom(model, cm, root);
+    const shows: EditorShows = { showsText, isMarkdown, previewFind: createPreviewFind(mainZoom) };
 
     // The pane's tabs on the shared strip and keys (PLAN_EDITOR_ON_SHARED_DOC_TABS).
     const docTabs = editorDocTabs(model);
     const names = createNameBoxes(model, () => focusEditorBody(model, cm, root, shows));
     const focus = useFocusRegion(root);
     const runEditorCommand = useEditorCommands({ model, cm, root, docTabs, ...shows, focusRegion: focus.focusRegion, triggerSaveAs: names.triggerSaveAs, startRename: () => names.startRename() });
-    const { contentZoomed, mainZoom, treeZoom } = useEditorZoom(model, cm, root);
     useEditorKeys(root, docTabs, runEditorCommand);
 
+    const surfaceTheme = useSurfaceTheme();
     const session = new CodeMirrorSession({ model, cm, root, container: containerRef, setLiveDoc, runEditorCommand });
-    session.watchPolarity();
+    session.watchPolarity(surfaceTheme);
     session.provideStates();
     onMount(() => loadTreeRoots(model));
     session.mountInitial();
@@ -203,7 +208,7 @@ function EditorTreeColumn(props: {
                 <div class="editor-tree-zoom" tabindex="-1" {...zoomPartAttrs(TREE_PART)} data-zoom-scope="pane" style={{ zoom: props.treeZoom(), "--editor-tree-zoom": props.treeZoom() } as JSX.CSSProperties}>
                 <FileTree
                     model={model.treeModel}
-                    activeFilePath={model.filePathAtom()}
+                    activeFilePath={gatedPlaceOf(model) ? "" : model.filePathAtom()}
                     showHidden={model.showHiddenAtom()}
                     onFileClick={(path) => void model.openFilePreview(path)}
                     onFileDblClick={(path) => void model.openFile(path)}
@@ -224,7 +229,7 @@ function EditorTreeColumn(props: {
             <div
                 class="editor-tree-resize-handle"
                 onMouseDown={props.onResize}
-                {...tip("Drag to resize file tree", { label: true })}
+                {...tip(t("editorView.resizeTree"), { label: true })}
             />
         </>
     );
@@ -243,7 +248,7 @@ function EditorMainColumn(props: {
     banner: ReturnType<typeof useLspBanner>;
     liveDoc: Accessor<string>;
     setContainerRef: (el: HTMLDivElement) => void;
-    emptyShortcuts: { keys: string[]; label: string }[];
+    emptyShortcuts: () => { keys: string[]; label: string }[];
     showTreeButton: () => boolean;
     onPreviewResize: (e: MouseEvent) => void;
 }): JSX.Element {
@@ -280,7 +285,7 @@ function EditorMainColumn(props: {
                 </Show>
 
                 <Show when={model.loadingAtom()}>
-                    <div class="editor-loading">Loading...</div>
+                    <div class="editor-loading">{t("editorView.loading")}</div>
                 </Show>
 
                 {/* Full-pane error panel when a file failed to load (invalid path, permission
@@ -289,6 +294,11 @@ function EditorMainColumn(props: {
                     in the top banner below. */}
                 <Show when={model.errorAtom() && model.activeTabAtom() && !model.activeTabAtom()?.contentLoaded}>
                     <EditorErrorPanel model={model} />
+                </Show>
+
+                {/* A restored tab in a folder macOS asks about waits here for the person's Open. */}
+                <Show when={gatedPlaceOf(model)}>
+                    <EditorProtectedNotice model={model} />
                 </Show>
 
                 <Show when={model.errorAtom() && model.activeTabAtom()?.contentLoaded}>
@@ -346,7 +356,7 @@ function EditorTabBar(props: {
         const why = rename.refusal(tab.payload);
         return [
             {
-                label: tab.payload.isScratch ? "Save As…" : "Rename…",
+                label: tab.payload.isScratch ? t("editorView.saveAs") : t("editorTreeMenu.rename"),
                 icon: tab.payload.isScratch ? MENU_ICON.saveAs : MENU_ICON.rename,
                 enabled: !why,
                 sublabel: why ?? undefined,
@@ -372,7 +382,7 @@ function EditorTabBar(props: {
                     <Show when={props.showTreeButton()}>
                         <IconButton
                             icon="folder-tree"
-                            label="Show file tree"
+                            label={t("editorView.showTree")}
                             density="compact"
                             class="editor-tree-toggle"
                             onClick={() => void model.toggleTreeExpanded()}
@@ -383,7 +393,7 @@ function EditorTabBar(props: {
                 pathOf={(t) => (t.payload.isScratch || isDroppedPath(t.payload.filePath) ? undefined : t.payload.filePath || undefined)}
                 // Not while one of its boxes is open: the path would sit on the line under the box.
                 tooltipOff={(t) => saveAs.saveAsTabId() === t.id || naming(t.id)}
-                addTitle={`New scratch buffer (${keyLabel("ctrl+t")})`}
+                addTitle={t("editorView.newScratch", { keys: keyLabel("ctrl+t") })}
                 // Not while one of its boxes is open: the drag would take
                 // the box's text selection.
                 canDrag={(t) => saveAs.saveAsTabId() !== t.id && !naming(t.id)}
@@ -409,7 +419,7 @@ function EditorBody(props: {
     shows: EditorShows;
     liveDoc: Accessor<string>;
     setContainerRef: (el: HTMLDivElement) => void;
-    emptyShortcuts: { keys: string[]; label: string }[];
+    emptyShortcuts: () => { keys: string[]; label: string }[];
     showTreeButton: () => boolean;
     onPreviewResize: (e: MouseEvent) => void;
 }): JSX.Element {
@@ -420,6 +430,7 @@ function EditorBody(props: {
             when={
                 model.filePathAtom() &&
                 !model.loadingAtom() &&
+                !gatedPlaceOf(model) &&
                 // Don't render CodeMirror when the active tab failed
                 // to load — the centered error panel takes the body.
                 !(model.errorAtom() && model.activeTabAtom() && !model.activeTabAtom()?.contentLoaded)
@@ -441,11 +452,11 @@ function EditorBody(props: {
                     <div
                         class="editor-preview-divider"
                         onMouseDown={props.onPreviewResize}
-                        {...tip("Drag to resize preview", { label: true })}
+                        {...tip(t("editorView.resizePreview"), { label: true })}
                     />
                 </Show>
                 <Show when={isMarkdown() && model.editorMode() !== "source"}>
-                    <EditorMarkdownPreview model={model} text={props.liveDoc} />
+                    <EditorMarkdownPreview model={model} text={props.liveDoc} find={props.shows.previewFind} />
                 </Show>
             </div>
         </Show>
@@ -477,7 +488,7 @@ function EditorDialogs(props: { tree: TreeMenu }): JSX.Element {
                         scope="pane"
                         title={dc().title}
                         description={dc().message}
-                        confirmLabel={dc().confirmLabel ?? "Delete"}
+                        confirmLabel={dc().confirmLabel ?? t("vault.entries.delete")}
                         destructive
                         onConfirm={() => { dc().onConfirm(); tree.setDeleteConfirm(null); }}
                         onCancel={() => tree.setDeleteConfirm(null)}

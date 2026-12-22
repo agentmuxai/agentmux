@@ -207,7 +207,8 @@ export function accumulateStats(
 ): AgentPaneState["sessionTotals"] {
     if (!merged) return totals;
     return {
-        cost_usd: (totals?.cost_usd ?? 0) + (merged.cost_usd ?? 0),
+        // Stays unset until a turn reports one: an agent on its own model server has no cost, not a cost of 0.
+        cost_usd: merged.cost_usd == null ? totals?.cost_usd : (totals?.cost_usd ?? 0) + merged.cost_usd,
         duration_ms: (totals?.duration_ms ?? 0) + (merged.duration_ms ?? 0),
         input_tokens: (totals?.input_tokens ?? 0) + (merged.input_tokens ?? 0),
         output_tokens: (totals?.output_tokens ?? 0) + (merged.output_tokens ?? 0),

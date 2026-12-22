@@ -1396,3 +1396,26 @@ describe("AgentWorkingRow Cancel while a login waits", () => {
         expect(other.container.querySelector(".agent-working-row-cancel-login")).toBeNull();
     });
 });
+
+describe("AgentFooter voice send (saying the send phrase)", () => {
+    it("sends what is in the box and says it was sent by voice", async () => {
+        const onSendMessage = vi.fn();
+        const vm = makeViewModel(undefined);
+        render(() => <AgentFooter agentName="Test" viewModel={vm} onSendMessage={onSendMessage} />);
+        const ta = screen.getByRole("textbox") as HTMLTextAreaElement;
+        vm.voiceTargetRef.current!.appendFinal("fix the login bug");
+        vm.voiceTargetRef.current!.submit!();
+        expect(onSendMessage).toHaveBeenCalledWith("fix the login bug ");
+        expect(ta.value).toBe("");
+        expect(await screen.findByText("Sent by voice")).toBeTruthy();
+    });
+
+    it("does not say it sent when the box is empty", () => {
+        const onSendMessage = vi.fn();
+        const vm = makeViewModel(undefined);
+        render(() => <AgentFooter agentName="Test" viewModel={vm} onSendMessage={onSendMessage} />);
+        vm.voiceTargetRef.current!.submit!();
+        expect(onSendMessage).not.toHaveBeenCalled();
+        expect(screen.queryByText("Sent by voice")).toBeNull();
+    });
+});

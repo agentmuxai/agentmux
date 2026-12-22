@@ -8,7 +8,7 @@ import { Show } from "solid-js";
 import { CloseButton } from "./CloseButton";
 import "./side-panel.scss";
 
-export interface SidePanelProps {
+interface SidePanelProps {
     /** What the panel is, for assistive technology ("Task 12"). */
     label: string;
     /** The panel's heading. */

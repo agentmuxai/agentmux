@@ -9,7 +9,7 @@
 import { batch, createSignal, onCleanup } from "solid-js";
 import { beginHover, type Hover, type HoverFlash } from "./drop-blink-clock";
 
-export interface ForeignHoverOptions {
+interface ForeignHoverOptions {
     /** The area the hover flashes, to size it against the flash rule (drop-blink-clock.ts). */
     flashArea: () => number | undefined;
     /** The ghost pill's text for a dragged payload: none when the drop would add nothing here. */

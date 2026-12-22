@@ -49,6 +49,9 @@ pub struct WaitForData {
     /// in the top frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<String>,
+    /// Set when an `idle` wait stopped counting a progress bar or spinner that stayed on the page for [`BUSY_CAP`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// Run in an isolated world with the text as its argument, so the page's own
@@ -76,10 +79,34 @@ struct Probe {
 /// loading) is still changing even though the document finished loading and nothing has grown in size yet
 /// (a spinner that replaces, rather than adds to, its container; a "Processing..." label with no new
 /// elements). A page that sets it is not idle, however still its DOM measures (#47641, kink 1).
-const PROBE: &str = "({ ready: document.readyState, url: location.href, size: document.getElementsByTagName('*').length + (document.body ? document.body.innerText.length : 0), busy: !!document.querySelector('[aria-busy=\"true\"]') })";
+const BUSY: &str = include_str!("scripts/busy.js");
+
+/// A progress bar or spinner that stays is not a page still loading: after this long busy at every look, an `idle`
+/// wait stops counting it, and its answer says so (a page with a loading mark that never goes).
+const BUSY_CAP: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// What a look at the page evaluates: the document, the address, the size and whether the page says it is busy
+/// (`scripts/busy.js`: an aria-busy region, or a visible progress bar or spinner that gives no value).
+fn probe_expression() -> String {
+    format!(
+        "({{ ready: document.readyState, url: location.href, size: document.getElementsByTagName('*').length + (document.body ? document.body.innerText.length : 0), busy: !!(
+{BUSY}
+) }})"
+    )
+}
+
+/// How long the page has said it is busy without a break, and whether that is past `cap`: then it is not held
+/// against the page any more (`gave_up`), and the answer says so. A look that finds the page not busy starts it over.
+fn busy_for(busy: bool, since: &mut Option<std::time::Instant>, now: std::time::Instant, cap: std::time::Duration) -> bool {
+    if !busy {
+        *since = None;
+        return false;
+    }
+    now.saturating_duration_since(*since.get_or_insert(now)) >= cap
+}
 
 async fn probe(cdp: &mut CdpSession) -> Option<Probe> {
-    let v = cdp.call("Runtime.evaluate", json!({ "expression": PROBE, "returnByValue": true })).await.ok()?;
+    let v = cdp.call("Runtime.evaluate", json!({ "expression": probe_expression(), "returnByValue": true })).await.ok()?;
     let r = v.pointer("/result/value")?;
     Some(Probe {
         ready: r.get("ready")?.as_str()?.to_string(),
@@ -106,6 +133,14 @@ fn settled(idle: bool, prev: Option<&Probe>, now: &Probe, quiet_looks: &mut u32)
     }
     *quiet_looks = if prev == Some(now) { *quiet_looks + 1 } else { 0 };
     *quiet_looks >= 2
+}
+
+/// What the answer says when an `idle` wait stopped counting a progress bar or spinner.
+fn gave_up_note(cap: std::time::Duration) -> String {
+    format!(
+        "A progress bar or spinner stayed on the page for {} s, so it was not waited for: check the page itself for what it is still loading.",
+        cap.as_secs()
+    )
 }
 
 /// The isolated worlds made during one wait, by session and frame: a wait of
@@ -205,10 +240,16 @@ pub async fn wait_for_route(
     }
     let mut worlds = Worlds::new();
     let (mut last, mut quiet_looks) = (None::<Probe>, 0u32);
+    let (mut busy_since, mut gave_up_on_busy) = (None::<std::time::Instant>, false);
     loop {
         let url = page_url(&mut cdp).await;
         let (met, frame) = if let Some(s) = settle {
-            let now = probe(&mut cdp).await;
+            // A mark that never goes is not held against the page for ever: past the cap it reads as not busy.
+            let now = probe(&mut cdp).await.map(|p| {
+                let past_cap = busy_for(p.busy, &mut busy_since, std::time::Instant::now(), BUSY_CAP);
+                gave_up_on_busy |= past_cap;
+                Probe { busy: p.busy && !past_cap, ..p }
+            });
             // A pane still opening, or going to a new page, has a complete document too: the blank one it
             // started with (or the last page). That is not the page that was asked for.
             let on_its_way = crate::browser_pane::open_timing::in_flight(&req.block_id);
@@ -241,7 +282,7 @@ pub async fn wait_for_route(
         };
         let waited_ms = started.elapsed().as_millis() as u64;
         if met {
-            return (StatusCode::OK, Json(ApiResponse::ok(WaitForData { waited_ms, url, frame })));
+            return (StatusCode::OK, Json(ApiResponse::ok(WaitForData { waited_ms, url, frame, note: gave_up_on_busy.then(|| gave_up_note(BUSY_CAP)) })));
         }
         if started.elapsed() >= timeout {
             return fail(still_waiting(timeout.as_secs_f64(), &url, crate::browser_pane::open_timing::in_flight(&req.block_id)));
@@ -339,10 +380,39 @@ mod tests {
     }
 
     #[test]
+    fn a_progress_mark_that_stays_stops_holding_the_wait_after_the_cap() {
+        let (t0, cap) = (std::time::Instant::now(), BUSY_CAP);
+        let mut since = None;
+        // A bar shown for two seconds after the load holds the wait, and is not given up on.
+        assert!(!busy_for(true, &mut since, t0, cap));
+        assert!(!busy_for(true, &mut since, t0 + std::time::Duration::from_secs(2), cap));
+        // It goes: the clock starts over, and a new one is held for the whole cap again.
+        assert!(!busy_for(false, &mut since, t0 + std::time::Duration::from_secs(3), cap) && since.is_none());
+        assert!(!busy_for(true, &mut since, t0 + std::time::Duration::from_secs(4), cap));
+        assert!(!busy_for(true, &mut since, t0 + std::time::Duration::from_secs(4) + cap - std::time::Duration::from_millis(1), cap));
+        // A permanent one: after the cap it is no longer held against the page.
+        assert!(busy_for(true, &mut since, t0 + std::time::Duration::from_secs(4) + cap, cap));
+    }
+
+    #[test]
+    fn a_wait_that_gave_up_on_a_mark_says_so_and_a_normal_one_says_nothing() {
+        assert!(gave_up_note(BUSY_CAP).contains("8 s") && gave_up_note(BUSY_CAP).contains("not waited for"));
+        let plain = WaitForData { waited_ms: 5, url: "u".into(), frame: None, note: None };
+        assert!(serde_json::to_value(&plain).unwrap().get("note").is_none());
+    }
+
+    #[test]
+    fn the_probe_holds_the_busy_script_whole() {
+        let e = probe_expression();
+        assert!(e.contains("busy: !!(") && e.contains("aria-busy") && e.contains("progressbar"), "{e}");
+        assert_eq!(BUSY.trim_end().matches("(() => {").count(), 1);
+    }
+
+    #[test]
     fn a_match_in_the_top_frame_names_no_frame() {
-        let data = WaitForData { waited_ms: 5, url: "http://a.test/".into(), frame: None };
+        let data = WaitForData { waited_ms: 5, url: "http://a.test/".into(), frame: None, note: None };
         assert!(serde_json::to_value(&data).unwrap().get("frame").is_none());
-        let data = WaitForData { waited_ms: 5, url: "http://a.test/".into(), frame: Some("http://b.test/f".into()) };
+        let data = WaitForData { waited_ms: 5, url: "http://a.test/".into(), frame: Some("http://b.test/f".into()), note: None };
         assert_eq!(serde_json::to_value(&data).unwrap()["frame"], "http://b.test/f");
     }
 }

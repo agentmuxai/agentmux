@@ -39,6 +39,13 @@ export const DEST_META = {
     kanbanOpen: "kanban:open",
     kanbanBoard: "kanban:board",
     kanbanWaits: "kanban:waits",
+    /** One-shot: a stage source to show alone in the Kanban (the Factory pane's stage click). */
+    kanbanFocusStage: "kanban:focus-stage",
+    factoryBoard: "factory:board",
+    /** One-shot: open the Factory pane at its template picker. */
+    factoryNew: "factory:new",
+    /** One-shot: open the Factory pane on the always-reachable type list. */
+    factorySetup: "factory:setup",
     auditAgent: "audit:agent",
     auditSound: "audit:sound",
     auditMessage: "audit:message",
@@ -48,6 +55,8 @@ export const DEST_META = {
     editorFollowFolder: "editor:follow_folder",
     /** A saved drone whose graph the Drone pane shows (view/drone/open-drone.ts). Cleared once shown. */
     droneOpen: "drone:open",
+    /** One run, or old job/trigger id, the Drone pane's Runs section opens and marks (`drone:job`). Cleared once selected. */
+    droneJob: "drone:job",
     filesPath: "files:path",
     filesSelect: "files:select",
 } as const;
@@ -74,7 +83,7 @@ export interface PanePlan {
 }
 
 /** Why a link names no pane: a view that is not a pane (the status bar, build 2). */
-export type PlanProblem = { code: "not_yet"; text: string };
+type PlanProblem = { code: "not_yet"; text: string };
 
 function str(v: unknown): string {
     return String(v);
@@ -84,8 +93,9 @@ function str(v: unknown): string {
  *  the pane's first moment (SPEC_DEEP_LINK_FOCUS_2026_11_30.md). `found` are the places the plan read off it. */
 function namesPlaceInPane(link: ParsedDeepLink, found: (string | undefined)[]): boolean {
     if (found.some((p) => p !== undefined)) return true;
-    // A Kanban task, and an Audit row (SPEC_DEEP_LINK_FOCUS steps 3 and 4).
+    // A Kanban task, an Audit row (SPEC_DEEP_LINK_FOCUS steps 3 and 4), and a Drone run.
     if (link.view === "kanban") return link.place === "task" || link.place === "board-task";
+    if (link.view === "drone") return link.place === "run";
     return link.view === "audit" && (link.place === "sound" || link.place === "message");
 }
 
@@ -105,6 +115,42 @@ function auditRowMeta(link: ParsedDeepLink): Record<string, string> {
     const asked = Date.now();
     if (link.place === "sound") return { [DEST_META.auditSound]: [str(v.sound), p.event === undefined ? "" : str(p.event), timeOf(p.at), asked].join("|") };
     return { [DEST_META.auditMessage]: [timeOf(p.at), asked, str(v.message)].join("|") };
+}
+
+/** The Drone pane's places: a graph on its Drones section, or one run (or old job/trigger id) on its Runs section. */
+function droneMeta(link: ParsedDeepLink, paneView: string, focus: Record<string, unknown>): void {
+    const v = link.values;
+    if (link.place === "graph") {
+        focus[DEST_META.droneOpen] = str(v.drone);
+        Object.assign(focus, sectionMetaOf(paneView, "drones"));
+    }
+    if (link.place === "run") {
+        focus[DEST_META.droneJob] = str(v.run);
+        Object.assign(focus, sectionMetaOf(paneView, "runs"));
+    }
+    // A bare agentmux://drone opens the pane's default Drones section, including on a pane left on Runs.
+    if (!link.place) Object.assign(focus, sectionMetaOf(paneView, "drones"));
+}
+
+/** The board views' places: a Kanban task, board, stage or pull-request filter, and a Factory board. */
+function boardViewMeta(link: ParsedDeepLink, focus: Record<string, unknown>): void {
+    const v = link.values;
+    if (link.view === "factory") {
+        if (link.place === "board") focus[DEST_META.factoryBoard] = str(v.board);
+        if (link.place === "new") focus[DEST_META.factoryNew] = "1";
+        if (link.place === "setup") focus[DEST_META.factorySetup] = "1";
+        return;
+    }
+    if (link.place === "task") focus[DEST_META.kanbanOpen] = str(v.task);
+    if (link.place === "board") focus[DEST_META.kanbanBoard] = str(v.board);
+    if (link.place === "stage") {
+        focus[DEST_META.kanbanBoard] = str(v.board);
+        focus[DEST_META.kanbanFocusStage] = str(v.stage);
+    }
+    // `agentmux://reviews` is an alias of this place: the board filtered to cards with open pull requests.
+    if (link.place === "pulls") focus[DEST_META.kanbanWaits] = "open";
+    // The Kanban reads `<board>#<n>` as that board's task (kanban-section-state.ts).
+    if (link.place === "board-task") focus[DEST_META.kanbanOpen] = `${str(v.board)}#${str(v.task)}`;
 }
 
 /** The Editor's file (and the Media view, the Editor following its folder) and the Files view's folder, into `focus`. */
@@ -189,12 +235,8 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
             }
             break;
         case "kanban":
-            if (link.place === "task") focus[DEST_META.kanbanOpen] = str(v.task);
-            if (link.place === "board") focus[DEST_META.kanbanBoard] = str(v.board);
-            // `agentmux://reviews` is an alias of this place: the board filtered to cards with open pull requests.
-            if (link.place === "pulls") focus[DEST_META.kanbanWaits] = "open";
-            // The Kanban reads `<board>#<n>` as that board's task (kanban-section-state.ts).
-            if (link.place === "board-task") focus[DEST_META.kanbanOpen] = `${str(v.board)}#${str(v.task)}`;
+        case "factory":
+            boardViewMeta(link, focus);
             break;
         case "swarm":
             if (link.place === "section") {
@@ -209,7 +251,7 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
             if (link.place === "agent" || link.place === "sound" || link.place === "message") Object.assign(focus, sectionMetaOf(paneView, "events"));
             break;
         case "drone":
-            if (link.place === "graph") focus[DEST_META.droneOpen] = str(v.drone);
+            droneMeta(link, paneView, focus);
             break;
         case "editor":
         case "media":

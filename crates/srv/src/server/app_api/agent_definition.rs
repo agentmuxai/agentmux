@@ -187,7 +187,7 @@ struct SpendPlan {
 fn spend_plan(state: &AppState, actor_uid: &str, target_uid: &str, req: &UpdateRequest) -> Result<SpendPlan, Refusal> {
     use crate::backend::model_gateway::cap;
     let own = actor_uid == target_uid;
-    let led = crate::backend::agent_seat::effective_seat_by_id(&state.mstore, target_uid).and_then(|s| s.lead).is_some_and(|lead| lead == actor_uid);
+    let led = crate::backend::agent_seat::lead_relation(&state.mstore, actor_uid, target_uid).is_primary();
     let mut plan = SpendPlan { cap: None, reset: false };
     if let Some(value) = req.spend_cap_usd.as_ref().filter(|v| !v.is_null()) {
         let to = cap::parse_request(value).map_err(bad)?;
@@ -276,8 +276,8 @@ fn update(state: &AppState, actor_uid: &str, req: &UpdateRequest) -> Result<Upda
         changed.push("restart_on_crash");
     }
     if let Some(minutes) = req.idle_timeout_minutes {
-        if !(0..=MAX_IDLE_MINUTES).contains(&minutes) {
-            return Err(bad(format!("idle_timeout_minutes is 0 (never) to {MAX_IDLE_MINUTES}")));
+        if !(-1..=MAX_IDLE_MINUTES).contains(&minutes) {
+            return Err(bad(format!("idle_timeout_minutes is -1 (never stop it when idle), 0 (the host's setting) or 1 to {MAX_IDLE_MINUTES}")));
         }
         agent.idle_timeout_minutes = minutes;
         changed.push("idle_timeout_minutes");
@@ -294,6 +294,9 @@ fn update(state: &AppState, actor_uid: &str, req: &UpdateRequest) -> Result<Upda
     if !on_route && req.route.is_none() && (model.is_some() || effort.is_some()) {
         let (picked_model, picked_effort, report) = if super::agent_harness_pick::is_harness(state, &agent) {
             let p = super::agent_harness_pick::pick(state, &agent, model, effort)?;
+            (p.model.is_some(), p.effort.is_some(), p.to_json())
+        } else if super::agent_muse_pick::is_muse(state, &agent) {
+            let p = super::agent_muse_pick::pick(state, &agent, model, effort)?;
             (p.model.is_some(), p.effort.is_some(), p.to_json())
         } else {
             let p = super::agent_runtime_pick::pick(state, &agent, model, effort)?;

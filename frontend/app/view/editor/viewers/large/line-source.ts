@@ -18,7 +18,7 @@ import type { ReadRange } from "../hex/hex-chunks";
 export const PAGE_LINES = 200;
 
 /** Pages kept: 8,000 lines. */
-export const PAGES_KEPT = 40;
+const PAGES_KEPT = 40;
 
 /** Characters of a line shown before it is cut. */
 export const LINE_SHOWN_MAX = 10_000;
@@ -39,7 +39,7 @@ export const EXPAND_MAX = 2_000_000;
 const EXPANDED_KEPT = 16;
 
 /** Which lines hold which bytes: `fileindexlines`. */
-export type IndexLines = (from: number, count: number) => Promise<FileIndexLinesResult>;
+type IndexLines = (from: number, count: number) => Promise<FileIndexLinesResult>;
 
 /** A line as shown. */
 export interface LineText {

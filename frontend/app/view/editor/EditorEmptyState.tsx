@@ -4,13 +4,14 @@
 import { Show, type JSX } from "solid-js";
 import { EmptyPaneLogo } from "@/app/element/EmptyPaneLogo";
 import { Button } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 
 /**
  * Empty-editor state — faded logo + the best few shortcuts. Shown in the main column whenever no
  * file is open (replaces the old path input; the file tree is the way to open files).
  */
 export function EditorEmptyState(props: {
-    shortcuts: { keys: string[]; label: string }[];
+    shortcuts: () => { keys: string[]; label: string }[];
     onOpenFromRemote: () => void;
     /** Only where the file tree button is: an editor on a remote host has no tree. */
     showTreeHint: () => boolean;
@@ -19,7 +20,7 @@ export function EditorEmptyState(props: {
         <div class="editor-empty">
             <EmptyPaneLogo />
             <div class="editor-empty-shortcuts">
-                {props.shortcuts.map((s) => (
+                {props.shortcuts().map((s) => (
                     <div class="editor-empty-shortcut">
                         <span class="editor-empty-keys">
                             {s.keys.map((k) => (
@@ -32,11 +33,11 @@ export function EditorEmptyState(props: {
             </div>
             <div class="editor-empty-actions">
                 <Button density="compact" icon="server" onClick={props.onOpenFromRemote}>
-                    Open from remote…
+                    {t("editorEmpty.openRemote")}
                 </Button>
             </div>
             <Show when={props.showTreeHint()}>
-                <div class="editor-empty-hint">Show the file tree (the folder button above) to browse files.</div>
+                <div class="editor-empty-hint">{t("editorEmpty.treeHint")}</div>
             </Show>
         </div>
     );

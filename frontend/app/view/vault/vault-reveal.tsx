@@ -17,26 +17,20 @@ import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
 import { getPlatform } from "@/util/platformutil";
-import { errorText } from "./vault-action";
 import { vaultKind } from "./vault-kinds";
-import { VaultConfirmPanel } from "./vault-confirm-panel";
-import { answerConfirm, beginConfirm, copyVaultPart, revealVaultPart, type ConfirmUse } from "./vault-store";
+import { AskPanel, askingFrom, useConfirmWay, type Asking } from "./vault-confirm-ask";
+import { createRunner } from "./vault-run";
+import { beginConfirm, CODE_PART, copyVaultPart, revealVaultCode, revealVaultPart, type ConfirmUse } from "./vault-store";
 
 /** How long a revealed value stays on screen. */
 export const REVEAL_SHOWN_MS = 15_000;
 
-/** What confirms the person on this OS, in its own words: the system's prompt, or on Linux the Vault passphrase. */
-function confirmedBy(platform: string): string {
+/** What confirms the person here, in its own words: the system's prompt, or on Linux the login password or the Vault passphrase. */
+function confirmedBy(platform: string, way: string | null): string {
     if (platform === "darwin") return t("vault.reveal.byMac");
-    return platform === "win32" ? t("vault.reveal.byWindows") : t("vault.reveal.byPassphrase");
-}
-
-/** The panel that asks inside the card: which part and use it is for, and what it asks. */
-interface Asking {
-    part: string;
-    use: ConfirmUse;
-    setting: boolean;
-    waitSecs: number;
+    if (platform === "win32") return t("vault.reveal.byWindows");
+    if (way === "polkit") return t("vault.reveal.byDesktop");
+    return t(way === "password" ? "vault.reveal.byPassword" : "vault.reveal.byPassphrase");
 }
 
 /** Whether the Vault is on screen: its pane is in the active tab of a shown window. */
@@ -45,6 +39,8 @@ export const VaultShown = createContext<Accessor<boolean>>(() => true);
 /** One part of the entry: its label, the value (dots until shown), and Reveal or Hide and Copy. */
 function PartRow(props: {
     part: { name: string; label: string };
+    /** A short line after the value (a code's seconds left). */
+    note?: string;
     value: string | undefined;
     revealing: boolean;
     copying: boolean;
@@ -58,55 +54,72 @@ function PartRow(props: {
             <span class="warden-manager-mono vault-reveal-value" data-revealed={props.value ? "" : undefined}>
                 {props.value || "••••••••"}
             </span>
-            <Show
-                when={props.value}
-                fallback={
-                    <Button density="compact" icon="eye" busy={props.revealing} onClick={props.onReveal}>
-                        {t("vault.reveal.reveal")}
-                    </Button>
-                }
-            >
-                <Button density="compact" icon="eye-slash" onClick={props.onHide}>
-                    {t("vault.reveal.hide")}
-                </Button>
+            <Show when={props.note}>
+                <span class="warden-manager-dim" role="timer">
+                    {props.note}
+                </span>
             </Show>
-            <Button density="compact" icon="copy" busy={props.copying} onClick={props.onCopy}>
-                {t("vault.reveal.copy")}
-            </Button>
+            <span class="vault-reveal-actions">
+                <Show
+                    when={props.value}
+                    fallback={
+                        <Button density="compact" icon="eye" busy={props.revealing} onClick={props.onReveal}>
+                            {t("vault.reveal.reveal")}
+                        </Button>
+                    }
+                >
+                    <Button density="compact" icon="eye-slash" onClick={props.onHide}>
+                        {t("vault.reveal.hide")}
+                    </Button>
+                </Show>
+                <Button density="compact" icon="copy" busy={props.copying} onClick={props.onCopy}>
+                    {t("vault.reveal.copy")}
+                </Button>
+            </span>
         </div>
     );
 }
 
-/** The panel that asks inside the card, for the part and use that were pressed. */
-function AskPanel(props: {
-    entry: VaultEntryInfo;
-    parts: { name: string; label: string }[];
-    asking: Asking;
-    onConfirmed: () => void;
-    onCancel: () => void;
-}): JSX.Element {
-    const a = props.asking;
-    return (
-        <VaultConfirmPanel
-            what={`${props.entry.label} (${props.parts.find((p) => p.name === a.part)?.label ?? a.part})`}
-            use={a.use}
-            setting={a.setting}
-            waitSecs={a.waitSecs}
-            answer={(passphrase, repeat) => answerConfirm(props.entry.id, a.part, a.use, passphrase, repeat)}
-            onConfirmed={props.onConfirmed}
-            onCancel={props.onCancel}
-        />
-    );
+/** The seconds a code is shown for at most, and the least left in its step worth showing it for. */
+const CODE_MIN_LEFT_MS = 1_000;
+
+/** Whether a login holds a one-time code key, which Show code makes codes from. */
+export const hasCodeKey = (entry: VaultEntryInfo): boolean => entry.kind === "login" && entry.parts_set.includes("totp");
+
+/** The parts a Reveal panel lists: those with a value, and for a login with a code key also "the code it makes now", shown and
+ *  copied like a part but never the key itself. */
+function revealParts(entry: VaultEntryInfo): { name: string; label: string }[] {
+    const held = (vaultKind(entry.kind)?.parts ?? []).filter((p) => entry.parts_set.includes(p.name));
+    return hasCodeKey(entry) ? [...held, { name: CODE_PART, label: t("vault.reveal.code") }] : held;
+}
+
+/** How long a code is shown: its step's end, at most the usual time. */
+const codeShownMs = (left: number | null): number => Math.max(CODE_MIN_LEFT_MS, Math.min(REVEAL_SHOWN_MS, (left ?? REVEAL_SHOWN_MS / 1000) * 1000));
+
+/** The seconds a shown code has left, counted down once a second until it is stopped. */
+function createCodeCountdown() {
+    const [left, setLeft] = createSignal<number | null>(null);
+    let tick: ReturnType<typeof setInterval> | undefined;
+    const stop = () => {
+        clearInterval(tick);
+        setLeft(null);
+    };
+    const start = (ms: number) => {
+        const until = Date.now() + ms;
+        clearInterval(tick);
+        setLeft(Math.ceil(ms / 1000));
+        tick = setInterval(() => setLeft(Math.max(0, Math.ceil((until - Date.now()) / 1000))), 1000);
+    };
+    return { left, start, stop };
 }
 
 export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () => void }): JSX.Element {
     const entry = props.entry;
-    const kind = vaultKind(entry.kind);
-    const parts = (kind?.parts ?? []).filter((p) => entry.parts_set.includes(p.name));
+    const parts = revealParts(entry);
+    const countdown = createCodeCountdown();
     const [shown, setShown] = createStore<Record<string, string>>({});
-    const [busy, setBusy] = createSignal<string | null>(null);
-    const [error, setError] = createSignal<string | null>(null);
-    const [notice, setNotice] = createSignal<string | null>(null);
+    const { busy, error, notice, setNotice, run } = createRunner();
+    const confirmWay = useConfirmWay();
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
     const [asking, setAsking] = createSignal<Asking | null>(null);
 
@@ -114,6 +127,7 @@ export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () =>
         clearTimeout(timers.get(part));
         timers.delete(part);
         setShown(part, "");
+        if (part === CODE_PART) countdown.stop();
     };
     // Bumped when the dialog closes: a Reveal still waiting for Windows Hello
     // then finds it changed and shows nothing.
@@ -134,23 +148,18 @@ export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () =>
         hideAll();
     });
 
-    // "cancelled" is the person dismissing the OS prompt: not an error.
-    const run = async (key: string, what: () => Promise<void>) => {
-        setBusy(key);
-        setError(null);
-        setNotice(null);
-        try {
-            await what();
-        } catch (e) {
-            const m = errorText(e);
-            if (!/\bcancelled\b/i.test(m)) setError(m);
-        } finally {
-            setBusy(null);
-        }
-    };
-
     const showValue = async (part: string) => {
         const before = closed;
+        if (part === CODE_PART) {
+            const { value, left } = await revealVaultCode(entry.id, entry.label);
+            if (closed !== before) return;
+            setShown(part, value);
+            // A code stops being shown when its step ends, even before the usual 15 seconds.
+            const ms = codeShownMs(left);
+            countdown.start(ms);
+            timers.set(part, setTimeout(() => hide(part), ms));
+            return;
+        }
         const value = await revealVaultPart(entry.id, part, entry.label);
         if (closed !== before) return;
         setShown(part, value);
@@ -166,9 +175,15 @@ export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () =>
     const confirmFirst = async (part: string, use: ConfirmUse): Promise<boolean> => {
         const begun = await beginConfirm(entry.id, part, use, entry.label);
         if (begun.confirmed) return true;
-        setAsking({ part, use, setting: begun.set === false, waitSecs: begun.wait_secs ?? 0 });
+        setAsking(askingFrom(part, use, begun));
         return false;
     };
+
+    /** The login password is paused or the system gave no answer: ask the Vault passphrase for the same use. */
+    const usePassphrase = (a: Asking) =>
+        run(a.part, async () => {
+            setAsking(askingFrom(a.part, a.use, await beginConfirm(entry.id, a.part, a.use, entry.label, "passphrase")));
+        });
 
     const reveal = (part: string) =>
         run(part, async () => {
@@ -190,7 +205,7 @@ export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () =>
         <Modal open={true} scope="pane" onClose={props.onClose} size="md" closeOnBackdropClick={false} panelClass="vault-form">
             <ModalHeader
                 title={t("vault.reveal.title", { label: entry.label })}
-                description={t("vault.reveal.description", { by: confirmedBy(getPlatform()) })}
+                description={t("vault.reveal.description", { by: confirmedBy(getPlatform(), confirmWay()) })}
             />
             <ModalBody>
                 <div class="vault-reveal-parts">
@@ -198,6 +213,7 @@ export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () =>
                         {(p) => (
                             <PartRow
                                 part={p}
+                                note={p.name === CODE_PART && shown[p.name] ? t("vault.reveal.codeLeft", { secs: countdown.left() ?? 0 }) : undefined}
                                 value={shown[p.name]}
                                 revealing={busy() === p.name}
                                 copying={busy() === `copy:${p.name}`}
@@ -208,8 +224,8 @@ export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () =>
                         )}
                     </For>
                 </div>
-                <Show when={asking()}>
-                    {(a) => <AskPanel entry={entry} parts={parts} asking={a()} onConfirmed={() => confirmed(a())} onCancel={() => setAsking(null)} />}
+                <Show when={asking()} keyed>
+                    {(a) => <AskPanel entry={entry} parts={parts} asking={a} onConfirmed={() => confirmed(a)} onCancel={() => setAsking(null)} onSwitch={() => void usePassphrase(a)} />}
                 </Show>
                 <Show when={notice()}>
                     <p class="warden-manager-dim" role="status">

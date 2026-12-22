@@ -66,7 +66,7 @@ export function heldWindow(h: HeldRow): ClosedWindow {
 export const isHeldWindow = (w: ClosedWindow): boolean => (w as unknown as Record<symbol, unknown>)[HELD] === true;
 
 /** What the host says of an open window. */
-export interface SlotWindowEntry {
+interface SlotWindowEntry {
     label: string;
     windowId: string | null;
 }

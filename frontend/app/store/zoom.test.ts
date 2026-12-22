@@ -6,7 +6,7 @@
  * Tests for the all-panes zoom stepper (Ctrl+Shift+Scroll — see
  * docs/specs/SPEC_CTRL_SHIFT_SCROLL_ZOOM_ALL_PANES_2026_09_07.md). Existing
  * single-pane zoom (zoomBlockIn/Out, chromeZoomIn/Out) is exercised
- * end-to-end already via section-pane.test.tsx / warden-view.test.tsx; this
+ * end-to-end already via section-pane.test.tsx / drone-pane.sections.render.test.tsx; this
  * file covers zoomAllPanesIn/Out specifically — the actual new logic this
  * feature adds, independent of any one view's rendering.
  */
@@ -15,7 +15,7 @@ import { createEffect, createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // blockMetas/blockViewTypes are the shared source of truth BOTH mocks below
-// read from — mirrors warden-view.test.tsx's real-signal-backed SetMetaCommand
+// read from — mirrors section-pane.test.tsx's real-signal-backed SetMetaCommand
 // mock, extended to multiple blocks instead of one.
 let blockMetas: Map<string, Record<string, unknown>>;
 let blockViewTypes: Map<string, string>;
@@ -53,8 +53,12 @@ function defaultSetMetaImpl(..._args: unknown[]): Promise<undefined> {
     return Promise.resolve(undefined);
 }
 const setMetaMock = vi.fn(defaultSetMetaImpl);
+const setConfigMock = vi.fn((..._args: unknown[]) => Promise.resolve(undefined));
 vi.mock("@/app/store/rpc-api", () => ({
-    RpcApi: { SetMetaCommand: (...args: unknown[]) => setMetaMock(...args) },
+    RpcApi: {
+        SetMetaCommand: (...args: unknown[]) => setMetaMock(...args),
+        SetConfigCommand: (...args: unknown[]) => setConfigMock(...args),
+    },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
@@ -63,7 +67,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 // declares it for the built-ins.
 import { registerPaneTab } from "@/app/store/pane-tab-registry";
 import { stubPaneTab } from "@/app/block/pane-tab-test-utils";
-for (const view of ["term", "agent", "swarm", "memory", "warden"]) {
+for (const view of ["term", "agent", "swarm", "memory", "drone"]) {
     registerPaneTab(stubPaneTab(view, { capabilities: { paneZoom: {} } }));
 }
 registerPaneTab(stubPaneTab("editor", { capabilities: { paneZoom: { baseFontSize: 13 } } }));
@@ -71,6 +75,7 @@ registerPaneTab(stubPaneTab("browser"));
 
 import { setPlatform } from "@/util/platformutil";
 import { chromeZoomAtom } from "./chrome-zoom";
+import { setFullConfigAtom } from "./config-signals";
 import { LOCAL_ZOOM_HOLD_MS, paneZoom, resetPaneZoomForTests } from "./pane-zoom-local";
 import { useZoomAnchor } from "./zoom-anchor";
 import { chromeZoomIn, initChromeZoom, setChromeZoomTo, usePaneZoomWheel, zoomAllPanesIn, zoomAllPanesOut, zoomBlockByWheel, zoomBlockIn, zoomIndicatorTargetAtom, zoomIndicatorTextAtom, setZoomStepRatio } from "./zoom";
@@ -132,20 +137,16 @@ describe("zoomAllPanesIn/Out", () => {
         expect(setMetaMock).not.toHaveBeenCalledWith(undefined, expect.objectContaining({ oref: "block:b1" }));
     });
 
-    // Codex review, PR #3090: warden-view.tsx reads/writes the identical
-    // "term:zoom" meta key and applies it as CSS zoom exactly like
-    // memory/swarm (both already included) — leaving it out of
-    // getBlockZoom's allowlist was an oversight, not a deliberate
-    // exclusion (unlike browser, which is excluded on purpose — see the
-    // spec's Non-goals). A warden pane must be part of the batch.
-    it("includes warden panes in the batch — they already speak term:zoom identically to memory/swarm", () => {
+    // The Drone pane reads/writes the identical "term:zoom" meta key and applies it as CSS zoom
+    // exactly like memory/swarm (both already included), so it must be part of the batch.
+    it("includes drone panes in the batch — they already speak term:zoom identically to memory/swarm", () => {
         setBlock("t1", "term");
-        setBlock("w1", "warden");
+        setBlock("d1", "drone");
 
         zoomAllPanesIn();
 
         expect(currentZoom("t1")).toBeCloseTo(1.05, 5);
-        expect(currentZoom("w1")).toBeCloseTo(1.05, 5);
+        expect(currentZoom("d1")).toBeCloseTo(1.05, 5);
     });
 
     it("steps each pane relative to its OWN current zoom, not a shared baseline", () => {
@@ -580,6 +581,87 @@ describe("a block with a higher top (a PDF)", () => {
         releaseRatio2();
         releaseRatio();
         release();
+    });
+});
+
+describe("chrome zoom kept across restarts", () => {
+    const saved = (level: number | null) =>
+        setFullConfigAtom((level == null ? { settings: {} } : { settings: { "window:zoom": level } }) as any);
+    beforeEach(() => {
+        sessionStorage.clear();
+        setConfigMock.mockClear();
+        vi.useFakeTimers();
+        saved(null);
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+        saved(null);
+    });
+
+    it("starts a window that has no level of its own at the saved one, when settings arrive", () => {
+        initChromeZoom();
+        expect(chromeZoomAtom()).toBe(1);
+        saved(1.3);
+        expect(chromeZoomAtom()).toBe(1.3);
+        expect(document.documentElement.style.getPropertyValue("--zoomfactor")).toBe("1.3");
+    });
+
+    it("starts at the saved level at once when settings are already there, also on a pool boot", () => {
+        saved(0.8);
+        initChromeZoom();
+        expect(chromeZoomAtom()).toBe(0.8);
+        sessionStorage.clear();
+        initChromeZoom({ fresh: true });
+        expect(chromeZoomAtom()).toBe(0.8);
+    });
+
+    it("keeps a reloaded window at its own level, not the saved one", () => {
+        initChromeZoom();
+        chromeZoomIn(0.1);
+        saved(1.5);
+        initChromeZoom();
+        expect(chromeZoomAtom()).toBeCloseTo(1.1);
+        saved(1.7);
+        expect(chromeZoomAtom()).toBeCloseTo(1.1);
+    });
+
+    it("takes the person's own step over the saved level that arrives after it", () => {
+        initChromeZoom();
+        chromeZoomIn(0.2);
+        saved(1.5);
+        expect(chromeZoomAtom()).toBeCloseTo(1.2);
+    });
+
+    it("ignores a saved value that is not a number", () => {
+        setFullConfigAtom({ settings: { "window:zoom": "big" } } as any);
+        initChromeZoom();
+        expect(chromeZoomAtom()).toBe(1);
+    });
+
+    it("saves the level once, after the last step of a gesture", () => {
+        vi.stubGlobal("requestAnimationFrame", undefined);
+        initChromeZoom();
+        chromeZoomIn(0.1);
+        chromeZoomIn(0.1);
+        chromeZoomIn(0.1);
+        expect(setConfigMock).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(600);
+        expect(setConfigMock).toHaveBeenCalledTimes(1);
+        expect((setConfigMock.mock.calls[0][1] as Record<string, number>)["window:zoom"]).toBeCloseTo(1.3);
+        vi.unstubAllGlobals();
+    });
+
+    it("saves a return to 100% too, and does not write what settings already hold", () => {
+        saved(1.3);
+        initChromeZoom();
+        setChromeZoomTo(1);
+        vi.advanceTimersByTime(600);
+        expect(setConfigMock).toHaveBeenCalledWith(expect.anything(), { "window:zoom": 1 });
+        setConfigMock.mockClear();
+        saved(1);
+        setChromeZoomTo(1);
+        vi.advanceTimersByTime(600);
+        expect(setConfigMock).not.toHaveBeenCalled();
     });
 });
 

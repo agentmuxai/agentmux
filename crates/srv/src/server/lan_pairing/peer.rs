@@ -43,10 +43,11 @@ pub(crate) async fn handle_hello(State(state): State<AppState>, ConnectInfo(addr
     if super::wan(&state).is_some_and(|w| w.lan_pairing_get(&from).ok().flatten().is_some()) {
         return no(StatusCode::CONFLICT, "this machine is already paired with that one: unpair it first");
     }
-    let peer = match peer_of(&from, opened.key, &d.person_id, &d.name, &d.host, &d.seal_pub, &d.seal_sig) {
+    let mut peer = match peer_of(&from, opened.key, &d.person_id, &d.name, &d.host, &d.seal_pub, &d.seal_sig) {
         Ok(p) => p,
         Err(why) => return no(StatusCode::BAD_REQUEST, why),
     };
+    peer.same_account = me.same_account_as(&peer.person_id, &opened.head.sid, &from, &d.account_proof);
     let person_id = peer.person_id.clone();
     if let Err(why) = registry().on_hello(now(), opened.head.sid, Some(addr.ip()), peer, d.commit.to_ascii_lowercase()) {
         return refused(&why);
@@ -67,10 +68,11 @@ pub(crate) async fn handle_accept(State(state): State<AppState>, Json(msg): Json
     };
     let (from, sid, d) = (opened.head.from.clone(), opened.head.sid.clone(), opened.data);
     let Some(nonce_b) = nonce_of(&d.nonce) else { return no(StatusCode::BAD_REQUEST, "the pairing answer is malformed") };
-    let peer = match peer_of(&from, opened.key, &d.person_id, &d.name, &d.host, &d.seal_pub, &d.seal_sig) {
+    let mut peer = match peer_of(&from, opened.key, &d.person_id, &d.name, &d.host, &d.seal_pub, &d.seal_sig) {
         Ok(p) => p,
         Err(why) => return no(StatusCode::BAD_REQUEST, why),
     };
+    peer.same_account = me.same_account_as(&peer.person_id, &sid, &from, &d.account_proof);
     let person_id = peer.person_id.clone();
     let revealed = registry().on_accept(&sid, peer, nonce_b, Party { id: &me.id, key: &me.key }, now());
     let nonce_a = match revealed {

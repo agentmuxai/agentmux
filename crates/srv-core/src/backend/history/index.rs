@@ -66,13 +66,13 @@ pub struct HistorySearchOptions {
     /// Open at most this many of the candidates, in the order given. The rest
     /// are counted in `sessions_skipped`, never silently dropped.
     pub max_sessions: Option<usize>,
-    /// Also search sessions found only by working directory or account, not
-    /// in the agent's own record (see `HistoryService::search_for_agent`).
+    /// Also search folder or account sessions the agent's own record does not name.
     pub include_inferred: bool,
+    /// Skip folder sessions even when the record is empty. Set for another agent.
+    pub record_only: bool,
     /// Stop opening sessions at this instant and answer with what was read: the answer is then not `complete`
     /// (`incomplete_reasons` holds `"time_limit"`, the rest counts in `sessions_skipped`) and carries a `hint`
-    /// on how to narrow. A caller waits only so long, and a partial answer says more than a timeout. `None`
-    /// is no limit.
+    /// on how to narrow. `None` is no limit.
     pub deadline: Option<std::time::Instant>,
 }
 
@@ -172,7 +172,7 @@ pub struct HistorySearchOutcome {
     pub record_only_sessions: u32,
     /// Sessions found only by working directory or account and left out,
     /// because the agent's own record doesn't name them. `include_inferred`
-    /// searches them too.
+    /// searches them too, unless the search is record-only.
     pub inferred_sessions_excluded: u32,
     /// How to get a complete answer, when the search stopped at its time limit.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -506,7 +506,7 @@ pub(crate) fn search_candidates(
 /// (the user's personal `~/.claude` / `~/.config/claude-*`) is OFF-LIMITS so a
 /// "clear all" can never nuke transcripts AgentMux didn't create.
 fn default_isolated_roots() -> Vec<PathBuf> {
-    let shared = std::env::var_os("AGENTMUX_SHARED_DIR")
+    let shared = agentmux_common::state_dir_env()
         .map(PathBuf::from)
         .or_else(|| crate::srv_info::agentmux_root().map(|root| root.join("shared")));
     match shared {

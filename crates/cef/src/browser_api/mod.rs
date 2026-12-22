@@ -32,11 +32,14 @@ use axum::Router;
 use crate::state::AppState;
 
 pub mod accessible_name;
+mod test_payment;
 pub mod act;
 pub mod capture;
 pub mod capture_download;
 mod capture_copy;
 mod capture_near;
+mod capture_qr;
+mod picture_refs;
 pub mod cdp;
 pub mod chooser_files;
 pub mod click_delivery;
@@ -48,13 +51,17 @@ mod filled;
 mod form_change;
 pub mod frame_scope;
 pub mod frames;
+pub mod frontend_stalled;
 pub mod hibernation;
 pub mod hidden_choices;
 mod hidden_secrets;
 mod icon_hints;
 pub mod key_typing;
+mod layout_note;
 pub mod last_input;
 pub mod locate;
+mod passkey;
+mod passkey_cdp;
 pub mod nav_settle;
 mod orphan_labels;
 pub mod canvas_act;
@@ -64,9 +71,11 @@ pub mod page_state;
 pub mod page_probe;
 pub mod file_inputs;
 pub mod page_url;
+pub mod pane_size;
 pub mod press;
 mod read_back_text;
 pub mod ref_tables;
+mod refind;
 pub mod resolver;
 pub mod routes;
 pub mod scroll;
@@ -75,6 +84,8 @@ mod secret_fill;
 pub mod select_lists;
 pub mod shortcuts;
 pub mod zoom_bridge;
+pub mod attach_bridge;
+pub mod attach_profile;
 pub mod shown_once;
 pub mod signin_fill;
 pub mod signup_fill;
@@ -82,6 +93,7 @@ pub mod signup_probe;
 pub mod snapshot;
 pub mod terminal;
 pub mod text_read;
+pub mod totp_fill;
 pub mod typed_value;
 pub mod types;
 pub mod visibility;
@@ -103,6 +115,7 @@ pub fn register_routes(router: Router<Arc<AppState>>, state: Arc<AppState>) -> R
         .route("/agentmux/browser/eval", post(routes::eval))
         .route("/agentmux/browser/file_inputs", post(file_inputs::file_inputs_route))
         .route("/agentmux/browser/page_url", post(page_url::page_url_route))
+        .route("/agentmux/browser/pane_size", post(pane_size::pane_size_route))
         .route("/agentmux/browser/last_input", post(last_input::last_input_route))
         .route("/agentmux/browser/snapshot", post(act::snapshot_route))
         .route("/agentmux/browser/find", post(act::find_route))
@@ -115,9 +128,13 @@ pub fn register_routes(router: Router<Arc<AppState>>, state: Arc<AppState>) -> R
         .route("/agentmux/browser/signin_fill", post(signin_fill::signin_fill_route))
         .route("/agentmux/browser/signin_list_clear", post(signin_fill::signin_list_clear_route))
         .route("/agentmux/browser/signup_fill", post(signup_fill::signup_fill_route))
+        .route("/agentmux/browser/totp_fill", post(totp_fill::totp_fill_route))
         .route("/agentmux/browser/signup_probe", post(signup_probe::signup_probe_route))
         .route("/agentmux/browser/capture_value", post(capture::capture_value_route))
         .route("/agentmux/browser/capture_mark", post(capture::capture_mark_route))
+        .route("/agentmux/browser/capture_qr", post(capture_qr::capture_qr_route))
+        .route("/agentmux/browser/passkey_arm", post(passkey::passkey_arm_route))
+        .route("/agentmux/browser/passkey_wait", post(passkey::passkey_wait_route))
         .route("/agentmux/browser/capture_download", post(capture_download::capture_download_route))
         .route("/agentmux/browser/capture_copy", post(capture_copy::capture_copy_route))
         .route("/agentmux/browser/screenshot", post(routes::screenshot))
@@ -136,6 +153,7 @@ pub fn register_routes(router: Router<Arc<AppState>>, state: Arc<AppState>) -> R
         .route("/agentmux/browser/owned_panes", post(routes::owned_panes))
         .route("/agentmux/browser/dialog_answer", post(routes::dialog_answer))
         .route("/agentmux/browser/renderer_map", post(routes::renderer_map))
+        .route("/agentmux/browser/frontend_stalled", post(frontend_stalled::handle))
         .route("/agentmux/browser/page_probe", post(page_probe::page_probe_route))
         .route("/agentmux/browser/list_shortcuts", post(shortcuts::list_shortcuts))
         .route("/agentmux/browser/run_command", post(shortcuts::run_command))
@@ -143,6 +161,8 @@ pub fn register_routes(router: Router<Arc<AppState>>, state: Arc<AppState>) -> R
         .route("/agentmux/browser/set_shortcut", post(shortcuts::set_shortcut))
         .route("/agentmux/browser/reset_shortcuts", post(shortcuts::reset_shortcuts))
         .route("/agentmux/browser/zoom_op", post(zoom_bridge::zoom_op))
+        .route("/agentmux/browser/attach_observe", post(attach_bridge::attach_observe))
+        .route("/agentmux/browser/attach_profile", post(attach_profile::attach_profile))
         .layer(axum::middleware::from_fn_with_state(state.clone(), typed_value::withhold_typed));
     // Uploads carry the files' bytes (base64 in JSON): up to 25 MB of files, past axum's 2 MiB default body limit, and
     // an answer that holds none of a page's text.

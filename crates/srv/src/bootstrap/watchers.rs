@@ -28,122 +28,172 @@ fn start_ppid_watchdog(original_ppid: u32) {
     });
 }
 
-/// Event-driven parent process watcher using kqueue (macOS) or pidfd (Linux).
+/// Event-driven parent process watcher using kqueue (macOS).
 /// Monitors a specific PID and exits when that process terminates.
-/// Falls back to PPID polling on older Linux kernels without pidfd support.
+/// Falls back to PPID polling if kqueue cannot be set up or waited on.
 #[cfg(target_os = "macos")]
 fn start_parent_watcher(parent_pid: u32) {
-    std::thread::spawn(move || {
-        unsafe {
-            let kq = libc::kqueue();
-            if kq < 0 {
-                eprintln_lossy!(
-                    "kqueue() failed (errno={}), falling back to ppid watchdog",
-                    *libc::__error()
-                );
-                let _ = kq;
-                start_ppid_watchdog(parent_pid);
-                return;
-            }
+    std::thread::spawn(move || watch_parent_with_kqueue(parent_pid));
+}
 
-            // Register EVFILT_PROC + NOTE_EXIT on the parent PID.
-            let mut changelist: [libc::kevent; 1] = std::mem::zeroed();
-            changelist[0] = libc::kevent {
-                ident: parent_pid as usize,
-                filter: libc::EVFILT_PROC,
-                flags: libc::EV_ADD | libc::EV_ONESHOT,
-                fflags: libc::NOTE_EXIT,
-                data: 0,
-                udata: std::ptr::null_mut(),
-            };
+/// Why a kqueue on the parent could not be set up.
+#[cfg(target_os = "macos")]
+#[derive(Debug, PartialEq, Eq)]
+enum KqueueSetupError {
+    /// `kqueue()` itself failed (errno).
+    Create(i32),
+    /// The parent was already gone when we registered (ESRCH).
+    ParentGone,
+    /// `kevent()` registration failed for another reason (errno).
+    Register(i32),
+}
 
-            let ret = libc::kevent(
-                kq,
-                changelist.as_ptr(),
-                1,
-                std::ptr::null_mut(),
-                0,
-                std::ptr::null(),
+/// Body of the macOS watcher thread: set up, wait, then exit or fall back.
+#[cfg(target_os = "macos")]
+fn watch_parent_with_kqueue(parent_pid: u32) {
+    let kq = match open_parent_kqueue(parent_pid) {
+        Ok(kq) => kq,
+        Err(KqueueSetupError::ParentGone) => {
+            eprintln_lossy!(
+                "parent process {} already exited (ESRCH during kqueue registration), shutting down",
+                parent_pid
             );
-
-            if ret < 0 {
-                let errno = *libc::__error();
-                libc::close(kq);
-                if errno == libc::ESRCH {
-                    // Parent already dead
-                    eprintln_lossy!(
-                        "parent process {} already exited (ESRCH during kqueue registration), shutting down",
-                        parent_pid
-                    );
-                    std::process::exit(0);
-                }
-                eprintln_lossy!(
-                    "kevent() registration failed (errno={}), falling back to ppid watchdog",
-                    errno
-                );
-                start_ppid_watchdog(parent_pid);
-                return;
-            }
-
-            eprintln_lossy!("kqueue EVFILT_PROC registered for parent pid {}", parent_pid);
-
-            // Race condition guard: check if the parent is still alive after registering.
-            // If it died between our registration and this check, we might miss the event.
-            if libc::kill(parent_pid as i32, 0) != 0 && *libc::__error() == libc::ESRCH {
-                libc::close(kq);
-                eprintln_lossy!(
-                    "parent process {} already exited (post-registration check), shutting down",
-                    parent_pid
-                );
-                std::process::exit(0);
-            }
-
-            // Block until the parent exits. A signal srv catches (SIGCHLD
-            // from any exiting child) can interrupt the wait with EINTR
-            // while the parent is alive: wait again.
-            let mut eventlist: [libc::kevent; 1] = std::mem::zeroed();
-            let waited = loop {
-                let n = libc::kevent(
-                    kq,
-                    std::ptr::null(),
-                    0,
-                    eventlist.as_mut_ptr(),
-                    1,
-                    std::ptr::null(),
-                );
-                if n > 0 {
-                    break Ok(());
-                }
-                if n == 0 {
-                    continue;
-                }
-                let err = std::io::Error::last_os_error();
-                if err.raw_os_error() != Some(libc::EINTR) {
-                    break Err(err);
-                }
-            };
-            libc::close(kq);
-
-            match waited {
-                Ok(()) => {
-                    eprintln_lossy!(
-                        "parent process {} exited (kqueue EVFILT_PROC), shutting down",
-                        parent_pid
-                    );
-                    std::process::exit(0);
-                }
-                Err(e) => {
-                    // A failed wait says nothing about the parent: keep
-                    // watching it the slow way rather than shutting down.
-                    eprintln_lossy!(
-                        "kevent() wait failed ({}), falling back to ppid watchdog",
-                        e
-                    );
-                    start_ppid_watchdog(parent_pid);
-                }
-            }
+            std::process::exit(0);
         }
-    });
+        Err(KqueueSetupError::Create(errno)) => {
+            eprintln_lossy!(
+                "kqueue() failed (errno={}), falling back to ppid watchdog",
+                errno
+            );
+            start_ppid_watchdog(parent_pid);
+            return;
+        }
+        Err(KqueueSetupError::Register(errno)) => {
+            eprintln_lossy!(
+                "kevent() registration failed (errno={}), falling back to ppid watchdog",
+                errno
+            );
+            start_ppid_watchdog(parent_pid);
+            return;
+        }
+    };
+
+    eprintln_lossy!("kqueue EVFILT_PROC registered for parent pid {}", parent_pid);
+
+    // Race condition guard: check if the parent is still alive after registering.
+    // If it died between our registration and this check, we might miss the event.
+    if process_is_gone(parent_pid) {
+        close_fd(kq);
+        eprintln_lossy!(
+            "parent process {} already exited (post-registration check), shutting down",
+            parent_pid
+        );
+        std::process::exit(0);
+    }
+
+    let waited = wait_for_kqueue_exit(kq);
+    close_fd(kq);
+
+    match waited {
+        Ok(()) => {
+            eprintln_lossy!(
+                "parent process {} exited (kqueue EVFILT_PROC), shutting down",
+                parent_pid
+            );
+            std::process::exit(0);
+        }
+        Err(e) => {
+            // A failed wait says nothing about the parent: keep
+            // watching it the slow way rather than shutting down.
+            eprintln_lossy!(
+                "kevent() wait failed ({}), falling back to ppid watchdog",
+                e
+            );
+            start_ppid_watchdog(parent_pid);
+        }
+    }
+}
+
+/// Creates a kqueue that reports when `parent_pid` exits (EVFILT_PROC +
+/// NOTE_EXIT, one-shot). The caller closes the returned descriptor.
+#[cfg(target_os = "macos")]
+fn open_parent_kqueue(parent_pid: u32) -> Result<libc::c_int, KqueueSetupError> {
+    // SAFETY: kqueue() takes no arguments and only returns a new descriptor or -1.
+    let kq = unsafe { libc::kqueue() };
+    if kq < 0 {
+        return Err(KqueueSetupError::Create(last_errno()));
+    }
+
+    let change = libc::kevent {
+        ident: parent_pid as usize,
+        filter: libc::EVFILT_PROC,
+        flags: libc::EV_ADD | libc::EV_ONESHOT,
+        fflags: libc::NOTE_EXIT,
+        data: 0,
+        udata: std::ptr::null_mut(),
+    };
+    // SAFETY: `kq` is the descriptor opened above; `change` is one valid
+    // kevent that outlives the call; no event list is passed (nevents 0).
+    let ret = unsafe {
+        libc::kevent(kq, &change, 1, std::ptr::null_mut(), 0, std::ptr::null())
+    };
+    if ret < 0 {
+        let errno = last_errno();
+        close_fd(kq);
+        return Err(if errno == libc::ESRCH {
+            KqueueSetupError::ParentGone
+        } else {
+            KqueueSetupError::Register(errno)
+        });
+    }
+    Ok(kq)
+}
+
+/// Blocks until the process registered on `kq` exits.
+///
+/// A signal srv catches (SIGCHLD from any exiting child) can interrupt the
+/// wait with EINTR while the parent is alive: wait again. Only an event means
+/// the parent exited.
+#[cfg(target_os = "macos")]
+fn wait_for_kqueue_exit(kq: libc::c_int) -> std::io::Result<()> {
+    // SAFETY: an all-zero kevent is a valid value for this plain C struct.
+    let mut event: libc::kevent = unsafe { std::mem::zeroed() };
+    loop {
+        // SAFETY: `kq` is an open kqueue; no changes are passed; `event` is
+        // valid writable storage for the one event we ask for.
+        let n = unsafe {
+            libc::kevent(kq, std::ptr::null(), 0, &mut event, 1, std::ptr::null())
+        };
+        if n > 0 {
+            return Ok(());
+        }
+        if n == 0 {
+            continue;
+        }
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() != Some(libc::EINTR) {
+            return Err(err);
+        }
+    }
+}
+
+/// True when `pid` no longer exists (kill with signal 0 fails with ESRCH).
+#[cfg(target_os = "macos")]
+fn process_is_gone(pid: u32) -> bool {
+    // SAFETY: signal 0 sends nothing; it only checks that the process exists.
+    unsafe { libc::kill(pid as i32, 0) != 0 && last_errno() == libc::ESRCH }
+}
+
+/// The errno of the last failed libc call on this thread.
+#[cfg(target_os = "macos")]
+fn last_errno() -> i32 {
+    std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
+}
+
+#[cfg(target_os = "macos")]
+fn close_fd(fd: libc::c_int) {
+    // SAFETY: `fd` is a descriptor this module opened and closes exactly once.
+    unsafe { libc::close(fd) };
 }
 
 /// Event-driven parent process watcher using pidfd_open (Linux 5.3+).
@@ -361,5 +411,94 @@ mod tests {
             .expect("the wait never ended");
         unsafe { libc::close(pidfd) };
         assert_eq!(result, Ok(()));
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod kqueue_tests {
+    use super::{
+        KqueueSetupError, close_fd, open_parent_kqueue, process_is_gone, wait_for_kqueue_exit,
+    };
+    use std::process::Command;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    extern "C" fn ignore_signal(_: libc::c_int) {}
+
+    /// A process that lives until the test ends it.
+    fn spawn_sleeper() -> std::process::Child {
+        Command::new("sleep").arg("60").spawn().expect("spawn sleep")
+    }
+
+    /// The pid of a process that has exited and been waited for.
+    fn exited_pid() -> u32 {
+        let mut child = spawn_sleeper();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        child.id()
+    }
+
+    /// The same failure as on Linux (2026-10-14): a signal srv catches lands
+    /// on the watcher thread and interrupts the wait while the parent is
+    /// alive. Only the process exiting may end the wait.
+    #[test]
+    fn a_signal_does_not_end_the_wait_only_the_process_exiting_does() {
+        // A caught signal without SA_RESTART, as srv's SIGCHLD is to kevent().
+        unsafe {
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = ignore_signal as *const () as usize;
+            libc::sigemptyset(&mut action.sa_mask);
+            assert_eq!(
+                libc::sigaction(libc::SIGUSR1, &action, std::ptr::null_mut()),
+                0
+            );
+        }
+
+        let mut parent = spawn_sleeper();
+        let kq = open_parent_kqueue(parent.id()).expect("register on a live process");
+
+        let (thread_tx, thread_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            thread_tx.send(unsafe { libc::pthread_self() }).unwrap();
+            done_tx
+                .send(wait_for_kqueue_exit(kq).map_err(|e| e.to_string()))
+                .unwrap();
+        });
+        let waiter = thread_rx.recv().unwrap();
+
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(20));
+            assert_eq!(unsafe { libc::pthread_kill(waiter, libc::SIGUSR1) }, 0);
+        }
+        let early = done_rx.recv_timeout(Duration::from_millis(300));
+        assert!(
+            early.is_err(),
+            "the wait ended while the process was alive: {early:?}"
+        );
+
+        parent.kill().unwrap();
+        parent.wait().unwrap();
+        let result = done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the wait never ended");
+        close_fd(kq);
+        assert_eq!(result, Ok(()));
+    }
+
+    /// A parent that is already gone is reported as such, not as a setup
+    /// failure that falls back to polling.
+    #[test]
+    fn registering_on_an_exited_process_says_the_parent_is_gone() {
+        assert_eq!(
+            open_parent_kqueue(exited_pid()),
+            Err(KqueueSetupError::ParentGone)
+        );
+    }
+
+    #[test]
+    fn process_is_gone_tells_a_live_process_from_an_exited_one() {
+        assert!(!process_is_gone(std::process::id()));
+        assert!(process_is_gone(exited_pid()));
     }
 }

@@ -17,32 +17,31 @@ import { getPaneTab, isKeepAliveView, paneTabCapability, resolvePaneTabView } fr
 
 const VIEWS = [
     "term", "cpuplot", "sysinfo", "help", "shortcuts", "agent", "swarm", "editor", "browser",
-    "memory", "identity", "drone", "warden", "toolchain", "settings",
+    "memory", "identity", "drone", "toolchain", "settings",
     "connectors",
 ];
 
 const OLD_ICONS: Record<string, string> = {
-    // agent: "sparkles" was a Font Awesome Pro icon; its Free equivalent since the switch to Free.
-    term: "terminal", agent: "wand-magic-sparkles", browser: "globe", sysinfo: "chart-line", editor: "file-lines",
+    term: "terminal", browser: "globe", sysinfo: "chart-line", editor: "file-lines",
     help: "circle-question", swarm: "diagram-project", drone: "diagram-project",
 };
 const OLD_LABELS: Record<string, string> = {
     agent: "Agent", browser: "Browser", drone: "Drone", editor: "Editor", help: "Help", identity: "Identity",
-    memory: "Memory", swarm: "Swarm", sysinfo: "Sysinfo", term: "Terminal",
+    swarm: "Swarm", sysinfo: "Sysinfo", term: "Terminal",
 };
 
 // Deliberate differences since the tables: "cpuplot" is sysinfo under an older
 // name, and as a native tab (Phase 2c) it names and icons itself like sysinfo
 // — its header always showed sysinfo's chart icon; only its tab pill didn't.
-// Warden is the Jobs pane now: it names and icons itself that way.
-// So did the last five legacy views, whose pills fell back to "square" and
+// So did the last four legacy views, whose pills fell back to "square" and
 // three of them to their lowercase view name.
 const NEW_ICONS: Record<string, string> = {
-    cpuplot: "chart-line", warden: "calendar-check", connectors: "plug",
+    agent: "robot",
+    cpuplot: "chart-line", connectors: "plug",
     shortcuts: "shapes", memory: "brain", identity: "user", toolchain: "wrench", settings: "cog",
 };
 const NEW_LABELS: Record<string, string> = {
-    cpuplot: "Sysinfo", warden: "Jobs", connectors: "Connectors", shortcuts: "Shortcuts", toolchain: "Toolchain", settings: "Settings",
+    cpuplot: "Sysinfo", connectors: "Connectors", shortcuts: "Shortcuts", toolchain: "Toolchain", settings: "Settings", memory: "Mind",
 };
 
 describe("built-in pane tabs (block-registry.ts)", () => {
@@ -68,6 +67,9 @@ describe("built-in pane tabs (block-registry.ts)", () => {
     it("keeps the old migration aliases", () => {
         expect(resolvePaneTabView("forge")).toBe("agent");
         expect(resolvePaneTabView("workflows")).toBe("drone");
+        // The Jobs pane was folded into the Drone pane's Jobs section.
+        expect(resolvePaneTabView("warden")).toBe("drone");
+        expect(getPaneTab("warden")).toBe(getPaneTab("drone"));
         // The Media pane is folded into the Editor (SPEC_EDITOR_REVAMP_UNIFIED_VIEWERS §4.12).
         expect(resolvePaneTabView("media")).toBe("editor");
         expect(getPaneTab("media")).toBe(getPaneTab("editor"));
@@ -97,7 +99,7 @@ describe("built-in pane tabs (block-registry.ts)", () => {
         const zoomHolders = [...VIEWS, "files", "tower", "vault", "audit"].filter((v) => paneTabCapability(v, "paneZoom") != null).sort();
         expect(zoomHolders).toEqual([
             "agent", "audit", "connectors", "cpuplot", "drone", "editor", "files", "help", "memory", "settings",
-            "shortcuts", "swarm", "sysinfo", "term", "toolchain", "tower", "vault", "warden",
+            "shortcuts", "swarm", "sysinfo", "term", "toolchain", "tower", "vault",
         ]);
         expect(paneTabCapability("shortcuts", "paneZoom")?.baseFontSize).toBe(12);
         expect(paneTabCapability("tower", "paneZoom")?.baseFontSize).toBe(13);

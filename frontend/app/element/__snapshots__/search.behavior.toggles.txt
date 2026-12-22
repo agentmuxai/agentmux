@@ -2,7 +2,7 @@ requestAnimationFrame
 -- all off
 <div class="search-container" style="position: absolute; left: 0px; top: 0px;">
   <input data-stand="Input" placeholder="Search" data-autofocus="true" data-autoselect="true">
-  <div aria-live="polite" aria-label="Search Results" class="search-results hidden">
+  <div aria-live="polite" class="search-results hidden" aria-label="Search Results">
     "1"
     "/"
     "0"
@@ -21,7 +21,7 @@ regex=true caseSensitive=true wholeWord=false
 -- case and regex on
 <div class="search-container" style="position: absolute; left: 0px; top: 0px;">
   <input data-stand="Input" placeholder="Search" data-autofocus="true" data-autoselect="true">
-  <div aria-live="polite" aria-label="Search Results" class="search-results hidden">
+  <div aria-live="polite" class="search-results hidden" aria-label="Search Results">
     "1"
     "/"
     "0"
@@ -40,7 +40,7 @@ regex=true caseSensitive=false wholeWord=true
 -- whole word and regex on
 <div class="search-container" style="position: absolute; left: 0px; top: 0px;">
   <input data-stand="Input" placeholder="Search" data-autofocus="true" data-autoselect="true">
-  <div aria-live="polite" aria-label="Search Results" class="search-results hidden">
+  <div aria-live="polite" class="search-results hidden" aria-label="Search Results">
     "1"
     "/"
     "0"

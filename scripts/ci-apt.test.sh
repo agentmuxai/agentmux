@@ -89,7 +89,20 @@ run() {
     local envs=()
     while [ "$1" != "--" ]; do envs+=("$1"); shift; done
     shift
-    out="$(env STUB_DIR="$dir" PATH="$BIN:$PATH" CI_APT_PAUSE=7 CI_APT_DNS_WAIT=30 ${envs[@]+"${envs[@]}"} bash "$SCRIPT" "$@" 2>&1)"; got=$?
+    # apt's sources live in the case's own folder: healthy (the runner's mirror list) unless a case sets SRC to empty, none or ms.
+    mkdir -p "$dir/apt/sources.list.d"
+    printf 'deb [arch=amd64] https://packages.microsoft.com/ubuntu/24.04/prod noble main
+' > "$dir/apt/sources.list.d/microsoft-prod.list"
+    case "${SRC:-healthy}" in
+        healthy) printf 'Types: deb
+URIs: mirror+file:/etc/apt/apt-mirrors.txt
+Suites: noble
+' > "$dir/apt/sources.list.d/ubuntu.sources" ;;
+        empty) : > "$dir/apt/sources.list.d/ubuntu.sources" ;;
+    esac
+    printf 'VERSION_CODENAME=%s
+' "${CODENAME-resolute}" > "$dir/os-release"
+    out="$(env STUB_DIR="$dir" PATH="$BIN:$PATH" CI_APT_PAUSE=7 CI_APT_DNS_WAIT=30         CI_APT_SOURCES_LIST="$dir/apt/sources.list" CI_APT_SOURCES_DIR="$dir/apt/sources.list.d" CI_APT_OS_RELEASE="$dir/os-release"         ${envs[@]+"${envs[@]}"} bash "$SCRIPT" "$@" 2>&1)"; got=$?
 }
 calls() { cat "$dir/calls-$1" 2>/dev/null || echo 0; }
 check() {  # check <name> <condition result 0/1> <detail>
@@ -122,6 +135,31 @@ check "an update killed by its time limit (124) is retried" "$([ $got = 0 ] && e
 
 run STUB_TIMEOUTS=1 STUB_TIMEOUT_CODE=137 APT_UPDATE_SEQ="ok" -- update --strict
 check "an update that needed the hard kill (137) is retried too" "$([ $got = 0 ] && echo "$out" | grep -q 'ran past'; echo $?)" "exit $got: $out"
+
+echo "apt sources"
+run APT_UPDATE_SEQ="ok" -- update
+check "a runner with an Ubuntu source is left alone" "$([ $got = 0 ] && [ ! -s "$dir/apt/sources.list.d/ubuntu.sources.new" ] && [ "$(wc -c < "$dir/apt/sources.list.d/ubuntu.sources")" -lt 200 ] && ! echo "$out" | grep -q 'writing one'; echo $?)" "exit $got: $out"
+
+SRC=empty
+run APT_UPDATE_SEQ="ok" -- update
+SRC=
+check "an EMPTY ubuntu.sources is rewritten for the release's codename" "$([ $got = 0 ] && grep -q '^Suites: resolute resolute-updates resolute-backports' "$dir/apt/sources.list.d/ubuntu.sources" && grep -q '^Suites: resolute-security' "$dir/apt/sources.list.d/ubuntu.sources" && echo "$out" | grep -q 'writing one for resolute'; echo $?)" "exit $got: $out; file: $(cat "$dir/apt/sources.list.d/ubuntu.sources")"
+check "the third-party list is not counted as an Ubuntu source" "$([ "$(grep -c microsoft "$dir/apt/sources.list.d/ubuntu.sources")" = 0 ]; echo $?)" "$(cat "$dir/apt/sources.list.d/ubuntu.sources")"
+
+SRC=none
+run APT_UPDATE_SEQ="ok" -- update
+SRC=
+check "a MISSING ubuntu.sources is written too" "$([ $got = 0 ] && [ -s "$dir/apt/sources.list.d/ubuntu.sources" ]; echo $?)" "exit $got: $out"
+
+SRC=empty
+run APT_INSTALL_SEQ="ok" -- install -y libfoo-dev
+SRC=
+check "install heals it as well" "$([ $got = 0 ] && [ -s "$dir/apt/sources.list.d/ubuntu.sources" ]; echo $?)" "exit $got: $out"
+
+SRC=empty CODENAME=
+run APT_UPDATE_SEQ="ok" -- update
+SRC=; unset CODENAME
+check "no codename: says so and leaves apt alone" "$([ $got = 0 ] && [ ! -s "$dir/apt/sources.list.d/ubuntu.sources" ] && echo "$out" | grep -q 'names no release'; echo $?)" "exit $got: $out"
 
 echo "ci-apt.sh install"
 run APT_INSTALL_SEQ="fail fail ok" -- install -y libfoo-dev

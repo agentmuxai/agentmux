@@ -21,11 +21,11 @@ import { session } from "./drag-session";
  *   window edge is with Shift held.
  * - `window-resize`: the window is being resized, until it settles (window-resize.ts).
  */
-export type GestureKind = "drag" | "pane-drag" | "splitter" | "window-resize";
+type GestureKind = "drag" | "pane-drag" | "splitter" | "window-resize";
 export const GESTURE_KINDS: readonly GestureKind[] = ["drag", "pane-drag", "splitter", "window-resize"];
 
 /** The kinds whose state is named with `gestureSource`; `drag` is read from the session. */
-export type SourcedGestureKind = Exclude<GestureKind, "drag">;
+type SourcedGestureKind = Exclude<GestureKind, "drag">;
 
 interface Source {
     kind: SourcedGestureKind;

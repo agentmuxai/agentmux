@@ -16,7 +16,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import type { ScriptInfo } from "@/types/rpc/ScriptInfo";
 import type { SkillFileInfo } from "@/types/rpc/SkillFileInfo";
 import type { SkillApp } from "@/types/rpc/SkillApp";
-import { describeSignature, FROM_CATALOG_LINE, scriptState } from "./skill-app-model";
+import { describeSignature, fromCatalogLine, scriptState } from "./skill-app-model";
 import "./skill-app.scss";
 
 /** `open` and `onToggle` belong to the caller: approving refreshes the file list, which rebuilds each row, and the panel must stay as it was. */
@@ -69,7 +69,7 @@ export function ScriptReview(p: {
                         })}
                     </p>
                     <Show when={p.fromCatalog}>
-                        <p class="skill-app-line skill-app-muted">{FROM_CATALOG_LINE}</p>
+                        <p class="skill-app-line skill-app-muted">{fromCatalogLine()}</p>
                     </Show>
                     <p class="skill-app-line skill-app-muted">{t("skill.script.hash", { hash: p.file.sha256 })}</p>
                     <pre class="skill-app-source" tabIndex={0}>

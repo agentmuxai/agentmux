@@ -160,3 +160,19 @@ async fn a_container_agent_cannot_run_the_copy_on_this_computer() {
     assert!(err.contains("container agent cannot run the copy on this computer"), "{err}");
     assert_eq!(state.mstore.agent_def_list().unwrap().len(), before, "refused before anything is written");
 }
+
+#[tokio::test]
+async fn a_harness_with_no_container_build_cannot_be_made_a_container_agent() {
+    let state = test_state();
+    let mut def = test_agent_def("tpl-codex", "Codex CLI", "codex", "host", 1, "");
+    def.is_seeded = 1;
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let before = state.mstore.agent_def_list().unwrap().len();
+    let err = clone_of(&state, serde_json::json!({ "template_id": "tpl-codex", "name": "Boxed Codex", "agent_type": "container" })).unwrap_err();
+    assert!(err.contains("Codex CLI can only run as a Native agent"), "{err}");
+    assert_eq!(state.mstore.agent_def_list().unwrap().len(), before, "refused before anything is written");
+    // As a native agent, and a harness that has a build in a container, it goes on.
+    assert_eq!(clone_of(&state, serde_json::json!({ "template_id": "tpl-codex", "name": "Native Codex", "agent_type": "host" })).unwrap().agent_type, "host");
+    template(&state, "tpl-claude", "host", "");
+    assert_eq!(clone_of(&state, serde_json::json!({ "template_id": "tpl-claude", "name": "Boxed Claude", "agent_type": "container" })).unwrap().agent_type, "container");
+}

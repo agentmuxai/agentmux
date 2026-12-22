@@ -24,7 +24,7 @@ import { readSession, writeSession } from "../reload-persistence";
 
 const KEY = "agentmux:scroll:";
 
-export type ScrollMemo = { bottom: true } | { nodeId: string; offsetPx: number };
+type ScrollMemo = { bottom: true } | { nodeId: string; offsetPx: number };
 
 const capturers = new Map<string, () => ScrollMemo | null>();
 

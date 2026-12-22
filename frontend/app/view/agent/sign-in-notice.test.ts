@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it, vi } from "vitest";
-import { createSignInNotice, SIGN_IN_NOTICE_ID } from "./sign-in-notice";
+import { createSignInNotice, loggedInLine, SIGN_IN_NOTICE_ID } from "./sign-in-notice";
 
 describe("createSignInNotice", () => {
     it("posts the sign-in line once, then replaces it when an account is bound", () => {
@@ -32,6 +32,14 @@ describe("createSignInNotice", () => {
         expect(say).toHaveBeenLastCalledWith("Logged in as **a@b.c**", "success", SIGN_IN_NOTICE_ID, true);
     });
 
+    it("answers in the style given: a setup that closed unconfirmed is not a success line", () => {
+        const say = vi.fn();
+        const notice = createSignInNotice(say);
+        notice.needed("sign in");
+        notice.answered("Setup closed.", "info");
+        expect(say).toHaveBeenLastCalledWith("Setup closed.", "info", SIGN_IN_NOTICE_ID, true);
+    });
+
     it("lets a login that nothing asked for stand as its own line", () => {
         const say = vi.fn();
         createSignInNotice(say).answered("Logged in as **a@b.c**");
@@ -50,5 +58,13 @@ describe("createSignInNotice", () => {
         expect(say).toHaveBeenLastCalledWith("sign in again", "info", SIGN_IN_NOTICE_ID, true);
         notice.bound("Work");
         expect(say).toHaveBeenCalledTimes(4);
+    });
+});
+
+describe("loggedInLine", () => {
+    it("says the kind of Google account for an Antigravity agent only", () => {
+        expect(loggedInLine("agy", "a@gmail.com")).toBe("Logged in as **a@gmail.com** (personal Google account)");
+        expect(loggedInLine("agy", "a@example.org")).toBe("Logged in as **a@example.org** (Workspace or other domain account)");
+        expect(loggedInLine("claude", "a@gmail.com")).toBe("Logged in as **a@gmail.com**");
     });
 });

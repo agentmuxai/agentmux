@@ -32,7 +32,45 @@ pub(in crate::server) async fn hold_for_absent_target(
     reason: HoldReason,
     replay: &mut replay::Reservation,
 ) -> Option<serde_json::Value> {
+    if reason == HoldReason::NotRunning {
+        if let Some(refused) = refuse_if_cannot_run(state, req, resp).await {
+            return Some(refused);
+        }
+    }
     hold_with_reason(state, auth_via, req, resp, reason, None, replay).await
+}
+
+/// The answer to a message for a stopped agent that can never run as it is set up (`agent_lifecycle::cannot_run`): it is
+/// not started and the message is not kept for 24 h, so the sender is told now, as a message to it while it runs is.
+async fn refuse_if_cannot_run(state: &AppState, req: &InjectionRequest, resp: &crate::backend::reactive::types::InjectionResponse) -> Option<serde_json::Value> {
+    let (mstore, target) = (state.mstore.clone(), req.target_agent.clone());
+    let (uid, _) = tokio::task::spawn_blocking(move || defined_here(&mstore, &target)).await.ok().flatten()?;
+    let why = super::agent_lifecycle::cannot_run(state, &uid)?;
+    Some(cannot_run_answer(&resp.request_id, &req.target_agent, why))
+}
+
+/// The answer to a message for the agent `target` that can't run as it is set up, for `why`. Named so a peer that forwarded
+/// the message returns it as it is (`peer_refused`), not as a stale route.
+fn cannot_run_answer(request_id: &str, target: &str, why: &str) -> serde_json::Value {
+    json!({
+        "success": false,
+        "request_id": request_id,
+        "error": format!("agent {target} can't take this message: {why}"),
+        "refused_reason": CANNOT_RUN,
+        "retry_when": "never",
+    })
+}
+
+/// `refused_reason` of an answer to a message for an agent that can never run as it is set up.
+const CANNOT_RUN: &str = "cannot_run";
+
+/// Whether a verified message from another machine waits for an agent that can't work, as a local one does, and for one defined
+/// here that is not running (this machine answered the sender's lookup for it, so it keeps the message; a peer never starts it,
+/// `jekt_start::may_start`). An agent defined nowhere here is left to the routing tiers (`route_for_absent`).
+fn peer_waits(reason: HoldReason, req: &InjectionRequest, resp: &crate::backend::reactive::types::InjectionResponse) -> bool {
+    let waits = matches!(reason, HoldReason::NeedsLogin | HoldReason::Limited | HoldReason::Starting)
+        || (reason == HoldReason::NotRunning && req.delivery_tier.as_deref() == Some("lan"));
+    waits && hold_applies_to_peer(req, resp)
 }
 
 /// A message an agent of this instance could not take for a reason that passes on its own: its spawn
@@ -57,6 +95,33 @@ pub(in crate::server) async fn hold_for_refusal_here(
         return hold_for_absent_target(state, auth_via, req, resp, HoldReason::Starting, replay).await;
     }
     None
+}
+
+/// A message from a machine on the LAN that proved who it is, for an agent defined here that is not running: kept here, as for
+/// a local sender, instead of being routed on to the relay as if the agent were nowhere. The sender chose this machine because it
+/// answered its lookup for the agent (`handle_reactive_agent`). Called once the same-machine and LAN tiers found no live copy.
+/// `None` for any other message, for a name defined nowhere here, and for an agent whose relay lease another install holds.
+pub(super) async fn hold_for_stopped_here(
+    state: &AppState,
+    auth_via: super::ReactiveAuthVia,
+    req: &InjectionRequest,
+    resp: &crate::backend::reactive::types::InjectionResponse,
+    replay: &mut replay::Reservation,
+) -> Option<serde_json::Value> {
+    if !lan_peer_asks_for_missing(req, resp) {
+        return None;
+    }
+    let (mstore, target) = (state.mstore.clone(), req.target_agent.clone());
+    let (_, slug) = tokio::task::spawn_blocking(move || defined_here(&mstore, &target)).await.ok().flatten()?;
+    if crate::muxbus::wan_lease::held_elsewhere(&slug).is_some() {
+        return None;
+    }
+    hold_for_absent_target(state, auth_via, req, resp, HoldReason::NotRunning, replay).await
+}
+
+/// Whether `req` is a message from a LAN peer that proved who it is, to a target this instance has no running agent for.
+fn lan_peer_asks_for_missing(req: &InjectionRequest, resp: &crate::backend::reactive::types::InjectionResponse) -> bool {
+    resp.error.as_deref().is_some_and(|e| e.starts_with("agent not found")) && req.delivery_tier.as_deref() == Some("lan") && verified_peer(req)
 }
 
 /// Why messages to the agent on `block_id` wait now: it is signed out, or
@@ -190,8 +255,11 @@ pub(super) async fn hold_for_unavailable(
     use crate::backend::agent_state::AgentState;
     let reason = HoldReason::for_state(unavailable.state).unwrap_or(HoldReason::Limited);
     let target = &req.target_agent;
+    let busy = unavailable.title == crate::agents::failure::PROVIDER_BUSY_TITLE;
     let why = match (unavailable.state, unavailable.resets_at_ms.and_then(local_time_label)) {
         (AgentState::SignedOut, _) => format!("{target} needs to sign in again"),
+        (_, Some(until)) if busy => format!("{target}'s provider is busy until {until}"),
+        (_, None) if busy => format!("{target}'s provider is busy"),
         (_, Some(until)) => format!("{target}'s account is out of quota until {until}"),
         (_, None) => format!("{target}'s account is out of quota"),
     };
@@ -244,6 +312,13 @@ pub(super) fn local_time_label(ms: u64) -> Option<String> {
     Some(t.with_timezone(&chrono::Local).format("%a %-I:%M %p").to_string())
 }
 
+/// The held message is kept: its replay pass is done, the sender is told it was accepted, and the hold is counted.
+fn accept_held(replay: &mut replay::Reservation, req: &InjectionRequest, kept_held: bool) {
+    replay.delivered();
+    tell_sender_accepted(req, kept_held);
+    crate::backend::agent_resolve::record_uid_fallback("jekt.held");
+}
+
 /// [`hold_for_absent_target`], with the reset time of a usage limit for the
 /// answer (`held_until_ms`).
 async fn hold_with_reason(
@@ -256,10 +331,7 @@ async fn hold_with_reason(
     replay: &mut replay::Reservation,
 ) -> Option<serde_json::Value> {
     use crate::backend::storage::jekt_held::HoldOutcome;
-    // A verified message from another machine waits for an agent that can't work, as a local one does;
-    // an absent agent is still left to the routing tiers (`route_for_absent`).
-    let peer_waits = matches!(reason, HoldReason::NeedsLogin | HoldReason::Limited | HoldReason::Starting) && hold_applies_to_peer(req, resp);
-    if !hold_applies(auth_via, req, resp) && !peer_waits {
+    if !hold_applies(auth_via, req, resp) && !peer_waits(reason, req, resp) {
         return None;
     }
     let mut held = held_row(req, resp.request_id.clone(), agentmux_common::time::now_ms());
@@ -292,14 +364,14 @@ async fn hold_with_reason(
             return Some(serde_json::to_value(&resp).unwrap_or_default());
         }
     }
+    if let Some(refused) = super::jekt_terms::refuse_hold_of_action(req) { return Some(refused); }
     let target_uid = outcome.target_uid.clone();
     let mstore = state.mstore.clone();
     let (outcome, duplicate_of) = tokio::task::spawn_blocking(move || keep_once(&mstore, reason, &outcome)).await.ok()?;
     let target = &req.target_agent;
     match outcome {
-        Ok(HoldOutcome::Held) | Ok(HoldOutcome::AlreadyHeld) => {
-            replay.delivered();
-            crate::backend::agent_resolve::record_uid_fallback("jekt.held");
+        Ok(kept @ (HoldOutcome::Held | HoldOutcome::AlreadyHeld)) => {
+            accept_held(replay, req, kept == HoldOutcome::Held);
             let start = match reason { HoldReason::NotRunning => super::jekt_start::start_for_held(state, req, &target_uid), HoldReason::Starting => super::jekt_start::HeldStart::Starting, _ => super::jekt_start::HeldStart::No };
             let error = match reason {
                 HoldReason::NotRunning | HoldReason::Starting => start.not_running_text(target),
@@ -350,6 +422,15 @@ async fn hold_with_reason(
     }
 }
 
+/// A LAN message was held for its agent: its sender is told `accepted`, so it stops sending the message again, and how it ends is told by the hold.
+/// Only a message that was kept (`kept`) is accepted: the first of two with the same words stands in the other's place.
+fn tell_sender_accepted(req: &InjectionRequest, kept: bool) {
+    let owed = crate::backend::jekt_receipts::Owed::of(req).filter(|_| kept && req.delivery_tier.as_deref() == Some("lan"));
+    if let Some(owed) = owed {
+        owed.send(crate::backend::jekt_receipts::State::Accepted);
+    }
+}
+
 /// Hold `row`, unless the same words from the same sender are already waiting for a stopped agent: a resend of a
 /// message the sender had no good answer to. It is not held beside the first (both would be delivered, and the work
 /// done twice); the first one stands, and its id comes back.
@@ -380,7 +461,8 @@ fn note_duplicate(answer: &mut serde_json::Value, target: &str, first: Option<St
 /// The row to keep for `req`: what the recipient would be given, with the
 /// verdicts it was accepted with. `target_uid` is filled in by the caller.
 pub(super) fn held_row(req: &InjectionRequest, request_id: String, now: i64) -> crate::backend::storage::jekt_held::HeldJekt {
-    use crate::backend::storage::jekt_held::{HeldJekt, HELD_TTL_MS};
+    use crate::backend::storage::jekt_held::HeldJekt;
+    use agentmux_common::jekt_windows::HELD_TTL_MS;
     HeldJekt {
         request_id,
         target_uid: String::new(),
@@ -429,26 +511,37 @@ pub(super) fn held_row(req: &InjectionRequest, request_id: String, now: i64) -> 
     }
 }
 
+/// The row for an outside assistant's message to its leader: [`held_row`], and the service name and kind the message was
+/// delivered under, in `wan_json`, so the replay (`request_from_held`) gives it the same service marker (`TRUST=service-verified`,
+/// `SERVICE=`, tier `info`). Called only by the assistant hold: no request from outside reaches it, and a row of any other
+/// kind is never given these.
+pub(super) fn held_assistant_row(req: &InjectionRequest, request_id: String, now: i64) -> crate::backend::storage::jekt_held::HeldJekt {
+    let mut row = held_row(req, request_id, now);
+    if let Some(delivery) = req.v2.as_ref() {
+        if let Some(admitted) = delivery.service.as_deref() {
+            row.wan_json = json!({ "assistant": { "service": admitted.name, "kind": delivery.kind } }).to_string();
+        }
+    }
+    row
+}
+
 /// The WAN verdict a held message from an approved install keeps, as JSON ('' for any other).
 fn wan_json_of(req: &InjectionRequest) -> String {
     if req.delivery_tier.as_deref() != Some("wan") || !verified_peer(req) {
         return String::new();
     }
-    serde_json::to_string(&json!({ "verified": true, "instance": req.wan_instance })).unwrap_or_default()
+    // What is owed the sender (a receipt it asked for) rides the row, so how the message ends is still told.
+    serde_json::to_string(&json!({ "verified": true, "instance": req.wan_instance, "owed": crate::backend::jekt_receipts::Owed::of(req) })).unwrap_or_default()
 }
 
 /// A message from another machine that proved who sent it (the cross-machine operations spec, §4.5):
 /// a LAN message whose signature checked out, or a WAN one from an approved install of this
 /// account. The LAN key alone proves nothing, and a `new` install is not enough.
 pub(super) fn verified_peer(req: &InjectionRequest) -> bool {
-    use crate::backend::reactive::types::WanInstanceStatus;
     match req.delivery_tier.as_deref() {
         // Another person's message is never held: the person it came from is not stored with the hold.
         Some("lan") => req.lan_verified == Some(true) && req.lan_person.is_none(),
-        Some("wan") => {
-            req.wan_verified == Some(true)
-                && req.wan_instance.as_ref().is_some_and(|i| i.status == WanInstanceStatus::Approved)
-        }
+        Some("wan") => req.wan_check().approved(),
         _ => false,
     }
 }
@@ -568,6 +661,14 @@ pub(super) fn peer_files_wait(req: &InjectionRequest, files_withheld: bool) -> b
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_cant_run_answer_is_a_refusal_a_forwarding_peer_returns_as_it_is() {
+        let answer = cannot_run_answer("req-1", "Codey", crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE);
+        assert!(peer_refused(&answer), "{answer}");
+        assert_eq!((answer["success"].as_bool(), answer["refused_reason"].as_str(), answer["retry_when"].as_str()), (Some(false), Some("cannot_run"), Some("never")));
+        assert!(answer["error"].as_str().unwrap().contains("can't use a model route yet"));
+    }
+
     use super::*;
     use crate::backend::agent_availability::WaitReason;
     use crate::backend::reactive::types::{WanInstanceInfo, WanInstanceStatus};
@@ -593,6 +694,61 @@ mod tests {
         assert!(!verified_peer(&wan(WanInstanceStatus::Revoked)));
         assert!(!verified_peer(&InjectionRequest { wan_verified: Some(true), ..peer("wan") }), "no instance, no proof");
         assert!(!verified_peer(&InjectionRequest { lan_verified: Some(true), ..peer("host") }));
+    }
+
+    fn answer(error: &str, request_id: &str) -> crate::backend::reactive::types::InjectionResponse {
+        crate::backend::reactive::types::InjectionResponse {
+            deferred: None,
+            success: false,
+            request_id: request_id.into(),
+            block_id: None,
+            error: Some(error.into()),
+            timestamp: 0,
+            effective_tier: None,
+            requires_stop: None,
+            channel_verified: None,
+        }
+    }
+
+    #[test]
+    fn a_verified_lan_peers_message_for_a_missing_agent_is_a_candidate_for_the_stopped_hold_and_nothing_else_is() {
+        let missing = answer("agent not found: vmer", "r1");
+        let lan = InjectionRequest { lan_verified: Some(true), ..peer("lan") };
+        assert!(lan_peer_asks_for_missing(&lan, &missing));
+        assert!(!lan_peer_asks_for_missing(&peer("lan"), &missing), "the LAN key alone proves nothing");
+        assert!(!lan_peer_asks_for_missing(&wan(WanInstanceStatus::Approved), &missing), "a WAN message has its own route");
+        assert!(!lan_peer_asks_for_missing(&InjectionRequest { lan_verified: Some(true), ..peer("host") }, &missing));
+        assert!(!lan_peer_asks_for_missing(&lan, &answer("pane has no controller", "r1")));
+        // The peer waits for a stopped agent as it does for one that is signed out or out of quota (`hold_applies_to_peer`).
+        assert!(hold_applies_to_peer(&lan, &missing));
+        // A stopped agent is waited for over the LAN only; a WAN message to one has its own route.
+        assert!(peer_waits(HoldReason::NotRunning, &lan, &missing));
+        assert!(!peer_waits(HoldReason::NotRunning, &wan(WanInstanceStatus::Approved), &missing));
+        assert!(peer_waits(HoldReason::Limited, &wan(WanInstanceStatus::Approved), &missing));
+    }
+
+    #[test]
+    fn a_held_relay_message_keeps_the_receipt_it_owes_and_one_that_asked_for_none_keeps_nothing() {
+        use crate::backend::jekt_v2::{Delivery, Due};
+        let v2 = |asked: bool| Delivery {
+            chain: None,
+            kind: "work",
+            reply: "optional",
+            priority: "normal",
+            expires: None,
+            due: asked.then(|| Box::new(Due { msg: "msg-held-owed-1".into(), env: "hash".into(), digest: "digest".into() })),
+            quote: None,
+            order: None, service: None,
+        };
+        let asked = InjectionRequest { target_agent: "lazo".into(), v2: Some(v2(true)), ..wan(WanInstanceStatus::Approved) };
+        let row = held_row(&asked, "r-owed".into(), 1);
+        let owed = row.owed().expect("the row carries it");
+        assert_eq!((owed.msg.as_str(), owed.from.as_str(), owed.to.as_str()), ("msg-held-owed-1", "lazo", "a"));
+        // The replay still restores the verdict beside it.
+        assert_eq!(super::super::jekt_held::request_from_held(&row).wan_verified, Some(true));
+        let not_asked = InjectionRequest { v2: Some(v2(false)), ..asked.clone() };
+        assert_eq!(held_row(&not_asked, "r-none".into(), 1).owed(), None);
+        assert_eq!(held_row(&wan(WanInstanceStatus::Approved), "r-v1".into(), 1).owed(), None, "a version 1 message");
     }
 
     #[test]

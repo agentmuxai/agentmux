@@ -24,6 +24,7 @@ const NOW = Date.parse("2026-11-24T12:00:00Z");
 const pending = (inMs: number, over: Partial<WorkspaceStopView> = {}): WorkspaceStopView => ({
     status: "pending",
     stop_at_ms: NOW + inMs,
+    idle_minutes: 50,
     reason_id: "timer",
     reason: "nothing has happened for 50 minutes",
     ...over,
@@ -32,11 +33,14 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 
 describe("parseWorkspaceStop", () => {
     it("holds a pending stop with its time, its reason id and srv's phrase", () => {
-        expect(parseWorkspaceStop(pending(600_000), NOW)).toEqual({ stopAtMs: NOW + 600_000, reasonId: "timer", reason: "nothing has happened for 50 minutes" });
+        expect(parseWorkspaceStop(pending(600_000), NOW)).toEqual({ stopAtMs: NOW + 600_000, idleMinutes: 50, reasonId: "timer", reason: "nothing has happened for 50 minutes", work: false });
+        expect(parseWorkspaceStop({ status: "pending", stop_at_ms: 0, idle_minutes: 50, reason_id: "work", reason: "Work is still running" }, NOW)).toEqual({
+            stopAtMs: 0, idleMinutes: 50, reasonId: "work", reason: "Work is still running", work: true,
+        });
     });
 
     it("holds nothing for a cleared stop, a missing one, a malformed time, or one long past", () => {
-        expect(parseWorkspaceStop({ status: "cleared", stop_at_ms: 0, reason_id: "", reason: "" }, NOW)).toBeNull();
+        expect(parseWorkspaceStop({ status: "cleared", stop_at_ms: 0, idle_minutes: 0, reason_id: "", reason: "" }, NOW)).toBeNull();
         expect(parseWorkspaceStop(null, NOW)).toBeNull();
         expect(parseWorkspaceStop(undefined, NOW)).toBeNull();
         expect(parseWorkspaceStop(pending(0, { stop_at_ms: Number.NaN }), NOW)).toBeNull();
@@ -74,7 +78,7 @@ describe("following the event", () => {
         startWorkspaceStop();
         h.live!(pending(600_000));
         expect(workspaceStop()?.reasonId).toBe("timer");
-        h.live!({ status: "cleared", stop_at_ms: 0, reason_id: "", reason: "" });
+        h.live!({ status: "cleared", stop_at_ms: 0, idle_minutes: 0, reason_id: "", reason: "" });
         expect(workspaceStop()).toBeNull();
     });
 

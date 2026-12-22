@@ -25,7 +25,7 @@ import { getApi, openLink } from "@/store/global";
 export const MS_STORE_PAGE_URL = "ms-windows-store://pdp/?productid=9P9QCXNNCRK3";
 
 /** Who a restart interrupts, from srv's quit question: the agents in the middle of a turn and how many agents there are. */
-export type RestartWho = { working: string[]; agents: number };
+type RestartWho = { working: string[]; agents: number };
 
 /**
  * Restart now, after a downloaded update: the row asks first (no window modal), naming the agents in the middle of a

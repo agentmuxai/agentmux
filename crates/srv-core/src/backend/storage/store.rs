@@ -96,6 +96,10 @@ pub struct Store {
     /// portion, not the keychain read/write either side of it, so a
     /// dedicated lock is needed rather than reusing that one. `pub(super)`
     /// like `conn` — `muxbus.rs` is a sibling module under `backend::storage`.
+    /// Take it only through `muxbus_lock::lock_keychain`, which waits a bounded
+    /// time: a keychain write has no cancellation, and a locked Linux Secret
+    /// Service can hold this lock for hours, which must not stop every MuxBus
+    /// reader.
     pub(super) muxbus_save_lock: Mutex<()>,
     /// Told about every change to a Global Memory entry or its order, after
     /// it commits — the Global Memory record's write-through
@@ -103,6 +107,9 @@ pub struct Store {
     /// SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.1.6). `None` except on
     /// the channel's Global Memory store at runtime.
     global_memory_observer: Mutex<Option<GlobalMemoryObserver>>,
+    /// Told after a dream is recorded or changes state (`dreams.rs`), so the status bar's count is event-driven.
+    /// `None` except at runtime in srv.
+    dream_observer: Mutex<Option<DreamObserver>>,
     /// Writes to the objects a user workspace is saved from, counted so the
     /// workspace saver knows when something changed (`user_workspaces.rs`).
     pub(super) layout_writes: super::user_workspaces::LayoutWrites,
@@ -121,6 +128,9 @@ pub enum GlobalMemoryChange {
 /// Must not block or call back into the store: it runs where the change was
 /// made. The record's observer only queues the change for a worker.
 pub type GlobalMemoryObserver = Arc<dyn Fn(GlobalMemoryChange) + Send + Sync>;
+
+/// Must not block or call back into the store: it runs where the dream was written, after its lock is released.
+pub type DreamObserver = Arc<dyn Fn() + Send + Sync>;
 
 impl Store {
     /// Open a Store backed by a file on disk.
@@ -152,6 +162,7 @@ impl Store {
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
             global_memory_observer: Mutex::new(None),
+            dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
         })
     }
@@ -245,6 +256,7 @@ impl Store {
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
             global_memory_observer: Mutex::new(None),
+            dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
         })
     }
@@ -257,10 +269,8 @@ impl Store {
     /// but runs [`run_identity_store_schema`] — a strict subset of
     /// [`open_shared`](Self::open_shared)'s tables (everything except
     /// `db_accounts`) — instead of `run_shared_store_schema`. Crucially,
-    /// this store's PATH is never gated by `isolated_auth_enabled()` (see
-    /// its resolver, `registry::resolve_identity_store_path`): unlike
-    /// `open_shared`, there is no isolated/per-channel variant of this
-    /// store at all.
+    /// this store's PATH comes from its resolver,
+    /// `registry::resolve_identity_store_path`, which follows the channel's state folder.
     pub fn open_identity_store(path: &Path) -> Result<Self, StoreError> {
         let conn = Connection::open(path)?;
         conn.execute_batch(
@@ -299,6 +309,7 @@ impl Store {
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
             global_memory_observer: Mutex::new(None),
+            dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
         })
     }
@@ -330,6 +341,7 @@ impl Store {
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
             global_memory_observer: Mutex::new(None),
+            dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
         })
     }
@@ -407,6 +419,7 @@ impl Store {
             host_lan_keys: Mutex::new(None),
             muxbus_save_lock: Mutex::new(()),
             global_memory_observer: Mutex::new(None),
+            dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
         })
     }
@@ -423,6 +436,18 @@ impl Store {
     /// Attach the Global Memory record's observer (see the field).
     pub fn set_global_memory_observer(&self, observer: GlobalMemoryObserver) {
         *self.global_memory_observer.lock().unwrap_or_else(|e| e.into_inner()) = Some(observer);
+    }
+
+    /// Attach the observer told when a dream is recorded or changes state (see the field).
+    pub fn set_dream_observer(&self, observer: DreamObserver) {
+        *self.dream_observer.lock().unwrap_or_else(|e| e.into_inner()) = Some(observer);
+    }
+
+    pub(super) fn notify_dream_changed(&self) {
+        let observer = self.dream_observer.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(o) = observer {
+            o();
+        }
     }
 
     /// Tell the observer, if any, about a committed change. Callers invoke it
@@ -580,6 +605,7 @@ impl Store {
             Ok((version, data)) => {
                 let mut val: serde_json::Value = serde_json::from_slice(&data)
                     .map_err(|e| StoreError::Json(e))?;
+                super::block_env_seal::open_value(otype, oid, &mut val);
                 if let Some(obj) = val.as_object_mut() {
                     obj.insert("version".to_string(), serde_json::json!(version));
                     obj.insert("otype".to_string(), serde_json::json!(otype));
@@ -591,21 +617,9 @@ impl Store {
         }
     }
 
-    /// Check if an object exists (by otype and OID).
-    #[allow(dead_code)]
-    pub fn exists_raw(&self, otype: &str, oid: &str) -> Result<bool, StoreError> {
-        let conn = self.conn.lock().unwrap();
-        let table = format!("db_{}", otype);
-        let count: i64 = conn.query_row(
-            &format!("SELECT COUNT(*) FROM {table} WHERE oid = ?1"),
-            params![oid],
-            |row| row.get(0),
-        )?;
-        Ok(count > 0)
-    }
-
     /// Insert a new object. Sets version to 1.
     pub fn insert<T: StoreObj>(&self, obj: &mut T) -> Result<(), StoreError> {
+        let _writing = (T::get_otype() == crate::backend::obj::OTYPE_BLOCK).then(crate::backend::vault::write_lock);
         let oid = obj.get_oid().to_string();
         if oid.is_empty() {
             return Err(StoreError::EmptyOID);
@@ -628,6 +642,7 @@ impl Store {
     /// Update an existing object. Increments version atomically.
     /// Returns the new version number.
     pub fn update<T: StoreObj>(&self, obj: &mut T) -> Result<i64, StoreError> {
+        let _writing = (T::get_otype() == crate::backend::obj::OTYPE_BLOCK).then(crate::backend::vault::write_lock);
         let oid = obj.get_oid().to_string();
         if oid.is_empty() {
             return Err(StoreError::EmptyOID);
@@ -657,9 +672,23 @@ impl Store {
     /// Used by UpdateObject where the frontend sends the full replacement object.
     /// This matches Go's generic map-based UpdateObject behavior.
     pub fn update_raw(&self, otype: &str, oid: &str, value: &serde_json::Value) -> Result<i64, StoreError> {
+        let _writing = (otype == crate::backend::obj::OTYPE_BLOCK).then(crate::backend::vault::write_lock);
         if oid.is_empty() {
             return Err(StoreError::EmptyOID);
         }
+        // A pane's environment is stored sealed (`block_env_seal`).
+        let mut sealed_copy;
+        let value = if otype == crate::backend::obj::OTYPE_BLOCK {
+            sealed_copy = value.clone();
+            // The row is `oid`, whatever the value says: its sealed values are bound to that id, and a typed read opens them with the id in the value.
+            if let Some(map) = sealed_copy.as_object_mut() {
+                map.insert("oid".to_string(), serde_json::Value::String(oid.to_string()));
+            }
+            super::block_env_seal::seal_value(otype, oid, &mut sealed_copy);
+            &sealed_copy
+        } else {
+            value
+        };
         let data = serde_json::to_vec(value)?;
         let conn = self.conn.lock().unwrap();
         let table = format!("db_{}", otype);
@@ -684,23 +713,6 @@ impl Store {
             params![oid],
         )?;
         self.layout_writes.wrote(T::get_otype());
-        Ok(())
-    }
-
-    /// Delete by otype string and OID (for dynamic dispatch).
-    /// Validates `otype` against `VALID_OTYPES` to prevent SQL injection.
-    #[allow(dead_code)]
-    pub fn delete_by_otype(&self, otype: &str, oid: &str) -> Result<(), StoreError> {
-        if !crate::backend::obj::VALID_OTYPES.contains(&otype) {
-            return Err(StoreError::Other(format!("unknown otype: {otype:?}")));
-        }
-        let conn = self.conn.lock().unwrap();
-        let table = format!("db_{otype}");
-        conn.execute(
-            &format!("DELETE FROM {table} WHERE oid = ?1"),
-            params![oid],
-        )?;
-        self.layout_writes.wrote(otype);
         Ok(())
     }
 
@@ -747,6 +759,7 @@ impl Store {
     where
         F: FnOnce(&StoreTx) -> Result<R, StoreError>,
     {
+        let _writing = crate::backend::vault::write_lock();
         let conn = self.conn.lock().unwrap();
         conn.execute_batch("BEGIN")?;
         let tx = StoreTx { conn: &conn, layout_writes: &self.layout_writes };

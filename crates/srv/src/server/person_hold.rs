@@ -54,9 +54,12 @@ pub(crate) fn held_note(error: &str) -> Option<&str> {
 }
 
 /// Whether a message to an agent in this state is kept and checked, rather than refused: a plan's
-/// limit (not a route out of credits, and not a sign-in: neither ends by itself being asked).
+/// limit (not a route out of credits, not a busy provider, not a refused account, and not a sign-in: none ends by itself being asked).
 pub(crate) fn is_kept_for_check(unavailable: &Unavailable) -> bool {
-    unavailable.state == AgentState::Limited && unavailable.title != crate::agents::failure::ROUTE_CREDITS_TITLE
+    unavailable.state == AgentState::Limited
+        && unavailable.title != crate::agents::failure::ROUTE_CREDITS_TITLE
+        && unavailable.title != crate::agents::failure::PROVIDER_BUSY_TITLE
+        && unavailable.code != crate::agents::failure::FailureClass::AccountRefused
 }
 
 /// Keeps `words` for `block_id`; `true` when it is the first (the caller starts the watcher). `Err` when

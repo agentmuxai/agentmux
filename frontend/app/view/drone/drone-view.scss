@@ -15,6 +15,68 @@
     overflow: hidden;
 }
 
+// The Drone pane's sections (Jobs, Drones): element/ui's TabbedPane, as in Connectors and Memory
+// (SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18.md §3.1). The section row stays visible on both
+// views and on the builder; only the two section panes scroll or clip.
+.drone-tabs {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+// The section row follows chrome zoom like the pane header (and never pane zoom): scale the
+// tab tokens rather than the box, so the row never outgrows the pane width on either platform.
+.ui-tabbed-pane.drone-tabs > .ui-tabs {
+    gap: calc(var(--space-0-5) * var(--zoomfactor));
+    padding: 0 calc(var(--space-2) * var(--zoomfactor));
+
+    .ui-tab {
+        gap: calc(var(--space-1-5) * var(--zoomfactor));
+        padding: calc(var(--space-1) * 2 * var(--zoomfactor)) calc(var(--space-3) * var(--zoomfactor));
+        font-size: calc(var(--text-sm) * var(--zoomfactor));
+
+        i {
+            width: calc(16px * var(--zoomfactor));
+            font-size: calc(12px * var(--zoomfactor));
+        }
+    }
+}
+
+.ui-tabbed-pane-panel.drone-tab-panel {
+    position: relative;
+    overflow: hidden;
+}
+
+.drone-section-pane {
+    @include mixins.abs-fill;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    // Width container for the trigger strip (one line from 340px up). It stays off the scroller:
+    // a size container on the scrolling pane makes WebKit shrink the stage to its floor and clip
+    // the rest, so the editor's scroll range never reaches the canvas.
+    container-type: inline-size;
+    container-name: drone-editor;
+
+    &.is-hidden {
+        display: none;
+    }
+}
+
+// The Drones section holds the landing or the builder. The builder scrolls vertically. The bar does not
+// shrink, and at 200% in a narrow pane it can be taller than the pane; the trigger strip and the canvas
+// sit under it, so they stay a scroll away instead of being cut off. A pane tall enough for the bar plus
+// the stage's floor does not scroll, and the stage still fills what is left.
+.drone-drones-pane {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+}
+
 // ── Top node-type bar ─────────────────────────────────────────────────
 
 .drone-bar {
@@ -160,13 +222,16 @@
 
 // ── Stage: everything below the bar is canvas ─────────────────────────
 
+// The stage grows with the strip and the canvas, and it does not shrink below them. The editor pane
+// is the scroller. A nested scroller here shrank to the 12rem floor on macOS, and the pane's scroll
+// range stopped at that floor, so the rest of the strip and the canvas could not be reached.
 .drone-stage {
     position: relative;
     display: flex;
     flex-direction: column;
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
+    flex: 1 0 auto;
+    min-height: 12rem;
+    overflow: visible;
     background: color-mix(in srgb, var(--main-text-color) 2%, var(--main-bg-color));
     background-image: radial-gradient(
         circle,
@@ -176,16 +241,35 @@
     background-size: 16px 16px;
 }
 
-// The canvas and the run panel fill what is under the Trigger strip.
+// The canvas and the run panel fill what is under the Trigger strip, and keep a floor so the canvas
+// is a region you can scroll to when the strip is tall. Above that floor the canvas still grows to
+// fill the stage, as before.
 .drone-stage-body {
     position: relative;
-    flex: 1;
-    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
+    min-height: 8rem;
+}
+
+// The canvas and its controls share one frame: the controls are a strip above the canvas, never over a tile, and
+// at the top where a short window or a high pane zoom cannot push them under the status bar. The frame takes the
+// room the strip needs on top of the canvas's floor, so the strip's height (it wraps in a narrow pane and grows with
+// pane zoom) comes out of the editor's scroll and never out of the canvas.
+.drone-canvas-frame {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
+    min-width: 0;
 }
 
 .drone-canvas {
-    @include mixins.abs-fill;
-    overflow: hidden;
+    position: relative;
+    flex: 1 0 8rem;
+    min-width: 0;
+    min-height: 8rem;
+    overflow: clip; // clip, not hidden: a focused field inside cannot scroll the canvas sideways
     touch-action: none; // we own pan/zoom via pointer + wheel
     cursor: grab;
     &:active {
@@ -272,6 +356,28 @@
     }
 }
 
+// Edge fades for a graph that continues past the canvas (a short canvas at the minimum
+// zoom cannot show every row): the tiles cut at the edge dissolve into the stage colour
+// instead of ending mid-tile. Below the editor overlay, above the tiles.
+.drone-canvas-fade {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 1.75rem;
+    pointer-events: none;
+    z-index: var(--z-over-content);
+
+    &--bottom {
+        bottom: 0;
+        background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--main-text-color) 2%, var(--main-bg-color)));
+    }
+
+    &--top {
+        top: 0;
+        background: linear-gradient(to top, transparent, color-mix(in srgb, var(--main-text-color) 2%, var(--main-bg-color)));
+    }
+}
+
 .drone-canvas-hint {
     position: absolute;
     top: 50%;
@@ -285,17 +391,23 @@
     pointer-events: none;
 }
 
-// The Trigger card: a strip above the canvas, so it never covers a node. One line; a long list scrolls sideways.
+// The Trigger card: a strip above the canvas, so it never covers a node. The starts are square tiles in a grid that
+// wraps to the pane's width. It is not height-capped: the editor column scrolls, so a tall strip stays reachable
+// and so does the canvas under it.
 .drone-trigger {
     display: flex;
-    align-items: center;
-    gap: 14px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
     flex: none;
+    max-width: 100%;
+    min-width: 0;
     padding: 4px 8px;
-    overflow-x: auto;
     background: var(--main-bg-color);
     border-bottom: 1px solid var(--border-color);
     font-size: var(--text-sm);
+    // The strip is a container for its own narrow rules (the editor view has none of its own).
+    container-type: inline-size;
 }
 
 .drone-trigger-title {
@@ -305,12 +417,258 @@
     font-weight: 600;
 }
 
-.drone-trigger-row,
 .drone-trigger-agents {
     display: flex;
     align-items: center;
     flex: none;
     gap: 6px;
+
+    // The agents select sizes to its longest option in a browser: cap it at the row (the same cap the bar's
+    // "Open…" select has), so a long placeholder cannot push the row past the pane's edge.
+    > select {
+        min-width: 0;
+        max-width: min(100%, 16em);
+        text-overflow: ellipsis;
+    }
+}
+
+// Narrow pane: the agents row wraps instead of running past the edge. 340px is under a normal
+// 370px pane and over a 260px one; the editor container is the pane width.
+@container drone-editor (max-width: 340px) {
+    .drone-trigger-agents {
+        flex-wrap: wrap;
+        flex: 0 1 auto;
+        min-width: 0;
+        max-width: 100%;
+
+        > .ui-button {
+            max-width: 100%;
+            white-space: normal;
+            text-align: center;
+        }
+    }
+}
+
+.drone-trigger-tiles {
+    display: grid;
+    // The track minimum is capped at the container's own width, so one tile still fits a pane
+    // narrower than 6rem (a 200% zoom at 168 px) instead of running past its edge.
+    grid-template-columns: repeat(auto-fill, minmax(min(6rem, 100%), 1fr));
+    // Rows take their tile's height: otherwise a row squeezed by the strip's own height
+    // would shrink and the square tiles would overlap down the strip.
+    grid-auto-rows: min-content;
+    align-content: start;
+    gap: 6px;
+    min-width: 0;
+    // The tiles' own container, so the very-narrow rules below answer at the tiles' own width
+    // (inside the strip's zoom) even where an ancestor container would answer at pane width.
+    container-type: inline-size;
+}
+
+// One start as a tile: its name wraps at spaces (never mid-word), then how it triggers. The by-hand
+// tile is a square button (icon on top); a trigger's tile is a content-height div whose name area is
+// the button that opens its editor, with its actions under it.
+.ui-button.drone-trigger-tile,
+div.drone-trigger-tile {
+    --ui-fg: inherit;
+    --ui-fg-hover: inherit;
+    --ui-bg: var(--main-bg-color);
+    --ui-bg-hover: color-mix(in srgb, var(--accent-color) 12%, transparent);
+    --ui-line-hover: var(--accent-color);
+    // The tile's glyph: element/ui sizes a button's <i> from this variable, which outranks a plain class rule.
+    --ui-icon-size: 2.5em;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    aspect-ratio: 1 / 1;
+    // Square at ordinary sizes, but never shorter than its content: at 168 px and 200% zoom
+    // the pane is 84 CSS px, the tile ~61 px tall, and icon + kind word alone would crush
+    // the name to nothing. The tile grows taller than square there instead.
+    min-height: min-content;
+    min-width: 0;
+    padding: 8px 6px;
+    border: 1px solid var(--border-color);
+    border-radius: 0;
+    background: var(--main-bg-color);
+    font-size: var(--text-sm);
+    font-weight: 400;
+    text-align: center;
+}
+
+// A trigger's tile carries its actions under the main area, taller than the by-hand tile's square:
+// it takes its content's height, top-aligned, instead of centring overflow past a square box.
+div.drone-trigger-tile {
+    aspect-ratio: auto;
+    justify-content: flex-start;
+    padding: 6px;
+}
+
+.drone-trigger-tile-icon {
+    flex: none;
+    line-height: 1;
+}
+
+.drone-trigger-tile-name {
+    // Never the flex item that gives way when the tile is squeezed.
+    flex: 0 0 auto;
+    font-weight: 600;
+    // The button sets nowrap; the name must wrap at spaces instead. `anywhere` only breaks
+    // a word that cannot fit whole (one very long word), so it never runs past the tile.
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.drone-trigger-tile-kind {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+// The tile's main area (icon beside its name and kind) is the button that opens the trigger's
+// editor; the actions sit under it. Beside, not above: the tile is content-height now, and the
+// icon over the name made each row a line taller than the pane could spare.
+.ui-button.drone-trigger-tile-main {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.drone-trigger-tile-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.drone-trigger-tile-paused {
+    color: var(--warning-text-color);
+    font-size: var(--text-xs);
+}
+
+.drone-trigger-tile-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+    max-width: 100%;
+}
+
+.drone-trigger-note-error {
+    color: var(--error-text-color);
+}
+
+.drone-trigger-add {
+    flex: none;
+}
+
+// The inline trigger editor under the tiles: the fields in two columns where the pane allows.
+.drone-when-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: none;
+    max-width: 100%;
+    min-width: 0;
+    padding: 8px;
+    border: 1px solid var(--border-color);
+    background: var(--main-bg-color);
+
+    // At a narrow pane (168 px at 200% zoom is 84 CSS px) a text box's intrinsic width and the
+    // kind picker's one-line width would hold the editor at ~142 px, past the pane's edge. Every
+    // control shrinks to the editor instead; the kind options share the row and wrap their words.
+    .ui-input {
+        min-width: 0;
+        width: 100%;
+    }
+
+    .ui-segmented {
+        display: flex;
+        flex-wrap: wrap;
+        width: 100%;
+        min-width: 0;
+    }
+
+    // A basis, not an equal share: at a narrow pane the options wrap onto a second row whole
+    // instead of squeezing until their words spill over the neighbouring option.
+    .ui-segmented-option {
+        flex: 1 1 5em;
+        min-width: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+}
+
+.drone-when-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    min-width: 0;
+}
+
+@container (max-width: 30rem) {
+    .drone-when-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    // One line for the name in a narrow pane (its full text is the hover tip): the strip stays
+    // short enough that a 370 px pane still fits the canvas without scrolling.
+    .drone-trigger-tile-name {
+        -webkit-line-clamp: 1;
+    }
+}
+
+.drone-when-errors {
+    margin: 0;
+    padding-left: 1.2em;
+    color: var(--error-text-color);
+    font-size: var(--text-sm);
+}
+
+.drone-when-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+// At the narrowest pane an action label ("Save trigger", ~109 px) is wider than the editor
+// (~65 px): the button takes the editor's width and its label wraps instead of running past.
+.drone-when-actions .ui-button,
+.drone-trigger-add .ui-button {
+    max-width: 100%;
+    white-space: normal;
+}
+
+// Very thin (168 px at 200% zoom is 84 CSS px): the square tile is only ~61 px tall, so the
+// icon shrinks and the name takes one line, keeping all three inside the tile.
+@container (max-width: 7rem) {
+    .ui-button.drone-trigger-tile,
+    div.drone-trigger-tile {
+        --ui-icon-size: 1.25em;
+        padding: 4px 2px;
+    }
+    .drone-trigger-tile-name {
+        -webkit-line-clamp: 1;
+    }
 }
 
 .drone-approval {
@@ -348,24 +706,65 @@
 
 .drone-approval-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     margin-top: 6px;
 }
 
-.drone-trigger-name {
+.drone-trigger-name,
+.drone-trigger-agents .drone-trigger-name {
+    // One line on a normal pane, ellipsised at 16em, as before. A narrow pane (the container query below)
+    // puts the label on its own line and wraps it there, whole words.
     max-width: 16em;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.drone-trigger-kind,
-.drone-trigger-note {
+.drone-trigger-kind {
     flex: none;
     margin: 0;
     color: var(--secondary-text-color);
     white-space: nowrap;
+}
+
+// On a normal pane the note stays on the strip's one line. A narrow pane gives it its own line
+// so it wraps inside the pane instead of running past the edge.
+.drone-trigger-note {
+    flex: none;
+    margin: 0;
+    color: var(--secondary-text-color);
+    // Wraps at spaces: as one nowrap line the empty-state note alone held the card at its
+    // full sentence width (~504 px) in a 370 px pane.
+}
+
+@container (max-width: 340px) {
+    .drone-trigger-agents {
+        // A label that does not fit beside its control drops above it, whole, instead of squeezing past the edge.
+        > .drone-trigger-name {
+            flex-basis: 100%;
+            overflow: visible;
+            text-overflow: clip;
+            white-space: normal;
+            overflow-wrap: break-word;
+        }
+    }
+
+    .drone-trigger-note {
+        // No flex-basis: the strip is a column now, so a percentage basis would be a
+        // percentage of its height and balloon the note (and the strip) without bound.
+        white-space: normal;
+    }
+
+    // "file change" is nowrap on a wide pane. At 168px and 200% that line sits past the pane,
+    // so here it wraps at spaces. Words stay whole: no overflow-wrap: anywhere.
+    .drone-trigger-kind {
+        flex: 0 1 auto;
+        min-width: 0;
+        max-width: 100%;
+        white-space: normal;
+    }
 }
 
 // "New from a template": a panel in the stage above the canvas (not floating over it). It scrolls when it is long.
@@ -429,12 +828,16 @@
 }
 
 .drone-controls {
-    position: absolute;
-    left: 8px;
-    bottom: 8px;
+    position: relative;
+    flex: none;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
     display: flex;
-    flex-direction: column;
-    gap: 2px;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 4px;
+    padding: 4px 8px;
     z-index: var(--z-drone-controls); // above the run-log overlay so zoom stays reachable
 }
 
@@ -444,9 +847,24 @@
     font-size: var(--glyph-compact-control);
 }
 
+.drone-layout-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    margin-right: 6px;
+}
+
 .drone-node {
     position: absolute;
-    width: 248px;
+    // The one fixed tile every node is: the kind's emoji on top, its name under it, then the
+    // summary — every node the same width and height, so a canvas of steps reads as units and
+    // layout never measures a node (TILE_W/TILE_H in drone-canvas-helpers.ts are this same
+    // size). A selected node's fields open as an overlay beside the tile
+    // (`.drone-node-editor`), never widening or growing it.
+    width: 144px;
+    height: 76px;
+    display: flex;
+    flex-direction: column;
     background: var(--main-bg-color);
     border: 1px solid var(--border-color);
     border-radius: 0;
@@ -458,52 +876,140 @@
         cursor: grabbing;
     }
     &--selected {
+        // Above its neighbours so the editor overlay paints over them, not under.
+        z-index: var(--z-drone-banner);
         border-color: var(--accent-color);
         box-shadow: 0 0 0 1px var(--accent-color);
     }
 }
 
+// A selected node's fields, floating beside its tile (over the canvas, never in the tile's
+// footprint). Positioned by JS (editorOverlayStyle in drone-node-editor-placement.ts), clamped into the visible
+// canvas: beside the tile, or docked full-width at its bottom in a narrow pane. The width
+// here is the beside-the-tile width; the inline style carries the used width and the height
+// cap (visible-canvas flow pixels, never a percentage of the tile).
+.drone-node-editor {
+    position: absolute;
+    // Above the tile's own ports, so their dots never paint over the fields when the
+    // editor is docked across the tile (same stacking context; the tile's z-index
+    // already lifts both above the canvas controls).
+    z-index: var(--z-drone-editor);
+    width: 248px;
+    overflow-y: auto;
+    background: var(--main-bg-color);
+    border: 1px solid var(--accent-color);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+    cursor: default;
+    user-select: text;
+}
+
 .drone-node-header {
+    flex: 0 0 auto;
     display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: 6px;
-    padding: 4px 8px;
+    gap: 1px;
+    padding: 3px 8px 2px;
     background: var(--block-color, var(--accent-color));
     color: white;
     border-radius: 0;
     font-size: var(--text-xs);
     font-weight: 500;
+    text-align: center;
 }
 
 .drone-node-emoji {
-    font-size: var(--text-base);
+    font-size: 1.75em;
     line-height: 1;
 }
 
 .drone-node-label {
-    flex: 1;
+    // The name under the emoji stays one line inside the fixed tile: a long name or unbroken
+    // identifier is ellipsised here, and the full name stays in its hover tip and the
+    // selected node's editor. The kind stays in the tooltip too.
+    max-width: 100%;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.2;
 }
 
-// White on the node's colour, like the rest of its header.
+// White on the node's colour, like the rest of its header; in the tile's top corner, out of the icon-and-name column.
 .drone-node-header .drone-node-close {
     --ui-close-fg: currentColor;
+    position: absolute;
+    top: 2px;
+    right: 2px;
 }
 
-// Summary line shown when the node is unselected.
+// The node's live run status, between its header and its body. Compact so the header, this
+// row and a one-line summary all fit inside the fixed TILE_H.
+.drone-node-statusrow {
+    flex: 0 0 auto;
+    padding: 2px 8px;
+    border-top: 1px solid var(--border-color);
+    font-size: var(--text-2xs);
+    line-height: 1.2;
+}
+
+.drone-node-status {
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+
+    &--running {
+        color: var(--accent-color);
+    }
+    &--waiting,
+    &--pending,
+    &--skipped {
+        color: var(--secondary-text-color);
+    }
+    &--waiting-on-person,
+    &--needs-attention {
+        color: var(--warning-text-color);
+        font-weight: 600;
+    }
+    &--done {
+        color: var(--success-text-color);
+    }
+    &--error {
+        color: var(--error-text-color);
+    }
+}
+
+// The summary always shown in the tile (selected or not; the fields open beside it): centred
+// under the name, clamped to two lines inside the fixed tile, or one line while a live status
+// row sits above it, so the tile never grows past TILE_H. The full values stay in the editor
+// overlay and the "Copy …" menu.
 .drone-node-summary {
-    padding: 5px 8px;
+    flex: 0 1 auto;
+    min-height: 0;
+    padding: 2px 8px;
     font-size: var(--text-xs);
+    line-height: 1.25;
     color: var(--secondary-text-color);
-    @include mixins.truncate;
+    text-align: center;
+    overflow-wrap: normal;
+    word-break: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
 }
 
-// Inline field stack shown when the node is selected.
+.drone-node-statusrow + .drone-node-summary {
+    -webkit-line-clamp: 1;
+}
+
+// The selected node's field stack, inside its editor overlay panel.
 .drone-node-fields {
     display: flex;
     flex-direction: column;
     gap: 1px;
-    padding: 4px 0 4px;
-    border-top: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
+    padding: 8px;
 }
 
 // What a node reads of the trigger: typed, or outside text (underlined, and said in words).
@@ -714,10 +1220,64 @@
     line-height: 1.5;
 }
 
+// Two sizes, as in the stats popover: the explanation a step smaller in the secondary colour, its key words bold in the
+// main colour. The line at the top is the one a person reads first, so it is the base size.
+.drone-landing-hint strong,
+.drone-landing-note strong,
+.drone-landing-explain strong,
+.drone-landing-ask strong {
+    font-weight: 600;
+    color: var(--main-text-color);
+}
+
+.drone-landing-ask {
+    margin: 0;
+    max-width: 72ch;
+    font-size: var(--text-sm);
+    color: var(--secondary-text-color);
+    line-height: 1.5;
+}
+
+// A card's facts: what starts it in the accent, what it tells or files in the main colour, what reaches outside or reads a
+// credential in the warning colour, which is also what a person should look at before turning it on.
+.drone-landing .ui-card-meta {
+    .drone-meta-trigger {
+        color: var(--accent-color);
+        font-weight: 600;
+    }
+
+    .drone-meta-tells {
+        color: var(--main-text-color);
+        font-weight: 600;
+    }
+
+    .drone-meta-careful {
+        color: var(--warning-text-color);
+        font-weight: 600;
+    }
+}
+
 .drone-landing-explain {
     padding: var(--space-3);
     border: 1px dashed var(--border-color);
     font-size: var(--text-sm);
+}
+
+// No drones yet: the picture beside the explanation, wrapping under it when the pane is narrow.
+.drone-landing-empty {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--space-3);
+
+    .art-picture {
+        flex: 0 0 auto;
+        width: 140px;
+    }
+
+    .drone-landing-explain {
+        flex: 1 1 240px;
+    }
 }
 
 .drone-landing-dev-toggle {
@@ -753,4 +1313,50 @@
     flex-shrink: 0;
     border-bottom: 1px solid var(--border-color);
     background: var(--hover-bg-color);
+}
+
+
+// The agent field's suggestions: under the box, over the node below it, in the node's own text size.
+.drone-agent-picker {
+    position: relative;
+}
+
+.drone-agent-list {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: var(--z-over-badge);
+    margin: 2px 0 0;
+    padding: var(--space-0-5) 0;
+    list-style: none;
+    max-height: 220px;
+    overflow-y: auto;
+    // The menu's own opaque surface: the node and pane under the list never show through it.
+    @include menu-frame.menu-surface;
+}
+
+.drone-agent-option {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-2);
+    font-size: var(--text-xs);
+    color: var(--main-text-color);
+    cursor: pointer;
+
+    &--active {
+        background: color-mix(in srgb, var(--accent-color) var(--ui-tint-hover), transparent);
+    }
+}
+
+.drone-agent-option-name {
+    font-weight: 600;
+    @include mixins.truncate;
+}
+
+.drone-agent-option-id {
+    margin-left: auto;
+    color: var(--secondary-text-color);
+    @include mixins.truncate;
 }

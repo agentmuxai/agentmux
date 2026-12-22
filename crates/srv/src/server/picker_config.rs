@@ -47,9 +47,13 @@ pub(crate) fn picker_files(
     crate::backend::mcp_json_identity::finish_launch(&mut files, mstore, agent_id, hands_out_keys && runtime.adapter().carries_signing_keys());
     // The startup file gets the same Global Memory `agent.open` puts in it. This RPC carries no provider
     // id, so a startup-instructions file is recognized by filename against the provider registry.
+    let recipient = agent_id
+        .filter(|id| !id.is_empty())
+        .map(|id| crate::backend::global_recipient::Recipient::for_agent_id(mstore, id))
+        .unwrap_or_default();
     for file in &mut files {
         if file.path == "CLAUDE.md" || crate::backend::providers::is_known_startup_instructions_filename(&file.path) {
-            file.content = inject_global_bundles(&file.content, id_store, agent_mode, &agent_block);
+            file.content = inject_global_bundles(&file.content, id_store, agent_mode, &agent_block, &recipient);
         }
     }
     files

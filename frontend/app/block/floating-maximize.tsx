@@ -16,10 +16,11 @@ import { getApi } from "@/util/app-api";
 import * as MOS from "@/app/store/mos";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { PaneMaximizeGlyph, PaneRestoreGlyph } from "@/app/element/pane-control-glyphs";
+import { PaneMaximizeGlyph, PaneRestoreDownGlyph } from "@/app/element/pane-control-glyphs";
 import { DeclIconButton } from "@/app/element/ui/DeclIconButton";
 import type { JSX } from "solid-js";
 import { createMemo, onCleanup, onMount } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 
 /** How long a burst of resizes must go quiet before the page asks the host whether the window is
  *  maximized: a maximize or restore arrives as several resizes while the window animates. */
@@ -50,7 +51,7 @@ async function storePlacement(blockId: string, maximized: boolean): Promise<void
  * any resize settles, which catches what the host didn't do: the OS un-maximizing on a compositor
  * move or Super+Down on Linux, and zoom from the keyboard on macOS.
  */
-export function useFloatingPlacementSync(label: () => string, blockId: () => string): void {
+function useFloatingPlacementSync(label: () => string, blockId: () => string): void {
     onMount(() => {
         let cleaned = false;
         let unlisten: (() => void) | undefined;
@@ -83,8 +84,10 @@ export function useFloatingPlacementSync(label: () => string, blockId: () => str
     });
 }
 
-/** A floater's Maximize button, which shows Restore while the floater is maximized. It uses the same
- *  hard-cornered Restore glyph as a docked pane's, so the button's two states match under the Omarchy skin. */
+/** A floater's Maximize button, which shows Restore while the floater is maximized. Restore is the two
+ *  overlapping windows ("restore down"): it returns the floater to an ordinary floating window. The tile
+ *  glyph is the Redock button's, so a maximized floater's two buttons no longer look alike. Both glyphs are
+ *  hard-cornered, so the pair matches under the Omarchy skin. */
 export function FloatingMaximizeButton(props: { label: string; blockId: string }): JSX.Element {
     useFloatingPlacementSync(
         () => props.label,
@@ -95,8 +98,8 @@ export function FloatingMaximizeButton(props: { label: string; blockId: string }
     );
     const decl = createMemo<IconButtonDecl>(() => ({
         elemtype: "iconbutton",
-        icon: maximized() ? <PaneRestoreGlyph /> : <PaneMaximizeGlyph />,
-        title: maximized() ? "Restore" : "Maximize",
+        icon: maximized() ? <PaneRestoreDownGlyph /> : <PaneMaximizeGlyph />,
+        title: maximized() ? t("paneControls.restore") : t("windowControls.maximize"),
         click: () => {
             getApi().windows.toggleFloatingMaximize(props.label, props.blockId).catch(console.error);
         },

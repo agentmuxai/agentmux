@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 function mount() {
-    model = new DroneViewModel({ blockId: "drone-drag-block", meta: () => ({}) } as any);
+    model = new DroneViewModel({ blockId: "drone-drag-block", meta: () => ({ "drone:section": "drones" }) } as any);
     model.showCanvas();
     const result = render(() => <DroneView model={model!} />);
     const canvas = result.container.querySelector<HTMLElement>(".drone-canvas")!;

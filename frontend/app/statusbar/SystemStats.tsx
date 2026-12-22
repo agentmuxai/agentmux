@@ -9,6 +9,7 @@ import { DiskVolumesPopover } from "./DiskVolumesPopover";
 import { LowDiskNotice } from "./LowDiskNotice";
 import { GpuReadout, MemReadouts, RateReadouts } from "./SystemStatsParts";
 import { createSystemStats } from "./SystemStatsState";
+import { t } from "@/app/i18n/i18n";
 
 const SystemStats = (): JSX.Element => {
     const state = createSystemStats();
@@ -38,12 +39,12 @@ const SystemStats = (): JSX.Element => {
                         class="stat-mono stat-cpu stat-cpu-button"
                         style={{ color: cpuColor(s().cpu) }}
                         onClick={toggleCpuPanel}
-                        data-tip="Per-core CPU usage"
-                        aria-label="CPU usage, click for per-core breakdown"
+                        data-tip={t("systemStats.cpuTip")}
+                        aria-label={t("systemStats.cpuAria")}
                         aria-haspopup="dialog"
                         aria-expanded={cpuPanelOpen()}
                     >
-                        CPU {Math.round(s().cpu)}%
+                        {t("systemStats.cpu", { pct: Math.round(s().cpu) })}
                     </button>
                     <Show when={cpuPanelOpen()}>
                         <CpuCoresPopover anchor={cpuButtonRef} onClose={() => setCpuPanelOpen(false)} />
@@ -74,7 +75,7 @@ const SystemStats = (): JSX.Element => {
                             style={{ color: watchVolumeColor(s().watchVolumeFreePct, s().pagefileSystemManaged) }}
                             onClick={toggleDiskPanel}
                             data-tip={diskTooltip(diskVolumes())}
-                            aria-label="Free disk space, click for per-drive breakdown"
+                            aria-label={t("systemStats.diskAria")}
                             aria-haspopup="dialog"
                             aria-expanded={diskPanelOpen()}
                         >

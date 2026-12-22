@@ -16,6 +16,7 @@ import { RemotesViewModel } from "@/app/view/remotes/remotes-model";
 import { RemotesView } from "@/app/view/remotes/remotes-view";
 import { CONNECTORS_SECTIONS, CONNECTORS_VIEW, type ConnectorsSection } from "@/app/store/section-panes";
 import { SectionPaneModel, SectionPaneView, sectionPaneSpec } from "@/app/view/section-pane/section-pane";
+import { AssistantsSection } from "./assistants/assistants-section";
 
 /** The Remotes list, on this pane's block: New terminal splits beside it, and
  *  another pane's link reaches it through `remotes:expand` (open-remotes.ts). */
@@ -48,6 +49,7 @@ const CONNECTORS_SPEC = sectionPaneSpec<ConnectorsSection>(CONNECTORS_VIEW, "Con
     accounts: (pane) => <ConnectorsList pane={pane} />,
     mcp: () => <McpManager />,
     remotes: (pane) => <RemotesSection pane={pane} />,
+    assistants: (pane) => <AssistantsSection visible={() => pane.sectionAtom() === "assistants"} />,
 });
 
 /** A Connectors pane's instance, loaded with the first one (connectors.tsx). */

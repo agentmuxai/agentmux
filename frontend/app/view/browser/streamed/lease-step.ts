@@ -5,29 +5,27 @@
 // the browser and the following ones, a couple of seconds apart, say when it is up. The answer's cookie (set by the server, never
 // read here) is what lets the socket through, and it opens one connection, so every socket the pane opens asks first. A server
 // with no such route (the desktop app's own, a local server) answers 404 or 405, and the pane goes straight to its socket as before.
-// When the pane goes, the browser is released.
+// When the pane goes, the browser is released. The asking has no time limit of its own: a browser that is slow to start is
+// waited for, and the server ends a start that cannot finish by answering with an error, which is told.
 
 import { t } from "@/app/i18n/i18n";
 
 const ROUTE = "/me/browser";
 /** How often a browser that is starting is asked about. */
 const POLL_MS = 2000;
-/** The server gives up on a start by itself; this is only a bound for a page that is never told. */
-const GIVE_UP_MS = 6 * 60_000;
 
 /** `ok`: go on to the socket. Otherwise `message` is what to tell the person (empty when the pane itself went away: `aborted`). */
-export type LeaseOutcome = { ok: boolean; message?: string; aborted?: boolean };
+type LeaseOutcome = { ok: boolean; message?: string; aborted?: boolean };
 
 type Fetch = (input: string, init: RequestInit) => Promise<{ status: number; json(): Promise<unknown> }>;
 
-export interface LeaseOptions {
+interface LeaseOptions {
     signal: AbortSignal;
     /** The browser is not up yet: called for each answer that says so. */
     onStarting: () => void;
     fetchImpl?: Fetch;
     /** Waits `ms`, or less when `signal` aborts. */
     sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
-    now?: () => number;
 }
 
 /** Whether a server answered this page's asks for a browser: only then is one released when the pane goes. */
@@ -62,8 +60,6 @@ async function bodyOf(resp: { json(): Promise<unknown> }): Promise<{ ready?: boo
 export async function ensureLease(o: LeaseOptions): Promise<LeaseOutcome> {
     const fetchImpl: Fetch = o.fetchImpl ?? ((input, init) => fetch(input, init));
     const sleep = o.sleep ?? wait;
-    const now = o.now ?? Date.now;
-    const until = now() + GIVE_UP_MS;
     const aborted = (): LeaseOutcome => ({ ok: false, message: "", aborted: true });
     for (;;) {
         let resp;
@@ -89,7 +85,6 @@ export async function ensureLease(o: LeaseOptions): Promise<LeaseOutcome> {
         leased = true;
         if (resp.status === 200 && body.ready === true) return { ok: true };
         if (resp.status !== 200) return { ok: false, message: body.message || t("browser.streamed.leaseFailed") };
-        if (now() >= until) return { ok: false, message: t("browser.streamed.leaseTimeout") };
         o.onStarting();
         await sleep(POLL_MS, o.signal);
         if (o.signal.aborted) return aborted();

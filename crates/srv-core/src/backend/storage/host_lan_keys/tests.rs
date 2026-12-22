@@ -32,12 +32,20 @@ fn channel(host: Option<&Arc<HostLanKeys>>) -> Store {
 /// What this channel itself holds under `name`, without asking the host.
 fn own_row(store: &Store, name: &str) -> Option<AgentLanKeypair> {
     let conn = store.conn.lock().unwrap();
-    conn.query_row(
-        "SELECT public_key, private_key FROM db_agent_lan_keys WHERE agent_id = ?1",
-        params![name],
-        |r| Ok(AgentLanKeypair { public_key: r.get(0)?, private_key: r.get(1)? }),
+    let (public_key, private_key, sealed): (String, String, Vec<u8>) = conn
+        .query_row(
+            "SELECT public_key, private_key, sealed FROM db_agent_lan_keys WHERE agent_id = ?1",
+            params![name],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .ok()?;
+    let private_key = crate::backend::storage::signing_key_seal::open_value(
+        &crate::backend::storage::signing_key_seal::aad(&crate::backend::storage::signing_key_seal::LAN, name),
+        &private_key,
+        &sealed,
     )
-    .ok()
+    .ok()?;
+    Some(AgentLanKeypair { public_key, private_key })
 }
 
 fn row(store: &Store, uid: &str, slug: &str) {
@@ -208,4 +216,79 @@ fn a_delete_the_host_cannot_take_fails() {
     break_host(dir, &host);
     assert!(store.agent_def_delete("uid-zed").is_err(), "a key left on the host would go to the next agent of the name");
     assert!(store.agent_uid_keys_delete("uid-zed").is_err());
+}
+
+/// Writes a host row whose sealed value is under another row's associated data: present, but it cannot
+/// open here. The caller must not mint over it.
+fn insert_unopenable_host_row(host: &HostLanKeys, kind: HostKeyKind, subject: &str) {
+    use crate::backend::storage::signing_key_seal;
+    use crate::backend::vault::seal;
+    seal::use_test_key();
+    signing_key_seal::clear_unavailable();
+    let aad = format!("host-lan-v1:{}:someone-else", kind.as_str());
+    let sealed = signing_key_seal::seal_value(&seal::cached().unwrap(), &aad, "another-key").unwrap();
+    host.conn
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .execute(
+            "INSERT INTO db_host_lan_keys (kind, subject, public_key, private_key, sealed, created_at) VALUES (?1, ?2, 'pub', '', ?3, 1)",
+            params![kind.as_str(), subject, sealed],
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_sealed_host_name_key_that_does_not_open_stops_a_new_channel_from_minting() {
+    use crate::backend::storage::error::StoreError;
+    let (_dir, host) = host_table();
+    insert_unopenable_host_row(&host, HostKeyKind::Name, "aria");
+    let store = channel(Some(&host));
+    assert!(
+        matches!(store.agent_lan_key_ensure("aria"), Err(StoreError::SealedKeyUnopenable(_))),
+        "an unopenable sealed host key fails the call"
+    );
+    assert!(own_row(&store, "aria").is_none(), "and no fresh channel key is minted");
+    assert!(
+        store.agent_lan_key_load("aria").is_err(),
+        "a load reports it too, rather than 'no key'"
+    );
+}
+
+#[test]
+fn a_sealed_host_uid_key_that_does_not_open_stops_a_new_channel_from_minting() {
+    use crate::backend::storage::error::StoreError;
+    let (_dir, host) = host_table();
+    let store = channel(Some(&host));
+    row(&store, "uid-aria", "aria");
+    insert_unopenable_host_row(&host, HostKeyKind::Uid, "uid-aria");
+    assert!(
+        matches!(store.agent_uid_keys_ensure("uid-aria"), Err(StoreError::SealedKeyUnopenable(_))),
+        "an unopenable sealed host UID key fails the call"
+    );
+    let channel_rows: i64 = store
+        .conn
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM db_agent_lan_keys_by_uid WHERE uid = 'uid-aria'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(channel_rows, 0, "no fresh channel UID key is minted");
+}
+
+#[test]
+fn an_unopenable_sealed_host_uid_key_fails_the_public_key_read() {
+    let (_dir, host) = host_table();
+    let store = channel(Some(&host));
+    store
+        .conn
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO db_agent_lan_keys_by_uid (uid, public_key, private_key, sealed, created_at, copied_from) VALUES ('uid-aria', 'localpub', '', x'', 1, '')",
+            [],
+        )
+        .unwrap();
+    insert_unopenable_host_row(&host, HostKeyKind::Uid, "uid-aria");
+    assert!(store.agent_uid_lan_public_key_load("uid-aria").is_err(), "not the local public key");
 }

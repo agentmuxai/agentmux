@@ -4,6 +4,7 @@
 import { healthSignals } from "@/app/store/health-signals";
 import { formatSince, healthLabel, messageFor } from "@/app/store/health-signals-text";
 import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 
 /**
  * The active performance signals as notices at the top of the backend status
@@ -20,7 +21,7 @@ export const HealthNotices = (): JSX.Element => {
 
     return (
         <Show when={healthSignals().length > 0}>
-            <div class="status-bar-health-notices" role="list" aria-label="Performance">
+            <div class="status-bar-health-notices" role="list" aria-label={t("healthNotices.aria")}>
                 <For each={healthSignals()}>
                     {(s) => (
                         <div class={`status-bar-health-notice status-bar-health-notice--${s.level}`} role="listitem">

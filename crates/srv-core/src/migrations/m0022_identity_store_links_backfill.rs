@@ -27,15 +27,14 @@
 //!    ever fell back to `mstore`, e.g. before `0011_shared_store_backfill`
 //!    applied).
 //! 2. The true global `shared/store.db`, resolved via
-//!    `registry::resolve_global_shared_root()` — NOT `MigrationContext`'s own
+//!    `registry::resolve_state_root()` — NOT `MigrationContext`'s own
 //!    `shared_store_path` field, which is `resolve_shared_store_path()`'s
 //!    result and therefore DOES redirect to a per-channel path under
 //!    isolation (reagentx P1 review on this PR — the first version of this
 //!    migration used `ctx.shared_store_path` here, silently skipping the
 //!    real global store on every non-`"stable"` channel, exactly the
 //!    isolation-unaware bug this migration exists to route around). A
-//!    `"stable"`-channel run (or any run with `AGENTMUX_ISOLATED_AUTH=0`)
-//!    may have written real links there.
+//!    `"stable"`-channel run may have written real links there.
 //! 3. Every sibling per-(channel,version) and per-dev-branch `objects.db`
 //!    (`registry::enumerate_objects_dbs`, the same enumerator
 //!    `0011_shared_store_backfill` uses).
@@ -45,11 +44,9 @@
 //!    — this is the one that actually holds the fragmented, post-2026-08-06
 //!    links the whole redesign exists to reunify.
 //!
-//! Deliberately UNCONDITIONAL on `isolated_auth_enabled()` (unlike
-//! `0011_shared_store_backfill`'s sibling-scan, which skips other channels
-//! when isolated so a disposable test account store starts empty): this
-//! migration's destination has no isolation concept at all — see the design
-//! doc §2.3 — so there is no "keep this run's view empty" case to preserve.
+//! The scan is not conditional on anything about the run: this migration's destination has no isolation concept
+//! at all — see the design doc §2.3. (A channel with state of its own never runs it: it is recorded as applied
+//! without running.)
 //!
 //! Shared store: additive, it inserts links into the identity store; no existing row or column changes.
 
@@ -64,6 +61,10 @@ impl Migration for M0022IdentityStoreLinksBackfill {
     fn scope(&self) -> MigrationScope { MigrationScope::Global }
     fn description(&self) -> &'static str {
         "Backfill agent<->account links (and an account fallback mirror) into the permanently-global identity store"
+    }
+
+    fn reads_other_channels(&self) -> bool {
+        true
     }
 
     fn up(&self, ctx: &MigrationContext) -> Result<(), MigrationError> {
@@ -124,11 +125,11 @@ impl Migration for M0022IdentityStoreLinksBackfill {
         // ctx.shared_store_path itself is meant to vary"). Using it here
         // silently skipped the real global store on every non-`"stable"`
         // channel — exactly the isolation-unaware bug this migration exists
-        // to route around. `resolve_global_shared_root()` is the
+        // to route around. `resolve_state_root()` is the
         // unconditional root every other always-global resolver in this
         // crate uses (`identity_store_path` itself, `resolve_shared_registry_dir`,
         // etc.) — never redirected, per its own doc comment.
-        if let Some(global_root) = registry::resolve_global_shared_root() {
+        if let Some(global_root) = registry::resolve_state_root() {
             let global_store_path = global_root.join("store.db");
             if global_store_path.exists() {
                 source_paths.push(global_store_path);
@@ -224,7 +225,6 @@ mod tests {
     fn clear() {
         std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
         std::env::remove_var("AGENTMUX_SHARED_DIR");
-        std::env::remove_var("AGENTMUX_ISOLATED_AUTH");
         std::env::remove_var("AGENTMUX_CHANNEL");
         std::env::remove_var("AGENTMUX_INSTANCE_DIR");
     }
@@ -374,8 +374,7 @@ mod tests {
     /// because `setup()` hand-built `MigrationContext.shared_store_path`
     /// pointing directly at the real global path, bypassing the exact
     /// function whose isolation-awareness caused the bug. This test drives
-    /// the migration with isolation genuinely ON (`AGENTMUX_ISOLATED_AUTH=1`,
-    /// a non-`"stable"` channel, a real `AGENTMUX_INSTANCE_DIR`) — the same
+    /// the migration on a non-`"stable"` channel with a real `AGENTMUX_INSTANCE_DIR` — the same
     /// environment shape `open_stores_and_migrate` actually runs under on
     /// every local/dev/portable build — with a link seeded ONLY in the true
     /// global `shared/store.db`, and confirms the migration still finds it.
@@ -387,8 +386,7 @@ mod tests {
         let home = tmp.path().to_path_buf();
 
         // Seed a link directly in the TRUE global store — e.g. written on
-        // the "stable" channel, or with AGENTMUX_ISOLATED_AUTH=0, at some
-        // point before this run.
+        // the "stable" channel, at some point before this run.
         let global_store_path = home.join("shared").join("store.db");
         std::fs::create_dir_all(global_store_path.parent().unwrap()).unwrap();
         let global = Store::open_shared(&global_store_path).unwrap();
@@ -427,7 +425,6 @@ mod tests {
         };
 
         std::env::set_var("AGENTMUX_HOME_OVERRIDE", &home);
-        std::env::set_var("AGENTMUX_ISOLATED_AUTH", "1");
         std::env::set_var("AGENTMUX_CHANNEL", "local-somebranch-abcd1234");
         std::env::set_var("AGENTMUX_INSTANCE_DIR", &instance_dir);
 

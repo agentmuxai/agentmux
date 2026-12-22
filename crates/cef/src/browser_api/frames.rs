@@ -31,6 +31,8 @@ pub struct RawFrame {
     /// `None` for the page's main frame.
     pub parent_id: Option<String>,
     pub url: String,
+    /// What follows `#` in its address (`urlFragment`, with the `#`), which CDP reports apart from `url`.
+    pub fragment: String,
     pub origin: String,
     /// The session that reaches it: `None` for the page's own.
     pub session: Option<String>,
@@ -51,6 +53,8 @@ pub struct FrameRef {
     pub session: Option<String>,
     pub origin: String,
     pub url: String,
+    /// The address's fragment, as in [`RawFrame::fragment`].
+    pub fragment: String,
     /// From the top frame down to this one.
     pub chain: Vec<FrameHop>,
 }
@@ -72,6 +76,7 @@ pub fn flatten(tree: &Value, session: Option<&str>) -> Vec<RawFrame> {
             id: text("id"),
             parent_id: Some(text("parentId")).filter(|p| !p.is_empty()),
             url,
+            fragment: text("urlFragment"),
             origin,
             session: session.map(str::to_string),
         });
@@ -199,7 +204,8 @@ pub async fn check_frame(root: &mut CdpSession, f: &FrameRef, r: &str) -> Result
     let (all, _) = current_frames(root).await;
     match all.iter().find(|x| x.id == f.frame_id) {
         None => Err(format!("the frame holding {r} is gone from the page; take a new snapshot")),
-        Some(now) if now.url != f.url => {
+        // A fragment that changed counts too: a frame's test-mode marker lives in it, and a click is judged on the address it has now.
+        Some(now) if now.url != f.url || now.fragment != f.fragment => {
             Err(format!("the frame holding {r} has moved on (now {}); take a new snapshot", agentmux_common::shown_url::shown_url(&now.url)))
         }
         Some(now) if now.session != f.session => {
@@ -621,6 +627,7 @@ pub async fn read_frames(
                         session: fl.raw.session.clone(),
                         origin: fl.origin.clone(),
                         url: fl.raw.url.clone(),
+                        fragment: fl.raw.fragment.clone(),
                         chain: fl.chain.clone(),
                     },
                 );
@@ -644,6 +651,7 @@ mod tests {
             id: id.into(),
             parent_id: parent.map(str::to_string),
             url: format!("{origin}/{id}"),
+            fragment: String::new(),
             origin: origin.into(),
             session: session.map(str::to_string),
         }
@@ -668,6 +676,18 @@ mod tests {
         ];
         assert_eq!(blocked_sites(&trees), ["https://forms.example.gov", "http://other.example:8080"]);
         assert!(blocked_sites(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_frames_fragment_is_kept_apart_from_its_url() {
+        // CDP reports a frame's address without its fragment, and the fragment as `urlFragment`.
+        let tree = json!({ "frameTree": { "frame": {
+            "id": "S", "url": "https://js.stripe.com/v3/elements-inner-card.html", "urlFragment": "#keyMode=test&publishableKey=pk_test_1",
+            "securityOrigin": "https://js.stripe.com"
+        } } });
+        let f = flatten(&tree, None);
+        assert_eq!(f[0].url, "https://js.stripe.com/v3/elements-inner-card.html", "the fragment is not in the url");
+        assert_eq!(f[0].fragment, "#keyMode=test&publishableKey=pk_test_1");
     }
 
     #[test]
@@ -787,7 +807,7 @@ mod tests {
 
     #[test]
     fn an_about_frame_inherits_its_parents_origin() {
-        let srcdoc = RawFrame { id: "F".into(), parent_id: Some("M".into()), url: "about:srcdoc".into(), origin: String::new(), session: None };
+        let srcdoc = RawFrame { id: "F".into(), parent_id: Some("M".into()), url: "about:srcdoc".into(), fragment: String::new(), origin: String::new(), session: None };
         assert_eq!(effective_origin(&srcdoc, "https://forms.example.gov"), "https://forms.example.gov");
         let blank = RawFrame { url: String::new(), ..srcdoc.clone() };
         assert_eq!(effective_origin(&blank, "https://a.test"), "https://a.test");

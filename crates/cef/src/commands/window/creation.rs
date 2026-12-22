@@ -131,6 +131,13 @@ fn resolve_frontend_base_url_uncached(ipc_port: u16) -> Result<String, FrontendU
     }
 }
 
+/// The frontend index a packaged host needs, when its runtime directory has no `frontend/index.html`.
+pub(crate) fn missing_frontend_index() -> Option<PathBuf> {
+    let runtime_dir = resolve_host_runtime_dir().ok()?;
+    let index = runtime_dir.join("frontend").join("index.html");
+    (!index.exists()).then_some(index)
+}
+
 /// Resolve the directory that contains this host build's runtime
 /// assets (`frontend/`, the CEF DLLs, locales, etc.).
 ///
@@ -364,9 +371,7 @@ pub fn open_new_window(state: &Arc<AppState>, args: &serde_json::Value) -> Resul
     )
 }
 
-/// `initial_view` of the credential-approval page (`credential_broker`).
-pub const CREDENTIAL_APPROVAL_VIEW: &str = "credential-approval";
-/// `initial_view` of the SSH approval page (`ssh_approval`).
+/// `initial_view` of an approval page. No page opens one now (`ssh_approval` asks in panels).
 pub const SSH_APPROVAL_VIEW: &str = "ssh-approval";
 
 /// True for the views that are approval pages — the windows the browser API
@@ -375,7 +380,7 @@ pub const SSH_APPROVAL_VIEW: &str = "ssh-approval";
 /// IPC accepts any view string, and a future pane-hosting view opened that
 /// way must not silently become unreachable to the browser API (Opaz, #3843).
 pub fn is_approval_view(view: Option<&str>) -> bool {
-    matches!(view, Some(CREDENTIAL_APPROVAL_VIEW | SSH_APPROVAL_VIEW))
+    view == Some(SSH_APPROVAL_VIEW)
 }
 
 /// Open a sub-window tied to `parent_instance_id`. **Not exposed to users** —
@@ -831,7 +836,7 @@ pub(crate) fn reproject_from_srv(state: &Arc<AppState>, main_window_id: String) 
         // translated to the `"main"` sentinel here — otherwise the remap
         // lookup finds nothing and the subwindow is silently skipped as if
         // its parent were missing.
-        let mut extra_ids: Vec<&String> = window_ids.iter().filter(|id| *id != &main_window_id).collect();
+        let mut extra_ids = ids_beyond_main(&state, &window_ids, &main_window_id);
         if extra_ids.is_empty() {
             tracing::debug!(
                 target: "reproject",
@@ -989,6 +994,43 @@ pub(crate) fn reproject_from_srv(state: &Arc<AppState>, main_window_id: String) 
             }
         }
     });
+}
+
+/// The srv windows other than `main_window_id` to recreate. A window this run opened (a restored window, a new one) has its row among srv's too, and is already on screen:
+/// recreating it would open a second window onto its workspace and delete the row the first one uses.
+fn ids_beyond_main<'a>(state: &AppState, window_ids: &'a [String], main_window_id: &str) -> Vec<&'a String> {
+    let mut ids: Vec<&String> = window_ids.iter().filter(|id| id.as_str() != main_window_id).collect();
+    let live = state.shadow_backend_window_ids.lock().values().cloned().collect::<std::collections::HashSet<_>>();
+    let on_screen = without_live_windows(&mut ids, &live);
+    if on_screen > 0 {
+        tracing::info!(target: "reproject", on_screen, "[reproject] slow path: leaving the windows this run already opened as they are");
+    }
+    ids
+}
+
+/// Drops from `ids` the srv windows a window of this run has registered (`live`: the srv window ids its pages
+/// registered); returns how many. What is left are the rows of a past run, which are the ones to recreate.
+fn without_live_windows(ids: &mut Vec<&String>, live: &std::collections::HashSet<String>) -> usize {
+    let before = ids.len();
+    ids.retain(|id| !live.contains(id.as_str()));
+    before - ids.len()
+}
+
+#[cfg(test)]
+mod live_windows_tests {
+    use super::without_live_windows;
+
+    #[test]
+    fn a_window_this_run_opened_is_not_recreated_and_a_row_of_a_past_run_is() {
+        let (past, now) = ("past-row".to_string(), "opened-this-run".to_string());
+        let live: std::collections::HashSet<String> = [now.clone()].into();
+        let mut ids = vec![&past, &now];
+        assert_eq!(without_live_windows(&mut ids, &live), 1);
+        assert_eq!(ids, vec![&past]);
+        let mut none = vec![&past];
+        assert_eq!(without_live_windows(&mut none, &Default::default()), 0);
+        assert_eq!(none, vec![&past]);
+    }
 }
 
 /// What a recreated window's address carries beyond a new window's.
@@ -1298,11 +1340,10 @@ mod new_window_origin_tests {
 
 #[cfg(test)]
 mod approval_view_tests {
-    use super::{is_approval_view, CREDENTIAL_APPROVAL_VIEW, SSH_APPROVAL_VIEW};
+    use super::{is_approval_view, SSH_APPROVAL_VIEW};
 
     #[test]
-    fn the_approval_pages_are_approval_views() {
-        assert!(is_approval_view(Some(CREDENTIAL_APPROVAL_VIEW)));
+    fn the_approval_page_is_an_approval_view() {
         assert!(is_approval_view(Some(SSH_APPROVAL_VIEW)));
     }
 

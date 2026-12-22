@@ -78,6 +78,24 @@ impl ToolCtx<'_> {
         let sent = self.client.post(self.srv_url(path)).header(AUTH_KEY_HEADER, self.auth_key).json(body).send().await;
         accepted(sent, name.into()).await.map(|_| ())
     }
+
+    /// Appends the deferred-shared-folder line to a successful Presence/Identity answer, when this srv started without
+    /// the shared folder. A read that fails (an older srv without the field, or no srv) leaves the answer as it was.
+    pub(super) async fn append_shared_folder_warning(&self, result: String) -> String {
+        if self.local_url.trim().is_empty() || self.auth_key.is_empty() {
+            return result;
+        }
+        let Ok(body) = self.get_json("/api/v1/work-facts", &[], "shared folder").await else { return result };
+        match body
+            .get("shared_folder_warning")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|w| !w.is_empty())
+        {
+            Some(warning) => format!("{result}\n\nWarning: {warning}"),
+            None => result,
+        }
+    }
 }
 
 /// The response when srv was reached and said yes; otherwise the failure in the call's words.

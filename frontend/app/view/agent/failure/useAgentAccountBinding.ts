@@ -5,6 +5,7 @@ import { getBlockMetaKeyAtom } from "@/app/store/global";
 import type { Accessor } from "solid-js";
 import type { Account } from "@/app/view/identity/identity-model";
 import type { PrepMeta } from "./prep-window";
+import { agyRoute } from "../unavailable/cloud-project";
 import { useAccountBinding } from "./useAccountBinding";
 
 /**
@@ -18,6 +19,8 @@ export function useAgentAccountBinding(opts: {
     /** The agent is signed out, and the action its chip menu's "Log in" runs. */
     signedOut?: Accessor<boolean>;
     onLogin?: () => void;
+    /** The pane is working: "Sign in again" waits for the turn to end (see useAccountBinding). */
+    busy?: Accessor<boolean>;
 }) {
     const meta = (key: "agentId" | "agentName" | "agent:pending_account") => () =>
         getBlockMetaKeyAtom(opts.blockId, key)() as string | undefined;
@@ -31,5 +34,7 @@ export function useAgentAccountBinding(opts: {
         agentName: meta("agentName"),
         signedOut: opts.signedOut,
         onLogin: opts.onLogin,
+        busy: opts.busy,
+        route: () => (opts.providerId() === "agy" ? agyRoute(getBlockMetaKeyAtom(opts.blockId, "cmd:env")()) : undefined),
     });
 }

@@ -12,7 +12,7 @@ export function searchWords(query: string): string[] {
         .slice(0, 8);
 }
 
-export interface SnippetPart {
+interface SnippetPart {
     text: string;
     /** This part is one of the words searched for. */
     hit: boolean;

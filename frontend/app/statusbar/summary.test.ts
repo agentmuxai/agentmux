@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { formatResetTime } from "@/app/store/agent-unavailable";
 import type { AttentionItem } from "@/app/notification/attention-list";
 import type { WaitingApp } from "@/app/notification/waiting-for-you";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
@@ -39,7 +40,19 @@ describe("summarize", () => {
     it("counts running agents without counting them as waiting", () => {
         const s = summarize(input({ running: 20 }));
         expect(counts(s).agents).toBe(20);
+        expect(s.roster).toEqual([]);
         expect(s.waiting).toBe(0);
+    });
+
+    it("lists every named agent, a waiting one first, and counts a stopped one", () => {
+        const quiet = agentRow("q", "stopped", { name: "Quiet" });
+        const asked = agentRow("k", "signed_out", { name: "Korp" });
+        const s = summarize(input({ agents: [quiet, asked] }));
+        expect(counts(s).agents).toBe(2);
+        expect(s.roster.map((row) => row.name)).toEqual(["Korp", "Quiet"]);
+        expect(s.roster[0].waiting).toBe(true);
+        expect(s.roster[1].waiting).toBe(false);
+        expect(s.waiting).toBe(1);
     });
 
     it("sorts a pane into Asks, or Browser when all it waits on is a browser request", () => {
@@ -111,10 +124,11 @@ describe("summarize", () => {
         expect(s.parts.find((p) => p.id === "quota")!.rows[0].what).toBe("is out of quota");
     });
 
-    it("says when the quota comes back", () => {
+    it("says when the quota comes back, in the same words as the rest of the app", () => {
+        const now = new Date(2026, 9, 24, 10, 0).getTime();
         const at = new Date(2026, 10, 20, 19, 0).getTime();
-        const row = summarize(input({ agents: [agentRow("b", "limited", { resets_at: at })] })).parts.find((p) => p.id === "quota")!.rows[0];
-        expect(row.what).toMatch(/^is out of quota until .*7:00/);
+        const row = summarize(input({ agents: [agentRow("b", "limited", { resets_at: at })], now })).parts.find((p) => p.id === "quota")!.rows[0];
+        expect(row.what).toBe(`is out of quota until ${formatResetTime(at, now)}`);
     });
 
     it("sends an agent with no pane to the Swarm", () => {

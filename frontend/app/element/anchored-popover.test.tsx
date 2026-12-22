@@ -207,6 +207,24 @@ describe("AnchoredPopover", () => {
         expect(document.querySelector<HTMLElement>(".up-panel")!.style.maxHeight).toBe("calc(142px / var(--zoomfactor, 1))");
     });
 
+    it("caps a panel kept in a container to the room it has there, even when it did not ask to fit its height", async () => {
+        const pane = document.createElement("div");
+        pane.getBoundingClientRect = () => new DOMRect(0, 0, 400, 150);
+        const anchor = document.createElement("button");
+        document.body.appendChild(anchor);
+        vi.mocked(computeMenuPosition).mockResolvedValueOnce({ style: { position: "fixed", left: "0px", top: "0px" }, maxHeight: 146 } as never);
+        render(() => (
+            <AnchoredPopover anchor={anchor} containWithin={() => pane} class="short-pane-panel">
+                content
+            </AnchoredPopover>
+        ));
+        flushFrames();
+        await (vi.mocked(autoUpdate).mock.calls.at(-1)![2] as () => Promise<void>)();
+        const body = document.querySelector<HTMLElement>(".short-pane-panel")!;
+        expect(body.style.maxHeight).toBe("calc(146px / var(--zoomfactor, 1))");
+        expect(body.style.overflowY).toBe("auto");
+    });
+
     it("tells its body how wide its container is only when asked to fit the width", async () => {
         const pane = document.createElement("div");
         pane.getBoundingClientRect = () => new DOMRect(0, 0, 200, 300);

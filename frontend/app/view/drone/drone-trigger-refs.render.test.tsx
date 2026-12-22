@@ -41,13 +41,14 @@ afterEach(() => {
 const field = (path: string, clean: boolean) => ({ path, kind: "text", clean, note: "" });
 
 function mountMessage(body: string) {
-    model = new DroneViewModel({ blockId: "drone-test-block", meta: () => ({}) } as any);
+    model = new DroneViewModel({ blockId: "drone-test-block", meta: () => ({ "drone:section": "drones" }) } as any);
     model.showCanvas();
     const node = model.addNode("message", { x: 0, y: 0 });
     model.updateNodeData(node.id, { body });
     model.setSelected(node.id);
     model.setPayloadSchema({
         by_hand: [field("*", false)],
+        triggers: [{ trigger_id: "j", trigger_name: "tasks", kind: "event", trigger: "poll", fields: [field("item.num", true), field("item.title", false), field("*", false)] }],
         jobs: [{ job_id: "j", job_name: "tasks", trigger: "poll", fields: [field("item.num", true), field("item.title", false), field("*", false)] }],
     });
     const result = render(() => <DroneView model={model!} />);

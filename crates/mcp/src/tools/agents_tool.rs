@@ -42,6 +42,8 @@ pub(super) const ACTS: &[Act] = &[
     Act { action: "set_seat", tool: "AgentSetSeat", rename: &[] },
     Act { action: "ask_go_ahead", tool: "AgentAskGoAhead", rename: &[] },
     Act { action: "ask_pin_change", tool: "AgentAskPinChange", rename: &[] },
+    Act { action: "ask_service", tool: "AgentAskService", rename: &[] },
+    Act { action: "pins", tool: "AgentPins", rename: &[] },
     Act { action: "rename", tool: "AgentRename", rename: &[] },
     Act { action: "update", tool: "AgentUpdate", rename: &[] },
     Act { action: "bundles", tool: "AgentBundles", rename: &[] },
@@ -59,20 +61,17 @@ pub(super) const ACTS: &[Act] = &[
     Act { action: "bring_back", tool: "AgentBringBack", rename: &[] },
     Act { action: "move_status", tool: "AgentMoveStatus", rename: &[] },
     Act { action: "move", tool: "AgentMove", rename: &[] },
+    Act { action: "retire", tool: "AgentRetire", rename: &[] },
+    Act { action: "retire_keep", tool: "AgentRetireKeep", rename: &[] },
+    Act { action: "retire_now", tool: "AgentRetireNow", rename: &[] },
+    Act { action: "retire_restore", tool: "AgentRetireRestore", rename: &[] },
+    Act { action: "retired", tool: "AgentRetired", rename: &[] },
 ];
 
 pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     match name {
         "Agents" => {
             let (act, args) = pick("Agents", ACTS, arguments)?;
-            // Your own history only (see AGENTS_TOOL): another agent's goes
-            // through the transcript_request rules, never through a search.
-            if act.action == "search_history" && args.get("agent").is_some() {
-                anyhow::bail!(
-                    "Agents search_history searches only your own history and takes no agent; \
-                     another agent's conversation is shared through its own visibility setting"
-                );
-            }
             // For `move` the host is where the agent goes, not where the action runs: it is srv's to ask that computer.
             if act.action == "open" && wants_view(&args) && remote_op::host_arg(&args).is_none() {
                 anyhow::bail!("Agents open: view shows another computer's agent, so it needs host (the computer's name as Agents list shows it)");
@@ -114,6 +113,8 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                 "AgentSetSeat" => set_seats(cx, &args).await,
                 "AgentAskGoAhead" => ask_go_ahead(cx, &args).await,
                 "AgentAskPinChange" => ask_pin_change(cx, &args).await,
+                "AgentAskService" => ask_service(cx, &args).await,
+                "AgentPins" => pins(cx).await,
                 "AgentRename" => rename_agent(cx, &args).await,
                 "AgentUpdate" => definition_action(cx, "update", &args).await,
                 "AgentBundles" => definition_action(cx, "bundles", &args).await,
@@ -128,6 +129,11 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                 "AgentExport" => export_agent(cx, &args).await,
                 "AgentImport" => import_agent(&args, cx).await,
                 "AgentBringBack" => handover_action(cx, "bring_back", &args).await,
+                "AgentRetire" => retire_action(cx, "retire", &args).await,
+                "AgentRetireKeep" => retire_action(cx, "retire_keep", &args).await,
+                "AgentRetireNow" => retire_action(cx, "retire_now", &args).await,
+                "AgentRetireRestore" => retire_action(cx, "retire_restore", &args).await,
+                "AgentRetired" => retire_action(cx, "retired", &args).await,
                 "AgentMoveStatus" => handover_action(cx, "move_status", &args).await,
                 "AgentMove" => move_action(cx, &args).await,
                 _ => history::call(act.tool, &args, cx).await,
@@ -211,6 +217,7 @@ async fn spawn(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         account: str_arg(arguments, "account"),
         container: container_ask(arguments),
         route: route_ask(arguments),
+        pane: arguments.get("pane").and_then(Value::as_bool).unwrap_or(false),
         user_instruction: str_arg(arguments, "user_instruction").unwrap_or_default(),
     };
     let url = format!("{}/api/v1/agent/spawn", cx.local_url.trim_end_matches('/'));
@@ -306,7 +313,7 @@ async fn spawn_many(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let mut specs = Vec::with_capacity(asked.len());
     for (i, w) in asked.iter().enumerate() {
         let brief = str_arg(w, "brief").ok_or_else(|| anyhow::anyhow!("Agents spawn: workers[{i}] needs a brief"))?;
-        specs.push(SpawnWorkerSpec { name: str_arg(w, "name"), model: str_arg(w, "model"), effort: str_arg(w, "effort"), account: str_arg(w, "account"), brief, container: container_ask(w), route: route_ask(w) });
+        specs.push(SpawnWorkerSpec { name: str_arg(w, "name"), model: str_arg(w, "model"), effort: str_arg(w, "effort"), account: str_arg(w, "account"), brief, container: container_ask(w), route: route_ask(w), pane: w.get("pane").and_then(Value::as_bool).unwrap_or(false) });
     }
     let briefs: Vec<String> = specs.iter().map(|s| s.brief.clone()).collect();
     let request = SpawnManyRequest { auth: sign_ui_automation_auth()?, workers: specs, user_instruction: str_arg(arguments, "user_instruction").unwrap_or_default() };
@@ -671,6 +678,38 @@ async fn ask_pin_change(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
     Ok(serde_json::to_string_pretty(&body)?)
 }
 
+/// `ask_service`: proposes a service for this install's Jekt registry (`/api/v1/agent/service-ask`); srv checks every part, shows the
+/// person a card in this agent's pane, and answers where the proposal stands. Nothing is added until the person allows it.
+async fn ask_service(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
+    require_agent_env(cx.local_url, cx.auth_key, cx.block_id)?;
+    let list = |name: &str| args.get(name).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>());
+    let (Some(name), Some(key), Some(kinds), Some(max_tier), Some(to)) = (str_arg(args, "service_name"), str_arg(args, "service_key"), list("service_kinds"), str_arg(args, "service_max_tier"), list("service_to")) else {
+        anyhow::bail!("Agents ask_service needs service_name, service_key, service_kinds, service_max_tier and service_to, and a reason");
+    };
+    let url = format!("{}/api/v1/agent/service-ask", cx.local_url.trim_end_matches('/'));
+    let body = json!({ "name": name, "key": key, "kinds": kinds, "max_tier": max_tier, "to": to, "reason": str_arg(args, "reason").unwrap_or_default() });
+    let resp = cx.client.post(&url).header(AUTH_KEY_HEADER, cx.auth_key).json(&body).send().await.map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        anyhow::bail!("Agents ask_service: {}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("srv answered {status}: {body}")));
+    }
+    Ok(serde_json::to_string_pretty(&body)?)
+}
+
+/// `pins`: this machine's pins, read-only (`/api/v1/agent/pins`): the LAN keys and the WAN installs pinned to agent
+/// names, with the key or install last refused for each (fingerprints and install labels only, never a key). It is the
+/// list the person's pins screen draws, so an agent can read what `ask_pin_change` must be asked with: `pin_expect` is
+/// the refused key's fingerprint or install for `move`, and the pinned `key_fp` or `instance` for `forget`.
+async fn pins(cx: &ToolCtx<'_>) -> Result<String> {
+    let ToolCtx { local_url, auth_key, .. } = *cx;
+    if local_url.is_empty() || auth_key.is_empty() {
+        anyhow::bail!("AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. Is this agent pane opened via AgentMux?");
+    }
+    let result = cx.get_json("/api/v1/agent/pins", &[], "pins").await?;
+    Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
+}
+
 /// `migrate_ids`: the agent id update, one step at a time (`/api/v1/agent/migrate-ids`). `step` is `plan`
 /// (the default; changes nothing), `stop`, `apply` or `rollback` (the latest finished run); srv acts as the agent this process's token
 /// names and records every step but `plan` under it.
@@ -758,7 +797,7 @@ async fn move_action(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
     };
     let mut body = serde_json::Map::new();
     body.insert("host".to_string(), json!(host));
-    for key in ["agent", "dry_run", "resume"] {
+    for key in ["agent", "dry_run", "resume", "runtime"] {
         if let Some(v) = args.get(key).filter(|v| !v.is_null()) {
             body.insert(key.to_string(), v.clone());
         }
@@ -808,6 +847,33 @@ async fn handover_action(cx: &ToolCtx<'_>, action: &str, args: &Value) -> Result
     Ok(serde_json::to_string_pretty(&body)?)
 }
 
+/// `retire`, `retire_keep`, `retire_now`, `retire_restore` and `retired`: retiring a lost agent (`POST /api/v1/agent/retire`). srv does it all.
+async fn retire_action(cx: &ToolCtx<'_>, step: &str, args: &Value) -> Result<String> {
+    require_agent_env(cx.local_url, cx.auth_key, cx.block_id)?;
+    let mut body = serde_json::Map::new();
+    body.insert("step".to_string(), json!(step));
+    for key in ["agent", "reason"] {
+        if let Some(v) = args.get(key).filter(|v| !v.is_null()) {
+            body.insert(key.to_string(), v.clone());
+        }
+    }
+    let url = format!("{}/api/v1/agent/retire", cx.local_url.trim_end_matches('/'));
+    let resp = cx
+        .client
+        .post(&url)
+        .header(AUTH_KEY_HEADER, cx.auth_key)
+        .json(&Value::Object(body))
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        anyhow::bail!("{}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("Agents {step}: srv answered {status}: {body}")));
+    }
+    Ok(serde_json::to_string_pretty(&body)?)
+}
+
 /// `import`: an agent archive put in My Agents (`POST /api/v1/agent/import`). srv reads the file; it asks the user as
 /// `create` does unless this is a `dry_run`.
 async fn import_agent(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
@@ -818,6 +884,7 @@ async fn import_agent(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         file,
         mode: str_arg(arguments, "mode"),
         name: str_arg(arguments, "name"),
+        runtime: str_arg(arguments, "runtime"),
         dry_run: arguments.get("dry_run").and_then(Value::as_bool).unwrap_or(false),
         user_instruction: str_arg(arguments, "user_instruction").unwrap_or_default(),
     };
@@ -1258,19 +1325,12 @@ mod tests {
         assert_eq!(args, json!({ "name": "Loap-4", "model": "sonnet", "brief": "b" }));
     }
 
-    /// The search reaches only the caller's own history: an agent is refused
-    /// before anything is sent.
-    #[tokio::test]
-    async fn search_history_takes_no_agent() {
-        let client = reqwest::Client::new();
-        let loops = LoopRegistry::default();
-        let counter = std::sync::atomic::AtomicU64::new(0);
-        let cx = ToolCtx { local_url: "", auth_key: "", block_id: "", client: &client, loops: &loops, loop_counter: &counter };
-        let e = call("Agents", &json!({ "action": "search_history", "query": "x", "agent": "Korp" }), &cx)
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(e.starts_with("Agents search_history searches only your own history"), "{e}");
+    /// The server decides who may read the named agent. The argument is kept and sent.
+    #[test]
+    fn search_history_keeps_the_agent_it_is_asked_to_read() {
+        let (act, args) = pick("Agents", ACTS, &json!({ "action": "search_history", "query": "x", "agent": "Korp" })).unwrap();
+        assert_eq!(act.tool, "SearchHistory");
+        assert_eq!(args, json!({ "query": "x", "agent": "Korp" }));
     }
 
     #[test]

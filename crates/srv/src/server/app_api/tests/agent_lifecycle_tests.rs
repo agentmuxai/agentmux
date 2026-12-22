@@ -180,6 +180,7 @@ fn row_in(state: AgentRuntimeState, desired: agent_runtime::AgentDesiredState) -
         color: None,
         blocked: None,
         runtime: crate::backend::runtime_adapter::RuntimeKind::Host,
+        held_for_you: None,
         model_id: None,
         model_label: None,
         model_source: None,
@@ -330,12 +331,12 @@ async fn an_agent_cannot_delete_one_it_did_not_make_or_itself() {
 }
 
 #[tokio::test]
-async fn an_agent_with_a_pane_open_is_not_deleted() {
+async fn a_stopped_agent_with_a_visible_pane_is_deleted_and_its_pane_closes() {
     use crate::server::app_api::agent_spawn::CREATED_BY_CONTENT;
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     seed_agent_block(&state, &tabs[0], "del-maker-b").await;
-    seed_agent_block(&state, &tabs[0], "del-open").await;
+    let open = seed_agent_block(&state, &tabs[0], "del-open").await;
     state
         .mstore
         .agent_content_set(&crate::backend::storage::store::AgentContent {
@@ -346,10 +347,10 @@ async fn an_agent_with_a_pane_open_is_not_deleted() {
         })
         .unwrap();
     let (status, body) = call(&state, "delete", Some("del-maker-b"), "del-open").await;
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    let why = body["error"].as_str().unwrap();
-    assert!(why.starts_with("PANE_OPEN") || why.starts_with("RUNNING"), "{why}");
-    assert!(exists(&state, "del-open"));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!exists(&state, "del-open"));
+    assert_eq!(in_tab(&state, &open).await, None, "the visible pane goes with the agent");
+    assert!(state.mstore.get::<crate::backend::obj::Block>(&open).unwrap().is_none());
 }
 
 #[test]

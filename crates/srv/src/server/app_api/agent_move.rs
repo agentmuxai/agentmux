@@ -60,6 +60,10 @@ pub(crate) struct MoveRequest {
     /// Continue a move that stopped after the agent was handed over, as a new attempt.
     #[serde(default)]
     resume: bool,
+    /// Where the agent runs on arrival: `native` or `container`. Absent: as it runs now. A change of runtime is never implied;
+    /// the person at the destination is shown it.
+    #[serde(default)]
+    runtime: Option<String>,
 }
 
 /// What a move that stopped keeps, so `resume` continues it: the archive that was written and the move's name.
@@ -74,6 +78,9 @@ struct Journal {
     #[serde(default)]
     dest_install: String,
     contents: Vec<String>,
+    /// Where it runs on arrival (`native` or `container`), fixed by the first attempt: a resume offers the same.
+    #[serde(default)]
+    runtime: String,
 }
 
 /// The agents being moved from here now. One move of an agent at a time, from its hand-over to its answer: a second `move` or
@@ -308,6 +315,8 @@ async fn transfer(state: &AppState, operator: &str, host: &str, agent: &str, jou
     let mut file = std::fs::File::open(&journal.file).map_err(|e| internal(format!("the archive file cannot be read: {e}")))?;
     let total = chunk_count(file.metadata().map_err(internal)?.len());
     let mut buf = vec![0u8; CHUNK_BYTES as usize];
+    // A long conversation is thousands of chunks: a set, not a list, says which are still to send.
+    let missing: std::collections::HashSet<u64> = missing.into_iter().collect();
     for index in 0..total {
         let filled = read_full(&mut file, &mut buf).map_err(|e| internal(format!("the archive file cannot be read: {e}")))?;
         if !missing.contains(&index) {
@@ -344,7 +353,63 @@ fn read_full(file: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize>
 fn contents_of(body: &Value) -> Vec<String> {
     let files = body["memory_files"].as_u64().unwrap_or(0);
     let sessions = body["sessions"].as_u64().unwrap_or(0);
-    vec![format!("memory: {files} files"), format!("history: {sessions} conversations, carried as it is")]
+    let mut lines = vec![format!("memory: {files} files"), format!("history: {sessions} conversations, carried as it is")];
+    // What the export cut or left out is said to the person who decides, not only in the source's answer.
+    lines.extend(body["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|w| w.starts_with("history/")).map(|w| format!("note: {w}")));
+    lines
+}
+
+/// What the history store holds of the agent, said before anything is stopped: how many conversations, how large, and what
+/// a move would leave behind (the file carries the newest part of a very long one) or that there is none to carry.
+fn history_facts(state: &AppState, target: &crate::backend::storage::AgentDefinition) -> Value {
+    history_facts_with_limits(state, target, crate::backend::agent_archive::Limits::default())
+}
+
+fn history_facts_with_limits(state: &AppState, target: &crate::backend::storage::AgentDefinition, limits: crate::backend::agent_archive::Limits) -> Value {
+    let Some(store) = state.global_transcript_store.as_deref() else {
+        return json!({ "conversations": 0, "note": "this computer has no history store, so no conversation would be carried" });
+    };
+    match crate::backend::bundle_conversation::conversations(store, &target.id) {
+        Err(e) => json!({ "conversations": 0, "note": format!("the history store could not be read ({e}), so no conversation would be carried") }),
+        Ok(found) if found.is_empty() => json!({ "conversations": 0, "note": "the history store holds no conversation of this agent, so none would be carried" }),
+        Ok(found) => {
+            let bytes: i64 = found.iter().map(|c| c.size).sum();
+            // The builder counts the agent's memory files against the ceiling and keeps the history reserve free, so
+            // compare against that same room: near the ceiling the export leaves the oldest part behind, and the
+            // dry-run note must not promise that everything is carried.
+            // Count the content the builder would write (the mirrored, capped and withheld text), not the original
+            // on-disk file sizes, and treat an unreadable memory list as no memory rather than as the whole ceiling.
+            let memory_bytes = state
+                .id_store
+                .agent_native_memory_list_meta(&target.id)
+                .map(|rows| {
+                    rows.iter()
+                        .filter_map(|row| state.id_store.agent_native_memory_read(&target.id, &row.filename).ok().flatten())
+                        .map(|content| crate::backend::transcript::withhold::text(&content).len() as u64)
+                        .sum::<u64>()
+                })
+                .unwrap_or(0);
+            let room = crate::backend::agent_archive::build::conversation_room(limits, memory_bytes);
+            let cap = limits.max_total_bytes as i64;
+            let note = if bytes > cap {
+                format!(
+                    "{} MiB of conversation, more than an archive holds ({} GiB); the newest of it would be carried and the rest left here",
+                    bytes >> 20,
+                    limits.max_total_bytes >> 30
+                )
+            } else if bytes > room {
+                format!(
+                    "{} MiB of conversation; after its {} MiB history reserve and the agent's memory files the archive has room for about {} MiB, so the newest part would be carried and the rest left here",
+                    bytes >> 20,
+                    crate::backend::agent_archive::build::HISTORY_RESERVE_BYTES >> 20,
+                    room.max(0) >> 20
+                )
+            } else {
+                format!("{} MiB of conversation; all of it would be carried, in parts", bytes >> 20)
+            };
+            json!({ "conversations": found.len(), "bytes": bytes, "note": note })
+        }
+    }
 }
 
 /// What starting a move comes to: the agent was already placed there and the move is finished, or the move goes on with this journal
@@ -355,7 +420,7 @@ enum Begun {
 }
 
 /// The agent is handed over (stopped, marked, written to a file) for a first move, or the kept move is taken up again for a resume.
-async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crate::backend::storage::AgentDefinition, host: &str, tell: &Tell<'_>) -> Result<Begun, Refusal> {
+async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crate::backend::storage::AgentDefinition, host: &str, tell: &Tell<'_>, runtime: &str) -> Result<Begun, Refusal> {
     let operator = tell.operator;
     // The agent is handed over: stopped, marked, and written to a file. A resume reuses the file that was written.
     if req.resume {
@@ -363,6 +428,11 @@ async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crat
         let mut j = read_journal(&target.id).ok_or_else(|| refuse(StatusCode::CONFLICT, "there is no move of this agent to resume (Agents move_status says where it stands)"))?;
         if !mark.as_ref().is_some_and(|m| m.state == Handover::HANDED_OVER && m.manifest_hash == j.manifest_hash) || !j.host.eq_ignore_ascii_case(host) || !j.file.is_file() {
             return Err(refuse(StatusCode::CONFLICT, "the move that was kept is not this agent's hand-over to that computer any more; bring it back, or move it again"));
+        }
+        // The runtime the first attempt offered: a resume offers the same, and one that asks for another is refused rather than
+        // changed under a move the person at the destination may have decided on already.
+        if !j.runtime.is_empty() && req.runtime.is_some() && j.runtime != runtime {
+            return Err(refuse(StatusCode::CONFLICT, format!("the move that was kept offers the agent as {}, not {runtime}: resume it as it was offered, or bring it back and move it again", j.runtime)));
         }
         // The same computer, not whichever one answers to its name now: the first may hold the agent already.
         if j.dest_install != tell.dest_install {
@@ -412,6 +482,7 @@ async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crat
             manifest_hash: exported["manifest_hash"].as_str().unwrap_or_default().to_string(),
             dest_install: tell.dest_install.to_string(),
             contents: contents_of(&exported),
+            runtime: runtime.to_string(),
         };
         Ok(Begun::Go(journal, false))
     }
@@ -425,19 +496,23 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
     let host = req.host.trim().to_string();
     // A dry run stops and sends nothing; a move holds the agent from its hand-over to its answer.
     let _claim = if req.dry_run { None } else { Some(MoveClaim::take(&target.id)?) };
+    // Where it runs on arrival: as it runs now unless asked, and a bad word is refused before anything is stopped.
+    let container = super::agent_spawn::import::runtime::wants_container(&target.agent_type, req.runtime.as_deref()).map_err(|e| refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: {e}")))?;
+    let runtime = super::agent_spawn::import::runtime::name(container);
     let peer = send::resolve_peer(&state.lan_discovery.get_instances(), &host).map_err(|e| refuse(StatusCode::BAD_REQUEST, e))?;
     let me = my_install(state)?;
     let operator = actor.slug().to_string();
     let dest = preflight(state, &operator, &host, &peer, &me.instance_id).await?;
     if req.dry_run {
         return Ok(json!({
-            "dry_run": true, "agent": target.name, "to": host,
+            "dry_run": true, "agent": target.name, "to": host, "runs": runtime,
             "destination": dest.facts,
+            "history": history_facts(state, &target),
             "note": "Nothing was stopped or sent. The agent's history is carried as it is: a secret someone pasted into a conversation is in it. The person at the destination decides before anything is taken.",
         }));
     }
 
-    let (journal, resumed) = match begin(state, actor, req, &target, &host, &Tell { operator: &operator, me: &me, dest_install: &dest.install_id }).await? {
+    let (journal, resumed) = match begin(state, actor, req, &target, &host, &Tell { operator: &operator, me: &me, dest_install: &dest.install_id }, runtime).await? {
         Begun::Finished(done) => return Ok(done),
         Begun::Go(journal, resumed) => (journal, resumed),
     };
@@ -456,7 +531,8 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
         total_chunks: chunk_count(size),
         agent_uid: target.id.clone(),
         agent_name: target.name.clone(),
-        runtime: "native".to_string(),
+        // What the first attempt offered (an older journal has none: the agent's own).
+        runtime: if journal.runtime.is_empty() { runtime.to_string() } else { journal.runtime.clone() },
         // Who asked, as the destination's person reads it: a person here, or the agent that asked.
         requester: if actor.is_person() { "a person at the source computer".to_string() } else { actor.slug().to_string() },
         asker_kind: if actor.is_person() { "person" } else { "agent" }.to_string(),

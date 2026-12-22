@@ -9,7 +9,7 @@
 
 import type { DeepLinkValue, ParsedDeepLink } from "./parse";
 
-/** Where a destination shows (R2). Only MuxAPI names one; a link never does. */
+/** Where a destination shows (R2). A link never names one; MuxAPI or an in-app cross-link may. */
 export type OpenTarget =
     /** Next to the caller's own conversation (an agent), or next to the focused pane (a person). The default. */
     | { kind: "beside" }
@@ -90,7 +90,7 @@ export interface OpenOutcome {
 export type CanOpen = { ok: true; label: string } | { ok: false; code: OpenReasonCode; text: string };
 
 /** The executor (R11a). Implemented in PR 1b by `open.ts`. */
-export type OpenDestination = (dest: DestinationRequest | ParsedDeepLink | string, options: OpenOptions) => Promise<OpenOutcome>;
+type OpenDestination = (dest: DestinationRequest | ParsedDeepLink | string, options: OpenOptions) => Promise<OpenOutcome>;
 
 /** The typed wrappers for what people name most (R11a), each one `openDestination` call. */
 export interface OpenWrappers {

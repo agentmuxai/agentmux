@@ -535,3 +535,24 @@ fn messages_stored_before_the_index_existed_are_indexed_when_the_tables_are_made
     assert_eq!(found(&s, &c, &me, "message"), vec!["an older message"]);
     assert_eq!(found(&s, &c, &me, "index"), vec!["written while there was no index"]);
 }
+
+#[test]
+fn a_message_may_be_only_files_and_stores_what_the_attachment_store_said() {
+    use crate::backend::chat::{ChatAttachment, ChatAttachmentKind};
+    let s = store();
+    let me = person("me");
+    let c = channel(&s, "files", &me, vec![]);
+    let hash = "a".repeat(64);
+    let refs = vec![ChatAttachmentRef { hash: hash.clone(), name: "shot.png".into() }];
+    let details = vec![ChatAttachment { hash: hash.clone(), name: "shot.png".into(), mime: "image/png".into(), size: 4096, kind: ChatAttachmentKind::Image }];
+    let only_files = NewMessage { body: "   ".into(), attachments: refs.clone(), details, ..Default::default() };
+    let (m, inserted) = s.chat_post(&c, &me, &only_files, 20).unwrap();
+    assert!(inserted && m.body.is_empty(), "no text is needed when files go with it");
+    assert_eq!((m.attachments[0].mime.as_str(), m.attachments[0].size, m.attachments[0].kind), ("image/png", 4096, ChatAttachmentKind::Image));
+    let again = s.chat_message(&m.id, &me).unwrap();
+    assert_eq!(again.attachments, m.attachments, "read back as stored");
+    // Nothing at all is still refused, and so is text that is not allowed even when files go with it.
+    assert!(s.chat_post(&c, &me, &NewMessage { body: " ".into(), ..Default::default() }, 21).is_err());
+    let loud = NewMessage { body: "x".repeat(100_000), attachments: refs, ..Default::default() };
+    assert!(s.chat_post(&c, &me, &loud, 22).is_err(), "an over-long text is refused with or without files");
+}

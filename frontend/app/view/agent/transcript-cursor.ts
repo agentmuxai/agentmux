@@ -49,7 +49,7 @@ export interface TranscriptFileEvent {
 }
 
 /** Where the history load ended: it showed lines `< next` of `stream`/`gen`. */
-export interface CursorPin {
+interface CursorPin {
     stream: string;
     gen: string;
     next: number;
@@ -94,7 +94,6 @@ export interface TranscriptCursorDeps {
     wake?(drain: () => void): void;
 }
 
-export type { TranscriptCursorStats } from "@/app/agent-model/transcript-stats";
 import type { TranscriptCursorStats } from "@/app/agent-model/transcript-stats";
 
 /**

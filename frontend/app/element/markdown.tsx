@@ -2,6 +2,7 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { t } from "@/app/i18n/i18n";
 import { ErrorBoundary } from "@/app/element/errorboundary";
 import { createContentBlockPlugin } from "@/app/element/markdown-contentblock-plugin";
 import { transformBlocks, type MarkdownContentBlockType } from "@/app/element/markdown-util";
@@ -141,6 +142,8 @@ import clsx from "clsx";
 import { toJsxRuntime } from "hast-util-to-jsx-runtime";
 import { createEffect, createMemo, createRoot, createSignal, onCleanup, Show, untrack } from "solid-js";
 import type { Accessor, JSX, Setter } from "solid-js";
+import type { PaneTabVisibility } from "@/app/block/pane-tab-visibility";
+import { usePaneSurfaceVisibility } from "@/app/store/surface-theme";
 import { Fragment, jsx, jsxs } from "solid-js/h/jsx-runtime";
 import { unified } from "unified";
 import rehypeRaw from "rehype-raw";
@@ -447,9 +450,10 @@ type MarkdownComponentDeps = {
     setFocusedHeading: Setter<string | null>;
     onClickExecute: ((cmd: string) => void) | undefined;
     contentBlocksMap: Accessor<Map<string, MarkdownContentBlockType>>;
+    visibility: Accessor<PaneTabVisibility>;
 };
 
-function createMarkdownState(props: MarkdownProps): MarkdownState {
+function createMarkdownState(props: MarkdownProps, visibility: Accessor<PaneTabVisibility>): MarkdownState {
     // `text` is read via props.text inside the resolvedText memo so
     // streaming markdown (where the parent passes a continuously
     // growing string) re-renders. Other props are mostly static (atom
@@ -476,7 +480,7 @@ function createMarkdownState(props: MarkdownProps): MarkdownState {
 
     const { showToc, transformedText, contentBlocksMap } = createTextMemos(props, textAtom, showTocAtom);
 
-    const markdownComponents = createMarkdownComponents({ props, setFocusedHeading, onClickExecute, contentBlocksMap });
+    const markdownComponents = createMarkdownComponents({ props, setFocusedHeading, onClickExecute, contentBlocksMap, visibility });
 
     // Counts WORK, not milliseconds — deliberately.
     //
@@ -591,7 +595,7 @@ function createJsxRuntimeOptions(markdownComponents: ReturnType<typeof createMar
     };
 }
 
-function createMarkdownComponents({ props, setFocusedHeading, onClickExecute, contentBlocksMap }: MarkdownComponentDeps) {
+function createMarkdownComponents({ props, setFocusedHeading, onClickExecute, contentBlocksMap, visibility }: MarkdownComponentDeps) {
     const markdownComponents: Record<string, any> = {
         a: (linkProps: any) => <Link props={linkProps} setFocusedHeading={setFocusedHeading} media={props.media} places={Boolean(props.entities)} />,
         p: (props: any) => <div class="paragraph" {...props} />,
@@ -602,7 +606,7 @@ function createMarkdownComponents({ props, setFocusedHeading, onClickExecute, co
         h5: (props: any) => <Heading props={props} hnum={5} />,
         h6: (props: any) => <Heading props={props} hnum={6} />,
         img: (imgProps: any) => <MarkdownImg props={imgProps} media={props.media} />,
-        code: Code,
+        code: (codeProps: any) => <Code {...codeProps} visibility={visibility} />,
         pre: (props: any) => <CodeBlock children={props.children} onClickExecute={onClickExecute} />,
         table: (props: any) => <TableBlock>{props.children}</TableBlock>,
         thead: (props: any) => <thead class="border-b border-border bg-hover">{props.children}</thead>,
@@ -653,7 +657,7 @@ function createMarkdownComponents({ props, setFocusedHeading, onClickExecute, co
             const chartText = getTextContent(props.children);
             return (
                 <ErrorBoundary fallback={<MermaidErrorFallback chart={chartText} />}>
-                    <Mermaid chart={chartText} />
+                    <Mermaid chart={chartText} visibility={visibility} />
                 </ErrorBoundary>
             );
         },
@@ -1023,7 +1027,8 @@ function renderIncremental(s: MarkdownState, c: Commit, splitAt: number): Render
 }
 
 const Markdown = (props: MarkdownProps) => {
-    const s = createMarkdownState(props);
+    const surfaceVisibility = usePaneSurfaceVisibility();
+    const s = createMarkdownState(props, surfaceVisibility);
     watchHeadingScroll(s);
     onCleanup(() => disposeFrozen(s));
     onCleanup(() => disposeTail(s));
@@ -1055,7 +1060,7 @@ const Markdown = (props: MarkdownProps) => {
             <Show when={s.showToc() && tocItems().length > 0}>
                 <div class="toc mt-1" ref={(el) => (s.tocEl = el)}>
                     <div class="toc-inner">
-                        <h4 class="font-bold">Table of Contents</h4>
+                        <h4 class="font-bold">{t("markdownToc.title")}</h4>
                         {tocItems().map((item) => (
                             <a
                                 class="toc-item"
@@ -1071,9 +1076,9 @@ const Markdown = (props: MarkdownProps) => {
             <Show when={s.showToc() && tocItems().length === 0}>
                 <div class="toc mt-1">
                     <div class="toc-inner">
-                        <h4 class="font-bold">Table of Contents</h4>
+                        <h4 class="font-bold">{t("markdownToc.title")}</h4>
                         <div class="toc-item toc-empty text-secondary" style={{ "--indent-factor": 2 } as any}>
-                            No sub-headings found
+                            {t("markdownToc.empty")}
                         </div>
                     </div>
                 </div>

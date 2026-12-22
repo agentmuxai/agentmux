@@ -125,6 +125,31 @@ describe("AgentSessionStats", () => {
         expect(panel).not.toHaveTextContent("%)");
     });
 
+    it("sets the context figure apart (bold) and no other figure", async () => {
+        render(() => (
+            <AgentSessionStats
+                {...baseProps}
+                blockAtom={block({ "session:line_count": 12_483, "session:total_cost_usd": 1.5 })}
+                contextTokens={104_000}
+                contextWindow={200_000}
+            />
+        ));
+        const panel = await openPanel();
+        const lead = panel.querySelectorAll(".agent-session-stats-val--lead");
+        expect(lead).toHaveLength(1);
+        expect(lead[0]).toHaveTextContent("104k / 200k (52%)");
+        expect(panel.querySelectorAll(".agent-session-stats-val").length).toBeGreaterThan(1);
+    });
+
+    it("sets the context figure apart when the window is unknown too", async () => {
+        render(() => (
+            <AgentSessionStats {...baseProps} label="104k ctx" contextTokens={104_000} contextWindow={undefined} />
+        ));
+        await userEvent.click(screen.getByRole("button", { name: /104k ctx/ }));
+        const panel = await screen.findByRole("dialog", { name: /session stats/i });
+        expect(panel.querySelector(".agent-session-stats-val--lead")).toHaveTextContent("104k (window unknown)");
+    });
+
     it("renders an em dash, not $0, when the provider reports no cost", async () => {
         render(() => (
             <AgentSessionStats

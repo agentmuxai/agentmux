@@ -18,11 +18,12 @@ The same list is in the app: press F1, or open the Help pane. A terminal keeps e
 | Open Files | ⇧⌘O then F | Ctrl+Shift+O then F |
 | Open Swarm | ⇧⌘O then S | Ctrl+Shift+O then S |
 | Open Kanban | ⇧⌘O then K | Ctrl+Shift+O then K |
+| Open Factory | ⇧⌘O then O | Ctrl+Shift+O then O |
 | Open Vault | ⇧⌘O then V | Ctrl+Shift+O then V |
 | Open Audit: Conversations | ⇧⌘O then H | Ctrl+Shift+O then H |
 | Open System Info | ⇧⌘O then I | Ctrl+Shift+O then I |
 | Connectors | ⇧⌘O then C | Ctrl+Shift+O then C |
-| Memory | ⇧⌘O then M | Ctrl+Shift+O then M |
+| Mind | ⇧⌘O then M | Ctrl+Shift+O then M |
 | Close dialog or find bar | Esc | Esc |
 
 ## Tabs & windows
@@ -60,9 +61,12 @@ The same list is in the app: press F1, or open the Help pane. A terminal keeps e
 | Previous pane | ⇧F6 | Shift+F6 |
 | Focus pane 1–9 | ⌃⇧1–9 | Ctrl+Shift+1–9 |
 | Swap pane with neighbour | ⌃⌥⇧↑/↓/←/→ | Windows: Ctrl+Alt+Shift+↑/↓/←/→; Linux: Ctrl+Shift+S then Shift+↑/↓/←/→ |
+| Dock pane to a side | ⌃⇧S then ⌥←/→ | Ctrl+Shift+S then Alt+←/→ |
 | Resize pane | ⌃⌥⌘↑/↓/←/→ | Alt+Shift+↑/↓/←/→ |
 | Refocus pane | ⌘I | — |
 | Focus the message box | ⌘L | Ctrl+L |
+| Jump to previous message | ⌥↑ | Alt+↑ |
+| Go to next message | ⌥↓ | Alt+↓ |
 | Replace pane with Shortcuts | ⌃⇧K | Ctrl+Shift+K |
 | Change connection | ⇧⌘G | Ctrl+Shift+G |
 | Back to Previous Pane | ⌃- | Ctrl+Alt+- |
@@ -85,7 +89,7 @@ The same list is in the app: press F1, or open the Help pane. A terminal keeps e
 | Type into all terminals | ⇧⌘M | Ctrl+Alt+Shift+M |
 | Clear | ⌘K | Ctrl+Shift+L |
 | Copy | — | Ctrl+Shift+C |
-| Paste | — | Ctrl+Shift+V |
+| Paste | — | Ctrl+V, Ctrl+Shift+V |
 
 ## Documents
 

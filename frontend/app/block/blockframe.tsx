@@ -39,21 +39,24 @@ import clsx from "clsx";
 import type { Accessor, JSX, Setter } from "solid-js";
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import { CopyButton } from "../element/copybutton";
-import { getEffectiveTitle, isUsableFocusRingColor, pickReadableTextColor } from "./autotitle";
+import { getEffectiveTitle, isUsableFocusRingColor } from "./autotitle";
 import { BlockFrameProps } from "./blocktypes";
 import { floaterPaneBlockId } from "@/app/workspace/floater-panes";
 import { FloatingMaximizeButton } from "./floating-maximize";
-import { canTackFloatingPane, FloatingAlwaysOnTopButton } from "./floating-ontop";
+import { canTackFloatingPane, FloatingAlwaysOnTopButton, floatingOnTopMenuItems } from "./floating-ontop";
 import { FloatingRedockButton } from "./floating-redock";
-import { PinToWindowButton } from "./pin-to-window";
 import { paneIsPinned } from "@/app/store/pin-actions";
 import { paneIsAlone } from "@/app/element/pane-alone";
 import { pinMenuItems, pinnedMenuOmit } from "./pin-menu";
 import { partitionHeaderElems } from "./header-elems";
-import { buildPaneContextMenu, type PaneMenuSection } from "./pane-actions";
+import { buildPaneContextMenu, joinMenuGroups, type PaneMenuSection } from "./pane-actions";
 import { sectionPinMenuItems } from "@/app/window/section-pins";
 import { applyColorToAllPanes, setPaneColor } from "./pane-color-menu";
 import { blockRoleColor, isLightThemeActive, widgetColorView, type PaneIdentityOptions } from "./pane-identity";
+import { isLightTheme } from "@/app/menu/base-menus";
+import { useSurfaceTheme } from "@/app/store/surface-theme";
+import { computeNonAgentHeaderBg, NON_AGENT_DEFAULT_HEADER_BG, usePaneHeaderStyle } from "./header-style";
+export { computeNonAgentHeaderBg };
 import { tabSample } from "@/app/theme/paint";
 import { currentTabInk } from "@/app/tab/tab-ink";
 import { PALETTE, slotOf, type PaletteSlot } from "@/app/theme/palette";
@@ -97,13 +100,6 @@ export function computeBlockIdentityColor(
     return blockRoleColor(blockMeta, isLightTheme, "identity");
 }
 
-/** Fixed header background for every non-agent pane with no other color
- * source — see headerStyle's fallback branch. The single-identity header
- * tint (pane-color-scheme.ts `headerTint`, OKLCH L 0.27) sits at this
- * colour's lightness, so a tinted and a neutral header read as the same
- * surface; low saturation so this one reads as neutral. */
-const NON_AGENT_DEFAULT_HEADER_BG = "hsl(220, 12%, 16%)";
-
 /** Opaque background for a pane-tab pill whose block has NO color of its
  * own. Must never be transparent: the pill sits on top of the header row,
  * whose background is the ACTIVE block's color — a transparent pill shows
@@ -140,17 +136,6 @@ export function computeMixedPaneHeaderBg(isLightTheme: boolean): string {
 }
 
 /**
- * Header background for a non-agent pane (CPU, terminal, browser, editor…)
- * with no color of its own. Dark theme: the fixed NON_AGENT_DEFAULT_HEADER_BG.
- * Light theme: the theme's own block surface, as the uncoloured pills and the
- * mixed-pane tail already use — the dark constant there was a solid slate bar
- * across a light UI (owner report 2026-10-02, the CPU pane).
- */
-export function computeNonAgentHeaderBg(isLightTheme: boolean): string {
-    return isLightTheme ? "var(--block-bg-solid-color)" : NON_AGENT_DEFAULT_HEADER_BG;
-}
-
-/**
  * Build the "Color" submenu — a native submenu (`type: "submenu"`). Looks and acts exactly like the rest of the context menu:
  * expands on hover, fully clickable, consistent with every other menu. Each
  * item carries an inline color swatch in its exact hue (the context menu is a
@@ -184,7 +169,7 @@ export function buildPaneColorSubmenu(blockData: Block, live?: () => Block | und
     });
     const colorItems: ContextMenuItem[] = [
         {
-            label: "Default",
+            label: t("settings.terminal.theme.default"),
             checked: !currentSlot,
             live: () => ({ checked: !pickOf(now()) }),
             keepOpen: true,
@@ -203,7 +188,7 @@ export function buildPaneColorSubmenu(blockData: Block, live?: () => Block | und
         colorItems.push(
             { type: "separator" as const },
             {
-                label: `Use for all ${paneTabLabelFor(widgetView)} panes`,
+                label: t("blockFrame.useForAll", { name: paneTabLabelFor(widgetView) }),
                 icon: MENU_ICON.paneColorAll,
                 live: () => ({ enabled: !!pickOf(now()) }),
                 keepOpen: true,
@@ -223,7 +208,7 @@ export function buildPaneColorSubmenu(blockData: Block, live?: () => Block | und
     const backdropItems = supportsBackdrop(blockData?.meta?.view) ? [backdropSubmenuItem(blockData, live)] : [];
     return [
         { type: "separator" as const },
-        { label: "Color", icon: MENU_ICON.paneColor, type: "submenu" as const, submenu: colorItems },
+        { label: t("blockFrame.color"), icon: MENU_ICON.paneColor, type: "submenu" as const, submenu: colorItems },
         ...backdropItems,
     ];
 }
@@ -232,8 +217,6 @@ function handleHeaderContextMenu(
     e: MouseEvent,
     blockData: Block,
     viewModel: ViewModel,
-    magnified: boolean,
-    onMagnifyToggle: () => void,
     onClose: () => void,
     onMinimizeToHeader?: () => void,
     extraItems: ContextMenuItem[] = []
@@ -242,14 +225,13 @@ function handleHeaderContextMenu(
     e.stopPropagation();
 
     // The pane type's own actions first (an agent's Find and Messages, a terminal's Restart): they are not buttons in the
-    // tab, so this menu is where they are (pane-action-menu.ts). Then the shared pane actions (paste, split, magnify,
+    // tab, so this menu is where they are (pane-action-menu.ts). Then the shared pane actions (paste, split, minimize,
     // close). No Copy: a right-click on the header never has a selection to copy.
-    const menu: ContextMenuItem[] = paneActionMenuItems(viewModel, e);
+    // A floating window's own row ("Always on Top") comes before all of them, so a short floater shows it unscrolled.
+    const menu: ContextMenuItem[] = joinMenuGroups([floatingOnTopMenuItems(blockData.oid), paneActionMenuItems(viewModel, e)]);
     menu.push(...buildPaneContextMenu(
         blockData,
         {
-            magnified,
-            onMagnifyToggle,
             onClose,
             onMinimizeToHeader,
             pinItems: pinMenuItems(blockData.oid),
@@ -287,7 +269,7 @@ function handleHeaderContextMenu(
 export function showPaneTabMenu(e: MouseEvent, nodeModel: NodeModel, blockId: string, viewModel: ViewModel | null, extraItems: ContextMenuItem[]) {
     const blockData = MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", blockId))();
     if (blockData == null) return;
-    handleHeaderContextMenu(e, blockData, viewModel as ViewModel, nodeModel.isMagnified(), nodeModel.toggleMagnify, nodeModel.onClose, minimizeToHeader(nodeModel), extraItems);
+    handleHeaderContextMenu(e, blockData, viewModel as ViewModel, nodeModel.onClose, minimizeToHeader(nodeModel), extraItems);
 }
 
 /** Inline editable name field shown in the pane header when the viewModel provides setViewName. */
@@ -316,14 +298,14 @@ function ViewNameEditor(props: { name: string; onSave: (v: string) => void }): J
                         setEditing(true);
                     }}
                     onDblClick={(e) => e.stopPropagation()}
-                    {...tip("Click to rename")}
+                    {...tip(t("blockFrame.clickToRename"))}
                 >
                     {props.name}
                 </div>
             }
         >
             <input
-                class="block-frame-view-type block-frame-view-type--input" aria-label={`Rename ${props.name}`}
+                class="block-frame-view-type block-frame-view-type--input" aria-label={t("blockFrame.rename", { name: props.name })}
                 data-raw-text-field="the pane header's inline name editor: it replaces the label in place and ends on Enter, Escape or blur, not a form field"
                 value={draft()}
                 onInput={(e) => setDraft(e.currentTarget.value)}
@@ -375,7 +357,7 @@ function OptMinimizeButton(props: { minimized: boolean; toggleMinimize: (opts?: 
     const decl = createMemo<IconButtonDecl>(() => ({
         elemtype: "iconbutton",
         icon: props.minimized ? <PaneRestoreGlyph /> : "regular@window-minimize",
-        title: props.minimized ? "Restore" : "Minimize",
+        title: props.minimized ? t("paneControls.restore") : t("windowControls.minimize"),
         // Shift keeps today's header chip; a plain click puts the tabs in a neighbouring pane
         // (SPEC_MINIMIZE_MERGES_INTO_EXPANDED_NEIGHBOUR_2026_10_30.md decision 4).
         click: (e) => props.toggleMinimize({ chip: e?.shiftKey === true }),
@@ -388,7 +370,7 @@ function OptMagnifyButton(props: { magnified: boolean; toggleMagnify: () => void
     const magnifyDecl = createMemo<IconButtonDecl>(() => ({
         elemtype: "iconbutton",
         icon: props.magnified ? <PaneRestoreGlyph /> : <PaneMaximizeGlyph />,
-        title: props.magnified ? "Restore" : "Maximize",
+        title: props.magnified ? t("paneControls.restore") : t("windowControls.maximize"),
         click: props.toggleMagnify,
         disabled: props.disabled,
     }));
@@ -400,7 +382,6 @@ function OptMagnifyButton(props: { magnified: boolean; toggleMagnify: () => void
 }
 
 function EndIcons(props: {
-    viewModel: ViewModel;
     nodeModel: NodeModel;
     onContextMenu: (e: MouseEvent) => void;
     /** The currently active blockId, reactive — NOT `nodeModel.blockId`
@@ -449,11 +430,9 @@ function EndIcons(props: {
                 hot-reload can pair this (new) header with a pre-canMinimize
                 cached model — degrade to showing the button (the toggle's own
                 countExpandedLeaves guard still enforces the policy). */}
-            {/* The pin tack, first of a docked pane's window controls. Not on a maximized pane, nor on the only pane of its
-                tab: neither can be pinned. A pinned pane always has it, to unpin. */}
-            <Show when={!ephemeral() && !floatingLabel() && (paneIsPinned(props.blockId()) || (numLeafs() > 1 && !magnified()))}>
-                <PinToWindowButton blockId={props.blockId} />
-            </Show>
+            {/* No pin in a docked pane's control area: the operator asked for it to live in the pane's right-click menu
+                (2026-12-11). "Pin to window tab" / "Unpin from window tab" is a menu row (pin-menu.ts); the keyboard
+                shortcut and MuxAPI are unchanged. A floating window keeps its "Always on top" tack (below). */}
 
             <Show when={!ephemeral() && numLeafs() > 1 && (props.nodeModel.canMinimize?.() ?? true)}>
                 <OptMinimizeButton minimized={minimized() && !magnified()} toggleMinimize={props.nodeModel.toggleMinimize} />
@@ -471,8 +450,8 @@ function EndIcons(props: {
                             </>
                         }
                     >
-                        {/* "Always on top" tack, outermost of the window controls
-                        (SPEC_FLOATING_PANE_ALWAYS_ON_TOP_2026_09_27 §4). */}
+                        {/* "Always on top" tack, outermost of the window controls: a floater's pin
+                        (SPEC_FLOATING_PANE_ALWAYS_ON_TOP_2026_09_27 §4). Docked panes have none (their pin is a menu row). */}
                         <Show when={canTackFloatingPane(floatingLabel())}>
                             <FloatingAlwaysOnTopButton label={floatingLabel()!} blockId={floatingStateBlockId()} />
                         </Show>
@@ -488,57 +467,17 @@ function EndIcons(props: {
                     decl={{
                         elemtype: "iconbutton",
                         icon: "circle-plus",
-                        title: "Add to Layout",
+                        title: t("blockFrame.addToLayout"),
                         click: () => {
                             props.nodeModel.addEphemeralNodeToLayout();
                         },
                     }}
                 />
             </Show>
-            <CloseButton size="header" class="block-frame-default-close" tooltip={false} {...tip("Close")} onClick={props.nodeModel.onClose} />
+            <CloseButton size="header" class="block-frame-default-close" tooltip={false} {...tip(t("windowControls.close"))} onClick={props.nodeModel.onClose} />
         </Show>
     );
 }
-
-/**
- * A header row's own colours, for a pane with no backdrop: the identity tint (or the fixed default of a non-agent pane) and
- * the text that reads on it. `bgOverride` is the tab strip's tail colour (set only by PaneChrome).
- */
-function plainHeaderStyle(meta: Block["meta"] | undefined, bgOverride: string | undefined): JSX.CSSProperties {
-    const style: JSX.CSSProperties = {};
-    // One rule for every color source (pane-identity.ts): an explicit
-    // "Pane Color" pick (frame:hue) wins over the agent's identity color
-    // (SPEC_AGENT_COLOR_2026_08_08.md's `frame:activebordercolor`), which
-    // wins over the widget type's color. Whichever it is, the header gets
-    // the same subtle OKLCH tint in both themes (pane-color-scheme.ts
-    // `headerTint`, since 2026-10-02).
-    const isLightTheme = isLightThemeActive();
-    // An explicit override wins over this block's own color: the row is
-    // shared with the tab strip's leftover "tail", which must not track
-    // whichever tab is active when the pane's tabs disagree on a color
-    // (SPEC_PANE_HEADER_TAIL_COLOR_2026_09_21.md). Set only by
-    // PaneChrome; every other BlockFrame consumer leaves it undefined
-    // and keeps the behavior below unchanged.
-    const bg = bgOverride ?? computeBlockColorBg(meta, isLightTheme);
-    if (bg) {
-        style["background-color"] = bg;
-        style.color = pickReadableTextColor(bg) ?? undefined;
-    } else if (paneTabCapability(meta?.view, "header") !== "surface") {
-        // Every non-agent pane (terminal, browser, editor, preview,
-        // etc.) gets ONE fixed header color instead of the default
-        // near-black (--block-bg-solid-color: rgb(0,0,0)) — a single
-        // constant, not per-pane-type or randomized. User request
-        // 2026-09-20. Dark theme only: see computeNonAgentHeaderBg.
-        const fallback = computeNonAgentHeaderBg(isLightTheme);
-        style["background-color"] = fallback;
-        style.color = pickReadableTextColor(fallback) ?? undefined;
-    }
-    return style;
-}
-
-/** A pane with a backdrop has the backdrop's surface and ink in its header: its identity colour stays on the pill and its bar,
- * not on the row (the tinted row is a pair chosen for the window's own theme, and would not match the pane). */
-const BACKDROP_HEADER_STYLE: JSX.CSSProperties = { "background-color": "var(--block-bg-solid-color)", color: "var(--main-text-color)" };
 
 /**
  * Floating content anchored to an existing DOM ref, shown while `visible`.
@@ -569,7 +508,7 @@ function AnchoredTooltip(props: {
                 gutter={6}
                 hideUntilPlaced
                 shellClass="anchored-popover--tooltip"
-                class="bg-modalbg border border-border rounded-md px-2 py-1 text-xs text-foreground shadow-xl"
+                class="tip-panel"
             >
                 {props.content}
             </AnchoredPopover>
@@ -593,7 +532,7 @@ function BackendTag(props: { back?: string; preview?: boolean }): JSX.Element {
 }
 
 function BlockFrame_Header(
-    props: BlockFrameProps & { changeConnModalAtom: util.SignalAtom<boolean>; error?: Error; blockId: Accessor<string> }
+    props: BlockFrameProps & { changeConnModalAtom: util.SignalAtom<boolean>; error?: Error; blockId: Accessor<string>; surfaceTheme: Accessor<string> }
 ): JSX.Element {
     // `getMuxObjectAtom`-in-a-memo, not `useMuxObjectValue`: the latter
     // ref-counts through onCleanup tied to THIS component's mount, and never
@@ -660,8 +599,6 @@ function BlockFrame_Header(
             e,
             blockData(),
             props.viewModel,
-            props.nodeModel.isMagnified(),
-            props.nodeModel.toggleMagnify,
             props.nodeModel.onClose,
             minimizeToHeader(props.nodeModel)
         );
@@ -752,7 +689,7 @@ function BlockFrame_Header(
     // that region — see block.scss .block-frame-default-header--has-summary.
     const hasSummary = createMemo(() => props.error != null || splitHeaderElems().inline.length > 0);
     const headerBackdrop = useResolvedBackdrop(() => (supportsBackdrop(blockData()?.meta?.view) ? { backdrop: blockData()?.meta?.backdrop, bg: blockData()?.meta?.bg } : {}));
-    const headerStyle = createMemo<JSX.CSSProperties>(() => (headerBackdrop() ? BACKDROP_HEADER_STYLE : plainHeaderStyle(blockData()?.meta, props.headerBgOverride)));
+    const headerStyle = usePaneHeaderStyle(headerBackdrop, () => blockData()?.meta, () => props.headerBgOverride, props.surfaceTheme);
 
     return (
         <div
@@ -780,7 +717,7 @@ function BlockFrame_Header(
                 classList={{ "has-more-left": headerScroll.moreLeft(), "has-more-right": headerScroll.moreRight() }}
             >
             <div class="block-frame-header-content">
-            {preIconButtonElem()}
+            <PinnedMark blockId={props.blockId()} preview={props.preview} />{preIconButtonElem()}
             {viewIconControlElem()}
             <BackendTag back={blockData()?.meta?.["remote:backend"] as string | undefined} preview={props.preview} />
             <Show
@@ -822,7 +759,7 @@ function BlockFrame_Header(
                     >
                         <i
                             class="fa-solid fa-triangle-exclamation"
-                            {...tip("Error Rendering View Header: " + props.error.message, { label: true })}
+                            {...tip(t("blockFrame.headerError", { error: props.error.message }), { label: true })}
                         />
                     </div>
                 </Show>
@@ -845,13 +782,23 @@ function BlockFrame_Header(
                     <PaneGrip dragDisabled={props.nodeModel.isMagnified() || props.nodeModel.isEphemeral()} />
                 </Show>
                 <EndIcons
-                    viewModel={props.viewModel}
                     nodeModel={props.nodeModel}
                     onContextMenu={onContextMenu}
                     blockId={props.blockId}
                 />
             </div>
         </div>
+    );
+}
+
+/** The pin lives in the pane's menu only (no tack in the control area), so a pinned pane says so by a mark in its header, not a button. */
+function PinnedMark(props: { blockId: string; preview?: boolean }): JSX.Element {
+    return (
+        <Show when={!props.preview && paneIsPinned(props.blockId)}>
+            <span class="block-frame-pinned-mark" role="img" {...tip(t("pinMenu.pinned"), { label: true })}>
+                <i class="fa-solid fa-thumbtack" aria-hidden="true" />
+            </span>
+        </Show>
     );
 }
 
@@ -989,18 +936,18 @@ function ConnStatusOverlay({
                     <div class={clsx("connstatus-status-icon-wrapper", { "has-error": showError() })}>
                         <i class="fa-solid fa-triangle-exclamation"></i>
                         <div class="connstatus-status ellipsis">
-                            <div class="connstatus-status-text">Disconnected from "{connName()}"</div>
+                            <div class="connstatus-status-text">{t("blockFrame.disconnectedFrom", { name: connName() })}</div>
                             <Show when={showError()}>
                                 <div class="connstatus-error" style={{ "overflow-y": "auto" }}>
-                                    <CopyButton className="copy-button" onClick={handleCopy} title="Copy" />
-                                    <div>error: {connStatus()?.error}</div>
+                                    <CopyButton className="copy-button" onClick={handleCopy} title={t("blockFrame.copy")} />
+                                    <div>{t("blockFrame.connError", { error: connStatus()?.error ?? "" })}</div>
                                 </div>
                             </Show>
                         </div>
                     </div>
                     <div class="connstatus-actions">
                         <Button className={reconClassName()} onClick={handleTryReconnect}>
-                            <Show when={width() && width() < 350} fallback="Reconnect">
+                            <Show when={width() && width() < 350} fallback={t("blockFrame.reconnect")}>
                                 <i class="fa-solid fa-rotate-right"></i>
                             </Show>
                         </Button>
@@ -1082,6 +1029,7 @@ export function computeFocusRingBorderColor(
 }
 
 function BlockMask({ nodeModel }: { nodeModel: NodeModel }): JSX.Element {
+    const surfaceTheme = useSurfaceTheme();
     const isFocused = () => nodeModel.isFocused();
     const blockNum = () => nodeModel.blockNum();
     const isLayoutMode = () => atoms.controlShiftDelayAtom();
@@ -1089,8 +1037,8 @@ function BlockMask({ nodeModel }: { nodeModel: NodeModel }): JSX.Element {
     const [blockData] = MOS.useMuxObjectValue<Block>(MOS.makeORef("block", nodeModel.blockId));
 
     const style = createMemo<JSX.CSSProperties>(() => {
-        const isLightTheme = isLightThemeActive();
-        const color = computeFocusRingBorderColor(isFocused(), blockData()?.meta, isLightTheme);
+        const light = isLightTheme(surfaceTheme());
+        const color = computeFocusRingBorderColor(isFocused(), blockData()?.meta, light);
         return color ? { "border-color": color } : {};
     });
 
@@ -1195,6 +1143,8 @@ function createStatsBadge(props: BlockFrameProps, blockData: Accessor<Block | un
 }
 
 function createFrameColors(props: BlockFrameProps, blockData: Accessor<Block | undefined>) {
+    // The pane's gated theme: hidden frame colours follow on show, not on the settle (§4.5).
+    const surfaceTheme = useSurfaceTheme();
     // Agent color for border — matches header color and
     // computeFocusRingBorderColor's precedence on agent-loaded terminals.
     // Gated by isUsableFocusRingColor: the focused ring is the selection
@@ -1213,8 +1163,8 @@ function createFrameColors(props: BlockFrameProps, blockData: Accessor<Block | u
     // from that alone — only real agents (or an explicit hue pick) do.
     const blockAgentColor = createMemo(() => {
         if (!props.preview && paneTabCapability(blockData()?.meta?.view, "hueBorder")) {
-            const isLightTheme = isLightThemeActive();
-            const color = computeBlockActiveBorderColor(blockData()?.meta, isLightTheme);
+            const light = isLightTheme(surfaceTheme());
+            const color = computeBlockActiveBorderColor(blockData()?.meta, light);
             if (isUsableFocusRingColor(color)) {
                 return color;
             }
@@ -1227,7 +1177,7 @@ function createFrameColors(props: BlockFrameProps, blockData: Accessor<Block | u
     // agent pane's working-status text. Unset when the pane has none, so
     // consumers fall back with var(--block-identity-color, <default>).
     const blockIdentityColor = createMemo(() =>
-        props.preview ? undefined : computeBlockIdentityColor(blockData()?.meta, isLightThemeActive())
+        props.preview ? undefined : computeBlockIdentityColor(blockData()?.meta, isLightTheme(surfaceTheme()))
     );
     return { blockAgentColor, blockIdentityColor };
 }
@@ -1242,6 +1192,8 @@ function createFrameHeaders(
     // caller (PR 3) will pass nodeModel.activeBlockId instead, to track a
     // switch without this header remounting.
     const headerBlockId: Accessor<string> = () => nodeModel.blockId;
+    // The pane's gated theme: a hidden window tab's header re-tints on show, not on the settle (§4.5).
+    const surfaceTheme = useSurfaceTheme();
     // Each header is built under a handler that names the pane and "chrome" in the log for a throw in it.
     const headerElem = catchPaneErrors(nodeModel.blockId, "chrome", () => (
         <BlockFrame_Header
@@ -1249,6 +1201,7 @@ function createFrameHeaders(
             connBtnRef={connBtnRef}
             changeConnModalAtom={changeConnModalAtom}
             blockId={headerBlockId}
+            surfaceTheme={surfaceTheme}
         />
     ));
     const headerElemNoView = catchPaneErrors(nodeModel.blockId, "chrome", () => (
@@ -1258,6 +1211,7 @@ function createFrameHeaders(
             changeConnModalAtom={changeConnModalAtom}
             viewModel={null}
             blockId={headerBlockId}
+            surfaceTheme={surfaceTheme}
         />
     ));
     return { headerElem, headerElemNoView };

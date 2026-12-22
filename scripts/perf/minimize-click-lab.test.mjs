@@ -3,7 +3,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { callersOf, paneBudget, panesSpent, summarizeClick, tableOf, topSelf, withPaneBudget } from "./minimize-click-lab.mjs";
+import { callersOf, coveredBy, hitScript, paneBudget, panesSpent, summarizeClick, tableOf, topSelf, withPaneBudget } from "./minimize-click-lab.mjs";
+
+describe("coveredBy", () => {
+    it("is null when the click point is on the control or inside it", () => {
+        expect(coveredBy({ onButton: true, tag: "svg", cls: "icon" })).toBeNull();
+        expect(coveredBy(null)).toBeNull();
+    });
+
+    it("names the element that covers the control, with up to three of its classes", () => {
+        expect(coveredBy({ onButton: false, tag: "DIV", cls: " restart-notice  toast warn extra " })).toBe("div.restart-notice.toast.warn");
+        expect(coveredBy({ onButton: false, tag: "DIV", cls: null })).toBe("div");
+        expect(coveredBy({ onButton: false, tag: null, cls: null })).toBe("nothing is there");
+    });
+
+    it("asks the page about the click point and the control", () => {
+        const script = hitScript('[data-blockid="b1"] .block-frame-minimize', 12.5, 30);
+        expect(script).toContain("elementFromPoint(12.5, 30)");
+        expect(script).toContain('.block-frame-minimize');
+    });
+});
 
 describe("summarizeClick", () => {
     const click = { name: "click", start: 1000, procStart: 1180, procEnd: 1200, dur: 280 };
@@ -45,6 +64,16 @@ describe("summarizeClick", () => {
         expect(s.longTaskMs).toBe(240);
         expect(s.worstFrameMs).toBe(170);
         expect(s.changedAfter).toBeNull();
+    });
+
+    it("settles at the frame after the last slow frame that began after the press", () => {
+        // A 170 ms frame between 1000 and 1170, then normal frames: settled at 1170, 170 ms after the press.
+        const s = summarizeClick({ events: [click], frames: [984, 1000, 1170, 1186, 1202], downAt: 1000 });
+        expect(s.settledAfter).toBe(170);
+        // Only the frames after the press count: an earlier slow frame is not this click's settling.
+        expect(summarizeClick({ events: [click], frames: [500, 900, 1000, 1016], downAt: 1000 }).settledAfter).toBeNull();
+        // No press time (a click dispatched without a pointerdown): the click's own start is the reference.
+        expect(summarizeClick({ events: [click], frames: [1000, 1200], downAt: null }).settledAfter).toBe(200);
     });
 
     it("says nothing was seen when the page reported no click", () => {

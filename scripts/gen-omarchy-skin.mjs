@@ -389,8 +389,121 @@ export function tokensFor(name, p) {
     return { tokens: [...t, ...sync, ...kinds], moves, name };
 }
 
+// ---- the JavaScript token table (SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.4) ---------------------------------------
+
+/** The `--term-*` tokens the terminal builds its xterm theme from (`frontend/app/view/term/termutil.ts`). */
+export const TERM_TOKENS = [
+    "--term-black",
+    "--term-red",
+    "--term-green",
+    "--term-yellow",
+    "--term-blue",
+    "--term-magenta",
+    "--term-cyan",
+    "--term-white",
+    "--term-bright-black",
+    "--term-bright-red",
+    "--term-bright-green",
+    "--term-bright-yellow",
+    "--term-bright-blue",
+    "--term-bright-magenta",
+    "--term-bright-cyan",
+    "--term-bright-white",
+    "--term-gray",
+    "--term-cmdtext",
+    "--term-foreground",
+    "--term-background",
+    "--term-selection-background",
+    "--term-cursor-accent",
+];
+
+/** The tokens the widget bridge hands a widget (`frontend/app/block/widget-bridge.ts`). */
+export const WIDGET_TOKENS = [
+    "--main-bg-color",
+    "--main-text-color",
+    "--secondary-text-color",
+    "--accent-color",
+    "--border-color",
+    "--elevated-bg-color",
+    "--tertiary-text-color",
+    "--info-color",
+    "--error-color",
+    "--warning-color",
+    "--success-color",
+    "--font-sans",
+    "--font-mono",
+    "--radius-md",
+];
+
+/** Other tokens the JS theme consumers read (the watermark's surface, the Sysinfo canvases' colours and the window opacity). */
+export const EXTRA_TOKENS = [
+    "--grey-text-color",
+    "--sysinfo-cpu-color",
+    "--sysinfo-mem-color",
+    "--sysinfo-in-color",
+    "--sysinfo-out-color",
+    "--sysinfo-net-color",
+    "--window-opacity",
+];
+
+/** Every token in the table: the token list plus the transcript palette's ANSI, syntax and file-icon tokens. */
+export function jsThemeTokens() {
+    const mapped = JSON.parse(readFileSync(join(ROOT, "frontend/app/backdrop/mapped-tokens.json"), "utf8"));
+    return [...new Set([...mapped.ansi, ...mapped.syntax, ...mapped.glyphs, ...TERM_TOKENS, ...WIDGET_TOKENS, ...EXTRA_TOKENS])].sort();
+}
+
+/** One top-level SCSS rule's custom-property declarations: its selector line through the next line holding only `}`. */
+function blockDeclarations(scss, selector) {
+    const lines = scss.split(/\r?\n/);
+    const start = lines.findIndex((l) => l.trim().startsWith(selector) && l.includes("{"));
+    if (start < 0) return {};
+    const out = {};
+    for (let i = start + 1; i < lines.length; i++) {
+        const line = lines[i];
+        if (/^\}\s*$/.test(line)) break;
+        for (const m of line.matchAll(/^\s*(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) out[m[1]] = m[2].trim();
+    }
+    return out;
+}
+
+/** Replaces `var(--name)` with the combined rule's value (its fallback when unset), leaving `--window-opacity` for runtime. */
+function expandVars(value, combined, depth = 0) {
+    if (depth > 8) return value;
+    return value.replace(/var\(\s*(--[a-z0-9-]+)\s*(?:,\s*([^)]+))?\)/gi, (match, name, fallback) => {
+        if (name === "--window-opacity") return match;
+        const v = combined[name];
+        if (v !== undefined) return expandVars(v, combined, depth + 1);
+        if (fallback !== undefined) return expandVars(fallback.trim(), combined, depth + 1);
+        return match;
+    });
+}
+
+/** The `:root` base, the light-polarity block and the Omarchy skin's tokens, read from the stylesheets they live in. */
+function cascadeDeclarations() {
+    const themeScss = readFileSync(join(ROOT, "frontend/app/theme.scss"), "utf8");
+    const skinScss = readFileSync(join(ROOT, "frontend/app/themes/omarchy/_skin.scss"), "utf8");
+    return {
+        base: blockDeclarations(themeScss, ":root {"),
+        light: blockDeclarations(themeScss, '[data-theme-polarity="light"] {'),
+        skin: blockDeclarations(skinScss, ':root[data-skin="omarchy"] {'),
+    };
+}
+
+/** The tokens one bundled theme gives the JS consumers, after the cascade (base, light block, palette, skin). */
+function jsTokensFor(paletteTokens, light, cascade, names) {
+    const combined = { ...cascade.base, ...(light ? cascade.light : {}), ...Object.fromEntries(paletteTokens), ...cascade.skin };
+    const out = {};
+    for (const name of names) {
+        const raw = combined[name];
+        if (raw !== undefined) out[name] = expandVars(raw, combined);
+    }
+    return out;
+}
+
 export function render(snapshot) {
     const names = Object.keys(snapshot.themes).sort();
+    const cascade = cascadeDeclarations();
+    const tokenNames = jsThemeTokens();
     const head = [
         "// Copyright 2026, AgentMux Corp.",
         "// SPDX-License-Identifier: Apache-2.0",
@@ -401,18 +514,27 @@ export function render(snapshot) {
         "",
     ];
     const moved = [];
+    const tokenTables = [];
+    const themeTokenTables = {};
     let scss = head.join("\n");
     for (const name of names) {
         const { tokens, moves } = tokensFor(name, snapshot.themes[name]);
         if (moves.length) moved.push(`${name}: ${moves.join("; ")}`);
         scss += `\n[data-theme="${themeId(name)}"] {\n${tokens.map(([k, v]) => `    ${k}: ${v};`).join("\n")}\n}\n`;
+        const jsTokens = jsTokensFor(tokens, snapshot.themes[name].mode === "light", cascade, tokenNames);
+        themeTokenTables[themeId(name)] = jsTokens;
+        tokenTables.push(
+            `    ${JSON.stringify(themeId(name))}: {\n${Object.entries(jsTokens)
+                .map(([k, v]) => `        ${JSON.stringify(k)}: ${JSON.stringify(v)},`)
+                .join("\n")}\n    },`
+        );
     }
     const entries = names.map((n) => `    { id: "${themeId(n)}", label: "${themeLabel(n)}", light: ${snapshot.themes[n].mode === "light"} },`);
     const ts = [
         "// Copyright 2026, AgentMux Corp.",
         "// SPDX-License-Identifier: Apache-2.0",
         "//",
-        "// GENERATED by scripts/gen-omarchy-skin.mjs from schema/omarchy-themes.json: do not edit by hand.",
+        "// @generated by scripts/gen-omarchy-skin.mjs from schema/omarchy-themes.json: do not edit by hand.",
         `// Omarchy palettes at ${snapshot.source} commit ${snapshot.commit}.`,
         "",
         "export const OMARCHY_COMMIT = " + JSON.stringify(snapshot.commit) + ";",
@@ -421,6 +543,15 @@ export function render(snapshot) {
         "export const OMARCHY_THEMES: ReadonlyArray<{ id: string; label: string; light: boolean }> = [",
         ...entries,
         "];",
+        "",
+        "/**",
+        " * The tokens the app's JavaScript theme consumers read (terminals, backdrops, widgets, canvases, diagrams): each",
+        " * palette's own declarations over the `:root` base, light-polarity block and Omarchy skin cascade, read once per",
+        " * theme from this table instead of with getComputedStyle (SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.4).",
+        " */",
+        "export const OMARCHY_THEME_TOKENS: Readonly<Record<string, Readonly<Record<string, string>>>> = {",
+        ...tokenTables,
+        "};",
         "",
     ].join("\n");
     const licence = [
@@ -432,7 +563,7 @@ export function render(snapshot) {
         "The palettes inside Omarchy's themes come from other projects (Catppuccin, Tokyo Night, Gruvbox, Nord, Rose Pine, Kanagawa, Everforest, Flexoki and others) and follow their own licences.",
         "",
     ].join("\n");
-    return { scss, ts, licence, moved };
+    return { scss, ts, licence, moved, themeTokens: themeTokenTables };
 }
 
 function main() {

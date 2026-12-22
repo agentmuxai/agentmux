@@ -8,6 +8,7 @@
 // the React app bootstraps.
 
 import { invokeCommand, listenEvent } from "@/app/platform/ipc";
+import { invokeLaneOnly } from "@/app/platform/ipc-query";
 import type { HostKey } from "@/app/keybindings/host-keys";
 import type { MenuKey } from "@/app/keybindings/menu-keys";
 import type { HealthPayload } from "@/app/store/health-signals";
@@ -144,6 +145,7 @@ function cachedValueApi() {
     return {
         // --- Synchronous getters (return cached values) ---
         getAuthKey: () => cachedValues!.authKey,
+        getWindowKey: () => invokeLaneOnly<string>("get_window_key"),
         // A plain reload drops the IPC creds cef-init.ts strips from the URL.
         reloadWindow: reloadKeepingHostCredentials,
         getIsDev: () => cachedValues!.isDev,
@@ -499,12 +501,7 @@ function providerApi() {
         // cli_login.rs's get_cli_login_status doc for why credential probing
         // alone isn't enough (present-but-expired tokens false-positive it).
         getCliLoginStatus: async () => {
-            return await invokeCommand<{ active: boolean; credential_changed: boolean; generation: number }>(
-                "get_cli_login_status",
-            );
-        },
-        openLoginTerminal: async (cliPath: string, loginArgs: string[], authEnv: Record<string, string>) => {
-            return await invokeCommand<{ opened: boolean }>("open_login_terminal", { cliPath, loginArgs, authEnv });
+            return await invokeCommand<{ active: boolean; credential_changed: boolean; generation: number }>("get_cli_login_status");
         },
 
         listen: <T = any>(event: string, callback: (payload: T) => void) => listenEvent<T>(event, callback),
@@ -588,6 +585,9 @@ function crossWindowDragApi() {
                 "tear_off_sc_move_handshake",
                 args,
             );
+        },
+        hideFloater: async (label: string) => {
+            await invokeCommand("hide_floater", { label });
         },
         closeWindowByLabel: async (label: string) => {
             await invokeCommand("close_window_by_label", { label });

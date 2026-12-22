@@ -6,8 +6,8 @@
 //!
 //! * a solid **dark backdrop** (RGB 26,26,31) with the logo centered on
 //!   it (Win32 paints an opaque dark DIB; here a layer-backed `NSView`);
-//! * the logo **pulses** (alpha fades in 0→1 over 200 ms, then a 1.1 Hz sine
-//!   between ~0.73 and 1.0 — the backdrop stays solid);
+//! * the four-block mark **flips** (each block turns on its own axis, drawn in software by `logo_flip.rs`
+//!   and handed to the image view every frame; it rests whole under Reduce Motion — the backdrop stays solid);
 //! * on first host frame the whole splash **fades out** (~160 ms) then leaves.
 //!
 //! Why the launcher and not the host: the launcher is a tiny binary up in
@@ -17,12 +17,12 @@
 //! its own runloop in the child process.
 //!
 //! Raw Objective-C runtime FFI (same approach as `crates/cef/src/main.rs`) so
-//! the launcher pulls in no heavy new deps — `NSImage` decodes the bundled PNG.
+//! the launcher pulls in no heavy new deps — each frame of the mark is a CoreGraphics bitmap.
 //!
 //! Dismiss protocol: `show()` sets `AGENTMUX_SPLASH_READY_FILE`; the host
 //! inherits it and `write`s the file the moment CEF paints its first frame (see
 //! `crates/cef/src/client/mod.rs`). `run_until_dismissed()` pumps a
-//! CoreFoundation runloop on the main thread, animating the pulse and polling
+//! CoreFoundation runloop on the main thread, animating the mark and polling
 //! for that file (with a safety timeout), then fades out and orders the window
 //! away — and keeps the runloop turning afterward so the removal actually
 //! flushes (the supervisor thread owns process lifetime).
@@ -41,8 +41,10 @@ use crate::splash_core::{
 };
 use crate::startup_events::{StartupEvent, StartupStatus};
 
-// The logo (transparent PNG). NSImage decodes it natively at runtime.
-static BRAIN_PNG: &[u8] = include_bytes!("../resources/logo.png");
+/// Pixels across the mark's bitmap: twice its size on screen, so it is sharp on a Retina display.
+const MARK_IMG_PX: usize = 300;
+/// The least time between two frames of the mark (~30 fps).
+const MARK_FRAME_GAP: Duration = Duration::from_millis(33);
 
 const BRAIN_PX: f64 = 150.0; // displayed brain size
 const PAD_PX: f64 = 35.0; // backdrop padding around the brain
@@ -313,6 +315,16 @@ extern "C" {
     fn objc_msgSend();
     static kCFRunLoopDefaultMode: CFStringRef;
     fn CFRunLoopRunInMode(mode: CFStringRef, seconds: f64, return_after_source_handled: u8) -> i32;
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGColorSpaceCreateDeviceRGB() -> *mut std::ffi::c_void;
+    fn CGBitmapContextCreate(data: *mut std::ffi::c_void, width: usize, height: usize, bits_per_component: usize, bytes_per_row: usize, space: *mut std::ffi::c_void, bitmap_info: u32) -> *mut std::ffi::c_void;
+    fn CGBitmapContextCreateImage(context: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    fn CGContextRelease(context: *mut std::ffi::c_void);
+    fn CGColorSpaceRelease(space: *mut std::ffi::c_void);
+    fn CGImageRelease(image: *mut std::ffi::c_void);
 }
 
 #[inline]
@@ -657,7 +669,7 @@ impl Splash {
         // `run_until_dismissed` pumps for the process lifetime and ticks the
         // tray each iteration. Declared here, before `main` spawns the
         // supervisor thread, so the tray's `spawn` can rely on it.
-        crate::tray::macos::mark_main_pump_available();
+        agentmux_tray::macos::mark_main_pump_available();
         // Up: an "Updating to <version>" window of the upgrade that started this launcher has done its job.
         crate::updating_window::signal_new_splash();
         Splash {
@@ -750,7 +762,7 @@ impl Splash {
         send_void(pool, sel(b"drain\0"));
     }
 
-    /// Pump the splash runloop on the main thread: animate the brain pulse,
+    /// Pump the splash runloop on the main thread: animate the mark,
     /// drain startup events into the stage panel, and once the host signals
     /// first paint (ready-file appears) — or the safety timeout elapses —
     /// hold on the completed timeline for `splash_core::hold_duration`
@@ -788,16 +800,9 @@ impl Splash {
 
             let t = start.elapsed().as_secs_f64();
 
-            // Brain pulse: fade in 0→1 over 200 ms, then 1.1 Hz sine 0.73..1.0
-            // (the Win32 splash pulses 160..220/255 ≈ the same band).
-            let brain_alpha = if t < 0.2 {
-                t / 0.2
-            } else {
-                let pulse = ((t - 0.2) * std::f64::consts::TAU * 1.1).sin() * 0.5 + 0.5;
-                0.73 + pulse * 0.27
-            };
+            // The mark's next frame (at rest under Reduce Motion).
             unsafe {
-                send_void_f64(self.image_view, sel(b"setAlphaValue:\0"), brain_alpha);
+                set_mark_frame(self.image_view, mark_time(t));
             }
 
             // Detect first-paint (or timeout): capture total elapsed and
@@ -868,15 +873,62 @@ impl Splash {
     }
 }
 
-/// One tray iteration inside its own autorelease pool. The manual pump here
-/// (unlike a real `-[NSApplication run]`) establishes no per-iteration pool,
-/// and the tray's `set_tooltip`/`set_text` allocate autoreleased AppKit
-/// objects — same reason `update_stage_fields` wraps itself.
-unsafe fn tray_tick() {
+/// Whether Reduce Motion is on in System Settings: the mark then rests whole instead of turning. Read once.
+fn mark_still() -> bool {
+    static STILL: OnceLock<bool> = OnceLock::new();
+    *STILL.get_or_init(|| unsafe {
+        let workspace = send(class(b"NSWorkspace\0"), sel(b"sharedWorkspace\0"));
+        let f: extern "C" fn(id, SEL) -> u8 = std::mem::transmute(objc_msgSend as *const ());
+        f(workspace, sel(b"accessibilityDisplayShouldReduceMotion\0")) != 0
+    })
+}
+
+/// The seconds into the flip that t is, or None when the mark rests (Reduce Motion).
+fn mark_time(t: f64) -> Option<f64> {
+    (!mark_still()).then_some(t)
+}
+
+/// Draw the mark's frame `t` seconds into its flip (None: at rest) into `image_view`: `logo_flip` paints a pre-multiplied
+/// BGRA bitmap, CoreGraphics makes an image of it. Inside its own autorelease pool, like the tray tick.
+unsafe fn set_mark_frame(image_view: id, t: Option<f64>) {
+    // At most ~30 frames a second, and a mark at rest once: the run loops tick every 10 to 25 ms, and a frame is a
+    // bitmap, a CoreGraphics image and an NSImage, which costs a few percent of a core at that rate.
+    static LAST_PAINT: std::sync::Mutex<Option<(Instant, bool)>> = std::sync::Mutex::new(None);
+    {
+        let mut last = LAST_PAINT.lock().unwrap_or_else(|e| e.into_inner());
+        let rest = t.is_none();
+        match *last {
+            Some((_, was_rest)) if rest && was_rest => return,
+            Some((at, _)) if !rest && at.elapsed() < MARK_FRAME_GAP => return,
+            _ => *last = Some((Instant::now(), rest)),
+        }
+    }
     let pool = send(class(b"NSAutoreleasePool\0"), sel(b"alloc\0"));
     let pool = send(pool, sel(b"init\0"));
-    crate::tray::macos::pump_tick();
+    let mut buf = vec![0u8; MARK_IMG_PX * MARK_IMG_PX * 4];
+    crate::logo_flip::paint(&mut buf, MARK_IMG_PX as i32, MARK_IMG_PX as i32, 0.0, 0.0, MARK_IMG_PX as f32, t.unwrap_or(0.0) as f32, t.is_none());
+    let space = CGColorSpaceCreateDeviceRGB();
+    // kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little: B, G, R, A in memory, as logo_flip paints it.
+    let context = CGBitmapContextCreate(buf.as_mut_ptr() as *mut std::ffi::c_void, MARK_IMG_PX, MARK_IMG_PX, 8, MARK_IMG_PX * 4, space, 2 | (2 << 12));
+    let image = if context.is_null() { std::ptr::null_mut() } else { CGBitmapContextCreateImage(context) };
+    if !context.is_null() {
+        CGContextRelease(context);
+    }
+    CGColorSpaceRelease(space);
+    if !image.is_null() {
+        let f: extern "C" fn(id, SEL, *mut std::ffi::c_void, CGSize) -> id = std::mem::transmute(objc_msgSend as *const ());
+        let ns_image = f(send(class(b"NSImage\0"), sel(b"alloc\0")), sel(b"initWithCGImage:size:\0"), image, CGSize { width: BRAIN_PX, height: BRAIN_PX });
+        CGImageRelease(image);
+        send_void_id(image_view, sel(b"setImage:\0"), ns_image);
+        send_void(ns_image, sel(b"release\0"));
+    }
     send_void(pool, sel(b"drain\0"));
+}
+
+/// One tray iteration inside its own autorelease pool (the shared crate owns
+/// the pool and the tray tick).
+fn tray_tick() {
+    agentmux_tray::macos::tray_tick();
 }
 
 // -----------------------------------------------------------------------------
@@ -895,17 +947,9 @@ unsafe fn tray_tick() {
 /// single tile), install the reopen delegate, and declare the pump. MUST run
 /// on the main thread, BEFORE the supervisor thread is spawned.
 pub fn prepare_headless_app() {
-    unsafe {
-        let pool = send(class(b"NSAutoreleasePool\0"), sel(b"alloc\0"));
-        let pool = send(pool, sel(b"init\0"));
-        let app = send(class(b"NSApplication\0"), sel(b"sharedApplication\0"));
-        // NSApplicationActivationPolicyAccessory == 1.
-        send_void_i64(app, sel(b"setActivationPolicy:\0"), 1);
-        install_reopen_handler();
-        send_void(app, sel(b"finishLaunching\0"));
-        send_void(pool, sel(b"drain\0"));
-    }
-    crate::tray::macos::mark_main_pump_available();
+    // The shared crate creates the accessory app and declares the pump; the
+    // launcher installs its reopen delegate before it finishes launching.
+    agentmux_tray::macos::prepare_accessory_app(|| unsafe { install_reopen_handler() });
     // No splash to wait for here: the app is up, so an "Updating to <version>" window can go.
     crate::updating_window::signal_new_splash();
     crate::log("headless AppKit pump prepared (menu-bar item on, splash disabled)");
@@ -914,13 +958,7 @@ pub fn prepare_headless_app() {
 /// Pump `NSApplication` on the main thread until the supervisor thread exits
 /// the process. Same cadence as `run_until_dismissed`'s post-splash loop.
 pub fn pump_forever() -> ! {
-    loop {
-        unsafe {
-            pump_app_events(0.2);
-            tray_tick();
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    agentmux_tray::macos::pump_forever()
 }
 
 /// Pump the launcher's `NSApplication` event loop for up to `seconds` on the main
@@ -933,34 +971,7 @@ pub fn pump_forever() -> ! {
 /// `nextEventMatchingMask:`, so we don't need the returned event for reopen — we
 /// still forward any returned UI event to keep the splash window responsive.
 unsafe fn pump_app_events(seconds: f64) {
-    let app = send(class(b"NSApplication\0"), sel(b"sharedApplication\0"));
-    if app.is_null() {
-        return;
-    }
-    let until: id = {
-        let f: extern "C" fn(id, SEL, f64) -> id =
-            std::mem::transmute(objc_msgSend as *const ());
-        f(
-            class(b"NSDate\0"),
-            sel(b"dateWithTimeIntervalSinceNow:\0"),
-            seconds,
-        )
-    };
-    // NSEventMaskAny == NSUIntegerMax; dequeue: YES. Blocks until an event or
-    // `until`; the AE port is serviced during that wait.
-    let next: extern "C" fn(id, SEL, u64, id, CFStringRef, u8) -> id =
-        std::mem::transmute(objc_msgSend as *const ());
-    let evt = next(
-        app,
-        sel(b"nextEventMatchingMask:untilDate:inMode:dequeue:\0"),
-        u64::MAX,
-        until,
-        kCFRunLoopDefaultMode,
-        1,
-    );
-    if !evt.is_null() {
-        send_void_id(app, sel(b"sendEvent:\0"), evt);
-    }
+    agentmux_tray::macos::pump_app_events(seconds);
 }
 
 /// Render `window`'s content view to a PNG at `path` (offscreen — no Screen
@@ -1023,23 +1034,6 @@ unsafe fn build_window_with(footer: Option<&[String]>, activate: bool) -> (id, i
     // and owns the single tile). Accessory == 1.
     let app = send(class(b"NSApplication\0"), sel(b"sharedApplication\0"));
     send_void_i64(app, sel(b"setActivationPolicy:\0"), 1);
-
-    // NSImage from the embedded PNG bytes via NSData.
-    let data = {
-        let f: extern "C" fn(id, SEL, *const std::ffi::c_void, usize) -> id =
-            std::mem::transmute(objc_msgSend as *const ());
-        f(
-            class(b"NSData\0"),
-            sel(b"dataWithBytes:length:\0"),
-            BRAIN_PNG.as_ptr() as *const std::ffi::c_void,
-            BRAIN_PNG.len(),
-        )
-    };
-    let image = send_id(
-        send(class(b"NSImage\0"), sel(b"alloc\0")),
-        sel(b"initWithData:\0"),
-        data,
-    );
 
     // Center on the main screen.
     let screen = send(class(b"NSScreen\0"), sel(b"mainScreen\0"));
@@ -1149,13 +1143,13 @@ unsafe fn build_window_with(footer: Option<&[String]>, activate: bool) -> (id, i
         let f: extern "C" fn(id, SEL, CGRect) -> id = std::mem::transmute(objc_msgSend as *const ());
         f(iv, sel(b"initWithFrame:\0"), brain_rect)
     };
-    send_void_id(image_view, sel(b"setImage:\0"), image);
     {
         // NSImageScaleProportionallyUpOrDown == 3
         let f: extern "C" fn(id, SEL, u64) = std::mem::transmute(objc_msgSend as *const ());
         f(image_view, sel(b"setImageScaling:\0"), 3);
     }
-    send_void_f64(image_view, sel(b"setAlphaValue:\0"), 0.0); // fades in
+    // The first frame: the mark, as it starts the flip.
+    set_mark_frame(image_view, mark_time(0.0));
 
     send_void_id(backdrop, sel(b"addSubview:\0"), image_view);
 

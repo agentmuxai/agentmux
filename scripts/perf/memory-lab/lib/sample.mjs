@@ -49,7 +49,7 @@ export function lastSample(text) {
 export const FAKE_CLI_ROOTS = "node,MainThread";
 
 /** The names an agent's own CLI process can have (the scripted one is a Node script; a real one is `claude`), compared lower-case without `.exe`. */
-const AGENT_CLI_NAMES = new Set(["node", "mainthread", "claude", "codex", "gemini"]);
+const AGENT_CLI_NAMES = new Set(["node", "mainthread", "claude", "codex", "gemini", "agy"]);
 
 /**
  * The processes counted as the app that are an agent's provider process: the lab runs those as the panes' children and the

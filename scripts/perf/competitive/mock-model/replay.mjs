@@ -9,6 +9,12 @@ export const W1 = Object.freeze({ id: "W1", tokens: 8000, durationMs: 60_000, ev
 
 const WORDS = "the a pane agent memory renderer process window terminal buffer scrollback heap layout store reducer event stream turn tool result markdown block frame list node row height measure flush queue scheduler socket backend frontend cache limit budget pressure release retain allocate fragment compact collect".split(" ");
 
+/** The first two and the last two words of the reply, which a terminal run waits for on screen to know the reply began and ended. */
+export function replyMarkers(options) {
+    const t = replyTokens(options);
+    return { first: t.slice(0, 2).join("").trim(), last: t.slice(-2).join("").trim() };
+}
+
 /** The same words in the same order for the same seed and count: two products are shown the same reply. */
 export function replyTokens({ tokens = W1.tokens, seed = 1 } = {}) {
     let s = seed;

@@ -13,6 +13,7 @@ import { createEffect, createSignal, Index, onCleanup, onMount, type JSX } from 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 
+import { stageNameBreaks } from "./kanban-stage-name";
 import type { KanbanStage } from "./kanban-stages";
 
 import "./kanban-section-bar.scss";
@@ -53,7 +54,7 @@ export function currentSection(tops: readonly number[], scrollTop: number, barHe
     return current;
 }
 
-export interface SectionBarProps {
+interface SectionBarProps {
     entries: readonly SectionBarEntry[];
     /** Every section is folded: the button then opens them all. */
     allFolded: boolean;
@@ -87,7 +88,12 @@ export function KanbanSectionBar(props: SectionBarProps): JSX.Element {
                                     props.onGo(entry().id);
                                 }}
                             >
-                                <span class="kanban-section-bar__name">{entry().name}</span>
+                                <span
+                                    class="kanban-section-bar__name"
+                                    classList={{ "kanban-section-bar__name--break": stageNameBreaks(entry().name) }}
+                                >
+                                    {entry().name}
+                                </span>
                                 <span class="kanban-section-bar__count">{entry().count}</span>
                             </a>
                         );

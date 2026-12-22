@@ -17,8 +17,8 @@
 //! only by exact session id: `<project folder>/<id>.jsonl` and `<id>/`. For each ended session
 //! [`provider_end::end_session`](super::transcript::provider_end::end_session) proves, imports and removes.
 //!
-//! A sweep removes files, so it runs only when `history:sessionfilesweep` is on. It is off by default and is
-//! switched on with the migration of existing stores (spec 9), after the earlier steps have soaked.
+//! A sweep removes files, so it runs unless `history:sessionfilesweep` is set to false. Each session's files go
+//! only after the proof says the history holds what they hold; one that fails the proof is left where it is.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -31,7 +31,7 @@ use crate::registry::LeaseStore;
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::transcript::provider_end::{end_session, measure, newest_modified_ms, prove_session, FsZone, Hold, SessionFiles, Zone};
 
-/// The sweep's switch: off until the migration turns it on.
+/// The sweep's switch: on unless set to false.
 pub const KEY_SWEEP: &str = "history:sessionfilesweep";
 /// How long the newest session may go unwritten before it ends. A person's setting; the word stays internal.
 pub const KEY_IDLE_DAYS: &str = "agent:rawsessionidledays";
@@ -48,11 +48,11 @@ pub struct Policy {
 }
 
 impl Policy {
-    /// What the settings ask for. A missing or mistyped key keeps its default; the idle limit is at least one day and
-    /// at most [`MAX_IDLE_DAYS`].
+    /// What the settings ask for. A missing sweep key is on and a mistyped one is off (the sweep removes files, so a
+    /// doubtful value does not run it); the idle limit is at least one day and at most [`MAX_IDLE_DAYS`].
     pub fn from_extra(extra: &HashMap<String, serde_json::Value>) -> Self {
         let idle = extra.get(KEY_IDLE_DAYS).and_then(|v| v.as_f64()).filter(|n| n.is_finite()).map_or(DEFAULT_IDLE_DAYS, |n| (n.floor().max(1.0) as u32).min(MAX_IDLE_DAYS));
-        Self { enabled: extra.get(KEY_SWEEP).and_then(|v| v.as_bool()).unwrap_or(false), idle_days: idle }
+        Self { enabled: extra.get(KEY_SWEEP).map_or(true, |v| v.as_bool().unwrap_or(false)), idle_days: idle }
     }
 }
 
@@ -68,7 +68,7 @@ pub struct Roots {
 
 impl Roots {
     pub fn from_env() -> Self {
-        let shared = std::env::var_os("AGENTMUX_SHARED_DIR").map(PathBuf::from).or_else(|| crate::srv_info::agentmux_root().map(|r| r.join("shared")));
+        let shared = agentmux_common::state_dir_env().map(PathBuf::from).or_else(|| crate::srv_info::agentmux_root().map(|r| r.join("shared")));
         Self { shared, agentmux_home: crate::srv_info::agentmux_root(), attachments: Some(crate::backend::base::get_mux_data_dir().join("attachments")), definitions: crate::registry::resolve_shared_definitions_dir() }
     }
 
@@ -214,11 +214,12 @@ fn definition_of(s: &Segment) -> Option<String> {
 /// The agent's ended sessions whose file is there, from its segments (oldest first). The newest session is
 /// ended when it has been idle for the limit; whether the agent is running now is for the lease to say.
 pub fn ended_sessions(uid: &str, segments: &[Segment], roots: &Roots, policy: &Policy, now_ms: i64) -> Vec<Ended> {
-    let Some(newest) = segments.iter().rev().find_map(|s| s.start.provider_session_id.clone()) else { return Vec::new() };
+    // Claude's sessions only: a later session of another harness (recorded as provenance) does not replace them.
+    let Some(newest) = segments.iter().rev().filter(|s| segs::in_resume_chain(s)).find_map(|s| s.start.provider_session_id.clone()) else { return Vec::new() };
     // A segment with no end event is not proof that the agent runs: a crash, a kill or a power loss never
     // writes one. Whether the agent runs is the lease's to say, which the sweep holds before it removes
     // anything and looks at again under the removal. An unclosed segment counts from the time it started.
-    let last_seen = segments.last().map_or(0, |s| s.ended_at_ms.unwrap_or(s.start.started_at_ms));
+    let last_seen = segments.iter().rfind(|s| segs::in_resume_chain(s)).map_or(0, |s| s.ended_at_ms.unwrap_or(s.start.started_at_ms));
     let mut seen = HashSet::new();
     let mut deleted: HashMap<String, bool> = HashMap::new();
     let mut out = Vec::new();
@@ -421,12 +422,16 @@ fn remove_unreferenced_text_caches(fs: &FileStore, roots: &Roots, mut ended: Vec
     // deleted is not extracted again.
     let mut unchecked = false;
     for uid in agent_uids(fs) {
-        for s in segs::segments(fs, &uid).iter() {
+        let segments = segs::segments(fs, &uid);
+        // Only the session an agent would resume next can still name a cache: an older session of another provider is
+        // never resumed, so it does not keep every cache in the store.
+        let newest = segments.iter().rposition(|s| s.start.provider_session_id.is_some());
+        for (i, s) in segments.iter().enumerate() {
             if ended.is_empty() {
                 return 0;
             }
             if s.start.provider != "claude" {
-                unchecked |= s.start.provider_session_id.is_some();
+                unchecked |= Some(i) == newest;
                 continue;
             }
             let (Some(sid), Some(config)) = (s.start.provider_session_id.as_deref(), s.start.config_dir.as_deref()) else { continue };

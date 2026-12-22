@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use super::frames::FrameRef;
+use super::snapshot::ElementQuery;
 
 /// The references one snapshot handed out for one pane, and the page they
 /// belong to. A new snapshot or a navigation makes them stale.
@@ -15,6 +16,9 @@ use super::frames::FrameRef;
 pub struct RefTable {
     pub url: String,
     pub refs: HashMap<String, i64>,
+    /// Each reference's role and name, for re-finding its element after a
+    /// same-page re-render replaced the node the reference points at.
+    pub queries: HashMap<String, ElementQuery>,
     /// For each reference inside an iframe (`f1e3`), how to find its frame.
     pub frames: HashMap<String, FrameRef>,
 }
@@ -141,7 +145,7 @@ impl RefTables {
 
     /// [`merge`](Self::merge), unless the pane's page has gone away since `epoch`.
     pub(super) fn merge_at(&self, block_id: &str, epoch: Option<u64>, url: &str, refs: &[(String, i64)]) -> bool {
-        self.merge_framed_at(block_id, epoch, url, refs, &[])
+        self.merge_framed_at(block_id, epoch, url, refs, &[], &[])
     }
 
     /// [`merge_at`](Self::merge_at) for references inside iframes, with the frame each one is in.
@@ -152,6 +156,7 @@ impl RefTables {
         url: &str,
         refs: &[(String, i64)],
         frames: &[(String, FrameRef)],
+        queries: &[(String, ElementQuery)],
     ) -> bool {
         let mut g = self.lock();
         if epoch.is_some_and(|e| !Self::epoch_is(&g, block_id, e)) {
@@ -163,6 +168,13 @@ impl RefTables {
         }
         table.url = url.to_string();
         table.refs.extend(refs.iter().cloned());
+        // A replaced reference whose new node got no recovery query (its role/name is no longer
+        // unique) must lose the query it had under this name: keeping it would let a later
+        // re-find search for the old element and act on an unrelated control.
+        for (r, _) in refs {
+            table.queries.remove(r);
+        }
+        table.queries.extend(queries.iter().cloned());
         table.frames.extend(frames.iter().cloned());
         Self::put_locked(&mut g, block_id, table);
         true
@@ -210,14 +222,33 @@ mod tests {
     #[test]
     fn a_scoped_snapshot_in_a_frame_keeps_each_reference_with_its_frame() {
         let tables = RefTables::default();
-        let frame = FrameRef { frame_id: "A".into(), session: None, origin: "http://a".into(), url: "http://a/in".into(), chain: vec![] };
-        tables.put("p", RefTable { url: "http://a/".into(), refs: HashMap::from([("f1e12".to_string(), 5)]), frames: HashMap::from([("f1e12".to_string(), frame.clone())]) });
+        let frame = FrameRef { frame_id: "A".into(), session: None, origin: "http://a".into(), url: "http://a/in".into(), fragment: String::new(), chain: vec![] };
+        tables.put("p", RefTable { url: "http://a/".into(), refs: HashMap::from([("f1e12".to_string(), 5)]), frames: HashMap::from([("f1e12".to_string(), frame.clone())]), ..RefTable::default() });
         let refs = [("f1e12.e1".to_string(), 8)];
-        assert!(tables.merge_framed_at("p", None, "http://a/", &refs, &[("f1e12.e1".to_string(), frame.clone())]));
+        assert!(tables.merge_framed_at("p", None, "http://a/", &refs, &[("f1e12.e1".to_string(), frame.clone())], &[]));
         let t = tables.get("p").unwrap();
         assert_eq!(t.refs.get("f1e12.e1"), Some(&8));
         assert_eq!(t.frames.get("f1e12.e1"), Some(&frame));
         assert_eq!(t.refs.get("f1e12"), Some(&5), "the full snapshot's references stay");
+    }
+
+    #[test]
+    fn replacing_a_reference_drops_its_old_recovery_query_when_the_new_node_has_none() {
+        let tables = RefTables::default();
+        let save = ElementQuery { role: Some("button".to_string()), name: "Save".to_string(), exact: true };
+        // A scoped snapshot hands `e1.e1` to a unique Save button, with its recovery query.
+        assert!(tables.merge_framed_at("p", None, "http://a/", &[("e1.e1".to_string(), 10)], &[], &[("e1.e1".to_string(), save)]));
+        assert_eq!(tables.get("p").unwrap().queries.get("e1.e1").map(|q| q.name.as_str()), Some("Save"));
+        // The same reference name is re-handed to a Delete button whose name is now shared, so
+        // no query comes with it: the old Save query must not survive under this name.
+        assert!(tables.merge_framed_at("p", None, "http://a/", &[("e1.e1".to_string(), 20)], &[], &[]));
+        let t = tables.get("p").unwrap();
+        assert_eq!(t.refs.get("e1.e1"), Some(&20));
+        assert!(!t.queries.contains_key("e1.e1"), "a query-less replacement has no recovery query");
+        // A replacement that does bring a query replaces the old one.
+        let delete = ElementQuery { role: Some("button".to_string()), name: "Delete".to_string(), exact: true };
+        assert!(tables.merge_framed_at("p", None, "http://a/", &[("e1.e1".to_string(), 30)], &[], &[("e1.e1".to_string(), delete)]));
+        assert_eq!(tables.get("p").unwrap().queries.get("e1.e1").map(|q| q.name.as_str()), Some("Delete"));
     }
 
     #[test]

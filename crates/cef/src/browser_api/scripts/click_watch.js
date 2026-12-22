@@ -6,6 +6,11 @@ function () {
   const doc = this.ownerDocument;
   const win = doc.defaultView;
   if (doc.visibilityState === "hidden") return { hidden: true };
+  // Shown, but the page's own window has no size (a pane squeezed to nothing, or laid out before it had a tab to be
+  // in): nothing is laid out in it and no click can land. A frame is measured by the page's own window, not its own.
+  if (win === win.top && !(win.innerWidth >= 1 && win.innerHeight >= 1)) {
+    return { hidden: false, unsized: true, width: win.innerWidth, height: win.innerHeight };
+  }
   if (win.__amxClickWatch) win.__amxClickWatch.stop();
   const types = ["pointerdown", "mousedown", "mouseup", "click"];
   const watch = { seen: 0 };

@@ -25,7 +25,7 @@ import type { StreamFlushQueue } from "../stream-flush-queue";
 import type { ShellStatusResult } from "@/app/store/rpc-api";
 import type { ShellChunkEvent } from "@/types/rpc/ShellChunkEvent";
 
-export interface UseShellNodeStreamOptions {
+interface UseShellNodeStreamOptions {
     blockId: string;
     queue: StreamFlushQueue;
 }

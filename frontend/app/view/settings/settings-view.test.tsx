@@ -6,7 +6,7 @@
  * for this view before; added alongside the dynamic-pane-title fix (see
  * docs/specs/SPEC_SECTIONED_PANE_DYNAMIC_TITLE_2026_08_12.md §3.2, §8) since
  * that fix touches this file and there was nothing to catch a regression.
- * Mirrors section-pane.test.tsx / warden-view.test.tsx's structure where it
+ * Mirrors section-pane.test.tsx / drone-pane.sections.render.test.tsx's structure where it
  * applies; Settings has no per-pane zoom and no meta-backed section state
  * (SettingsViewModel has no blockAtom), so there's no zoom `describe` block
  * and section switches are asserted via `model.activeSection()` directly
@@ -299,7 +299,7 @@ describe("SettingsView search bar", () => {
             const input = screen.getByTestId("settings-search-input");
             fireEvent.input(input, { target: { value: "fleet budget" } });
             const result = screen.getAllByTestId("settings-search-result")[0];
-            expect(result).toHaveTextContent("Fleet budget (continuations per hour)");
+            expect(result).toHaveTextContent("Fleet budget (judge calls and continuations per hour)");
             fireEvent.click(result);
             expect(model.activeSection()).toBe("supervisor");
             // Nothing opens in the Swarm any more: the settings are here.

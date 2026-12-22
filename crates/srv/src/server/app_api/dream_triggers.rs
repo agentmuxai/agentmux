@@ -1,0 +1,200 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! What queues a dream by itself (SPEC_DREAMS_V2 §7.3, v1 §3): T1, after a compaction, and T4, the nightly sweep. A trigger
+//! only adds a dream to the queue; `dream_run` decides when it runs (`dream_schedule`).
+//!
+//! Neither trigger queues a pass over a memory nothing has changed since its last pass: there is nothing for the pass to read,
+//! and a queued dream that cannot run would also stand in the way of the agent's next one. "Changed" means a version written
+//! by someone other than a pass or its undo (`memory_changed`), so a pass is never queued over its own output.
+//!
+//! The nightly sweep is queued only in the person's local night (`NIGHT_HOURS`), once per local day per agent. A machine that
+//! is off through the night skips that day; the next night finds the memory still changed.
+//!
+//! Global Memory has a nightly pass of its own, queued at the end of that sweep (`queue_nightly_global`), once per local day, and
+//! only when an entry was written by someone other than a pass since the last pass read it.
+
+use std::ops::Range;
+
+use super::dream_run::settings;
+use super::{AppState, SelfOwner};
+use super::dream_global_run::{queue_global, GLOBAL_ID};
+use super::dream_target::GLOBAL_WRITER;
+use crate::backend::memory::dream_schedule::nightly_due;
+use crate::backend::memory::global_dream;
+use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, Dream};
+
+/// The local hours (`1:00` up to, not including, `6:00`) in which the nightly sweep is queued.
+pub(crate) const NIGHT_HOURS: Range<u32> = 1..6;
+
+/// The version label a pass (and the undo of one) writes under: a change under any other label is the memory's own.
+const PASS_SOURCE: &str = "dream";
+
+/// The person's local day and hour of a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LocalTime {
+    /// Days since 0001-01-01 in the person's time zone: one number per local day.
+    pub day: i64,
+    pub hour: u32,
+}
+
+const MS_PER_DAY: i64 = 86_400_000;
+/// Days from 0001-01-01 to 1970-01-01.
+const DAYS_TO_EPOCH: i64 = 719_163;
+
+pub(crate) fn local_time(ms: i64) -> LocalTime {
+    use chrono::{Datelike, TimeZone, Timelike};
+    match chrono::Local.timestamp_millis_opt(ms).single() {
+        Some(t) => LocalTime { day: i64::from(t.date_naive().num_days_from_ce()), hour: t.hour() },
+        // A time that does not exist in the local zone (a clock change): the UTC day and hour stand in for it.
+        None => LocalTime { day: ms.div_euclid(MS_PER_DAY) + DAYS_TO_EPOCH, hour: (ms.rem_euclid(MS_PER_DAY) / 3_600_000) as u32 },
+    }
+}
+
+/// The passes of an agent that read its memory and ended: what "since the last pass" counts from. A held or failed pass read
+/// nothing to the end, and a queued one has not started.
+fn read_the_memory(d: &Dream) -> bool {
+    matches!(
+        d.state.as_str(),
+        dstate::READY | dstate::APPLIED | dstate::PARTLY | dstate::REFUSED | dstate::REJECTED | dstate::REVERTED
+    )
+}
+
+/// Whether the agent's memory changed since its last pass read it. An agent with no memory has not changed; one never
+/// dreamed has changed as soon as it has any.
+pub(crate) fn memory_changed(state: &AppState, agent_id: &str) -> Result<bool, String> {
+    let owner_id = SelfOwner::Uid(agent_id).owner_id(&state.mstore).map_err(|e| e.to_string())?;
+    let changed = state.id_store.agent_native_memory_last_change_ms(&owner_id, PASS_SOURCE).map_err(|e| e.to_string())?;
+    let Some(changed) = changed else { return Ok(false) };
+    let dreams = state.id_store.dream_list(Some(memory_kind::PERSONAL), Some(agent_id), None, 50).map_err(|e| e.to_string())?;
+    let last_read = dreams.iter().filter(|d| read_the_memory(d)).filter_map(|d| d.ended_at_ms).max();
+    Ok(last_read.is_none_or(|read| changed > read))
+}
+
+/// Queue the nightly sweep of every agent whose memory changed and has not been swept today, when `now` is in the night.
+/// Returns how many were queued. A store error on one agent leaves that agent for the next round.
+pub(crate) fn queue_nightly(state: &AppState, now_ms: i64) -> usize {
+    queue_nightly_at(state, now_ms, local_time(now_ms))
+}
+
+pub(crate) fn queue_nightly_at(state: &AppState, now_ms: i64, today: LocalTime) -> usize {
+    if !NIGHT_HOURS.contains(&today.hour) {
+        return 0;
+    }
+    let agents = match state.mstore.agent_def_list() {
+        Ok(a) => a,
+        Err(e) => {
+            tracing::warn!("dream.nightly: the agents could not be listed: {e}");
+            return 0;
+        }
+    };
+    let mut queued = 0;
+    for agent in agents.iter().filter(|a| a.is_seeded == 0) {
+        let dreams = match state.id_store.dream_list(Some(memory_kind::PERSONAL), Some(&agent.id), None, 50) {
+            Ok(d) => d,
+            Err(e) => {
+                tracing::warn!(agent = %agent.id, "dream.nightly: {e}");
+                continue;
+            }
+        };
+        let last_sweep = dreams.iter().find(|d| d.trigger_kind == trigger::NIGHTLY).map(|d| local_time(d.created_at_ms).day);
+        // A pass that waits for the person is theirs to decide first; another over the same memory would stack behind it.
+        let waiting_for_person = dreams.iter().any(|d| d.state == dstate::READY);
+        if !nightly_due(last_sweep, today.day) || waiting_for_person {
+            continue;
+        }
+        match memory_changed(state, &agent.id) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(e) => {
+                tracing::warn!(agent = %agent.id, "dream.nightly: {e}");
+                continue;
+            }
+        }
+        match super::dream_run::queue_dream(state, &agent.id, trigger::NIGHTLY, now_ms) {
+            Ok(_) => queued += 1,
+            // One already queued or running for the agent: nothing to add.
+            Err(e) => tracing::debug!(agent = %agent.id, "dream.nightly: {e}"),
+        }
+    }
+    if queue_nightly_global(state, now_ms, today) {
+        queued += 1;
+    }
+    queued
+}
+
+/// Whether an entry of Global Memory a pass may read was written by someone other than a pass since the last Global pass read it
+/// or was decided. A pass's own write, and the undo of one, are written under the pass's name (`dream_target::GLOBAL_WRITER`) and
+/// are no change, whatever the clock says: a pass is never queued over its own output. A Global Memory no pass has read counts
+/// as changed; one with no entry a pass may read has not.
+fn global_changed(state: &AppState, passes: &[Dream]) -> Result<bool, String> {
+    let entries = state.id_store.bundle_list_global().map_err(|e| e.to_string())?;
+    let last_read = passes.iter().filter(|d| read_the_memory(d)).filter_map(|d| d.decided_at_ms.max(d.ended_at_ms)).max();
+    for entry in entries.iter().filter(|b| global_dream::eligible(b)) {
+        let Some(read) = last_read else { return Ok(true) };
+        if entry.updated_at <= read {
+            continue;
+        }
+        let latest = state.id_store.bundle_version_latest(&entry.id).map_err(|e| e.to_string())?;
+        if latest.is_none_or(|v| v.written_by != GLOBAL_WRITER) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The nightly tidy pass of Global Memory (SPEC_DREAMS_V2 §7.3, T4): once per local day, when an entry changed since the last
+/// pass read it, and never while an earlier pass of Global Memory waits for a person: it would stack behind it. Returns whether
+/// one was queued. The pass runs when `dream_run` lets it (the person away, the machine quiet, the caps).
+pub(crate) fn queue_nightly_global(state: &AppState, now_ms: i64, today: LocalTime) -> bool {
+    const L: &str = "dream.nightly: Global Memory";
+    let passes: Vec<Dream> = match state.id_store.dream_list(Some(memory_kind::GLOBAL), None, None, 50) {
+        Ok(all) => all.into_iter().filter(|d| d.agent_id == GLOBAL_ID).collect(),
+        Err(e) => {
+            tracing::warn!("{L}: {e}");
+            return false;
+        }
+    };
+    let last_sweep = passes.iter().find(|d| d.trigger_kind == trigger::NIGHTLY).map(|d| local_time(d.created_at_ms).day);
+    if !nightly_due(last_sweep, today.day) || passes.iter().any(|d| d.state == dstate::READY) {
+        return false;
+    }
+    match global_changed(state, &passes) {
+        Ok(true) => {}
+        Ok(false) => return false,
+        Err(e) => {
+            tracing::warn!("{L}: {e}");
+            return false;
+        }
+    }
+    match queue_global(state, trigger::NIGHTLY, now_ms) {
+        Ok(_) => true,
+        // One already queued or running, or nothing a pass may read: nothing to add.
+        Err(e) => {
+            tracing::debug!("{L}: {e}");
+            false
+        }
+    }
+}
+
+/// An agent's session was just compacted: queue its dream (T1), unless dreams are off or its memory is unchanged.
+pub(crate) fn on_compaction(state: &AppState, agent_id: &str, now_ms: i64) {
+    if !settings(state).enabled {
+        return;
+    }
+    match memory_changed(state, agent_id) {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(e) => {
+            tracing::warn!(agent = %agent_id, "dream.compaction: {e}");
+            return;
+        }
+    }
+    if let Err(e) = super::dream_run::queue_dream(state, agent_id, trigger::COMPACTION, now_ms) {
+        tracing::debug!(agent = %agent_id, "dream.compaction: {e}");
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/dream_triggers_tests.rs"]
+mod tests;

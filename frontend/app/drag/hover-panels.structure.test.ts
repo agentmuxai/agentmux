@@ -36,6 +36,7 @@ const NOT_A_PANEL: Record<string, string> = {
     "app/view/agent/attachments/AttachmentTray.tsx": "a hover holds the undo countdown of a removal; no panel",
     "app/view/agent/components/SlashAutocomplete.tsx": "highlights a row of a picker that is open (typing opened it)",
     "app/view/agent/components/SlashCommandPicker.tsx": "highlights a row of a picker that is open",
+    "app/view/drone/drone-agent-picker.tsx": "highlights a row of a list that typing opened; no panel opens on hover",
     "app/view/agent/components/ToolBlock.tsx": "holds the block open while the pointer is on it; its peek is useToolPeek over useNodePeek (guarded)",
     "app/view/agent/components/question-panel-activity.ts": "notes that the pointer is on a question panel, which is already open",
     "app/view/agent/components/question-panel-view.tsx": "notes that the pointer is on a question panel, which is already open",

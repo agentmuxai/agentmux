@@ -6,6 +6,7 @@
 const DRIVERS = {
     windows: async () => (await import("./windows.mjs")).createWindowsDriver(),
     macos: async () => (await import("./macos.mjs")).createMacosDriver(),
+    linux: async () => (await import("./linux.mjs")).createLinuxDriver(),
 };
 
 /** The operating systems that have a driver. */

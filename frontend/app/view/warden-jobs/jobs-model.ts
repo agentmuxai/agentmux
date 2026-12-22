@@ -55,7 +55,7 @@ export class JobsModel {
     private unsubs: Array<() => void> = [];
     private poll: ReturnType<typeof setInterval> | null = null;
     private debounce: ReturnType<typeof setTimeout> | null = null;
-    private inflight = false;
+    private inflight: Promise<void> | null = null;
     private again = false;
 
     constructor() {
@@ -110,26 +110,31 @@ export class JobsModel {
         }, DEBOUNCE_MS);
     }
 
-    /** One `jobs.list` at a time; a refresh asked for meanwhile runs once after it. */
+    /** One `jobs.list` at a time; a refresh asked for meanwhile runs once after it, and its promise settles
+     *  once that fresh list is in (so a caller that needs the current list can await it). */
     async refresh(): Promise<void> {
         if (this.inflight) {
             this.again = true;
-            return;
+            return this.inflight;
         }
-        this.inflight = true;
-        try {
-            this.setList(await RpcApi.JobsListCommand(TabRpcClient, {}));
-            this.setError(null);
-        } catch (e) {
-            // The last list stays: a failed refresh says nothing about it.
-            this.setError(String(e));
-        } finally {
-            this.inflight = false;
-            if (this.again) {
-                this.again = false;
-                void this.refresh();
+        const run = async () => {
+            try {
+                do {
+                    this.again = false;
+                    try {
+                        this.setList(await RpcApi.JobsListCommand(TabRpcClient, {}));
+                        this.setError(null);
+                    } catch (e) {
+                        // The last list stays: a failed refresh says nothing about it.
+                        this.setError(String(e));
+                    }
+                } while (this.again);
+            } finally {
+                this.inflight = null;
             }
-        }
+        };
+        this.inflight = run();
+        await this.inflight;
     }
 
     /** One job's runs, newest first, at most `limit`; `before` pages on from the last one shown. */

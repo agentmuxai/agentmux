@@ -41,13 +41,13 @@ pub struct Pace {
 }
 
 /// The time `limit` leaves room again: when the `count - limit + needed`-th oldest of `times` leaves the window.
-fn room_at(mut times: Vec<i64>, limit: usize, needed: usize) -> i64 {
+pub(super) fn room_at(mut times: Vec<i64>, limit: usize, needed: usize) -> i64 {
     times.sort_unstable();
     let leaves = (times.len() + needed).saturating_sub(limit).max(1);
     times.get(leaves - 1).map_or(0, |t| t + WINDOW_MS)
 }
 
-fn when(now: i64, at: i64) -> String {
+pub(super) fn when(now: i64, at: i64) -> String {
     let minutes = ((at - now).max(0) + 59_999) / 60_000;
     if minutes <= 1 {
         "in about a minute".to_string()

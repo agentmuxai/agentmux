@@ -9,6 +9,7 @@
  * panel's bottom in view when it opens or changes.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { CloseButton, IconButton } from "@/app/element/ui";
 import "@/app/element/ui/card.scss";
 import { revealDetail } from "@/app/element/ui/detail-reveal";
@@ -16,7 +17,7 @@ import { createEffect, createSignal, on, onCleanup, onMount, Show, type JSX } fr
 import "./AgentCreatePanel.scss";
 import "./AgentRowPanel.scss";
 
-export interface AgentRowPanelProps {
+interface AgentRowPanelProps {
     /** The agent's name. */
     title: string;
     /** What the panel is showing now ("Rename", "Seat"), after the name. */
@@ -109,7 +110,7 @@ export const AgentRowPanel = (props: AgentRowPanelProps): JSX.Element => {
                             {(back) => (
                                 <IconButton
                                     icon="arrow-left"
-                                    label="Back"
+                                    label={t("agentRowPanel.back")}
                                     density="compact"
                                     onClick={() => back()()}
                                     data-testid="agent-row-panel-back"

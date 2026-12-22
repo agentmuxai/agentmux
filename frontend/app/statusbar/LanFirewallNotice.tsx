@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // What Windows Firewall does to other computers reaching this one, where the person turns pairing on (Settings >
-// Paired devices, and the host popover that holds Pair a device), with the one button that fixes it: AgentMux asks
+// Paired devices, and the host popover that holds Pair a mobile device), with the one button that fixes it: AgentMux asks
 // Windows for permission once, through the helper in its install folder
 // (docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.2 and 4.3). srv takes `lan:firewall:setup` from the AgentMux window
 // only, and nothing starts it but this click: a "no" to Windows' prompt is not asked again by itself.
@@ -19,7 +19,7 @@ import { firewallMessage, type FirewallSurface } from "./lan-indicator";
 
 /** The verdicts a click can fix: a rule that is missing, or a Block rule. A Public network and an administrator's policy
  *  are not the setup's to change (spec 4.3, 4.4). */
-export function setupCanFix(status: string | null | undefined): boolean {
+function setupCanFix(status: string | null | undefined): boolean {
     return status === "needs-setup" || status === "blocked";
 }
 
@@ -75,7 +75,7 @@ export function createLanFirewallSetup(status?: () => string | null | undefined)
     });
     return { busy, answer, run };
 }
-export type LanFirewallSetup = ReturnType<typeof createLanFirewallSetup>;
+type LanFirewallSetup = ReturnType<typeof createLanFirewallSetup>;
 
 /** The button, shown only for a verdict the setup can fix. */
 export function LanFirewallSetupButton(props: { status: string | null | undefined; setup: LanFirewallSetup }): JSX.Element {

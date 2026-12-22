@@ -254,8 +254,10 @@ describe("release-core.yml: the Store line of the run summary", () => {
     const store = jobBlock(core, "ms-store");
     const note = jobBlock(core, "ms-store-note");
 
-    it("submission itself is as it was: off unless the switch is on, after publish, and a Store problem never fails the release", () => {
-        expect(store).toMatch(/if: \$\{\{ vars\.MSSTORE_SUBMIT_ENABLED == 'true' && !cancelled\(\) && needs\.publish\.result == 'success' \}\}/);
+    it("submission itself is as it was: off unless the switch is on, after publish (or a listing-only run for the run's own tag), and a Store problem never fails the release", () => {
+        expect(store).toMatch(
+            /if: \$\{\{ vars\.MSSTORE_SUBMIT_ENABLED == 'true' && !cancelled\(\) && \(needs\.publish\.result == 'success' \|\| \(vars\.MSSTORE_LISTING_ONLY == github\.ref_name && github\.ref_type == 'tag'\)\) \}\}/,
+        );
         expect(store).toMatch(/needs: \[gate, publish\]/);
         expect(store).toMatch(/continue-on-error: true/);
     });

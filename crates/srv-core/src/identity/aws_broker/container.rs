@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! What a container agent is given so its AWS SDK and CLI find the broker (spec §4): a config file with one
-//! `credential_process` profile per grant, mounted read-only, and up to four environment variables. The file is the
+//! `credential_process` profile per grant, mounted read-only, and three environment variables. The file is the
 //! same for every agent (who may have which grant is srv's decision on each request, not the file's), so there is one
 //! folder, not one per agent: no agent name is ever a folder name.
 //!
@@ -29,18 +29,16 @@ pub fn render_into(root: &Path, policy: &Policy) -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
-/// The variables a container's exec gets when `policy` shares grants. `AWS_PROFILE` is the policy's default grant, so
-/// a bare `aws s3 ls` uses it; without one, a profile is named per command.
-pub fn env_for(policy: &Policy) -> Vec<(String, String)> {
-    let mut env = vec![
+/// The variables a container's exec gets when `policy` shares grants. The policy's default grant is the config's
+/// `[default]` profile, so a bare `aws s3 ls` uses it; without one, a profile is named per command. `AWS_PROFILE` is never
+/// set here: a harness that sees it (OpenCode, Pi, Hermes) offers Amazon Bedrock as a model provider, and a grant is for the
+/// agent's own AWS reads, not for models.
+pub fn env_for(_policy: &Policy) -> Vec<(String, String)> {
+    vec![
         ("AWS_CONFIG_FILE".to_string(), format!("{CONTAINER_AWS_DIR}/{CONFIG_FILE}")),
         ("AWS_SHARED_CREDENTIALS_FILE".to_string(), "/dev/null".to_string()),
         ("AWS_EC2_METADATA_DISABLED".to_string(), "true".to_string()),
-    ];
-    if let Some(default) = &policy.default_grant {
-        env.push(("AWS_PROFILE".to_string(), default.clone()));
-    }
-    env
+    ]
 }
 
 /// The policy now in force, if it shares anything.
@@ -131,15 +129,13 @@ mod tests {
     }
 
     #[test]
-    fn the_four_variables_point_the_sdk_at_the_mounted_config_and_nothing_else() {
+    fn the_three_variables_point_the_sdk_at_the_mounted_config_and_nothing_else() {
         let env: std::collections::HashMap<_, _> = env_for(&Policy::parse(POLICY).unwrap()).into_iter().collect();
         assert_eq!(env["AWS_CONFIG_FILE"], "/opt/agentmux/aws/config");
         assert_eq!(env["AWS_SHARED_CREDENTIALS_FILE"], "/dev/null");
         assert_eq!(env["AWS_EC2_METADATA_DISABLED"], "true");
-        assert_eq!(env["AWS_PROFILE"], "read");
-        assert_eq!(env.len(), 4);
-        let no_default = Policy::parse(r#"{ "version": 1, "grants": { "x": { "tier": "read", "mint": { "kind": "host_profile", "profile": "p" } } } }"#).unwrap();
-        assert!(!env_for(&no_default).iter().any(|(k, _)| k == "AWS_PROFILE"), "no default grant, no AWS_PROFILE");
+        assert_eq!(env.len(), 3);
+        assert!(!env.contains_key("AWS_PROFILE"), "the default grant is the config's [default] profile, never a variable a harness reads");
     }
 
     #[test]

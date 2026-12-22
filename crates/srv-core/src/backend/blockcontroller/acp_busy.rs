@@ -1,0 +1,390 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! A provider that says it is busy: a 429 (Vertex's "Resource exhausted. Please try again later", an API's "too many
+//! requests"). That is not an answer and not the account's quota: the same call goes through a little later. An
+//! Antigravity agent says it as a reply and ends the turn as an answered one (`stopReason: "end_turn"`, the reply starting
+//! with the warning mark); another harness may refuse the prompt with a JSON-RPC error. Either way the turn used to end there,
+//! as if it were done, and the person had to send it again.
+//!
+//! srv now waits and sends the same prompt again, the pane showing the wait as it shows a CLI's own retry
+//! (`agent_api_retry`). The wait doubles from 30 s up to 10 minutes, and a provider that says how long to wait
+//! (`retry_after`) is believed when that is longer; after [`MAX_ATTEMPTS`] sends (about two hours) the turn is left as the
+//! provider's refusal and the pane shows it as rate-limited, which the leader hears through the agent's failure event. A
+//! Vertex capacity 429 on a Gemini 4 model can last longer than a few minutes, and an agent left idle after the first
+//! three waits sat for hours until a leader noticed. Each wait is stretched by up to a fifth at random, so agents that were
+//! refused together do not come back together. A message the person sent in the meantime is theirs: the turn is not
+//! repeated over it.
+//!
+//! A pool that stays busy through [`FALLBACK_AFTER`] sends is not waited on any longer by an agent that has a model in
+//! another pool (a Gemini 4 Neon agent has Gemini 4 Carbon, [`FALLBACKS`]): srv moves the running session to that model,
+//! says so in the pane, sends the turn again a moment later and gives it the whole ladder again on the new model. Only the
+//! session moves: the agent's saved model is not changed, so a restart is on its own model again.
+//!
+//! A spent ladder also holds the agent: it is stored with a reset ten minutes ahead (`PROVIDER_BUSY_TITLE`), so it counts as
+//! limited until then and a message to it waits for the provider instead of starting a turn that would be turned away.
+
+use std::time::Duration;
+
+use serde_json::Value;
+
+use super::*;
+use crate::agents::failure::{classify, AgentFailure, FailureClass, PROVIDER_BUSY_HOLD_MS, PROVIDER_BUSY_TITLE};
+
+/// How many times srv sends a busy turn again before it leaves the refusal standing.
+pub(super) const MAX_ATTEMPTS: usize = 16;
+
+/// The first wait, which doubles with each busy answer.
+const FIRST_WAIT_SECS: u64 = 30;
+
+/// The longest srv waits between two sends, whatever the provider asks for.
+const LONGEST_WAIT_SECS: u64 = 600;
+
+/// The most a wait is stretched by chance, as a fraction of it.
+const JITTER: f64 = 0.2;
+
+/// How many times a busy turn is sent again on the agent's own model before it moves to its fallback model.
+pub(super) const FALLBACK_AFTER: usize = 3;
+
+/// A model whose pool stays busy, and the model in another pool the agent moves to (`gemini-4-neon` shares Google's capacity
+/// with every other Vertex user of it; Carbon has a pool of its own).
+const FALLBACKS: &[(&str, &str)] = &[("gemini-4-neon", "gemini-4-carbon")];
+
+/// The wait before a turn is sent on the fallback model, to let the switch reach the harness first.
+const FALLBACK_PAUSE_SECS: u64 = 3;
+
+/// The longest reply that can be the provider's busy warning and nothing else: a long one is the agent talking.
+const BUSY_REPLY_MAX: usize = 400;
+
+/// The wait before send number `attempt` (from 0): 30 s, 60 s, 120 s and so on up to ten minutes, or `None` when the ladder is
+/// spent. `asked` is how long the provider said to wait (seconds), when it did: a longer ask than srv's own wait is believed,
+/// up to the same ten minutes.
+pub(super) fn backoff(attempt: usize, asked: Option<u64>) -> Option<Duration> {
+    if attempt >= MAX_ATTEMPTS {
+        return None;
+    }
+    let own = FIRST_WAIT_SECS.saturating_mul(1u64 << attempt.min(16)).min(LONGEST_WAIT_SECS);
+    Some(Duration::from_secs(own.max(asked.unwrap_or(0)).min(LONGEST_WAIT_SECS)))
+}
+
+/// `wait` stretched by up to a fifth, `unit` (0 to 1) being the chance: never shorter, so what the provider asked for still holds.
+pub(super) fn with_jitter(wait: Duration, unit: f64) -> Duration {
+    wait.mul_f64(1.0 + JITTER * unit.clamp(0.0, 1.0))
+}
+
+/// The model `select`'s current one falls back to when its pool stays busy, as the harness lists it: `None` when the
+/// current model has no fallback (it is the fallback, or not one of [`FALLBACKS`]) or the harness does not list it.
+pub(super) fn fallback_for(select: &harness_options::Select) -> Option<String> {
+    let (_, to) = FALLBACKS.iter().find(|(from, _)| *from == select.current)?;
+    select.resolve_value(to)
+}
+
+/// What the pane says when the agent moved to its fallback model.
+pub(super) fn fallback_text(from: &str, to: &str, sends: usize) -> String {
+    format!("{from} stayed busy for {sends} tries, so this agent moved to {to} and sends the turn again there. Its saved model is unchanged.")
+}
+
+/// A chance in `[0, 1)`.
+fn unit_random() -> f64 {
+    (uuid::Uuid::new_v4().as_u128() % 10_000) as f64 / 10_000.0
+}
+
+/// The failure stored when every wait was spent and the provider is still busy: its own busy failure, held until `now_ms` plus
+/// [`PROVIDER_BUSY_HOLD_MS`] so the agent counts as limited for that long (`agent_state::decide`).
+pub(super) fn spent_failure(said: &str, now_ms: u64) -> AgentFailure {
+    let mut failure = classify(None, None, said.trim(), None);
+    failure.code = FailureClass::RateLimited;
+    failure.title = PROVIDER_BUSY_TITLE.to_string();
+    failure.resets_at_ms = Some(now_ms.saturating_add(PROVIDER_BUSY_HOLD_MS));
+    failure
+}
+
+/// How long a provider's 429 error says to wait, in seconds: `retry_after` (or `retryAfter`, `retry_after_seconds`) in the
+/// error's `data`, as a whole number or a numeric string. `None` when it does not say.
+pub(super) fn retry_after_secs(error: &Value) -> Option<u64> {
+    ["/data/retry_after", "/data/retryAfter", "/data/retry_after_seconds", "/data/retryAfterSeconds"].iter().find_map(|p| {
+        let v = error.pointer(p)?;
+        v.as_u64().or_else(|| v.as_str()?.trim().parse::<u64>().ok())
+    })
+}
+
+/// Whether a whole reply is the harness's own warning that the provider is busy ("⚠ Resource exhausted. Please try again
+/// later"): short, and opening with the warning mark, as the quota warning does (`acp_quota`).
+pub(super) fn busy_reply(reply: &str) -> bool {
+    let reply = reply.trim();
+    reply.starts_with('\u{26a0}') && reply.len() <= BUSY_REPLY_MAX && classify(None, None, reply, None).code == FailureClass::RateLimited
+}
+
+/// Whether a resolved prompt was refused as busy, in either form: a JSON-RPC `error` that is the
+/// provider being busy, or a reply that is the harness's busy warning and nothing else. A reservation
+/// for such a prompt is released, not settled: the provider never took the prompt, so nothing was spent.
+pub(super) fn busy_refusal(json: &Value, reply: &str) -> bool {
+    json.get("error").is_some_and(busy_error) || busy_reply(reply)
+}
+
+/// Whether a turn's JSON-RPC `error` is the provider being busy: a 429, or words that say so.
+pub(super) fn busy_error(error: &Value) -> bool {
+    let status = ["/data/http_status", "/data/status"].iter().find_map(|p| error.pointer(p).and_then(Value::as_u64));
+    status == Some(429) || classify(None, None, &error.to_string(), None).code == FailureClass::RateLimited
+}
+
+/// What became of a busy answer.
+enum Busy {
+    /// The same prompt is sent again after the wait.
+    Retrying,
+    /// Every wait was spent: the pane shows the refusal.
+    Spent,
+    /// The person has sent something since, or there is nothing to send again: the turn ends as it would have.
+    Superseded,
+}
+
+impl AcpStdoutReader {
+    /// The turn ended on a JSON-RPC `error` (`json`): when that is the provider being busy, send it again after the wait the error
+    /// asks for (or srv's own); `false` when it is some other error, or the turn is the person's to continue.
+    pub(super) fn answer_busy_error(&self, json: &Value) -> bool {
+        let Some(error) = json.get("error").filter(|e| busy_error(e)) else { return false };
+        self.answer_busy(&json.to_string(), retry_after_secs(error))
+    }
+
+    /// The turn ended on a busy answer (`said`): send it again after a wait, or show it as rate-limited once the ladder is
+    /// spent. `false` when the turn is the person's to continue (they sent something since), so it ends as it would have.
+    pub(super) fn answer_busy(&self, said: &str, retry_after: Option<u64>) -> bool {
+        match self.retry_busy_turn(retry_after) {
+            Busy::Retrying => true,
+            Busy::Superseded => false,
+            Busy::Spent => {
+                let failure = spent_failure(said, agentmux_common::time::now_ms_u64());
+                crate::backend::blockcontroller::persistent::surface_failure(
+                    &self.block_id_stdout,
+                    &failure,
+                    self.broker_clone.as_deref(),
+                    &self.mstore_clone,
+                    &self.event_bus_clone,
+                );
+                true
+            }
+        }
+    }
+
+    /// Move the running session to the fallback model of its current one ([`fallback_for`]) and say so in the pane: the model
+    /// (as the harness lists it) it moved to, or `None` when it has none to move to, has no open session, or the harness's input
+    /// is closed.
+    fn fall_back_model(&self, sends: usize) -> Option<String> {
+        let (tx, request, from, to) = {
+            let mut inner = self.inner_clone.lock().unwrap();
+            let session = inner.session_id.clone()?;
+            let tx = inner.stdin_tx.clone()?;
+            let select = inner.harness.model.clone()?;
+            let to = fallback_for(&select)?;
+            let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
+            let request = harness_options::switch_request(id, &session, &select.config_id, &select.wire_value(&to)).to_string();
+            // A model of the `models` block is answered with no options: the answer's handler shows the one it moved to.
+            if select.config_id == harness_options::MODELS_BLOCK_ID {
+                let (nobody, _) = tokio::sync::oneshot::channel();
+                inner.option_switches.insert(id, (nobody, Some(to.clone())));
+            }
+            let name_of = |value: &str| select.choices.iter().find(|c| c.value == value).map_or_else(|| value.to_string(), |c| c.name.clone());
+            (tx, (id, request), name_of(&select.current), (to.clone(), name_of(&to)))
+        };
+        let (id, request) = request;
+        if tx.try_send(request).is_err() {
+            self.inner_clone.lock().unwrap().option_switches.remove(&id);
+            tracing::warn!(block_id = %self.block_id_stdout, "[acp] the fallback model could not be sent: channel full or closed");
+            return None;
+        }
+        let (value, to_name) = to;
+        tracing::info!(block_id = %self.block_id_stdout, to = %value, sends, "[acp] the provider stayed busy; the agent moves to its fallback model");
+        if let Some(broker) = self.broker_clone.as_ref() {
+            let error = serde_json::json!({ "jsonrpc": "2.0", "id": 0, "error": { "code": -32603, "message": fallback_text(&from, &to_name, sends) } });
+            crate::backend::blockcontroller::shell::handle_append_block_file(
+                broker,
+                &self.block_id_stdout,
+                ACP_OUTPUT_SUBJECT,
+                format!("{error}
+").as_bytes(),
+                self.filestore_clone.as_ref(),
+                self.global_output_zone.as_deref(),
+            );
+        }
+        Some(value)
+    }
+
+    fn retry_busy_turn(&self, retry_after: Option<u64>) -> Busy {
+        let sends = self.watch.lock().unwrap().busy_attempts;
+        // A pool that stayed busy through the first sends: the agent moves to its fallback model, and the ladder starts again there.
+        let fell_back = if sends >= FALLBACK_AFTER { self.fall_back_model(sends) } else { None };
+        let (attempt, wait) = if fell_back.is_some() {
+            (0, Duration::from_secs(FALLBACK_PAUSE_SECS))
+        } else {
+            let Some(wait) = backoff(sends, retry_after).map(|w| with_jitter(w, unit_random())) else {
+                // The next turn gets the whole ladder again.
+                self.watch.lock().unwrap().busy_attempts = 0;
+                return Busy::Spent;
+            };
+            (sends, wait)
+        };
+        let prompt = {
+            let inner = self.inner_clone.lock().unwrap();
+            // Something queued is the person's newer message: it goes next, and this turn is not repeated over it.
+            if inner.pending_prompt.is_some() || !self.outstanding_prompt_ids_clone.lock().unwrap().is_empty() {
+                return Busy::Superseded;
+            }
+            match inner.last_prompt.clone() {
+                Some(prompt) => prompt,
+                None => return Busy::Superseded,
+            }
+        };
+        self.watch.lock().unwrap().busy_attempts = attempt + 1;
+        let max_retries = u32::try_from(MAX_ATTEMPTS).unwrap_or(u32::MAX);
+        let attempt_no = u32::try_from(attempt + 1).unwrap_or(u32::MAX);
+        let wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+        crate::backend::agent_api_retry::show_srv_retry(self.broker_clone.as_deref(), &self.block_id_stdout, attempt_no, max_retries, wait_ms);
+        tracing::info!(block_id = %self.block_id_stdout, attempt = attempt_no, wait_secs = wait.as_secs(), "[acp] the provider is busy; the turn is sent again after a wait");
+        let block_id = self.block_id_stdout.clone();
+        let broker = self.broker_clone.clone();
+        let inner = self.inner_clone.clone();
+        let rpc_id = self.rpc_id_clone.clone();
+        let outstanding = self.outstanding_prompt_ids_clone.clone();
+        let health = self.health_clone.clone();
+        let filestore = self.filestore_clone.clone();
+        let global_output_zone = self.global_output_zone.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
+            crate::backend::agent_api_retry::clear_srv_retry(broker.as_deref(), &block_id);
+            let mut inner = inner.lock().unwrap();
+            // Still the turn that was busy: no prompt in flight, nothing queued, and the last thing sent is the one waiting
+            // (a newer message the person sent in the wait changed it), on a process that is still there.
+            if inner.stdin_tx.is_none() || inner.pending_prompt.is_some() || inner.last_prompt.as_deref() != Some(prompt.as_str()) {
+                return;
+            }
+            if !outstanding.lock().unwrap().is_empty() {
+                return;
+            }
+            let Some(sid) = inner.session_id.clone() else { return };
+            inner.pending_prompt = Some(prompt);
+            inner.pending_failed_write = false;
+            flush_held_prompt(
+                &block_id,
+                &rpc_id,
+                &outstanding,
+                &health,
+                broker.as_ref(),
+                filestore.as_ref(),
+                global_output_zone.as_deref(),
+                &mut inner,
+                &sid,
+            );
+        });
+        Busy::Retrying
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn waits_double_from_thirty_seconds_to_ten_minutes_then_stop() {
+        let waits: Vec<u64> = (0..MAX_ATTEMPTS).map(|n| backoff(n, None).unwrap().as_secs()).collect();
+        assert_eq!(&waits[..6], &[30, 60, 120, 240, 480, 600]);
+        assert!(waits[5..].iter().all(|w| *w == 600), "no wait is longer than ten minutes");
+        assert_eq!(backoff(MAX_ATTEMPTS, None), None);
+        // About two hours in all: a capacity 429 that lasts is ridden out, not left to a leader to notice.
+        assert!((7000..=8000).contains(&waits.iter().sum::<u64>()), "{}", waits.iter().sum::<u64>());
+    }
+
+    #[test]
+    fn a_longer_ask_from_the_provider_is_believed_up_to_ten_minutes() {
+        assert_eq!(backoff(0, Some(90)), Some(Duration::from_secs(90)));
+        assert_eq!(backoff(3, Some(10)), Some(Duration::from_secs(240)), "a shorter ask never shortens srv's own wait");
+        assert_eq!(backoff(0, Some(86_400)), Some(Duration::from_secs(600)));
+    }
+
+    #[test]
+    fn the_providers_retry_after_is_read_as_seconds() {
+        assert_eq!(retry_after_secs(&json!({ "data": { "retry_after": 45 } })), Some(45));
+        assert_eq!(retry_after_secs(&json!({ "data": { "retryAfter": "30" } })), Some(30));
+        assert_eq!(retry_after_secs(&json!({ "data": { "retry_after_seconds": 2 } })), Some(2));
+        assert_eq!(retry_after_secs(&json!({ "data": { "http_status": 429 } })), None);
+        assert_eq!(retry_after_secs(&json!({ "message": "busy" })), None);
+    }
+
+    fn models(current: &str, listed: &[&str]) -> harness_options::Select {
+        harness_options::Select {
+            config_id: "model".into(),
+            current: current.into(),
+            choices: listed.iter().map(|m| harness_options::Choice { value: (*m).into(), name: format!("name of {m}") }).collect(),
+        }
+    }
+
+    #[test]
+    fn a_neon_agent_falls_back_to_carbon_when_the_harness_lists_it() {
+        let both = models("gemini-4-neon", &["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"]);
+        assert_eq!(fallback_for(&both).as_deref(), Some("gemini-4-carbon"));
+        assert_eq!(fallback_for(&models("gemini-4-neon", &["gemini-4-neon"])), None, "a model the harness does not list is never moved to");
+    }
+
+    #[test]
+    fn a_model_that_is_the_fallback_or_has_none_stays_where_it_is() {
+        let all = ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"];
+        assert_eq!(fallback_for(&models("gemini-4-carbon", &all)), None, "the fallback has no fallback: no ping-pong");
+        assert_eq!(fallback_for(&models("gemini-4-hydrogen", &all)), None);
+    }
+
+    #[test]
+    fn the_pane_names_both_models_and_the_tries() {
+        let said = fallback_text("Gemini 4 Neon", "Gemini 4 Carbon", 3);
+        assert!(said.contains("Gemini 4 Neon") && said.contains("Gemini 4 Carbon") && said.contains("3 tries"), "{said}");
+    }
+
+    #[test]
+    fn a_wait_is_stretched_by_up_to_a_fifth_and_never_shortened() {
+        let wait = Duration::from_secs(100);
+        assert_eq!(with_jitter(wait, 0.0), wait);
+        assert_eq!(with_jitter(wait, 1.0), Duration::from_secs(120));
+        assert_eq!(with_jitter(wait, 0.5), Duration::from_secs(110));
+        assert_eq!(with_jitter(wait, 7.0), Duration::from_secs(120), "a chance past 1 is 1");
+        assert!((0..50).all(|_| (0.0..1.0).contains(&unit_random())));
+    }
+
+    #[test]
+    fn a_spent_ladder_is_stored_as_a_busy_provider_held_for_ten_minutes() {
+        let failure = spent_failure("\u{26a0} Resource exhausted. Please try again later", 1_000);
+        assert_eq!((failure.code, failure.title.as_str()), (FailureClass::RateLimited, PROVIDER_BUSY_TITLE));
+        assert_eq!(failure.resets_at_ms, Some(1_000 + 10 * 60 * 1000));
+    }
+
+    #[test]
+    fn vertexs_429_reply_is_busy() {
+        assert!(busy_reply("\u{26a0} Resource exhausted. Please try again later"));
+        assert!(busy_reply("  \u{26a0} Resource exhausted. Please try again later\n"));
+    }
+
+    #[test]
+    fn an_ordinary_or_long_reply_is_not_busy() {
+        // Not the warning mark: the agent talking about a 429.
+        assert!(!busy_reply("The provider answered Resource exhausted, so I will wait."));
+        assert!(!busy_reply("\u{26a0} The file is read-only."));
+        let long = format!("\u{26a0} Resource exhausted. {}", "x".repeat(BUSY_REPLY_MAX));
+        assert!(!busy_reply(&long));
+    }
+
+    #[test]
+    fn a_busy_refusal_is_either_form_and_an_ordinary_resolution_is_not() {
+        let busy_error = json!({ "id": 7, "error": { "code": -32603, "message": "request failed", "data": { "http_status": 429 } } });
+        assert!(busy_refusal(&busy_error, ""), "a 429 error: the reservation is released");
+        let busy_reply_json = json!({ "id": 7, "result": { "stopReason": "end_turn" } });
+        assert!(busy_refusal(&busy_reply_json, "\u{26a0} Resource exhausted. Please try again later"), "a busy-warning reply: released too");
+        let other_error = json!({ "id": 7, "error": { "code": -32603, "message": "invalid params" } });
+        assert!(!busy_refusal(&other_error, "some answered text"), "another error settles as spent");
+        assert!(!busy_refusal(&busy_reply_json, "here is the answer"), "an ordinary answer settles as spent");
+    }
+
+    #[test]
+    fn a_429_error_is_busy_and_another_error_is_not() {
+        assert!(busy_error(&json!({ "code": -32603, "message": "request failed", "data": { "http_status": 429 } })));
+        assert!(busy_error(&json!({ "code": -32603, "message": "Resource exhausted. Please try again later" })));
+        assert!(!busy_error(&json!({ "code": -32603, "message": "invalid params" })));
+    }
+}

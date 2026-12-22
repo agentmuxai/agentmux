@@ -21,15 +21,16 @@ import { closedAtLabel } from "@/app/store/user-workspace";
 import { tip } from "@/app/element/tip";
 import { OpenWindowRow } from "./OpenWindowRow";
 import type { WindowRename } from "./instance-panel-state";
+import { t } from "@/app/i18n/i18n";
 
 // A closed window's row: its name and how many of its agents run without it. That it is closed shows in
 // the row (greyed, a reopen button), so the row does not say so; the tooltip has the time. A row held
 // until srv lists the close has nothing to reopen or remove yet: it only keeps its place.
-export const ClosedRow = (props: { w: ClosedWindow; reopen: (w: ClosedWindow) => void; remove: (w: ClosedWindow) => void }): JSX.Element => (
+const ClosedRow = (props: { w: ClosedWindow; reopen: (w: ClosedWindow) => void; remove: (w: ClosedWindow) => void }): JSX.Element => (
     <Show
         when={!isHeldWindow(props.w)}
         fallback={
-            <div class="instance-panel-window-row instance-panel-window-row-closed" {...tip("Closed")}>
+            <div class="instance-panel-window-row instance-panel-window-row-closed" {...tip(t("instancePanelRows.closed"))}>
                 <span class="instance-panel-window-dot">◌</span>
                 <span class="instance-panel-window-name">{closedWindowLabel(props.w.name, props.w.running)}</span>
             </div>
@@ -37,7 +38,7 @@ export const ClosedRow = (props: { w: ClosedWindow; reopen: (w: ClosedWindow) =>
     >
         <div
             class="instance-panel-window-row instance-panel-window-row-closed"
-            {...tip(`${closedAtLabel(props.w.closed_at_ms)}. Click to reopen, right-click to remove`)}
+            {...tip(t("instancePanelRows.closedTip", { when: closedAtLabel(props.w.closed_at_ms) }))}
             role="button"
             tabIndex={0}
             onClick={() => props.reopen(props.w)}
@@ -51,7 +52,7 @@ export const ClosedRow = (props: { w: ClosedWindow; reopen: (w: ClosedWindow) =>
                 e.preventDefault();
                 e.stopPropagation();
                 openMenuAt(
-                    [{ label: "Remove from workspace", icon: MENU_ICON.close, click: () => props.remove(props.w) }],
+                    [{ label: t("openWindowRow.remove"), icon: MENU_ICON.close, click: () => props.remove(props.w) }],
                     e
                 );
             }}
@@ -62,7 +63,7 @@ export const ClosedRow = (props: { w: ClosedWindow; reopen: (w: ClosedWindow) =>
                 icon="rotate-left"
                 density="compact"
                 class="instance-panel-row-action"
-                label="Reopen"
+                label={t("instancePanelParts.reopen")}
                 onClick={(e) => {
                     e.stopPropagation();
                     props.reopen(props.w);
@@ -81,7 +82,7 @@ export type OpacityControlComponent = (p: {
 }) => JSX.Element;
 
 /** What an open window's row needs from the panel. */
-export interface OpenRowContext {
+interface OpenRowContext {
     OpacityControl: OpacityControlComponent;
     entries: Accessor<WindowEntry[]>;
     myLabel: Accessor<string | null>;
@@ -93,7 +94,7 @@ export interface OpenRowContext {
 }
 
 /** An open window's row. */
-export const renderOpenRow = (entry: WindowEntry, c: OpenRowContext): JSX.Element => {
+const renderOpenRow = (entry: WindowEntry, c: OpenRowContext): JSX.Element => {
     const i = () => c.entries().findIndex((e) => e.label === entry.label);
     const isCurrent = () => entry.label === c.myLabel();
     const isEditing = () => c.rename.editingLabel() === entry.label;

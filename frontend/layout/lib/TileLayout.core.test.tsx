@@ -117,6 +117,7 @@ import { beginPaneCapture, resetPaneCaptureGateForTests } from "@/app/drag/pane-
 import { REFLOW_CLIP, REFLOW_TRANSFORM, type ReflowEntry } from "./liveReflow";
 import type { SettlingPass } from "./settlingPass";
 import { dragState } from "./tilelayout-drag-state";
+import { beginRestorePreview, endRestorePreview } from "./layoutRestorePreview";
 import { LayoutTreeActionType, type TileLayoutContents } from "./types";
 
 function makeModel() {
@@ -432,6 +433,34 @@ describe("createTileLayout: a tile", () => {
         expect(el.style.opacity).toBe("1");
     });
 
+    it("draws a tile as a frame with the loading logo while the Restore click's preview stands, and not otherwise", () => {
+        const { el } = mountWithTile(makePlatform());
+        const model = h.model as unknown as Parameters<typeof beginRestorePreview>[0];
+        // Nothing is maximized: a stray flag draws nothing.
+        beginRestorePreview(model);
+        expect(el.querySelector(".agent-pane-loading-overlay")).toBeNull();
+        h.model.set.setMagnifiedId("n1");
+        expect(el.querySelector(".agent-pane-loading-overlay .brain-spinner")).not.toBeNull();
+        // The content stays mounted underneath: it is only covered.
+        expect(el.querySelector(".tile-leaf .content")).not.toBeNull();
+        endRestorePreview(model);
+        expect(el.querySelector(".agent-pane-loading-overlay")).toBeNull();
+    });
+
+    it("draws no frame for a chip or for the pane the pin layer already draws while the preview stands", () => {
+        const { el } = mountWithTile(makePlatform());
+        const model = h.model as unknown as Parameters<typeof beginRestorePreview>[0];
+        h.model.set.setMagnifiedId("other");
+        beginRestorePreview(model);
+        expect(el.querySelector(".agent-pane-loading-overlay")).not.toBeNull();
+        h.nodeModels.get("n1")!.set.setMinimized(true);
+        expect(el.querySelector(".agent-pane-loading-overlay")).toBeNull();
+        h.nodeModels.get("n1")!.set.setMinimized(false);
+        h.model.set.setPinMount({ nodeId: "n1", el: document.createElement("div") });
+        expect(el.querySelector(".agent-pane-loading-overlay")).toBeNull();
+        endRestorePreview(model);
+    });
+
     it("skips laying out a minimized pane while the window resizes, and says it is behind", () => {
         h.resizing = true;
         h.nodeModels.get("n1")!.set.setMinimized(true);
@@ -445,6 +474,33 @@ describe("createTileLayout: a tile", () => {
         const { el } = mountWithTile(makePlatform());
         expect(el.classList.contains("tile-resize-skip")).toBe(false);
         expect(h.markBehind).not.toHaveBeenCalled();
+    });
+
+    it("skips laying out a pane behind a maximized one while the window resizes, and says it is behind", () => {
+        h.resizing = true;
+        h.model.set.setMagnifiedId("other");
+        const { el } = mountWithTile(makePlatform());
+        expect(el.classList.contains("tile-magnified-away")).toBe(true);
+        expect(el.classList.contains("tile-resize-skip")).toBe(true);
+        expect(h.markBehind).toHaveBeenCalledWith("n1");
+    });
+
+    it("makes a pane behind a maximized one inert in its own turn after the layout change, so its controls leave the tab order as display: none would", async () => {
+        // `inert` is set as the DOM property (Solid's boolean-attribute path), so read it there.
+        const { el } = mountWithTile(makePlatform());
+        expect(el.inert).toBe(false);
+        h.model.set.setMagnifiedId("other");
+        // Not in the task of the layout change (tileInert.ts): the tile is already transparent and takes no pointer.
+        expect(el.inert).toBe(false);
+        await vi.waitFor(() => expect(el.inert).toBe(true));
+        h.model.set.setMagnifiedId(undefined);
+        await vi.waitFor(() => expect(el.inert).toBe(false));
+    });
+
+    it("draws a pane that starts behind a maximized one inert at once", () => {
+        h.model.set.setMagnifiedId("other");
+        const { el } = mountWithTile(makePlatform());
+        expect(el.inert).toBe(true);
     });
 
     it("hides a leaf that is mid-remount", () => {

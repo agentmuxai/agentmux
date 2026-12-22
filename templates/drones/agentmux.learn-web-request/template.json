@@ -1,0 +1,41 @@
+{
+  "templateVersion": 1,
+  "id": "agentmux.learn-web-request",
+  "version": "1.0.0",
+  "kind": "drone",
+  "name": "Learn: ask a website a question",
+  "description": "A Web request step reads the public details of a GitHub repository, and a message tells you what it found. It shows how a drone reads from outside AgentMux.",
+  "params": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string",
+        "title": "Repository",
+        "description": "A public GitHub repository, as owner/name, such as: nodejs/node."
+      },
+      "owner": {
+        "type": "string",
+        "title": "Who to tell",
+        "description": "The id of the agent that gets the message."
+      }
+    },
+    "required": [
+      "repo",
+      "owner"
+    ]
+  },
+  "trigger": {
+    "kind": "manual"
+  },
+  "policy": {
+    "overlap": "skip",
+    "catch_up": "skip",
+    "caps": {
+      "run_usd": 1
+    }
+  },
+  "outputs": [
+    "message:owner"
+  ],
+  "secrets": []
+}

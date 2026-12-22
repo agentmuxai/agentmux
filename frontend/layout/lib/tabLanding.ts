@@ -32,7 +32,7 @@ interface ShellLevel {
 }
 
 /** The shell a tab had in its pane when its drag began. */
-export interface TabShell {
+interface TabShell {
     blockId: string;
     /** From the pane's root down to the element that holds the content. Empty for a pane with no shell. */
     levels: ShellLevel[];

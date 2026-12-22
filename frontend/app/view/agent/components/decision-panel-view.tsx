@@ -5,6 +5,8 @@
 
 import { For, Show, type Accessor, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui/Button";
+import { promptClassOf, promptTone, type PromptClass } from "@/app/element/ui/prompt-class";
+import { PromptHeader } from "@/app/element/ui/PromptFrame";
 import { t } from "@/app/i18n/i18n";
 import { TextArea } from "@/app/element/ui/inputs";
 import clsx from "clsx";
@@ -15,7 +17,7 @@ import { SCOPE_HINT, SCOPE_LABEL, SCOPE_ORDER } from "./decision-panel-model";
 import type { DecisionActions } from "./decision-panel-actions";
 import type { DecisionState } from "./decision-panel-state";
 
-export interface DecisionViewProps {
+interface DecisionViewProps {
     s: DecisionState;
     d: DecisionActions;
 }
@@ -32,12 +34,17 @@ const DecisionPanelClip = (p: { getEl: Accessor<HTMLElement | null | undefined> 
     return null;
 };
 
+/** A permission gate is an Allow; a high-risk one is a Confirm (spec SPEC_PROMPT_CARDS_COLOURED_BY_TYPE_2026_12_15.md §3). */
+function decisionClass(s: DecisionState): PromptClass {
+    return promptClassOf(s.risk() === "high" ? "agent.decision.high-risk" : "agent.decision");
+}
+
 function MinimizedBar(props: DecisionViewProps): JSX.Element {
     const s = props.s;
     return (
         <Button
             variant="row"
-            tone={s.risk() === "high" ? "danger" : "attention"}
+            tone={s.risk() === "high" ? "danger" : "accent"}
             ref={(el) => {
                 s.rootEl = el;
             }}
@@ -60,7 +67,6 @@ function DecisionHeader(props: DecisionViewProps): JSX.Element {
     const s = props.s;
     return (
         <div class="agent-decision-panel-header">
-            <span class="agent-decision-panel-icon" aria-hidden="true">⚠</span>
             <span class="agent-decision-panel-title">
                 {t("decision.required")}
             </span>
@@ -186,7 +192,7 @@ function DecisionActionsRow(props: DecisionViewProps): JSX.Element {
                 </>
             }>
                 <Button
-                    tone={s.risk() === "high" ? "accent" : "attention"}
+                    tone={promptTone(decisionClass(s))}
                     pressed={s.risk() === "high" ? s.highRiskArmed() : undefined}
                     onClick={(e) => d.dispatchAllow(e)}
                     title={
@@ -227,6 +233,7 @@ function DecisionPanelFull(props: DecisionViewProps): JSX.Element {
                 s.rootEl = el;
             }}
             class="agent-decision-panel"
+            data-prompt-class={decisionClass(s)}
             data-toast-avoid
             data-operator-only=""
             data-operator-answers=""
@@ -239,6 +246,7 @@ function DecisionPanelFull(props: DecisionViewProps): JSX.Element {
             tabIndex={-1}
         >
             <DecisionPanelClip getEl={() => s.rootEl} />
+            <PromptHeader class={decisionClass(s)} />
             <DecisionHeader {...props} />
             <DecisionDetails {...props} />
             <ScopeFieldset {...props} />

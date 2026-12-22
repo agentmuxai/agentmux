@@ -20,7 +20,7 @@
  * `AgentPicker.handleRename`, since removed) so existing definitions
  * keep the same disk paths.
  */
-export function slugifyInstanceName(name: string): string {
+function slugifyInstanceName(name: string): string {
     return (name || "")
         .trim()
         .toLowerCase()

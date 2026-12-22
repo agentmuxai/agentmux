@@ -16,15 +16,15 @@ import { deriveInk, type DerivedBackdrop, type Signals } from "./ink";
 export type AppScheme = "dark" | "light";
 
 /** OKLCH lightness and chroma of a hue's surface. The deep tone keeps clear of the dead zone (spec §3.5), as does the pale. */
-export const BUILTIN_TONES: Record<AppScheme, { l: number; c: number }> = {
+const BUILTIN_TONES: Record<AppScheme, { l: number; c: number }> = {
     dark: { l: 0.23, c: 0.05 },
     light: { l: 0.955, c: 0.025 },
 };
 
 /** A hand override: the surface a backdrop uses instead of the derived tone, and why. */
-export const BUILTIN_OVERRIDES: Partial<Record<`${string}:${AppScheme}`, { surface: string; reason: string }>> = {};
+const BUILTIN_OVERRIDES: Partial<Record<`${string}:${AppScheme}`, { surface: string; reason: string }>> = {};
 
-export interface Builtin {
+interface Builtin {
     /** `rose`, `teal`, `black`, ...: the palette slot's id, which is also what the backdrop stores. */
     id: string;
     name: string;

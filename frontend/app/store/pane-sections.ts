@@ -30,6 +30,8 @@ export interface PaneSections<Id extends string = string> {
     /** Shown when the meta names no section, or one the pane doesn't have. */
     default: Id;
     items: readonly PaneSectionInfo<Id>[];
+    /** Old section ids the pane still opens, each read as the section that now holds it. */
+    redirects?: Readonly<Record<string, Id>>;
 }
 
 /** The block meta key that holds `view`'s selected section. */
@@ -37,8 +39,13 @@ export function sectionKeyOf(view: string): string {
     return `${view}:section`;
 }
 
+/** Why `id` is absent or a redirect target, without reading inherited object properties. */
+function redirectOf<Id extends string>(sections: PaneSections<Id>, id: string): Id | undefined {
+    return sections.redirects && Object.prototype.hasOwnProperty.call(sections.redirects, id) ? sections.redirects[id] : undefined;
+}
+
 export function hasSection<Id extends string>(sections: PaneSections<Id>, id: unknown): id is Id {
-    return typeof id === "string" && sections.items.some((s) => s.id === id);
+    return typeof id === "string" && (sections.items.some((s) => s.id === id) || redirectOf(sections, id) !== undefined);
 }
 
 /** A sectioned pane's title from its meta alone: the selected section's label, after `prefix` when it has one
@@ -53,13 +60,16 @@ export function sectionTitleOf(
     return prefix ? `${prefix} · ${label}` : label;
 }
 
-/** The section `meta` selects, or the pane's default. */
+/** The section `meta` selects, or the pane's default. An old id redirects to the section that holds it now. */
 export function sectionOf<Id extends string>(
     sections: PaneSections<Id>,
     view: string,
     meta: Record<string, unknown> | null | undefined
 ): Id {
     const s = meta?.[sectionKeyOf(view)];
+    if (typeof s !== "string") return sections.default;
+    const redirect = redirectOf(sections, s);
+    if (redirect !== undefined) return redirect;
     return hasSection(sections, s) ? s : sections.default;
 }
 
@@ -71,6 +81,8 @@ export function sectionOf<Id extends string>(
  *  (crates/srv-core/src/backend/wconfig/types.rs, which has the same table) all read it. A section of the
  *  Vault (`vault/cards`) keeps its own `vault:section`, which the Vault pane reads under the same key. */
 const MOVED_SECTIONS: readonly { from: { view: string; section: string }; to: { view: string; section?: string } }[] = [
+    { from: { view: "warden", section: "jobs" }, to: { view: "drone" } },
+    { from: { view: "drone", section: "jobs" }, to: { view: "drone", section: "drones" } },
     { from: { view: "warden", section: "kanban" }, to: { view: "kanban" } },
     { from: { view: "swarm", section: "kanban" }, to: { view: "kanban" } },
     { from: { view: "warden", section: "vault" }, to: { view: "vault" } },
@@ -129,6 +141,13 @@ export function movedMeta(meta: Record<string, unknown> | undefined): Record<str
         return rest;
     }
     const to = movedSection(view, section);
+    if (view === "warden" && (!to || to.view === "drone")) {
+        // Warden (and its Jobs section, or a section it no longer knows) is the Drone pane on its default, Drones.
+        const { [sectionKeyOf(view)]: _old, ...rest } = meta;
+        const existing = rest[sectionKeyOf("drone")];
+        const section = typeof existing === "string" ? (existing === "jobs" ? "drones" : existing) : "drones";
+        return { ...rest, view: "drone", [sectionKeyOf("drone")]: section };
+    }
     if (!view || !to) return meta;
     const { [sectionKeyOf(view)]: _old, ...rest } = meta;
     return to.section === undefined ? { ...rest, view: to.view } : { ...rest, view: to.view, [sectionKeyOf(to.view)]: to.section };
@@ -150,12 +169,16 @@ export function sectionProblem(view: string | null | undefined, section: string)
     if (!sections) return `the ${view} pane has no sections`;
     // srv keys the section by the view as written; an old name's pane reads its own name's key.
     const name = resolvePaneTabView(view);
-    if (name !== view) return `"${view}" is now the ${name} pane: use "view": "${name}"`;
     const [id, sub, ...rest] = section.split("/");
     // A moved pair is not wrong: it opens where the section lives now. A retired one is, and says where it went.
-    const retired = retiredSection(name, id);
+    const retired = retiredSection(name, id) ?? (name !== view ? retiredSection(view, id) : null);
     if (retired) return `the ${name} pane's "${id}" section is gone: ${retired}`;
-    if (movedSection(name, id)) return null;
+    const moved = movedSection(view, id);
+    // An old view's section that moved to a different pane keeps working silently; one that
+    // now lives on the view it is an alias of (Warden's Jobs on Drone) is written correctly.
+    if (moved && (name === view || moved.view !== name)) return null;
+    if (name !== view) return `"${view}" is now the ${name} pane: use "view": "${name}"`;
+    if (moved) return null;
     if (!hasSection(sections, id)) {
         return `the ${name} pane has no "${id}" section (it has ${sections.items.map((s) => s.id).join(", ")})`;
     }
@@ -193,5 +216,8 @@ export function sectionKeysIn(meta: Record<string, unknown> | null | undefined):
 
 /** The label of `section` on `view`, for a title or a menu. */
 export function sectionLabelOf(view: string, section: string): string | undefined {
-    return paneSectionsOf(view)?.items.find((s) => s.id === section)?.label;
+    const sections = paneSectionsOf(view);
+    if (!sections) return undefined;
+    const id = redirectOf(sections, section) ?? section;
+    return sections.items.find((s) => s.id === id)?.label;
 }

@@ -28,6 +28,7 @@ import { canonicalizePath, dispatch, snapshot, type EditorBuffer } from "@/app/s
 import { pushNotification } from "@/app/store/global";
 import type { EditorMode, EditorViewModel } from "./editor-model";
 import { sniffUnopenable } from "./editor-sniff";
+import { t } from "@/app/i18n/i18n";
 
 /** Tab `tabId` of Editor `blockId` dragged to just before or after another.
  *  False when nothing moved (dropped where it already was). */
@@ -207,14 +208,14 @@ export function editorDocTabs(model: EditorViewModel): DocTabsModel<EditorBuffer
 const modelOfHost = new WeakMap<DocTabHost, EditorViewModel>();
 
 /** Why an Editor with a save in flight can't be merged into another yet. */
-const SAVING_REASON = "It is still being saved. Try again in a moment.";
+const savingReason = (): string => t("editorDocTabs.saving");
 
 /** Say where an unsaved copy went: it is in an untitled tab, with nothing in it to tell which file it was. */
 function noteKeptCopy(title: string): void {
     pushNotification({
         icon: "fa-clone",
-        title: "Kept your unsaved copy",
-        message: `${title} had different unsaved changes in both Editors: the other copy is in a new untitled tab.`,
+        title: t("editorDocTabs.keptTitle"),
+        message: t("editorDocTabs.keptMessage", { title }),
         timestamp: new Date().toISOString(),
         type: "info",
         expiration: Date.now() + 8000,
@@ -320,7 +321,7 @@ function lastTabPosition(tabs: DocTabsModel<EditorBuffer>): { targetId: string; 
 export function editorDocTabHost(model: EditorViewModel): DocTabHost {
     const host: DocTabHost = docTabsHost(editorDocTabs(model), "editor", {
         scope: () => model.connection(),
-        refuseGive: (tab) => (saving.get(model)?.has(tab.id) ? "It is still being saved. Try again in a moment." : null),
+        refuseGive: (tab) => (saving.get(model)?.has(tab.id) ? savingReason() : null),
         liveOf: (tab) => liveStateOf(model, tab),
         arriving: (arriving, moved) => {
             const live = (moved ?? {}) as EditorLiveState;
@@ -358,7 +359,7 @@ export function editorDocTabHost(model: EditorViewModel): DocTabHost {
         ...host,
         mergeFrom: (source) => {
             const sourceModel = modelOfHost.get(source);
-            if (sourceModel && saving.get(sourceModel)?.size) return { merged: false, reason: SAVING_REASON };
+            if (sourceModel && saving.get(sourceModel)?.size) return { merged: false, reason: savingReason() };
             return mergeEditorFrom(model, merging, source);
         },
         newDocument: () => void model.openScratch(false),

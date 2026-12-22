@@ -114,10 +114,17 @@ pub(super) fn list_drives() -> Vec<EditorDrive> {
 /// `write_agent_config_files` in the `agent.open` RPC path.  If the file has
 /// no such section, a new one is inserted before `# Available Skills` (or at
 /// the end of the file).
-pub(crate) fn inject_global_bundles(claude_md: &str, id_store: &Arc<Store>, agent_mode: &str, agent_block: &str) -> String {
+pub(crate) fn inject_global_bundles(
+    claude_md: &str,
+    id_store: &Arc<Store>,
+    agent_mode: &str,
+    agent_block: &str,
+    recipient: &crate::backend::global_recipient::Recipient,
+) -> String {
     let bundles = crate::backend::operator_config_seed::global_bundles_for_agent(
         id_store.bundle_list_global().unwrap_or_default(),
         agent_mode,
+        recipient,
     );
     let bundle_block = crate::backend::storage::join_startup_blocks(
         &crate::backend::storage::format_global_bundle_block(&bundles),
@@ -291,6 +298,7 @@ fn register_agent_config(engine: &Arc<WshRpcEngine>, state: &AppState) {
 
 #[cfg(test)]
 mod tests {
+    use crate::backend::global_recipient::Recipient;
     use crate::backend::rpc_types::AgentConfigFile;
     use crate::backend::rpc_types::{
         CommandReadEditorFileResult, CreateScratchFileReq, DeleteEditorFileReq, DirEntry,
@@ -306,7 +314,7 @@ mod tests {
         let file = "# Agent\n\n# Memory\nown notes\n";
         let picks = "# [Bundle] Writer\n\nwrite plainly";
 
-        let only_picks = super::inject_global_bundles(file, &id_store, "host", picks);
+        let only_picks = super::inject_global_bundles(file, &id_store, "host", picks, &Recipient::unrestricted());
         assert_eq!(only_picks, "# Agent\n\n# Memory\n# [Bundle] Writer\n\nwrite plainly\n\n---\n\nown notes\n");
 
         id_store
@@ -329,12 +337,12 @@ mod tests {
                 is_system: false,
             })
             .unwrap();
-        let both = super::inject_global_bundles(file, &id_store, "host", picks);
+        let both = super::inject_global_bundles(file, &id_store, "host", picks, &Recipient::unrestricted());
         let global = both.find("# [Workspace] Rules").unwrap();
         let writer = both.find("# [Bundle] Writer").unwrap();
         let own = both.find("own notes").unwrap();
         assert!(global < writer && writer < own, "{both}");
-        assert_eq!(super::inject_global_bundles(file, &id_store, "host", ""), both.replace("\n\n---\n\n# [Bundle] Writer\n\nwrite plainly", ""));
+        assert_eq!(super::inject_global_bundles(file, &id_store, "host", "", &Recipient::unrestricted()), both.replace("\n\n---\n\n# [Bundle] Writer\n\nwrite plainly", ""));
     }
 
     /// The editor's "only under your home folder" rule, in a WSL distro: under

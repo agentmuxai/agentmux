@@ -302,7 +302,7 @@ pub fn plan(store: &Store, rules: &[CaptureRule], agent: &str, cmd: &str) -> Res
                 Target::Existing { id: row.id, created_at: row.created_at, label: row.label, part, kind: row.kind }
             }
             (None, Some(kind)) => {
-                let k = kinds::kind(kind.trim()).ok_or_else(|| which(format!("unknown kind {kind:?}")))?;
+                let k = kinds::agent_kind(kind.trim()).ok_or_else(|| which(format!("unknown kind {kind:?}")))?;
                 let label = r.into.label.as_deref().map(str::trim).unwrap_or("");
                 if label.is_empty() {
                     return Err(which("a new entry needs a label".into()));
@@ -503,6 +503,7 @@ impl Capture {
     /// entry one replaces changed, or was deleted or made again, while the command
     /// ran. Each old main value is kept as a version in the same transaction.
     pub fn store(&self, store: &Store, found: &[Found]) -> Result<Vec<String>, String> {
+        let _writing = super::write_lock();
         let key = seal::key(store.vault_count().map_err(|e| e.to_string())? == 0)?;
         let now = now_ms();
         let mut writes = Vec::with_capacity(found.len());
@@ -510,7 +511,7 @@ impl Capture {
         for (rule, f) in self.rules.iter().zip(found) {
             match &rule.into {
                 Target::New { kind, label, part, fields, vault_id } => {
-                    let k = kinds::kind(kind).ok_or_else(|| format!("unknown kind {kind:?}"))?;
+                    let k = kinds::agent_kind(kind).ok_or_else(|| format!("unknown kind {kind:?}"))?;
                     let mut parts = Parts::default();
                     parts.0.insert(part.to_string(), f.value.to_string());
                     for (other, x) in &f.also {

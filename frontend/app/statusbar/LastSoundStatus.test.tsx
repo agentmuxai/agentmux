@@ -62,6 +62,16 @@ describe("LastSoundStatus", () => {
         expect(item.getAttribute("aria-label")).toMatch(/^Ghari · Execute .* · \d+s ago\. /);
     });
 
+    it("keeps the harness's description whole in the tooltip, where the item shows the short words", async () => {
+        render(() => <LastSoundStatus rows={() => [agent("Tester", "blk-t")]} />);
+        const full = "Running the full srv test suite with the new settings and the long filter name";
+        noteSound({ blockId: "blk-t", event: "tool", tool: "Running the full srv test suite with th…", full, at: Date.now() });
+        const item = await screen.findByRole("button");
+        expect(item.querySelector(".status-last-sound-what")?.textContent).toBe("Running the full srv test suite with th…");
+        expect(item.getAttribute("data-tip")).toContain(full);
+        expect(item.getAttribute("aria-label")).toContain(full);
+    });
+
     it("leaves the agent out when no running agent has the pane", async () => {
         render(() => <LastSoundStatus rows={() => []} />);
         noteSound({ blockId: "blk-gone", event: "agent.turn.complete", at: Date.now() });

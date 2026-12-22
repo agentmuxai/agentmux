@@ -1,19 +1,11 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! `/agentmux/browser/snapshot` and `/agentmux/browser/act`: read a browser
-//! pane as an accessibility snapshot with element references, and click,
-//! fill, select or check by reference
+//! `/agentmux/browser/snapshot`, `/act` and `/find`: read a browser pane as an accessibility
+//! snapshot with element references, and click, fill, select or check by reference
 //! (docs/specs/SPEC_AGENT_DRIVEN_BROWSER_PANES_2026_10_07.md §4).
-//! `/agentmux/browser/find` hands out references for the elements with a
-//! given role and name only, without the rest of the page.
 //!
-//! Elements are acted on in an **isolated JavaScript world**
-//! (`Page.createIsolatedWorld`): it shares the page's DOM but not its
-//! JavaScript, so page scripts can't replace the helper functions below or
-//! the DOM prototypes they use. Clicks are real mouse events at the element's
-//! centre and typing is `Input.insertText`, both trusted input the page
-//! can't tell from a person's.
+//! Elements are acted on in an **isolated JavaScript world**: the page's DOM, not its JavaScript.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -150,7 +142,6 @@ pub(super) async fn page_now(cdp: &mut CdpSession, before: &str) -> Option<Value
 /// Scroll into view and report where to click, in viewport coordinates, or why a click can't land
 /// (`scripts/click_point.js`).
 const CLICK_POINT: &str = include_str!("scripts/click_point.js");
-
 
 /// Focus and select the current contents, so inserted text replaces them.
 pub(super) const PREPARE_FILL: &str = r#"function () {
@@ -353,7 +344,11 @@ const COMMIT_INFO: &str = concat!(
   }
   const sub = ["formmethod", "formenctype", "formtarget", "name", "value"].map(a => this.getAttribute(a));
   const fingerprint = JSON.stringify([action, form ? [formGet("method"), formGet("enctype"), formGet("target")] : null, sub, this.outerHTML, link ? link.outerHTML : null, sent]);
-  return { committing, why, unreadable: !!unreadable, name, description, action, fields, fingerprint, secrets };
+  // A link that goes somewhere: not an anchor the page gives a button's role, and not one whose href is only a
+  // fragment (\x23) or a javascript: address, which is how a console draws a button.
+  const hrefAttr = link ? String(Element.prototype.getAttribute.call(link, "href") || "").trim() : "";
+  const goes = !!link && !buttonLike && !/^(javascript:|\x23)/i.test(hrefAttr);
+  return { committing, why, unreadable: !!unreadable, link: goes, name, description, action, fields, fingerprint, secrets };
 }"#
 );
 
@@ -522,13 +517,14 @@ pub(super) enum ClickCheck {
 /// The checks before a click (spec §5.4). A file input is refused; a click that
 /// commits something is `Ask`ed, unless `approved` and the page still shows
 /// exactly what the person approved (`approved_as`); a click that can't be
-/// classified isn't made. `in_a_frame` names the frame for the banner; `now` is
-/// the page's address.
+/// classified isn't made. `in_a_frame` names the frame for the banner and `own_url` is the address the
+/// browser reports for it, fragment included (empty: the page itself); `now` is the page's address.
 pub(super) async fn check_click(
     cdp: &mut CdpSession,
     obj: &str,
     facts: &DomFacts,
     in_a_frame: &str,
+    own_url: &str,
     now: &str,
     approved_as: Option<&Value>,
     approved: bool,
@@ -550,9 +546,18 @@ pub(super) async fn check_click(
         .get("committing")
         .and_then(|v| v.as_bool())
         .ok_or_else(|| unclassified("no answer from the page".to_string()))?;
+    // On a site where one click can change an account or cost money, anything but a link asks, whatever
+    // its name says (`common::high_stakes_sites`); a link goes where it goes, as everywhere.
+    let link = info.get("link").and_then(|v| v.as_bool()).unwrap_or(false);
+    let site_asks = !link && agentmux_common::high_stakes_sites::is_high_stakes(now);
+    let committing = committing || site_asks;
     let name = info.get("name").and_then(|v| v.as_str()).unwrap_or("");
     let unreadable = info.get("unreadable").and_then(|v| v.as_bool()).unwrap_or(false);
-    let ask = json!({
+    let why = match info.get("why").and_then(|v| v.as_str()).unwrap_or("") {
+        "" if site_asks => "every click here asks: this site can change an account or cost money",
+        why => why,
+    };
+    let mut ask = json!({
         "what": if unreadable {
             format!("Click an element whose name could not be read{in_a_frame}")
         } else if name.is_empty() {
@@ -565,7 +570,7 @@ pub(super) async fn check_click(
         "description": info.get("description").and_then(|v| v.as_str()).unwrap_or(""),
         // What made it commit, for the banner: "it submits a form",
         // "its name says \"Delete\"".
-        "why": info.get("why").and_then(|v| v.as_str()).unwrap_or(""),
+        "why": why,
         "page": now,
         "action": info.get("action").cloned().unwrap_or(Value::Null),
         "fields": info.get("fields").cloned().unwrap_or(json!([])),
@@ -574,6 +579,7 @@ pub(super) async fn check_click(
         // secrets included, keyed with a secret of this host process.
         "fingerprint": submission_digest(info.get("fingerprint"), info.get("secrets")),
     });
+    super::test_payment::mark(&mut ask, own_url, now);
     if approved {
         // Approved: but the page's own script had the whole wait to
         // change the destination or the values. Click only if it
@@ -591,10 +597,7 @@ pub(super) async fn check_click(
     Ok(ClickCheck::Click)
 }
 
-/// Click an element. `cdp` reaches the element's own frame; `root` is the
-/// page's own session, which the mouse events go through: the browser routes
-/// them to whichever frame is under the point. A point measured inside a frame
-/// is moved to where that frame is on the page first.
+/// Click an element. `cdp` reaches its frame; `root` is the page's session, which the mouse events go through.
 pub(super) async fn click_element(
     cdp: &mut CdpSession,
     root: &mut CdpSession,
@@ -606,24 +609,41 @@ pub(super) async fn click_element(
         Ok(p) => p,
         Err(e) => return Err(explain_unclickable(cdp, object_id, e).await),
     };
-    let mut x = p.get("x").and_then(|v| v.as_f64()).ok_or("no click point")?;
-    let mut y = p.get("y").and_then(|v| v.as_f64()).ok_or("no click point")?;
+    let x = p.get("x").and_then(|v| v.as_f64()).ok_or("no click point")?;
+    let y = p.get("y").and_then(|v| v.as_f64()).ok_or("no click point")?;
+    let (mut px, mut py) = (x, y);
     if let Some(f) = frame {
-        // Scrolling the element into view moves the frames around it too, and
-        // for a frame in another process it finishes a moment later.
+        // Scrolling the element into view moves the frames around it too (a beat later for another process's frame).
         tokio::time::sleep(std::time::Duration::from_millis(60)).await;
         let (ox, oy) = frames::frame_offset(root, f).await?;
-        x += ox;
-        y += oy;
+        px += ox;
+        py += oy;
     }
-    click_at(root, x, y).await?;
-    click_delivery::check(cdp, object_id, watching).await
+    click_at(root, px, py).await?;
+    if click_delivery::delivered(cdp, object_id, watching).await {
+        return Ok(());
+    }
+    // Not received: in a frame of its own process, send once more through that frame's own session
+    // (the watch proved nothing arrived, so this cannot double-click), re-measuring and re-hit-testing
+    // the point first: the wait gave the page time to move or cover the element.
+    if let Some(f) = frame.filter(|f| f.session.is_some()) {
+        let retry = match call_on(cdp, object_id, CLICK_POINT, vec![]).await {
+            Ok(p) => p.get("x").and_then(Value::as_f64).zip(p.get("y").and_then(Value::as_f64)),
+            Err(_) => None,
+        };
+        if let Some((rx, ry)) = retry {
+            let watching = click_delivery::begin(cdp, object_id).await?;
+            click_at(cdp, rx, ry).await?;
+            if click_delivery::delivered(cdp, object_id, watching).await {
+                return Ok(());
+            }
+            return Err(click_delivery::frame_not_delivered(&f.origin));
+        }
+    }
+    Err(click_delivery::NOT_DELIVERED.to_string())
 }
 
-/// An element that can't be clicked, as the agent should read it: "not
-/// visible" reads like a layout problem, but an element the page removed since
-/// the snapshot (a popup that closed itself) is the likelier cause
-/// (docs/specs/PLAN_BROWSER_PANE_FORM_FILLING_FIXES_2026_10_17.md §3.4).
+/// An element that can't be clicked, as the agent should read it (§3.4 of the form-filling plan).
 async fn explain_unclickable(cdp: &mut CdpSession, object_id: &str, error: String) -> String {
     let attached = call_on(cdp, object_id, "function () { return { v: this.isConnected }; }", vec![])
         .await
@@ -804,14 +824,14 @@ pub async fn snapshot_route(
         None => frames::read_frames_asking(&state, &req.block_id, &mut cdp, &mut describes_left).await,
     };
     let mut rendered = snapshot::with_text_limit(req.max_text, || snapshot::render_with_frames(&nodes, &facts, scope, &prefix, &frame_trees));
-    visibility::add_note(&mut rendered.text, cut);
+    super::layout_note::add_to_snapshot(&mut cdp, &mut rendered.text, cut).await;
     // A scoped snapshot adds its references to the full snapshot's table, so
     // those stay usable; but never across a navigation. It reads no frames.
     let kept = match scope {
-        Some(_) => state.browser_api.ref_tables.merge_at(&req.block_id, Some(epoch), &url, &rendered.refs),
+        Some(_) => state.browser_api.ref_tables.merge_framed_at(&req.block_id, Some(epoch), &url, &rendered.refs, &[], &rendered.queries),
         None => {
             let mut table = RefTable { url: url.clone(), ..RefTable::default() };
-            table.refs.extend(rendered.refs.iter().cloned());
+            table.refs.extend(rendered.refs.iter().cloned()); table.queries.extend(rendered.queries.iter().cloned());
             for (r, ordinal) in &rendered.ref_frames {
                 if let Some(f) = frame_refs.get(ordinal) {
                     table.frames.insert(r.clone(), f.clone());
@@ -885,8 +905,9 @@ pub async fn find_route(
     }
     let url = page_url(&mut cdp).await;
     let prefix = state.browser_api.ref_tables.next_find_prefix(&req.block_id);
-    let found = snapshot::find(&nodes, &facts, q, &prefix);
-    if !state.browser_api.ref_tables.merge_at(&req.block_id, Some(find_epoch), &url, &found.refs) {
+    let mut found = snapshot::find(&nodes, &facts, q, &prefix);
+    super::layout_note::put_on_top(&mut found.text, super::layout_note::read(&mut cdp).await);
+    if !state.browser_api.ref_tables.merge_framed_at(&req.block_id, Some(find_epoch), &url, &found.refs, &[], &found.queries) {
         return fail("the page closed while this was being read; take a new snapshot");
     }
     (
@@ -972,12 +993,11 @@ async fn act(
     let cdp = &mut in_frame;
     let frame_id = frame.map(|f| f.frame_id.as_str());
     let in_a_frame = frame.map(|f| format!(" (in a frame from {})", f.origin)).unwrap_or_default();
-    let facts = super::canvas_clip::described(cdp, backend, &req.ref_).await?;
-    let ctx = isolated_context(cdp, frame_id).await?;
-    let obj = resolve(cdp, backend, ctx, &req.ref_).await?;
-    let after = match req.action.as_str() {
+    // A same-page re-render replaced the snapshot's node: re-found by role and name (refind.rs).
+    let (facts, obj, backend, re_found) = super::refind::facts_and_obj(cdp, table, backend, frame, &req.ref_).await?;
+    let mut after = match req.action.as_str() {
         "click" => {
-            match check_click(cdp, &obj, &facts, &in_a_frame, &now, req.approved_as.as_ref(), req.approved).await? {
+            match check_click(cdp, &obj, &facts, &in_a_frame, &frame.map(|f| format!("{}{}", f.url, f.fragment)).unwrap_or_default(), &now, req.approved_as.as_ref(), req.approved).await? {
                 ClickCheck::Click => {}
                 ClickCheck::Ask(ask) => return Ok(json!({ "needs_approval": ask })),
             }
@@ -1099,6 +1119,7 @@ async fn act(
         }
         other => Err(format!("unknown action {other:?}: use click, fill, select or check")),
     }?;
+    if re_found { super::refind::note_re_rendered(&mut after); }
     // The page's own handlers may have turned the field into a secret one
     // during the action: decide on its facts from before and after.
     let facts_after = describe(cdp, backend).await;
@@ -1256,6 +1277,9 @@ mod tests {
         assert!(COMMIT_INFO.contains("const { name, description, committing, why, unreadable } = clickLabel("));
         assert!(COMMIT_INFO.contains("}, axName);"), "the accessible name reaches the rule");
         assert!(COMMIT_INFO.trim_end().ends_with('}'));
+        // check_click reads whether the click is a link, for a site where every other click asks.
+        assert!(COMMIT_INFO.contains("unreadable: !!unreadable, link: goes,"));
+        assert!(COMMIT_INFO.contains("!!link && !buttonLike && !/^(javascript:|\\x23)/i.test(hrefAttr)"), "a button drawn as an anchor is not a link");
     }
 
     /// POST `body` to a local server with the set_files body limit and

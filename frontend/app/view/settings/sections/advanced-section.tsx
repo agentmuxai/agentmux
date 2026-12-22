@@ -14,6 +14,7 @@ import {
     SysinfoGroup,
     TerminalGroup,
 } from "./advanced-section-parts";
+import { PrivacyGroup } from "./privacy-group";
 import { UnrecognizedGroup } from "./unrecognized-group";
 
 export { ADVANCED_SETTINGS } from "./advanced-settings-index";
@@ -27,6 +28,7 @@ export function AdvancedSection(): JSX.Element {
             <AgentPaneLimits />
             <AgentPaneModels />
             <AgentPaneToggles />
+            <PrivacyGroup />
             <SysinfoGroup />
             <DragDropGroup />
             <EnvironmentGroup />

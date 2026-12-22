@@ -6,7 +6,7 @@
 // docs/specs/SPEC_STREAMED_BROWSER_PANE_DEMO_2026_11_15.md §4.
 
 /** First byte of a binary message: a JPEG frame follows. */
-export const FRAME_KIND = 1;
+const FRAME_KIND = 1;
 
 /** One window of the pane: the page it started with, or a window a page opened (a sign-in pop-up, a link to a new tab). */
 export type WindowInfo = { id: number; url: string; title: string; opener: number | null; closable: boolean };
@@ -105,7 +105,7 @@ export function windowLabel(w: Pick<WindowInfo, "url" | "title">): string {
     return title.length > LABEL_MAX ? `${title.slice(0, LABEL_MAX - 1)}…` : title;
 }
 
-export type Modifiers = { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean };
+type Modifiers = { altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean };
 
 /** CDP's modifier bits: Alt 1, Ctrl 2, Meta 4, Shift 8. */
 export function modifiers(e: Modifiers): number {

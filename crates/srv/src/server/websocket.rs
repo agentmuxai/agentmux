@@ -6,11 +6,12 @@ use std::sync::Arc;
 use axum::{
     extract::{
         ws::{Message, WebSocket},
-        Extension, State, WebSocketUpgrade,
+        Extension, Query, State, WebSocketUpgrade,
     },
     response::Response,
 };
 use base64::Engine as _;
+use futures_util::SinkExt as _;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -21,6 +22,67 @@ use crate::backend::obj::TermSize;
 
 use super::AppState;
 pub(super) use super::ws_register::register_handlers;
+
+/// How long one write to a window's socket may stay unfinished before the connection is ended.
+///
+/// A WebSocket write waits for the peer to accept the bytes. A window whose renderer has stopped
+/// reading its socket never accepts them: that write never returns, the connection stops draining
+/// its egress lanes (telemetry first, then interactive events), and the window keeps its stale last
+/// frame while the lanes drop what it misses. A minute is far beyond any write a client that is
+/// reading cannot finish (a remote viewer on a slow link included) and well past the point where a
+/// quiet stream is merely quiet: srv pings every 10 s. A window that is still alive reconnects and
+/// re-syncs, so ending the connection loses nothing; before this bound one such window held its
+/// connection (and its lanes) for hours.
+#[cfg(not(test))]
+const EGRESS_WRITE_STALL: std::time::Duration = std::time::Duration::from_secs(60);
+/// Five hundred milliseconds: a test socket that stops reading must not keep the suite waiting.
+#[cfg(test)]
+const EGRESS_WRITE_STALL: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Send one frame, ending the connection when the peer has not accepted it within
+/// [`EGRESS_WRITE_STALL`]. `true` means it was written. Generic so a test can drive it with a sink
+/// that never accepts anything, which is what a client that stopped reading looks like.
+///
+/// This is the one boundary every write to a window's socket passes through, so it is also where
+/// the write-stall watchdog is told a write is in flight: from before the await until after it,
+/// whatever frame the connection happens to send first (a pong, an RPC reply, a bus frame, a lane
+/// event, a drop report). `liveness` is `None` for agent connections and before a window's
+/// watchdog exists; a window connection passes its own.
+async fn send_message<S>(
+    socket: &mut S,
+    msg: Message,
+    conn_id: &str,
+    liveness: Option<&super::ws_stall::WindowLiveness>,
+) -> bool
+where
+    S: futures_util::Sink<Message> + Unpin,
+{
+    let _write = liveness.map(|l| l.write_started(agentmux_common::time::now_ms_u64()));
+    let sent = match tokio::time::timeout(EGRESS_WRITE_STALL, socket.send(msg)).await {
+        Ok(result) => result.is_ok(),
+        Err(_) => {
+            tracing::warn!(
+                conn_id = %conn_id,
+                stall_ms = EGRESS_WRITE_STALL.as_millis() as u64,
+                "ws egress: no write completed in the stall bound — the client is not reading; closing the connection"
+            );
+            false
+        }
+    };
+    // `_write` drops here, clearing the in-flight mark; it also drops if the caller cancels the
+    // send future while it is pending.
+    sent
+}
+
+/// Send one text frame, under the same bound and write tracking as every other write to the socket.
+pub(super) async fn send_text(
+    socket: &mut WebSocket,
+    msg: String,
+    conn_id: &str,
+    liveness: Option<&super::ws_stall::WindowLiveness>,
+) -> bool {
+    send_message(socket, Message::Text(msg.into()), conn_id, liveness).await
+}
 
 /// Incoming WebSocket message envelope.
 /// Supports both ping/pong messages and wscommand-based RPC.
@@ -54,16 +116,32 @@ fn srv_info_event(info: crate::srv_info::SrvInfo) -> serde_json::Value {
     crate::backend::eventbus::EventBus::typed_frame::<crate::backend::mps_events::SrvInfo>(&info)
 }
 
+fn lan_instances_event(instances: Vec<crate::backend::lan::discovery::LanInstance>) -> serde_json::Value {
+    crate::backend::eventbus::EventBus::typed_frame::<crate::backend::mps_events::LanInstances>(&crate::backend::lan::discovery::LanInstanceList(instances))
+}
+
+/// The window WS query: `tabid` (unused here) and the CEF browser label an app window sends.
+#[derive(Deserialize, Default)]
+pub(super) struct WsQuery {
+    #[serde(rename = "windowLabel", default)]
+    window_label: Option<String>,
+}
+
 pub(super) async fn handle_ws(
     State(state): State<AppState>,
     session: Option<Extension<super::local_session::SessionId>>,
+    Query(query): Query<WsQuery>,
     headers: axum::http::HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
     let session = session.map(|Extension(s)| s);
+    let window_label = query
+        .window_label
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty() && l.len() <= 200);
     // A signed-in browser offers its session token as a second protocol (it can't set a header on a
     // WebSocket); srv selects only the fixed name, never the token.
-    ws.protocols([super::local_session_routes::WS_PROTOCOL]).on_upgrade(move |socket| handle_ws_connection(socket, state, session, headers))
+    ws.protocols([super::local_session_routes::WS_PROTOCOL]).on_upgrade(move |socket| handle_ws_connection(socket, state, session, headers, window_label))
 }
 
 /// The egress lanes' receivers and per-connection state that the `select!` loop in
@@ -87,6 +165,12 @@ struct WsConn {
     /// Activated when a pane sends `bus:register`.
     bus_rx: Option<tokio::sync::mpsc::UnboundedReceiver<crate::backend::messagebus::BusMessage>>,
     bus_agent_id: Option<String>,
+    /// A window connection's liveness and watchdog (None for agent/other connections).
+    window: Option<super::ws_stall::WindowWatch>,
+    liveness: Option<Arc<super::ws_stall::WindowLiveness>>,
+    /// The confirmed browser session this connection was upgraded with (None for a connection using the key). Only
+    /// this id can be kept alive by this socket; a ping/keepalive frame carries no session of its own.
+    session: Option<super::local_session::SessionId>,
 }
 
 /// The next message of the agent bus, or never when this connection is not registered as an agent.
@@ -108,7 +192,8 @@ impl WsConn {
             let _site = crate::backend::mem_census::sites::enter();
             serde_json::to_string(value).unwrap_or_default()
         };
-        self.socket.send(Message::Text(msg.into())).await.is_err()
+        let sent = send_text(&mut self.socket, msg, &self.conn_id, self.liveness.as_deref()).await;
+        !sent
     }
 
     /// The client's own traffic: keystrokes and commands (`wscommand`), pings, close.
@@ -116,11 +201,23 @@ impl WsConn {
         match msg {
             Some(Ok(Message::Close(_))) | None | Some(Err(_)) => true,
             Some(Ok(Message::Ping(data))) => {
-                let _ = self.socket.send(Message::Pong(data)).await;
-                false
+                self.note_session_use();
+                // A control frame is still a write: a peer that pings and then stops reading must not
+                // hold the loop either. A failed Pong ends the connection like any other failed write.
+                !send_message(&mut self.socket, Message::Pong(data), &self.conn_id, self.liveness.as_deref()).await
             }
             Some(Ok(Message::Text(text))) => {
-                match handle_incoming_text(&text, &self.engine, &self.state, &mut self.socket).await {
+                match handle_incoming_text(
+                    &text,
+                    &self.engine,
+                    &self.state,
+                    &mut self.socket,
+                    &self.conn_id,
+                    self.liveness.as_deref(),
+                    self.session,
+                )
+                .await
+                {
                     Err(true) => true,
                     Ok(Some((new_rx, agent_id))) => {
                         // bus:register returned a new receiver
@@ -170,14 +267,14 @@ impl WsConn {
         // `fair` always has >= 1 element (it contains at least `event`).
         let first = fair.remove(0);
         self.pending_priority.extend(fair);
-        forward_event(&mut self.socket, first).await || self.report_drops().await
+        forward_event(&mut self.socket, first, &self.conn_id, self.liveness.as_deref()).await || self.report_drops().await
     }
 
     /// Flush one fairly-ordered priority event per iteration: a branch guarded on
     /// `pending_priority` being non-empty, see its declaration for why it is not a loop.
     async fn flush_one_priority(&mut self) -> bool {
         let ev = self.pending_priority.pop_front().expect("guarded non-empty");
-        forward_event(&mut self.socket, ev).await || self.report_drops().await
+        forward_event(&mut self.socket, ev, &self.conn_id, self.liveness.as_deref()).await || self.report_drops().await
     }
 
     /// Background event lane → WebSocket. Droppable perf telemetry
@@ -195,7 +292,7 @@ impl WsConn {
     /// See SPEC_TERMINAL_INPUT_PRIORITY_OVER_SYSINFO_2026_06_16.md §4.2.
     async fn on_background_event(&mut self, first_bg: serde_json::Value) -> bool {
         for ev in coalesce_background(first_bg, &mut self.background_rx) {
-            if forward_event(&mut self.socket, ev).await {
+            if forward_event(&mut self.socket, ev, &self.conn_id, self.liveness.as_deref()).await {
                 return true;
             }
         }
@@ -204,7 +301,7 @@ impl WsConn {
 
     /// Tell the client about dropped events once the priority lane has drained.
     async fn report_drops(&mut self) -> bool {
-        super::ws_resync::report_when_drained(&mut self.socket, &self.drops, &self.priority_rx, &self.pending_priority).await
+        super::ws_resync::report_when_drained(&mut self.socket, &self.drops, &self.priority_rx, &self.pending_priority, &self.conn_id, self.liveness.as_deref()).await
     }
 
     /// Keepalive: a drop report if one is due, then a ping carrying the server time.
@@ -215,8 +312,19 @@ impl WsConn {
         self.send_json(&json!({ "type": "ping", "stime": agentmux_common::time::now_ms() })).await
     }
 
+    /// This connection's own sign-in is in use: refresh its last use. Only the session captured when the socket was
+    /// upgraded is touched, so a keepalive can never renew another session (and an agent-key connection has none).
+    fn note_session_use(&self) {
+        if let Some(id) = self.session {
+            super::local_session_routes::note_session_use(id);
+        }
+    }
+
     /// Release everything the connection registered.
     fn close(self) {
+        if let Some(window) = self.window {
+            window.stop();
+        }
         tracing::info!(conn_id = %self.conn_id, "WebSocket client disconnected");
         self.state.event_bus.unregister_ws(&self.conn_id);
         self.state.broker.unsubscribe_all(&self.conn_id);
@@ -230,8 +338,8 @@ impl WsConn {
     }
 }
 
-/// What a connecting client is sent first: the `config` event, then `srvinfo`.
-async fn send_greeting(socket: &mut WebSocket, state: &AppState) {
+/// What a connecting client is sent first: the `config` event, `srvinfo`, then the LAN peers.
+async fn send_greeting(socket: &mut WebSocket, state: &AppState, conn_id: &str) -> bool {
     // The "config" wave event goes via the RPC eventrecv path so the frontend populates
     // fullConfigAtom (and shows the widget bar). The frontend only processes events via:
     // {"eventtype":"rpc","data":{"command":"eventrecv","data":{"event":"config","data":{...}}}}
@@ -241,7 +349,9 @@ async fn send_greeting(socket: &mut WebSocket, state: &AppState) {
         crate::backend::wconfig::redact_full_config_for_renderer(&mut config_val);
         let config_event = crate::backend::eventbus::EventBus::typed_frame::<crate::backend::mps_events::Config>(&crate::backend::mps_events::ConfigEvent { fullconfig: config_val });
         if let Ok(msg) = serde_json::to_string(&config_event) {
-            let _ = socket.send(Message::Text(msg.into())).await;
+            if !send_text(socket, msg, conn_id, None).await {
+                return false;
+            }
         }
     }
     tracing::info!("[ws-perf] send_initial_config: {:.2}ms", t.elapsed().as_secs_f64() * 1000.0);
@@ -251,11 +361,22 @@ async fn send_greeting(socket: &mut WebSocket, state: &AppState) {
     // the machine, whose names and paths the UI shows and builds.
     let info = crate::srv_info::srv_info(&state.version, &state.hostname);
     if let Ok(msg) = serde_json::to_string(&srv_info_event(info)) {
-        let _ = socket.send(Message::Text(msg.into())).await;
+        if !send_text(socket, msg, conn_id, None).await {
+            return false;
+        }
     }
+
+    // LAN discovery announces only when the peer list changes, so a window opened
+    // after the last change would show "no peers" until the next one.
+    if let Ok(msg) = serde_json::to_string(&lan_instances_event(state.lan_discovery.get_instances())) {
+        if !send_text(socket, msg, conn_id, None).await {
+            return false;
+        }
+    }
+    true
 }
 
-async fn handle_ws_connection(mut socket: WebSocket, state: AppState, session: Option<super::local_session::SessionId>, headers: axum::http::HeaderMap) {
+async fn handle_ws_connection(mut socket: WebSocket, state: AppState, session: Option<super::local_session::SessionId>, headers: axum::http::HeaderMap, window_label: Option<String>) {
     let ws_start = std::time::Instant::now();
     let conn_id = uuid::Uuid::new_v4().to_string();
     let tab_id = String::new();
@@ -270,7 +391,10 @@ async fn handle_ws_connection(mut socket: WebSocket, state: AppState, session: O
     let crate::backend::eventbus::WsReceivers { priority, background, drops } = state.event_bus.register_ws(&conn_id, &tab_id);
     tracing::info!("[ws-perf] register_ws: {:.2}ms", ws_start.elapsed().as_secs_f64() * 1000.0);
 
-    send_greeting(&mut socket, &state).await;
+    if !send_greeting(&mut socket, &state, &conn_id).await {
+        state.event_bus.unregister_ws(&conn_id);
+        return;
+    }
 
     // Create RPC engine for this connection
     let t = std::time::Instant::now();
@@ -290,6 +414,19 @@ async fn handle_ws_connection(mut socket: WebSocket, state: AppState, session: O
 
     let session_ended = { super::operator_proof::vouch_for_signed_in_browser(&engine, session.as_ref()); super::local_session_routes::session_ended(session) };
     tokio::pin!(session_ended);
+    let (window, liveness) = match window_label {
+        Some(label) => {
+            let (watch, live) = super::ws_stall::spawn_window_watch(
+                state.clone(),
+                label,
+                conn_id.clone(),
+                agentmux_common::time::now_ms_u64(),
+                super::ws_stall::StallPolicy::PRODUCTION,
+            );
+            (Some(watch), Some(live))
+        }
+        None => (None, None),
+    };
     let mut conn = WsConn {
         socket,
         state,
@@ -301,7 +438,11 @@ async fn handle_ws_connection(mut socket: WebSocket, state: AppState, session: O
         pending_priority: std::collections::VecDeque::new(),
         bus_rx: None,
         bus_agent_id: None,
+        window,
+        liveness,
+        session,
     };
+    conn.note_session_use();
     loop {
         // The other branches' futures are dropped before the winner's handler runs, so a handler
         // may borrow `conn` whole.
@@ -337,7 +478,7 @@ async fn handle_ws_connection(mut socket: WebSocket, state: AppState, session: O
 /// `waveobj:update`) are wrapped as an RPC `eventrecv` so the frontend
 /// WshRouter routes them to handleMuxEvent → updateMuxObject. Shared by both
 /// the priority and background egress lanes.
-async fn forward_event(socket: &mut WebSocket, event: serde_json::Value) -> bool {
+async fn forward_event(socket: &mut WebSocket, event: serde_json::Value, conn_id: &str, liveness: Option<&super::ws_stall::WindowLiveness>) -> bool {
     // Building and serializing the frame is synchronous; the site ends before the send is awaited.
     let msg = {
         let _site = crate::backend::mem_census::sites::enter();
@@ -365,7 +506,8 @@ async fn forward_event(socket: &mut WebSocket, event: serde_json::Value) -> bool
             serde_json::to_string(&wrapped).unwrap_or_default()
         }
     };
-    socket.send(Message::Text(msg.into())).await.is_err()
+    let sent = send_text(socket, msg, conn_id, liveness).await;
+    !sent
 }
 
 /// Extract a coalescing key from a background-lane event.
@@ -526,10 +668,19 @@ fn fair_drain_priority(
 
 type Registered = (tokio::sync::mpsc::UnboundedReceiver<crate::backend::messagebus::BusMessage>, String);
 
-/// Sends one JSON frame. `Err(true)` means the socket send failed.
-async fn send_frame(socket: &mut WebSocket, frame: serde_json::Value) -> Result<(), bool> {
+/// Sends one JSON frame. `Err(true)` means the socket send failed or stalled.
+async fn send_frame(
+    socket: &mut WebSocket,
+    frame: serde_json::Value,
+    conn_id: &str,
+    liveness: Option<&super::ws_stall::WindowLiveness>,
+) -> Result<(), bool> {
     let msg = serde_json::to_string(&frame).unwrap_or_default();
-    socket.send(Message::Text(msg.into())).await.map_err(|_| true)
+    if send_text(socket, msg, conn_id, liveness).await {
+        Ok(())
+    } else {
+        Err(true)
+    }
 }
 
 /// Handle an incoming text message.
@@ -540,6 +691,9 @@ async fn handle_incoming_text(
     engine: &Arc<WshRpcEngine>,
     state: &AppState,
     socket: &mut WebSocket,
+    conn_id: &str,
+    liveness: Option<&super::ws_stall::WindowLiveness>,
+    session: Option<super::local_session::SessionId>,
 ) -> Result<Option<Registered>, bool> {
     let incoming: WSIncoming = match serde_json::from_str(text) {
         Ok(v) => v,
@@ -549,26 +703,39 @@ async fn handle_incoming_text(
         }
     };
 
+    // A window's frontend pings every 5 s from its main thread; this is the liveness heartbeat. A signed-in
+    // browser's own ping/pong keeps its session in use; the frame names no session, only this connection's.
+    if matches!(incoming.msg_type.as_deref(), Some("ping") | Some("pong")) {
+        if let Some(id) = session {
+            super::local_session_routes::note_session_use(id);
+        }
+    }
+    if incoming.msg_type.as_deref() == Some("ping") {
+        if let Some(l) = liveness {
+            l.note_ping(agentmux_common::time::now_ms_u64());
+        }
+    }
+
     if let Some(ref msg_type) = incoming.msg_type {
         if msg_type.starts_with("bus:") {
             if let Err(error) = super::bus_frames::frame_allowed(&state.mstore, msg_type, &engine.rpc_context().agent_id, (incoming.agent_id.as_deref(), incoming.token.as_deref(), incoming.from.as_deref())) {
-                send_frame(socket, json!({ "type": "bus:error", "error": error })).await?;
+                send_frame(socket, json!({ "type": "bus:error", "error": error }), conn_id, liveness).await?;
                 return Ok(None);
             }
         }
         match msg_type.as_str() {
             "ping" => {
-                send_frame(socket, json!({ "type": "pong", "stime": agentmux_common::time::now_ms() })).await?;
+                send_frame(socket, json!({ "type": "pong", "stime": agentmux_common::time::now_ms() }), conn_id, liveness).await?;
                 return Ok(None);
             }
             "pong" => return Ok(None),
-            "bus:register" => return bus_register(&incoming, engine, state, socket).await,
+            "bus:register" => return bus_register(&incoming, engine, state, socket, conn_id, liveness).await,
             "bus:send" => {
-                bus_send(&incoming, state, socket).await?;
+                bus_send(&incoming, state, socket, conn_id, liveness).await?;
                 return Ok(None);
             }
             "bus:inject" => {
-                bus_inject(&incoming, state, socket).await?;
+                bus_inject(&incoming, state, socket, conn_id, liveness).await?;
                 return Ok(None);
             }
             "bus:broadcast" => {
@@ -579,12 +746,12 @@ async fn handle_incoming_text(
         }
     }
 
-    wscommand_frame(incoming, engine, socket).await?;
+    wscommand_frame(incoming, engine, socket, conn_id, liveness).await?;
     Ok(None)
 }
 
 /// `bus:register`: the connection becomes the agent it proved itself to be and starts receiving its bus messages.
-async fn bus_register(incoming: &WSIncoming, engine: &Arc<WshRpcEngine>, state: &AppState, socket: &mut WebSocket) -> Result<Option<Registered>, bool> {
+async fn bus_register(incoming: &WSIncoming, engine: &Arc<WshRpcEngine>, state: &AppState, socket: &mut WebSocket, conn_id: &str, liveness: Option<&super::ws_stall::WindowLiveness>) -> Result<Option<Registered>, bool> {
     let Some(ref claimed) = incoming.agent_id else { return Ok(None) };
     let Ok(agent_id) = super::bus_frames::proven_slug(&state.mstore, incoming.token.as_deref(), claimed) else { return Ok(None) }; // proven above; registered by slug
     let rx = state.messagebus.register(&agent_id, "websocket");
@@ -593,12 +760,12 @@ async fn bus_register(incoming: &WSIncoming, engine: &Arc<WshRpcEngine>, state: 
         agent_id: agent_id.clone(),
         ..Default::default()
     });
-    send_frame(socket, json!({ "type": "bus:registered", "agent_id": agent_id })).await?;
+    send_frame(socket, json!({ "type": "bus:registered", "agent_id": agent_id }), conn_id, liveness).await?;
     Ok(Some((rx, agent_id)))
 }
 
 /// `bus:send`: queues a message for `to` and acknowledges it; a frame missing a field is ignored.
-async fn bus_send(incoming: &WSIncoming, state: &AppState, socket: &mut WebSocket) -> Result<(), bool> {
+async fn bus_send(incoming: &WSIncoming, state: &AppState, socket: &mut WebSocket, conn_id: &str, liveness: Option<&super::ws_stall::WindowLiveness>) -> Result<(), bool> {
     let (Some(from), Some(to), Some(payload)) = (&incoming.from, &incoming.to, &incoming.payload) else { return Ok(()) };
     let priority = super::bus_frames::priority(incoming.priority.as_deref());
     let bus_msg = crate::backend::messagebus::BusMessage::new(
@@ -606,7 +773,7 @@ async fn bus_send(incoming: &WSIncoming, state: &AppState, socket: &mut WebSocke
     );
     let msg_id = bus_msg.id.clone();
     let _ = state.messagebus.send(bus_msg);
-    send_frame(socket, json!({ "type": "bus:sent", "message_id": msg_id })).await
+    send_frame(socket, json!({ "type": "bus:sent", "message_id": msg_id }), conn_id, liveness).await
 }
 
 /// `bus:broadcast`: no acknowledgement.
@@ -619,7 +786,7 @@ fn bus_broadcast(incoming: &WSIncoming, state: &AppState) {
 }
 
 /// `bus:inject`: types into the target's terminal when it can be reached, else pushes through the message bus.
-async fn bus_inject(incoming: &WSIncoming, state: &AppState, socket: &mut WebSocket) -> Result<(), bool> {
+async fn bus_inject(incoming: &WSIncoming, state: &AppState, socket: &mut WebSocket, conn_id: &str, liveness: Option<&super::ws_stall::WindowLiveness>) -> Result<(), bool> {
     let from = incoming.from.as_deref().unwrap_or("unknown");
     let (Some(target), Some(message)) = (&incoming.target, &incoming.bus_message_text) else { return Ok(()) };
     // Try direct PTY injection via ReactiveHandler first, with
@@ -633,12 +800,12 @@ async fn bus_inject(incoming: &WSIncoming, state: &AppState, socket: &mut WebSoc
         // Sender-side echo (SPEC_JEKT_SECURITY_AND_VISIBILITY §3.2),
         // carrying the verdicts the delivery was decided on.
         super::reactive::echo_local_delivery(state, &reactive_req, &resp);
-        return send_frame(socket, json!({ "type": "bus:injected", "via": "pty", "block_id": resp.block_id })).await;
+        return send_frame(socket, json!({ "type": "bus:injected", "via": "pty", "block_id": resp.block_id }), conn_id, liveness).await;
     }
 
     // Not a fallback case (`jekt_entry::bus_fallback_allowed`) — report it
     if !super::jekt_entry::bus_fallback_allowed(&reactive_req, &resp) {
-        return send_frame(socket, json!({ "type": "bus:error", "error": resp.error })).await;
+        return send_frame(socket, json!({ "type": "bus:error", "error": resp.error }), conn_id, liveness).await;
     }
 
     // Fall back to MessageBus WebSocket push
@@ -665,14 +832,14 @@ async fn bus_inject(incoming: &WSIncoming, state: &AppState, socket: &mut WebSoc
                 },
                 incoming.priority.as_deref().unwrap_or("normal"),
             );
-            send_frame(socket, json!({ "type": "bus:injected", "via": "messagebus", "message_id": msg_id })).await
+            send_frame(socket, json!({ "type": "bus:injected", "via": "messagebus", "message_id": msg_id }), conn_id, liveness).await
         }
-        Err(e) => send_frame(socket, json!({ "type": "bus:error", "error": e })).await,
+        Err(e) => send_frame(socket, json!({ "type": "bus:error", "error": e }), conn_id, liveness).await,
     }
 }
 
 /// The `wscommand` frames: `rpc` goes to the engine, the two input commands to `input_command`.
-async fn wscommand_frame(incoming: WSIncoming, engine: &Arc<WshRpcEngine>, socket: &mut WebSocket) -> Result<(), bool> {
+async fn wscommand_frame(incoming: WSIncoming, engine: &Arc<WshRpcEngine>, socket: &mut WebSocket, conn_id: &str, liveness: Option<&super::ws_stall::WindowLiveness>) -> Result<(), bool> {
     let Some(wscommand) = incoming.wscommand.clone() else { return Ok(()) };
     match wscommand.as_str() {
         "rpc" => {
@@ -683,7 +850,7 @@ async fn wscommand_frame(incoming: WSIncoming, engine: &Arc<WshRpcEngine>, socke
             }
         }
         "blockinput" | "setblocktermsize" => {
-            input_command(&wscommand, &incoming, engine, socket).await.map_err(|_| true)?;
+            input_command(&wscommand, &incoming, engine, socket, conn_id, liveness).await.map_err(|_| true)?;
         }
         other => {
             tracing::warn!("ws: unknown wscommand: {}", other);
@@ -707,11 +874,11 @@ pub(super) fn refuse_agent_input(ctx: &RpcContext) -> Result<(), String> {
 
 /// `blockinput` and `setblocktermsize`: a payload for a block's controller from this connection. A refusal is sent back
 /// as a `bus:error` frame (the one agent clients already read); a closed socket is the only `Err`.
-async fn input_command(wscommand: &str, incoming: &WSIncoming, engine: &Arc<WshRpcEngine>, socket: &mut WebSocket) -> Result<(), ()> {
+async fn input_command(wscommand: &str, incoming: &WSIncoming, engine: &Arc<WshRpcEngine>, socket: &mut WebSocket, conn_id: &str, liveness: Option<&super::ws_stall::WindowLiveness>) -> Result<(), ()> {
     let Some(block_id) = incoming.blockid.as_deref() else { return Ok(()) };
     if let Err(refusal) = engine.check_dispatch(wscommand, &serde_json::Value::Null) {
         let frame = serde_json::to_string(&json!({ "type": "bus:error", "error": refusal })).unwrap_or_default();
-        return socket.send(Message::Text(frame.into())).await.map_err(|_| ());
+        return if send_text(socket, frame, conn_id, liveness).await { Ok(()) } else { Err(()) };
     }
     let ctx = engine.rpc_context();
     let result = if wscommand == "blockinput" {
@@ -737,7 +904,9 @@ async fn input_command(wscommand: &str, incoming: &WSIncoming, engine: &Arc<WshR
         tracing::debug!("ws: {wscommand} error: {e}");
         if e.starts_with("FORBIDDEN") {
             let frame = serde_json::to_string(&json!({ "type": "bus:error", "error": e })).unwrap_or_default();
-            socket.send(Message::Text(frame.into())).await.map_err(|_| ())?;
+            if !send_text(socket, frame, conn_id, liveness).await {
+                return Err(());
+            }
         }
     }
     Ok(())
@@ -1303,7 +1472,20 @@ mod tests {
         assert_eq!(ev["data"]["data"]["event"], "srvinfo");
         assert_eq!(ev["data"]["data"]["data"]["version"], "1.2.3");
     }
+
+    #[test]
+    fn lan_instances_event_carries_the_peers_on_the_eventrecv_path() {
+        let ev = super::lan_instances_event(Vec::new());
+        assert_eq!(ev["eventtype"], "rpc");
+        assert_eq!(ev["data"]["command"], "eventrecv");
+        assert_eq!(ev["data"]["data"]["event"], "laninstances");
+        assert!(ev["data"]["data"]["data"].is_array());
+    }
 }
+
+#[cfg(test)]
+#[path = "websocket_stall_tests.rs"]
+mod stall_tests;
 
 #[cfg(test)]
 #[path = "websocket_live_tests.rs"]

@@ -46,7 +46,7 @@ vi.mock("uplot", () => {
 });
 vi.mock("uplot/dist/uPlot.min.css", () => ({}));
 
-import { markWindowThemeApplied } from "@/app/store/window-appearance";
+import { markWindowThemeSettled } from "@/app/store/window-appearance";
 import { sampleReducer } from "./sysinfo-model";
 import { SingleLinePlot } from "./sysinfo-plot";
 import { SysinfoZoomContext } from "./sysinfo-zoom";
@@ -69,6 +69,9 @@ beforeEach(() => {
     made.charts.length = 0;
     vi.useFakeTimers();
     vi.stubGlobal("ResizeObserver", FixedSizeObserver);
+    // jsdom has no requestIdleCallback: the idle helper falls back to a task the fake clock drives.
+    vi.stubGlobal("requestIdleCallback", undefined);
+    vi.stubGlobal("cancelIdleCallback", undefined);
 });
 
 afterEach(() => {
@@ -176,13 +179,18 @@ describe("SingleLinePlot on uPlot", () => {
         expect(x.values(plotArea(600), [t + 60], 0, 80, 30)).toEqual([""]);
     });
 
-    it("is built again when the theme changes, so its canvas takes the new colors", async () => {
+    it("is built again at idle time when the theme changes, so its canvas takes the new colors", async () => {
         mount(() => series(sample(base, 40)));
         await vi.advanceTimersByTimeAsync(200);
-        markWindowThemeApplied("monokai");
+        markWindowThemeSettled("monokai");
+        // Not in the settle's own task: the rebuild waits for idle (or its timeout).
+        expect(made.charts).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(200);
         expect(made.charts).toHaveLength(2);
         expect(made.charts[0].destroyed).toBe(true);
-        markWindowThemeApplied("default");
+        markWindowThemeSettled("default");
+        await vi.advanceTimersByTimeAsync(200);
+        expect(made.charts).toHaveLength(3);
     });
 
     it("is destroyed with the pane", async () => {
@@ -298,6 +306,25 @@ describe("SingleLinePlot text zoom and placement", () => {
         // The title keeps to the right of the labels: the chart carries their width for it.
         const chartEl = container.querySelector(".sysinfo-chart") as HTMLElement;
         expect(chartEl.style.getPropertyValue("--sysinfo-ylabel-w")).toBe("29px");
+    });
+
+    it("keeps its y label elements from one draw to the next and writes only what changed", async () => {
+        const { container } = mountWith(1);
+        await vi.advanceTimersByTimeAsync(200);
+        const { opts } = made.charts[0];
+        opts.axes[1].values(null, [0, 50, 100]);
+        opts.hooks.draw[0](drawnPlot([]));
+        const first = [...container.querySelectorAll(".sysinfo-chart-ylabel")] as HTMLElement[];
+        const axis = container.querySelector(".sysinfo-chart-yaxis") as HTMLElement;
+        const changes: MutationRecord[] = [];
+        const watch = new MutationObserver((records) => changes.push(...records));
+        watch.observe(axis, { childList: true, subtree: true, attributes: true, characterData: true });
+        // A sample that moves nothing: the same elements, and no DOM change at all.
+        opts.hooks.draw[0](drawnPlot([]));
+        await Promise.resolve();
+        expect([...container.querySelectorAll(".sysinfo-chart-ylabel")]).toEqual(first);
+        expect(watch.takeRecords().concat(changes)).toHaveLength(0);
+        watch.disconnect();
     });
 
     it("draws neither labels nor fade where a neighbour has them", async () => {

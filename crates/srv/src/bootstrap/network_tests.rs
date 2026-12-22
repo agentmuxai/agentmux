@@ -87,3 +87,12 @@ async fn a_locally_registered_agent_gets_its_registry_entry_refreshed_with_the_l
     assert_eq!(entry.block_id, "block-hb");
     assert_eq!(entry.registration_nonce, 7, "the heartbeat keeps the agent's real registration nonce");
 }
+
+#[test]
+fn a_change_of_the_lan_setting_is_applied_once() {
+    let mut last = false;
+    assert_eq!(setting_change(&mut last, false), None);
+    assert_eq!(setting_change(&mut last, true), Some(true));
+    assert_eq!(setting_change(&mut last, true), None, "applied once");
+    assert_eq!(setting_change(&mut last, false), Some(false));
+}

@@ -21,15 +21,12 @@
 //! probe-only client follows the same house style instead of adding a new
 //! dependency for a handshake this small.
 
-#[cfg(windows)]
-use agentmux_common::win32::NoWindow;
 use std::process::Stdio;
 use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::process::Command;
 use tokio::time::timeout;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
@@ -141,9 +138,11 @@ async fn probe_stdio(config: &Value) -> ProbeResult {
         .map(|m| m.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string()))).collect())
         .unwrap_or_default();
 
-    let mut cmd = Command::new(command);
-    // An arbitrary command from MCP server config — third-party by definition.
-    crate::backend::pane_env::sanitize_external_command(&mut cmd);
+    // An arbitrary command from MCP server config — third-party by definition. Through the one factory: a bare `npx` is
+    // found as its `.cmd` shim on Windows, the shim is resolved, and CREATE_NO_WINDOW is set.
+    // The config's own PATH (a virtualenv, a tool folder) decides which `python` a bare command is, as it does when the agent starts the server.
+    let own_path = env.iter().find(|(k, _)| k.eq_ignore_ascii_case("PATH")).map(|(_, v)| v.as_str());
+    let mut cmd = crate::backend::pane_env::make_external_cli_cmd_in(command, own_path);
     cmd.args(&args)
         .envs(env)
         .stdin(Stdio::piped())
@@ -153,11 +152,6 @@ async fn probe_stdio(config: &Value) -> ProbeResult {
     // Where the server starts, when the caller says (the launch self-test: the agent's workspace).
     if let Some(dir) = config.get("cwd").and_then(Value::as_str).filter(|d| !d.is_empty()) {
         cmd.current_dir(dir);
-    }
-    // CREATE_NO_WINDOW: console-flash suppression, see crates/common/src/cli.rs
-    #[cfg(windows)]
-    {
-        cmd.no_window();
     }
 
     let mut child = match cmd.spawn() {

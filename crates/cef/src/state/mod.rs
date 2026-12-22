@@ -79,6 +79,8 @@ pub struct AppState {
     /// mode — the launcher mints it once and gives the same value to both
     /// host and srv, so it survives host-only crash-restarts).
     pub host_reg_secret: Mutex<String>,
+    /// The window credential srv answered this host's registration with; None until it has, and after a registration that failed.
+    pub window_key: Mutex<Option<String>>,
 
     /// Backend (agentmux-srv) connection endpoints
     pub backend_endpoints: Mutex<BackendEndpoints>,
@@ -705,6 +707,7 @@ impl Default for AppState {
         Self {
             auth_key: Mutex::new(uuid::Uuid::new_v4().to_string()),
             host_reg_secret: Mutex::new(uuid::Uuid::new_v4().to_string()),
+            window_key: Mutex::new(None),
             backend_endpoints: Mutex::new(BackendEndpoints::default()),
             sidecar_child: Mutex::new(None),
             backend_pid: Mutex::new(None),

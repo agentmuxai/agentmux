@@ -10,7 +10,6 @@ import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { revealBlock } from "@/app/util/reveal-block";
 import { refreshAccountCache } from "@/app/view/identity/identity-model";
 import type { RecentSessionRow } from "@/types/rpc/RecentSessionRow";
 import { createEffect, createSignal, type Accessor } from "solid-js";
@@ -22,6 +21,9 @@ import { beginAgentOpen, finishAgentOpen } from "../open-trace";
 import { getProvider } from "../providers";
 import { copyForkHistory } from "../quick-fork";
 import type { CreatedAgent } from "./AgentCreateForm";
+import type { SwitchToExistingResult } from "./MyAgentsList";
+import { switchToExistingAgent } from "./agent-switch";
+import { createdAgentStub } from "./created-agent-stub";
 import { isContainerAgentType } from "@/util/runtime-kind";
 import { attachRunningAgent } from "./attach-target";
 import type { HeldLaunch } from "../agent-model";
@@ -250,11 +252,9 @@ export function createPickerLaunch(
         }
     };
 
-    // The agent may be in another window tab, or a background tab of a
-    // multi-tab pane: revealBlock switches to it (SPEC_REVEAL_BLOCK_ONE_PATH_2026_09_27.md).
-    const handleSwitchToExisting = (blockId: string): void => {
-        void revealBlock(blockId, { source: "picker" });
-    };
+    // The agent may be in another window tab, a background tab of a multi-tab pane, or parked: see agent-switch.ts.
+    const handleSwitchToExisting = (blockId: string): Promise<SwitchToExistingResult> =>
+        switchToExistingAgent(blockId);
 
     // My Agents row menu → View History (docs/specs/SPEC_AGENT_DELETE_2026_09_16.md
     // §4.3). openOrFocusHistoryTab needs a "current pane" to push the
@@ -273,26 +273,7 @@ export function createPickerLaunch(
     const launchCreated = async (template: AgentDefinition, created: CreatedAgent) => {
         setLaunching(created.definitionId);
         try {
-            // A stub good enough for the launch flow (it reads `id`, `name`,
-            // `agent_type`; the pipeline re-fetches the row). It must not
-            // spread the template's `slug` or `working_directory`: the backend
-            // leaves them empty on the new row so per-agent values are derived
-            // server-side (#1011). The slug is the one the backend gave the new
-            // row, not one derived from the name (#3573).
-            const stubAgent: AgentDefinition = {
-                ...template,
-                id: created.definitionId,
-                name: created.name,
-                is_seeded: 0,
-                parent_id: template.id,
-                slug: created.slug,
-                working_directory: "",
-                // The runtime the user picked; the template is runtime-agnostic
-                // and the backend persisted the choice on the new row.
-                agent_type: created.agentType,
-                environment: isContainerAgentType(created.agentType) ? "docker" : "local",
-            };
-            await props.model.launchAgentDefinition(stubAgent, {
+            await props.model.launchAgentDefinition(createdAgentStub(template, created), {
                 instanceName: created.name,
                 agentType: created.agentType,
                 environment: isContainerAgentType(created.agentType) ? "docker" : "local",
@@ -337,4 +318,4 @@ export function createPickerLaunch(
     };
 }
 
-export type PickerLaunch = ReturnType<typeof createPickerLaunch>;
+type PickerLaunch = ReturnType<typeof createPickerLaunch>;

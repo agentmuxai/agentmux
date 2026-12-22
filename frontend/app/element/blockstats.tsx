@@ -372,10 +372,10 @@ function RemoteBadge(props: { blockId: string; noHeader?: boolean }) {
 }
 
 /** How the readout is mounted: over the pane's corner (the block frame), or in the flow, as a slot of the agent pane's composer strip. */
-export type StatsPlacement = "overlay" | "inline";
+type StatsPlacement = "overlay" | "inline";
 
 /** What an inline badge shows: all of it, or a processor icon and the CPU figure (the full reading is the tooltip). */
-export type StatsForm = "full" | "compact";
+type StatsForm = "full" | "compact";
 
 type LocalBadgeProps = {
     blockId: string;
@@ -497,9 +497,13 @@ export function BlockStatsBadge(props: {
     form?: StatsForm;
     measuring?: boolean;
 }) {
+    // The badge follows the connection, not the whole block record it is read from: a terminal's
+    // meta change (an OSC title, the question timer) replaces the object, and the condition must not
+    // run its branch again when the connection string is the same one.
+    const remote = createMemo(() => isRemoteConnection(props.connection));
     return (
         <Show
-            when={isRemoteConnection(props.connection)}
+            when={remote()}
             fallback={
                 <LocalBadge
                     blockId={props.blockId}

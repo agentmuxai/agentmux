@@ -14,6 +14,7 @@
 import clsx from "clsx";
 import { IconButton } from "@/app/element/ui/Button";
 import { Show, createMemo, createSignal, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import { useTick } from "@/app/hook/useTick";
 import { estimateTokenCount, formatCompactNumber } from "@/util/format-count";
 import { formatElapsedClock, formatPeekTime } from "@/util/format-time";
@@ -139,7 +140,7 @@ const ShellSummary = (props: { node: ShellNode; view: ShellView; peek: ShellPeek
         <Show when={props.node.status === "running"}>
             <IconButton
                 icon="stop"
-                label="Stop process"
+                label={t("shellBlock.stop")}
                 tooltip={false}
                 tone="danger"
                 density="compact"
@@ -167,7 +168,7 @@ const ShellPanel = (props: { node: ShellNode; view: ShellView }): JSX.Element =>
                 <span class="agent-shell-header-cmd">{props.node.cmd}</span>
                 <Show when={props.node.exitCode !== undefined}>
                     <span class="agent-tool-overlay-status-label">
-                        exit {props.node.exitCode}
+                        {t("shellBlock.exit", { code: String(props.node.exitCode) })}
                     </span>
                 </Show>
             </div>

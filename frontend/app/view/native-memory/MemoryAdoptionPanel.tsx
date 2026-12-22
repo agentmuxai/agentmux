@@ -19,6 +19,7 @@ import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
 import { RpcApi, type NativeMemoryAdoptionCandidate, type NativeMemoryAdoptionList } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { Button } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { accountLabel, AdoptConfirm, askInPane } from "./memory-confirms";
 
 interface MemoryAdoptionPanelProps {
@@ -39,23 +40,23 @@ export function outcomeText(payload: any): Outcome | null {
         case "adopted": {
             const r = payload.report ?? {};
             const parts = [
-                r.files_added ? `${r.files_added} file(s) added` : null,
-                r.index_lines_added ? `${r.index_lines_added} index line(s) added` : null,
-                r.versions_kept ? `${r.versions_kept} older version(s) kept in history` : null,
+                r.files_added ? t("nativeMemory.adopt.filesAdded", { n: String(r.files_added) }) : null,
+                r.index_lines_added ? t("nativeMemory.adopt.indexLinesAdded", { n: String(r.index_lines_added) }) : null,
+                r.versions_kept ? t("nativeMemory.adopt.versionsKept", { n: String(r.versions_kept) }) : null,
             ].filter(Boolean);
             return {
                 status: "adopted",
-                text: `${parts.length ? parts.join(", ") : "Nothing new to add"}. They appear in the folder at the agent's next launch.`,
+                text: t("nativeMemory.adopt.adopted", { summary: parts.length ? parts.join(", ") : t("nativeMemory.adopt.nothingNew") }),
             };
         }
         case "declined":
-            return { status: "declined", text: "Adoption cancelled." };
+            return { status: "declined", text: t("nativeMemory.adopt.cancelled") };
         case "failed":
             return {
                 status: "failed",
                 text: String(payload.error ?? "").startsWith("changed")
-                    ? "A folder changed since it was listed. The list has been refreshed; choose again."
-                    : `Adoption failed: ${payload.error ?? "unknown error"}`,
+                    ? t("nativeMemory.adopt.changed")
+                    : t("nativeMemory.adopt.failed", { error: payload.error ?? t("nativeMemory.unknownError") }),
             };
         default:
             return null;
@@ -66,17 +67,10 @@ export function outcomeText(payload: any): Outcome | null {
 export function adoptionHint(accounts: number, held: number): string {
     const parts = [];
     if (accounts > 0) {
-        parts.push(
-            "Memory is kept in a separate folder for each provider account an agent signs in with, so what this agent saved under an earlier account stayed there. " +
-                "Adopting copies the files you pick into its current memory. Files it already has keep their current text, with the older text kept in history. " +
-                "The one exception is the MEMORY.md index: the earlier entries are merged into it, so every adopted topic stays listed. " +
-                "The earlier folders aren't changed.",
-        );
+        parts.push(t("nativeMemory.adopt.hintAccounts"));
     }
     if (held > 0) {
-        parts.push(
-            "Held files were already in its folder when AgentMux first saw it, but match another agent's memory, so they wait for you to adopt them.",
-        );
+        parts.push(t("nativeMemory.adopt.hintHeld"));
     }
     return parts.join(" ");
 }
@@ -135,12 +129,12 @@ export const MemoryAdoptionPanel = (props: MemoryAdoptionPanelProps): JSX.Elemen
             );
         const folders = picked.map((c) => ({ account: c.account, files: c.files.map((f) => f.name) }));
         const ended = await askInPane(root, AdoptConfirm, { agentName: props.agentName, folders }, act, {
-            summary: `Adopt earlier memory into ${props.agentName}?`,
-            text: "Adopting memory needs your answer",
-            what: "asks before adopting memory",
+            summary: t("nativeMemory.adopt.askSummary", { name: props.agentName }),
+            text: t("nativeMemory.adopt.askText"),
+            what: t("nativeMemory.adopt.askWhat"),
         });
         setWaiting(false);
-        if (ended === "no-pane") return void setError("Couldn't ask: Memory isn't open in a pane.");
+        if (ended === "no-pane") return void setError(t("nativeMemory.noPane"));
         if (ended === "declined") setOutcome(outcomeText({ status: "declined" }));
         load(agentId);
     };
@@ -149,14 +143,14 @@ export const MemoryAdoptionPanel = (props: MemoryAdoptionPanelProps): JSX.Elemen
     const heldCount = () => candidates().filter((c) => c.account === "held").length;
     const headline = () => {
         const parts = [];
-        if (count() > 0) parts.push(`Earlier memory found under ${count()} other account${count() === 1 ? "" : "s"}`);
-        if (heldCount() > 0) parts.push("files held for review");
-        return parts.join(", and ");
+        if (count() > 0) parts.push(t("nativeMemory.adopt.headline", { count: count() }));
+        if (heldCount() > 0) parts.push(t("nativeMemory.adopt.headlineHeld"));
+        return parts.join(t("nativeMemory.adopt.headlineJoin"));
     };
 
     return (
         <Show when={candidates().length > 0 || outcome()}>
-            <section ref={root} class="memory-adoption-panel" aria-label="Earlier memory">
+            <section ref={root} class="memory-adoption-panel" aria-label={t("nativeMemory.adopt.aria")}>
                 <Show when={candidates().length > 0}>
                     <Button
                         density="compact"
@@ -188,7 +182,7 @@ export const MemoryAdoptionPanel = (props: MemoryAdoptionPanelProps): JSX.Elemen
                         </For>
                         <div class="memory-adoption-panel-actions">
                             <Button disabled={chosen().size === 0 || waiting()} onClick={() => void adopt()}>
-                                {waiting() ? "Waiting for confirmation…" : "Adopt selected…"}
+                                {waiting() ? t("nativeMemory.adopt.waiting") : t("nativeMemory.adopt.button")}
                             </Button>
                         </div>
                     </div>

@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import { failureToRow, isTransient, type FailureActions, type FailureViewState } from "./failure-accessory";
+import { failureToRow, isTransient, NOT_SIGNED_IN_TITLE, type FailureActions, type FailureViewState } from "./failure-accessory";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import { ROUTE_CREDITS_TITLE } from "@/app/store/agent-unavailable";
 
@@ -88,7 +88,7 @@ describe("failureToRow", () => {
         login?.onClick();
         expect(on._calls.loginAgain).toBe(1);
 
-        const terminal = action(row, "Login via terminal");
+        const terminal = action(row, "Sign in with terminal");
         expect(terminal).toBeTruthy();
         expect(terminal?.primary).toBeFalsy();
         terminal?.onClick();
@@ -322,6 +322,13 @@ describe("auth row: pre-launch vs post-turn (PLAN_LOGIN_CTA_SURFACE_CONSOLIDATIO
     const authAction = (view: Partial<FailureViewState>) =>
         failureToRow(authFailure(), mkView(view), mkActions()).actions.find((a) => a.glyph === "🔑");
 
+    it('labels it "Log in" for a turn refused because the agent has no sign-in at all (Hermes with no provider), though a turn ran', () => {
+        const row = failureToRow(mkFailure({ code: "auth", title: NOT_SIGNED_IN_TITLE, retryable: false }), mkView({ turnAttempted: true }), mkActions());
+        expect(action(row, "Log in")).toBeDefined();
+        expect(action(row, "Login Again")).toBeUndefined();
+        expect(row.accent).toBe("active");
+    });
+
     it('labels the primary action "Login Again" when a turn was attempted', () => {
         expect(authAction({ turnAttempted: true })?.label).toBe("Login Again");
     });
@@ -342,7 +349,7 @@ describe("auth row: pre-launch vs post-turn (PLAN_LOGIN_CTA_SURFACE_CONSOLIDATIO
         const labels = (turnAttempted: boolean) =>
             failureToRow(authFailure(), mkView({ turnAttempted }), mkActions())
                 .actions.map((a) => a.label);
-        expect(labels(false)).toContain("Login via terminal");
+        expect(labels(false)).toContain("Sign in with terminal");
         expect(labels(false)).toContain("Connectors → Accounts");
         expect(labels(true)).toEqual(
             labels(false).map((l) => (l === "Log in" ? "Login Again" : l)),

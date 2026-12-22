@@ -3,6 +3,7 @@
 
 import { createSignal, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import { ELEMENT_DRAG_KINDS, isAnyUnderway } from "@/app/drag/drag-session";
+import { installWindowResizeTracking, windowResizing } from "@/app/platform/window-resize";
 import { beginPageCut } from "@/app/drag/page-cut-gate";
 import { hostHas } from "@/util/host-caps";
 import { getApi } from "@/util/app-api";
@@ -35,6 +36,7 @@ import { etaLabel, isOverdue, NOT_KEPT_TEXT, sleepName, sleepReasonText, type Br
 import { estimatedLoadMs } from "./load-history";
 import "./browser-view.scss";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 
 // How long the drag catcher waits for the page snapshot before opening the
 // hole anyway: a drop that works beats a pretty one. Captures measured
@@ -142,7 +144,9 @@ export function BrowserViewComponent(props: { model: BrowserViewModel }): JSX.El
  * Shown in place of a hibernated pane's page while it wakes: what is
  * restoring, about how long it takes, and why it slept
  * (SPEC_BROWSER_PANE_HIBERNATION_2026_10_20.md §7). A `data-pane-overlay`, so
- * it stays above the native page that is loading under it.
+ * it stays above the native page that is loading under it. No AgentMux mark:
+ * a sleeping or restoring pane shows only this panel, never a logo over it
+ * (task #49770).
  */
 function BrowserSleepCard(props: { sleep: BrowserSleep; startedAt: () => number; onKeepAwake: () => void }): JSX.Element {
     const [now, setNow] = createSignal(performance.now());
@@ -152,7 +156,7 @@ function BrowserSleepCard(props: { sleep: BrowserSleep; startedAt: () => number;
     const expectedMs = () => props.sleep.loadMs ?? estimatedLoadMs(props.sleep.url);
     const eta = () =>
         props.startedAt() > 0 && isOverdue(expectedMs(), now() - props.startedAt())
-            ? "Still loading…"
+            ? t("browserView.stillLoading")
             : etaLabel(expectedMs());
     return (
         <div class="browser-sleep-card" role="status" data-pane-overlay>
@@ -162,11 +166,10 @@ function BrowserSleepCard(props: { sleep: BrowserSleep; startedAt: () => number;
                         <img class="browser-sleep-card-icon" src={props.sleep.favicon} alt="" />
                     </Show>
                     <span class="browser-sleep-card-title" {...tip(props.sleep.url)}>
-                        Restoring {sleepName(props.sleep)}
+                        {t("browserView.restoring", { name: sleepName(props.sleep) })}
                     </span>
                 </div>
                 <div class="browser-sleep-card-eta">
-                    <BrainSpinner class="browser-sleep-card-spinner" />
                     <span>{eta()}</span>
                 </div>
                 <p class="browser-sleep-card-why">{sleepReasonText(props.sleep.reason, props.sleep.memoryBytes)}</p>
@@ -175,10 +178,10 @@ function BrowserSleepCard(props: { sleep: BrowserSleep; startedAt: () => number;
                 </Show>
                 <div class="browser-sleep-card-actions">
                     <Button density="compact" onClick={props.onKeepAwake}>
-                        Keep this pane awake
+                        {t("browserView.keepAwake")}
                     </Button>
                     <Button density="compact" onClick={() => void openViewForPerson("settings")}>
-                        Settings
+                        {t("browserView.settings")}
                     </Button>
                 </div>
             </div>
@@ -189,7 +192,7 @@ function BrowserSleepCard(props: { sleep: BrowserSleep; startedAt: () => number;
 function BrowserPaneUnavailable(): JSX.Element {
     return (
         <div class="browser-view browser-pane-unavailable">
-            <p>Browser panes need the AgentMux desktop app.</p>
+            <p>{t("browserView.needsDesktop")}</p>
         </div>
     );
 }
@@ -233,7 +236,7 @@ function BrowserViewInner(props: { model: BrowserViewModel }): JSX.Element {
         diag,
         asleep: () => sl.sleeping() && !sl.wakeRequested(),
         onWakeWithoutLoad: () => sl.wakeWithoutLoad(),
-        held: () => isAnyUnderway(ELEMENT_DRAG_KINDS),
+        held: pageCutAway, keepInside: windowResizing,
     });
     const freeze = useFreezeFrame({
         model,
@@ -318,6 +321,16 @@ function BlankPageLogo(): JSX.Element {
     );
 }
 
+/**
+ * The page is cut away behind its picture while an element is dragged and while the window is resized: in both the
+ * rectangle it was last given is not where its pane is for the length of a frame or more, and the page would be
+ * drawn outside its chrome. It is shown again once the final rect is placed (`held` in use-pane-rect-sync.ts).
+ */
+export function pageCutAway(): boolean {
+    installWindowResizeTracking(); // idempotent; a floating window does not mount the workspace that installs it
+    return isAnyUnderway(ELEMENT_DRAG_KINDS) || windowResizing();
+}
+
 /** What is drawn inside the page's placeholder: the empty state, the freeze snapshot, the sleep card, the loading overlay and the drag catcher. */
 function BrowserPageOverlays(props: {
     model: BrowserViewModel;
@@ -336,7 +349,7 @@ function BrowserPageOverlays(props: {
             <Show when={!model.urlAtom() && !props.paneCreated()}>
                 <div class="browser-empty">
                     <div class="browser-empty-icon">{"🌐"}</div>
-                    <div class="browser-empty-text">Enter a URL above to browse</div>
+                    <div class="browser-empty-text">{t("browserView.enterUrl")}</div>
                 </div>
             </Show>
             <Show when={freeze.freezeSnapshot()}>
@@ -351,8 +364,9 @@ function BrowserPageOverlays(props: {
             {/* A blank page shows the faded AgentMux mark, as an empty Editor does. The page is a native surface above the DOM,
                 so it cuts its rect out of the surface (`BlankPageLogo`: tagged like the loading overlay below, and registered
                 explicitly because the tag works on Windows alone) and the pane's own background and mark show through. Decoration only: aria-hidden, no text, and the page itself (its
-                URL, its snapshot, its screenshot) is untouched. It sits under the sleep card and the loading overlay. */}
-            <Show when={props.blankLogo()}>
+                URL, its snapshot, its screenshot) is untouched. It sits under the sleep card and the loading overlay, and is
+                not drawn while the sleep card is up: a sleeping or restoring pane shows only that panel (task #49770). */}
+            <Show when={props.blankLogo() && !sleepCard()}>
                 <BlankPageLogo />
             </Show>
 
@@ -379,7 +393,7 @@ function BrowserPageOverlays(props: {
                     <BrainSpinner />
                 </div>
             </Show>
-            <Show when={isAnyUnderway(ELEMENT_DRAG_KINDS)}>
+            <Show when={pageCutAway()}>
                 <BrowserDragCatcher takeSnapshot={props.takeSnapshot} pageRect={props.pageRect} />
             </Show>
         </>

@@ -8,7 +8,8 @@
 //!
 //! - **Idle stop (D5).** An agent with no view (its block is parked) that has been idle for the window
 //!   (`agents:idle_stop_minutes`, default 60, 0 = never; `agent:idle_stop_minutes` on its block
-//!   overrides it) is stopped by a sweep once a minute. It stays addressable: a message starts it and
+//!   overrides it; the agent definition's `idle_timeout_minutes` comes first: -1 never, a number its own
+//!   minutes, 0 the host's) is stopped by a sweep once a minute. It stays addressable: a message starts it and
 //!   resumes its session (`jekt_start`). Never stopped: an agent in a turn, one waiting on the user, one
 //!   that holds a claimed Kanban task or has a held message, or one that holds the build slot.
 //! - **Cap (D6).** A start (`agent_attach::start_agent`: `agent.start`, a message, a Job) is admitted
@@ -113,9 +114,31 @@ pub(crate) fn idle_override_of(block: &obj::Block) -> Option<Option<u64>> {
     block.meta.get(META_IDLE_STOP_MINUTES).and_then(|v| v.as_f64()).map(|m| (m > 0.0).then(|| (m * 60_000.0) as u64))
 }
 
+/// The window a definition's `idle_timeout_minutes` sets: `-1` never stops the agent, a positive number is its own
+/// minutes, and `0` (every definition's default) leaves it to the block's setting and the host's.
+pub(crate) fn definition_idle_override(minutes: i64) -> Option<Option<u64>> {
+    match minutes {
+        m if m < 0 => Some(None),
+        0 => None,
+        m => Some(Some(m as u64 * 60_000)),
+    }
+}
+
+/// The agent's own idle window, from its definition and else its block: `Some(None)` never stop it, `Some(Some(ms))` its
+/// own window, `None` the host's.
+fn own_idle_override(state: &AppState, uid: &str, block: &obj::Block) -> Option<Option<u64>> {
+    let from_definition = state.mstore.agent_def_get(uid).ok().flatten().and_then(|d| definition_idle_override(d.idle_timeout_minutes));
+    from_definition.or_else(|| idle_override_of(block))
+}
+
 /// The idle window that applies to `block`: its own, else the default (`None`: no window).
 pub(crate) fn idle_window_of(state: &AppState, block: &obj::Block) -> Option<u64> {
-    idle_override_of(block).unwrap_or(policy(state).idle_stop_ms)
+    let uid = crate::sagas::park_agents::agent_of_block(state, &block.oid, block).map(|a| a.id);
+    let own = match uid {
+        Some(uid) => own_idle_override(state, &uid, block),
+        None => idle_override_of(block),
+    };
+    own.unwrap_or(policy(state).idle_stop_ms)
 }
 
 /// The agent processes running now, one per agent block that has a live controller.
@@ -135,7 +158,7 @@ pub(crate) fn live_agents(state: &AppState) -> Vec<Live> {
             let agent = crate::sagas::park_agents::agent_of_block(state, &block.oid, &block)?;
             let slug = mstore.agent_def_get(&agent.id).ok().flatten().map(|d| d.slug).filter(|s| !s.is_empty());
             let status = agent_status_of_block(mstore, &block.oid);
-            let idle_override = idle_override_of(&block);
+            let idle_override = own_idle_override(state, &agent.id, &block);
             Some(Live {
                 block_id: block.oid.clone(),
                 agent_id: slug.unwrap_or_else(|| agent.id.clone()),
@@ -255,6 +278,8 @@ pub(crate) fn install(state: &AppState) {
     super::agent_wanted_running::install(state.broker.clone(), state.mstore.clone(), state.event_bus.clone());
     // A turn the harness cancelled mid-task is resumed once when the agent still holds a claimed task.
     super::agent_cancelled::install(state.broker.clone(), state.clone());
+    // An agent whose processes reach their memory limit is told, in a note and in its pane.
+    super::agent_memory_limit::install(state);
     let state = state.clone();
     tokio::spawn(async move {
         loop {
@@ -457,10 +482,23 @@ pub(crate) fn start_blocked(state: &AppState, agent_id: &str) -> Option<String> 
     start_blocked_with(state, agent_id, commit_used_pct, commit_total_gb)
 }
 
+/// Why the agent `agent_id`, as it is set up, can't run at all, whatever the limits say: a start would only reach a turn
+/// that refuses every message. Today: a Codex agent in a container that is on a model route.
+pub(crate) fn cannot_run(state: &AppState, agent_id: &str) -> Option<&'static str> {
+    use crate::backend::model_gateway::launch;
+    let def = state.mstore.agent_def_get(agent_id).ok().flatten()?;
+    let harness = state.id_store.resolve_effective_provider_id(&def);
+    let in_container = crate::backend::runtime_adapter::RuntimeKind::of_agent_type(&def.agent_type).is_container();
+    launch::container_route_refusal(&harness, in_container, launch::choice_of(&state.mstore, &def.id).is_some())
+}
+
 pub(crate) fn start_blocked_with(state: &AppState, agent_id: &str, commit_pct: impl Fn() -> Option<f64>, commit_total: impl Fn() -> Option<f64>) -> Option<String> {
     let live = live_agents(state);
     if live.iter().any(|l| l.uid == agent_id || l.agent_id == agent_id) {
         return None;
+    }
+    if let Some(why) = cannot_run(state, agent_id) {
+        return Some(why.to_string());
     }
     // A host agent in a folder a container agent can write waits for the person, whatever the limits say.
     if let Some(why) = state.mstore.agent_def_get(agent_id).ok().flatten().and_then(|def| crate::backend::folder_overlap::waiting_reason(&state.mstore, &def)) {

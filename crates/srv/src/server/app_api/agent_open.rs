@@ -392,16 +392,25 @@ pub(super) async fn open_agent_inner(
         Err(done) => return Ok(done),
     };
 
+    // The runtime says what the agent can be before anything is looked up or installed: a container agent of a harness with no
+    // container copy is refused here, not after its CLI was searched for (or installed) on this computer.
+    let controller_type = steps::open_controller_type(&agent, provider)?;
+
     // 5. Resolve the CLI path (see `resolve_cli_path`).
-    let resolved_cli_path = steps::resolve_cli_path(&mstore, &agent.id, provider).await?;
+    // An ACP harness in a container is the container's own copy: nothing is looked up or installed on this computer.
+    let resolved_cli_path = if agent.runtime().is_container() && crate::backend::container::acp_start::runs_in_container(provider.id) {
+        String::new()
+    } else {
+        steps::resolve_cli_path(&mstore, &agent.id, provider).await?
+    };
 
     // 6. Build metadata
-    let controller_type = steps::open_controller_type(&agent, provider)?;
     let (seeded, pane_flags) = steps::seed_runtime_args(&mstore, &agent, provider, controller_type);
 
     let work_dir = steps::agent_work_dir(&agent);
     let routing_id = steps::routing_id(&agent);
-    let auth_dir = steps::prepare_auth_dir(provider)?;
+    // Omarchy's own copy of Claude Code, Codex or Grok signs in where Omarchy does: no config folder of AgentMux's (spec D1).
+    let auth_dir = if steps::signs_in_at_home(&mstore, &agent, provider) { String::new() } else { steps::prepare_auth_dir(provider)? };
     let env_vars = steps::launch_env(&mstore, &agent, provider, &auth_dir, &routing_id, controller_type)?;
 
     let resume_session_id = steps::resume_session_for(&mstore, &agent).await;
@@ -444,6 +453,64 @@ pub(super) async fn open_agent_inner(
         status,
         created: true,
     })
+}
+
+/// Block meta on a Move in pane created stopped: the pane shows a Start affordance and does not run the
+/// mount-time launch flow until the person starts it. Cleared by the pane's Start, which starts the agent
+/// through the ordinary start path.
+pub(crate) const HELD_META_KEY: &str = "moveIn:held";
+
+/// Create the pane of a Move in agent in `tab_id` with its full launch meta, config files and launch record,
+/// but with no controller started and `agent:desired` set to stopped. The person starts it when they choose.
+pub(crate) async fn create_held_agent_pane(state: &AppState, agent_id: &str, tab_id: &str) -> Result<String, String> {
+    let agent = steps::pick_openable_agent(state, agent_id)?;
+    let open_lock = agent_open_lock(&agent.id);
+    let _open_guard = open_lock.lock().await;
+    steps::admit_open(state, &agent).await?;
+    let provider = providers::get_provider(&agent.provider)
+        .ok_or_else(|| format!("INVALID_PROVIDER: unknown provider '{}'", agent.provider))?;
+    let controller_type = steps::open_controller_type(&agent, provider)?;
+    let resolved_cli_path = if agent.runtime().is_container() && crate::backend::container::acp_start::runs_in_container(provider.id) {
+        String::new()
+    } else {
+        steps::resolve_cli_path(&state.mstore, &agent.id, provider).await?
+    };
+    let (seeded, pane_flags) = steps::seed_runtime_args(&state.mstore, &agent, provider, controller_type);
+    let work_dir = steps::agent_work_dir(&agent);
+    let routing_id = steps::routing_id(&agent);
+    let auth_dir = steps::prepare_auth_dir(provider)?;
+    let env_vars = steps::launch_env(&state.mstore, &agent, provider, &auth_dir, &routing_id, controller_type)?;
+    let resume_session_id = steps::resume_session_for(&state.mstore, &agent).await;
+    let mut extra_meta = MetaMapType::new();
+    extra_meta.insert(super::agent_attach::META_DESIRED.to_string(), json!(super::agent_attach::DESIRED_STOPPED));
+    extra_meta.insert(HELD_META_KEY.to_string(), json!(true));
+    let mut meta = steps::pane_identity_meta(&state.mstore, &agent, provider);
+    let launch = steps::LaunchMeta {
+        controller_type,
+        cli_path: &resolved_cli_path,
+        seeded,
+        pane_flags: &pane_flags,
+        work_dir: &work_dir,
+        env_vars,
+        resume_session_id: resume_session_id.as_deref(),
+        extra_meta,
+    };
+    steps::add_launch_meta(&mut meta, provider, launch);
+    steps::seed_harness_choice(&mut meta, &state.mstore, &agent, controller_type);
+    let meta_val = serde_json::to_value(&meta).map_err(|e| format!("move-in held pane: meta serialize: {e}"))?;
+    let cmd = CommandAgentOpenData {
+        agent_id: agent.id.clone(),
+        tab_id: Some(tab_id.to_string()),
+        split_direction: None,
+        split_reference_block_id: None,
+        focus: Some(false),
+        into_block_id: None,
+    };
+    let block_id = steps::create_agent_block(state, tab_id, meta_val, false, &cmd).await?;
+    steps::write_files_and_record_launch(state, &agent, &routing_id, &work_dir, &block_id)?;
+    super::agent_attach::set_desired(&state.mstore, &block_id, super::agent_attach::DESIRED_STOPPED);
+    super::open_updates::broadcast_block_in_tab(state, &block_id, tab_id);
+    Ok(block_id)
 }
 
 /// Write agent config files (CLAUDE.md, .mcp.json, etc.) to the working directory.

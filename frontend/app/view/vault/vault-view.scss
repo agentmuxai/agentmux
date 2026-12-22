@@ -33,8 +33,9 @@
     --vault-type-notes: var(--process-kind-shells);
     --vault-type-other: var(--secondary-text-color);
 
-    > .vault-list,
-    > :last-child {
+    // The whole pane under the title scrolls as one: the requests, the panels, the list and the dialogs share the one
+    // scrollbar, so nothing is out of reach in a narrow or zoomed pane. Nothing inside it scrolls on its own.
+    > .vault-scroll {
         flex: 1 1 auto;
         min-height: 0;
     }
@@ -43,6 +44,19 @@
     // Below it the Vaults row, the list and the dialogs cannot hold a word each, so one line says so instead.
     container-type: inline-size;
     container-name: vault-pane;
+}
+
+.vault-scroll {
+    display: flex;
+    flex-direction: column;
+    overflow-x: hidden;
+    overflow-y: auto;
+    // The filter stays at the top while the rest scrolls under it: what is scrolled to stops below it.
+    scroll-padding-top: 3rem;
+
+    > * {
+        flex: none;
+    }
 }
 
 .vault-too-narrow {
@@ -80,6 +94,12 @@
 }
 
 .vault-list__bar {
+    // The filter stays at the top of the pane while the rest scrolls under it.
+    position: sticky;
+    top: 0;
+    z-index: var(--z-pane-overlay);
+    padding-bottom: var(--space-1);
+    background: var(--main-bg-color);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -98,15 +118,11 @@
 // accent tone. It wraps at any width, so it needs no sideways scroll; nothing in it is a modal. The count's badge is a
 // wash with the main text on it (as the kit's Pill is), so it reads on every theme; the tone is also in the words.
 .vault-changes {
-    // It shrinks with the pane: at most 45% of the list's height, and the whole band scrolls (not a proposal squeezed to a sliver of its own),
-    // so a pile of proposals never leaves the entries no room and Accept and Dismiss are always reachable (a percentage of the list, not of
-    // the window: the pane may be a short split).
-    flex: 0 1 auto;
-    min-height: 0;
-    max-height: 45%;
+    // It takes the room it needs and the pane scrolls: Accept and Dismiss are always reachable, and the wheel over it
+    // scrolls the pane, as it does anywhere else.
+    flex: none;
     display: flex;
     flex-direction: column;
-    overflow-y: auto;
     margin-top: var(--space-2);
     padding: var(--space-2);
     border: 1px solid var(--border-color);
@@ -174,6 +190,35 @@
     list-style: none;
 }
 
+.vault-archived {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.vault-archived__row {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-2);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    overflow-wrap: anywhere;
+}
+
+.vault-archived__reason {
+    margin: 0;
+}
+
+.vault-archived__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
 .vault-changes__more {
     margin-top: var(--space-1);
 }
@@ -229,12 +274,12 @@
     gap: var(--space-2);
 }
 
-// A row taller than the capped strip (a proposal with several warnings, or a long address at a large zoom) keeps its buttons in
-// view: they stay at the strip's bottom edge until the end of the row scrolls up to them, and never cover the warnings for good,
-// as the warnings stay above them and scroll.
+// A row taller than the pane (a proposal with several warnings, or a long address at a large zoom) keeps its buttons in view:
+// they stay at the pane's bottom edge until the end of the row scrolls up to them, and never cover the warnings for good, as the
+// warnings stay above them and scroll with the pane.
 .vault-change__actions {
     position: sticky;
-    bottom: calc(-1 * var(--space-2));
+    bottom: 0;
     padding-block: var(--space-1);
     background: var(--main-bg-color);
 }
@@ -248,15 +293,21 @@
     }
 }
 
-// A row's title: the kind chip, the label and the status pills, wrapping together. The chip takes its section's colour
+// A row's first line: the kind chip and the label, side by side at every width (a long label wraps beside its chip). The chip takes its section's colour
 // (`--vault-type`, set by `.vault-section--*`): a wash of it with a line, and the icon in the colour mixed toward the text, so the
 // icon is what says the kind and the hue only repeats the section. Colour never carries a status: that is the pills, with words.
 .vault-entry-title {
-    display: inline-flex;
-    flex-wrap: wrap;
+    display: flex;
+    flex-wrap: nowrap;
     align-items: center;
-    gap: var(--space-1) var(--space-2);
-    vertical-align: middle;
+    gap: var(--space-2);
+}
+
+// A passkey under the login of its account: a line of its section's colour down the whole row's left side (both its lines), and its
+// title set in a step, so the pair reads as one account. The step is on the title cell, and is named as specifically as the
+// table's own cell rules (which set every cell's padding to 0) so that it holds at every width.
+.vault-entry-under {
+    box-shadow: inset 2px 0 0 color-mix(in srgb, var(--vault-type, var(--secondary-text-color)) 55%, transparent);
 }
 
 .vault-kind-chip {
@@ -275,6 +326,7 @@
 .vault-entry-label {
     font-weight: 600;
     min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .vault-status-pills {
@@ -299,22 +351,32 @@
 }
 
 .vault-list__sections {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-    flex: 1 1 auto;
-    min-height: 0;
+    flex: none;
     padding-bottom: var(--space-3);
-    overflow-y: auto;
-    // Its own stacking context: the sticky heads are ordered against the rows here, not against the rest of the pane.
+    // The sections flow into as many columns as the pane has room for (about 22rem each), like the Kanban's, and
+    // each stays whole in its column. The pane's one scroll takes them all.
+    display: block;
+    column-width: 22rem;
+    column-gap: var(--space-3);
+    // Its own stacking context: the filter bar is ordered against the rows here, not against the rest of the pane.
     isolation: isolate;
 }
 
 .vault-section {
     @include color-section.box(var(--vault-type, var(--border-color)));
 
-    // In the list a section is as tall as its rows; the list scrolls, not the section.
+    // In the list a section is as tall as its rows; the pane scrolls, not the section. It stays whole in its column, and
+    // is a container of its own so its table lays out by the column's width (`@container vault`), not the whole list's.
     flex: 0 0 auto;
+    break-inside: avoid;
+    margin-bottom: var(--space-3);
+    container-type: inline-size;
+    container-name: vault;
+}
+
+// A note that fills the list (loading, nothing found) spans the columns.
+.vault-list__note {
+    column-span: all;
 }
 
 .vault-section--personal {
@@ -338,14 +400,18 @@
 }
 
 .vault-section--kept,
-.vault-section--activity {
+.vault-section--activity,
+.vault-section--archived,
+.vault-section--review {
     --vault-type: var(--vault-type-other);
+
+    // Their tables are wide: they take the full width, under the columns of entries.
+    column-span: all;
 }
 
-// The head stays at the top of the list while its section's rows scroll under it.
+// The head scrolls with its section: a sticky head would stack under the filter and cover the rows.
 .vault-section__head {
     @include color-section.head;
-    @include color-section.sticky-head;
 
     align-items: center;
 }
@@ -422,13 +488,9 @@
     gap: var(--space-1);
     padding: var(--space-2) var(--space-3);
     border-bottom: 1px solid var(--border-color);
-    // Requests taller than the pane (a long card in a narrow, zoomed pane) scroll here: the view itself never
-    // scrolls, so without this a card's buttons fell below the pane, out of the wheel's reach. They take the
-    // room they need before the list does, and never more than the pane.
+    // A long card in a narrow, zoomed pane takes the room it needs: the pane scrolls, so its buttons are always reachable.
     flex: 0 0 auto;
     box-sizing: border-box;
-    max-height: 100%;
-    overflow-y: auto;
 }
 
 .vault-request {
@@ -636,9 +698,9 @@
     }
 }
 
-// An entry's row: the title block (chip, label, pills, subtitle), the masked tail with the agents count, and the buttons it keeps. One grid at
-// every width, so a row reads the same in any pane: wide, they sit on one line; in a narrow list (about 36em of room, which is where a pane lands
-// at 200% zoom) the tail, the count and the buttons wrap to a second line. The details are in the panel (`.vault-details`).
+// An entry's row is two lines at every width: the chip and the label across the first, left; everything else on the second, right:
+// the subtitle, the pills, the masked tail with the agents count, and the buttons it keeps. The second line wraps only when the list
+// has no room left for the next piece. The details are in the panel (`.vault-details`).
 .vault-table.vault-entry-table {
     display: block;
 
@@ -652,35 +714,51 @@
     }
 
     tr {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) 12em auto;
-        grid-template-areas: "main value actions";
+        display: flex;
+        flex-wrap: wrap;
         align-items: center;
+        justify-content: flex-end;
         gap: var(--space-1) var(--space-3);
         padding: var(--space-2);
         border-bottom: 1px solid var(--border-color);
     }
 
     tbody td {
+        flex: 0 1 auto;
         min-width: 0;
         padding: 0;
         border-bottom: 0;
     }
 
-    td.vault-entry-main {
-        grid-area: main;
+    tbody td.vault-entry-main {
+        flex: 1 0 100%;
+    }
+    tbody tr.vault-entry-under > td.vault-entry-main {
+        box-sizing: border-box;
+        padding-inline-start: calc(var(--space-3) * 2);
+    }
+
+    // No box of its own: the subtitle and the pill groups wrap one by one with the tail and the buttons.
+    tbody td.vault-entry-meta {
+        display: contents;
+    }
+
+    // A group wider than the line wraps inside itself, against the right edge like the rest of the second line.
+    .vault-status-pills,
+    .vault-linked-badges {
+        justify-content: flex-end;
     }
 
     td.vault-value {
-        grid-area: value;
         display: flex;
         align-items: center;
         flex-wrap: wrap;
+        justify-content: flex-end;
         gap: var(--space-1) var(--space-2);
     }
 
-    td.vault-actions {
-        grid-area: actions;
+    tbody td.vault-actions {
+        flex: 0 0 auto;
         display: flex;
         flex-wrap: nowrap;
         align-items: center;
@@ -690,39 +768,22 @@
     }
 }
 
-@container vault (max-width: 36em) {
-    .vault-table.vault-entry-table tr {
-        grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-areas:
-            "main main"
-            "value actions";
-    }
-}
-
-// A list this narrow (about 20em, a pane at 200% zoom and more) has no room for the tail and the buttons side by side: the tail gets a line
-// of its own, and a brand pill that is wider than the line wraps its words.
+// A list this narrow (about 20em, a pane at 200% zoom and more): a card's brand pill wider than the line wraps its words.
 @container vault (max-width: 20em) {
-    .vault-table.vault-entry-table tr {
-        grid-template-columns: minmax(0, 1fr);
-        grid-template-areas:
-            "main"
-            "value"
-            "actions";
-    }
-
     .vault-table.vault-entry-table td.vault-value .ui-pill {
         max-width: 100%;
         white-space: normal;
     }
 }
 
-// The label block: what the pointer rests on to open the panel. The subtitle is one muted line that wraps between words rather than cutting.
+// What the pointer rests on to open the panel: the first line, and the subtitle. The subtitle wraps between words rather than cutting.
 .vault-entry-zone {
     min-width: 0;
 }
 
 .vault-entry-subtitle {
-    margin-top: var(--space-1);
+    min-width: 0;
+    text-align: right;
     overflow-wrap: anywhere;
 }
 
@@ -950,8 +1011,11 @@
     gap: var(--space-2);
 }
 
+// A row wraps: when the pane is narrow (320px at 200% zoom leaves about 160px of room), Hide and Copy go to a line of their
+// own, to the right, instead of running past the dialog's edge. They stay together, as one group.
 .vault-reveal-part {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
 }
@@ -961,11 +1025,35 @@
     opacity: 0.7;
 }
 
+.vault-reveal-actions {
+    display: flex;
+    flex: none;
+    gap: var(--space-2);
+    margin-left: auto;
+}
+
 .vault-reveal-value {
-    flex: 1 1 auto;
+    flex: 1 1 6em;
     min-width: 0;
     overflow-wrap: anywhere;
     user-select: text;
+}
+
+// A code's seconds left reads as one phrase, whatever the pane's width.
+.vault-reveal-part [role="timer"] {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+// A one-time code is six to eight digits: it stays whole, and the pane's width goes to the rest.
+.vault-reveal-part[data-part="code"] .vault-reveal-value {
+    flex: 1 0 auto;
+    overflow-wrap: normal;
+    white-space: nowrap;
+}
+
+.vault-reveal-part[data-part="code"] .vault-reveal-label {
+    flex: 0 1 6em;
 }
 
 // Holds a use prompt's body and answers for its activity handlers, and is no
@@ -1051,7 +1139,6 @@
     display: inline-flex;
     flex-wrap: wrap;
     gap: var(--space-1);
-    margin-left: var(--space-1);
     vertical-align: middle;
 }
 
@@ -1067,6 +1154,18 @@
     align-items: center;
     gap: var(--space-2);
     margin-bottom: var(--space-2);
+}
+
+// The picture a sign-in step left, inside its History row: as wide as the row, never wider than the picture.
+.vault-history-shot {
+    margin-top: var(--space-1);
+}
+
+.vault-history-shot-image {
+    display: block;
+    max-width: 100%;
+    margin-top: var(--space-1);
+    border: 1px solid var(--border-color);
 }
 
 .vault-versions {
@@ -1087,13 +1186,22 @@
     }
 }
 
+.vault-version.vault-version--conflict > .ui-confirm-panel {
+    flex-basis: 100%;
+    margin-left: 0;
+    margin-top: var(--space-2);
+}
+
+.vault-version-answers {
+    display: flex;
+    gap: var(--space-2);
+}
+
 // Export and import.
 .vault-export-entries {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    max-height: 14em;
-    overflow-y: auto;
     margin-bottom: var(--space-3);
 }
 
@@ -1160,8 +1268,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    max-height: 22em;
-    overflow-y: auto;
 
     ul {
         margin: var(--space-1) 0 0;
@@ -1214,11 +1320,8 @@
     padding: var(--space-2);
     border: 1px solid var(--accent-color);
     border-radius: var(--radius-sm);
-    // The form keeps its own height, so the list under it can't squeeze Save out of view. A short pane keeps
-    // the list in view: there the form scrolls inside its own box.
+    // The form keeps its own height, and the pane scrolls past it: Save is never out of reach.
     flex: none;
-    max-height: 60%;
-    overflow-y: auto;
 
     p {
         margin: 0;
@@ -1228,6 +1331,69 @@
 
 .vault-manage-title {
     margin: 0;
+}
+
+.vault-code__drop {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-2);
+    border: 1px dashed var(--border-color);
+    border-radius: var(--radius-sm);
+    font-size: var(--text-sm);
+}
+
+// In a narrow pane nothing in the panel is wider than the pane: the drop box, the file input and a login's name shorten
+// or wrap instead of scrolling the panel sideways (the macOS look check).
+.vault-code,
+.vault-code__drop {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+.vault-code__file input[type="file"] {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.vault-code__row {
+    min-width: 0;
+}
+
+.vault-code__row select {
+    min-width: 0;
+    max-width: 100%;
+    text-overflow: ellipsis;
+}
+
+.vault-code__list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.vault-code__row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.vault-code__pick {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 8em;
+    overflow-wrap: anywhere;
+}
+
+.vault-code__skipped {
+    display: flex;
+    flex-direction: column;
 }
 
 .vault-in-vault {
@@ -1259,6 +1425,12 @@
     overflow-wrap: anywhere;
 }
 
+// A chosen backup file or folder is a long path with no spaces: it breaks inside the dialog instead of
+// widening it past a narrow pane (the macOS look check).
+.vault-key-wrap {
+    overflow-wrap: anywhere;
+}
+
 .vault-import-region {
     white-space: nowrap;
 }
@@ -1281,4 +1453,131 @@
 .vault-use-says {
     margin: 0 0 var(--space-2);
     overflow-wrap: anywhere;
+}
+
+// A Vault that arrived: the line of where it came from, its explanation, the Stop button and the question that button opens, set
+// apart by a small gap (the macOS look check: no gap between them). The button keeps its own width.
+// The machines in a shared Vault: a line each, the question under the line it is about.
+.vault-machines {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+// Ask to join again keeps the width of its words, like Stop syncing above it.
+.vault-machines .vault-rejoin-button {
+    align-self: flex-start;
+}
+
+.vault-machine-history {
+    margin: 0;
+    padding-left: var(--space-4);
+}
+
+.vault-machine-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.vault-machine-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.vault-machine-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+// A machine's question panel sits a little below its line (the macOS look check).
+.vault-machine > .ui-confirm-panel {
+    margin-top: var(--space-2);
+}
+
+// The refusal under a machine's question has air above and below it (the Linux look check: flush under the panel, and the next line right under it).
+.vault-machine .warden-manager-error {
+    margin: var(--space-2) 0;
+}
+
+.vault-machine-held {
+    margin: var(--space-1) 0 0;
+    padding-left: var(--space-4);
+}
+
+.vault-sharing--replica {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+
+    > button {
+        align-self: flex-start;
+    }
+}
+
+// The card for a Vault that arrived: in a narrow pane its buttons drop under the text and wrap, so the text keeps its width
+// (the Linux look check: a one-letter-wide column and a button cut at the edge at 320 px).
+.ui-notice.vault-arrival-card {
+    flex-wrap: wrap;
+
+    .ui-notice-body {
+        flex: 1 1 12rem;
+    }
+
+    // The actions may be narrower than their buttons side by side, so the second drops to its own row.
+    .ui-notice-actions {
+        flex: 0 1 auto;
+        flex-wrap: wrap;
+        max-width: 100%;
+    }
+}
+
+// The line under a card that says why it did not work: a little air above and below it, so it does not read as part of the next card
+// (the macOS look check: flush against the cards above and below at 320 px).
+.vault-arrival-card + .warden-manager-error {
+    margin: 0.35rem 0;
+}
+
+.vault-review__chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-bottom: 0.5rem;
+}
+
+.vault-review__group {
+    margin-bottom: 0.5rem;
+}
+
+.vault-review__title {
+    font-weight: 600;
+    margin-bottom: 0.2rem;
+}
+
+.vault-review__rows {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.vault-review__row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+}
+
+// A long label wraps at spaces inside its button instead of running past the pane (labels are up to 200 characters).
+.vault-review__row > button {
+    height: auto;
+    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-align: left;
+    white-space: normal;
 }

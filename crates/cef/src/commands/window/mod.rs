@@ -16,6 +16,8 @@ mod lifecycle;
 mod panel;
 // Cross-platform command handlers dispatched by ipc.rs.
 pub use lifecycle::{close_command, close_window, close_window_by_label, quit_app};
+// The windows this host has open, for the session record a quit or shutdown saves.
+pub(crate) use lifecycle::open_window_ids;
 // A close that comes from the OS asks the window's own page first.
 pub(crate) mod close_ask;
 pub use panel::open_panel;
@@ -64,7 +66,7 @@ mod creation;
 // are `pub(crate)` and called by client / drag / window_pool / floating_pane,
 // so they're re-exported explicitly (the `*` glob only covers `pub` items).
 pub use creation::*;
-pub(crate) use creation::{assets_missing_data_url, resolve_frontend_base_url};
+pub(crate) use creation::{assets_missing_data_url, missing_frontend_index, resolve_frontend_base_url};
 
 // A log line at each launch and quit with the window count, and a warning on a big restore.
 pub(crate) mod window_count_log;

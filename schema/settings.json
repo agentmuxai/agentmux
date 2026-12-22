@@ -9,10 +9,6 @@
           "type": "boolean",
           "x-section": "App"
         },
-        "app:dismissarchitecturewarning": {
-          "type": "boolean",
-          "x-section": "App"
-        },
         "app:defaultnewblock": {
           "type": "string",
           "description": "View type opened by default for new tabs and panes (for example term, agent, shortcuts). Blank or unset opens a terminal.",
@@ -34,7 +30,13 @@
         "update:autodownload": {
           "type": "boolean",
           "default": true,
-          "description": "Download and verify a newer release in the background once one is found, so the status bar offers Restart to update. Nothing is installed until you restart. Set false to download only when you click Download.",
+          "description": "Download and verify a newer release in the background once one is found, so the status bar offers Restart to update. A desktop install installs nothing until you restart; a Headless user install applies it by itself (see update:autoapply). Set false to download only when you click Download.",
+          "x-section": "App"
+        },
+        "update:autoapply": {
+          "type": "boolean",
+          "default": true,
+          "description": "On a Headless user install, apply a downloaded release automatically after it has been ready for 30 minutes. Desktop installs still wait for Restart to update.",
           "x-section": "App"
         },
         "term:*": {
@@ -297,6 +299,62 @@
           "x-section": "Panes and tabs",
           "default": {}
         },
+        "palette:recent": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The commands you ran from the command palette, newest first (the last 20), by command id. Kept by AgentMux; clear them with the palette command Clear Recently Used Commands.",
+          "x-section": "Remembered choices",
+          "default": []
+        },
+        "agentpicker:sortby": {
+          "type": "string",
+          "enum": ["recent", "name", "type"],
+          "description": "The order you last chose in the agent picker. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "x-nodefault": "unset until you choose one"
+        },
+        "agentcreate:lastruntime": {
+          "type": "string",
+          "enum": ["host", "container"],
+          "description": "The runtime you last chose yourself in the new-agent form, which the form preselects next time. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "x-nodefault": "unset until you choose one"
+        },
+        "nativememory:sortby": {
+          "type": "string",
+          "enum": ["tokens", "name", "count", "provider"],
+          "description": "The order you last chose in the Mind pane's agent list. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "x-nodefault": "unset until you choose one"
+        },
+        "files:pinnedplaces": {
+          "type": "array",
+          "items": { "type": "object", "properties": { "path": { "type": "string" }, "connection": { "type": "string" } }, "required": ["path"] },
+          "description": "The folders pinned in the Files sidebar, in the order they were pinned: a path, and the SSH connection it is on when it is not on this computer. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "default": []
+        },
+        "files:recentplaces": {
+          "type": "array",
+          "items": { "type": "object", "properties": { "path": { "type": "string" }, "connection": { "type": "string" } }, "required": ["path"] },
+          "description": "The folders most recently opened in Files, newest first, in the same form as files:pinnedplaces. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "default": []
+        },
+        "memoryeditor:split": {
+          "type": "object",
+          "additionalProperties": { "type": "number" },
+          "description": "Where you dragged the divider in each memory editor surface, as a fraction of its width, by surface name. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "default": {}
+        },
+        "swarm:retiredrows": {
+          "type": "array",
+          "items": { "type": "array", "minItems": 2, "maxItems": 2 },
+          "description": "The finished rows you dismissed in the Swarm view, each a row key and the time of its last event, so they stay dismissed. Kept by AgentMux.",
+          "x-section": "Remembered choices",
+          "default": []
+        },
         "blockheader:*": {
           "type": "boolean",
           "x-section": "Panes and tabs"
@@ -306,16 +364,6 @@
           "description": "Show each pane's internal block ID in its header (a debugging aid).",
           "x-section": "Panes and tabs",
           "default": false
-        },
-        "preview:showhiddenfiles": {
-          "type": "boolean",
-          "x-section": "Panes and tabs",
-          "default": false
-        },
-        "tab:preset": {
-          "type": "string",
-          "x-section": "Panes and tabs",
-          "default": ""
         },
         "tab:confirmclose": {
           "type": "boolean",
@@ -327,12 +375,6 @@
           "type": "boolean",
           "default": true,
           "description": "The mouse side buttons (Back / Forward) re-select the previous / next pane you selected, across tabs. Off leaves them to the page.",
-          "x-section": "Panes and tabs"
-        },
-        "tab:skipcloseconfirm": {
-          "type": "boolean",
-          "deprecated": true,
-          "description": "No longer read; closing a tab asks only when tab:confirmclose is true.",
           "x-section": "Panes and tabs"
         },
         "widget:*": {
@@ -390,10 +432,22 @@
           "description": "Allow other computers to watch agents here: another computer can pair with this one and show its agents in remote panes, seeing what this computer's agent panes show. Default false (absent means off): while it is off, a computer can't pair, and a computer that paired is refused and its open views close. Phones are not affected. Only the person at this computer changes it. See docs/specs/SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md.",
           "x-section": "Cloud and sharing"
         },
+        "away:allow": {
+          "type": "boolean",
+          "default": false,
+          "description": "Allow AgentMux Away: let a browser you pair, signed in to the same AgentMux Cloud account as this computer, see this computer's agents. Default false (absent means off): while it is off, this computer makes no pairing code and no paired browser is let in. Only the person at this computer changes it.",
+          "x-section": "Cloud and sharing"
+        },
         "cloud:publishpresence": {
           "type": "boolean",
           "default": true,
           "description": "Publish this computer to my devices: while signed in to MuxBus Cloud, tell the cloud this computer is online so your signed-in devices can list it from anywhere. Default true; set false to stop, which also tells the cloud this computer went offline. Dev builds, headless installs, isolated homes and test harnesses never publish, whatever this says.",
+          "x-section": "Cloud and sharing"
+        },
+        "cloud:gateway": {
+          "type": "string",
+          "default": "production",
+          "description": "Which AgentMux Cloud gateway this install talks to: production (AgentMux's own, the default), staging, or the https address of a gateway someone runs (a bare host name, no port or path), which has to serve /.well-known/agentmux-cloud.json. A sign-in belongs to one gateway: switching signs this install out of the old one and in to the new one's, never sends one gateway's tokens to another, and switching back finds the old sign-in. The environment variable AGENTMUX_MUXBUS_REST_URL (tests, a local relay) wins over this. Read when AgentMux starts: a change applies the next time it starts.",
           "x-section": "Cloud and sharing"
         },
         "swarm:sharesummaries": {
@@ -435,11 +489,6 @@
           "description": "Window background color override, as a hex color. Blank uses the theme's.",
           "x-section": "Window",
           "default": ""
-        },
-        "window:reducedmotion": {
-          "type": "boolean",
-          "description": "Deprecated, ignored: motion follows the system (SPEC_MOTION_TIERS_AND_STYLESHEET_DRY_2026_10_15).",
-          "x-section": "Animations"
         },
         "debug:layoutreadprobe": {
           "type": "boolean",
@@ -491,31 +540,11 @@
           "x-section": "Window",
           "default": 3
         },
-        "window:showmenubar": {
-          "type": "boolean",
-          "x-section": "Window",
-          "default": false
-        },
         "window:showstatusbar": {
           "type": "boolean",
           "default": true,
           "description": "Show the status bar along the bottom of the window. Default true; set false to hide it. It comes back by itself while the backend is down. The \"Toggle Status Bar\" palette command flips it.",
           "x-section": "Window"
-        },
-        "window:nativetitlebar": {
-          "type": "boolean",
-          "x-section": "Window",
-          "default": false
-        },
-        "window:disablehardwareacceleration": {
-          "type": "boolean",
-          "x-section": "Window",
-          "default": false
-        },
-        "window:maxtabcachesize": {
-          "type": "integer",
-          "x-section": "Window",
-          "default": 10
         },
         "window:magnifiedblockopacity": {
           "type": "number",
@@ -541,21 +570,11 @@
           "x-section": "Window",
           "x-nodefault": "unset applies no blur"
         },
-        "window:confirmclose": {
-          "type": "boolean",
-          "x-section": "Window",
-          "default": false
-        },
         "window:confirmcloseworking": {
           "type": "boolean",
           "default": true,
           "description": "Ask before closing a window while an agent in it is mid-turn. Closing stops its agents; the window stays in the workspace, to reopen from the version panel.",
           "x-section": "Window"
-        },
-        "window:savelastwindow": {
-          "type": "boolean",
-          "x-section": "Window",
-          "default": true
         },
         "window:keepinactivetabslaidout": {
           "type": "boolean",
@@ -569,19 +588,21 @@
           "description": "Draw the agent transcripts of window tabs you have not opened yet while the window is idle, one pane at a time, so the first visit shows the whole tab at once. Uses more memory; pauses under memory pressure.",
           "x-section": "Window"
         },
+        "window:lighttabshow": {
+          "type": "boolean",
+          "default": true,
+          "description": "Switch to a window tab with less work up front: an agent pane waits until the tab is drawn before it measures its transcript, and the live end of a transcript skips drawing the rows that are off screen.",
+          "x-section": "Window"
+        },
         "window:drawtabonhover": {
           "type": "boolean",
           "default": true,
           "description": "While the pointer rests on a window tab, draw the agent transcripts in it that changed since you last saw it, one pane at a time, so the tab shows every pane at once when you click it. Pauses while you type and under memory pressure.",
           "x-section": "Window"
         },
-        "window:dimensions": {
-          "type": "string",
-          "x-section": "Window",
-          "default": ""
-        },
         "window:zoom": {
           "type": "number",
+          "description": "The zoom of the window's title bar, status bar and pane headers (1 is 100%), as you last set it. AgentMux saves it when you zoom them, and a new window, a new tab or a restart starts at it.",
           "x-section": "Window",
           "default": 1
         },
@@ -634,11 +655,6 @@
           "type": "boolean",
           "x-section": "Telemetry"
         },
-        "telemetry:enabled": {
-          "type": "boolean",
-          "x-section": "Telemetry",
-          "default": true
-        },
         "telemetry:interval": {
           "type": "number",
           "description": "Seconds between samples of the system-info widget.",
@@ -690,10 +706,22 @@
           "description": "Carry out typed requests from agents on other proven machines (account moves, version and health reads, and the operations that follow). Default true (absent means on); set false to refuse every one. See docs/specs/SPEC_AGENTS_OPERATE_OTHER_MACHINES_2026_10_30.md.",
           "x-section": "Network"
         },
+        "network:vault_sync": {
+          "type": "boolean",
+          "default": false,
+          "description": "Share Vaults with your other machines on this network. Off by default: while it is off no Vault is shared, offered or taken on this computer and the Vault pane has no sharing switch. Only you change it. See docs/specs/SPEC_VAULT_SYNC_WITH_CONSENT_2026_11_21.md.",
+          "x-section": "Network"
+        },
         "jekt:tokenless_sends": {
           "type": "boolean",
           "default": true,
           "description": "Let a program on this computer send an agent a message without a token (agentmux jekt send with no --token-file), as a shell script or a tmux helper does: AgentMux labels it unproven, at the info tier, and never starts a stopped agent for it. Default true (absent means on); set false to refuse those sends, which leaves a send carrying an agent's own token working. See docs/specs/SPEC_TMUX_SUPPORT_2026_12_05.md §7.2.",
+          "x-section": "Network"
+        },
+        "jekt:require_sealed": {
+          "type": "boolean",
+          "default": true,
+          "description": "Refuse, at the sender, a Jekt v2 message that would cross the cloud relay with no key to seal it to: the sending agent is told in a sentence and nothing is sent, and the message is never sent unsealed instead. Default true (absent means on); set false to send such a message as an envelope with its words in it. Only the person changes it.",
           "x-section": "Network"
         },
         "voice:enabled": {
@@ -746,6 +774,18 @@
           "x-section": "Voice input",
           "x-example": "C:/models/ggml-base.en.bin",
           "x-nodefault": "explicit override; skips auto-download"
+        },
+        "voice:sendEnabled": {
+          "type": "boolean",
+          "description": "Saying the send phrase (voice:sendPhrase) at the end of a dictation sends the message in an agent pane, as Enter would. Default true (absent means on); set false to keep those words as text.",
+          "x-section": "Voice input",
+          "default": true
+        },
+        "voice:sendPhrase": {
+          "type": "string",
+          "description": "The words that send the message when they end a dictation, after a full stop or on their own: not in the middle of a sentence. Case and punctuation do not matter. The words are taken out of the text.",
+          "x-section": "Voice input",
+          "default": "send it"
         },
         "voice:inputDeviceId": {
           "type": "string",
@@ -822,6 +862,24 @@
         "notify:waiting:toast": {
           "type": "boolean",
           "description": "Show a toast that names the agent waiting on you, with a link to it. Independent of the waiting tone. Default true.",
+          "x-section": "Notifications",
+          "default": true
+        },
+        "notify:history": {
+          "type": "boolean",
+          "description": "Keep each toast in the notifications history (the bell in the status bar), on this computer, for 30 days. Turning it off keeps what is already there. Default true.",
+          "x-section": "Notifications",
+          "default": true
+        },
+        "notify:notices": {
+          "type": "boolean",
+          "description": "Look for things worth reviewing, such as Vault entries that have expired, and list them under To review in the notifications panel. Default true.",
+          "x-section": "Notifications",
+          "default": true
+        },
+        "notify:notices:toast": {
+          "type": "boolean",
+          "description": "Show one toast at start that says how many things there are to review, with a button that opens the list. Default true.",
           "x-section": "Notifications",
           "default": true
         },
@@ -1130,6 +1188,14 @@
           "description": "How many wheel notches a tool preview or other capped box in an agent pane absorbs at its top or bottom edge, once the wheel has scrolled it there, before the scroll passes to the pane, so the end of a preview is felt and not overshot. A box the wheel only passes over hands the scroll straight on. 0 passes the scroll on at once, with no edge line. A change applies to open panes.",
           "x-section": "Agents"
         },
+        "agent:toolrowlineheight": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 2,
+          "default": 1.25,
+          "description": "The line height of the tool-call rows in an agent pane, as a multiple of the row's text size: 1 is the tightest, 2 the roomiest. It follows the pane font and the zoom. Before this setting the rows took 1.35. A change applies to open panes.",
+          "x-section": "Agents"
+        },
         "agent:container_memory": {
           "type": [
             "string",
@@ -1243,10 +1309,16 @@
           "description": "How many days an agent's newest Claude session may go unused, with nothing running it, before AgentMux ends it: it checks that the history it keeps holds everything in the session's files, keeps whatever it lacks, and removes the files by session id. The agent then continues from its history in a new session. A shorter limit removes the files sooner; the most it accepts is 30. A stop, a restart or a quit does not end a session. See docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 5.4.",
           "x-section": "Agents"
         },
+        "agents:retire:auto": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let AgentMux propose lost agents for retirement by rule: idle 14 days with no seat, 30 days with one, or a finished worker stopped 7 days. A proposal is a 24 hour countdown that anyone can stop with Keep; at its end the agent is stopped, archived and hidden from the lists, and Restore brings it back. Nothing is deleted. Off by default; an agent asked for by a leader or the person is retired the same way whatever this says.",
+          "x-section": "Agents"
+        },
         "dreams:enabled": {
           "type": "boolean",
           "default": false,
-          "description": "Let Dreams run: a queued dream reads one agent's memory notes and asks a model to tidy them (merge duplicates, drop stale notes). Off by default; while off nothing is sent to a model and queued dreams wait. A dream only proposes: nothing changes until you apply it in the Memory pane.",
+          "description": "Let Dreams run: a queued dream reads one agent's memory notes and asks a model to tidy them (merge duplicates, drop stale notes). Off by default; while off nothing is sent to a model and queued dreams wait. A dream only proposes: nothing changes until you apply it in the Mind pane.",
           "x-section": "Agents"
         },
         "dreams:model": {
@@ -1258,13 +1330,94 @@
         "dreams:maxtokens": {
           "type": "integer",
           "default": 120000,
-          "description": "The most tokens one Dreams pass reads. The prompt is counted at the measured rate of memory text; notes that do not fit are left out of the pass, and its entry in the Memory pane says which.",
+          "description": "The most tokens one Dreams pass reads. The prompt is counted at the measured rate of memory text; notes that do not fit are left out of the pass, and its entry in the Mind pane says which.",
+          "x-section": "Agents"
+        },
+        "dreams:mode": {
+          "type": "string",
+          "enum": ["", "off", "review", "autonomous"],
+          "default": "",
+          "description": "Have a Dreams pass checked by a second model from another maker. \"off\": no second check, a pass waits for you. \"review\": the checker's verdicts are shown and a pass still waits for you to apply it. \"autonomous\": a pass that passes both checks is applied on its own, and any pass can be undone. Empty, not chosen: autonomous where a second model can check a pass, and off where none can.",
+          "x-section": "Agents"
+        },
+        "dreams:route": {
+          "type": "string",
+          "enum": ["cli", "bedrock"],
+          "default": "cli",
+          "description": "Where a Dreams pass's model call goes. \"cli\": the sign-in of the agent whose memory it reads. \"bedrock\": AgentMux's private cloud route.",
+          "x-section": "Agents"
+        },
+        "dreams:history": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let Dreams also read an agent's finished conversations and write what they show (decisions, outcomes, open questions, facts) into a separate history layer, never into the memory notes. Needs Dreams on and AgentMux's private cloud route; the conversation text is sent only to that route, with secrets removed. Off by default.",
+          "x-section": "Agents"
+        },
+        "dreams:reviewfirst": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Agents whose Dreams passes wait for you even when Dreams apply on their own (the mode above): each of these agents' passes runs both checks and then waits with the checker's verdicts shown. List an agent by its id; it is set in Dreams, under how a dream is applied. Empty: none.",
+          "x-section": "Agents"
+        },
+        "dreams:groups": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "default": [],
+          "description": "Which agents the automatic Dreams (the nightly pass and the pass after a compaction) cover. Each group is an object with an id, a name, a selector (include and exclude lists of clauses), proposers and checkers (lists of runners), a mode and an order; a clause names agent ids, a provider, a model (a leading ! means not), a seat word, a runtime (native or container), a host, a privacy level (private, trusted, limited), or all. The proposers and checkers are the runners the group's passes use, in the order they are tried; each is a harness or a route, a model and a credential, and a group with none keeps the pass's own runner. mode is autonomous, review or wait; order is fixed or quota. An agent goes to the group that names it most closely (ids, then any other clause, then all), and to the one listed first on a tie. Empty: every agent dreams. A dream you queue yourself ignores the groups.",
+          "x-example": [{ "id": "muse", "name": "Muse agents", "selector": { "include": [{ "provider": "muse" }], "exclude": [{ "ids": ["klon"] }] } }],
+          "x-section": "Agents"
+        },
+        "dreams:never": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Agents, by id, that never dream on their own, whatever the groups say.",
+          "x-section": "Agents"
+        },
+        "pollination:enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let agents offer a note to the agent whose area it matches, and let that agent keep, merge or decline it in its next Dreams pass. A kept note is written by AgentMux under a line saying which agent reported it and that this agent has not checked it, and it is never passed on again. Nothing is deleted from the agent that offered it. Needs Dreams on. Off by default.",
+          "x-section": "Agents"
+        },
+        "debug:attach:enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Let agents attach, read-only, to this AgentMux with the Debug tool and read its timings, re-run counts, stalls and process load while you work (numbers only; a chip in the status bar shows each attach and ends it). Turn it off to refuse every attach and end the ones running. On by default.",
+          "x-section": "Agents"
+        },
+        "debug:attach:blocked": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Agents that may not attach with the Debug tool, by id; the rest may, while debug:attach:enabled is on. An attach this agent holds ends at once. Empty: none.",
+          "x-section": "Agents"
+        },
+        "dreams:lessons": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let Dreams turn what the history layer found into lessons for an agent's memory notes: a nightly pass reads the few messages the history entries stand on and proposes a note only for something that recurred, a mistake not to repeat or a standing preference you stated. It can only add a note or rewrite one, and it goes through the same checks as any dream. Needs Dreams and history dreaming on and the private cloud route available (AgentMux Cloud connected); the text is sent only to that route, with secrets removed, whichever route the notes' own dreams use. Off by default.",
+          "x-section": "Agents"
+        },
+        "dreams:checkmodel": {
+          "type": "string",
+          "default": "openai.gpt-oss-120b-1:0",
+          "description": "The model that checks a Dreams pass, on the private cloud route. It must be from another maker than the model that proposed the pass, or the pass is held.",
           "x-section": "Agents"
         },
         "history:sessionfilesweep": {
           "type": "boolean",
-          "default": false,
-          "description": "Remove the files of an agent's ended Claude sessions (it moved to another session, or its newest session went unused for agent:rawsessionidledays) once the history AgentMux keeps is proved to hold what they hold. Off until the history migration turns it on. See docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 5.4.",
+          "default": true,
+          "description": "Remove the files of an agent's ended Claude sessions (it moved to another session, or its newest session went unused for agent:rawsessionidledays) once the history AgentMux keeps is proved to hold what they hold. On unless you turn it off; a session whose files the history does not provably hold is left alone. See docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 5.4.",
           "x-section": "Agents"
         },
         "history:sessionfilereport": {
@@ -1275,8 +1428,8 @@
         },
         "history:compactmigrate": {
           "type": "boolean",
-          "default": false,
-          "description": "Rewrite each agent's saved conversation into its compact form in the background (the streaming fragments are removed; every other line is kept byte for byte), one file at a time, never editing the old file in place. Off until the history changes have soaked. See docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 9.",
+          "default": true,
+          "description": "Rewrite each agent's saved conversation into its compact form in the background (the streaming fragments are removed; every other line is kept byte for byte), one file at a time, never editing the old file in place. On unless you turn it off; a conversation that fails a check is left as it was. See docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 9.",
           "x-section": "Agents"
         },
         "history:compactmigratedryrun": {
@@ -1291,7 +1444,7 @@
             "type": "string"
           },
           "default": [],
-          "description": "Agent CLIs to run from your own copy on PATH instead of the one AgentMux installs and pins, by provider id (for example goose). Off for every CLI by default: AgentMux runs only its own copy and never touches yours. Set it from a CLI's row in Toolchain (Use the CLI on my PATH). See docs/specs/SPEC_ISOLATED_INSTALL_FOR_NON_NPM_CLIS_2026_11_05.md §3.",
+          "description": "Agent CLIs to run from your own copy on PATH instead of the one AgentMux installs and pins, by provider id (for example goose). Off for every CLI by default: AgentMux runs only its own copy and never touches yours. Set it from a harness's row in Toolchain (Use my own installed harness). See docs/specs/SPEC_ISOLATED_INSTALL_FOR_NON_NPM_CLIS_2026_11_05.md §3.",
           "x-section": "Agents"
         },
         "agent:subagentmodel": {
@@ -1423,8 +1576,84 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 1000,
-          "default": 30,
-          "description": "The most continuations the Supervisor sends across all panes in a rolling hour. At the cap it stops continuing until the hour rolls. 0 is no cap. See docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §6.2.",
+          "default": 60,
+          "description": "The most judge calls and continuations the Supervisor makes across all panes in a rolling hour (a continued turn takes two). At the cap it stops judging and continuing until the hour rolls. 0 is no cap. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.",
+          "x-section": "Swarm supervisor"
+        },
+        "supervisor:daily": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "default": 400,
+          "description": "The most judge calls the Supervisor makes across all agents in a day (UTC). At the cap nothing is judged until the next day. 0 is no cap. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.",
+          "x-section": "Swarm supervisor"
+        },
+        "supervisor:daily:agent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "default": 60,
+          "description": "The most judge calls the Supervisor makes about one agent in a day (UTC). At the cap that agent is not judged until the next day. 0 is no cap. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.",
+          "x-section": "Swarm supervisor"
+        },
+        "supervisor:judge": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "claude",
+            "route",
+            "local"
+          ],
+          "default": "auto",
+          "description": "Who runs the Supervisor's judge, for agents of every harness. auto: a signed-in Claude account's small model, else the route model named in supervisor:judge:route and supervisor:judge:model, else the model server named in supervisor:judge:local. claude, route and local use only that one. With none available the Supervisor judges nothing and the pane says so. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.",
+          "x-section": "Swarm supervisor"
+        },
+        "supervisor:judge:route": {
+          "type": "string",
+          "description": "The model route the judge asks when supervisor:judge is route (or auto with no Claude account): a route id from the model catalog, such as openrouter. Its key is the one in the Vault; the call counts to the supervised agent's spend and daily caps on that route. Empty for none. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.",
+          "x-section": "Swarm supervisor",
+          "x-nodefault": "unset: no route model"
+        },
+        "supervisor:judge:model": {
+          "type": "string",
+          "description": "The model the judge asks: a model that supervisor:judge:route serves, or the model on the server named in supervisor:judge:local (when that is empty and supervisor:judge is local, one of the models found on this computer). Empty for none. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.",
+          "x-section": "Swarm supervisor",
+          "x-nodefault": "unset: no model named"
+        },
+        "supervisor:judge:local": {
+          "type": "string",
+          "description": "The address of a model server the judge asks (Chat Completions, as Ollama and LM Studio serve it), such as http://127.0.0.1:11434. An address on this computer or on your own network, written as an IP address or localhost: an agent's conversation is sent there. Needs supervisor:judge:model. Empty for none. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.",
+          "x-section": "Swarm supervisor",
+          "x-nodefault": "unset: no server named"
+        },
+        "supervisor:autoworkers": {
+          "type": "boolean",
+          "default": true,
+          "description": "Keep a worker or specialist agent in Steady while it holds a Kanban task, unless someone set its mode. Leaders, the super agent, analysts, testers and your own agents are never put in a mode this way. Needs the Supervisor switched on. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md section 7.",
+          "x-section": "Swarm supervisor"
+        },
+        "supervisor:stuck:minutes": {
+          "type": "integer",
+          "default": 20,
+          "minimum": 0,
+          "maximum": 1440,
+          "description": "Minutes with no output after which the Supervisor calls a running turn stuck, says so on the agent's row, tells its lead and has the judge look at it. 0 turns the check off. In Drive it may then cancel the turn and continue it. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md section 5.",
+          "x-section": "Swarm supervisor"
+        },
+        "supervisor:stuck:toolminutes": {
+          "type": "integer",
+          "default": 60,
+          "minimum": 1,
+          "maximum": 1440,
+          "description": "The same, while a tool the agent started has not returned (a build or a long test run).",
+          "x-section": "Swarm supervisor"
+        },
+        "supervisor:stuck:overlong": {
+          "type": "integer",
+          "default": 45,
+          "minimum": 1,
+          "maximum": 1440,
+          "description": "The fewest minutes a turn runs to be called overlong: it also has to run over three times the median of the agent's last turns, even if it keeps writing.",
           "x-section": "Swarm supervisor"
         },
         "supervisor:notify:needsyou": {
@@ -1479,6 +1708,21 @@
           "type": "boolean",
           "default": false,
           "description": "Open every browser an agent opens in a floating window of its own, when the agent does not say where it goes. Off by default: an agent's first browser opens in a pane below its own, and later ones are tabs of it. An agent that asks for floating: false, a split or a place keeps its choice; at most 4 floating panes per agent, then the next one opens docked. See docs/specs/SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22.md.",
+          "x-section": "Agents"
+        },
+        "browser:signintestmode": {
+          "type": "boolean",
+          "default": false,
+          "description": "Sign-in test mode. Off by default. On, an agent's Log in opens its sign-in page in an AgentMux browser pane that agent owns, instead of your own browser, so the agent can sign in with nobody present. Meant for test accounts on a computer you test on.",
+          "x-section": "Agents"
+        },
+        "browser:signintestdrivers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Agents allowed to drive a sign-in test mode pane without asking you, by agent id. Empty by default. A listed agent that takes control of a pane test mode opened is not asked; every other pane still asks, and the pane keeps the profile of the agent that opened it. Has no effect while sign-in test mode is off.",
           "x-section": "Agents"
         },
         "desktop:enabled": {
@@ -1547,6 +1791,18 @@
           "description": "Refuse a message that is only an acknowledgement (\"ok\", \"thanks\", \"on it\") to an agent that wrote to the sender in the last 30 minutes, since every message starts a turn that reads the recipient's whole context.",
           "x-section": "Agents"
         },
+        "message:exchange_limit_max": {
+          "type": "integer",
+          "default": 12,
+          "description": "The most messages that ask for an answer two agents may send each other in the window, with no person's message, Kanban action or leader's message in between; the next one is refused and both leaders are told. 0 turns the limit off.",
+          "x-section": "Agents"
+        },
+        "message:exchange_limit_window_minutes": {
+          "type": "integer",
+          "default": 15,
+          "description": "The window, in minutes, for message:exchange_limit_max.",
+          "x-section": "Agents"
+        },
         "agents:always_available": {
           "default": true,
           "description": "Closing an agent's pane no longer stops the agent: it keeps running and can still be messaged, until the idle and cap limits below stop it. Off by false, \"false\", \"off\", \"no\", \"0\" or 0.",
@@ -1613,10 +1869,22 @@
           "x-section": "Kanban",
           "minimum": 0
         },
+        "factory:offer": {
+          "type": "string",
+          "description": "Whether the one-time factory offer has been answered. Absent or \"unseen\" shows the card. \"dismissed\" (with or without the release it was dismissed at), \"chosen\" and \"done\" hide it, and a later release does not show it again. The Factory pane and the command palette keep the same types available.",
+          "x-section": "Kanban",
+          "x-nodefault": "absent shows the card once"
+        },
         "agent:belownormalpriority": {
           "type": "boolean",
           "default": true,
           "description": "Run agents' process trees at below-normal CPU priority, so their builds and tests yield to AgentMux and your foreground apps.",
+          "x-section": "Agents"
+        },
+        "agent:hostcredentialcheck": {
+          "type": "boolean",
+          "default": true,
+          "description": "Refuse an agent's credential when it is used by a process outside that agent's own processes.",
           "x-section": "Agents"
         },
         "agent:jobmemorylimitgb": {
@@ -1677,6 +1945,13 @@
           "type": "string",
           "default": "container",
           "description": "Where a new agent runs when nothing else says: container, or native (host also means native). Applies to agents created after the change.",
+          "x-section": "Agents"
+        },
+        "turn_gate": {
+          "type": "string",
+          "enum": ["off", "shadow", "enforce"],
+          "default": "shadow",
+          "description": "What AgentMux does when an agent that a message it could not prove reached (a message marked ESCALATE=required) calls a dangerous operation before the person has spoken in its pane: shadow only counts the call, enforce refuses it, off does nothing.",
           "x-section": "Agents"
         },
         "editor:lsp.enabled": {
@@ -1977,6 +2252,241 @@
           "default": 500,
           "description": "The most all agents together may spend through the Bedrock model route in a UTC day. When it is reached every agent on the route stops until the day ends or the cap is raised. Dollars a day. A value of 0, \"none\", \"unlimited\" or \"off\" is no cap; a negative or non-numeric value is ignored and the default applies.",
           "x-section": "Agents"
+        },
+        "memory:share_with_limited": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "The ids of the Global Memory entries you marked to share with limited providers: an agent on a limited route or harness gets these and the entries AgentMux ships, and no other entry. Set it with the switch on each entry in Global Memory.",
+          "x-section": "Agents",
+          "x-unread": "read by the Global Memory filter through a constant, and written by the switch on each Global Memory entry"
+        },
+        "privacy:private_task_kinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "vault",
+            "signin",
+            "jekt-trust"
+          ],
+          "description": "The task kinds you treat as private. When a task of one of these kinds is filed for an agent on a limited provider or route, the one who filed it gets a notice that the provider receives what the agent reads for it. The task is filed either way, and its text is not scanned. An empty list turns this notice off.",
+          "x-section": "Agents",
+          "x-unread": "read by the task notice through a constant, not by the literal key"
+        },
+        "model:privacy:openrouter": {
+          "type": "string",
+          "enum": [
+            "private",
+            "trusted",
+            "limited"
+          ],
+          "default": "limited",
+          "description": "How far the OpenRouter model route (it passes a request on to the model's host) is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "x-section": "Agents",
+          "x-unread": "read by the privacy module and the Settings rows under their key prefix, not by the literal key"
+        },
+        "model:privacy:anthropic": {
+          "type": "string",
+          "enum": [
+            "private",
+            "trusted",
+            "limited"
+          ],
+          "default": "trusted",
+          "description": "How far the Anthropic API-key model route is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "x-section": "Agents",
+          "x-unread": "read by the privacy module and the Settings rows under their key prefix, not by the literal key"
+        },
+        "model:privacy:bedrock": {
+          "type": "string",
+          "enum": [
+            "private",
+            "trusted",
+            "limited"
+          ],
+          "default": "private",
+          "description": "How far the Bedrock model route (your own cloud account) is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "x-section": "Agents",
+          "x-unread": "read by the privacy module and the Settings rows under their key prefix, not by the literal key"
+        },
+        "model:privacy:own": {
+          "type": "string",
+          "enum": [
+            "private",
+            "trusted",
+            "limited"
+          ],
+          "default": "private",
+          "description": "How far the own-endpoint model route (a model server you run) is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "x-section": "Agents",
+          "x-unread": "read by the privacy module and the Settings rows under their key prefix, not by the literal key"
+        },
+        "provider:privacy:claude": {
+          "type": "string",
+          "enum": [
+            "private",
+            "trusted",
+            "limited"
+          ],
+          "default": "trusted",
+          "description": "How far the Claude harness is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "x-section": "Agents",
+          "x-unread": "read by the privacy module and the Settings rows under their key prefix, not by the literal key"
+        },
+        "provider:privacy:codex": {
+          "type": "string",
+          "enum": [
+            "private",
+            "trusted",
+            "limited"
+          ],
+          "default": "trusted",
+          "description": "How far the Codex harness is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "x-section": "Agents",
+          "x-unread": "read by the privacy module and the Settings rows under their key prefix, not by the literal key"
+        },
+        "provider:privacy:gemini": {
+          "type": "string",
+          "enum": [
+            "private",
+            "trusted",
+            "limited"
+          ],
+          "default": "limited",
+          "description": "How far the Gemini harness is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "x-section": "Agents",
+          "x-unread": "read by the privacy module and the Settings rows under their key prefix, not by the literal key"
+        },
+        "provider:privacy:agy": {
+          "type": "string",
+          "enum": [
+            "private",
+            "trusted",
+            "limited"
+          ],
+          "default": "limited",
+          "description": "How far the Antigravity harness is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "x-section": "Agents",
+          "x-unread": "read by the privacy module and the Settings rows under their key prefix, not by the literal key"
+        },
+        "agy:vertex:monthly_cap_usd": {
+          "type": "number",
+          "default": 150,
+          "minimum": 0,
+          "description": "Local monthly estimate cap for billed Antigravity Vertex prompts, applied per Google Cloud project and UTC month.",
+          "x-section": "Agents"
+        },
+        "agy:vertex:owner_confirmed": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether the person confirmed the connected Vertex project for local billing guardrails.",
+          "x-section": "Agents"
+        },
+        "agy:vertex:confirmed_project": {
+          "type": "string",
+          "description": "The Google Cloud project ID the person confirmed for local billing guardrails.",
+          "x-section": "Agents",
+          "x-nodefault": "unset until the person confirms a connected project"
+        },
+        "agy:vertex:project": {
+          "type": "string",
+          "description": "The Google Cloud project ID connected to the running Antigravity Vertex account.",
+          "x-section": "Agents",
+          "x-nodefault": "unset until a Vertex account is connected"
+        },
+        "agy:vertex:service_account": {
+          "type": "string",
+          "description": "The service account (authentication principal) of the connected Antigravity Vertex account, not the project's billing owner.",
+          "x-section": "Agents",
+          "x-nodefault": "unset until a Vertex account is connected"
+        },
+        "provider:privacy:grok": {
+          "type": "string",
+          "enum": [
+            "private",
+            "trusted",
+            "limited"
+          ],
+          "default": "limited",
+          "description": "How far the Grok harness is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "x-section": "Agents",
+          "x-unread": "read by the privacy module and the Settings rows under their key prefix, not by the literal key"
+        },
+        "provider:privacy:muse": {
+          "type": "string",
+          "enum": [
+            "private",
+            "trusted",
+            "limited"
+          ],
+          "default": "limited",
+          "description": "How far the Muse harness is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "x-section": "Agents",
+          "x-unread": "read by the privacy module and the Settings rows under their key prefix, not by the literal key"
+        },
+        "provider:privacy:dsh": {
+          "type": "string",
+          "enum": [
+            "private",
+            "trusted",
+            "limited"
+          ],
+          "default": "limited",
+          "description": "How far the DeepSeek Harness is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "x-section": "Agents",
+          "x-unread": "read by the privacy module and the Settings rows under their key prefix, not by the literal key"
+        },
+        "provider:privacy:copilot": {
+          "type": "string",
+          "enum": [
+            "private",
+            "trusted",
+            "limited"
+          ],
+          "default": "limited",
+          "description": "How far the Copilot harness is trusted with your material: private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "x-section": "Agents",
+          "x-unread": "read by the privacy module and the Settings rows under their key prefix, not by the literal key"
+        },
+        "provider:privacy:pi": {
+          "type": "string",
+          "enum": [
+            "private",
+            "trusted",
+            "limited"
+          ],
+          "default": "limited",
+          "description": "How far the Pi harness is trusted with your material when it runs without a model route (on a route it takes the route's level unless you set one here): private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "x-section": "Agents",
+          "x-unread": "read by the privacy module and the Settings rows under their key prefix, not by the literal key"
+        },
+        "provider:privacy:opencode": {
+          "type": "string",
+          "enum": [
+            "private",
+            "trusted",
+            "limited"
+          ],
+          "default": "limited",
+          "description": "How far the OpenCode harness is trusted with your material when it runs without a model route (on a route it takes the route's level unless you set one here): private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "x-section": "Agents",
+          "x-unread": "read by the privacy module and the Settings rows under their key prefix, not by the literal key"
+        },
+        "provider:privacy:hermes": {
+          "type": "string",
+          "enum": [
+            "private",
+            "trusted",
+            "limited"
+          ],
+          "default": "limited",
+          "description": "How far the Hermes harness is trusted with your material when it runs without a model route (on a route it takes the route's level unless you set one here): private keeps the material on an account or machine you own; trusted is a vendor you chose to give your work to; limited is a provider you trust less, and its agents get only the Global Memory entries marked for limited providers. An agent takes the lower of its provider's and its route's level, and a change applies at the agent's next start. This narrows what AgentMux puts in an agent's context; it is not a sandbox and does not stop an agent reading files in its working folder.",
+          "x-section": "Agents",
+          "x-unread": "read by the privacy module and the Settings rows under their key prefix, not by the literal key"
         },
         "model:bedrock_region": {
           "type": "string",

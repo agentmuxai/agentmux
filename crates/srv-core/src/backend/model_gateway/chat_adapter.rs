@@ -123,6 +123,65 @@ pub fn request_to_chat_with(messages_body: &[u8], upstream_model: &str, model_la
     Ok(ChatRequest { body, stream })
 }
 
+/// A Chat Completions request from a harness that speaks it (Hermes), made safe to send to a model with `rules`: the fields the
+/// model takes, an output limit within the rules, a reasoning effort of the three it knows (when it takes one), and a stream that
+/// carries its usage. Every other field is dropped, so a setting the upstream does not know cannot be the reason it refuses the
+/// request. A conversation with images is refused for a text-only model, as a Messages one is.
+pub fn chat_request_with(body: &[u8], upstream_model: &str, model_label: &str, rules: ChatRules) -> Result<ChatRequest, RequestError> {
+    let request: Value = serde_json::from_slice(body).map_err(|_| RequestError::NotJson)?;
+    if !request.is_object() {
+        return Err(RequestError::NotJson);
+    }
+    let count = chat_images(&request);
+    if count > 0 {
+        return Err(RequestError::Images { count, label: model_label.to_string() });
+    }
+    let stream = request.get("stream").and_then(Value::as_bool).unwrap_or(false);
+    let mut chat = Map::new();
+    chat.insert("model".into(), json!(upstream_model));
+    chat.insert("messages".into(), request.get("messages").filter(|m| m.is_array()).cloned().unwrap_or_else(|| json!([])));
+    chat.insert("stream".into(), json!(stream));
+    if stream {
+        chat.insert("stream_options".into(), json!({"include_usage": true}));
+    }
+    let asked = ["max_completion_tokens", "max_tokens"].iter().find_map(|key| request.get(*key).and_then(Value::as_u64));
+    chat.insert("max_completion_tokens".into(), json!(asked.map_or(rules.max_output, |n| n.clamp(rules.min_output, rules.max_output))));
+    if rules.reasoning_effort {
+        let effort = match request.get("reasoning_effort").and_then(Value::as_str) {
+            Some("high" | "xhigh" | "max") => "high",
+            Some("medium") => "medium",
+            _ => "low",
+        };
+        chat.insert("reasoning_effort".into(), json!(effort));
+    }
+    if let Some(tools) = request.get("tools").filter(|t| t.as_array().is_some_and(|a| !a.is_empty())) {
+        chat.insert("tools".into(), tools.clone());
+        if let Some(choice) = request.get("tool_choice").filter(|c| c.is_string() || c.is_object()) {
+            chat.insert("tool_choice".into(), choice.clone());
+        }
+    }
+    for key in ["temperature", "top_p"] {
+        if let Some(value) = request.get(key).filter(|v| v.is_number()) {
+            chat.insert(key.into(), value.clone());
+        }
+    }
+    if let Some(stop) = request.get("stop").filter(|s| s.is_string() || s.as_array().is_some_and(|a| a.iter().all(Value::is_string))) {
+        chat.insert("stop".into(), stop.clone());
+    }
+    let body = serde_json::to_vec(&Value::Object(chat)).map_err(|_| RequestError::NotJson)?;
+    Ok(ChatRequest { body, stream })
+}
+
+/// The image parts of a Chat Completions request's messages.
+fn chat_images(request: &Value) -> usize {
+    let parts = |message: &Value| {
+        message.get("content").and_then(Value::as_array).map_or(0, |all| {
+            all.iter().filter(|p| matches!(p.get("type").and_then(Value::as_str), Some("image_url" | "input_image"))).count()
+        })
+    };
+    request.get("messages").and_then(Value::as_array).map_or(0, |all| all.iter().map(parts).sum())
+}
+
 /// Every image block in the request, also inside a tool result.
 fn images_in_request(request: &Value) -> usize {
     let in_messages: usize =

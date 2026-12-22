@@ -133,6 +133,37 @@ function stripKatexLegacyFonts(): Plugin {
     };
 }
 
+/**
+ * The browser-tab icon of the served page, from the one web set in `assets/icon/web/` (the same
+ * mark the desktop uses; see `assets/icon/README.md`). Emitted into both bundles so the
+ * `<link rel="icon">` tags in `index.html` resolve, and so a build served from a static host
+ * (AgentMux Web) has them beside `index.html`. The headless server also serves them itself
+ * (`crates/srv/src/server/favicon.rs`), so a `--frontend-dir` without them still gets an icon.
+ */
+function iconAssets(): Plugin {
+    const dir = path.resolve(__dirname, "assets/icon/web");
+    const files = [
+        "favicon.ico",
+        "favicon.svg",
+        "favicon-32.png",
+        "favicon-32-dark-mode.png",
+        "apple-touch-icon-180.png",
+    ];
+    return {
+        name: "agentmux-icon-assets",
+        apply: "build",
+        generateBundle() {
+            for (const name of files) {
+                this.emitFile({
+                    type: "asset",
+                    fileName: name,
+                    source: fs.readFileSync(path.join(dir, name)),
+                });
+            }
+        },
+    };
+}
+
 // The UI's own version, compared with the backend's on every connect (app/store/srv-info.ts).
 const APP_VERSION: string = JSON.parse(fs.readFileSync(path.resolve(__dirname, "package.json"), "utf8")).version;
 
@@ -143,9 +174,12 @@ const APP_VERSION: string = JSON.parse(fs.readFileSync(path.resolve(__dirname, "
 // import the UI's `@/` paths (it can extend this repo's tsconfig.json).
 const HOST_MODULE = process.env.AGENTMUX_HOST_MODULE ? path.resolve(process.env.AGENTMUX_HOST_MODULE) : null;
 const HOST_TSCONFIG = process.env.AGENTMUX_HOST_TSCONFIG ? path.resolve(process.env.AGENTMUX_HOST_TSCONFIG) : null;
+// The landing demo is served from /demo/ and ships no source maps (scripts/build-demo.mjs).
+const DEMO_BUILD = process.env.AGENTMUX_DEMO === "1";
 
 export default defineConfig({
     root: ".",
+    base: DEMO_BUILD ? "/demo/" : "/",
     define: {
         __AGENTMUX_VERSION__: JSON.stringify(APP_VERSION),
     },
@@ -198,7 +232,7 @@ export default defineConfig({
         // pay-off — readable stacks for every crash without needing
         // DevTools — is worth it for an internal tool. Spec:
         // SPEC_FE_SOURCE_MAP_RESOLVER_2026_05_27.md §7.1.
-        sourcemap: true,
+        sourcemap: !DEMO_BUILD,
         cssCodeSplit: false,
         outDir: "dist/frontend",
         rollupOptions: {
@@ -296,6 +330,8 @@ export default defineConfig({
         solid({ hot: !process.env.VITEST }),
         tailwindcss(),
         stripKatexLegacyFonts(),
+        // The tab icon set, copied from assets/icon/web (see iconAssets).
+        iconAssets(),
         // Licence texts for everything the build ships, in dist/frontend/licenses/.
         thirdPartyNotices({ repoRoot: __dirname }),
     ],

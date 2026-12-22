@@ -20,7 +20,7 @@ export interface Candidate {
     direction: DropDirection | undefined;
 }
 
-export interface TrackerConfig {
+interface TrackerConfig {
     /** How far from the last place the armed candidate held a new one may win, px. */
     marginPx: number;
     /** How long a new candidate must hold before it arms while the pointer is still moving fast, ms. 0: at once. */
@@ -44,7 +44,7 @@ export const DEFAULT_TRACKER: TrackerConfig = {
     staleMs: 1500,
 };
 
-export interface Step {
+interface Step {
     /** The candidate to show now. */
     armed: Candidate;
     /** When the sample's candidate will arm if no further sample comes, or undefined if nothing is waiting. */

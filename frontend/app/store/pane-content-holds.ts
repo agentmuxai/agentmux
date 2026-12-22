@@ -72,3 +72,11 @@ export function holdPaneContent(blockId: string): () => void {
 export function paneContentSettled(blockId: string): boolean {
     return mountedCount.has(blockId) && trackedCount.has(blockId) && !holdCount.has(blockId);
 }
+
+/**
+ * Whether the pane's view reports its own loading (opt-in, `trackPaneContent`). A pane that does not is never
+ * "settled"; a wait that can only end at its cap (the tab-switch cover, task #49750) must not wait on one.
+ */
+export function paneContentTracked(blockId: string): boolean {
+    return mountedCount.has(blockId) && trackedCount.has(blockId);
+}

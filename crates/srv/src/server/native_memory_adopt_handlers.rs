@@ -28,7 +28,7 @@ use crate::backend::transcript::damage;
 
 use super::AppState;
 
-const WHY: &str = "only the person adopts memory or releases a memory folder, in the Memory pane";
+const WHY: &str = "only the person adopts memory or releases a memory folder, in the Mind pane";
 
 /// The errors start with a stable word the pane reads: "changed" means list again.
 async fn native_memory_adopt(state: &AppState, cmd: CommandNativeMemoryAdoptData) -> Result<AdoptReport, String> {

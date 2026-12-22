@@ -10,6 +10,7 @@
 import { type JSX } from "solid-js";
 import type { AgentMessageNode } from "../../../agent-model/types";
 import { LinkifiedText } from "@/app/element/linkified-text";
+import { t } from "@/app/i18n/i18n";
 import { CollapsibleMessage } from "./CollapsibleMessage";
 
 interface AgentMessageBlockProps {
@@ -38,9 +39,9 @@ export const AgentMessageBlock = (props: AgentMessageBlockProps): JSX.Element =>
         body={
             <>
                 <div class="agent-message-meta">
-                    <span class="agent-message-from">From: {props.node.from}</span>
-                    <span class="agent-message-to">To: {props.node.to}</span>
-                    <span class="agent-message-method">Method: {props.node.method}</span>
+                    <span class="agent-message-from">{t("agentMessageBlock.from", { name: props.node.from })}</span>
+                    <span class="agent-message-to">{t("agentMessageBlock.to", { name: props.node.to })}</span>
+                    <span class="agent-message-method">{t("agentMessageBlock.method", { method: props.node.method })}</span>
                 </div>
                 <pre class="agent-message-body">
                     <LinkifiedText text={props.node.message} places />

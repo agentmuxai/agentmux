@@ -29,6 +29,8 @@
  *   violations, and logs `[one-way]` lines, rate-limited.
  */
 
+import { lastKeyDownAt } from "@/util/pane-keydown";
+
 /** One mounted row, in unzoomed CSS px relative to the scroller viewport's top edge. */
 export interface RowBox {
     id: string;
@@ -58,9 +60,9 @@ export interface FrameSample {
  * down out of blank space shown a frame earlier. "tight": it moved down because
  * the content below it shrank or the scroller grew (allowed, and counted).
  */
-export type ViolationKind = "down" | "overshoot" | "tight";
+type ViolationKind = "down" | "overshoot" | "tight";
 
-export interface Violation {
+interface Violation {
     kind: ViolationKind;
     t: number;
     /** The visible row that moved down the most. */
@@ -78,7 +80,7 @@ export interface Violation {
     scrollHeight?: [number, number];
 }
 
-export interface FrameResult {
+interface FrameResult {
     violation: Violation | null;
     /** Blank space below the last row in `cur`, px; 0 when none. */
     gap: number;
@@ -214,7 +216,7 @@ const RING_SIZE = 50;
 const LOG_BURST = 20;
 const LOG_WINDOW_MS = 10_000;
 
-export interface RecorderStats {
+interface RecorderStats {
     pane: string;
     framesChecked: number;
     framesFollowing: number;
@@ -262,7 +264,7 @@ const emptyStats = (pane: string): RecorderStats => ({
  * a high-priority task right after the frame, which can see a state a later task
  * produced but that was never painted. Switch with __agentmuxOneWay.setSampling.
  */
-export type Sampling = "ro" | "post-paint";
+type Sampling = "ro" | "post-paint";
 let sampling: Sampling = "ro";
 
 /** Run `fn` right after the current frame is painted (approximately). */
@@ -305,13 +307,13 @@ class OneWayRecorder {
         const opts: AddEventListenerOptions = { passive: true, capture: true };
         const onScroller = ["wheel", "touchstart", "touchmove", "pointerdown"] as const;
         for (const t of onScroller) el.addEventListener(t, mark, opts);
-        // Any key: typing grows the composer (a user-initiated viewport change)
-        // and jumps to the bottom; scroll keys move the transcript.
-        document.addEventListener("keydown", mark, opts);
+        // Any key (typing grows the composer, a user-initiated viewport change; scroll keys move the
+        // transcript) comes from the one shared key clock, not a listener per pane for every key.
+        // Read it once here so the clock is installed before the first key this recorder should see.
+        lastKeyDownAt();
         window.addEventListener("pointerup", mark, opts);
         this.detachInput = () => {
             for (const t of onScroller) el.removeEventListener(t, mark, opts);
-            document.removeEventListener("keydown", mark, opts);
             window.removeEventListener("pointerup", mark, opts);
         };
     }
@@ -402,10 +404,14 @@ class OneWayRecorder {
                 bottom: (r.bottom - top) / zoom,
             });
         }
+        // A key just before the sample exempts it, from the shared key clock (every recorder used to
+        // get its own keydown listener, so every key reached every pane — #49721).
+        const now = performance.now();
+        const keyAt = lastKeyDownAt();
         return {
-            t: performance.now(),
+            t: now,
             following: el.dataset.followState === "following",
-            userInput: performance.now() - this.lastInputAt <= USER_INPUT_EXEMPT_MS,
+            userInput: now - Math.max(this.lastInputAt, keyAt) <= USER_INPUT_EXEMPT_MS,
             scrollTop: el.scrollTop,
             scrollHeight: el.scrollHeight,
             clientHeight,

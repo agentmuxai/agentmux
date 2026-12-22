@@ -256,7 +256,7 @@ pub fn create_browser_pane_view(
         client.as_mut(),
         Some(&url_cef),
         Some(&settings),
-        None,
+        crate::client::shift_menu::pane_extra_info().as_mut(),
         request_context.as_mut(),
         Some(&mut view_delegate),
     ) {

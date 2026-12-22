@@ -86,6 +86,11 @@ pub async fn run(args: Vec<String>) -> i32 {
         (Some(srv), Some(answer)) => report_srv(&mut report, srv, answer),
         _ => report.fail("AGENTMUX_LOCAL_URL, AGENTMUX_AUTH_KEY, AGENTMUX_AGENT_TOKEN or AGENTMUX_AGENT_SLUG is not set: run this from the agent's own shell"),
     }
+    if let Some(srv) = &srv {
+        if let Ok((200, body)) = srv.get("/agentmux/identity/fallbacks").await {
+            report.info(grant_report_line(&body));
+        }
+    }
     check_cli_log(&mut report, &workdir);
     if heal {
         match &srv {
@@ -332,6 +337,19 @@ impl Srv {
         })
     }
 
+    async fn get(&self, path: &str) -> Result<(u16, Value), String> {
+        let resp = self
+            .client
+            .get(format!("{}{path}", self.url.trim_end_matches('/')))
+            .header(agentmux_common::AUTH_KEY_HEADER, &self.auth_key)
+            .header("X-Agent-Token", self.token.trim())
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let status = resp.status().as_u16();
+        Ok((status, resp.json().await.unwrap_or(Value::Null)))
+    }
+
     /// `folder`: the folder doctor runs for, sent with the health question.
     async fn post(&self, path: &str, folder: Option<&str>) -> Result<(u16, Value), String> {
         let mut body = json!({ "agent": self.slug });
@@ -362,6 +380,13 @@ fn report_srv(report: &mut Report, srv: &Srv, answer: Result<(u16, Value), Strin
         Ok((code, body)) => report.fail(format!("srv refused ({code}): {}", body.get("error").and_then(Value::as_str).unwrap_or(""))),
         Err(e) => report.fail(format!("can't reach srv at {}: {e}", srv.url)),
     }
+}
+
+/// What AgentMux did with requests on host agents' credentials since it started, for any agent, from its counters (a counter
+/// that never fired is absent).
+fn grant_report_line(body: &Value) -> String {
+    let count = |name: &str| body.pointer(&format!("/counters/m4.host_grant_{name}")).and_then(Value::as_u64).unwrap_or(0);
+    format!("host credential senders since AgentMux started: {} refused, {} unplaced", count("refused"), count("unplaced"))
 }
 
 /// One line on what srv saw and did, from its `mcp-health` answer.
@@ -501,6 +526,13 @@ mod tests {
         assert_eq!(prefix_line("/opt/my tools/mcp", &args(&["a"])), "'/opt/my tools/mcp' a", "a space is quoted");
         assert_eq!(prefix_line("mcp", &args(&["it's"])), r"mcp 'it'\''s'", "a quote inside is closed, escaped and opened");
         assert_eq!(prefix_line("mcp", &args(&[""])), "mcp ''", "an empty word is kept");
+    }
+
+    #[test]
+    fn the_host_credential_counts_are_read_from_the_counters_and_absent_is_none() {
+        let counted = json!({ "counters": { "m4.host_grant_refused": 3, "m4.host_grant_unplaced": 2 } });
+        assert!(grant_report_line(&counted).ends_with("3 refused, 2 unplaced"));
+        assert!(grant_report_line(&json!({ "counters": {} })).ends_with("0 refused, 0 unplaced"));
     }
 
     /// #3680: a user's project keeps its own `.mcp.json`, so the doctor must read the agent's

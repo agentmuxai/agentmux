@@ -12,9 +12,9 @@
 import type { DocumentNode } from "@/app/agent-model/node-types";
 import { getBlockMetaKeyAtom } from "@/app/store/block-atom-cache";
 import { setBlockMeta } from "@/app/store/block-meta";
-import { createContext, createMemo, createSignal, getOwner, onCleanup, useContext, type Accessor } from "solid-js";
+import { createContext, createMemo, createSignal, getOwner, onCleanup, type Accessor } from "solid-js";
 
-export const AGENT_MESSAGES_KEY = "agent:messages";
+const AGENT_MESSAGES_KEY = "agent:messages";
 
 export interface MessagesState {
     enabled: boolean;
@@ -37,7 +37,7 @@ export function parseMessagesState(raw: unknown): MessagesState {
 }
 
 /** Whether `node` is an incoming jekt that lives in the panel only: not a forced one (a sensitive jekt, or one nothing proved), which keeps its row. */
-export function isPanelOnlyJekt(node: DocumentNode, enabled: boolean, isForced: (node: DocumentNode) => boolean): boolean {
+function isPanelOnlyJekt(node: DocumentNode, enabled: boolean, isForced: (node: DocumentNode) => boolean): boolean {
     return enabled && node.type === "jekt_message" && node.direction === "incoming" && !isForced(node);
 }
 
@@ -132,8 +132,6 @@ export function messagesHeaderButtons(blockId: string): ToggleIconButtonDecl[] {
 
 /** What the conversation's rows need from the panel: provided by the pane's layout, absent outside it. */
 export const MessagesPanelContext = createContext<MessagesPanelControls>();
-
-export const useMessagesPanel = (): MessagesPanelControls | undefined => useContext(MessagesPanelContext);
 
 /** Turn the panel on or off for a pane from outside it (the command palette), keeping its other state. */
 export function setMessagesEnabled(blockId: string, enabled: boolean): void {

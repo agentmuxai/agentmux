@@ -1,89 +1,94 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, expect, it } from "vitest";
-import { termViewName, tryDeriveTermThemeFromCss } from "./termutil";
-
-const TERM_TOKENS: Record<string, string> = {
-    "--term-black": "#000000",
-    "--term-red": "#cc0000",
-    "--term-green": "#4e9a06",
-    "--term-yellow": "#c4a000",
-    "--term-blue": "#3465a4",
-    "--term-magenta": "#bc3fbc",
-    "--term-cyan": "#06989a",
-    "--term-white": "#d0d0d0",
-    "--term-bright-black": "#555753",
-    "--term-bright-red": "#ef2929",
-    "--term-bright-green": "#58c142",
-    "--term-bright-yellow": "#fce94f",
-    "--term-bright-blue": "#32afff",
-    "--term-bright-magenta": "#ad7fa8",
-    "--term-bright-cyan": "#34e2e2",
-    "--term-bright-white": "#e7e7e7",
-    "--term-gray": "#8b918a",
-    "--term-cmdtext": "#ffffff",
-    "--term-foreground": "#d3d7cf",
-    "--term-background": "#000000",
-    "--term-selection-background": "#ffffff60",
-    "--term-cursor-accent": "#000000",
-};
-
-function setTermTokens(tokens: Record<string, string>, dataTheme?: string) {
-    const cssText = Object.entries(tokens)
-        .map(([k, v]) => `${k}: ${v};`)
-        .join(" ");
-    let styleEl = document.getElementById("test-term-tokens") as HTMLStyleElement | null;
-    if (!styleEl) {
-        styleEl = document.createElement("style");
-        styleEl.id = "test-term-tokens";
-        document.head.appendChild(styleEl);
-    }
-    styleEl.textContent = `:root { ${cssText} }`;
-    if (dataTheme) {
-        document.documentElement.setAttribute("data-theme", dataTheme);
-    } else {
-        document.documentElement.removeAttribute("data-theme");
-    }
-}
+import { createRoot, createSignal } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PaneTabVisibility } from "@/app/block/pane-tab-visibility";
+import { DEFAULT_THEME_ID } from "@/app/menu/base-menus";
+import { markWindowThemeSettled } from "@/app/store/window-appearance";
+import { themeForSurface } from "@/app/store/surface-theme";
+import { themeTokens } from "@/app/themes/theme-tokens";
+import { computeTheme, termViewName, tryDeriveTermThemeFromCss } from "./termutil";
 
 afterEach(() => {
-    document.getElementById("test-term-tokens")?.remove();
     document.documentElement.removeAttribute("data-theme");
+    vi.restoreAllMocks();
 });
 
 describe("tryDeriveTermThemeFromCss", () => {
-    it("maps every --term-* custom property to the matching TermThemeType field", () => {
-        setTermTokens(TERM_TOKENS, "dracula");
-        const theme = tryDeriveTermThemeFromCss();
+    it("maps every --term-* token of the theme's generated table to the matching TermThemeType field", () => {
+        const tokens = themeTokens("omarchy-anduril-bluechip");
+        const theme = tryDeriveTermThemeFromCss("omarchy-anduril-bluechip");
         expect(theme).not.toBeNull();
-        expect(theme!.black).toBe("#000000");
-        expect(theme!.brightWhite).toBe("#e7e7e7");
-        expect(theme!.gray).toBe("#8b918a");
-        expect((theme as any).cmdtext).toBe("#ffffff");
-        expect(theme!.foreground).toBe("#d3d7cf");
-        expect(theme!.background).toBe("#000000");
-        expect(theme!.selectionBackground).toBe("#ffffff60");
-        expect((theme as any).cursorAccent).toBe("#000000");
-        expect(theme!["display:name"]).toBe("App theme (dracula)");
+        expect(theme!.black).toBe(tokens["--term-black"]);
+        expect(theme!.brightWhite).toBe(tokens["--term-bright-white"]);
+        expect(theme!.gray).toBe(tokens["--term-gray"]);
+        expect((theme as any).cmdtext).toBe(tokens["--term-cmdtext"]);
+        expect(theme!.foreground).toBe(tokens["--term-foreground"]);
+        expect(theme!.background).toBe(tokens["--term-background"]);
+        expect(theme!.selectionBackground).toBe(tokens["--term-selection-background"]);
+        expect((theme as any).cursorAccent).toBe(tokens["--term-cursor-accent"]);
+        expect(theme!["display:name"]).toBe("App theme (omarchy-anduril-bluechip)");
+    });
+
+    it("reads a light theme's palette too", () => {
+        const tokens = themeTokens("omarchy-white");
+        const theme = tryDeriveTermThemeFromCss("omarchy-white");
+        expect(theme!.background).toBe(tokens["--term-background"]);
+        expect(theme!.foreground).toBe(tokens["--term-foreground"]);
+        expect(theme!.background).not.toBe(tryDeriveTermThemeFromCss("omarchy-anduril-bluechip")!.background);
     });
 
     it("falls back to the foreground color for cursor (no dedicated --term-cursor token)", () => {
-        setTermTokens(TERM_TOKENS);
-        const theme = tryDeriveTermThemeFromCss();
+        const theme = tryDeriveTermThemeFromCss("omarchy-anduril-bluechip");
         expect(theme!.cursor).toBe(theme!.foreground);
     });
 
-    it("labels the default (no data-theme attribute) case as 'default'", () => {
-        setTermTokens(TERM_TOKENS);
-        const theme = tryDeriveTermThemeFromCss();
-        expect(theme!["display:name"]).toBe("App theme (default)");
+    it("uses the html data-theme attribute when no theme id is given, and the default theme when it is unset", () => {
+        document.documentElement.setAttribute("data-theme", "omarchy-white");
+        expect(tryDeriveTermThemeFromCss()!["display:name"]).toBe("App theme (omarchy-white)");
+        document.documentElement.removeAttribute("data-theme");
+        expect(tryDeriveTermThemeFromCss()!["display:name"]).toBe(`App theme (${DEFAULT_THEME_ID})`);
     });
 
-    it("returns null when --term-background/--term-foreground aren't defined", () => {
-        setTermTokens({});
-        const theme = tryDeriveTermThemeFromCss();
-        expect(theme).toBeNull();
+    it("reads nothing through getComputedStyle", () => {
+        const spy = vi.spyOn(window, "getComputedStyle");
+        tryDeriveTermThemeFromCss("omarchy-nord");
+        computeTheme({} as any, "default-dark", 0, "omarchy-nord");
+        expect(spy).not.toHaveBeenCalled();
+    });
+});
+
+describe("computeTheme", () => {
+    it("derives the terminal palette from the surface theme it is given", () => {
+        const [, lightBg] = computeTheme({} as any, "default-dark", 0, "omarchy-white");
+        const [, darkBg] = computeTheme({} as any, "default-dark", 0, "omarchy-anduril-bluechip");
+        expect(lightBg).toBe(themeTokens("omarchy-white")["--term-background"]);
+        expect(darkBg).toBe(themeTokens("omarchy-anduril-bluechip")["--term-background"]);
+        expect(lightBg).not.toBe(darkBg);
+    });
+
+    it("a dormant terminal keeps its palette on a settle and takes the new one when shown", async () => {
+        markWindowThemeSettled("omarchy-anduril-bluechip");
+        const [visibility, setVisibility] = createSignal<PaneTabVisibility>("dormant");
+        let theme!: () => string;
+        const dispose = createRoot((d) => {
+            theme = themeForSurface(visibility);
+            return d;
+        });
+        try {
+            expect(computeTheme({} as any, "default-dark", 0, theme())[1]).toBe("#0a0b0c");
+            markWindowThemeSettled("omarchy-white");
+            await Promise.resolve();
+            expect(theme()).toBe("omarchy-anduril-bluechip");
+            expect(computeTheme({} as any, "default-dark", 0, theme())[1]).toBe("#0a0b0c");
+            setVisibility("active");
+            expect(theme()).toBe("omarchy-white");
+            expect(computeTheme({} as any, "default-dark", 0, theme())[1]).toBe("#ffffff");
+        } finally {
+            dispose();
+            markWindowThemeSettled("omarchy-anduril-bluechip");
+        }
     });
 });
 

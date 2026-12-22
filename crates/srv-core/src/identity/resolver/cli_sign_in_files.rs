@@ -12,6 +12,10 @@
 //!   `create_time`; the CLI refreshes its own token while a refresh token is held.
 //! - `muse`: `<dir>/muse/auth.json`. Meta does not publish the layout, so any non-empty credential
 //!   in it counts as signed in and its expiry is left to the CLI.
+//! - `agy`: `<dir>/antigravity-cli/antigravity-oauth-token`, which agy writes into its home (`--gemini-dir`) when
+//!   `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` is set (agy 1.5.30; without the switch it uses the operating system's credential
+//!   store and writes no file). Its layout is not published either: a non-empty file counts as signed in, its expiry is left
+//!   to agy, which renews its own token.
 
 use std::path::Path;
 
@@ -22,18 +26,17 @@ const GROK_DEFAULT_LIFETIME_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 /// The providers whose sign-in is read from a file, by the CLI's file stem.
 pub fn provider_of_cli(cli_path: &str) -> Option<&'static str> {
-    // `muse-bin-<version>`: Muse Code's native binary on Windows, which is what the launcher installs.
-    let stem = Path::new(cli_path).file_stem()?.to_str()?.to_ascii_lowercase();
-    ["grok", "muse"].into_iter().find(|name| stem == *name || stem.starts_with(&format!("{name}-")))
+    // `muse-bin-<version>` is Muse Code's native binary on Windows, which is what the launcher installs.
+    agentmux_common::sign_in::provider_of_cli(cli_path).filter(|p| matches!(*p, "grok" | "muse"))
 }
 
-/// The credential file of `provider` under its config dir `dir`.
+/// The credential file of `provider` under its config dir `dir`, for the CLIs read here. Claude and Codex are in the
+/// shared table too, but their files are read by their own probes, not this one.
 pub(super) fn credential_path(provider: &str, dir: &Path) -> Option<std::path::PathBuf> {
-    match provider {
-        "grok" => Some(dir.join("auth.json")),
-        "muse" => Some(dir.join("muse").join("auth.json")),
-        _ => None,
+    if matches!(provider, "claude" | "codex") {
+        return None;
     }
+    agentmux_common::sign_in::credential_file(provider, dir)
 }
 
 fn time_ms(value: Option<&serde_json::Value>) -> Option<i64> {
@@ -83,6 +86,11 @@ fn holds_a_credential(json: &serde_json::Value) -> bool {
 /// The sign-in state of `provider` in config dir `dir`, or `None` for a provider read another way.
 pub(super) fn probe(provider: &str, dir: &Path, now_ms: i64) -> Option<OAuthProbeStatus> {
     let path = credential_path(provider, dir)?;
+    if provider == "agy" {
+        // Not read as JSON: only that agy wrote something there. (agy runs on this computer, so there is no transcript copy to withhold.)
+        let written = std::fs::read(&path).is_ok_and(|bytes| bytes.iter().any(|b| !b.is_ascii_whitespace()));
+        return Some(if written { OAuthProbeStatus::Valid } else { OAuthProbeStatus::NeedsReauth });
+    }
     let json: Option<serde_json::Value> = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok());
     json.iter().for_each(|j| super::sign_in_withhold::withhold_file(provider, dir, j));
     Some(match (provider, json) {
@@ -165,6 +173,23 @@ mod tests {
         // A grok-shaped file in the config root does not sign muse in.
         let other = grok_dir(serde_json::json!({ "s": { "key": "k" } }));
         assert_eq!(probe("muse", other.path(), NOW), Some(OAuthProbeStatus::NeedsReauth));
+    }
+
+    #[test]
+    fn agy_is_signed_in_by_a_token_file_in_its_own_home() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(probe("agy", dir.path(), NOW), Some(OAuthProbeStatus::NeedsReauth), "a new folder is signed out");
+        let home = dir.path().join("antigravity-cli");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("antigravity-oauth-token"), "  \n").unwrap();
+        assert_eq!(probe("agy", dir.path(), NOW), Some(OAuthProbeStatus::NeedsReauth), "an empty file is not a sign-in");
+        std::fs::write(home.join("antigravity-oauth-token"), "opaque-bytes-not-json").unwrap();
+        assert_eq!(probe("agy", dir.path(), NOW), Some(OAuthProbeStatus::Valid), "its layout is not read");
+        // The settings and cache agy writes at its first start are not a sign-in.
+        let other = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(other.path().join("antigravity-cli").join("cache")).unwrap();
+        std::fs::write(other.path().join("antigravity-cli").join("cache").join("acp-auth-state.json"), "{}").unwrap();
+        assert_eq!(probe("agy", other.path(), NOW), Some(OAuthProbeStatus::NeedsReauth));
     }
 
     #[test]

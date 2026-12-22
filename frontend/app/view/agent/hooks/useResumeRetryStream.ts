@@ -39,7 +39,7 @@ import { WpsEvent } from "@/app/store/mps-events";
 import type { AgentPaneModel } from "@/app/store/agent-pane-model";
 import { readMuxEventHistory } from "@/app/store/mps-history";
 
-export interface UseResumeRetryStreamOptions {
+interface UseResumeRetryStreamOptions {
     blockId: string;
     model: AgentPaneModel;
 }

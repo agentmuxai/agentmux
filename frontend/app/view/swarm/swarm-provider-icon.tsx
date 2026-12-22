@@ -4,13 +4,14 @@
 import { createMemo, Show, type JSX } from "solid-js";
 import { DualProviderLogo } from "@/app/element/DualProviderLogo";
 import { tip } from "@/app/element/tip";
+import { t } from "@/app/i18n/i18n";
 import { iconInputFor, samePaneIconInput } from "@/app/view/agent/pane-icon-input";
+import { effectiveModelFacts, effectiveProvider } from "@/app/view/agent/icon-facts";
 
 /** Why a remote row has no provider: its instance didn't say. */
-export const REMOTE_PROVIDER_UNKNOWN =
-    "Its AgentMux doesn't say which provider this agent uses (AgentMux before 0.59.31 doesn't)";
+export const remoteProviderUnknown = (): string => t("swarm.provider.remoteUnknown");
 /** Why a local row has no provider. */
-export const LOCAL_PROVIDER_UNKNOWN = "No provider is recorded for this agent";
+export const localProviderUnknown = (): string => t("swarm.provider.localUnknown");
 
 /**
  * An agent's icon in the Swarm: the harness with the model's maker as the small badge, the mark the agent's pane tab
@@ -23,13 +24,17 @@ export function SwarmProviderIcon(props: {
     meta?: Record<string, unknown> | null;
     unknownTitle: string;
 }): JSX.Element {
-    // Compared by value: a block-meta write that changes neither harness nor vendor builds no new icon.
-    const shown = createMemo(() => iconInputFor(props.meta, props.provider), null, { equals: samePaneIconInput });
+    // Compared by value: a block-meta or runtime write that changes neither harness nor vendor builds no new icon.
+    const shown = createMemo(
+        () => iconInputFor(props.meta, props.provider, effectiveModelFacts(props.meta), effectiveProvider(props.meta)),
+        null,
+        { equals: samePaneIconInput }
+    );
     return (
         <Show
             when={shown()}
             fallback={
-                <span class="swarm-provider-unknown" role="img" aria-label="Provider unknown" {...tip(props.unknownTitle)}>
+                <span class="swarm-provider-unknown" role="img" aria-label={t("swarm.provider.unknown")} {...tip(props.unknownTitle)}>
                     <i class="fa-regular fa-circle" aria-hidden="true" />
                 </span>
             }

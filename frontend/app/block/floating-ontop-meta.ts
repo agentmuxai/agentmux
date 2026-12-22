@@ -6,7 +6,7 @@
 
 /** Block meta key for a floating pane's tack, in the `pane:floating_*` family.
  *  Written by the host (`set_floating_always_on_top`), cleared on redock. */
-export const FLOATING_ONTOP_META_KEY = "pane:floating_ontop";
+const FLOATING_ONTOP_META_KEY = "pane:floating_ontop";
 
 /** Is this block's floating pane tacked? */
 export function isFloatingOnTop(meta: MetaType | null | undefined): boolean {

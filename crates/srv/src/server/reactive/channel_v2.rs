@@ -73,7 +73,7 @@ fn verify_channel_v2(
         return None;
     }
     let ts = req.ts_secs.unwrap_or(0);
-    let fresh = ts > 0 && (now_secs - ts).abs() <= CHANNEL_SIG_MAX_AGE_SECS;
+    let fresh = agentmux_common::jekt_windows::within(ts, now_secs, CHANNEL_SIG_MAX_AGE_SECS);
     let msgid = req.request_id.as_deref().unwrap_or("");
     Some(
         fresh

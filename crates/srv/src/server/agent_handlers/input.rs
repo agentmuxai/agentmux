@@ -165,6 +165,15 @@ pub async fn run_agent_turn(
     run_agent_turn_joining(deps, block_id, message, message_id, registration, from, attachments, None, false).await
 }
 
+/// The person's own words carry the mark only srv writes (`MessageOrigin::as_model_text`); the record of what the person
+/// typed to the agent (under each name it goes by) is kept without it.
+fn marked_and_noted(from: &crate::backend::message_origin::MessageOrigin, typed: String, names: [Option<&str>; 3]) -> String {
+    let marked = from.as_model_text(&typed).into_owned();
+    let names: Vec<&str> = names.into_iter().flatten().collect();
+    crate::backend::jekt_quotes::note_person_input(from, &names, &typed, &marked);
+    marked
+}
+
 /// [`run_agent_turn`] for a message the pane held while turn `joins_turn`
 /// ran: if that turn is still settling (or only just ended), the message
 /// joins it rather than starting a new one (turn-model spec §4.3, J3).
@@ -192,6 +201,7 @@ pub async fn run_agent_turn_joining(
         .map_err(|e| format!("agentinput: load block: {e}"))?
         .ok_or_else(|| format!("block {} not found", block_id))?;
     steps::refuse_retired_harness(deps, &block_id, &block.meta)?;
+    steps::refuse_sealed_env(deps, &block_id, &block.meta)?;
     let base = steps::spawn_base(&block);
     let env_vars = crate::backend::blockcontroller::cmd_env_of(&block.meta);
     let env_result = steps::gated_spawn_env(deps, &ctrl, &block, &block_id, env_vars).await;
@@ -219,8 +229,12 @@ pub async fn run_agent_turn_joining(
         crate::backend::obj::meta_get_string(&block.meta, "agent:session_id_field", "session_id");
 
     let (message, inline_images, image_paths) = steps::prepare_attachments(deps, &ctrl, &block, &block_id, message, attachments).await?;
-    // The person's own words carry the mark only srv writes (`MessageOrigin::as_model_text`); the record drops it.
-    let message = from.as_model_text(&message).into_owned();
+    // A new agent's first turn, whoever starts it (the person, a leader's brief, AgentMux's own), carries its introduction,
+    // held here for `attach_for_turn` below. It is checked on the text as it came, before the mark below goes on it, so a
+    // slash command is still seen as one.
+    let agent_id = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
+    crate::backend::agent_intro::hold_for_first_message(&deps.mstore, &block_id, &agent_id, resend, &message);
+    let message = marked_and_noted(&from, message, [Some(agent_id.as_str()), turn_agent_id.as_deref(), ctrl.agent_id().as_deref()]);
     let (message, held_notes) = crate::backend::reactive::held_notes::attach_for_turn(&block_id, &message, origin);
     let record = crate::backend::message_origin::RecordOrigin { origin: from.clone(), notes: held_notes.note_texts(), resend };
     let turn = steps::Turn { deps, block: &block, block_id: &block_id, base, env_vars, session_id_field, message, message_id, from, joins_turn, record, inline_images, image_paths };
@@ -387,6 +401,10 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
     }
     // From the connection, before anything else runs (composer_origin.rs).
     let origin = super::composer_origin::composer_origin(ctx, cmd.hidden.unwrap_or(false) || cmd.system.unwrap_or(false))?;
+    // The person typing: a background Dreams pass waits while they are at the machine.
+    if origin == crate::backend::blockcontroller::health::TurnOrigin::User {
+        crate::server::app_api::person_activity::note(agentmux_common::time::now_ms());
+    }
     tracing::info!(block_id = %cmd.blockid, "AgentInput");
     // Authoritative hidden-window gate for ambient digest reads
     // (next_prompt_suggestion / activity_summary / activity_watcher)
@@ -414,6 +432,19 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
         cmd.message
     };
     let block_id = cmd.blockid.clone();
+    // The person's `/new` or `/reset` in a Hermes pane starts a new session: Hermes's own would clear its history inside the one session.
+    if cmd.hidden != Some(true)
+        && cmd.system != Some(true)
+        && cmd.attachments.as_ref().is_none_or(Vec::is_empty)
+        && crate::server::app_api::agent_context::asks_for_new_session(&deps.mstore, &block_id, &message)
+        && crate::server::app_api::agent_context::start_new_session_for_person(
+            deps,
+            &block_id,
+            crate::server::app_api::agent_context::TypedNew { message_id: cmd.message_id.clone(), text: message.clone() },
+        )
+    {
+        return Ok(());
+    }
     run_agent_turn_joining(
         deps,
         cmd.blockid,
@@ -678,41 +709,12 @@ mod tests {
     use crate::backend::storage::store::Store;
 
     fn agent_def(id: &str, name: &str) -> AgentDefinition {
-        AgentDefinition {
-            seat: None,
-            conversation_visibility:
-                crate::backend::storage::agents::default_conversation_visibility(),
-            id: id.to_string(),
-            // Empty on purpose: `agent_def_insert` derives it from `name`
-            // and collision-resolves, exactly as the launch flow does.
-            slug: String::new(),
-            name: name.to_string(),
-            icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: "host".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
-        }
+        let mut def = crate::backend::storage::agents::test_agent_def(id, name, "claude", "host", 0, "");
+        // Empty on purpose: `agent_def_insert` derives it from `name` and collision-resolves,
+        // exactly as the launch flow does.
+        def.slug.clear();
+        def.icon = "✦".to_string();
+        def
     }
 
     fn block_with_agent_id(store: &Store, block_id: &str, agent_id: &str) {

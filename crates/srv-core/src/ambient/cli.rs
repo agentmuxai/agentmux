@@ -127,7 +127,7 @@ pub async fn invoke_haiku(
     };
 
     if !status.success() {
-        return Err(exit_error(&status.to_string(), &stderr_tail_of(stderr_task).await));
+        return Err(failed_exit(&status.to_string(), stderr_task, stdout_task).await);
     }
 
     let stdout_bytes = stdout_task.await
@@ -137,6 +137,28 @@ pub async fn invoke_haiku(
     // tokens, so it comes back as `Ok` with empty text rather than an error that
     // would drop the usage. Callers already treat empty text as "no result".
     Ok(parse_cli_stream(&stdout))
+}
+
+/// The error for a CLI that exited unsuccessfully. It writes its own error (a refused sign-in, an unknown model) to stdout
+/// as the stream's last result: when it said nothing on stderr, that is the reason.
+async fn failed_exit(status: &str, stderr_task: Option<tokio::task::JoinHandle<Vec<u8>>>, stdout_task: tokio::task::JoinHandle<Vec<u8>>) -> String {
+    let mut tail = stderr_tail_of(stderr_task).await;
+    if tail.is_empty() {
+        tail = stream_error(&stdout_task.await.unwrap_or_default()).into_bytes();
+    }
+    exit_error(status, &tail)
+}
+
+/// The error a failed `claude -p --output-format stream-json` run wrote on stdout: the text of its last `result` line that
+/// says it is an error; empty when there is none.
+fn stream_error(stdout: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stdout);
+    text.lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|v| v.get("type").and_then(|t| t.as_str()) == Some("result") && v.get("is_error").and_then(|e| e.as_bool()) == Some(true))
+        .filter_map(|v| v.get("result").and_then(|r| r.as_str()).map(str::to_string))
+        .last()
+        .unwrap_or_default()
 }
 
 /// How much of the end of the CLI's stderr is kept for a failed exit.
@@ -298,6 +320,11 @@ mod ambient_cli_failure_tests {
         let tail = b"Error: not logged in\n  run /login\n";
         assert_eq!(exit_error("exit code: 1", tail), "ambient CLI exited with status exit code: 1 | stderr: Error: not logged in run /login");
         assert_eq!(exit_error("exit code: 1", b""), "ambient CLI exited with status exit code: 1");
+        // With nothing on stderr, the stream's own error is the reason.
+        let stream = b"{\"type\":\"system\"}\nnot json\n{\"type\":\"result\",\"is_error\":true,\"result\":\"Invalid API key - Please run /login\"}\n";
+        assert_eq!(stream_error(stream), "Invalid API key - Please run /login");
+        assert_eq!(stream_error(b"{\"type\":\"result\",\"is_error\":false,\"result\":\"ANSWER: x\"}"), "");
+        assert_eq!(stream_error(b""), "");
         let long = "x ".repeat(500);
         let e = exit_error("1", long.as_bytes());
         assert!(e.chars().count() < 260, "{}", e.chars().count());
@@ -434,7 +461,10 @@ mod live_cli_smoke {
     #[ignore = "spawns the real claude CLI"]
     async fn live_cli_answers_a_thin_prompt_with_nothing_instead_of_a_refusal() {
         let meta = obj::MetaMapType::new();
-        let prompt = crate::ambient::prompt::build_next_prompt_prompt("[user] hi");
+        let prompt = crate::ambient::prompt::build_next_prompt_prompt(
+            None,
+            &crate::ambient::suggestion::Requests::from_digest("[user] hi").expect("a request"),
+        );
         let (text, tokens) = invoke_haiku(
             "claude",
             &prompt,
@@ -479,7 +509,9 @@ mod live_cli_smoke {
         let mut bad = Vec::new();
         let mut failed = 0;
         for digest in digests {
-            let prompt = crate::ambient::prompt::build_next_prompt_prompt(digest);
+            // A digest with no request of the person's (tool calls only) has nothing to build on: no call is made.
+            let Some(requests) = crate::ambient::suggestion::Requests::from_digest(digest) else { continue };
+            let prompt = crate::ambient::prompt::build_next_prompt_prompt(None, &requests);
             // A CLI failure (most often the time limit) says nothing about the
             // format; it is counted, not judged.
             let text = match invoke_haiku(
@@ -524,7 +556,10 @@ mod live_cli_smoke {
         let meta = obj::MetaMapType::new();
         let mut answered = Vec::new();
         for digest in digests {
-            let prompt = crate::ambient::prompt::build_next_prompt_prompt(digest);
+            let prompt = crate::ambient::prompt::build_next_prompt_prompt(
+                None,
+                &crate::ambient::suggestion::Requests::from_digest(digest).expect("a request"),
+            );
             let Ok((text, _)) = invoke_haiku(
                 "claude",
                 &prompt,

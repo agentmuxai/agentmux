@@ -9,6 +9,7 @@
 
 import { createMemo, createSignal, onCleanup, Show, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { agentDisplayName, followAgentNames } from "@/app/store/agent-names";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -22,7 +23,7 @@ export function BrowserSigninOffer(props: {
 }): JSX.Element {
     const offer = createMemo(() => readSigninOffer(props.meta()));
     const [error, setError] = createSignal<string | null>(null);
-    const answer = (id: string, answer: "save" | "never" | "not_now") => {
+    const answer = (id: string, answer: "save" | "never" | "not_now" | "undo") => {
         setError(null);
         RpcApi.SigninOfferAnswerCommand(TabRpcClient, { block_id: props.blockId, id, answer }).catch((e) =>
             setError(e instanceof Error ? e.message : String(e))
@@ -31,19 +32,36 @@ export function BrowserSigninOffer(props: {
     return (
         <Show when={!props.covered() && offer()}>
             {(o) => (
-                <div class="browser-signin-offer" role="region" aria-label="Save sign-in to the Vault" data-operator-only="">
+                <div class="browser-signin-offer" role="region" aria-label={o().saved ? t("browser.signinOffer.savedLabel") : t("browserSigninOffer.label")} data-operator-only="">
                     <i class="fa-solid fa-key" aria-hidden="true" />
                     <span class="browser-signin-offer-question">{signinOfferQuestion(o())}</span>
                     <div class="browser-signin-offer-actions">
-                        <Button density="compact" tone="accent" onClick={() => answer(o().id, "save")}>
-                            {o().update ? "Update" : "Save"}
-                        </Button>
-                        <Button density="compact" onClick={() => answer(o().id, "never")}>
-                            Never for this site
-                        </Button>
-                        <Button density="compact" tone="quiet" onClick={() => answer(o().id, "not_now")}>
-                            Not now
-                        </Button>
+                        <Show
+                            when={o().saved}
+                            fallback={
+                                <>
+                                    <Button density="compact" tone="accent" onClick={() => answer(o().id, "save")}>
+                                        {o().update ? t("browserSigninOffer.update") : t("browserSigninOffer.save")}
+                                    </Button>
+                                    <Button density="compact" onClick={() => answer(o().id, "never")}>
+                                        {t("browserSigninOffer.never")}
+                                    </Button>
+                                    <Button density="compact" tone="quiet" onClick={() => answer(o().id, "not_now")}>
+                                        {t("browserSigninOffer.notNow")}
+                                    </Button>
+                                </>
+                            }
+                        >
+                            <Button density="compact" tone="accent" onClick={() => answer(o().id, "undo")}>
+                                {t("browser.signinOffer.undo")}
+                            </Button>
+                            <Button density="compact" onClick={() => answer(o().id, "never")}>
+                                {t("browser.signinOffer.dontSave")}
+                            </Button>
+                            <Button density="compact" tone="quiet" onClick={() => answer(o().id, "not_now")}>
+                                {t("browser.signinOffer.ok")}
+                            </Button>
+                        </Show>
                     </div>
                     <Show when={error()}>
                         <div class="browser-signin-offer-error" role="alert">
@@ -75,12 +93,12 @@ export function BrowserSigninPending(props: { blockId: string; meta: () => Recor
     return (
         <Show when={pending()}>
             {(p) => (
-                <div class="browser-signin-offer browser-signin-pending" role="alert" aria-label="An agent is signing in" data-operator-only="">
+                <div class="browser-signin-offer browser-signin-pending" role="alert" aria-label={t("browserSigninOffer.pendingAria")} data-operator-only="">
                     <i class="fa-solid fa-key" aria-hidden="true" />
                     <span class="browser-signin-offer-question">{signinPendingText({ ...p(), agent: agentDisplayName(p().agent) }, now())}</span>
                     <div class="browser-signin-offer-actions">
                         <Button density="compact" tone="danger" onClick={() => stop(p().id)}>
-                            Stop
+                            {t("browser.driven.stop")}
                         </Button>
                     </div>
                     <Show when={error()}>

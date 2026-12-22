@@ -22,6 +22,7 @@
 // verify-shortcuts-l3-linux.mjs imports readGnomeGrabs and normTable to skip
 // the keys GNOME takes before it presses anything.
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { isMain } from "./lib/is-main.mjs";
@@ -117,12 +118,15 @@ async function main() {
     const repo = process.argv[2] && !process.argv[2].startsWith("--") ? process.argv[2] : execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
     const { DEFAULT_KEYBINDINGS } = await import(pathToFileURL(path.join(repo, "frontend/app/keybindings/defaults.ts")).href);
     const grabs = readGnomeGrabs();
+    // The table names its commands by dictionary key.
+    const english = JSON.parse(readFileSync(path.join(repo, "frontend/app/i18n/locales/en.json"), "utf8"));
+    const labelOf = (row) => (english[row.labelKey] ?? row.command).replace("{{n}}", row.labelArgs?.n ?? "");
     const rows = [];
     for (const row of DEFAULT_KEYBINDINGS) {
         // Linux's own keys where the table gives them, else the Windows/Linux ones.
         for (const k of row.linux ?? row.other ?? []) {
             const owners = grabs.get(normTable(k));
-            rows.push({ command: row.command, label: row.label, key: k, pane: row.pane ?? "", devOnly: !!row.devOnly, owners: owners ?? [] });
+            rows.push({ command: row.command, label: labelOf(row), key: k, pane: row.pane ?? "", devOnly: !!row.devOnly, owners: owners ?? [] });
         }
     }
 

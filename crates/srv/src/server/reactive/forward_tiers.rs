@@ -97,7 +97,8 @@ impl<'a> Tiers<'a> {
             self.note_flow(MessageFlowVia::Channel, &body, None);
             return Some(body);
         }
-        if let Some(body) = self.lan_peer().await {
+        // Boxed: this tier's future is the largest of the tiers, and a test that awaits the whole delivery holds it on its own stack.
+        if let Some(body) = Box::pin(self.lan_peer()).await {
             let host = flow_notes::lan_host_of(self.state, &self.req.target_agent);
             self.note_flow(MessageFlowVia::Lan, &body, host.as_deref());
             return Some(body);
@@ -288,37 +289,49 @@ impl<'a> Tiers<'a> {
     }
 
     async fn lan_peer(&mut self) -> Option<serde_json::Value> {
+        let candidates = self.state.lan_discovery.find_agent_all(&self.req.target_agent, &self.state.http_client).await;
+        self.try_peers(candidates).await
+    }
+
+    async fn try_peers(&mut self, candidates: Vec<(String, String)>) -> Option<serde_json::Value> {
         let (state, req, caller_uid) = (self.state, self.req, self.caller_uid);
         // Tier 3: LAN peer (mDNS lookup → HTTP). Runs when tier 2 had no registry
         // entry or its forward failed. Queries each discovered LAN peer for the
         // agent; result is cached for 60s to avoid per-inject mDNS fan-out.
-        let lan_peer = match state
-            .lan_discovery
-            .find_agent(&req.target_agent, &state.http_client)
-            .await
-        {
-            Some((url, key)) => match crate::server::jekt_files::lan_peer_takes(
+        //
+        // Every peer that has the agent is tried in turn: one machine can run two copies of
+        // AgentMux that both know it, and the first to answer may be the one that refuses this
+        // sender (it has not paired with it) while the other takes the message.
+        // This machine's own refusal to send to a copy it is not paired with: the answer if no other copy takes the message.
+        let mut unpaired = None;
+        // The answer if no copy takes a message that asks for a sensitive action as an envelope: it is never sent to one as words.
+        let mut action_refused = None;
+        for (peer_url, peer_auth_key) in candidates {
+            match crate::server::jekt_files::lan_peer_takes(
                 &state.http_client,
                 req,
-                &url,
-                &key,
+                &peer_url,
+                &peer_auth_key,
                 &mut self.files_too_old,
                 &mut self.candidate_seen,
             )
             .await
             {
-                Ok(takes) => takes.then_some((url, key)),
+                Ok(true) => {}
+                Ok(false) => continue,
                 Err(refusal) => return Some(refusal),
-            },
-            None => None,
-        };
-        if let Some((peer_url, peer_auth_key)) = lan_peer {
-            let lan_forwarded = lan_v2::sign_and_log(
-                &state.mstore,
-                caller_uid,
-                self.forwarded_req.clone(),
-                &peer_url,
-            );
+            }
+            let enveloped = Box::pin(lan_v2::wrap_for_peer(state, caller_uid, self.forwarded_req.clone(), &peer_url, &peer_auth_key)).await;
+            let quote_left_off = crate::backend::jekt_v2::Terms::of(req).quote_of.is_some() && !enveloped.message.starts_with(crate::backend::jekt_v2::PREFIX);
+            if crate::backend::jekt_v2::Terms::of(req).action.is_some() && !enveloped.message.starts_with(crate::backend::jekt_v2::PREFIX) {
+                // This candidate could not take the envelope: this machine's own reason when it refused to make it (a copy
+                // without the chain feature, say), else that copy only takes words. Either way it is this candidate's refusal,
+                // not the loop's answer: the next copy is tried, and the stored answer is told only at the end, through the
+                // silent-peer filter, so a copy that may already have the message is never contradicted by it.
+                note_action_refusal(&mut action_refused, req, lan_v2::refused_forward(&enveloped));
+                continue;
+            }
+            let lan_forwarded = lan_v2::sign_and_log(&state.mstore, caller_uid, enveloped, &peer_url);
             let outcome = forward_inject_to_peer(
                 state,
                 req,
@@ -340,28 +353,56 @@ impl<'a> Tiers<'a> {
                 },
             )
             .await;
-            self.silent_peer = matches!(outcome, ForwardOutcome::NoAnswer);
+            // Sticky: a peer that polls fine but did not answer this message is held for, even when another copy of AgentMux on
+            // the same machine said no.
+            self.silent_peer |= lan_outbox::first_attempt_ended_or_silent(&lan_forwarded, &outcome);
             match outcome {
-                ForwardOutcome::Delivered(body) | ForwardOutcome::Refused(body) => {
-                    return Some(body)
+                ForwardOutcome::Refused(body) if body.get("refused_reason").and_then(|v| v.as_str()) == Some("not_paired") => {
+                    unpaired.get_or_insert(body);
+                }
+                ForwardOutcome::Delivered(mut body) | ForwardOutcome::Refused(mut body) => {
+                    if quote_left_off {
+                        body["quote_left_off"] = serde_json::Value::Bool(true); // the sender's answer says so (`send_message_outcome`)
+                    }
+                    return Some(body);
                 }
                 // The peer answered "not mine" (agent migrated away since we
                 // cached it) or was unreachable — either way the discovery
                 // cache entry is wrong. Unlike the registry tiers there is no
                 // freshness/PID guard to weigh: the cache is cheap to refill
                 // from mDNS, so evicting on any non-delivery is the right
-                // trade rather than an oversight.
+                // trade rather than an oversight. The next peer that has the
+                // agent (a second copy on the same machine) is still tried.
                 // A stale route is evicted as wrong, so it is not a live
                 // candidate (Codex P1 on #3632): the message may still be
                 // held. Only an inconclusive answer leaves the target
                 // possibly alive there.
                 ForwardOutcome::Stale | ForwardOutcome::NoAnswer => {
-                    state.lan_discovery.evict_agent(&req.target_agent);
+                    if req.route_install.is_none() { state.lan_discovery.evict_agent(&req.target_agent); } // a receipt for an install says nothing of where the sender's name is
                 }
                 ForwardOutcome::Inconclusive => self.candidate_seen = true,
             }
         }
-        None
+        // A copy that may have taken the message (it was sent there and did not answer) is not told "nothing was sent": the hold and
+        // the resend that follow keep it as the envelope it was.
+        unpaired.or(action_refused.filter(|_| !self.silent_peer && !self.candidate_seen))
+    }
+
+    /// The holds for a message to another machine's agent, before the relay and the hold for an absent local agent: a peer that
+    /// answers its polls but not this message is kept for and sent again by the replay (`peer_hold`, task #2512); and a verified
+    /// LAN peer's message for an agent defined here that is not running is kept here, once the same-machine and LAN tiers found
+    /// no live copy of it (`hold_for_stopped_here`).
+    async fn hold_for_peer_cases(&mut self, replay: &mut replay::Reservation) -> Option<serde_json::Value> {
+        let (state, req, auth_via, caller_uid, resp) = (self.state, self.req, self.auth_via, self.caller_uid, self.resp);
+        if self.candidate_seen {
+            return None;
+        }
+        if self.silent_peer {
+            if let Some(held) = peer_hold::hold_for_silent_peer(state, auth_via, req, resp, caller_uid).await {
+                return Some(held);
+            }
+        }
+        crate::server::jekt_hold::hold_for_stopped_here(state, auth_via, req, resp, &mut *replay).await
     }
 
     async fn relay_or_hold(
@@ -407,12 +448,8 @@ impl<'a> Tiers<'a> {
                 .await,
             );
         }
-        // A peer that answers its polls but not this message: kept here and sent again by the replay
-        // (`peer_hold`), not left to the relay's 30 minutes (task #2512).
-        if self.silent_peer && !self.candidate_seen {
-            if let Some(held) = peer_hold::hold_for_silent_peer(state, auth_via, req, resp).await {
-                return Some(held);
-            }
+        if let Some(held) = self.hold_for_peer_cases(&mut *replay).await {
+            return Some(held);
         }
         if !self.candidate_seen
             && route_for_absent(state, auth_via, req, resp).await == AbsentRoute::HoldHere
@@ -433,12 +470,18 @@ impl<'a> Tiers<'a> {
         // An agent of a LAN peer that is down: kept here for 24 h, not left to the relay's 30 minutes
         // (`peer_hold`).
         if !self.candidate_seen {
-            if let Some(held) = peer_hold::hold_for_down_peer(state, auth_via, req, resp).await {
+            if let Some(held) = peer_hold::hold_for_down_peer(state, auth_via, req, resp, caller_uid).await {
                 return Some(held);
             }
         }
-        if let Some(body) = try_cloud_relay(state, req, caller_uid).await {
-            return Some(body);
+        // A refusal for a limit (a free allowance spent, free capacity paused) is kept to tell the sender, if nothing
+        // below holds the message: it says what ran out and when it returns, not that the agent was not found.
+        let mut limited = None;
+        match cloud_relay_verdict(state, req, caller_uid).await {
+            CloudVerdict::Accepted(body) => return Some(body),
+            CloudVerdict::Limited(plain) => limited = Some(plain),
+            CloudVerdict::Refused(plain) => return Some(refused_answer(req, plain)),
+            CloudVerdict::Skipped => {}
         }
         // 5. No tier knew the target: hold it for the agent's return, when
         //    the durable jekt conditions hold.
@@ -456,6 +499,65 @@ impl<'a> Tiers<'a> {
                 return Some(held);
             }
         }
-        None
+        limited.map(|plain| refused_answer(req, plain))
+    }
+}
+
+/// A receipt srv made for a message that came over the LAN from `req.route_install`: sent to that install and nowhere else. Never to
+/// an agent here, another channel's entry, the relay or a hold, whatever the sender is called: a name that is the sender's name here is
+/// not the sender. It is best-effort: when the install is not announced now, the answer says so and nothing is kept.
+pub(super) async fn to_install(state: &AppState, auth_via: crate::server::ReactiveAuthVia, caller_uid: &str, req: &InjectionRequest) -> serde_json::Value {
+    let install = req.route_install.as_deref().unwrap_or_default();
+    let candidates: Vec<(String, String)> = state.lan_discovery.peers_of_install(install);
+    let none_here = InjectionResponse { success: false, request_id: req.request_id.clone().unwrap_or_default(), block_id: None, error: Some(format!("agent not found: {}", req.target_agent)), timestamp: agentmux_common::time::now_ms_u64(), effective_tier: None, requires_stop: None, channel_verified: None, deferred: None };
+    let mut tiers = Tiers::new(state, auth_via, caller_uid, req, &none_here);
+    let sent = Box::pin(tiers.try_peers(candidates)).await;
+    sent.unwrap_or_else(|| serde_json::json!({ "success": false, "error": "the install this receipt is for is not on the LAN now", "request_id": req.request_id.clone().unwrap_or_default() }))
+}
+
+/// The answer to a send that was refused, with the reason for the sender in plain words.
+fn refused_answer(req: &InjectionRequest, plain: String) -> serde_json::Value {
+    serde_json::json!({ "success": false, "refused": true, "request_id": req.request_id, "error": plain })
+}
+
+/// Note a candidate that could not take a sensitive-action message as a signed envelope: the first such refusal is the answer
+/// kept for the end of the loop (told only if no copy may already have the message), and later candidates are still tried.
+fn note_action_refusal(slot: &mut Option<serde_json::Value>, req: &InjectionRequest, why: Option<(&str, String)>) {
+    if slot.is_none() {
+        *slot = Some(match why {
+            Some(why) => lan_v2::refusal(req, &why),
+            None => refused_answer(req, "that machine takes messages only as version 1 words, and a message that asks for a `sensitive_action` goes only as a signed Jekt v2 envelope; nothing was sent".to_string()),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req() -> InjectionRequest {
+        InjectionRequest { request_id: Some("msg-action-1".to_string()), ..Default::default() }
+    }
+
+    #[test]
+    fn a_candidate_chain_refusal_is_noted_once_and_the_next_candidate_is_still_tried() {
+        let req = req();
+        let mut slot: Option<serde_json::Value> = None;
+        // First copy: speaks v2 without the chain feature, so making the envelope was refused (not_sent).
+        note_action_refusal(&mut slot, &req, Some(("not_sent", "that machine does not check a signed chain".to_string())));
+        let first = slot.clone().unwrap();
+        assert_eq!((first["refused_reason"].as_str(), first["request_id"].as_str(), first["success"].as_bool()), (Some("not_sent"), Some("msg-action-1"), Some(false)));
+        // A later copy that only takes words is noted the same way; the first candidate's answer stands.
+        note_action_refusal(&mut slot, &req, None);
+        assert_eq!(slot, Some(first), "the first candidate's refusal stands, and the loop went on");
+    }
+
+    #[test]
+    fn a_words_only_candidate_notes_the_words_answer() {
+        let req = req();
+        let mut slot = None;
+        note_action_refusal(&mut slot, &req, None);
+        let body = slot.unwrap();
+        assert_eq!((body["success"].as_bool(), body["error"].as_str().unwrap().contains("version 1 words")), (Some(false), true));
     }
 }

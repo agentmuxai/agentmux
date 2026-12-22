@@ -13,11 +13,12 @@
  *   1. Once `closed` flips true, every subsequent command emits
  *      `post-close-command-dropped` and returns the unchanged state.
  *      `Disposed` itself is idempotent (second dispatch is a no-op).
- *   2. `RunStarted` resets every folded cell (blockResults, output,
- *      error) — the inspector restarts clean each run.
+ *   2. `RunStarted` resets every folded cell (blockResults, blockStatus,
+ *      loopIterations, output, error) — the canvas restarts clean each run.
  *   3. `BlockDone` / `BlockError` write to `blockResults[blockId]`
- *      atomically. `BlockStarted` is a record-only event (no state
- *      change today).
+ *      atomically, and every block event folds into `blockStatus`
+ *      (started → running, waiting → waiting/waiting-on-person,
+ *      needs-attention, done, error) for the canvas nodes.
  *   4. `RunDone` / `RunFailed` flip status to terminal but do NOT
  *      clear `blockResults` — the inspector still wants to render
  *      per-block output after completion.
@@ -33,6 +34,7 @@ import { pickHandler } from "@/util/handler-map";
 import {
     initialState,
     parseBlockOutput,
+    BlockRunStatus,
     ReducerResult,
     DroneRunCommand,
     DroneRunState,
@@ -54,6 +56,8 @@ function onRunStarted(state: DroneRunState, command: Cmd<"RunStarted">): Reducer
             droneId: command.droneId,
             status: "running",
             blockResults: {},
+            blockStatus: {},
+            loopIterations: {},
             output: "",
             error: "",
         },
@@ -67,18 +71,61 @@ function onRunStarted(state: DroneRunState, command: Cmd<"RunStarted">): Reducer
     };
 }
 
+/** The state with one block's live status folded in; a fresh map, so the store's identity check projects it. */
+function withBlockStatus(state: DroneRunState, blockId: string, status: BlockRunStatus): DroneRunState {
+    return { ...state, blockStatus: { ...state.blockStatus, [blockId]: status } };
+}
+
 function onBlockStarted(state: DroneRunState, command: Cmd<"BlockStarted">): ReducerResult {
     return {
-        state,
+        state: withBlockStatus(state, command.blockId, "running"),
         events: [{ type: "block-started", blockId: command.blockId }],
+    };
+}
+
+function onBlockWaiting(state: DroneRunState, command: Cmd<"BlockWaiting">): ReducerResult {
+    const status: BlockRunStatus = command.waitingOnPerson ? "waiting-on-person" : "waiting";
+    return {
+        state: withBlockStatus(state, command.blockId, status),
+        events: [{ type: "block-waiting", blockId: command.blockId, waitingOnPerson: command.waitingOnPerson }],
+    };
+}
+
+function onBlockWaitEnded(state: DroneRunState, command: Cmd<"BlockWaitEnded">): ReducerResult {
+    return {
+        state: withBlockStatus(state, command.blockId, "running"),
+        events: [{ type: "block-wait-ended", blockId: command.blockId }],
+    };
+}
+
+function onBlockNeedsAttention(state: DroneRunState, command: Cmd<"BlockNeedsAttention">): ReducerResult {
+    return {
+        state: withBlockStatus(state, command.blockId, "needs-attention"),
+        events: [{ type: "block-needs-attention", blockId: command.blockId, reason: command.reason }],
+    };
+}
+
+function onAttentionAnswered(state: DroneRunState, command: Cmd<"AttentionAnswered">): ReducerResult {
+    return {
+        state: withBlockStatus(state, command.blockId, command.choice === "skip" ? "done" : "running"),
+        events: [{ type: "attention-answered", blockId: command.blockId, choice: command.choice }],
+    };
+}
+
+function onLoopIteration(state: DroneRunState, command: Cmd<"LoopIteration">): ReducerResult {
+    const running = withBlockStatus(state, command.blockId, "running");
+    return {
+        state: { ...running, loopIterations: { ...state.loopIterations, [command.blockId]: command.iteration } },
+        events: [{ type: "loop-iteration", blockId: command.blockId, iteration: command.iteration }],
     };
 }
 
 function onBlockDone(state: DroneRunState, command: Cmd<"BlockDone">): ReducerResult {
     const result = parseBlockOutput(command.output);
+    const started = withBlockStatus(state, command.blockId, "done");
     return {
         state: {
-            ...state,
+            ...started,
             blockResults: {
                 ...state.blockResults,
                 [command.blockId]: result,
@@ -91,9 +138,10 @@ function onBlockDone(state: DroneRunState, command: Cmd<"BlockDone">): ReducerRe
 }
 
 function onBlockError(state: DroneRunState, command: Cmd<"BlockError">): ReducerResult {
+    const started = withBlockStatus(state, command.blockId, "error");
     return {
         state: {
-            ...state,
+            ...started,
             blockResults: {
                 ...state.blockResults,
                 [command.blockId]: { response: "", error: command.error },
@@ -136,7 +184,10 @@ function onBackfilledFromRow(state: DroneRunState, command: Cmd<"BackfilledFromR
         return { state, events: [] };
     }
     const blockResults: Record<string, ReturnType<typeof parseBlockOutput>> = {};
+    const blockStatus: Record<string, BlockRunStatus> = {};
     for (const b of command.blocks) {
+        // Every persisted block's status reaches the canvas, not only the two that carry a result.
+        blockStatus[b.blockId] = b.status;
         if (b.status === "done") {
             blockResults[b.blockId] = parseBlockOutput(b.output);
         } else if (b.status === "error") {
@@ -153,6 +204,8 @@ function onBackfilledFromRow(state: DroneRunState, command: Cmd<"BackfilledFromR
             droneId: command.droneId,
             status: command.status,
             blockResults,
+            blockStatus,
+            loopIterations: {},
             output: command.output,
             error: command.error,
         },
@@ -185,6 +238,11 @@ function onDisposed(state: DroneRunState): ReducerResult {
 const HANDLERS: Handlers = {
     RunStarted: onRunStarted,
     BlockStarted: onBlockStarted,
+    BlockWaiting: onBlockWaiting,
+    BlockWaitEnded: onBlockWaitEnded,
+    BlockNeedsAttention: onBlockNeedsAttention,
+    AttentionAnswered: onAttentionAnswered,
+    LoopIteration: onLoopIteration,
     BlockDone: onBlockDone,
     BlockError: onBlockError,
     RunDone: onRunDone,

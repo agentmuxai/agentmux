@@ -90,6 +90,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         "IdentityValidate" => run_identity_validate(arguments, cx).await,
         "IdentitySwitch" => run_identity_switch(arguments, cx).await,
         "IdentityCheckLimits" => run_identity_check_limits(arguments, cx).await,
+        "IdentityInstallCard" => run_identity_install_card(cx).await,
         _ => Err(not_in_family()),
     }
 }
@@ -99,6 +100,14 @@ async fn run_identity_accounts(arguments: &Value, cx: &ToolCtx<'_>) -> Result<St
     require_agent_env(local_url, auth_key, block_id)?;
     let agent_id = agent_slug()?;
     let result = cx.get_json("/api/v1/agent/identity/accounts", &[("agent_id", agent_id.as_str()), ("scope", arguments.get("scope").and_then(|v| v.as_str()).unwrap_or(""))], "identity/accounts").await?;
+    Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
+}
+
+async fn run_identity_install_card(cx: &ToolCtx<'_>) -> Result<String> {
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
+    require_agent_env(local_url, auth_key, block_id)?;
+    let agent_id = agent_slug()?;
+    let result = cx.get_json("/api/v1/agent/identity/install-card", &[("agent_id", agent_id.as_str())], "identity/install-card").await?;
     Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
 }
 

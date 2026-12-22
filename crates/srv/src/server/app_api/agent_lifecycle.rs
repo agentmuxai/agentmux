@@ -76,6 +76,12 @@ impl Actor {
         self.person
     }
 
+    /// AgentMux itself acting on a person's behalf under a rule they can see and stop (a retirement whose countdown ran out):
+    /// not an agent, so the agent-only refusals and the other-agent stop window do not apply.
+    pub(super) fn system(label: &str) -> Self {
+        Self { uid: format!("system:{label}"), slug: label.to_string(), person: true }
+    }
+
     /// An agent on another machine (`slug@machine`), by the same name `run_remote` records.
     pub(super) fn remote(who: &str) -> Self {
         Self { uid: format!("remote:{who}"), slug: who.to_string(), person: false }
@@ -107,7 +113,7 @@ pub(super) fn acting(state: &AppState, caller: Option<&Caller>, action: &str, na
     let named = named.map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: agent is empty; a person names the agent to {action}")))?;
     let uid = crate::backend::agent_resolve::resolve_agent_named(&state.mstore, named)
         .map_err(|e| refuse(StatusCode::NOT_FOUND, format!("no agent '{named}' on this machine: {e}")))?;
-    let lead = crate::backend::agent_seat::effective_seat_by_id(&state.mstore, &uid).and_then(|s| s.lead);
+    let lead = crate::backend::agent_seat::primary_lead_of(&state.mstore, &uid);
     let through = lead.as_deref().and_then(|l| state.mstore.agent_def_get(l).ok().flatten()).or_else(|| state.mstore.agent_def_get(&uid).ok().flatten());
     let def = through.ok_or_else(|| refuse(StatusCode::NOT_FOUND, "no such agent on this machine"))?;
     Ok(Actor { uid: def.id, slug: def.slug, person: true })
@@ -165,6 +171,29 @@ pub(super) fn row_json(state: &AppState, agent_id: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// An agent that is running but shown `signed_out` or `limited`: its lead or the super seat clears the stale state with a start (#50884).
+/// What is cleared, and what the answer says about it.
+async fn clear_stale_state(state: &AppState, actor: &Actor, target: &AgentRuntime) -> (Option<&'static str>, String) {
+    use AgentRuntimeState as S;
+    if !matches!(target.state, S::Limited | S::SignedOut) {
+        return (None, "already running".to_string());
+    }
+    let shown = if target.state == S::Limited { "limited" } else { "signed_out" };
+    let Some(block_id) = target.block_id.clone() else { return (None, format!("already running, shown {shown}, with no pane of its own to clear")) };
+    if !actor.person && !crate::server::account_episodes::clear_stale::may_clear(state, &actor.uid, &target.agent_id) {
+        return (None, format!("already running, shown {shown}: only its lead or the super seat clears that with a start"));
+    }
+    let blocking = state.clone();
+    let cleared = tokio::task::spawn_blocking(move || crate::server::account_episodes::clear_stale::clear(&blocking, &block_id)).await.ok().flatten();
+    match cleared {
+        Some(c) => {
+            audit(state, actor, "clear_stale_state", &target.name, target.block_id.as_deref().unwrap_or(""), true, None, &format!("cleared a stale {} state", c.word()));
+            (Some(c.word()), format!("cleared a stale {} state: held messages are replayed and its next turn finds out whether the cause is still there (if it is, the state comes back)", c.word()))
+        }
+        None => (None, format!("already running, shown {shown}: it holds no failure of its own to clear (a pane waiting for a sign-in clears when the sign-in completes)")),
+    }
+}
+
 async fn start(state: &AppState, actor: &Actor, req: &LifecycleRequest) -> Result<Value, Refusal> {
     let blocking = state.clone();
     let named = req.agent.clone();
@@ -173,9 +202,10 @@ async fn start(state: &AppState, actor: &Actor, req: &LifecycleRequest) -> Resul
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents start: {e}")))??;
     // Running already is not a start: it costs nothing, so it does not use the sender's minute.
     if is_running(&target) {
+        let (cleared, note) = clear_stale_state(state, actor, &target).await;
         return Ok(json!({
-            "agent": target.name, "agent_id": target.agent_id, "started": false,
-            "note": "already running", "runtime": { "state": target.state, "desired": target.desired, "block_id": target.block_id },
+            "agent": target.name, "agent_id": target.agent_id, "started": false, "cleared": cleared,
+            "note": note, "runtime": { "state": target.state, "desired": target.desired, "block_id": target.block_id },
         }));
     }
     crate::server::start_rate::allow(state, &actor.uid).map_err(|e| refuse(StatusCode::TOO_MANY_REQUESTS, e))?;
@@ -288,20 +318,15 @@ async fn detach(state: &AppState, req: &LifecycleRequest) -> Result<Value, Refus
     }))
 }
 
-/// `delete`: the agent definition goes, with its container storage. Only for the agent that made it, and only once it
-/// is stopped and shows no pane: a running agent is stopped first (`Agents stop`), which for another agent's
-/// agent is the person's call.
+/// `delete`: the agent definition goes, with its panes (visible or parked) and container storage. Only for the agent
+/// that made it, and only once it is stopped: a running agent is stopped first (`Agents stop`), which for another
+/// agent's agent is the person's call.
 async fn delete(state: &AppState, actor: &Actor, req: &LifecycleRequest) -> Result<Value, Refusal> {
     let blocking = state.clone();
     let named = req.agent.clone();
-    let (target, found) = tokio::task::spawn_blocking(move || {
-        let target = target_of(&blocking, &named)?;
-        let found = crate::server::app_api::agent_block::find_agent_block_by_uid(&blocking.mstore, &target.agent_id)
-            .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-        Ok::<_, Refusal>((target, found))
-    })
-    .await
-    .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents delete: {e}")))??;
+    let target = tokio::task::spawn_blocking(move || target_of(&blocking, &named))
+        .await
+        .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents delete: {e}")))??;
     if target.agent_id == actor.uid {
         return Err(refuse(StatusCode::CONFLICT, "SELF_DELETE: that is you; an agent cannot delete itself"));
     }
@@ -313,9 +338,6 @@ async fn delete(state: &AppState, actor: &Actor, req: &LifecycleRequest) -> Resu
     }
     if may_have_process(&target) {
         return Err(refuse(StatusCode::CONFLICT, format!("RUNNING: {} is not stopped; Agents stop it first, then delete it", target.name)));
-    }
-    if found.as_ref().is_some_and(|f| f.tab_id.is_some()) {
-        return Err(refuse(StatusCode::CONFLICT, format!("PANE_OPEN: {} has a pane open; close it first (Agents detach), then delete it", target.name)));
     }
     // Read before the definition goes: the folder is named by it.
     let kept = state.mstore.agent_def_get(&target.agent_id).ok().flatten().as_ref().and_then(kept_workspace);

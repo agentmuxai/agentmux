@@ -16,8 +16,7 @@ store.follow
           <span class="agent-site-grant-site">
             "shell.cloud.google.com (and ssh.cloud.google.com)"
           <span class="agent-site-grant-when">
-            "granted"
-            "3 h ago"
+            "granted 3 h ago"
         <div class="agent-site-grant-powers" role="group" aria-label="What Naki-2 may do on shell.cloud.google.com (and ssh.cloud.google.com)">
           <label class="agent-site-grant-power">
             <input type="checkbox" aria-label="Terminal: type and run commands for Naki-2 on shell.cloud.google.com (and ssh.cloud.google.com)" checked=true>
@@ -108,8 +107,7 @@ store.follow
           <span class="agent-site-grant-site">
             "shell.cloud.google.com (and ssh.cloud.google.com)"
           <span class="agent-site-grant-when">
-            "granted"
-            "3 h ago"
+            "granted 3 h ago"
         <div class="agent-site-grant-powers" role="group" aria-label="What Naki-2 may do on shell.cloud.google.com (and ssh.cloud.google.com)">
           <label class="agent-site-grant-power">
             <input type="checkbox" aria-label="Terminal: type and run commands for Naki-2 on shell.cloud.google.com (and ssh.cloud.google.com)" checked=true>
@@ -196,8 +194,7 @@ store.follow
           <span class="agent-site-grant-site">
             "shell.cloud.google.com (and ssh.cloud.google.com)"
           <span class="agent-site-grant-when">
-            "granted"
-            "3 h ago"
+            "granted 3 h ago"
         <div class="agent-site-grant-powers" role="group" aria-label="What Naki-2 may do on shell.cloud.google.com (and ssh.cloud.google.com)">
           <label class="agent-site-grant-power">
             <input type="checkbox" aria-label="Terminal: type and run commands for Naki-2 on shell.cloud.google.com (and ssh.cloud.google.com)" checked=true>
@@ -284,8 +281,7 @@ store.follow
           <span class="agent-site-grant-site">
             "shell.cloud.google.com (and ssh.cloud.google.com)"
           <span class="agent-site-grant-when">
-            "granted"
-            "3 h ago"
+            "granted 3 h ago"
         <div class="agent-site-grant-powers" role="group" aria-label="What Naki-2 may do on shell.cloud.google.com (and ssh.cloud.google.com)">
           <label class="agent-site-grant-power">
             <input type="checkbox" aria-label="Terminal: type and run commands for Naki-2 on shell.cloud.google.com (and ssh.cloud.google.com)" checked=true>
@@ -372,8 +368,7 @@ store.follow
           <span class="agent-site-grant-site">
             "shell.cloud.google.com (and ssh.cloud.google.com)"
           <span class="agent-site-grant-when">
-            "granted"
-            "3 h ago"
+            "granted 3 h ago"
         <div class="agent-site-grant-powers" role="group" aria-label="What Naki-2 may do on shell.cloud.google.com (and ssh.cloud.google.com)">
           <label class="agent-site-grant-power">
             <input type="checkbox" aria-label="Terminal: type and run commands for Naki-2 on shell.cloud.google.com (and ssh.cloud.google.com)" checked=true>
@@ -463,8 +458,7 @@ store.set {"grants":{"rows":[{"id":"r2","agent":"naki-2","origins":["https://she
           <span class="agent-site-grant-site">
             "shell.cloud.google.com (and ssh.cloud.google.com)"
           <span class="agent-site-grant-when">
-            "granted"
-            "3 h ago"
+            "granted 3 h ago"
         <div class="agent-site-grant-powers" role="group" aria-label="What Naki-2 may do on shell.cloud.google.com (and ssh.cloud.google.com)">
           <label class="agent-site-grant-power">
             <input type="checkbox" aria-label="Terminal: type and run commands for Naki-2 on shell.cloud.google.com (and ssh.cloud.google.com)" checked=true>
@@ -553,8 +547,7 @@ store.set {"grants":{"rows":[{"id":"r2","agent":"naki-2","origins":["https://she
           <span class="agent-site-grant-site">
             "shell.cloud.google.com (and ssh.cloud.google.com)"
           <span class="agent-site-grant-when">
-            "granted"
-            "3 h ago"
+            "granted 3 h ago"
         <div class="agent-site-grant-powers" role="group" aria-label="What Naki-2 may do on shell.cloud.google.com (and ssh.cloud.google.com)">
           <label class="agent-site-grant-power">
             <input type="checkbox" aria-label="Terminal: type and run commands for Naki-2 on shell.cloud.google.com (and ssh.cloud.google.com)" checked=true>
@@ -645,8 +638,7 @@ BrowserGrantsSetCommand {"agent":"agent1","site":"bad.example.com","powers":["te
           <span class="agent-site-grant-site">
             "shell.cloud.google.com (and ssh.cloud.google.com)"
           <span class="agent-site-grant-when">
-            "granted"
-            "3 h ago"
+            "granted 3 h ago"
         <div class="agent-site-grant-powers" role="group" aria-label="What Naki-2 may do on shell.cloud.google.com (and ssh.cloud.google.com)">
           <label class="agent-site-grant-power">
             <input type="checkbox" aria-label="Terminal: type and run commands for Naki-2 on shell.cloud.google.com (and ssh.cloud.google.com)" checked=true>
@@ -735,8 +727,7 @@ BrowserGrantsSetCommand {"agent":"agent1","site":"bad.example.com","powers":["te
           <span class="agent-site-grant-site">
             "shell.cloud.google.com (and ssh.cloud.google.com)"
           <span class="agent-site-grant-when">
-            "granted"
-            "3 h ago"
+            "granted 3 h ago"
         <div class="agent-site-grant-powers" role="group" aria-label="What Naki-2 may do on shell.cloud.google.com (and ssh.cloud.google.com)">
           <label class="agent-site-grant-power">
             <input type="checkbox" aria-label="Terminal: type and run commands for Naki-2 on shell.cloud.google.com (and ssh.cloud.google.com)" checked=true>

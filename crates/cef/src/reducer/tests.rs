@@ -1792,3 +1792,53 @@ mod drop_target {
         assert_eq!(super::super::drop_target_at(&state, 0x30, none), DropTarget::Nothing);
     }
 }
+
+// An overlay clip reaches the panes created in its own window, found by the window each entry records, never by
+// resolving the window's HWND (valid only on the UI thread, where the clip does not run).
+#[test]
+fn live_pane_labels_in_returns_only_the_panes_of_that_window() {
+    let mut state = HostState::default();
+    let pending = |window: &str| crate::state::PendingBrowserPaneCreate {
+        url: "https://example.test".into(),
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+        window_label: window.into(),
+    };
+    for (block, window) in [("b1", "window-a"), ("b2", "window-a"), ("b3", "floating-x")] {
+        update(
+            &mut state,
+            HostCommand::TryRegisterBrowserPaneLive { block_id: block.into(), pending: Some(pending(window)) },
+        );
+    }
+    let mut a = state.live_pane_labels_in("window-a");
+    a.sort();
+    assert_eq!(a, vec!["browser-pane-b1-1".to_string(), "browser-pane-b2-2".to_string()]);
+    assert_eq!(state.live_pane_labels_in("floating-x"), vec!["browser-pane-b3-3".to_string()]);
+    assert!(state.live_pane_labels_in("window-unknown").is_empty());
+
+    // A pane on its way out is not one a clip reaches.
+    update(&mut state, HostCommand::EnqueueBrowserPaneClose { block_id: "b1".into(), now: t0() });
+    assert_eq!(state.live_pane_labels_in("window-a"), vec!["browser-pane-b2-2".to_string()]);
+}
+
+// A pane that becomes live is cut from the overlays of the window it was created in, which the entry records.
+#[test]
+fn window_label_of_pane_names_the_window_its_entry_records() {
+    let mut state = HostState::default();
+    let pending = |window: &str| crate::state::PendingBrowserPaneCreate {
+        url: "https://example.test".into(),
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+        window_label: window.into(),
+    };
+    update(
+        &mut state,
+        HostCommand::TryRegisterBrowserPaneLive { block_id: "b1".into(), pending: Some(pending("floating-x")) },
+    );
+    assert_eq!(state.window_label_of_pane("browser-pane-b1-1"), Some("floating-x".to_string()));
+    assert_eq!(state.window_label_of_pane("browser-pane-unknown-9"), None);
+}

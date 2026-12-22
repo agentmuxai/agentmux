@@ -16,7 +16,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/util/reveal-block", () => ({ revealBlock: () => {} }));
 
 import { __resetAllSlots, dispatch, registerPane } from "@/app/store/agent-document-store";
-import { formatResetTime } from "@/app/store/agent-unavailable";
+import { formatResetTime, PROVIDER_BUSY_TITLE, ROUTE_CREDITS_TITLE } from "@/app/store/agent-unavailable";
 import { MOS } from "@/app/store/global";
 import type { DocumentNode } from "@/app/agent-model/types";
 import type { MuxObjUpdate } from "@/types/rpc/MuxObjUpdate";
@@ -105,7 +105,7 @@ describe("AgentRow — an agent that can't start a turn", () => {
         const { container } = renderRow("idle");
         const chip = container.querySelector(".swarm-unavailable-chip");
         expect(chip?.textContent?.trim()).toBe(`Out of quota · until ${formatResetTime(resets, Date.now())}`);
-        expect(chip?.getAttribute("data-hover-tip")).toContain("five hour limit");
+        expect(chip?.getAttribute("data-hover-tip")).toContain("5-hour limit");
         expect(container.querySelector(".swarm-status-chip")).toBeNull();
     });
 
@@ -163,6 +163,24 @@ describe("AgentRow — an agent that can't start a turn", () => {
         seedBlockMeta({ "agent:last_failure": { code: "overloaded" } });
         const { container } = renderRow("idle");
         expect(container.querySelector(".swarm-unavailable-chip")).toBeNull();
+    });
+
+    it("offers Check now for an out-of-quota agent, but not for route credits or a provider-busy hold", () => {
+        seedBlockMeta({ "agent:last_failure": { code: "usage_limit", resetsAtMs: hours(3) } });
+        const { container } = renderRow("idle");
+        expect(container.querySelector(".swarm-unavailable-check")).not.toBeNull();
+        cleanup();
+
+        seedBlockMeta({ "agent:last_failure": { code: "usage_limit", title: ROUTE_CREDITS_TITLE, resetsAtMs: hours(3) } });
+        const route = renderRow("idle").container;
+        expect(route.querySelector(".swarm-unavailable-chip")).not.toBeNull();
+        expect(route.querySelector(".swarm-unavailable-check")).toBeNull();
+        cleanup();
+
+        seedBlockMeta({ "agent:last_failure": { code: "rate_limited", title: PROVIDER_BUSY_TITLE, resetsAtMs: hours(3) } });
+        const busy = renderRow("idle").container;
+        expect(busy.querySelector(".swarm-unavailable-chip")?.textContent?.trim()).toContain("Provider busy");
+        expect(busy.querySelector(".swarm-unavailable-check")).toBeNull();
     });
 });
 

@@ -275,7 +275,7 @@ impl HistoryService {
         // on the machine reuses one cache; entries are only trusted while the
         // transcript's mtime is unchanged.
         let mut index = SessionIndex::new(adapters);
-        if let Some(shared) = crate::registry::resolve_global_shared_root() {
+        if let Some(shared) = crate::registry::resolve_state_root() {
             index = index.with_cache_file(shared.join("history").join("session-meta-cache.json"));
         }
         HistoryService {
@@ -539,21 +539,14 @@ impl HistoryService {
 
     /// Search this agent's OWN conversation history.
     ///
-    /// `SPEC_AGENT_HISTORY_SEARCH_2026_09_17.md`. Closes the gap where an
-    /// agent's memory of what it did is bounded by its current context window
-    /// while its actual actions are not — so a compaction or session reset
-    /// leaves it confidently misreporting its own past, with nothing marking
-    /// the boundary. Questions like "did I already send that message" are
-    /// answerable from disk; before this they were not answerable by the agent
-    /// being asked.
+    /// `SPEC_AGENT_HISTORY_SEARCH_2026_09_17.md`. A compaction or reset used
+    /// to leave an agent misreporting its own past. Questions like "did I
+    /// already send that message" are answerable from disk.
     ///
-    /// **Own history only.** Searching another agent's transcript is already a
-    /// governed act — `conversation_visibility` plus the `transcript_request`
-    /// tier rules decide whether one agent may read another's content. A
-    /// search verb that read other agents' sessions directly would be a
-    /// second, ungoverned disclosure path around that machinery, and a more
-    /// dangerous one for looking like an ordinary read tool. Cross-agent
-    /// search must route *through* `transcript_request`, as its own phase.
+    /// This reads the named owner's record. It does not decide who may ask.
+    /// The history search route allows the owner, that agent's seat lead, and
+    /// the super seat, and refuses everyone else before it calls this. The
+    /// read does not start the agent.
     ///
     /// `opts.since_ms`/`until_ms` drop whole sessions on indexed metadata
     /// **before** any file is opened, so a narrow time window costs nothing on
@@ -597,18 +590,18 @@ impl HistoryService {
             candidates.push(candidate);
         }
 
-        // Sessions found only by working directory or account. When the agent
-        // has a record they're left out (counted): none of them is in it, so
-        // they're another agent's in a shared folder or account, or older
-        // than the record (none on the host measured, 2026-09-24). An agent
-        // with no record at all has nothing better, so it keeps them.
+        // Sessions found only by working directory or account. Left out when
+        // the agent has a record, or when the search is record-only: none of
+        // them is in the record, so they may be another agent's. An agent
+        // with no record keeps them, unless this search is of another agent
+        // (`record_only`), which never reads a shared folder.
         let (by_folder, _total, _has_more) = self
             .sessions_for_owner(store, owner, 0, usize::MAX, "modified_at", "desc", false)
             .map_err(HistorySearchError::Failed)?;
         let inferred: Vec<SessionMeta> =
             by_folder.into_iter().filter(|s| !in_ledger.contains(&s.session_id)).collect();
         let mut inferred_excluded = 0u32;
-        if in_ledger.is_empty() || opts.include_inferred {
+        if !opts.record_only && (in_ledger.is_empty() || opts.include_inferred) {
             candidates.extend(inferred.into_iter().map(|meta| index::SearchCandidate {
                 meta,
                 source: index::Source::Transcript,
@@ -864,6 +857,10 @@ mod agent_record_search_tests {
         assert_eq!(out.sessions_unreadable[0].session_id, "s-lost");
     }
 }
+
+#[cfg(test)]
+#[path = "record_only_search_tests.rs"]
+mod record_only_search_tests;
 
 #[cfg(test)]
 mod search_freshness_tests {

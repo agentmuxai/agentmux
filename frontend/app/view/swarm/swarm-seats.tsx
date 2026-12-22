@@ -11,6 +11,7 @@ import { createMemo, For, Show, untrack, type Accessor, type JSX } from "solid-j
 
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { SegmentedControl } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { MOS } from "@/app/store/global";
 import { readSeatMeta, seatTooltipLine } from "@/app/agent-model/seat-format";
 import { SeatTag } from "@/app/agent-model/seat-tag";
@@ -37,22 +38,23 @@ export function SwarmSeatBadge(props: { meta: Record<string, unknown> | undefine
 /**
  * The role badge for a seat in hand: an other instance's agent shows the seat it reports.
  * The slot around it is what the row lays out, so a badge with no room is not shown at all (swarm-seats.scss).
+ * `xs`, the size the row's LAN and OS chips use, so the role chip is the same solid chip (Kanban #49548).
  */
 export function SwarmSeatPill(props: { seat: SeatSummary | null | undefined }): JSX.Element {
     return (
         <Show when={props.seat}>
             {(s) => (
                 <span class="swarm-seat-slot">
-                    <SeatTag class="swarm-seat-badge" seat={s()} title={seatTooltipLine(s())} />
+                    <SeatTag class="swarm-seat-badge" size="xs" seat={s()} title={seatTooltipLine(s())} />
                 </span>
             )}
         </Show>
     );
 }
 
-const GROUP_BY_OPTIONS: { value: SwarmGroupBy; label: string; title: string }[] = [
-    { value: "none", label: "None", title: "One list: working agents first, then by last activity" },
-    { value: "lead", label: "Lead", title: "Under the operator and each lead, by whom each agent reports to" },
+const groupByOptions = (): { value: SwarmGroupBy; label: string; title: string }[] => [
+    { value: "none", label: t("swarm.groupBy.none"), title: t("swarm.groupBy.noneTip") },
+    { value: "lead", label: t("swarm.groupBy.lead"), title: t("swarm.groupBy.leadTip") },
 ];
 
 /**
@@ -64,11 +66,11 @@ export function SwarmGroupByControl(props: { seats: SwarmSeats }): JSX.Element {
     return (
         <Show when={shown()}>
             <div class="swarm-group-by">
-                <span class="swarm-group-by__label">Group by</span>
+                <span class="swarm-group-by__label">{t("swarm.groupBy.label")}</span>
                 <SegmentedControl<SwarmGroupBy>
                     density="compact"
-                    ariaLabel="Group by"
-                    options={GROUP_BY_OPTIONS}
+                    ariaLabel={t("swarm.groupBy.label")}
+                    options={groupByOptions()}
                     value={props.seats.groupBy()}
                     onChange={props.seats.setGroupBy}
                 />
@@ -139,7 +141,7 @@ function depthOf(e: SeatListEntry | undefined): number {
 }
 
 /** A Swarm pane's grouping: the choice, kept in its meta, and what grouping needs to know about each row. */
-export interface SwarmSeats {
+interface SwarmSeats {
     groupBy: Accessor<SwarmGroupBy>;
     setGroupBy: (v: SwarmGroupBy) => void;
     info: Accessor<ReadonlyMap<string, SeatRowInfo>>;

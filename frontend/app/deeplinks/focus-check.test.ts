@@ -44,14 +44,12 @@ const TODAY: Record<string, number> = {
     "app/view/editor/editor-save-as-input.tsx": 1,
     "app/view/editor/editor-tab-name-input.tsx": 1,
     "app/view/editor/file-tree-inline-input.tsx": 1,
-    "app/view/editor/viewers/hex/hex-find-state.ts": 1,
-    "app/view/editor/viewers/large/large-find-state.ts": 1,
+    "app/view/editor/viewers/find-state.ts": 1,
     "app/view/editor/viewers/pdf/pdf-viewer-load.ts": 1,
     "app/view/files/files-rows.tsx": 1,
     "app/view/files/files-view-state.ts": 2,
     "app/view/settings/sections/keyboard-capture-field.ts": 1,
     "app/view/settings/sections/keyboard-transfer.tsx": 1,
-    "app/view/ssh-approval/SshApprovalWindow.tsx": 1,
     "app/view/swarm/swarm-instance.tsx": 1,
 };
 

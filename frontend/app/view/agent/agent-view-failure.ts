@@ -8,6 +8,7 @@
  * are called in the order they were there.
  */
 
+import { workingFromPhase } from "@/app/store/agent-pane-state/types";
 import { getBlockMetaKeyAtom } from "@/app/store/global";
 import type { AgentViewModel } from "./agent-model";
 import type { PaneFoundation } from "./agent-view-foundation";
@@ -20,6 +21,8 @@ import { useAuthHealth, useSyntheticAuthRow } from "./failure/useAuthHealth";
 import { useFailureRow } from "./failure/useFailureRow";
 import { useHeldMessageDelivery } from "./hooks/useTurnReconciliation";
 import { lastUserMessage, useOfflineInput } from "./offline/useOfflineInput";
+import { createSpendCards } from "./spend-stopped";
+import { useAgentUnavailable } from "./unavailable/useAgentUnavailable";
 
 export function useFailureHandling(p: {
     found: PaneFoundation;
@@ -60,6 +63,9 @@ export function useFailureHandling(p: {
     const account = useAgentAccountBinding({
         blockId: model.blockId, providerId: () => provider()?.id, bindExistingAccount: status.bindExistingAccount,
         signedOut: () => loginStatus() === "unauthenticated", onLogin: () => void status.relogin({ retryAfterLogin: paneModel.state.failure?.turnAttempted ?? false }),
+        // "Sign in again" restarts the controller on success: disabled while the pane works. paneBusy
+        // alone goes dark for a turn held only by background work, whose controller is still live.
+        busy: () => p.sending.paneBusy() || workingFromPhase(paneModel.state.turnPhase),
     });
 
     // Declaring auth healthy, and the auto-unblock after a bind from anywhere (failure/useAuthHealth.ts).
@@ -76,6 +82,31 @@ export function useFailureHandling(p: {
     // throttling (SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16).
     const failureUI = useFailureRow({ model, paneModel, status, account, offline, retryLastTurn, send: commands.sendWithState, log });
 
+    // The one "agent can't run" panel (SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md): it reads the
+    // failure record and its verdict, srv's runtime row, the account, the spend card, the API's
+    // reachability and the held messages, and owns the old surfaces' jobs in one place.
+    const spend = createSpendCards(() => found.block()?.meta);
+    const unavailable = useAgentUnavailable({
+        blockId: model.blockId,
+        agentId,
+        provider: () => found.provider(),
+        providerId: () => found.provider()?.id,
+        paneModel,
+        block: found.block,
+        status,
+        signedOut: () => loginStatus() === "unauthenticated",
+        account,
+        offline,
+        spendStopped: spend.stopped,
+        verdict: () => failureUI.verdict(),
+        retryLastTurn,
+        // Retry now on a tracked network failure goes through the same guarded recovery as the
+        // failure row's Retry (offline/failed-turn.ts), not a bare re-send.
+        recovery: offline.recovery,
+        onStop: commands.stopAgent,
+        log,
+    });
+
     // Held "send now" messages go out at the next tool call or turn end
     // (hooks/useTurnReconciliation.ts).
     useHeldMessageDelivery({
@@ -85,5 +116,5 @@ export function useFailureHandling(p: {
         flushPendingControllerRefresh: commands.flushPendingControllerRefresh,
     });
 
-    return { offline, account, failureUI };
+    return { offline, account, failureUI, spend, unavailable };
 }

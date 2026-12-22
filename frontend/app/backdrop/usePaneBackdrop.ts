@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
-import { isLightThemeActive } from "../block/pane-identity";
-import { currentWindowTheme, windowHasOwnTheme } from "../store/window-appearance";
+import { isLightTheme } from "@/app/menu/base-menus";
+import { useSurfaceTheme } from "@/app/store/surface-theme";
+import { settledWindowTheme, windowHasOwnTheme } from "../store/window-appearance";
 import { themeAnsi } from "./ansi";
 import { resolveBackdrop, sameResolved, type ResolvedBackdrop } from "./meta";
 import { registerPaneScope, releasePaneScope, scopeVars } from "./scope";
 
 /** The app theme backdrops step aside for: it has its own fixed contrast (spec §8, §12). */
-export const BACKDROP_SUPPRESSED_THEME = "high-contrast";
+const BACKDROP_SUPPRESSED_THEME = "high-contrast";
 
 const FORCED_COLORS = "(forced-colors: active)";
 
@@ -32,7 +33,7 @@ function createForcedColors(): Accessor<boolean> {
  */
 export function useBackdropSuppressed(): Accessor<boolean> {
     const forced = createForcedColors();
-    return () => currentWindowTheme() === BACKDROP_SUPPRESSED_THEME || forced();
+    return () => settledWindowTheme() === BACKDROP_SUPPRESSED_THEME || forced();
 }
 
 /** Why backdrops are off now, for the Backdrop menu to say: this window's own theme, the app's default theme, or the system's forced colours. */
@@ -44,7 +45,7 @@ export type BackdropOffReason = "window-theme" | "app-theme" | "forced-colors";
  */
 export function backdropOffReason(): BackdropOffReason | undefined {
     if (typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(FORCED_COLORS).matches) return "forced-colors";
-    if (currentWindowTheme() !== BACKDROP_SUPPRESSED_THEME) return undefined;
+    if (settledWindowTheme() !== BACKDROP_SUPPRESSED_THEME) return undefined;
     return windowHasOwnTheme() ? "window-theme" : "app-theme";
 }
 
@@ -54,10 +55,14 @@ export function backdropOffReason(): BackdropOffReason | undefined {
  */
 export function useResolvedBackdrop(
     meta: () => { backdrop?: unknown; bg?: unknown } | undefined,
-    suppressed: Accessor<boolean> = useBackdropSuppressed()
+    suppressed?: Accessor<boolean>
 ): Accessor<ResolvedBackdrop | undefined> {
+    // A hidden pane's header/frame does not subscribe to the settled theme: its backdrop re-derives on show (§4.5).
+    const theme = useSurfaceTheme();
+    const forced = createForcedColors();
+    const off = suppressed ?? (() => theme() === BACKDROP_SUPPRESSED_THEME || forced());
     // The same backdrop is not a new one: every block-data update (a title, a cwd) makes a new object, and must not re-register the scope.
-    return createMemo(() => (suppressed() ? undefined : resolveBackdrop(meta(), isLightThemeActive() ? "light" : "dark")), undefined, { equals: sameResolved });
+    return createMemo(() => (off() ? undefined : resolveBackdrop(meta(), isLightTheme(theme()) ? "light" : "dark")), undefined, { equals: sameResolved });
 }
 
 /**
@@ -79,11 +84,13 @@ export function usePaneBackdrop(
     { owner = true }: { owner?: boolean } = {}
 ): () => ResolvedBackdrop | undefined {
     const resolved = useResolvedBackdrop(meta);
+    const theme = useSurfaceTheme();
     if (owner) {
         createEffect(() => {
             const r = resolved();
-            // The theme's terminal palette is read only for a pane that has a backdrop, once per theme change.
-            registerPaneScope(blockId, r ? scopeVars(r.derived, themeAnsi()) : undefined);
+            // The theme's terminal palette is read only for a pane that has a backdrop, once per theme change,
+            // and not while the pane is hidden: the gated theme re-runs this on show.
+            registerPaneScope(blockId, r ? scopeVars(r.derived, themeAnsi(theme)) : undefined);
         });
         onCleanup(() => releasePaneScope(blockId));
     }

@@ -15,8 +15,10 @@ import type { VaultRequest } from "@/types/rpc/VaultRequest";
 import { errorText } from "./vault-action";
 import { vaultKind } from "./vault-kinds";
 import { declineRequest, denyAllFrom, pendingFrom, vaultRequests, vaultUses } from "./vault-store";
-import { CLIP } from "./vault-clip";
+import { CLIP, clip } from "./vault-clip";
 import { Clipped, createUseAnswer, promptTitle, UseQuestion } from "./vault-use-question";
+import { t } from "@/app/i18n/i18n";
+import { Rich } from "@/app/i18n/rich";
 
 function ItemBody(props: { children: JSX.Element }): JSX.Element {
     return <div class="vault-use-item-body">{props.children}</div>;
@@ -70,16 +72,13 @@ function VaultRequestItem(props: {
             props.onError(errorText(e));
         }
     };
+    const kind = () => vaultKind(r.kind)?.label.toLowerCase() ?? r.kind;
+    const asked = (short: boolean) => ({ agent: short ? clip(r.agent, CLIP.name) : r.agent, kind: kind(), label: short ? clip(r.label, CLIP.label) : r.label });
+    const cut = () => clip(r.agent, CLIP.name) !== r.agent || clip(r.label, CLIP.label) !== r.label;
     return (
         <div class="vault-request" classList={{ "is-focused": props.focused }} ref={scrollWhen(() => props.focused)} data-request={r.id}>
-            <div class="vault-request-text">
-                <strong>
-                    <Clipped text={r.agent} max={CLIP.name} />
-                </strong>{" "}
-                asks for a {vaultKind(r.kind)?.label.toLowerCase() ?? r.kind}:{" "}
-                <strong>
-                    <Clipped text={r.label} max={CLIP.label} />
-                </strong>
+            <div class="vault-request-text" {...tip(cut() ? t("vaultRequests.askedPlain", asked(false)) : undefined)}>
+                <Rich k="vaultRequests.asked" params={asked(true)} />
                 <Show when={r.why}>
                     <div class="warden-manager-dim">
                         <Clipped text={r.why} max={CLIP.reason} />
@@ -87,9 +86,9 @@ function VaultRequestItem(props: {
                 </Show>
             </div>
             <Button tone="attention" density="compact" onClick={() => props.onFill(r)}>
-                Fill in
+                {t("vaultRequests.fillIn")}
             </Button>
-            <CloseButton size="sm" text="Dismiss" onClick={() => dismiss()} />
+            <CloseButton size="sm" text={t("vaultRequests.dismiss")} onClick={() => dismiss()} />
         </div>
     );
 }
@@ -122,7 +121,7 @@ export function VaultRequestsList(props: { onFill: (r: VaultRequest) => void; fo
     });
     return (
         <Show when={vaultUses().length + vaultRequests().length > 0}>
-            <div class="vault-requests" role="region" aria-label="Agents' requests">
+            <div class="vault-requests" role="region" aria-label={t("vaultRequests.label")}>
                 <For each={uses()}>{(u) => <VaultUseItem use={u} focused={isFocused(u.id)} />}</For>
                 <For each={requests()}>
                     {(r) => <VaultRequestItem request={r} onFill={props.onFill} onError={setError} focused={isFocused(r.id)} />}
@@ -131,8 +130,13 @@ export function VaultRequestsList(props: { onFill: (r: VaultRequest) => void; fo
                     <div class="vault-requests-deny-all">
                         <For each={several()}>
                             {(agent) => (
-                                <Button tone="danger" density="compact" onClick={() => denyAllFrom(agent)}>
-                                    Deny all from <Clipped text={agent} max={CLIP.name} />
+                                <Button
+                                    tone="danger"
+                                    density="compact"
+                                    onClick={() => denyAllFrom(agent)}
+                                    {...tip(clip(agent, CLIP.name) === agent ? undefined : agent)}
+                                >
+                                    {t("vaultRequests.denyAll", { agent: clip(agent, CLIP.name) })}
                                 </Button>
                             )}
                         </For>

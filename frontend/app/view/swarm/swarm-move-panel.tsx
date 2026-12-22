@@ -23,13 +23,13 @@ import { agentUidOfBlockMeta } from "./swarm-open-parked";
 
 /** The agent a pane runs, from the pane's own meta: its instance when the pane is bound to one (a launch from a template stores the
  *  template in `agentId`), else its id; null for a pane that is not an agent of this AgentMux. */
-export function agentIdOfBlock(blockId: string): string | null {
+function agentIdOfBlock(blockId: string): string | null {
     const block = MOS.getMuxObjectAtom<Block>(`block:${blockId}`)();
     return agentUidOfBlockMeta(block?.meta as Record<string, unknown> | undefined).trim() || null;
 }
 
 /** The selected agents of this computer that can be moved, and those left out with why. */
-export function selectedMoves(model: SwarmViewModel) {
+function selectedMoves(model: SwarmViewModel) {
     return moveTargets(actionableKeys(model, model.selectedBlockIdsAtom()), model.fleetTargets(), agentIdOfBlock);
 }
 

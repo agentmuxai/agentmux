@@ -526,3 +526,21 @@ fn a7_each_write_path_refuses_what_was_read_before_the_share_was_removed() {
     let now = s.vault_get(&id).unwrap().unwrap();
     assert!(s.vault_update_kept(&VaultRow { label: "Edited".into(), updated_at: now.updated_at + 1, ..now.clone() }, &now.sealed, &now.fields, None).unwrap());
 }
+
+#[test]
+fn a_refused_sign_in_names_the_part_that_failed() {
+    let s = store();
+    let id = login(&s);
+    let why = |tab: &str, origins: &[&str], own: Option<&str>, uid: Option<&str>| {
+        let origins: Vec<String> = origins.iter().map(|o| o.to_string()).collect();
+        signins::why_not_offered(&s, &id, tab, &origins, "pulp", own, uid)
+    };
+    assert!(why("personal", &[], None, None).unwrap().contains("has not shown AgentMux a sign-in form"), "no form seen: a stale or loading tab");
+    assert!(why("personal", &["https://elsewhere.example.net"], None, None).unwrap().contains("site does not match"), "the page is of another site");
+    assert!(why("personal", &[SITE_URL], None, Some(PULP)).is_none(), "the tab is the profile the login is saved for: nothing to name");
+    assert!(why("profile:another-0001", &[SITE_URL], None, Some(PULP)).unwrap().contains("saved for another browser profile"), "not shared, another profile's tab");
+    add(&s, &id, PULP).unwrap();
+    assert!(why("profile:another-0001", &[SITE_URL], None, Some(PULP)).unwrap().contains("not your own browser profile"), "shared, but the tab is not the agent's own profile");
+    assert!(why(PULP_PROFILE, &[SITE_URL], Some(PULP), Some(PULP)).is_none(), "shared and in its own profile: it is offered, so nothing to name");
+    assert!(signins::why_not_offered(&s, "no-such-entry", PULP_PROFILE, &[SITE_URL.to_string()], "pulp", Some(PULP), Some(PULP)).is_none());
+}

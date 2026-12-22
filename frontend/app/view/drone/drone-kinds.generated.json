@@ -124,10 +124,12 @@
     },
     {
       "defaults": {
+        "board": "",
         "body": "",
         "dedupe": "",
         "kind": "task",
         "target": "",
+        "task_kind": "drone",
         "title": ""
       },
       "kind": "task",
@@ -155,6 +157,22 @@
           "name": "target",
           "required": false,
           "title": "For"
+        },
+        {
+          "choices": [],
+          "description": "The board the task is filed on, by name or slug; empty means the default board. Fixed in the graph.",
+          "fixed": true,
+          "name": "board",
+          "required": false,
+          "title": "Board"
+        },
+        {
+          "choices": [],
+          "description": "The task's kind on the board, for example `research` or `spec`; `drone` filed it as a drone task. Fixed in the graph.",
+          "fixed": true,
+          "name": "task_kind",
+          "required": false,
+          "title": "Task kind"
         },
         {
           "choices": [],
@@ -216,7 +234,8 @@
         "kind": "app_query",
         "pr": "",
         "query": "muxbus",
-        "state": ""
+        "state": "",
+        "trigger": ""
       },
       "kind": "app_query",
       "params": [
@@ -224,10 +243,11 @@
           "choices": [
             "muxbus",
             "agents",
+            "agents_selected",
             "agent",
             "tasks",
             "lan_peers",
-            "jobs",
+            "runs",
             "memory",
             "presence"
           ],
@@ -244,6 +264,14 @@
           "name": "agent",
           "required": false,
           "title": "Agent"
+        },
+        {
+          "choices": [],
+          "description": "For query agents_selected: { include: [clause], exclude: [clause] }. A clause holds all of: all, ids, provider, model (a leading ! excludes), seat, runtime (native or container), host, privacy, state (running or stopped). Include clauses are united, exclude clauses subtracted. Fixed in the graph.",
+          "fixed": true,
+          "name": "selector",
+          "required": false,
+          "title": "Selector"
         },
         {
           "choices": [],
@@ -287,7 +315,7 @@
         },
         {
           "choices": [],
-          "description": "For query tasks or jobs: only this state.",
+          "description": "For query tasks or runs: only this state.",
           "fixed": false,
           "name": "state",
           "required": false,
@@ -303,7 +331,7 @@
         },
         {
           "choices": [],
-          "description": "For query tasks: only tasks nobody has updated for this many days (a number, or text such as {{param.days}}). Each task in the answer says its updated_at and idle_days.",
+          "description": "For query tasks: only tasks nobody has updated for this many days (a number, or text such as {{param.days}}). Each task in the answer says its board, target_agent (who it is for), holder, branch, pr, pr_merged_at and pr_released_in (what srv knows of the PR), note (the head of the holder's last note, 300 characters), updated_at and idle_days.",
           "fixed": false,
           "name": "idle_days",
           "required": false,
@@ -311,15 +339,23 @@
         },
         {
           "choices": [],
-          "description": "For query jobs: only this job's runs. Fixed in the graph.",
+          "description": "For query runs: only this drone's or trigger's runs (a name or id). Fixed in the graph.",
           "fixed": true,
-          "name": "job",
+          "name": "trigger",
           "required": false,
-          "title": "Job"
+          "title": "Trigger"
         },
         {
           "choices": [],
-          "description": "For query tasks or jobs: how many to return.",
+          "description": "Legacy alias of trigger, kept for existing graphs.",
+          "fixed": true,
+          "name": "job",
+          "required": false,
+          "title": "Trigger (legacy alias)"
+        },
+        {
+          "choices": [],
+          "description": "For query tasks or runs: how many to return.",
           "fixed": false,
           "name": "limit",
           "required": false,
@@ -339,6 +375,7 @@
       "defaults": {
         "account": "",
         "brief": "",
+        "keep_worker": false,
         "kind": "spawn",
         "leader": "",
         "model": ""
@@ -376,6 +413,14 @@
           "name": "account",
           "required": false,
           "title": "Account"
+        },
+        {
+          "choices": [],
+          "description": "Keep the worker running after the run ends (an old spawn job's keep_worker).",
+          "fixed": false,
+          "name": "keep_worker",
+          "required": false,
+          "title": "Keep worker"
         }
       ]
     },
@@ -691,6 +736,30 @@
           "name": "env",
           "required": false,
           "title": "Environment"
+        },
+        {
+          "choices": [],
+          "description": "Environment variables filled from the Vault: { \"NAME\": \"<entry id>\" }. The person is asked the first time. Only ever in the environment, never in the command; the output has the value taken out, which hides an accidental print and no more.",
+          "fixed": false,
+          "name": "secrets",
+          "required": false,
+          "title": "Secrets"
+        },
+        {
+          "choices": [],
+          "description": "Up to 4 host folders: [{ \"path\": \"/srv/repo\", \"to\": \"/work\", \"write\": false }]. The folder is at `to` in the container, read-only unless write is true. Written in the graph, not a {{reference}}. Never the home folder, AgentMux's own data, a system folder or a credential folder. A folder that is written is listed with the drone's writes outside AgentMux.",
+          "fixed": false,
+          "name": "mounts",
+          "required": false,
+          "title": "Mounted folders"
+        },
+        {
+          "choices": [],
+          "description": "Up to 8 files inside the mounts that must be exactly what the step was written against: [{ \"path\": \"/work/build.sh\", \"sha256\": \"<64 lowercase hex>\" }]. The file is read once and hashed; the container is given a read-only copy of those same bytes in its place, so a changed file stops the step before it starts. A program in the image is pinned by naming the image by digest (name@sha256:...).",
+          "fixed": false,
+          "name": "pin",
+          "required": false,
+          "title": "Pinned files"
         },
         {
           "choices": [],

@@ -8,6 +8,8 @@
  * it there; the page watches `muxbus.status` for the end. The desktop's own flow (`muxbus.login`) is unchanged.
  */
 
+import { isLinux } from "@/util/platformutil";
+
 /** How long the page waits for the person: the server's own limit on a sign-in, and a little more. */
 export const SIGN_IN_WAIT_MS = 5 * 60_000 + 15_000;
 const POLL_MS = 1500;
@@ -18,14 +20,24 @@ export function signsInThroughThePage(): boolean {
     return typeof (window as { api?: { signOutThisBrowser?: unknown } }).api?.signOutThisBrowser === "function";
 }
 
+/**
+ * Whether the sign-in runs through the page's own steps (the server hands the address back and the page opens it). A browser
+ * signed in to a Headless server must. A Linux desktop does too: the server's own browser open cannot say how it ended, and on
+ * a desktop without a working launcher the person was left waiting for a page that never came; the page opens the link through
+ * the host (which reports a failure) and shows the address with the reason when it did not open.
+ */
+export function signsInThroughTheAddress(): boolean {
+    return signsInThroughThePage() || isLinux();
+}
+
 /** What the page does to the server and the browser, so the flow is tested without either. */
 export interface PageSignIn {
     /** `muxbus.login.begin`: the sign-in page's address, or why it could not start. */
     begin(): Promise<{ url: string; error?: string }>;
     /** `muxbus.status`, as far as the flow reads it. */
     status(): Promise<{ connected: boolean; loginState: string; loginError?: string }>;
-    /** Open the address in a new tab; false when the browser refused. */
-    open(url: string): boolean;
+    /** Open the address (a new tab, or the system browser); false when it did not open. */
+    open(url: string): boolean | Promise<boolean>;
     sleep(ms: number): Promise<void>;
     now(): number;
 }
@@ -46,7 +58,7 @@ export async function signInThroughThePage(steps: PageSignIn, onAddress: (url: s
     if (begun.error || !begun.url) {
         return { kind: "failed", error: begun.error ?? "The sign-in page could not be started." };
     }
-    onAddress(begun.url, steps.open(begun.url));
+    onAddress(begun.url, await steps.open(begun.url));
     const until = steps.now() + SIGN_IN_WAIT_MS;
     while (steps.now() < until) {
         await steps.sleep(POLL_MS);

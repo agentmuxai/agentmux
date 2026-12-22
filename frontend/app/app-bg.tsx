@@ -2,7 +2,7 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { PLATFORM, PlatformMacOS } from "@/util/platformutil";
+import { isMacOS } from "@/util/platformutil";
 import { computeBgStyleFromMeta } from "@/util/muxutil";
 import type { JSX } from "solid-js";
 import { createMemo, onCleanup, onMount } from "solid-js";
@@ -20,7 +20,7 @@ export function AppBackground(): JSX.Element {
     const getAvgColor = debounce(30, () => {
         if (
             bgRef &&
-            PLATFORM !== PlatformMacOS &&
+            !isMacOS() &&
             "windowControlsOverlay" in window.navigator
         ) {
             const titlebarRect: Dimensions = (window.navigator.windowControlsOverlay as any).getTitlebarAreaRect();
@@ -45,5 +45,5 @@ export function AppBackground(): JSX.Element {
         onCleanup(() => rszObs.disconnect());
     });
 
-    return <div ref={bgRef!} class="pointer-events-none absolute top-0 left-0 w-full h-full z-[var(--z-behind)]" style={style() as any} />;
+    return <div ref={bgRef!} data-theme-scope class="app-bg pointer-events-none absolute top-0 left-0 w-full h-full z-[var(--z-behind)]" style={style() as any} />;
 }

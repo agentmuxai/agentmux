@@ -34,14 +34,19 @@ use crate::backend::storage::error::StoreError;
 
 #[path = "shared_guard_follow.rs"]
 mod follow;
+#[path = "shared_guard_one.rs"]
+mod one;
 
 /// How long a srv waits for an earlier srv of another version to exit before it runs without the
 /// shared folder.
 const WAIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(500);
 
-/// Set when this srv runs without the shared folder (`registry::resolve_global_shared_root` reads it).
+/// Set when this srv runs without the shared folder (`registry::resolve_state_root` reads it).
 static DEFERRED: AtomicBool = AtomicBool::new(false);
+
+/// The owner and advice captured when this srv gave up the shared folder at boot.
+static DEFERRED_OWNER: Mutex<Option<SharedFolderDeferred>> = Mutex::new(None);
 
 /// Set when this srv asked the Headless that holds the shared folder to update to this srv's version.
 static FOLLOW_ASKED: AtomicBool = AtomicBool::new(false);
@@ -54,13 +59,22 @@ pub(crate) fn deferred() -> bool {
     DEFERRED.load(Ordering::Relaxed)
 }
 
-/// The account-wide shared folder for the files srv keeps there itself (bookmarks, browser profiles,
-/// layouts, task media), or `None` while this srv has given the folder up, as with the shared stores.
-pub fn shared_dir() -> Option<PathBuf> {
+/// The folder the machine shares between channels, for the files srv keeps there itself (layouts, task
+/// media), or `None` while this srv has given the folder up, as with the shared stores.
+pub fn host_dir() -> Option<PathBuf> {
     if deferred() {
         return None;
     }
     agentmux_common::DataPaths::from_env().map(|p| p.shared_dir)
+}
+
+/// This channel's user-state folder, for the files srv keeps there itself (bookmarks, browser profiles, the
+/// start page, custom harnesses), or `None` while this srv has given the folder up.
+pub fn state_dir() -> Option<PathBuf> {
+    if deferred() {
+        return None;
+    }
+    agentmux_common::DataPaths::from_env().map(|p| p.state_dir)
 }
 
 /// A srv that uses the shared folder.
@@ -104,6 +118,9 @@ pub(super) enum Claim {
     Owner,
     /// An earlier srv of another version has it; this one runs without.
     Deferred(Writer),
+    /// A srv of the other kind (a Headless for a desktop, a desktop for a Headless) is running: one AgentMux per machine, so this
+    /// one does not start (`one`). It is not registered.
+    Refused(Writer),
 }
 
 /// A registered srv: its place in the order of registration, and who it is.
@@ -324,16 +341,9 @@ pub fn note_open_failure(e: &StoreError) {
     }
 }
 
-/// The live srvs using the shared folder, apart from this process, that run a version other than `version`, as the labels they
-/// are told by. A new srv of `version` would find one of them in an earlier place and have to give the folder up, and its data
-/// could not be prepared beside it: this is what an upgrade looks at before it stops anything.
-pub fn others_beside(version: &str) -> Vec<String> {
-    labels_of(&writers_beside(version))
-}
-
 /// The same srvs, as their records.
 fn writers_beside(version: &str) -> Vec<Writer> {
-    let Some(root) = crate::registry::resolve_global_shared_root() else { return Vec::new() };
+    let Some(root) = crate::registry::resolve_state_root() else { return Vec::new() };
     let sys = crate::backend::transcript::framer::scan_processes();
     let alive = |w: &Writer| {
         sys.process(sysinfo::Pid::from_u32(w.pid))
@@ -361,8 +371,33 @@ fn others_in(dir: &Path, me: u32, version: &str, alive: &dyn Fn(&Writer) -> bool
 pub fn beside_refusal(version: &str) -> Option<String> {
     let writers = writers_beside(version);
     let text = refusal_text(&labels_of(&writers), version)?;
-    // A desktop that moves first brings a Headless that is behind it along when it starts (`follow`), so that is the order to say.
-    Some(if writers.iter().any(|w| !w.headless) { format!("{text} (a desktop that is updated first brings AgentMux Headless to its version when it starts)") } else { text })
+    Some(match desktop_hint(&writers, version, env!("CARGO_PKG_VERSION")) {
+        Some(hint) => format!("{text} ({hint})"),
+        None => text,
+    })
+}
+
+/// What to say about a desktop beside, if there is one, for a move from `mine` to `version`. A desktop that starts later brings a
+/// Headless that is behind it up to its own version (`follow`), so "update the desktop first" is only right for an upgrade, and only
+/// for a desktop that is behind `version`. Going back is the other way round: a desktop on a newer version would bring the Headless
+/// forward again, so both must be on `version`. A desktop already ahead of `version` has nothing to update.
+fn desktop_hint(writers: &[Writer], version: &str, mine: &str) -> Option<String> {
+    let desktops: Vec<&Writer> = writers.iter().filter(|w| !w.headless).collect();
+    if desktops.is_empty() {
+        return None;
+    }
+    if follow::older(version, mine) {
+        return Some(format!(
+            "going back to {version} needs every AgentMux on {version}: a desktop on a newer version brings AgentMux Headless forward again when it starts, so close the desktop, or take it back to {version} too"
+        ));
+    }
+    if let Some(ahead) = desktops.iter().find(|w| follow::older(version, &w.version)) {
+        return Some(format!(
+            "the desktop is on {}, which is newer than {version}, so updating it changes nothing: close it first",
+            ahead.version
+        ));
+    }
+    Some("a desktop that is updated first brings AgentMux Headless to its version when it starts".to_string())
 }
 
 /// [`beside_refusal`], as it was a few seconds ago when it was asked just then: the status is read every second while an upgrade is
@@ -395,6 +430,13 @@ pub fn claim_at_boot(version: &str) {
     let Some((me, claim)) = claim_this_process(version, true) else { return };
     match claim {
         Claim::Owner => tracing::info!(version, "shared guard: this srv uses the shared folder"),
+        Claim::Refused(owner) => {
+            tracing::error!(owner_pid = owner.pid, owner_headless = owner.headless, "shared guard: a srv of the other kind is running; not starting");
+            let code = one::refuse(&me, &owner, crate::registry::resolve_state_root().as_deref());
+            // A Headless is supervised by a service that starts it again after any exit but 0, and this refusal does not clear until
+            // the desktop is closed. The desktop's launcher reads the code.
+            std::process::exit(if me.headless { 0 } else { code });
+        }
         Claim::Deferred(owner) => {
             record(&deferred_incident(&me, &owner, FOLLOW_ASKED.load(Ordering::Relaxed)));
             // Without the shared folder this srv cannot prepare its own data either, so it must not
@@ -403,10 +445,28 @@ pub fn claim_at_boot(version: &str) {
                 tracing::error!(%reason, "shared guard: this srv's data needs preparing and the shared folder is held by another version; not starting");
                 std::process::exit(refuse_beside(&owner, &reason));
             }
+            let deferred_owner = deferred_of(&me, &owner, FOLLOW_ASKED.load(Ordering::Relaxed));
+            *DEFERRED_OWNER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(deferred_owner);
             DEFERRED.store(true, Ordering::Relaxed);
             tracing::warn!(owner_pid = owner.pid, owner_version = %owner.version, "shared guard: another version holds the shared folder; running without it");
         }
     }
+}
+
+/// For `agentmux run`, which starts an AgentMux Headless: the label of the desktop srv that runs on this computer and uses the
+/// shared folder `shared_root`, when there is one. Nothing is registered or removed. One AgentMux per computer, so a Headless that
+/// finds one does not start (`one`).
+pub fn desktop_beside_headless(shared_root: &Path) -> Option<String> {
+    if std::env::var_os(one::ALLOW_ENV).is_some() {
+        return None;
+    }
+    let sys = crate::backend::transcript::framer::scan_processes();
+    let me = Writer { headless: true, ..Writer::this(&sys, env!("CARGO_PKG_VERSION")) };
+    let alive = |w: &Writer| {
+        sys.process(sysinfo::Pid::from_u32(w.pid))
+            .is_some_and(|p| crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && p.start_time().abs_diff(w.started_s) <= 1)
+    };
+    one::other_kind(&writers_dir(shared_root), &me, &alive).map(|owner| owner.label())
 }
 
 /// Give up this process's place among the writers of the shared folder; how many places went. Only for a process that is
@@ -414,7 +474,7 @@ pub fn claim_at_boot(version: &str) {
 /// place is what keeps a srv of another version from writing the same stores. It does not log: a caller that cannot afford to
 /// block on the log does that apart.
 pub fn release_this_process() -> usize {
-    let Some(root) = crate::registry::resolve_global_shared_root() else { return 0 };
+    let Some(root) = crate::registry::resolve_state_root() else { return 0 };
     release_in(&writers_dir(&root), std::process::id())
 }
 
@@ -438,7 +498,7 @@ pub(crate) fn release_in(dir: &Path, pid: u32) -> usize {
 /// Registers this process with the writers of the shared folder; `None` when there is no shared folder.
 /// `ask_update`: a Headless install that is behind is asked to update (a srv does; `migrate` leaves that to the srv that starts next).
 fn claim_this_process(version: &str, ask_update: bool) -> Option<(Writer, Claim)> {
-    let root = crate::registry::resolve_global_shared_root()?;
+    let root = crate::registry::resolve_state_root()?;
     let sys = crate::backend::transcript::framer::scan_processes();
     let me = Writer::this(&sys, version);
     let alive = |w: &Writer| {
@@ -469,6 +529,14 @@ fn claim_this_process(version: &str, ask_update: bool) -> Option<(Writer, Claim)
         }
         _ => None,
     };
+    // One AgentMux per machine: before this srv takes a place, a srv of the other kind that is running refuses it. Only a srv that
+    // starts as itself: `migrate` is a subcommand that reads as a desktop whatever server it prepares for, so it asks nothing here
+    // (the Headless's `agentmux run` asks before it prepares, `desktop_beside_headless`, and the srv asks again when it starts).
+    if ask_update && std::env::var_os(one::ALLOW_ENV).is_none() {
+        if let Some(owner) = one::other_kind(&writers_dir(&root), &me, &alive) {
+            return Some((me, Claim::Refused(owner)));
+        }
+    }
     let claim = claim_in_with(&writers_dir(&root), &me, &alive, WAIT, POLL, &mut ask);
     Some((me, claim))
 }
@@ -478,8 +546,11 @@ fn claim_this_process(version: &str, ask_update: bool) -> Option<(Writer, Claim)
 /// claims on its own and tells the person about the same conflict.
 pub(crate) fn claim_for_migrate(data_dir: &Path) -> Option<i32> {
     let version = env!("CARGO_PKG_VERSION");
-    let (_, Claim::Deferred(owner)) = claim_this_process(version, false)? else { return None };
-    Some(migrate_exit_code(&owner, crate::migrations::data_needs_preparing(data_dir, version)))
+    let (_, claim) = claim_this_process(version, false)?;
+    match claim {
+        Claim::Owner | Claim::Refused(_) => None,
+        Claim::Deferred(owner) => Some(migrate_exit_code(&owner, crate::migrations::data_needs_preparing(data_dir, version))),
+    }
 }
 
 /// `SHARED_FOLDER_HELD_EXIT` when another version holds the shared folder and this data needs preparing, `0` (nothing to do)
@@ -508,6 +579,30 @@ pub struct SharedFolderUser {
     pub headless: bool,
 }
 
+/// The earlier srv that holds the shared folder while this one runs without it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct SharedFolderDeferred {
+    /// What the holding srv calls itself: `AgentMux <version> (<channel>)`.
+    pub label: String,
+    /// The holding srv's process id.
+    pub pid: u32,
+    pub version: String,
+    /// The install channel (`stable`, a dev build's own); empty when the srv did not say.
+    pub channel: String,
+    /// A Headless server, as against the desktop's own srv.
+    pub headless: bool,
+    /// What the person can do about it.
+    pub advice: String,
+}
+
+impl SharedFolderDeferred {
+    /// The one line a status bar or tool answer shows.
+    pub fn line(&self) -> String {
+        format!("running without your accounts: {} (pid {}) holds the shared folder. {}", self.label, self.pid, self.advice)
+    }
+}
+
 /// Who uses the account-wide shared folder (agents, accounts, history) besides this srv.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -520,23 +615,46 @@ pub struct SharedFolderFacts {
     pub others: Vec<SharedFolderUser>,
     /// A desktop and a Headless server both use the folder (this srv and one other, or two others).
     pub desktop_and_headless: bool,
+    /// The earlier srv that holds the shared folder while this one runs without it; `null` when this srv uses it.
+    pub deferred: Option<SharedFolderDeferred>,
 }
 
 fn user_of(w: &Writer) -> SharedFolderUser {
     SharedFolderUser { version: w.version.clone(), channel: w.channel.clone(), headless: w.headless }
 }
 
+fn deferred_of(me: &Writer, owner: &Writer, asked: bool) -> SharedFolderDeferred {
+    SharedFolderDeferred {
+        label: owner.label(),
+        pid: owner.pid,
+        version: owner.version.clone(),
+        channel: owner.channel.clone(),
+        headless: owner.headless,
+        advice: deferred_advice(me, owner, asked),
+    }
+}
+
+/// The line a deferred srv shows on Presence/Identity answers, or `None` when this srv uses the shared folder.
+pub fn deferred_line() -> Option<String> {
+    if !deferred() {
+        return None;
+    }
+    facts()?.deferred.map(|d| d.line())
+}
+
 /// Who uses the shared folder now, for the version panel, whether or not this srv still uses it. `None` when there is no shared folder (a bare run).
 pub fn facts() -> Option<SharedFolderFacts> {
     // Also while this srv gave the folder up: that is when the panel most needs to say who has it.
-    let root = crate::registry::shared_root_ignoring_deferral()?;
+    let root = crate::registry::state_root_ignoring_deferral()?;
     let sys = crate::backend::transcript::framer::scan_processes();
     let me = Writer::this(&sys, env!("CARGO_PKG_VERSION"));
     let alive = |w: &Writer| {
         sys.process(sysinfo::Pid::from_u32(w.pid))
             .is_some_and(|p| crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && p.start_time().abs_diff(w.started_s) <= 1)
     };
-    Some(facts_in(&writers_dir(&root), &me, !deferred(), &alive))
+    let boot_owner = DEFERRED_OWNER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let facts = facts_in(&writers_dir(&root), &me, !deferred(), &alive);
+    Some(with_boot_deferred_owner(facts, boot_owner))
 }
 
 fn facts_in(dir: &Path, me: &Writer, shared: bool, alive: &dyn Fn(&Writer) -> bool) -> SharedFolderFacts {
@@ -547,7 +665,20 @@ fn facts_in(dir: &Path, me: &Writer, shared: bool, alive: &dyn Fn(&Writer) -> bo
     let own = user_of(me);
     let all = others.iter().chain(shared.then_some(&own));
     let desktop_and_headless = all.clone().any(|u| u.headless) && all.clone().any(|u| !u.headless);
-    SharedFolderFacts { own, shared, others, desktop_and_headless }
+    let deferred = if shared {
+        None
+    } else {
+        entries.first().map(|e| deferred_of(me, &e.writer, FOLLOW_ASKED.load(Ordering::Relaxed)))
+    };
+    SharedFolderFacts { own, shared, others, desktop_and_headless, deferred }
+}
+
+fn with_boot_deferred_owner(mut facts: SharedFolderFacts, boot_owner: Option<SharedFolderDeferred>) -> SharedFolderFacts {
+    if facts.shared || facts.deferred.is_some() {
+        return facts;
+    }
+    facts.deferred = boot_owner;
+    facts
 }
 
 #[cfg(test)]

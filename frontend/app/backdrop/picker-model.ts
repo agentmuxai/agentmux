@@ -10,7 +10,7 @@ import { BUILTINS, deriveBuiltin, type AppScheme } from "./builtins";
 import { BACKDROP_VERSION, type BackdropMeta, type BackdropPolarity } from "./meta";
 
 /** One backdrop colour in the menu: the built-in's id and name, and the surface it makes under the menu's side. */
-export interface BackdropOption {
+interface BackdropOption {
     value: string;
     label: string;
     color: string;

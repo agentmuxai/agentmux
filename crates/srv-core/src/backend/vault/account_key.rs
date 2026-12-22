@@ -28,6 +28,16 @@ fn note(account_id: &str) -> String {
 
 /// Saves `key` as a new entry for the account `account_id`; returns its bound pointer.
 pub fn create(store: &Store, account_id: &str, provider: &str, name: &str, key: &str) -> Result<SecretRef, String> {
+    create_as(store, account_id, provider, name, key, super::PERSON)
+}
+
+/// The same, for a key AgentMux moved into the Vault by itself (an older account's key still in the
+/// OS store): the history line names AgentMux, not the person, who did nothing.
+pub fn create_by_agentmux(store: &Store, account_id: &str, provider: &str, name: &str, key: &str) -> Result<SecretRef, String> {
+    create_as(store, account_id, provider, name, key, super::setting_key::AGENTMUX)
+}
+
+fn create_as(store: &Store, account_id: &str, provider: &str, name: &str, key: &str, actor: &str) -> Result<SecretRef, String> {
     let fields = BTreeMap::from([
         ("service".to_string(), provider.to_string()),
         ("notes".to_string(), note(account_id)),
@@ -36,7 +46,7 @@ pub fn create(store: &Store, account_id: &str, provider: &str, name: &str, key: 
     let link_id = super::new_link_id();
     let (id, label) = super::insert_unrecorded_bound(store, entry, super::PERSONAL_VAULT, Some(&link_id))
         .map_err(|_| "could not create the account key entry")?;
-    super::record(store, &id, &label, super::PERSON, "created", "", "done");
+    super::record(store, &id, &label, actor, "created", "", "done");
     withhold_sources::account_key(&id, key);
     Ok(SecretRef::Vault { entry: id, link_id: Some(link_id) })
 }
@@ -52,6 +62,7 @@ fn checked(store: &Store, account_id: &str, reference: &SecretRef) -> Result<(Va
 
 /// Puts a new key in the entry, leaving its label, fields and tags as they are.
 pub fn replace(store: &Store, account_id: &str, reference: &SecretRef, key: &str) -> Result<SecretRef, String> {
+    let _writing = super::write_lock();
     let (row, link_id) = checked(store, account_id, reference)?;
     if row.kind != "api-key" { return Err("the account key entry is not an api-key entry".into()); }
     let kept = super::versions::of(&row, super::PERSON, "replaced");

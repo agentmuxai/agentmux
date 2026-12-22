@@ -10,11 +10,10 @@
 
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from "solid-js";
+import { createMemo, createSignal, type Accessor } from "solid-js";
 import { findMatch, type SearchCall } from "../hex/hex-find";
+import { createFindStrip, searchBytesOnSrv, whenFileChanges } from "../find-state";
 import { largeSearchFor, matcherFor, type LargeSearch, type LineMatcher } from "./large-find";
-
-const searchOnSrv: SearchCall = (req) => RpcApi.FileSearchBytesCommand(TabRpcClient, req);
 
 /** The search of text (case ignored, a regular expression): the sweep's pattern is the typed text. */
 const textSearchOnSrv =
@@ -22,7 +21,7 @@ const textSearchOnSrv =
     (req) =>
         RpcApi.FileSearchTextCommand(TabRpcClient, { path: req.path, query: req.pattern, regex, ignore_case: ignoreCase, from: req.from, backward: req.backward });
 
-export interface LargeFindParts {
+interface LargeFindParts {
     path: Accessor<string>;
     size: Accessor<number>;
     /** The file's text encoding, as srv or the probe names it. */
@@ -65,7 +64,7 @@ type Ask = Exclude<LargeSearch, { error: string } | null>;
 
 /** What srv is asked for `p`: the call, and the pattern and alignment it is given (hex bytes for bytes, the typed text for text). */
 function askFor(o: LargeFindParts, p: Ask): { pattern: string; align: 1 | 2; call: SearchCall } {
-    if (p.kind === "bytes") return { pattern: p.hex, align: p.align, call: o.call ?? searchOnSrv };
+    if (p.kind === "bytes") return { pattern: p.hex, align: p.align, call: o.call ?? searchBytesOnSrv };
     return { pattern: p.query, align: 1, call: (o.textCall ?? textSearchOnSrv)(p.regex, p.ignoreCase) };
 }
 
@@ -109,10 +108,8 @@ function errorOf(p: LargeSearch): string {
 }
 
 export function createLargeFind(o: LargeFindParts) {
-    const [open, setOpen] = createSignal(false);
-    const [text, setText] = createSignal("");
-    const [status, setStatus] = createSignal("");
-    const [busy, setBusy] = createSignal(false);
+    const { open, text, status, busy, setText, setStatus, stop, beginRun, isCurrent, endRun, openStrip, closeStrip, bindInput } =
+        createFindStrip(o.focusGrid);
     // A change of how the text is read ends the search on show: its match was of another question. With a text typed,
     // the search is asked again at once, with the new reading, rather than on the next Enter.
     const opts = createFindOptions(() => reset(), () => text() && void go(false));
@@ -120,21 +117,18 @@ export function createLargeFind(o: LargeFindParts) {
     const [needle, setNeedle] = createSignal<LineMatcher>("");
     /** Where the match on show starts: the next search goes on from it. `key` is the text and options it was found with. */
     let at: { offset: number; end: number; key: string } | null = null;
-    let input: HTMLInputElement | undefined;
-    let run = 0;
     const options = opts.get;
     const key = () => `${opts.matchCase() ? "A" : "a"}${opts.regex() ? "r" : "t"}:${text()}`;
     const pattern = createMemo(() => largeSearchFor(o.encoding(), text(), options()));
     const error = () => errorOf(pattern());
     const reset = () => {
-        run++;
-        setBusy(false);
+        stop();
         setStatus("");
         setNeedle("");
         at = null;
     };
     // The file was rewritten or cut short: the offsets of the old bytes mean nothing now.
-    createEffect(on(o.revision, reset, { defer: true }));
+    whenFileChanges(o.revision, reset);
     const edit = (next: string) => {
         reset();
         setText(next);
@@ -142,15 +136,13 @@ export function createLargeFind(o: LargeFindParts) {
     const go = async (backward: boolean): Promise<void> => {
         const p = pattern();
         if (!p || "error" in p || !o.size() || !o.path()) return;
-        const mine = ++run;
-        setBusy(true);
-        setStatus("Searching…");
+        const mine = beginRun();
         try {
             const kept = at && at.key === key() ? at : null;
             // From the match on show, else from the top of the screen.
             const top = kept ? cursorFrom(p, kept, backward) : (await o.topOffset()) - (backward ? 0 : 1);
-            const r = await searchFrom(o, askFor(o, p), top, backward, () => mine !== run);
-            if (mine !== run || !r) return;
+            const r = await searchFrom(o, askFor(o, p), top, backward, () => !isCurrent(mine));
+            if (!isCurrent(mine) || !r) return;
             if (r === "none") {
                 // The line marked from an earlier match would look like this search's answer.
                 setNeedle("");
@@ -168,24 +160,12 @@ export function createLargeFind(o: LargeFindParts) {
             o.show(r.line + 1, r.offset);
             setStatus(`Line ${(r.line + 1).toLocaleString("en-US")}${r.wrapped ? ", from the other end of the file" : ""}`);
         } catch (e) {
-            if (mine === run) setStatus(`Couldn't search: ${reasonOf(e)}`);
+            if (isCurrent(mine)) setStatus(`Couldn't search: ${reasonOf(e)}`);
         } finally {
-            if (mine === run) setBusy(false);
+            endRun(mine);
         }
     };
-    const openStrip = () => {
-        setOpen(true);
-        queueMicrotask(() => {
-            input?.focus();
-            input?.select();
-        });
-    };
-    const close = () => {
-        reset();
-        setOpen(false);
-        o.focusGrid();
-    };
-    onCleanup(() => run++);
+    const close = () => closeStrip(reset);
     return {
         open,
         text,
@@ -203,7 +183,7 @@ export function createLargeFind(o: LargeFindParts) {
         previous: () => void go(true),
         openStrip,
         close,
-        bindInput: (el: HTMLInputElement) => (input = el),
+        bindInput,
     };
 }
 

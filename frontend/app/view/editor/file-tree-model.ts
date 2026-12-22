@@ -26,10 +26,11 @@
 
 import { listDir } from "@/app/fs/list-dir";
 import type { DirEntry } from "@/app/store/rpc-api";
+import { loadConsentedFolders, macProtectedFolder } from "@/util/mac-protected-folders";
 import { createSignal, type Accessor } from "solid-js";
 import { entryNamed, isWindowsPath, joinPath, rootHolding, segmentsBelow } from "./tree-keyboard";
 
-export interface Root {
+interface Root {
     /** Display name (e.g. "asaf", "C:", "/", "Macintosh HD") */
     name: string;
     /** Absolute path the tree expands under */
@@ -46,10 +47,8 @@ interface NodeData {
 
 export class FileTreeModel {
     private _expanded = createSignal<Set<string>>(new Set());
-    expandedAtom: Accessor<Set<string>> = this._expanded[0];
 
     private _data = createSignal<Map<string, NodeData>>(new Map());
-    dataAtom: Accessor<Map<string, NodeData>> = this._data[0];
 
     private _roots = createSignal<Root[]>([]);
     rootsAtom: Accessor<Root[]> = this._roots[0];
@@ -164,6 +163,10 @@ export class FileTreeModel {
         const ignoreCase = isWindowsPath(root);
         let path = root;
         for (const name of segmentsBelow(root, file)) {
+            // Revealing never lists, or even opens, a folder macOS asks the person about that they haven't let
+            // AgentMux into yet (the root is Home on a Mac): they open it with a click or the notice's Open.
+            const guarded = macProtectedFolder(path, root);
+            if (guarded && !loadConsentedFolders().has(guarded.root)) return null;
             if (!this.isExpanded(path)) {
                 const next = new Set(this._expanded[0]());
                 next.add(path);
@@ -181,11 +184,6 @@ export class FileTreeModel {
         const inFlight = this._loading.get(path);
         if (inFlight) return inFlight;
         if (this._data[0]().get(path)?.phase === "loaded") return;
-        await this.load(path);
-    }
-
-    /** Re-fetch a single path (e.g. after a file-system mutation in that dir). */
-    async refreshPath(path: string): Promise<void> {
         await this.load(path);
     }
 

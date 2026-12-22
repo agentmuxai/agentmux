@@ -502,6 +502,10 @@ impl Store {
             params![id],
         )?;
         let rows = tx.execute("DELETE FROM db_accounts WHERE id = ?1", params![id])?;
+        // A sealed harness sign-in and any materialized journal row belong to the account. A store that
+        // does not hold those tables (a non-identity store) has none to delete.
+        let _ = tx.execute("DELETE FROM db_sealed_signins WHERE account_id = ?1", params![id]);
+        let _ = tx.execute("DELETE FROM db_signin_materialized WHERE account_id = ?1", params![id]);
         tx.commit()?;
         Ok(IdentityDeleteOutcome {
             deleted: rows > 0,
@@ -981,8 +985,8 @@ mod tests {
     /// (`resolve_shared_store_path()`), which resolves to a fresh, empty
     /// per-channel file on every non-`"stable"` channel — the second `Store`
     /// below would have opened a DIFFERENT physical file in that world, and
-    /// this assertion would fail. `Store::open_identity_store` never
-    /// consults `isolated_auth_enabled()` at all, so two independent opens
+    /// this assertion would fail. `Store::open_identity_store` takes
+    /// its path as given, so two independent opens
     /// of the same path always see the same data regardless of what channel
     /// either "process" believes it's running on.
     #[test]

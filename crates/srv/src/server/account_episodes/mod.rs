@@ -33,11 +33,13 @@
 //! account works clears its panes' "signed out" ([`after_sign_in`]).
 
 mod accounts;
+pub(crate) mod clear_stale;
 pub mod failover;
 mod login_expiry;
 mod login_recheck;
 mod fresh;
 mod key_account;
+mod link_unlinked;
 mod machine;
 mod merge;
 mod moves;
@@ -159,18 +161,66 @@ struct Runtime {
 
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 
+/// The pane and the turn's start, from a published agent turn that **completed**: only a completed turn ran to the end
+/// on the account the pane moved to, so only it ends a move notice (a cancelled or exited turn did not). AgentMux's own
+/// hidden turns (the memory reinjection) are nobody's move.
+fn completed_turn(data: Option<&serde_json::Value>) -> Option<(String, u64)> {
+    let d = data?;
+    if d.get("end").and_then(|e| e.as_str()) != Some("completed") {
+        return None;
+    }
+    if d.pointer("/trigger/kind").and_then(|k| k.as_str()) == Some("system") {
+        return None;
+    }
+    Some((d.get("block_id")?.as_str()?.to_string(), d.get("started_at_ms").and_then(|s| s.as_u64()).unwrap_or(0)))
+}
+
 /// Start following the episodes. Call once at startup.
 pub fn install(state: AppState) {
     crate::identity::sign_in_hook::set_after_sign_in(after_sign_in);
     crate::backend::account_availability::set_covers_block(covers_block);
     let baseline = baseline(&state.mstore);
     let broker = state.broker.clone();
-    let sign_in_watch = (state.fs_watch_pool.clone(), state.id_store.clone());
+    let sign_in_watch = (state.fs_watch_pool.clone(), state.id_store.clone(), state.identity_store.clone());
+    // The account homes a running agent is bound to: the sign-in reconcile releases a
+    // materialized file whose last run ended (SPEC_HARNESS_SIGN_IN_ENCRYPTED_AT_REST_2026_12_13.md).
+    let in_use_state = state.clone();
+    let in_use: crate::identity::sign_in_watch::InUse = Arc::new(move || {
+        let mut dirs = std::collections::HashSet::new();
+        for uid in crate::server::agent_lifecycle::running_agent_ids(&in_use_state) {
+            if let Ok(Some(instance)) = in_use_state.mstore.instance_get(&uid) {
+                if let Some(dir) = crate::identity::resolver::inject::bound_oauth_config_dir(
+                    &in_use_state.mstore,
+                    &in_use_state.id_store,
+                    &in_use_state.identity_store,
+                    &instance,
+                ) {
+                    dirs.insert(dir.to_string_lossy().to_string());
+                }
+            }
+        }
+        dirs
+    });
+    // Put back sealed anything a crash left materialized before anything starts.
+    let swept = crate::identity::signin_seal::sweep_startup(&state.identity_store);
+    if swept > 0 {
+        tracing::info!(files = swept, "sign-in: swept materialized files left by a previous run");
+    }
+    // A move a pane already lived through under the previous client is cleared before anything reads it.
+    switch::migrate_completed_moves(&state);
     if RUNTIME.set(Runtime { state, episodes: Mutex::new(Episodes::new(baseline)), wake: tokio::sync::Notify::new() }).is_err() {
         return;
     }
+    // A move notice ends with the pane's first completed turn on the new account ([`switch::clear_move_after_turn`]):
+    // the observer only queues, since it runs under the broker's locks; the task writes the meta off them.
+    let (turns_tx, mut turns_rx) = tokio::sync::mpsc::unbounded_channel::<(String, u64)>();
     // Observers run inside `Broker::publish`, under its locks: only a poke.
-    broker.add_observer(Arc::new(|ev: &MuxEvent| {
+    broker.add_observer(Arc::new(move |ev: &MuxEvent| {
+        if ev.event == crate::backend::mps::EVENT_AGENT_TURN {
+            if let Some(turn) = completed_turn(ev.data.as_ref()) {
+                let _ = turns_tx.send(turn);
+            }
+        }
         if ev.event == crate::backend::mps::EVENT_AGENT_FAILURE || ev.event == crate::backend::mps::EVENT_AGENT_TURN {
             refresh_soon();
         }
@@ -178,8 +228,15 @@ pub fn install(state: AppState) {
     if tokio::runtime::Handle::try_current().is_err() {
         return;
     }
+    tokio::spawn(async move {
+        while let Some((block_id, started_at_ms)) = turns_rx.recv().await {
+            let Some(rt) = RUNTIME.get() else { return };
+            let state = rt.state.clone();
+            let _ = tokio::task::spawn_blocking(move || switch::clear_move_after_turn(&state, &block_id, started_at_ms)).await;
+        }
+    });
     crate::identity::staged_watch::start(sign_in_watch.0.clone());
-    crate::identity::sign_in_watch::start(sign_in_watch.0, sign_in_watch.1);
+    crate::identity::sign_in_watch::start(sign_in_watch.0, sign_in_watch.1, sign_in_watch.2, in_use);
     tokio::spawn(async {
         let Some(rt) = RUNTIME.get() else { return };
         loop {
@@ -678,9 +735,13 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             if req.account_id.is_empty() {
                 return Err("identity.account.signed_in: account_id is required".to_string());
             }
-            let cleared = tokio::task::spawn_blocking(move || clear_signed_out_panes(&s.mstore, &s.identity_store, &s.event_bus, &req.account_id))
-                .await
-                .map_err(|e| e.to_string())?;
+            // The agents of the account's provider that have no account are linked to it first, so the clearing reaches them (#50889).
+            let cleared = tokio::task::spawn_blocking(move || {
+                link_unlinked::link(&s, &req.account_id);
+                clear_signed_out_panes(&s.mstore, &s.identity_store, &s.event_bus, &req.account_id)
+            })
+            .await
+            .map_err(|e| e.to_string())?;
             let count = cleared.len();
             resume::start(cleared, agentmux_common::time::now_ms());
             Ok(IdentityAccountSignedInResult { cleared: u32::try_from(count).unwrap_or(u32::MAX) })

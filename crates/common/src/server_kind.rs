@@ -96,6 +96,23 @@ fn flag_value<S: AsRef<str>>(args: &[S]) -> Result<Option<&str>, String> {
     Ok(None)
 }
 
+/// The file next to `srv.lock` in which a server with no launcher says so. A launcher that finds `srv.lock` held reads it
+/// to tell a headless server from the stale srv of a closed desktop app: the server's environment, where an
+/// environment-only start is written, cannot be read once it refuses other programs its memory.
+pub const KIND_FILE: &str = "srv.kind";
+
+/// What a server writes to [`KIND_FILE`]: its process id and, for a server with no launcher, `hostless`.
+pub fn kind_record(pid: u32, kind: ServerKind) -> Option<String> {
+    kind.is_hostless().then(|| format!("{pid} hostless"))
+}
+
+/// Whether the text of a [`KIND_FILE`] says the server with process id `pid` has no launcher. A record of another process id
+/// (a file a server that has since exited left) says nothing.
+pub fn record_says_hostless(text: &str, pid: i64) -> bool {
+    let mut words = text.split_whitespace();
+    words.next().and_then(|w| w.parse::<i64>().ok()) == Some(pid) && words.next() == Some("hostless")
+}
+
 static KIND: OnceLock<ServerKind> = OnceLock::new();
 
 /// Record the kind, once, right after the command line is read. Setting the same kind again is harmless; a different one
@@ -131,7 +148,11 @@ macro_rules! cap_enum {
 
 cap_enum!(
     /// `account.sign_in`: does this server offer an AgentMux account sign-in.
-    SignIn { Offered => "offered", OptionalOffByDefault => "optional-off-by-default", GivenByHost => "given-by-host" }
+    SignIn {
+        Offered => "offered",
+        OptionalOffByDefault => "optional-off-by-default",
+        GivenByHost => "given-by-host"
+    }
 );
 cap_enum!(
     /// `account.source`: where the account comes from.
@@ -310,6 +331,9 @@ pub const fn caps_for(kind: ServerKind) -> ServerCaps {
             account_sign_in: SignIn::GivenByHost,
             account_source: AccountSource::Cloud,
             account_sign_out: SignOut::EndsCloudSession,
+            // Web workspaces do not accept a person's account token or
+            // connect to the relay. A future workspace-scoped credential
+            // gets its own explicitly enabled path.
             relay_connect: false,
             lan_discovery: Lan::Never,
             listen_shape: ListenShape::GatewayOnly,
@@ -335,6 +359,18 @@ pub const fn caps_for(kind: ServerKind) -> ServerCaps {
 
 #[cfg(test)]
 mod tests {
+    use super::{kind_record, record_says_hostless};
+
+    #[test]
+    fn a_server_with_no_launcher_says_so_next_to_its_lock_and_a_desktop_one_writes_nothing() {
+        let record = kind_record(4242, ServerKind::Headless).expect("a headless server writes a record");
+        assert!(record_says_hostless(&record, 4242));
+        assert!(!record_says_hostless(&record, 4243), "another process's record says nothing");
+        assert!(kind_record(4242, ServerKind::Web).is_some_and(|r| record_says_hostless(&r, 4242)));
+        assert_eq!(kind_record(4242, ServerKind::Desktop), None);
+        assert!(!record_says_hostless("", 4242) && !record_says_hostless("4242", 4242) && !record_says_hostless("x hostless", 4242));
+    }
+
     use super::*;
 
     fn kind(args: &[&str], env_headless: Option<&str>, env_kind: Option<&str>) -> Result<ServerKind, String> {
@@ -395,7 +431,6 @@ mod tests {
         // The decision that started this: sign-in is offered on Desktop, optional and off on Headless, given on Web.
         assert_eq!((d.account_sign_in, h.account_sign_in, w.account_sign_in), (SignIn::Offered, SignIn::OptionalOffByDefault, SignIn::GivenByHost));
         assert_eq!((d.account_source, h.account_source, w.account_source), (AccountSource::Person, AccountSource::Person, AccountSource::Cloud));
-        // A workspace never joins the relay with the person's account, never listens on a LAN, never updates itself.
         assert!(d.relay_connect && h.relay_connect && !w.relay_connect);
         assert_eq!(w.lan_discovery, Lan::Never);
         assert_eq!(h.lan_discovery, Lan::AskedAtSetup);

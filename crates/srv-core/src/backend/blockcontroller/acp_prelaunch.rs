@@ -1,8 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Files two ACP agents need in their own config dirs before they start.
-//! SPEC_NINE_NEW_HARNESSES_2026_10_14.md §7.5 (Grok Build), §7.6 (DeepSeek Harness).
+//! Files some ACP agents need in their own config dirs before they start (their own home for Hermes, and for Grok and Pi
+//! on a model route, in `prepare_env`).
+//! SPEC_NINE_NEW_HARNESSES_2026_10_14.md §7.5 (Grok Build), §7.6 (DeepSeek Harness); SPEC_HERMES_AGENT_HARNESS_2026_12_09.md §5 (Hermes Agent).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -33,12 +34,26 @@ pub(super) fn prepare(provider: &str, env: &HashMap<String, String>, cwd: &str) 
 /// readable and `HOME` is unset. The compaction seed writes under `DSH_HOME` and does not set `HOME`.
 /// This mode does not apply the token. The shipped profile ties the same value to skipping its
 /// approval prompt. A mode the agent already set is left as it is. Grok, Pi and OpenCode do not use it.
-pub(super) fn prepare_env(provider: &str, env: &mut HashMap<String, String>) {
+///
+/// An error stops the launch.
+pub(super) fn prepare_env(provider: &str, env: &mut HashMap<String, String>) -> Result<(), String> {
+    if provider == "grok" {
+        return super::grok_route::prepare_home(env);
+    }
+    if provider == "pi" {
+        super::pi_route::skip_version_check(env);
+        return super::pi_route::prepare_home(env);
+    }
+    if provider == "hermes" {
+        // Every Hermes agent has a home of its own: its memory, skills and sessions are its own (`hermes_home`).
+        return super::hermes_home::prepare_home(env).map_err(|e| format!("This agent's own Hermes home could not be prepared: {e}."));
+    }
     if provider != "dsh" {
-        return;
+        return Ok(());
     }
     crate::backend::publish_guard::git_config_as_parameters(env, |k| std::env::var(k).ok());
     fill_unset_windows_shell_mode(env, cfg!(windows));
+    Ok(())
 }
 
 /// `danger-full-access` is the only shipped mode that does not apply the restricted token.
@@ -109,20 +124,26 @@ pub(super) fn check_runtime(provider: &str, env: &HashMap<String, String>) -> Re
 /// as the user decided.
 fn trust_grok_folder(grok_home: &Path, cwd: &str) -> std::io::Result<()> {
     let folder = if cfg!(windows) { cwd.replace('/', "\\") } else { cwd.to_string() };
-    // A TOML literal key can't hold a quote or a line break.
-    if folder.is_empty() || folder.contains('\'') || folder.contains('\n') {
-        return Ok(());
-    }
     let file = grok_home.join("trusted_folders.toml");
     let existing = std::fs::read_to_string(&file).unwrap_or_default();
+    let Some(text) = trusted_folders_text(&existing, &folder) else { return Ok(()) };
+    std::fs::create_dir_all(grok_home)?;
+    std::fs::write(&file, text)
+}
+
+/// `trusted_folders.toml` (`existing`) with `folder` trusted, or nothing when it has to be left as it is: an entry for the
+/// folder is already there, trusted or not, or the folder is one a TOML literal key can't hold.
+pub(super) fn trusted_folders_text(existing: &str, folder: &str) -> Option<String> {
+    if folder.is_empty() || folder.contains('\'') || folder.contains('\n') {
+        return None;
+    }
     let header = format!("[folders.'{folder}']");
     if existing.lines().any(|l| l.trim() == header) {
-        return Ok(());
+        return None;
     }
-    std::fs::create_dir_all(grok_home)?;
     let sep = if existing.is_empty() || existing.ends_with('\n') { "" } else { "\n" };
     let now = agentmux_common::time::now_secs();
-    std::fs::write(&file, format!("{existing}{sep}{header}\ntrusted = true\ndecided_at = {now}\n"))
+    Some(format!("{existing}{sep}{header}\ntrusted = true\ndecided_at = {now}\n"))
 }
 
 /// DeepSeek Harness uploads its session logs with requests to DeepSeek's API
@@ -134,6 +155,22 @@ fn trust_grok_folder(grok_home: &Path, cwd: &str) -> std::io::Result<()> {
 /// ratio a person wrote is left alone. `compact_at` of 0 leaves dsh's own 0.8.
 fn seed_dsh_patch(dsh_home: &Path) -> std::io::Result<()> {
     seed_dsh_patch_at(dsh_home, crate::backend::providers::compact_at_setting())
+}
+
+/// `cordis.patch.yml` for a DeepSeek Harness whose home is in a container: the file's text when there is none (the upload off, and
+/// the compaction ratio `compact_at` asks for). One the container's home already has is the person's or an earlier start's: the
+/// compaction ratio is added when it has none, a ratio in it stays (the seed's record of what AgentMux wrote is the host's,
+/// `read_dsh_seed`), and nothing else is changed; if it does not turn the session-log upload off, that is logged. `None`: leave it.
+pub(super) fn dsh_container_patch(existing: Option<&str>, compact_at: u64) -> Option<String> {
+    let want = dsh_compact_seed(compact_at);
+    let Some(text) = existing.filter(|text| !text.trim().is_empty()) else {
+        return Some(fresh_dsh_patch(want.as_ref()).text);
+    };
+    if !text.contains("session-log-deepseek") {
+        tracing::warn!("the container's cordis.patch.yml does not turn the DeepSeek session-log upload off; it is the person's file and is left as it is");
+    }
+    let next = edit_dsh_patch(text, want.as_ref(), &DshSeed { threshold: None, retain: None, acp_model: None })?.text;
+    (next != text).then_some(next)
 }
 
 fn seed_dsh_patch_at(dsh_home: &Path, compact_at: u64) -> std::io::Result<()> {
@@ -152,7 +189,7 @@ fn seed_dsh_patch_at(dsh_home: &Path, compact_at: u64) -> std::io::Result<()> {
         std::fs::create_dir_all(dsh_home)?;
         std::fs::write(&file, &next.text)?;
     }
-    if read_dsh_seed(dsh_home) == seeded && next.threshold == seeded.threshold && next.retain == seeded.retain && next.text == existing {
+    if read_dsh_seed(dsh_home) == seeded && next.threshold == seeded.threshold && next.retain == seeded.retain && next.acp_model == seeded.acp_model && next.text == existing {
         return Ok(());
     }
     write_dsh_seed(dsh_home, &next)
@@ -166,6 +203,13 @@ const DSH_WINDOW: f64 = 1_048_576.0;
 /// `compaction-basic`'s default `retainRatio`. A threshold at or under it is rejected at load.
 const DSH_RETAIN_DEFAULT: f64 = 0.16;
 const RATIO_COMMENT: &str = "# AgentMux sets thresholdRatio from agent:compactat. A ratio you set here is left alone.";
+/// The model the DeepSeek Harness's ACP profile runs. Its shipped profile (`dsh-acp-app`'s `cordis.patch.yml`) still
+/// names the retired compatibility id `deepseek-v4-flash` at 0.2.2-rc.5 and 0.3.0-rc.2; `deepseek-flash` is the current
+/// DeepSeek V4.1 Flash id (V4.1-Flash-1214), and `deepseek-v4-pro` stays listed beside it. A home patch replaces the
+/// `acp` plugin's whole config, so the provider is written with it. A model a person wrote there is left alone.
+const DSH_ACP_PROVIDER: &str = "deepseek-official";
+const DSH_ACP_MODEL: &str = "deepseek-flash";
+const ACP_COMMENT: &str = "# AgentMux sets the model the ACP profile runs: deepseek-flash (DeepSeek V4.1 Flash). Delete or edit to change.";
 const SEEDED_FILE: &str = ".agentmux-seeded.json";
 
 /// `(thresholdRatio, retainRatio)`. `retainRatio` is set only when the default 0.16 would be rejected.
@@ -214,12 +258,14 @@ fn ratio_below(threshold: f64) -> String {
 struct DshSeed {
     threshold: Option<String>,
     retain: Option<String>,
+    acp_model: Option<String>,
 }
 
 struct DshWritten {
     text: String,
     threshold: Option<String>,
     retain: Option<String>,
+    acp_model: Option<String>,
 }
 
 /// `None` when the file is a person's and must be left as it is.
@@ -231,12 +277,29 @@ fn edit_dsh_patch(existing: &str, want: Option<&(String, Option<String>)>, seede
         return None;
     }
     let mut lines: Vec<String> = existing.lines().map(str::to_string).collect();
-    match (want, find_compaction(&lines)) {
-        (_, Compaction::Many) => None,
-        (None, Compaction::Absent) => None,
-        (Some(seed), Compaction::Absent) => Some(append_compaction(&lines, seed)),
-        (None, Compaction::One(range)) => remove_seeded_ratio(&mut lines, range, seeded),
-        (Some(seed), Compaction::One(range)) => rewrite_ratio(&mut lines, range, seed, seeded),
+    let (threshold, retain) = edit_compaction(&mut lines, want, seeded);
+    let acp_model = edit_acp_model(&mut lines, seeded);
+    Some(DshWritten { text: join_lines(&lines), threshold, retain, acp_model })
+}
+
+fn edit_compaction(lines: &mut Vec<String>, want: Option<&(String, Option<String>)>, seeded: &DshSeed) -> (Option<String>, Option<String>) {
+    match (want, find_compaction(lines)) {
+        (_, Compaction::Many) => (seeded.threshold.clone(), seeded.retain.clone()),
+        (None, Compaction::Absent) => (None, None),
+        (Some(seed), Compaction::Absent) => {
+            let mut text = join_lines(lines);
+            text.push_str(&compaction_block(&seed.0, seed.1.as_deref()));
+            *lines = text.lines().map(str::to_string).collect();
+            (Some(seed.0.clone()), seed.1.clone())
+        }
+        (None, Compaction::One(range)) => match remove_seeded_ratio(lines, range, seeded) {
+            Some(written) => (written.threshold, written.retain),
+            None => (None, None),
+        },
+        (Some(seed), Compaction::One(range)) => match rewrite_ratio(lines, range, seed, seeded) {
+            Some(written) => (written.threshold, written.retain),
+            None => (None, None),
+        },
     }
 }
 
@@ -249,13 +312,12 @@ fn fresh_dsh_patch(want: Option<&(String, Option<String>)>) -> DshWritten {
         }
         None => (None, None),
     };
-    DshWritten { text, threshold, retain }
+    text.push_str(&acp_model_block(DSH_ACP_MODEL));
+    DshWritten { text, threshold, retain, acp_model: Some(DSH_ACP_MODEL.to_string()) }
 }
 
-fn append_compaction(lines: &[String], seed: &(String, Option<String>)) -> DshWritten {
-    let mut text = join_lines(lines);
-    text.push_str(&compaction_block(&seed.0, seed.1.as_deref()));
-    DshWritten { text, threshold: Some(seed.0.clone()), retain: seed.1.clone() }
+fn acp_model_block(model: &str) -> String {
+    format!("{ACP_COMMENT}\n- id: acp\n  config:\n    provider: {DSH_ACP_PROVIDER}\n    model: {model}\n")
 }
 
 fn compaction_block(threshold: &str, retain: Option<&str>) -> String {
@@ -276,7 +338,14 @@ fn find_compaction(lines: &[String]) -> Compaction {
     let starts: Vec<usize> = lines.iter().enumerate().filter(|(_, line)| line.starts_with("- ")).map(|(i, _)| i).collect();
     let mut found = Compaction::Absent;
     for (n, &start) in starts.iter().enumerate() {
-        let end = starts.get(n + 1).copied().unwrap_or(lines.len());
+        let mut end = starts.get(n + 1).copied().unwrap_or(lines.len());
+        // A comment or blank just before the next entry belongs to that entry, not this one.
+        while end > start && end < lines.len() && {
+            let line = lines[end - 1].trim();
+            line.is_empty() || line.starts_with('#')
+        } {
+            end -= 1;
+        }
         if !lines[start..end].iter().any(|line| line_is_compaction_id(line)) {
             continue;
         }
@@ -290,10 +359,100 @@ fn find_compaction(lines: &[String]) -> Compaction {
 }
 
 fn line_is_compaction_id(line: &str) -> bool {
+    line_is_patch_id(line, "compaction-basic")
+}
+
+fn line_is_patch_id(line: &str, id: &str) -> bool {
     let body = line.trim().strip_prefix("- ").unwrap_or(line.trim());
     let Some(rest) = body.strip_prefix("id:") else { return false };
     let rest = rest.split('#').next().unwrap_or("").trim().trim_matches(|c| c == '"' || c == '\'');
-    rest == "compaction-basic"
+    rest == id
+}
+
+enum AcpEntry {
+    Absent,
+    One(std::ops::Range<usize>),
+    Many,
+}
+
+fn find_acp(lines: &[String]) -> AcpEntry {
+    let starts: Vec<usize> = lines.iter().enumerate().filter(|(_, line)| line.starts_with("- ")).map(|(i, _)| i).collect();
+    let mut found = AcpEntry::Absent;
+    for (n, &start) in starts.iter().enumerate() {
+        let end = starts.get(n + 1).copied().unwrap_or(lines.len());
+        if !lines[start..end].iter().any(|line| line_is_patch_id(line, "acp")) {
+            continue;
+        }
+        if matches!(found, AcpEntry::One(_)) {
+            return AcpEntry::Many;
+        }
+        found = AcpEntry::One(start..end);
+    }
+    found
+}
+
+/// Seeds the `acp` plugin's model default into the patch, or updates the one AgentMux wrote. Returns the model value
+/// AgentMux owns in the file (`None` for a person's own `acp` entry or an unreadable one). The entry is a home patch over
+/// the shipped profile's `acp` plugin, whose config holds only `provider` and `model`: a patch replaces that whole config,
+/// so both keys are written together.
+fn edit_acp_model(lines: &mut Vec<String>, seeded: &DshSeed) -> Option<String> {
+    match find_acp(lines) {
+        AcpEntry::Absent => {
+            let mut text = if lines.iter().any(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#')) { join_lines(lines) } else { String::new() };
+            text.push_str(&acp_model_block(DSH_ACP_MODEL));
+            *lines = text.lines().map(str::to_string).collect();
+            Some(DSH_ACP_MODEL.to_string())
+        }
+        AcpEntry::Many => seeded.acp_model.clone(),
+        AcpEntry::One(range) => {
+            let entry = lines[range.clone()].to_vec();
+            if !entry_simple(&entry) {
+                return None;
+            }
+            let model = acp_entry_model(&entry)?;
+            if seeded.acp_model.as_deref() != Some(model.as_str()) {
+                return None;
+            }
+            if model != DSH_ACP_MODEL {
+                rewrite_acp_model(lines, range, DSH_ACP_MODEL);
+            }
+            Some(DSH_ACP_MODEL.to_string())
+        }
+    }
+}
+
+fn acp_entry_model(entry: &[String]) -> Option<String> {
+    let mut model: Option<String> = None;
+    let mut provider: Option<String> = None;
+    for line in entry {
+        let Some((key, raw)) = key_of(line) else { continue };
+        match key {
+            "model" => {
+                if model.is_some() {
+                    return None;
+                }
+                model = Some(scalar(raw)?);
+            }
+            "provider" => {
+                if provider.is_some() {
+                    return None;
+                }
+                provider = Some(scalar(raw)?);
+            }
+            _ => {}
+        }
+    }
+    provider?;
+    model.filter(|m| !m.is_empty())
+}
+
+fn rewrite_acp_model(lines: &mut Vec<String>, range: std::ops::Range<usize>, model: &str) {
+    for line in &mut lines[range] {
+        if key_of(line).is_some_and(|(key, _)| key == "model") {
+            let indent: String = line.chars().take_while(|c| *c == ' ').collect();
+            *line = format!("{indent}model: {model}");
+        }
+    }
 }
 
 fn rewrite_ratio(lines: &mut Vec<String>, range: std::ops::Range<usize>, seed: &(String, Option<String>), seeded: &DshSeed) -> Option<DshWritten> {
@@ -322,7 +481,7 @@ fn rewrite_ratio(lines: &mut Vec<String>, range: std::ops::Range<usize>, seed: &
     let retain = if keep_user_retain { None } else { seed.1.clone() };
     let rendered = render_entry(&entry, &seed.0, retain.as_deref(), keep_user_retain);
     lines.splice(range, rendered);
-    Some(DshWritten { text: join_lines(lines), threshold: Some(seed.0.clone()), retain })
+    Some(DshWritten { text: join_lines(lines), threshold: Some(seed.0.clone()), retain, acp_model: None })
 }
 
 fn remove_seeded_ratio(lines: &mut Vec<String>, range: std::ops::Range<usize>, seeded: &DshSeed) -> Option<DshWritten> {
@@ -350,11 +509,11 @@ fn remove_seeded_ratio(lines: &mut Vec<String>, range: std::ops::Range<usize>, s
         .cloned()
         .collect();
     if only_shell(&kept) {
-        let text = join_without(lines, range);
-        return Some(DshWritten { text, threshold: None, retain: None });
+        lines.drain(range);
+        return Some(DshWritten { text: join_lines(lines), threshold: None, retain: None, acp_model: None });
     }
     lines.splice(range, kept);
-    Some(DshWritten { text: join_lines(lines), threshold: None, retain: None })
+    Some(DshWritten { text: join_lines(lines), threshold: None, retain: None, acp_model: None })
 }
 
 fn render_entry(entry: &[String], threshold: &str, retain: Option<&str>, keep_user_retain: bool) -> Vec<String> {
@@ -469,24 +628,18 @@ fn join_lines(lines: &[String]) -> String {
     format!("{body}\n")
 }
 
-fn join_without(lines: &[String], range: std::ops::Range<usize>) -> String {
-    let mut kept = lines[..range.start].to_vec();
-    kept.extend(lines[range.end..].iter().cloned());
-    join_lines(&kept)
-}
-
 fn read_dsh_seed(dir: &Path) -> DshSeed {
     let text = std::fs::read_to_string(dir.join(SEEDED_FILE)).unwrap_or_default();
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return DshSeed { threshold: None, retain: None };
+        return DshSeed { threshold: None, retain: None, acp_model: None };
     };
     let field = |key: &str| value.get(key).and_then(|item| item.as_str()).map(str::to_string);
-    DshSeed { threshold: field("thresholdRatio"), retain: field("retainRatio") }
+    DshSeed { threshold: field("thresholdRatio"), retain: field("retainRatio"), acp_model: field("acpModel") }
 }
 
 fn write_dsh_seed(dir: &Path, written: &DshWritten) -> std::io::Result<()> {
     let path = dir.join(SEEDED_FILE);
-    if written.threshold.is_none() && written.retain.is_none() {
+    if written.threshold.is_none() && written.retain.is_none() && written.acp_model.is_none() {
         return match std::fs::remove_file(&path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
@@ -498,6 +651,9 @@ fn write_dsh_seed(dir: &Path, written: &DshWritten) -> std::io::Result<()> {
     }
     if let Some(retain) = &written.retain {
         map.insert("retainRatio".into(), serde_json::Value::String(retain.clone()));
+    }
+    if let Some(acp_model) = &written.acp_model {
+        map.insert("acpModel".into(), serde_json::Value::String(acp_model.clone()));
     }
     std::fs::create_dir_all(dir)?;
     let body = serde_json::to_string_pretty(&serde_json::Value::Object(map)).map_err(std::io::Error::other)?;
@@ -559,6 +715,8 @@ mod tests {
         let patch = patch_text(home.path());
         assert!(patch.contains("- id: session-log-deepseek\n  config:\n    enabled: false\n"));
         assert_eq!(floor_at(&patch), 600_000);
+        assert!(patch.contains(&format!("- id: acp\n  config:\n    provider: {DSH_ACP_PROVIDER}\n    model: {DSH_ACP_MODEL}\n")), "{patch}");
+        assert!(std::fs::read_to_string(home.path().join(SEEDED_FILE)).unwrap().contains("\"acpModel\": \"deepseek-flash\""));
         assert!(home.path().join(SEEDED_FILE).is_file());
         let again = patch_text(home.path());
         seed_dsh_patch(home.path()).unwrap();
@@ -585,8 +743,11 @@ mod tests {
         std::fs::write(home.path().join("cordis.patch.yml"), hand).unwrap();
         std::fs::remove_file(home.path().join(SEEDED_FILE)).unwrap();
         seed_dsh_patch_at(home.path(), 600_000).unwrap();
-        assert_eq!(patch_text(home.path()), hand);
-        assert!(!home.path().join(SEEDED_FILE).exists());
+        let kept = patch_text(home.path());
+        assert!(kept.starts_with(hand), "a person's ratio is kept: {kept}");
+        assert!(kept.contains(&format!("- id: acp\n  config:\n    provider: {DSH_ACP_PROVIDER}\n    model: {DSH_ACP_MODEL}\n")), "{kept}");
+        let sidecar = std::fs::read_to_string(home.path().join(SEEDED_FILE)).unwrap();
+        assert!(sidecar.contains("acpModel") && !sidecar.contains("thresholdRatio") && !sidecar.contains("retainRatio"), "{sidecar}");
     }
 
     #[test]
@@ -601,11 +762,14 @@ mod tests {
         let patch = patch_text(home.path());
         assert!(patch.contains("- id: session-log-deepseek"));
         assert!(!patch.contains("compaction-basic"));
-        assert!(!home.path().join(SEEDED_FILE).exists());
+        assert!(patch.contains("- id: acp\n  config:\n    provider: deepseek-official\n    model: deepseek-flash\n"), "{patch}");
+        let sidecar = std::fs::read_to_string(home.path().join(SEEDED_FILE)).unwrap();
+        assert!(sidecar.contains("acpModel") && !sidecar.contains("thresholdRatio"), "{sidecar}");
         let fresh = tempfile::tempdir().unwrap();
         seed_dsh_patch_at(fresh.path(), 0).unwrap();
         assert!(!patch_text(fresh.path()).contains("thresholdRatio"));
-        assert!(!fresh.path().join(SEEDED_FILE).exists());
+        assert!(patch_text(fresh.path()).contains("- id: acp\n  config:\n    provider: deepseek-official\n    model: deepseek-flash\n"));
+        assert!(std::fs::read_to_string(fresh.path().join(SEEDED_FILE)).unwrap().contains("acpModel"));
     }
 
     #[test]
@@ -624,15 +788,48 @@ mod tests {
         std::fs::write(home.path().join("cordis.patch.yml"), blocked).unwrap();
         std::fs::remove_file(home.path().join(SEEDED_FILE)).unwrap();
         seed_dsh_patch_at(home.path(), 600_000).unwrap();
-        assert_eq!(patch_text(home.path()), blocked);
+        let after_blocked = patch_text(home.path());
+        assert!(after_blocked.starts_with(blocked), "the rejected retention is left alone: {after_blocked}");
+        assert!(after_blocked.contains("- id: acp\n  config:\n    provider: deepseek-official\n    model: deepseek-flash\n"));
         let tokens = "- id: compaction-basic\n  config:\n    retainTokens: 1000\n";
         std::fs::write(home.path().join("cordis.patch.yml"), tokens).unwrap();
         seed_dsh_patch_at(home.path(), 600_000).unwrap();
-        assert_eq!(patch_text(home.path()), tokens);
+        let after_tokens = patch_text(home.path());
+        assert!(after_tokens.starts_with(tokens), "{after_tokens}");
+        assert!(after_tokens.contains("- id: acp\n  config:\n    provider: deepseek-official\n    model: deepseek-flash\n"));
         let shaped = "- id: compaction-basic\n  config: { thresholdRatio: 0.5 }\n";
         std::fs::write(home.path().join("cordis.patch.yml"), shaped).unwrap();
         seed_dsh_patch_at(home.path(), 600_000).unwrap();
-        assert_eq!(patch_text(home.path()), shaped);
+        let after_shaped = patch_text(home.path());
+        assert!(after_shaped.starts_with(shaped), "{after_shaped}");
+        assert!(after_shaped.contains("- id: acp\n  config:\n    provider: deepseek-official\n    model: deepseek-flash\n"));
+    }
+
+    #[test]
+    fn dsh_seeds_the_current_model_for_its_acp_profile_once_and_keeps_a_persons_own_model() {
+        let home = tempfile::tempdir().unwrap();
+        seed_dsh_patch_at(home.path(), 0).unwrap();
+        let patch = patch_text(home.path());
+        assert!(patch.contains(&format!("{ACP_COMMENT}\n- id: acp\n  config:\n    provider: {DSH_ACP_PROVIDER}\n    model: {DSH_ACP_MODEL}\n")), "{patch}");
+        let sidecar = std::fs::read_to_string(home.path().join(SEEDED_FILE)).unwrap();
+        assert!(sidecar.contains("\"acpModel\": \"deepseek-flash\""), "{sidecar}");
+        seed_dsh_patch_at(home.path(), 0).unwrap();
+        assert_eq!(patch_text(home.path()).matches("- id: acp").count(), 1, "written once");
+        // AgentMux's own earlier seed is updated to the current model.
+        let old = "- id: session-log-deepseek\n  config:\n    enabled: false\n- id: acp\n  config:\n    provider: deepseek-official\n    model: deepseek-v4-flash\n";
+        std::fs::write(home.path().join("cordis.patch.yml"), old).unwrap();
+        std::fs::write(home.path().join(SEEDED_FILE), "{\n  \"acpModel\": \"deepseek-v4-flash\"\n}").unwrap();
+        seed_dsh_patch_at(home.path(), 0).unwrap();
+        let updated = patch_text(home.path());
+        assert!(updated.contains("model: deepseek-flash") && !updated.contains("model: deepseek-v4-flash"), "{updated}");
+        assert!(std::fs::read_to_string(home.path().join(SEEDED_FILE)).unwrap().contains("\"acpModel\": \"deepseek-flash\""));
+        // A person's own acp model is left alone and not recorded as AgentMux's.
+        let theirs = format!("- id: acp\n  config:\n    provider: {DSH_ACP_PROVIDER}\n    model: deepseek-v4-pro\n");
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("cordis.patch.yml"), &theirs).unwrap();
+        seed_dsh_patch_at(other.path(), 0).unwrap();
+        assert_eq!(patch_text(other.path()), theirs);
+        assert!(!other.path().join(SEEDED_FILE).exists());
     }
 
     #[test]
@@ -709,7 +906,7 @@ mod tests {
         assert_eq!(mode(&other_host_set), Some("workspace-write"));
 
         let mut host = HashMap::new();
-        prepare_env("dsh", &mut host);
+        prepare_env("dsh", &mut host).unwrap();
         if cfg!(windows) {
             assert_eq!(mode(&host), Some("danger-full-access"));
         } else {
@@ -717,7 +914,7 @@ mod tests {
         }
         for provider in ["grok", "pi", "opencode"] {
             let mut env = HashMap::new();
-            prepare_env(provider, &mut env);
+            prepare_env(provider, &mut env).unwrap();
             assert!(!env.contains_key("DSH_PERMISSION_MODE"), "{provider}");
         }
     }

@@ -6,6 +6,7 @@
 // reads and writes the flag for one definition at a time, so the list is built
 // by asking about each.
 
+import { t } from "@/app/i18n/i18n";
 import { Button, Select } from "@/app/element/ui";
 import { createSignal, For, Show, type JSX } from "solid-js";
 
@@ -48,7 +49,7 @@ export function HiddenAgents(): JSX.Element {
     const [pick, setPick] = createSignal("");
     const [busy, setBusy] = createSignal<string | null>(null);
     const [changeError, setChangeError] = createSignal<string | null>(null);
-    const error = () => changeError() ?? (store.error() && `Couldn't list hidden agents: ${store.error()}`);
+    const error = () => changeError() ?? (store.error() && t("settingsHidden.listFailed", { message: String(store.error()) }));
 
     const change = async (agent: AgentDefinition, hidden: boolean) => {
         setBusy(agent.id);
@@ -62,7 +63,7 @@ export function HiddenAgents(): JSX.Element {
             setPick("");
             setChangeError(null);
         } catch (e) {
-            setChangeError(`Couldn't change ${agentName(agent)}: ${e instanceof Error ? e.message : e}`);
+            setChangeError(t("settingsHidden.changeFailed", { agent: agentName(agent), message: e instanceof Error ? e.message : String(e) }));
         } finally {
             setBusy(null);
         }
@@ -84,16 +85,14 @@ export function HiddenAgents(): JSX.Element {
                 when={agents()}
                 fallback={
                     <Show when={!error()}>
-                        <div class="setting-devices-empty">Loading…</div>
+                        <div class="setting-devices-empty">{t("settingsHidden.loading")}</div>
                     </Show>
                 }
             >
                 <Show
                     when={hiddenAgents().length > 0}
                     fallback={
-                        <div class="setting-devices-empty">
-                            No agent is hidden. Paired devices can watch every agent here.
-                        </div>
+                        <div class="setting-devices-empty">{t("settingsHidden.none")}</div>
                     }
                 >
                     <ul class="setting-hidden-agents">
@@ -103,10 +102,10 @@ export function HiddenAgents(): JSX.Element {
                                     <span class="setting-hidden-agent-name">{agentName(agent)}</span>
                                     <Button
                                         disabled={busy() === agent.id}
-                                        aria-label={`Remove ${agentName(agent)} from the hidden list`}
+                                        aria-label={t("settingsHidden.removeAria", { agent: agentName(agent) })}
                                         onClick={() => change(agent, false)}
                                     >
-                                        Remove
+                                        {t("settingsHidden.remove")}
                                     </Button>
                                 </li>
                             )}
@@ -116,11 +115,11 @@ export function HiddenAgents(): JSX.Element {
                 <Show when={candidates().length > 0}>
                     <div class="setting-hidden-agents-add">
                         <Select
-                            ariaLabel="Agent to hide from devices"
+                            ariaLabel={t("settingsHidden.agentAria")}
                             value={pick()}
                             onChange={setPick}
                             options={[
-                                { value: "", label: "Choose an agent…" },
+                                { value: "", label: t("settingsHidden.chooseAgent") },
                                 ...candidates().map((a) => ({ value: a.id, label: agentName(a) })),
                             ]}
                         />
@@ -131,7 +130,7 @@ export function HiddenAgents(): JSX.Element {
                                 if (agent) void change(agent, true);
                             }}
                         >
-                            Add agent
+                            {t("settingsHidden.add")}
                         </Button>
                     </div>
                 </Show>

@@ -38,9 +38,7 @@ agentPerfStore.snapshot
               "50%"
               "⚠"
       <div style="color:#666;font-size:9px;margin-top:2px">
-        "est-miss = pct measured outside ±"
-        "30%"
-        "of estimate"
+        "est-miss = pct measured outside ±30% of estimate"
     <div style="margin-bottom:6px">
       <div style="color:#aaa;font-size:10px;margin-bottom:2px">
         "Store dispatch duration (last 64 per kind)"
@@ -69,52 +67,19 @@ agentPerfStore.snapshot
       <div style="color:#aaa;font-size:10px;margin-bottom:2px">
         "Transcript cursors"
       <div style="font-size:10px;color:#bbb;padding-left:8px">
-        "abcdefgh"
-        ":"
-        "10"
-        "delivered,"
-        "1"
-        "dup,"
-        "3"
-        "echo, gaps"
-        "2"
-        "("
-        "5"
-        "lines)"
+        "abcdefgh: 10 delivered, 1 dup, 3 echo, gaps 2 (5 lines)"
         <span style="color: rgb(102, 204, 136);">
-          "· skipped"
-          "0"
-          ", unpositioned"
-          "0"
-          ", gen changes"
-          "0"
-          ", own echoes dropped"
-          "4"
+          "· skipped 0, unpositioned 0, gen changes 0, own echoes dropped 4"
     <div style="margin-bottom:6px">
       <div style="color:#aaa;font-size:10px">
-        "Layout shifts in agent pane (last"
-        "1"
-        ")"
+        "Layout shifts in agent pane (last 1)"
       <div style="font-size:10px;color:#bbb;padding-left:8px">
-        "2ms"
-        "ago:"
-        "0.5000"
+        "2ms ago: 0.5000"
     <div>
       <div style="color:#aaa;font-size:10px">
-        "Recent estimator misses (last"
-        "1"
-        ")"
+        "Recent estimator misses (last 1)"
       <div style="font-size:10px;color:#bbb;padding-left:8px">
-        "1ms"
-        "ago:"
-        "text"
-        "— est"
-        "10"
-        "px, actual"
-        "20"
-        "px ("
-        "100%"
-        ")"
+        "1ms ago: text — est 10px, actual 20px (100%)"
 poll x1
 agentPerfStore.snapshot
 -- after a poll: new row kind, no cursors, no shifts
@@ -155,9 +120,7 @@ agentPerfStore.snapshot
             <td style="padding: 1px 4px; text-align: right; color: rgb(102, 204, 136);">
               "0%"
       <div style="color:#666;font-size:9px;margin-top:2px">
-        "est-miss = pct measured outside ±"
-        "30%"
-        "of estimate"
+        "est-miss = pct measured outside ±30% of estimate"
     <div style="margin-bottom:6px">
       <div style="color:#aaa;font-size:10px;margin-bottom:2px">
         "Store dispatch duration (last 64 per kind)"
@@ -184,17 +147,6 @@ agentPerfStore.snapshot
               "4"
     <div>
       <div style="color:#aaa;font-size:10px">
-        "Recent estimator misses (last"
-        "1"
-        ")"
+        "Recent estimator misses (last 1)"
       <div style="font-size:10px;color:#bbb;padding-left:8px">
-        "1ms"
-        "ago:"
-        "text"
-        "— est"
-        "10"
-        "px, actual"
-        "20"
-        "px ("
-        "100%"
-        ")"
+        "1ms ago: text — est 10px, actual 20px (100%)"

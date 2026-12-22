@@ -24,8 +24,6 @@ vars:
     RM: '{{if eq OS "windows"}}pwsh -Command Remove-Item -Force -ErrorAction SilentlyContinue{{else}}rm -f{{end}}'
     RMRF: '{{if eq OS "windows"}}pwsh -Command Remove-Item -Force -Recurse -ErrorAction SilentlyContinue{{else}}rm -rf{{end}}'
     DATE: '{{if eq OS "windows"}}pwsh -Command Get-Date -UFormat{{else}}date{{end}}'
-    ARTIFACTS_BUCKET: agentmux-github-artifacts/staging
-    RELEASES_BUCKET: dl.agentmux.ai/releases
     # Cargo settings for DEV builds only (`task dev`, `dev:standalone`): the release profile is full LTO with
     # one codegen unit, which is slow and takes several GB of commit to link; that is right for a release and
     # wrong for a build someone is going to run once and edit. The profile stays `release` (so every
@@ -33,11 +31,6 @@ vars:
     # the environment; package and release builds do not pass this and keep Cargo.toml's profile.
     # Empty for any build that does not ask: `{{.CARGO_ENV}}` below renders nothing.
     DEV_CARGO_ENV: 'export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_OPT_LEVEL=1 CARGO_PROFILE_RELEASE_INCREMENTAL=true; '
-    # WinGet PackageIdentifier — distinct from the already-published MSIX/Store
-    # identity (AgentMux.AgentMux, Store ID 9P9QCXNNCRK3). Never submitted to
-    # winget-pkgs yet, so free to pick; see
-    # docs/specs/SPEC_WINGET_PACKAGE_BOOTSTRAP_2026_09_10.md.
-    WINGET_PACKAGE: AgentMux.AI
 
 tasks:
     changeset:
@@ -116,20 +109,6 @@ tasks:
         env:
             AGENTMUX_ENVFILE: "{{.ROOT_DIR}}/.env"
             AGENTMUX_DEV: "1"
-
-    storybook:
-        desc: Start the Storybook server.
-        cmd: npm run storybook
-        deps:
-            - npm:install
-
-    storybook:build:
-        desc: Build the Storybook static site.
-        cmd: npm run build-storybook
-        generates:
-            - storybook-static/**/*
-        deps:
-            - npm:install
 
     copy:schema:
         desc: Copy schema directory to dist
@@ -400,61 +379,6 @@ tasks:
         desc: Get the current package version, or bump version if args are present. To pass args to `version.cjs`, add them after `--`. See `version.cjs` for usage definitions for the arguments.
         cmd: node version.cjs {{.CLI_ARGS}}
 
-    artifacts:upload:
-        desc: Uploads build artifacts to the staging bucket in S3. To add additional AWS CLI arguments, add them after `--`.
-        vars:
-            ORIGIN: "{{.TARGET_DIR}}/release/"
-            DESTINATION: "{{.ARTIFACTS_BUCKET}}/{{.VERSION}}"
-        cmd: aws s3 cp "{{.ORIGIN}}/" s3://{{.DESTINATION}}/ --recursive --exclude "*/*" --exclude "builder-*.yml" {{.CLI_ARGS}}
-
-    artifacts:download:*:
-        desc: Downloads the specified artifacts version from the staging bucket. To add additional AWS CLI arguments, add them after `--`.
-        vars:
-            DL_VERSION: '{{ replace "v" "" (index .MATCH 0)}}'
-            ORIGIN: "{{.ARTIFACTS_BUCKET}}/{{.DL_VERSION}}"
-            DESTINATION: "artifacts/{{.DL_VERSION}}"
-        cmds:
-            - '{{.RMRF}} "{{.DESTINATION}}"'
-            - aws s3 cp s3://{{.ORIGIN}}/ {{.DESTINATION}}/ --recursive {{.CLI_ARGS}}
-
-    artifacts:publish:*:
-        desc: Publishes the specified artifacts version from the staging bucket to the releases bucket. To add additional AWS CLI arguments, add them after `--`.
-        vars:
-            UP_VERSION: '{{ replace "v" "" (index .MATCH 0)}}'
-            ORIGIN: "{{.ARTIFACTS_BUCKET}}/{{.UP_VERSION}}"
-            DESTINATION: "{{.RELEASES_BUCKET}}"
-        cmd: |
-            OUTPUT=$(aws s3 cp s3://{{.ORIGIN}}/ s3://{{.DESTINATION}}/ --recursive {{.CLI_ARGS}})
-
-            for line in $OUTPUT; do
-                PREFIX=${line%%{{.DESTINATION}}*}
-                SUFFIX=${line:${#PREFIX}}
-                if [[ -n "$SUFFIX" ]]; then
-                    echo "https://$SUFFIX"
-                fi
-            done
-    artifacts:snap:publish:*:
-        desc: Publishes the specified artifacts version to Snapcraft.
-        vars:
-            UP_VERSION: '{{ replace "v" "" (index .MATCH 0)}}'
-            CHANNEL: '{{if contains "beta" .UP_VERSION}}beta{{else}}beta,stable{{end}}'
-        cmd: |
-            echo "Releasing to channels: [{{.CHANNEL}}]"
-            for file in agentmux_{{.UP_VERSION}}_*.snap; do
-                echo "Publishing $file"
-                snapcraft upload --release={{.CHANNEL}} $file
-                echo "Finished publishing $file"
-            done
-
-    artifacts:winget:publish:*:
-        desc: Submits a version bump request to WinGet for the latest release.
-        status:
-            - exit {{if contains "beta" .UP_VERSION}}0{{else}}1{{end}}
-        vars:
-            UP_VERSION: '{{ replace "v" "" (index .MATCH 0)}}'
-        cmd: |
-            wingetcreate update {{.WINGET_PACKAGE}} -s -v {{.UP_VERSION}} -u "https://{{.RELEASES_BUCKET}}/{{.APP_NAME}}-win32-x64-{{.UP_VERSION}}.msi" -t {{.GITHUB_TOKEN}}
-
     # dev:installwsh removed — wsh has been retired.
     # See docs/specs/archive/SPEC_RETIRE_WSH_2026_04_12.md.
 
@@ -504,11 +428,6 @@ tasks:
             - package-lock.json
             - package.json
         cmd: node scripts/npm-ci.mjs
-
-    copyfiles:*:*:
-        desc: Recursively copy directory and its contents.
-        internal: true
-        cmd: '{{if eq OS "windows"}}pwsh -Command Copy-Item -Recurse -Force -Path {{index .MATCH 0}} -Destination {{index .MATCH 1}}{{else}}mkdir -p "$(dirname {{index .MATCH 1}})" && cp -r {{index .MATCH 0}} {{index .MATCH 1}}{{end}}'
 
     clean:
         desc: clean dist directories
@@ -891,9 +810,12 @@ tasks:
         platforms: [linux]
         cmds:
             - |
-                # Resolve CEF runtime via shell helper. Three-tier order:
+                # Resolve CEF runtime via shell helper. Order:
                 #   1. $AGENTMUX_CEF_RUNTIME_DIR (explicit override)
-                #   2. ~/cef-build/chromium_git/chromium/src/out/Release_GN_x64 (default)
+                #   2. the pinned runtime (scripts/cef-build/cef-runtime-pins.sh):
+                #      a matching local ~/cef-build tree, then the pinned
+                #      release downloaded into ~/.cache/agentmux/cef-runtime/
+                #      (a mismatched local tree is refused, not bundled)
                 #   3. cef-dll-sys cargo cache (fallback — upstream, drag broken)
                 # See docs/specs/patched-libcef-bundling-2026-05-08.md.
                 CEF_DIR="$(bash scripts/resolve-cef-runtime.sh)"

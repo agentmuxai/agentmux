@@ -16,6 +16,7 @@
  * docs/specs/SPEC_UPGRADE_FOR_USERS_AND_AGENTS_2026_10_15.md §3.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { pushNotification } from "@/app/store/flash-notifications";
 import { clearUpgradeStarted, noteUpgradeStarted } from "@/app/store/headless-upgrade";
 import { serverCapIs } from "@/app/store/server-caps";
@@ -29,6 +30,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AppUpdateStatus } from "@/types/rpc/AppUpdateStatus";
 import type { DownloadStatus } from "@/types/rpc/DownloadStatus";
+import type { UpgradeNotice } from "@/types/rpc/UpgradeNotice";
 import type { WaitingOn } from "@/types/rpc/WaitingOn";
 
 export type { AppUpdateStatus } from "@/types/rpc/AppUpdateStatus";
@@ -83,17 +85,27 @@ export async function checkForUpdate(): Promise<void> {
 /**
  * Whether the person's Check for update, having found a release, goes on to download it: one click for "find it and
  * fetch it"; the restart that installs it stays a click of its own. Only this window's click chains into the
- * download: srv's check command stays read-only, so an agent asking for a check starts nothing. Not for a Store
- * install (the Store downloads), an install that can't download itself or must install an earlier version first, a
- * release that already has a download (running, staged or failed: the panel's Retry stays the way back), or when the
- * person turned `update:autodownload` off, which keeps the Download button as the second step.
+ * download: srv's check command stays read-only, so an agent asking for a check starts nothing. Not when the cloud
+ * updates this server (this page has no installer), not for a Store install (the Store downloads), an install that
+ * can't download itself or must install an earlier version first, a release that already has a download (running,
+ * staged or failed: the panel's Retry stays the way back), or when the person turned `update:autodownload` off,
+ * which keeps the Download button as the second step.
  */
 export function downloadFollowsCheck(
     s: AppUpdateStatus | null = appUpdate(),
     autodownload: boolean = getSettingsKeyAtom("update:autodownload")() !== false,
 ): boolean {
+    if (serverCapIs("update.who", "cloud")) return false;
     if (!autodownload || viaStore(s) || !s?.can_download || s.install_first) return false;
     return availableRelease(s) !== null && releaseDownload(s) === null;
+}
+
+/**
+ * Drop a "restarting" download state left from the previous connection: once a fresh connection has answered, the
+ * old server that was restarting is gone, so the chip must not stay on "Restarting…" if the new status request fails.
+ */
+export function clearStaleRestarting(): void {
+    if (releaseDownload(appUpdate())?.state === "restarting") setAppUpdate(null);
 }
 
 /** Ask srv for the status now (a window opened after the last event). */
@@ -144,7 +156,7 @@ export function askStore(quiet = false): Promise<void> {
             const r = await getApi()?.approvals?.storeUpdateCheck?.();
             next = r
                 ? { state: r.state, version: r.version ?? "", message: r.message }
-                : { state: "unknown", version: "", message: "this window can't ask the Store" };
+                : { state: "unknown", version: "", message: t("storeUpdate.cantAsk") };
         } catch (e: any) {
             next = { state: "unknown", version: "", message: String(e?.message ?? e) };
         }
@@ -191,26 +203,26 @@ export function storePublishedNotListed(s: AppUpdateStatus | null = appUpdate())
  * Store's own terms; null when it has one (the panel then offers it).
  */
 export function storeStandingLine(offer: StoreOffer | null, checked: string | null, published: string | null = null): string | null {
-    if (!offer) return "Not checked with the Microsoft Store yet";
+    if (!offer) return t("storeUpdate.notChecked");
     switch (offer.state) {
         case "available":
             return null;
         case "asking":
-            return "Asking the Microsoft Store for updates…";
+            return t("storeUpdate.asking");
         case "none":
             if (published) {
-                return `v${published} is published, but the Microsoft Store hasn't listed it for this PC yet${checked ? ` (checked ${checked})` : ""}. This can take a while after the Store certifies a release.`;
+                return checked ? t("storeUpdate.notListedChecked", { version: published, checked }) : t("storeUpdate.notListed", { version: published });
             }
-            return `The Microsoft Store has no newer version${checked ? ` (checked ${checked})` : ""}`;
+            return checked ? t("storeUpdate.noneChecked", { checked }) : t("storeUpdate.none");
         case "no_answer":
-            return "The Microsoft Store didn't answer; try again later.";
+            return t("storeUpdate.noAnswer");
         default:
-            return `Couldn't ask the Microsoft Store${offer.message ? ` (${offer.message})` : ""}.`;
+            return offer.message ? t("storeUpdate.askFailedWhy", { why: offer.message }) : t("storeUpdate.askFailed");
     }
 }
 
 /** What the Store's last install left (host: store_restart): the app came back `updated`, or `stayed` on the version it was closed on. */
-export type StoreCameBack = { state: "none" | "updated" | "stayed"; from: string; target: string; reopen_failed?: boolean };
+type StoreCameBack = { state: "none" | "updated" | "stayed"; from: string; target: string; reopen_failed?: boolean };
 const [storeStayed, setStoreStayed] = createSignal<StoreCameBack | null>(null);
 export { storeStayed, setStoreStayed };
 
@@ -218,7 +230,7 @@ export { storeStayed, setStoreStayed };
  * What the Store reports while it downloads and installs (the host's `store-update-progress` event). `percent` is
  * null when the Store gave no numbers.
  */
-export type StoreProgress = { phase: "pending" | "downloading" | "installing" | "asking"; percent: number | null; doneBytes: number; totalBytes: number };
+type StoreProgress = { phase: "pending" | "downloading" | "installing" | "asking"; percent: number | null; doneBytes: number; totalBytes: number };
 const [storeProgress, setProgress] = createSignal<StoreProgress | null>(null);
 export { storeProgress };
 
@@ -266,10 +278,10 @@ export function acceptStoreProgress(next: unknown): void {
 }
 
 /** The row while the install call is open and the Store asks the person to confirm, in its own window. */
-export const STORE_ASKING_WINDOW_LINE = "The Microsoft Store is asking you to confirm: look for its window.";
+export const storeAskingWindowLine = (): string => t("storeUpdate.askingWindow");
 
 /** The row while the Store installs without asking. */
-export const STORE_INSTALLING_LINE = "Installing: AgentMux closes and opens again.";
+export const storeInstallingLine = (): string => t("storeUpdate.installing");
 
 const megabytes = (bytes: number): number => Math.round(bytes / (1024 * 1024));
 
@@ -284,15 +296,15 @@ export function storeProgressLine(p: StoreProgress | null, version: string): str
         case "pending":
             return null;
         case "downloading": {
-            const what = version ? `Downloading ${version}` : "Downloading the update";
+            const what = version ? t("storeUpdate.downloadingVersion", { version }) : t("storeUpdate.downloadingUpdate");
             if (p.percent === null) return null;
-            const size = p.totalBytes > 0 ? ` (${megabytes(p.doneBytes)} of ${megabytes(p.totalBytes)} MB)` : "";
+            const size = p.totalBytes > 0 ? t("storeUpdate.size", { done: String(megabytes(p.doneBytes)), total: String(megabytes(p.totalBytes)) }) : "";
             return `${what}: ${p.percent}%${size}`;
         }
         case "installing":
-            return STORE_INSTALLING_LINE;
+            return storeInstallingLine();
         case "asking":
-            return STORE_ASKING_WINDOW_LINE;
+            return storeAskingWindowLine();
         default:
             return null;
     }
@@ -316,15 +328,14 @@ export { storeDownloaded, setStoreDownloaded };
  * Said once the update is downloaded. Nothing is installed yet, and closing AgentMux by hand does not install it
  * (Windows swaps the package only when the Store is asked to, which Restart now does).
  */
-export const storeDownloadedLine = (version: string): string =>
-    `Downloaded${version ? ` ${version}` : ""}. Restart now installs it: AgentMux closes and opens again. Closing AgentMux yourself does not install it.`;
+export const storeDownloadedLine = (version: string): string => (version ? t("storeUpdate.downloadedVersion", { version }) : t("storeUpdate.downloaded"));
 
 /** "Vmer", "Vmer and Deke", "Vmer, Deke and 2 more": the agents a restart interrupts, as the close warning names them. */
 function namesLine(names: readonly string[]): string {
     const MAX = 3;
     if (names.length <= 1) return names.join("");
-    if (names.length <= MAX) return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-    return `${names.slice(0, MAX).join(", ")} and ${names.length - MAX} more`;
+    if (names.length <= MAX) return t("storeUpdate.namesAnd", { names: names.slice(0, -1).join(", "), last: names[names.length - 1] });
+    return t("storeUpdate.namesMore", { names: names.slice(0, MAX).join(", "), more: String(names.length - MAX) });
 }
 
 /**
@@ -333,27 +344,28 @@ function namesLine(names: readonly string[]): string {
  * the Store may then ask once more in its own window.
  */
 export const storeRestartAsk = (working: readonly string[] = [], agents = 0): string => {
-    const stops = agents > 0 ? `stops ${agents === 1 ? "its 1 agent" : `its ${agents} agents`}` : "stops every agent in it";
-    const who = working.length > 0 ? ` ${namesLine(working)} ${working.length === 1 ? "is" : "are"} in the middle of a turn and will be interrupted.` : "";
-    return `Restart now closes AgentMux, ${stops}, installs the update and opens AgentMux again.${who}`;
+    const ask = agents > 0 ? t("storeUpdate.restartAsk", { count: agents }) : t("storeUpdate.restartAskAll");
+    return working.length > 0 ? `${ask} ${t("storeUpdate.interrupted", { count: working.length, names: namesLine(working) })}` : ask;
 };
 
 /** Said when the install fell back to the Store page: `why` is the host's reason, when it gave one. */
-export const storeFallbackLine = (why?: string): string => `${why ? `${why} ` : ""}Opened the Microsoft Store page to finish the update.`;
+export const storeFallbackLine = (why?: string): string => `${why ? `${why} ` : ""}${t("storeUpdate.openedPage")}`;
 
 /**
  * Said under "Update in the Store", before it is pressed: what that button does and what comes next. It names
  * "Restart now" only as a button that appears later, since it is not on the row yet.
  */
-export const storeClosesLine = (version: string): string =>
-    `Update in the Store asks the Microsoft Store to download ${version ? `v${version}` : "the update"}. When it is downloaded, a Restart now button appears here: it installs the update and opens AgentMux again.`;
+export const storeClosesLine = (version: string): string => (version ? t("storeUpdate.closesVersion", { version }) : t("storeUpdate.closes"));
 
 /** Added when the Scheduled Task that opens AgentMux again after the update could not be registered. */
-export const storeReopenFailedNote = "AgentMux could not arrange to open itself after the update, so it was opened by hand.";
+const storeReopenFailedNote = (): string => t("storeUpdate.reopenFailed");
+
+/** `line`, with the reopen note after it when AgentMux could not open itself again. */
+const withReopenNote = (line: string, failed: boolean | undefined): string => (failed ? `${line} ${storeReopenFailedNote()}` : line);
 
 /** Said when the app is back on the version the Store closed it on: the install did not happen. */
 export const storeStayedLine = (s: StoreCameBack): string =>
-    `The Store closed AgentMux to install ${s.target ? `v${s.target}` : "an update"}, but this is still v${s.from}. Try Update in the Store again, or install it from the Microsoft Store app.${s.reopen_failed ? ` ${storeReopenFailedNote}` : ""}`;
+    withReopenNote(s.target ? t("storeUpdate.stayedVersion", { target: s.target, from: s.from }) : t("storeUpdate.stayed", { from: s.from }), s.reopen_failed);
 
 /** At start: say how the Store's last install ended, when one was under way. */
 export async function loadStoreCameBack(): Promise<void> {
@@ -361,11 +373,11 @@ export async function loadStoreCameBack(): Promise<void> {
     if (!r || r.state === "none") return;
     const note = { id: "store-update-came-back", timestamp: new Date().toISOString() };
     if (r.state === "updated") {
-        pushNotification({ ...note, icon: "fa-circle-check", title: "AgentMux updated", message: `Updated to v${r.target} through the Microsoft Store.${r.reopen_failed ? ` ${storeReopenFailedNote}` : ""}`, type: "update", expiration: Date.now() + (r.reopen_failed ? 30000 : 10000) });
+        pushNotification({ ...note, icon: "fa-circle-check", title: t("storeUpdate.updatedTitle"), message: withReopenNote(t("storeUpdate.updated", { version: r.target }), r.reopen_failed), type: "update", expiration: Date.now() + (r.reopen_failed ? 30000 : 10000) });
         return;
     }
     setStoreStayed(r);
-    pushNotification({ ...note, icon: "fa-triangle-exclamation", title: "The update did not install", message: storeStayedLine(r), type: "warning", persistent: true });
+    pushNotification({ ...note, icon: "fa-triangle-exclamation", title: t("storeUpdate.notInstalled"), message: storeStayedLine(r), type: "warning", persistent: true });
 }
 
 /** A window asks the Store this long after it starts, then every `STORE_ASK_EVERY_MS`: srv's own cadence for GitHub (`update/auto.rs`). */
@@ -493,9 +505,9 @@ export function stagedUrgency(s: AppUpdateStatus | null = appUpdate(), nowMs: nu
  * A click in the version panel, through the host: srv takes these only from
  * it, so an agent holding the instance key can't make them.
  */
-async function hostAction(action: "download" | "restart" | "cancel", now?: boolean): Promise<void> {
+async function hostAction(action: "download" | "restart" | "cancel" | "dismiss_notice", now?: boolean): Promise<void> {
     const relay = getApi()?.approvals?.appUpdate;
-    if (typeof relay !== "function") throw new Error("This window can't do that; use the release page.");
+    if (typeof relay !== "function") throw new Error(t("storeUpdate.windowCant"));
     acceptAppUpdate(await relay(action, now));
     // A Headless server restarts as the new version: this tab keeps a note of the upgrade it started so it can reload itself
     // when the new version answers (store/headless-upgrade.ts).
@@ -523,6 +535,16 @@ export async function upgradeAndRestart(now: boolean): Promise<void> {
 /** Stop waiting to restart. */
 export async function cancelUpgrade(): Promise<void> {
     await hostAction("cancel");
+}
+
+/** Take away the notice of an upgrade that did not finish (and the record behind it, so it does not come back at the next start). */
+export async function dismissUpgradeNotice(): Promise<void> {
+    await hostAction("dismiss_notice");
+}
+
+/** The notice of an upgrade that did not finish, when there is one: shown until dismissed or an upgrade to that version or a newer one has worked. */
+export function upgradeNotice(s: AppUpdateStatus | null = appUpdate()): UpgradeNotice | null {
+    return s?.upgrade_notice ?? null;
 }
 
 /** Open the version panel, where the Maintenance section shows the release. */

@@ -1,0 +1,339 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// AgentUnavailablePanel — the one "agent can't take a turn" panel. A raised card with a 3px status
+// border, the same accent palette as PaneRow, token colours only. The layout is driven by the
+// `agent-unavailable-panel--<tier>` class (the component measures its own box, so pane zoom is
+// included), not by a global breakpoint: a 240px pane and a maximized one both get the right shape.
+// Spec: docs/specs/SPEC_AGENT_UNAVAILABLE_PANEL_2026_12_12.md §5, §7.
+
+.agent-view {
+    .agent-unavailable-panel {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas:
+            "head"
+            "actions";
+        gap: var(--space-1) var(--space-2);
+        margin: var(--space-1) var(--space-1) 0;
+        padding: var(--space-1) var(--space-2);
+        background: var(--modal-bg-color);
+        border: 1px solid var(--border-color);
+        border-left-width: 3px;
+        border-radius: var(--radius-sm);
+        color: var(--main-text-color);
+        font-size: var(--text-sm);
+        line-height: 1.35;
+        flex-shrink: 0;
+        min-width: 0;
+        overflow: hidden;
+
+        // The accent only reinforces the word and the sigil; it is never the only signal.
+        &--error {
+            border-left-color: var(--error-color);
+            background: color-mix(in srgb, var(--error-bg) 55%, var(--modal-bg-color));
+        }
+        &--warning {
+            border-left-color: var(--warning-color);
+            background: color-mix(in srgb, var(--warning-bg) 55%, var(--modal-bg-color));
+        }
+        &--accent {
+            border-left-color: var(--accent-color);
+            background: color-mix(in srgb, var(--accent-bg) 55%, var(--modal-bg-color));
+        }
+        &--neutral {
+            border-left-color: var(--secondary-text-color);
+        }
+
+        // The sigil, the bold title and the sentence are one run of text across the full width; the close sits at
+        // the top right and takes only its own width.
+        .agent-unavailable-head {
+            grid-area: head;
+            display: flex;
+            align-items: flex-start;
+            gap: var(--space-1-5);
+            min-width: 0;
+
+            .agent-unavailable-lead {
+                flex: 1 1 auto;
+                min-width: 0;
+                margin: 0;
+                color: var(--main-text-color);
+                overflow-wrap: anywhere;
+            }
+
+            .agent-unavailable-sigil {
+                color: var(--secondary-text-color);
+            }
+
+            .agent-unavailable-title {
+                font-weight: 600;
+            }
+
+            .agent-unavailable-suffix {
+                color: var(--secondary-text-color);
+            }
+
+            .agent-unavailable-close {
+                flex: 0 0 auto;
+            }
+        }
+
+        .agent-unavailable-waiting {
+            grid-column: 1 / -1;
+            justify-self: start;
+            max-width: 100%;
+            min-width: 0;
+        }
+
+        .agent-unavailable-held {
+            grid-column: 1 / -1;
+            display: flex;
+            flex-direction: column;
+            gap: var(--space-0-5);
+            max-height: 160px;
+            overflow: auto;
+            padding: var(--space-1);
+            background: color-mix(in srgb, var(--main-bg-color) 60%, transparent);
+            border-radius: var(--radius-sm);
+
+            .agent-unavailable-held-head {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                flex-wrap: wrap;
+                gap: var(--space-1) var(--space-2);
+                color: var(--secondary-text-color);
+                font-size: var(--text-xs);
+
+                // The label wraps instead of forcing the list wider than the panel; Send now keeps its room
+                // on the first line when it fits, and drops to its own line when it does not.
+                > span {
+                    flex: 1 1 8em;
+                    min-width: 0;
+                    overflow-wrap: anywhere;
+                }
+            }
+
+            .agent-unavailable-held-item {
+                display: flex;
+                align-items: flex-start;
+                gap: var(--space-2);
+                min-width: 0;
+
+                pre {
+                    flex: 1 1 auto;
+                    min-width: 0;
+                    margin: 0;
+                    white-space: pre-wrap;
+                    overflow-wrap: anywhere;
+                    font-size: var(--text-xs);
+                }
+
+                .agent-unavailable-held-time {
+                    flex: 0 0 auto;
+                    color: var(--secondary-text-color);
+                    font-size: var(--text-xs);
+                }
+            }
+        }
+
+        .agent-unavailable-note {
+            grid-column: 1 / -1;
+            color: var(--error-text-color);
+            font-size: var(--text-xs);
+            overflow-wrap: anywhere;
+        }
+
+        // The Google Cloud project field (Antigravity's business route): under the sentence, the panel's full width.
+        .agent-unavailable-cloud {
+            grid-column: 1 / -1;
+            display: flex;
+            flex-direction: column;
+            gap: var(--space-1);
+            min-width: 0;
+
+            .agent-unavailable-cloud-field {
+                display: flex;
+                flex-direction: column;
+                gap: var(--space-0-5);
+                min-width: 0;
+                font-size: var(--text-xs);
+                color: var(--secondary-text-color);
+
+                input {
+                    width: 100%;
+                    min-width: 0;
+                    box-sizing: border-box;
+                }
+            }
+
+            .agent-unavailable-cloud-hint {
+                margin: 0;
+                color: var(--secondary-text-color);
+                font-size: var(--text-xs);
+                overflow-wrap: anywhere;
+            }
+
+            .agent-unavailable-cloud-actions {
+                display: flex;
+                flex-wrap: wrap;
+                gap: var(--space-1);
+            }
+        }
+
+        // One row under the text, the primary first. A tier that has less room folds secondaries into More (see
+        // splitActions). Wide and medium rows wrap as a safety, so a long label (a translated one, an account's name)
+        // moves More to a second line instead of being cut; the narrow rows never wrap and shrink the primary instead.
+        .agent-unavailable-actions {
+            grid-area: actions;
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: var(--space-1);
+            min-width: 0;
+
+            .agent-unavailable-action {
+                flex: 0 0 auto;
+                min-width: 0;
+                max-width: 100%;
+            }
+
+            .agent-unavailable-more {
+                flex: 0 0 auto;
+            }
+
+            .agent-unavailable-action-text {
+                display: block;
+                min-width: 0;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+        }
+
+        .agent-unavailable-details {
+            grid-column: 1 / -1;
+            display: flex;
+            flex-direction: column;
+            gap: var(--space-1);
+            max-height: 240px;
+            overflow: auto;
+            padding: var(--space-1);
+            background: color-mix(in srgb, var(--main-bg-color) 60%, transparent);
+            border-radius: var(--radius-sm);
+            color: var(--secondary-text-color);
+            font-size: var(--text-xs);
+
+            .agent-unavailable-detail-text {
+                margin: 0;
+                overflow-wrap: anywhere;
+                white-space: pre-wrap;
+            }
+
+            .agent-unavailable-detail-line {
+                display: flex;
+                gap: var(--space-1);
+                align-items: baseline;
+                margin: 0;
+                flex-wrap: wrap;
+
+                .agent-unavailable-detail-label {
+                    flex: 0 1 auto;
+                    min-width: 0;
+                    color: var(--secondary-text-color);
+                    opacity: 0.8;
+                }
+            }
+
+            .agent-unavailable-code {
+                min-width: 0;
+                font-family: var(--font-mono, monospace);
+                color: var(--main-text-color);
+                overflow-wrap: anywhere;
+            }
+
+            .agent-unavailable-stderr {
+                margin: 0;
+                min-height: 3em;
+                max-height: 160px;
+                overflow: auto;
+                padding: var(--space-1);
+                background: color-mix(in srgb, var(--main-bg-color) 65%, transparent);
+                border-radius: var(--radius-sm);
+                font-family: var(--font-mono, monospace);
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+            }
+
+            .agent-unavailable-copy {
+                margin: 0;
+                color: var(--main-text-color);
+            }
+        }
+    }
+
+    // Narrow and very narrow: the actions stay on one row (primary, then More); only the held list reflows.
+    .agent-unavailable-panel--narrow,
+    .agent-unavailable-panel--very-narrow {
+        .agent-unavailable-actions {
+            flex-wrap: nowrap;
+
+            .agent-unavailable-action {
+                flex: 0 1 auto;
+            }
+        }
+
+        // A held message keeps the full width for its text; time and Cancel move under it.
+        .agent-unavailable-held-item {
+            flex-wrap: wrap;
+
+            pre {
+                flex: 1 0 100%;
+            }
+
+            .agent-unavailable-held-time {
+                flex: 1 0 auto;
+            }
+        }
+
+        // In the held list's header, Send now may take its own line and wrap; it never widens the list.
+        .agent-unavailable-held-head button {
+            max-width: 100%;
+            white-space: normal;
+            overflow-wrap: anywhere;
+        }
+
+        // The waiting chip is a full-width line, and its words wrap instead of running past the edge.
+        .agent-unavailable-waiting {
+            justify-self: stretch;
+
+            button {
+                width: 100%;
+                max-width: 100%;
+                white-space: normal;
+                overflow-wrap: anywhere;
+            }
+        }
+
+        // At the thinnest widths the primary's label may wrap onto a second line rather than clip. This has to
+        // carry the actions class to outrank the base rule that sets the ellipsis.
+        .agent-unavailable-actions .agent-unavailable-action-text {
+            white-space: normal;
+            overflow-wrap: anywhere;
+            text-overflow: clip;
+        }
+    }
+
+    // Very narrow: the panel keeps the pane's own edges.
+    .agent-unavailable-panel--very-narrow {
+        margin: var(--space-1) 0 0;
+        padding: var(--space-1);
+    }
+
+    @media (forced-colors: active) {
+        .agent-unavailable-panel {
+            border-color: CanvasText;
+        }
+    }
+}

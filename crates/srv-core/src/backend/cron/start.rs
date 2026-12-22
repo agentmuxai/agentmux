@@ -9,7 +9,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use super::{CronScheduler, FireOutcome, Fired};
+use super::{CronScheduler, FireOutcome, Fired, MissReason};
 use crate::backend::jobs;
 use crate::backend::storage::cron::CronJob;
 
@@ -24,6 +24,8 @@ pub enum ActionOutcome {
     /// The drone run started. The job's row is running and linked to it
     /// already, and the drone's end closes it.
     Drone,
+    /// The machine or the drone a `run_on` names is not there: the run is skipped, `target_missing`. The text says which.
+    TargetMissing(String),
     Failed(String),
 }
 
@@ -69,6 +71,10 @@ impl CronScheduler {
                     }
                     self.publish_changed();
                     return Fired { run_id, outcome: Some(outcome), waiting: None };
+                }
+                ActionOutcome::TargetMissing(why) => {
+                    tracing::info!(job = %job.name, why, "cron: the run's target is missing");
+                    return self.finish_undelivered(job, run_id, FireOutcome::Missed { reason: MissReason::TargetMissing }, scheduled, delivery_started);
                 }
                 ActionOutcome::Failed(error) => return self.finish_undelivered(job, run_id, FireOutcome::Failed { error }, scheduled, delivery_started),
                 ActionOutcome::Spawned { block_id, def_id, slug, brief, keep } => {

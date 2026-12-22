@@ -6,15 +6,17 @@
 // file, judged and ready for `writeRun`; it does not write it.
 // Spec: docs/specs/SPEC_COMPETITIVE_BENCHMARK_MEMORY_AND_LOAD_TIME_2026_12_07.md sections 4, 6.
 
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { sampleFor } from "./memory.mjs";
+import { sampleFor, settleSteady } from "./memory.mjs";
 import { SCHEMA_VERSION } from "./schema.mjs";
 import { median } from "./stats.mjs";
 import { baselineOf, members } from "./tree.mjs";
 import { judgeRun, MIN_STATE_SAMPLES } from "./validity.mjs";
 
-/** The settle time before each memory state is sampled, and how long it is sampled, in seconds. */
+/** The least settle time before each memory state is sampled, the most it waits for the memory to be steady, and how long it is sampled, in seconds. */
 export const STATE_SETTLE_SECONDS = 60;
+export const STATE_SETTLE_MAX_SECONDS = 240;
 export const STATE_SAMPLE_SECONDS = 60;
 /** The end-of-block sample of a growth run, in seconds. */
 export const GROWTH_SAMPLE_SECONDS = 10;
@@ -71,6 +73,17 @@ async function finish({ driver, adapter, ctx }, run) {
 /** A marker's time after the launch, or null when it was not reached; a value that is not a time counts as not reached. */
 const offset = (t, t0) => (Number.isFinite(t) ? Math.max(0, Math.round(t - t0)) : null);
 
+/**
+ * The host's quiet check, tried again when it fails on the load alone: a machine that has just run a product is still busy for a while
+ * (the system scanning the files the product wrote, the product's own last work), and one 60 s reading at that moment says "busy" for a
+ * reason that passes by itself. A running AgentMux or agent is never waited for: it does not pass by itself (the driver says which with `retry`).
+ */
+export async function waitQuiet(driver, { attempts = 3 } = {}) {
+    let quiet = await driver.quiesce();
+    for (let n = 1; n < attempts && !quiet.ok && quiet.retry; n++) quiet = await driver.quiesce();
+    return quiet;
+}
+
 /** Runs `body` with the product started; the product and its tree are ended whether `body` finishes or throws. */
 async function within(env, s, body) {
     let value;
@@ -115,10 +128,11 @@ const evidenceFor = (ctx, run) => (ctx.evidenceRoot ? join(ctx.evidenceRoot, run
 export async function runLaunch(opts) {
     const { driver, adapter, host, kind, timeoutMs = MARKER_TIMEOUT_MS, capMs = null } = opts;
     const ctx = { driver, ...opts.ctx };
-    const quiet = await driver.quiesce();
+    const quiet = await waitQuiet(driver);
     if (!quiet.ok) return { skipped: quiet.reason };
     if (kind === "cold") await driver.prepareCold(host);
     const run = await base({ ...opts, ctx, startedAt: Date.now() });
+    if (driver.t3Rule) run.t3Rule = driver.t3Rule;
     const s = await armAndStart({ driver, adapter, ctx }, { evidenceDir: evidenceFor(ctx, run) });
     const watch = { pids: s.pids, since: s.t0, timeoutMs };
     const { value: markers, ended } = await within({ driver, adapter, ctx }, s, async () => {
@@ -127,12 +141,65 @@ export async function runLaunch(opts) {
                 const t1 = await driver.firstWindow(watch);
                 const t2 = t1 == null ? null : await driver.firstContent({ ...watch, t1 });
                 const t3 = t2 == null ? null : await driver.firstEcho({ ...watch, t1 });
+                const note = t2 == null ? null : driver.echoNote?.();
+                if (note) run.notes.push(note);
                 return { t1, t2, t3 };
             })(),
             adapter.ready(ctx, s.launched, { pids: s.pids, timeoutMs }),
         ]);
         return { t1Ms: offset(window.t1, s.t0), t2Ms: offset(window.t2, s.t0), t3Ms: offset(window.t3, s.t0), t4Ms: offset(ready, s.t0) };
     }).finally(() => driver.disarm());
+    run.markers = markers;
+    run.product.versionAtEnd = await adapter.version(ctx);
+    if (ended > 0) run.notes.push(`${ended} process(es) were still running after the product quit and were ended`);
+    return { run: judgeRun(run, { quiesced: true, withinCap: insideCap(driver, s.t0, capMs), processGaps: 0, agentReadyMarker: adapter.describe?.().agentReadyMarker }) };
+}
+
+/**
+ * A launch run of a command-line product, seen through its terminal (macOS and Linux). `kind` is first, cold or warm, as for a
+ * window: T1 is the first byte the command writes, T2 the prompt ready (the adapter's `terminal(ctx).promptReady`), T3 the first
+ * streamed token of the mock model's reply to the adapter's test prompt, T4 the end of that reply. `opts.mock` is the mock model the
+ * product talks to: `{ url, first, last }`, the address and the first and last words of its reply. A picture of the screen cannot
+ * be taken of a command, so the text on the terminal at each marker is saved beside the run's evidence instead.
+ */
+export async function runCliLaunch(opts) {
+    const { driver, adapter, host, kind, mock, timeoutMs = MARKER_TIMEOUT_MS, capMs = null } = opts;
+    if (typeof driver.spawnPty !== "function") throw new Error(`the ${driver.os} driver cannot run a command-line product in a terminal`);
+    if (!mock) throw new Error("a command-line launch needs the mock model: pass `mock`");
+    const ctx = { driver, ...opts.ctx, mock };
+    const quiet = await waitQuiet(driver);
+    if (!quiet.ok) return { skipped: quiet.reason };
+    if (kind === "cold") await driver.prepareCold(host);
+    const run = await base({ ...opts, ctx, startedAt: Date.now() });
+    const s = await start({ driver, adapter, ctx });
+    const term = s.launched.terminal;
+    const spec = adapter.terminal(ctx, mock);
+    const evidence = evidenceFor(ctx, run);
+    const keep = async (name) => {
+        if (!evidence) return;
+        mkdirSync(evidence, { recursive: true });
+        writeFileSync(join(evidence, `${name}-${driver.now()}.txt`), `${term.tail(60)}\n`);
+    };
+    const { value: markers, ended } = await within({ driver, adapter, ctx }, s, async () => {
+        const t1 = await term.firstOutput(timeoutMs);
+        const t2 = t1 == null ? null : await term.waitFor(spec.promptReady, { timeoutMs });
+        await keep("prompt");
+        let t3 = null;
+        let t4 = null;
+        if (t2 != null) {
+            const from = term.mark();
+            term.write(spec.prompt);
+            if (spec.submit) {
+                await driver.sleep(spec.submitAfterMs ?? 300); // a key that follows the text at once is read as part of a paste by some products
+                term.write(spec.submit);
+            }
+            t3 = await term.waitFor(mock.first, { timeoutMs, from });
+            await keep("first-token");
+            t4 = t3 == null ? null : await term.waitFor(mock.last, { timeoutMs, from });
+            await keep("reply-end");
+        }
+        return { t1Ms: offset(t1, s.t0), t2Ms: offset(t2, s.t0), t3Ms: offset(t3, s.t0), t4Ms: offset(t4, s.t0) };
+    }).finally(() => term.close());
     run.markers = markers;
     run.product.versionAtEnd = await adapter.version(ctx);
     if (ended > 0) run.notes.push(`${ended} process(es) were still running after the product quit and were ended`);
@@ -146,7 +213,7 @@ export async function runLaunch(opts) {
 export async function runMemory(opts) {
     const { driver, adapter, states = ["S0", "S1", "S5", "SW"], workload = "W1", intervalMs = 1000, capMs = null } = opts;
     const ctx = { driver, ...opts.ctx };
-    const quiet = await driver.quiesce();
+    const quiet = await waitQuiet(driver);
     if (!quiet.ok) return { skipped: quiet.reason };
     const run = await base({ ...opts, ctx, startedAt: Date.now(), kind: "memory" });
     const s = await armAndStart({ driver, adapter, ctx }, { echo: false, evidenceDir: evidenceFor(ctx, run) });
@@ -166,10 +233,15 @@ export async function runMemory(opts) {
             if (name === "S1") await adapter.session(ctx, 1, {});
             if (name === "S5") await adapter.session(ctx, 5, {});
             if (name === "SW") until = adapter.session(ctx, 5, { workload });
-            if (name !== "SW") await driver.sleep(STATE_SETTLE_SECONDS * 1000);
+            if (name !== "SW") {
+                const settled = await settleSteady(driver, { ...common, minSeconds: STATE_SETTLE_SECONDS, maxSeconds: STATE_SETTLE_MAX_SECONDS });
+                run.notes.push(`${name} memory was ${settled.steady ? "steady" : "NOT steady (still changing at the limit)"} after ${settled.seconds} s of settling`);
+            }
             const r = await sampleFor(driver, { ...common, seconds: STATE_SAMPLE_SECONDS, until, minSamples: MIN_STATE_SAMPLES });
             if (until) await until;
-            run.states[name] = { samples: r.samples, processCount: r.processCount };
+            run.states[name] = { samples: r.samples, processCount: r.processCount, ...(r.workingSet.length ? { secondary: { workingSet: r.workingSet } } : {}) };
+            run.notes.push(`${name} tree at the last sample: ${r.tree}`);
+            if (r.workingSet.length) run.notes.push(`${name} private working set, median: ${Math.round(median(r.workingSet) / 2 ** 20)} MiB (the system trims it on an idle product)`);
             gaps += r.partials;
         }
     }).finally(() => driver.disarm());
@@ -185,7 +257,7 @@ export async function runMemory(opts) {
 export async function runGrowth(opts) {
     const { driver, adapter, minutes = 60, blockMinutes = 5, workload = "W1", intervalMs = 1000, capMs = (minutes + blockMinutes) * 60000 + MARKER_TIMEOUT_MS } = opts;
     const ctx = { driver, ...opts.ctx };
-    const quiet = await driver.quiesce();
+    const quiet = await waitQuiet(driver);
     if (!quiet.ok) return { skipped: quiet.reason };
     const run = await base({ ...opts, ctx, startedAt: Date.now(), kind: "growth" });
     const s = await armAndStart({ driver, adapter, ctx }, { echo: false, evidenceDir: evidenceFor(ctx, run) });

@@ -14,7 +14,7 @@ vi.mock("@/app/store/global", () => ({ settingsAtom: () => settings }));
 
 import { UsePathToggle } from "./UsePathToggle";
 
-const toggle = () => screen.getByRole("switch", { name: "Use the CLI on my PATH" });
+const toggle = () => screen.getByRole("switch", { name: "Use my own installed harness" });
 
 describe("UsePathToggle", () => {
     beforeEach(() => {

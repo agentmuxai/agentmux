@@ -41,9 +41,15 @@
     font-size: var(--text-base);
 }
 
+// An error line is the theme's error colour: the warning colour is amber in Nord and a dark neutral in White, which made an
+// error read like the help line above it (#50370). Some themes are monochrome on purpose (White, Vantablack), and their error
+// colour is a neutral too, so the line also has a bar of that colour on its edge: it is told apart from the help line by its
+// shape in every theme, not only by its hue.
 .warden-manager-error {
     font-size: 0.85em;
-    color: var(--warning-text-color);
+    color: var(--error-text-color);
+    border-left: 2px solid var(--error-text-color);
+    padding-left: var(--space-2);
 }
 
 .warden-manager-table {

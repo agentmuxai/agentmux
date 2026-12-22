@@ -94,7 +94,7 @@ RemoteHelperRemoveCommand {"connection":"db1","blockid":"blk-1"} {"timeout":4500
       <span>
         "Where tmux is on this host"
       <input placeholder="Search the login shell's PATH" type="text" class="ui-input" value="">
-notice: Remove helper failed: ssh refusedDismiss
+notice: BlockedRemove helper failed: ssh refusedDismiss
 -- press Connect
 ConnConnectCommand {"host":"db1","logblockid":"blk-1"} {"timeout":60000}
 -- a failed connect
@@ -178,7 +178,7 @@ ConnConnectCommand {"host":"db1","logblockid":"blk-1"} {"timeout":60000}
       <span>
         "Where tmux is on this host"
       <input placeholder="Search the login shell's PATH" type="text" class="ui-input" value="">
-notice: Connect failed: plain refusalDismiss
+notice: BlockedConnect failed: plain refusalDismiss
 -- press Forget
 RemoteForgetCommand {"connection":"db1"}
 -- forgotten

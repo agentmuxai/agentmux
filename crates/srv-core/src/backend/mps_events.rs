@@ -188,6 +188,8 @@ events! {
     FolderOverlapAsks: super::mps::EVENT_FOLDER_OVERLAP_ASKS => FolderOverlapAsksEvent,
     /// The agents' asks to move or forget a pin, waiting for the person.
     PinAsks: super::mps::EVENT_PIN_ASKS => PinAsksEvent,
+    /// The agents' proposals to add a service to the Jekt registry, waiting for the person.
+    ServiceAsks: super::mps::EVENT_SERVICE_ASKS => ServiceAsksEvent,
     /// The Vault changed, or its agents' requests did; never an entry or a value.
     Vault: super::mps::EVENT_VAULT => VaultEvent,
     /// A pane's process status changed (`broker::process`).
@@ -228,6 +230,10 @@ events! {
     AgentNotice: crate::backend::prompt_events::EVENT_AGENT_NOTICE => crate::backend::prompt_events::NoticeView,
     /// A question srv asks the person in a pane, as a modal over that pane, and its end (`sagas::pane_confirm`).
     PaneConfirm: crate::backend::prompt_events::EVENT_PANE_CONFIRM => crate::backend::prompt_events::PaneConfirmView,
+    /// An agent that needs the person (a message AgentMux could not prove reached it) and the calls of it that wait for an answer, and its end (`turn_gate_panel`).
+    TurnGate: crate::backend::turn_gate_panel::EVENT_TURN_GATE => crate::backend::turn_gate_panel::TurnGateView,
+    /// What a pane says about the messages in its agent's lead's hands, and its end (`jekt_wait_panel`).
+    JektWaiting: crate::backend::jekt_wait_panel::EVENT_JEKT_WAITING => crate::backend::jekt_wait_panel::JektWaitView,
     /// The agents the person said "Always" to, after a change (`backend::agent_grants`).
     AgentGrants: crate::backend::prompt_events::EVENT_AGENT_GRANTS => crate::backend::prompt_events::GrantsEvent,
     /// Who is one of your people, or what is shared with them, changed (`server::people`).
@@ -295,6 +301,9 @@ events! {
     /// An agent's model server was changed through `Agents env_set`, or the change was undone: the agent's pane and
     /// My Agents say so, with an Undo for a short while (`backend::endpoint_notice`).
     AgentEndpointNotice: "agent:endpoint-notice" => crate::backend::endpoint_notice::EndpointNoticeEvent,
+    /// The history of toasts changed (a row was kept, read, removed or cleared): every window sets its bell's badge from the
+    /// unread count it carries, and reads the list itself only when its panel opens (`notifications_handlers`).
+    NotificationsChanged: "notifications:changed" => crate::backend::rpc_types::NotificationsUnread,
 
     // Published by a client through the HTTP relay, which checks the payload (`client_events!`).
     /// A line of a Bash call's output, its exit, its pid or which call it is (`agentmux-bashwrap`).
@@ -307,6 +316,10 @@ events! {
     // Signals with no payload: something changed, and a subscriber refetches what it shows.
     /// The agents list changed.
     AgentsChanged: "agents:changed" => (),
+    /// A dream was queued or moved to another state: the status bar's dreaming count and the Dreams lists read again.
+    DreamsChanged: "dreams:changed" => (),
+    /// A Debug attach began or ended (the cap, Stop, a detach, the switch in Settings): the status bar's chip reads who is attached again.
+    DebugAttachChanged: "debug:attach:changed" => (),
     /// An agent's stored content changed (`setagentcontent`).
     AgentContentChanged: "agentcontent:changed" => (),
     /// An entry was appended to an agent's history.
@@ -352,6 +365,11 @@ events! {
     TrackedBlocksChanged: crate::broker::process::EVENT_TRACKED_BLOCKS_CHANGED => (),
     /// The work queue changed.
     WorkQueueChanged: "workqueue:changed" => (),
+    /// A factory gate's mark changed: an agent marked a task passed or failed at it, or cleared it
+    /// (the Factory MuxAPI spec 1.4).
+    FactoryGate: "factory:gate" => FactoryGateEvent,
+    /// A factory stage crossed its limit, or came back under it.
+    FactoryLimit: "factory:limit" => FactoryLimitEvent,
     /// An Audit row was written (`audit_live`): at most one event per 100 ms; a pane asks `audit.query` for the newest rows.
     AuditChanged: "audit:changed" => (),
 }
@@ -447,6 +465,19 @@ pub struct PathChangedEvent {
     pub path: String,
 }
 
+/// Publish a path-changed event of type `E` to every block in `block_ids`.
+pub(crate) fn publish_path_changed<E: Event<Payload = PathChangedEvent>>(
+    broker: &crate::backend::mps::Broker,
+    path: &std::path::Path,
+    block_ids: &[String],
+) {
+    broker.publish_event::<E>(
+        &PathChangedEvent { path: path.to_string_lossy().into_owned() },
+        block_ids.iter().map(|id| format!("block:{id}")).collect(),
+        0,
+    );
+}
+
 /// `fs:renamed`: a file or folder renamed through `fs.rename`, whoever asked (a document tab, the Editor's
 /// tree, the Files pane). Sent to every window, so each Editor moves its tabs on the old path to the new one.
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
@@ -464,6 +495,26 @@ pub struct FileRenamedEvent {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct BlockRefEvent {
     pub block_id: String,
+}
+
+/// `factory:gate`: one gate of one task was marked. `state` is `passed`, `failed` or `cleared`; `task` is the board's ref
+/// (`#12`, `work#12`). Counts and ids only: never a note or a person's words.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct FactoryGateEvent {
+    pub board: String,
+    pub gate: String,
+    pub task: String,
+    pub state: String,
+}
+
+/// `factory:limit`: a stage crossed its work-in-progress or age limit (`over` true), or came back under it.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct FactoryLimitEvent {
+    pub board: String,
+    pub stage: String,
+    pub over: bool,
 }
 
 /// `jobs:changed`: the job whose runs changed, or `""` when every job may
@@ -533,6 +584,13 @@ pub struct FolderOverlapAsksEvent {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct PinAsksEvent {
     pub asks: Vec<crate::backend::pin_asks::PinAsk>,
+}
+
+/// `serviceasks`: the proposals now waiting for the person.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct ServiceAsksEvent {
+    pub asks: Vec<crate::backend::service_asks::ServiceAsk>,
 }
 
 /// `vault`: the Vault changed (`changed_ms`), or its requests did. Any
@@ -917,7 +975,7 @@ mod tests {
         assert_eq!((empty.eventtype.as_str(), empty.data), ("laninstances", Some(serde_json::json!([]))));
         let error = LanDiscoveryError { error: "bind failed".into() };
         assert_eq!(serde_json::to_value(&error).unwrap(), serde_json::json!({ "error": "bind failed" }));
-        let health = LanDiscoverability { state: "degraded".into(), missing: vec!["192.0.2.7".into()], rebuilds: 1 };
+        let health = LanDiscoverability { state: "degraded".into(), missing: vec!["192.0.2.7".into()], rebuilds: 1, blocked_by: None };
         assert_eq!(serde_json::to_value(&health).unwrap(), serde_json::json!({ "state": "degraded", "missing": ["192.0.2.7"], "rebuilds": 1 }));
     }
 

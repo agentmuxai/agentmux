@@ -300,3 +300,41 @@ describe("the People pane", () => {
         expect((screen.getByLabelText("Write a message") as HTMLTextAreaElement).value).toBe("");
     });
 });
+
+describe("starting a conversation and its members, in the People pane", () => {
+    it("starts a conversation from the rail's button, in place of the one shown, and opens it when it is made", async () => {
+        fake.peopleList = [{ principal: { kind: "person", id: "acct_kit", name: "Kit Lee" }, reachable: true, can_chat: true }];
+        mount();
+        await screen.findByText("general");
+        fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
+        expect(await screen.findByRole("heading", { name: "New conversation" })).toBeTruthy();
+        fireEvent.click(await screen.findByRole("button", { name: /Kit Lee/ }));
+        fireEvent.click(screen.getByRole("button", { name: "Create" }));
+        await waitFor(() => expect(setMeta).toHaveBeenCalledWith(expect.objectContaining({ "chat:conversation": expect.stringMatching(/^c-/) })));
+        expect(fake.conversations.at(-1)).toMatchObject({ kind: "dm" });
+        await waitFor(() => expect(screen.queryByRole("heading", { name: "New conversation" })).toBeNull());
+    });
+
+    it("leaves the new-conversation screen on Cancel, and when another conversation is picked", async () => {
+        mount();
+        await screen.findByText("general");
+        fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
+        await screen.findByRole("heading", { name: "New conversation" });
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(screen.queryByRole("heading", { name: "New conversation" })).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
+        await screen.findByRole("heading", { name: "New conversation" });
+        fireEvent.click(screen.getByRole("button", { name: /^general/ }));
+        await waitFor(() => expect(screen.queryByRole("heading", { name: "New conversation" })).toBeNull());
+    });
+
+    it("opens the members of the conversation shown from its head, and closes them on another conversation", async () => {
+        setBlockMeta({ "chat:conversation": "gen" });
+        mount();
+        await screen.findByText("Everything");
+        fireEvent.click(screen.getByRole("button", { name: "2 members" }));
+        expect(await screen.findByRole("region", { name: "Members" })).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: /^Build crew/ }));
+        await waitFor(() => expect(screen.queryByRole("region", { name: "Members" })).toBeNull());
+    });
+});

@@ -37,14 +37,18 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { prestartContainerAgent, runLaunchFlow } from "../flows/launch-flow";
 import {
     checkCliAuth,
-    linkedAccountFor,
     logInAndConfirm,
     resolveProviderCli,
     type LoginConfirmation,
 } from "../flows/login-and-confirm";
 import { registerController } from "../flows/register-controller";
+import { accountToReconnect } from "../flows/shared-account-relogin";
 import type { LaunchPhase } from "../../../agent-model/launch-phase";
-import type { ProviderDefinition } from "../providers";
+import type { LoginChoice, ProviderDefinition } from "../providers";
+import { choiceTarget } from "../flows/login-choice";
+import { setLoginSubject, subjectOfChoice } from "../flows/login-subject";
+import { ContextMenuModel } from "@/app/store/contextmenu";
+import { t } from "@/app/i18n/i18n";
 import { notifyLinksChanged } from "@/app/view/identity/account-agents";
 import type { Account } from "@/app/view/identity/identity-model";
 import {
@@ -67,7 +71,7 @@ export interface UseAgentControllerStatusOptions {
     blockId: string;
     provider: Accessor<ProviderDefinition | undefined>;
     log: LogFn;
-    onLoginSuccess?: (email: string | null) => void;
+    onLoginSuccess?: (email: string | null, unconfirmed?: boolean) => void;
     /** Forwarded to the launch flow — see `LaunchFlowOptions.onNotify`. */
     onNotify?: (text: string, style: "info" | "warning", kind?: "sign-in") => void;
     /** An account was bound to this agent (`bindExistingAccount`) and the move is in effect or will
@@ -92,6 +96,13 @@ export interface UseAgentControllerStatusOptions {
     getInitialTermSize?: () => { rows: number; cols: number } | undefined;
     /** Forwarded to the launch flow — see `LaunchFlowOptions.onControllerStatus`. */
     onControllerStatus?: (rts: BlockControllerRuntimeStatus) => void;
+}
+
+/** `relogin`'s options. `event`: the click that asked, which a harness with several sign-ins (Pi) opens its menu at; `choice`: the pick. */
+export interface ReloginOpts {
+    retryAfterLogin?: boolean;
+    event?: MouseEvent;
+    choice?: LoginChoice;
 }
 
 export interface UseAgentControllerStatus {
@@ -135,7 +146,7 @@ export interface UseAgentControllerStatus {
      * Always opens the OAuth, bypassing CheckCliAuth. See
      * SPEC_REAUTH_FROM_AUTH_ERROR §11.
      */
-    relogin: (opts?: { retryAfterLogin?: boolean }) => Promise<void>;
+    relogin: (opts?: ReloginOpts) => Promise<void>;
     /**
      * Open a real terminal window (CREATE_NEW_CONSOLE on Windows) running the
      * provider's login command so the OS can open the browser — the piped/PTY
@@ -168,6 +179,12 @@ export interface UseAgentControllerStatus {
      * alone would no-op — it guards on the same in-flight flag).
      */
     useTerminalInstead: () => Promise<void>;
+    /**
+     * An API key was saved or chosen for this agent in the login panel: ends the in-app login in flight, waits for it
+     * to tear down (starting the launch flow at once would clear its cancel and leave it polling), then starts the
+     * agent, which takes the key from the account now linked to it.
+     */
+    startAfterKey: () => Promise<void>;
     cancelLogin: () => void;
     /**
      * True once `cancelLogin()` has fired for the CURRENTLY in-flight login
@@ -291,12 +308,14 @@ export interface UseAgentControllerStatus {
  * to whatever the host's default state is).
  */
 async function buildAuthEnv(
+    blockId: string,
     prov: ProviderDefinition | undefined,
 ): Promise<Record<string, string> | undefined> {
     if (!prov?.authConfigDirEnvVar || !prov?.authDirName) return undefined;
     try {
-        const authDir = await ensureProviderAuthDir(prov.id);
-        const env: Record<string, string> = { [prov.authConfigDirEnvVar]: authDir };
+        const agentId = getBlockMetaKeyAtom(blockId, "agentId")() as string | undefined;
+        const authDir = await ensureProviderAuthDir(prov.id, agentId);
+        const env: Record<string, string> = authDir ? { [prov.authConfigDirEnvVar]: authDir } : {};
         if (prov.authExtraEnv) Object.assign(env, prov.authExtraEnv);
         return env;
     } catch {
@@ -364,7 +383,7 @@ async function startLaunchFlow(c: ControllerCtx) {
     let result: MountResult;
     try {
         // Not awaited here: the launch flow runs its other lookups beside it.
-        const authEnv = buildAuthEnv(prov).then((env) => {
+        const authEnv = buildAuthEnv(opts.blockId, prov).then((env) => {
             markAgentOpen(opts.blockId, "auth_env");
             return env;
         });
@@ -463,10 +482,15 @@ async function forceControllerRefresh(c: ControllerCtx, _context: "login" = "log
 async function recoveryAuthEnv(blockId: string, prov: ProviderDefinition): Promise<Record<string, string>> {
     const authEnv = blockAuthEnv(blockId);
     if (Object.keys(authEnv).length > 0) return authEnv;
-    return (await buildAuthEnv(prov)) ?? {};
+    return (await buildAuthEnv(blockId, prov)) ?? {};
 }
 
 type ReportLoginStep = (s: LoginStep) => void;
+
+/** Whether this pane's sign-in is run in its agent's container (a container agent of a harness that signs in there). */
+function runsInContainer(blockId: string, prov: ProviderDefinition): boolean {
+    return prov.signInInContainer === true && isContainerAgentMode(getBlockMetaKeyAtom(blockId, "agentMode")());
+}
 
 /** The CLI path for a login: block meta's once the agent has launched, else resolved now.
  *  Null when it can't be found (the failure is already reported). */
@@ -477,6 +501,8 @@ async function loginCliPath(
     id: number,
     step: ReportLoginStep,
 ): Promise<string | null> {
+    // A container agent's sign-in runs in its container: this computer's copy of the CLI is not asked for (or installed).
+    if (via !== "terminal" && runsInContainer(c.opts.blockId, prov)) return prov.cliCommand;
     // The CLI path and auth env are in block meta once the agent has
     // launched; reuse them.
     const known = getBlockMetaKeyAtom(c.opts.blockId, "cmd")() as string | undefined;
@@ -490,21 +516,25 @@ async function loginCliPath(
     return resolved.cliPath;
 }
 
-/** Run the provider's login and confirm it signed in. */
+/** Run the provider's login and confirm it signed in. `choice`: the sign-in picked from a harness's menu, run in place of the catalog's. */
 async function runLoginAndConfirm(
     c: ControllerCtx,
-    prov: ProviderDefinition,
+    harness: ProviderDefinition,
     via: LoginVia,
-    cliPath: string,
+    harnessCliPath: string,
     step: ReportLoginStep,
+    choice?: LoginChoice,
 ): Promise<LoginConfirmation> {
     const { opts } = c;
+    const { provider: prov, cliPath } = choice ? choiceTarget(harness, harnessCliPath, choice) : { provider: harness, cliPath: harnessCliPath };
     const authEnv = await recoveryAuthEnv(opts.blockId, prov);
     const agentDefinitionId = getBlockMetaKeyAtom(opts.blockId, "agentId")() as string | undefined;
     // A terminal login skips the link capture; so does a provider
     // whose CLI never prints a link.
     const skipTier1 = via === "terminal" || prov.headlessLoginUrlUnsupported === true;
     step({ step: "provider-login", linkCapture: !skipTier1 });
+    // The terminal's hint is for a login that runs in a terminal, not one the panel shows the link of while it polls.
+    let terminalOpen = skipTier1;
     return logInAndConfirm({
         provider: prov,
         cliPath,
@@ -517,25 +547,28 @@ async function runLoginAndConfirm(
         linkTarget: agentDefinitionId ? { blockId: opts.blockId, agentDefinitionId } : undefined,
         // Refresh the account already bound here instead of minting
         // and orphaning a new one on every retry.
-        existingAccountId: agentDefinitionId ? await linkedAccountFor(agentDefinitionId, prov.id) : undefined,
+        existingAccountId: agentDefinitionId ? await accountToReconnect(agentDefinitionId, prov) : undefined,
         skipTier1,
+        allowTerminalFallback: via === "terminal" || prov.headlessLoginUrlUnsupported === true,
+        containerBlockId: via !== "terminal" && runsInContainer(opts.blockId, prov) ? opts.blockId : undefined,
         // Relogin keeps the in-app session open in runProviderLogin
         // (SPEC_INAPP_CLAUDE_OAUTH_LOGIN_2026_08_03.md §3.1).
         ...(via === "relogin" ? { awaitTier1Completion: true } : {}),
         onTierChange: (event) => {
-            step(event.tier === "fallback" ? { step: "fallback" } : { step: "awaiting-completion", deadlineMs: event.deadlineMs });
+            if (event.tier === "fallback") terminalOpen = true;
+            step(event.tier === "fallback" ? { step: "fallback" } : { step: "awaiting-completion", deadlineMs: event.deadlineMs, hint: terminalOpen ? prov.terminalLoginHint : undefined });
         },
     });
 }
 
 /** A login that signed in: restart a stale process, tell the pane, then retry or start up. */
-async function onLoginSignedIn(c: ControllerCtx, id: number, retryAfterLogin: boolean, email: string | null) {
+async function onLoginSignedIn(c: ControllerCtx, id: number, retryAfterLogin: boolean, email: string | null, unconfirmed?: boolean) {
     const { opts } = c;
     opts.log("auth", retryAfterLogin ? "Login successful — retrying…" : "Login successful");
     c.dispatch({ type: "LoginSucceeded", id });
     // Restart a stale process BEFORE anything is resent to it.
     await forceControllerRefresh(c);
-    opts.onLoginSuccess?.(email);
+    opts.onLoginSuccess?.(email, unconfirmed);
     // loginWaiting() must read false before the resend below:
     // useAgentCommands' fast-fail guard checks it on every send.
     c.dispatch({ type: "LoginRecoveryReleased", id });
@@ -557,7 +590,7 @@ function onLoginNotSignedIn(c: ControllerCtx, via: LoginVia, id: number, result:
 
 /** The pane's own login: "Log in" / "Login Again" (relogin) or "Login via
  *  terminal". One at a time; the reducer drops a second request. */
-async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: boolean) {
+async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: boolean, choice?: LoginChoice) {
     const { opts, store, dispatch } = c;
     if (store.snapshot().login) return;
     const prov = opts.provider();
@@ -569,42 +602,81 @@ async function runPaneLogin(c: ControllerCtx, via: LoginVia, retryAfterLogin: bo
         .find((e) => e.type === "login-started");
     if (!startedEvent || startedEvent.type !== "login-started") return;
     const id = startedEvent.id;
+    // The panel names the provider this signs in to (Pi: GitHub Copilot), not the harness that runs it.
+    setLoginSubject(opts.blockId, choice ? subjectOfChoice(choice, prov.displayName) : null);
     const step: ReportLoginStep = (s) => {
         dispatch({ type: "LoginStepReported", id, ...s });
     };
     try {
+        // A provider with only a key (OpenRouter) has no sign-in to run: the panel's key box is the whole flow, and saving
+        // a key (or Cancel) ends it, as it ends a sign-in.
+        if (choice?.keyOnly) {
+            step({ step: "awaiting-key" });
+            await new Promise<void>((resolve) => keyWaits.set(opts.blockId, resolve));
+            keyWaits.delete(opts.blockId);
+            return;
+        }
         const cliPath = await loginCliPath(c, prov, via, id, step);
         if (cliPath === null) return;
         step({ step: "cli-ready" });
-        const result = await runLoginAndConfirm(c, prov, via, cliPath, step);
-        if (result.kind === "signed-in") await onLoginSignedIn(c, id, retryAfterLogin, result.email);
+        const result = await runLoginAndConfirm(c, prov, via, cliPath, step, choice);
+        if (result.kind === "signed-in") await onLoginSignedIn(c, id, retryAfterLogin, result.email, result.unconfirmed);
         else onLoginNotSignedIn(c, via, id, result);
     } catch (err: any) {
         const msg = `${via === "relogin" ? "Re-login failed" : "Terminal login failed"}: ${err?.message ?? String(err)}`;
         opts.log("auth", msg, "error");
         dispatch({ type: "LoginFailed", id, failure: { kind: "error", message: msg } });
     } finally {
+        setLoginSubject(opts.blockId, null);
         dispatch({ type: "LoginEnded", id });
     }
 }
 
 // The login's window opens inside the click (its URL comes later), and is
 // closed on every way out of the flow if no URL used it (login-window.ts).
-function relogin(c: ControllerCtx, reloginOpts: { retryAfterLogin?: boolean } = {}) {
-    return c.store.snapshot().login
-        ? Promise.resolve()
-        : withLoginWindow(c.opts.provider(), () => runPaneLogin(c, "relogin", reloginOpts.retryAfterLogin ?? true));
+function relogin(c: ControllerCtx, reloginOpts: ReloginOpts = {}) {
+    if (c.store.snapshot().login) return Promise.resolve();
+    const prov = c.opts.provider();
+    // A harness that fronts several sign-ins (Pi) asks which one, at the click that asked for the login.
+    if (prov?.loginChoices && prov.loginChoices.length > 1 && !reloginOpts.choice && reloginOpts.event) {
+        chooseLogin(c, prov.loginChoices, reloginOpts, reloginOpts.event);
+        return Promise.resolve();
+    }
+    // A harness with one in-app sign-in (Hermes: the Nous Portal) has nothing to ask: "Log in" runs it.
+    const choice = reloginOpts.choice ?? (prov?.loginChoices?.length === 1 ? prov.loginChoices[0] : undefined);
+    // A pick is a link-capturing sign-in, so it holds a window as any other does.
+    return withLoginWindow(choice ? {} : prov, () => runPaneLogin(c, "relogin", reloginOpts.retryAfterLogin ?? true, choice));
+}
+
+/** The menu of sign-ins at the click: each pick signs in in the app; the last is the harness's own terminal login. */
+function chooseLogin(c: ControllerCtx, choices: LoginChoice[], reloginOpts: ReloginOpts, event: MouseEvent) {
+    const retryAfterLogin = reloginOpts.retryAfterLogin ?? true;
+    const items: ContextMenuItem[] = choices.map((choice) => ({ label: choice.label, click: () => void relogin(c, { retryAfterLogin, choice }) }));
+    items.push({ type: "separator" }, { label: t("providerCatalog.piChoice.elsewhere"), click: () => void loginViaTerminal(c, { retryAfterLogin }) });
+    ContextMenuModel.showContextMenu(items, event);
 }
 
 // A real visible terminal, so the browser OAuth works: runProviderLogin's
 // tier 3, with tier 1 skipped since the user asked for a terminal.
 function loginViaTerminal(c: ControllerCtx, terminalOpts: { retryAfterLogin?: boolean } = {}) {
+    // A terminal of this computer signs in this computer's copy of the CLI, which a container agent never reads: its sign-in is the
+    // one run in its container, as "Log in" does.
+    const prov = c.opts.provider();
+    if (prov && runsInContainer(c.opts.blockId, prov)) return relogin(c, { retryAfterLogin: terminalOpts.retryAfterLogin });
     return runPaneLogin(c, "terminal", terminalOpts.retryAfterLogin ?? true);
 }
 
+/** The key-only logins waiting for a key, by pane: Cancel (or closing the pane) ends one. Keyed by the pane, not by the
+ *  hook's own context: the panel's Cancel can belong to another use of the hook in the same pane than the click that began
+ *  the login. The shared cancelled flag is no signal, as the next start resets it before a poll could see it. */
+const keyWaits = new Map<string, () => void>();
+
 function cancelLogin(c: ControllerCtx) {
+    // The panel names this sign-in: Cancel closes it at once, whether or not a login is still winding down behind it.
+    setLoginSubject(c.opts.blockId, null);
+    keyWaits.get(c.opts.blockId)?.();
     c.dispatch({ type: "CancelRequested" }, "user");
-    loginBackend().cancel().catch(() => {});
+    loginBackend().cancel({ closeTerminal: true }).catch(() => {});
     c.opts.log("auth", "login cancelled", "warn");
 }
 
@@ -629,7 +701,7 @@ async function useTerminalInstead(c: ControllerCtx) {
         setAuthNotice(
             c,
             "The previous login attempt is taking longer than expected to stop. " +
-            "Please wait a moment and try “Login via terminal” again.",
+            "Please wait a moment and try “Sign in with terminal” again.",
         );
         return;
     }
@@ -637,6 +709,20 @@ async function useTerminalInstead(c: ControllerCtx) {
     setAuthNotice(c, null);
     // A switch of mechanism, not a new decision: keep the same intent.
     await loginViaTerminal(c, { retryAfterLogin: intent });
+}
+
+async function startAfterKey(c: ControllerCtx) {
+    cancelLogin(c);
+    const deadline = Date.now() + 20_000;
+    while (c.store.snapshot().recoveryFlows > 0 && Date.now() < deadline) {
+        await sleep(200);
+    }
+    if (c.store.snapshot().recoveryFlows > 0) {
+        setAuthNotice(c, "The browser sign-in is taking longer than expected to stop. Try again in a moment.");
+        return;
+    }
+    setAuthNotice(c, null);
+    await startLaunchFlow(c);
 }
 
 async function recheckAuthAfterBind(c: ControllerCtx): Promise<boolean> {
@@ -741,6 +827,7 @@ export function useAgentControllerStatus(
     // idempotent, so gating on it could orphan the child.
     onCleanup(() => {
         c.dispatch({ type: "Disposed" });
+        keyWaits.get(c.opts.blockId)?.();
         loginBackend().cancel().catch(() => {});
     });
 
@@ -760,6 +847,7 @@ export function useAgentControllerStatus(
         relogin: (reloginOpts) => relogin(c, reloginOpts),
         loginViaTerminal: (terminalOpts) => loginViaTerminal(c, terminalOpts),
         useTerminalInstead: () => useTerminalInstead(c),
+        startAfterKey: () => startAfterKey(c),
         notifyControllerHealthy: (provesAuth) => notifyControllerHealthy(c, provesAuth),
         forceControllerRefresh: (context) => forceControllerRefresh(c, context),
         cancelLogin: () => cancelLogin(c),

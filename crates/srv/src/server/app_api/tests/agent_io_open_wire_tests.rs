@@ -64,6 +64,7 @@ fn agent_list_result_keeps_its_wire() {
             status: "init".into(),
             session_id: None,
             route_cost_usd: None,
+            gate: None,
         }],
     };
     assert_eq!(

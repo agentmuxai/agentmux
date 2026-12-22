@@ -10,7 +10,7 @@ import { formatLink, parseLink } from "@/app/deeplinks/parse";
 const open = vi.hoisted(() => vi.fn(async (_req: unknown, _opts: unknown) => ({ outcome: "opened", label: "" })));
 vi.mock("@/app/deeplinks/open", () => ({ openDestination: open }));
 
-import { openConnectors, openMemory } from "./section-panes";
+import { openConnectors, openInstructionSets, openMemory } from "./section-panes";
 
 const PERSON = { source: { kind: "person", via: "click" } };
 
@@ -29,8 +29,17 @@ describe("openConnectors / openMemory", () => {
         await openConnectors("mcp");
         expect(open).toHaveBeenLastCalledWith({ view: "connectors", place: "section", values: { section: "mcp" } }, PERSON);
         expect(lastLink()).toBe("agentmux://connectors/mcp");
-        await openMemory("bundles");
-        expect(lastLink()).toBe("agentmux://memory/bundles");
+        await openMemory("skills");
+        expect(lastLink()).toBe("agentmux://memory/skills");
+    });
+
+    it("open the instruction sets in Settings > Agents, at their row", async () => {
+        await openInstructionSets();
+        expect(open).toHaveBeenLastCalledWith(
+            { view: "settings", place: "section", values: { section: "agents" }, anchor: "agents.instruction_sets" },
+            PERSON,
+        );
+        expect(lastLink()).toBe("agentmux://settings/agents#agents.instruction_sets");
     });
 
     it("names the agent when asked for one's Personal memory", async () => {
@@ -39,10 +48,21 @@ describe("openConnectors / openMemory", () => {
         expect(lastLink()).toBe("agentmux://memory/personal?agent=uid-x");
     });
 
-    it("default to Accounts and Global", async () => {
+    it("default to Accounts and Skills", async () => {
         await openConnectors();
         expect(lastLink()).toBe("agentmux://connectors/accounts");
         await openMemory();
-        expect(lastLink()).toBe("agentmux://memory/global");
+        expect(lastLink()).toBe("agentmux://memory/skills");
+    });
+
+    it("opens the new sections and still parses the old History and Metrics links", async () => {
+        await openMemory("conversation-history");
+        expect(lastLink()).toBe("agentmux://memory/conversation-history");
+        await openMemory("pollination");
+        expect(lastLink()).toBe("agentmux://memory/pollination");
+        await openMemory("history");
+        expect(lastLink()).toBe("agentmux://memory/history");
+        await openMemory("metrics");
+        expect(lastLink()).toBe("agentmux://memory/metrics");
     });
 });

@@ -22,7 +22,7 @@ import { onMuxEvent } from "@/app/store/mps";
 import type { StreamFlushQueue } from "../stream-flush-queue";
 
 import { WpsEvent } from "@/app/store/mps-events";
-export interface UseToolChunkStreamOptions {
+interface UseToolChunkStreamOptions {
     blockId: string;
     queue: StreamFlushQueue;
     /** Every output chunk's text, by tool call id (the live status reads a

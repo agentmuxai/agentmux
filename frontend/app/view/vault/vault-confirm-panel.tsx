@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // "Confirm it's you", asked inside the Reveal card where the system has no prompt of its own
-// (docs/specs/SPEC_VAULT_LINUX_CONFIRM_ITS_YOU_AND_PROTECTED_STORAGE_2026_12_05.md §3.1): the Vault
-// passphrase, or choosing one the first time. The answer goes to the host and nowhere else; the card
-// keeps nothing of it once the panel closes.
+// (docs/specs/SPEC_VAULT_LINUX_CONFIRM_ITS_YOU_AND_PROTECTED_STORAGE_2026_12_05.md §3.1): the login
+// password, which the system checks, or the Vault passphrase (choosing one the first time). The answer goes to
+// the host and nowhere else; the card keeps nothing of it once the panel closes.
 
-import { createSignal, Show, type JSX } from "solid-js";
+import { createSignal, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
 
-import { ConfirmPanel, TextInput } from "@/app/element/ui";
+import { Button, ConfirmPanel, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { getApi } from "@/util/app-api";
 import type { ConfirmReply } from "./vault-store";
 
 /** The shortest passphrase the host takes. */
@@ -30,7 +31,20 @@ export function replyText(reply: ConfirmReply): string | null {
     return (reply.free ?? 0) > 0 ? t("vault.confirm.wrongFree", { n: reply.free }) : t("vault.confirm.wrong");
 }
 
+/** The system's own latest line while it checks the login password ("Place your finger on the reader"). */
+function useSystemLine(on: boolean): [Accessor<string | null>, () => void] {
+    const [line, setLine] = createSignal<string | null>(null);
+    onMount(() => {
+        if (!on) return;
+        const stop = getApi()?.listen?.<{ line: string }>("vault-confirm-line", (p) => setLine(p?.line ?? null));
+        onCleanup(() => void stop?.then((off) => off()));
+    });
+    return [line, () => setLine(null)];
+}
+
 export interface VaultConfirmPanelProps {
+    /** The login password, checked by the system, or the Vault passphrase. */
+    way: "password" | "passphrase";
     /** What is about to be shown or copied, in the person's words: "Intranet (password)". */
     what: string;
     /** Showing it or copying it. */
@@ -44,6 +58,16 @@ export interface VaultConfirmPanelProps {
     /** The person is confirmed: the card goes on with what they asked. */
     onConfirmed: () => void;
     onCancel: () => void;
+    /** With the login password: ask for the Vault passphrase instead (the person's choice, offered while this way is paused). */
+    onUsePassphrase?: () => void;
+    /** With the login password: the system gave no answer, so the Vault passphrase is asked instead. */
+    onUnavailable?: () => void;
+}
+
+/** The line that says what is about to be shown or copied, and what to enter. */
+function askKey(use: "revealed" | "copied", password: boolean): string {
+    if (password) return use === "copied" ? "vault.confirm.askCopyPassword" : "vault.confirm.askShowPassword";
+    return use === "copied" ? "vault.confirm.askCopy" : "vault.confirm.askShow";
 }
 
 export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
@@ -51,6 +75,9 @@ export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
     const [again, setAgain] = createSignal("");
     const [said, setSaid] = createSignal<string | null>(props.waitSecs > 0 ? t("vault.confirm.paused", { time: waitText(props.waitSecs) }) : null);
     const [sending, setSending] = createSignal(false);
+    const [waiting, setWaiting] = createSignal(props.waitSecs > 0);
+    const password = () => props.way === "password";
+    const [systemLine, forgetLine] = useSystemLine(props.way === "password");
 
     const submit = async () => {
         if (sending()) return;
@@ -59,12 +86,15 @@ export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
             if (typed() !== again()) return void setSaid(t("vault.confirm.mismatch"));
         }
         setSending(true);
+        forgetLine();
         try {
             const reply = await props.answer(typed(), props.setting ? again() : undefined);
             // Whatever the answer was, it is not kept here.
             setTyped("");
             setAgain("");
             if (reply.confirmed) return props.onConfirmed();
+            if (reply.unavailable) return props.onUnavailable?.();
+            setWaiting((reply.wait_secs ?? 0) > 0);
             setSaid(replyText(reply));
         } catch (e) {
             setSaid(e instanceof Error ? e.message : String(e));
@@ -102,12 +132,13 @@ export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
             onConfirm={submit}
             onCancel={props.onCancel}
         >
-            <p>
-                {props.setting
-                    ? t("vault.confirm.setIntro", { n: MIN_PASSPHRASE })
-                    : t(props.use === "copied" ? "vault.confirm.askCopy" : "vault.confirm.askShow", { what: props.what })}
-            </p>
-            {field(typed, setTyped, props.setting ? t("vault.confirm.newPassphrase") : t("vault.confirm.passphrase"), true)}
+            <p>{props.setting ? t("vault.confirm.setIntro", { n: MIN_PASSPHRASE }) : t(askKey(props.use, password()), { what: props.what })}</p>
+            {field(typed, setTyped, props.setting ? t("vault.confirm.newPassphrase") : t(password() ? "vault.confirm.password" : "vault.confirm.passphrase"), true)}
+            <Show when={password() && sending()}>
+                <p class="warden-manager-dim" role="status">
+                    {systemLine() ?? t("vault.confirm.checking")}
+                </p>
+            </Show>
             <Show when={props.setting}>
                 {field(again, setAgain, t("vault.confirm.repeat"), false)}
                 <p class="warden-manager-dim">{t("vault.confirm.setNote")}</p>
@@ -117,6 +148,11 @@ export function VaultConfirmPanel(props: VaultConfirmPanelProps): JSX.Element {
                 <div class="warden-manager-error" role="alert">
                     {said()}
                 </div>
+            </Show>
+            <Show when={password() && waiting() && props.onUsePassphrase}>
+                <Button density="compact" onClick={() => props.onUsePassphrase?.()}>
+                    {t("vault.confirm.usePassphrase")}
+                </Button>
             </Show>
         </ConfirmPanel>
     );

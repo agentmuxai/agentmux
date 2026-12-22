@@ -116,6 +116,10 @@ pub(crate) fn text_too_long(what: &str, text: &str) -> Option<String> {
 
 /// One line of history; a failure to write it is logged, never the caller's.
 pub(super) fn record(state: &AppState, work_id: &str, actor: &str, actor_kind: &str, kind: &str, from: &str, to: &str, body: &str) {
+    // An agent's own action on a task starts the counts of its message exchanges again (`backend::exchange_limit`).
+    if actor_kind == "agent" {
+        super::jekt_exchange::task_action(state, actor);
+    }
     let ev = WorkEvent {
         id: 0,
         work_id: work_id.to_string(),
@@ -491,6 +495,15 @@ fn holds(item: &WorkItem, agent_id: &str, uid: &str, attempt: i64) -> bool {
     who && item.attempts == attempt && matches!(item.state.as_str(), work_state::CLAIMED | work_state::BLOCKED)
 }
 
+/// The agent last held this task when its lease expired (nobody else has claimed it since): it may
+/// complete or submit with the old attempt number from the state the expiry left it in.
+fn owns_expired(state: &AppState, id: &str, agent_id: &str, uid: &str, attempt: i64) -> bool {
+    state
+        .work_store
+        .work_expired_holder_match(id, agent_id, uid, attempt)
+        .unwrap_or(false)
+}
+
 /// `POST /agentmux/work/:id/update`: a progress note, a checklist, links. Also
 /// a heartbeat.
 pub(super) async fn handle_work_update(
@@ -692,7 +705,9 @@ pub(super) async fn handle_work_submit(
     };
     let id = resolve_id(&state, &id);
     let Ok(Some(item)) = state.work_store.work_queue_get(&id) else { return conflict() };
-    if !holds(&item, &req.agent_id, holder_uid(caller), attempt) {
+    if !holds(&item, &req.agent_id, holder_uid(caller), attempt)
+        && !owns_expired(&state, &id, &req.agent_id, holder_uid(caller), attempt)
+    {
         return conflict();
     }
     // The files first, so the check below sees them; a bad file fails the call before anything changes.
@@ -1077,8 +1092,8 @@ async fn finish_task(
     // A UI task that waits for the operator is handed in with media (submit and complete alike); the
     // holder's own call only, so a stale or foreign one still gets the usual conflict.
     if let Ok(Some(item)) = state.work_store.work_queue_get(id) {
-        if holds(&item, agent_id, uid, attempt) {
-            if let Some(why) = super::work_media::submit_refusal(state, id, item.attempts) {
+        if holds(&item, agent_id, uid, attempt) || owns_expired(state, id, agent_id, uid, attempt) {
+            if let Some(why) = super::work_media::submit_refusal(&state.work_store, id, item.attempts) {
                 return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": why })));
             }
         }

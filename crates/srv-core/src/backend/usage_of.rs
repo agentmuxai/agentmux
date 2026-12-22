@@ -75,6 +75,8 @@ pub enum Source {
     Claude,
     Codex,
     Response,
+    /// A call the DeepSeek Harness logged in its own session file (`dsh_spend.rs`).
+    Dsh,
 }
 
 /// One call, as its line reports it.

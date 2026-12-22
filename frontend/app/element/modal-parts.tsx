@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Component, JSX, Show, createContext, createUniqueId, useContext } from "solid-js";
+import type { PromptClass } from "./ui/prompt-class";
+import { PromptHeader } from "./ui/PromptFrame";
 
 // ── Contexts ─────────────────────────────────────────────────────────────────
 // `ModalTitleIdContext` shares the Modal's auto-generated title id with a
@@ -14,11 +16,16 @@ export const ModalTitleIdContext = createContext<string | undefined>(undefined);
 
 // ── Subcomponents ────────────────────────────────────────────────────────────
 
-export interface ModalHeaderProps {
+interface ModalHeaderProps {
     title: string;
     description?: string;
     /** Override id (rarely needed — Modal auto-wires `aria-labelledby`). */
     id?: string;
+    /**
+     * The class of the question the window asks (Confirm, Your turn…): the header, and only the header, takes its bar,
+     * tint, icon and word (SPEC_PROMPT_CARDS_COLOURED_BY_TYPE_2026_12_15.md §6). The modal's own frame is unchanged.
+     */
+    promptClass?: PromptClass;
 }
 
 export const ModalHeader: Component<ModalHeaderProps> = (props) => {
@@ -29,7 +36,8 @@ export const ModalHeader: Component<ModalHeaderProps> = (props) => {
     const fallbackId = createUniqueId();
     const resolvedId = () => props.id ?? contextTitleId ?? fallbackId;
     return (
-        <header class="modal-panel-header">
+        <header class="modal-panel-header" data-prompt-class={props.promptClass}>
+            <Show when={props.promptClass}>{(cls) => <PromptHeader class={cls()} inline />}</Show>
             <h2 class="modal-panel-title" id={resolvedId()}>
                 {props.title}
             </h2>

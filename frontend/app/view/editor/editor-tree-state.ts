@@ -8,6 +8,7 @@ import type { EditorViewModel } from "./editor-model";
 import { buildTreeContextMenuItems, type ConfirmRequest } from "./editor-tree-menu";
 import { lspBannerShows } from "./editor-lsp-status";
 import type { LspState } from "./lsp/lsp-client";
+import { t } from "@/app/i18n/i18n";
 
 export function copyToClipboard(text: string): void {
     // Route through the CEF clipboard wrapper — navigator.clipboard is
@@ -27,9 +28,9 @@ export function useTreeMenu(model: EditorViewModel) {
     // Closing a tab with unsaved changes asks first.
     model.confirmDirtyClose = (tab, discard) =>
         setDeleteConfirm({
-            title: `Close "${tab.displayName || tab.filePath.split(/[/\\]/).pop()}" without saving?`,
-            message: "Your changes to this file will be lost.",
-            confirmLabel: "Discard changes",
+            title: t("editorTreeState.closeUnsaved", { name: tab.displayName || (tab.filePath.split(/[/\\]/).pop() ?? "") }),
+            message: t("editorTreeState.lost"),
+            confirmLabel: t("editorTreeState.discard"),
             onConfirm: discard,
         });
     onCleanup(() => {

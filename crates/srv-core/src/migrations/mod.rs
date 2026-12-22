@@ -100,10 +100,15 @@ pub mod m0051_palette_12_snap;
 pub mod m0052_drone_access;
 pub mod m0053_history_into_audit;
 pub mod m0054_rotate_host_agent_keys;
+pub mod m0055_warden_into_drone;
+pub mod m0056_drone_triggers;
 pub mod backup;
 pub mod gate;
 pub mod prepare;
 pub mod runner;
+mod own_state;
+#[cfg(test)]
+mod own_state_tests;
 pub mod schema_probe;
 #[cfg(test)]
 mod additive_guard_tests;
@@ -227,6 +232,13 @@ pub trait Migration: Send + Sync {
     fn description(&self) -> &'static str;
     fn up(&self, ctx: &MigrationContext) -> Result<(), MigrationError>;
 
+    /// Whether `up` reads the other channels' folders and stores on this machine (a backfill from every sibling
+    /// `objects.db`, or from the machine's shared folder). A channel with state of its own starts empty and takes
+    /// nothing from another channel, so the runner records such a migration as applied without running it.
+    fn reads_other_channels(&self) -> bool {
+        false
+    }
+
     /// Post-condition check for an APPLIED migration. Must be read-only and
     /// cheap (a handful of queries / `exists()` calls) — it runs from a CLI
     /// doctor pass, never from startup. Default: nothing checkable. Override
@@ -285,4 +297,6 @@ static REGISTRY: &[&(dyn Migration + Sync)] = &[
     &m0052_drone_access::M0052DroneAccess,
     &m0053_history_into_audit::M0053HistoryIntoAudit,
     &m0054_rotate_host_agent_keys::M0054RotateHostAgentKeys,
+    &m0055_warden_into_drone::M0055WardenIntoDrone,
+    &m0056_drone_triggers::M0056DroneTriggers,
 ];

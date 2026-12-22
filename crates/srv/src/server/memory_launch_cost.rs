@@ -56,7 +56,7 @@ fn startup_content_map_in(mstore: &Store, id_store: &Store, agent: &AgentDefinit
 /// Global Memory (minus Operator Config for another agent kind), then the
 /// agent's picked bundles in list order (SPEC_RENAME_KNOWLEDGE_TO_MEMORY_2026_10_06.md §3.6).
 fn startup_block(mstore: &Store, id_store: &Store, agent: &AgentDefinition) -> String {
-    let global = global_bundles(id_store, agent);
+    let global = global_bundles(mstore, id_store, agent);
     crate::backend::storage::join_startup_blocks(
         &crate::backend::storage::format_global_bundle_block(&global),
         &crate::backend::storage::format_agent_bundle_block(&crate::backend::storage::agent_picked_bundles(
@@ -65,8 +65,36 @@ fn startup_block(mstore: &Store, id_store: &Store, agent: &AgentDefinition) -> S
     )
 }
 
-fn global_bundles(id_store: &Store, agent: &AgentDefinition) -> Vec<crate::backend::storage::store::Bundle> {
-    crate::backend::operator_config_seed::global_bundles_for_agent(id_store.bundle_list_global().unwrap_or_default(), &agent.agent_type)
+/// Global Memory as `agent` is given it: for its kind and for the privacy level of its provider and route.
+fn global_bundles(mstore: &Store, id_store: &Store, agent: &AgentDefinition) -> Vec<crate::backend::storage::store::Bundle> {
+    let recipient = crate::backend::global_recipient::Recipient::for_agent(mstore, agent);
+    crate::backend::operator_config_seed::global_bundles_for_agent(id_store.bundle_list_global().unwrap_or_default(), &agent.agent_type, &recipient)
+}
+
+/// For a limited agent, the Global Memory entries it is not given: the ones it would receive were it not limited, less
+/// the ones it does. Nothing for any other agent.
+fn withheld_parts(mstore: &Store, id_store: &Store, agent: &AgentDefinition) -> Vec<LaunchCostPart> {
+    withheld_for(&crate::backend::global_recipient::Recipient::for_agent(mstore, agent), id_store, agent)
+}
+
+/// [`withheld_parts`] for a given recipient.
+fn withheld_for(recipient: &crate::backend::global_recipient::Recipient, id_store: &Store, agent: &AgentDefinition) -> Vec<LaunchCostPart> {
+    use crate::backend::global_recipient::Recipient;
+    if !recipient.is_limited() {
+        return Vec::new();
+    }
+    let all = id_store.bundle_list_global().unwrap_or_default();
+    let given: std::collections::HashSet<String> =
+        crate::backend::operator_config_seed::global_bundles_for_agent(all.clone(), &agent.agent_type, recipient)
+            .into_iter()
+            .map(|b| b.id)
+            .collect();
+    let whole = crate::backend::operator_config_seed::global_bundles_for_agent(all, &agent.agent_type, &Recipient::unrestricted());
+    crate::backend::storage::global_bundle_sections(&whole)
+        .into_iter()
+        .filter(|s| !given.contains(&s.id))
+        .map(|s| part("withheld", Some(&s.id), &s.name, &s.text, "not_marked_for_limited"))
+        .collect()
 }
 
 /// Whether AgentMux's startup text reaches the agent by file. A user-owned
@@ -108,7 +136,7 @@ pub(crate) fn launch_cost(
     let mut parts = Vec::new();
     if startup_file.is_some() {
         const VIA: &str = "startup_file";
-        for s in crate::backend::storage::global_bundle_sections(&global_bundles(id_store, agent)) {
+        for s in crate::backend::storage::global_bundle_sections(&global_bundles(mstore, id_store, agent)) {
             let kind = if s.is_system { "operator_config" } else { "workspace_global" };
             parts.push(part(kind, Some(&s.id), &s.name, &s.text, VIA));
         }
@@ -161,6 +189,7 @@ pub(crate) fn launch_cost(
     }
     let total_tokens_est = parts.iter().map(|p| p.tokens_est).sum();
     LaunchCost {
+        withheld: withheld_parts(mstore, id_store, agent),
         agent_id: agent.id.clone(),
         provider: provider_id.to_string(),
         startup_file,
@@ -178,9 +207,12 @@ fn file_text(mstore: &Store, id_store: &Store, identity_store: &Store, agent: &A
     let filename = crate::backend::providers::get_provider(provider_id).and_then(|p| p.startup_instructions_filename);
     crate::backend::agent_config::build_config_files(&content_map, &skills, &agent.name, &agent.id, &agent.slug, &work_dir, provider_id)
         .into_iter()
-        .find(|f| Some(f.filename.as_str()) == filename)
+        // The startup file and, for a harness that reads only so much of it, the second file it spills into: both are loaded.
+        .filter(|f| Some(f.filename.as_str()) == filename || crate::backend::startup_fit::is_startup_overflow_filename(&f.filename))
         .map(|f| f.content)
-        .unwrap_or_default()
+        .collect::<Vec<_>>()
+        .join("
+")
 }
 
 /// The folder the agent launches in, as `agent.open` picks it.
@@ -243,7 +275,8 @@ pub(crate) fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
 
 #[cfg(test)]
 mod tests {
-    use super::{delivered_by_file, startup_content_map_in};
+    use super::{delivered_by_file, startup_content_map_in, withheld_for};
+    use crate::backend::global_recipient::Recipient;
     use crate::backend::omarchy::Roots;
     use crate::backend::storage::agents::test_agent_def;
     use crate::backend::storage::store::Store;
@@ -283,6 +316,41 @@ mod tests {
         assert!(!memory_of("host", &bare).unwrap_or_default().contains("Shared instructions"), "only Omarchy's header comment");
     }
 
+
+    fn workspace_entry(id: &str, name: &str) -> crate::backend::storage::store::Bundle {
+        crate::backend::storage::store::Bundle {
+            id: id.into(),
+            name: name.into(),
+            description: String::new(),
+            is_blank: false,
+            is_global: true,
+            provider: String::new(),
+            model: String::new(),
+            instructions: format!("rules of {name}"),
+            instructions_by_provider: "{}".into(),
+            context_files: "[]".into(),
+            mcp_servers: "[]".into(),
+            skills: "[]".into(),
+            sort_order: 0,
+            created_at: 0,
+            updated_at: 0,
+            is_system: false,
+        }
+    }
+
+    #[test]
+    fn a_limited_agent_is_told_which_global_memory_entries_it_was_not_given() {
+        let store = Store::open_in_memory().unwrap();
+        for (id, name) in [("a", "Alpha"), ("b", "Beta")] {
+            store.bundle_upsert(&workspace_entry(id, name)).unwrap();
+        }
+        let def = test_agent_def("a1", "A One", "claude", "host", 1, "");
+        let shared = std::iter::once("a".to_string()).collect();
+        let withheld = withheld_for(&Recipient::limited(shared), &store, &def);
+        let names: Vec<_> = withheld.iter().map(|p| (p.kind.as_str(), p.name.as_str(), p.via.as_str())).collect();
+        assert_eq!(names, vec![("withheld", "Beta", "not_marked_for_limited")]);
+        assert!(withheld_for(&Recipient::unrestricted(), &store, &def).is_empty(), "an agent that is given everything has no list");
+    }
 
     #[test]
     fn a_user_owned_startup_file_stops_delivery_except_for_claude() {

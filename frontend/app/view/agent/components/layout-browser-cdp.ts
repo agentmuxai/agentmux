@@ -23,7 +23,7 @@ export type Send = (method: string, params?: object) => Promise<unknown>;
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** A browser that is starting: its process, the DevTools port once known, and what it has said on stderr. */
-export interface BrowserHandle {
+interface BrowserHandle {
     child: ChildProcess;
     /** The DevTools port. Rejects with the browser's stderr when it never starts listening, or exits first. */
     port: Promise<number>;
@@ -51,6 +51,9 @@ export function startBrowser(
         [
             ...(basename(browser).startsWith("chrome-headless-shell") ? [] : ["--headless=new"]),
             "--disable-gpu",
+            // CI's Linux containers give Chrome 64 MB of /dev/shm; without this it can hang or crash on a large
+            // page (the CI shard-2 layout flake, Kanban #49705).
+            "--disable-dev-shm-usage",
             "--no-sandbox",
             "--no-first-run",
             ...extraArgs,
@@ -87,7 +90,7 @@ export function startBrowser(
 }
 
 /** A page's connection: the protocol `send` and a way to close it. */
-export interface PageConnection {
+interface PageConnection {
     send: Send;
     close: () => void;
 }

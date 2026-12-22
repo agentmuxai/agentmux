@@ -18,6 +18,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::backend::context_reading;
+use crate::server::agent_handlers::AgentTurnDeps;
 use crate::server::caller::Caller;
 use crate::server::state::AppState;
 
@@ -129,11 +130,13 @@ fn speaks_acp(provider: &str) -> bool {
 
 /// Whether an agent of `provider` can start a fresh session, and why not. A container's Claude or Codex agent runs one
 /// `exec` per turn on the same controller a host Codex agent does, so ending its session is forgetting its id, as
-/// there (`blockcontroller/subprocess/codex_fresh.rs`); the harnesses that speak ACP have no such controller in a container.
+/// there (`blockcontroller/subprocess/codex_fresh.rs`); an ACP harness that runs in a container (`acp_start::runs_in_container`)
+/// is the same `AcpController` over a long-lived `exec`, so ending its session stops that `exec` and forgets the session id.
 fn fresh_supported(provider: &str, container: bool) -> Result<(), &'static str> {
     match (provider, container) {
         ("claude" | "codex", _) => Ok(()),
-        (_, true) => Err("unsupported in containers: only Claude and Codex agents can start fresh there"),
+        (_, true) if speaks_acp(provider) && crate::backend::container::acp_start::runs_in_container(provider) => Ok(()),
+        (_, true) => Err("unsupported in containers: only Claude, Codex and the ACP harnesses that run in one can start fresh there"),
         ("gemini" | "muse", false) => Ok(()),
         _ if speaks_acp(provider) => Ok(()),
         _ => Err("unsupported: only Claude, Codex, Gemini, Muse and ACP agents can start fresh"),
@@ -216,7 +219,7 @@ pub(crate) async fn handle_fresh_self(
         return refused(&why);
     }
     tracing::info!(block_id = %block_id, provider = %provider, handoff_chars = handoff.len(), "fresh session scheduled");
-    tokio::spawn(fresh_when_turn_ends(state, block_id, handoff_message(&handoff)));
+    tokio::spawn(fresh_when_turn_ends(AgentTurnDeps::from_state(&state), block_id, handoff_message(&handoff), None));
     Json(json!({ "status": "scheduled", "runs": "when your current turn ends" })).into_response()
 }
 
@@ -264,7 +267,38 @@ pub(crate) fn start_fresh_after_switch(state: &AppState, block_id: &str, first_m
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return false;
     };
-    runtime.spawn(fresh_when_turn_ends(state.clone(), block_id.to_string(), first_message));
+    runtime.spawn(fresh_when_turn_ends(AgentTurnDeps::from_state(state), block_id.to_string(), first_message, None));
+    true
+}
+
+/// The first message of the session a person's `/new` or `/reset` starts in a Hermes pane.
+const NEW_SESSION_MESSAGE: &str = "[AgentMux] The person typed /new: this is a new session. Nothing of the earlier conversation \
+     is in your context. Your earlier sessions are kept in your Hermes home, and session_search finds them. Say in one line \
+     that you are ready, and wait for what they ask.";
+
+/// Whether `message`, typed by the person into `block_id`'s pane, asks for a new session: `/new` or `/reset` alone, in a
+/// Hermes pane. Hermes would take `/reset` itself and clear its history inside the one session it keeps, and `/new` it does
+/// not know and passes to the model as text; a new session leaves the old one in its `state.db`, where `session_search` reads it.
+pub(crate) fn asks_for_new_session(mstore: &crate::backend::storage::store::Store, block_id: &str, message: &str) -> bool {
+    let command = message.trim().to_ascii_lowercase();
+    if command != "/new" && command != "/reset" {
+        return false;
+    }
+    let Some(block) = mstore.get::<crate::backend::obj::Block>(block_id).ok().flatten() else {
+        return false;
+    };
+    let raw = crate::backend::obj::meta_get_string(&block.meta, "agentProvider", "");
+    crate::backend::providers::resolve_provider_alias(&raw) == "hermes"
+}
+
+/// Start the new session `/new` asks for: when the pane's turn ends its session ends, and a first message from AgentMux
+/// (answered to the person's own message) starts the next; when the session cannot be ended, what the person typed is delivered
+/// as typed. `false` when there is no async runtime to run it on.
+pub(crate) fn start_new_session_for_person(deps: &AgentTurnDeps, block_id: &str, typed: TypedNew) -> bool {
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return false;
+    };
+    runtime.spawn(fresh_when_turn_ends(deps.clone(), block_id.to_string(), NEW_SESSION_MESSAGE.to_string(), Some(typed)));
     true
 }
 
@@ -277,6 +311,23 @@ const FRESH_FAILED_NOTE_KEY: &str = "fresh-failed";
 /// already being stopped: the two it is worth trying again after.
 const TURN_RUNNING: &str = "a turn is running";
 const STOP_PENDING: &str = "the agent's process is already stopping or restarting";
+
+/// How long a fresh session waits for a restart already under way to finish before it gives up.
+const RESTART_WAIT: Duration = Duration::from_secs(120);
+
+/// Whether a refused end of session is tried again. A turn that started in between gets `FRESH_ATTEMPTS` tries; a restart
+/// under way is waited for up to `RESTART_WAIT` from the first time it is seen (not from the start of the task, which
+/// includes the wait for the turn), since it is over in seconds and does not count as a try.
+fn tries_again(why: &str, turn_tries: &mut usize, restart_since: &mut Option<tokio::time::Instant>, now: tokio::time::Instant) -> bool {
+    match why {
+        TURN_RUNNING => {
+            *turn_tries += 1;
+            *turn_tries < FRESH_ATTEMPTS
+        }
+        STOP_PENDING => now.duration_since(*restart_since.get_or_insert(now)) < RESTART_WAIT,
+        _ => false,
+    }
+}
 
 /// End `block_id`'s provider session, so the next message starts a new one. An ACP agent's old session id comes back, so
 /// the new session's first message can name it.
@@ -307,19 +358,48 @@ fn end_session(block_id: &str) -> Result<Option<String>, &'static str> {
 
 /// Wait for the turn to end, end the session, then send `first_message` as
 /// AgentMux's own turn, which starts the new session.
-async fn fresh_when_turn_ends(state: AppState, block_id: String, first_message: String) {
+/// What the person typed when a `/new` starts the fresh session: its message id, and its text, which is delivered as
+/// typed (as it was before `/new` meant anything) when the session cannot be ended.
+pub(crate) struct TypedNew {
+    pub(crate) message_id: Option<String>,
+    pub(crate) text: String,
+}
+
+async fn fresh_when_turn_ends(deps: AgentTurnDeps, block_id: String, first_message: String, typed: Option<TypedNew>) {
     let mut ended: Result<Option<String>, &str> = Err("the turn didn't end within 30 minutes");
+    let (mut turn_tries, mut restart_since) = (0, None);
     // A message queued behind the turn can start the next one between the wait
-    // and the stop: wait again, a few times, before giving up.
-    for _ in 0..FRESH_ATTEMPTS {
+    // and the stop: wait again, a few times, before giving up. A restart already
+    // under way (a model change's own) is waited out: its replacement resumes
+    // the old session, and only ending that one makes the next message new.
+    loop {
         if !wait_for_turn_end(&block_id).await {
             break;
         }
         ended = end_session(&block_id);
-        if !matches!(ended, Err(TURN_RUNNING | STOP_PENDING)) {
+        if !ended.as_ref().err().is_some_and(|why| tries_again(why, &mut turn_tries, &mut restart_since, tokio::time::Instant::now())) {
             break;
         }
         tokio::time::sleep(TURN_END_POLL).await;
+    }
+    if let (Err(why), Some(typed)) = (&ended, &typed) {
+        // The person's own message is not lost: it goes the way it did before `/new` started a session.
+        tracing::warn!(block_id = %block_id, reason = *why, "new session given up: the typed message is delivered as typed");
+        context_reading::fresh_sent(&block_id, false);
+        let sent = crate::server::agent_handlers::run_agent_turn(
+            &deps,
+            block_id.clone(),
+            typed.text.clone(),
+            typed.message_id.clone(),
+            crate::server::agent_handlers::TurnRegistration::Register,
+            crate::backend::message_origin::MessageOrigin::user(),
+            Vec::new(),
+        )
+        .await;
+        if let Err(e) = sent {
+            tracing::warn!(block_id = %block_id, error = %e, "the typed /new could not be delivered");
+        }
+        return;
     }
     if let Err(why) = &ended {
         tracing::warn!(block_id = %block_id, reason = *why, "fresh session given up");
@@ -344,12 +424,11 @@ async fn fresh_when_turn_ends(state: AppState, block_id: String, first_message: 
     {
         tokio::time::sleep(TURN_END_POLL).await;
     }
-    let deps = crate::server::agent_handlers::AgentTurnDeps::from_state(&state);
     let outcome = crate::server::agent_handlers::run_agent_turn(
         &deps,
         block_id.clone(),
         first_message,
-        None,
+        typed.and_then(|t| t.message_id),
         crate::server::agent_handlers::TurnRegistration::Register,
         crate::backend::message_origin::MessageOrigin::system(),
         Vec::new(),
@@ -484,6 +563,24 @@ mod tests {
     }
 
     #[test]
+    fn a_fresh_session_waits_out_a_restart_under_way_and_gives_a_started_turn_a_few_tries() {
+        let (mut tries, mut since) = (0, None);
+        let start = tokio::time::Instant::now();
+        // A restart is not a try: it is waited for, counted from the first time it is seen.
+        assert!(tries_again(STOP_PENDING, &mut tries, &mut since, start));
+        assert!(tries_again(STOP_PENDING, &mut tries, &mut since, start + RESTART_WAIT - Duration::from_secs(1)));
+        assert_eq!(tries, 0);
+        assert!(!tries_again(STOP_PENDING, &mut tries, &mut since, start + RESTART_WAIT));
+        // A turn that started in between is tried again, up to FRESH_ATTEMPTS in all.
+        for _ in 1..FRESH_ATTEMPTS {
+            assert!(tries_again(TURN_RUNNING, &mut tries, &mut since, start));
+        }
+        assert!(!tries_again(TURN_RUNNING, &mut tries, &mut since, start));
+        // Any other refusal ends it at once.
+        assert!(!tries_again("no controller for the pane", &mut 0, &mut None, start));
+    }
+
+    #[test]
     fn the_first_message_names_the_session_it_replaces() {
         assert_eq!(with_previous_session("hello".to_string(), None), "hello");
         let m = with_previous_session("hello".to_string(), Some("sess-42"));
@@ -533,10 +630,33 @@ mod tests {
         for provider in ["claude", "codex"] {
             assert_eq!(fresh_supported(provider, true), Ok(()), "a container's {provider} agent starts fresh as a host's does");
         }
-        for provider in ["dsh", "copilot"] {
-            assert!(fresh_supported(provider, true).is_err_and(|why| why.contains("containers") && why.contains("Claude and Codex")), "{provider}");
+        assert!(fresh_supported("copilot", true).is_err_and(|why| why.contains("containers") && why.contains("Claude, Codex")), "copilot");
+        for provider in ["hermes", "opencode", "pi", "grok", "dsh"] {
+            assert_eq!(fresh_supported(provider, true), Ok(()), "a container's {provider} agent starts a new ACP session");
         }
         assert!(fresh_supported("nonesuch", false).is_err_and(|why| why.contains("ACP")));
+    }
+
+    #[test]
+    fn new_and_reset_start_a_new_session_in_a_hermes_pane_only() {
+        let store = crate::backend::storage::store::Store::open_in_memory().unwrap();
+        let pane = |oid: &str, provider: &str| {
+            let mut meta = crate::backend::obj::MetaMapType::new();
+            meta.insert("agentProvider".to_string(), json!(provider));
+            let mut block = crate::backend::obj::Block { oid: oid.to_string(), parentoref: String::new(), version: 1, runtimeopts: None, stickers: None, meta, subblockids: None };
+            store.insert(&mut block).unwrap();
+        };
+        pane("11111111-1111-1111-1111-111111111111", "hermes");
+        pane("22222222-2222-2222-2222-222222222222", "claude");
+        let (hermes, claude) = ("11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222");
+        for typed in ["/new", "/reset", "  /NEW \n"] {
+            assert!(asks_for_new_session(&store, hermes, typed), "{typed:?}");
+            assert!(!asks_for_new_session(&store, claude, typed), "another harness keeps its own commands: {typed:?}");
+        }
+        for typed in ["/new thing", "new", "/reset all", "please /new", "/help"] {
+            assert!(!asks_for_new_session(&store, hermes, typed), "{typed:?}");
+        }
+        assert!(!asks_for_new_session(&store, "no-such-pane", "/new"));
     }
 
     #[test]

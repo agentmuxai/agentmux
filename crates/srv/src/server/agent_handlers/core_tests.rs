@@ -214,6 +214,53 @@ async fn deleteagent_removes_the_definition() {
     assert!(!listed(&state).iter().any(|a| a.id == "doomed"));
 }
 
+#[tokio::test]
+async fn deleteagent_closes_its_visible_and_parked_blocks_and_unregisters_it() {
+    use crate::sagas::park_agents_tests::{in_tab, seed_agent_block, seed_block, seed_workspace, set_always_available};
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let parked = seed_agent_block(&state, &tabs[0], "doomed-visible").await;
+    set_always_available(&state, true);
+    crate::sagas::close_pane::run(&state, vec![parked.clone()]).await.unwrap();
+    assert_eq!(in_tab(&state, &parked).await.as_deref(), Some(""), "parked");
+    let visible = seed_block(&state, &tabs[0], serde_json::json!({ "view": "agent", "agentId": "doomed-visible" })).await;
+    assert_eq!(in_tab(&state, &visible).await.as_deref(), Some(tabs[0].as_str()), "visible in the tab");
+    state.reactive_handler.register_agent("Doomed", &visible, None).unwrap();
+    assert!(!state.reactive_handler.names_for_block(&visible).is_empty());
+
+    let resp = call(&state, COMMAND_DELETE_AGENT, serde_json::json!({ "id": "doomed-visible" })).await;
+    assert!(resp.error.is_empty(), "{resp:?}");
+    assert!(!listed(&state).iter().any(|a| a.id == "doomed-visible"));
+    assert_eq!(in_tab(&state, &visible).await, None, "the visible pane is gone from the layout");
+    assert_eq!(in_tab(&state, &parked).await, None, "the parked block is gone");
+    assert!(state.mstore.get::<crate::backend::obj::Block>(&visible).unwrap().is_none());
+    assert!(state.mstore.get::<crate::backend::obj::Block>(&parked).unwrap().is_none());
+    assert!(state.reactive_handler.names_for_block(&visible).is_empty(), "unregistered from local addressing");
+    assert!(
+        state.reactive_handler.list_agents().iter().all(|a| !a.agent_id.eq_ignore_ascii_case("doomed-visible")),
+        "gone from the Swarm's live list"
+    );
+}
+
+#[tokio::test]
+async fn deleteagent_of_a_container_agent_closes_its_visible_pane_too() {
+    use crate::sagas::park_agents_tests::{in_tab, seed_block, seed_workspace};
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let mut def = test_agent_def("ctr-doomed", "ctr-doomed", "claude", "container", 0, "");
+    def.agent_type = "container".to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let block = seed_block(&state, &tabs[0], serde_json::json!({ "view": "agent", "agentId": "ctr-doomed" })).await;
+    state.reactive_handler.register_agent("ctr-doomed", &block, None).unwrap();
+
+    let resp = call(&state, COMMAND_DELETE_AGENT, serde_json::json!({ "id": "ctr-doomed" })).await;
+    assert!(resp.error.is_empty(), "{resp:?}");
+    assert!(!listed(&state).iter().any(|a| a.id == "ctr-doomed"));
+    assert_eq!(in_tab(&state, &block).await, None);
+    assert!(state.mstore.get::<crate::backend::obj::Block>(&block).unwrap().is_none());
+    assert!(state.reactive_handler.names_for_block(&block).is_empty());
+}
+
 /// The names no agent may have (`backend::reserved_names`): refused at every way an agent is made or renamed.
 mod reserved_names {
     use super::*;

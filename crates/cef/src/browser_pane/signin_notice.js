@@ -243,12 +243,28 @@
   // can offer the profile's saved sign-ins for this frame's site (§5.3). A page
   // that shows its form later is looked at again, at most twice a second.
   let formSeen = false;
+  let identifierSeen = false;
   let looking = null;
+  // A user name step (Google, Microsoft, AWS ask for the user name on a page of its own, and the password on the next):
+  // no password field is shown, and the one text field there is says it is a user name or an email. It is reported as
+  // a form too, so the pane offers the saved sign-ins of this site; the host types the user name, sends it, and types
+  // the password when the password page shows (signin_fill.rs).
+  const identifierShown = () => {
+    const text = [...document.querySelectorAll("input")].filter((i) => isInput(i) && typed(i) && shown(i));
+    return text.length === 1 && (/\b(username|email)\b/.test(autocomplete(text[0])) || text[0].type === "email");
+  };
   const lookForForm = () => {
     looking = null;
     if (formSeen) return;
     const password = [...document.querySelectorAll("input[type=password]")].find((p) => shown(p) && !autocomplete(p).includes("new-password"));
-    if (!password) return;
+    if (!password) {
+      // Reported once; the page is still watched, for the password step that follows it in the same document.
+      if (!identifierSeen && ![...document.querySelectorAll("input[type=password]")].some(shown) && identifierShown()) {
+        identifierSeen = true;
+        report({ kind: "form" });
+      }
+      return;
+    }
     formSeen = true;
     observer.disconnect();
     report({ kind: "form" });

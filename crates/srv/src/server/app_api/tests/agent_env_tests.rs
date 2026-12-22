@@ -58,6 +58,38 @@ async fn an_agent_sets_and_reads_its_own_environment() {
     assert_eq!(body["agent"]["id"], json!(me.id));
 }
 
+/// The pane an agent already has launches with the `cmd:env` it was made with: a saved change reaches it.
+#[tokio::test]
+async fn a_change_reaches_the_environment_of_the_pane_the_agent_already_has() {
+    let state = test_state();
+    let (me, target) = (agent(&state, "host", false), agent(&state, "host", false));
+    let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": target.id, "set": { "RUST_LOG": "info", "TZ": "UTC" } })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // A parked pane, opened with that environment and one name of the provider's own.
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    block.meta.insert("agentId".into(), json!(target.id));
+    block.meta.insert(crate::persist_subscriber::parked::PARKED_META_KEY.into(), json!(true));
+    block.meta.insert("cmd:env".into(), json!({ "RUST_LOG": "info", "TZ": "UTC", "LANG": "provider", "AGENTMUX_AGENT_ID": "x" }));
+    state.mstore.insert(&mut block).unwrap();
+
+    let (status, body) = call(
+        &state,
+        Some(&me),
+        json!({ "action": "set", "agent": target.id, "set": { "RUST_LOG": "debug", "RUST_BACKTRACE": "1", "LANG": "mine" }, "unset": ["TZ"] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["note"].as_str().unwrap().contains("its pane's launch environment is updated now"), "{body}");
+
+    let after = state.mstore.get::<crate::backend::obj::Block>(&block.oid).unwrap().unwrap();
+    assert_eq!(
+        after.meta.get("cmd:env"),
+        Some(&json!({ "RUST_LOG": "debug", "RUST_BACKTRACE": "1", "LANG": "provider", "AGENTMUX_AGENT_ID": "x" })),
+        "a changed name changes, an added one is added, a removed one goes, and one the provider owns is left alone"
+    );
+}
+
 #[tokio::test]
 async fn an_agent_sets_another_agents_environment_by_slug_or_id() {
     let state = test_state();
@@ -342,7 +374,7 @@ async fn a_secret_shaped_key_or_an_unusable_vault_reference_is_refused_and_nothi
 }
 
 #[tokio::test]
-async fn an_agent_on_a_model_route_or_in_a_container_keeps_its_own_server() {
+async fn an_agent_on_a_model_route_keeps_its_own_server() {
     let state = test_state();
     let (me, routed, container) = (agent(&state, "host", false), agent(&state, "host", false), agent(&state, "container", false));
     state
@@ -354,13 +386,42 @@ async fn an_agent_on_a_model_route_or_in_a_container_keeps_its_own_server() {
             updated_at: 1,
         })
         .unwrap();
-    for target in [&routed, &container] {
-        let (status, body) = call(&state, Some(&me), point(target)).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-        assert_eq!(stored(&state, target), None);
-    }
-    // Other variables on the same agents still go through.
+    let (status, body) = call(&state, Some(&me), point(&routed)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(stored(&state, &routed), None);
+    // Other variables on a container agent go through, as ever.
     let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": container.id, "set": { "TZ": "1" } })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn an_agent_points_a_container_agent_at_a_model_server_with_the_same_notice_and_audit_row() {
+    let state = test_state();
+    let (me, container) = (agent(&state, "host", false), agent(&state, "container", false));
+    let (status, body) = call(&state, Some(&me), point(&container)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["notice"]["undo_for_ms"], 30_000, "{body}");
+    assert!(!body.to_string().contains("ollama"), "{body}");
+    assert!(stored(&state, &container).unwrap().contains("ANTHROPIC_BASE_URL=http://198.51.100.7:11434"));
+    let entries = audited(&me, &container);
+    let entry = entries.iter().find(|e| e.request_id == body["audit_id"].as_str().unwrap()).expect("an audit entry");
+    assert!(entry.success);
+    assert!(entry.reason.as_deref().unwrap().contains(&me.id), "the acting agent is named");
+}
+
+#[tokio::test]
+async fn a_container_agent_is_not_pointed_at_an_address_srv_will_not_call() {
+    let state = test_state();
+    let (me, container) = (agent(&state, "host", false), agent(&state, "container", false));
+    for url in ["http://169.254.169.254/latest", "http://[fe80::1]:8080"] {
+        let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": container.id, "set": { "ANTHROPIC_BASE_URL": url } })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{url}: {body}");
+        assert!(body.to_string().contains("will not call"), "{body}");
+    }
+    assert_eq!(stored(&state, &container), None);
+    // The same address on a host agent is the host's own business: no gateway is involved.
+    let host = agent(&state, "host", false);
+    let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": host.id, "set": { "ANTHROPIC_BASE_URL": "http://169.254.169.254/latest" } })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
@@ -586,6 +647,29 @@ async fn the_change_is_undone_inside_the_window_and_only_once() {
     assert!(undo_endpoint(&state, &notice, "you").is_err(), "an undone change cannot be undone again");
     let entries = audited_by_name(&lolly, "you");
     assert!(entries.iter().any(|e| e.success && e.reason.as_deref().is_some_and(|r| r.contains("undid"))), "{entries:?}");
+}
+
+/// The pane the agent already has was pointed at the server too, so the Undo has to point it back.
+#[tokio::test]
+async fn an_undo_puts_the_environment_of_the_pane_the_agent_already_has_back_too() {
+    let state = test_state();
+    let (me, lolly) = (agent(&state, "host", false), agent(&state, "host", false));
+    call(&state, Some(&me), json!({ "action": "set", "agent": lolly.id, "set": { "TZ": "1" } })).await;
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    block.meta.insert("agentId".into(), json!(lolly.id));
+    block.meta.insert(crate::persist_subscriber::parked::PARKED_META_KEY.into(), json!(true));
+    block.meta.insert("cmd:env".into(), json!({ "TZ": "1", "AGENTMUX_AGENT_ID": "x" }));
+    state.mstore.insert(&mut block).unwrap();
+
+    let (_, body) = call(&state, Some(&me), point(&lolly)).await;
+    let notice = body["notice"]["id"].as_str().unwrap().to_string();
+    let env = |state: &AppState| state.mstore.get::<crate::backend::obj::Block>(&block.oid).unwrap().unwrap().meta.get("cmd:env").cloned().unwrap();
+    let pointed = env(&state);
+    assert_eq!(pointed["ANTHROPIC_BASE_URL"], SERVER, "the pane is pointed at the server");
+    assert_eq!(pointed["ANTHROPIC_AUTH_TOKEN"], "ollama", "a key is written as it is, not as the hidden mark the answer shows");
+
+    undo_endpoint(&state, &notice, "you").unwrap();
+    assert_eq!(env(&state), json!({ "TZ": "1", "AGENTMUX_AGENT_ID": "x" }), "the pane is pointed back with the definition");
 }
 
 #[tokio::test]

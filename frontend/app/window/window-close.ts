@@ -5,6 +5,7 @@
 // (SPEC_WORKSPACES_2026_10_23.md §5); in-app closes warn first when an agent
 // is mid-turn. Pane code must not import this: the palette loads it on use.
 
+import { t } from "@/app/i18n/i18n";
 import { modalsModel, openModal } from "@/app/store/modalmodel";
 import { WindowService, type WindowAgent } from "@/app/store/services";
 import { workspaceName } from "@/app/store/user-workspace";
@@ -38,20 +39,19 @@ export function closeKeepsAgentsRunning(settings: Record<string, unknown> | null
 /** What the warning's "Don't ask again" writes. */
 export const DONT_ASK_AGAIN = { [CONFIRM_CLOSE_WORKING]: false } as const;
 
-const count = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
-
 /** "Alpha, Beta and 3 more". */
 export function namesLine(names: string[], max = 4): string {
     if (names.length <= max) {
-        return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+        if (names.length <= 1) return names[0] ?? "";
+        return t("windowClose.names", { names: names.slice(0, -1).join(", "), last: names[names.length - 1] });
     }
-    return `${names.slice(0, max).join(", ")} and ${names.length - max} more`;
+    return t("blockStats.andMore", { names: names.slice(0, max).join(", "), count: names.length - max });
 }
 
 /** "Korp and Loap are working" */
-function workingLine(agents: WindowAgent[]): string {
+export function workingLine(agents: WindowAgent[]): string {
     const working = agents.filter((a) => a.working).map((a) => a.name);
-    return `${namesLine(working)} ${working.length === 1 ? "is" : "are"} working`;
+    return t("windowClose.working", { names: namesLine(working), count: working.length });
 }
 
 /** The close warning: who is working, how many agents stop, and where the
@@ -62,22 +62,18 @@ export function closeWarningText(
     workspace: string,
     lastWindow: boolean
 ): { title: string; description: string } {
-    const after = lastWindow
-        ? `AgentMux closes; the window stays in ${workspace} and opens again at the next launch.`
-        : `The window stays in ${workspace}, and you can reopen it from the version panel.`;
+    const description = lastWindow ? "windowClose.stopsQuit" : "windowClose.stops";
     return {
-        title: `${workingLine(agents)}. Close this window?`,
-        description: `This stops ${count(agents.length, "agent")}. ${after} An agent's own task dev build stops with its pane.`,
+        title: t("windowClose.title", { working: workingLine(agents) }),
+        description: t(description, { count: agents.length, workspace }),
     };
 }
 
 /** Removing an open window while an agent in it is working. */
 export function removeWarningText(agents: WindowAgent[], workspace: string): { title: string; description: string } {
     return {
-        title: `${workingLine(agents)}. Remove this window from ${workspace}?`,
-        description:
-            `This stops ${count(agents.length, "agent")} and deletes the window's tabs and panes. ` +
-            `The agents stay in My Agents, with their conversations.`,
+        title: t("windowClose.removeTitle", { working: workingLine(agents), workspace }),
+        description: t("windowClose.removeStops", { count: agents.length }),
     };
 }
 
@@ -159,7 +155,7 @@ export async function requestRemoveWindow(
         try {
             await getApi().closeWindow(w.label);
         } catch (err) {
-            notifyError("Couldn't remove the window", err);
+            notifyError(t("windowClose.removeFailed"), err);
             onFailed?.();
         }
     };
@@ -174,7 +170,7 @@ export async function requestRemoveWindow(
         try {
             await WindowService.DiscardWorkspaceOnClose(w.windowId);
         } catch (err) {
-            notifyError("Couldn't remove the window", err);
+            notifyError(t("windowClose.removeFailed"), err);
             return;
         }
         onRemoving?.();
@@ -193,7 +189,7 @@ export async function reopenClosedWindow(workspaceId: string): Promise<void> {
         const at = await WindowService.TakeClosedWindow(workspaceId);
         await getApi().openRestoredWindow(at);
     } catch (err) {
-        notifyError("Couldn't reopen the window", err);
+        notifyError(t("windowClose.reopenFailed"), err);
     }
 }
 
@@ -202,6 +198,6 @@ export async function removeClosedWindow(workspaceId: string): Promise<void> {
     try {
         await WindowService.DeleteClosedWindow(workspaceId);
     } catch (err) {
-        notifyError("Couldn't remove the window", err);
+        notifyError(t("windowClose.removeFailed"), err);
     }
 }

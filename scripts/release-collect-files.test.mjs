@@ -39,6 +39,8 @@ const GOOD = [
     "windows-msix/AgentMux_0.1.0_x64.msix",
     "windows-frontend-maps/AgentMux_0.1.0_windows-frontend-maps.tar.xz",
     "macos-frontend-maps/AgentMux_0.1.0_macos-frontend-maps.tar.xz",
+    "server-web-maps-linux-x64/AgentMux_0.1.0_headless-linux-x64-frontend-maps.tar.xz",
+    "server-web-maps-windows-x64/AgentMux_0.1.0_headless-windows-x64-frontend-maps.tar.xz",
     "linux-appimage/AgentMux-0.1.0-x86_64.AppImage",
     "linux-deb/agentmux_0.1.0_amd64.deb",
     "linux-rpm/agentmux-0.1.0.x86_64.rpm",
@@ -73,6 +75,8 @@ describe("release-collect-files.sh", () => {
         ["an Arch package in the deb's artifact", "linux-deb/agentmux-9.9.9-1-x86_64.pkg.tar.zst"],
         ["a package file in the release manifest", "release-manifest/agentmux-0.1.0.tar.xz"],
         ["a .7z in a server package artifact", "server-package-macos-arm64/x.7z"],
+        ["a maps archive in a server package artifact", "server-package-linux-x64/AgentMux_9.9.9_headless-linux-x64-frontend-maps.tar.xz"],
+        ["another .tar.xz in a server maps artifact", "server-web-maps-linux-x64/agentmux-9.9.9-linux.tar.xz"],
         ["a package file at the top of the artifacts", "stray.rpm"],
     ])("stops the release on %s, names it, and does not pass it on", (_what, bad) => {
         const r = run(tree([...GOOD, bad]));

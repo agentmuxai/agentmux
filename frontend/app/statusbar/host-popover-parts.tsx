@@ -7,15 +7,20 @@
  * state (host-popover-state.ts).
  */
 
+import { t as tr } from "@/app/i18n/i18n";
 import { getHostName } from "@/store/global";
+import { accountSignInOffered } from "@/app/store/server-caps";
 import { devModeOn } from "@/app/store/dev-mode";
 import { Show, type JSX } from "solid-js";
 import { firewallMessage } from "./lan-indicator";
 import { createLanFirewallSetup, LanFirewallSetupAnswer, LanFirewallSetupButton } from "./LanFirewallNotice";
+import { LanLocalNetworkNotice } from "./LanLocalNetworkNotice";
 import { LanPeerList } from "./LanPeerRow";
 import { MuxBusSignOutButton } from "@/app/view/accounts/muxbus-sign-out";
 import { isLinux, isMacOS } from "@/util/platformutil";
 import { Button, Switch } from "@/app/element/ui";
+import { CopyButton } from "@/app/element/copybutton";
+import { getApi } from "@/util/app-api";
 import type { HostInfo, HostPanelState, HostPopoverPanelProps } from "./host-popover-state";
 
 type Props = { p: HostPopoverPanelProps };
@@ -39,11 +44,11 @@ export function HostFacts(props: Props): JSX.Element {
     return (
         <>
             <div class="status-bar-popover-row">
-                <span class="status-bar-popover-label">OS</span>
+                <span class="status-bar-popover-label">{tr("hostPopover.os")}</span>
                 <span>{info(p).os}</span>
             </div>
             <div class="status-bar-popover-row">
-                <span class="status-bar-popover-label">IP</span>
+                <span class="status-bar-popover-label">{tr("hostPopover.ip")}</span>
                 <span class="status-bar-popover-mono">{info(p).localIp}</span>
             </div>
         </>
@@ -57,11 +62,11 @@ export function ProcessRows(props: StateProps): JSX.Element {
         <>
             <div class="status-bar-popover-divider" />
             <div class="status-bar-popover-row">
-                <span class="status-bar-popover-label">PID</span>
+                <span class="status-bar-popover-label">{tr("hostPopover.pid")}</span>
                 <span class="status-bar-popover-mono">{info(p).pid}</span>
             </div>
             <div class="status-bar-popover-row">
-                <span class="status-bar-popover-label">Data</span>
+                <span class="status-bar-popover-label">{tr("hostPopover.data")}</span>
                 {/* The path itself is the link: click opens it in the OS file
                     manager. The host resolves the directory from a closed
                     target, never from this path string.
@@ -110,16 +115,16 @@ export function LanRows(props: Props): JSX.Element {
                             ◆
                         </span>
                     </Show>
-                    <span class="status-bar-popover-label">LAN discovery</span>
+                    <span class="status-bar-popover-label">{tr("hostPopover.lanDiscovery")}</span>
                 </span>
                 <span
                     class="status-bar-toggle"
-                    data-tip={p.lanDiscoveryEnabled() ? "Disable" : "Enable (may prompt Windows Firewall)"}
+                    data-tip={p.lanDiscoveryEnabled() ? tr("hostPopover.lanDisable") : tr("hostPopover.lanEnable")}
                     style={{ "margin-left": "auto" }}
                 >
                     <Switch
                         density="compact"
-                        ariaLabel="LAN discovery"
+                        ariaLabel={tr("hostPopover.lanDiscovery")}
                         checked={p.lanDiscoveryEnabled()}
                         onChange={(on) => p.onLanToggle(on)}
                     />
@@ -154,7 +159,9 @@ export function LanRows(props: Props): JSX.Element {
                     </div>
                 )}
             </Show>
-            <Show when={p.lanDiscoveryEnabled() && p.lanDiscoverability()?.state === "undiscoverable"}>
+            <LanLocalNetworkNotice lanOn={p.lanDiscoveryEnabled()} health={p.lanDiscoverability()} />
+            {/* The Local Network notice names the cause; the general line below would name the wrong one. */}
+            <Show when={p.lanDiscoveryEnabled() && p.lanDiscoverability()?.state === "undiscoverable" && !p.lanDiscoverability()?.blocked_by}>
                 <div
                     class="status-bar-popover-row"
                     data-testid="lan-undiscoverable"
@@ -165,15 +172,13 @@ export function LanRows(props: Props): JSX.Element {
                     }}
                 >
                     <span>
-                        ⚠ Other machines can't see this one, even though it may see them. Another program may be
-                        using the mDNS port (UDP 5353). AgentMux keeps retrying on its own
-                        {" "}({p.lanDiscoverability()?.rebuilds ?? 0} so far); turning LAN off and on retries at once.
+                        {tr("hostPopover.lanUndiscoverable", { count: p.lanDiscoverability()?.rebuilds ?? 0 })}
                     </span>
                 </div>
             </Show>
             <Show when={p.lanDiscoveryEnabled() && p.lanCount() > 0}>
                 <div class="status-bar-popover-row">
-                    <span>{p.lanCount()} peer{p.lanCount() !== 1 ? "s" : ""}</span>
+                    <span>{tr("hostPopover.lanPeers", { count: p.lanCount() })}</span>
                 </div>
                 {/* The peer list scrolls inside this cap, so many open peers never push the host header or the
                     MuxBus section off a short window (the popover's own fitHeight is the backstop). */}
@@ -186,7 +191,7 @@ export function LanRows(props: Props): JSX.Element {
                     class="status-bar-popover-row"
                     style={{ "padding-left": "12px", opacity: "0.5", "font-size": "0.85em" }}
                 >
-                    <span>Searching for peers…</span>
+                    <span>{tr("hostPopover.lanSearching")}</span>
                 </div>
             </Show>
         </>
@@ -199,7 +204,7 @@ function MuxBusRow(props: StateProps): JSX.Element {
     const muxbus = t.muxbus;
     return (
         <div class="status-bar-popover-row">
-            <span class="status-bar-popover-label">MuxBus Cloud</span>
+            <span class="status-bar-popover-label">{tr("hostPopover.muxbusCloud")}</span>
             <Show
                 when={t.muxbusOk()}
                 fallback={
@@ -221,16 +226,16 @@ function MuxBusRow(props: StateProps): JSX.Element {
                             style={{
                                 "margin-left": t.signInAgain() ? "6px" : "auto",
                             }}
-                            title={muxbus.loading() ? "Cancel sign-in" : undefined}
+                            title={muxbus.loading() ? tr("signin.cancel") : undefined}
                             onClick={() => void (muxbus.loading() ? muxbus.cancel() : muxbus.connect())}
                         >
                             {muxbus.loading()
-                                ? "Cancel"
+                                ? tr("hostPopover.cancel")
                                 : t.signInAgain()
-                                  ? "Sign in again"
+                                  ? tr("signin.signInAgain")
                                   : muxbus.status()?.connected
-                                    ? "Expired — re-login"
-                                    : "Sign in"}
+                                    ? tr("hostPopover.expiredRelogin")
+                                    : tr("signin.signIn")}
                         </Button>
                     </>
                 }
@@ -246,7 +251,7 @@ export function MuxBusCloud(props: StateProps): JSX.Element {
     const { t } = props;
     const muxbus = t.muxbus;
     return (
-        <Show when={t.showMuxbusCloud() && muxbus.isConfigured()}>
+        <Show when={t.showMuxbusCloud() && muxbus.isConfigured() && accountSignInOffered()}>
             <div class="status-bar-popover-divider" />
             <MuxBusRow {...props} />
             <Show when={isMacOS() && !t.muxbusOk()}>
@@ -255,8 +260,7 @@ export function MuxBusCloud(props: StateProps): JSX.Element {
                         {"🔒"}
                     </span>
                     <span>
-                        macOS will ask for Keychain access after you sign in — that's
-                        AgentMux securely storing your session.
+                        {tr("hostPopover.keychainNotice")}
                     </span>
                 </div>
             </Show>
@@ -266,8 +270,7 @@ export function MuxBusCloud(props: StateProps): JSX.Element {
                         {"🔒"}
                     </span>
                     <span>
-                        Linux may ask for your keyring password after you sign in —
-                        that's AgentMux securely storing your session.
+                        {tr("hostPopover.keyringNotice")}
                     </span>
                 </div>
             </Show>
@@ -276,7 +279,7 @@ export function MuxBusCloud(props: StateProps): JSX.Element {
                     <MuxBusSignOutButton
                         muxbus={muxbus}
                         class="muxbus-popover-disconnect-btn"
-                        label="Disconnect"
+                        label={tr("signin.panel.disconnect")}
                     />
                 </div>
             </Show>
@@ -284,6 +287,22 @@ export function MuxBusCloud(props: StateProps): JSX.Element {
                 <div class="status-bar-popover-row" style={{ "font-size": "0.85em", color: "var(--warning-text-color)" }}>
                     <span>⚠ {muxbus.error()}</span>
                 </div>
+            </Show>
+            {/* The sign-in page's address, while the person is signing in: to open again, or to copy when no browser opened. */}
+            <Show when={muxbus.signInUrl()}>
+                {(url) => (
+                    <div class="status-bar-popover-row" style={{ "font-size": "0.85em" }}>
+                        <a href={url()} target="_blank" rel="noopener noreferrer">
+                            {tr("signin.openPage")}
+                        </a>
+                        <CopyButton
+                            title={tr("signin.copyLink")}
+                            onClick={async () => {
+                                await getApi().writeClipboardText(url());
+                            }}
+                        />
+                    </div>
+                )}
             </Show>
         </Show>
     );
@@ -295,20 +314,20 @@ export function PortRows(props: Props): JSX.Element {
     return (
         <>
             <div class="status-bar-popover-row">
-                <span class="status-bar-popover-label">IPC</span>
+                <span class="status-bar-popover-label">{tr("hostPopover.ipc")}</span>
                 <span class="status-bar-popover-mono">{info(p).ports.ipc}</span>
             </div>
             <div class="status-bar-popover-row">
-                <span class="status-bar-popover-label">Backend</span>
+                <span class="status-bar-popover-label">{tr("hostPopover.backend")}</span>
                 <span class="status-bar-popover-mono">{info(p).ports.web}</span>
             </div>
             <div class="status-bar-popover-row">
-                <span class="status-bar-popover-label">WS</span>
+                <span class="status-bar-popover-label">{tr("hostPopover.ws")}</span>
                 <span class="status-bar-popover-mono">{info(p).ports.ws}</span>
             </div>
             <Show when={devModeOn()}>
                 <div class="status-bar-popover-row">
-                    <span class="status-bar-popover-label">DevTools</span>
+                    <span class="status-bar-popover-label">{tr("hostPopover.devtools")}</span>
                     <span class="status-bar-popover-mono">{info(p).ports.devtools}</span>
                 </div>
             </Show>

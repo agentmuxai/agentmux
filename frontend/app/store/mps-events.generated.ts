@@ -45,6 +45,8 @@ import type { DispatchUpdatedEvent } from "@/types/rpc/DispatchUpdatedEvent";
 import type { DockClearEvent } from "@/types/rpc/DockClearEvent";
 import type { EndpointNoticeEvent } from "@/types/rpc/EndpointNoticeEvent";
 import type { EventsDroppedEvent } from "@/types/rpc/EventsDroppedEvent";
+import type { FactoryGateEvent } from "@/types/rpc/FactoryGateEvent";
+import type { FactoryLimitEvent } from "@/types/rpc/FactoryLimitEvent";
 import type { FileRenamedEvent } from "@/types/rpc/FileRenamedEvent";
 import type { FilesChangedEvent } from "@/types/rpc/FilesChangedEvent";
 import type { FleetBroadcastProgressEvent } from "@/types/rpc/FleetBroadcastProgressEvent";
@@ -57,6 +59,7 @@ import type { InputHistoryChangedEvent } from "@/types/rpc/InputHistoryChangedEv
 import type { InstallChunkEvent } from "@/types/rpc/InstallChunkEvent";
 import type { InstallProgressEvent } from "@/types/rpc/InstallProgressEvent";
 import type { JektHeldEvent } from "@/types/rpc/JektHeldEvent";
+import type { JektWaitView } from "@/types/rpc/JektWaitView";
 import type { JobsChangedEvent } from "@/types/rpc/JobsChangedEvent";
 import type { LanDiscoverability } from "@/types/rpc/LanDiscoverability";
 import type { LanDiscoveryError } from "@/types/rpc/LanDiscoveryError";
@@ -76,6 +79,7 @@ import type { NoDirectLinksEvent } from "@/types/rpc/NoDirectLinksEvent";
 import type { NoticeView } from "@/types/rpc/NoticeView";
 import type { NotificationActivateEvent } from "@/types/rpc/NotificationActivateEvent";
 import type { NotificationRetractEvent } from "@/types/rpc/NotificationRetractEvent";
+import type { NotificationsUnread } from "@/types/rpc/NotificationsUnread";
 import type { NotifyTrayState } from "@/types/rpc/NotifyTrayState";
 import type { OpenFloatingPaneEvent } from "@/types/rpc/OpenFloatingPaneEvent";
 import type { OsNotification } from "@/types/rpc/OsNotification";
@@ -98,6 +102,7 @@ import type { ReviewFlowEvent } from "@/types/rpc/ReviewFlowEvent";
 import type { RunEvent } from "@/types/rpc/RunEvent";
 import type { SensitiveClearedEvent } from "@/types/rpc/SensitiveClearedEvent";
 import type { SensitiveView } from "@/types/rpc/SensitiveView";
+import type { ServiceAsksEvent } from "@/types/rpc/ServiceAsksEvent";
 import type { ShellChunkEvent } from "@/types/rpc/ShellChunkEvent";
 import type { ShellNodeCreateEvent } from "@/types/rpc/ShellNodeCreateEvent";
 import type { ShutdownLineEvent } from "@/types/rpc/ShutdownLineEvent";
@@ -116,6 +121,7 @@ import type { SubagentUpdatedEvent } from "@/types/rpc/SubagentUpdatedEvent";
 import type { TaskFlowEvent } from "@/types/rpc/TaskFlowEvent";
 import type { TimeSeriesData } from "@/types/rpc/TimeSeriesData";
 import type { ToolChunk } from "@/types/rpc/ToolChunk";
+import type { TurnGateView } from "@/types/rpc/TurnGateView";
 import type { UpgradeRequestsEvent } from "@/types/rpc/UpgradeRequestsEvent";
 import type { UserAttentionEvent } from "@/types/rpc/UserAttentionEvent";
 import type { VaultEvent } from "@/types/rpc/VaultEvent";
@@ -186,12 +192,16 @@ export type MuxEventPayloads = {
   "container-status": ContainerStatus;
   controllerstatus: BlockControllerRuntimeStatus;
   cron_changed: null;
+  "debug:attach:changed": null;
   "deeplink:open": DeepLinkOpenEvent;
   "dispatch:activity": DispatchActivityEvent;
   "dispatch:updated": DispatchUpdatedEvent;
   "dock:clear": DockClearEvent;
+  "dreams:changed": null;
   "drones:changed": null;
   "editor:file_changed": PathChangedEvent;
+  "factory:gate": FactoryGateEvent;
+  "factory:limit": FactoryLimitEvent;
   "files:changed": FilesChangedEvent;
   "files:op": FsOpEvent;
   fleetbroadcastprogress: FleetBroadcastProgressEvent;
@@ -205,6 +215,7 @@ export type MuxEventPayloads = {
   "incident:recorded": IncidentEvent;
   install_chunk: InstallChunkEvent;
   install_progress: InstallProgressEvent;
+  "jekt:waiting": JektWaitView;
   jektheld: JektHeldEvent;
   "jobs:changed": JobsChangedEvent;
   "lan:pairing": LanPairingEvent;
@@ -226,6 +237,7 @@ export type MuxEventPayloads = {
   "notification:activate": NotificationActivateEvent;
   "notification:retract": NotificationRetractEvent;
   "notification:state": NotifyTrayState;
+  "notifications:changed": NotificationsUnread;
   openfloatingpane: OpenFloatingPaneEvent;
   output: ProtocolFrame;
   "pane:agentopened": PaneAgentOpenedEvent;
@@ -241,6 +253,7 @@ export type MuxEventPayloads = {
   "review-flow": ReviewFlowEvent;
   "sensitive:cleared": SensitiveClearedEvent;
   "sensitive:pending": SensitiveView;
+  serviceasks: ServiceAsksEvent;
   shell_chunk: ShellChunkEvent;
   shell_node_create: ShellNodeCreateEvent;
   "singleton:claim": SingletonClaimEvent;
@@ -258,6 +271,7 @@ export type MuxEventPayloads = {
   sysinfo: TimeSeriesData;
   "task-flow": TaskFlowEvent;
   tool_chunk: ToolChunk;
+  "turn:gate": TurnGateView;
   userattention: UserAttentionEvent;
   vault: VaultEvent;
   "viewer:paired": ViewerPairedEvent;
@@ -340,12 +354,16 @@ export const TYPED_MUX_EVENTS = [
   "container-status",
   "controllerstatus",
   "cron_changed",
+  "debug:attach:changed",
   "deeplink:open",
   "dispatch:activity",
   "dispatch:updated",
   "dock:clear",
+  "dreams:changed",
   "drones:changed",
   "editor:file_changed",
+  "factory:gate",
+  "factory:limit",
   "files:changed",
   "files:op",
   "fleetbroadcastprogress",
@@ -359,6 +377,7 @@ export const TYPED_MUX_EVENTS = [
   "incident:recorded",
   "install_chunk",
   "install_progress",
+  "jekt:waiting",
   "jektheld",
   "jobs:changed",
   "lan:pairing",
@@ -380,6 +399,7 @@ export const TYPED_MUX_EVENTS = [
   "notification:activate",
   "notification:retract",
   "notification:state",
+  "notifications:changed",
   "openfloatingpane",
   "output",
   "pane:agentopened",
@@ -395,6 +415,7 @@ export const TYPED_MUX_EVENTS = [
   "review-flow",
   "sensitive:cleared",
   "sensitive:pending",
+  "serviceasks",
   "shell_chunk",
   "shell_node_create",
   "singleton:claim",
@@ -412,6 +433,7 @@ export const TYPED_MUX_EVENTS = [
   "sysinfo",
   "task-flow",
   "tool_chunk",
+  "turn:gate",
   "userattention",
   "vault",
   "viewer:paired",
@@ -442,6 +464,8 @@ const NO_PAYLOAD_MUX_EVENTS: ReadonlySet<string> = new Set([
   "browsergrants:changed",
   "browserprofiles:changed",
   "cron_changed",
+  "debug:attach:changed",
+  "dreams:changed",
   "drones:changed",
   "history:sessions:changed",
   "identityaccounts:changed",

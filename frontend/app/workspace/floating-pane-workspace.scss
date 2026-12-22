@@ -49,9 +49,32 @@
     }
 }
 
-// The resize cursor while the pointer is in a floater's invisible edge band, or
-// dragging one (`showEdgeCursor` in floating-pane-workspace.tsx). Every element, so a
-// child's own `cursor` (a header button, a text field) does not hide it.
+// While an edge of the floater is dragged the page keeps the size it had at the press (floater-edge-hold.ts): it is
+// pinned to the sides that do not move on screen and the window clips it, so a new window size lays nothing out until
+// the release. `fixed` is relative to the window's viewport, which is the window.
+.floating-pane-workspace[data-floater-hold] {
+    position: fixed;
+    flex: none;
+    width: var(--floater-hold-w);
+    height: var(--floater-hold-h);
+    &[data-floater-hold-x="left"] {
+        left: 0;
+    }
+    &[data-floater-hold-x="right"] {
+        right: 0;
+    }
+    &[data-floater-hold-y="top"] {
+        top: 0;
+    }
+    &[data-floater-hold-y="bottom"] {
+        bottom: 0;
+    }
+}
+
+// The resize cursor during a floater edge drag (`showDragCursor` in
+// floating-pane-workspace.tsx). Every element, so a child's own `cursor` (a header button,
+// a text field) does not hide it. Hovering the invisible edge band sets an inline cursor on
+// the element under the pointer instead.
 html[data-floater-edge="ew-resize"] * {
     cursor: ew-resize !important;
 }

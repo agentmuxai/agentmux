@@ -1,14 +1,14 @@
 ListBundlesCommand
 -- asked
   showing: detail
-  back: "Bundles"
+  back: "Instruction sets"
   readonly: Review kit | Reviews | -
   instructions: Review it / 9 characters
   actions: Edit | Delete skills=skills for b1
-  dialog: Delete this bundle?Running instances continue with their snapshot, but new launches won't see it.CancelDelete
+  dialog: ConfirmDelete this instruction set?Running instances continue with their snapshot, but new launches won't see it.CancelDelete
 -- not deleted
   showing: detail
-  back: "Bundles"
+  back: "Instruction sets"
   readonly: Review kit | Reviews | -
   instructions: Review it / 9 characters
   actions: Edit | Delete skills=skills for b1

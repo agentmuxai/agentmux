@@ -238,4 +238,17 @@ describe("Changes by agents", () => {
         expect(markOf("api-key-other", [added, replaced])).toBeNull();
         expect(markOf("login-intranet", [proposal])).toBeNull();
     });
+
+    it("tells the person an agent archived an entry, with Undo and no way to show the entry that is gone from the list", async () => {
+        setChanges([change({ seq: 9, kind: "archived", action: "archived", undo: "restore archived", entry_label: "Old staging", reason: "dead test login left from task 31020" })]);
+        undoChange.mockResolvedValue(undefined);
+        render(() => <VaultChangesStrip onShowEntry={() => {}} />);
+        fireEvent.click(screen.getByRole("button", { name: "Review" }));
+        const row = await waitFor(() => document.querySelector<HTMLElement>(".vault-change[data-kind='archived']")!);
+        expect(row.textContent).toContain("builder archived Old staging. It is kept 30 days; Undo puts it back.");
+        expect(row.textContent).toContain("dead test login left from task 31020");
+        expect(screen.queryByRole("button", { name: /Show entry/ })).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+        await waitFor(() => expect(undoChange).toHaveBeenCalledWith(9));
+    });
 });

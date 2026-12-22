@@ -501,6 +501,38 @@
       "vk": 105
     },
     {
+      "command": "pane:dock:left",
+      "source": "ctrl+shift+s alt+ArrowLeft",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 83,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": true,
+        "meta": false,
+        "vk": 37
+      }
+    },
+    {
+      "command": "pane:dock:right",
+      "source": "ctrl+shift+s alt+ArrowRight",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 83,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": true,
+        "meta": false,
+        "vk": 39
+      }
+    },
+    {
       "command": "pane:refocus",
       "source": "meta+i",
       "ctrl": false,
@@ -580,6 +612,22 @@
         "alt": false,
         "meta": false,
         "vk": 75
+      }
+    },
+    {
+      "command": "open:factory",
+      "source": "meta+shift+o o",
+      "ctrl": false,
+      "shift": true,
+      "alt": false,
+      "meta": true,
+      "vk": 79,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": false,
+        "meta": false,
+        "vk": 79
       }
     },
     {
@@ -1147,6 +1195,38 @@
       "vk": 105
     },
     {
+      "command": "pane:dock:left",
+      "source": "ctrl+shift+s alt+ArrowLeft",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 83,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": true,
+        "meta": false,
+        "vk": 37
+      }
+    },
+    {
+      "command": "pane:dock:right",
+      "source": "ctrl+shift+s alt+ArrowRight",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 83,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": true,
+        "meta": false,
+        "vk": 39
+      }
+    },
+    {
       "command": "pane:changeConnection",
       "source": "ctrl+shift+g",
       "ctrl": true,
@@ -1217,6 +1297,22 @@
         "alt": false,
         "meta": false,
         "vk": 75
+      }
+    },
+    {
+      "command": "open:factory",
+      "source": "ctrl+shift+o o",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 79,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": false,
+        "meta": false,
+        "vk": 79
       }
     },
     {
@@ -1802,6 +1898,38 @@
       "vk": 105
     },
     {
+      "command": "pane:dock:left",
+      "source": "ctrl+shift+s alt+ArrowLeft",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 83,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": true,
+        "meta": false,
+        "vk": 37
+      }
+    },
+    {
+      "command": "pane:dock:right",
+      "source": "ctrl+shift+s alt+ArrowRight",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 83,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": true,
+        "meta": false,
+        "vk": 39
+      }
+    },
+    {
       "command": "pane:changeConnection",
       "source": "ctrl+shift+g",
       "ctrl": true,
@@ -1872,6 +2000,22 @@
         "alt": false,
         "meta": false,
         "vk": 75
+      }
+    },
+    {
+      "command": "open:factory",
+      "source": "ctrl+shift+o o",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 79,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": false,
+        "meta": false,
+        "vk": 79
       }
     },
     {

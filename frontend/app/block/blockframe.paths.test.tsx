@@ -24,7 +24,9 @@ const h = vi.hoisted(() => ({
     }[],
     badgeProps: [] as { target: () => Element | undefined; blockId: string }[],
     conn: {} as Record<string, unknown>,
-    theme: "dark" as string,
+    currentTheme: "dark" as string,
+    settledTheme: "dark" as string,
+    pinned: [] as string[],
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -43,7 +45,18 @@ vi.mock("@/app/store/conn-status", async (orig) => ({
 }));
 vi.mock("@/app/store/window-appearance", async (orig) => ({
     ...(await orig<Record<string, unknown>>()),
-    currentWindowTheme: () => h.theme,
+    currentWindowTheme: () => h.currentTheme,
+    settledWindowTheme: () => h.settledTheme,
+}));
+// The tack is Windows-only (floating-ontop.tsx); the header's choice to draw it is what is read here.
+vi.mock("./floating-ontop", async (orig) => ({
+    ...(await orig<Record<string, unknown>>()),
+    canTackFloatingPane: (label: string | null) => label != null,
+    floatingOnTopMenuItems: () => (window.location.search.includes("floating-") ? [{ label: "Always on Top", type: "checkbox" }] : []),
+}));
+vi.mock("@/app/store/pin-state", async (orig) => ({
+    ...(await orig<Record<string, unknown>>()),
+    paneIsPinned: (blockId: string) => h.pinned.includes(blockId),
 }));
 vi.mock("@/app/modals/conntypeahead", () => ({
     ChangeConnectionBlockModal: (p: (typeof h.modalProps)[number]) => {
@@ -187,7 +200,9 @@ beforeEach(() => {
     h.modalProps.length = 0;
     h.badgeProps.length = 0;
     h.conn = {};
-    h.theme = "dark";
+    h.currentTheme = "dark";
+    h.settledTheme = "dark";
+    h.pinned = [];
 });
 afterEach(() => {
     cleanup();
@@ -208,18 +223,85 @@ describe("the header", () => {
         const range = q(header, ".block-frame-header-scroll") as HTMLElement;
         expect(range).not.toBeNull();
         expect(q(range, ".block-frame-header-content")).not.toBeNull();
-        // The window controls stay after the range, and the grip with them: the grip, the pin tack, then minimize.
+        // The window controls stay after the range, and the grip with them: the grip, then minimize (there is no pin
+        // thumbtack in the header: it is a row of the pane's menu).
         expect(q(range, ".pane-grip")).toBeNull();
         const pinned = q(header, ".block-frame-end-icons") as HTMLElement;
         expect(pinned).not.toBeNull();
         expect(range.contains(pinned)).toBe(false);
         expect(q(pinned, ".block-frame-minimize")).not.toBeNull();
         expect(pinned.firstElementChild?.classList.contains("pane-grip")).toBe(true);
-        expect(pinned.children[1]?.classList.contains("block-frame-pin")).toBe(true);
-        expect(pinned.children[2]?.classList.contains("block-frame-minimize")).toBe(true);
+        expect(q(header, ".block-frame-pin")).toBeNull();
+        expect(pinned.children[1]?.classList.contains("block-frame-minimize")).toBe(true);
     });
 
-    it("draws none of the view's own buttons in the header: after the grip come the pin tack and minimize", () => {
+    it("keeps the Always on top tack on a floating window's header, with its window controls, and none on a docked pane", () => {
+        window.history.replaceState({}, "", "/?windowLabel=floating-4");
+        try {
+            const floater = setup({ noHeader: false, meta: { view: "term" } });
+            const header = q(floater.view.container, ".block-frame-default-header") as HTMLElement;
+            const tack = q(header, ".block-frame-ontop") as HTMLElement;
+            expect(tack, "a floater's control bar carries its pin").not.toBeNull();
+            expect(tack.getAttribute("aria-pressed")).toBe("false");
+            expect(q(header, ".block-frame-pin")).toBeNull();
+            const close = q(header, ".block-frame-default-close") as HTMLElement;
+            expect(tack.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        } finally {
+            window.history.replaceState({}, "", "/");
+        }
+        const docked = setup({ noHeader: false, meta: { view: "term" } });
+        expect(q(q(docked.view.container, ".block-frame-default-header") as HTMLElement, ".block-frame-ontop")).toBeNull();
+    });
+
+    it("starts a floating window's menus with Always on Top, header and body, ahead of the view's own rows", () => {
+        window.history.replaceState({}, "", "/?windowLabel=floating-4");
+        try {
+            const t = setup({ noHeader: false, meta: { view: "term" } });
+            const header = q(t.view.container, ".block-frame-default-header") as HTMLElement;
+            menus.opened.length = 0;
+            fireEvent.contextMenu(header);
+            expect(menus.opened[0][0].label).toBe("Always on Top");
+            menus.opened.length = 0;
+            fireEvent.contextMenu(q(t.view.container, ".body-child") as HTMLElement);
+            expect(menus.opened[0][0].label).toBe("Always on Top");
+        } finally {
+            window.history.replaceState({}, "", "/");
+        }
+        const docked = setup({ noHeader: false, meta: { view: "term" } });
+        menus.opened.length = 0;
+        fireEvent.contextMenu(q(docked.view.container, ".block-frame-default-header") as HTMLElement);
+        expect(menus.opened[0].some((i) => i.label === "Always on Top")).toBe(false);
+    });
+
+    it("draws no pin tack on any pane: pinning is a row of the pane's menu", () => {
+        const t = setup({ noHeader: false, meta: { view: "term" } });
+        const header = q(t.view.container, ".block-frame-default-header") as HTMLElement;
+        expect(q(header, ".block-frame-pin")).toBeNull();
+        expect(q(header, ".block-frame-minimize")).not.toBeNull();
+        menus.opened.length = 0;
+        fireEvent.contextMenu(header);
+        expect(menus.opened[0].map((i) => i.label ?? i.type)).toContain("Pin to window tab");
+    });
+
+    it("marks a pinned pane with a passive pin, in the content range and not in the controls, and no other pane", () => {
+        const plain = setup({ noHeader: false, meta: { view: "term" } });
+        expect(q(plain.view.container, ".block-frame-pinned-mark")).toBeNull();
+        cleanup();
+        h.pinned = ["pinned-two"];
+        const p = setup({ noHeader: false, meta: { view: "term" }, blockId: "pinned-two" });
+        const pinnedHeader = q(p.view.container, ".block-frame-default-header") as HTMLElement;
+        const mark = q(pinnedHeader, ".block-frame-pinned-mark") as HTMLElement;
+        expect(mark).not.toBeNull();
+        expect(q(pinnedHeader, ".block-frame-header-content")!.contains(mark)).toBe(true);
+        // First in the content, so it is in view at the start of a narrow header (it scrolls with the range).
+        expect(q(pinnedHeader, ".block-frame-header-content")!.firstElementChild).toBe(mark);
+        expect(q(pinnedHeader, ".block-frame-end-icons")!.contains(mark)).toBe(false);
+        expect(mark.tagName).toBe("SPAN");
+        expect(mark.querySelector("button")).toBeNull();
+        expect(q(pinnedHeader, ".block-frame-pin")).toBeNull();
+    });
+
+    it("draws none of the view's own buttons in the header: after the grip comes minimize", () => {
         const t = setup({ noHeader: false, meta: { view: "term" }, endButtons: 2 });
         const header = q(t.view.container, ".block-frame-default-header") as HTMLElement;
         // They are rows of the pane's menu (pane-action-menu.ts): the header holds the pane's own controls only.
@@ -228,9 +310,8 @@ describe("the header", () => {
         expect(q(header, ".block-frame-end-kept")).toBeNull();
         const grip = q(header, ".pane-grip") as HTMLElement;
         const minimize = q(header, ".block-frame-minimize") as HTMLElement;
-        const pin = q(header, ".block-frame-pin") as HTMLElement;
-        expect(grip.nextElementSibling).toBe(pin);
-        expect(pin.nextElementSibling).toBe(minimize);
+        expect(grip.nextElementSibling).toBe(minimize);
+        expect(q(header, ".block-frame-pin")).toBeNull();
     });
 
     it("puts the view's own buttons first in the header's right-click menu, above the shared pane items, each with its words", () => {
@@ -360,13 +441,23 @@ describe("the colours", () => {
             computeBlockIdentityColor(meta, false)
         );
         cleanup();
-        h.theme = "omarchy-white";
+        h.currentTheme = "omarchy-white";
+        h.settledTheme = "omarchy-white";
         const lightPane = setup({ meta: hue });
         expect(style(lightPane.view.container).getPropertyValue("--block-agent-color")).toBe(light);
         expect(computeBlockIdentityColor(meta, true)).not.toBe(computeBlockIdentityColor(meta, false));
         expect(style(lightPane.view.container).getPropertyValue("--block-identity-color")).toBe(
             computeBlockIdentityColor(meta, true)
         );
+    });
+
+    it("a header follows the click's chosen theme before it settles, so its view icon recolours in the first frame", () => {
+        h.currentTheme = "omarchy-white";
+        h.settledTheme = "omarchy-anduril-bluechip";
+        const t = setup({ noHeader: false, meta: { view: "term" } });
+        const header = q(t.view.container, ".block-frame-default-header") as HTMLElement;
+        expect(q(header, ".block-frame-view-icon")).not.toBeNull();
+        expect(header.getAttribute("style") ?? "").toContain("block-bg-solid-color");
     });
 });
 

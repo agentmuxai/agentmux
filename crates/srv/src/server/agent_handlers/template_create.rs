@@ -65,13 +65,35 @@ fn link_new_agent_account(id_store: &Store, identity_store: &Store, broker: &Bro
     }
 }
 
-/// Clone the template `cmd.template_id` into a new agent named `cmd.name`.
+/// Whether a new agent is linked to an account as it is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AccountLink {
+    /// The account asked for, else the provider's only account (`link_new_agent_account`).
+    Auto,
+    /// None: the agent starts signed out, whatever accounts the user has, and is signed in by hand (`Agents create`
+    /// with `account: none`).
+    SignedOut,
+}
+
+/// Clone the template `cmd.template_id` into a new agent named `cmd.name`, linked as `AccountLink::Auto` says.
 pub(crate) fn create_from_template(
     mstore: &Store,
     id_store: &Store,
     identity_store: &Store,
     broker: &Broker,
     cmd: CommandAgentDefCreateFromTemplateData,
+) -> Result<AgentDefCreateFromTemplateResult, String> {
+    create_from_template_linked(mstore, id_store, identity_store, broker, cmd, AccountLink::Auto)
+}
+
+/// [`create_from_template`] with the account link chosen by the caller.
+pub(crate) fn create_from_template_linked(
+    mstore: &Store,
+    id_store: &Store,
+    identity_store: &Store,
+    broker: &Broker,
+    cmd: CommandAgentDefCreateFromTemplateData,
+    link: AccountLink,
 ) -> Result<AgentDefCreateFromTemplateResult, String> {
     let name = checked_name(&cmd.name)?;
     let all = mstore
@@ -94,6 +116,11 @@ pub(crate) fn create_from_template(
     if cli_source == crate::backend::storage::agent_cli_source::AgentCliSource::System && new_def.runtime().is_container() {
         return Err("agentdefcreatefromtemplate: a container agent cannot run the copy on this computer".to_string());
     }
+    // The form offers no container for a harness with no container build; the server says the same to every other way in.
+    let harness = id_store.resolve_effective_provider_id(&new_def);
+    if new_def.runtime().is_container() && !crate::backend::container::acp_start::has_container_build(&harness) {
+        return Err(format!("agentdefcreatefromtemplate: {}", crate::backend::container::acp_start::native_only_message(&template.name)));
+    }
     mstore
         .agent_def_insert(&mut new_def)
         .map_err(|e| format!("agentdefcreatefromtemplate: insert: {e}"))?;
@@ -110,7 +137,12 @@ pub(crate) fn create_from_template(
 
     // The account first: the stub carries it, because a My Agents list filtered to an account matches on the row's
     // `identity_id`, and a stub without it is left out of that list until the agent's first launch.
-    let account = link_new_agent_account(id_store, identity_store, broker, &new_def, cmd.identity_id.as_deref().unwrap_or(""));
+    // None for Omarchy's own copy: its account is the one chosen in Omarchy, and a linked one would replace it.
+    let at_home = crate::backend::omarchy::agent_signs_in_at_home(mstore, &new_def.id, &new_def.provider);
+    let account = match link {
+        AccountLink::Auto if !at_home => link_new_agent_account(id_store, identity_store, broker, &new_def, cmd.identity_id.as_deref().unwrap_or("")),
+        AccountLink::Auto | AccountLink::SignedOut => None,
+    };
 
     // The stub instance that makes the agent visible in My Agents (`make_stub_for_account`, as `agent.define` writes
     // it). The picker launches right after creating, but `Agents create` does not, and a definition alone is not a
@@ -126,11 +158,17 @@ pub(crate) fn create_from_template(
         tracing::warn!(agent = %new_def.id, error = %e, "agentdefcreatefromtemplate: the stub instance failed; the agent appears at its first launch");
     }
 
+    // A new agent has not introduced itself: its first message from the person carries the introduction (`backend::agent_intro`).
+    // Best-effort: without the row the agent only skips its introduction.
+    if let Err(e) = mstore.agent_intro_set_pending(&new_def.id, agentmux_common::time::now_ms()) {
+        tracing::warn!(agent = %new_def.id, error = %e, "agentdefcreatefromtemplate: couldn't list the new agent for its introduction");
+    }
+
     broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
 
     let resp = AgentDefCreateFromTemplateResult {
         definition_id: new_def.id.clone(),
-        identity_id: cmd.identity_id.unwrap_or_default(),
+        identity_id: cmd.identity_id.filter(|_| !at_home).unwrap_or_default(),
         memory_id: cmd.memory_id.unwrap_or_default(),
         slug: new_def.slug.clone(),
     };

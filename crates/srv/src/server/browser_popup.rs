@@ -168,7 +168,15 @@ pub(crate) struct PopupWindow {
     /// The agent that owned the opener when it opened, if any. Driving it
     /// also needs that agent to still own the opener (`ui_handlers`).
     pub owner: Option<String>,
-    seq: u64,
+    /// An agent took this window over with `Browser take_control` while not
+    /// owning the opener: it may drive the window without owning the pane
+    /// that opened it.
+    pub transferred: bool,
+    /// When the window was last let go (the driver's release, or the
+    /// person's take-back): a takeover right after asks the person again,
+    /// like a pane they just used, instead of seeing an idle opener.
+    pub(crate) taken_back_at: Option<std::time::Instant>,
+    pub(crate) seq: u64,
 }
 
 fn windows() -> &'static Mutex<(u64, HashMap<String, PopupWindow>)> {
@@ -184,7 +192,7 @@ pub(crate) fn window_opened(id: &str, opener: &str, url: &str, owner: Option<Str
     let seq = g.0;
     g.1.insert(
         id.to_string(),
-        PopupWindow { opener: opener.to_string(), url: url.to_string(), owner, seq },
+        PopupWindow { opener: opener.to_string(), url: url.to_string(), owner, transferred: false, taken_back_at: None, seq },
     );
 }
 
@@ -207,7 +215,7 @@ pub(crate) fn window_closed(id: &str) -> Option<String> {
 }
 
 /// Forget the popup windows whose opener `ours` recognises (the host
-/// registered anew; see `ui_handlers::reset_popup_windows`).
+/// registered anew; see `ui_handoff_handlers::reset_popup_windows`).
 pub(crate) fn clear_windows(ours: impl Fn(&str) -> bool) {
     windows().lock().unwrap_or_else(|p| p.into_inner()).1.retain(|_, w| !ours(&w.opener));
 }
@@ -229,12 +237,73 @@ pub(crate) fn windows_of(opener: &str) -> Vec<(String, PopupWindow)> {
     out
 }
 
-/// The opener's popup-windows strip, as written to its meta.
+/// Hand a popup window to `owner` (`Browser take_control`): the taker may
+/// drive it without owning the opener. False when the window is gone.
+pub(crate) fn set_window_owner(id: &str, owner: &str) -> bool {
+    let mut g = windows().lock().unwrap_or_else(|p| p.into_inner());
+    match g.1.get_mut(id) {
+        Some(w) => {
+            w.owner = Some(owner.to_string());
+            w.transferred = true;
+            w.taken_back_at = None;
+            true
+        }
+        None => false,
+    }
+}
+
+/// Let go of a popup window: nobody drives it by ownership (neither the
+/// agent that took it over nor the opener's owner), until it is taken over
+/// again. False when the window is gone.
+pub(crate) fn release_window(id: &str) -> bool {
+    let mut g = windows().lock().unwrap_or_else(|p| p.into_inner());
+    match g.1.get_mut(id) {
+        Some(w) => {
+            w.owner = None;
+            w.transferred = false;
+            w.taken_back_at = Some(std::time::Instant::now());
+            true
+        }
+        None => false,
+    }
+}
+
+/// How long ago `id` was let go, when it still is.
+pub(crate) fn taken_back_ago(id: &str) -> Option<std::time::Duration> {
+    windows()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .1
+        .get(id)
+        .and_then(|w| w.taken_back_at)
+        .map(|t| t.elapsed())
+}
+
+/// Every popup window there is, oldest first (`Browser list`).
+pub(crate) fn all_windows() -> Vec<(String, PopupWindow)> {
+    let g = windows().lock().unwrap_or_else(|p| p.into_inner());
+    let mut out: Vec<_> = g.1.iter().map(|(id, w)| (id.clone(), w.clone())).collect();
+    out.sort_by_key(|(_, w)| w.seq);
+    out
+}
+
+/// The opener's popup-windows strip, as written to its meta. A taken-over
+/// window also names its driver, so the person can take the window back
+/// from the strip: an ordinarily owned window follows its opener's driver,
+/// a transferred one does not.
 pub(crate) fn strip_value(opener: &str) -> serde_json::Value {
     serde_json::Value::Array(
         windows_of(opener)
             .into_iter()
-            .map(|(id, w)| serde_json::json!({ "id": id, "url": w.url }))
+            .map(|(id, w)| {
+                let mut v = serde_json::json!({ "id": id, "url": w.url });
+                if w.transferred {
+                    if let Some(owner) = &w.owner {
+                        v["owner"] = serde_json::json!(owner);
+                    }
+                }
+                v
+            })
             .collect(),
     )
 }
@@ -242,6 +311,33 @@ pub(crate) fn strip_value(opener: &str) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_taken_over_window_names_its_new_owner_and_stays_taken_over() {
+        window_opened("popup-take", "pane-1", "https://a.example/", Some("alice".to_string()));
+        assert!(!window("popup-take").unwrap().transferred, "as opened, its owner drives it only while owning the opener");
+        assert!(set_window_owner("popup-take", "bob"));
+        let w = window("popup-take").expect("still open");
+        assert_eq!(w.owner.as_deref(), Some("bob"));
+        assert!(w.transferred, "take_control's taker drives it without the opener");
+        assert!(!set_window_owner("popup-gone", "bob"), "a closed window can't be taken");
+        assert!(all_windows().iter().any(|(id, _)| id == "popup-take"), "Browser list sees it");
+        // The strip names the taker, so the person can take the window back from it.
+        let strip = strip_value("pane-1");
+        let row = strip.as_array().unwrap().iter().find(|r| r["id"] == "popup-take").expect("on the strip");
+        assert_eq!(row["owner"], "bob");
+        // Released (by its driver, or taken back by the person): nobody owns it, and the
+        // moment counts as the person's recent use, so an immediate re-takeover asks again.
+        assert!(release_window("popup-take"));
+        let w = window("popup-take").expect("still open");
+        assert_eq!(w.owner, None);
+        assert!(!w.transferred);
+        assert!(taken_back_ago("popup-take").is_some_and(|d| d < std::time::Duration::from_secs(60)));
+        assert!(set_window_owner("popup-take", "bob"));
+        assert_eq!(taken_back_ago("popup-take"), None, "driving it again clears the take-back moment");
+        assert!(!release_window("popup-gone"));
+        window_closed("popup-take");
+    }
 
     #[test]
     fn a_held_slot_counts_against_the_cap_until_it_opens_or_is_dropped() {

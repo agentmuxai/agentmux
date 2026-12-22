@@ -75,7 +75,9 @@ pub(super) async fn on_mismatch(state: &AppState, claimed: &str, observed_key: &
     match move_if_vouched(state, claimed, observed_key, cert.as_ref(), "automatic", false).await {
         Ok(_) => true,
         Err(why) => {
-            super::lan_refusals::pin_mismatch_with(claimed, &BASE64.encode(observed_key), cert, Some(why));
+            let observed_b64 = BASE64.encode(observed_key);
+            super::lan_refusals::pin_mismatch_with(claimed, &observed_b64, cert, Some(why));
+            super::lan_cause::ask_the_host(state, claimed, &observed_b64);
             false
         }
     }
@@ -89,7 +91,9 @@ pub(super) async fn on_first_contact(state: &AppState, claimed: &str, observed_k
     match move_if_vouched(state, claimed, observed_key, cert.as_ref(), "automatic", false).await {
         Ok(_) => true,
         Err(why) => {
-            super::lan_refusals::first_contact_with(claimed, &BASE64.encode(observed_key), cert, Some(why));
+            let observed_b64 = BASE64.encode(observed_key);
+            super::lan_refusals::first_contact_with(claimed, &observed_b64, cert, Some(why));
+            super::lan_cause::ask_the_host(state, claimed, &observed_b64);
             false
         }
     }
@@ -131,7 +135,7 @@ pub(super) fn add_cert(state: &AppState, agent: &str, public_key_b64: &str, answ
 }
 
 /// Whether the agent named `agent` was moved to another computer from this one (its record carries the `moved` mark).
-fn moved_off(state: &AppState, agent: &str) -> bool {
+pub(super) fn moved_off(state: &AppState, agent: &str) -> bool {
     let Ok(uid) = crate::backend::agent_resolve::resolve_agent_named(&state.mstore, agent) else { return false };
     matches!(state.mstore.agent_handover_get(&uid), Ok(Some(mark)) if mark.state == crate::registry::Handover::MOVED)
 }

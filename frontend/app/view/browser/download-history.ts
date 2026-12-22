@@ -10,7 +10,7 @@
 import { createSignal, type Accessor } from "solid-js";
 import { rememberPast, type DownloadRow } from "./downloads";
 
-export type DownloadHistory = {
+type DownloadHistory = {
     past: Accessor<DownloadRow[]>;
     /** Add a download that has just ended; null (nothing ended) does nothing. */
     record: (row: DownloadRow | null) => void;

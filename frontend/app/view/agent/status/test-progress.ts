@@ -11,7 +11,7 @@
  */
 
 /** Feed one output chunk; returns the progress line when it changed. */
-export type TestProgressTracker = (chunk: string) => string | null;
+type TestProgressTracker = (chunk: string) => string | null;
 
 export function createTestProgressTracker(): TestProgressTracker {
     let total: number | null = null;

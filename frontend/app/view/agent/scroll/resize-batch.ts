@@ -21,7 +21,7 @@
 
 import { census } from "@/perf/census";
 
-export interface ResizeMember<M> {
+interface ResizeMember<M> {
     /** Reads only. Whatever `apply` and `after` need from layout is returned here. */
     measure(): M;
     /** Writes that do not change layout (a scroll position). No layout reads. */
@@ -30,7 +30,7 @@ export interface ResizeMember<M> {
     after?(measured: M): void;
 }
 
-export interface ResizeMembership {
+interface ResizeMembership {
     observe(el: Element, opts?: ResizeObserverOptions): void;
     unobserve(el: Element): void;
     /** Leave the batch: nothing of this member is observed or run again. */

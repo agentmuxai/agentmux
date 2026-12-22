@@ -24,13 +24,29 @@ pub const KEY_NO_PROGRESS: &str = "supervisor:noprogress";
 pub const KEY_COOLDOWN: &str = "supervisor:cooldown";
 /// `supervisor:hourly`: continuations across all panes in a rolling hour.
 pub const KEY_HOURLY: &str = "supervisor:hourly";
+/// `supervisor:daily`: judge calls across all panes in a day (0 is no cap); `supervisor:daily:agent`: per agent.
+pub const KEY_DAILY: &str = "supervisor:daily";
+pub const KEY_DAILY_AGENT: &str = "supervisor:daily:agent";
+/// `supervisor:judge`: who runs the judge (`auto`, `claude`, `route`, `local`); `:route` and `:model` name a route model,
+/// `:local` the address of a model server on this computer or the person's network (`:model` names its model).
+pub const KEY_JUDGE: &str = "supervisor:judge";
+pub const KEY_JUDGE_ROUTE: &str = "supervisor:judge:route";
+pub const KEY_JUDGE_MODEL: &str = "supervisor:judge:model";
+pub const KEY_JUDGE_LOCAL: &str = "supervisor:judge:local";
+/// `supervisor:autoworkers`: a worker or specialist that holds a Kanban task is supervised in Steady while it holds it.
+pub const KEY_AUTOWORKERS: &str = "supervisor:autoworkers";
+/// `supervisor:stuck:minutes`: a running turn with no output for this long is flagged (0 turns the monitor off); `:toolminutes`:
+/// the same while a tool the agent started has not returned; `:overlong`: the least a turn runs to be overlong.
+pub const KEY_STUCK_MINUTES: &str = "supervisor:stuck:minutes";
+pub const KEY_STUCK_TOOL_MINUTES: &str = "supervisor:stuck:toolminutes";
+pub const KEY_STUCK_OVERLONG_MINUTES: &str = "supervisor:stuck:overlong";
 pub const KEY_NOTIFY_NEEDS_YOU: &str = "supervisor:notify:needsyou";
 pub const KEY_NOTIFY_LIMIT: &str = "supervisor:notify:limit";
 pub const KEY_NOTIFY_FAILED: &str = "supervisor:notify:failed";
 pub const KEY_NOTIFY_DONE: &str = "supervisor:notify:done";
 
 /// Every key the Supervisor reads, for callers that watch for a change.
-pub const KEYS: [&str; 12] = [
+pub const KEYS: [&str; 22] = [
     KEY_ENABLED,
     KEY_STEADY_CONTINUATIONS,
     KEY_STEADY_MINUTES,
@@ -39,6 +55,16 @@ pub const KEYS: [&str; 12] = [
     KEY_NO_PROGRESS,
     KEY_COOLDOWN,
     KEY_HOURLY,
+    KEY_DAILY,
+    KEY_DAILY_AGENT,
+    KEY_JUDGE,
+    KEY_JUDGE_ROUTE,
+    KEY_JUDGE_MODEL,
+    KEY_JUDGE_LOCAL,
+    KEY_AUTOWORKERS,
+    KEY_STUCK_MINUTES,
+    KEY_STUCK_TOOL_MINUTES,
+    KEY_STUCK_OVERLONG_MINUTES,
     KEY_NOTIFY_NEEDS_YOU,
     KEY_NOTIFY_LIMIT,
     KEY_NOTIFY_FAILED,
@@ -54,8 +80,15 @@ const DEFAULT_DRIVE_CONTINUATIONS: u32 = 15;
 const DEFAULT_DRIVE_MINUTES: u32 = 120;
 const DEFAULT_NO_PROGRESS: u32 = 2;
 const DEFAULT_COOLDOWN: u32 = 30;
-const DEFAULT_HOURLY: u32 = 30;
+const DEFAULT_HOURLY: u32 = 60;
+const DEFAULT_DAILY: u32 = 400;
+const DEFAULT_DAILY_AGENT: u32 = 60;
+const DEFAULT_JUDGE: &str = "auto";
 const DEFAULT_NOTIFY: bool = true;
+const DEFAULT_AUTOWORKERS: bool = true;
+const DEFAULT_STUCK_MINUTES: u32 = 20;
+const DEFAULT_STUCK_TOOL_MINUTES: u32 = 60;
+const DEFAULT_STUCK_OVERLONG_MINUTES: u32 = 45;
 
 /// Bounds a value is clamped to (a hand edit can be anything).
 const CONTINUATIONS_RANGE: (u32, u32) = (1, 100);
@@ -63,6 +96,10 @@ const MINUTES_RANGE: (u32, u32) = (0, 1440);
 const NO_PROGRESS_RANGE: (u32, u32) = (1, 10);
 const COOLDOWN_RANGE: (u32, u32) = (0, 600);
 const HOURLY_RANGE: (u32, u32) = (0, 1000);
+const DAILY_RANGE: (u32, u32) = (0, 100_000);
+const STUCK_RANGE: (u32, u32) = (0, 1440);
+/// The two that have no "off": a threshold of 0 would flag every turn.
+const STUCK_LONG_RANGE: (u32, u32) = (1, 1440);
 
 static CONFIG: OnceLock<Arc<ConfigState>> = OnceLock::new();
 
@@ -82,8 +119,18 @@ pub struct SupervisorSettings {
     pub no_progress: u32,
     /// Seconds a continuation waits after its turn ended (0 sends at once).
     pub cooldown_secs: u32,
-    /// Continuations across every pane in a rolling hour (0 is no cap).
+    /// Judge calls and continuations across every pane in a rolling hour (0 is no cap).
     pub hourly: u32,
+    /// Judge calls across every pane in a day, and for one agent in a day (0 is no cap).
+    pub daily: u32,
+    pub daily_agent: u32,
+    /// A worker or specialist holding a Kanban task is in Steady while it holds it (when nobody set its mode).
+    pub autoworkers: bool,
+    /// Minutes of silence that flag a running turn (0: no monitor), the same with a tool still running, and the least a turn
+    /// runs to be overlong.
+    pub stuck_minutes: u32,
+    pub stuck_tool_minutes: u32,
+    pub stuck_overlong_minutes: u32,
     pub notify_needs_you: bool,
     pub notify_limit: bool,
     pub notify_failed: bool,
@@ -114,6 +161,12 @@ impl Default for SupervisorSettings {
             no_progress: DEFAULT_NO_PROGRESS,
             cooldown_secs: DEFAULT_COOLDOWN,
             hourly: DEFAULT_HOURLY,
+            daily: DEFAULT_DAILY,
+            daily_agent: DEFAULT_DAILY_AGENT,
+            autoworkers: DEFAULT_AUTOWORKERS,
+            stuck_minutes: DEFAULT_STUCK_MINUTES,
+            stuck_tool_minutes: DEFAULT_STUCK_TOOL_MINUTES,
+            stuck_overlong_minutes: DEFAULT_STUCK_OVERLONG_MINUTES,
             notify_needs_you: DEFAULT_NOTIFY,
             notify_limit: DEFAULT_NOTIFY,
             notify_failed: DEFAULT_NOTIFY,
@@ -161,6 +214,12 @@ impl SupervisorSettings {
             no_progress: number(config, KEY_NO_PROGRESS, DEFAULT_NO_PROGRESS, NO_PROGRESS_RANGE),
             cooldown_secs: number(config, KEY_COOLDOWN, DEFAULT_COOLDOWN, COOLDOWN_RANGE),
             hourly: number(config, KEY_HOURLY, DEFAULT_HOURLY, HOURLY_RANGE),
+            daily: number(config, KEY_DAILY, DEFAULT_DAILY, DAILY_RANGE),
+            daily_agent: number(config, KEY_DAILY_AGENT, DEFAULT_DAILY_AGENT, DAILY_RANGE),
+            autoworkers: config.extra_bool(KEY_AUTOWORKERS).unwrap_or(DEFAULT_AUTOWORKERS),
+            stuck_minutes: number(config, KEY_STUCK_MINUTES, DEFAULT_STUCK_MINUTES, STUCK_RANGE),
+            stuck_tool_minutes: number(config, KEY_STUCK_TOOL_MINUTES, DEFAULT_STUCK_TOOL_MINUTES, STUCK_LONG_RANGE),
+            stuck_overlong_minutes: number(config, KEY_STUCK_OVERLONG_MINUTES, DEFAULT_STUCK_OVERLONG_MINUTES, STUCK_LONG_RANGE),
             notify_needs_you: config.extra_bool(KEY_NOTIFY_NEEDS_YOU).unwrap_or(DEFAULT_NOTIFY),
             notify_limit: config.extra_bool(KEY_NOTIFY_LIMIT).unwrap_or(DEFAULT_NOTIFY),
             notify_failed: config.extra_bool(KEY_NOTIFY_FAILED).unwrap_or(DEFAULT_NOTIFY),
@@ -205,6 +264,56 @@ impl SupervisorSettings {
                 no_progress: self.no_progress,
             },
         }
+    }
+}
+
+/// Who runs the judge (`supervisor:judge`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum JudgeChoice {
+    /// A signed-in Claude account's small model, else the route model, else the local one.
+    #[default]
+    Auto,
+    Claude,
+    Route,
+    Local,
+}
+
+impl JudgeChoice {
+    /// The setting's value; anything unknown is `auto`, so a typo does not stop judging.
+    pub fn parse(text: &str) -> Self {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "claude" => Self::Claude,
+            "route" => Self::Route,
+            "local" => Self::Local,
+            _ => Self::Auto,
+        }
+    }
+}
+
+/// The judge's own settings: which runner, and the model it names. Read at every judgement.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct JudgeSettings {
+    pub choice: JudgeChoice,
+    /// The model route (`model_gateway::catalog`) the route runner asks, and its model; empty when none is chosen.
+    pub route: String,
+    pub model: String,
+    /// The address of the model server the local runner asks; empty to use the one found on this computer.
+    pub local: String,
+}
+
+impl JudgeSettings {
+    pub fn from_config(config: &ConfigState) -> Self {
+        let text = |key: &str| config.extra_str(key).map(|v| v.trim().to_string()).unwrap_or_default();
+        JudgeSettings {
+            choice: JudgeChoice::parse(&config.extra_str(KEY_JUDGE).unwrap_or_else(|| DEFAULT_JUDGE.to_string())),
+            route: text(KEY_JUDGE_ROUTE),
+            model: text(KEY_JUDGE_MODEL),
+            local: text(KEY_JUDGE_LOCAL),
+        }
+    }
+
+    pub fn current() -> Self {
+        CONFIG.get().map(|c| Self::from_config(c)).unwrap_or_default()
     }
 }
 

@@ -223,6 +223,11 @@ impl SubprocessController {
                     .to_string(),
             );
         }
+        // The route's address is this computer's loopback, which a container doesn't reach; without the route's options
+        // Codex would answer from the account's own sign-in while the pane named the route.
+        if config.env_vars.contains_key(crate::backend::model_gateway::launch::ROUTE_URL_VAR) {
+            return Err(crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE.to_string());
+        }
         // A host Codex pane compacts through a short-lived App Server
         // (codex_compact.rs); inside a container that isn't built yet, and
         // `exec` would take "/compact" as a prompt.
@@ -330,7 +335,7 @@ impl SubprocessController {
         if trimmed.is_empty() {
             return;
         }
-        stats.record_line(trimmed.len(), mstore);
+        stats.record_line(trimmed.len(), mstore, event_bus);
 
         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {
             // Capture session_id from provider init event.

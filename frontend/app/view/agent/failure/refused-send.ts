@@ -12,7 +12,7 @@
 import { createSignal } from "solid-js";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 
-export interface RefusedSend {
+interface RefusedSend {
     text: string;
     attachments: AttachmentRef[];
     /** AgentMux's own message (the start-up document), sent by the pane on its behalf: a resend keeps that. */

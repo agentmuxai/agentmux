@@ -763,8 +763,16 @@ async fn export_agents(
     let mut agent_exports: Vec<AgentDefinitionExport> = Vec::new();
 
     for agent in agents {
-        let content_map = mstore.agent_content_get_all(&agent.id)
-            .unwrap_or_default()
+        let contents = mstore.agent_content_get_all(&agent.id).unwrap_or_default();
+        // A sealed environment that can't be opened would be exported as the editor's placeholder, and an import would skip it:
+        // the bundle would look complete with no environment. Fail the export and say which agent.
+        if contents.iter().any(|c| c.is_unreadable_env_placeholder()) {
+            return Err(format!(
+                "exportagents: the environment of {} is sealed with the Vault key, which is not available here, so it can't be exported; nothing was exported",
+                agent.name
+            ));
+        }
+        let content_map = contents
             .into_iter()
             .map(|fc| (fc.content_type, fc.content))
             .collect::<std::collections::HashMap<String, String>>();
@@ -813,13 +821,27 @@ async fn export_agents(
     Ok(result)
 }
 
-/// Deletes the agent definition `id` with everything that belongs to it: its parked block (which stops it), its
-/// identity rows, and a container agent's container and volumes. The `deleteagent` RPC and `Agents delete` both
+/// Deletes the agent definition `id` with everything that belongs to it: its panes and parked block (which stop it),
+/// its identity rows, and a container agent's container and volumes. The `deleteagent` RPC and `Agents delete` both
 /// come here; `via` names the caller in the log.
 pub(crate) async fn delete_agent_definition(state: &AppState, id: &str, via: &'static str) -> Result<(), String> {
-    // Deleting an agent is the one thing that deletes its parked block (and stops it).
-    crate::sagas::park_agents::delete_parked_blocks_of(state, id).await;
+    let def = state.mstore.agent_def_get(id).ok().flatten();
+    let slug = def.as_ref().map(|d| d.slug.clone()).unwrap_or_default();
+    let name = def.as_ref().map(|d| d.name.clone()).unwrap_or_default();
+    // Deleting an agent closes every block of it (visible panes and parked blocks), then removes its registrations.
+    crate::sagas::park_agents::delete_blocks_of_agent(state, id).await?;
     state.mstore.agent_def_delete(id).map_err(|e| format!("{via}: {e}"))?;
+    crate::sagas::park_agents::forget_agent_names(
+        state,
+        &[slug.clone(), name]
+            .into_iter()
+            .filter(|n| !n.trim().is_empty())
+            .collect::<Vec<_>>(),
+    );
+    // Its scheduled jobs are paused once it is gone, not before: a failed delete leaves the agent and its jobs as they were.
+    // A job outliving its agent would keep starting turns nobody wants, and nobody but the dead creator could stop it
+    // (wish #139). The jobs' own rows name it, so they are found after the definition is removed.
+    crate::server::cron_authority::pause_jobs_of(state, id, &slug, "owner deleted");
     // What the person chose for a pair this agent was in is not kept for the pair it was.
     crate::backend::folder_overlap::forget_agent(id);
     crate::server::app_api::folder_overlap::forget_asks_of(state, id);

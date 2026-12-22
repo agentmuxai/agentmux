@@ -27,12 +27,31 @@ impl LanDiscovery {
     /// targets peers reads `get_instances` (each instance once) instead.
     pub fn get_all_instances(&self) -> Vec<LanInstance> {
         let now = agentmux_common::time::now_secs_u64();
-        self.instances
-            .read()
-            .values()
-            .filter(|inst| now.saturating_sub(inst.last_seen) <= peer_staleness_window_secs(inst.other_ttl_secs))
-            .cloned()
-            .collect()
+        let entries: Vec<(String, LanInstance)> =
+            self.instances.read().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let mut fresh = Vec::new();
+        let mut newly_stale: Vec<(String, String, u64, u64)> = Vec::new();
+        {
+            let mut logged = self.probe_state.stale_logged.lock();
+            logged.retain(|key| entries.iter().any(|(k, _)| k == key));
+            for (key, inst) in &entries {
+                let age = now.saturating_sub(inst.last_seen);
+                let window = peer_staleness_window_secs(inst.other_ttl_secs);
+                if age <= window {
+                    logged.remove(key);
+                    fresh.push(inst.clone());
+                } else if logged.insert(key.clone()) {
+                    newly_stale.push((inst.hostname.clone(), inst.address.clone(), age, window));
+                }
+            }
+        }
+        for (hostname, address, age_secs, window_secs) in newly_stale {
+            tracing::info!(
+                hostname, address, age_secs, window_secs,
+                "LAN peer went stale: no announcement within its TTL"
+            );
+        }
+        fresh
     }
 }
 
@@ -98,11 +117,39 @@ pub fn peer_base_url(address: &str, port: u16) -> String {
 /// by key.
 fn same_instance(a: &LanInstance, b: &LanInstance) -> bool {
     same_endpoint(a, b)
+        || same_install(a, b)
         || (!a.auth_key.is_empty()
             && a.auth_key == b.auth_key
             && a.port == b.port
             && a.hostname.trim().eq_ignore_ascii_case(b.hostname.trim())
             && a.channel.eq_ignore_ascii_case(&b.channel))
+}
+
+/// Whether two entries are one install's one channel on one machine, which runs once at a time: the same `install_id`
+/// (the WAN identity an install keeps across upgrades), host name and channel. After an upgrade the old release's entry
+/// stays in the table until its record expires, next to the new release's, under another port and key: they are one
+/// instance, and the newer release is the one that is running. An entry that does not advertise an `install_id` (a peer
+/// from before it was advertised) says nothing about which install it is, so it is never merged this way.
+fn same_install(a: &LanInstance, b: &LanInstance) -> bool {
+    !a.install_id.is_empty()
+        && a.install_id == b.install_id
+        && a.hostname.trim().eq_ignore_ascii_case(b.hostname.trim())
+        && a.channel.eq_ignore_ascii_case(&b.channel)
+}
+
+/// The numbers of a version text (`0.60.63`, `v0.60.63`), in order; what is not a number is not read.
+fn version_numbers(version: &str) -> Vec<u64> {
+    version.split(|c: char| !c.is_ascii_digit()).filter(|n| !n.is_empty()).filter_map(|n| n.parse().ok()).collect()
+}
+
+/// Which of two entries of one install is the newer release: the later version, then, for two ports of one version,
+/// the one first heard from later. `Equal` when neither is, or when both are one release at two addresses.
+fn newer_release(a: &LanInstance, b: &LanInstance) -> std::cmp::Ordering {
+    let by_version = version_numbers(&a.version).cmp(&version_numbers(&b.version));
+    if by_version.is_ne() || a.port == b.port {
+        return by_version;
+    }
+    a.first_seen.cmp(&b.first_seen)
 }
 
 fn same_endpoint(a: &LanInstance, b: &LanInstance) -> bool {
@@ -113,6 +160,15 @@ fn same_endpoint(a: &LanInstance, b: &LanInstance) -> bool {
 /// reached (polled OK) over one it never has, then the better address, then the one polled most
 /// recently, then the one heard from most recently.
 fn better(a: &LanInstance, b: &LanInstance) -> bool {
+    // One install's two releases (an upgrade left the old entry behind): the newer one, reached or not, since the old one
+    // no longer runs. Two addresses of one release are told apart below.
+    if same_install(a, b) && !same_endpoint(a, b) {
+        match newer_release(a, b) {
+            std::cmp::Ordering::Greater => return true,
+            std::cmp::Ordering::Less => return false,
+            std::cmp::Ordering::Equal => {}
+        }
+    }
     let key = |p: &LanInstance| (p.last_polled_ok == 0, address_rank(&p.address), std::cmp::Reverse(p.last_polled_ok), std::cmp::Reverse(p.last_seen));
     key(a) < key(b)
 }
@@ -241,6 +297,7 @@ mod tests {
             announced_v4: std::sync::Arc::new(parking_lot::Mutex::new(std::collections::BTreeSet::new())),
             monitored: true,
             started_at: std::time::Instant::now(),
+            probe_state: std::sync::Arc::new(super::super::udp_peers::ProbeState::default()),
         };
         for (name, peer) in peers {
             discovery.instances.write().insert(name.to_string(), peer);
@@ -272,6 +329,28 @@ mod tests {
 
     const V4: &str = "198.51.100.25";
     const LINK_LOCAL_V6: &str = "fe80::1";
+
+    #[test]
+    fn a_peer_is_logged_stale_once_per_crossing_and_again_after_it_is_heard_from() {
+        let now = agentmux_common::time::now_secs_u64();
+        let key = "host-v4._agentmux._tcp.local.";
+        let discovery = discovery_with(vec![(key, peer(V4, now, now - 5000))]);
+        // Past its 4500s window: not listed, and the crossing is recorded once.
+        assert!(discovery.get_all_instances().is_empty());
+        assert!(discovery.get_all_instances().is_empty());
+        {
+            let logged = discovery.probe_state.stale_logged.lock();
+            assert_eq!(logged.len(), 1, "one crossing, one record: {logged:?}");
+            assert!(logged.contains(key));
+        }
+        // Heard from again: the record clears, so the next crossing records (and logs) again.
+        discovery.instances.write().get_mut(key).unwrap().last_seen = now;
+        assert_eq!(discovery.get_all_instances().len(), 1);
+        assert!(discovery.probe_state.stale_logged.lock().is_empty());
+        discovery.instances.write().get_mut(key).unwrap().last_seen = now - 5000;
+        assert!(discovery.get_all_instances().is_empty());
+        assert_eq!(discovery.probe_state.stale_logged.lock().len(), 1);
+    }
 
     #[test]
     fn one_machine_found_at_an_ipv4_and_a_link_local_address_is_listed_once_at_the_ipv4_one() {
@@ -318,6 +397,44 @@ mod tests {
         assert_eq!(listed[0].address, "198.51.100.11", "the more recently polled");
         let heard = one_per_instance(vec![peer("198.51.100.10", 10, 10), peer("198.51.100.11", 10, 30)]);
         assert_eq!(heard[0].address, "198.51.100.11", "the more recently heard from");
+    }
+
+    /// After an upgrade the old release's entry sits next to the new one's (another port and key) until its record
+    /// expires: one install of one channel runs once, so the newer release is the instance and the old one is not shown (#49542).
+    #[test]
+    fn an_upgraded_install_is_one_instance_and_the_newer_release_is_the_one_shown() {
+        let mut old = peer(V4, 1_793_800_000, 1_793_800_000);
+        old.install_id = "inst-1".into();
+        old.version = "0.60.62".into();
+        old.port = 29702;
+        old.auth_key = "old-key".into();
+        old.first_seen = 100;
+        let mut new = peer(V4, 0, 1_793_800_900);
+        new.install_id = "inst-1".into();
+        new.version = "0.60.63".into();
+        new.port = 29700;
+        new.auth_key = "new-key".into();
+        new.first_seen = 900;
+        for order in [vec![old.clone(), new.clone()], vec![new.clone(), old.clone()]] {
+            let listed = one_per_instance(order);
+            assert_eq!(listed.len(), 1, "{listed:?}");
+            assert_eq!((listed[0].version.as_str(), listed[0].port), ("0.60.63", 29700), "the new release, though the old one was reached");
+        }
+        // The same version on two ports: the one first heard from later.
+        let mut same = new.clone();
+        same.port = 29701;
+        same.first_seen = 50;
+        assert_eq!(one_per_instance(vec![same, new.clone()])[0].port, 29700);
+        // Another install, or one that advertises none, is another instance.
+        let mut other = new.clone();
+        other.install_id = "inst-2".into();
+        other.port = 29701;
+        other.auth_key = "other-key".into();
+        assert_eq!(one_per_instance(vec![old.clone(), other]).len(), 2, "two installs");
+        let (mut a, mut b) = (old, new);
+        a.install_id.clear();
+        b.install_id.clear();
+        assert_eq!(one_per_instance(vec![a, b]).len(), 2, "no install id says nothing about who it is");
     }
 
     #[test]

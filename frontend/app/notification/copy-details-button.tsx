@@ -7,6 +7,7 @@
 import { IconButton } from "@/app/element/ui";
 import clsx from "clsx";
 import { createSignal, onCleanup, type Accessor, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 
 /** How long "Copied" stays up. */
 const COPIED_MS = 1500;
@@ -33,7 +34,7 @@ export function CopyDetailsButton(props: { copied: boolean; onCopy: () => void }
         <span class={clsx("copy-btn", props.copied && "copied")}>
             <IconButton
                 icon={props.copied ? "check" : "copy"}
-                label="Copy details"
+                label={t("copyDetails.copy")}
                 tooltipPlacement="left"
                 onClick={(e: MouseEvent) => {
                     e.stopPropagation();
@@ -42,7 +43,7 @@ export function CopyDetailsButton(props: { copied: boolean; onCopy: () => void }
             />
             {/* Outside the button, whose name would otherwise hide it from a screen reader. */}
             <span class="copy-btn-status" role="status">
-                {props.copied ? "Copied" : ""}
+                {props.copied ? t("copyDetails.copied") : ""}
             </span>
         </span>
     );

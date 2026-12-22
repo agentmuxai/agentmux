@@ -5,6 +5,7 @@
       "position": { "x": 0, "y": 0 },
       "data": {
         "kind": "agent",
+        "label": "Run the check",
         "task": "{{param.check}}\n\nIf everything is fine, reply with exactly OK and nothing else. Otherwise reply with one short paragraph that says what is wrong and what you saw.",
         "max_turns": 15
       }
@@ -12,13 +13,14 @@
     {
       "id": "problem",
       "position": { "x": 280, "y": 0 },
-      "data": { "kind": "condition", "expr": "{{check.response}} != OK" }
+      "data": { "kind": "condition", "label": "Did the check find a problem?", "expr": "{{check.response}} != OK" }
     },
     {
       "id": "file",
       "position": { "x": 560, "y": 0 },
       "data": {
         "kind": "task",
+        "label": "File a task",
         "title": "The scheduled check found a problem",
         "body": "{{check.response}}",
         "target": "{{param.target}}",

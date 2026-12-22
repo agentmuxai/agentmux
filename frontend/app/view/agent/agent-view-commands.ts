@@ -7,10 +7,12 @@
  * §4.5). They are available only while an agent pane is focused.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { commandRegistry } from "@/app/store/command-registry";
 import { getFocusedBlockId } from "@/app/store/block-component-registry";
 import { agentViewControls } from "./agent-view-controls";
 import { messagesControlsFor, messagesEnabled, setMessagesEnabled } from "./messages/messages-state";
+import { registerMessageJumpCommands } from "./message-jump-commands";
 import { searchControlsFor } from "./search/search-bridge";
 import { PRESET_LABEL, PRESET_NAMES } from "./virtualization/verbosity";
 import { registerWatermarkCommands } from "./watermark/watermark-commands";
@@ -22,7 +24,9 @@ export function registerAgentViewCommands(): () => void {
         commandRegistry.register({
             id: "agent:search:open",
             keyOf: "pane:find",
-            label: "Find in conversation",
+            get label() {
+                return t("agentSearchBar.find");
+            },
             category: "Agent",
             icon: "magnifying-glass",
             keywords: "find search conversation transcript messages ctrl f",
@@ -31,7 +35,9 @@ export function registerAgentViewCommands(): () => void {
         }),
         commandRegistry.register({
             id: "agent:view:open",
-            label: "Agent view…",
+            get label() {
+                return t("agentViewCommands.open");
+            },
             category: "Agent",
             icon: "eye",
             keywords: "verbosity verbose show hide thinking tool calls jekts replies standard full",
@@ -39,12 +45,14 @@ export function registerAgentViewCommands(): () => void {
             execute: () => focused()?.setPopoverOpen(true),
         }),
     ];
-    // Agent watermark: Off / Subtle / Strong, the Settings → Appearance choice (watermark/).
-    offs.push(registerWatermarkCommands());
+    // Agent watermark: Off / Subtle / Strong (watermark/), then the person-message jump commands.
+    offs.push(registerWatermarkCommands(), registerMessageJumpCommands());
     offs.push(...PRESET_NAMES.map((name) =>
         commandRegistry.register({
             id: `agent:view:${name}`,
-            label: `Agent view: ${PRESET_LABEL[name]}`,
+            get label() {
+                return t("agentViewCommands.preset", { preset: PRESET_LABEL[name] });
+            },
             category: "Agent",
             icon: "eye",
             keywords: "verbosity verbose show hide thinking tool calls jekts replies standard full",
@@ -55,7 +63,9 @@ export function registerAgentViewCommands(): () => void {
     offs.push(
         commandRegistry.register({
             id: "agent:view:follow-default",
-            label: "Agent view: Follow default",
+            get label() {
+                return t("agentViewCommands.followDefault");
+            },
             category: "Agent",
             icon: "eye",
             keywords: "verbosity verbose show hide reset",
@@ -68,7 +78,9 @@ export function registerAgentViewCommands(): () => void {
     offs.push(
         commandRegistry.register({
             id: "agent:messages:show",
-            label: "Show messages panel",
+            get label() {
+                return t("agentViewCommands.showMessages");
+            },
             category: "Agent",
             icon: "inbox",
             keywords: "agent messages jekts incoming panel side inbox",
@@ -78,7 +90,9 @@ export function registerAgentViewCommands(): () => void {
         // The header button opens the panel with a click; the palette opens it too.
         commandRegistry.register({
             id: "agent:messages:open",
-            label: "Open messages panel",
+            get label() {
+                return t("agentViewCommands.openMessages");
+            },
             category: "Agent",
             icon: "inbox",
             keywords: "agent messages jekts incoming panel overlay open inbox",
@@ -90,7 +104,9 @@ export function registerAgentViewCommands(): () => void {
         }),
         commandRegistry.register({
             id: "agent:messages:hide",
-            label: "Hide messages panel",
+            get label() {
+                return t("agentViewCommands.hideMessages");
+            },
             category: "Agent",
             icon: "inbox",
             keywords: "agent messages jekts incoming panel side inbox",

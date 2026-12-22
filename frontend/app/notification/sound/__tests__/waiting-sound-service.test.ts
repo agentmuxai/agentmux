@@ -29,7 +29,9 @@ vi.mock("@/app/store/focusManager", () => ({
 vi.mock("@/app/window/window-focus", () => ({
     makeWindowFocusSignal: () => () => focusState.windowFocused,
 }));
-vi.mock("solid-js", () => ({
+// Partial: the translations the service reaches need the rest of solid-js.
+vi.mock("solid-js", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("solid-js")>()),
     createRoot: (fn: (d: () => void) => () => void) => fn(() => {}),
     createEffect: () => {},
 }));

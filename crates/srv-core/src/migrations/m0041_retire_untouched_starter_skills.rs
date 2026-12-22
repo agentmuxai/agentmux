@@ -171,6 +171,10 @@ impl Migration for M0041RetireUntouchedStarterSkills {
         "Remove the starter skills no agent uses and nobody edited"
     }
 
+    fn reads_other_channels(&self) -> bool {
+        true
+    }
+
     fn up(&self, ctx: &MigrationContext) -> Result<(), MigrationError> {
         if !ctx.channel_store_path.exists() {
             return Ok(());

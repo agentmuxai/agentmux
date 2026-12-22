@@ -35,6 +35,11 @@ export interface SelectionDeps {
     switchTab(tabId: string): Promise<void>;
     /** Whether the tab's layout contains the block yet. */
     layoutHas(tabId: string, blockId: string): boolean;
+    /**
+     * Put a block the tab lists but its layout has no pane for into the layout, so it can be shown. True when it
+     * inserted one. Left out where nothing can be adopted.
+     */
+    adoptUnplaced?(tabId: string, blockId: string): boolean;
     /** Restore it if minimized, un-magnify another pane, make it its pane's active tab. */
     show(tabId: string, blockId: string): void;
     /** Focus its pane and, with `caret`, put the caret in it. */
@@ -44,11 +49,17 @@ export interface SelectionDeps {
     /** Read the state back and compare it with the intent. */
     verify(tabId: string, blockId: string, caret: boolean): VerifyOutcome;
     /** Ask another window to show it, and say how that went. */
-    handoff(blockId: string): Promise<{ outcome: RemoteOutcome; reason?: string }>;
+    handoff(blockId: string, requireRaised?: boolean): Promise<{ outcome: RemoteOutcome; reason?: string }>;
     /** The locate flash. */
     flash(blockId: string): void;
     /** The quiet notice for a pane that could not be shown. */
     notify(intent: Intent, reason: string, detail?: string): void;
+    /** A request ran past its time waiting on `on`: it goes on, and the person is told. */
+    stillWaiting?(intent: Intent, on: string): void;
+    /** Whether the tab still lists the block: a block it no longer lists is gone, and there is nothing to wait for. */
+    stillListed?(tabId: string, blockId: string): boolean;
+    /** Whether the tab lists the block and its layout is loaded, yet no pane can be made for it (a parked agent has none by design). */
+    cannotBePlaced?(tabId: string, blockId: string): boolean;
     setTimer(fn: () => void, ms: number): unknown;
     clearTimer(handle: unknown): void;
     now(): number;
@@ -78,7 +89,7 @@ export function createRequestedTabs(now: () => number = Date.now, keepMs = 5000)
     };
 }
 
-export interface SelectionRequest {
+interface SelectionRequest {
     blockId: string;
     source?: string;
     tabHint?: string;
@@ -88,9 +99,11 @@ export interface SelectionRequest {
     localOnly?: boolean;
     /** No failure notice (the window that handed the request over tells the user). */
     quiet?: boolean;
+    /** Another window's reveal counts only when that window was actually brought to the front. */
+    requireRaised?: boolean;
 }
 
-export interface SelectionRunner {
+interface SelectionRunner {
     /** Show the pane. Resolves when this request ends: shown and verified, failed, or superseded. */
     select(req: SelectionRequest): Promise<SelectionResult>;
     /** The user selected something else: end what is in flight, without a notice. */
@@ -100,6 +113,40 @@ export interface SelectionRunner {
 
 /** How often to look for a just-activated tab's layout; the machine's deadline ends the wait. */
 export const LAYOUT_POLL_MS = 50;
+
+/** How long a pane may be missing from a tab's layout before it is taken for one that has none: a pane being placed is there well within it. */
+export const ADOPT_AFTER_MS = 400;
+
+/**
+ * One look, per call, at whether the tab's layout has the block. A pane the tab lists whose layout never gets a node
+ * would only time out, so once it has been missing for `ADOPT_AFTER_MS` it is given one (once per wait).
+ */
+function layoutWatch(deps: SelectionDeps, tabId: string, blockId: string, end: (e: { type: "layoutReady" } | { type: "blockGone"; unplaced?: boolean }) => void): () => boolean {
+    const since = deps.now();
+    let inserted = false;
+    const ended = (e: Parameters<typeof end>[0]) => (end(e), true);
+    return () => {
+        if (deps.layoutHas(tabId, blockId)) return ended({ type: "layoutReady" });
+        if (deps.stillListed?.(tabId, blockId) === false) return ended({ type: "blockGone" });
+        if (inserted || deps.now() - since < ADOPT_AFTER_MS) return false;
+        inserted = !!deps.adoptUnplaced?.(tabId, blockId);
+        if (!inserted && deps.cannotBePlaced?.(tabId, blockId)) return ended({ type: "blockGone", unplaced: true });
+        return inserted && deps.layoutHas(tabId, blockId) && ended({ type: "layoutReady" });
+    };
+}
+
+function intentOf(req: SelectionRequest, id: number): Intent {
+    return {
+        id,
+        blockId: req.blockId,
+        source: req.source ?? "unknown",
+        tabHint: req.tabHint,
+        focusCaret: req.focusCaret !== false,
+        localOnly: req.localOnly === true,
+        quiet: req.quiet === true,
+        ...(req.requireRaised ? { requireRaised: true } : {}),
+    };
+}
 
 export function createSelectionRunner(deps: SelectionDeps, trace: SelectionTrace): SelectionRunner {
     let state: SelectionState = IDLE;
@@ -190,13 +237,11 @@ export function createSelectionRunner(deps: SelectionDeps, trace: SelectionTrace
                 );
                 return;
             case "awaitLayout": {
+                const ready = layoutWatch(deps, effect.tabId, effect.blockId, (e) => dispatch({ ...e, intentId: effect.intentId }));
                 const look = () => {
                     pollTimer = null;
                     if (liveIntent(state)?.id !== effect.intentId || state.kind !== "awaitingLayout") return;
-                    if (deps.layoutHas(effect.tabId, effect.blockId)) {
-                        dispatch({ type: "layoutReady", intentId: effect.intentId });
-                        return;
-                    }
+                    if (ready()) return;
                     pollTimer = deps.setTimer(look, LAYOUT_POLL_MS);
                 };
                 look();
@@ -227,8 +272,14 @@ export function createSelectionRunner(deps: SelectionDeps, trace: SelectionTrace
                 );
                 return;
             case "handoff":
-                deps.handoff(effect.blockId).then(
-                    (done) => dispatch({ type: "remoteDone", intentId: effect.intentId, ...done }),
+                deps.handoff(effect.blockId, effect.requireRaised).then(
+                    (done) =>
+                        dispatch({
+                            type: "remoteDone",
+                            intentId: effect.intentId,
+                            outcome: done.outcome,
+                            reason: done.reason,
+                        }),
                     (e) => dispatch({ type: "effectFailed", intentId: effect.intentId, detail: String(e) })
                 );
                 return;
@@ -239,11 +290,11 @@ export function createSelectionRunner(deps: SelectionDeps, trace: SelectionTrace
                 }, effect.ms);
                 return;
             case "flash":
-                deps.flash(effect.blockId);
-                return;
+                return void deps.flash(effect.blockId);
             case "notify":
-                deps.notify(effect.intent, effect.reason, effect.detail);
-                return;
+                return void deps.notify(effect.intent, effect.reason, effect.detail);
+            case "stillWaiting":
+                return void deps.stillWaiting?.(effect.intent, effect.on);
             case "finish": {
                 const done = waiting.get(effect.intentId);
                 waiting.delete(effect.intentId);
@@ -256,15 +307,7 @@ export function createSelectionRunner(deps: SelectionDeps, trace: SelectionTrace
 
     return {
         select(req) {
-            const intent: Intent = {
-                id: ++nextId,
-                blockId: req.blockId,
-                source: req.source ?? "unknown",
-                tabHint: req.tabHint,
-                focusCaret: req.focusCaret !== false,
-                localOnly: req.localOnly === true,
-                quiet: req.quiet === true,
-            };
+            const intent: Intent = intentOf(req, ++nextId);
             startedAt.set(intent.id, deps.now());
             const result = new Promise<SelectionResult>((resolve) => waiting.set(intent.id, resolve));
             dispatch({ type: "select", intent });

@@ -96,6 +96,13 @@ pub(crate) fn publish(state: &AppState) {
 
 /// [`publish`] without the sign-in pages: for a change to an entry no sign-in page lists (an account's key).
 pub(crate) fn publish_change(broker: &crate::backend::mps::Broker) {
+    // A shared Vault's change is written into the sync log and offered to the person's other machines now.
+    super::remote_ops::sync_loop::wake();
+    publish_event(broker);
+}
+
+/// Tells every UI the Vault changed, without waking the sync loop: for what the loop itself changed.
+pub(crate) fn publish_event(broker: &crate::backend::mps::Broker) {
     let event = crate::backend::mps_events::VaultEvent {
         requests: requests::requests().list(),
         uses: crate::backend::vault::uses::uses().list(),
@@ -133,7 +140,84 @@ fn kept(state: &AppState) -> Vec<Value> {
     for p in crate::backend::tower::peers::Peers::global().list() {
         out.push(json!({ "label": p.hostname, "what": "paired Tower computer's token", "managed_in": "tower" }));
     }
+    // The Vault key: where it lives on this platform, and whether it can be read (its backup and restore
+    // live on this row; no agent route reaches them).
+    let key_home = if crate::identity::secret_store::backend_name() == "file" { "headless file store" } else { "OS keychain" };
+    let mut key_row = json!({
+        "label": "Vault key",
+        "what": "unlocks the Vault and this machine's sealed keys",
+        "managed_in": "vault-key",
+        "key_home": key_home,
+    });
+    // Readability is only reported from the key this process already holds: opening the Kept list must
+    // not read the secret store (which could ask for consent/unlock) just to draw the row. When it is
+    // not known, the backup dialog lets the person try and answers plainly if there is no readable key.
+    if vault::seal::cached().is_some() {
+        key_row["key_readable"] = json!(true);
+    }
+    out.push(key_row);
     out
+}
+
+/// `key_backup`: writes a backup of the Vault key to the file the person chose, encrypted to the passphrase.
+/// The host picks the path (its native save dialog); an agent never chooses one.
+fn op_key_backup(store: &Store, body: &Value) -> OpResult {
+    let path = file_path(body)?;
+    let passphrase = body.get("passphrase").and_then(Value::as_str).unwrap_or("");
+    let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    match vault::key_backup::backup_key(&path, passphrase) {
+        Ok(info) => {
+            vault::key_backup::record_activity(store, "backed up the Vault key", &info.file_name, "done");
+            Ok((json!({ "file_name": info.file_name }), true))
+        }
+        Err(e) => {
+            vault::key_backup::record_activity(store, "backed up the Vault key", &file_name, &vault::key_backup::refused_outcome(&e));
+            Err(e)
+        }
+    }
+}
+
+/// `key_restore`: checks the backup key against every sealed row on this machine, then installs it.
+/// Refuses a backup that does not match the sealed data and never replaces a key that opens it; no reset
+/// is done or mentioned.
+fn op_key_restore(state: &AppState, store: &Store, body: &Value) -> OpResult {
+    let path = file_path(body)?;
+    let passphrase = body.get("passphrase").and_then(Value::as_str).unwrap_or("");
+    let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // Only one restore at a time in this process, so two cannot race each other's check and write.
+    static RESTORING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one_at_a_time = RESTORING.lock().unwrap_or_else(|e| e.into_inner());
+    let probe = |key: &vault::seal::Key| -> Result<crate::backend::storage::seal_probe::SealedProbe, String> {
+        vault::key_backup::probe_live(&state.identity_store, &state.mstore, key)
+    };
+    match vault::key_backup::restore_key(&path, passphrase, &probe) {
+        Ok(vault::key_backup::RestoreOutcome::AlreadyKey) => {
+            vault::key_backup::record_activity(store, "restored the Vault key", &file_name, "already the key");
+            Ok((json!({ "status": "already" }), false))
+        }
+        Ok(vault::key_backup::RestoreOutcome::Restored { replaced, checked }) => {
+            vault::key_backup::record_activity(store, "restored the Vault key", &file_name, "done");
+            // The restored key is cached and the refusal cleared; verify the sealed signing keys with it
+            // and rebuild the agent-token index so running agents attribute again.
+            let _ = state.mstore.verify_signing_keys();
+            let _ = state.mstore.attach_token_index();
+            Ok((json!({ "status": "restored", "replaced": replaced, "checked": checked }), true))
+        }
+        Err(e) => {
+            vault::key_backup::record_activity(store, "restored the Vault key", &file_name, &vault::key_backup::refused_outcome(&e));
+            Err(e)
+        }
+    }
+}
+
+/// The person's notices on unusual use: the list, and "This is fine" for one kind about an agent and an entry.
+fn op_notice(store: &Store, op: &str, body: &Value) -> OpResult {
+    let now = agentmux_common::time::now_ms();
+    if op == "notice_list" {
+        return Ok((json!({ "notices": vault::notices::list(store, now)? }), false));
+    }
+    vault::notices::fine(store, &text_arg(body, "agent"), &text_arg(body, "entry_id"), &text_arg(body, "kind"), &text_arg(body, "detail"), now)?;
+    Ok((json!({}), true))
 }
 
 /// Who may use a Vault, from a host op's body: `agents` is `all`, `none`, or `named` with `agent_ids`.
@@ -209,6 +293,43 @@ fn share_list(state: &AppState, id: &str) -> Result<Value, String> {
     Ok(json!({ "shares": shares, "agents": agents }))
 }
 
+/// The picture file as base64 PNG, read only by a name `audit_shot` wrote.
+fn audit_shot_json(file: &str) -> Result<Value, String> {
+    use base64::Engine as _;
+    let png = super::screenshot_redact::audit_shot::read(file)?;
+    Ok(json!({ "png_base64": base64::engine::general_purpose::STANDARD.encode(png) }))
+}
+
+/// The person turns a Vault on for their other machines on this network (`share_lan`), or stops this machine taking part in one
+/// (`stop_sync`: a Vault that arrived loses its copy here), or takes another machine out of one (`sync_remove_machine`: a new key it is never
+/// given, and the entries it could read). The person's own act, never an agent's.
+fn lan_op(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), String> {
+    let vault_id = text_arg(body, "id");
+    let vault_id = vault_id.as_str();
+    if op == "share_lan" {
+        super::remote_ops::vault_share::turn_on_lan(state, vault_id)?;
+        return Ok((json!({}), true));
+    }
+    // A machine that was removed from a Vault asks to join it again; a person on a machine that is in it allows it.
+    if op == "sync_rejoin" {
+        super::remote_ops::vault_share::ask_rejoin(state, vault_id)?;
+        return Ok((json!({}), true));
+    }
+    if op == "sync_remove_machine" {
+        let done = super::remote_ops::vault_share::remove_machine(state, vault_id, &text_arg(body, "machine"))?;
+        let held: Vec<Value> = done.held.iter().map(|h| json!({ "id": h.id, "label": h.label })).collect();
+        return Ok((json!({ "machine": done.name, "epoch": done.epoch, "held": held }), true));
+    }
+    let stopped = super::remote_ops::vault_share::stop_syncing(state, vault_id)?;
+    Ok((json!({ "entries_deleted": stopped.entries_deleted }), true))
+}
+
+/// The person allows a machine that asked to join a shared Vault (`sync_join_allow`). The person's own act, never an agent's.
+fn join_op(state: &AppState, vault_id: &str, machine: &str) -> Result<(Value, bool), String> {
+    super::remote_ops::vault_share::allow_join(state, vault_id, machine)?;
+    Ok((json!({}), true))
+}
+
 /// The host ops on Vaults and on an entry's earlier values.
 fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), String> {
     let store: &crate::backend::storage::store::Store = &state.identity_store;
@@ -229,6 +350,8 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
             vault::vaults::move_entry(store, &s("id"), &s("vault_id"))?;
             Ok((json!({}), true))
         }
+        "share_lan" | "stop_sync" | "sync_remove_machine" | "sync_rejoin" => lan_op(state, op, &body),
+        "sync_join_allow" => join_op(state, &s("id"), &s("machine")),
         // The person shares a login with an agent's own browser profile, or stops (spec section 5). The agent is
         // named by its permanent uid, `*` for every agent.
         "share_add" => {
@@ -266,6 +389,8 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
             Ok((json!({ "history": vault::history::history_for(store, &s("id"), vault::history::Asker::Person, limit)? }), false))
         }
         "history_check" => Ok((json!({ "chain": vault::history::check(store)? }), false)),
+        // The picture a sign-in step left, for the person's History view only: a file name this module wrote, never a path.
+        "audit_shot" => Ok((audit_shot_json(&s("file"))?, false)),
         // What agents changed that the person has not looked at, one entry's or all (spec: the strip and the History tab), and
         // what the person does about each: marks it seen, undoes it, accepts or dismisses a proposal.
         "agent_changes" => {
@@ -285,6 +410,11 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
             vault::agent_changes::undo(store, body.get("seq").and_then(Value::as_i64).ok_or("undo needs the change's seq")?)?;
             Ok((json!({}), true))
         }
+        // The person puts an entry an agent archived back (the Recently archived list).
+        "restore_archived" => {
+            vault::tidy::restore(store, &s("id"))?;
+            Ok((json!({}), true))
+        }
         "proposal_accept" => {
             let shown = body.get("at").and_then(Value::as_i64).ok_or("accept needs the time of the proposal that was shown")?;
             vault::proposals::accept_shown(store, &s("id"), &s("field"), Some(shown))?;
@@ -294,12 +424,20 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
             let shown = body.get("at").and_then(Value::as_i64).ok_or("dismiss needs the time of the proposal that was shown")?;
             Ok((json!({ "dismissed": vault::proposals::dismiss_shown(store, &s("id"), &s("field"), Some(shown))? }), true))
         }
-        _ => {
-            let seq = body.get("seq").and_then(Value::as_i64).ok_or("restore needs the version's seq")?;
-            vault::versions::restore(store, &s("id"), seq)?;
-            Ok((json!({}), true))
-        }
+        _ => version_op(store, op, body),
     }
+}
+
+/// `restore` puts an earlier value back, `keep_current` settles a conflict by keeping the entry as it is: both name the version by its seq.
+fn version_op(store: &crate::backend::storage::store::Store, op: &str, body: &Value) -> Result<(Value, bool), String> {
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    let seq = body.get("seq").and_then(Value::as_i64).ok_or("this needs the version's seq")?;
+    if op == "keep_current" {
+        vault::versions::keep_current(store, id, seq)?;
+    } else {
+        vault::versions::restore(store, id, seq)?;
+    }
+    Ok((json!({}), true))
 }
 
 /// `POST /api/v1/host/vault`: the pane's operations, from the host only.
@@ -327,6 +465,18 @@ type Store = crate::backend::storage::store::Store;
 /// What an operation answers: the data, and whether it changed what the panes show.
 type OpResult = Result<(Value, bool), String>;
 
+/// One part's value for Reveal and Copy, after the host's pass. The part `code` is a login's one-time code of this moment, with
+/// the seconds left in its step, never the key.
+fn op_reveal(store: &Store, body: &Value) -> Result<(Value, bool), String> {
+    let (id, part, action) = (text_arg(body, "id"), text_arg(body, "part"), text_arg(body, "action"));
+    if part == vault::CODE_PART {
+        let (code, left) = vault::reveal_code(store, &id, &action)?;
+        return Ok((json!({ "value": code.as_str(), "left_secs": left }), true));
+    }
+    let value = vault::reveal(store, &id, &part, &action)?;
+    Ok((json!({ "value": value.as_str() }), true))
+}
+
 /// A string field of an operation's body, empty when it is not there.
 fn text_arg(body: &Value, key: &str) -> String {
     body.get(key).and_then(Value::as_str).unwrap_or("").to_string()
@@ -335,7 +485,7 @@ fn text_arg(body: &Value, key: &str) -> String {
 /// One operation of the pane's route, by name.
 fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
     match op {
-        "list" => op_list(store),
+        "list" => op_list(state, store),
         "create" => op_create(store, body),
         "update" => {
             let change: EntryChange = serde_json::from_value(body).map_err(|_| shape_error("a change"))?;
@@ -344,10 +494,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         }
         // One part's value, for Reveal and Copy. The host asks only after
         // the OS has confirmed the person.
-        "reveal" => {
-            let value = vault::reveal(store, &text_arg(&body, "id"), &text_arg(&body, "part"), &text_arg(&body, "action"))?;
-            Ok((json!({ "value": value.as_str() }), true))
-        }
+        "reveal" => op_reveal(store, &body),
         // A pass: the person has just confirmed it is them, for this entry, part and use. Spent by the
         // `reveal` (or the unencrypted export) that follows, once, within 30 seconds.
         "pass" => {
@@ -367,13 +514,37 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
             vault::delete(store, body.get("id").and_then(Value::as_str).unwrap_or(""))?;
             Ok((json!({}), true))
         }
-        "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "history" | "history_check" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" => entry_ops(state, op, &body),
+        "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_lan" | "stop_sync" | "sync_join_allow" | "sync_remove_machine" | "sync_rejoin" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "keep_current" | "history" | "history_check" | "audit_shot" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" | "restore_archived" => entry_ops(state, op, &body),
         "decline_request" => op_decline_request(store, &body),
-        "requests" => Ok((json!({ "requests": requests::requests().list(), "uses": vault::uses::uses().list() }), false)),
+        "requests" => {
+            crate::backend::move_in::vault_store::sync_all(&crate::backend::base::get_mux_data_dir());
+            Ok((json!({ "requests": requests::requests().list(), "uses": vault::uses::uses().list() }), false))
+        }
+        // The withheld value behind a Move in request, for the person's Vault form only (host route).
+        "move_in_secret" => {
+            let value = crate::backend::move_in::vault_store::secret_value(
+                &crate::backend::base::get_mux_data_dir(),
+                &text_arg(&body, "request_id"),
+            )?;
+            Ok((json!({ "value": value }), false))
+        }
         "answer_use" => op_answer_use(&body),
         "hold_use" => hold_use(&body),
         "grants" => op_grants(store),
         "revoke_grant" => op_revoke_grant(store, &body),
+        "review" => op_review(store),
+        // The agents that have used the Vault lately, and the person's switch for each (the window's, never an agent's).
+        "agent_use_list" => Ok((json!({ "agents": vault::agent_off::list(store, agentmux_common::time::now_ms()) }), false)),
+        "agent_use_off" => {
+            vault::agent_off::turn_off(store, &text_arg(&body, "agent"), &text_arg(&body, "entry_id"), agentmux_common::time::now_ms())?;
+            Ok((json!({}), true))
+        }
+        "agent_use_on" => {
+            vault::agent_off::turn_on(store, &text_arg(&body, "agent"), &text_arg(&body, "entry_id"))?;
+            Ok((json!({}), true))
+        }
+        // Uses that stand out, and the person's "This is fine" for one (the window's, never an agent's).
+        "notice_list" | "notice_fine" => op_notice(store, op, &body),
         "on_screen" => op_on_screen(store, &body),
         "activity" => {
             let limit = body.get("limit").and_then(Value::as_i64).unwrap_or(200);
@@ -383,6 +554,8 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         // Export and import: the host picks the file in its native dialog and
         // passes the path, so no agent chooses one (spec section 8.1).
         "suggest_passphrase" => Ok((json!({ "passphrase": vault::transfer::suggest_passphrase()? }), false)),
+        "key_backup" => op_key_backup(store, &body),
+        "key_restore" => op_key_restore(state, store, &body),
         "export" => Ok((export(store, &body)?, true)),
         "import_inspect" => op_import_inspect(store, &body),
         "import_commit" => import_commit(store, &body),
@@ -390,24 +563,49 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
             vault::transfer::cancel(body.get("token").and_then(Value::as_str).unwrap_or(""));
             Ok((json!({}), false))
         }
+        // The person adds one-time code keys from QR codes, links or a pasted key (Add one-time code): what the pane
+        // read comes in, the accounts it holds go back without any key, and the person's picks attach the keys.
+        "code_inspect" => {
+            let texts: Vec<String> = body.get("texts").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+            // The password of a protected backup is used for this call only.
+            let password = body.get("password").and_then(Value::as_str).filter(|p| !p.is_empty()).map(|p| zeroize::Zeroizing::new(p.to_string()));
+            Ok((json!(vault::code_import::inspect_with(store, &texts, password.as_ref().map(|p| p.as_str()))?), false))
+        }
+        "code_commit" => {
+            let picks: Vec<vault::code_import::Pick> = body.get("picks").and_then(|v| serde_json::from_value(v.clone()).ok()).ok_or_else(|| shape_error("code picks"))?;
+            Ok((json!(vault::code_import::commit(store, &text_arg(&body, "token"), &picks)?), true))
+        }
+        "code_cancel" => {
+            vault::code_import::cancel(&text_arg(&body, "token"));
+            Ok((json!({}), false))
+        }
         other => Err(format!("unknown Vault operation {other:?}")),
     }
 }
 
-fn op_list(store: &Store) -> OpResult {
+fn op_list(state: &AppState, store: &Store) -> OpResult {
+    crate::backend::move_in::vault_store::sync_all(&crate::backend::base::get_mux_data_dir());
     let (entries, problem) = vault::list_for_pane(store)?;
     Ok((
         json!({
             "entries": entries,
-            "vaults": vault::vaults::list(store)?,
+            "vaults": vault::vaults::list_for(store, super::remote_ops::vault_share::own_machine(state).as_deref())?,
             "signin_vaults": vault::vaults::signin_vaults(store)?,
             "problem": problem,
             "requests": requests::requests().list(),
             "uses": vault::uses::uses().list(),
+            "archived": vault::tidy::list(store)?,
             "backend": crate::identity::secret_store::backend_name(),
         }),
         false,
     ))
+}
+
+/// What is worth the person's review: entries past their date, refused logins, logins with no site, duplicates, unused and never
+/// used entries, agent changes and proposals waiting. Read from the rows with no key: ids and labels only, never a value.
+fn op_review(store: &Store) -> OpResult {
+    let review = vault::review::review(store, vault::expiry::today(), agentmux_common::time::now_ms())?;
+    Ok((json!(review), false))
 }
 
 /// A new entry, which may fill an agent's request.
@@ -421,6 +619,18 @@ fn op_create(store: &Store, body: Value) -> OpResult {
             vault::record(store, &id, &req.label, vault::PERSON, requests::FILLED, &req.agent, "done");
         }
         requests::requests().answer(&request_id, requests::Answer::Created(id.clone()));
+        if crate::backend::move_in::vault_store::parse_request_id(&request_id).is_some() {
+            let data_dir = crate::backend::base::get_mux_data_dir();
+            if let Err(e) = crate::backend::move_in::vault_store::mark_request(
+                &data_dir,
+                &request_id,
+                crate::backend::move_in::vault_store::FILLED,
+                Some(&id),
+                agentmux_common::time::now_ms(),
+            ) {
+                tracing::warn!(request_id, error = %e, "move-in: a filled Vault request could not be marked");
+            }
+        }
     }
     Ok((json!({ "id": id }), true))
 }
@@ -431,6 +641,18 @@ fn op_decline_request(store: &Store, body: &Value) -> OpResult {
         vault::record(store, "", &req.label, vault::PERSON, "declined a request", &req.agent, "declined");
     }
     requests::requests().answer(id, requests::Answer::Declined);
+    if crate::backend::move_in::vault_store::parse_request_id(id).is_some() {
+        let data_dir = crate::backend::base::get_mux_data_dir();
+        if let Err(e) = crate::backend::move_in::vault_store::mark_request(
+            &data_dir,
+            id,
+            crate::backend::move_in::vault_store::DISMISSED,
+            None,
+            agentmux_common::time::now_ms(),
+        ) {
+            tracing::warn!(request_id = id, error = %e, "move-in: a dismissed Vault request could not be marked");
+        }
+    }
     Ok((json!({}), true))
 }
 
@@ -723,8 +945,8 @@ pub(super) fn asking_agent(
 /// session ended mid-wait joins the request already open, or gets the answer
 /// the person gave, and no second form opens. Every answer carries `request_id`.
 pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: Option<axum::Extension<super::caller::Caller>>, Json(body): Json<RequestBody>) -> Response {
-    if vault::kinds::kind(&body.kind).is_none() {
-        let kinds: Vec<&str> = vault::kinds::KINDS.iter().map(|k| k.name).collect();
+    if vault::kinds::agent_kind(&body.kind).is_none() {
+        let kinds: Vec<&str> = vault::kinds::KINDS.iter().filter(|k| k.name != "passkey").map(|k| k.name).collect();
         return error(StatusCode::BAD_REQUEST, format!("unknown kind {:?}; one of {}", body.kind, kinds.join(", ")));
     }
     let label = body.label.trim().chars().take(200).collect::<String>();
@@ -754,6 +976,21 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
             }
         }
     };
+    // Nothing is asked of the person when the Vault already holds what the agent asks for: it is told which entries fit.
+    let found = {
+        let store = state.identity_store.clone();
+        let proven = pane.is_some();
+        let uid = proven.then(|| state.reactive_handler.get_agent(&agent).and_then(|a| a.uid)).flatten();
+        let (who, kind, label, asked, in_vault) = (agent.clone(), body.kind.clone(), label.clone(), fields.clone(), vault_id.clone());
+        match tokio::task::spawn_blocking(move || vault::request_match::find(&store, proven.then_some(who.as_str()), uid.as_deref(), &in_vault, &kind, &label, &asked)).await {
+            Ok(Ok(found)) => found,
+            Ok(Err(e)) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
+            Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        }
+    };
+    if !found.is_empty() {
+        return Json(json!({ "status": "found", "matches": found, "message": requests::FOUND_MESSAGE })).into_response();
+    }
     let req = requests::VaultRequest {
         vault: vault_id,
         id: uuid::Uuid::new_v4().to_string(),

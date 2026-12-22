@@ -1,0 +1,252 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Startup gate for a packaged install whose bundled frontend is missing.
+//!
+//! An upgrade that stopped partway (or an interrupted frontend swap) can leave the installed binaries with no
+//! `frontend/index.html` beside them. Starting the host then shows the install-broken page in every window, and the
+//! supervisor can keep respawning it. The launcher refuses to start the host, tells the person how to repair the
+//! install (naming the staged installer when one is left in `data/updates`), and exits non-zero.
+
+use std::path::{Path, PathBuf};
+
+/// Where the host reads its frontend: `<host exe dir>/frontend/index.html`.
+fn frontend_index(real_exe: &Path) -> Option<PathBuf> {
+    Some(real_exe.parent()?.join("frontend").join("index.html"))
+}
+
+/// The missing frontend path when the packaged install cannot serve a window; `None` when it is present or when this
+/// is a source-tree dev build (which loads the Vite dev server instead).
+pub(crate) fn missing_frontend(real_exe: &Path, is_dev: bool) -> Option<PathBuf> {
+    if is_dev {
+        return None;
+    }
+    let index = frontend_index(real_exe)?;
+    (!index.exists()).then_some(index)
+}
+
+/// The newest staged update installer left under `<data_dir>/updates/` (`AgentMux-<version>-x64-setup.exe`), so a
+/// repair message can name the file the person can run again instead of pointing at nothing.
+pub(crate) fn repair_installer(data_dir: &Path) -> Option<PathBuf> {
+    let mut candidates: Vec<(crate::old_versions::Version, PathBuf)> = Vec::new();
+    collect_staged_installers(&data_dir.join("updates"), &mut candidates);
+    // An upgrade stages the installer in the data folder of the version performing the upgrade, so when the new
+    // launcher starts with no frontend the installer is still under the previous version's data folder. Search the
+    // same channel's versions the way old_versions::prune_installers locates them.
+    if data_dir.file_name().and_then(|n| n.to_str()) == Some("data") {
+        if let Some(versions_root) = data_dir.parent().and_then(|v| v.parent()) {
+            if versions_root.file_name().and_then(|n| n.to_str()) == Some("versions") {
+                if let Ok(entries) = std::fs::read_dir(versions_root) {
+                    for entry in entries.filter_map(|e| e.ok()) {
+                        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                            collect_staged_installers(&entry.path().join("data").join("updates"), &mut candidates);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    candidates
+        .into_iter()
+        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
+        .map(|(_, path)| path)
+}
+
+/// Add every staged `AgentMux-<version>-x64-setup.exe` under `updates/<version>/` to `candidates`.
+fn collect_staged_installers(updates: &Path, candidates: &mut Vec<(crate::old_versions::Version, PathBuf)>) {
+    let Ok(entries) = std::fs::read_dir(updates) else { return };
+    for entry in entries.filter_map(|e| e.ok()) {
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let Ok(files) = std::fs::read_dir(entry.path()) else { continue };
+        for file in files.filter_map(|e| e.ok()) {
+            if !file.file_type().is_ok_and(|t| t.is_file()) {
+                continue;
+            }
+            let name = file.file_name().to_string_lossy().to_string();
+            let Some(version) = name
+                .strip_prefix("AgentMux-")
+                .and_then(|rest| rest.strip_suffix("-x64-setup.exe"))
+                .and_then(crate::old_versions::parse_version)
+            else {
+                continue;
+            };
+            candidates.push((version, file.path()));
+        }
+    }
+}
+
+/// The repair message shown when the bundled frontend is missing. Names the missing file and, when a staged installer
+/// is present, the installer to run again.
+pub(crate) fn repair_message(missing: &Path, installer: Option<&Path>) -> String {
+    let mut body = format!(
+        "AgentMux cannot start because its frontend files are missing:\n\n    {}\n\n\
+         The installation is incomplete (for example, an upgrade that stopped partway).\n\n",
+        missing.display()
+    );
+    match installer {
+        Some(path) => body.push_str(&format!(
+            "Run the AgentMux installer again to repair it:\n\n    {}\n\nOr download the installer and reinstall AgentMux.",
+            path.display()
+        )),
+        None => body.push_str("Reinstall AgentMux by running the installer again."),
+    }
+    body
+}
+
+/// Show the repair notice where a desktop launch can see it: a native dialog (Windows MessageBoxW, macOS
+/// osascript alert, Linux zenity/kdialog or a notification), falling back to standard error when none is available.
+fn show_repair_notice(title: &str, body: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        crate::show_fatal_dialog(title, body);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let shown = std::process::Command::new("/usr/bin/osascript")
+            .args([
+                "-e",
+                "on run argv",
+                "-e",
+                "display alert (item 1 of argv) message (item 2 of argv) as critical buttons {\"OK\"} default button \"OK\"",
+                "-e",
+                "end run",
+            ])
+            .arg(title)
+            .arg(body)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .is_ok_and(|out| out.status.success());
+        if !shown {
+            eprintln!("{title}\n\n{body}");
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let zenity_title = format!("--title={title}");
+        let zenity_text = format!("--text={}", crate::upgrade_linux::pango_escape(body));
+        let dialogs: [(&str, Vec<&str>); 2] = [
+            ("zenity", vec!["--error", &zenity_title, &zenity_text, "--width=460"]),
+            ("kdialog", vec!["--title", title, "--error", body]),
+        ];
+        for (program, args) in dialogs {
+            let mut cmd = std::process::Command::new(program);
+            cmd.args(&args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
+            match cmd.status() {
+                Ok(_) => return,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => break,
+            }
+        }
+        let notified = std::process::Command::new("notify-send")
+            .args(["--app-name=AgentMux", "--urgency=critical", "--icon=dialog-error", title, body])
+            .stdin(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !notified {
+            eprintln!("{title}\n\n{body}");
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let _ = title;
+        eprintln!("{body}");
+    }
+}
+
+/// Check the packaged install before the supervisor spawns srv and the host. Returns the launcher's exit code when the
+/// install is incomplete and starting the host must not happen.
+pub(crate) fn check_before_start(real_exe: &Path, exe_dir: &Path, version: &str) -> Option<i32> {
+    let missing = missing_frontend(real_exe, agentmux_common::is_dev_self())?;
+    let data_dir = crate::data_dir::resolve_paths(exe_dir, version).ok().map(|p| p.data_dir);
+    let installer = data_dir.as_deref().and_then(repair_installer);
+    let body = repair_message(&missing, installer.as_deref());
+    crate::logging::log(&format!(
+        "FATAL: frontend assets missing at {} — refusing to start the host",
+        missing.display()
+    ));
+    if let Some(path) = installer.as_deref() {
+        crate::logging::log(&format!("repair: run the staged installer again: {}", path.display()));
+    }
+    show_repair_notice("AgentMux — install incomplete", &body);
+    Some(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fake_install(root: &Path, with_frontend: bool) -> PathBuf {
+        let runtime = root.join("runtime");
+        std::fs::create_dir_all(&runtime).unwrap();
+        if with_frontend {
+            std::fs::create_dir_all(runtime.join("frontend")).unwrap();
+            std::fs::write(runtime.join("frontend").join("index.html"), b"<html>").unwrap();
+        }
+        runtime.join("agentmux-1.2.3.exe")
+    }
+
+    #[test]
+    fn a_packaged_install_without_index_html_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let real_exe = fake_install(dir.path(), false);
+        let missing = missing_frontend(&real_exe, false).expect("missing frontend is detected");
+        assert_eq!(missing, dir.path().join("runtime").join("frontend").join("index.html"));
+    }
+
+    #[test]
+    fn a_complete_install_and_a_dev_checkout_pass_the_gate() {
+        let dir = tempfile::tempdir().unwrap();
+        let real_exe = fake_install(dir.path(), true);
+        assert_eq!(missing_frontend(&real_exe, false), None);
+        let dev = fake_install(&dir.path().join("dev"), false);
+        assert_eq!(missing_frontend(&dev, true), None, "dev builds load the Vite dev server");
+    }
+
+    #[test]
+    fn the_newest_staged_installer_is_found_for_the_repair_message() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        for (version, name) in [
+            ("0.60.9", "AgentMux-0.60.9-x64-setup.exe"),
+            ("0.60.10", "AgentMux-0.60.10-x64-setup.exe"),
+            ("0.59.0", "setup.exe"),
+        ] {
+            let folder = data.join("updates").join(version);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(name), b"stub").unwrap();
+        }
+        let found = repair_installer(&data).expect("staged installer");
+        assert_eq!(found, data.join("updates").join("0.60.10").join("AgentMux-0.60.10-x64-setup.exe"));
+        assert_eq!(repair_installer(&dir.path().join("empty")), None);
+    }
+
+    #[test]
+    fn the_repair_installer_is_found_in_a_previous_versions_data_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let channel = root.path().join("channels").join("stable");
+        let old_data = channel.join("versions").join("0.60.84").join("data");
+        let installer = old_data
+            .join("updates")
+            .join("0.60.85")
+            .join("AgentMux-0.60.85-x64-setup.exe");
+        std::fs::create_dir_all(installer.parent().unwrap()).unwrap();
+        std::fs::write(&installer, b"stub").unwrap();
+        let new_data = channel.join("versions").join("0.60.85").join("data");
+        std::fs::create_dir_all(&new_data).unwrap();
+        assert_eq!(repair_installer(&new_data), Some(installer));
+    }
+
+    #[test]
+    fn the_repair_message_names_the_missing_file_and_the_installer_when_there_is_one() {
+        let missing = Path::new(r"C:\install\runtime\frontend\index.html");
+        let installer = Path::new(r"C:\data\updates\0.60.10\AgentMux-0.60.10-x64-setup.exe");
+        let with_installer = repair_message(missing, Some(installer));
+        assert!(with_installer.contains(r"C:\install\runtime\frontend\index.html"), "{with_installer}");
+        assert!(with_installer.contains(r"C:\data\updates\0.60.10\AgentMux-0.60.10-x64-setup.exe"), "{with_installer}");
+        let without = repair_message(missing, None);
+        assert!(without.contains(r"C:\install\runtime\frontend\index.html"), "{without}");
+        assert!(without.contains("Reinstall AgentMux"), "{without}");
+    }
+}

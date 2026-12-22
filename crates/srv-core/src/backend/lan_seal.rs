@@ -100,21 +100,21 @@ pub fn peer_key(pairing: &Pairing) -> Option<[u8; 32]> {
     check_offer(&key, &record.signer.seal_pub, &record.signer.seal_sig)
 }
 
-fn message_key(own_secret: [u8; 32], peer_public: &[u8; 32], me: &str, peer: &str) -> Option<LessSafeKey> {
+fn message_key(domain: &str, own_secret: [u8; 32], peer_public: &[u8; 32], me: &str, peer: &str) -> Option<LessSafeKey> {
     let shared = MontgomeryPoint(*peer_public).mul_clamped(own_secret).to_bytes();
     // The all-zero result a low-order public key gives is no agreement.
     if shared == [0u8; 32] {
         return None;
     }
     let (first, second) = if me <= peer { (me, peer) } else { (peer, me) };
-    let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, BOX_DOMAIN.as_bytes()).extract(&shared);
+    let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, domain.as_bytes()).extract(&shared);
     let info: [&[u8]; 3] = [first.as_bytes(), &[1], second.as_bytes()];
     let okm = prk.expand(&info, &AES_256_GCM).ok()?;
     Some(LessSafeKey::new(UnboundKey::from(okm)))
 }
 
-fn associated(sender: &str, receiver: &str) -> Vec<u8> {
-    format!("{BOX_DOMAIN}\u{1}{sender}\u{1}{receiver}").into_bytes()
+fn associated(domain: &str, sender: &str, receiver: &str) -> Vec<u8> {
+    format!("{domain}\u{1}{sender}\u{1}{receiver}").into_bytes()
 }
 
 fn keys_for(wan: &WanIdentityStore, install_id: &str) -> Result<(String, [u8; 32], [u8; 32]), SealError> {
@@ -125,14 +125,24 @@ fn keys_for(wan: &WanIdentityStore, install_id: &str) -> Result<(String, [u8; 32
     Ok((me.instance_id, secret, peer))
 }
 
-/// `bytes`, sealed for the paired install `install_id`: authenticated, so only that install can open it and it can only have come from this one.
-pub fn seal_with(wan: &WanIdentityStore, install_id: &str, bytes: &[u8]) -> Result<Vec<u8>, SealError> {
-    let (me, secret, peer) = keys_for(wan, install_id)?;
-    let key = message_key(secret, &peer, &me, install_id).ok_or(SealError::NoKey)?;
+/// This install's sealing secret, made from its install seed: what [`seal_raw`] and [`open_raw`] take as `own_secret`.
+pub fn own_secret(seed: &[u8; 32]) -> Option<[u8; 32]> {
+    secret(seed)
+}
+
+/// The public half of [`own_secret`]: the sealing key other installs seal to.
+pub fn own_public(seed: &[u8; 32]) -> Option<[u8; 32]> {
+    Some(MontgomeryPoint::mul_base_clamped(secret(seed)?).to_bytes())
+}
+
+/// `bytes` sealed from the install `me` to the install `peer`, whose sealing key is `peer_public`, under `domain`. A message of one domain never
+/// opens under another, so one kind of message cannot be replayed as another. [`seal_with`] is this for the LAN's own domain.
+pub fn seal_raw(domain: &str, own_secret: [u8; 32], peer_public: &[u8; 32], me: &str, peer: &str, bytes: &[u8]) -> Result<Vec<u8>, SealError> {
+    let key = message_key(domain, own_secret, peer_public, me, peer).ok_or(SealError::NoKey)?;
     let mut nonce = [0u8; NONCE_LEN];
     SystemRandom::new().fill(&mut nonce).map_err(|_| SealError::Failed)?;
     let mut sealed = bytes.to_vec();
-    key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(associated(&me, install_id)), &mut sealed).map_err(|_| SealError::Failed)?;
+    key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(associated(domain, me, peer)), &mut sealed).map_err(|_| SealError::Failed)?;
     let mut out = Vec::with_capacity(1 + NONCE_LEN + sealed.len());
     out.push(VERSION);
     out.extend_from_slice(&nonce);
@@ -140,17 +150,28 @@ pub fn seal_with(wan: &WanIdentityStore, install_id: &str, bytes: &[u8]) -> Resu
     Ok(out)
 }
 
-/// What the paired install `install_id` sealed for this machine.
-pub fn open_with(wan: &WanIdentityStore, install_id: &str, bytes: &[u8]) -> Result<Vec<u8>, SealError> {
-    let (me, secret, peer) = keys_for(wan, install_id)?;
+/// What the install `peer` sealed for `me` under `domain`: [`seal_raw`]'s counterpart.
+pub fn open_raw(domain: &str, own_secret: [u8; 32], peer_public: &[u8; 32], me: &str, peer: &str, bytes: &[u8]) -> Result<Vec<u8>, SealError> {
     if bytes.len() < 1 + NONCE_LEN + TAG_LEN || bytes[0] != VERSION {
         return Err(SealError::Failed);
     }
-    let key = message_key(secret, &peer, &me, install_id).ok_or(SealError::NoKey)?;
+    let key = message_key(domain, own_secret, peer_public, me, peer).ok_or(SealError::NoKey)?;
     let nonce: [u8; NONCE_LEN] = bytes[1..1 + NONCE_LEN].try_into().map_err(|_| SealError::Failed)?;
     let mut buf = bytes[1 + NONCE_LEN..].to_vec();
-    let plain = key.open_in_place(Nonce::assume_unique_for_key(nonce), Aad::from(associated(install_id, &me)), &mut buf).map_err(|_| SealError::Failed)?;
+    let plain = key.open_in_place(Nonce::assume_unique_for_key(nonce), Aad::from(associated(domain, peer, me)), &mut buf).map_err(|_| SealError::Failed)?;
     Ok(plain.to_vec())
+}
+
+/// `bytes`, sealed for the paired install `install_id`: authenticated, so only that install can open it and it can only have come from this one.
+pub fn seal_with(wan: &WanIdentityStore, install_id: &str, bytes: &[u8]) -> Result<Vec<u8>, SealError> {
+    let (me, secret, peer) = keys_for(wan, install_id)?;
+    seal_raw(BOX_DOMAIN, secret, &peer, &me, install_id, bytes)
+}
+
+/// What the paired install `install_id` sealed for this machine.
+pub fn open_with(wan: &WanIdentityStore, install_id: &str, bytes: &[u8]) -> Result<Vec<u8>, SealError> {
+    let (me, secret, peer) = keys_for(wan, install_id)?;
+    open_raw(BOX_DOMAIN, secret, &peer, &me, install_id, bytes)
 }
 
 /// [`seal_with`] on this machine's identity store.

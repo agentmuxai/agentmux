@@ -2,14 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The accessibility snapshot an agent reads a browser pane through, and the
-//! element references it acts with
-//! (docs/specs/SPEC_AGENT_DRIVEN_BROWSER_PANES_2026_10_07.md §4.1).
-//!
-//! Pure functions over CDP `Accessibility.getFullAXTree` output plus a few
-//! `DOM.describeNode` facts, so the format and the secret-field rule are
-//! unit-testable without a browser. The routes in `routes.rs` gather the
-//! inputs and act on the references. `find` reads the same tree but returns
-//! only the lines of elements named like what the agent asked for.
+//! element references it acts with (docs/specs/SPEC_AGENT_DRIVEN_BROWSER_PANES_2026_10_07.md §4.1).
+//! Pure functions over CDP `Accessibility.getFullAXTree` output plus a few `DOM.describeNode`
+//! facts, so the format and the secret-field rule are unit-testable without a browser.
 
 use std::collections::{HashMap, HashSet};
 
@@ -33,40 +28,33 @@ const INTERACTIVE_ROLES: &[&str] = &[
     "button", "link", "textbox", "searchbox", "combobox", "listbox", "option", "checkbox", "radio",
     "switch", "slider", "spinbutton", "menuitem", "menuitemcheckbox", "menuitemradio", "tab",
     "treeitem", "textarea", "PopUpButton", "ComboBoxMenuButton", "ComboBoxSelect",
-    // A <details> section's <summary>: opening it is often the only way to
-    // read a review page.
-    "DisclosureTriangle", "DisclosureTriangleGrouped",
+    "DisclosureTriangle", "DisclosureTriangleGrouped", // a <details> summary: often the only way to read a review page
     // Native date, time, month, week and datetime-local inputs: `fill` sets them.
     "Date", "DateTime", "InputTime",
     // An element the page makes clickable with a script (`clickable.rs`): a div with a click handler.
     "clickable",
 ];
 
-/// The roles of native date and time inputs. Their segments (day, month,
-/// year spin buttons) aren't shown: the control is filled whole.
+/// Native date/time inputs. Their segments aren't shown: the control is filled whole.
 const DATE_ROLES: &[&str] = &["Date", "DateTime", "InputTime"];
 
-/// Roles that carry no meaning of their own; their children are shown in
-/// their place.
+/// Roles that carry no meaning of their own; their children are shown in their place.
 const TRANSPARENT_ROLES: &[&str] = &[
     "generic", "none", "presentation", "InlineTextBox", "LineBreak", "RootWebArea", "WebArea",
     "Section", "GenericContainer", "Ignored", "IgnoredRole", "LabelText", "Legend", "MenuListPopup",
 ];
 
-/// Text inside these is already shown: a label's or legend's text is the
-/// accessible name of what it labels, and a field's text is its `value=`.
+/// Text inside these is already shown (a label's text, or a field's `value=`).
 pub(super) const TEXT_SHOWN_ELSEWHERE: &[&str] = &[
     "LabelText", "Legend", "textbox", "searchbox", "combobox", "spinbutton", "slider", "textarea",
 ];
 
-/// What `DOM.describeNode` says about an element, for the few things the
-/// accessibility tree doesn't: secret fields and file inputs.
+/// What `DOM.describeNode` says that the AX tree doesn't: secret fields, file inputs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DomFacts {
     pub local_name: String,
     pub attrs: HashMap<String, String>,
-    /// What a person reads as the field's name: its label's text, or its
-    /// accessible name. Empty when unknown.
+    /// The field's name as a person reads it (its label's text, or its accessible name).
     pub label: String,
 }
 
@@ -104,10 +92,8 @@ impl DomFacts {
     }
 }
 
-/// The limits a field puts on what can be typed, as the browser enforces
-/// them: ` [maxlength=350]`, ` [minlength=2]`, ` [pattern="[0-9]{9}"]`.
-/// Empty when it has none. Shown so an agent writes within them instead of
-/// finding out from a cut-off value.
+/// The limits a field puts on what can be typed, as the browser enforces them:
+/// ` [maxlength=350]`, ` [minlength=2]`, ` [pattern="[0-9]{9}"]`. Empty when none.
 pub fn limits_of(f: &DomFacts) -> String {
     let mut out = String::new();
     if !takes_length_limits(f) {
@@ -132,9 +118,8 @@ pub fn max_length(f: &DomFacts) -> Option<usize> {
     f.attrs.get("maxlength").and_then(|v| v.trim().parse::<usize>().ok())
 }
 
-/// Whether the browser applies `maxlength`, `minlength` and `pattern` to this
-/// field: a `textarea`, or an `input` of a text-like type (an unknown type is
-/// `text`). Number, date, time and the other non-text inputs ignore them.
+/// Whether the browser applies length/pattern limits to this field: a `textarea`, or a
+/// text-like `input` (an unknown type is `text`); other inputs ignore them.
 fn takes_length_limits(f: &DomFacts) -> bool {
     match f.local_name.as_str() {
         "textarea" => true,
@@ -155,6 +140,7 @@ fn takes_length_limits(f: &DomFacts) -> bool {
 pub struct Snapshot {
     pub text: String,
     pub refs: Vec<(String, i64)>,
+    pub queries: Vec<(String, ElementQuery)>, // role+name per ref, for re-finding after a re-render
     /// For each reference inside a frame, the frame's ordinal (`f2e5` → 2).
     /// References in the top frame are not listed.
     pub ref_frames: Vec<(String, usize)>,
@@ -258,14 +244,9 @@ pub fn subtree(nodes: &[Value], backend_id: i64) -> Vec<&Value> {
     out
 }
 
-/// Render `Accessibility.getFullAXTree`'s `nodes` as an indented list, one
-/// line per meaningful node, with a reference on each interactive one.
-/// `scope_backend_id` narrows the snapshot to the subtree of that element.
-/// References are named `{ref_prefix}e1`, `{ref_prefix}e2`, …
-///
-/// A value-bearing field without DOM facts (`facts` has no entry: the
-/// lookup was capped or failed) is treated as possibly secret: its value is
-/// hidden. Fail closed.
+/// Render the AX tree as an indented list, one line per meaningful node, a reference on
+/// each interactive one (`{ref_prefix}e1`, …); `scope_backend_id` narrows to a subtree.
+/// A value field without DOM facts is treated as possibly secret: fail closed.
 pub fn render(
     nodes: &[Value],
     facts: &HashMap<i64, DomFacts>,
@@ -275,8 +256,7 @@ pub fn render(
     render_with_frames(nodes, facts, scope_backend_id, ref_prefix, &[])
 }
 
-/// [`render`], with each iframe's tree shown under its `<iframe>` element.
-/// References inside frame `N` are named `fNe1`, `fNe2`, …
+/// [`render`], with each iframe's tree under its `<iframe>` element (`fNe1`, …).
 pub fn render_with_frames(
     nodes: &[Value],
     facts: &HashMap<i64, DomFacts>,
@@ -295,12 +275,13 @@ pub fn render_with_frames(
             .find(|n| n.get("parentId").is_none())
             .or_else(|| nodes.first()),
     };
-    let mut out = Snapshot { text: String::new(), refs: Vec::new(), ref_frames: Vec::new(), truncated: false };
+    let mut out = Snapshot { text: String::new(), refs: Vec::new(), queries: Vec::new(), ref_frames: Vec::new(), truncated: false };
     let zones = super::shown_once::copy_zones(nodes);
     if let Some(root) = root {
         // A scope inside a zone is still in it: its secret stays masked.
         let in_zone = super::shown_once::under_zone(root, &by_id, &zones);
-        walk(root, &by_id, facts, &zones, in_zone, ref_prefix, 0, "", false, 0, frames, scope_backend_id, &mut out);
+        let counts = pair_counts(nodes);
+        walk(root, &by_id, facts, &zones, in_zone, ref_prefix, 0, "", false, 0, frames, scope_backend_id, &counts, &mut out);
     }
     if out.truncated {
         out.text.push_str("- … snapshot truncated at 40 KB: use find (a role and name), or pass `scope` (a reference, or a role and quoted name) to read one part of the page\n");
@@ -321,6 +302,7 @@ fn walk(
     frame: usize,
     frames: &[FrameTree],
     scope_root: Option<i64>,
+    counts: &HashMap<(String, String), u32>,
     out: &mut Snapshot,
 ) {
     if out.truncated {
@@ -338,10 +320,8 @@ fn walk(
     // A closed dropdown with many options shows their count, not the options.
     let collapsed = select_lists::collapsed_option_count(node, role, truthy(prop(node, "expanded")), scope_root.is_some() && scope_root == backend, by_id);
     if !transparent {
-        // The reference goes into the table only once its line is known to
-        // fit: a line cut by the cap would hand out a reference the agent
-        // never sees.
-        let r = (!frame_blocked && (takes_ref(role, backend, facts) || (backend.is_some() && masks_shown_once(node, role, name, in_zone))))
+        // The reference enters the table only once its line fits the cap.
+        let r = (!frame_blocked && (takes_ref(role, backend, facts) || (backend.is_some() && (masks_shown_once(node, role, name, in_zone) || super::picture_refs::is_code_picture(role, name)))))
             .then(|| next_ref(out, ref_prefix, frame));
         let hide_selection = choice_is_secret(by_id, facts, node);
         let line = line_for(node, role, name, backend, facts, r.as_deref(), frame, frames, in_zone, hide_selection);
@@ -355,7 +335,8 @@ fn walk(
             return;
         }
         if let (Some(r), Some(b)) = (r, backend) {
-            hand_out(out, r, b, frame);
+            let unique = counts.get(&(role.to_string(), name.to_string())) == Some(&1);
+            hand_out(out, r, b, frame, role, name, unique);
         }
         out.text.push_str(&indent);
         out.text.push_str(&line);
@@ -378,14 +359,13 @@ fn walk(
     if let Some(children) = node.get("childIds").and_then(|v| v.as_array()) {
         for c in children {
             if let Some(child) = c.as_str().and_then(|id| by_id.get(id)) {
-                walk(child, by_id, facts, zones, in_zone, ref_prefix, child_depth, name_for_children, hide_text || TEXT_SHOWN_ELSEWHERE.contains(&role), frame, frames, scope_root, out);
+                walk(child, by_id, facts, zones, in_zone, ref_prefix, child_depth, name_for_children, hide_text || TEXT_SHOWN_ELSEWHERE.contains(&role), frame, frames, scope_root, counts, out);
             }
         }
     }
 }
 
-/// The frame held by the `<iframe>` element `backend` (with accessible role
-/// `role`) in frame `frame`, if one was read.
+/// The frame held by the `<iframe>` element `backend` in frame `frame`, if read.
 fn frame_of_owner<'a>(frames: &'a [FrameTree], frame: usize, role: &str, backend: Option<i64>) -> Option<&'a FrameTree> {
     if !is_iframe_role(role) {
         return None;
@@ -394,9 +374,7 @@ fn frame_of_owner<'a>(frames: &'a [FrameTree], frame: usize, role: &str, backend
     frames.iter().find(|f| f.parent == frame && f.owner_backend == Some(b))
 }
 
-/// An `<iframe>` element's accessible role. A frame whose element says
-/// `role="presentation"` (the Azure portal's blades do) is `IframePresentational`
-/// instead of `Iframe`, and its content is as much the page's as any other's.
+/// An `<iframe>` element's role (`IframePresentational` when the frame says presentation).
 fn is_iframe_role(role: &str) -> bool {
     matches!(role, "Iframe" | "IframePresentational")
 }
@@ -409,12 +387,12 @@ fn render_frame(f: &FrameTree, frames: &[FrameTree], depth: usize, out: &mut Sna
     let root = nodes.iter().find(|n| n.get("parentId").is_none()).or_else(|| nodes.first());
     let zones = super::shown_once::copy_zones(&nodes);
     if let Some(root) = root {
-        walk(root, &by_id, &f.facts, &zones, false, "", depth, "", false, f.ordinal, frames, None, out);
+        let counts = pair_counts(&nodes);
+        walk(root, &by_id, &f.facts, &zones, false, "", depth, "", false, f.ordinal, frames, None, &counts, out);
     }
 }
 
-/// A node the snapshot shows no line for: its children are shown in its place.
-/// `hide_text` and `parent_name` drop text already shown by an ancestor.
+/// A node with no line of its own: its children are shown in its place.
 fn is_transparent(node: &Value, role: &str, name: &str, hide_text: bool, parent_name: &str) -> bool {
     let ignored = node.get("ignored").and_then(|v| v.as_bool()).unwrap_or(false);
     ignored
@@ -457,8 +435,7 @@ fn masks_shown_once(node: &Value, role: &str, name: &str, in_zone: bool) -> bool
     super::shown_once::masks(name, value.as_deref(), in_zone, truthy(prop(node, "readonly")))
 }
 
-/// The reference the next acted-on node in `frame` would get, without
-/// handing it out (`hand_out` does).
+/// The reference the next acted-on node in `frame` would get, without handing it out.
 fn next_ref(out: &Snapshot, ref_prefix: &str, frame: usize) -> String {
     if frame == 0 {
         // Top-frame references count only themselves, not the frames'.
@@ -469,9 +446,24 @@ fn next_ref(out: &Snapshot, ref_prefix: &str, frame: usize) -> String {
     }
 }
 
-fn hand_out(out: &mut Snapshot, r: String, backend: i64, frame: usize) {
+/// How many nodes carry each (role, name) pair in `nodes`.
+fn pair_counts(nodes: &[Value]) -> HashMap<(String, String), u32> {
+    let mut counts: HashMap<(String, String), u32> = HashMap::new();
+    for n in nodes {
+        *counts.entry((str_of(n, "role").to_string(), str_of(n, "name").trim().to_string())).or_default() += 1;
+    }
+    counts
+}
+
+fn hand_out(out: &mut Snapshot, r: String, backend: i64, frame: usize, role: &str, name: &str, unique: bool) {
     if frame != 0 {
         out.ref_frames.push((r.clone(), frame));
+    }
+    // A re-find query only for a pair exactly one node carries: with two
+    // "Delete" buttons, re-finding by role and name after one vanishes
+    // would act on the survivor as if it were the vanished one.
+    if unique {
+        out.queries.push((r.clone(), ElementQuery { role: Some(role.to_string()), name: name.to_string(), exact: true }));
     }
     out.refs.push((r, backend));
 }
@@ -573,12 +565,9 @@ fn line_for(
 /// be cheaper than a snapshot.
 pub const MAX_FIND_MATCHES: usize = 20;
 
-/// Elements by role and accessible name, for `find` and for a `scope` given
-/// by name. `role` is the role a snapshot line shows (`button`, `link`,
-/// `menuitem`, `text`, `file input`), in any case. `name` is a part of the
-/// accessible name in any case, or with `exact` the whole name as written.
-/// Empty matches every name.
-#[derive(Debug, Clone, Default, Deserialize)]
+/// Elements by role (the role a snapshot line shows, any case) and accessible name
+/// (part of it, any case, or with `exact` the whole name). Empty name matches all.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 pub struct ElementQuery {
     #[serde(default)]
     pub role: Option<String>,
@@ -670,9 +659,7 @@ fn shown_nodes(nodes: &[Value]) -> Vec<Shown<'_>> {
     out
 }
 
-/// The nodes that may match `q` before their markup is read: what the find
-/// route looks up `DomFacts` for (a field's value, whether a button is a file
-/// input). In document order.
+/// The nodes that may match `q` before their markup is read, in document order.
 pub fn find_candidates<'a>(nodes: &'a [Value], q: &ElementQuery) -> Vec<&'a Value> {
     // Matched with a split secret joined back together, as `find` shows it.
     let joined = super::orphan_labels::prepared(nodes);
@@ -698,21 +685,21 @@ pub fn first_match(nodes: &[Value], q: &ElementQuery) -> Option<i64> {
 pub struct Found {
     pub text: String,
     pub refs: Vec<(String, i64)>,
+    pub queries: Vec<(String, ElementQuery)>, // per ref: the find that handed it out
     /// Every match, shown or not: the text holds the first `MAX_FIND_MATCHES`.
     pub total: usize,
     /// The page's iframes, whose contents `find` doesn't search.
     pub frames: usize,
 }
 
-/// The lines of the elements matching `q`, each formatted as in a snapshot
-/// (the same secret-field rule: a field without facts has its value hidden)
-/// with `(in <role> "<name>")` naming its nearest named ancestor. References
-/// are `{ref_prefix}e1`, `{ref_prefix}e2`, …; top frame only.
+/// The lines of the elements matching `q`, as in a snapshot, with `(in <role> "<name>")`
+/// naming the nearest named ancestor. References `{ref_prefix}e1`, …; top frame only.
 pub fn find(nodes: &[Value], facts: &HashMap<i64, DomFacts>, q: &ElementQuery, ref_prefix: &str) -> Found {
-    let mut found = Found { text: String::new(), refs: Vec::new(), total: 0, frames: 0 };
+    let mut found = Found { text: String::new(), refs: Vec::new(), queries: Vec::new(), total: 0, frames: 0 };
     let nodes = super::orphan_labels::prepared(nodes);
     let by_id = ids_of(&nodes);
     let zones = super::shown_once::copy_zones(&nodes);
+    let counts = pair_counts(&nodes);
     for (node, context, in_zone) in shown_nodes(&nodes) {
         let role = str_of(node, "role");
         let name = str_of(node, "name").trim();
@@ -727,13 +714,19 @@ pub fn find(nodes: &[Value], facts: &HashMap<i64, DomFacts>, q: &ElementQuery, r
         if found.total > MAX_FIND_MATCHES {
             continue;
         }
-        let r = (takes_ref(role, backend, facts) || (backend.is_some() && masks_shown_once(node, role, name, in_zone)))
+        let r = (takes_ref(role, backend, facts) || (backend.is_some() && (masks_shown_once(node, role, name, in_zone) || super::picture_refs::is_code_picture(role, name) || super::picture_refs::asked_for(role, q.role().as_deref()))))
             .then(|| format!("{ref_prefix}e{}", found.refs.len() + 1));
         let mut line = line_for(node, role, name, backend, facts, r.as_deref(), 0, &[], in_zone, choice_is_secret(&by_id, facts, node));
         if let Some((in_role, in_name)) = context {
             line.push_str(&format!(" (in {in_role} {})", quote(&super::shown_once::mask_where(in_name, in_zone))));
         }
         if let (Some(r), Some(b)) = (r, backend) {
+            // The re-find query is this node's exact role and name, and only
+            // when exactly one node carries the pair (see `hand_out`): the
+            // find's own query may name a whole result set.
+            if counts.get(&(role.to_string(), name.to_string())) == Some(&1) {
+                found.queries.push((r.clone(), ElementQuery { role: Some(role.to_string()), name: name.to_string(), exact: true }));
+            }
             found.refs.push((r, b));
         }
         found.text.push_str(&line);
@@ -870,6 +863,7 @@ mod tests {
              - button \"Continue\" [ref=e3]\n"
         );
         assert_eq!(s.refs, vec![("e1".into(), 40), ("e2".into(), 50), ("e3".into(), 60)]);
+        assert_eq!(s.queries.iter().map(|(r, q)| (r.as_str(), q.role.as_deref(), q.name.as_str(), q.exact)).collect::<Vec<_>>(), vec![("e1", Some("textbox"), "Email", true), ("e2", Some("checkbox"), "I agree", true), ("e3", Some("button"), "Continue", true)]);
         assert!(!s.truncated);
     }
 
@@ -1235,6 +1229,17 @@ mod tests {
 
     fn q(role: Option<&str>, name: &str, exact: bool) -> ElementQuery {
         ElementQuery { role: role.map(str::to_string), name: name.to_string(), exact }
+    }
+
+    #[test]
+    fn a_duplicated_role_and_name_gets_no_refind_query_in_a_snapshot_or_a_find() {
+        let nodes = vec![n("root", None, "RootWebArea", "Page", Some(1), &["a", "b", "c"]), n("a", Some("root"), "button", "Delete", Some(2), &[]), n("b", Some("root"), "button", "Delete", Some(3), &[]), n("c", Some("root"), "button", "Save", Some(4), &[])];
+        let snap = render(&nodes, &HashMap::new(), None, "");
+        assert_eq!(snap.refs.len(), 3);
+        assert_eq!(snap.queries.len(), 1, "only the lone Save may be re-found: {:?}", snap.queries);
+        let found = find(&nodes, &HashMap::new(), &q(Some("button"), "Delete", false), "n1");
+        assert_eq!(found.refs.len(), 2);
+        assert!(found.queries.is_empty(), "a find's own query names a result set, not one element");
     }
 
     #[test]

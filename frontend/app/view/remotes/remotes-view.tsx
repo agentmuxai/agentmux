@@ -231,7 +231,7 @@ function RemoteCard(props: {
         if (activity()) out.push(<span class="remotes-activity">{activity()}</span>);
         return out;
     });
-    const newTerminal = () => void model.run("New terminal", () => model.newTerminal(r().name));
+    const newTerminal = () => void model.run(t("remotes.menu.newTerminal"), () => model.newTerminal(r().name));
 
     return (
         <Card
@@ -256,7 +256,7 @@ function RemoteCard(props: {
                     <IconButton
                         icon="folder-open"
                         label={t("remotes.browseFiles", { name: r().name })}
-                        onClick={() => model.run("Browse files", () => model.browseFiles(r().name))}
+                        onClick={() => model.run(t("remotes.menu.browseFiles"), () => model.browseFiles(r().name))}
                     />
                 </>
             }
@@ -299,7 +299,7 @@ function AddRemoteForm(props: { model: RemotesViewModel; onDone: () => void }): 
         e.preventDefault();
         const d = parsed();
         if (!d) {
-            setError(destination().trim() ? "Type it as user@host:port (the port is optional)." : "Type the host to connect to.");
+            setError(destination().trim() ? t("remotes.add.typeIt") : t("remotes.add.typeHost"));
             return;
         }
         setBusy(true);
@@ -376,10 +376,10 @@ export function rowMenu(model: RemotesViewModel, r: RemoteRecord): ContextMenuIt
         ...extra,
     });
     const items: ContextMenuItem[] = [
-        act("New terminal", () => model.newTerminal(r.name), { icon: MENU_ICON.openTerminal }),
-        act("Browse files", () => model.browseFiles(r.name), { icon: MENU_ICON.openFolder }),
+        act(t("remotes.menu.newTerminal"), () => model.newTerminal(r.name), { icon: MENU_ICON.openTerminal }),
+        act(t("remotes.menu.browseFiles"), () => model.browseFiles(r.name), { icon: MENU_ICON.openFolder }),
     ];
-    if (r.kind === "ssh") items.push(act("Sessions…", () => model.showSessions(r.name), { icon: MENU_ICON.sessions }));
+    if (r.kind === "ssh") items.push(act(t("remotes.detail.sessions"), () => model.showSessions(r.name), { icon: MENU_ICON.sessions }));
     const connection = connectionAction(r);
     if (connection) {
         items.push({ type: "separator" }, act(connection, () => runConnectionAction(model, r, connection), {
@@ -388,15 +388,15 @@ export function rowMenu(model: RemotesViewModel, r: RemoteRecord): ContextMenuIt
     }
     items.push({ type: "separator" });
     items.push(
-        isPinned(r) ? act("Unpin", () => model.setPinned(r.name, false), { icon: MENU_ICON.unpin }) : act("Pin", () => model.setPinned(r.name, true), { icon: MENU_ICON.pin }),
-        isHidden(r) ? act("Unhide", () => model.setHidden(r.name, false), { icon: MENU_ICON.show }) : act("Hide", () => model.setHidden(r.name, true), { icon: MENU_ICON.hide })
+        isPinned(r) ? act(t("remotes.detail.unpin"), () => model.setPinned(r.name, false), { icon: MENU_ICON.unpin }) : act(t("remotes.detail.pin"), () => model.setPinned(r.name, true), { icon: MENU_ICON.pin }),
+        isHidden(r) ? act(t("remotes.detail.unhide"), () => model.setHidden(r.name, false), { icon: MENU_ICON.show }) : act(t("remotes.detail.hide"), () => model.setHidden(r.name, true), { icon: MENU_ICON.hide })
     );
-    if (r.sources.includes("recent")) items.push(act("Forget", () => model.forget(r.name), { icon: MENU_ICON.delete }));
-    if (r.helper.installed) items.push(act("Remove helper", () => model.removeHelper(r.name), { icon: MENU_ICON.delete, danger: true }));
+    if (r.sources.includes("recent")) items.push(act(t("remotes.detail.forget"), () => model.forget(r.name), { icon: MENU_ICON.delete }));
+    if (r.helper.installed) items.push(act(t("remotes.detail.removeHelper"), () => model.removeHelper(r.name), { icon: MENU_ICON.delete, danger: true }));
     items.push({ type: "separator" });
     items.push({
         type: "action",
-        label: "Settings",
+        label: t("remotes.menu.settings"),
         icon: MENU_ICON.settings,
         onSelect: () => model.setExpanded(r.name),
     });

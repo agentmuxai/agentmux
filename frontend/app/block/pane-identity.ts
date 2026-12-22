@@ -10,7 +10,7 @@
 
 import { isLightTheme } from "@/app/menu/base-menus";
 import { getSettingsKeyAtom } from "@/app/store/block-atom-cache";
-import { currentWindowTheme } from "@/app/store/window-appearance";
+import { currentWindowTheme, settledWindowTheme } from "@/app/store/window-appearance";
 import { identitySlot, paneRoleColor, type PaneColorRole } from "./pane-color-scheme";
 import type { PaletteSlot } from "@/app/theme/palette";
 import { getPaneTab, type PaneTabManifest } from "@/app/store/pane-tab-registry";
@@ -130,8 +130,17 @@ export function widgetRoleColor(
     return color === undefined ? undefined : paneRoleColor(...colorArgs(color), isLightTheme, role);
 }
 
-/** Whether the current theme is a light one. Reactive. */
+/** Whether the current theme is a light one. Reactive; flips once the theme has settled after its paint. */
 export function isLightThemeActive(): boolean {
-    const themeId = currentWindowTheme();
+    const themeId = settledWindowTheme();
     return isLightTheme(themeId);
+}
+
+/**
+ * Whether the theme this window has chosen is a light one (the click's choice included). For DOM chrome colours
+ * computed in JS that must paint in the click's first themed frame; JS-drawn surfaces read `isLightThemeActive()`,
+ * which flips after the paint (SPEC_INSTANT_THEME_SWITCH_2026_12_10 §4.3).
+ */
+export function isLightThemeCurrent(): boolean {
+    return isLightTheme(currentWindowTheme());
 }

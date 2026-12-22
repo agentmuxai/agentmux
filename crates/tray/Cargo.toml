@@ -1,0 +1,45 @@
+[package]
+name = "agentmux-tray"
+version.workspace = true
+license = "Apache-2.0"
+description = "AgentMux tray: shared platform tray backends (Windows, macOS menu bar, Linux StatusNotifier), icons and the macOS accessory pump"
+authors = ["AgentMux Corp"]
+edition = "2021"
+
+[lib]
+name = "agentmux_tray"
+path = "src/lib.rs"
+
+[[bin]]
+name = "agentmux-tray"
+path = "src/main.rs"
+
+[dependencies]
+# The signed local-proof channel the Headless sign-in uses (crates/local-proof).
+agentmux-local-proof = { path = "../local-proof" }
+serde_json = "1"
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+# Native tray icon + menu bar item (Windows notification area, macOS NSStatusItem).
+# `default-features = false` keeps the crates' Linux GTK/libxdo defaults off.
+tray-icon = { version = "0.24", default-features = false }
+muda = { version = "0.19", default-features = false }
+# Decodes the embedded PNG assets: the macOS menu-bar template glyph and the
+# brand mark behind the Windows attention badge / Windows fallback.
+png = "0.18"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# StatusNotifierItem over the session D-Bus with no toolkit main loop.
+ksni = { version = "0.3", features = ["blocking"] }
+png = "0.18"
+# Pure-X11 legacy XEmbed tray fallback (SPEC_HEADLESS_TRAY_2026_12_19.md §1.1).
+x11rb = "0.13"

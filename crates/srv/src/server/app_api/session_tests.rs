@@ -127,7 +127,7 @@ async fn resume_preflight_of_a_pane_with_no_session_answers_with_a_verdict_and_i
 #[tokio::test]
 async fn the_next_prompt_suggestion_of_a_block_that_does_not_exist_is_an_error_or_empty_never_a_panic() {
     let state = test_state();
-    let cmd = CommandNextPromptSuggestionData { block_id: "no-such-block".into(), generation: 1, activity: None };
+    let cmd = CommandNextPromptSuggestionData { block_id: "no-such-block".into(), generation: 1, activity: None, requests: None, previous: None };
     match next_prompt_suggestion(&state, cmd).await {
         Ok(result) => assert!(result.suggestion.is_empty()),
         Err(err) => assert!(err.contains("BLOCK_NOT_FOUND"), "{err}"),

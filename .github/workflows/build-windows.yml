@@ -81,6 +81,7 @@ jobs:
   build:
     name: Windows x86_64 — portable + installer + MSIX
     runs-on: windows-latest
+    timeout-minutes: 180
     outputs:
       signing: ${{ steps.mode.outputs.signing }}
       sha: ${{ steps.mode.outputs.sha }}
@@ -126,6 +127,28 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ steps.in.outputs.ref }}
+        id: checkout_agentmux_source
+        continue-on-error: true
+      - name: Wait before retrying Checkout agentmux source
+        if: steps.checkout_agentmux_source.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Checkout agentmux source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.in.outputs.ref }}
+        id: retry_checkout_agentmux_source
+        if: steps.checkout_agentmux_source.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Checkout agentmux source attempt
+        if: steps.retry_checkout_agentmux_source.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Checkout agentmux source attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.in.outputs.ref }}
+        if: steps.retry_checkout_agentmux_source.outcome == 'failure'
 
       - uses: actions/setup-node@v4
         with:
@@ -263,6 +286,19 @@ jobs:
           [ -n "$value" ]
           echo "::add-mask::$value"
           echo "value=$value" >> "$GITHUB_OUTPUT"
+      # Gmail for early users runs on a Google client of its own, so Drive and Calendar never show an
+      # unverified-app screen. Its secret rides in the same grant. It is optional: a grant without it builds
+      # with no Gmail early access (the connect says so), and never fails a release.
+      - name: Read the Gmail early-access client secret from the grant
+        id: gmail_early
+        shell: bash
+        env:
+          GRANT_FILE: ${{ steps.google_grant.outputs.grant-file }}
+        run: |
+          set -euo pipefail
+          value="$(jq -r '.build_secrets.AGENTMUX_GMAIL_EARLY_CLIENT_SECRET // empty' "$GRANT_FILE")"
+          if [ -n "$value" ]; then echo "::add-mask::$value"; fi
+          echo "value=$value" >> "$GITHUB_OUTPUT"
 
 
       # The ref above can be older than the CI helper scripts (a tag rebuilt by hand, a dispatch for an old SHA),
@@ -278,8 +314,44 @@ jobs:
             scripts/ci-require-tools.sh
             scripts/go-task.pins
           sparse-checkout-cone-mode: false
+        id: fetch_the_ci_helpers_from_the_workflow_revision
+        continue-on-error: true
+      - name: Wait before retrying Fetch the CI helpers from the workflow revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry Fetch the CI helpers from the workflow revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        id: retry_fetch_the_ci_helpers_from_the_workflow_revision
+        if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final Fetch the CI helpers from the workflow revision attempt
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final Fetch the CI helpers from the workflow revision attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+        if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
 
-      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
 
@@ -394,11 +466,49 @@ jobs:
       # ── Build ─────────────────────────────────────────────────────────────
       - name: Build portable (RELEASE_CHANNEL=stable, STRIP_MAPS=1)
         shell: bash
+        timeout-minutes: 150
         env:
           AGENTMUX_GOOGLE_CLIENT_SECRET: ${{ steps.google.outputs.value }}
+          AGENTMUX_GMAIL_EARLY_CLIENT_SECRET: ${{ steps.gmail_early.outputs.value }}
         run: |
           mkdir -p "$OUT"
           REQUIRE_REMOTE_HELPERS=1 STRIP_MAPS=1 RELEASE_CHANNEL=stable bash scripts/package.sh "$OUT"
+
+      # The in-app upgrade checks the root launcher's version resource, so the built launcher must carry the
+      # release version (X.Y.Z or X.Y.Z.0) in its Windows version resource and be a GUI program (PE subsystem 2):
+      # a console build would make that check fail on every upgrade.
+      - name: Verify the built launcher's version resource
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.mode.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $portableDir = Get-ChildItem "$env:OUT" -Directory -Filter "agentmux-*-x64-portable" |
+                         Sort-Object LastWriteTime -Descending |
+                         Select-Object -First 1 -ExpandProperty FullName
+          if (-not $portableDir) { throw "portable dir not found in $env:OUT" }
+          $exe = Join-Path $portableDir "agentmux.exe"
+          if (-not (Test-Path -LiteralPath $exe)) { throw "built launcher not found: $exe" }
+          $version = $env:VERSION
+          if (-not $version) { throw "no release version was resolved for this build" }
+          $got = (Get-Item -LiteralPath $exe).VersionInfo.FileVersion
+          if ($got -ne $version -and $got -ne "$version.0") {
+            throw "agentmux.exe version resource is '$got', expected '$version' or '$version.0': $exe"
+          }
+          $bytes = [System.IO.File]::ReadAllBytes($exe)
+          if ($bytes.Length -lt 0x40 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+            throw "agentmux.exe is not a PE file: $exe"
+          }
+          $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+          if ($pe -lt 0 -or ($pe + 24 + 70) -gt $bytes.Length) { throw "agentmux.exe has no valid PE header: $exe" }
+          if ($bytes[$pe] -ne 0x50 -or $bytes[$pe + 1] -ne 0x45 -or $bytes[$pe + 2] -ne 0 -or $bytes[$pe + 3] -ne 0) {
+            throw "agentmux.exe has no valid PE header: $exe"
+          }
+          $subsystem = [BitConverter]::ToUInt16($bytes, $pe + 24 + 68)
+          if ($subsystem -ne 2) {
+            throw "agentmux.exe is not a GUI program (PE subsystem $subsystem, expected 2): $exe"
+          }
+          Write-Host "launcher check: agentmux.exe FileVersion=$got, PE subsystem=$subsystem (Windows GUI)"
 
       # A signed run builds the installer in `sign`, from the signed portable; the portable archive made here goes there.
       - name: Name the digest of the unsigned portable
@@ -445,8 +555,23 @@ jobs:
 
       # ── Upload to GitHub Actions artifacts (always) ────────────────────────
       - uses: actions/upload-artifact@v4
+        id: upload_windows_portable
+        continue-on-error: true
         if: steps.mode.outputs.signing != 'true'
         with:
+          name: windows-portable
+          path: ${{ env.OUT }}/agentmux-*-x64-portable.7z
+          if-no-files-found: error
+          retention-days: 7
+      - name: Wait before retrying uploading windows-portable
+        if: steps.upload_windows_portable.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading windows-portable
+        uses: actions/upload-artifact@v4
+        if: steps.upload_windows_portable.outcome == 'failure'
+        with:
+          overwrite: true
           name: windows-portable
           path: ${{ env.OUT }}/agentmux-*-x64-portable.7z
           if-no-files-found: error
@@ -454,6 +579,8 @@ jobs:
 
       # The unsigned portable of a signed run: for the `sign` job, which makes `windows-portable` and `windows-installer`.
       - uses: actions/upload-artifact@v4
+        id: upload_windows_portable_unsigned
+        continue-on-error: true
         if: steps.mode.outputs.signing == 'true'
         with:
           name: windows-portable-unsigned
@@ -461,17 +588,61 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+      - name: Wait before retrying uploading windows-portable-unsigned
+        if: steps.upload_windows_portable_unsigned.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading windows-portable-unsigned
+        uses: actions/upload-artifact@v4
+        if: steps.upload_windows_portable_unsigned.outcome == 'failure'
+        with:
+          overwrite: true
+          name: windows-portable-unsigned
+          path: ${{ runner.temp }}/unsigned/agentmux-*-x64-portable.7z.unsigned
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
 
       - uses: actions/upload-artifact@v4
+        id: upload_windows_installer
+        continue-on-error: true
         if: steps.mode.outputs.signing != 'true'
         with:
           name: windows-installer
           path: ${{ env.OUT }}/AgentMux-*-x64-setup.exe
           if-no-files-found: error
           retention-days: 7
+      - name: Wait before retrying uploading windows-installer
+        if: steps.upload_windows_installer.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading windows-installer
+        uses: actions/upload-artifact@v4
+        if: steps.upload_windows_installer.outcome == 'failure'
+        with:
+          overwrite: true
+          name: windows-installer
+          path: ${{ env.OUT }}/AgentMux-*-x64-setup.exe
+          if-no-files-found: error
+          retention-days: 7
 
       - uses: actions/upload-artifact@v4
+        id: upload_windows_msix
+        continue-on-error: true
         with:
+          name: windows-msix
+          path: ${{ env.OUT }}/msix/AgentMux_*_x64.msix
+          if-no-files-found: error
+          retention-days: 7
+      - name: Wait before retrying uploading windows-msix
+        if: steps.upload_windows_msix.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading windows-msix
+        uses: actions/upload-artifact@v4
+        if: steps.upload_windows_msix.outcome == 'failure'
+        with:
+          overwrite: true
           name: windows-msix
           path: ${{ env.OUT }}/msix/AgentMux_*_x64.msix
           if-no-files-found: error
@@ -480,7 +651,22 @@ jobs:
       # The frontend's source maps, packed by package.sh before it strips them from the portable. The release job
       # collects every *.tar.xz, so the signed manifest lists this archive like the other files.
       - uses: actions/upload-artifact@v4
+        id: upload_windows_frontend_maps
+        continue-on-error: true
         with:
+          name: windows-frontend-maps
+          path: ${{ env.OUT }}/AgentMux_*_windows-frontend-maps.tar.xz
+          if-no-files-found: error
+          retention-days: 7
+      - name: Wait before retrying uploading windows-frontend-maps
+        if: steps.upload_windows_frontend_maps.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading windows-frontend-maps
+        uses: actions/upload-artifact@v4
+        if: steps.upload_windows_frontend_maps.outcome == 'failure'
+        with:
+          overwrite: true
           name: windows-frontend-maps
           path: ${{ env.OUT }}/AgentMux_*_windows-frontend-maps.tar.xz
           if-no-files-found: error
@@ -510,7 +696,8 @@ jobs:
     needs: build
     if: ${{ needs.build.outputs.signing == 'true' }}
     runs-on: windows-latest
-    timeout-minutes: 60
+    # The recent successful run took 7.4 min, so 15 is about twice the normal signing job.
+    timeout-minutes: 15
     environment: release-signing
     permissions:
       contents: read
@@ -566,6 +753,50 @@ jobs:
 
       # The scripts and the installer's definition come from the revision of this file, not from the built commit.
       - name: Fetch the signing scripts from the workflow revision
+        id: fetch_signing_scripts
+        continue-on-error: true
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.identity.outputs.sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-require-tools.sh
+            scripts/package-installer.ps1
+            scripts/windows-signing.ps1
+            packaging/windows
+            crates/cef/resources/win/agentmux.ico
+          sparse-checkout-cone-mode: false
+
+      - name: Wait before retrying the signing scripts checkout
+        if: steps.fetch_signing_scripts.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+
+      - name: Retry the signing scripts checkout
+        id: retry_fetch_signing_scripts
+        if: steps.fetch_signing_scripts.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.identity.outputs.sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-require-tools.sh
+            scripts/package-installer.ps1
+            scripts/windows-signing.ps1
+            packaging/windows
+            crates/cef/resources/win/agentmux.ico
+          sparse-checkout-cone-mode: false
+
+      - name: Wait before the final signing scripts checkout attempt
+        if: steps.retry_fetch_signing_scripts.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+
+      - name: Final signing scripts checkout attempt
+        if: steps.retry_fetch_signing_scripts.outcome == 'failure'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ steps.identity.outputs.sha }}
@@ -695,14 +926,44 @@ jobs:
           & "$env:GITHUB_WORKSPACE\.ci-helper\scripts\windows-signing.ps1" -Action verify -Dir (Join-Path $env:WORK "out") -ListFile $one -Subject $env:SIGNER
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_windows_portable
+        continue-on-error: true
         with:
+          name: windows-portable
+          path: ${{ env.WORK }}/out/agentmux-*-x64-portable.7z
+          if-no-files-found: error
+          retention-days: 7
+      - name: Wait before retrying uploading windows-portable
+        if: steps.upload_windows_portable.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading windows-portable
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.upload_windows_portable.outcome == 'failure'
+        with:
+          overwrite: true
           name: windows-portable
           path: ${{ env.WORK }}/out/agentmux-*-x64-portable.7z
           if-no-files-found: error
           retention-days: 7
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload_windows_installer
+        continue-on-error: true
         with:
+          name: windows-installer
+          path: ${{ env.WORK }}/out/AgentMux-*-x64-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+      - name: Wait before retrying uploading windows-installer
+        if: steps.upload_windows_installer.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading windows-installer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.upload_windows_installer.outcome == 'failure'
+        with:
+          overwrite: true
           name: windows-installer
           path: ${{ env.WORK }}/out/AgentMux-*-x64-setup.exe
           if-no-files-found: error

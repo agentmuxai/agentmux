@@ -4,7 +4,7 @@
 import clsx from "clsx";
 import type { JSX } from "solid-js";
 
-export interface KbdProps {
+interface KbdProps {
     children: JSX.Element;
     class?: string;
 }

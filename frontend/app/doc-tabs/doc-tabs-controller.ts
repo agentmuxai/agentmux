@@ -62,7 +62,7 @@ export interface DocTabsSpec<P> {
 }
 
 /** Where a controller keeps its state between runs: the block's meta. */
-export interface DocTabsHost {
+interface DocTabsHost {
     meta(): Record<string, unknown> | undefined;
     setMeta(patch: Record<string, unknown>): Promise<void> | void;
 }
@@ -220,20 +220,6 @@ export class DocTabsController<P> implements DocTabsModel<P> {
         return next.tabs.find((t) => t.key === this.spec.keyOf(payload))!.id;
     }
 
-    /** The active tab now shows `payload` (another file in the same tab). */
-    replaceActive(payload: P): void {
-        const id = this.state().activeId;
-        if (!id) {
-            this.open(payload);
-            return;
-        }
-        this.apply(updateDoc(this.state(), id, { payload, key: this.spec.keyOf(payload), title: this.spec.titleOf(payload), icon: this.spec.iconOf?.(payload) }));
-    }
-
-    update(id: string, patch: Partial<Pick<DocTab<P>, "title" | "icon" | "dirty" | "payload" | "key">>): void {
-        this.apply(updateDoc(this.state(), id, patch));
-    }
-
     activate(id: string): void {
         this.apply(activateDoc(this.state(), id));
     }
@@ -311,13 +297,10 @@ export class DocTabsController<P> implements DocTabsModel<P> {
         return true;
     }
 
-    dispose(): void {
-        this.flush();
-    }
 }
 
 /** The document-tab keys (§4.3), as an action, or null for any other key. */
-export type DocTabKeyAction =
+type DocTabKeyAction =
     | { kind: "new" }
     | { kind: "close" }
     | { kind: "cycle"; delta: 1 | -1 }

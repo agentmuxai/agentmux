@@ -397,6 +397,10 @@ pub fn broadcast_full_config(config_watcher: &Arc<ConfigState>, event_bus: &Arc<
     // Every settings change passes here: the presence publisher reads
     // "Publish this computer to my devices" again.
     crate::muxbus::wan_presence::settings_changed();
+    // Turning "Allow AgentMux Away" off ends every live view of a paired browser at once.
+    crate::backend::viewer::away::away_setting_changed(config_watcher.extra_bool(crate::backend::viewer::away::SETTING_ALLOW_AWAY).unwrap_or(false));
+    // The AgentMux Cloud gateway named in the file: noted, and applied when srv starts again.
+    crate::muxbus::gateway::settings_changed(config_watcher.extra_str(crate::muxbus::gateway::SETTING_KEY).as_deref());
     let config = config_watcher.get_full_config();
     let client_count = event_bus.connection_count();
     if let Ok(mut config_val) = serde_json::to_value(config.as_ref()) {
@@ -968,7 +972,7 @@ mod tests {
     #[test]
     fn resolve_settings_dir_stays_global_when_channel_unset() {
         // Conservative fallback: no AGENTMUX_CHANNEL in the process env at
-        // all — stay global rather than guess, same as isolated_auth's
+        // all — stay global rather than guess, same as the channel's own state
         // equivalent case.
         let _lock = lock_settings_dir_env();
         clear_settings_dir_env();

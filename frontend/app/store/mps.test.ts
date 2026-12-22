@@ -20,7 +20,8 @@ vi.mock("./ws", () => ({
     },
 }));
 
-import { muxEventSubscribe } from "./mps";
+import { getFileSubject, handleMuxEvent, muxEventSubscribe } from "./mps";
+import { __resetTabSwitchCover, beginTabSwitchCover, revealTabSwitchCover, TAB_SWITCH_COVER_FADE_MS } from "./tab-switch-cover";
 
 /** The scopes of the most recently sent eventsub command. */
 function lastScopes(): string[] {
@@ -34,6 +35,35 @@ function lastCommand(): any {
 
 beforeEach(() => {
     sent.length = 0;
+});
+
+describe("output and telemetry wait for the cover reveal", () => {
+    it("holds blockfile while the cover fades and delivers it after the fade, never during", () => {
+        vi.useFakeTimers();
+        try {
+            __resetTabSwitchCover();
+            const seen: string[] = [];
+            const handler = (event: any) => seen.push(event.event);
+            const offFile = muxEventSubscribe({ eventType: "blockfile", handler });
+            const offChunk = muxEventSubscribe({ eventType: "tool_chunk", handler });
+            beginTabSwitchCover("tab-2");
+            revealTabSwitchCover(1);
+            handleMuxEvent({ event: "blockfile", data: {}, scopes: [] } as any);
+            vi.advanceTimersByTime(20);
+            expect(seen).toEqual([]);
+            // Arrive at the instant the fade ends, before the held backlog's 0 ms drain timer: goes behind it.
+            const fadeEnd = TAB_SWITCH_COVER_FADE_MS + 40;
+            setTimeout(() => handleMuxEvent({ event: "tool_chunk", data: {}, scopes: [] } as any), fadeEnd - 20);
+            vi.advanceTimersByTime(TAB_SWITCH_COVER_FADE_MS + 100);
+            vi.advanceTimersByTime(1);
+            expect(seen).toEqual(["blockfile", "tool_chunk"]);
+            offFile();
+            offChunk();
+        } finally {
+            __resetTabSwitchCover();
+            vi.useRealTimers();
+        }
+    });
 });
 
 describe("makeMuxReSubCommand scopes", () => {
@@ -114,5 +144,61 @@ describe("makeMuxReSubCommand scopes", () => {
 
         unsubs.forEach((u) => u());
         warn.mockRestore();
+    });
+});
+
+describe("a window follows the output of the blocks it reads, and no others", () => {
+    const file = (zoneid: string, filename: string, data64 = "eA==") => ({ zoneid, filename, fileop: "append", data64 });
+    const blockfile = (data: any) => ({ event: "blockfile", scopes: [`block:${data.zoneid}`], data }) as any;
+    const askedFor = () => (lastCommand().command === "eventsub" ? [...lastScopes()].sort() : []);
+
+    it("asks srv for a block's output when a pane reads it, and gives it up with the last reader", () => {
+        const first = getFileSubject("blk-a", "term");
+        expect(askedFor()).toEqual(["block:blk-a"]);
+        const second = getFileSubject("blk-a", "term");
+        const other = getFileSubject("blk-b", "output");
+        expect(askedFor()).toEqual(["block:blk-a", "block:blk-b"]);
+        first.release();
+        expect(askedFor()).toEqual(["block:blk-a", "block:blk-b"]);
+        second.release();
+        expect(askedFor()).toEqual(["block:blk-b"]);
+        other.release();
+        expect(lastCommand().command).toBe("eventunsub");
+    });
+
+    it("asks once for a block whose two files are read, and keeps it until both are let go", () => {
+        const term = getFileSubject("blk-c", "term");
+        const output = getFileSubject("blk-c", "output");
+        expect(askedFor()).toEqual(["block:blk-c"]);
+        term.release();
+        expect(askedFor()).toEqual(["block:blk-c"]);
+        output.release();
+        expect(lastCommand().command).toBe("eventunsub");
+    });
+
+    it("asks srv again when a pane reads a block the window already follows, so a reopened pane repairs a refused ask", () => {
+        const first = getFileSubject("blk-r", "output");
+        const asked = sent.length;
+        const second = getFileSubject("blk-r", "output");
+        expect(sent.length).toBe(asked + 1);
+        expect(lastCommand().command).toBe("eventsub");
+        expect(askedFor()).toEqual(["block:blk-r"]);
+        first.release();
+        second.release();
+        expect(lastCommand().command).toBe("eventunsub");
+    });
+
+    it("hands an event to the pane that reads that file, and to no other", () => {
+        const seen: string[] = [];
+        const term = getFileSubject("blk-d", "term");
+        const output = getFileSubject("blk-d", "output");
+        term.subscribe((e: any) => seen.push(`term:${e.data64}`));
+        output.subscribe((e: any) => seen.push(`output:${e.data64}`));
+        handleMuxEvent(blockfile(file("blk-d", "term", "dA==")));
+        handleMuxEvent(blockfile(file("blk-d", "output", "bw==")));
+        handleMuxEvent(blockfile(file("blk-x", "term", "eg==")));
+        expect(seen).toEqual(["term:dA==", "output:bw=="]);
+        term.release();
+        output.release();
     });
 });

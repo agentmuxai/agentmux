@@ -12,6 +12,7 @@ use serde_json::json;
 
 use super::act::call_on;
 use super::cdp::CdpSession;
+use super::layout_note;
 
 /// Before a click: whether the page is being shown, and start counting the mouse events that reach its window.
 const CLICK_WATCH: &str = include_str!("scripts/click_watch.js");
@@ -41,17 +42,21 @@ pub(super) const NOT_DELIVERED: &str = "the click was sent but the page never re
 pub(super) async fn begin(cdp: &mut CdpSession, object_id: &str) -> Result<bool, String> {
     match call_on(cdp, object_id, CLICK_WATCH, vec![]).await {
         Ok(v) if v.get("hidden").and_then(|h| h.as_bool()) == Some(true) => Err(PAGE_HIDDEN.to_string()),
+        Ok(v) if v.get("unsized").and_then(|h| h.as_bool()) == Some(true) => {
+            let side = |k: &str| v.get(k).and_then(|n| n.as_f64()).unwrap_or(0.0);
+            Err(layout_note::click_refusal(side("width"), side("height")))
+        }
         Ok(_) => Ok(true),
         Err(_) => Ok(false),
     }
 }
 
-/// After a click: `Err` when the page never received it. A page the click replaced (it navigated) can't be asked,
+/// After a click: whether the page received it. A page the click replaced (it navigated) can't be asked,
 /// and that counts as received: only a page that answered with no event, for as long as `DELIVERY_WAIT`, did not
-/// get the click.
-pub(super) async fn check(cdp: &mut CdpSession, object_id: &str, watching: bool) -> Result<(), String> {
+/// get the click. Not watching (the page couldn't be asked) also counts as received, as before.
+pub(super) async fn delivered(cdp: &mut CdpSession, object_id: &str, watching: bool) -> bool {
     if !watching {
-        return Ok(());
+        return true;
     }
     let started = Instant::now();
     loop {
@@ -59,18 +64,34 @@ pub(super) async fn check(cdp: &mut CdpSession, object_id: &str, watching: bool)
         match call_on(cdp, object_id, CLICK_SEEN, vec![json!(last)]).await {
             Ok(v) => match v.get("seen").and_then(|s| s.as_u64()) {
                 Some(0) if !last => {}
-                Some(0) => return Err(NOT_DELIVERED.to_string()),
-                _ => return Ok(()),
+                Some(0) => return false,
+                _ => return true,
             },
-            Err(_) => return Ok(()),
+            Err(_) => return true,
         }
         tokio::time::sleep(DELIVERY_POLL).await;
     }
 }
 
+/// The not-delivered answer for an element inside a frame of its own process (`origin`): both ways of
+/// sending the click (the page's session, then the frame's own) missed, so something in another frame may
+/// cover the element — a captcha challenge appearing over a payment frame is the case that bit (#50541).
+/// Still starts with [`NOT_DELIVERED`]'s words, which srv reads.
+pub(super) fn frame_not_delivered(origin: &str) -> String {
+    format!("{NOT_DELIVERED} The element is inside a frame from {origin}, and the click was also sent through that frame's own session without reaching it: another frame may cover it (a captcha or challenge frame appearing is one cause). Take a new snapshot; if a challenge is showing, hand the pane to the person to clear it, then click again")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frame_not_delivered_answer_names_the_frame_and_what_may_cover_it() {
+        let said = frame_not_delivered("https://js.example.com");
+        assert!(said.starts_with("the click was sent but the page never received it"), "{said}");
+        assert!(said.contains("https://js.example.com"), "the frame is named: {said}");
+        assert!(said.contains("cover it") && said.contains("captcha"), "a covering challenge is named as the likely cause: {said}");
+    }
 
     #[test]
     fn the_hidden_page_answer_starts_with_the_words_srv_looks_for_and_names_what_the_agent_can_do() {

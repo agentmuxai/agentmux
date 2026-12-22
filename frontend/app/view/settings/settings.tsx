@@ -6,6 +6,7 @@
 
 import { lazyPaneTab } from "@/app/block/lazy-pane-tab";
 import { sectionTitleOf } from "@/app/store/pane-sections";
+import { t } from "@/app/i18n/i18n";
 import { SETTINGS_SECTIONS } from "./settings-model";
 
 /** The settings pane as a native pane tab (Pane Tab contract Phase 2c),
@@ -13,7 +14,9 @@ import { SETTINGS_SECTIONS } from "./settings-model";
 export const settingsPaneTab = lazyPaneTab({
     apiVersion: 1,
     view: "settings",
-    label: "Settings",
+    get label() {
+        return t("deeplinks.views.settings");
+    },
     title: (meta) => sectionTitleOf(SETTINGS_SECTIONS, "settings", meta),
     icon: "cog",
     defaultColor: "red",

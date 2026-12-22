@@ -59,6 +59,7 @@ pub mod codex_compact;
 pub mod codex_context;
 pub mod codex_usage;
 pub mod codex_mcp;
+mod codex_route;
 pub mod codex_fresh;
 pub mod gemini_mcp;
 pub mod container_spawn;
@@ -417,6 +418,7 @@ impl SubprocessController {
         };
         self.emit_message_queued(message_id.as_deref(), ahead);
         yield_to_queue::watch(&self.inner, &self.block_id);
+        yield_to_queue::watch_urgent(&self.inner, &self.block_id, &self.health_monitor);
     }
 
     /// Put `config` in the queue, under the lock the caller already holds: where it went (`ahead` messages in front of
@@ -525,6 +527,14 @@ impl SubprocessController {
             }
             None => Ok(()), // No running process
         }
+    }
+}
+
+impl SubprocessController {
+    /// Messages queued behind the running turn: a container CLI can finish its turn while its exec is alive with messages
+    /// waiting, and the next turn is theirs.
+    pub fn queued_len(&self) -> usize {
+        self.inner.lock().unwrap().pending_messages.len()
     }
 }
 

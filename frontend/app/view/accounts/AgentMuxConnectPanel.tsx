@@ -26,13 +26,18 @@ import { ProviderLogo } from "@/element/ProviderLogo";
 import { CopyableErrorMessage } from "@/app/errors/CopyableErrorMessage";
 import { createMuxBusCloudConfig } from "./muxbus-cloud-config";
 import { muxbusNeedsSignInAgain } from "./muxbus-session";
+import { OTHER_GATEWAY_STATE } from "./muxbus-gateway";
 import { CloseButton } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
-import { acceptMuxbusDelivery, type MuxBusDeliveryStatus } from "@/store/muxbus-delivery";
+import type { MuxBusGatewayStatus } from "@/types/rpc/MuxBusGatewayStatus";
+import { acceptMuxbusDelivery, onMuxbusStatusEvent, type MuxBusDeliveryStatus } from "@/store/muxbus-delivery";
 import { MuxBusSignInChoices, type MuxBusIdentityProvider } from "./muxbus-sign-in-choices";
 import { MuxBusSignOutButton } from "./muxbus-sign-out";
-import { signInThroughThePage, signsInThroughThePage } from "./muxbus-page-sign-in";
+import { signInThroughThePage, signsInThroughTheAddress, signsInThroughThePage } from "./muxbus-page-sign-in";
+import { CopyButton } from "@/app/element/copybutton";
+import { getApi } from "@/util/app-api";
+import { accountSignInOffered } from "@/app/store/server-caps";
 
 // The build's fallback sign-in pair (.env.production), used together or not at all: a build without a client id has
 // no domain of its own either, and signs in with what AgentMux Cloud publishes.
@@ -57,6 +62,11 @@ interface MuxBusStatus {
     needsReauth: boolean;
     /** Whether cloud messages reach the agents (`@/store/muxbus-delivery`). */
     delivery?: MuxBusDeliveryStatus;
+    /** Which AgentMux Cloud gateway srv uses and what is pending (`cloud:gateway`). */
+    gateway?: MuxBusGatewayStatus;
+    /** `other_gateway` when this channel is signed out because its cloud state belongs to another gateway; `loginError` says why. */
+    loginState?: string;
+    loginError?: string;
 }
 
 const DISCONNECTED: MuxBusStatus = {
@@ -77,6 +87,8 @@ const DISCONNECTED: MuxBusStatus = {
 export interface MuxBusController {
     status: Accessor<MuxBusStatus | null>;
     loading: Accessor<boolean>;
+    /** True only while a sign-in (`connect`) is in flight: `loading` is also set by a sign-out. */
+    signingIn: Accessor<boolean>;
     error: Accessor<string | null>;
     /** Re-pull `muxbus.status`. Treats any error as "disconnected". */
     refresh: () => Promise<void>;
@@ -121,6 +133,8 @@ function refreshOthers(self: () => Promise<void>): void {
 interface PageSignInEffects {
     signedIn: () => Promise<void>;
     fail: (message: string) => void;
+    /** Why the system browser did not open the address (shown with the address), or null once it is not an issue. */
+    reason: (message: string | null) => void;
     address: (url: string | null) => void;
 }
 
@@ -136,7 +150,18 @@ async function connectThroughThePage(request: Parameters<typeof RpcApi.MuxBusLog
                         throw e;
                     }),
                 status: () => RpcApi.MuxBusStatusCommand(TabRpcClient),
-                open: (url) => {
+                open: async (url) => {
+                    if (!signsInThroughThePage()) {
+                        // The desktop: through the host, which says how the launcher ended. A failure leaves the address on
+                        // screen, with the reason, for the person to open or copy.
+                        try {
+                            await getApi().openExternalChecked(url);
+                            return true;
+                        } catch (e) {
+                            effects.reason(String((e as Error)?.message ?? e));
+                            return false;
+                        }
+                    }
                     const opened = window.open(url, "_blank");
                     if (opened) opened.opener = null;
                     return opened !== null;
@@ -154,9 +179,45 @@ async function connectThroughThePage(request: Parameters<typeof RpcApi.MuxBusLog
     }
 }
 
+/** Abort an in-flight sign-in. Best effort: the pending connect() call still resolves (worst case via its own 5-min server-side timeout). */
+async function cancelMuxBusLogin(): Promise<void> {
+    try {
+        await RpcApi.MuxBusLoginCancelCommand(TabRpcClient);
+    } catch {
+        // see above
+    }
+}
+
+/** One sign-in or sign-out sends a few events in a row: they are one refresh. */
+const FOLLOW_SETTLE_MS = 150;
+
+/**
+ * Ask again whenever srv says the delivery state changed, and when this window gets the focus. Each window is its own
+ * runtime, so a sign-in in another window reaches this one as that event, and a window that was in the background
+ * may have missed it; without this the status bar's dot waited for its minute poll or for the panel to open.
+ */
+function followTheSession(refresh: () => Promise<void>): void {
+    let timer: number | undefined;
+    const soon = () => {
+        if (timer !== undefined) return;
+        timer = window.setTimeout(() => {
+            timer = undefined;
+            void refresh();
+        }, FOLLOW_SETTLE_MS);
+    };
+    const stopEvent = onMuxbusStatusEvent(soon);
+    window.addEventListener("focus", soon);
+    onCleanup(() => {
+        stopEvent();
+        window.removeEventListener("focus", soon);
+        window.clearTimeout(timer);
+    });
+}
+
 export function useMuxBusStatus(): MuxBusController {
     const [status, setStatus] = createSignal<MuxBusStatus | null>(null);
     const [loading, setLoading] = createSignal(false);
+    const [signingIn, setSigningIn] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
     const [signInUrl, setSignInUrl] = createSignal<string | null>(null);
 
@@ -182,7 +243,10 @@ export function useMuxBusStatus(): MuxBusController {
         }
     };
     liveRefreshers.add(refresh);
-    if (getOwner()) onCleanup(() => liveRefreshers.delete(refresh));
+    if (getOwner()) {
+        onCleanup(() => liveRefreshers.delete(refresh));
+        followTheSession(refresh);
+    }
 
     const connect = async (identityProvider?: MuxBusIdentityProvider) => {
         await cloudConfig.load();
@@ -193,9 +257,10 @@ export function useMuxBusStatus(): MuxBusController {
         }
         setError(null);
         setLoading(true);
+        setSigningIn(true);
         const request = identityProvider ? { ...signIn, identityProvider } : signIn;
         try {
-            if (signsInThroughThePage()) return await connectThroughThePage(request, { signedIn: async () => { await refresh(); refreshOthers(refresh); }, fail: setError, address: setSignInUrl });
+            if (signsInThroughTheAddress()) return await connectThroughThePage(request, { signedIn: async () => { setError(null); await refresh(); refreshOthers(refresh); }, fail: setError, reason: setError, address: setSignInUrl });
             const result = await RpcApi.MuxBusLoginCommand(TabRpcClient, request);
             if (result.success) {
                 await refresh();
@@ -212,15 +277,7 @@ export function useMuxBusStatus(): MuxBusController {
             setError(String(e));
         } finally {
             setLoading(false);
-        }
-    };
-
-    const cancel = async () => {
-        try {
-            await RpcApi.MuxBusLoginCancelCommand(TabRpcClient);
-        } catch {
-            // best effort — the pending connect() call will still resolve
-            // (worst case via its own 5-min server-side timeout)
+            setSigningIn(false);
         }
     };
 
@@ -243,10 +300,11 @@ export function useMuxBusStatus(): MuxBusController {
     return {
         status,
         loading,
+        signingIn,
         error,
         refresh,
         connect,
-        cancel,
+        cancel: cancelMuxBusLogin,
         disconnect,
         isConfigured,
         identityProviders: cloudConfig.identityProviders,
@@ -263,7 +321,7 @@ export function useMuxBusStatus(): MuxBusController {
  * accounts-chooser modal shell (no new SCSS). Uses the controller owned by
  * `AccountsManager` so the tile/row/panel stay in sync.
  */
-export function AgentMuxConnectPanel(props: {
+function AgentMuxConnectPanel(props: {
     muxbus: MuxBusController;
     onClose: () => void;
 }): JSX.Element {
@@ -292,9 +350,10 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
     const { muxbus } = props;
     return (
         <div class="accounts-chooser-modes">
-            <Show when={muxbus.error()}>
-                <CopyableErrorMessage class="identity-form-error" message={muxbus.error()!} />
-            </Show>
+            <Show when={accountSignInOffered()} fallback={<div class="oauth-byo-note">{t("signin.workspaceProvided")}</div>}>
+                <Show when={muxbus.error()}>
+                    <CopyableErrorMessage class="identity-form-error" message={muxbus.error()!} />
+                </Show>
 
             <Show
                 when={muxbus.isConfigured()}
@@ -309,22 +368,40 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
                     fallback={
                         <>
                             <div class="oauth-byo-note">{t("signin.panel.note")}</div>
-                            <MuxBusSignInChoices
-                                identityProviders={muxbus.identityProviders()}
-                                loading={muxbus.loading()}
-                                label={t("signin.connectWithAgentMux")}
-                                cancelLabel={t("signin.connectingCancel")}
-                                onSignIn={(provider) => void muxbus.connect(provider)}
-                                onCancel={() => void muxbus.cancel()}
-                            />
-                            <Show when={muxbus.signInUrl()}>
-                                {(url) => (
-                                    <div class="oauth-byo-note">
-                                        <a href={url()} target="_blank" rel="noopener noreferrer">
-                                            {t("signin.openPage")}
-                                        </a>
-                                    </div>
-                                )}
+                            <Show when={muxbus.status()?.loginState === OTHER_GATEWAY_STATE}>
+                                <div class="oauth-byo-note">{muxbus.status()?.loginError}</div>
+                                <div class="identity-key-actions">
+                                    <MuxBusSignOutButton
+                                        muxbus={muxbus}
+                                        class="identity-btn identity-btn-secondary"
+                                        label={t("signin.panel.disconnect")}
+                                    />
+                                </div>
+                            </Show>
+                            <Show when={muxbus.status()?.loginState !== OTHER_GATEWAY_STATE}>
+                                <MuxBusSignInChoices
+                                    identityProviders={muxbus.identityProviders()}
+                                    loading={muxbus.loading()}
+                                    label={t("signin.connectWithAgentMux")}
+                                    cancelLabel={t("signin.connectingCancel")}
+                                    onSignIn={(provider) => void muxbus.connect(provider)}
+                                    onCancel={() => void muxbus.cancel()}
+                                />
+                                <Show when={muxbus.signInUrl()}>
+                                    {(url) => (
+                                        <div class="oauth-byo-note">
+                                            <a href={url()} target="_blank" rel="noopener noreferrer">
+                                                {t("signin.openPage")}
+                                            </a>
+                                            <CopyButton
+                                                title={t("signin.copyLink")}
+                                                onClick={async () => {
+                                                    await getApi().writeClipboardText(url());
+                                                }}
+                                            />
+                                        </div>
+                                    )}
+                                </Show>
                             </Show>
                         </>
                     }
@@ -360,6 +437,7 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
                         />
                     </div>
                 </Show>
+            </Show>
             </Show>
         </div>
     );

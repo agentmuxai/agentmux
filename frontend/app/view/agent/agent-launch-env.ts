@@ -57,10 +57,11 @@ export async function checkNodejsForProvider(provider: Pick<ProviderDefinition, 
  * A provider's default auth/config dir (`~/.agentmux/shared/providers/<id>/`),
  * created and isolation-prepared by srv (`provider.ensureauthdir`) — the same
  * step srv's own agent open runs, e.g. Claude's CLAUDE.md placeholder. The
- * value for the provider's `authConfigDirEnvVar`.
+ * value for the provider's `authConfigDirEnvVar`. Empty for an `agentId` that
+ * signs in where Omarchy does: the caller then sets no config folder.
  */
-export async function ensureProviderAuthDir(providerId: string): Promise<string> {
-    const { path } = await RpcApi.EnsureProviderAuthDirCommand(TabRpcClient, { provider_id: providerId });
+export async function ensureProviderAuthDir(providerId: string, agentId?: string): Promise<string> {
+    const { path } = await RpcApi.EnsureProviderAuthDirCommand(TabRpcClient, { provider_id: providerId, agent_id: agentId });
     return path;
 }
 

@@ -30,11 +30,11 @@
  */
 
 import { Show, type JSX } from "solid-js";
-import { useAgentDefinitions, useOpenDefinitionMap } from "./agent-definition-hooks";
+import { useAgentDefinitions } from "./agent-definition-hooks";
 import { EmptyPicker, PickerContent } from "./agent-picker-parts";
 import { createAgentPicker, type AgentPickerProps } from "./agent-picker-state";
 
-export { useAgentDefinitions, useOpenDefinitionMap };
+export { useAgentDefinitions };
 
 // ── AgentPicker component ───────────────────────────────────────────────────────
 

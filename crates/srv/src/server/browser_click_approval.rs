@@ -83,6 +83,7 @@ pub(crate) fn settle_approval(
         )),
         Answer::Yes | Answer::YesAlways | Answer::YesAsking => {
             super::browser_dialog::note_approved_click(block_id, ask);
+            super::browser_payment_pass::note_approved(block_id, ask);
             Ok((waiting, asked.asked_at))
         }
         // Taking the pane over answers its requests as Cancelled: that is not the person's "no".
@@ -208,7 +209,7 @@ async fn ask_then_click_within(
                 (state.clone(), block_id.to_string(), agent.to_string(), route.to_string(), ask.clone(), log());
             let task_id = id.clone();
             tokio::spawn(async move {
-                let (super::browser_attention::Settled { answer, by_agent }, waiting) =
+                let (super::browser_attention::Settled { answer, by_agent, .. }, waiting) =
                     raised.settled(Some(WAIT.saturating_sub(asked.asked_at.elapsed()))).await;
                 // The agent took the question back itself: nothing is clicked and nobody is woken.
                 if by_agent {
@@ -219,6 +220,7 @@ async fn ask_then_click_within(
                 }
                 let settled = match settle_approval(&asked, &block_id, &ask, answer, waiting) {
                     Ok((_waiting, asked_at)) => {
+                        super::browser_code_fresh::refresh_before_click(&state, &block_id).await;
                         let clicked = proxy_value(&state, &route, approved_body, std::time::Duration::from_secs(20)).await;
                         let made = super::browser_actions::approved_by_user(clicked, asked_at.elapsed());
                         let result = match &made {
@@ -249,6 +251,7 @@ async fn ask_then_click_within(
     };
     match settled {
         Ok((_waiting, asked_at)) => {
+            super::browser_code_fresh::refresh_before_click(state, block_id).await;
             let clicked = proxy_value(state, route, approved_body, std::time::Duration::from_secs(20)).await;
             log().asked(ask).how(How::Approved).outcome(state, super::browser_actions::approved_by_user(clicked, asked_at.elapsed()))
         }
@@ -332,7 +335,7 @@ mod tests {
         tokio::spawn(async move {
             for _ in 0..200 {
                 if let Some(id) = browser_attention::tests::banner(&answered_state, &answered_pane)["id"].as_str() {
-                    let _ = browser_attention::resolve(id, &answered_pane, Answer::Yes);
+                    let _ = browser_attention::resolve(id, &answered_pane, Answer::Yes, None);
                     return;
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -361,7 +364,7 @@ mod tests {
         assert_eq!(browser_attention::tests::banner(&state, &pane)["kind"], "approval");
         let refused = crate::server::ui_handlers::not_waiting_on_user(&pane).unwrap_err().1;
         assert!(refused.contains(&id) && refused.contains("end your turn"), "{refused}");
-        browser_attention::resolve(&id, &pane, Answer::Yes).unwrap();
+        browser_attention::resolve(&id, &pane, Answer::Yes, None).unwrap();
         let s = settled(&id).await;
         assert_eq!((s.state, s.detail.as_deref()), ("done", Some("The page is now https://a.test/sent.")));
         assert_eq!(clicks.load(Ordering::SeqCst), 1, "the approved click is made once");
@@ -376,7 +379,7 @@ mod tests {
         let pane = pane(&state);
         let (_, body) = call(&state, &pane, Duration::from_millis(30)).await;
         let id = body["data"]["request"].as_str().unwrap().to_string();
-        browser_attention::resolve(&id, &pane, Answer::Cancelled).unwrap();
+        browser_attention::resolve(&id, &pane, Answer::Cancelled, None).unwrap();
         assert_eq!(settled(&id).await.state, "declined");
         assert_eq!(clicks.load(Ordering::SeqCst), 0);
     }
@@ -403,7 +406,7 @@ mod tests {
         let (_, body) = call(&state, &pane, Duration::from_millis(30)).await;
         let id = body["data"]["request"].as_str().unwrap().to_string();
         // The person's Allow is in; the agent's cancel starts after it.
-        browser_attention::resolve(&id, &pane, Answer::Yes).unwrap();
+        browser_attention::resolve(&id, &pane, Answer::Yes, None).unwrap();
         let at = waiting::open_pane_of(AGENT, &id).unwrap();
         assert!(browser_attention::withdraw(&id, &at).is_err(), "the request was already answered");
         let s = settled(&id).await;
@@ -419,7 +422,7 @@ mod tests {
         let (_, body) = call(&state, &pane, Duration::from_millis(30)).await;
         let id = body["data"]["request"].as_str().unwrap().to_string();
         // The person's Cancel is in; the agent's cancel starts after it and finds the request answered.
-        browser_attention::resolve(&id, &pane, Answer::Cancelled).unwrap();
+        browser_attention::resolve(&id, &pane, Answer::Cancelled, None).unwrap();
         let at = waiting::open_pane_of(AGENT, &id).unwrap();
         assert!(browser_attention::withdraw(&id, &at).is_err(), "the person's answer settled it");
         assert_eq!(settled(&id).await.state, "declined", "the agent is told it was declined, not that it cancelled");

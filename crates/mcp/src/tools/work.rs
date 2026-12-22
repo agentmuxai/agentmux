@@ -204,11 +204,26 @@ async fn run_work_claim(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
             );
         }
     }
-    Ok(claimed_text(&v, &item, id, attempt))
+    // Whether the agent's own clone of the task's repository is behind GitHub: one line, never a failure.
+    let clone = match v.get("repo").and_then(|r| r.as_str()).filter(|r| !r.is_empty()) {
+        Some(repo) => clone_behind::clone_line(repo, claim_workdir()).await,
+        None => String::new(),
+    };
+    Ok(claimed_text(&v, &item, id, attempt, &clone))
+}
+
+/// Where the agent's clones are looked for: its workspace (`AGENTMUX_AGENT_WORKDIR`), else this process's directory.
+fn claim_workdir() -> std::path::PathBuf {
+    std::env::var("AGENTMUX_AGENT_WORKDIR")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_default()
 }
 
 /// What a successful claim tells the agent: the task, its attempt number, and how to use them.
-fn claimed_text(v: &Value, item: &Value, id: &str, attempt: i64) -> String {
+fn claimed_text(v: &Value, item: &Value, id: &str, attempt: i64, clone: &str) -> String {
     let name = task_name(v, id);
     let title = item.get("title").and_then(|x| x.as_str()).unwrap_or("");
     let payload = item.get("payload").and_then(|x| x.as_str()).unwrap_or("");
@@ -233,10 +248,11 @@ fn claimed_text(v: &Value, item: &Value, id: &str, attempt: i64) -> String {
         None => v.get("num").and_then(|n| n.as_i64()).map(|n| n.to_string()).unwrap_or_else(|| id.to_string()),
     };
     let after = starts_after_text(v.get("after"));
+    let clone = if clone.is_empty() { String::new() } else { format!("{clone}\n\n") };
     format!(
         "Claimed {name} (attempt {attempt}): pass id={short} and attempt={attempt} to \
          Tasks update, ask, submit, complete and release for this task.\n\n\
-         Title: {title}\n\n{payload}{after}{handback}"
+         {clone}Title: {title}\n\n{payload}{after}{handback}"
     )
 }
 
@@ -1266,6 +1282,18 @@ mod tests {
         assert!(starts_after_text(Some(&no_doc)).contains("- #3 \"Fix first\" (done)"));
         assert_eq!(starts_after_text(Some(&serde_json::json!([]))), "");
         assert_eq!(starts_after_text(None), "", "an older srv sends none");
+    }
+
+    #[test]
+    fn a_claim_shows_the_clone_line_before_the_title_and_nothing_when_there_is_none() {
+        let item = serde_json::json!({ "title": "TT", "payload": "PP" });
+        let v = serde_json::json!({ "num": 12 });
+        let with = claimed_text(&v, &item, "i1", 1, "Your clone of a/b is up to date with GitHub's main (origin/main matches).");
+        let (head, rest) = with.split_once("Title: TT").expect("title");
+        assert!(head.contains("up to date") && head.ends_with("\n\n"), "{with}");
+        assert!(rest.contains("PP"));
+        let without = claimed_text(&v, &item, "i1", 1, "");
+        assert!(without.contains("release for this task.\n\nTitle: TT"), "{without}");
     }
 
     #[test]

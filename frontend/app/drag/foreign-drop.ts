@@ -88,7 +88,7 @@ function isWindowTabFromElsewhere(e: DragEvent): boolean {
 }
 
 /** Where a window accepts a window tab from another window, and what it does with one. */
-export interface WindowTabDropTarget {
+interface WindowTabDropTarget {
     /** Whether this point takes the drop (the tab strip). */
     accepts: (e: DragEvent) => boolean;
     merge: (data: WindowTabDragData, e: DragEvent) => void;

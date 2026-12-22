@@ -6,7 +6,7 @@ use std::io::Cursor;
 
 use serde_json::json;
 
-use super::build::{build, Inputs, Options};
+use super::build::{build, build_in_pieces, Inputs, Options};
 use super::definition::PortableDefinition;
 use super::{ArchiveReader, Limits, SignatureState};
 use crate::backend::agent_session::OUTPUT_FILE;
@@ -165,4 +165,56 @@ fn the_description_is_cleaned_like_memory_and_the_stored_seat_is_carried() {
         let seat = parsed.definition.seat.expect("the seat in the shared record is carried, not the empty field of the local row");
         assert_eq!((seat.role.as_str(), seat.area.as_deref()), ("worker", Some("builds")));
     }
+}
+
+fn written_definition(w: &World) -> (PortableDefinition, String) {
+    let inputs = Inputs { mstore: &w.mstore, id_store: &w.id_store, transcripts: None };
+    let (_, out) = build(Cursor::new(Vec::new()), &w.def, &inputs, &opts(false, true), Limits::default(), Some(&signer)).unwrap();
+    let (mut r, _) = read_all(out.into_inner());
+    let bytes = r.read_part_bytes("agent.json", 1 << 20).unwrap();
+    (PortableDefinition::parse(&bytes).unwrap().definition, String::from_utf8(bytes).unwrap())
+}
+
+#[test]
+fn an_agent_on_the_computers_own_copy_says_so_in_its_file_and_one_on_agentmuxs_copy_writes_the_file_it_always_did() {
+    use crate::backend::storage::agent_cli_source::AgentCliSource;
+    let w = world();
+    let (plain, text) = written_definition(&w);
+    assert_eq!(plain.cli_source, None);
+    assert!(!text.contains("cli_source"), "an agent on AgentMux's own copy adds no key: {text}");
+
+    w.mstore.agent_cli_source_set(&w.def.id, AgentCliSource::System).unwrap();
+    let (system, _) = written_definition(&w);
+    assert_eq!(system.cli_source.as_deref(), Some("system"));
+}
+
+#[test]
+fn a_long_conversation_goes_in_parts_of_whole_lines_that_together_are_all_of_it() {
+    let w = world();
+    let id = w.def.id.clone();
+    let lines: Vec<String> = (0..40).map(|i| line(if i % 2 == 0 { "user" } else { "assistant" }, &format!("message number {i}"))).collect();
+    let body = lines.join("\n") + "\n";
+    put(&w.transcripts, &format!("agent:{id}:current"), OUTPUT_FILE, &body);
+    put(&w.transcripts, &format!("agent:{id}:archive:100"), OUTPUT_FILE, &format!("{}\n", line("user", "an older session")));
+
+    let inputs = Inputs { mstore: &w.mstore, id_store: &w.id_store, transcripts: Some(&w.transcripts) };
+    let (report, out) = build_in_pieces(Cursor::new(Vec::new()), &w.def, &inputs, &opts(true, false), Limits::default(), None, 500).unwrap();
+    assert_eq!(report.sessions, 2, "{:?}", report.warnings);
+    assert!(report.warnings.iter().all(|w| !w.contains("left out") && !w.contains("newest")), "nothing is cut: {:?}", report.warnings);
+
+    let (mut r, paths) = read_all(out.into_inner());
+    assert!(!paths.iter().any(|p| p == "history/current.jsonl"), "{paths:?}");
+    assert!(paths.iter().any(|p| p == "history/archive-100.jsonl"), "a short one stays whole: {paths:?}");
+    let mut parts: Vec<String> = paths.iter().filter(|p| p.starts_with("history/current.part-")).cloned().collect();
+    parts.sort();
+    assert!(parts.len() > 3, "{parts:?}");
+    let mut joined = Vec::new();
+    for part in &parts {
+        let bytes = r.read_part_bytes(part, 1 << 20).unwrap();
+        assert!(bytes.ends_with(b"\n"), "a part ends at a line: {part}");
+        joined.extend(bytes);
+    }
+    assert_eq!(String::from_utf8(joined).unwrap(), body, "the parts together are the whole conversation");
+    let md = String::from_utf8(r.read_part_bytes("history/transcript.md", 1 << 20).unwrap()).unwrap();
+    assert!(md.contains("message number 39"), "{md}");
 }

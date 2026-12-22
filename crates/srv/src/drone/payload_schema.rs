@@ -59,6 +59,9 @@ fn app_event_fields(event: &str) -> Vec<PayloadField> {
             (_, "reason") => field("reason", "text", false, "why the agent stopped, as the failure says it"),
             (_, "version") => field("version", "text", true, "the version AgentMux started as"),
             (_, "upgraded") => field("upgraded", "flag", true, "whether this start made an upgrade"),
+            // A peer's name and system are what it announced on the LAN: not proven, so outside text.
+            (_, "peer") => field("peer", "text", false, "the LAN peer's name, as it announced it"),
+            (_, "os") => field("os", "text", false, "the peer's operating system, as it announced it"),
             (_, "upgraded_from") => field("upgraded_from", "text", true, "the version it upgraded from, empty if none"),
             // A field added to an event but not yet described here: outside text until someone says otherwise.
             (_, other) => field(other, "any", false, "not described yet"),
@@ -80,17 +83,19 @@ fn poll_fields(query: &str) -> Vec<PayloadField> {
             field("item.pr", "text", false, "the pull request link"),
             field("item.branch", "text", false, "the branch name"),
         ]),
-        "jobs" => out.extend([
+        "jobs" | "runs" => out.extend([
             field("key", "id", true, "the run's id"),
             field("item.id", "id", true, "the run's id"),
-            field("item.job_id", "id", true, "the job's id"),
+            field("item.job_id", "id", true, "the trigger's (or old job's) id"),
+            field("item.job", "text", false, "the trigger's (or old job's) name"),
+            field("item.drone_id", "id", true, "the drone's id"),
+            field("item.drone", "text", false, "the drone's name"),
             field("item.state", "choice", true, "the run's state"),
             field("item.outcome", "choice", true, "how the run ended"),
             field("item.trigger", "choice", true, "how the run started"),
             field("item.started_ms", "number", true, "when it started"),
             field("item.ended_ms", "number", true, "when it ended"),
             field("item.cost_usd", "number", true, "what it cost"),
-            field("item.job", "text", false, "the job's name"),
             field("item.summary", "text", false, "the run's summary line"),
         ]),
         "agents" => out.extend([

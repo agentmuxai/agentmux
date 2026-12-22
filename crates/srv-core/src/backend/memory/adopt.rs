@@ -242,7 +242,7 @@ pub fn list(fs: &FileStore, mstore: &Store, agent: &crate::backend::storage::Age
     let Some(own) = resolve_memory_dir_by_id(mstore, agent).filter(|r| r.provenance != MemoryDirProvenance::Unverified) else {
         return Ok(None);
     };
-    let Some(shared) = crate::registry::resolve_global_shared_root() else { return Ok(None) };
+    let Some(shared) = crate::registry::resolve_state_root() else { return Ok(None) };
     list_in(fs, mstore, &agent.id, &own.path, &shared).map(Some)
 }
 

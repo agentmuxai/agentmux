@@ -20,7 +20,7 @@
 
 import { computeBlockActiveBorderColor, computeFocusRingBorderColor } from "@/app/block/blockframe";
 
-export interface SwarmRowColors {
+interface SwarmRowColors {
     active: string | undefined;
     hover: string | undefined;
 }

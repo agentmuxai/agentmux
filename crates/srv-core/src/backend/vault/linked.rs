@@ -174,6 +174,9 @@ pub fn no_value(row: &VaultRow) -> Option<String> {
 /// Why `row` can't be given a value (a rotation, a capture, an import into it), when it is a link; `instead` says
 /// what to do.
 pub fn takes_no_value(row: &VaultRow, instead: &str) -> Option<String> {
+    if row.kind == super::passkeys::KIND {
+        return Some(format!("{} is a passkey: its key is fixed when the browser makes it, and no agent replaces it ({instead} is for an entry that keeps a value an agent may set)", row.label));
+    }
     if is_backed_row(row) {
         return Some(format!("{} is backed by AWS Secrets Manager, which holds its value: change the secret there, not here ({instead} is for an entry that keeps its own value)", row.label));
     }
@@ -246,7 +249,7 @@ pub fn make(store: &Store, plan: &Plan, agent: &str) -> Result<Imported, String>
     let entry = NewEntry { kind: kind.to_string(), label: label.clone(), fields: fields.clone(), tags: Vec::new(), parts: Parts::default() };
     let (id, label) = insert_unrecorded(store, entry, vault_id)?;
     note(store, plan, &id, &label, agent, "done");
-    Ok(Imported { id, label, vault: plan.vault_name.clone() })
+    Ok(Imported { id, label, vault: plan.vault_name.clone(), held: Vec::new() })
 }
 
 /// What a check found at one of a linked entry's other places.

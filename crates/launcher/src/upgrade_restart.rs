@@ -35,6 +35,8 @@ use std::time::{Duration, Instant};
 use agentmux_common::srv_stderr::{UpgradeRequest, UpgradeTarget};
 use tokio::sync::mpsc;
 
+use crate::upgrade_script::installer_script;
+
 /// A confirmed restart that hasn't happened within this long (the host
 /// never quit) no longer restarts into the new version on a later quit.
 pub const CONFIRMED_FOR: Duration = Duration::from_secs(5 * 60);
@@ -105,7 +107,8 @@ pub enum Staged {
     /// `sha256` is the release's digest, checked again as it runs. `version`
     /// is the release, for the "Updating to <version>" window that is on
     /// screen while the installer runs ([`crate::updating_window`]).
-    Installer { installer: PathBuf, sha256: String, own_dir: PathBuf, version: String },
+    /// `record_dir` is where a failed hand-off leaves its record for the next start (`agentmux_common::desktop_upgrade`).
+    Installer { installer: PathBuf, sha256: String, own_dir: PathBuf, version: String, record_dir: PathBuf },
     /// A macOS `.app`: replace it from the release's `.dmg` once this
     /// launcher has exited (`upgrade_macos`).
     MacDmg(crate::upgrade_macos::MacUpgrade),
@@ -192,6 +195,9 @@ pub fn staged(req: &UpgradeRequest, own_dir: &Path, data_dir: &Path, channel_dir
             Ok(Staged::Launcher(launcher.clone()))
         }
         UpgradeTarget::Installer { installer, sha256 } => {
+            if !crate::updating_window::valid_version(&req.version) {
+                return Err(format!("{} isn't a valid release version", req.version));
+            }
             let name = format!("AgentMux-{}-x64-setup.exe", req.version);
             let named_right = installer.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name.as_str()));
             let in_updates = installer.parent() == Some(data_dir.join("updates").join(&req.version).as_path());
@@ -207,7 +213,13 @@ pub fn staged(req: &UpgradeRequest, own_dir: &Path, data_dir: &Path, channel_dir
             if !is_sha256_hex(sha256) || file_sha256(installer).as_deref() != Some(sha256.as_str()) {
                 return Err(format!("{} isn't the AgentMux {} release; download it again", installer.display(), req.version));
             }
-            Ok(Staged::Installer { installer: installer.clone(), sha256: sha256.clone(), own_dir: own_dir.to_path_buf(), version: req.version.clone() })
+            Ok(Staged::Installer {
+                installer: installer.clone(),
+                sha256: sha256.clone(),
+                own_dir: own_dir.to_path_buf(),
+                version: req.version.clone(),
+                record_dir: agentmux_common::desktop_upgrade::record_dir(channel_dir),
+            })
         }
     }
 }
@@ -220,7 +232,7 @@ fn check_package(installer: &Path, sha256: &str, version: &str, own_dir: &Path, 
 
 #[cfg(not(target_os = "linux"))]
 fn check_package(_: &Path, _: &str, _: &str, _: &Path, _: &Path) -> Result<Staged, String> {
-    Err("this AgentMux doesn't install .deb or .rpm packages".into())
+    Err("this AgentMux doesn't install .deb, .rpm or Arch packages".into())
 }
 
 /// Restart as srv asked, on a thread of its own. When the restart is `confirmed` (srv's line says so: the user's
@@ -586,7 +598,7 @@ pub fn still_confirmed(at: Instant) -> bool {
 /// (no `$`, no `%VAR%`). Every character PowerShell takes as a single quote
 /// is written twice: `'` and the typographic ones (U+2018 to U+201B), which
 /// a user name can hold.
-fn ps_quote(path: &Path) -> String {
+pub(crate) fn ps_quote(path: &Path) -> String {
     let mut out = String::from("'");
     for c in path.display().to_string().chars() {
         if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
@@ -598,54 +610,21 @@ fn ps_quote(path: &Path) -> String {
     out
 }
 
-/// The hidden PowerShell that upgrades a `setup.exe` install: wait a few
-/// seconds for this launcher to be gone (its files are replaced), run the
-/// installer silently, then start AgentMux again whatever the installer did,
-/// so a failed or declined install leaves the old version running, not none.
-///
-/// The installer sits in the user's own data folder, which any process of
-/// theirs can write, and on an all-users install Windows runs it elevated.
-/// So the script opens it allowing others only to read, which blocks any
-/// write, rename or delete; hashes it through that handle; and runs it only
-/// if it is `sha256`, holding the handle until the installer exits. The file
-/// that runs is the file that was checked.
-///
-/// An install that did not succeed (the installer's exit code was not 0, or it
-/// was not the file that was checked) leaves `failed_marker` before AgentMux
-/// starts again, so the "Updating to <version>" window can say so
-/// ([`crate::updating_window`]). Writing it is best effort and changes nothing else.
-fn installer_script(installer: &Path, sha256: &str, own_dir: &Path, failed_marker: &Path) -> String {
-    debug_assert!(is_sha256_hex(sha256));
-    let installer = ps_quote(installer);
-    format!(
-        "Start-Sleep -Seconds 3; \
-         $ok = $false; \
-         $f = $null; \
-         try {{ \
-         $f = [System.IO.File]::Open({installer}, 'Open', 'Read', 'Read'); \
-         $h = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($f)).Replace('-', ''); \
-         if ($h -eq '{sha256}') {{ \
-         $p = Start-Process -FilePath {installer} -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait -PassThru; \
-         if ($p.ExitCode -eq 0) {{ $ok = $true }} \
-         }} \
-         }} catch {{ }} finally {{ if ($f) {{ $f.Dispose() }} }}; \
-         if (-not $ok) {{ try {{ New-Item -ItemType File -Force -Path {marker} | Out-Null }} catch {{ }} }}; \
-         Start-Process -FilePath {restart}",
-        marker = ps_quote(failed_marker),
-        restart = ps_quote(&own_dir.join("agentmux.exe")),
-    )
+/// Where a setup hand-off writes its structured result (`key=value` lines).
+pub(crate) fn handoff_result_path(handoff_dir: &Path) -> PathBuf {
+    handoff_dir.join("result.txt")
 }
 
 /// `-EncodedCommand`'s form of `script` (base64 of UTF-16LE): the paths in
 /// it reach PowerShell as they are, through no shell's parsing.
-fn encoded_command(script: &str) -> String {
+pub(crate) fn encoded_command(script: &str) -> String {
     use base64::Engine;
     let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     base64::engine::general_purpose::STANDARD.encode(utf16)
 }
 
 /// Windows PowerShell by its full path, never whatever is first on `PATH`.
-fn powershell_exe() -> PathBuf {
+pub(crate) fn powershell_exe() -> PathBuf {
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     PathBuf::from(root).join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe")
 }
@@ -716,11 +695,11 @@ fn relaunch_with_env(staged: &Staged, inherited: impl IntoIterator<Item = (std::
         }
         // The swap runs after this launcher exits; it opens the new app itself.
         Staged::MacDmg(up) => crate::upgrade_macos::apply_command(up, std::process::id()),
-        Staged::Installer { installer, sha256, own_dir, .. } => {
-            let marker = crate::updating_window::failed_marker(&crate::updating_window::dir());
+        Staged::Installer { installer, sha256, own_dir, version, record_dir } => {
+            let handoff_dir = crate::updating_window::dir();
             let mut c = std::process::Command::new(powershell_exe());
             c.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand"])
-                .arg(encoded_command(&installer_script(installer, sha256, own_dir, &marker)));
+                .arg(encoded_command(&installer_script(installer, sha256, own_dir, version, &handoff_dir, record_dir, std::process::id())));
             c
         }
         // Already running: the install helper's waiter, started when the user agreed, starts AgentMux.
@@ -728,6 +707,32 @@ fn relaunch_with_env(staged: &Staged, inherited: impl IntoIterator<Item = (std::
         Staged::Package(_) => return Ok(()),
     };
     restart_env(&mut cmd, inherited);
+    // From inside a user service (started with `systemd-run`, or a unit file), the new version would still be in the
+    // service's cgroup, and systemd ends that when this launcher leaves: the next version died with the old one. So
+    // it starts in a scope of its own; if that can't start, it starts as before.
+    #[cfg(target_os = "linux")]
+    if matches!(staged, Staged::Launcher(_)) {
+        if let Some(unit) = std::fs::read_to_string("/proc/self/cgroup").ok().and_then(|t| crate::upgrade_linux::user_service_of(&t)) {
+            use std::os::unix::process::CommandExt;
+            let id = format!("{}-{}", agentmux_common::time::now_secs_u64(), std::process::id());
+            let mut scoped = crate::upgrade_linux::in_own_scope(&cmd, &id);
+            scoped.process_group(0).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            // `systemd-run` is a process of its own: it starts, and then fails to make the scope (no user bus, a name
+            // taken) with a non-zero exit. A scope it made becomes the next version itself, which keeps running.
+            match scoped.spawn() {
+                Ok(mut child) => match crate::upgrade_linux::exited_early(&mut child, std::time::Duration::from_millis(1500)) {
+                    Some(status) if !status.success() => {
+                        crate::log(&format!("upgrade: no scope of its own for the next version (systemd-run ended with {status}); starting it in the service {unit}"))
+                    }
+                    _ => {
+                        crate::log(&format!("upgrade: this AgentMux runs in the service {unit}: the next version starts in a scope of its own"));
+                        return Ok(());
+                    }
+                },
+                Err(e) => crate::log(&format!("upgrade: no scope of its own for the next version ({e}); starting it in the service {unit}")),
+            }
+        }
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -745,7 +750,16 @@ fn relaunch_with_env(staged: &Staged, inherited: impl IntoIterator<Item = (std::
     // gone and runs the installer, so a window says which version is coming. The upgrade doesn't depend on it.
     #[cfg(windows)]
     if let Staged::Installer { version, .. } = staged {
-        if let Err(e) = crate::updating_window::start(version, child.id(), &crate::updating_window::dir()) {
+        let handoff = crate::updating_window::dir();
+        crate::log(&format!(
+            "upgrade: hand-off script pid {} started by launcher pid {} for v{} (log {}, result {})",
+            child.id(),
+            std::process::id(),
+            version,
+            handoff.join("setup.log").display(),
+            handoff_result_path(&handoff).display()
+        ));
+        if let Err(e) = crate::updating_window::start(version, child.id(), &handoff) {
             crate::log(&format!("upgrade: no updating window ({e}); the upgrade goes on without it"));
         }
     }
@@ -910,12 +924,14 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
         std::fs::create_dir_all(&updates).unwrap();
         let installer = updates.join("AgentMux-0.59.27-x64-setup.exe");
         std::fs::write(&installer, b"").unwrap();
-        let Staged::Installer { installer: got, sha256, own_dir, version } =
+        let Staged::Installer { installer: got, sha256, own_dir, version, record_dir } =
             staged(&setup_req("0.59.27", &installer), &own, &data, &data, "0.59.26").unwrap()
         else {
             panic!("expected the installer")
         };
         assert_eq!((got, sha256.as_str(), own_dir, version.as_str()), (installer.clone(), EMPTY_SHA256, own.clone(), "0.59.27"));
+        // The failure record goes to the channel's own `upgrade/` folder (`channel_dir` is `data` here), never the temp folder.
+        assert_eq!(record_dir, data.join("upgrade"));
 
         // Changed since srv checked it, or no proper digest to check against.
         std::fs::write(&installer, b"not the release").unwrap();
@@ -938,6 +954,10 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
         let portable_dir = root.path().join("agentmux-0.59.26-x64-portable");
         portable(&portable_dir, "0.59.26");
         assert!(staged(&setup_req("0.59.27", &installer), &portable_dir, &data, &data, "0.59.26").is_err());
+        // Versions that reach the hand-off script must be plain release versions.
+        let bad = setup_req("0.59.28-$(calc)", &installer);
+        let err = staged(&bad, &own, &data, &data, "0.59.26").unwrap_err();
+        assert!(err.contains("valid release version"), "{err}");
     }
 
     #[cfg(target_os = "linux")]
@@ -951,40 +971,9 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
         std::fs::write(&installer, b"").unwrap();
         // This launcher isn't in /opt/agentmux/bin (a portable, an AppImage, a dev build).
         let err = staged(&setup_req("0.59.27", &installer), root.path(), &data, &data, "0.59.26").unwrap_err();
-        assert!(err.contains("isn't a .deb or .rpm install"), "{err}");
+        assert!(err.contains("isn't a .deb, .rpm or Arch package install"), "{err}");
         // Not newer: refused before anything else.
         assert!(staged(&setup_req("0.59.27", &installer), root.path(), &data, &data, "0.59.27").is_err());
-    }
-
-    #[test]
-    fn the_installer_script_runs_silently_then_always_starts_agentmux_again() {
-        let path = "C:/Users/A %TEMP% $x/AgentMux-0.59.27-x64-setup.exe";
-        let marker = "C:/Users/A %TEMP%/agentmux-updating-1/failed";
-        let script = installer_script(Path::new(path), EMPTY_SHA256, Path::new("C:/Apps/O'Neil"), Path::new(marker));
-        assert!(script.starts_with("Start-Sleep -Seconds 3; "), "{script}");
-        // The updating window is told when the install did not succeed: only a zero exit code of the checked
-        // installer is a success, and the marker is written after the install and before AgentMux starts again.
-        let ok = script.find("if ($p.ExitCode -eq 0) { $ok = $true }").expect(&script);
-        let leave = script.find(&format!("if (-not $ok) {{ try {{ New-Item -ItemType File -Force -Path '{marker}'")).expect(&script);
-        assert!(script.find("$ok = $false").unwrap() < ok && ok < leave, "{script}");
-        // Opened so nothing else can change it, hashed through that handle,
-        // and run only on a match, before the handle is let go.
-        let open = script.find(&format!("[System.IO.File]::Open('{path}', 'Open', 'Read', 'Read')")).expect(&script);
-        let check = script.find(&format!("if ($h -eq '{EMPTY_SHA256}')")).expect(&script);
-        // Single-quoted: neither %TEMP% nor $x is expanded; a ' is doubled.
-        let run = script
-            .find(&format!("Start-Process -FilePath '{path}' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait"))
-            .expect(&script);
-        let release = script.find("$f.Dispose()").expect(&script);
-        assert!(open < check && check < run && run < release, "{script}");
-        // AgentMux starts again whatever happened, last.
-        let restart = script.rfind("Start-Process -FilePath 'C:/Apps/O''Neil").expect(&script);
-        assert!(restart > release && restart > leave, "{script}");
-        // Typographic quotes close a PowerShell string too: doubled as well.
-        assert_eq!(ps_quote(Path::new("C:/Users/O\u{2019}Neil")), "'C:/Users/O\u{2019}\u{2019}Neil'");
-        assert_eq!(ps_quote(Path::new("a\u{2018}b\u{201A}c\u{201B}")), "'a\u{2018}\u{2018}b\u{201A}\u{201A}c\u{201B}\u{201B}'");
-        // The install keeps its own mode (UsePreviousPrivileges).
-        assert!(!script.contains("ALLUSERS") && !script.contains("CURRENTUSER"));
     }
 
     #[test]

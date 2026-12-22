@@ -21,21 +21,21 @@ export const WHEEL_DIAG_TAG = "[wheel-diag]";
 /** Events kept to show what led up to a dead one. */
 export const WHEEL_DIAG_RING = 12;
 /** How long after the event the scrollers are read again: past the frame that applies a native scroll. */
-export const WHEEL_DIAG_SETTLE_MS = 80;
+const WHEEL_DIAG_SETTLE_MS = 80;
 /** A pause this long between two wheel events ends the gesture: the next dead event starts a new run. */
-export const WHEEL_DIAG_IDLE_MS = 500;
+const WHEEL_DIAG_IDLE_MS = 500;
 /** Dead lines for the Nth consecutive dead event of a run. */
 export function logsRunEvent(n: number): boolean {
     return n === 1 || n === 3 || n === 10 || (n > 10 && n % 50 === 0);
 }
 
-export interface ScrollerState {
+interface ScrollerState {
     label: string;
     top: number;
     max: number;
 }
 
-export interface WheelRecord {
+interface WheelRecord {
     t: number;
     dy: number;
     mode: number;
@@ -82,7 +82,7 @@ export function canMove(s: ScrollerState[], dir: -1 | 1): boolean {
     return s.some((x) => (dir < 0 ? x.top > 0 : x.top < x.max));
 }
 
-export interface WheelDiagDeps {
+interface WheelDiagDeps {
     enabled: () => boolean;
     log: (...args: unknown[]) => void;
     later: (fn: () => void, ms: number) => void;

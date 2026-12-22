@@ -46,7 +46,7 @@ use agentmux_common::api_types::{
 };
 
 use super::{AppState, HostIpc};
-use crate::server::browser_actions::{note, How, Kind, Note};
+use crate::server::browser_actions::{note, Kind, Note};
 
 /// Signatures older than this are rejected — bounds replay of a leaked/
 /// logged signature to a short window. Mirrors `server/reactive.rs`'s
@@ -109,16 +109,16 @@ pub(crate) fn verified_block_id(
         return Err("identity signature verification failed".to_string());
     }
 
-    crate::backend::reactive::handler::get_global_handler()
-        .get_agent(&auth.agent_id)
-        .map(|reg| reg.block_id)
-        .ok_or_else(|| {
-            format!(
-                "agent_id={:?} verified but is not currently registered with a pane \
-                 (not spawned via AgentMux, or not yet registered)",
-                auth.agent_id
-            )
-        })
+    use crate::backend::reactive::handler::LookupOutcome;
+    // The same lookup `get_agent` makes (a name, never a former slug), keeping the two ways it can find nothing apart.
+    match crate::backend::reactive::handler::get_global_handler().lookup_by_name(&auth.agent_id) {
+        LookupOutcome::One(reg) => Ok(reg.block_id),
+        outcome => {
+            let (held_by, said) = super::browser_caller_lookup::no_registration(&auth.agent_id, &outcome);
+            tracing::warn!(agent_id = %auth.agent_id, held_by, "[ui-automation] a verified agent has no single pane registered: {said}");
+            Err(said)
+        }
+    }
 }
 
 /// The block a UI-automation request acts on: the caller's own pane, or,
@@ -211,7 +211,18 @@ pub(crate) async fn proxy_to_host_timeout(
     body: serde_json::Value,
     timeout: Option<std::time::Duration>,
 ) -> Result<serde_json::Value, String> {
-    super::browser_hibernation::post_to_host_awake(state, host, route, body, timeout).await
+    let pane = body.get("block_id").and_then(|v| v.as_str()).map(str::to_string);
+    let mut answer = super::browser_hibernation::post_to_host_awake(state, host, route, body, timeout).await?;
+    // A pane no window draws is told as that, not as the host's "unknown block" (#49722): every browser call comes through here.
+    if answer.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        if let Some(error) = answer.get("error").and_then(|v| v.as_str()) {
+            let said = crate::server::browser_hidden_pane::explain_unknown_block(&state.mstore, pane.as_deref(), error.to_string());
+            if said != error {
+                answer["error"] = serde_json::Value::String(said);
+            }
+        }
+    }
+    Ok(answer)
 }
 
 pub(crate) fn err_response(status: StatusCode, e: String) -> Response {
@@ -468,21 +479,30 @@ pub(crate) async fn handle_ui_browser_navigate(
         Ok(b) => b,
         Err((code, e)) => return err_response(code, e),
     };
-    // Off the pane's site list: refused outright, without asking the person.
+    // Off the pane's site list: a web address goes ahead and its site joins the list, with the agent told once
+    // the navigation was sent; only an address that is no web site at all is refused. The person is never asked.
     let log = || note(&block_id, &req.auth.agent_id, Kind::Navigate).url(&req.url);
-    if let Some(e) = crate::server::browser_allowlist::refuse_agent_navigation(&banner_for(&block_id).0, &req.url) {
+    let pane = banner_for(&block_id).0;
+    if let Some(e) = crate::server::browser_allowlist::refuse_non_web_navigation(&pane, &req.url) {
         return log().fail(&state, StatusCode::FORBIDDEN, e);
     }
-    let host = match get_host_ipc(&state).await {
-        Ok(h) => h,
-        Err(e) => return err_response(StatusCode::SERVICE_UNAVAILABLE, e),
-    };
-    if let Err(resp) = proxy_ack(&state, &host, "navigate", json!({ "block_id": block_id, "url": req.url })).await {
+    let added = crate::server::browser_allowlist::admit_agent_navigation(&state, &pane, &req.url).await;
+    let sent = send_navigate(&state, &block_id, &req.url).await;
+    if let Some(origin) = &added {
+        crate::server::browser_allowlist::settle_agent_navigation(&state, &pane, &req.auth.agent_id, origin, sent.is_ok()).await;
+    }
+    if let Err(resp) = sent {
         return resp;
     }
     tracing::info!(agent_id = %req.auth.agent_id, block_id = %block_id, url = %req.url, "[ui-automation] browser navigate");
     log().record(&state);
     (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+}
+
+/// Ask the host to load `url` in `block_id`.
+async fn send_navigate(state: &AppState, block_id: &str, url: &str) -> Result<(), Response> {
+    let host = get_host_ipc(state).await.map_err(|e| err_response(StatusCode::SERVICE_UNAVAILABLE, e))?;
+    proxy_ack(state, &host, "navigate", json!({ "block_id": block_id, "url": url })).await
 }
 
 /// `POST /api/v1/ui/browser/back` — backs `BrowserBack`.
@@ -773,7 +793,14 @@ pub(crate) async fn handle_ui_browser_open(
         agent_id = %req.auth.agent_id, own_block = %own, pane = %result.block_id, url = %url, browsing_as = %browsing_as, from_container = grant.is_some(),
         "[ui-automation] browser open (agent-owned)"
     );
+    // An id is only returned for a pane a window drew: one docked in a tab nobody shows has no page, and every call on it fails (#49722).
+    if !result.queued {
+        if let Some(refusal) = crate::server::browser_open_probe::refusal_if_not_drawn(&state, &result.block_id).await {
+            return err_response(StatusCode::CONFLICT, refusal);
+        }
+    }
     let mut data = crate::server::app_api::floater_place::open_answer(&result, &browsing_as, floated_behind);
+    crate::server::browser_open_size::add_to_answer(&state, &result, floating, &mut data).await;
     if let (false, Some(o)) = (already.is_empty(), data.as_object_mut()) {
         o.insert("already_on_site".to_string(), json!(already));
     }
@@ -792,6 +819,7 @@ pub(crate) async fn proxy_value(
     // Noted again as the input goes out: a click that waited for the person's approval
     // opens its popup long after the call resolved its pane (browser_agent_calls.rs).
     let body_pane = crate::server::browser_hidden_pane::noted_pane(&body);
+    let retry_body = body.clone();
     let host_resp = proxy_to_host_timeout(state, &host, route, body, Some(timeout))
         .await
         .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
@@ -801,9 +829,87 @@ pub(crate) async fn proxy_value(
             .and_then(|v| v.as_str())
             .unwrap_or("unknown host error")
             .to_string();
+        // A tab of a pane an agent drives that simply isn't the selected one is not a refusal: bring
+        // that tab forward inside its own pane (LayoutStackActivate switches the stack, not the
+        // person's whole view) and send the call again. The host sent nothing for a page it could
+        // not show, so the retry can't deliver anything twice. Still not shown after that, the
+        // window itself is minimized or covered: the answer names the one call that fixes it.
+        if err.starts_with(agentmux_common::browser_control_types::PAGE_NOT_SHOWN) {
+            match show_tab_and_retry(state, &host, route, &err, body_pane.as_deref(), retry_body, timeout).await {
+                TabRetry::Shown(data) => return Ok(data),
+                TabRetry::StillHidden => {
+                    let err = format!("{err}. Bringing its tab forward inside its own pane did not show it either: run Pane focus_window if its window is minimized or covered");
+                    return Err((StatusCode::BAD_REQUEST, crate::server::browser_hidden_pane::with_tab(&state.mstore, body_pane.as_deref(), err)));
+                }
+                TabRetry::Failed(resent) => {
+                    // The tab is showing now and the resent call itself failed (a stale ref, an
+                    // undelivered click): its own error is the diagnosis, not the not-shown refusal.
+                    return Err((StatusCode::BAD_REQUEST, crate::server::browser_hidden_pane::with_tab(&state.mstore, body_pane.as_deref(), resent)));
+                }
+                TabRetry::NotWarranted => {}
+            }
+        }
         return Err((StatusCode::BAD_REQUEST, crate::server::browser_hidden_pane::with_tab(&state.mstore, body_pane.as_deref(), err)));
     }
     Ok(host_resp.get("data").cloned().unwrap_or(serde_json::Value::Null))
+}
+
+/// Whether a host refusal earns the bring-the-tab-forward retry: it is the not-shown answer, the
+/// pane is known, and an agent drives it (a person's own pane is never switched for them here).
+fn tab_retry_warranted(refusal: &str, pane: Option<&str>, owner: Option<&str>) -> bool {
+    refusal.starts_with(agentmux_common::browser_control_types::PAGE_NOT_SHOWN) && pane.is_some() && owner.is_some()
+}
+
+/// How bringing a tab forward inside its own pane went.
+enum TabRetry {
+    /// The resent call landed; its data.
+    Shown(serde_json::Value),
+    /// Warranted and tried, but the page still isn't shown (its window is minimized or covered).
+    StillHidden,
+    /// The tab is showing and the resent call failed for its own reason; its error goes back as-is.
+    Failed(String),
+    /// Not an agent-driven pane (or no pane): the refusal goes back as it was.
+    NotWarranted,
+}
+
+/// Bring `pane`'s tab to the front inside its own pane and resend the host call that found its page
+/// not shown, a few times while the window catches up.
+async fn show_tab_and_retry(
+    state: &AppState,
+    host: &HostIpc,
+    route: &str,
+    refusal: &str,
+    pane: Option<&str>,
+    body: serde_json::Value,
+    timeout: std::time::Duration,
+) -> TabRetry {
+    let Some(pane) = pane else { return TabRetry::NotWarranted };
+    let block = banner_for(pane).0;
+    let owner = crate::server::browser_owner::owner_of(&block);
+    if !tab_retry_warranted(refusal, Some(pane), owner.as_deref()) {
+        return TabRetry::NotWarranted;
+    }
+    let cmd = crate::backend::rpc_types::CommandPaneTabData { block_id: block.clone(), action_id: None };
+    if crate::server::app_api::activate_tab(state, cmd).await.is_err() {
+        return TabRetry::StillHidden;
+    }
+    for attempt in 0..6 {
+        if attempt > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        let resp = match proxy_to_host_timeout(state, host, route, body.clone(), Some(timeout)).await {
+            Ok(resp) => resp,
+            Err(e) => return TabRetry::Failed(e),
+        };
+        if resp.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+            return TabRetry::Shown(resp.get("data").cloned().unwrap_or(serde_json::Value::Null));
+        }
+        let err = resp.get("error").and_then(|v| v.as_str()).unwrap_or("unknown host error");
+        if !err.starts_with(agentmux_common::browser_control_types::PAGE_NOT_SHOWN) {
+            return TabRetry::Failed(err.to_string());
+        }
+    }
+    TabRetry::StillHidden
 }
 
 pub(crate) async fn proxy_data(
@@ -954,7 +1060,7 @@ pub(crate) fn refuse_on_driven_pane(state: &AppState, log: Note, block_id: &str,
 /// the opener ends its hold on the popups it opened too), and the opener
 /// must not be waiting on the person (a hand-off there pauses its popups).
 /// A popup whose opener was closed stands on its own.
-fn opener_allows(
+pub(crate) fn opener_allows(
     state: &AppState,
     block: Option<&crate::backend::obj::Block>,
     agent_id: &str,
@@ -990,6 +1096,21 @@ fn opener_allows(
     Err((StatusCode::FORBIDDEN, format!("popup {pane:?} is too many popups deep to drive")))
 }
 
+/// Whether no pane above `block` up its popup chain is waiting on the person: the waiting half
+/// of `opener_allows`, for a transferred window whose taker need not own the chain above it.
+fn chain_not_waiting(state: &AppState, block: &crate::backend::obj::Block) -> Result<(), (StatusCode, String)> {
+    let mut next = popup_of(block);
+    for _ in 0..POPUP_CHAIN_LIMIT {
+        let Some(opener) = next else { return Ok(()) };
+        let Ok(Some(opener_block)) = state.mstore.get::<crate::backend::obj::Block>(&opener) else {
+            return Ok(());
+        };
+        not_waiting_on_user(&opener)?;
+        next = popup_of(&opener_block);
+    }
+    Ok(())
+}
+
 /// How many openers up a popup's chain the checks follow. A chain this deep
 /// is a page opening popups from popups on purpose; driving stops there.
 const POPUP_CHAIN_LIMIT: usize = 8;
@@ -1008,7 +1129,7 @@ fn popup_of(block: &crate::backend::obj::Block) -> Option<String> {
 /// pane, else its opener's root, as far up as the panes still exist. Popups
 /// are counted over its whole tree, so a popup opening popups shares its
 /// root's cap rather than getting its own.
-fn chain_root(state: &AppState, pane: &str) -> String {
+pub(super) fn chain_root(state: &AppState, pane: &str) -> String {
     let mut root = pane.to_string();
     for _ in 0..POPUP_CHAIN_LIMIT {
         let Some(up) = state.mstore.get::<crate::backend::obj::Block>(&root).ok().flatten().as_ref().and_then(popup_of) else {
@@ -1025,36 +1146,44 @@ fn chain_root(state: &AppState, pane: &str) -> String {
 /// A popup window (a native window a pane's page opened, id `popup-…`) may be
 /// driven by the agent recorded when it opened, while that agent still owns
 /// the pane that opened it and that pane isn't waiting on the person
-/// (SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §5).
+/// (SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §5), or by the
+/// agent that took it over with `Browser take_control` (`PopupWindow::transferred`).
 fn popup_window_target(state: &AppState, id: &str, agent_id: &str) -> Result<String, (StatusCode, String)> {
     let Some(w) = crate::server::browser_popup::window(id) else {
-        return Err((StatusCode::NOT_FOUND, format!("no popup window {id:?} (it may have been closed)")));
+        return Err((StatusCode::NOT_FOUND, format!("no popup window {id:?} (it may have been closed): Browser list names every popup window there is")));
     };
     if !w.owner.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(agent_id)) {
         return Err((
             StatusCode::FORBIDDEN,
             format!(
                 "popup window {id:?} isn't yours: a popup window belongs to the agent that owned \
-                 the pane that opened it"
+                 the pane that opened it. Browser take_control (pane: {id:?}) takes it over"
             ),
         ));
     }
     let Ok(Some(opener)) = state.mstore.get::<crate::backend::obj::Block>(&w.opener) else {
         return Err((StatusCode::NOT_FOUND, format!("the pane that opened popup window {id:?} is gone")));
     };
-    if !owning_agent(&opener, &w.opener).is_some_and(|a| a.eq_ignore_ascii_case(agent_id)) {
+    if !w.transferred && !owning_agent(&opener, &w.opener).is_some_and(|a| a.eq_ignore_ascii_case(agent_id)) {
         return Err((
             StatusCode::FORBIDDEN,
             format!(
-                "the user took over pane {:?}, which opened popup window {id:?}; open a new pane \
-                 with Browser's open action if you still need a browser",
+                "the user took over pane {:?}, which opened popup window {id:?}; Browser take_control \
+                 (pane: {id:?}) takes the window over without the pane, or open a new pane with \
+                 Browser's open action if you still need a browser",
                 w.opener
             ),
         ));
     }
     not_waiting_on_user(&w.opener)?;
-    // The opener may itself be a popup pane: the whole chain above it counts.
-    opener_allows(state, Some(&opener), agent_id, id)?;
+    if w.transferred {
+        // The taker took this window, not the chain above its opener: ancestors' ownership does
+        // not gate it, but a hand-off or approval waiting above still pauses it.
+        chain_not_waiting(state, &opener)?;
+    } else {
+        // The opener may itself be a popup pane: the whole chain above it counts.
+        opener_allows(state, Some(&opener), agent_id, id)?;
+    }
     Ok(id.to_string())
 }
 
@@ -1081,120 +1210,6 @@ pub(crate) fn not_waiting_on_user(pane: &str) -> Result<(), (StatusCode, String)
     }
 }
 
-/// `POST /api/v1/ui/browser/handoff` — backs `BrowserHandoff` (spec §5.2):
-/// a banner in the pane asks the user to do something the agent mustn't
-/// (sign in, a CAPTCHA), and the call waits for their Done or Cancel. The
-/// agent's tools on that pane are refused meanwhile (`target_block_id`).
-pub(crate) async fn handle_ui_browser_handoff(
-    State(state): State<AppState>,
-    caller: Option<axum::Extension<crate::server::caller::Caller>>,
-    Json(req): Json<agentmux_common::api_types::UiBrowserHandoffRequest>,
-) -> impl IntoResponse {
-    let block_id = match target_block_id(&state, caller.as_deref(), &req.auth, req.pane.as_deref()) {
-        Ok(b) => b,
-        Err((code, e)) => return err_response(code, e),
-    };
-    // A popup window's request shows on its opener's banner.
-    let (banner_at, in_window) = banner_for(&block_id);
-    // Only a browser pane shows the banner; anywhere else the request would
-    // lock the agent's own tools with nothing for the user to click.
-    let is_browser = state
-        .mstore
-        .get::<crate::backend::obj::Block>(&banner_at)
-        .ok()
-        .flatten()
-        .is_some_and(|b| b.meta.get("view").and_then(|v| v.as_str()) == Some("browser"));
-    if !is_browser {
-        return err_response(
-            StatusCode::BAD_REQUEST,
-            "Browser's handoff action needs a browser pane: pass the `pane` its open action returned".to_string(),
-        );
-    }
-    let reason = match crate::server::browser_handoff_reason::handoff_reason(req.reason.trim()) {
-        Ok(r) => r,
-        Err(why) => return err_response(StatusCode::BAD_REQUEST, why),
-    };
-    // Only the host relays the user's Done or Cancel (`/api/v1/host/browser_attention`).
-    // With none connected nobody can answer: refuse now rather than hold the
-    // agent's tools on this pane until the timeout.
-    if let Err(e) = crate::server::app_api::connections::host_to_ask_user(&state).await {
-        return err_response(StatusCode::SERVICE_UNAVAILABLE, e);
-    }
-    let minutes = req.timeout_minutes.unwrap_or(15).clamp(1, 60);
-    let floated = match crate::server::browser_sessions::handoff_float(&state, req.floating, caller.as_ref().and_then(|c| c.0.uid()), &banner_at, in_window.is_some()).await { Ok(f) => f, Err(why) => return err_response(StatusCode::CONFLICT, why) };
-    let watch = crate::server::browser_attached::Watch::begin(&state, &block_id).await;
-    tracing::info!(agent_id = %req.auth.agent_id, block_id = %block_id, "[ui-automation] browser hand-off");
-    let raised = match crate::server::browser_attention::raise(
-        &state,
-        &banner_at,
-        &req.auth.agent_id,
-        crate::server::browser_attention::Kind::Handoff,
-        json!({ "reason": reason, "window": in_window }),
-    ) {
-        Ok(r) => r,
-        Err(e) => return err_response(e.status(), e.to_string()),
-    };
-    let handoff_id = raised.id().to_string();
-    // If this call ends before the person answers, the hand-off reads as abandoned.
-    let tracked = crate::server::browser_handoffs::Tracked::start(&handoff_id, &block_id, &req.auth.agent_id);
-    let (wait, started) = (std::time::Duration::from_secs(minutes * 60), std::time::Instant::now());
-    // The person's answer if it comes soon; else "waiting", and the agent ends its turn (`browser_waiting`).
-    let (answer, waiting) = match raised.answer_within(crate::server::browser_waiting::grace()).await {
-        Ok(answered) => answered,
-        Err(raised) => {
-            let who = crate::server::browser_waiting::Handoff { agent: &req.auth.agent_id, block_id: &block_id, banner_at: &banner_at, reason: &reason, watch, float: floated.clone() };
-            return crate::server::browser_waiting::detach_handoff(&state, who, raised, tracked, wait, started);
-        }
-    };
-    drop(waiting);
-    let open = started.elapsed();
-    tracked.finish(crate::server::browser_handoffs::State::of_answer(answer));
-    note(&block_id, &req.auth.agent_id, Kind::Handoff)
-        .target(&reason)
-        .how(How::from_answer(answer))
-        .detail(&crate::server::browser_handoffs::ended_words(answer.into(), open))
-        .record(&state);
-    let done = matches!(answer, crate::server::browser_attention::Answer::Yes | crate::server::browser_attention::Answer::YesAlways | crate::server::browser_attention::Answer::YesAsking);
-    let attached = if done { Some(watch.sentence(&state, &block_id).await) } else { None };
-    let answer = match answer {
-        crate::server::browser_attention::Answer::Yes | crate::server::browser_attention::Answer::YesAlways | crate::server::browser_attention::Answer::YesAsking => "done",
-        crate::server::browser_attention::Answer::Cancelled => "cancelled",
-        crate::server::browser_attention::Answer::TimedOut => "timed_out",
-    };
-    (StatusCode::OK, Json(json!({ "ok": true, "data": { "answer": answer, "handoff_id": handoff_id, "open_secs": open.as_secs(), "attached": attached, "float": floated } }))).into_response()
-}
-
-/// `POST /api/v1/host/browser_attention` — the user's answer to a hand-off
-/// or approval banner, relayed by the CEF host. Only the host can call it:
-/// `X-Host-Token` must be the IPC token the host registered with
-/// (`host_ipc.Register`), which agents never see; the instance auth key
-/// alone, which every agent has, isn't enough.
-pub(crate) async fn handle_host_browser_attention(
-    State(state): State<AppState>,
-    headers: axum::http::HeaderMap,
-    Json(body): Json<serde_json::Value>,
-) -> impl IntoResponse {
-    if !from_host(&state, &headers).await {
-        return err_response(StatusCode::FORBIDDEN, "only the AgentMux host can answer a pane's request".to_string());
-    }
-    let s = |k: &str| body.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let (block_id, id, decision) = (s("block_id"), s("id"), s("decision"));
-    if decision == "give_back" {
-        return crate::server::browser_retake::give_back(&state, &block_id);
-    }
-    let Some(answer) = crate::server::browser_attention::Answer::parse(&decision) else {
-        return err_response(StatusCode::BAD_REQUEST, format!("unknown decision {decision:?}"));
-    };
-    match crate::server::browser_attention::resolve(&id, &block_id, answer) {
-        Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
-        Err(e) => {
-            // Nothing waits on that banner any more: take it down.
-            crate::server::browser_attention::clear_stale(&state, &block_id, &id);
-            err_response(StatusCode::NOT_FOUND, e)
-        }
-    }
-}
-
 /// Is this request from the CEF host? `X-Host-Token` must be the IPC token
 /// the host registered with (`host_ipc.Register`), which agents never see;
 /// the instance auth key alone, which every agent has, isn't enough.
@@ -1213,227 +1228,6 @@ pub(crate) fn owning_agent(block: &crate::backend::obj::Block, block_id: &str) -
     crate::server::browser_owner::check(Some(block), Some(agent.as_str()), &agent, block_id)
         .ok()
         .map(|()| agent)
-}
-
-/// Give the popup pane `popup` to `agent` (the opener's owner, if any), if the
-/// opener is still that agent's; if the person took it over meanwhile, clear
-/// the owner `popup` was created with. Returns who drives the popup.
-fn record_popup_owner(state: &AppState, opener: &str, popup: &str, agent: Option<String>) -> Option<String> {
-    let agent = agent?;
-    let still = state
-        .mstore
-        .get::<crate::backend::obj::Block>(opener)
-        .ok()
-        .flatten()
-        .and_then(|b| owning_agent(&b, opener))
-        .is_some_and(|a| a.eq_ignore_ascii_case(&agent));
-    if still {
-        crate::server::browser_owner::record(popup, &agent);
-        return Some(agent);
-    }
-    let mut clear = crate::backend::obj::MetaMapType::new();
-    clear.insert(crate::server::browser_owner::OWNER_META_KEY.to_string(), serde_json::Value::Null);
-    if let Err(e) = crate::server::http_shell::broadcast_meta_update(state, popup, &clear) {
-        tracing::warn!(pane = %popup, error = %e, "[browser-popup] couldn't clear the popup's owner");
-    }
-    None
-}
-
-/// `POST /api/v1/host/browser_popup` — a browser pane's page opened a popup
-/// (docs/specs/SPEC_BROWSER_PANE_POPUPS_ADOPTED_2026_10_08.md). Only the host
-/// calls it, from `on_before_popup`. Answers `{admitted: true, pane}` when
-/// srv opened the popup as a pane tab (a window: beside its opener), or `{admitted: false,
-/// reason}`, and the host opens it in the system browser as it always did.
-pub(crate) async fn handle_host_browser_popup(
-    State(state): State<AppState>,
-    headers: axum::http::HeaderMap,
-    Json(body): Json<serde_json::Value>,
-) -> impl IntoResponse {
-    use crate::server::browser_popup as popup;
-    if !from_host(&state, &headers).await {
-        return err_response(StatusCode::FORBIDDEN, "only the AgentMux host can report a popup".to_string());
-    }
-    let s = |k: &str| body.get(k).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    let (opener, url, opener_url, as_window) = (s("opener"), s("url"), s("opener_url"), s("asked") == "window");
-    let user_gesture = body.get("user_gesture").and_then(|v| v.as_bool()).unwrap_or(false);
-    let refused = |reason: &str| {
-        (StatusCode::OK, Json(json!({ "ok": true, "data": { "admitted": false, "reason": reason } }))).into_response()
-    };
-    let block = match state.mstore.get::<crate::backend::obj::Block>(&opener) {
-        Ok(Some(b)) => b,
-        Ok(None) => return refused("the pane that opened it is gone"),
-        Err(e) => return err_response(StatusCode::INTERNAL_SERVER_ERROR, format!("load pane {opener:?}: {e}")),
-    };
-    if block.meta.get("view").and_then(|v| v.as_str()) != Some("browser") {
-        return refused("it was not opened by a browser pane");
-    }
-    // The opener's owner, if the whole chain above it (when the opener is a
-    // popup pane itself) is still that agent's: a popup from a popup of a pane
-    // the person took over belongs to nobody.
-    let owner = owning_agent(&block, &opener)
-        .filter(|agent| opener_allows(&state, Some(&block), agent, &opener).is_ok());
-    // The person's own click, while the agent has been quiet on the pane, opens
-    // the person's pane: no site limit and no agent (browser_agent_calls.rs).
-    let by_person = crate::server::browser_agent_calls::person_clicked(&opener, user_gesture);
-    let drive = owner.clone().filter(|_| !by_person);
-    if !by_person {
-        if let Some(why) = crate::server::browser_allowlist::refuse_popup(&opener, &url) { return refused(why); }
-    }
-    // The count and the slot are taken together: two popups reported at once
-    // can't both fit under the cap. The slot is given back if the pane
-    // doesn't open.
-    let root = chain_root(&state, &opener);
-    let reservation = match popup::reserve(
-        &opener,
-        &root,
-        |id| matches!(state.mstore.get::<crate::backend::obj::Block>(id), Ok(Some(_))),
-        |taken| popup::decide(&url, &opener_url, user_gesture, owner.is_some(), taken),
-    ) {
-        Ok(r) => r,
-        Err(r) => {
-            tracing::info!(opener = %opener, url = %url, reason = r.reason(), "[browser-popup] not opened as a pane");
-            return refused(r.reason());
-        }
-    };
-
-    let mut cmd = crate::backend::rpc_types::CommandPaneOpenData {
-        view: "browser".to_string(),
-        file: None,
-        url: Some(url.clone()),
-        cwd: None,
-        title: None,
-        tab_id: None,
-        split_direction: as_window.then(|| "right".to_string()),
-        split_reference_block_id: as_window.then(|| opener.clone()),
-        // The person clicked: show them the popup. An agent's popup opens
-        // without taking the person's focus, like OpenBrowser.
-        focus: Some(drive.is_none()),
-        tree_expanded: None,
-        floating: None,
-        meta: None,
-        skip_placement: None,
-        stack_onto_block_id: (!as_window).then(|| opener.clone()),
-        connection: None,
-        auth: None,
-        ..Default::default()
-    };
-    let mut meta = match crate::server::app_api::pane::build_pane_meta(&cmd) {
-        Ok(m) => m,
-        Err(e) => return err_response(StatusCode::BAD_REQUEST, e),
-    };
-    popup::mark_popup_meta(&mut meta, &opener, &opener_url);
-    crate::server::browser_identity::inherit(&mut meta, &block);
-    // On the new pane from the start, so the host has it before the first load.
-    let chain = crate::server::browser_allowlist::list_for(&opener).filter(|_| !by_person);
-    crate::server::browser_allowlist::mirror(&mut meta, chain.as_deref());
-    if let Some(agent) = &drive {
-        meta.extend(crate::server::browser_owner::driver_meta(agent));
-    }
-    cmd.meta = Some(meta);
-    let result = match crate::server::app_api::open_pane(&state, cmd).await {
-        Ok(r) => r,
-        Err(e) => return err_response(StatusCode::INTERNAL_SERVER_ERROR, e),
-    };
-    let joined = chain.and_then(|_| crate::server::browser_allowlist::join(&result.block_id, &opener));
-    // The opener's owner owns its popup, from srv's own record, never from the
-    // page or a client. Checked again now the pane is open: the person may have
-    // taken the opener over meanwhile, and then the agent gets neither.
-    let owner = record_popup_owner(&state, &opener, &result.block_id, drive);
-    reservation.commit(&result.block_id);
-    crate::server::browser_allowlist::settle_popup_pane(&state, &result.block_id, joined, owner.is_some()).await;
-    tracing::info!(
-        opener = %opener, pane = %result.block_id, url = %url, owner = ?owner,
-        "[browser-popup] popup opened as a pane"
-    );
-    (
-        StatusCode::OK,
-        Json(json!({ "ok": true, "data": { "admitted": true, "pane": result.block_id } })),
-    )
-        .into_response()
-}
-
-/// `POST /api/v1/host/browser_popup_window` — the host created, navigated
-/// or closed a popup window (a native window a browser pane's page opened;
-/// SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §4). Body
-/// `{event: "opened"|"navigated"|"closed", popup, opener, url}`. Only the
-/// host can call it. The window's owner is the opener's, from srv's own
-/// record; the opener's popup-windows strip is kept current.
-pub(crate) async fn handle_host_browser_popup_window(
-    State(state): State<AppState>,
-    headers: axum::http::HeaderMap,
-    Json(body): Json<serde_json::Value>,
-) -> impl IntoResponse {
-    use crate::server::browser_popup as popup;
-    if !from_host(&state, &headers).await {
-        return err_response(StatusCode::FORBIDDEN, "only the AgentMux host can report a popup window".to_string());
-    }
-    let s = |k: &str| body.get(k).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    let (event, id, opener, url) = (s("event"), s("popup"), s("opener"), s("url"));
-    if !popup::is_window_id(&id) {
-        return err_response(StatusCode::BAD_REQUEST, format!("not a popup window id: {id:?}"));
-    }
-    let touched = match event.as_str() {
-        "opened" => {
-            let block = match state.mstore.get::<crate::backend::obj::Block>(&opener) {
-                Ok(Some(b)) if b.meta.get("view").and_then(|v| v.as_str()) == Some("browser") => b,
-                // Not from a browser pane srv knows: nobody drives it.
-                _ => return (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
-            };
-            let owner = owning_agent(&block, &opener)
-                .filter(|agent| opener_allows(&state, Some(&block), agent, &opener).is_ok());
-            tracing::info!(popup = %id, opener = %opener, url = %url, owner = ?owner, "[browser-popup] popup window opened");
-            popup::window_opened(&id, &opener, &url, owner);
-            Some(opener)
-        }
-        "navigated" => popup::window_navigated(&id, &url),
-        "closed" => {
-            tracing::info!(popup = %id, "[browser-popup] popup window closed");
-            popup::window_closed(&id)
-        }
-        other => return err_response(StatusCode::BAD_REQUEST, format!("unknown event {other:?}")),
-    };
-    if let Some(opener) = touched {
-        update_popup_windows_strip(&state, &opener);
-    }
-    (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
-}
-
-/// Forget every popup window and clear every opener's strip. Called when the
-/// host registers: after either side restarts, the windows srv knew of are
-/// gone or no longer known, and the strip, which is saved with the pane, must
-/// not keep listing them.
-pub(crate) fn reset_popup_windows(state: &AppState) {
-    use crate::server::browser_popup as popup;
-    // The windows opened from this srv's panes (in a test, other srvs share
-    // the record).
-    popup::clear_windows(|opener| matches!(state.mstore.get::<crate::backend::obj::Block>(opener), Ok(Some(_))));
-    let blocks = match state.mstore.get_all::<crate::backend::obj::Block>() {
-        Ok(b) => b,
-        Err(e) => {
-            tracing::warn!(error = %e, "[browser-popup] couldn't list panes to clear popup-window strips");
-            return;
-        }
-    };
-    for b in blocks.into_iter().filter(|b| b.meta.get(popup::POPUP_WINDOWS_META_KEY).is_some_and(|v| !v.is_null())) {
-        let mut meta = crate::backend::obj::MetaMapType::new();
-        meta.insert(popup::POPUP_WINDOWS_META_KEY.to_string(), serde_json::Value::Null);
-        if let Err(e) = crate::server::http_shell::broadcast_meta_update(state, &b.oid, &meta) {
-            tracing::debug!(block = %b.oid, error = %e, "[browser-popup] stale popup-window strip not cleared");
-        }
-    }
-}
-
-/// Rewrite `opener`'s popup-windows strip (`browser:popup_windows`). The
-/// opener may be closing; then there's nothing to update.
-fn update_popup_windows_strip(state: &AppState, opener: &str) {
-    use crate::server::browser_popup as popup;
-    let value = popup::strip_value(opener);
-    let value = if value.as_array().is_some_and(|a| a.is_empty()) { serde_json::Value::Null } else { value };
-    let mut meta = crate::backend::obj::MetaMapType::new();
-    meta.insert(popup::POPUP_WINDOWS_META_KEY.to_string(), value);
-    if let Err(e) = crate::server::http_shell::broadcast_meta_update(state, opener, &meta) {
-        tracing::debug!(opener = %opener, error = %e, "[browser-popup] popup-windows strip not updated");
-    }
 }
 
 /// `POST /api/v1/ui/browser/act` — backs `BrowserClick`, `BrowserFill`,

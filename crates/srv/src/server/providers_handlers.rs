@@ -13,7 +13,7 @@
 
 use std::sync::Arc;
 
-use crate::backend::model_catalog::{fetch_model_catalog, resolve_access_token, CatalogModel};
+use crate::backend::model_catalog::CatalogModel;
 use crate::backend::providers::get_provider;
 use crate::backend::rpc::engine::WshRpcEngine;
 
@@ -43,27 +43,13 @@ pub struct HarnessSwitchParams {
     pub value: String,
 }
 
-/// The catalog fetched with the login in `dir` (or `CLAUDE_CODE_OAUTH_TOKEN`, once); `None` with no token, or no models.
-async fn models_with(dir: &std::path::Path, tried_env: &mut bool) -> Option<Vec<CatalogModel>> {
-    let token = resolve_access_token(dir, false).await?;
-    // The env var answers the same for every folder: a second try would repeat the first.
-    if std::env::var("CLAUDE_CODE_OAUTH_TOKEN").ok().as_deref() == Some(token.as_str()) {
-        if *tried_env {
-            return None;
-        }
-        *tried_env = true;
-    }
-    fetch_model_catalog(&token).await
-}
-
 fn empty_result() -> Result<ProvidersModelsResult, String> {
     Ok(ProvidersModelsResult { models: vec![] })
 }
 
 pub fn register_providers_handlers(engine: &Arc<WshRpcEngine>, _state: &AppState) {
-    // providers.models → authoritative model list for a provider: Claude's
-    // from GET /v1/models with the account-global OAuth token, Codex's from
-    // its CLI's per-account cache.
+    // providers.models → the model list a provider reports: Codex's from its CLI's per-account cache, an ACP
+    // harness's from what it reported last; Claude and the rest keep the frontend's bundled catalog (empty here).
     engine.register_typed(
         "providers.models",
         move |params: ProvidersModelsParams, _ctx| async move {
@@ -96,46 +82,14 @@ pub fn register_providers_handlers(engine: &Arc<WshRpcEngine>, _state: &AppState
                 if provider.controller_type_str() == "acp" {
                     return Ok(ProvidersModelsResult { models: crate::backend::harness_options::models_for(provider.id) });
                 }
-                if provider.id != "claude" {
-                    return empty_result();
-                }
-
-                // The catalog is the same whichever account asks. A login is looked for in the shared folder and in
-                // each account's own (agents bound to an account run on its login, so the shared folder may hold
-                // none), the most recently written first, and the first that answers with models is used. If data
-                // paths can't be resolved (CI / unusual env), stay best-effort per the module contract: empty list
-                // → FE keeps its static catalog, rather than erroring the RPC.
-                let paths = match agentmux_common::DataPaths::from_env() {
-                    Some(p) => p,
-                    None => return empty_result(),
-                };
-                let dirs = crate::backend::model_catalog::claude_login_dirs(
-                    &paths.provider_auth_dir(provider.auth_dir_name),
-                    &paths.identities_dir(),
-                    provider.auth_dir_name,
-                );
-                // `allow_keychain_fallback: false` — this RPC is fired automatically, unprompted (at startup and
-                // when a model menu opens). Persisting or reading back a stored fallback token (model_catalog.rs's
-                // steps 2/3) can trigger an interactive macOS Keychain password prompt; a background model-label
-                // refresh must never surface one. The `CLAUDE_CODE_OAUTH_TOKEN` env var itself is still honored
-                // either way (a plain process-env read, no keychain involved).
-                let mut tried_env = false;
-                // At most a few logins are tried, so an install with many accounts never makes this a burst of requests.
-                for dir in dirs.iter().take(4) {
-                    if let Some(models) = models_with(dir, &mut tried_env).await {
-                        return Ok(ProvidersModelsResult { models });
-                    }
-                }
-                if dirs.is_empty() {
-                    if let Some(models) = models_with(&paths.provider_auth_dir(provider.auth_dir_name), &mut tried_env).await {
-                        return Ok(ProvidersModelsResult { models });
-                    }
-                }
+                // Claude: the bundled catalog (the frontend's own list). AgentMux does not read a Claude subscription
+                // sign-in to ask Anthropic for a list: its terms allow that sign-in only in Claude Code. Any other
+                // provider falls back to the frontend's static catalog too.
                 empty_result()
         },
     );
 
-    // agent.harness.switch → move an ACP harness's open session to a model or effort it lists (`session/set_config_option`).
+    // agent.harness.switch → move an ACP harness's open session to a model or effort it lists (`session/set_config_option`, or `session/set_model` for a model its older `models` block lists).
     // Answers when the harness has; refuses with the harness's own reason.
     engine.register_typed("agent.harness.switch", move |params: HarnessSwitchParams, _ctx| async move {
         use crate::backend::blockcontroller::acp::AcpController;

@@ -9,6 +9,9 @@ import { createWhisperVoiceSession } from "./whisperVoiceEngine";
 export interface PaneVoiceHandle {
     appendFinal: (text: string) => void;
     setInterim: (text: string) => void;
+    /** Sends what is in the pane (the composer's Send). A pane that has it lets the person end a dictation with
+     *  "send it"; a pane without it (a terminal) keeps those words as text. */
+    submit?: () => void;
     /** The pane says itself, where the person is looking, that voice input is not set up
      *  (`VoiceSession.notSetUp`). A pane without it gets the app's toast. */
     showsSetupNotice?: boolean;
@@ -18,7 +21,8 @@ export interface PaneVoiceHandle {
 export interface VoiceSetupGap {
     /** The pane whose mic was asked for. */
     blockId: string | null;
-    /** `groq-key`, `whisper-cli` or `whisper-model`; `off` when voice input is switched off. */
+    /** `groq-key`, `whisper-cli` or `whisper-model`; `off` when voice input is switched off; `groq-key-refused` once
+     *  Groq has refused the key; `groq-rate-limited`, `groq-unavailable` or `groq-network` for a transcription that failed. */
     missing: string;
     /** srv's own sentence for it. */
     detail: string | null;

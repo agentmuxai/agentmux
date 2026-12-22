@@ -30,6 +30,7 @@ import type { LayoutModel } from "@/layout/lib/layoutModel";
 import { effectiveStack } from "@/layout/lib/layoutStack";
 import { findNode } from "@/layout/lib/layoutNode";
 import { docTabHost, type DocTabHost } from "@/app/doc-tabs/doc-tab-hosts";
+import { t } from "@/app/i18n/i18n";
 
 /** The Editor already in pane `nodeId`'s stack, if one is mounted. */
 function editorHostOfPane(model: LayoutModel, nodeId: string): { blockId: string; host: DocTabHost } | undefined {
@@ -70,7 +71,7 @@ export function openPaneTabWidgetPicker(
         void addWidgetAsPaneTab(model, nodeId, blockDef, newTabMeta?.(view)).catch((err: unknown) => {
             pushNotification({
                 icon: "fa-triangle-exclamation",
-                title: "New tab failed",
+                title: t("paneTabPicker.newTabFailed"),
                 message: err instanceof Error ? err.message : String(err),
                 timestamp: new Date().toISOString(),
                 type: "error",

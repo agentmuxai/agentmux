@@ -60,12 +60,17 @@ async fn run_drone_job_create(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Str
     let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
     let job = &v["job"];
     let notes: String = v["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).map(|n| format!("\nNote: {n}")).collect();
+    let drone_id = v["drone_id"].as_str().or_else(|| body["action"]["drone_id"].as_str()).unwrap_or("?");
+    let drone_name = v["drone_name"].as_str().filter(|s| !s.is_empty()).unwrap_or(drone_id);
+    let trigger_id = v["trigger_id"].as_str().or_else(|| job["id"].as_str()).unwrap_or("?");
     Ok(format!(
-        "Created drone job '{}' (id={})\nRuns drone {}\nTrigger: {}\nNext fire: {}{notes}",
+        "Added trigger '{}' to drone '{}' (trigger id={}, drone id={})\nRuns drone {}\nTrigger: {}\nNext fire: {}{notes}",
         job["name"].as_str().unwrap_or("?"),
-        job["id"].as_str().unwrap_or("?"),
-        body["action"]["drone_id"].as_str().unwrap_or("?"),
-        body["trigger"]["kind"].as_str().unwrap_or("?"),
+        drone_name,
+        trigger_id,
+        drone_id,
+        drone_id,
+        job["trigger_kind"].as_str().or_else(|| body["trigger"]["kind"].as_str()).unwrap_or("?"),
         job["next_fire"].as_str().unwrap_or("none (an event starts it)"),
     ))
 }
@@ -121,14 +126,17 @@ async fn run_cron_create(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> 
         .filter_map(|n| n.as_str())
         .map(|n| format!("\nNote: {n}"))
         .collect();
+    let drone_id = v["drone_id"].as_str().unwrap_or("?");
+    let trigger_id = v["trigger_id"].as_str().or_else(|| job["id"].as_str()).unwrap_or("?");
     Ok(format!(
-        "Created cron job '{}' (id={})\nExpression: {} {}\nNext fire: {}\nTarget: {}{notes}",
+        "Created one-step drone '{}' (drone id={}, trigger id={})\nSends the prompt to {}\nExpression: {} {}\nNext fire: {}{notes}",
         job["name"].as_str().unwrap_or(name),
-        job["id"].as_str().unwrap_or("?"),
+        drone_id,
+        trigger_id,
+        target,
         expression,
         job["tz"].as_str().unwrap_or("UTC"),
         job["next_fire"].as_str().unwrap_or("unknown"),
-        target,
     ))
 }
 
@@ -142,13 +150,13 @@ async fn run_cron_delete(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> 
         .map_err(|e| anyhow::anyhow!("cron delete request failed: {e}"))?;
     let status = resp.status();
     if status.as_u16() == 404 {
-        return Ok(format!("Job '{id}' not found (already deleted or wrong id)"));
+        return Ok(format!("Trigger '{id}' not found (already deleted or wrong id)"));
     }
     if !status.is_success() {
         let text = resp.text().await.unwrap_or_default();
         anyhow::bail!("Schedule delete failed: HTTP {status} — {text}");
     }
-    Ok(format!("Deleted cron job {id}"))
+    Ok(format!("Deleted trigger {id}"))
 }
 
 async fn run_cron_list(_arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
@@ -167,18 +175,25 @@ async fn run_cron_list(_arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     // Pause all: the operator's switch over every job.
     let paused_all = v.get("paused_all").filter(|p| p.is_object()).map(|p| {
         format!(
-            "The operator paused every job (Pause all, {}): scheduled fires are skipped and run_now is refused until they resume them.",
+            "The operator paused every trigger (Pause all, {}): scheduled fires are skipped and run_now is refused until they resume them.",
             ago(p["set_at_ms"].as_i64().unwrap_or(0))
         )
     });
     if jobs.is_empty() {
         return Ok(paused_all.map(|p| format!("{p}
-No cron jobs configured.")).unwrap_or_else(|| "No cron jobs configured.".to_string()));
+No drone triggers configured.")).unwrap_or_else(|| "No drone triggers configured.".to_string()));
     }
     let mut lines: Vec<String> = paused_all.into_iter().collect();
-    lines.push(format!("{} cron job(s):", jobs.len()));
+    lines.push(format!("{} drone trigger(s):", jobs.len()));
     for j in &jobs {
-        let status_str = if j["enabled"].as_bool().unwrap_or(false) { "enabled" } else { "paused" };
+        let status_str = if j["enabled"].as_bool().unwrap_or(false) {
+            "enabled".to_string()
+        } else {
+            match j["paused_reason"].as_str().map(str::trim).filter(|r| !r.is_empty()) {
+                Some(reason) => format!("paused: {reason}"),
+                None => "paused".to_string(),
+            }
+        };
         let next = j["next_fire"].as_str().unwrap_or("—");
         let fires = j["fire_count"].as_i64().unwrap_or(0);
         let max = j["max_fires"].as_i64().map(|n| format!("/{n}")).unwrap_or_default();
@@ -191,8 +206,17 @@ No cron jobs configured.")).unwrap_or_else(|| "No cron jobs configured.".to_stri
             0 => String::new(),
             n => format!("  missed={n} ({})", j["last_miss_reason"].as_str().unwrap_or("")),
         };
+        let drone_id = j["drone_id"].as_str().unwrap_or("");
+        let drone_name = j["drone_name"].as_str().unwrap_or("");
+        let drone_label = if !drone_name.is_empty() {
+            drone_name.to_string()
+        } else if !drone_id.is_empty() {
+            format!("{drone_id} (drone missing)")
+        } else {
+            "(drone missing)".to_string()
+        };
         lines.push(format!(
-            "  {}  {}  [{}]  fires={fires}{max}{missed}{over_cap}  next={}  expr='{}'{age_bound}\n      last run: {last}",
+            "  {}  {}  [{}]  drone={drone_label}  fires={fires}{max}{missed}{over_cap}  next={}  expr='{}'{age_bound}\n      last run: {last}",
             j["id"].as_str().unwrap_or("?"),
             j["name"].as_str().unwrap_or("?"),
             status_str,
@@ -236,9 +260,9 @@ async fn run_cron_history(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
     let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
     let runs = v["runs"].as_array().cloned().unwrap_or_default();
     if runs.is_empty() {
-        return Ok(format!("No runs recorded for job {id}."));
+        return Ok(format!("No runs recorded for trigger {id}."));
     }
-    let mut lines = vec![format!("{} run(s) of job {id}, newest first:", runs.len())];
+    let mut lines = vec![format!("{} run(s) of trigger {id}, newest first:", runs.len())];
     lines.extend(runs.iter().map(|r| format!("  {}", run_brief(r))));
     Ok(lines.join("\n"))
 }
@@ -254,7 +278,7 @@ async fn run_cron_run_now(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if status.as_u16() == 404 {
-        return Ok(format!("Job '{id}' not found"));
+        return Ok(format!("Trigger '{id}' not found"));
     }
     if !status.is_success() {
         anyhow::bail!("Schedule run_now failed: HTTP {status} — {text}");
@@ -262,9 +286,9 @@ async fn run_cron_run_now(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
     let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
     let run_id = v["run_id"].as_str().unwrap_or("(not recorded)");
     match v["outcome"].as_str().unwrap_or("failed") {
-        "delivered" => Ok(format!("Ran job {id} now: delivered (run {run_id})")),
+        "delivered" => Ok(format!("Ran trigger {id} now: delivered (run {run_id})")),
         other => Ok(format!(
-            "Ran job {id} now: {other} (run {run_id}){}",
+            "Ran trigger {id} now: {other} (run {run_id}){}",
             v["error"].as_str().map(|e| format!(" — {e}")).unwrap_or_default()
         )),
     }

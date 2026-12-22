@@ -15,10 +15,9 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import * as MOS from "@/app/store/mos";
 import { getProvider, PROVIDERS, replaceProviderModels } from "./providers";
-import { refreshClaudeModels } from "./providers/claude-models-refresh";
 import { refreshCodexModels } from "./providers/codex-models-refresh";
 
-export const HARNESS_OPTIONS_META_KEY = "agent:harness-options";
+const HARNESS_OPTIONS_META_KEY = "agent:harness-options";
 export const HARNESS_CHOICE_META_KEY = "agent:harness-choice";
 
 export interface HarnessLevel {
@@ -27,7 +26,7 @@ export interface HarnessLevel {
 }
 
 /** What a pane's harness reports running (srv writes it at each session and each switch). */
-export interface HarnessPane {
+interface HarnessPane {
     model?: { config_id: string; current: string };
     effort?: { config_id: string; current: string; levels: HarnessLevel[] };
 }
@@ -56,9 +55,16 @@ export function isHarnessProvider(providerId: string | undefined): boolean {
     return getProvider(providerId)?.controllerType === "acp";
 }
 
-/** Whether the pane has anything to pick: the harness has reported models, now or on an earlier run, or this pane's session has. */
+/** The ACP harnesses a model route serves (`HARNESSES` in srv's `model_gateway/catalog.rs`). */
+const ROUTE_HARNESSES: ReadonlySet<string> = new Set(["grok", "opencode", "pi", "hermes"]);
+
+/**
+ * Whether the pane has anything to pick: a model route serves the harness, or the harness has reported models, now or on
+ * an earlier run, or this pane's session has. A harness that was never signed in reports none and can still take a route.
+ */
 export function harnessOffersChoice(providerId: string | undefined, meta: Record<string, unknown> | undefined): boolean {
     if (!isHarnessProvider(providerId)) return false;
+    if (ROUTE_HARNESSES.has(providerId!)) return true;
     return (getProvider(providerId!)?.models?.length ?? 0) > 0 || harnessPaneOf(meta)?.model !== undefined;
 }
 
@@ -78,13 +84,15 @@ const pickQueues = new Map<string, { tail: Promise<unknown>; last?: { choice: Re
 
 /**
  * Pick the harness's model or effort for a pane: remember it on the pane, then move the open session to it. The session may
- * not be open yet (the pick is then applied when it opens); a refusal by the harness rejects with its own reason.
+ * not be open yet (the pick is then applied when it opens); a refusal by the harness rejects with its own reason. With
+ * `open` false it is only remembered: the session is about to be replaced, and takes the pick when the new one opens.
  */
 export function pickHarnessOption(
     blockId: string,
     kind: "model" | "effort",
     value: string,
     meta: Record<string, unknown> | undefined,
+    open = true,
 ): Promise<void> {
     const queue = pickQueues.get(blockId) ?? { tail: Promise.resolve() };
     pickQueues.set(blockId, queue);
@@ -98,6 +106,7 @@ export function pickHarnessOption(
             meta: { [HARNESS_CHOICE_META_KEY]: choice } as MetaType,
         });
         queue.last = { choice, at: Date.now() };
+        if (!open) return;
         try {
             await RpcApi.AgentHarnessSwitchCommand(TabRpcClient, { block_id: blockId, kind, value }, { timeout: 20_000 });
         } catch (err: any) {
@@ -111,7 +120,7 @@ export function pickHarnessOption(
     return run;
 }
 
-export const MIN_REFRESH_INTERVAL_MS = 30_000;
+const MIN_REFRESH_INTERVAL_MS = 30_000;
 const lastRefresh = new Map<string, number>();
 
 /** Ask srv for the models a harness last reported and put them in the provider catalog; at most once per interval per harness. */
@@ -130,9 +139,8 @@ export function refreshHarnessModels(providerId: string, now: number = Date.now(
         .catch(() => lastRefresh.delete(providerId));
 }
 
-/** At startup: Claude's list (the live catalog), Codex's (from its CLI's cache), and each ACP harness's from what it last reported. */
+/** At startup: Codex's model list (from its CLI's cache) and each ACP harness's from what it last reported. Claude's is the bundled catalog. */
 export function refreshProviderModelLists(): void {
-    refreshClaudeModels();
     refreshCodexModels();
     for (const id of Object.keys(PROVIDERS)) refreshHarnessModels(id);
 }

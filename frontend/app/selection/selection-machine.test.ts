@@ -147,13 +147,24 @@ describe("the selection machine", () => {
     });
 
     describe("deadlines", () => {
+        const waitsOnSomethingElse: [string, SelectionEvent[], string][] = [
+            ["resolving", [select(1)], "the app to find it"],
+            ["switchingTab", [select(1), here(1)], "its tab to open"],
+            ["awaitingLayout", [select(1), here(1, true)], "its tab to show it"],
+            ["handoff", [select(1), { type: "resolved", intentId: 1, where: "other" }], "the other window to show it"],
+        ];
+        for (const [kind, events, on] of waitsOnSomethingElse) {
+            it(`${kind} past its deadline is not ended: the request goes on and says it waits for ${on}`, () => {
+                const { state } = run(events);
+                const t = transition(state, { type: "deadline", intentId: 1, step: state.step });
+                expect(t.state).toBe(state);
+                expect(t.effects).toEqual([{ type: "stillWaiting", intent: expect.objectContaining({ id: 1 }), on }]);
+            });
+        }
+
         const cases: [string, SelectionEvent[], string][] = [
-            ["resolving", [select(1)], "resolve-timeout"],
-            ["switchingTab", [select(1), here(1)], "tab-timeout"],
-            ["awaitingLayout", [select(1), here(1, true)], "layout-timeout"],
             ["showing", [select(1), here(1, true), ev("layoutReady", 1)], "stuck"],
             ["focusing", [select(1), here(1, true), ev("layoutReady", 1), ev("shown", 1)], "stuck"],
-            ["handoff", [select(1), { type: "resolved", intentId: 1, where: "other" }], "remote-timeout"],
         ];
         for (const [kind, events, reason] of cases) {
             it(`${kind} past its deadline fails with ${reason}, and says so`, () => {

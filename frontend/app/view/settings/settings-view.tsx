@@ -27,6 +27,7 @@ import { KanbanSection } from "./sections/kanban-section";
 import { SupervisorSection } from "./sections/supervisor-section";
 import { AdvancedSection } from "./sections/advanced-section";
 import "./settings.scss";
+import "./settings-type.scss";
 import { DURATION_LINGER_MS } from "@/app/motion/tokens";
 import { focusWhenRendered } from "@/util/focusutil";
 import { markPlace } from "@/app/deeplinks/place-mark";

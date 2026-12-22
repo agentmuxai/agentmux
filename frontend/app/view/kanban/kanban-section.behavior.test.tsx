@@ -36,6 +36,7 @@ vi.mock("@/app/store/rpc-api", () => ({
             if (h.listFails) throw new Error("srv is down");
             return h.board;
         },
+        KanbanStageCountsCommand: async () => ({ board: "main", now: 0, stages: [] }),
         KanbanActCommand: async (_c: unknown, req: unknown) => {
             h.log.push(`rpc KanbanAct ${JSON.stringify(req)}`);
             return {};
@@ -122,6 +123,7 @@ vi.mock("./kanban-new-task", () => ({
 }));
 
 import { KANBAN_NARROW_PX } from "./kanban-columns";
+import { resetBoardFollowing } from "./kanban-follow";
 import { KanbanSection } from "./kanban-section";
 
 function task(num: number, state: string, over: Record<string, unknown> = {}, card: Record<string, unknown> = {}) {
@@ -165,6 +167,7 @@ function task(num: number, state: string, over: Record<string, unknown> = {}, ca
 const agent = (name: string, state: string) => ({ name, uid: `u-${name.toLowerCase()}`, block_id: `blk-${name.toLowerCase()}`, state });
 
 beforeEach(() => {
+    resetBoardFollowing();
     class FakeResizeObserver {
         constructor(cb: (e: { contentRect: { width: number } }[]) => void) {
             h.resize = (width) => cb([{ contentRect: { width } }]);
@@ -385,6 +388,30 @@ describe("collapsed columns", () => {
         await settle();
         h.log.push(`pane changes it on its own: ${board()}`);
         await expect(out()).toMatchFileSnapshot(snap("collapsed-pane"));
+    });
+
+    it("narrows to a focused stage once, and again when asked for the same stage a second time", async () => {
+        const [focus, setFocus] = createSignal<string | null>(null);
+        const [collapsed, setCollapsed] = createSignal<string[]>([]);
+        const onFocusStageApplied = vi.fn(() => {
+            h.log.push("focus applied");
+            setFocus(null);
+        });
+        const view = render(() => (
+            <KanbanSection visible collapsed={collapsed()} onCollapsed={(ids) => setCollapsed(ids)} focusStage={focus()} onFocusStageApplied={onFocusStageApplied} />
+        ));
+        await settle();
+        const board = () => boards(view.container)[0]!.match(/"collapsed":\[[^\]]*\]/)![0];
+        setFocus("review");
+        await settle();
+        h.log.push(`focused: ${board()}`);
+        setCollapsed([]);
+        await settle();
+        h.log.push(`widened: ${board()}`);
+        setFocus("review");
+        await settle();
+        h.log.push(`focused again: ${board()}`);
+        await expect(out()).toMatchFileSnapshot(snap("collapsed-focus-stage"));
     });
 
     it("drop a pending choice after three seconds if the pane never says the same", async () => {

@@ -88,6 +88,11 @@ describe("PowerShell argument arrays in the workflows", () => {
 const pwsh = spawnSync("pwsh", ["-NoProfile", "-Command", "$PSVersionTable.PSVersion.Major"], { encoding: "utf8" });
 const HAS_PWSH = pwsh.status === 0 && Number(pwsh.stdout.trim()) >= 7;
 
+// Each test below starts a PowerShell process. A cold `pwsh` on a busy CI runner (the merge queue runs the whole suite in
+// parallel) can take longer than vitest's 5 s default, which failed the first of them now and then and passed on a re-run.
+const PWSH_TEST_TIMEOUT = 60_000;
+const PWSH_RUN_TIMEOUT = 50_000;
+
 describe.skipIf(!HAS_PWSH)("the Microsoft Store step's arguments, run in PowerShell", () => {
     const script = stepScript(read("release-core.yml"), STEP_NAME);
 
@@ -109,25 +114,61 @@ describe.skipIf(!HAS_PWSH)("the Microsoft Store step's arguments, run in PowerSh
         const env = { ...process.env, STORE_PRODUCT_ID: "PRODUCT", GITHUB_STEP_SUMMARY: summary, GITHUB_OUTPUT: output, RECORDED_ARGS: recorded };
         if (commit === undefined) delete env.MSSTORE_COMMIT;
         else env.MSSTORE_COMMIT = commit;
-        const r = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-File", join(dir, "step.ps1")], { cwd: dir, env, encoding: "utf8" });
+        const r = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-File", join(dir, "step.ps1")], { cwd: dir, env, encoding: "utf8", timeout: PWSH_RUN_TIMEOUT });
         expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0);
         return JSON.parse(readFileSync(recorded, "utf8"));
     }
 
-    it("leaves a draft with --noCommit as one whole argument when MSSTORE_COMMIT is unset", () => {
+    it("leaves a draft with --noCommit as one whole argument when MSSTORE_COMMIT is unset", { timeout: PWSH_TEST_TIMEOUT }, () => {
         const args = run(undefined);
         expect(args.slice(0, 1)).toEqual(["publish"]);
         expect(args.at(-1)).toBe("--noCommit");
         expect(args.filter((a) => a.length === 1)).toEqual([]); // no argument was split into letters
     });
 
-    it("leaves a draft when MSSTORE_COMMIT is anything but true", () => {
+    it("leaves a draft when MSSTORE_COMMIT is anything but true", { timeout: PWSH_TEST_TIMEOUT }, () => {
         expect(run("false").at(-1)).toBe("--noCommit");
     });
 
-    it("sends no extra argument when MSSTORE_COMMIT is true", () => {
+    it("sends no extra argument when MSSTORE_COMMIT is true", { timeout: PWSH_TEST_TIMEOUT }, () => {
         const args = run("true");
         expect(args).not.toContain("--noCommit");
         expect(args.at(-1)).toBe("PRODUCT");
+    });
+});
+
+/** The text of one job of release-core.yml, from its `  name:` line to the next job. */
+function jobText(text, name) {
+    const at = text.search(new RegExp(`^  ${name}:\\s*$`, "m"));
+    if (at < 0) return "";
+    const rest = text.slice(at + 1);
+    const next = rest.search(/^ {2}[a-z0-9-]+:\s*$/m);
+    return next < 0 ? rest : rest.slice(0, next);
+}
+
+describe("a Store-listing-only run (MSSTORE_LISTING_ONLY names the run's own tag)", () => {
+    const core = read("release-core.yml");
+
+    it("skips the gate, and with it everything that builds, signs or publishes", () => {
+        expect(jobText(core, "gate")).toMatch(/^ {4}if: \$\{\{ vars\.MSSTORE_LISTING_ONLY != github\.ref_name \}\}/m);
+        // `suite` needs the gate, and `sign-release` and `publish` need `suite` to have succeeded: a skipped gate publishes nothing.
+        expect(jobText(core, "suite")).toMatch(/^ {4}needs: gate\s*$/m);
+        for (const job of ["sign-release", "publish"]) {
+            expect(jobText(core, job), job).toContain("needs.suite.result == 'success'");
+        }
+    });
+
+    it("lets the Store job run alone only for a tag the variable names, and still only when the Store switch is on", () => {
+        const store = jobText(core, "ms-store");
+        expect(store).toContain("vars.MSSTORE_SUBMIT_ENABLED == 'true'");
+        expect(store).toContain("vars.MSSTORE_LISTING_ONLY == github.ref_name && github.ref_type == 'tag'");
+        expect(store).toContain("environment: release-store");
+    });
+
+    it("takes the images from main and the package from the tag's release", () => {
+        const store = jobText(core, "ms-store");
+        expect(store).toContain("ref: ${{ vars.MSSTORE_LISTING_ONLY == github.ref_name && 'main' || github.sha }}");
+        expect(store).toContain("TAG: ${{ needs.gate.outputs.version && format('v{0}', needs.gate.outputs.version) || github.ref_name }}");
+        expect(store).toContain('gh release download "$TAG"');
     });
 });

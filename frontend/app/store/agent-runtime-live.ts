@@ -5,22 +5,26 @@
 // and a timer. One store serves the window (the status bar, My Agents and the Swarm read it), so
 // srv is asked once and each agent's event is followed once.
 
-import { isSlowShow, isWorkspaceClosedFailure, revealFailureText, slowShowText } from "@/app/selection/reveal-failure";
+import { t } from "@/app/i18n/i18n";
+import { deleteLayoutModelForTab } from "@/layout/index";
+import { isUnplacedShow, isWorkspaceClosedFailure, revealFailureText, slowShowText } from "@/app/selection/reveal-failure";
 import { isFailure } from "@/app/selection/selection-machine";
 import { noteOpenedByPerson } from "@/app/store/agent-open-note";
 import { reopenParkedWhereItWas, type ParkedReopenDeps } from "@/app/store/agent-parked";
-import { atoms, MOS, pushNotification, removeNotificationById } from "@/app/store/global";
+import { atoms, MOS, pushNotification, removeNotificationById, workspace } from "@/app/store/global";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { WorkspaceService } from "@/app/store/services";
+import { setActiveTab } from "@/app/store/tab-actions";
 import { isSharedFolderRefusal, OPEN_ASK_META } from "@/app/store/shared-folder-open";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import { createRoot } from "solid-js";
 import { createAgentRuntimeStore, type AgentRuntimeStore } from "./agent-runtime";
 
 /** The store on srv. */
-export function createLiveAgentRuntimeStore(): AgentRuntimeStore {
+function createLiveAgentRuntimeStore(): AgentRuntimeStore {
     return createAgentRuntimeStore({
         list: () => RpcApi.AgentRuntimeListCommand(TabRpcClient, {}),
         subscribe: (agentId, handler) => onMuxEvent(`agentruntime:changed:${agentId}`, handler),
@@ -55,10 +59,11 @@ function noteStarting(name: string, agentId: string): () => void {
             id,
             icon: "fa-hourglass-half",
             title: name,
-            message: `Starting ${name}…`,
+            message: t("agentRuntime.starting", { name }),
             timestamp: new Date().toISOString(),
             type: "info",
             persistent: true,
+            history: false,
         });
     }, STARTING_NOTICE_AFTER_MS);
     return () => {
@@ -97,6 +102,50 @@ export async function openAgentInActiveTab(
     }
 }
 
+/** Open an agent in a tab of its own: a tab per agent, the agent starting in it. My Agents and the Swarm use
+ *  `openAgentInActiveTab`; this is for a caller arranging several agents (Move in's ready step), where each one
+ *  gets the tab the spec asks for. Resolves to why srv refused, as `openAgentInActiveTab` does.
+ *
+ *  An agent that already has a pane — shown in a tab or parked (`block_id` on its runtime row) — takes the
+ *  existing-pane path instead: srv would reuse that pane for the open either way, and a tab created first
+ *  would be left empty, one per repeated Open (#50143). A failed open likewise closes the tab it made, so no
+ *  empty tab is left behind. */
+export async function openAgentInNewTab(agent: Pick<AgentRuntime, "agent_id" | "name">): Promise<string | undefined> {
+    const ws = workspace();
+    if (!ws) return t("agentRuntime.noWindow");
+    const existingBlockId = sharedAgentRuntime()
+        .rows()
+        .find((r) => r.agent_id === agent.agent_id)?.block_id;
+    if (existingBlockId) return openAgentInActiveTab(agent);
+    noteOpenedByPerson(agent.agent_id);
+    const stopStartingNotice = noteStarting(agent.name, agent.agent_id);
+    let tabId: string | undefined;
+    try {
+        tabId = await WorkspaceService.CreateTab(ws.oid, agent.name, false, false);
+        // Show the new tab before the open: a layout update for a tab whose model is not mounted yet is missed,
+        // which would leave the agent's pane created on the server and invisible here (see editor-open.ts).
+        await setActiveTab(tabId);
+        await RpcApi.AgentOpenCommand(TabRpcClient, { agent_id: agent.agent_id, tab_id: tabId, focus: true });
+        return undefined;
+    } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        console.warn(`[agent-runtime] opening ${agent.name} in a new tab failed`, e);
+        if (tabId) {
+            // The tab we made holds nothing: close it (the tab bar's own close path) rather than leave an
+            // empty tab per failed Open. Best effort — the refusal above is what the caller shows.
+            try {
+                await WorkspaceService.CloseTab(ws.oid, tabId);
+                deleteLayoutModelForTab(tabId);
+            } catch {
+                // Nothing more to do: an empty tab remains, but the open's reason still reaches the caller.
+            }
+        }
+        return message;
+    } finally {
+        stopStartingNotice();
+    }
+}
+
 /** srv held the open for a shared folder: an agent pane asks the person in place, then opens the agent into itself. */
 async function askInAPane(agent: Pick<AgentRuntime, "agent_id" | "name">, refusal: string): Promise<string | undefined> {
     try {
@@ -122,6 +171,7 @@ function noteSlowShow(name: string): void {
         timestamp: new Date().toISOString(),
         type: "info",
         expiration: Date.now() + SLOW_SHOW_NOTICE_MS,
+        history: false,
     });
 }
 
@@ -152,14 +202,16 @@ const parkedDeps = (open: (tabId: string) => Promise<unknown>, name: string): Pa
         } catch {
             // srv still has the answer: the reveal reloads what it reads
         }
-        const result = await revealBlock(blockId, { tabId, source: "open", quiet: true });
+        // The reopen puts the pane back in its tab in another window: like switching to a pane already there,
+        // the other window must actually come to the front, or the open reports that it did not.
+        const result = await revealBlock(blockId, { tabId, source: "open", quiet: true, requireRaised: true });
         if (!isFailure(result)) return { ok: true };
         // A newer reveal took over: it shows the pane, and says why itself when it cannot.
         if (result.reason === "superseded") return { ok: false, superseded: true };
-        // The attach worked, so the pane is back; the reveal only ran out of time waiting for a slow window. Not a
-        // failure of the open, and not an error on anyone's row: one neutral notice. No reveal stays pending after
-        // the deadline, so the notice does not promise the pane will show by itself.
-        if (isSlowShow(result)) {
+        // The attach worked, so the pane is back; this window's copy still says it is parked, so it has no pane to
+        // show yet. Not a failure of the open, and not an error on anyone's row: one neutral notice. A reveal that
+        // is only slow does not end here: it goes on waiting and says what for, in its own notice.
+        if (isUnplacedShow(result)) {
             noteSlowShow(name);
             return { ok: true };
         }

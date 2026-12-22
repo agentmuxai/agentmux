@@ -45,16 +45,16 @@ Agents: yes. Surfaces: desktop, web.
 | Link | Opens |
 |---|---|
 | `agentmux://connectors` | Connectors |
-| `agentmux://connectors/<section>#<id>` | `accounts` (Accounts), `mcp` (MCP servers), `remotes` (Remotes) |
+| `agentmux://connectors/<section>#<id>` | `accounts` (Accounts), `mcp` (MCP servers), `remotes` (Remotes), `assistants` (Assistants) |
 
-## Memory (`memory`)
+## Mind (`memory`)
 
 Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
-| `agentmux://memory` | Memory |
-| `agentmux://memory/<section>?agent=<id>` | `global` (Global), `personal` (Personal), `dreams` (Dreams), `skills` (Skills), `bundles` (Bundles). An agent may name only itself |
+| `agentmux://memory` | Mind |
+| `agentmux://memory/<section>?agent=<id>` | `skills` (Skills), `global` (Workspace instructions), `personal` (Agent memory), `dreams` (Dreams), `pollination` (Pollination), `conversation-history` (Conversation history), `history` (Dreams: history dream), `metrics` (Dreams: metrics). An agent may name only itself |
 
 ## Kanban (`kanban`)
 
@@ -67,6 +67,18 @@ Agents: yes. Surfaces: desktop, web.
 | `agentmux://kanban/board/<board: slug>` | Board |
 | `agentmux://kanban/pulls` | Open pull requests |
 | `agentmux://kanban/board/<board: slug>/task/<task: int>` | Task |
+| `agentmux://kanban/board/<board: slug>/stage/<stage: slug>` | Stage |
+
+## Factory (`factory`)
+
+Agents: yes. Surfaces: desktop, web.
+
+| Link | Opens |
+|---|---|
+| `agentmux://factory` | Factory |
+| `agentmux://factory/board/<board: slug>` | Board |
+| `agentmux://factory/new` | New factory |
+| `agentmux://factory/setup` | Set up a factory |
 
 ## Swarm (`swarm`)
 
@@ -104,6 +116,8 @@ Agents: yes. Surfaces: desktop, web.
 | Link | Opens |
 |---|---|
 | `agentmux://drone` | Drone |
+| `agentmux://drone/<section>` | `drones` (Drones), `runs` (Runs) |
+| `agentmux://drone/run/<run: id>` | Run |
 | `agentmux://drone/graph/<drone: id>` | Graph |
 
 ## Toolchain (`toolchain`)
@@ -137,6 +151,14 @@ Agents: yes. Surfaces: desktop, web.
 | Link | Opens |
 |---|---|
 | `agentmux://shortcuts` | Shortcuts |
+
+## Bring your history in (`move-in`)
+
+Agents: yes. Surfaces: desktop, web.
+
+| Link | Opens |
+|---|---|
+| `agentmux://move-in` | Bring your history in |
 
 ## System Info (`sysinfo`)
 

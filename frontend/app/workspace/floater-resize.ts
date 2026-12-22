@@ -109,10 +109,54 @@ export function floaterEdgeDirection(x: number, y: number, width: number, height
  *  one is a click on the control, never a resize; the band still covers the gap around it. A button in the
  *  pane's content is not one: a sidebar or toolbar button can reach the window's edge (a floating Files pane's
  *  Places list starts at x 0), and the band wins there. */
-export const FLOATER_BAND_CONTROL_SELECTOR =
+const FLOATER_BAND_CONTROL_SELECTOR =
     '[data-role="block-header"] button, [data-role="block-header"] [role="button"]';
+
+/** The square at each top corner of the window, in CSS px, where the band wins even over a header control: a press
+ *  at the very corner of a window must start a resize, as it does at the corner of any window, and the Close button
+ *  reaches into it (its glyph is centred, so the target it gives up is a few px at its outer corner). */
+export const FLOATER_CORNER_OVER_CONTROL = 8;
+
+/** The resize band for a press or hover at (`x`, `y`) in a `width` × `height` window, when `overControl` says a header
+ *  control is under it: none, unless the point is in a top corner's `FLOATER_CORNER_OVER_CONTROL` square. */
+export function floaterEdgeDirectionOver(x: number, y: number, width: number, height: number, overControl: boolean): number {
+    if (overControl) {
+        const inCornerSquare = y <= FLOATER_CORNER_OVER_CONTROL && (x <= FLOATER_CORNER_OVER_CONTROL || x >= width - FLOATER_CORNER_OVER_CONTROL);
+        if (!inCornerSquare) return FLOATER_EDGE_NONE;
+    }
+    return floaterEdgeDirection(x, y, width, height);
+}
 
 /** Whether `target` is, or is inside, a header control that wins over the band. */
 export function isFloaterBandControl(target: EventTarget | null): boolean {
     return target instanceof Element && target.closest(FLOATER_BAND_CONTROL_SELECTOR) !== null;
+}
+
+/** How long, in ms, the click that follows a resize's release is waited for. It comes right after the `pointerup`, in
+ *  the same turn of the event loop. */
+export const FLOATER_CLICK_SWALLOW_MS = 100;
+
+/**
+ * Drops the click that follows a resize's release. A resize that started over a header control (the Close button, in
+ * the top corner square) holds the pointer on it, and the browser sends that control the `click` when the button comes
+ * up, wherever the pointer is: a resize would close the pane. The listener takes the click in the capture phase, once,
+ * and goes at the next press or after `FLOATER_CLICK_SWALLOW_MS`, whichever is first. Returns a function that removes
+ * it at once.
+ */
+export function swallowNextClick(doc: Document = document): () => void {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = (): void => {
+        doc.removeEventListener("click", onClick, true);
+        doc.removeEventListener("pointerdown", stop, true);
+        if (timer !== undefined) clearTimeout(timer);
+    };
+    function onClick(e: Event): void {
+        e.stopPropagation();
+        e.preventDefault();
+        stop();
+    }
+    doc.addEventListener("click", onClick, true);
+    doc.addEventListener("pointerdown", stop, true);
+    timer = setTimeout(stop, FLOATER_CLICK_SWALLOW_MS);
+    return stop;
 }

@@ -1,7 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The pane menu's "Pin to window" / "Unpin from window" (docs/specs/SPEC_PIN_TRANSFORM_FACILITY_2026_12_02.md §9).
+// The pane menu's "Pin to window tab" / "Unpin from window tab" (docs/specs/SPEC_PIN_TRANSFORM_FACILITY_2026_12_02.md §9).
+// A docked pane's pin is a menu action only: its header has no thumbtack (2026-12-11). A floating window's "Always on Top"
+// is `floating-ontop.tsx`'s: a header tack and the menu's first row.
 
 import { atoms } from "@/app/store/global";
 import { paneIsPinned, togglePin } from "@/app/store/pin-actions";
@@ -9,6 +11,7 @@ import { pinnedPane } from "@/app/store/pin-state";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { shortcutFor } from "@/app/keybindings";
 import type { PaneMenuSection } from "./pane-actions";
+import { t } from "@/app/i18n/i18n";
 
 /** A floating pane is its own window: it has "Always on top" instead, and is not pinnable. */
 function isFloatingWindow(): boolean {
@@ -29,7 +32,7 @@ export function pinMenuItems(blockId: string): ContextMenuItem[] {
     const pinned = paneIsPinned(blockId);
     return [
         {
-            label: pinned ? "Unpin from window" : "Pin to window",
+            label: pinned ? t("pinMenu.unpin") : t("pinMenu.pin"),
             icon: pinned ? MENU_ICON.unpin : MENU_ICON.pin,
             sublabel: shortcutFor("pane:togglePin") || undefined,
             click: () => void togglePin(blockId),

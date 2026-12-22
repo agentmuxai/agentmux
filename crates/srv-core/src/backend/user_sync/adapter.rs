@@ -5,6 +5,8 @@
 //! with the record's current header and the incoming one, and the adapter answers. The layer never decides what a
 //! conflict means.
 
+use rusqlite::Connection;
+
 use super::record::Header;
 
 /// An adapter's answer for an incoming record.
@@ -29,6 +31,34 @@ pub enum Side {
 /// One kind of collection's merge rule.
 pub trait Adapter {
     fn merge(&self, local: Option<&Header>, incoming: &Header) -> Merge;
+}
+
+/// Where a round gets the adapter of the collection it syncs. A Vault's adapter reads the layer's own log, which is the
+/// connection a step of the round is lent, so it cannot be built before the step: the round asks its source for the adapter
+/// over the connection each step holds. An adapter that needs nothing of the store is its own source.
+pub trait AdapterSource {
+    /// Calls `f` once with the adapter, built over `conn`.
+    fn with(&self, conn: &Connection, f: &mut dyn FnMut(&dyn Adapter));
+}
+
+impl<A: Adapter> AdapterSource for A {
+    fn with(&self, _conn: &Connection, f: &mut dyn FnMut(&dyn Adapter)) {
+        f(self)
+    }
+}
+
+impl dyn AdapterSource + '_ {
+    /// `f` with the adapter over `conn`, and what it returns.
+    pub fn using<R>(&self, conn: &Connection, f: impl FnOnce(&dyn Adapter) -> R) -> R {
+        let mut f = Some(f);
+        let mut out = None;
+        self.with(conn, &mut |adapter| {
+            if let Some(f) = f.take() {
+                out = Some(f(adapter));
+            }
+        });
+        out.expect("an adapter source calls its callback once")
+    }
 }
 
 /// The newest version wins, for a record whose whole content is one value.

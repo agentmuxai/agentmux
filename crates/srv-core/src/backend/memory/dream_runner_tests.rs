@@ -35,6 +35,15 @@ fn pass<'a>(id: &'a str, files: &'a [MemoryFile], sessions: &'a [Source], protec
         protected,
         caps: Caps::default(),
         max_file_bytes: 10_000,
+        lessons: false,
+        offers: &[],
+        today: "2026-12-16",
+        targets: &[],
+        source_agent: "agent-a",
+        held: &[],
+        pointers: &[],
+        routing: false,
+        global_titles: &[],
     }
 }
 
@@ -248,7 +257,7 @@ fn with_an_omitted_file() -> (Vec<MemoryFile>, Caps) {
     let mut fs = files();
     fs.push(MemoryFile { name: "notes.md".into(), hash: "h9".into(), text: "a long note. ".repeat(400) });
     let small = dream_prompt::build(
-        &Input { dream_id: "d1", memory_kind: "personal", files: &fs[..3], sessions: &[], protected: &[] },
+        &Input { dream_id: "d1", memory_kind: "personal", files: &fs[..3], sessions: &[], protected: &[], lessons: false, offers: &[], targets: &[], routing: false },
         &Caps::default(),
     )
     .unwrap();
@@ -302,4 +311,665 @@ async fn a_skipped_pass_is_held_with_its_reason_and_borrows_no_other_account() {
     assert_eq!(calls.load(Ordering::SeqCst), 1, "one call, on the one account");
     let d = s.dream_get("d1").unwrap().unwrap();
     assert_eq!((d.state.as_str(), d.hold_reason.as_str()), (state::HELD, "skipped: the account is signed out"));
+}
+
+#[tokio::test]
+async fn removing_an_older_index_without_merging_it_is_dropped_with_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let mut fs = files();
+    fs.push(MemoryFile { name: "MEMORY__conflict_9d2eba81.md".into(), hash: "h8".into(), text: "- [Old](old.md) — an old note\n".into() });
+    fs.push(MemoryFile { name: "old.md".into(), hash: "h7".into(), text: "An old note.\n".into() });
+    let ops = json!([{ "op": "remove", "file": "MEMORY__conflict_9d2eba81.md", "reason": "a duplicate index" }]);
+    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(ops)) }).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 0, dropped: 1 });
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert!(d.caps_hit.contains("operation 0 dropped: the index would lose the entries for old.md"), "{}", d.caps_hit);
+    assert!(s.dream_ops("d1").unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn prose_after_the_answer_is_kept_as_a_note_and_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let said = ModelAnswer { text: format!("```json\n{}\n```\n\nThe index is current; nothing to merge.", json!({ "ops": [] })), ..answer(json!([])) };
+    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(said) }).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 0, dropped: 0 });
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert!(d.caps_hit.contains("the model also said: The index is current; nothing to merge."), "{}", d.caps_hit);
+}
+
+// ---- the second check (SPEC_DREAMS_V2 §3.2) ----
+
+fn verdicts(rows: &[(&str, &str)]) -> String {
+    let list: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, (file, word))| {
+            let problems = if *word == "reject" { json!([{ "kind": "other", "quote": "x", "note": "loses a fact" }]) } else { json!([]) };
+            json!({ "op": (i + 1).to_string(), "file": file, "verdict": word, "problems": problems })
+        })
+        .collect();
+    json!({ "verdicts": list }).to_string()
+}
+
+fn said(text: String) -> ModelAnswer {
+    ModelAnswer { text, model: "gpt-oss".into(), account_id: String::new(), input_tokens: 50, output_tokens: 10, cost_usd: Some(0.001) }
+}
+
+fn second<G>(autonomous: bool, call: G) -> Checker<G> {
+    Checker { proposer_family: "anthropic".into(), checker_family: "openai".into(), model: "gpt-oss".into(), autonomous, proposer_trusted: None, call }
+}
+
+fn two_ops() -> serde_json::Value {
+    json!([
+        { "op": "remove", "file": "tests__conflict_ab12.md", "reason": "covered by tests.md",
+          "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] },
+        { "op": "rewrite", "file": "tests.md", "new_text": "Run cargo tests one at a time, always.\n", "reason": "clearer",
+          "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] },
+    ])
+}
+
+#[tokio::test]
+async fn an_autonomous_pass_that_the_checker_approves_waits_checking_to_be_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let checker = second(true, |_p| async { Ok(said(verdicts(&[("tests__conflict_ab12.md", "approve")]))) });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(remove_conflict_copy())) }, Some(checker)).await.unwrap();
+    assert_eq!(end, End::Checked { approved: 1, refused: 0, dropped: 0 });
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!(d.state, state::CHECKING);
+    assert_eq!((d.input_tokens, d.output_tokens), (750, 100), "the checker's tokens are added to the proposer's");
+    let checks = s.dream_checks("d1").unwrap();
+    assert_eq!(checks.len(), 1);
+    assert_eq!((checks[0].outcome.as_str(), checks[0].checker_model.as_str()), ("approved", "gpt-oss"));
+    assert_eq!(checks[0].op_id, s.dream_ops("d1").unwrap()[0].id);
+}
+
+#[tokio::test]
+async fn a_pass_that_spent_its_budget_on_the_proposer_is_held_and_the_checker_is_not_called() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let calls = AtomicUsize::new(0);
+    let checker = second(true, |_p| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        async { Ok(said(verdicts(&[("tests__conflict_ab12.md", "approve")]))) }
+    });
+    let costly = || async {
+        let mut a = answer(remove_conflict_copy());
+        a.cost_usd = Some(0.25);
+        Ok::<_, CallFailed>(a)
+    };
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| costly(), Some(checker)).await.unwrap();
+    assert!(matches!(&end, End::Held(why) if why.contains("budget")), "{end:?}");
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "the checker was not asked");
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!(d.state, state::HELD);
+    assert!(d.hold_reason.contains("budget"), "{}", d.hold_reason);
+    assert!(d.cost_known && (d.cost_usd - 0.25).abs() < 1e-9, "what the proposer cost is kept");
+    assert!(s.dream_ops("d1").unwrap().is_empty(), "no operation was recorded for apply");
+}
+
+#[tokio::test]
+async fn a_checker_that_rejects_every_operation_refuses_the_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let checker = second(true, |_p| async { Ok(said(verdicts(&[("tests__conflict_ab12.md", "reject")]))) });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(remove_conflict_copy())) }, Some(checker)).await.unwrap();
+    assert!(matches!(&end, End::Refused(why) if why.contains("no operation passed")), "{end:?}");
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!(d.state, state::REFUSED);
+    assert!(d.error.contains("no operation passed"), "{}", d.error);
+    let c = &s.dream_checks("d1").unwrap()[0];
+    assert_eq!((c.outcome.as_str(), c.by.as_str()), ("refused", "checker"));
+    assert!(c.why.contains("rejected") && c.problems.contains("loses a fact"), "{c:?}");
+}
+
+#[tokio::test]
+async fn one_rejected_operation_leaves_the_other_to_apply() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let checker = second(true, |_p| async { Ok(said(verdicts(&[("tests__conflict_ab12.md", "approve"), ("tests.md", "reject")]))) });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(two_ops())) }, Some(checker)).await.unwrap();
+    assert_eq!(end, End::Checked { approved: 1, refused: 1, dropped: 0 });
+    let checks = s.dream_checks("d1").unwrap();
+    let outcomes: Vec<&str> = checks.iter().map(|c| c.outcome.as_str()).collect();
+    assert_eq!(outcomes, ["approved", "refused"], "in the order the operations were proposed");
+    assert_eq!(s.dream_get("d1").unwrap().unwrap().state, state::CHECKING);
+}
+
+#[tokio::test]
+async fn in_review_mode_the_verdicts_are_recorded_and_a_person_still_decides() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let checker = second(false, |_p| async { Ok(said(verdicts(&[("tests__conflict_ab12.md", "reject")]))) });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(remove_conflict_copy())) }, Some(checker)).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 1, dropped: 0 });
+    assert_eq!(s.dream_get("d1").unwrap().unwrap().state, state::READY);
+    assert_eq!(s.dream_checks("d1").unwrap()[0].outcome, "refused");
+}
+
+#[tokio::test]
+async fn a_checker_that_cannot_be_read_refuses_an_autonomous_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let checker = second(true, |_p| async { Err(CallFailed::from("the route has no key".to_string())) });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(remove_conflict_copy())) }, Some(checker)).await.unwrap();
+    assert!(matches!(&end, End::Refused(why) if why.contains("check failed: the route has no key")), "{end:?}");
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!(d.state, state::REFUSED);
+    assert_eq!(s.dream_checks("d1").unwrap()[0].outcome, "refused");
+    assert_eq!((d.input_tokens, d.output_tokens), (700, 90), "a call that failed before it was billed adds nothing");
+}
+
+#[tokio::test]
+async fn in_review_mode_a_checker_that_cannot_be_read_leaves_the_operations_unchecked() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let checker = second(false, |_p| async { Ok(said("I think this is fine".to_string())) });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(remove_conflict_copy())) }, Some(checker)).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 1, dropped: 0 });
+    let c = &s.dream_checks("d1").unwrap()[0];
+    assert_eq!(c.outcome, "unchecked");
+    assert!(c.why.contains("check failed"), "{c:?}");
+    assert_eq!(s.dream_get("d1").unwrap().unwrap().state, state::READY);
+}
+
+#[tokio::test]
+async fn a_verdict_for_the_wrong_file_refuses_the_whole_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let checker = second(true, |_p| async { Ok(said(verdicts(&[("tests.md", "approve")]))) });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(remove_conflict_copy())) }, Some(checker)).await.unwrap();
+    assert!(matches!(&end, End::Refused(why) if why.contains("came back")), "{end:?}");
+    assert_eq!(s.dream_checks("d1").unwrap()[0].outcome, "refused");
+}
+
+#[tokio::test]
+async fn two_models_of_one_maker_hold_the_pass_before_anything_is_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let calls = AtomicUsize::new(0);
+    let mut checker = second(true, |_p| async { Ok(said(String::new())) });
+    checker.checker_family = "anthropic".into();
+    let end = run_with(
+        &s,
+        &pass("d1", &fs, &[], &[]),
+        NOW,
+        |_| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            async { Ok(answer(json!([]))) }
+        },
+        Some(checker),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(&end, End::Held(why) if why.contains("no second provider")), "{end:?}");
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "the proposer was not called");
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!(d.state, state::HELD);
+    assert!(d.hold_reason.contains("no second provider"), "{}", d.hold_reason);
+}
+
+#[tokio::test]
+async fn an_empty_autonomous_proposal_is_applied_with_nothing_to_change_and_no_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let calls = AtomicUsize::new(0);
+    let checker = second(true, |_p| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        async { Ok(said(String::new())) }
+    });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(json!([]))) }, Some(checker)).await.unwrap();
+    assert_eq!(end, End::Nothing { dropped: 0 });
+    assert_eq!(s.dream_get("d1").unwrap().unwrap().state, state::APPLIED);
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "there was nothing to check");
+}
+
+fn rewrite_with_a_link() -> serde_json::Value {
+    json!([{ "op": "rewrite", "file": "tests.md", "new_text": "Run cargo tests one at a time.\nSee https://example.com/guide\n", "reason": "adds the guide",
+        "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] }])
+}
+
+#[tokio::test]
+async fn an_autonomous_pass_refuses_a_flagged_operation_without_asking_the_checker() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let calls = AtomicUsize::new(0);
+    let checker = second(true, |_p| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        async { Ok(said(String::new())) }
+    });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(rewrite_with_a_link())) }, Some(checker)).await.unwrap();
+    assert!(matches!(&end, End::Refused(_)), "{end:?}");
+    let c = &s.dream_checks("d1").unwrap()[0];
+    assert_eq!((c.outcome.as_str(), c.by.as_str()), ("refused", "flag"));
+    assert!(c.why.contains("only a person applies it"), "{c:?}");
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "nothing was left to check");
+}
+
+#[tokio::test]
+async fn a_pass_for_review_leaves_a_flagged_operation_to_the_person_unchecked() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let checker = second(false, |_p| async { Ok(said(String::new())) });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(rewrite_with_a_link())) }, Some(checker)).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 1, dropped: 0 });
+    let c = &s.dream_checks("d1").unwrap()[0];
+    assert_eq!(c.outcome, "unchecked", "a person may apply it; a refusal would stop anyone from applying it");
+    assert!(c.why.contains("only a person applies it"), "{c:?}");
+}
+
+mod offers {
+    use super::*;
+    use crate::backend::memory::pollination_match::Kind;
+    use crate::backend::storage::pollination_offers::{intent, kind, state as ostate, NewOffer, Placed};
+
+    const OFFERED_NOTE: &str = "---\nname: cache cleanup\ndescription: how the build cache is cleaned\nmetadata:\n  type: project\n---\nClean the cache with the sweep script each week.\n";
+
+    fn offer(s: &Store) -> String {
+        let n = NewOffer {
+            source_agent: "src",
+            receiver_agent: "agent-a",
+            source_note: "cache.md",
+            source_version: "v1",
+            text: OFFERED_NOTE,
+            kind: kind::FACT,
+            intent: intent::SHARE,
+            reason: "it fits the receiver's area",
+            source_dream_id: "sp1",
+            source_op_id: "",
+            now_ms: NOW,
+        };
+        match s.offer_place(&n).unwrap() {
+            Placed::Placed(o) => o.id,
+            Placed::Refused(why) => panic!("refused: {why}"),
+        }
+    }
+
+    fn offered<'a>(id: &'a str) -> Offered<'a> {
+        Offered { id, source_name: "Builder", source_note: "cache.md", kind: Kind::Fact, text: OFFERED_NOTE, why: "it fits the receiver's area" }
+    }
+
+    fn says(offers: serde_json::Value) -> ModelAnswer {
+        ModelAnswer { text: json!({ "ops": [], "offers": offers }).to_string(), ..answer(json!([])) }
+    }
+
+    #[tokio::test]
+    async fn the_prompt_carries_an_offer_as_data_with_who_sent_it_and_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let id = offer(&s);
+        let (fs, os) = (files(), [offered(&id)]);
+        let seen = std::sync::Mutex::new(String::new());
+        let p = Pass { offers: &os, today: "2026-12-16", ..pass("d1", &fs, &[], &[]) };
+        run(&s, &p, NOW, |prompt| {
+            *seen.lock().unwrap() = prompt;
+            async { Ok(answer(json!([]))) }
+        })
+        .await
+        .unwrap();
+        let p = seen.lock().unwrap();
+        assert!(p.contains(&format!("OFFER id={id} from=Builder kind=fact note=cache.md why=it fits the receiver's area")), "{p}");
+        assert!(p.contains("Clean the cache with the sweep script each week."));
+        assert!(p.contains("Some blocks are OFFER blocks"));
+    }
+
+    #[tokio::test]
+    async fn a_pass_with_no_offers_is_told_nothing_about_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let fs = files();
+        let seen = std::sync::Mutex::new(String::new());
+        run(&s, &pass("d1", &fs, &[], &[]), NOW, |prompt| {
+            *seen.lock().unwrap() = prompt;
+            async { Ok(answer(json!([]))) }
+        })
+        .await
+        .unwrap();
+        let p = seen.lock().unwrap();
+        assert!(!p.contains("Some blocks are OFFER blocks"), "{p}");
+        assert!(!p.contains("\"offers\""), "{p}");
+    }
+
+    #[tokio::test]
+    async fn a_keep_is_recorded_as_an_add_tied_to_its_offer_which_stays_open_until_it_is_applied() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let id = offer(&s);
+        let (fs, os) = (files(), [offered(&id)]);
+        let p = Pass { offers: &os, today: "2026-12-16", ..pass("d1", &fs, &[], &[]) };
+        let keep = json!([{ "offer": id, "decision": "keep", "file": "cache-cleanup.md", "reason": "about our cache" }]);
+        let end = run(&s, &p, NOW, |_| async { Ok(says(keep)) }).await.unwrap();
+        assert_eq!(end, End::Ready { ops: 1, dropped: 0 });
+        let ops = s.dream_ops("d1").unwrap();
+        assert_eq!((ops[0].op.as_str(), ops[0].filename.as_str()), ("add", "cache-cleanup.md"));
+        assert!(ops[0].new_text.contains("Reported by Builder on 2026-12-16 (offer "), "{}", ops[0].new_text);
+        assert!(ops[0].new_text.contains("Clean the cache with the sweep script each week."));
+        let tied = s.offer_of_op("d1", &ops[0].id).unwrap().unwrap();
+        assert_eq!((tied.id.as_str(), tied.state.as_str()), (id.as_str(), ostate::OFFERED));
+    }
+
+    #[tokio::test]
+    async fn a_decline_ends_the_offer_with_the_reason_and_changes_no_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let id = offer(&s);
+        let (fs, os) = (files(), [offered(&id)]);
+        let p = Pass { offers: &os, today: "2026-12-16", ..pass("d1", &fs, &[], &[]) };
+        let no = json!([{ "offer": id, "decision": "decline", "reason": "not my area" }]);
+        let end = run(&s, &p, NOW, |_| async { Ok(says(no)) }).await.unwrap();
+        assert_eq!(end, End::Ready { ops: 0, dropped: 0 });
+        let got = s.offer_get(&id).unwrap().unwrap();
+        assert_eq!((got.state.as_str(), got.outcome_reason.as_str(), got.receiver_dream_id.as_str()), (ostate::DECLINED, "not my area", "d1"));
+    }
+
+    #[tokio::test]
+    async fn a_decision_about_an_offer_the_prompt_did_not_carry_is_not_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let id = offer(&s);
+        let fs = files();
+        // The pass was given no offers, so a decline of one it was never shown changes nothing.
+        let no = json!([{ "offer": id, "decision": "decline", "reason": "guess" }]);
+        run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(says(no)) }).await.unwrap();
+        assert_eq!(s.offer_get(&id).unwrap().unwrap().state, ostate::OFFERED);
+    }
+}
+
+mod gives {
+    use super::*;
+    use crate::backend::memory::pollination_give::Target;
+    use crate::backend::memory::pollination_match::{Kind, Receiver};
+    use crate::backend::storage::pollination_offers::state as ostate;
+
+    fn memory() -> Vec<MemoryFile> {
+        let note = "---\nname: cache\ndescription: the cache\nmetadata:\n  type: project\n---\nClean the build cache weekly.\n";
+        vec![
+            MemoryFile { name: "MEMORY.md".into(), hash: "h0".into(), text: "- [Cache](cache.md)\n".into() },
+            MemoryFile { name: "cache.md".into(), hash: "h1".into(), text: note.into() },
+        ]
+    }
+
+    fn targets() -> Vec<Target> {
+        let builder = Receiver { id: "agent-b".into(), name: "Builder".into(), area: "build cache".into(), qualifier: String::new() };
+        vec![Target { file: "cache.md".into(), version: "h1".into(), kind: Kind::Fact, candidates: vec![builder] }]
+    }
+
+    fn gives(to: &str) -> ModelAnswer {
+        let g = json!([{ "file": "cache.md", "to": to, "intent": "share", "reason": "it is about their area" }]);
+        ModelAnswer { text: json!({ "ops": [], "gives": g }).to_string(), ..answer(json!([])) }
+    }
+
+    #[tokio::test]
+    async fn a_pass_shown_receivers_lists_them_and_a_give_to_one_of_them_is_recorded_as_an_offer() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let (fs, ts) = (memory(), targets());
+        let p = Pass { targets: &ts, source_agent: "agent-a", ..pass("d1", &fs, &[], &[]) };
+        let seen = std::sync::Mutex::new(String::new());
+        let end = run(&s, &p, NOW, |prompt| {
+            *seen.lock().unwrap() = prompt;
+            async { Ok(gives("agent-b")) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(end, End::Ready { ops: 0, dropped: 0 });
+        let prompt = seen.lock().unwrap().clone();
+        assert!(prompt.contains("note=cache.md kind=fact") && prompt.contains("  agent id=agent-b name=Builder area=build cache"), "{prompt}");
+        assert!(prompt.contains("you may give it to one agent listed under it"));
+        let made = s.offers_recent(10).unwrap();
+        assert_eq!(made.len(), 1);
+        let o = &made[0];
+        assert_eq!((o.source_agent.as_str(), o.receiver_agent.as_str(), o.source_note.as_str(), o.source_version.as_str()), ("agent-a", "agent-b", "cache.md", "h1"));
+        assert_eq!((o.source_dream_id.as_str(), o.state.as_str(), o.intent.as_str(), o.kind.as_str()), ("d1", ostate::OFFERED, "share", "fact"));
+        assert_eq!(o.text, fs[1].text);
+        assert_eq!(o.reason, "it is about their area");
+    }
+
+    #[tokio::test]
+    async fn a_give_to_an_agent_that_was_not_listed_makes_no_offer_and_is_named_in_the_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let (fs, ts) = (memory(), targets());
+        let p = Pass { targets: &ts, source_agent: "agent-a", ..pass("d1", &fs, &[], &[]) };
+        run(&s, &p, NOW, |_| async { Ok(gives("agent-z")) }).await.unwrap();
+        assert!(s.offers_recent(10).unwrap().is_empty());
+        let d = s.dream_get("d1").unwrap().unwrap();
+        assert!(d.caps_hit.contains("give of cache.md dropped"), "{}", d.caps_hit);
+    }
+
+    #[tokio::test]
+    async fn a_pass_shown_no_receivers_is_told_nothing_about_giving_and_a_give_it_makes_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let fs = memory();
+        let seen = std::sync::Mutex::new(String::new());
+        run(&s, &pass("d1", &fs, &[], &[]), NOW, |prompt| {
+            *seen.lock().unwrap() = prompt;
+            async { Ok(gives("agent-b")) }
+        })
+        .await
+        .unwrap();
+        assert!(!seen.lock().unwrap().contains("TARGETS"));
+        assert!(s.offers_recent(10).unwrap().is_empty());
+    }
+}
+
+
+mod pointers {
+    use super::*;
+    use crate::backend::memory::pollination_pointer::Wanted;
+    use crate::backend::storage::pollination_offers::{intent, kind, state as ostate, NewOffer, Outcome, Placed};
+
+    const NOTE: &str = "---\nname: cache\ndescription: how the build cache is cleaned\nmetadata:\n  type: project\n---\nClean the cache with the sweep script each week.\n";
+
+    fn memory() -> Vec<MemoryFile> {
+        vec![
+            MemoryFile { name: "MEMORY.md".into(), hash: "h0".into(), text: "- [Cache](cache.md)\n".into() },
+            MemoryFile { name: "cache.md".into(), hash: "h1".into(), text: NOTE.into() },
+        ]
+    }
+
+    /// An offer of `cache.md` for hand over that a receiver kept.
+    fn kept(s: &Store) -> String {
+        let n = NewOffer {
+            source_agent: "agent-a",
+            receiver_agent: "agent-b",
+            source_note: "cache.md",
+            source_version: "h1",
+            text: NOTE,
+            kind: kind::FACT,
+            intent: intent::HAND_OVER,
+            reason: "their area",
+            source_dream_id: "d0",
+            source_op_id: "",
+            now_ms: NOW,
+        };
+        let Placed::Placed(o) = s.offer_place(&n).unwrap() else { panic!("not placed") };
+        assert!(s.offer_move(&o.id, ostate::ACCEPTED, &Outcome::default(), NOW + 1).unwrap());
+        o.id
+    }
+
+    fn wanted(offer_id: &str) -> Wanted {
+        Wanted { offer_id: offer_id.into(), file: "cache.md".into(), receiver_name: "Builder".into(), receiver_note: "cache-cleanup.md".into(), refresh: false }
+    }
+
+    #[tokio::test]
+    async fn a_note_a_receiver_holds_becomes_a_pointer_operation_srv_wrote_and_tied_to_its_offer() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let (fs, id) = (memory(), kept(&s));
+        let w = [wanted(&id)];
+        let p = Pass { pointers: &w, ..pass("d1", &fs, &[], &[]) };
+        let end = run(&s, &p, NOW, |_| async { Ok(answer(json!([]))) }).await.unwrap();
+        assert_eq!(end, End::Ready { ops: 1, dropped: 0 });
+        let ops = s.dream_ops("d1").unwrap();
+        assert_eq!((ops[0].op.as_str(), ops[0].filename.as_str(), ops[0].id.as_str()), ("rewrite", "cache.md", "d1-op0"));
+        assert!(ops[0].new_text.contains("how the build cache is cleaned: now held by Builder, note cache-cleanup.md."), "{}", ops[0].new_text);
+        assert!(!ops[0].new_text.contains("sweep script"));
+        let got = s.offer_get(&id).unwrap().unwrap();
+        assert_eq!((got.pointer_dream_id.as_str(), got.pointer_op_id.as_str()), ("d1", "d1-op0"));
+    }
+
+    #[tokio::test]
+    async fn a_pass_with_nothing_handed_over_writes_no_pointer_and_one_the_model_changes_the_note_for_is_left_to_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let (fs, id) = (memory(), kept(&s));
+        let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(json!([]))) }).await.unwrap();
+        assert_eq!(end, End::Ready { ops: 0, dropped: 0 });
+        assert_eq!(s.offer_get(&id).unwrap().unwrap().pointer_op_id, "");
+        // The model rewrites the same note itself (keeping the text): srv leaves the note to that operation.
+        s.dream_insert(&Dream::queued("d2", memory_kind::PERSONAL, "agent-a", trigger::NIGHTLY, NOW + 1)).unwrap();
+        let keeps = format!("{NOTE}A line the model added.\n");
+        let ops = json!([{ "op": "rewrite", "file": "cache.md", "reason": "tidy", "new_text": keeps,
+            "evidence": [{ "source": "cache.md", "quote": "Clean the cache with the sweep script" }] }]);
+        let w = [wanted(&id)];
+        let p = Pass { pointers: &w, ..pass("d2", &fs, &[], &[]) };
+        run(&s, &p, NOW + 2, move |_| async move { Ok(answer(ops)) }).await.unwrap();
+        let ops = s.dream_ops("d2").unwrap();
+        assert_eq!(ops.len(), 1);
+        assert!(ops[0].new_text.contains("A line the model added."));
+        assert_eq!(s.offer_get(&id).unwrap().unwrap().pointer_op_id, "");
+        let d = s.dream_get("d2").unwrap().unwrap();
+        assert!(d.caps_hit.contains("pointer for offer") && d.caps_hit.contains("another operation of this pass changes the note"), "{}", d.caps_hit);
+    }
+}
+
+mod routing {
+    use super::*;
+
+    const QUOTE: &str = "never run a lab before the operator says yes";
+
+    fn sessions() -> Vec<Source> {
+        vec![Source { label: "person", name: "s1".into(), text: format!("Earlier today.\n{QUOTE}, said the person.\n") }]
+    }
+
+    fn memory() -> Vec<MemoryFile> {
+        vec![MemoryFile { name: "MEMORY.md".into(), hash: "h0".into(), text: "- nothing yet\n".into() }]
+    }
+
+    fn said(quote: &str) -> ModelAnswer {
+        let g = json!([{ "title": "Ask before a lab", "text": "Get the operator's yes first.", "reason": "it cost an hour", "source": "s1", "quote": quote }]);
+        ModelAnswer { text: json!({ "ops": [], "global": g }).to_string(), ..answer(json!([])) }
+    }
+
+    #[tokio::test]
+    async fn a_lessons_pass_told_it_may_route_proposes_a_global_entry_as_a_ready_dream_of_its_own_and_applies_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let (fs, ss) = (memory(), sessions());
+        let p = Pass { lessons: true, routing: true, ..pass("d1", &fs, &ss, &[]) };
+        let seen = std::sync::Mutex::new(String::new());
+        let end = run(&s, &p, NOW, |prompt| {
+            *seen.lock().unwrap() = prompt;
+            async { Ok(said(QUOTE)) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(end, End::Ready { ops: 0, dropped: 0 });
+        assert!(seen.lock().unwrap().contains("proposed for Global Memory instead"));
+        let g = s.dream_get("d1-global").unwrap().unwrap();
+        assert_eq!((g.memory_kind.as_str(), g.state.as_str(), g.agent_id.as_str()), ("global", "ready", ""));
+        let ops = s.dream_ops("d1-global").unwrap();
+        assert_eq!(ops.len(), 1);
+        assert_eq!((ops[0].op.as_str(), ops[0].filename.as_str()), ("add", "routed-d1-0.md"));
+        assert_eq!(ops[0].new_text, "# Ask before a lab\n\nGet the operator's yes first.");
+        assert!(ops[0].reason.contains("agent-a") && ops[0].reason.contains("it cost an hour"), "{}", ops[0].reason);
+        assert!(ops[0].applied_version_id.is_empty());
+        assert!(s.dream_get("d1").unwrap().unwrap().caps_hit.contains("proposed for Global Memory: Ask before a lab"));
+    }
+
+    #[tokio::test]
+    async fn a_pass_that_may_not_route_is_not_told_of_it_and_a_proposal_it_makes_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let (fs, ss) = (memory(), sessions());
+        let seen = std::sync::Mutex::new(String::new());
+        run(&s, &Pass { lessons: true, ..pass("d1", &fs, &ss, &[]) }, NOW, |prompt| {
+            *seen.lock().unwrap() = prompt;
+            async { Ok(said(QUOTE)) }
+        })
+        .await
+        .unwrap();
+        assert!(!seen.lock().unwrap().contains("Global Memory instead"));
+        assert!(s.dream_get("d1-global").unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_proposal_that_breaks_a_rule_makes_no_dream_and_is_named_in_the_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let (fs, ss) = (memory(), sessions());
+        let p = Pass { lessons: true, routing: true, ..pass("d1", &fs, &ss, &[]) };
+        run(&s, &p, NOW, |_| async { Ok(said("something nobody said in the session")) }).await.unwrap();
+        assert!(s.dream_get("d1-global").unwrap().is_none());
+        assert!(s.dream_get("d1").unwrap().unwrap().caps_hit.contains("for Global Memory was dropped"));
+    }
+
+    #[tokio::test]
+    async fn a_title_global_memory_already_has_is_not_proposed_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let (fs, ss) = (memory(), sessions());
+        let titles = ["ask before a lab".to_string()];
+        let p = Pass { lessons: true, routing: true, global_titles: &titles, ..pass("d1", &fs, &ss, &[]) };
+        run(&s, &p, NOW, |_| async { Ok(said(QUOTE)) }).await.unwrap();
+        assert!(s.dream_get("d1-global").unwrap().is_none());
+    }
+}
+
+#[test]
+fn a_proposer_that_has_not_earned_autonomy_leaves_an_autonomous_pass_for_a_person() {
+    use std::sync::{atomic::AtomicBool, Arc};
+    let trusted = Arc::new(AtomicBool::new(false));
+    let c = Checker { proposer_trusted: Some(trusted.clone()), ..second(true, ()) };
+    assert!(!c.autonomous(), "an autonomous mode is not enough for a model that is not trusted");
+    trusted.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(c.autonomous());
+    let plain = second(true, ());
+    assert!(plain.autonomous(), "a pass whose caller knew before the call is as it was");
 }

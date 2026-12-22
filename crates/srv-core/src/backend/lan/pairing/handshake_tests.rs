@@ -51,12 +51,12 @@ fn ip(n: u8) -> Option<IpAddr> {
 /// What the asking machine's hello says of it.
 fn hello_of(a: &Machine, to: &str, sid: &str, nonce: &[u8; 16]) -> Signed {
     let (seal_pub, seal_sig) = lan_seal::offer(&a.seed).unwrap();
-    wire::sign(&a.seed, wire::HELLO, &a.head(sid, to), &HelloData { person_id: a.person.clone(), name: a.name.clone(), host: "host-a".into(), commit: code::commitment(nonce), seal_pub, seal_sig })
+    wire::sign(&a.seed, wire::HELLO, &a.head(sid, to), &HelloData { person_id: a.person.clone(), name: a.name.clone(), host: "host-a".into(), commit: code::commitment(nonce), seal_pub, seal_sig, account_proof: String::new() })
 }
 
 fn accept_of(b: &Machine, to: &str, sid: &str, nonce: &[u8; 16]) -> Signed {
     let (seal_pub, seal_sig) = lan_seal::offer(&b.seed).unwrap();
-    wire::sign(&b.seed, wire::ACCEPT, &b.head(sid, to), &AcceptData { person_id: b.person.clone(), name: b.name.clone(), host: "host-b".into(), nonce: hex::encode(nonce), seal_pub, seal_sig })
+    wire::sign(&b.seed, wire::ACCEPT, &b.head(sid, to), &AcceptData { person_id: b.person.clone(), name: b.name.clone(), host: "host-b".into(), nonce: hex::encode(nonce), seal_pub, seal_sig, account_proof: String::new() })
 }
 
 /// Both machines up to the point where each knows its code: A asked, B pressed Pair, the nonces are exchanged. Returns A's code and B's.
@@ -182,7 +182,7 @@ fn a_machine_between_two_others_gives_each_a_different_code_and_nothing_is_paire
     // M2 <-> B, with B's hello carrying A's own commitment, which M relayed unchanged.
     let hello_for_b = wire::sign(&m2.seed, wire::HELLO, &m2.head("sb", &b.id), &{
         let (seal_pub, seal_sig) = lan_seal::offer(&m2.seed).unwrap();
-        HelloData { person_id: m2.person.clone(), name: m2.name.clone(), host: "host-m".into(), commit: code::commitment(&na), seal_pub, seal_sig }
+        HelloData { person_id: m2.person.clone(), name: m2.name.clone(), host: "host-m".into(), commit: code::commitment(&na), seal_pub, seal_sig, account_proof: String::new() }
     });
     let hello = wire::open::<HelloData>(&hello_for_b, wire::HELLO, &b.id, NOW).unwrap();
     let d = hello.data;

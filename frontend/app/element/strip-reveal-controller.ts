@@ -22,7 +22,7 @@ const ANIMATION_SETTLE_MS = 420;
 /** A reveal that comes from the person (a selection, a focus, a click or key in the pane) travels; a mount and a resize do not. */
 const SMOOTH_REASONS: readonly StripRevealReason[] = ["selected", "focus", "interaction"];
 
-export interface StripRevealInput {
+interface StripRevealInput {
     /** The box that scrolls: the strip, or a box around it that scrolls it with other content (strip-scroller.ts). */
     strip: Accessor<HTMLElement | undefined>;
     /** The selected tab, and the tabs in order, to find the first and last. */

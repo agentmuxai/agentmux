@@ -288,6 +288,26 @@ fn a_pass_summary_counts_and_names_nothing() {
 }
 
 #[test]
+fn a_pass_settles_only_when_no_copy_failed_or_was_left_for_later() {
+    let r = |outcome| Report { block: "b".into(), outcome, bytes: 0, kept: 0, missing: 0, placed: Placed::No };
+    let ok = [r(Outcome::Deleted), r(Outcome::Nothing)];
+    assert!(summarize(&ok, false).settled());
+    assert!(summarize(&[], false).settled(), "no copy at all: nothing is unproven");
+    assert!(!summarize(&ok, true).settled(), "a dry run proves nothing");
+    for left in [
+        Outcome::Failed("x".into()),
+        Outcome::Recent,
+        Outcome::LiveFile,
+        Outcome::Damaged,
+        Outcome::Changed,
+        Outcome::Stopped,
+    ] {
+        let mut reports = ok.to_vec();
+        reports.push(r(left.clone()));
+        assert!(!summarize(&reports, false).settled(), "{left:?} leaves a copy unproven");
+    }
+}
+#[test]
 fn an_agent_with_an_archive_and_a_new_empty_session_does_not_take_the_copy_as_its_current_conversation() {
     let s = stores();
     put(&s.own, BLOCK, &lines(0..3));
@@ -439,4 +459,40 @@ fn an_agent_gaining_a_conversation_before_the_copy_is_placed_is_not_seeded() {
     let again = crate::backend::transcript::append::mirror_seed_with_stamps(&empty.global, DEF, line(2).as_bytes(), &[]).unwrap();
     assert!(again.is_none());
     assert_eq!(text(&empty.global, &agent_current_zone(DEF)), line(1));
+}
+
+fn chunk_line(text: &str) -> String {
+    format!("{}\n", serde_json::json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "x", "update": { "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text } } } }))
+}
+
+fn answer_line(n: usize) -> String {
+    format!("{}\n", serde_json::json!({ "jsonrpc": "2.0", "id": n, "result": { "stopReason": "end_turn" } }))
+}
+
+#[test]
+fn a_copy_of_streamed_chunks_is_the_store_s_when_the_store_joined_them_in_other_runs() {
+    let pieces: Vec<String> = (0..10).map(|i| format!("piece {i} wörld ")).collect();
+    let s = stores();
+    let copy: String = pieces.iter().map(|p| chunk_line(p)).chain([answer_line(1)]).collect();
+    put(&s.own, BLOCK, &copy);
+    // The store's passes joined 4 and 6 of them (two windows), and the answer is as it was.
+    let store = format!("{}{}{}", chunk_line(&pieces[..4].concat()), chunk_line(&pieces[4..].concat()), answer_line(1));
+    put(&s.global, &agent_current_zone(DEF), &store);
+    let report = reconcile(&s, opts());
+    assert_eq!((report.outcome.clone(), report.missing), (Outcome::Deleted, 0), "{report:?}");
+    assert!(copy_is_gone(&s));
+    assert_eq!(text(&s.global, &agent_current_zone(DEF)), store, "the store is as it was");
+}
+
+#[test]
+fn a_copy_whose_chunks_say_more_than_the_store_s_joined_line_is_not_taken_for_redundant() {
+    let pieces: Vec<String> = (0..6).map(|i| format!("piece {i} ")).collect();
+    let s = stores();
+    put(&s.own, BLOCK, &pieces.iter().map(|p| chunk_line(p)).chain([answer_line(1)]).collect::<String>());
+    // The store lost the last piece.
+    put(&s.global, &agent_current_zone(DEF), &format!("{}{}", chunk_line(&pieces[..5].concat()), answer_line(1)));
+    let report = reconcile(&s, opts());
+    assert_eq!((report.missing, report.placed), (1, Placed::Recovered), "{report:?}");
+    let archives = s.global.zone_ids_with_prefix(&format!("agent:{DEF}:archive:")).unwrap();
+    assert!(text(&s.global, &archives[0]).contains(&pieces.concat()), "the whole text is put in the store before the copy goes");
 }

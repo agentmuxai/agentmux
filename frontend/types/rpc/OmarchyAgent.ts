@@ -25,6 +25,6 @@ signedIn: boolean,
  */
 tierLabel: string | null, 
 /**
- * The harness's own command is on this computer's PATH, so "Use the CLI on my PATH" can run it.
+ * The harness's own command is on this computer's PATH, so "Use my own installed harness" can run it.
  */
 runsFromPath: boolean, };

@@ -41,7 +41,6 @@ export const WpsEvent = {
     // srv dropped events for this window (its WebSocket lane was full); sent straight to the socket,
     // so handled as it arrives (app/store/resync.ts noteEventsDroppedMessage).
     EventsDropped: "ws:eventsdropped",
-    UserInput: "userinput",
     AgentMessageAccepted: "agent-message-accepted",
     // A message reached srv while the agent's process is alive, so it waits for it to end. Payload MessageQueuedEvent.
     AgentMessageQueued: "agent-message-queued",
@@ -65,7 +64,6 @@ export const WpsEvent = {
     AttachmentReady: "attachment:ready",
     AttachmentFailed: "attachment:failed",
     AttachmentBatchDone: "attachment:batch-done",
-    RouteGone: "route:gone",
     BlockStats: "blockstats",
     AgentFailure: "agentfailure",
     ShellNodeCreate: "shell_node_create",
@@ -163,6 +161,11 @@ export const WpsEvent = {
     AgentReactiveRegistered: "agent:reactive-registered",
     AgentReactiveUnregistered: "agent:reactive-unregistered",
     AgentsChanged: "agents:changed",
+    DreamsChanged: "dreams:changed",
+    /** A Debug attach began or ended; the status bar's chip reads who is attached again (crates/srv/src/server/debug_attach.rs). */
+    DebugAttachChanged: "debug:attach:changed",
+    /** The history of toasts changed; the payload is the unread count (crates/srv/src/server/notifications_handlers.rs). */
+    NotificationsChanged: "notifications:changed",
     /** An Audit row was written; the Audit asks `audit.query` for the newest rows (crates/srv-core/src/backend/audit_live.rs). */
     AuditChanged: "audit:changed",
     HistorySessionsChanged: "history:sessions:changed",
@@ -183,6 +186,8 @@ export const WpsEvent = {
     FolderOverlapAsks: "folderoverlapasks",
     /** Agents' asks to move or forget a pin, waiting for the person: `{ asks }`. */
     PinAsks: "pinasks",
+    /** Agents' proposals to add a service to the Jekt registry, waiting for the person: `{ asks }`. */
+    ServiceAsks: "serviceasks",
     /** The Vault changed, or agents' requests for entries did: `{ requests, changed_ms }`. */
     Vault: "vault",
     /** srv recorded an incident (a corrupt transcript zone, `backend::transcript::damage`): its notice shows now, not at the next window start. */
@@ -223,6 +228,10 @@ export const WpsEvent = {
     DronesChanged: "drones:changed",
     NamedAgentsChanged: "namedagents:changed",
     WorkQueueChanged: "workqueue:changed",
+    /** A factory gate's mark changed (the Factory pane recounts). */
+    FactoryGate: "factory:gate",
+    /** A factory stage crossed its limit or came back under it. */
+    FactoryLimit: "factory:limit",
     // Typed in srv; nothing subscribes to these yet.
     ProcessBrokerStatusChanged: "processbroker:status-changed",
     IdentityNoDirectLinks: "identity:no-direct-links",
@@ -266,6 +275,10 @@ export const WpsEvent = {
     AgentNotice: "agent:notice",
     /** A question srv asks the person in a pane, as a modal over that pane, and its end (crates/srv/src/sagas/pane_confirm.rs). */
     PaneConfirm: "pane:confirm",
+    /** What a pane says about the messages in its agent's lead's hands, and its end (crates/srv-core/src/backend/jekt_wait_panel.rs). */
+    JektWaiting: "jekt:waiting",
+    /** An agent that needs the person and the calls of it that wait for an answer, and its end (crates/srv-core/src/backend/turn_gate_panel.rs). */
+    TurnGate: "turn:gate",
     /** An agent's deep-link open, handed to the window that carries it out; it answers with deeplink.open.done (crates/srv/src/sagas/deeplink_open.rs). */
     DeepLinkOpen: "deeplink:open",
     /** A window capture asks for the rectangles of this window's private and secret panes; it answers with capture.mask.report (crates/srv/src/sagas/capture_mask.rs). */
@@ -290,4 +303,17 @@ export const WpsEvent = {
     NotificationState: "notification:state",
     // Published by the frontend itself (singleton-modal.ts).
     SingletonClaim: "singleton:claim",
+} as const;
+
+/**
+ * DOM events the frontend raises on `window` for its own parts (not srv's broker). Named here so one file holds
+ * every event name; they are deliberately not in `WpsEvent`, which mps-events.test.ts checks against the backend's
+ * source.
+ */
+export const WpsDomEvent = {
+    /**
+     * The tab-switch cover's reveal asks the browser panes under it for a fresh frame of their page, before the
+     * fade (`platform/pane-freeze-refresh.ts`); a pane answers only when the cover holds it.
+     */
+    PaneFreezeRefresh: "pane-freeze-refresh",
 } as const;

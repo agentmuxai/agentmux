@@ -34,7 +34,7 @@ use crate::backend::storage::store::Store;
 
 /// The cloud rejects anything larger (10 KB maximum). Checked locally so an oversized message fails with a
 /// useful error instead of a bare 400 after a round trip.
-const MAX_RELAY_MESSAGE_BYTES: usize = 10240;
+pub const MAX_RELAY_MESSAGE_BYTES: usize = 10240;
 
 /// The longest delivery lifetime the cloud route accepts, in seconds (24 h).
 /// A sender's later deadline is clamped to it: the route cannot hold a message
@@ -54,10 +54,7 @@ const RELAY_TIMEOUT_SECS: u64 = 10;
 /// resolution and two copies of "where is the cloud" is exactly the drift this
 /// report set out to remove.
 pub fn rest_base_url() -> String {
-    std::env::var("AGENTMUX_MUXBUS_REST_URL")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| crate::muxbus::cloud_subscriber::MUXBUS_REST_URL.to_string())
+    crate::muxbus::gateway::rest_base_url()
 }
 
 /// What the desktop's relay calls send as `User-Agent`, so the relay can tell
@@ -114,6 +111,38 @@ pub struct WanCarried {
 const MAX_CARRIED_SIG_CHARS: usize = 128;
 const MAX_CARRIED_ID_CHARS: usize = 256;
 
+/// What a Jekt v2 envelope for a WAN message is signed with: the sending agent's WAN key, and the instance it is certified under.
+#[derive(Debug, Clone)]
+pub struct EnvelopeSigner {
+    pub seed: [u8; 32],
+    pub instance_id: String,
+    /// The install's instance key, which signs the quote of a person's words (draft 8.3).
+    pub instance_seed: [u8; 32],
+}
+
+/// The key a WAN message's envelope is signed with, when the WAN signature that follows it can be made: conditions 1 and 2 of
+/// [`wan_sign_at_origin`] (the request's token names the sender; its key is in `wan.db` and published to `directory`). `None`
+/// otherwise, and the message goes as it is.
+pub fn wan_envelope_signer(
+    req: &crate::backend::reactive::types::InjectionRequest,
+    signer: Option<&str>,
+    wan: Option<&crate::backend::storage::wan_identity::WanIdentityStore>,
+    directory: Option<&str>,
+) -> Option<EnvelopeSigner> {
+    let wan = wan?;
+    let source = req.source_agent.as_deref().filter(|s| !s.is_empty())?;
+    if signer != Some(source) {
+        return None;
+    }
+    let key = wan.agent_key_load(source).ok().flatten()?;
+    if !wan.agent_key_is_published_to(source, &key, directory?).unwrap_or(false) {
+        return None;
+    }
+    let seed = agentmux_common::jekt_sign::decode_key(&key.private_key)?.try_into().ok()?;
+    let instance = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok()?;
+    Some(EnvelopeSigner { seed, instance_id: instance.instance_id, instance_seed: instance.private_key })
+}
+
 /// Sign a WAN jekt at the instance that relays it, for the agent its token
 /// names (`docs/specs/SPEC_WAN_JEKT_SIGNED_BY_SRV_2026_10_14.md` §3). The
 /// tuple rides the relay only if **every** condition holds; otherwise the
@@ -142,6 +171,7 @@ pub fn wan_sign_at_origin(
     directory: Option<&str>,
     local_channel: &str,
     now_secs: i64,
+    priority_signed: bool,
 ) -> Result<WanCarried, &'static str> {
     use crate::backend::reactive::sanitize::validate_agent_id;
 
@@ -179,16 +209,17 @@ pub fn wan_sign_at_origin(
     }
     let public = key.public_key_bytes().ok_or("malformed key")?;
     let private = agentmux_common::jekt_sign::decode_key(&key.private_key).ok_or("malformed key")?;
-    let sig = agentmux_common::jekt_sign::sign_wan_jekt(
-        &private,
-        msg_id,
-        source,
-        &instance.instance_id,
-        local_channel,
-        &req.target_agent,
-        now_secs,
-        &req.message,
-    )
+    let sig = if priority_signed {
+        // The priority the body carries (`relay_inject`), and no reply: the relay doesn't carry one.
+        let priority = req.priority.as_deref().unwrap_or("normal");
+        agentmux_common::jekt_sign::sign_wan_jekt_v2(
+            &private, msg_id, source, &instance.instance_id, local_channel, &req.target_agent, now_secs, priority, "", &req.message,
+        )
+    } else {
+        agentmux_common::jekt_sign::sign_wan_jekt(
+            &private, msg_id, source, &instance.instance_id, local_channel, &req.target_agent, now_secs, &req.message,
+        )
+    }
     .ok_or("malformed key")?;
     if sig.len() > MAX_CARRIED_SIG_CHARS {
         return Err("over the cloud's caps");
@@ -220,7 +251,14 @@ pub enum RelayOutcome {
         /// when the relay says. `Some(false)` is a likely
         /// typo: the relay accepts any name.
         target_in_account: Option<bool>,
+        /// The delivery window the relay declared for the message, in
+        /// seconds, when its answer carries one: how long it keeps the
+        /// message before dropping it unpicked-up.
+        delivery_ttl_seconds: Option<i64>,
     },
+    /// AgentMux Cloud refused it for a limit (a free allowance spent, free capacity paused, too many starts): the plain-words answer for
+    /// the sender (`cloud_limits`). Nothing was sent; trying again before the time it names does not help.
+    Limited(String),
     /// The cloud was reachable and said no, or the request never landed.
     Failed(String),
 }
@@ -236,6 +274,7 @@ fn relay_body(
     files: Option<&[agentmux_common::jekt_files::CloudFile]>,
     jekt_tier: Option<&crate::backend::reactive::types::JektTier>,
     expires_at_ms: Option<i64>,
+    idempotency_key: Option<&str>,
 ) -> serde_json::Value {
     let mut body = serde_json::json!({
         "target_agent": target_agent,
@@ -271,7 +310,22 @@ fn relay_body(
             obj.insert("ttl_seconds".to_string(), serde_json::json!(ttl));
         }
     }
+    // The sender's idempotency key for this message: a submit retried after an ambiguous
+    // outcome (the same message sent again) is answered with the row the first submit stored
+    // instead of storing a second copy. The origin message id: unique per message, and the
+    // same across a resend of that message.
+    if let (Some(key), Some(obj)) = (idempotency_key, body.as_object_mut()) {
+        obj.insert("idempotency_key".to_string(), serde_json::json!(key));
+    }
     body
+}
+
+/// The idempotency key to relay a message under: its origin message id when the relay route
+/// would take it (1–128 printable ASCII characters, the route's own rule), else none — a key
+/// the route refuses must never cost the message its relaying.
+pub fn relay_idempotency_key(msg_id: &str) -> Option<&str> {
+    let key = msg_id.trim();
+    (!key.is_empty() && key.len() <= 128 && key.bytes().all(|b| b.is_ascii_graphic())).then_some(key)
 }
 
 /// POST one injection to the cloud relay.
@@ -305,6 +359,27 @@ pub async fn relay_inject(
     jekt_tier: Option<&crate::backend::reactive::types::JektTier>,
     expires_at_ms: Option<i64>,
 ) -> RelayOutcome {
+    relay_inject_keyed(base_url, http, token, source_agent, target_agent, message, priority, wan, files, jekt_tier, expires_at_ms, None).await
+}
+
+/// [`relay_inject`] with the sender's idempotency key for the message, when it has one
+/// ([`relay_idempotency_key`]): a submit retried after an ambiguous outcome is answered with
+/// the row the first submit stored instead of storing a second copy.
+#[allow(clippy::too_many_arguments)]
+pub async fn relay_inject_keyed(
+    base_url: &str,
+    http: &reqwest::Client,
+    token: &str,
+    source_agent: &str,
+    target_agent: &str,
+    message: &str,
+    priority: &str,
+    wan: Option<&WanCarried>,
+    files: Option<&[agentmux_common::jekt_files::CloudFile]>,
+    jekt_tier: Option<&crate::backend::reactive::types::JektTier>,
+    expires_at_ms: Option<i64>,
+    idempotency_key: Option<&str>,
+) -> RelayOutcome {
     if message.len() > MAX_RELAY_MESSAGE_BYTES {
         return RelayOutcome::Failed(format!(
             "message is {} bytes; the cloud relay accepts at most {}",
@@ -322,7 +397,7 @@ pub async fn relay_inject(
         );
     }
     let url = format!("{}/reactive/inject", base_url.trim_end_matches('/'));
-    let body = relay_body(target_agent, message, priority, wan, files, jekt_tier, expires_at_ms);
+    let body = relay_body(target_agent, message, priority, wan, files, jekt_tier, expires_at_ms, idempotency_key);
     let resp = http
         .post(&url)
         .header("Authorization", format!("Bearer {token}"))
@@ -356,13 +431,16 @@ pub async fn relay_inject(
                 .and_then(|v| v.as_str())
                 .map(str::to_string),
             target_in_account: body.get("target_in_account").and_then(|v| v.as_bool()),
+            delivery_ttl_seconds: body.get("delivery_ttl_seconds").and_then(|v| v.as_i64()),
         };
     }
 
-    // 402 is the free-tier quota wall, which is a user-actionable condition
-    // rather than a bug — surface the cloud's own message verbatim so the
-    // upgrade URL it includes reaches the operator.
+    // 402 is the free-tier quota wall, 503 a pause of free capacity and 429 a pace limit: conditions to act on, not bugs.
+    // The cloud's own sentence reaches the sender with what to do about it (`cloud_limits`), not the raw body.
     let detail = resp.text().await.unwrap_or_default();
+    if let Some(plain) = super::cloud_limits::plain_refusal(status.as_u16(), &detail) {
+        return RelayOutcome::Limited(plain);
+    }
     RelayOutcome::Failed(format!("cloud relay rejected: HTTP {status} — {detail}"))
 }
 
@@ -383,7 +461,7 @@ pub async fn relay_inject(
 /// general steer toward `identity_store` for new muxbus call sites: the
 /// credentials are written to `id_store`, and reading from a store the writer
 /// doesn't use would reintroduce the same bug whenever
-/// `isolated_auth_enabled()` redirects one but not the other.
+/// one of two stores is redirected and the other is not.
 ///
 /// Ordering matters. The shared account token is a purely local read, so it is
 /// checked FIRST: no credential means the account isn't logged in, and there is
@@ -520,13 +598,57 @@ mod tests {
         )
         .await;
         match out {
-            RelayOutcome::Queued { injection_id, target_in_account } => {
+            RelayOutcome::Queued { injection_id, target_in_account, delivery_ttl_seconds } => {
                 assert_eq!(injection_id.as_deref(), Some("inj-42"));
                 // An older relay says nothing about the account.
-                assert_eq!(target_in_account, None)
+                assert_eq!(target_in_account, None);
+                // Nor about the window it declared.
+                assert_eq!(delivery_ttl_seconds, None)
             }
             other => panic!("expected Queued, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn a_keyed_inject_sends_the_key_and_reads_the_declared_window() {
+        let (url, seen, _g) = stub_relay(
+            axum::http::StatusCode::OK,
+            r#"{"success":true,"injection_id":"inj-k-1","delivery_ttl_seconds":2700}"#,
+        )
+        .await;
+        let out = relay_inject_keyed(
+            &url,
+            &reqwest::Client::new(),
+            "tok",
+            "agent2",
+            "clare",
+            "hello",
+            "normal",
+            None, None, None, None,
+            relay_idempotency_key("origin-msg-9"),
+        )
+        .await;
+        match out {
+            RelayOutcome::Queued { injection_id, delivery_ttl_seconds, .. } => {
+                assert_eq!(injection_id.as_deref(), Some("inj-k-1"));
+                assert_eq!(delivery_ttl_seconds, Some(2700));
+            }
+            other => panic!("expected Queued, got {other:?}"),
+        }
+        let seen = seen.lock().unwrap();
+        let c = seen.as_ref().expect("stub relay saw no request");
+        assert_eq!(c.body.get("idempotency_key").and_then(|v| v.as_str()), Some("origin-msg-9"));
+    }
+
+    #[test]
+    fn a_key_the_route_would_refuse_is_no_key() {
+        assert_eq!(relay_idempotency_key("origin-msg-9"), Some("origin-msg-9"));
+        assert_eq!(relay_idempotency_key("550e8400-e29b-41d4-a716-446655440000"), Some("550e8400-e29b-41d4-a716-446655440000"));
+        assert_eq!(relay_idempotency_key(""), None);
+        assert_eq!(relay_idempotency_key("has space"), None);
+        assert_eq!(relay_idempotency_key("tab\tkey"), None);
+        assert_eq!(relay_idempotency_key(&"x".repeat(129)), None);
+        assert_eq!(relay_idempotency_key(&"x".repeat(128)).map(|k| k.len()), Some(128));
     }
 
     /// The wire contract the cloud route actually enforces, pinned so a future
@@ -616,28 +738,47 @@ mod tests {
         assert!(seen.lock().unwrap().is_none(), "nothing reached the route");
     }
 
+    async fn refused_with(status: axum::http::StatusCode, body: &'static str) -> RelayOutcome {
+        let (url, _seen, _g) = stub_relay(status, body).await;
+        relay_inject(&url, &reqwest::Client::new(), "tok", "agent2", "clare", "hello", "normal", None, None, None, None).await
+    }
+
     #[tokio::test]
-    async fn a_quota_rejection_surfaces_the_clouds_own_message() {
-        let (url, _seen, _g) = stub_relay(
+    async fn a_spent_allowance_reaches_the_sender_in_plain_words() {
+        let out = refused_with(
             axum::http::StatusCode::PAYMENT_REQUIRED,
-            r#"{"error":"quota_exceeded","upgrade_url":"https://cloud.agentmux.ai/billing"}"#,
-        )
-        .await;
-        let out = relay_inject(
-            &url,
-            &reqwest::Client::new(),
-            "tok",
-            "agent2",
-            "clare",
-            "hello",
-            "normal",
-            None, None, None, None,
+            r#"{"error":"quota_exceeded","resource":"jekt_messages","used":2000,"limit":2000,"next_reset":"2027-01-01T00:00:00.000Z","message":"You have used your 2,000 free messages for December. They come back on January 1.","retryable":false,"upgrade_url":"https://cloud.agentmux.ai/billing"}"#,
         )
         .await;
         match out {
+            RelayOutcome::Limited(t) => {
+                assert!(t.starts_with("You have used your 2,000 free messages for December."), "{t}");
+                assert!(t.contains("do not retry until then"), "{t}");
+                assert!(!t.contains("upgrade_url") && !t.contains('{'), "the raw body must not pass through: {t}");
+            }
+            other => panic!("expected Limited, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pause_and_a_pace_limit_are_limits_too_and_say_it_is_not_the_allowance() {
+        for (status, body) in [
+            (axum::http::StatusCode::SERVICE_UNAVAILABLE, r#"{"error":"free_capacity","message":"Free workspaces are paused for today.","next_reset":"2026-12-09T00:00:00.000Z","retry_after_seconds":43200,"retryable":true}"#),
+            (axum::http::StatusCode::TOO_MANY_REQUESTS, r#"{"error":"slow-down","message":"Too many starts today.","next_reset":"2026-12-09T00:00:00.000Z","retry_after_seconds":43200,"retryable":true}"#),
+        ] {
+            match refused_with(status, body).await {
+                RelayOutcome::Limited(t) => assert!(t.contains("not your allowance") && t.contains("not in a loop"), "{t}"),
+                other => panic!("expected Limited for {status}, got {other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refusal_that_is_not_a_limit_envelope_keeps_its_status_and_body() {
+        match refused_with(axum::http::StatusCode::PAYMENT_REQUIRED, r#"{"detail":"payment required"}"#).await {
             RelayOutcome::Failed(e) => {
                 assert!(e.contains("402"), "status should be visible: {e}");
-                assert!(e.contains("upgrade_url"), "cloud's own body should pass through: {e}");
+                assert!(e.contains("payment required"), "{e}");
             }
             other => panic!("expected Failed, got {other:?}"),
         }
@@ -683,10 +824,12 @@ mod tests {
     }
 
     /// Checked locally so the caller gets a useful message instead of a bare
-    /// 400 after a wasted round trip.
+    /// 400 after a wasted round trip. The unit is bytes of the text as sent
+    /// (the wrapped message), so a multi-byte text is refused on its bytes
+    /// even when its character count is well under the limit.
     #[tokio::test]
     async fn an_oversized_message_is_rejected_before_any_request() {
-        let big = "x".repeat(MAX_RELAY_MESSAGE_BYTES + 1);
+        let big = "é".repeat(MAX_RELAY_MESSAGE_BYTES / 2 + 1);
         let out = relay_inject(
             "http://127.0.0.1:1", // never contacted
             &reqwest::Client::new(),
@@ -765,7 +908,7 @@ mod tests {
     #[test]
     fn srv_signs_for_the_agent_its_token_names_and_a_receiver_can_check_it() {
         let (_dir, wan, req) = origin_request();
-        let carried = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW)
+        let carried = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, false)
             .expect("every condition holds");
         let instance = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).unwrap();
         let key = wan.agent_key_load("camper").unwrap().unwrap();
@@ -790,6 +933,8 @@ mod tests {
             source_host: &carried.wan_source_host,
             source_channel: &carried.wan_source_channel,
             key_fp: &carried.wan_key_fp,
+            priority: "normal",
+            reply: "",
         };
         assert_eq!(agentmux_common::jekt_sign::verify_wan_against_record(&view, &record, "hello"), Ok(()));
         assert!(
@@ -798,13 +943,70 @@ mod tests {
         );
     }
 
+    /// What a receiver reconstructs from the carried tuple and the row's priority.
+    fn check(carried: &WanCarried, record: &agentmux_common::jekt_sign::WanKeyRecord, priority: &str) -> bool {
+        let view = agentmux_common::jekt_sign::WanCarried {
+            sig: &carried.wan_sig,
+            msg_id: &carried.wan_msg_id,
+            ts_secs: carried.wan_ts_secs,
+            source_agent: &carried.wan_source_agent,
+            target_agent: &carried.wan_target_agent,
+            source_host: &carried.wan_source_host,
+            source_channel: &carried.wan_source_channel,
+            key_fp: &carried.wan_key_fp,
+            priority,
+            reply: "",
+        };
+        agentmux_common::jekt_sign::verify_wan_against_record(&view, record, "hello").is_ok()
+    }
+
+    #[test]
+    fn a_signature_that_covers_the_priority_fails_when_the_priority_changes_on_the_way() {
+        let (_dir, wan, mut req) = origin_request();
+        let instance = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).unwrap();
+        let key = wan.agent_key_load("camper").unwrap().unwrap();
+        let record = crate::muxbus::wan_publish::certify(&instance, "camper", "stable", &key).unwrap();
+
+        req.priority = Some("normal".into());
+        let covered = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, true).unwrap();
+        assert!(check(&covered, &record, "normal"), "the priority the body carries");
+        assert!(!check(&covered, &record, "urgent"), "raised on the way");
+        req.priority = Some("urgent".into());
+        let urgent = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, true).unwrap();
+        assert!(check(&urgent, &record, "urgent") && !check(&urgent, &record, "normal"), "lowered on the way");
+        // No priority named is `normal`, the value the body carries.
+        req.priority = None;
+        let unnamed = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, true).unwrap();
+        assert!(check(&unnamed, &record, "normal"));
+    }
+
+    #[test]
+    fn a_signature_made_for_a_receiver_that_does_not_know_v2_is_the_one_it_always_was() {
+        let (_dir, wan, req) = origin_request();
+        let instance = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).unwrap();
+        let key = wan.agent_key_load("camper").unwrap().unwrap();
+        let record = crate::muxbus::wan_publish::certify(&instance, "camper", "stable", &key).unwrap();
+        let v1 = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, false).unwrap();
+        // A receiver that checks v1 only reads it as before (and does not look at the priority).
+        let public = key.public_key_bytes().unwrap();
+        assert!(agentmux_common::jekt_sign::verify_wan_jekt(
+            &public, &v1.wan_msg_id, &v1.wan_source_agent, &v1.wan_source_host, &v1.wan_source_channel, &v1.wan_target_agent, v1.wan_ts_secs, "hello", &v1.wan_sig,
+        ));
+        assert!(check(&v1, &record, "normal") && check(&v1, &record, "urgent"));
+        // A v2 signature is not one an older receiver can read: it is why a sender signs v2 only for a lease that says it can.
+        let v2 = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, true).unwrap();
+        assert!(!agentmux_common::jekt_sign::verify_wan_jekt(
+            &public, &v2.wan_msg_id, &v2.wan_source_agent, &v2.wan_source_host, &v2.wan_source_channel, &v2.wan_target_agent, v2.wan_ts_secs, "hello", &v2.wan_sig,
+        ));
+    }
+
     #[test]
     fn a_request_with_no_id_is_signed_under_a_fresh_one() {
         // `muxsh agent send` sends none.
         let (_dir, wan, mut req) = origin_request();
         req.request_id = None;
-        let a = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW).unwrap();
-        let b = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW).unwrap();
+        let a = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, false).unwrap();
+        let b = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, false).unwrap();
         assert!(!a.wan_msg_id.is_empty());
         assert_ne!(a.wan_msg_id, b.wan_msg_id, "unique per send, so the receiver's replay check passes");
     }
@@ -818,7 +1020,7 @@ mod tests {
         req.wan_source_host = Some("another-instance".into());
         req.source_channel = Some("beta".into());
         req.ts_secs = Some(1);
-        let carried = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW).unwrap();
+        let carried = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, false).unwrap();
         assert_ne!(carried.wan_sig, "forged");
         assert_ne!(carried.wan_source_host, "another-instance");
         assert_eq!((carried.wan_source_channel.as_str(), carried.wan_ts_secs), ("stable", NOW));
@@ -827,7 +1029,7 @@ mod tests {
     #[test]
     fn each_condition_failing_in_turn_sends_the_message_unsigned() {
         let sign = |req: &InjectionRequest, signer: Option<&str>, wan: Option<&WanIdentityStore>, dir: Option<&str>| {
-            wan_sign_at_origin(req, signer, wan, dir, "stable", NOW).err()
+            wan_sign_at_origin(req, signer, wan, dir, "stable", NOW, false).err()
         };
         let (_dir, wan, req) = origin_request();
         // 1: no token (a terminal's muxsh, a script, a forwarded hop) ...
@@ -862,7 +1064,7 @@ mod tests {
     async fn the_carried_tuple_rides_the_body_and_its_absence_keeps_the_old_shape() {
         let (url, seen, _g) = stub_relay(axum::http::StatusCode::OK, r#"{"success":true}"#).await;
         let (_dir, wan, req) = origin_request();
-        let carried = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW).unwrap();
+        let carried = wan_sign_at_origin(&req, Some("camper"), Some(&wan), Some(TEST_DIR), "stable", NOW, false).unwrap();
         let _ = relay_inject(&url, &reqwest::Client::new(), "tok", "camper", "agent2", "hello", "normal", Some(&carried), None, None, None)
             .await;
         {

@@ -22,12 +22,13 @@ import { atlasPaneTab } from "@/app/view/atlas/atlas";
 import { swarmPaneTab } from "@/app/view/swarm/swarm";
 import { peoplePaneTab } from "@/app/view/people/people";
 import { kanbanPaneTab } from "@/app/view/kanban/kanban";
+import { factoryPaneTab } from "@/app/view/factory/factory";
 import { sysinfoPaneTab } from "@/app/view/sysinfo/sysinfo";
 import { toolchainPaneTab } from "@/app/view/toolchain/toolchain";
 import { towerPaneTab } from "@/app/view/tower/tower";
-import { wardenPaneTab } from "@/app/view/warden/warden";
 import { vaultPaneTab } from "@/app/view/vault/vault";
 import { auditPaneTab } from "@/app/view/audit/audit";
+import { moveInPaneTab } from "@/app/view/move-in/move-in";
 import { helpPaneTab } from "@/view/helpview/helpview";
 import { terminalPaneTab } from "@/view/term/term";
 import { agentPaneTabManifest } from "@/app/view/agent/agent-manifest";
@@ -54,11 +55,11 @@ const builtins = [
     shortcutsPaneTab, // native — Phase 2c (no header)
     swarmPaneTab, // native — Phase 2c
     kanbanPaneTab, // native — out of the Swarm (#9670)
+    factoryPaneTab, // native — the factory as one read-only live graph
     peoplePaneTab, // native: the persons and Chat's conversations (not a singleton)
     atlasPaneTab, // native — the Swarm's agents as a map
     identityPaneTab, // native — Phase 2c
-    dronePaneTab, // native — Phase 2c (keeps the "workflows" alias)
-    wardenPaneTab, // native — Phase 2c; only Jobs is left of it
+    dronePaneTab, // native — Phase 2c (keeps the "workflows" and "warden" aliases)
     vaultPaneTab, // native — was Warden's Vault section
     auditPaneTab, // native — was Warden's Audit section
     toolchainPaneTab, // native — Phase 2c
@@ -66,6 +67,7 @@ const builtins = [
     connectorsPaneTab, // native: Accounts, MCP servers, Remotes
     memoryPaneTab, // native: Global, Personal, Skills, Bundles
     settingsPaneTab, // native — Phase 2c
+    moveInPaneTab, // native: the Move in dry run over the person's other agent tools
 ];
 const unregisterBuiltins = builtins.map(registerPaneTab);
 // A hot reload re-runs this module but not the registry; without this the

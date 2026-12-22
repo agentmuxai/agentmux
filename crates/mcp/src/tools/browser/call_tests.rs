@@ -184,6 +184,22 @@ fn cases() -> Vec<Case> {
         c(
             "BrowserEndBypass",
             json!({}),
+            ok(json!({ "ended": true, "held_off": true })),
+            "/api/v1/ui/browser/end_bypass",
+            json!({}),
+            &["Auto-approve stopped: committing clicks ask the user again.", "standing grant for you will not answer them either"],
+        ),
+        c(
+            "BrowserEndBypass",
+            json!({}),
+            ok(json!({ "ended": false, "held_off": true })),
+            "/api/v1/ui/browser/end_bypass",
+            json!({}),
+            &["No auto-approve was on for you right now.", "will not answer committing clicks on that pane"],
+        ),
+        c(
+            "BrowserEndBypass",
+            json!({}),
             ok(json!({ "ended": false })),
             "/api/v1/ui/browser/end_bypass",
             json!({}),

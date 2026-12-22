@@ -19,6 +19,7 @@ import { VaultRequestsList } from "./vault-requests-list";
 import { VaultShown } from "./vault-reveal";
 import { VaultExportDialog } from "./vault-export";
 import { VaultImportDialog } from "./vault-import";
+import { VaultCodeAdd } from "./vault-code-add";
 import { VaultEntryForm, type VaultFormTarget } from "./vault-entry-form";
 import { vaultKind, type VaultPaneSection } from "./vault-kinds";
 import { vaultPromptNotes } from "./vault-prompts";
@@ -41,20 +42,24 @@ import "@/app/view/warden-shared/warden-manager-chrome.scss";
 import "./vault-view.scss";
 import { LINK_FOCUS_HOLD_MS, releasePaneFocus } from "@/util/link-focus";
 import { markPlace } from "@/app/deeplinks/place-mark";
+import { DiskEncryptionLine } from "@/app/element/disk-encryption-notice";
 
 /** What may ask the person while they use the Vault, said before it does. */
 function VaultPromptsNote(props: { onClose: () => void }): JSX.Element {
     return (
-        <div class="vault-prompts" role="note" aria-label="What the Vault may ask you">
+        <div class="vault-prompts" role="note" aria-label={t("vaultView.promptsLabel")}>
             <div class="vault-prompts-text">
-                <strong>What the Vault may ask you</strong>
+                <strong>{t("vaultView.promptsLabel")}</strong>
                 <ul>
                     <For each={vaultPromptNotes(getPlatform())}>{(line) => <li>{line}</li>}</For>
+                    {/* Where credentials are stored, and what protects the provider sign-ins kept
+                        outside the Vault: one line, the same state Settings > Devices shows. */}
+                    <DiskEncryptionLine />
                 </ul>
                 <VaultPassphraseRow />
             </div>
             <Button tone="accent" density="compact" onClick={props.onClose}>
-                Got it
+                {t("vaultView.gotIt")}
             </Button>
         </div>
     );
@@ -83,7 +88,11 @@ export function focusedRequest(model: Pick<VaultViewModel, "focusAtom" | "resetA
     return focused;
 }
 
-/** While shown, renews srv's note that a Vault pane is on screen every 10 s (it lasts 30 s) and clears
+/** How often a shown Vault pane renews srv's note that it is on screen. The note lasts 30 s (`ON_SCREEN_MS` in
+ *  srv's vault handlers), so this leaves a third of that for a slow call before the note lapses. */
+export const ON_SCREEN_RENEW_MS = 20_000;
+
+/** While shown, renews srv's note that a Vault pane is on screen every `ON_SCREEN_RENEW_MS` and clears
  *  it when hidden or closed. Notes go one at a time, so a quick hide and show can't land as show-then-clear. */
 function keepOnScreenNoted(model: VaultViewModel): void {
     let sending: Promise<unknown> = Promise.resolve();
@@ -95,7 +104,7 @@ function keepOnScreenNoted(model: VaultViewModel): void {
     createEffect(() => {
         if (!vaultAvailable() || !model.shown()) return;
         note(true);
-        const timer = setInterval(() => note(true), 10_000);
+        const timer = setInterval(() => note(true), ON_SCREEN_RENEW_MS);
         onCleanup(() => {
             clearInterval(timer);
             note(false);
@@ -120,8 +129,11 @@ function revealLinkedEntry(model: VaultViewModel, setSection: (id: VaultPaneSect
             at.row = row;
             markPlace(row, { focus: at.focus && lost });
         });
+    // Re-mark when what the list shows changes under the row: a refresh re-creates it, and making
+    // room for it (its Vault, its section) reaches this pane as meta that lands a round-trip after
+    // the ask — a mark attempted before it lands finds no row, so the landing itself re-marks.
     createEffect(
-        on(vaultEntries, () => {
+        on([vaultEntries, model.vaultAtom, model.sectionAsked], () => {
             if (shown && Date.now() < shown.until) mark(shown);
         })
     );
@@ -140,6 +152,8 @@ function revealLinkedEntry(model: VaultViewModel, setSection: (id: VaultPaneSect
             // A link to an entry no longer here: the pane's default focus is as before (link-focus.ts F5).
             if (!entry) return releasePaneFocus(model.blockId);
             setSection(entry.section as VaultPaneSection);
+            // The list makes room for the row (its Vault, and no narrowing filter), or it is not there to mark.
+            model.askReveal(entry.id);
             shown = { id: entry.id, focus, row: null, until: Date.now() + LINK_FOCUS_HOLD_MS };
             mark(shown);
         })
@@ -200,8 +214,9 @@ export function VaultView(props: { model: VaultViewModel }): JSX.Element {
                 </div>
                 <Show
                     when={vaultAvailable()}
-                    fallback={<div class="warden-section-stub vault-unavailable">The Vault needs the AgentMux desktop app.</div>}
+                    fallback={<div class="warden-section-stub vault-unavailable">{t("vaultView.needsDesktop")}</div>}
                 >
+                    <div class="vault-scroll">
                     <Show when={model.promptsOpen()}>
                         <VaultPromptsNote onClose={() => model.setMeta({ "vault:prompts-read": true })} />
                     </Show>
@@ -216,6 +231,9 @@ export function VaultView(props: { model: VaultViewModel }): JSX.Element {
                             ⚠ {vaultError() ?? vaultProblem()}
                         </div>
                     </Show>
+                    <Show when={model.codes()}>
+                        <VaultCodeAdd onDone={() => model.openCodes(false)} />
+                    </Show>
                     <VaultList model={model} vault={vault()} onShowVault={(id) => model.setMeta({ "vault:vault": id || null })} />
                     <Show when={form()}>{(target) => <VaultEntryForm target={target()} onClose={() => setForm(null)} />}</Show>
                     <Show when={model.transfer() === "export"}>
@@ -224,6 +242,7 @@ export function VaultView(props: { model: VaultViewModel }): JSX.Element {
                     <Show when={model.transfer() === "import"}>
                         <VaultImportDialog into={vault() || undefined} onClose={() => model.openTransfer(null)} />
                     </Show>
+                    </div>
                 </Show>
             </div>
         </div>

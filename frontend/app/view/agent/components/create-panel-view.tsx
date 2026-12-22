@@ -8,6 +8,8 @@ import { createEffect, For, Match, on, Show, Switch, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui";
 import { AgentCreateForm } from "./AgentCreateForm";
 import { FreeStartGuide } from "./FreeStartGuide";
+import { MuseSandboxNotice } from "./MuseSandboxNotice";
+import { museSandboxBlocksCreate } from "../defaults/muse-sandbox-store";
 import type { InstallStep } from "./create-panel-install";
 import type { FreeGuide } from "./create-panel-guide";
 import { keepInView, NpmInstall, VendorInstall } from "./create-panel-install-view";
@@ -17,6 +19,7 @@ import type { StepFlow } from "./create-panel-steps";
 import type { ToolsCheck } from "./create-panel-tools";
 import { ToolsStep } from "./create-panel-tools-view";
 import type { useToolInstallInfo } from "./use-tool-install-info";
+import { t } from "@/app/i18n/i18n";
 
 /** Everything the panel's parts read: the state and the hook groups that act on it. */
 export interface PanelParts {
@@ -32,7 +35,7 @@ function PanelHeader(props: { p: PanelParts }): JSX.Element {
     const { s, flow } = props.p;
     return (
         <header class="agent-create-panel-header">
-            <h3 class="agent-create-panel-title">New {s.props.template.name} agent</h3>
+            <h3 class="agent-create-panel-title">{t("createPanelView.title", { name: s.props.template.name })}</h3>
             <Show when={flow.steps().length > 1}>
                 <ol class="agent-create-steps" data-testid="agent-create-steps">
                     <For each={flow.steps()}>
@@ -52,22 +55,29 @@ function CreateStep(props: { p: PanelParts }): JSX.Element {
     const { s, free } = props.p;
     const { props: panelProps } = s;
     return (
-        <>
-            {/* A provider with a free sign-in route, for someone with no
-                account for it yet: the link to sign up, then the steps. */}
-            <Show when={free.showFreeGuide()}>
-                <FreeStartGuide provider={s.providerId() ?? panelProps.template.provider} name={s.name()} />
-            </Show>
-            <AgentCreateForm
-                template={panelProps.template}
-                draft={panelProps.draft}
-                runtime={s.runtime}
-                cliSource={panelProps.cliSource}
-                onCreated={panelProps.onCreated}
-                onCancel={() => panelProps.onClose()}
-                onBusyChange={panelProps.onBusyChange}
-            />
-        </>
+        <AgentCreateForm
+            template={panelProps.template}
+            draft={panelProps.draft}
+            runtime={s.runtime}
+            cliSource={panelProps.cliSource}
+            onCreated={panelProps.onCreated}
+            onCancel={() => panelProps.onClose()}
+            onBusyChange={panelProps.onBusyChange}
+            blocked={() => (s.providerId() ?? panelProps.template.provider) === "muse" && museSandboxBlocksCreate()}
+            footer={() => (
+                // A provider with a free sign-in route, for someone with no
+                // account for it yet: the link to sign up, then the steps. It
+                // goes last, directly above Cancel and Create, for every harness.
+                <>
+                    <Show when={(s.providerId() ?? panelProps.template.provider) === "muse"}>
+                        <MuseSandboxNotice />
+                    </Show>
+                    <Show when={free.showFreeGuide()}>
+                        <FreeStartGuide provider={s.providerId() ?? panelProps.template.provider} name={s.name()} />
+                    </Show>
+                </>
+            )}
+        />
     );
 }
 
@@ -78,16 +88,20 @@ export function PanelView(props: { p: PanelParts }): JSX.Element {
     // that left the list scrolled to other cards. Keep the panel where the person is looking.
     createEffect(on(flow.step, () => keepInView(root), { defer: true }));
     return (
-        <section ref={root} class="agent-create-panel" aria-label={`New ${s.props.template.name} agent`} data-testid="agent-create-panel">
+        <section ref={root} class="agent-create-panel" aria-label={t("createPanelView.title", { name: s.props.template.name })} data-testid="agent-create-panel">
             <PanelHeader p={props.p} />
 
             <Show when={flow.offerContainer()}>
                 <p class="agent-create-panel-text" data-testid="agent-create-container-offer">
-                    A container agent has nothing to install on this computer.{" "}
+                    {t("createPanelView.containerOffer")}{" "}
                     <Button tone="quiet" onClick={() => s.runtime.pickRuntime("container")} data-testid="agent-create-use-container">
-                        Run it in a container instead
+                        {t("createPanelView.useContainer")}
                     </Button>
                 </p>
+            </Show>
+
+            <Show when={flow.step() === "install" && (s.providerId() ?? s.props.template.provider) === "muse"}>
+                <MuseSandboxNotice textOnly />
             </Show>
 
             <Switch>

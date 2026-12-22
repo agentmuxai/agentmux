@@ -19,7 +19,7 @@ import * as MOS from "@/app/store/mos";
 /** One pane of a floater. `blockId` is its first tab (the one that lands as
  *  the pane when docked), `members` its tabs in order, `activeBlockId` the
  *  visible one. */
-export interface FloaterPane {
+interface FloaterPane {
     blockId: string;
     members: string[];
     activeBlockId: string;
@@ -59,6 +59,12 @@ export function floaterPanes(tabId: string): FloaterPane[] {
  *  object's atom. */
 export function floaterPaneBlockId(tabId: string): string | undefined {
     return MOS.getMuxObjectAtom<Tab>(MOS.makeORef("tab", tabId))()?.blockids?.[0];
+}
+
+/** The views the blocks of a floater's tab show now (a non-reactive read, for a drag's handlers). */
+export function floaterViews(tabId: string): (string | undefined)[] {
+    const blockIds = MOS.getObjectValue<Tab>(MOS.makeORef("tab", tabId))?.blockids ?? [];
+    return blockIds.map((id) => MOS.getObjectValue<Block>(MOS.makeORef("block", id))?.meta?.view);
 }
 
 /** `RedockFloatingPane` for one floater pane: all of its tabs go, in order. A

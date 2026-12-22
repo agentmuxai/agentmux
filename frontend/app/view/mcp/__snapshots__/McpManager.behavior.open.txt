@@ -111,8 +111,7 @@
                 <span class="mcp-use-status">
                   "connected"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
             <span class="mcp-detail-label">
               "Bound to"
             <ul class="mcp-bound" aria-label="Agents it is bound to">
@@ -351,8 +350,7 @@
                 <span class="mcp-use-status">
                   "needs sign-in"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
               <li class="mcp-use" data-status="connected">
                 <span role="img" class="ui-status-dot ui-status-dot--ok" aria-label="connected" title="connected">
                 <span class="mcp-use-agent">
@@ -360,8 +358,7 @@
                 <span class="mcp-use-status">
                   "connected"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
             <span class="mcp-detail-label">
               "Transport"
             <pre class="mcp-detail-value">
@@ -618,8 +615,7 @@
         <div class="ui-card-detail" style="--ui-card-caret-left: 75%;">
           <div class="mcp-detail">
             <p class="mcp-detail-note">
-              "claude.ai connector"
-              ": not in AgentMux's catalog, so it is read-only here."
+              "claude.ai connector: not in AgentMux's catalog, so it is read-only here."
             <ul class="mcp-uses" aria-label="Agents that report it">
               <li class="mcp-use" data-status="pending">
                 <span role="img" class="ui-status-dot ui-status-dot--busy" aria-label="starting" title="starting">
@@ -628,8 +624,7 @@
                 <span class="mcp-use-status">
                   "starting"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
         <div class="ui-card-cell" data-card-key="claudeai\u0000slack">
           <div role="button" aria-expanded="false" data-mcp-observed="slack" aria-label="slack" class="ui-card mcp-observed-card">
             <span class="ui-card-icon" aria-hidden="true">
@@ -802,8 +797,7 @@
         <div class="ui-card-detail" style="--ui-card-caret-left: 25%;">
           <div class="mcp-detail">
             <p class="mcp-detail-note">
-              "claude.ai connector"
-              ": not in AgentMux's catalog, so it is read-only here."
+              "claude.ai connector: not in AgentMux's catalog, so it is read-only here."
             <ul class="mcp-uses" aria-label="Agents that report it">
               <li class="mcp-use" data-status="connected">
                 <span role="img" class="ui-status-dot ui-status-dot--ok" aria-label="connected" title="connected">
@@ -812,8 +806,7 @@
                 <span class="mcp-use-status">
                   "connected"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
 == catalog card replaces the observed one
 <body>
   <div>
@@ -953,8 +946,7 @@
                 <span class="mcp-use-status">
                   "failed"
                 <span class="mcp-use-tools">
-                  "2"
-                  "tools"
+                  "2 tools"
             <span class="mcp-detail-label">
               "Transport"
             <pre class="mcp-detail-value">

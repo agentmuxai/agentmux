@@ -762,11 +762,15 @@ onDirtyChange true
           <div class="memory-content" data-testid="memory-content">
             <textarea aria-label="Edit MEMORY.md" spellcheck="false" class="memory-content-textarea" value="dirty">
       <div>
-        <div class="modal-root" role="dialog" aria-modal="true" data-scope="pane" data-placement="center" aria-labelledby="modal-title-cl-7">
+        <div class="modal-root" data-theme-scope="" role="dialog" aria-modal="true" data-scope="pane" data-placement="center" aria-labelledby="modal-title-cl-7">
           <div class="modal-backdrop">
           <span class="modal-focus-sentinel" aria-hidden="true">
           <div class="modal-panel " data-size="sm">
-            <header class="modal-panel-header">
+            <header class="modal-panel-header" data-prompt-class="confirm">
+              <div class="prompt-frame__head prompt-frame__head--inline" data-prompt-head="">
+                <i aria-hidden="true" class="fa-solid fa-shield-halved">
+                <span class="prompt-frame__label">
+                  "Confirm"
               <h2 class="modal-panel-title" id="modal-title-cl-7">
                 "Discard your unsaved changes?"
             <footer class="modal-panel-footer ">
@@ -1103,11 +1107,15 @@ onDirtyChange true
           <div class="memory-content" data-testid="memory-content">
             <textarea aria-label="Edit MEMORY.md" spellcheck="false" class="memory-content-textarea" value="with keys">
       <div>
-        <div class="modal-root" role="dialog" aria-modal="true" data-scope="pane" data-placement="center" aria-labelledby="modal-title-cl-11">
+        <div class="modal-root" data-theme-scope="" role="dialog" aria-modal="true" data-scope="pane" data-placement="center" aria-labelledby="modal-title-cl-11">
           <div class="modal-backdrop">
           <span class="modal-focus-sentinel" aria-hidden="true">
           <div class="modal-panel " data-size="sm">
-            <header class="modal-panel-header">
+            <header class="modal-panel-header" data-prompt-class="confirm">
+              <div class="prompt-frame__head prompt-frame__head--inline" data-prompt-head="">
+                <i aria-hidden="true" class="fa-solid fa-shield-halved">
+                <span class="prompt-frame__label">
+                  "Confirm"
               <h2 class="modal-panel-title" id="modal-title-cl-11">
                 "Discard your unsaved changes?"
             <footer class="modal-panel-footer ">

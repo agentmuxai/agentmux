@@ -45,12 +45,20 @@ use crate::backend::rpc::engine::WshRpcEngine;
 
 /// The header the host puts on the websocket upgrade of a connection it proxies: `<conn>.<signature>`.
 pub const CONN_HEADER: &str = "x-amx-conn";
+/// The header the host signs for one instance-key service call.
+pub const SERVICE_CALL_HEADER: &str = "x-amx-host-call";
 /// The key file's version.
 const KEY_FILE_VERSION: u32 = 1;
 /// The longest lease srv grants, whatever the host signed: the host asks for five minutes.
 const MAX_LEASE_SECS: u64 = 6 * 60;
 /// How old a revocation, or a call of the host's own, may be.
 const REVOKE_WINDOW_SECS: u64 = 60;
+/// The largest service request body a host may sign and srv will admit.
+pub(crate) const SERVICE_BODY_MAX: usize = 64 * 1024;
+/// The maximum number of distinct service-call proofs retained in the replay window.
+const SERVICE_NONCE_MAX: usize = 4096;
+/// Proofs may be dated 60 seconds ahead and remain valid for 60 seconds after that.
+const SERVICE_NONCE_TTL_SECS: u64 = 2 * REVOKE_WINDOW_SECS;
 
 /// Why a call was refused: the status and a line for the host.
 pub(crate) type Refusal = (StatusCode, &'static str);
@@ -60,7 +68,12 @@ pub(crate) struct Host {
     workspace: String,
     key: VerifyingKey,
     live: Mutex<HashMap<String, Weak<WshRpcEngine>>>,
+    service_nonces: Mutex<HashMap<String, u64>>,
 }
+
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct TestHost(pub(crate) Arc<Host>);
 
 static HOST: OnceLock<Host> = OnceLock::new();
 
@@ -127,7 +140,7 @@ impl Host {
         let bytes = URL_SAFE_NO_PAD.decode(file.public_key.trim()).map_err(|_| "the public key is not base64url".to_string())?;
         let bytes: [u8; 32] = bytes.try_into().map_err(|_| "the public key is not 32 bytes".to_string())?;
         let key = VerifyingKey::from_bytes(&bytes).map_err(|_| "the public key is not a valid Ed25519 key".to_string())?;
-        Ok(Host { workspace: file.workspace, key, live: Mutex::new(HashMap::new()) })
+        Ok(Host { workspace: file.workspace, key, live: Mutex::new(HashMap::new()), service_nonces: Mutex::new(HashMap::new()) })
     }
 
     /// A short name for the public key: the first 8 bytes of the SHA-256 of its 32 bytes, as 16 hex characters. The key is
@@ -222,6 +235,45 @@ impl Host {
         Ok(())
     }
 
+    /// Verify one host-signed service call, including the exact request bytes and one-use nonce.
+    pub(crate) fn check_service_call(
+        &self,
+        header: &str,
+        method: &str,
+        request_target: &str,
+        body: &[u8],
+        now: u64,
+    ) -> Result<(), Refusal> {
+        if body.len() > SERVICE_BODY_MAX {
+            return Err((StatusCode::PAYLOAD_TOO_LARGE, "the service call is too large"));
+        }
+        if method != "POST" {
+            return Err((StatusCode::METHOD_NOT_ALLOWED, "the host call proof requires POST"));
+        }
+        let mut fields = header.trim().split('.');
+        let (Some(issued_at), Some(nonce), Some(sig), None) = (fields.next(), fields.next(), fields.next(), fields.next()) else {
+            return Err((StatusCode::BAD_REQUEST, "the host call proof is not valid"));
+        };
+        let issued_at = issued_at.parse().map_err(|_| (StatusCode::BAD_REQUEST, "the host call proof is not valid"))?;
+        if nonce.len() != 32 || !nonce.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+            return Err((StatusCode::BAD_REQUEST, "the host call proof is not valid"));
+        }
+        let digest = service_call_digest(method, request_target, body);
+        let args = format!("{nonce}:{digest}");
+        self.check_call("service", &self.workspace, issued_at, &args, sig, now)?;
+
+        let mut nonces = self.service_nonces.lock().unwrap_or_else(|e| e.into_inner());
+        nonces.retain(|_, seen| now.saturating_sub(*seen) <= SERVICE_NONCE_TTL_SECS);
+        if nonces.contains_key(nonce) {
+            return Err((StatusCode::CONFLICT, "the host call proof was already used"));
+        }
+        if nonces.len() >= SERVICE_NONCE_MAX {
+            return Err((StatusCode::TOO_MANY_REQUESTS, "too many host call proofs are pending"));
+        }
+        nonces.insert(nonce.to_string(), now);
+        Ok(())
+    }
+
     /// The host ends the proof of one connection (the person signed out). Idempotent.
     fn revoke(&self, req: &RevokeRequest, now: u64) -> Result<(), Refusal> {
         if req.v != 1 || !conn_ok(&req.conn) || !workspace_ok(&req.workspace) {
@@ -242,6 +294,16 @@ impl Host {
         }
         Ok(())
     }
+}
+
+pub(crate) fn service_call_digest(method: &str, request_target: &str, body: &[u8]) -> String {
+    let mut digest = Sha256::new();
+    digest.update(method.as_bytes());
+    digest.update(b"\n");
+    digest.update(request_target.as_bytes());
+    digest.update(b"\n");
+    digest.update(body);
+    hex::encode(digest.finalize())
 }
 
 /// Holds a connection's id while it is open and gives it back when it closes.

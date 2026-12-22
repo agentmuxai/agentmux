@@ -19,6 +19,7 @@ import { diffDocFromSides, diffDocFromUnified } from "../preview-text/docs";
 import type { PreviewDoc } from "../preview-text/types";
 import type { EditParams, EditResult } from "../../../agent-model/types";
 import { PreviewLines } from "./PreviewLines";
+import { t } from "@/app/i18n/i18n";
 
 interface DiffViewerProps {
     params: EditParams;
@@ -50,9 +51,9 @@ export const DiffViewer = (props: DiffViewerProps): JSX.Element => {
             when={doc()}
             fallback={
                 <pre class="agent-diff-empty">
-                    No diff available
+                    {t("diffViewer.none")}
                     {"\n"}
-                    File: {filePath()}
+                    {t("diffViewer.file", { path: filePath() })}
                 </pre>
             }
         >

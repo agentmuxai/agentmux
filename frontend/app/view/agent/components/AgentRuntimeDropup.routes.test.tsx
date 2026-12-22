@@ -35,6 +35,7 @@ const model = (id: string, label: string, extra: Record<string, unknown> = {}) =
     tools: true,
     thinking: true,
     images: true,
+    free: false,
     default: id === FLASH,
     current: false,
     unavailable: null,
@@ -503,6 +504,24 @@ describe("the route rows' words", () => {
         expect(routeModelNote(m, 200_000)).toContain("about $0.030 to re-read 200K on this model");
         expect(routeModelNote(model(PRO, "x", { reread_cost_usd: 0.03, current: true }), 200_000)).not.toContain("re-read");
         expect(routeModelNote(m, null)).not.toContain("re-read");
+    });
+
+    it("lists the free models last, after the paid ones, and says what a free model gives up instead of a price", () => {
+        const free = model("nvidia/nemotron-3.5-lightning:free", "Nemotron 3.5 Lightning (free)", { free: true, price_in: 0, price_out: 0, context: 1_000_000, images: false, reread_cost_usd: 0.5 });
+        const [{ rows, firstFree }] = routeRows(panelOf({}, [free, model(FLASH, "DeepSeek V4.1 Flash"), model(PRO, "DeepSeek V4 Pro")]), 200_000);
+        expect(rows.map((r) => r.label)).toEqual(["DeepSeek V4.1 Flash", "DeepSeek V4 Pro", "Nemotron 3.5 Lightning (free)"]);
+        expect(firstFree).toBe(2);
+        expect(rows[2].description).toBe("1M context · free: limited requests per day · tools, thinking");
+        expect(routeModelNote(free, 200_000)).not.toContain("re-read");
+        expect(routeRows(panelOf(), null)[0].firstFree).toBe(-1);
+    });
+
+    it("keeps every free model in the list however many paid ones come first", () => {
+        const paid = Array.from({ length: 14 }, (_, i) => model(`vendor/paid-${i}`, `Paid ${i}`));
+        const free = model("meta/muse-ember-1.1:free", "Muse Ember 1.1 (free)", { free: true, price_in: 0, price_out: 0 });
+        const labels = routeRows(panelOf({}, [...paid, free]), null)[0].rows.map((r) => r.label);
+        expect(labels).toHaveLength(13);
+        expect(labels.at(-1)).toBe("Muse Ember 1.1 (free)");
     });
 
     it("offers a model too small for the conversation as Compact, then switch, and keeps one that cannot fit greyed", () => {

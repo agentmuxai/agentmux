@@ -83,15 +83,16 @@ fn the_answer_to_the_sender_says_whether_it_was_taken() {
 fn a_taken_note_cannot_be_replayed_and_a_refused_one_leaves_its_id_free() {
     use crate::backend::reactive::types::InjectionRequest;
     use super::super::reactive::replay;
+    let now = agentmux_common::time::now_secs();
+    // Signed now, not before this process started: a message from before it is not counted verified (`replay`).
     let signed = |id: &str| InjectionRequest {
         source_agent: Some("swarm-starpower-00000001".into()),
         request_id: Some(id.into()),
         lan_sig: Some("sig".into()),
         lan_verified: Some(true),
-        ts_secs: Some(1_000),
+        ts_secs: Some(now),
         ..Default::default()
     };
-    let now = agentmux_common::time::now_secs();
     let mut first = signed("quiet-note-taken");
     let mut claim = replay::reserve(&mut first, now);
     assert_eq!(first.lan_verified, Some(true));

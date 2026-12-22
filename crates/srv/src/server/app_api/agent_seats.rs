@@ -60,6 +60,8 @@ struct Actor {
     uid: String,
     slug: String,
     name: String,
+    /// The verified install id of an agent on another machine; empty for an agent here.
+    install: String,
 }
 
 fn actor_of(state: &AppState, caller: Option<&Caller>) -> Result<Actor, Refusal> {
@@ -74,7 +76,7 @@ fn actor_of(state: &AppState, caller: Option<&Caller>) -> Result<Actor, Refusal>
         .agent_def_get(uid)
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("agent seats: {e}")))?
         .ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "the agent token names no agent on this machine"))?;
-    Ok(Actor { uid: uid.to_string(), slug: def.slug, name: def.name })
+    Ok(Actor { uid: uid.to_string(), slug: def.slug, name: def.name, install: String::new() })
 }
 
 /// The uid of the agent `named` (an id or a slug) on this machine.
@@ -126,7 +128,10 @@ fn remote_lead(known: &[String], named: &str) -> Result<String, Refusal> {
 /// The changes `req` asks for, with every agent and lead named by id, and the leads on other machines
 /// among them.
 fn changes_of(state: &AppState, req: SetSeatsRequest) -> Result<(Vec<SeatChange>, Vec<String>), Refusal> {
-    let known = if req.seats.iter().any(|e| e.seat.as_ref().and_then(|s| s.lead.as_deref()).is_some_and(crate::backend::agent_seat::is_remote_lead)) {
+    let names_remote = |s: &SeatInput| {
+        s.lead.iter().chain(s.also_leads.iter().flatten()).any(|l| crate::backend::agent_seat::is_remote_lead(l.trim()))
+    };
+    let known = if req.seats.iter().any(|e| e.seat.as_ref().is_some_and(names_remote)) {
         known_remote_agents(state)
     } else {
         Vec::new()
@@ -163,6 +168,22 @@ fn changes_of_with(state: &AppState, req: SetSeatsRequest, known: &[String]) -> 
                     uid_of(state, lead, "lead")?
                 });
             }
+            // Each further lead the same way. Blanks are left for the check, which drops them.
+            if let Some(list) = input.also_leads.as_mut() {
+                for entry in list.iter_mut() {
+                    let named = entry.trim().to_string();
+                    if named.is_empty() {
+                        continue;
+                    }
+                    *entry = if crate::backend::agent_seat::is_remote_lead(&named) {
+                        let canonical = remote_lead(known, &named)?;
+                        remote.push(canonical.clone());
+                        canonical
+                    } else {
+                        uid_of(state, &named, "also lead")?
+                    };
+                }
+            }
         }
         changes.push(SeatChange { agent_id, seat });
     }
@@ -198,11 +219,66 @@ fn summary_of(p: &PlannedSeat, actor_uid: &str) -> String {
                 s.role,
                 s.qualifier.as_deref().map(|q| format!(" / {q}")).unwrap_or_default(),
                 s.lead.as_deref().map(|l| format!(", reports to {l}")).unwrap_or_else(|| ", reports to the operator".to_string()),
-            )
+            ) + &also_leads_note(&s.also_leads, &p.also_leads_before)
         }
-        None if itself => "cleared its own seat".to_string(),
-        None => format!("cleared the seat of {} ({})", p.name, p.agent_id),
+        None if itself => "cleared its own seat".to_string() + &also_leads_note(&[], &p.also_leads_before),
+        None => format!("cleared the seat of {} ({})", p.name, p.agent_id) + &also_leads_note(&[], &p.also_leads_before),
     }
+}
+
+/// What the audit line says of the further leads when they changed: the list before and after. Nothing when they did not.
+fn also_leads_note(after: &[String], before: &[String]) -> String {
+    if after == before {
+        return String::new();
+    }
+    let list = |l: &[String]| if l.is_empty() { "none".to_string() } else { l.join(", ") };
+    format!("; also reports to: {} (was {})", list(after), list(before))
+}
+
+/// The role an agent on another machine (`slug@machine`) has on its own machine, as that machine lists it to the LAN. Only the LAN
+/// entry of the install that signed the request counts (`install`, its verified id): two installs of one host name and one agent
+/// name never lend each other a role, and an entry that cannot be told from another one gives none. A machine lists its agents by
+/// name and the caller is known by its slug: an agent renamed since is not found, and then it has no role here (the check refuses,
+/// never guesses).
+fn remote_role(state: &AppState, who: &str, install: &str) -> Option<String> {
+    let instances = state.lan_discovery.get_instances();
+    role_among(instances.iter().map(|lan| (lan.hostname.as_str(), lan.install_id.as_str(), &lan.agent_seats)), who, install)
+}
+
+/// [`remote_role`] over `(host name, install id, seats by lower-cased name)` of the LAN's instances.
+fn role_among<'a>(
+    instances: impl IntoIterator<Item = (&'a str, &'a str, &'a std::collections::BTreeMap<String, crate::backend::rpc_types::SeatSummary>)>,
+    who: &str,
+    install: &str,
+) -> Option<String> {
+    if install.is_empty() {
+        return None;
+    }
+    let (slug, machine) = who.rsplit_once('@')?;
+    let slug = slug.to_lowercase();
+    let mut found = instances.into_iter().filter(|(host, id, _)| host.trim().eq_ignore_ascii_case(machine.trim()) && *id == install);
+    let (_, _, seats) = found.next()?;
+    if found.next().is_some() {
+        return None;
+    }
+    seats.get(&slug).map(|seat| seat.role.clone())
+}
+
+/// Who may change which seat: the agent itself, the agent's lead, a leader or the super agent; the super seat moves only from its
+/// holder (`agent_seat::may_change_seat`). Every change of the call is checked, and the first refusal refuses the call.
+fn authorize(state: &AppState, mstore: &crate::backend::storage::store::Store, defs: &[crate::backend::storage::AgentDefinition], actor: &Actor, changes: &[SeatChange]) -> Result<(), Refusal> {
+    use crate::backend::agent_seat::{may_change_seat, SeatCaller};
+    let remote = actor.uid.strip_prefix("remote:");
+    let role = remote.and_then(|who| remote_role(state, who, &actor.install));
+    let caller = match remote {
+        Some(who) => SeatCaller::Remote { who, role: role.as_deref() },
+        None => SeatCaller::Agent(&actor.uid),
+    };
+    for change in changes {
+        let new_role = change.seat.as_ref().map(|s| s.role.trim());
+        may_change_seat(mstore, defs, caller, &change.agent_id, new_role).map_err(|why| refuse(StatusCode::FORBIDDEN, why))?;
+    }
+    Ok(())
 }
 
 /// Plan, then write all of `changes` under the seat lock.
@@ -218,6 +294,7 @@ fn apply(state: &AppState, actor: &Actor, changes: Vec<SeatChange>, remote: &[St
         .agent_def_list()
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("agent seats: {e}")))?;
     let planned = plan_seats(mstore, &defs, &changes, "", remote).map_err(bad)?;
+    authorize(state, mstore, &defs, actor, &changes)?;
     write_seats(mstore, &planned, &SeatActor::Agent { uid: &actor.uid, name: &actor.name })
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(planned)
@@ -228,16 +305,113 @@ async fn run(state: &AppState, caller: Option<&Caller>, req: SetSeatsRequest) ->
     run_as(state, actor, req).await
 }
 
+/// One agent's seat set (or cleared) as the calling agent `caller_uid`, with the checks a call to `Agents set_seat` has: the
+/// Factory tool seats an agent in a factory's seat this way.
+pub(crate) async fn set_one(state: &AppState, caller_uid: &str, agent: &str, seat: Option<SeatInput>) -> Result<Value, (StatusCode, String)> {
+    let req = SetSeatsRequest { seats: vec![SeatEntry { agent: agent.to_string(), seat }] };
+    let caller = Caller::Agent { uid: caller_uid.to_string() };
+    run(state, Some(&caller), req).await.map_err(|r| (r.status, r.message))
+}
+
 /// `set_seat` for an agent on another machine (`remote_ops::agent_ops`): the same checks and write a
 /// local call has, recorded under `who` (`slug@machine`).
-pub(crate) async fn run_remote(state: &AppState, who: &str, req: SetSeatsRequest) -> Result<Value, (StatusCode, String)> {
-    let actor = Actor { uid: format!("remote:{who}"), slug: who.to_string(), name: who.to_string() };
+pub(crate) async fn run_remote(state: &AppState, who: &str, install: &str, req: SetSeatsRequest) -> Result<Value, (StatusCode, String)> {
+    let actor = Actor { uid: format!("remote:{who}"), slug: who.to_string(), name: who.to_string(), install: install.to_string() };
     run_as(state, actor, req).await.map_err(|r| (r.status, r.message))
+}
+
+/// What a seat built under the lock decided: write this seat (and tell the caller `T`), or leave the seat as it is.
+pub(crate) enum Built<T> {
+    Write(SeatInput, T),
+    Keep(T),
+}
+
+type Store = crate::backend::storage::store::Store;
+type AgentDef = crate::backend::storage::AgentDefinition;
+
+/// Like [`set_one`], but the seat is built from the agent's seat as it is once the seat lock is held, not from one read earlier: two
+/// callers for one agent each see the other's write, and a change made through `Agents set_seat` meanwhile is not overwritten
+/// from an old snapshot. `build` gets the store and the agent's definition under the lock; it answers the seat to write, or that the
+/// seat stays, with what the caller wants back. Returns the seat written (`None` when it stayed) and that.
+pub(crate) async fn set_built<T, F>(state: &AppState, caller_uid: &str, agent: &str, build: F) -> Result<(Option<crate::registry::AgentSeat>, T), (StatusCode, String)>
+where
+    T: Send + 'static,
+    F: FnOnce(&Store, &AgentDef) -> Result<Built<T>, (StatusCode, String)> + Send + 'static,
+{
+    let caller = Caller::Agent { uid: caller_uid.to_string() };
+    let actor = actor_of(state, Some(&caller)).map_err(|r| (r.status, r.message))?;
+    let outcome = {
+        let (s, a, who) = (state.clone(), Actor { uid: actor.uid.clone(), slug: actor.slug.clone(), name: actor.name.clone(), install: actor.install.clone() }, agent.to_string());
+        tokio::task::spawn_blocking(move || apply_built(&s, &a, &who, build))
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("agent seats: {e}")))?
+    };
+    let (planned, extra) = match outcome {
+        Ok(done) => done,
+        Err(refusal) => {
+            audit(state, &actor, &actor.slug, false, Some(&refusal.message), "refused");
+            return Err((refusal.status, refusal.message));
+        }
+    };
+    let written = planned.first().and_then(|p| p.seat.clone());
+    if !planned.is_empty() {
+        finish(state, &actor, &planned).await;
+    }
+    Ok((written, extra))
+}
+
+/// [`apply`] for a seat built under the lock: the same plan, authorization and write, with the seat chosen by `build` once the lock is held.
+fn apply_built<T>(
+    state: &AppState,
+    actor: &Actor,
+    agent: &str,
+    build: impl FnOnce(&Store, &AgentDef) -> Result<Built<T>, (StatusCode, String)>,
+) -> Result<(Vec<PlannedSeat>, T), Refusal> {
+    let bad = |e: String| refuse(if e.contains("not found") { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST }, e);
+    let mstore = &state.mstore;
+    let _seats = mstore
+        .agent_seat_lock()
+        .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("agent seats: {e}")))?;
+    let defs = mstore
+        .agent_def_list()
+        .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("agent seats: {e}")))?;
+    let agent_id = uid_of(state, agent, "agent")?;
+    let def = defs
+        .iter()
+        .find(|d| d.id == agent_id)
+        .ok_or_else(|| refuse(StatusCode::NOT_FOUND, format!("no agent '{agent}' on this machine (agent)")))?;
+    match build(mstore, def).map_err(|(status, message)| refuse(status, message))? {
+        Built::Keep(extra) => Ok((Vec::new(), extra)),
+        Built::Write(input, extra) => {
+            // A lead the agent already has was checked when it was set: an agent on another machine stays a known lead.
+            let remote: Vec<String> = input
+                .lead
+                .iter()
+                .chain(input.also_leads.iter().flatten())
+                .filter(|l| crate::backend::agent_seat::is_remote_lead(l.trim()))
+                .cloned()
+                .collect();
+            let changes = vec![SeatChange { agent_id, seat: Some(input) }];
+            let planned = plan_seats(mstore, &defs, &changes, "", &remote).map_err(bad)?;
+            authorize(state, mstore, &defs, actor, &changes)?;
+            write_seats(mstore, &planned, &SeatActor::Agent { uid: &actor.uid, name: &actor.name })
+                .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+            Ok((planned, extra))
+        }
+    }
+}
+
+/// After a write: the audit line for each seat, and the views told. Returns the audit ids.
+async fn finish(state: &AppState, actor: &Actor, planned: &[PlannedSeat]) -> Vec<String> {
+    let audit_ids: Vec<String> = planned.iter().map(|p| audit(state, actor, &p.slug, true, None, &summary_of(p, &actor.uid))).collect();
+    state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
+    crate::server::agent_handlers::seat::refresh_pane_seats(state).await;
+    audit_ids
 }
 
 async fn run_as(state: &AppState, actor: Actor, req: SetSeatsRequest) -> Result<Value, Refusal> {
     let outcome = {
-        let (s, a) = (state.clone(), Actor { uid: actor.uid.clone(), slug: actor.slug.clone(), name: actor.name.clone() });
+        let (s, a) = (state.clone(), Actor { uid: actor.uid.clone(), slug: actor.slug.clone(), name: actor.name.clone(), install: actor.install.clone() });
         tokio::task::spawn_blocking(move || changes_of(&s, req).and_then(|(changes, remote)| apply(&s, &a, changes, &remote)))
             .await
             .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("agent seats: {e}")))?
@@ -249,9 +423,7 @@ async fn run_as(state: &AppState, actor: Actor, req: SetSeatsRequest) -> Result<
             return Err(refusal);
         }
     };
-    let audit_ids: Vec<String> = planned.iter().map(|p| audit(state, &actor, &p.slug, true, None, &summary_of(p, &actor.uid))).collect();
-    state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
-    crate::server::agent_handlers::seat::refresh_pane_seats(state).await;
+    let audit_ids = finish(state, &actor, &planned).await;
     let changed: Vec<Value> = planned
         .iter()
         .map(|p| json!({ "agent": p.name, "id": p.agent_id, "slug": p.slug, "seat": p.seat }))

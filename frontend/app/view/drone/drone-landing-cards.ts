@@ -11,8 +11,10 @@ import type { DroneCardInfo } from "@/types/rpc/DroneCardInfo";
 import type { DroneDefinition } from "@/types/rpc/DroneDefinition";
 import type { JobTemplateInfo } from "@/types/rpc/JobTemplateInfo";
 
+import { triggerKindIcon } from "./drone-trigger-kind";
+
 /** The templates about developing AgentMux itself: they stay in the catalog, under a group of their own. */
-export const DEVELOPMENT_TEMPLATES: readonly string[] = [
+const DEVELOPMENT_TEMPLATES: readonly string[] = [
     "agentmux.after-upgrade-check",
     "agentmux.triage-failed-nightly",
     "agentmux.rerun-flaky-job",
@@ -47,6 +49,14 @@ export function startsOn(info: JobTemplateInfo): string {
     return t("drone.landing.starts.manual");
 }
 
+/** The glyph for what starts a template's drone, beside startsOn's words: the same icon its trigger carries elsewhere. */
+export function startsOnIcon(info: JobTemplateInfo): string {
+    const trigger = info.manifest?.trigger ?? null;
+    const kind = typeof trigger?.kind === "string" ? trigger.kind : "manual";
+    const source = typeof trigger?.source === "string" ? trigger.source : undefined;
+    return triggerKindIcon(kind, source);
+}
+
 /** What a template touches beyond its own run, from what it declares and what its graph does (at most three, most telling first). */
 export function touches(info: JobTemplateInfo): string[] {
     const out: string[] = [];
@@ -57,6 +67,12 @@ export function touches(info: JobTemplateInfo): string[] {
     if ((info.drone?.credentials.length ?? 0) > 0) out.push(t("drone.landing.touches.credential"));
     if ((info.drone?.agents ?? 0) > 0 && out.length < 3) out.push(t("drone.landing.touches.agent"));
     return out.slice(0, 3);
+}
+
+/** The class of one "what it touches" fact on a card: what changes something outside, or reads a credential, stands out; telling an agent or filing a task reads as the usual. */
+export function touchClass(label: string): string {
+    const careful = [t("drone.landing.touches.changes"), t("drone.landing.touches.credential")];
+    return careful.includes(label) ? "drone-meta-careful" : "drone-meta-tells";
 }
 
 /** The state of a template as its card's dot: an approved one is ready, one that waits for approval says so. */
@@ -112,7 +128,7 @@ export function runWord(status: string): string {
 }
 
 /** When a drone was last used: its newest run's end, else when it was last saved. */
-export function lastUsed(drone: DroneDefinition, card: DroneCardInfo | undefined): number {
+function lastUsed(drone: DroneDefinition, card: DroneCardInfo | undefined): number {
     return Math.max(card?.last_run?.ended_at ?? 0, drone.updated_at);
 }
 

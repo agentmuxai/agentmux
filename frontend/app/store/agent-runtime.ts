@@ -15,7 +15,7 @@ import { batch, createMemo, createSignal, untrack, type Accessor } from "solid-j
 /** How often the list is read again, for an agent created or deleted without an `agents:changed`. */
 const RECONCILE_EVERY_MS = 20_000;
 
-export interface AgentRuntimeDeps {
+interface AgentRuntimeDeps {
     list: () => Promise<AgentRuntime[]>;
     /** Follow one agent's changes; returns the unsubscribe. */
     subscribe: (agentId: string, handler: (row: AgentRuntime) => void) => () => void;
@@ -44,7 +44,7 @@ const sameHandover = (a: AgentRuntime["handover"], b: AgentRuntime["handover"]):
     a === b || (!!a && !!b && a.state === b.state && a.to === b.to && a.at_ms === b.at_ms);
 
 /** A row says the same as another: every field of a row is a plain value. */
-export function sameRow(a: AgentRuntime | undefined, b: AgentRuntime | undefined): boolean {
+function sameRow(a: AgentRuntime | undefined, b: AgentRuntime | undefined): boolean {
     if (a === b) return true;
     if (!a || !b) return false;
     const ka = Object.keys(a) as (keyof AgentRuntime)[];
@@ -198,7 +198,7 @@ const NO_PROCESS: ReadonlySet<AgentRuntime["state"]> = new Set(["stopped", "erro
 
 export const hasProcess = (state: AgentRuntime["state"]): boolean => !NO_PROCESS.has(state);
 
-export interface AgentRuntimeCounts {
+interface AgentRuntimeCounts {
     /** Agents with a process, which is what costs: closing a pane no longer stops one. */
     running: number;
     /** Of those, the ones asking something of the user. */

@@ -161,7 +161,7 @@ export function patternEnvelopeAt(pattern: FlashPattern, t: number): number {
 }
 
 /** A pattern placed on the page clock: its first strike lands at `startAt`. */
-export interface ScheduledFlash {
+interface ScheduledFlash {
     startAt: number;
     pattern: FlashPattern;
 }

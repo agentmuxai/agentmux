@@ -12,9 +12,12 @@ mod server;
 #[cfg(target_os = "windows")]
 mod srv_ipc;
 mod system_drive;
+mod tray_helper;
 mod drone;
 mod messaging;
 mod open_cli;
+mod channel_import_cli;
+mod vault_key_cli;
 mod account_cli;
 mod update_cli;
 mod update_offline;
@@ -26,7 +29,7 @@ mod crash_monitor;
 #[global_allocator]
 static ALLOCATOR: agentmux_srv_core::backend::mem_census::alloc::CountingAlloc = agentmux_srv_core::backend::mem_census::alloc::CountingAlloc;
 
-use agentmux_srv_core::{adoption, agents, ambient, backend, boot_timing, broker, connectivity, event_log, http_client, identity, migrations, muxbus, persist, persist_subscriber, reducer, registry, srv_info, state, util};
+use agentmux_srv_core::{agents, ambient, backend, boot_timing, broker, channel_import, connectivity, event_log, http_client, identity, migrations, muxbus, persist, persist_subscriber, reducer, registry, srv_info, state, util};
 use server::build_routers;
 
 #[cfg(test)]
@@ -111,7 +114,9 @@ fn prepare_process_mode() -> bool {
     };
     agentmux_common::server_kind::set(kind);
     let headless = kind.is_hostless();
-    agentmux_common::process_hardening::deny_memory_access(headless);
+    if agentmux_common::process_hardening::deny_memory_access() && cfg!(windows) && !agentmux_common::process_restrictions::apply() {
+        eprintln!("agentmux-srv: Windows refused at least one process mitigation policy; the Vault key service reads these back and will not hand this process the key");
+    }
     if headless {
         match headless::prepare_env() {
             Ok(Some(key_file)) => eprintln!("agentmux-srv --headless: auth key written to {}", key_file.display()),
@@ -226,9 +231,9 @@ async fn app_main() {
     bootstrap::register_shutdown(&stdin_token, net.web_addr.port());
 
     bootstrap::spawn_serving_loops(&state, &stdin_token);
-
+    tray_helper::start_headless(net.web_addr.port(), &config, &version);
     bootstrap::serve_until_shutdown(net.web_listener, net.ws_listener, router, &stdin_token).await;
-
+    tray_helper::stop();
     bootstrap::shut_down(&state, &net.lan_discovery).await;
 }
 

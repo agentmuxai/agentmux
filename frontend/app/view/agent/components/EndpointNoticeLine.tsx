@@ -8,6 +8,7 @@
 import { createMemo, createSignal, Show, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui";
 import { useTick } from "@/app/hook/useTick";
+import { t } from "@/app/i18n/i18n";
 import { canUndoEndpoint, endpointNoticeOf, endpointNoticeText, undoEndpoint } from "@/app/store/endpoint-notices";
 
 export const EndpointNoticeLine = (props: { agentId: string }): JSX.Element => {
@@ -38,7 +39,7 @@ export const EndpointNoticeLine = (props: { agentId: string }): JSX.Element => {
                     {endpointNoticeText(n())}
                     <Show when={undoable()}>
                         {" "}
-                        <Button onClick={() => undo()}>Undo</Button>
+                        <Button onClick={() => undo()}>{t("endpointNotice.undo")}</Button>
                     </Show>
                     <Show when={error()}>{(why) => <span class="agent-primitive-modal-error"> {why()}</span>}</Show>
                 </p>

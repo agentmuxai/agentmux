@@ -11,15 +11,11 @@ import { appUpdate, releaseNotesUrl, storeProgress, storeProgressLine, storeClos
 import { openLink } from "@/store/global";
 import type { MaintenanceState } from "./maintenance-state";
 import { restartingLine } from "./update-wait";
+import { serverCapIs } from "@/app/store/server-caps";
+import { t } from "@/app/i18n/i18n";
 
 /** What to do with a Store install older than the release's upgrade floor. */
-export const STORE_MOVE_OFF_URL = "https://docs.agentmux.ai/installation/#moving-off-the-microsoft-store-build";
-
-/** What the row says while the Store downloads and has given no numbers yet. */
-export const STORE_ASKING_LINE = "Asking the Microsoft Store to download the update…";
-
-/** What the row says after Restart, until the host reports that the Store is asking or installing. */
-export const STORE_PREPARING_LINE = "Getting the install ready…";
+const STORE_MOVE_OFF_URL = "https://docs.agentmux.ai/installation/#moving-off-the-microsoft-store-build";
 
 /** The colour of a message: the plain text colour when none. */
 export type RowTone = "dim" | "warn" | "error";
@@ -48,17 +44,17 @@ const available = (m: MaintenanceState): RowSpec[] => {
     if (m.updaterStatus() !== "available") return none;
     const version = m.updaterVersion();
     const first = m.installFirst();
-    const actions: RowAction[] = [{ label: "What's new", onClick: () => void openLink(releaseNotesUrl(version)) }];
+    const actions: RowAction[] = [{ label: t("restartPopover.whatsNew"), onClick: () => void openLink(releaseNotesUrl(version)) }];
     if (!m.storeBelowFloor() && m.storeOffers()) {
         actions.push({
-            label: first ? `Get v${first}` : viaStore() ? "Update in the Store" : m.opensDownloadPage() ? "Open the download page" : "Download",
+            label: first ? t("maintenanceRows.getVersion", { version: first }) : viaStore() ? t("maintenanceRows.updateInStore") : m.opensDownloadPage() ? t("maintenanceRows.openDownloadPage") : t("maintenanceRows.download"),
             onClick: m.handleInstallUpdate,
             primary: true,
         });
     }
     return one({
         icon: { glyph: "↓", tone: "update" },
-        text: version ? (viaStore() ? `v${version} is in the Microsoft Store` : `v${version} is out`) : "Update available",
+        text: version ? (viaStore() ? t("maintenanceRows.inStore", { version }) : t("maintenanceRows.isOut", { version })) : t("jobs.manager.updateAvailable"),
         actions,
     });
 };
@@ -69,7 +65,7 @@ const downloading = (m: MaintenanceState): RowSpec[] => {
     return one({
         icon: { glyph: "↓", tone: "working" },
         tone: "dim",
-        text: state === "unpacking" ? `Unpacking v${m.updaterVersion()}…` : m.download() ? `Downloading v${m.updaterVersion()}… ${m.percent()}%` : "Downloading…",
+        text: state === "unpacking" ? t("maintenanceRows.unpacking", { version: String(m.updaterVersion()) }) : m.download() ? t("maintenanceRows.downloadingVersion", { version: String(m.updaterVersion()), percent: String(m.percent()) }) : t("maintenanceRows.downloading"),
         actions: [],
     });
 };
@@ -79,11 +75,11 @@ const staged = (m: MaintenanceState): RowSpec[] => {
     const d = m.download();
     if (!(d?.state === "ready" && (d.folder || d.installer))) return none;
     const actions: RowAction[] = [];
-    if (d.folder) actions.push({ label: "Show folder", onClick: () => void m.reveal(d.folder!) });
+    if (d.folder) actions.push({ label: t("settings.widgets.showFolder"), onClick: () => void m.reveal(d.folder!) });
     // An installer (or an AppImage's next version) is shown in its folder, never opened: that would run it.
-    if (d.installer) actions.push({ label: appUpdate()?.install === "linux-appimage" ? "Show file" : "Show installer", onClick: () => void m.reveal(d.installer!) });
-    actions.push({ label: "Upgrade & restart", onClick: () => m.runUpgrade(false), primary: true });
-    return one({ icon: { glyph: "↑", tone: "update" }, text: `v${m.updaterVersion()} is ready`, tip: d.folder ?? d.installer, actions });
+    if (d.installer) actions.push({ label: appUpdate()?.install === "linux-appimage" ? t("maintenanceRows.showFile") : t("maintenanceRows.showInstaller"), onClick: () => void m.reveal(d.installer!) });
+    actions.push({ label: t("maintenanceRows.upgradeRestart"), onClick: () => m.runUpgrade(false), primary: true });
+    return one({ icon: { glyph: "↑", tone: "update" }, text: t("maintenanceRows.isReady", { version: String(m.updaterVersion()) }), tip: d.folder ?? d.installer, actions });
 };
 
 const waiting = (m: MaintenanceState): RowSpec[] => {
@@ -92,10 +88,10 @@ const waiting = (m: MaintenanceState): RowSpec[] => {
     return one({
         icon: { glyph: "↑", tone: "working" },
         tone: "dim",
-        text: d.waiting_for > 0 ? `Waiting for ${d.waiting_for} agent${d.waiting_for === 1 ? "" : "s"} to finish…` : "Restarting soon…",
+        text: d.waiting_for > 0 ? t("maintenanceRows.waitingFor", { count: d.waiting_for }) : t("maintenanceRows.restartingSoon"),
         actions: [
-            { label: "Restart now", onClick: () => m.runUpgrade(true) },
-            { label: "Cancel", onClick: () => void m.cancelRestart() },
+            { label: t("restartPopover.restartNow"), onClick: () => m.runUpgrade(true) },
+            { label: t("restartPopover.cancel"), onClick: () => void m.cancelRestart() },
         ],
     });
 };
@@ -121,8 +117,8 @@ const hostReady = (m: MaintenanceState): RowSpec[] =>
     m.updaterStatus() === "ready" && !m.download()
         ? one({
               icon: { glyph: "↑", tone: "update" },
-              text: m.updaterVersion() ? `v${m.updaterVersion()} ready` : "Ready to install",
-              actions: [{ label: "Restart", onClick: m.handleInstallUpdate, primary: true }],
+              text: m.updaterVersion() ? t("maintenanceRows.versionReady", { version: String(m.updaterVersion()) }) : t("maintenanceRows.readyToInstall"),
+              actions: [{ label: t("sandboxedWidget.restart"), onClick: m.handleInstallUpdate, primary: true }],
           })
         : none;
 
@@ -132,12 +128,12 @@ const failed = (m: MaintenanceState): RowSpec[] => {
     return one({
         icon: { glyph: "✗", tone: "error" },
         tone: "error",
-        text: d?.error ? `Download failed: ${d.error}` : "Update failed",
+        text: d?.error ? t("maintenanceRows.downloadFailed", { error: d.error }) : t("maintenanceRows.updateFailed"),
         tip: d?.error,
         actions: d
             ? [
-                  { label: "Try again", onClick: m.handleInstallUpdate },
-                  { label: "Release page", onClick: () => void openLink(m.release()!.url) },
+                  { label: t("lazyPane.tryAgain"), onClick: m.handleInstallUpdate },
+                  { label: t("maintenanceRows.releasePage"), onClick: () => void openLink(m.release()!.url) },
               ]
             : [],
     });
@@ -152,7 +148,17 @@ export const UPDATE_ROWS: RowDef[] = [
     { id: "restarting", rows: restarting },
     { id: "host-ready", rows: hostReady },
     { id: "failed", rows: failed },
-].map((def) => ({ ...def, rows: (m: MaintenanceState) => (updateShown(m) ? def.rows(m) : none) }));
+].map((def) => ({
+    ...def,
+    rows: (m: MaintenanceState) => {
+        // No installer and no upgrade buttons. One sentence, on the first row only, so the others do not repeat it.
+        if (serverCapIs("update.who", "cloud")) {
+            if (def.id !== "available" || !updateShown(m)) return none;
+            return one({ tone: "dim", text: t("maintenanceRows.updatedByCloud"), actions: [] });
+        }
+        return updateShown(m) ? def.rows(m) : none;
+    },
+}));
 
 // ── The lines under the update row ──────────────────────────────────────────────────────────────
 
@@ -162,7 +168,7 @@ const stopping = (m: MaintenanceState): RowSpec[] => {
     const lines = d?.stopping ?? [];
     if (!((d?.state === "waiting" || d?.state === "restarting") && lines.length > 0)) return none;
     return [
-        { tone: "warn", text: "The restart also stops what agents left running:", actions: [] },
+        { tone: "warn", text: t("maintenanceRows.alsoStops"), actions: [] },
         ...lines.map((line): RowSpec => ({ tone: "dim", text: line, actions: [] })),
     ];
 };
@@ -174,22 +180,22 @@ const readyError = (m: MaintenanceState): RowSpec[] => {
 
 const installFirst = (m: MaintenanceState): RowSpec[] =>
     m.installFirst() && !viaStore()
-        ? one({ tone: "warn", text: `This version is older than v${m.updaterVersion()} upgrades from: install v${m.installFirst()} first, then upgrade.`, actions: [] })
+        ? one({ tone: "warn", text: t("maintenanceRows.installFirst", { version: String(m.updaterVersion()), first: String(m.installFirst()) }), actions: [] })
         : none;
 
 const storeBelowFloor = (m: MaintenanceState): RowSpec[] =>
     m.storeBelowFloor()
         ? one({
               tone: "warn",
-              text: `This version is older than v${m.updaterVersion()} upgrades from (v${m.installFirst()} or later). The Microsoft Store can only install the latest version, so AgentMux does not offer the update here. To update, move to the GitHub build: install v${m.installFirst()} from GitHub first, then the latest.`,
-              actions: [{ label: "How to move off the Store build", onClick: () => void openLink(STORE_MOVE_OFF_URL) }],
+              text: t("maintenanceRows.storeBelowFloor", { version: String(m.updaterVersion()), first: String(m.installFirst()) }),
+              actions: [{ label: t("maintenanceRows.moveOffStore"), onClick: () => void openLink(STORE_MOVE_OFF_URL) }],
           })
         : none;
 
 /** Other instances of this install stay on their old version after the restart: which, and the command that moves one (the CLI's `update --check` says the same). */
-export const behindText = (behind: string[]): string => {
+const behindText = (behind: string[]): string => {
     const channel = behind[0]?.split(" ")[0] ?? "";
-    return `Other instances on this install stay on their old version until they restart: ${behind.join(", ")}. \`agentmux --channel ${channel} restart\` moves one.`;
+    return t("maintenanceRows.behind", { instances: behind.join(", "), channel });
 };
 
 const behind = (m: MaintenanceState): RowSpec[] => (m.behind().length > 0 ? one({ tone: "dim", text: behindText(m.behind()), actions: [] }) : none);
@@ -198,8 +204,15 @@ const downloadBlocked = (m: MaintenanceState): RowSpec[] => (m.downloadBlocked()
 
 const startError = (m: MaintenanceState): RowSpec[] => (m.startError() ? one({ tone: "error", text: m.startError()!, actions: [] }) : none);
 
+/** An upgrade that did not finish: what happened, with Try again (or the installer's download link) and Dismiss. */
+const upgradeNoticeRow = (m: MaintenanceState): RowSpec[] => {
+    const view = m.upgradeNotice();
+    return view ? one({ tone: "warn", text: view.text, actions: view.actions }) : none;
+};
+
 /** Why the update can't go ahead, a failed action, what a restart does. */
 export const NOTICE_ROWS: RowDef[] = [
+    { id: "upgrade-notice", rows: upgradeNoticeRow },
     { id: "stopping", rows: stopping },
     { id: "ready-error", rows: readyError },
     { id: "install-first", rows: installFirst },
@@ -222,22 +235,22 @@ const storeLine = (m: MaintenanceState): RowSpec[] => {
     const closes = closesFor(m);
     if (closes !== null && !staged) rows.push({ tone: "dim", text: storeClosesLine(closes), actions: [] });
     if (storeStayed()) rows.push({ tone: "error", text: storeStayedLine(storeStayed()!), actions: [] });
-    if (m.storeBusy() && !m.restarting()) rows.push({ tone: "dim", text: progressLine(STORE_ASKING_LINE), actions: [] });
+    if (m.storeBusy() && !m.restarting()) rows.push({ tone: "dim", text: progressLine(t("maintenanceRows.storeAsking")), actions: [] });
     if (staged && !m.storeBusy()) {
         const downloaded: RowSpec = { tone: "dim", text: storeDownloadedLine(staged.version), actions: [] };
-        if (!m.restarting() && !m.restartAsking()) downloaded.actions.push({ label: "Restart now", onClick: m.askRestart });
+        if (!m.restarting() && !m.restartAsking()) downloaded.actions.push({ label: t("restartPopover.restartNow"), onClick: m.askRestart });
         rows.push(downloaded);
         if (m.restartAsking() && !m.restarting()) {
             rows.push({
                 tone: "warn",
                 text: storeRestartAsk(m.restartWho()?.working ?? [], m.restartWho()?.agents ?? 0),
                 actions: [
-                    { label: "Restart", onClick: () => void m.restartForStore(), primary: true },
-                    { label: "Cancel", onClick: m.cancelAskRestart },
+                    { label: t("sandboxedWidget.restart"), onClick: () => void m.restartForStore(), primary: true },
+                    { label: t("restartPopover.cancel"), onClick: m.cancelAskRestart },
                 ],
             });
         }
-        if (m.restarting()) rows.push({ tone: "dim", text: progressLine(STORE_PREPARING_LINE), actions: [] });
+        if (m.restarting()) rows.push({ tone: "dim", text: progressLine(t("maintenanceRows.storePreparing")), actions: [] });
     }
     if (m.storeNote()) rows.push({ tone: "dim", text: m.storeNote()!, actions: [] });
     return rows;
@@ -258,11 +271,11 @@ export const STORE_ROWS: RowDef[] = [{ id: "store", rows: storeLine }];
  */
 const check = (m: MaintenanceState): RowSpec[] => {
     const actions: RowAction[] = [];
-    if (m.storeLagging()) actions.push({ label: "Open Store page", onClick: m.openStorePage });
+    if (m.storeLagging()) actions.push({ label: t("maintenanceRows.openStorePage"), onClick: m.openStorePage });
     const local = appUpdate();
-    if (local?.state === "local-build" && local.url) actions.push({ label: "View", onClick: () => void openLink(local.url!) });
+    if (local?.state === "local-build" && local.url) actions.push({ label: t("maintenanceRows.view"), onClick: () => void openLink(local.url!) });
     actions.push({
-        label: m.release() ? "Check again" : "Check for update",
+        label: m.release() ? t("toolchain.prune.checkAgain") : t("maintenanceRows.checkForUpdate"),
         onClick: m.handleCheck,
         disabled: upgradeUnderWay(),
     });

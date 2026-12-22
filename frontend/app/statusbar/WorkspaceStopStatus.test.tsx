@@ -9,7 +9,7 @@ import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentReach } from "./person-only-reach.test.util";
 
-type Stop = { stopAtMs: number; reasonId: string; reason: string } | null;
+type Stop = { stopAtMs: number; idleMinutes: number; reasonId: string; reason: string; work: boolean } | null;
 const h = vi.hoisted(() => ({
     state: null as null | ReturnType<typeof import("solid-js").createSignal<Stop>>,
     started: vi.fn(),
@@ -26,7 +26,8 @@ vi.mock("@/app/store/workspace-stop-actions", () => ({ keepRunning: () => h.keep
 
 import { WorkspaceStopStatus } from "./WorkspaceStopStatus";
 
-const pending = (): Stop => ({ stopAtMs: Date.now() + 600_000, reasonId: "timer", reason: "nothing has happened for 50 minutes" });
+const pending = (): Stop => ({ stopAtMs: Date.now() + 600_000, idleMinutes: 50, reasonId: "timer", reason: "nothing has happened for 50 minutes", work: false });
+const work = (): Stop => ({ stopAtMs: 0, idleMinutes: 50, reasonId: "work", reason: "Work is still running, so this workspace is staying up.", work: true });
 
 beforeEach(() => {
     h.keep.mockReset();
@@ -65,6 +66,16 @@ describe("WorkspaceStopStatus", () => {
         expect(container.querySelector(".status-bar-item")).not.toBeNull();
         h.state[1](null);
         expect(container.querySelector(".status-bar-item")).toBeNull();
+    });
+
+    it("shows a quiet work banner without a countdown or actions", () => {
+        h.state = createSignal<Stop>(work());
+        const { container } = render(() => <WorkspaceStopStatus />);
+        const item = container.querySelector(".status-bar-item") as HTMLElement;
+        expect(item.textContent).toContain("Work is still running");
+        expect(item.textContent).not.toContain("Stops in");
+        expect(item.querySelector("button")).toBeNull();
+        expect(item.getAttribute("aria-label")).toContain("Work is still running");
     });
 });
 

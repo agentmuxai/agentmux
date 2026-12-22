@@ -12,7 +12,7 @@ use super::*;
 use crate::backend::agent_state::{AgentState, AgentStatus};
 use crate::backend::fleet_feed::FleetObservation;
 use crate::backend::rpc_types::PresenceState;
-use crate::muxbus::install_presence::PRESENCE_VERSION_LINES;
+use crate::muxbus::install_presence::{PRESENCE_VERSION_LINES, PRESENCE_VERSION_SEAL};
 
 /// (instance id from the path, Authorization header, body) per PUT.
 type Seen = Vec<(String, Option<String>, serde_json::Value)>;
@@ -30,8 +30,10 @@ struct FakeRelay {
     v1_only: AtomicBool,
     /// Refuse v3 as malformed, like a relay that predates the goodbye.
     no_v3: AtomicBool,
-    /// Refuse v4 as malformed, like a relay that predates agent lines.
+    /// Refuse v4 and v5 as malformed, like a relay that predates agent lines.
     no_v4: AtomicBool,
+    /// Refuse v5 as malformed, like a relay that predates the seal key.
+    no_v5: AtomicBool,
 
     /// Refuse a record further than this from the relay's clock; 0: any.
     clock_window_ms: AtomicU64,
@@ -71,7 +73,10 @@ impl FakeRelay {
         if self.no_v3.load(Ordering::SeqCst) && body["v"] == 3 {
             return (StatusCode::BAD_REQUEST, serde_json::json!({ "error": MALFORMED_RECORD }));
         }
-        if self.no_v4.load(Ordering::SeqCst) && body["v"] == 4 {
+        if self.no_v4.load(Ordering::SeqCst) && (body["v"] == 4 || body["v"] == 5) {
+            return (StatusCode::BAD_REQUEST, serde_json::json!({ "error": MALFORMED_RECORD }));
+        }
+        if self.no_v5.load(Ordering::SeqCst) && body["v"] == 5 {
             return (StatusCode::BAD_REQUEST, serde_json::json!({ "error": MALFORMED_RECORD }));
         }
         let window = self.clock_window_ms.load(Ordering::SeqCst);
@@ -221,6 +226,22 @@ fn a_v4_record_carries_each_agents_line() {
     assert!(record.verify());
     let lines: Vec<(&str, Option<&str>)> = record.agents.iter().map(|a| (a.name.as_str(), a.line.as_deref())).collect();
     assert_eq!(lines, [("AgentX", Some("Fixing the login race")), ("Camper", None)]);
+}
+
+#[test]
+fn a_v5_record_carries_the_installs_seal_key_and_a_v4_record_none() {
+    use base64::Engine as _;
+    let (_dir, instance) = instance();
+    let f = feed();
+    let record = build_record(&instance, &f, &f.snapshot(), PRESENCE_VERSION_SEAL, 1_791_352_493_388).unwrap();
+    assert_eq!(record.v, 5);
+    assert!(record.verify());
+    let seed = instance.private_key;
+    let want = base64::engine::general_purpose::STANDARD.encode(crate::backend::jekt_seal::box_public(&seed).unwrap());
+    assert_eq!(record.seal_key.as_deref(), Some(want.as_str()));
+    let older = build_record(&instance, &f, &f.snapshot(), PRESENCE_VERSION_LINES, 1_791_352_493_388).unwrap();
+    assert_eq!(older.seal_key, None);
+    assert_eq!(serde_json::to_value(&older).unwrap().get("seal_key"), None);
 }
 
 #[test]
@@ -582,7 +603,7 @@ async fn a_relay_that_only_knows_v1_gets_v1() {
     assert_eq!(status.record_version, 1);
     assert!(status.note.as_deref().unwrap_or("").contains("older version"), "{status:?}");
     let versions: Vec<_> = stub.relay.seen.lock().unwrap().iter().map(|(_, _, b)| b["v"].clone()).collect();
-    assert_eq!(versions, vec![serde_json::json!(4), serde_json::json!(2), serde_json::json!(1)]);
+    assert_eq!(versions, vec![serde_json::json!(5), serde_json::json!(4), serde_json::json!(2), serde_json::json!(1)]);
 }
 
 #[tokio::test]
@@ -593,7 +614,19 @@ async fn a_relay_that_predates_lines_gets_v2_with_its_states() {
     assert_eq!(status.record_version, 2);
     assert!(status.note.as_deref().unwrap_or("").contains("agent summaries"), "{status:?}");
     let versions: Vec<_> = stub.relay.seen.lock().unwrap().iter().map(|(_, _, b)| b["v"].clone()).collect();
-    assert_eq!(versions, vec![serde_json::json!(4), serde_json::json!(2)]);
+    assert_eq!(versions, vec![serde_json::json!(5), serde_json::json!(4), serde_json::json!(2)]);
+}
+
+#[tokio::test]
+async fn a_relay_that_predates_the_seal_key_gets_v4() {
+    let stub = fake_relay(FakeRelay { no_v5: AtomicBool::new(true), ..Default::default() }).await;
+    let run = drive(&stub.url, Some("tok"));
+    let status = run.until_state(PresenceState::Publishing).await;
+    assert_eq!(status.record_version, 4);
+    let versions: Vec<_> = stub.relay.seen.lock().unwrap().iter().map(|(_, _, b)| b["v"].clone()).collect();
+    assert_eq!(versions, vec![serde_json::json!(5), serde_json::json!(4)]);
+    let last = stub.relay.bodies().pop().unwrap();
+    assert!(last.get("seal_key").is_none(), "a v4 record carries no seal key: {last}");
 }
 
 #[tokio::test]
@@ -745,7 +778,7 @@ mod rules {
             assert_eq!(state(&m, 3 * S), PresenceState::Off, "{event:?}");
         }
         let step = m.next(Event::Policy { off: None }, at(4 * S));
-        assert_eq!(step.action, Action::Attempt { v: 4 }, "turned on: at once");
+        assert_eq!(step.action, Action::Attempt { v: PRESENCE_VERSION_SEAL }, "turned on: at once");
         m.next(answer(2, Answer::Stored), at(4 * S));
         assert_eq!(m.status(&at(4 * S)).unwrap().off_reason, None);
     }
@@ -800,11 +833,11 @@ mod rules {
         assert_eq!((status.state, status.next_try_ms), (PresenceState::SignedOff, None));
         assert_eq!(m.farewell(&at(S)), None);
         // The local recheck finds no sign-in: still signed off, no new line.
-        assert_eq!(m.next(Event::Due, at(61 * S)).action, Action::Attempt { v: 4 });
+        assert_eq!(m.next(Event::Due, at(61 * S)).action, Action::Attempt { v: PRESENCE_VERSION_SEAL });
         assert!(m.next(Event::NoSignIn, at(61 * S)).logs.is_empty());
         assert_eq!(state(&m, 61 * S), PresenceState::SignedOff);
         assert_eq!(m.next(Event::Woke, at(62 * S)).action, Action::Wait);
-        assert_eq!(m.next(Event::SignIn, at(70 * S)).action, Action::Attempt { v: 4 });
+        assert_eq!(m.next(Event::SignIn, at(70 * S)).action, Action::Attempt { v: PRESENCE_VERSION_SEAL });
         m.next(answer(2, Answer::Stored), at(70 * S));
         assert_eq!(state(&m, 70 * S), PresenceState::Publishing);
         assert!(m.farewell(&at(70 * S)).is_some(), "a goodbye is due again");
@@ -825,7 +858,7 @@ mod rules {
     #[test]
     fn a_sign_out_without_a_goodbye_is_signed_out() {
         let mut m = published();
-        assert_eq!(m.next(Event::Goodbye { stored: false }, at(S)).action, Action::Attempt { v: 4 });
+        assert_eq!(m.next(Event::Goodbye { stored: false }, at(S)).action, Action::Attempt { v: PRESENCE_VERSION_SEAL });
         m.next(Event::NoSignIn, at(S));
         assert_eq!(state(&m, S), PresenceState::SignedOut);
     }
@@ -939,7 +972,7 @@ async fn an_install_off_by_default_sends_nothing_until_turned_on() {
     *run.session.off.lock().unwrap() = None;
     run.signals.send(Event::SettingsChanged).unwrap();
     run.until_state(PresenceState::Publishing).await;
-    assert_eq!(stub.relay.bodies()[0]["v"], PRESENCE_VERSION_LINES);
+    assert_eq!(stub.relay.bodies()[0]["v"], PRESENCE_VERSION_SEAL);
 }
 
 #[tokio::test]
@@ -979,7 +1012,7 @@ async fn a_sign_out_says_goodbye_holds_the_publisher_and_shows_signed_off() {
     run.signals.send(Event::PublishNow).unwrap();
     tokio::time::sleep(Duration::from_millis(150)).await;
     let versions: Vec<_> = stub.relay.bodies().iter().map(|b| b["v"].clone()).collect();
-    assert_eq!(versions, vec![serde_json::json!(4), serde_json::json!(3)], "the goodbye is the last record");
+    assert_eq!(versions, vec![serde_json::json!(5), serde_json::json!(3)], "the goodbye is the last record");
     // What `signed_out` does.
     run.shared.hold.store(false, Ordering::SeqCst);
     run.signals.send(Event::Goodbye { stored: true }).unwrap();

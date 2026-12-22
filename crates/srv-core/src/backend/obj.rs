@@ -189,8 +189,6 @@ macro_rules! impl_mux_obj {
 // ---- Update types ----
 
 pub const UPDATE_TYPE_UPDATE: &str = "update";
-#[allow(dead_code)]
-pub const UPDATE_TYPE_DELETE: &str = "delete";
 
 // ---- UIContext ----
 
@@ -552,6 +550,8 @@ pub fn mux_obj_to_json<T: StoreObj>(obj: &T) -> Result<Vec<u8>, serde_json::Erro
     if let Some(m) = map.as_object_mut() {
         m.insert("otype".to_string(), serde_json::Value::String(T::get_otype().to_string()));
     }
+    // A pane's environment is stored sealed (`storage/block_env_seal.rs`); the object in memory stays plain.
+    crate::backend::storage::block_env_seal::seal_value(T::get_otype(), obj.get_oid(), &mut map);
     serde_json::to_vec(&map)
 }
 
@@ -568,6 +568,12 @@ pub fn mux_obj_to_value<T: StoreObj>(obj: &T) -> serde_json::Value {
 /// Deserialize JSON bytes to a specific StoreObj type.
 /// Does NOT validate the otype field — caller should verify if needed.
 pub fn mux_obj_from_json<T: StoreObj>(data: &[u8]) -> Result<T, serde_json::Error> {
+    // A pane's sealed environment is opened here (`storage/block_env_seal.rs`).
+    if T::get_otype() == OTYPE_BLOCK {
+        if let Some(opened) = crate::backend::storage::block_env_seal::opened_bytes(data) {
+            return serde_json::from_value(opened?);
+        }
+    }
     serde_json::from_slice(data)
 }
 

@@ -143,3 +143,40 @@ async fn a_different_registration_replaces_one_whose_host_is_gone() {
     assert!(answer.success, "{:?}", answer.error);
     assert_eq!(registered(&state).await, Some((9, "other".to_string())));
 }
+
+#[tokio::test]
+async fn a_registration_that_passed_the_secret_is_answered_with_the_window_credential() {
+    let state = test_state();
+    let port = dead_port().await;
+    let answer = register(&state, vec![json!(port), json!("tok"), json!(SECRET)]).await;
+    assert!(answer.success, "{:?}", answer.error);
+    let key = crate::server::window_credential::window_key();
+    assert_eq!(answer.data, Some(json!({ "window_key": key })));
+    // The same host registering again, with nothing changed, is told it again.
+    let again = register(&state, vec![json!(port), json!("tok"), json!(SECRET)]).await;
+    assert_eq!(again.data, Some(json!({ "window_key": key })));
+}
+
+#[tokio::test]
+async fn a_registration_with_the_hosts_version_is_accepted_like_one_without() {
+    let state = test_state();
+    let port = 5000;
+    let answer = register(&state, vec![json!(port), json!("tok"), json!(SECRET), json!("0.60.78")]).await;
+    assert!(answer.success, "{:?}", answer.error);
+    assert_eq!(registered(&state).await, Some((port, "tok".to_string())));
+    // A fourth argument that is no version does not refuse the registration.
+    let odd = register(&state, vec![json!(port), json!("tok"), json!(SECRET), json!({"v": 1})]).await;
+    assert!(odd.success, "{:?}", odd.error);
+}
+
+#[tokio::test]
+async fn a_registration_that_failed_is_not_told_the_window_credential() {
+    let state = test_state();
+    let key = crate::server::window_credential::window_key();
+    for args in [vec![json!(1234), json!("tok")], vec![json!(1234), json!("tok"), json!("a-guess")], vec![json!(1234), json!("tok"), json!("")]] {
+        let answer = register(&state, args).await;
+        assert!(!answer.success);
+        assert!(answer.data.is_none());
+        assert!(!format!("{:?}", answer.error).contains(key));
+    }
+}

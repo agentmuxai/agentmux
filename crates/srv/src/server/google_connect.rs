@@ -181,6 +181,17 @@ pub(crate) async fn handle_google_connect(
     }
 }
 
+/// The connected account to authorize again for `email`. One email can hold two connections, Gmail on the
+/// early-access client and Drive or Calendar on the verified one, so the request's service picks between
+/// them: Gmail takes the early-access account, anything else the other. With no account of the right kind
+/// the first one of that email is returned, so the connect is refused with the usual reason rather than
+/// reported as a missing account.
+fn pick_account(accounts: Vec<crate::backend::storage::store::IdentityAccount>, email: &str, wants_gmail: bool) -> Option<crate::backend::storage::store::IdentityAccount> {
+    let mut of_email = accounts.into_iter().filter(|a| access::email_of(a).eq_ignore_ascii_case(email)).peekable();
+    let first = of_email.peek().cloned()?;
+    of_email.find(|a| crate::identity::gmail_early::account_is_early(a) == wants_gmail).or(Some(first))
+}
+
 async fn start_connect(state: &AppState, agent_id: &str, agent_name: &str, body: &ConnectBody) -> Result<serde_json::Value, String> {
     let services = parse_services(&body.services)?;
     let level = GrantLevel::parse(body.level.as_deref().unwrap_or("read"))?.ok_or("level: read or write")?;
@@ -188,9 +199,7 @@ async fn start_connect(state: &AppState, agent_id: &str, agent_name: &str, body:
     let (target, held) = match body.account.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         None => (FlowTarget::New { name: String::new() }, Vec::new()),
         Some(email) => {
-            let account = google_accounts(state)?
-                .into_iter()
-                .find(|a| access::email_of(a).eq_ignore_ascii_case(email))
+            let account = pick_account(google_accounts(state)?, email, services.contains(&Service::Gmail))
                 .ok_or_else(|| format!("no connected Google account {email}: leave account out to connect a new one"))?;
             let held = access::granted_scopes_of(&account);
             (FlowTarget::Existing(account), held)
@@ -206,6 +215,8 @@ async fn start_connect(state: &AppState, agent_id: &str, agent_name: &str, body:
             tracing::warn!(target: "google", error = %e, "google connect: the saved OAuth client could not be read");
             None
         });
+    // Whether Gmail early access still takes new people, before a connect that would start on it.
+    crate::identity::gmail_early::refresh().await;
     let opts = StartOptions {
         target,
         byo: None,

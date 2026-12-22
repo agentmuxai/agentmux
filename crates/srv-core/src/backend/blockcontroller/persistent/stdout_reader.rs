@@ -111,11 +111,30 @@ impl PersistentSubprocessController {
         // the terminalSequence hooks path — see spec §2.5 and the future
         // SPEC_AGENT_HOOKS_TERMINAL_SEQUENCE spec.
 
+        // Each line is written to disk (the transcript, its shared copy, the audit): that is blocking I/O, which
+        // on a runtime worker holds the worker, and every agent's reader holds one while a volume is frozen
+        // (a shadow-copy snapshot), until the runtime runs nothing. So the lines go, in order, to one blocking
+        // task that owns the reader; this task only reads the pipe.
+        let block_id = reader.block_id_read.clone();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let worker = tokio::task::spawn_blocking(move || {
+            while let Some(line) = rx.blocking_recv() {
+                reader.handle_line(line);
+            }
+        });
         while let Ok(Some(line)) = lines.next_line().await {
-            reader.handle_line(line);
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+        drop(tx);
+        if let Err(e) = worker.await {
+            if e.is_panic() {
+                std::panic::resume_unwind(e.into_panic());
+            }
         }
 
-        tracing::info!(block_id = %reader.block_id_read, "persistent stdout reader finished");
+        tracing::info!(block_id = %block_id, "persistent stdout reader finished");
     }
 }
 
@@ -196,7 +215,8 @@ impl StdoutReader {
     /// route: the harness prices its tokens with Claude's rates, which on a
     /// route are wrong by orders of magnitude, so the provider's own session
     /// total replaces both totals the frame reports (#30143). `None` for any
-    /// other frame, and for an agent whose responses never carried a charge.
+    /// other frame, and for an agent whose responses never carried a charge. An
+    /// agent on its own model server (`spawn_env::endpoint`) loses the estimate.
     fn route_cost_frame(&self, line: &str, parsed: &serde_json::Value) -> Option<String> {
         if parsed.get("type").and_then(serde_json::Value::as_str) != Some("result") {
             return None;
@@ -205,7 +225,12 @@ impl StdoutReader {
         let agent = crate::identity::resolver::block_agent_id(mstore, &self.block_id_read)?;
         // The pane's own record of a route launch (`launch::carry_for_block`): the agent is on one before any response of its
         // has been counted.
-        let on_route = mstore.get::<crate::backend::obj::Block>(&self.block_id_read).ok().flatten().is_some_and(|b| b.meta.get(crate::backend::model_gateway::launch::BLOCK_META_KEY).is_some_and(|m| !m.is_null()));
+        let block = mstore.get::<crate::backend::obj::Block>(&self.block_id_read).ok().flatten();
+        let on_route = block.as_ref().is_some_and(|b| b.meta.get(crate::backend::model_gateway::launch::BLOCK_META_KEY).is_some_and(|m| !m.is_null()));
+        // On a model server of its own there is no charge to read, so the estimate is dropped, not replaced.
+        if !on_route && block.is_some_and(|b| crate::backend::spawn_env::endpoint::own_claude_endpoint_of(&b.meta)) {
+            return crate::backend::spawn_env::endpoint::without_cost_estimate(line);
+        }
         crate::backend::model_gateway::spend::rewrite_result_total(line, &agent, on_route)
     }
 
@@ -255,7 +280,7 @@ impl StdoutReader {
         self.health_read.note_output();
 
         // Track session metadata (debounced 1 s)
-        self.stats.record_line(line.len(), &self.mstore_read);
+        self.stats.record_line(line.len(), &self.mstore_read, &self.event_bus_read);
 
         // Set (instead of persisted immediately) when this line turns
         // out to be a terminal `result`/`is_error:true` event arriving
@@ -327,7 +352,7 @@ impl StdoutReader {
         }
         let release_parked_notices = self.observe_frame(parsed);
         let FrameVerdict { is_result_frame, inband_error, early_failure } = self.frame_verdict(parsed);
-        let ended_because = self.watch_for_loops(parsed, is_result_frame).or_else(|| (is_result_frame && loop_stop::take_cap_end(&self.block_id_read)).then(|| loop_stop::CAP_ENDED.to_string()));
+        let ended_because = self.watch_for_loops(parsed, is_result_frame).or_else(|| (if is_result_frame { loop_stop::take_end(&self.block_id_read) } else { None }).map(str::to_string));
         // Claude's turn-ending marker. Persistent mode never exits
         // between turns, so this is the only place `turn_active`
         // can go back to false without waiting for process exit —
@@ -572,7 +597,10 @@ impl StdoutReader {
         let result_is_error = is_result_frame && parsed.get("is_error").and_then(|v| v.as_bool()) == Some(true);
         let early_failure = (result_is_error && self.inner_read.lock().unwrap().shutdown_generation != Some(self.my_generation_read))
             .then(|| crate::agents::failure::classify(None, None, &inband_error, Some(parsed)))
-            .filter(|f| matches!(f.code, crate::agents::failure::FailureClass::UsageLimit | crate::agents::failure::FailureClass::Auth));
+            .filter(|f| {
+                use crate::agents::failure::FailureClass::{AccountRefused, Auth, UsageLimit};
+                matches!(f.code, UsageLimit | Auth | AccountRefused)
+            });
         if let Some(failure) = &early_failure {
             surface_failure(&self.block_id_read, failure, self.broker_read.as_deref(), &self.mstore_read, &self.event_bus_read);
         } else if is_result_frame && !result_is_error {

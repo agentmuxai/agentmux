@@ -41,7 +41,7 @@ const SKILL = {
 const CLI_DEFS = [
     {
         id: "claude",
-        name: "Claude",
+        name: "Claude Code",
         provider: "claude",
         icon: "\u2716",                  // ✖
         description: "Anthropic's coding agent",
@@ -51,22 +51,12 @@ const CLI_DEFS = [
     },
     {
         id: "codex",
-        name: "Codex",
+        name: "Codex CLI",
         provider: "codex",
         icon: "\u2726",                  // ✦
         description: "OpenAI's coding agent",
         bus: "codex",
         // No container image built yet — host-only until agentmux/codex ships.
-        containerSupported: false,
-    },
-    {
-        id: "gemini",
-        name: "Gemini",
-        provider: "gemini",
-        icon: "\u26A1",                  // ⚡
-        description: "Google's coding agent",
-        bus: "gemini",
-        // No container image built yet — host-only until agentmux/gemini ships.
         containerSupported: false,
     },
     {
@@ -81,7 +71,7 @@ const CLI_DEFS = [
     },
     {
         id: "copilot",
-        name: "Copilot",
+        name: "GitHub Copilot CLI",
         provider: "copilot",
         icon: "\u26F6",                  // ⛶
         description: "Microsoft's coding agent",
@@ -125,6 +115,26 @@ const CLI_DEFS = [
         bus: "muse",
         containerSupported: false,
     },
+    {
+        id: "hermes",
+        name: "Hermes Agent",
+        provider: "hermes",
+        icon: "H",
+        description: "Nous Research's open-source agent",
+        bus: "hermes",
+        containerSupported: false,
+    },
+    {
+        id: "agy",
+        name: "Antigravity CLI",
+        provider: "agy",
+        // No letter glyph: the agent's icon is the Antigravity mark, drawn from its provider (the two-icon pair)
+        // everywhere a launched agent is shown. An "A" here surfaced as a letter badge in the runtime row.
+        icon: "",
+        description: "Google's coding agent",
+        bus: "agy",
+        containerSupported: false,
+    },
 ];
 
 // ── Seeded bundles ─────────────────────────────────────────────────────
@@ -166,7 +176,7 @@ const MEMORY_WORKSPACE_RULES = `## Workspace Rules
 
 const MEMORY_AGENTMUX_DEV = `## AgentMux Development
 
-Context for working on the AgentMux codebase. Add this bundle to an agent
+Context for working on the AgentMux codebase. Add this instruction set to an agent
 that works on agentmux.
 
 ### Stack
@@ -242,7 +252,7 @@ const SEED_MEMORIES = [
 ];
 
 const manifest = {
-    version: 14,
+    version: 16,
     agents: CLI_DEFS.map((d) => ({
         id: d.id,
         name: d.name,

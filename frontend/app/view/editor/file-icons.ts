@@ -6,9 +6,9 @@
 // colour from VS Code's default Seti file icons, so a folder reads at a glance
 // the way it does there. Colours are `--file-icon-<tone>` tokens (theme.scss).
 
-export type FileIconTone = "blue" | "green" | "yellow" | "orange" | "red" | "purple" | "pink" | "steel" | "grey";
+type FileIconTone = "blue" | "green" | "yellow" | "orange" | "red" | "purple" | "pink" | "steel" | "grey";
 
-export interface FileIcon {
+interface FileIcon {
     /** Font Awesome classes, e.g. `fa-brands fa-python`. */
     icon: string;
     tone: FileIconTone;

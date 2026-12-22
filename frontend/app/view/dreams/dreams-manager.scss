@@ -13,10 +13,84 @@
 
 .dreams-explainer {
     margin: 0;
-    padding-block: var(--space-1-5);
+    padding-block: var(--space-1);
     padding-inline: 0;
     color: var(--secondary-text-color);
     font-size: var(--text-sm);
+}
+
+.dreams-group {
+    border-top: 1px solid var(--border-color);
+}
+
+.dreams-group-head {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+}
+
+.dreams-group-toggle {
+    flex: 1 1 auto;
+    justify-content: flex-start;
+    min-width: 0;
+    font-weight: 600;
+}
+
+.dreams-group-label {
+    font-weight: 600;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.dreams-group-count {
+    margin-left: var(--space-1-5);
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+}
+
+.dreams-group-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding-block: var(--space-1-5) var(--space-2);
+
+    &[hidden] {
+        display: none;
+    }
+}
+
+.dreams-top-controls {
+    padding-block: var(--space-1-5) 0;
+    border-bottom: 0;
+}
+
+.dreams-top-row {
+    align-items: center;
+}
+
+.dreams-switch-control,
+.dreams-mode-control {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.dreams-mode-control {
+    flex: 0 1 auto;
+    max-width: 100%;
+
+    select {
+        max-width: 100%;
+    }
+}
+
+.dreams-pass-controls {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
 }
 
 .dreams-list {
@@ -39,25 +113,39 @@
     align-items: center;
     gap: var(--space-2);
     padding: var(--space-1-5);
+
+    // The state pill (and the check pills in an open detail) keeps its whole words: it does not shrink, and its
+    // text wraps inside the pill instead of being clipped at the pill's edge at 200% zoom. Dreams rows only;
+    // the shared pill keeps its one-line look elsewhere.
+    .ui-pill {
+        flex: none;
+        white-space: normal;
+        overflow: visible;
+        overflow-wrap: anywhere;
+    }
 }
 
 .dreams-row-when {
     font-variant-numeric: tabular-nums;
     color: var(--secondary-text-color);
+    overflow-wrap: anywhere;
 }
 
 .dreams-row-whose {
     font-weight: 600;
+    overflow-wrap: anywhere;
 }
 
 .dreams-row-trigger,
 .dreams-row-cost {
     color: var(--secondary-text-color);
     font-size: var(--text-sm);
+    overflow-wrap: anywhere;
 }
 
 .dreams-row-cost {
     display: inline-flex;
+    flex-wrap: wrap;
     gap: var(--space-2);
     margin-left: auto;
     font-variant-numeric: tabular-nums;
@@ -67,6 +155,8 @@
     padding: 0 var(--space-2) var(--space-1-5);
     color: var(--warning-text-color);
     font-size: var(--text-sm);
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .dreams-detail {
@@ -91,6 +181,8 @@
 
 .dreams-op {
     border: 1px solid var(--border-color);
+    // Let the card shrink to the pane instead of being widened by a long unbroken word inside it.
+    min-width: 0;
 }
 
 .dreams-op-head {
@@ -124,6 +216,9 @@
     margin: 0;
     padding: var(--space-1-5) var(--space-2) 0;
     font-size: var(--text-sm);
+    // Break a long unbroken string inside the card instead of running out of it in a narrow pane;
+    // normal words still wrap at spaces.
+    overflow-wrap: anywhere;
 }
 
 .dreams-op-merged {
@@ -143,6 +238,7 @@
 
 .dreams-decisions {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--space-2);
     margin: 0 0 var(--space-2);
 }
@@ -160,22 +256,78 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
+
+    // A selector never grows past the pane: a long label (an agent's name, the mode's long one) is cut inside the selector
+    // instead of the selector running past the pane's edge at a narrow width or a high zoom.
+    select {
+        max-width: 100%;
+        min-width: 0;
+    }
+
+    // At 200% zoom in a pane of a few hundred pixels the row's buttons (Refresh, Dream now, …) are nowrap and wider
+    // than the row: let their words wrap inside the button instead of the button sticking out. Rows only; the shared
+    // button keeps its one-line look everywhere else.
+    > .ui-button {
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-align: center;
+    }
 }
 
 .dreams-control-label {
     font-weight: 600;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .dreams-control-note {
-    display: grid;
     color: var(--secondary-text-color);
     font-size: var(--text-sm);
+}
 
-    > span {
-        grid-area: 1 / 1;
-    }
+// What the checks said of one operation, and the controls for it. The pane's own tokens; no new colours.
+.dreams-op.is-undone {
+    opacity: 0.6;
+}
 
-    > .dreams-note-unused {
-        visibility: hidden;
-    }
+.dreams-op-check {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1-5) var(--space-2) 0;
+    font-size: var(--text-sm);
+}
+
+.dreams-op-by,
+.dreams-op-model {
+    color: var(--secondary-text-color);
+}
+
+.dreams-op-why,
+.dreams-op-problem {
+    flex-basis: 100%;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.dreams-op-problem-kind {
+    font-weight: 600;
+}
+
+.dreams-op-problem-quote {
+    margin-left: var(--space-1-5);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+}
+
+.dreams-op-problem-unchecked {
+    margin-left: var(--space-1-5);
+    color: var(--secondary-text-color);
+}
+
+.dreams-op > .dreams-decisions,
+.dreams-restore {
+    padding: var(--space-1-5) var(--space-2) 0;
 }

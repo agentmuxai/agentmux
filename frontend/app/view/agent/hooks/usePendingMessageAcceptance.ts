@@ -15,7 +15,7 @@
  * supplied.
  */
 
-import { onCleanup } from "solid-js";
+import { createEffect, onCleanup } from "solid-js";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import * as MOS from "@/app/store/mos";
@@ -28,7 +28,10 @@ import type { UserMessageNode } from "../../../agent-model/types";
 import { STARTUP_HEADING_RE } from "../stream-parser";
 import type { StreamFlushQueue } from "../stream-flush-queue";
 
-export interface UsePendingMessageAcceptanceOptions {
+/** How long a delivered held message may wait for its acceptance event before the pane settles it itself. */
+export const SETTLE_WITHOUT_EVENT_MS = 15_000;
+
+interface UsePendingMessageAcceptanceOptions {
     blockId: string;
     model: AgentPaneModel;
     pendingMessages?: Accessor<PendingMessage[]>;
@@ -74,9 +77,9 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
     // pending zone into a real `user_message` document node. That
     // color shift (amber → accent blue) is the user's visible
     // "accepted" transition for the user.
-    const acceptedUnsub = onMuxEvent(WpsEvent.AgentMessageAccepted, (data) => {
-            const messageId = data.message_id;
-            if (!messageId) return;
+    // `startTurn` false: the settle fallback, which acts on srv's answer long after the fact. The agent may have
+    // finished meanwhile, and a turn it already ended must not be started again.
+    const accept = (messageId: string, startTurn = true): void => {
             const pending = getPending().find((m) => m.id === messageId);
             if (!pending) {
                 // Accepted event for an id we don't know about.
@@ -102,10 +105,11 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
             // See ANALYSIS_IDLE_SEND_RACE_2026_06_11 (never committed to this repo).
             const currentPhase = paneSnapshot(opts.blockId)?.turnPhase;
             const needsTurnStart =
-                currentPhase?.kind === "Done" ||
-                currentPhase?.kind === "Idle" ||
-                currentPhase?.kind === "Disconnected" ||
-                currentPhase == null;
+                startTurn &&
+                (currentPhase?.kind === "Done" ||
+                    currentPhase?.kind === "Idle" ||
+                    currentPhase?.kind === "Disconnected" ||
+                    currentPhase == null);
             if (needsTurnStart) {
                 trail("agent:dispatch:TurnStart", { messageId });
                 opts.model.dispatchPane({ type: "TurnStart", at: Date.now(), content: pending.text });
@@ -144,8 +148,17 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
                 // where the re-key looks for it (the flush queue).
                 opts.onAccepted?.(pending.text, node.id);
             }
-        }, MOS.makeORef("block", opts.blockId));
+    };
+    const acceptedUnsub = onMuxEvent(
+        WpsEvent.AgentMessageAccepted,
+        (data) => {
+            if (data.message_id) accept(data.message_id);
+        },
+        MOS.makeORef("block", opts.blockId),
+    );
     onCleanup(() => acceptedUnsub());
+
+    settleDeliveredWithoutEvent(opts.blockId, getPending, accept);
 
     // srv holds a message while the agent's process is alive (a turn running, or only a command the model sent to
     // the background): it says so, and how many messages are ahead, so the panel doesn't promise "any moment".
@@ -154,4 +167,46 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
         opts.model.dispatchPane({ type: "PendingMessageWaiting", id: data.message_id, ahead: data.ahead });
     }, MOS.makeORef("block", opts.blockId));
     onCleanup(() => queuedUnsub());
+}
+
+/**
+ * A held message is sent with no expiry, so if its acceptance event never reaches the pane (the srv log shows it
+ * published) the "Sending" row would stay for good. srv publishes the acceptance before it answers the send, so a
+ * delivered entry still here, and not waiting behind the agent's process, is settled the way the event would have.
+ */
+function settleDeliveredWithoutEvent(
+    blockId: string,
+    getPending: Accessor<PendingMessage[]>,
+    accept: (messageId: string, startTurn: boolean) => void,
+): void {
+    const timers = new Map<string, ReturnType<typeof setTimeout>>();
+    createEffect(() => {
+        const live = new Set<string>();
+        for (const m of getPending()) {
+            if (m.delivered === undefined || m.waiting) continue;
+            live.add(m.id);
+            if (timers.has(m.id)) continue;
+            const wait = Math.max(0, m.delivered + SETTLE_WITHOUT_EVENT_MS - Date.now());
+            timers.set(
+                m.id,
+                setTimeout(() => {
+                    timers.delete(m.id);
+                    const still = getPending().find((p) => p.id === m.id);
+                    if (!still || still.waiting) return;
+                    trail("agent:pending:settled-without-event", { messageId: m.id });
+                    // In the host log (`[fe]`), so the next time the event is lost there is a line to find it by.
+                    console.warn(
+                        `[pending] pane=${blockId.slice(0, 7)} message=${m.id} settled ${Date.now() - (m.delivered ?? 0)}ms after srv answered: the acceptance event never reached the pane`,
+                    );
+                    accept(m.id, false);
+                }, wait),
+            );
+        }
+        for (const [id, timer] of timers) {
+            if (live.has(id)) continue;
+            clearTimeout(timer);
+            timers.delete(id);
+        }
+    });
+    onCleanup(() => timers.forEach((timer) => clearTimeout(timer)));
 }

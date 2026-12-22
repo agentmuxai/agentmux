@@ -20,6 +20,7 @@ import type { Segment } from "./entities/types";
 import { hrefOf, webUrlOf } from "./entity-href";
 import { linkContext, type SurfaceContext } from "./link-context";
 import "./linkified.scss";
+import { t } from "@/app/i18n/i18n";
 
 type LinkSegment = Extract<Segment, { type: "link" }>;
 
@@ -33,7 +34,7 @@ function press(seg: LinkSegment, e: MouseEvent): void {
         if (!("reason" in r)) return;
         pushNotification({
             icon: "fa-triangle-exclamation",
-            title: `Couldn't open ${seg.label}`,
+            title: t("openFailed.named", { name: seg.label }),
             message: r.reason,
             timestamp: new Date().toISOString(),
             type: "error",
@@ -112,7 +113,7 @@ function sameSegment(a: Segment, b: Segment): boolean {
 /** `next`, with each segment that reads the same as the one at its place in `prev` being that one: the list below
  *  is keyed by the segment, so a recognition run again (the roster or the tasks changed) writes nothing to the
  *  links and texts that came out the same. The same array when nothing differs. */
-export function keepSegments(prev: readonly Segment[], next: Segment[]): Segment[] {
+function keepSegments(prev: readonly Segment[], next: Segment[]): Segment[] {
     let same = prev.length === next.length;
     const kept = next.map((seg, i) => {
         const old = prev[i];

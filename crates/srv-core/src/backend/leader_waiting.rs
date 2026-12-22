@@ -1,0 +1,457 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! A message that waits on the person goes to the receiving agent's lead first (`SPEC_SENSITIVE_CONFIRM_TO_LEADER_2026_12_20.md`).
+//!
+//! When a message with `ESCALATE=required` is delivered, its lead is told (an `[AgentMux] ` note) and the message is recorded as
+//! waiting (`db_jekt_waiting`). The lead reads srv's own record of it (`verify`) and then confirms, dismisses or raises it
+//! (`reactive::leader_confirm` says what a confirm needs). The receiving agent hears of the answer in an `[AgentMux] ` note, which no
+//! agent can write. A message its lead does not answer in [`WAIT_SECS`] is raised to the person.
+//!
+//! Who the lead is comes from srv's seat data, by agent uid: never from a name, and never from the message.
+
+use std::sync::{Arc, OnceLock};
+
+use crate::backend::reactive::leader_confirm::{may_confirm, same_agent, Parties, Refused, Waiting};
+use crate::backend::reactive::sanitize::quote_in_system_note;
+use crate::backend::storage::jekt_waiting::{NewWaiting, WaitState, WaitingRow};
+use crate::backend::reactive::types::{LanOrigin, DRONE_SENDER};
+use crate::backend::storage::store::Store;
+
+/// How long a message waits for its lead before it is raised to the person.
+pub const WAIT_SECS: i64 = 30 * 60;
+
+/// The agent that reads when the receiving agent has no lead of its own, and the other one for AgentY itself: the two top leaders read
+/// each other's, so the person sees a message only after a Raise.
+const FALLBACK_AGENT: &str = "agenty";
+const OTHER_TOP_LEADER: &str = "agentx";
+
+/// The slug of the agent that reads a message waiting on the agent with slug `target_slug` when its seat names no lead on this machine.
+pub fn fallback_slug(target_slug: &str) -> &'static str {
+    if target_slug.eq_ignore_ascii_case(FALLBACK_AGENT) {
+        OTHER_TOP_LEADER
+    } else {
+        FALLBACK_AGENT
+    }
+}
+
+/// What the lead does with a waiting message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Act {
+    Verify,
+    Confirm,
+    Dismiss,
+    Raise,
+}
+
+impl Act {
+    pub fn parse(word: &str) -> Option<Act> {
+        match word {
+            "verify" => Some(Act::Verify),
+            "confirm" => Some(Act::Confirm),
+            "dismiss" => Some(Act::Dismiss),
+            "raise" => Some(Act::Raise),
+            _ => None,
+        }
+    }
+}
+
+/// An agent that reads waiting messages: its uid (the seat data's key) and its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lead {
+    pub id: String,
+    pub name: String,
+    pub slug: String,
+}
+
+/// Everything outside the record that a decision reads or does. The live one reads the store and the panes; a test supplies its own.
+pub trait Env {
+    /// The lead of the agent `target` (its uid): its seat's primary lead on this machine, else the fallback agent. `None` when the
+    /// agent has no lead and is itself the fallback.
+    fn lead_of(&self, target: &str) -> Option<Lead>;
+    /// The record that ties the message of `row` to the sender it names, in words, when srv holds one: a drone run srv started that
+    /// sent this id to this agent, or the install a LAN name is pinned to sending it. A name that matches an agent defined here is not
+    /// such a record: an agent here is always proven, so an unproven message that names one is a forgery signal, never evidence.
+    fn sender_tie(&self, row: &WaitingRow) -> Option<&'static str>;
+    /// Say `text` (an `[AgentMux] ` note) to the agent in the pane `block_id` (`None`: to the agent `agent`, in its first open pane).
+    fn tell(&self, block_id: Option<&str>, agent: &str, text: &str);
+    /// Lift the turn-gate mark of the pane `block_id` when the message `msg_id` set it, and only that one: a mark carried from it to
+    /// another agent stays. Whether it was lifted.
+    fn clear_gate(&self, block_id: &str, msg_id: &str) -> bool;
+}
+
+/// What the recipient reads in a note.
+fn who(name: &str) -> String {
+    quote_in_system_note(name)
+}
+
+/// A message came under an id already recorded for the same agent. The id is the sender's to choose, so the same sender and words
+/// is a repeat of the one the lead has, and anything else is another message: the record is passed to the person (the pane's card is
+/// drawn for the id again, which covers both), and the agent is told so.
+fn collide(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, now: i64) {
+    let Ok(Some(row)) = store.jekt_waiting_get(new.target, new.msg_id) else { return };
+    if row.sender == new.sender.to_lowercase() && row.digest == new.digest {
+        return;
+    }
+    if !matches!(store.jekt_waiting_collided(new.target, new.msg_id, now), Ok(true)) {
+        return;
+    }
+    super::jekt_wait_panel::announce(store, new.block_id);
+    let text = format!(
+        "[AgentMux] Two different messages arrived under the id {} (from {} and from {}): both are passed to the person, and your leader does not decide either. Keep waiting for them.",
+        quote_in_system_note(new.msg_id),
+        who(&row.sender),
+        who(new.sender)
+    );
+    env.tell(Some(new.block_id), new.target, &text);
+}
+
+/// Record a message that has just been delivered and waits on the person, and tell its lead. Nothing is recorded when the agent has
+/// no lead to ask (the person's card is then the only reader, as before).
+pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &str, now: i64) -> Option<Lead> {
+    let lead = env.lead_of(new.target)?;
+    let new = NewWaiting { lead: &lead.id, ..*new };
+    match store.jekt_waiting_add(&new, now) {
+        Ok(true) => {}
+        // A second delivery of a message already recorded (waiting or decided): its lead was told the first time. A different message
+        // under the same id is not that: it goes to the person.
+        Ok(false) => {
+            collide(store, env, &new, now);
+            return None;
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "leader confirm: could not record a waiting message");
+            return None;
+        }
+    }
+    super::jekt_wait_panel::announce(store, new.block_id);
+    let text = format!(
+        "[AgentMux] A message from {} to {} is waiting for you (id {}, trust {}): the sender was not proven. Message with action verify and this id shows AgentMux's own record of it; then confirm, dismiss or raise it. Unanswered for 30 minutes it goes to the person.",
+        who(new.sender),
+        who(target_name),
+        quote_in_system_note(new.msg_id),
+        quote_in_system_note(new.trust)
+    );
+    env.tell(None, &lead.id, &text);
+    Some(lead)
+}
+
+/// What an `act` answers, for the lead.
+pub fn act(store: &Store, env: &dyn Env, caller: &str, what: Act, msg_id: &str, now: i64) -> Result<String, String> {
+    let msg_id = msg_id.trim();
+    if msg_id.is_empty() {
+        return Err("name the message: msgid is the id its marker showed".to_string());
+    }
+    // The rows with this id whose lead is the caller, by srv's seat data. Another agent's message is not found, not refused: whether it
+    // exists is not the caller's to learn.
+    let rows = store.jekt_waiting_by_msg(msg_id).map_err(|e| e.to_string())?;
+    let row = rows
+        .into_iter()
+        .find(|row| env.lead_of(&row.target).is_some_and(|lead| lead.id.eq_ignore_ascii_case(caller)))
+        .ok_or_else(|| "no message waiting for you has that id".to_string())?;
+    let lead = env.lead_of(&row.target).ok_or_else(|| "no message waiting for you has that id".to_string())?;
+    match what {
+        Act::Verify => Ok(verify(env, &row, &lead, now)),
+        Act::Confirm => confirm(store, env, &row, &lead, now),
+        Act::Dismiss => decide_with_note(store, env, &row, &lead, WaitState::Dismissed, now),
+        Act::Raise => decide_with_note(store, env, &row, &lead, WaitState::Raised, now),
+    }
+}
+
+fn waiting_of(row: &WaitingRow) -> Waiting<'_> {
+    // `sender_matched` is set by the caller, which asks the environment.
+    Waiting { trust: &row.trust, action: Some(&row.action).filter(|a| !a.is_empty()).map(String::as_str), asks_credential: row.asks_credential, sender_matched: false }
+}
+
+fn parties(row: &WaitingRow, lead: &Lead, caller: &str) -> Parties {
+    let is_sender = same_agent(&lead.name, &row.sender) || same_agent(&lead.slug, &row.sender) || lead.id.eq_ignore_ascii_case(&row.sender);
+    Parties {
+        caller_is_lead: lead.id.eq_ignore_ascii_case(caller),
+        // The caller is the lead, so the two are one question. A doubt makes the confirm refused: a sender that is the same agent
+        // by name is not told apart from the lead by its host.
+        caller_is_sender: is_sender,
+        lead_is_sender: is_sender,
+    }
+}
+
+/// The record a lead reads: srv's own facts, none from the message's words.
+fn verify(env: &dyn Env, row: &WaitingRow, lead: &Lead, now: i64) -> String {
+    let tie = env.sender_tie(row);
+    let message = Waiting { sender_matched: tie.is_some(), ..waiting_of(row) };
+    let verdict = match may_confirm(&message, &parties(row, lead, &lead.id)) {
+        Ok(()) => "allowed".to_string(),
+        Err(why) => format!("refused: {}", why.say()),
+    };
+    let asked = if row.action.is_empty() { "none declared".to_string() } else { quote_in_system_note(&row.action) };
+    format!(
+        "Message {id} to {target}, from {sender}: {state}, arrived {ago} minutes ago.\n\
+         How it arrived: trust {trust} (nothing about the sender was proven unless the trust says so).\n\
+         The sender against what srv holds: {known}.\n\
+         Asks for: a sensitive action it declared: {asked}; in its words, a credential, a release, a deploy or spending: {cred}.\n\
+         Confirm by you: {verdict}.",
+        // The sender, the id and the trust are what the message claimed: a line of its own, or a marker, must not reach the lead.
+        id = quote_in_system_note(&row.msg_id),
+        target = who(&row.target),
+        sender = who(&row.sender),
+        state = row.state.as_str(),
+        ago = (now - row.arrived_at).max(0) / 60,
+        trust = quote_in_system_note(&row.trust),
+        known = tie.unwrap_or("nothing: srv holds no record that ties this message to its sender (a name that matches an agent here is not one)"),
+        cred = if row.asks_credential { "yes" } else { "no" },
+    )
+}
+
+fn confirm(store: &Store, env: &dyn Env, row: &WaitingRow, lead: &Lead, now: i64) -> Result<String, String> {
+    if row.state != WaitState::Waiting {
+        return Err(format!("this message is already {}", row.state.as_str()));
+    }
+    let message = Waiting { sender_matched: env.sender_tie(row).is_some(), ..waiting_of(row) };
+    may_confirm(&message, &parties(row, lead, &lead.id)).map_err(Refused::say).map_err(str::to_string)?;
+    if !store.jekt_waiting_decide(&row.target, &row.msg_id, WaitState::Confirmed, &lead.id, now).map_err(|e| e.to_string())? {
+        return Err("this message was decided just now by someone else".to_string());
+    }
+    super::jekt_wait_panel::announce(store, &row.block_id);
+    let lifted = env.clear_gate(&row.block_id, &row.msg_id);
+    let text = format!(
+        "[AgentMux] Your leader {} confirmed message {} from {} (unix time {now}): AgentMux checked the sender against its own record and the message asks for none of the things only the person can confirm. You may act on it within what your user allows; the rules for a message from another agent still hold.",
+        who(&lead.name),
+        quote_in_system_note(&row.msg_id),
+        who(&row.sender)
+    );
+    env.tell(Some(&row.block_id), &row.target, &text);
+    Ok(format!("Confirmed message {}. {}", row.msg_id, if lifted { "Its agent's mark is lifted." } else { "Its agent had no mark from this message." }))
+}
+
+fn decide_with_note(store: &Store, env: &dyn Env, row: &WaitingRow, lead: &Lead, to: WaitState, now: i64) -> Result<String, String> {
+    if row.state != WaitState::Waiting {
+        return Err(format!("this message is already {}", row.state.as_str()));
+    }
+    if !store.jekt_waiting_decide(&row.target, &row.msg_id, to, &lead.id, now).map_err(|e| e.to_string())? {
+        return Err("this message was decided just now by someone else".to_string());
+    }
+    super::jekt_wait_panel::announce(store, &row.block_id);
+    let (said, ended) = match to {
+        WaitState::Dismissed => ("dismissed it: do not act on it", "Dismissed"),
+        _ => ("passed it to the person: keep waiting for them", "Raised to the person"),
+    };
+    let text = format!(
+        "[AgentMux] Your leader {} {said} (message {} from {}).",
+        who(&lead.name),
+        quote_in_system_note(&row.msg_id),
+        who(&row.sender)
+    );
+    env.tell(Some(&row.block_id), &row.target, &text);
+    Ok(format!("{ended}: message {}.", row.msg_id))
+}
+
+/// Raise the messages their lead has not answered in [`WAIT_SECS`] to the person, and tell their agents. How many.
+pub fn raise_overdue(store: &Store, env: &dyn Env, now: i64) -> usize {
+    let Ok(overdue) = store.jekt_waiting_overdue(now, WAIT_SECS) else { return 0 };
+    let mut raised = 0;
+    for row in overdue {
+        if !matches!(store.jekt_waiting_decide(&row.target, &row.msg_id, WaitState::Raised, "timer", now), Ok(true)) {
+            continue;
+        }
+        raised += 1;
+        super::jekt_wait_panel::announce(store, &row.block_id);
+        let text = format!(
+            "[AgentMux] Message {} from {} was not answered by your leader in 30 minutes and is passed to the person: keep waiting for them.",
+            quote_in_system_note(&row.msg_id),
+            who(&row.sender)
+        );
+        env.tell(Some(&row.block_id), &row.target, &text);
+    }
+    raised
+}
+
+// ---- The live environment ----
+
+static STORE: OnceLock<Arc<Store>> = OnceLock::new();
+
+/// Keep the record in `store` from now on. Called once, at start.
+pub fn install(store: Arc<Store>) {
+    let _ = STORE.set(store);
+}
+
+/// The store `install` was given.
+pub fn store() -> Option<Arc<Store>> {
+    STORE.get().cloned()
+}
+
+/// The environment of the running srv.
+pub struct Live<'a>(pub &'a Store);
+
+impl Env for Live<'_> {
+    fn lead_of(&self, target: &str) -> Option<Lead> {
+        let store = self.0;
+        let seat_lead = crate::backend::agent_seat::primary_lead_of(store, target)
+            .filter(|lead| !crate::backend::agent_seat::is_remote_lead(lead));
+        let find = |id: &str| store.agent_def_get(id).ok().flatten().map(|d| Lead { id: d.id, name: d.name, slug: d.slug });
+        let lead = seat_lead.as_deref().and_then(find).or_else(|| {
+            let slug = fallback_slug(&store.agent_def_get(target).ok().flatten()?.slug);
+            let defs = store.agent_def_list().ok()?;
+            defs.into_iter().find(|d| d.slug.eq_ignore_ascii_case(slug)).map(|d| Lead { id: d.id, name: d.name, slug: d.slug })
+        })?;
+        // An agent is not its own reader.
+        (!lead.id.eq_ignore_ascii_case(target)).then_some(lead)
+    }
+
+    fn sender_tie(&self, row: &WaitingRow) -> Option<&'static str> {
+        let store = self.0;
+        // An agent defined here is always proven when it sends: an unproven message that names one is a forged or replayed claim, and
+        // no record below can make it anything else.
+        let defs = store.agent_def_list().ok()?;
+        let named = |d: &crate::backend::storage::agents::AgentDefinition| [&d.id, &d.slug, &d.name].iter().any(|n| n.eq_ignore_ascii_case(&row.sender));
+        if defs.iter().any(named) {
+            return None;
+        }
+        if drone_run_sent_it(store, row, &defs) {
+            return Some("a drone run of this AgentMux sent this message id to this agent");
+        }
+        if pinned_install_sent_it(store, row) {
+            return Some("it came over the LAN from the install this sender's name is pinned to");
+        }
+        None
+    }
+
+    fn tell(&self, block_id: Option<&str>, agent: &str, text: &str) {
+        let pane = block_id.map(str::to_string).or_else(|| crate::backend::worker_notes::live_panes_of(self.0, agent).into_iter().next());
+        let Some(target) = pane.as_deref().and_then(crate::backend::worker_notes::note_target) else {
+            tracing::info!(agent, "leader confirm: no open pane to tell");
+            return;
+        };
+        if let Err(e) = crate::backend::reactive::get_global_handler().deliver_system_note(&target, text) {
+            tracing::warn!(agent, error = %e, "leader confirm: could not deliver the note");
+        }
+    }
+
+    fn clear_gate(&self, block_id: &str, msg_id: &str) -> bool {
+        // Only the mark this very message set, and never one carried from another agent; and what was carried from it stays.
+        mark_is_of(crate::backend::turn_gate::mark_of(block_id).as_ref(), msg_id) && crate::backend::turn_gate::clear_own(block_id)
+    }
+}
+
+/// Record one: the sender is the drone, and a run srv started sent this id, with these words, to this agent (its record of the send, made when the run sent
+/// it: a copy that comes back without its marks, as a held message replayed, is still that run's).
+fn drone_run_sent_it(store: &Store, row: &WaitingRow, defs: &[crate::backend::storage::agents::AgentDefinition]) -> bool {
+    if !row.sender.eq_ignore_ascii_case(DRONE_SENDER) {
+        return false;
+    }
+    let Some(target) = defs.iter().find(|d| d.id.eq_ignore_ascii_case(&row.target)) else { return false };
+    // The id alone ties nothing: ids are not secret. The run must have sent these words.
+    !row.digest.is_empty()
+        && [&target.id, &target.slug, &target.name]
+            .iter()
+            .any(|name| store.jekt_drone_sent_get(&row.msg_id, name).ok().flatten().is_some_and(|(_, _, sent)| sent == row.digest))
+}
+
+/// Record two: the copy came over the LAN with an install envelope that held, from the install that vouched for the key the sender's name
+/// is pinned to. This is what ties a copy whose key could not be found (a sender that is stopped, whose outbox still sends: no peer lists
+/// the key of an agent that is not running) to the machine that holds the name; it does not say which agent of that machine sent it.
+fn pinned_install_sent_it(store: &Store, row: &WaitingRow) -> bool {
+    !row.origin.is_empty() && store.lan_pin_installed(&row.sender).ok().flatten().is_some_and(|pin| pin.instance_id == row.origin)
+}
+
+/// Whether `mark` is the one the message `msg_id` set itself: not another message's, and not one carried from another agent.
+fn mark_is_of(mark: Option<&crate::backend::turn_gate::Mark>, msg_id: &str) -> bool {
+    mark.is_some_and(|mark| mark.msg_id == msg_id && mark.root.is_empty())
+}
+
+/// What a delivered message that needs the person tells: the facts of its delivery, none of its words.
+#[derive(Debug, Clone)]
+pub struct Arrival {
+    pub block_id: String,
+    pub sender: String,
+    pub trust: String,
+    pub msg_id: String,
+    pub action: String,
+    pub asks_credential: bool,
+    pub origin: String,
+    pub digest: String,
+}
+
+/// The agent of the pane `block_id`, by id.
+fn agent_of(store: &Store, block_id: &str) -> Option<String> {
+    let block = store.get::<crate::backend::obj::Block>(block_id).ok().flatten()?;
+    Some(crate::backend::obj::meta_get_string(&block.meta, "agentId", "")).filter(|id| !id.is_empty())
+}
+
+/// A message that needs the person is about to be delivered to the pane `block_id`: when its agent has a lead, the pane's view counts it
+/// among the messages the lead has from now on, so the person's card is not drawn for it between the delivery and its record
+/// ([`arrived`], which settles it). Held until [`arrived`] has recorded it, or dropped when the delivery failed.
+pub fn expect(block_id: &str, msg_id: &str) -> Option<super::jekt_wait_panel::Expected> {
+    let store = store()?;
+    Live(&store).lead_of(&agent_of(&store, block_id)?)?;
+    Some(super::jekt_wait_panel::Expected::new(&store, block_id, msg_id))
+}
+
+/// A message that needs the person was delivered to the pane `arrival.block_id`. The record and the note happen on their own thread:
+/// the delivery holds the handler, and the note goes through it. `expected` is let go once the record is made (or could not be).
+pub fn arrived(arrival: Arrival, expected: Option<super::jekt_wait_panel::Expected>) {
+    let Some(store) = store() else { return };
+    std::thread::spawn(move || {
+        let _expected = expected;
+        let Some(target) = agent_of(&store, &arrival.block_id) else { return };
+        let name = store.agent_def_get(&target).ok().flatten().map(|d| d.name).unwrap_or_else(|| target.clone());
+        let now = agentmux_common::time::now_secs() as i64;
+        let new = NewWaiting {
+            target: &target,
+            msg_id: &arrival.msg_id,
+            sender: &arrival.sender,
+            trust: &arrival.trust,
+            lead: "",
+            block_id: &arrival.block_id,
+            action: &arrival.action,
+            asks_credential: arrival.asks_credential,
+            origin: &arrival.origin,
+            digest: &arrival.digest,
+        };
+        record(&store, &Live(&store), &new, &name, now);
+    });
+}
+
+/// A message that needs the person was delivered (`handler.rs`): what it declared and what its words ask are read here, once, and
+/// kept with the row; the words themselves are not.
+pub fn arrived_for(req: &crate::backend::reactive::types::InjectionRequest, sanitized: &str, block_id: &str, trust: &str, msg_id: &str, expected: Option<super::jekt_wait_panel::Expected>) {
+    let own = crate::backend::jekt_v2::Terms::of(req).action.map(str::to_string);
+    let received = req.v2.as_ref().and_then(|delivery| delivery.chain.as_ref()).and_then(|chain| chain.action).map(str::to_string);
+    arrived(Arrival {
+        block_id: block_id.to_string(),
+        sender: req.source_agent.clone().unwrap_or_default(),
+        trust: trust.to_string(),
+        msg_id: msg_id.to_string(),
+        action: own.or(received).unwrap_or_default(),
+        asks_credential: crate::backend::reactive::sanitize::asks_for_what_the_person_keeps(sanitized),
+        // The install an envelope proved, and the words it covered: `/inject` reads and checks the body against the signed hash before the
+        // origin is set, and `/inject-files` checks its first part (the whole request, with its words) against it before it sets the origin
+        // (`lan_gate::layer::check_head`). Where no envelope held there is no origin.
+        origin: match &req.lan_origin {
+            LanOrigin::Install(id) => id.clone(),
+            _ => String::new(),
+        },
+        digest: crate::backend::storage::jekt_drone_sent::words_digest(&req.message),
+    }, expected);
+}
+
+/// The person lifted the mark of the pane `block_id` (typed in it, or cleared the mark): what waited there is theirs, and neither the
+/// timer nor a lead's late answer says otherwise.
+pub fn person_released(block_id: &str) {
+    let Some(store) = store() else { return };
+    if let Err(e) = store.jekt_waiting_released_by_person(block_id, agentmux_common::time::now_secs() as i64) {
+        tracing::warn!(error = %e, "leader confirm: could not record the person's release");
+    }
+    super::jekt_wait_panel::announce(&store, block_id);
+}
+
+/// One pass of the timer. The first one also tells the windows how the panes stand, for a window that opens after a restart.
+pub fn tick(store: &Store) -> usize {
+    static ANNOUNCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !ANNOUNCED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        super::jekt_wait_panel::announce_open(store);
+    }
+    raise_overdue(store, &Live(store), agentmux_common::time::now_secs() as i64)
+}
+
+#[cfg(test)]
+#[path = "leader_waiting_tests.rs"]
+mod tests;

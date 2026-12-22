@@ -121,7 +121,7 @@ async fn copy(state: &Arc<AppState>, root: &mut CdpSession, req: &CopyReq) -> Re
     let ctx = isolated_context(&mut on_page, None).await?;
     let obj = resolve(&mut on_page, backend, ctx, &req.ref_).await?;
     let approved = req.approved_as.is_some();
-    if let ClickCheck::Ask(ask) = check_click(&mut on_page, &obj, &located.facts, "", &located.page, req.approved_as.as_ref(), approved).await? {
+    if let ClickCheck::Ask(ask) = check_click(&mut on_page, &obj, &located.facts, "", "", &located.page, req.approved_as.as_ref(), approved).await? {
         return Ok(json!({ "needs_approval": ask }));
     }
     let _taking = Taking::on(&req.block_id)?;

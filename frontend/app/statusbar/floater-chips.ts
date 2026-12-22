@@ -23,7 +23,6 @@ const NAME_LABELS: Record<string, string> = {
     drone: "Drone",
     swarm: "Swarm",
     help: "Help",
-    warden: "Jobs",
     history: "History",
     audit: "Audit",
     vault: "Vault",
@@ -39,7 +38,7 @@ export function selectedBlockId(root: { data?: TabLayoutData; children?: unknown
 }
 
 /** What a floater's window holds. */
-export interface FloaterContents {
+interface FloaterContents {
     workspaceName?: string;
     /** Every tab of the floater, across its panes. */
     blockIds: string[];
@@ -79,7 +78,7 @@ export function tabTitle(block: Block | undefined): string {
 }
 
 /** One floater as its status bar icon shows it. */
-export interface FloaterChip {
+interface FloaterChip {
     label: string;
     name: string;
     tabTitle: string;

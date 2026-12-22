@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 
 use crate::backend::cli_notice::{self, ContainerStartState, InstallState};
 use crate::backend::container::{CliProvision, ContainerError, ContainerManager, ContainerMountSpec, StartEvent, StartObserver};
+use crate::backend::container::if_dropped::IfDropped;
 use crate::backend::container::cli::CliInstall;
 use crate::backend::container::image::resolve_container_image;
 use crate::backend::container::keychain_credentials::StageRefusal;
@@ -240,6 +241,15 @@ pub(crate) async fn prestart(deps: &super::input::AgentTurnDeps, block_id: Strin
         return Ok(());
     };
     let agent_mode = crate::backend::obj::meta_get_string(&block.meta, "agentMode", "host");
+    // An ACP harness's controller makes its own container as the pane starts; a second, Claude-shaped start would only race it.
+    if crate::backend::container::acp_start::runs_in_container(&crate::backend::obj::meta_get_string(&block.meta, "agentProvider", "")) {
+        return Ok(());
+    }
+    // A harness with no container build makes no container: its first message is refused with the reason (`container_build_refusal`).
+    let provider = crate::backend::obj::meta_get_string(&block.meta, "agentProvider", "");
+    if !provider.is_empty() && !crate::backend::container::acp_start::has_container_build(&provider) {
+        return Ok(());
+    }
     let status = crate::backend::blockcontroller::get_controller(&block_id).map(|c| c.get_runtime_status().shellprocstatus);
     if !prestart_applies(&agent_mode, status.as_deref().unwrap_or("")) {
         return Ok(());
@@ -317,31 +327,6 @@ pub(crate) fn error_result_frame(message: &str) -> Value {
         "subtype": "error_during_execution",
         "error": {"message": format!("[AgentMux] {message}")}
     })
-}
-
-/// Runs `f` when dropped unless [disarmed](Self::disarm): closes a pane row
-/// whose work was cancelled (a stop drops the start-up future mid-way).
-struct IfDropped<F: Fn()> {
-    armed: AtomicBool,
-    f: F,
-}
-
-impl<F: Fn()> IfDropped<F> {
-    fn new(f: F) -> Self {
-        Self { armed: AtomicBool::new(true), f }
-    }
-
-    fn disarm(&self) {
-        self.armed.store(false, Ordering::Relaxed);
-    }
-}
-
-impl<F: Fn()> Drop for IfDropped<F> {
-    fn drop(&mut self) {
-        if self.armed.load(Ordering::Relaxed) {
-            (self.f)();
-        }
-    }
 }
 
 /// What a container agent's turn does to its workspace folder on the host before the container has it: the

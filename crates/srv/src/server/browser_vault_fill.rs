@@ -73,6 +73,13 @@ pub(crate) fn framed_in(origin: &str, page_origin: &str) -> String {
     }
 }
 
+/// Whether an active Auto-approve grant may stand in for the person's answer to a fill of an entry of this kind: only a
+/// login, whose entry is bound to a site. Cards and personal data, and the kinds that carry no site (API keys, notes),
+/// always ask.
+pub(crate) fn covered_by_auto_approve(kind: &str) -> bool {
+    kind == "login"
+}
+
 /// What the host says about the field.
 struct Field {
     origin: String,
@@ -161,16 +168,27 @@ fn record(state: &AppState, block_id: &str, target: &FillTarget, agent: &str, wh
 pub(super) struct Waiting {
     id: String,
     state: AppState,
+    keep_until_answer: bool,
 }
 
 impl Waiting {
     pub(super) fn new(id: String, state: AppState) -> Self {
-        Self { id, state }
+        Self { id, state, keep_until_answer: false }
+    }
+
+    /// Keep the card visible after the HTTP caller's wait ends. A detached
+    /// watcher owns the answer and removes the card when the person answers
+    /// or the request's own deadline resolves it.
+    pub(super) fn keep_until_answer(&mut self) {
+        self.keep_until_answer = true;
     }
 }
 
 impl Drop for Waiting {
     fn drop(&mut self) {
+        if self.keep_until_answer {
+            return;
+        }
         uses::uses().forget(&self.id);
         super::vault_handlers::publish(&self.state);
     }
@@ -271,6 +289,10 @@ pub(crate) async fn handle_vault_fill(
         Ok(f) => f,
         Err(refused) => return refused,
     };
+    if let Err(why) = login_user_name_fits(&state, &target, &field).await {
+        record(&state, &block_id, &target, &agent, &format!("{} ({})", field.grant_key(), field.label), "refused", &reason_given);
+        return err_response(StatusCode::BAD_REQUEST, why);
+    }
     let fill = Fill { state: &state, block_id: &block_id, agent: &agent, reason_given: &reason_given, target: &target, field: &field, site: format!("{} ({})", field.grant_key(), field.label) };
     let Approval { always, went_ahead, typed_answer, fits, save, agent_uid, by_standing } = match approve(&fill, caller.as_deref(), &req.auth).await {
         Ok(a) => a,
@@ -308,14 +330,49 @@ pub(crate) async fn handle_vault_fill(
     }
 }
 
+/// A login's user name (the one part of a login an agent fills) goes only to a field in the page's own frame on a site the
+/// login is saved for: its site, or an extra origin the person accepted. Nothing else is asked about: it is refused.
+async fn login_user_name_fits(state: &AppState, target: &FillTarget, field: &Field) -> Result<(), String> {
+    if target.kind != "login" {
+        return Ok(());
+    }
+    if !framed_in(&field.origin, &field.page_origin).is_empty() {
+        return Err("this field is in a frame of another site inside the page: a login's user name is typed only into the page's own fields".to_string());
+    }
+    let (store, id, origin) = (state.identity_store.clone(), target.id.clone(), field.origin.clone());
+    let origin_for_message = field.origin.clone();
+    let fits = tokio::task::spawn_blocking(move || crate::backend::vault::signins::saved_for(&store, &id, &origin)).await.unwrap_or(false);
+    if fits {
+        Ok(())
+    } else {
+        Err(format!(
+            "this sign-in is not saved for {origin_for_message}, so its user name wasn't typed there. If it is the same site, propose the origin with Vault update (field also_sites, an exact https origin) and the person decides"
+        ))
+    }
+}
+
+/// The grant an in-time "Always" saves, attached so a late one saves it too.
+fn remember_fill(request: &mut UseRequest, fill: &Fill<'_>, uid: Option<&str>) {
+    if !request.offer_always {
+        return;
+    }
+    let site = fill.field.grant_key();
+    let mut grant = super::vault_ask::grant(&fill.target.id, &fill.target.label, &site, fill.target.created_at, fill.target.updated_at);
+    if let Some(uid) = uid {
+        grant.key = vault::agent_grants::key(uid, vault::agent_grants::FILL, &site);
+        grant.agent = Some(uses::StandingAgent { uid: uid.to_string(), name: fill.agent.to_string(), what: vault::agent_grants::FILL, scope: site });
+    }
+    request.standing.push(grant);
+}
+
 /// The person's "Always": the agent's own standing grant for this site when it may have one, else the site's, as before.
 async fn keep_always(fill: &Fill<'_>, agent_uid: Option<&str>) {
     let (state, target, site) = (fill.state, fill.target, fill.field.grant_key());
     match agent_uid {
-        Some(uid) => vault_agent_grant::give(state, &vault_agent_grant::Entry { id: &target.id, label: &target.label, created_at: target.created_at }, (uid, fill.agent), vault::agent_grants::FILL, &site).await,
+        Some(uid) => vault_agent_grant::give(state, &vault_agent_grant::Entry { id: &target.id, label: &target.label, created_at: target.created_at, updated_at: target.updated_at }, (uid, fill.agent), vault::agent_grants::FILL, &site).await,
         None => {
-            let (store, entry, created) = (state.identity_store.clone(), target.id.clone(), target.created_at);
-            let _ = tokio::task::spawn_blocking(move || store.vault_grant_add(&entry, &site, agentmux_common::time::now_ms(), created)).await;
+            let (store, entry, created, updated) = (state.identity_store.clone(), target.id.clone(), target.created_at, target.updated_at);
+            let _ = tokio::task::spawn_blocking(move || store.vault_grant_add_unchanged(&entry, &site, agentmux_common::time::now_ms(), created, updated)).await;
         }
     }
 }
@@ -357,7 +414,13 @@ async fn approve(fill: &Fill<'_>, caller: Option<&crate::server::caller::Caller>
         Some(uid) => vault_agent_grant::held(state, &target.id, uid, vault::agent_grants::FILL, &field.grant_key()).await,
         None => false,
     };
-    let granted = site_granted || standing;
+    // An Auto-approve grant on this pane covers a login's fill into the granted site's own page: a login is the one
+    // kind whose entry is checked against the site it is typed into (`login_user_name_fits`), so the person has
+    // already said it is for this site. An API key or a note carries no such site, so it keeps asking.
+    let by_auto_approve = !target.typed
+        && covered_by_auto_approve(target.kind)
+        && crate::server::browser_bypass_routes::covers_vault_fill(fill.block_id, fill.agent, &field.origin, &field.page_origin);
+    let granted = site_granted || standing || by_auto_approve;
     let fits = target.slot.is_some_and(|s| field.slots.iter().any(|x| x == s));
 
     let (mut always, mut went_ahead) = (false, false);
@@ -379,10 +442,13 @@ async fn approve(fill: &Fill<'_>, caller: Option<&crate::server::caller::Caller>
             let offer_always = offer_always && (agent_uid.is_some() || !vault::agent_grants::allowed_kind(target.kind));
             let mut request = fill_request(fill.agent, super::vault_ask::agent_pane(state, caller, auth), target, field, (offer_always, reason), fill.reason_given);
             request.agent_grant = offer_always && agent_uid.is_some();
+            remember_fill(&mut request, fill, agent_uid.as_deref());
             let headline = format!("{} wants to fill your {} on {}", fill.agent, target.what, field.origin);
             let (ended, answer) = super::vault_ask::ask(state, fill.block_id, request, ANSWER_WAIT, &headline).await;
             if !ended.allowed() {
-                fill.record(ended.outcome());
+                if ended.is_noted(fill.agent, agentmux_common::time::now_ms()) {
+                    fill.record(ended.outcome());
+                }
                 let code = if ended == Ended::NoAnswer { StatusCode::REQUEST_TIMEOUT } else { StatusCode::FORBIDDEN };
                 return Err(err_response(code, ended.refusal("nothing was typed")));
             }

@@ -124,8 +124,7 @@ pub(super) async fn open_pane_floating(
     super::open_updates::broadcast_new_floater(mstore, event_bus, &new_ws_id, &new_tab_id, &block_id);
 
     // Ask the source window's frontend to open the floating OS window — scoped
-    // to that window (mirrors the window-scoped `userinput` event) so exactly
-    // one window acts. The frontend handler calls the host
+    // to that window so exactly one window acts. The frontend handler calls the host
     // `open_floating_pane_window` command.
     if let Some(agent) = cmd.opener.as_deref() {
         crate::server::browser_sessions::note_opened(state, &block_id, agent, cmd);
@@ -318,9 +317,8 @@ pub(crate) fn build_pane_meta(cmd: &CommandPaneOpenData) -> Result<MetaMapType, 
             meta.insert("view".to_string(), json!("browser"));
             meta.insert("url".to_string(), json!(url));
         }
-        // Tower, the read-only task manager. Opening one is harmless: its data
-        // goes only to the window (`tower.*` refuses agents).
-        "sysinfo" | "help" | "tower" => {
+        // Tower, the read-only task manager, and Move in's dry run: opening one is harmless.
+        "sysinfo" | "help" | "tower" | "move-in" => {
             meta.insert("view".to_string(), json!(cmd.view));
         }
         // The Media pane is folded into the Editor: a media request opens an
@@ -335,7 +333,7 @@ pub(crate) fn build_pane_meta(cmd: &CommandPaneOpenData) -> Result<MetaMapType, 
         "files" => files_meta(&mut meta, cmd)?,
         other => {
             return Err(format!(
-                "INVALID_VIEW: unsupported view '{other}' (expected editor/term/browser/sysinfo/help/media/files/tower)"
+                "INVALID_VIEW: unsupported view '{other}' (expected editor/term/browser/sysinfo/help/media/files/tower/move-in)"
             ));
         }
     }

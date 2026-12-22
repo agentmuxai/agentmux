@@ -39,7 +39,7 @@ impl Home {
         }
         let root = crate::srv_info::agentmux_root().ok_or("the AgentMux root can't be resolved")?;
         let mut home = Home::at(&root);
-        if let Some(shared) = crate::registry::resolve_global_shared_root() {
+        if let Some(shared) = crate::registry::resolve_state_root() {
             home.shared = shared;
         }
         if let Some(user) = dirs::home_dir() {

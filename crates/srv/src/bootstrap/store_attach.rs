@@ -132,8 +132,45 @@ pub(super) fn reconcile_registries(mstore_raw: &Store) {
     }
 }
 
-/// Attaches the agent token index and the channel-wide WAN identity store.
-pub(super) fn attach_token_index_and_wan_identity(mstore_raw: &Store) {
+/// Seals the agent identity tokens and agent environments still held in plaintext, then attaches the token index
+/// the tokens are read through. Runs after the identity store is open: the first seals with the Vault key, which
+/// may be made only while that store's Vault has no entries.
+pub(super) fn seal_and_attach_token_index(mstore_raw: &Store, identity_store: &std::sync::Arc<Store>) {
+    // A minted signing key or agent token needs the Vault key and, when none exists yet, the empty Vault it
+    // may be made for: the identity store is how a mint sees whether the Vault has entries.
+    crate::backend::storage::signing_key_seal::attach_vault_store(identity_store.clone());
+    // First, before anything can make a Vault key: sealed agent data exists, so no new key is made over it.
+    if mstore_raw.note_sealed_agent_data() {
+        tracing::info!("identity: agent data sealed with the Vault key exists; no new Vault key is made while it does");
+    }
+    // A sealed connector secret is sealed data too, and it lives in this store: no new Vault key may be made over it.
+    if identity_store.sealed_connector_secret_count() > 0 {
+        crate::backend::vault::seal::note_sealed_data();
+    }
+    // The signing private keys (LAN, jekt, WAN and the host's): sealed and warmed before any agent spawns or any LAN,
+    // WAN or relay service starts. An unopenable one is fail-closed: no new Vault key and no new identity is made over
+    // it, and the status names the fix the person can do.
+    match crate::boot_timing::time("seal_signing_keys", || mstore_raw.seal_signing_keys(identity_store)) {
+        Ok(0) => {}
+        Ok(sealed) => tracing::info!(sealed, "signing keys: sealed with the Vault key"),
+        Err(e) => tracing::warn!(error = %e, "signing keys could not be sealed; they stay as they are"),
+    }
+    if let Some(reason) = crate::backend::storage::signing_key_seal::unavailable() {
+        tracing::warn!("signing keys: {reason}");
+    }
+    // The environments agents launch with: a key typed into My Agents is sealed, and the shared definition record is
+    // rewritten with the sealed form, before anything reads an environment. Before the tokens, whose pass rewrites the
+    // database once for both.
+    match crate::boot_timing::time("seal_agent_envs", || mstore_raw.seal_agent_envs(identity_store)) {
+        Ok(0) => {}
+        Ok(sealed) => tracing::info!(sealed, "identity: agent environments sealed with the Vault key"),
+        Err(e) => tracing::warn!(error = %e, "identity: the agent environments could not be sealed; they stay as they are"),
+    }
+    match crate::boot_timing::time("seal_agent_tokens", || mstore_raw.seal_agent_tokens(identity_store)) {
+        Ok(0) => {}
+        Ok(sealed) => tracing::info!(sealed, "identity: agent tokens sealed with the Vault key"),
+        Err(e) => tracing::warn!(error = %e, "identity: the agent tokens could not be sealed; they stay as they are"),
+    }
     // Identity M4a: token → UID for request attribution, on this channel's
     // object store only (spec §6.5.3).
     match crate::boot_timing::time("attach_token_index", || mstore_raw.attach_token_index()) {
@@ -142,6 +179,10 @@ pub(super) fn attach_token_index_and_wan_identity(mstore_raw: &Store) {
             tracing::warn!(error = %e, "identity: agent token index unavailable — requests stay unattributed")
         }
     }
+}
+
+/// Attaches the channel-wide WAN identity store.
+pub(super) fn attach_wan_identity(mstore_raw: &Store) {
     // W3-S (SPEC_WAN_JEKT_VERIFICATION_2026_09_24.md §2.2): the channel-wide
     // WAN identity store. Opened and its instance minted here, once, so srv
     // signs every WAN jekt as the same instance. Best-effort and never
@@ -308,12 +349,8 @@ pub(super) fn open_shared_store() -> Option<Arc<Store>> {
                     Store::open_shared(&path).inspect_err(super::shared_guard::note_open_failure)
                 }) {
                     Ok(s) => {
-                        let reason = agentmux_common::isolated_auth_reason();
-                        if reason.is_isolated() {
-                            tracing::info!(path = %path.display(), reason = reason.as_str(), "shared store: attached (ISOLATED — channel-scoped)");
-                        } else {
-                            tracing::info!(path = %path.display(), reason = reason.as_str(), "shared store: attached");
-                        }
+                        super::store_boot::owner_only_database(&path);
+                        tracing::info!(path = %path.display(), "shared store: attached");
                         Some(Arc::new(s))
                     }
                     Err(e) => {
@@ -350,32 +387,13 @@ pub(super) fn pick_id_store(shared_store: &Option<Arc<Store>>, mstore: &Arc<Stor
     }
 }
 
-/// Carries what earlier per-channel builds kept to themselves into the shared store.
-pub(super) fn adopt_earlier_auth(shared_store: &Option<Arc<Store>>, id_store: &Arc<Store>) {
-    // Shared auth: carry what earlier per-channel (isolated) builds kept to
-    // themselves into the shared store, once and without touching the sources
-    // (SPEC_SHARED_AUTH_ACROSS_CHANNELS_2026_10_03.md). Only when this channel
-    // really runs on the shared store; an isolated one never reads another's.
-    if !agentmux_common::isolated_auth_enabled() {
-        if let (Some(ss), Some(path)) =
-            (shared_store.as_ref(), registry::resolve_shared_store_path())
-        {
-            if Arc::ptr_eq(ss, id_store) {
-                crate::boot_timing::time("adoption_scan", || {
-                    crate::adoption::run_at_boot(ss, &path)
-                });
-            }
-        }
-    }
-}
-
 /// Opens the permanently-global identity store; falls back to the per-channel store.
 pub(super) fn open_identity_store(mstore: &Arc<Store>) -> Arc<Store> {
     // Permanently-global identity store (agent→account links, memory
     // bundles, drone definitions, muxbus/agent M2M credentials, native
     // memory, cron jobs) — see
     // docs/specs/SPEC_IDENTITY_STORE_SPLIT_2026_08_17.md. Deliberately NOT
-    // gated by isolated_auth_enabled() at all, unlike shared_store above:
+    // gated by a channel switch at all, unlike shared_store above:
     // none of this store's tables have a legitimate per-channel-isolation
     // use case. Best-effort, same fallback-to-mstore terms as id_store —
     // a resolution/open failure degrades to today's per-channel behavior
@@ -401,6 +419,7 @@ pub(super) fn open_identity_store(mstore: &Arc<Store>) -> Arc<Store> {
                                 tracing::warn!(error = %e, "LAN keys: the host key table did not open, this channel keeps its own keys")
                             }
                         }
+                        super::store_boot::owner_only_database(&path);
                         Arc::new(s)
                     }
                     Err(e) => {

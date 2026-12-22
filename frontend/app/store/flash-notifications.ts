@@ -7,6 +7,7 @@
 // module).
 
 import { createSignal } from "solid-js";
+import { markNotificationRead, recordNotification } from "@/app/notification/notification-history";
 import { withToastLifetime } from "@/app/notification/toast-live";
 
 const [flashErrors, setFlashErrors] = createSignal<FlashErrorType[]>([]);
@@ -18,6 +19,8 @@ export function pushFlashError(ferr: FlashErrorType) {
     if (ferr.expiration == null) ferr.expiration = Date.now() + 5000;
     ferr.id = crypto.randomUUID();
     setFlashErrors((prev) => [...prev, ferr]);
+    // An error that goes by on its own is kept as one (the history's `app` source).
+    recordNotification({ id: ferr.id, icon: ferr.icon, title: ferr.title, message: ferr.message, timestamp: "", type: "error" });
 }
 
 /** The most toasts kept at once; past it the oldest ordinary one goes first,
@@ -40,6 +43,7 @@ export function pushNotification(notif: NotificationType) {
     if (!notif.id && notif.persistent) return;
     notif.id = notif.id ?? crypto.randomUUID();
     addOrUpdateNotification(withToastLifetime(notif, Date.now()));
+    recordNotification(notif);
 }
 
 export function removeNotificationById(id: string) {
@@ -47,6 +51,11 @@ export function removeNotificationById(id: string) {
 }
 
 export function removeFlashError(id: string) {
+    // A flash error has no close button of its own: leaving the screen (expiry, once it is no longer hovered) is
+    // its dismissal, and it sat on screen meanwhile, so its history row is read as a toast closed with its X is.
+    // Without this nothing ever marks it read and dismissed errors count as unread forever.
+    const ferr = flashErrors().find((f) => f.id === id);
+    if (ferr) markNotificationRead(ferr);
     setFlashErrors((prev) => prev.filter((ferr) => ferr.id !== id));
 }
 

@@ -70,22 +70,33 @@ pub(super) fn explain_too_old(result: &mut RemoteOpResult, peer: &LanInstance) {
 
 /// The one LAN instance `host` names, or why not. `machine`, `machine/channel` or
 /// `machine/channel/install` (`windows-store`, or "Microsoft Store"): two installs of one channel on a
-/// host differ only by how they are installed.
+/// host differ only by how they are installed. Any of them may end in `:port` (`starpower/stable/macos-app:29702`), which
+/// two instances that look alike are told apart by. An install's own id (`Agents list` shows it as the instance's `install_id`)
+/// names it too, whatever else it looks like.
 pub(crate) fn resolve_peer(peers: &[LanInstance], host: &str) -> Result<LanInstance, String> {
     let wanted = host.trim();
     if wanted.is_empty() {
         return Err("name the machine (host): remote operations never default to a machine".into());
     }
-    let mut parts = wanted.splitn(3, '/').map(str::trim);
-    let name = parts.next().unwrap_or(wanted);
+    // A trailing `:port` is the instance's port, not part of a name.
+    let (named, port) = match wanted.rsplit_once(':') {
+        Some((head, tail)) if !head.is_empty() && !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()) => (head.trim(), tail.parse::<u16>().ok()),
+        _ => (wanted, None),
+    };
+    let mut parts = named.splitn(3, '/').map(str::trim);
+    let name = parts.next().unwrap_or(named);
     let channel = parts.next();
     let install = parts.next();
     // One machine found at two addresses is one instance, not two to choose between.
     let peers = one_per_instance(peers.to_vec());
+    if let Some(by_id) = peers.iter().find(|p| !p.install_id.is_empty() && p.install_id.eq_ignore_ascii_case(wanted)) {
+        return Ok(by_id.clone());
+    }
     let found: Vec<&LanInstance> = peers
         .iter()
         .filter(|p| {
             p.hostname.trim().eq_ignore_ascii_case(name)
+                && port.is_none_or(|n| p.port == n)
                 && channel.is_none_or(|c| p.channel.eq_ignore_ascii_case(c))
                 && install.is_none_or(|i| p.install.eq_ignore_ascii_case(i) || install_words(&p.install).eq_ignore_ascii_case(i))
         })
@@ -97,13 +108,17 @@ pub(crate) fn resolve_peer(peers: &[LanInstance], host: &str) -> Result<LanInsta
             Err(format!("no machine {wanted:?} among the LAN peers; they are: {}", known.join(", ")))
         }
         many => {
-            // Said so that a name can be copied: the install part tells two of one channel apart.
+            // Said so that a name can be copied: the install part tells two of one channel apart, and the port two that
+            // look alike in everything else.
+            let base_of = |p: &LanInstance| {
+                let base = format!("{}/{}", p.hostname.trim(), p.channel);
+                if p.install.is_empty() { base } else { format!("{base}/{}", p.install) }
+            };
+            let bases: Vec<String> = many.iter().map(|p| base_of(p)).collect();
             let names: Vec<String> = many
                 .iter()
-                .map(|p| {
-                    let base = format!("{}/{}", p.hostname.trim(), p.channel);
-                    if p.install.is_empty() { base } else { format!("{base}/{}", p.install) }
-                })
+                .zip(&bases)
+                .map(|(p, base)| if bases.iter().filter(|b| *b == base).count() > 1 { format!("{base}:{}", p.port) } else { base.clone() })
                 .collect();
             Err(format!("{wanted:?} fits more than one instance: name one of {}", names.join(", ")))
         }
@@ -118,11 +133,13 @@ pub(crate) fn host_for(peer: &LanInstance, all: &[LanInstance]) -> String {
     if peer.channel.is_empty() {
         return name.to_string();
     }
-    let twin = all.iter().any(|q| (q.address != peer.address || q.port != peer.port) && q.hostname.trim().eq_ignore_ascii_case(name) && q.channel.eq_ignore_ascii_case(&peer.channel));
-    if twin && !peer.install.is_empty() {
-        format!("{name}/{}/{}", peer.channel, peer.install)
+    let others = || all.iter().filter(|q| (q.address != peer.address || q.port != peer.port) && q.hostname.trim().eq_ignore_ascii_case(name) && q.channel.eq_ignore_ascii_case(&peer.channel));
+    let base = if others().next().is_some() && !peer.install.is_empty() { format!("{name}/{}/{}", peer.channel, peer.install) } else { format!("{name}/{}", peer.channel) };
+    // Two that even the install does not tell apart: the port does.
+    if others().any(|q| q.install.eq_ignore_ascii_case(&peer.install)) {
+        format!("{base}:{}", peer.port)
     } else {
-        format!("{name}/{}", peer.channel)
+        base
     }
 }
 
@@ -190,7 +207,7 @@ async fn call_as(state: &AppState, slug: &str, uid: &str, host: &str, op: &str, 
     let note = result.refused_reason.clone().or_else(|| result.result.get("error").and_then(Value::as_str).map(str::to_string));
     // A read of the Audit is no row in it, whatever the answer: the Audit asks again every few seconds while it is
     // shown, and a row (a refusal from a computer that does not share, say) would make it ask again at once.
-    if op == crate::backend::audit_query::peers::QUERY_OP {
+    if super::leaves_no_audit_row(op) {
         return result;
     }
     state.reactive_handler.log_fleet_action_audit(
@@ -218,9 +235,21 @@ async fn post(state: &AppState, peer: &LanInstance, signed: &SignedRemoteOp) -> 
         Ok(resp) if resp.status().is_success() => resp.json::<RemoteOpResult>().await.unwrap_or_else(|e| RemoteOpResult::failed(&format!("that machine's answer was not understood: {e}"))),
         // A machine too old to have the route answers 404, or 405 when something else owns the path.
         Ok(resp) if matches!(resp.status(), reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::METHOD_NOT_ALLOWED) => RemoteOpResult::refused("peer_cannot_do_remote_ops"),
+        // A machine whose gate refused this one (a build before the refusal became a result) says why in the body.
+        Ok(resp) if resp.status() == reqwest::StatusCode::FORBIDDEN => refusal_in(resp.json::<Value>().await.ok()),
         Ok(resp) => RemoteOpResult::failed(&format!("that machine answered {}", resp.status())),
         Err(e) => RemoteOpResult::failed(&format!("couldn't reach that machine: {e}")),
     }
+}
+
+/// A 403 from the peer's gate: `{ "error": <sentence>, "reason": <name> }`. Shown as the refusal it is, with the sentence, not as "answered 403".
+fn refusal_in(body: Option<Value>) -> RemoteOpResult {
+    let said = body.as_ref().and_then(|b| b["error"].as_str()).filter(|e| !e.is_empty());
+    let Some(sentence) = said else { return RemoteOpResult::failed("that machine answered 403 Forbidden") };
+    let name = body.as_ref().and_then(|b| b["reason"].as_str()).filter(|r| !r.is_empty()).unwrap_or("refused");
+    let mut result = RemoteOpResult::refused(name);
+    result.result = json!({ "message": sentence });
+    result
 }
 
 /// `POST /api/v1/agent/remote/op`: backs the `host` argument of the MuxAPI tools. The agent is
@@ -236,4 +265,26 @@ pub(crate) async fn handle_agent_remote_op(
     };
     let result = call_as(&state, &slug, &uid, &req.host, &req.op, req.params, &req.reason).await;
     Json(json!(result)).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_403_with_a_reason_is_shown_as_the_refusal_it_is() {
+        let said = refusal_in(Some(json!({ "success": false, "error": "not paired with this machine: it unpaired this machine", "reason": "not_paired" })));
+        assert_eq!(said.refused_reason.as_deref(), Some("not_paired"));
+        assert_eq!(said.result["message"], "not paired with this machine: it unpaired this machine");
+        assert!(matches!(said.status, crate::server::remote_ops::op::OpStatus::Refused));
+    }
+
+    #[test]
+    fn a_403_with_no_sentence_stays_a_plain_answer() {
+        for body in [None, Some(json!({})), Some(json!({ "error": "" })), Some(json!("nope"))] {
+            let said = refusal_in(body);
+            assert!(matches!(said.status, crate::server::remote_ops::op::OpStatus::Failed));
+            assert_eq!(said.result["error"], "that machine answered 403 Forbidden");
+        }
+    }
 }

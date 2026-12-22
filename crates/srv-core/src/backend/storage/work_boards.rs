@@ -429,6 +429,22 @@ fn next_stages(board: &Board, edit: &BoardEdit) -> Result<(String, i64), BoardEr
     Ok((text, board.stages_rev + 1))
 }
 
+/// One board's size: how many of its tasks are not finished, and how many it holds in all.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardSize {
+    pub is_default: bool,
+    pub archived: bool,
+    pub open: i64,
+    pub total: i64,
+}
+
+/// The sizes of every board, and how many tasks are on no board yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardSizes {
+    pub boards: Vec<BoardSize>,
+    pub unboarded: i64,
+}
+
 fn check_tier(tier: &str) -> Result<String, BoardError> {
     match tier.trim() {
         "" | "local" => Ok("local".into()),
@@ -463,6 +479,35 @@ impl Store {
             Ok(b)
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// The size of each board, as counts only and without changing anything (no pending delete is finished, no task is
+    /// numbered): default first, as `work_boards_list` orders them. Read by Debug attach's `state` group.
+    pub fn work_boards_sizes(&self) -> Result<BoardSizes, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let sql = format!(
+            "SELECT b.is_default, b.archived,
+                    (SELECT COUNT(*) FROM db_work_cards c JOIN db_work_queue q ON q.id = c.work_id
+                      WHERE c.board_id = b.id AND q.state NOT IN ('{done}', '{cancelled}', '{failed}')),
+                    (SELECT COUNT(*) FROM db_work_cards c WHERE c.board_id = b.id)
+               FROM db_boards b
+              ORDER BY b.is_default DESC, b.created_at ASC, b.slug ASC",
+            done = work_state::DONE,
+            cancelled = work_state::CANCELLED,
+            failed = work_state::FAILED,
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let boards = stmt
+            .query_map([], |r| Ok(BoardSize { is_default: r.get(0)?, archived: r.get(1)?, open: r.get(2)?, total: r.get(3)? }))?
+            .collect::<Result<Vec<_>, _>>()?;
+        // A task on no board: with no card, or with a card an older build wrote without a board (`board_id` empty or not a board).
+        let unboarded: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM db_work_queue q
+              WHERE NOT EXISTS (SELECT 1 FROM db_work_cards c JOIN db_boards b ON b.id = c.board_id WHERE c.work_id = q.id)",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(BoardSizes { boards, unboarded })
     }
 
     /// Tasks in `state` (all when empty) on the boards `board_ids`, newest-updated first.
@@ -605,12 +650,19 @@ impl Store {
             None => agents_json(&board.agents),
         };
         let (stages, stages_rev) = next_stages(&board, edit)?;
+        let renamed = slug != board.slug;
         conn.execute(
             "UPDATE db_boards SET name = ?2, slug = ?3, tier = ?4, readable = ?5, agents = ?6, aliases = ?7, updated_at = ?8,
                     stages = ?9, stages_rev = ?10
               WHERE id = ?1",
             params![board.id, name, slug, tier, readable, agents, serde_json::to_string(&aliases).unwrap_or_default(), now_ms, stages, stages_rev],
         )?;
+        if renamed {
+            // A card caches its board slug (`card.board`, `card.task_ref`), so a rename marks the board's cards
+            // changed for the incremental Kanban delta. Leave the queue timestamp alone: it decides whether a
+            // finished task is still in the 7-day list, and an old finished task must not come back on a rename.
+            conn.execute("UPDATE db_work_cards SET updated_at = MAX(updated_at, ?2) WHERE board_id = ?1", params![board.id, now_ms])?;
+        }
         Ok(find(&conn, &board.id, now_ms)?.ok_or(StoreError::NotFound)?)
     }
 
@@ -721,6 +773,35 @@ impl Store {
             gone.push(slug);
         }
         Ok(gone)
+    }
+
+    /// Remove the board and cards Move in seeded: the named `work_ids` are purged, then the board goes when
+    /// no other card is on it. A card someone else added keeps the board. Returns how many tasks went.
+    pub fn work_board_remove_seeded(&self, board_id: &str, work_ids: &[String]) -> Result<usize, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let tx = conn.unchecked_transaction()?;
+        let mut removed = 0usize;
+        for work_id in work_ids {
+            let on_board: bool = tx
+                .query_row(
+                    "SELECT board_id FROM db_work_cards WHERE work_id = ?1",
+                    params![work_id],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()?
+                .is_some_and(|b| b == board_id);
+            if on_board {
+                purge_task(&tx, work_id)?;
+                removed += 1;
+            }
+        }
+        let remaining: i64 = tx.query_row("SELECT COUNT(*) FROM db_work_cards WHERE board_id = ?1", params![board_id], |r| r.get(0))?;
+        if remaining == 0 {
+            tx.execute("DELETE FROM db_board_events WHERE board_id = ?1", params![board_id])?;
+            tx.execute("DELETE FROM db_boards WHERE id = ?1", params![board_id])?;
+        }
+        tx.commit()?;
+        Ok(removed)
     }
 
     /// Move a task to another board: a new task there with a number from that board's counter, the
