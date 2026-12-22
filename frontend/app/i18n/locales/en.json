@@ -6103,6 +6103,7 @@
     "drone.templates.changed": "Changed since approved",
     "drone.templates.invalid": "Invalid",
     "drone.templates.make": "Make the drone",
+    "drone.templates.startsBy": "Runs by itself: {{when}}. Making the drone turns this on.",
     "drone.templates.back": "Back",
     "drone.templates.loading": "Loading templates…",
     "drone.templates.none": "No Drone templates are installed.",
