@@ -600,7 +600,7 @@ mod tests {
 
     #[test]
     fn a_move_carries_memory_and_history_as_they_are_and_a_saved_file_withholds_key_shapes() {
-        let ask = |scrub: Option<bool>, hand_over: bool| ExportRequest { agent: None, include: None, scrub, to: None, hand_over, hand_over_to: None };
+        let ask = |scrub: Option<bool>, hand_over: bool| ExportRequest { agent: None, include: None, scrub, to: None, hand_over, hand_over_to: None, kept_by_move: false };
         assert!(!ExportRequest::for_move("a", "narko").scrubs(), "a move runs no key-shape pass");
         assert!(!ask(None, true).scrubs(), "a move by file runs none either");
         assert!(ask(None, false).scrubs(), "an ordinary export keeps its default");
