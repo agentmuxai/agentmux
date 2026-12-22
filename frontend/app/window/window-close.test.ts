@@ -274,13 +274,13 @@ describe("removing a window that holds unsaved Editor text", () => {
 
     it("calls a floating pane a pane when the question is about its agent too", async () => {
         h.agents = [agent("Korp", true)];
-        const floating = () => requestRemoveWindow({ windowId: "winF", label: "floating-1" }, undefined, undefined, ask, { pane: true });
+        const floating = () => requestRemoveWindow({ windowId: "winF", label: "floating-1" }, undefined, undefined, ask, { name: "Pane 1", pane: true });
         h.settings = { "agents:always_available": true };
         await floating();
         h.settings = { "agents:always_available": false };
         await floating();
         for (const m of h.modals) {
-            expect(m.props.title).toBe("Korp is working. Remove this pane from Default Workspace?");
+            expect(m.props.title).toBe("Korp is working. Remove Pane 1 from Default Workspace?");
             expect(m.props.confirmLabel).toBe("Remove pane");
             expect(m.props.description).not.toContain("window");
         }
@@ -344,6 +344,16 @@ describe("removing an open window from the workspace", () => {
         expect(h.modals[0].component).toBe("RemoveQuestion");
         await h.modals[0].props.onConfirm();
         expect(h.calls).toEqual(["agents:win-2", "discard:win-2", "close:window-2"]);
+    });
+
+    it("names another window in the question, and says 'this window' only of the one it is asked in", async () => {
+        h.agents = [agent("Korp", true)];
+        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, undefined, undefined, ask, { name: "Window 2" });
+        await requestRemoveWindow({ windowId: "win-1", label: "main" }, undefined, undefined, ask, { name: "Window 1" });
+        expect(h.modals.map((m) => m.props.title)).toEqual([
+            "Korp is working. Remove Window 2 from Default Workspace?",
+            "Korp is working. Remove this window from Default Workspace?",
+        ]);
     });
 
     it("names the workspace and says the agents stay", () => {

@@ -74,19 +74,22 @@ export function closeWarningText(
 }
 
 /** Removing an open window while an agent in it is working. `keepsRunning`: its agents outlive it. `pane`: it is
- *  a floating pane, and is called one. */
+ *  a floating pane, and is called one. `name`: what the question calls it when it is not the window asked in,
+ *  which "this window" would be taken for. */
 export function removeWarningText(
     agents: WindowAgent[],
     workspace: string,
     keepsRunning = false,
-    pane = false
+    pane = false,
+    name?: string
 ): { title: string; description: string } {
-    const title = pane ? "windowClose.removePaneTitle" : "windowClose.removeTitle";
+    let title = pane ? "windowClose.removePaneTitle" : "windowClose.removeTitle";
+    if (name) title = "windowClose.removeNamedTitle";
     let description = keepsRunning ? "windowClose.removeKeeps" : "windowClose.removeStops";
     // A closed window's words for agents that live on fit a pane: they name no window.
     if (pane) description = keepsRunning ? "windowClose.removeClosedKeeps" : "windowClose.removePaneStops";
     return {
-        title: t(title, { working: workingLine(agents), workspace }),
+        title: t(title, { working: workingLine(agents), workspace, name: name ?? "" }),
         description: t(description, { count: agents.length }),
     };
 }
@@ -267,7 +270,9 @@ export async function requestRemoveWindow(
         return;
     }
     const keeps = keepsRunningSetting((settingsAtom() as Record<string, unknown> | null)?.["agents:always_available"]);
-    const agentsText = working ? removeWarningText(agents, currentWorkspaceName(), keeps, how.pane) : null;
+    const agentsText = working
+        ? removeWarningText(agents, currentWorkspaceName(), keeps, how.pane, own ? undefined : name)
+        : null;
     const text = unsaved === 0 ? agentsText! : unsavedWarningText(name, unsaved, agentsText?.description ?? null);
     ask({ ...text, confirmLabel, remove });
 }
