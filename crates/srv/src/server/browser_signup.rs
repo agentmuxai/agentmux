@@ -15,11 +15,13 @@
 //! value exists only in the Vault when the site first sees it, then has the host
 //! set it into the new-password field and its confirm field.
 //!
-//! When the form is sent with it (`credential.SignupSent`), srv records the user
-//! name sent and drops the tag. A form not sent within 30 minutes leaves the
-//! entry unconfirmed in the Vault. Choosing it again for the same user name (the
-//! site refused the password) replaces the unconfirmed value, the refused one kept
-//! as a version; another user name is another account, with an entry of its own.
+//! A form sent with it (`credential.SignupSent`) waits for the site to take it:
+//! when the page then moves on, or the sent field leaves it ([`settled`]), srv
+//! records the user name sent and drops the tag. A form never sent, or one that
+//! stays on the page, leaves the entry unconfirmed in the Vault. Choosing it again
+//! for the same user name (the site refused the password) replaces the unconfirmed
+//! value, the refused one kept as a version; another user name is another account,
+//! with an entry of its own.
 //! A sign-up sent with a password the person typed is offered "Save to Vault?"
 //! like a sign-in.
 
@@ -35,6 +37,7 @@ use crate::backend::vault::generate::{self, RulesRequest};
 use crate::backend::vault::signins::Space;
 use crate::backend::vault::{signups, PERSON};
 
+use super::browser_change::TAKEN_WITHIN;
 use super::AppState;
 
 /// The block meta key the pane reads the offer from.
@@ -66,7 +69,17 @@ struct Made {
     at: Instant,
 }
 
+/// A form sent with a password made here, waiting for the site to take it. Held
+/// in memory only, as a sign-in waiting to be offered is.
+struct Waiting {
+    entry: String,
+    username: Zeroizing<String>,
+    password: Zeroizing<String>,
+    at: Instant,
+}
+
 static OFFERED: LazyLock<Mutex<HashMap<String, Field>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static SENT: LazyLock<Mutex<HashMap<String, Waiting>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static MADE: LazyLock<Mutex<HashMap<String, Made>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// The person focused a new-password field of `field.origin` in pane `block_id`.
@@ -178,25 +191,23 @@ pub(crate) async fn make_for(state: &AppState, block_id: &str, field: Field, pro
 }
 
 /// A sign-up form of `origin` was sent in pane `block_id`. A password made for
-/// that site and profile, sent as made, confirms its entry, however long ago
-/// it was made and across an srv restart (found in the Vault, not in `MADE`);
-/// any other password is the person's own, offered "Save to Vault?" as a
-/// sign-in is.
+/// that site and profile, sent as made, waits for the site to take the form
+/// ([`settled`]), however long ago it was made and across an srv restart (found
+/// in the Vault, not in `MADE`); any other password is the person's own, offered
+/// "Save to Vault?" as a sign-in is. Never logged.
 pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Zeroizing<String>) {
+    // What was sent before is not what the next page answers.
+    forget(block_id);
     if let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) {
         let space = Space { profile, origin: origin.to_string(), realm: String::new(), proxy: false };
-        match signups::confirm_sent(&state.identity_store, &space, &username, &password) {
+        match signups::made_with(&state.identity_store, &space, &password) {
             Ok(Some(entry)) => {
-                let mut made = MADE.lock();
-                if made.get(block_id).is_some_and(|m| m.entry == entry) {
-                    made.remove(block_id);
-                }
-                drop(made);
-                super::vault_handlers::publish(state);
+                super::browser_change::forget(block_id);
+                hold(block_id, Waiting { entry, username, password, at: Instant::now() });
                 return;
             }
             Ok(None) => {}
-            Err(e) => tracing::warn!(error = %e, "[signup] couldn't confirm the sign-up's password"),
+            Err(e) => tracing::warn!(error = %e, "[signup] couldn't look for the sign-up's password"),
         }
     } else {
         // An Incognito tab keeps no sign-ins, so nothing is confirmed here. The form has gone all the same: the next
@@ -207,6 +218,50 @@ pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, username: Zer
         }
     }
     super::browser_signin_offer::offer(state, block_id, origin, username, Some(password));
+}
+
+/// Keep what pane `block_id` just sent until its page answers.
+fn hold(block_id: &str, sent: Waiting) {
+    // A retry under the name sent replaces this entry; another name is another account.
+    if !sent.username.is_empty() {
+        if let Some(made) = MADE.lock().get_mut(block_id).filter(|m| m.entry == sent.entry) {
+            made.username = sent.username.to_string();
+        }
+    }
+    let mut waiting = SENT.lock();
+    waiting.retain(|_, w| w.at.elapsed() <= TAKEN_WITHIN);
+    waiting.insert(block_id.to_string(), sent);
+}
+
+/// Pane `block_id` sent something else: a sign-up it sent before is not what the next page answers.
+pub(crate) fn forget(block_id: &str) {
+    SENT.lock().remove(block_id);
+}
+
+/// Pane `block_id`'s page moved on, or the sent field left it: the site took the sign-up sent just before.
+pub(crate) fn settled(state: &AppState, block_id: &str) {
+    settled_at(state, block_id, Instant::now());
+}
+
+/// [`settled`], at `now`.
+pub(crate) fn settled_at(state: &AppState, block_id: &str, now: Instant) {
+    let Some(sent) = SENT.lock().remove(block_id) else { return };
+    if now.duration_since(sent.at) > TAKEN_WITHIN {
+        return;
+    }
+    // Only while the entry still holds the password that was sent.
+    match signups::confirm(&state.identity_store, &sent.entry, &sent.username, &sent.password) {
+        Ok(true) => {
+            let mut made = MADE.lock();
+            if made.get(block_id).is_some_and(|m| m.entry == sent.entry) {
+                made.remove(block_id);
+            }
+            drop(made);
+            super::vault_handlers::publish(state);
+        }
+        Ok(false) => {}
+        Err(e) => tracing::warn!(error = %e, "[signup] couldn't confirm the sign-up's password"),
+    }
 }
 
 /// `browser.signup_password`, from the window only: an agent can't make the

@@ -155,6 +155,8 @@ async fn the_made_password_sent_confirms_its_entry_and_one_typed_by_hand_does_no
     sent(&s, &p, "https://other.example.com", Zeroizing::new("alex".into()), Zeroizing::new(password.clone()));
     assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()], "a form of another site confirms nothing");
     sent(&s, &p, &origin, Zeroizing::new("alex".into()), Zeroizing::new(password.clone()));
+    assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()], "sending alone confirms nothing");
+    settled(&s, &p);
     let (now_id, user, tags, now_password) = kept(&s, &origin)[0].clone();
     assert_eq!((now_id, user.as_str(), tags.len(), now_password), (id, "alex", 0, password));
 }
@@ -169,8 +171,42 @@ async fn a_form_sent_after_the_pane_forgot_the_password_still_confirms_it() {
     // srv restarted, or the 30 minutes passed: nothing in memory names the entry.
     MADE.lock().remove(&p);
     sent(&s, &p, &origin, Zeroizing::new("alex".into()), Zeroizing::new(password));
+    settled(&s, &p);
     let (now_id, user, tags, _) = kept(&s, &origin)[0].clone();
     assert_eq!((now_id, user.as_str(), tags.len()), (id, "alex", 0));
+}
+
+#[tokio::test]
+async fn a_sign_up_the_site_refuses_on_the_same_page_stays_one_unconfirmed_entry() {
+    let s = state();
+    let (p, origin) = (pane(&s, None), site());
+    // The user name is not typed yet when the password is made.
+    focused(&s, &p, field(&origin));
+    let _ = make(&s, &p).await;
+    let (id, _, _, refused) = kept(&s, &origin)[0].clone();
+    sent(&s, &p, &origin, Zeroizing::new("alex".into()), Zeroizing::new(refused.clone()));
+    // The page shows an error and keeps the form: another password is asked for.
+    focused(&s, &p, Field { username: "alex".into(), ..field(&origin) });
+    let _ = make(&s, &p).await;
+    let again = kept(&s, &origin);
+    assert_eq!(again.len(), 1, "the same account: one entry");
+    assert_eq!(again[0].0, id);
+    assert_ne!(again[0].3, refused);
+    // The field leaving now says nothing about the password just made, which was never sent.
+    settled(&s, &p);
+    assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()]);
+}
+
+#[tokio::test]
+async fn a_page_that_moves_on_long_after_the_form_was_sent_confirms_nothing() {
+    let s = state();
+    let (p, origin) = (pane(&s, None), site());
+    focused(&s, &p, field(&origin));
+    let _ = make(&s, &p).await;
+    let (_, _, _, password) = kept(&s, &origin)[0].clone();
+    sent(&s, &p, &origin, Zeroizing::new("alex".into()), Zeroizing::new(password));
+    settled_at(&s, &p, Instant::now() + Duration::from_secs(60));
+    assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()]);
 }
 
 /// A sign-up an agent makes in pane `p`, as `browser_account` does for an Incognito tab. No host in a test: the fill

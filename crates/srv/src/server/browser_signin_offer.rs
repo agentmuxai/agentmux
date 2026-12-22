@@ -106,6 +106,7 @@ pub(crate) fn profile_of(state: &AppState, block_id: &str) -> Option<String> {
 /// the user name.
 pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Option<Zeroizing<String>>) {
     super::browser_change::forget(block_id);
+    super::browser_signup::forget(block_id);
     let Some(profile) = profile_of(state, block_id) else { return };
     let mut offers = OFFERS.lock();
     let now = Instant::now();

@@ -221,11 +221,11 @@ When the person focuses a new-password field, the key button (§5.3) shows that 
 1. srv generates a password (§4.1) under the site's rules: the field's `passwordrules` attribute, else its `minlength` and `maxlength`, else the defaults, clipped to `maxlength`.
 2. srv stores it as a `login` entry for the frame's origin, in the tab's profile (§9), with the username field's current value (empty if none yet), marked **"unconfirmed: made on sign-up, not yet sent"**. Storage happens before any field is filled, so the value exists only in the Vault when the site first sees it.
 3. The host fills the new-password field and its confirm field, and taints both.
-4. When the form is sent (§5.1), srv records the username as it was sent and marks the entry "confirmed". A form not sent within 30 minutes leaves the entry "unconfirmed" in the Vault, where the person can keep or delete it.
+4. When the form is sent (§5.1), srv waits for the site to take it, as for a password change (§7.3): once the page moves on, or the sent field leaves it, soon after, srv records the username as it was sent and marks the entry "confirmed". A form never sent, or one that stays on the page, leaves the entry "unconfirmed" in the Vault, where the person can keep or delete it.
 
 The person never sees the password unless they reveal it in the Vault. To type it elsewhere (a phone, a TV), they reveal it there, behind the OS confirmation, as for any entry.
 
-If the site rejects the password (it shows an error next to the field and the form isn't sent), the person or agent clicks the offer again. A new version replaces the unconfirmed value, and the rejected one is kept as a previous version.
+If the site rejects the password (it shows an error and keeps the form), the person or agent clicks the offer again. A new version replaces the unconfirmed value, and the rejected one is kept as a previous version.
 
 As built (C1): the made password is always an entry of its own, never joined to a saved sign-in for the same user name, so a sign-up the site refuses can't replace a password that works. A sign-up sent with a password the person typed themselves is offered "Save to Vault?" like a sign-in (§5.2). A form sent with the made password confirms it only if the value sent is the one made.
 

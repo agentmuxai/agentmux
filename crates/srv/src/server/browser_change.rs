@@ -46,7 +46,7 @@ const NOTICE: Duration = Duration::from_millis(150);
 const HOST_WAIT: Duration = Duration::from_secs(20);
 /// How long after a change form was sent a page that moves on is still the site's answer to it: the listener
 /// watches the sent field for 15 seconds.
-const TAKEN_WITHIN: Duration = Duration::from_secs(20);
+pub(super) const TAKEN_WITHIN: Duration = Duration::from_secs(20);
 /// Changes sent and not yet answered, by pane. No password is here: the pending one is sealed in the Vault.
 static SENT: LazyLock<Mutex<HashMap<String, (Instant, changes::Sent)>>> = LazyLock::new(Default::default);
 /// What the Activity line is called when the person was asked, and when the password was typed.
@@ -207,6 +207,7 @@ pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, username: Zer
         let space = Space { profile, origin: origin.to_string(), realm: String::new(), proxy: false };
         match changes::sent_with(&state.identity_store, &space, &password) {
             Ok(Some(change)) => {
+                super::browser_signup::forget(block_id);
                 let mut waiting = SENT.lock();
                 waiting.retain(|_, (at, _)| at.elapsed() <= TAKEN_WITHIN);
                 waiting.insert(block_id.to_string(), (Instant::now(), change));
