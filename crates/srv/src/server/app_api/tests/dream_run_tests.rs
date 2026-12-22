@@ -491,6 +491,14 @@ fn an_unchosen_mode_is_autonomous_only_where_a_second_model_can_check() {
     assert_eq!(mode(&[(SETTING_MODE, json!("autonomous"))], false), Some(Mode::Autonomous), "chosen: its check fails and holds the pass if no model answers");
 }
 
+/// The switch's own text says so, as it is the one a person reads before turning Dreams on.
+#[test]
+fn the_text_of_the_switch_says_when_a_dream_is_applied_on_its_own() {
+    let schema: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schema/settings.json"))).unwrap();
+    let found = schema.pointer("/$defs/SettingsType/properties/dreams:enabled/description").and_then(|d| d.as_str()).unwrap_or_default();
+    assert!(found.contains("applied on its own") && found.contains(SETTING_MODE), "{found}");
+}
+
 #[tokio::test]
 async fn a_second_model_is_ready_only_when_the_private_routes_key_is_in_the_vault() {
     let state = crate::server::tests::test_state();
