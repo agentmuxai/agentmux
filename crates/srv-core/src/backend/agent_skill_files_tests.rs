@@ -116,6 +116,23 @@ fn a_skill_file_the_person_wrote_is_neither_replaced_nor_removed() {
 }
 
 #[test]
+fn our_own_skill_file_is_taken_back_when_the_list_of_what_we_wrote_is_lost() {
+    let s = store();
+    agent(&s, "a1", "host");
+    s.skill_upsert_unique_global(&skill("s1", "deploy")).unwrap();
+    s.skill_bind(&s, "a1", "s1").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    refresh_for_block(&meta_for("a1", dir.path()), &s, &s);
+    std::fs::remove_file(dir.path().join(crate::backend::agent_config::MANAGED_SKILL_FILES_MANIFEST)).unwrap();
+
+    // It reads as we would write it, so it is ours: listed again, and removed with its skill.
+    refresh_for_block(&meta_for("a1", dir.path()), &s, &s);
+    s.skill_unbind("a1", "s1").unwrap();
+    refresh_for_block(&meta_for("a1", dir.path()), &s, &s);
+    assert!(!skill_md(dir.path(), "deploy").exists());
+}
+
+#[test]
 fn a_container_agent_gets_its_skills_the_same_way() {
     let s = store();
     agent(&s, "c1", "container");

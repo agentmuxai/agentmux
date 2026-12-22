@@ -100,7 +100,8 @@ fn write_files(files: &[AgentConfigFile], base_path: &Path, on_host: bool) -> Re
     let new_managed_skill_paths = crate::backend::agent_config::managed_skill_file_paths(files.iter().map(|f| f.path.as_str()));
     crate::backend::agent_config::cleanup_stale_managed_skill_files(base_path, &new_managed_skill_paths);
     // A skill file of the person's own is left as it is.
-    let ours = crate::backend::agent_config::writable_skill_file_paths(base_path, &new_managed_skill_paths);
+    let texts = files.iter().map(|f| (f.path.as_str(), f.content.as_str()));
+    let ours = crate::backend::agent_config::writable_skill_file_paths(base_path, texts);
 
     for file in files.iter().filter(|f| ours.contains(&f.path) || !new_managed_skill_paths.contains(&f.path)) {
         write_file(&wd, base_path, &canonical_base, file, on_host)?;

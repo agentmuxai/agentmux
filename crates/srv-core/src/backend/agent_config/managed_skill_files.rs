@@ -19,10 +19,11 @@ pub const MANAGED_SKILL_FILES_MANIFEST: &str = ".claude/.agentmux-managed-skill-
 pub fn managed_skill_file_paths<'a>(
     filenames: impl Iterator<Item = &'a str>,
 ) -> std::collections::BTreeSet<String> {
-    filenames
-        .filter(|f| f.starts_with(".claude/commands/") || f.starts_with(".claude/skills/"))
-        .map(|f| f.to_string())
-        .collect()
+    filenames.filter(|f| is_skill_path(f)).map(|f| f.to_string()).collect()
+}
+
+fn is_skill_path(path: &str) -> bool {
+    path.starts_with(".claude/commands/") || path.starts_with(".claude/skills/")
 }
 
 /// What the last materialization recorded as its own; empty when there is no readable manifest.
@@ -33,18 +34,26 @@ fn read_managed_skill_file_manifest(base_path: &std::path::Path) -> Vec<String> 
         .unwrap_or_default()
 }
 
-/// The paths of `wanted` AgentMux may write: those on the manifest of what it wrote last, and those with nothing
-/// there. A skill file that is there and isn't on it is the person's own: it is neither replaced nor listed, so
-/// [`cleanup_stale_managed_skill_files`] never deletes it. Call before writing, and record only what this returns.
-pub fn writable_skill_file_paths(
+/// The skill files of `files` (path and text) AgentMux may write: those on the manifest of what it wrote last,
+/// those with nothing there, and those that already read exactly as it would write them (the manifest was lost). Any
+/// other is the person's own: it is neither replaced nor listed, so [`cleanup_stale_managed_skill_files`] never
+/// deletes it. Call before writing, and record only what this returns.
+pub fn writable_skill_file_paths<'a>(
     base_path: &std::path::Path,
-    wanted: &std::collections::BTreeSet<String>,
+    files: impl Iterator<Item = (&'a str, &'a str)>,
 ) -> std::collections::BTreeSet<String> {
-    let ours = read_managed_skill_file_manifest(base_path);
-    wanted
-        .iter()
-        .filter(|path| ours.contains(path) || std::fs::symlink_metadata(base_path.join(path)).is_err())
-        .cloned()
+    let listed = read_managed_skill_file_manifest(base_path);
+    files
+        .filter(|(path, _)| is_skill_path(path))
+        .filter(|(path, text)| {
+            let there = base_path.join(path);
+            listed.iter().any(|l| l == path)
+                || match std::fs::symlink_metadata(&there) {
+                    Err(_) => true,
+                    Ok(meta) => meta.is_file() && std::fs::read_to_string(&there).is_ok_and(|now| now == *text),
+                }
+        })
+        .map(|(path, _)| path.to_string())
         .collect()
 }
 
