@@ -67,6 +67,19 @@ pub fn sealed_data_exists() -> bool {
     SEALED_DATA.load(Ordering::SeqCst)
 }
 
+/// Forgets that sealed data exists. Only for [`super::key_reset`], after the person discarded it and a new key
+/// was made.
+pub(super) fn forget_sealed_data() {
+    SEALED_DATA.store(false, Ordering::SeqCst);
+}
+
+/// A new random key, not stored anywhere yet.
+pub(super) fn random_key() -> Result<Key, String> {
+    let mut key: Key = Zeroizing::new([0u8; KEY_LEN]);
+    SystemRandom::new().fill(&mut key[..]).map_err(|_| "the system's random source failed".to_string())?;
+    Ok(key)
+}
+
 /// Why no new Vault key may be made, if `sealed_data` is set: said in the person's terms.
 fn refuse_new_key(sealed_data: bool) -> Option<String> {
     sealed_data.then(|| {
@@ -91,8 +104,7 @@ pub fn key(create: bool) -> Result<Key, String> {
             if let Some(refused) = refuse_new_key(sealed_data_exists()) {
                 return Err(refused);
             }
-            let mut k: Key = Zeroizing::new([0u8; KEY_LEN]);
-            SystemRandom::new().fill(&mut k[..]).map_err(|_| "the system's random source failed".to_string())?;
+            let k = random_key()?;
             let encoded = Zeroizing::new(hex::encode(&k[..]));
             secret_store::put_plain(KEY_ID, &encoded)?;
             tracing::info!(backend = secret_store::backend_name(), "vault: created the Vault key");

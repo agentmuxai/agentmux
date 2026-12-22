@@ -232,12 +232,9 @@ fn db_files_under(home: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// [`probe_connection`] over every sealed-store file under the home, the shared identity store, the
-/// shared definitions directory and the file store's entries sealed with the Vault key, plus any extra
-/// database files. Missing files are nothing to check; a file that exists is opened read-only (a file
-/// that cannot be read is an error, never skipped).
-pub fn probe_paths(paths: &ProbePaths, key: &seal::Key) -> Result<SealedProbe, String> {
-    let mut probe = SealedProbe::default();
+/// The sealed-store databases and shared definition directories under `paths`: what [`probe_paths`] checks and
+/// a Vault key reset discards from ([`super::seal_discard`]).
+pub(super) fn sealed_places(paths: &ProbePaths) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut files: Vec<PathBuf> = paths.extra.iter().filter(|p| p.is_file()).cloned().collect();
     if let Some(home) = &paths.home_dir {
         files.extend(db_files_under(home));
@@ -251,15 +248,29 @@ pub fn probe_paths(paths: &ProbePaths, key: &seal::Key) -> Result<SealedProbe, S
     }
     shared_dirs.sort();
     shared_dirs.dedup();
+    let mut definition_dirs = Vec::new();
     for shared in &shared_dirs {
         let id = shared.join("identity-store.db");
         if id.is_file() {
             files.push(id);
         }
-        probe.merge(probe_definitions_dir(&shared.join("agents").join("definitions"), key)?);
+        definition_dirs.push(shared.join("agents").join("definitions"));
     }
     files.sort();
     files.dedup();
+    (files, definition_dirs)
+}
+
+/// [`probe_connection`] over every sealed-store file under the home, the shared identity store, the
+/// shared definitions directory and the file store's entries sealed with the Vault key, plus any extra
+/// database files. Missing files are nothing to check; a file that exists is opened read-only (a file
+/// that cannot be read is an error, never skipped).
+pub fn probe_paths(paths: &ProbePaths, key: &seal::Key) -> Result<SealedProbe, String> {
+    let mut probe = SealedProbe::default();
+    let (files, definition_dirs) = sealed_places(paths);
+    for dir in &definition_dirs {
+        probe.merge(probe_definitions_dir(dir, key)?);
+    }
     for file in files {
         let conn = Connection::open_with_flags(&file, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| format!("could not open the sealed data to check it ({e})"))?;

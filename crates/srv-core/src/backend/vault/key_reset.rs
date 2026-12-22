@@ -1,0 +1,136 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The person-initiated reset of a lost Vault key (`SPEC_VAULT_KEY_RESET_2026_12_22.md`).
+//!
+//! Offered only when the Vault key can't be had from anywhere: this process holds none and the secret store has
+//! none that decodes. A key that can't be **read** (a locked or refused store) is not a lost one. On the person's
+//! yes, what is sealed with the lost key is discarded (its sealed text written to one file first) and a new key is
+//! made. The Vault's entries are kept as they are: they can't be opened, and stay listed. Never automatic; the
+//! only caller is the host's route, behind the person's own confirm.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use super::seal::{self, Key};
+use crate::backend::storage::seal_discard::{self, What};
+use crate::backend::storage::seal_probe::{self, ProbePaths};
+use crate::backend::storage::store::Store;
+
+/// The name, before the time, of the file the discarded sealed text is written to.
+pub const KEPT_PREFIX: &str = "vault-key-reset-";
+
+/// What a reset would do, for the panel that asks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Offer {
+    /// How many rows of each kind are discarded.
+    pub discards: BTreeMap<What, usize>,
+    /// How many Vault entries stay, unopenable.
+    pub vault_entries: i64,
+}
+
+/// What a reset did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Done {
+    pub discarded: BTreeMap<What, usize>,
+    pub vault_entries: i64,
+    /// The file, beside the identity store, that holds the discarded sealed text; none when nothing was discarded.
+    pub kept_file: Option<String>,
+}
+
+/// Why a reset is refused: only a key that can't be had from anywhere is reset.
+fn refusal(held: bool, stored: Option<&Key>) -> Option<&'static str> {
+    if held {
+        Some("this AgentMux still holds the Vault key, so nothing was reset: back the key up now (Vault key, under Kept by AgentMux)")
+    } else if stored.is_some() {
+        Some("the Vault key can be read, so nothing was reset")
+    } else {
+        None
+    }
+}
+
+/// The reset to offer, or `None` when there is nothing to reset. The secret store is not read when this process
+/// holds a key, or when nothing could be sealed with one.
+pub fn offer(identity: &Store, mstore: &Store) -> Result<Option<Offer>, String> {
+    if seal::cached().is_some() {
+        return Ok(None);
+    }
+    let vault_entries = identity.vault_count().map_err(|e| e.to_string())?;
+    if vault_entries == 0 && !seal::sealed_data_exists() {
+        return Ok(None);
+    }
+    let (stored, _) = seal::stored_key_fresh_or_damaged()?;
+    if stored.is_some() {
+        return Ok(None);
+    }
+    let items = seal_discard::find(&super::key_backup::live_scope(identity, mstore))?;
+    if items.is_empty() && vault_entries == 0 {
+        return Ok(None);
+    }
+    Ok(Some(Offer { discards: seal_discard::counts(&items), vault_entries }))
+}
+
+/// Writes the sealed text of `items` to one owner-only file in `dir`, before any of it is removed.
+fn keep(dir: &Path, items: &[seal_discard::Item]) -> Result<Option<String>, String> {
+    if items.is_empty() {
+        return Ok(None);
+    }
+    let name = format!("{KEPT_PREFIX}{}.json", agentmux_common::time::now_ms());
+    let body = serde_json::json!({
+        "format": "agentmux-vault-key-reset",
+        "version": 1,
+        "about": "What a Vault key reset discarded, still sealed with the old key. AgentMux never reads this file.",
+        "items": items,
+    });
+    let bytes = serde_json::to_vec_pretty(&body).map_err(|e| format!("couldn't write the file: {e}"))?;
+    super::key_backup::write_private(&dir.join(&name), &bytes)?;
+    Ok(Some(name))
+}
+
+/// The reset's steps once it is allowed, with where the key goes passed in: list, keep, discard, make the new key.
+/// A step that fails stops the rest, and running again finishes what is left.
+fn reset_in(
+    scope: &ProbePaths,
+    keep_dir: &Path,
+    vault_entries: i64,
+    install: &dyn Fn(&Key) -> Result<(), String>,
+) -> Result<Done, String> {
+    let items = seal_discard::find(scope)?;
+    let kept_file = keep(keep_dir, &items)?;
+    seal_discard::discard(&items)?;
+    let key = seal::random_key()?;
+    install(&key)?;
+    Ok(Done { discarded: seal_discard::counts(&items), vault_entries, kept_file })
+}
+
+/// Resets the lost Vault key. `confirmed` is the person's yes.
+pub fn reset(identity: &Store, mstore: &Store, confirmed: bool) -> Result<Done, String> {
+    if !confirmed {
+        return Err("a Vault key reset needs the person's yes: nothing was reset".to_string());
+    }
+    // Held from the check to the cached key, so nothing seals in between.
+    let _writing = super::restore_lock();
+    // A key this process holds is refused without reading the secret store.
+    if let Some(refused) = refusal(seal::cached().is_some(), None) {
+        return Err(refused.to_string());
+    }
+    let (stored, _) = seal::stored_key_fresh_or_damaged().map_err(|e| format!("{e}: nothing was reset"))?;
+    if let Some(refused) = refusal(false, stored.as_ref()) {
+        return Err(refused.to_string());
+    }
+    let keep_dir: PathBuf = seal_probe::store_db_path(identity)
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .ok_or("the identity store has no folder to keep the discarded data in: nothing was reset")?;
+    let vault_entries = identity.vault_count().map_err(|e| e.to_string())?;
+    let done = reset_in(&super::key_backup::live_scope(identity, mstore), &keep_dir, vault_entries, &|key| {
+        super::key_backup::install_key(key)
+    })?;
+    seal::forget_sealed_data();
+    Ok(done)
+}
+
+#[cfg(test)]
+#[path = "key_reset_tests.rs"]
+mod tests;
