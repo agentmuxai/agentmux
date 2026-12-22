@@ -115,7 +115,7 @@ pub(crate) fn apply_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
     if messages > 0 && indexed == 0 {
         conn.execute("INSERT INTO chat_search(chat_search) VALUES ('rebuild')", [])?;
     }
-    super::chat_departed::end_deleted_agents_memberships(conn)?;
+    super::chat_departed::end_deleted_agents_memberships(conn, None)?;
     Ok(())
 }
 

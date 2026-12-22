@@ -591,9 +591,23 @@ fn memberships_left_by_an_agent_deleted_earlier_are_ended_and_a_newer_agents_are
         let conn = s.conn().lock().unwrap();
         conn.execute("INSERT INTO db_agent_key_tombstones (name, deleted_uid, deleted_at) VALUES ('bo', 'gone', 5)", []).unwrap();
         conn.execute("UPDATE chat_member SET joined = 9000000 WHERE conversation = ?1 AND id = 'bo'", [&later]).unwrap();
-        assert_eq!(super::chat_departed::end_deleted_agents_memberships(&conn).unwrap(), 1);
+        assert_eq!(super::chat_departed::end_deleted_agents_memberships(&conn, None).unwrap(), 1);
     }
     let mine = s.chat_member_conversations(&agent("bo")).unwrap();
     assert_eq!(mine, [later], "joined after the deletion: a newer agent's");
     assert!(!mine.contains(&old));
+}
+
+#[test]
+fn a_tombstone_of_a_living_agents_old_name_ends_nothing() {
+    let s = store();
+    let me = person("me");
+    agent_row(&s, "uid-live");
+    let room = channel(&s, "plans", &me, vec![agent("old-name")]);
+    let conn = s.conn().lock().unwrap();
+    conn.execute("INSERT INTO db_agent_key_tombstones (name, deleted_uid, deleted_at) VALUES ('old-name', 'uid-live', 9999999999)", []).unwrap();
+
+    assert_eq!(super::chat_departed::end_deleted_agents_memberships(&conn, None).unwrap(), 0);
+    let left: i64 = conn.query_row("SELECT COUNT(*) FROM chat_member WHERE conversation = ?1 AND id = 'old-name'", [&room], |r| r.get(0)).unwrap();
+    assert_eq!(left, 1, "the agent is alive, under its new id");
 }
