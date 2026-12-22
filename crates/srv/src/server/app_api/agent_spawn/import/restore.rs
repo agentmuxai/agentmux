@@ -119,4 +119,14 @@ mod tests {
         std::fs::write(dir.path().join("definitions").join("retired").join(format!("{id}.json")), b"{ not json").unwrap();
         assert!(!keeps_its_id(&here(), true, &kept_record(&state, &id)));
     }
+
+    #[test]
+    fn a_restored_agent_that_was_retired_before_it_was_deleted_starts_again() {
+        let (state, _dir, id) = deleted_agent(Some(Handover::RETIRED));
+        assert!(keeps_its_id(&here(), true, &kept_record(&state, &id)));
+        let mut def = crate::backend::storage::agents::test_agent_def(&id, "Restored", "claude", "host", 1, "");
+        super::insert_agent(&state, &id, true, &mut def).unwrap();
+        assert_eq!(state.mstore.agent_handover_get(&id).unwrap(), None, "no mark is left on the record");
+        assert_eq!(crate::backend::agent_admission::handed_over_check(&state.mstore, &id, "Restored"), None, "the start gate lets it start");
+    }
 }
