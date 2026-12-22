@@ -137,19 +137,8 @@ function answerNote(outcome: AnswerOutcome): string {
  *  exact text) pins it here. Neither test can see the other language's constant. */
 const CANCEL_FALLBACK_MESSAGE = "The user declined to answer this question.";
 
-export function useAgentQuestions(opts: UseAgentQuestionsOptions): UseAgentQuestionsResult {
-    // Pending AskUserQuestion queue — every ToolNode in `awaiting_answer`,
-    // oldest first. The question panel renders the head; Submit transitions
-    // the node and delivers the answer to the agent CLI as a tool_result.
-    const pendingQuestions = (): ToolNode[] => {
-        const docs = opts.getDocument();
-        const out: ToolNode[] = [];
-        for (const n of docs) {
-            if (n.type === "tool" && n.status === "awaiting_answer" && n.question) out.push(n);
-        }
-        return out;
-    };
-
+/** Which questions the timer may answer, and whether a default it filled in may still go out as a follow-up turn. */
+function useAskedQuestions(opts: UseAgentQuestionsOptions, pendingQuestions: () => ToolNode[]) {
     // Questions srv said it does not hold (a stop, a restart, a new process): they are no longer timed.
     const [unheld, setUnheld] = createSignal<ReadonlySet<string>>(new Set<string>());
     const askedKey = (toolUseId: string) => `${opts.blockId}:${toolUseId}`;
@@ -169,6 +158,32 @@ export function useAgentQuestions(opts: UseAgentQuestionsOptions): UseAgentQuest
         const seen = asked().get(askedKey(toolUseId));
         return !unheld().has(toolUseId) && seen !== false && (opts.turnLive() || seen === true);
     };
+    // A default the timer filled in follows up only where srv held the question, or for a one-shot agent asked
+    // in this session and not stopped. One left from before a stop or a restart waits for the person.
+    const holdBackDefault = (outcome: AnswerOutcome, msg: string): boolean => {
+        const oneShotHere = msg.includes(ONE_SHOT) && asked().get(askedKey(outcome.tool_use_id)) === true;
+        if (outcome.autoFilledCount === 0 || msg.includes(HELD_BUT_NOT_SENT) || oneShotHere) return false;
+        opts.log("agent", `The question can no longer be answered by default; it waits for you (${msg})`);
+        setUnheld((ids) => new Set(ids).add(outcome.tool_use_id));
+        return true;
+    };
+    return { mayAutoAnswer, holdBackDefault };
+}
+
+export function useAgentQuestions(opts: UseAgentQuestionsOptions): UseAgentQuestionsResult {
+    // Pending AskUserQuestion queue — every ToolNode in `awaiting_answer`,
+    // oldest first. The question panel renders the head; Submit transitions
+    // the node and delivers the answer to the agent CLI as a tool_result.
+    const pendingQuestions = (): ToolNode[] => {
+        const docs = opts.getDocument();
+        const out: ToolNode[] = [];
+        for (const n of docs) {
+            if (n.type === "tool" && n.status === "awaiting_answer" && n.question) out.push(n);
+        }
+        return out;
+    };
+
+    const { mayAutoAnswer, holdBackDefault } = useAskedQuestions(opts, pendingQuestions);
 
     // Play the waiting-ambient tone when an AskUserQuestion panel is active
     // (agent blocked waiting for the user to pick an option). Stop it when
@@ -326,15 +341,7 @@ export function useAgentQuestions(opts: UseAgentQuestionsOptions): UseAgentQuest
             // too, not just the stale-in-memory-record case. See
             // docs/reports/REPORT_WORKING_STATE_REGRESSION_AND_STUCK_QUESTION_PANEL_2026_07_27.md §2.7/§2.8.
             if (SAFE_TO_RETRY_VIA_FOLLOWUP.some((marker) => msg.includes(marker))) {
-                // A default the timer filled in follows up only where srv held the question, or for a one-shot agent asked
-                // in this session and not stopped. One left from before a stop or a restart waits for the person.
-                const oneShotHere = msg.includes(ONE_SHOT) && asked().get(askedKey(outcome.tool_use_id)) === true;
-                if (outcome.autoFilledCount > 0 && !msg.includes(HELD_BUT_NOT_SENT) && !oneShotHere) {
-                    opts.log("agent", `The question can no longer be answered by default; it waits for you (${msg})`);
-                    setUnheld((ids) => new Set(ids).add(outcome.tool_use_id));
-                    applyDoc(originals);
-                    return;
-                }
+                if (holdBackDefault(outcome, msg)) return applyDoc(originals);
                 opts.log("agent", `Delivering AskUserQuestion answer as a follow-up message (${msg})`);
                 // No rollback-on-failure here: `opts.sendNote` (bound to
                 // sendWithState → useAgentCommands.ts's `sendMessage` →
@@ -342,19 +349,15 @@ export function useAgentQuestions(opts: UseAgentQuestionsOptions): UseAgentQuest
                 // catch swallows an `AgentInputCommand` RPC failure, dispatches
                 // PendingMessageRejected/TurnStartFailed for ITS OWN UI
                 // signal, and returns normally (by design: most callers fire
-                // this and forget). A `.catch()` here would therefore never
-                // run — reagent P1 caught this: the original version of this
-                // fix claimed to roll back on a failed fallback, but that
-                // branch was unreachable dead code, so a genuinely failed
-                // follow-up would have silently left the optimistic "success"
-                // state in place with the answer never delivered. Matches the
-                // pre-existing Phase 2 (UNSUPPORTED_CONTROLLER) contract,
-                // which had the exact same limitation already — not a
-                // regression introduced by widening the allowlist, just newly
-                // examined. A genuinely undeliverable pane (e.g. no live
+                // this and forget). A `.catch()` here would therefore never run (an
+                // earlier version claimed to roll back on a failed fallback; that
+                // branch was unreachable), and a genuinely failed follow-up leaves
+                // the optimistic "success" state in place with the answer never
+                // delivered. The Phase 2 (UNSUPPORTED_CONTROLLER) path has the same
+                // limitation. A genuinely undeliverable pane (e.g. no live
                 // controller at all) still gets its own signal elsewhere via
-                // TurnStartFailed/the failure-recovery row; it's just not
-                // tied back to reverting this specific question node.
+                // TurnStartFailed/the failure-recovery row; it's just not tied back
+                // to reverting this specific question node.
                 void opts.sendNote(answerNote(outcome));
                 return;
             }
