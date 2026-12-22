@@ -7,6 +7,7 @@ use super::*;
 use crate::backend::storage::work_board::BoardTask;
 use crate::backend::storage::work_boards::BoardEdit;
 use crate::backend::storage::work_card_prs::WorkCardPr;
+use crate::backend::storage::work_factory::FactoryRecord;
 use crate::backend::storage::work_factory_gates::{mark_state, NewMark};
 use crate::backend::storage::work_queue::{ClaimFilter, WorkItem};
 
@@ -674,6 +675,47 @@ fn a_stage_named_like_a_source_it_does_not_take_is_not_that_source() {
     add(&s, "job", "build");
     let err = advance(&s, "job").unwrap_err();
     assert!(err.contains("stage research is at its limit"), "{err}");
+}
+
+/// A factory record on the default board whose plan gives these stages these settings.
+fn plan_of(s: &Store, stages: Value) {
+    let record = json!({ "stages": stages });
+    s.factory_record_put(&FactoryRecord { board_id: board(s).id, template: "custom".into(), template_version: 1, record, rev: 1, created_by: "agent-a".into(), created_at: NOW, updated_at: NOW }).unwrap();
+}
+
+#[test]
+fn a_limit_and_a_seat_in_the_factorys_plan_are_enforced() {
+    let (s, _d) = store();
+    plan_of(&s, json!([{ "id": "backlog", "seat": "builder" }, { "id": "progress", "wip": 2, "enforce": true }]));
+    add(&s, "job", "build");
+    let started = assign_next(&s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "stage": "backlog" }), &[cand("bee", "builder", "", "idle", 0)], NOW).unwrap();
+    assert_eq!(started.answer["agent"], "bee", "the plan's seat is what assign_next matches");
+    ["two", "three"].iter().for_each(|id| add(&s, id, "build"));
+    advance(&s, "two").unwrap();
+    let err = advance(&s, "three").unwrap_err();
+    assert!(err.contains("stage progress is at its limit of 2"), "{err}");
+    // A hold and a release keep it.
+    hold_stage(&s, me(), &json!({ "stage": "progress", "reason": "freeze" }), NOW).unwrap();
+    release_stage(&s, me(), &json!({ "stage": "progress" }), NOW).unwrap();
+    let op = s.factory_stage_get(&board(&s).id, "progress").unwrap().unwrap();
+    assert_eq!((op.wip, op.enforce), (Some(2), true));
+    // Cleared stays cleared, whatever the plan says.
+    wip(&s, me(), &json!({ "stage": "progress", "limit": null }), NOW).unwrap();
+    advance(&s, "three").unwrap();
+}
+
+#[test]
+fn a_wip_call_changes_only_what_it_names() {
+    let (s, _d) = store();
+    wip(&s, me(), &json!({ "stage": "progress", "limit": 4, "enforce": true }), NOW).unwrap();
+    let aged = wip(&s, me(), &json!({ "stage": "progress", "age_limit_s": 3600 }), NOW).unwrap();
+    assert_eq!((aged["limit"].as_i64(), aged["enforce"].as_bool()), (Some(4), Some(true)));
+    let b = board(&s);
+    let op = s.factory_stage_get(&b.id, "progress").unwrap().unwrap();
+    assert_eq!((op.wip, op.age_limit_s, op.enforce), (Some(4), Some(3600), true));
+    wip(&s, me(), &json!({ "stage": "progress", "age_limit_s": null }), NOW).unwrap();
+    let op = s.factory_stage_get(&b.id, "progress").unwrap().unwrap();
+    assert_eq!((op.wip, op.age_limit_s, op.enforce), (Some(4), None, true));
 }
 
 #[test]

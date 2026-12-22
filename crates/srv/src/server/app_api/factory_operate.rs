@@ -576,10 +576,12 @@ fn seat_text(body: &Value) -> Result<Option<String>, String> {
 }
 
 fn write_limit(store: &Store, board: &Board, stage: &str, by: &str, body: &Value, now: i64) -> Result<(Option<i64>, bool), String> {
-    let limit = limit_of(body)?;
-    let enforce = body.get("enforce").and_then(Value::as_bool).unwrap_or(false);
-    let age = age_of(body)?;
-    if enforce {
+    // Only what the call names changes; a null clears.
+    let now_has = store.factory_stage_get(&board.id, stage).map_err(store_err)?.map(|o| o.rules()).unwrap_or_default();
+    let limit = if body.get("limit").is_some() { limit_of(body)? } else { now_has.wip };
+    let age = if body.get("age_limit_s").is_some() { age_of(body)? } else { now_has.age_limit_s };
+    let enforce = body.get("enforce").map_or(now_has.enforce, |v| v.as_bool().unwrap_or(false));
+    if enforce && (body.get("limit").is_some() || body.get("enforce").is_some()) {
         if let Some(n) = limit {
             let have = count_in(store, board, stage, now)?;
             if n < have {
