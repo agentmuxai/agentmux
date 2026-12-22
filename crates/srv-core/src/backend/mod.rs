@@ -260,6 +260,7 @@ pub mod stall_watch;
 pub mod thread_roles;
 pub mod net_counters;
 pub mod sysinfo;
+mod sysinfo_data_volume;
 pub mod blockstats_detail;
 pub mod tower;
 pub mod remote_panes;
