@@ -241,6 +241,7 @@ fn ctx(target: FlowTarget, store: &Arc<Store>, extra: &[&str]) -> FlowCtx {
         identity_store: store.clone(),
         open_system_browser: true,
         login_hint: None,
+        session_id: None,
     }
 }
 
@@ -425,6 +426,7 @@ async fn a_provider_without_an_id_token_still_connects() {
         identity_store: store.clone(),
         open_system_browser: true,
         login_hint: None,
+        session_id: None,
     };
     let resp = serde_json::json!({ "access_token": "gho_x", "token_type": "bearer", "scope": "repo,read:org" });
     let OAuthStatus::Success { account_id, email, missing_scopes, .. } = finish(&c, &secrets, &resp).await.unwrap() else { panic!() };
@@ -451,6 +453,7 @@ async fn a_brokered_github_grant_names_who_is_connected_and_is_marked_brokered()
         identity_store: store.clone(),
         open_system_browser: true,
         login_hint: None,
+        session_id: None,
     };
     let resp = serde_json::json!({
         "access_token": "ghu_x", "refresh_token": "ghr_y", "expires_in": 28800,
