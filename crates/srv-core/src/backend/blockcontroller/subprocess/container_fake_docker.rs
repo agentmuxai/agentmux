@@ -69,6 +69,8 @@ pub enum InspectReply {
     Fail(u16),
     /// The exec is not running.
     Stopped,
+    /// The exec is still running.
+    Running,
 }
 
 #[derive(Default)]
@@ -350,6 +352,7 @@ fn inspect_exec(state: &Mutex<State>, id: &str) -> Vec<u8> {
     match st.inspect_script.pop_front() {
         Some(InspectReply::Fail(status)) => return reply(&format!("{status} Error"), r#"{"message":"the fake daemon cannot say"}"#),
         Some(InspectReply::Stopped) => return reply("200 OK", &format!(r#"{{"ID":"{id}","Running":false,"ExitCode":0}}"#)),
+        Some(InspectReply::Running) => return reply("200 OK", &format!(r#"{{"ID":"{id}","Running":true}}"#)),
         None => {}
     }
     let turn = st.execs.get(exec_index(id)).and_then(|r| r.turn.clone());

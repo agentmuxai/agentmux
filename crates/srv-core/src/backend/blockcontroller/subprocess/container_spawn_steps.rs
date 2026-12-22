@@ -76,6 +76,8 @@ pub(super) struct Read {
     yielded: bool,
     /// ...and the exec had not exited after the TERM and the KILL.
     alive: bool,
+    /// The turn's end came with no word of the process: the output stream broke, or the daemon gave no exit code.
+    exit_unseen: bool,
 }
 
 /// Run one container turn to its end.
@@ -622,7 +624,14 @@ impl Turn {
         if read.yielded {
             read.alive = !self.wait_exec_ended(&exec_id).await;
         }
-        let exit_code = self.exit_code_of(&exec_id, &read).await;
+        let exit_code = self.exit_code_of(&exec_id, &mut read).await;
+        // Such a CLI may still be writing the session the next turn resumes: it is ended first, as for a waiting message.
+        if read.exit_unseen && self.exec_may_run(&exec_id).await {
+            if let Err(e) = self.signal_cli(false).await {
+                tracing::warn!(block_id = %self.block_id, error = %e, "signalling a CLI whose output was lost failed");
+            }
+            read.alive = !self.wait_exec_ended(&exec_id).await;
+        }
         let mut run_failure = classify_failure(exit_code, &read);
         self.note_memory_kill(read.killed, oom_before, &mut run_failure).await;
         self.mark_done(exit_code, &run_failure);
@@ -633,7 +642,15 @@ impl Turn {
         self.release_and_drain();
     }
 
-    /// Wait for the exec ended for a waiting message to exit, TERM first and then KILL, each for a bounded time. The queue
+    /// Whether the exec may still be running: only the daemon saying it is not, or does not exist, says it is not.
+    async fn exec_may_run(&self, exec_id: &str) -> bool {
+        match self.cm.exec_running(exec_id).await {
+            Ok(running) => running,
+            Err(e) => !exec_is_gone(&e),
+        }
+    }
+
+    /// Wait for the exec being ended to exit, TERM first and then KILL, each for a bounded time. The queue
     /// runs the next turn on the same session, so it must not start while this process can still write to it.
     async fn wait_exec_ended(&self, exec_id: &str) -> bool {
         let waits = self.inner_arc.lock().unwrap().pass.exit_waits;
@@ -659,14 +676,14 @@ impl Turn {
         false
     }
 
-    /// The exec ended for a waiting message did not exit on TERM or KILL. The run lock stays held, so a message sent now
+    /// The exec being ended did not exit on TERM or KILL. The run lock stays held, so a message sent now
     /// queues as it does behind any running turn, until the exec is gone: a second process on the session forks its history.
     /// Only the daemon saying the exec does not exist (404) or does not run ends the wait at once. An answer that fails for
     /// another reason (the daemon busy, restarting, or not reachable for a moment) says nothing about the exec, so it is asked
     /// again, with a longer pause each time up to a limit; the pane is told when that lasts, and after a long time of no answer
     /// at all the wait ends, since a daemon silent that long has lost the container with the exec.
     async fn wait_exec_gone(&self, exec_id: &str) {
-        tracing::warn!(block_id = %self.block_id, "the exec ended for a waiting message did not exit: the session stays held until it does");
+        tracing::warn!(block_id = %self.block_id, "the ended exec did not exit: the session stays held until it does");
         let waits = self.inner_arc.lock().unwrap().pass.gone;
         let (mut pause, mut failing_since, mut told) = (waits.first, None::<tokio::time::Instant>, false);
         loop {
@@ -707,7 +724,7 @@ impl Turn {
     }
 
     /// The turn's real exit code: the output ending is not the process ending, so ask the daemon.
-    async fn exit_code_of(&self, exec_id: &str, read: &Read) -> i32 {
+    async fn exit_code_of(&self, exec_id: &str, read: &mut Read) -> i32 {
         let (killed, stream_errored) = (read.killed, read.stream_errored);
         let block_id = &self.block_id;
         let cm = &self.cm;
@@ -726,15 +743,18 @@ impl Turn {
             // host spawn_turn kill path) so health treats it as not-Idle.
             -1
         } else if stream_errored {
+            read.exit_unseen = true;
             1
         } else {
             match cm.inspect_exec(exec_id).await {
                 Ok(Some(code)) => code as i32,
                 Ok(None) => {
+                    read.exit_unseen = true;
                     tracing::warn!(block_id = %block_id, "inspect_exec returned no exit code; treating turn as failed");
                     1
                 }
                 Err(e) => {
+                    read.exit_unseen = true;
                     tracing::warn!(block_id = %block_id, error = %e, "inspect_exec failed; treating turn as failed");
                     1
                 }
