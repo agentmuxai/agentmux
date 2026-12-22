@@ -217,7 +217,7 @@ pub async fn connect(request: impl IntoClientRequest + Unpin) -> Result<(Socket,
 }
 
 /// [`connect`], failing as a connect that cannot reach the network does when it takes longer than `limit`.
-pub(crate) async fn connect_within(request: impl IntoClientRequest + Unpin, limit: std::time::Duration) -> Result<(Socket, Response), Error> {
+pub async fn connect_within(request: impl IntoClientRequest + Unpin, limit: std::time::Duration) -> Result<(Socket, Response), Error> {
     tokio::time::timeout(limit, connect(request))
         .await
         .unwrap_or_else(|_| Err(Error::Io(io::Error::new(io::ErrorKind::TimedOut, "the WebSocket handshake took too long"))))

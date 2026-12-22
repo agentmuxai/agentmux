@@ -112,6 +112,54 @@ pub struct Channel {
     got: u64,
 }
 
+/// How far ahead of the next frame one may be and still be held. The carrier passes each frame on its own, so a few can arrive
+/// swapped; this is also the most that are held.
+const AHEAD: u64 = 8;
+/// The most held while a gap is open.
+const MAX_HELD_BYTES: usize = 64 * 1024;
+
+/// The other side's frames, put back in order. Each count is still taken once.
+#[derive(Default)]
+pub struct InOrder {
+    held: std::collections::BTreeMap<u64, Vec<u8>>,
+    bytes: usize,
+    gap_since: Option<std::time::Instant>,
+}
+
+impl InOrder {
+    /// Takes one sealed frame and answers what is now in order (nothing while an earlier one is missing). `None` for a frame that
+    /// is not to be had: one already taken or held, changed, of another key, too far ahead, or more than may be held.
+    pub fn take(&mut self, channel: &mut Channel, frame: &[u8], now: std::time::Instant) -> Option<Vec<Vec<u8>>> {
+        if let Some(plain) = channel.open(frame) {
+            let mut out = vec![plain];
+            while let Some(next) = self.held.remove(&channel.got) {
+                self.bytes -= next.len();
+                channel.got += 1;
+                out.push(next);
+            }
+            self.gap_since = (!self.held.is_empty()).then_some(now);
+            return Some(out);
+        }
+        for ahead in 1..=AHEAD {
+            let at = channel.got.checked_add(ahead)?;
+            let Some(plain) = channel.open_at(at, frame) else { continue };
+            if self.held.contains_key(&at) || self.bytes + plain.len() > MAX_HELD_BYTES {
+                return None;
+            }
+            self.bytes += plain.len();
+            self.held.insert(at, plain);
+            self.gap_since.get_or_insert(now);
+            return Some(Vec::new());
+        }
+        None
+    }
+
+    /// Whether a missing frame has been waited for longer than `limit`.
+    pub fn stuck(&self, now: std::time::Instant, limit: std::time::Duration) -> bool {
+        self.gap_since.is_some_and(|since| now.saturating_duration_since(since) >= limit)
+    }
+}
+
 fn frame_nonce(counter: u64) -> Nonce<Aes256Gcm> {
     // A counter that goes up by one for each frame, under a key used in one direction only: never reused.
     let mut n = Nonce::<Aes256Gcm>::default();
@@ -132,15 +180,72 @@ impl Channel {
     /// opened or one out of order. The counter moves only when a frame opens.
     pub fn open(&mut self, frame: &[u8]) -> Option<Vec<u8>> {
         let next = self.got.checked_add(1)?;
-        let plain = self.recv.decrypt(&frame_nonce(self.got), Payload { msg: frame, aad: FRAME_AAD }).ok()?;
+        let plain = self.open_at(self.got, frame)?;
         self.got = next;
         Some(plain)
+    }
+
+    fn open_at(&self, counter: u64, frame: &[u8]) -> Option<Vec<u8>> {
+        self.recv.decrypt(&frame_nonce(counter), Payload { msg: frame, aad: FRAME_AAD }).ok()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sealed(from: &mut Channel, n: usize) -> Vec<Vec<u8>> {
+        (0..n).map(|i| from.seal(format!("frame {i}").as_bytes()).unwrap()).collect()
+    }
+
+    fn said(out: Option<Vec<Vec<u8>>>) -> Option<Vec<String>> {
+        out.map(|frames| frames.into_iter().map(|f| String::from_utf8(f).unwrap()).collect())
+    }
+
+    #[test]
+    fn swapped_frames_come_out_in_order_and_each_only_once() {
+        let (mut browser, mut computer, ..) = pair();
+        let f = sealed(&mut browser, 3);
+        let (mut inbox, now) = (InOrder::default(), std::time::Instant::now());
+        assert_eq!(said(inbox.take(&mut computer, &f[1], now)), Some(vec![]));
+        assert_eq!(said(inbox.take(&mut computer, &f[0], now)), Some(vec!["frame 0".into(), "frame 1".into()]));
+        assert_eq!(said(inbox.take(&mut computer, &f[2], now)), Some(vec!["frame 2".into()]));
+        assert_eq!(said(inbox.take(&mut computer, &f[1], now)), None, "taken already");
+    }
+
+    #[test]
+    fn a_held_frame_sent_again_or_one_too_far_ahead_is_refused() {
+        let (mut browser, mut computer, ..) = pair();
+        let f = sealed(&mut browser, AHEAD as usize + 2);
+        let (mut inbox, now) = (InOrder::default(), std::time::Instant::now());
+        assert_eq!(said(inbox.take(&mut computer, f.last().unwrap(), now)), None);
+        assert_eq!(said(inbox.take(&mut computer, &f[1], now)), Some(vec![]));
+        assert_eq!(said(inbox.take(&mut computer, &f[1], now)), None);
+    }
+
+    #[test]
+    fn what_is_held_is_bounded_in_bytes() {
+        let (mut browser, mut computer, ..) = pair();
+        let big = vec![b'x'; MAX_HELD_BYTES / 2 + 1];
+        let f: Vec<Vec<u8>> = (0..3).map(|_| browser.seal(&big).unwrap()).collect();
+        let (mut inbox, now) = (InOrder::default(), std::time::Instant::now());
+        assert!(inbox.take(&mut computer, &f[1], now).is_some());
+        assert!(inbox.take(&mut computer, &f[2], now).is_none());
+    }
+
+    #[test]
+    fn a_gap_that_stays_open_is_stuck_and_one_that_closes_is_not() {
+        let (mut browser, mut computer, ..) = pair();
+        let f = sealed(&mut browser, 2);
+        let (mut inbox, now) = (InOrder::default(), std::time::Instant::now());
+        let limit = std::time::Duration::from_secs(3);
+        assert!(!inbox.stuck(now + limit, limit));
+        inbox.take(&mut computer, &f[1], now).unwrap();
+        assert!(!inbox.stuck(now + limit / 2, limit));
+        assert!(inbox.stuck(now + limit, limit));
+        inbox.take(&mut computer, &f[0], now).unwrap();
+        assert!(!inbox.stuck(now + limit, limit));
+    }
 
     /// A salt as the computer's challenge would carry: from the random source, never a value written in the test.
     fn fresh_salt() -> [u8; 32] {

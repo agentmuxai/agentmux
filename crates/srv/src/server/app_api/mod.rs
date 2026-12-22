@@ -199,6 +199,7 @@ pub(crate) mod desktop;
 pub(crate) mod desktop_group;
 pub(crate) mod viewer;
 pub(crate) mod away;
+pub(crate) mod away_connector;
 pub(crate) mod away_session;
 mod input_history;
 mod presence;
