@@ -300,6 +300,8 @@ impl RuntimeAdapter for ContainerAdapter {
         // command and path mean nothing there.
         let mut base_cmd = vec![launch.container_command.clone()];
         base_cmd.extend(super::container::argv::container_argv(std::mem::take(&mut config.cli_args), &launch.provider_id));
+        // The message keeps its whole command: one that waits in the queue runs with its own arguments.
+        config.cli_args = base_cmd.clone();
         config.cli_command = String::new();
         config.working_dir = String::new();
         ctrl.spawn_container_turn(launch.cm.clone(), launch.container_name.clone(), base_cmd, config)

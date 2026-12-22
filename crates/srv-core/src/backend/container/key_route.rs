@@ -116,8 +116,8 @@ pub(crate) struct Claim {
     token_var: &'static str,
 }
 
-/// The agent, route and account of a turn on the gateway, or `None` for any other turn. A turn whose token is already gone
-/// is refused.
+/// The agent, route and account of a turn on the gateway, or `None` for any other turn. A turn whose access was ended on
+/// purpose is refused; one whose token went only with the container gets a fresh one ([`bind`]).
 pub(crate) fn claim(env: &[(String, String)]) -> Result<Option<Claim>, ContainerError> {
     let Some((_, token_var, route)) = gateway_vars(env) else {
         return Ok(None);
@@ -127,7 +127,8 @@ pub(crate) fn claim(env: &[(String, String)]) -> Result<Option<Claim>, Container
     let grant = env
         .iter()
         .find(|(k, _)| k == token_var)
-        .and_then(|(_, t)| token::grant_for(t).or_else(|| token::current_grant_of_replaced(t)))
+        // Or the container was updated between the message and its turn, which ends the token with it.
+        .and_then(|(_, t)| token::grant_for(t).or_else(|| token::current_grant_of_replaced(t)).or_else(|| token::grant_ended_with_container(t)))
         .filter(|g| g.route == route);
     match grant {
         Some(g) => Ok(Some(Claim { agent: g.agent, def_id: g.def_id, route: g.route, account: g.account, token_var })),
@@ -329,9 +330,60 @@ mod tests {
         assert_eq!(token::grant_for(&queued_with), None);
         let taken = claim(&env).unwrap().expect("still a turn of that agent");
         assert_eq!((taken.agent.as_str(), taken.def_id.as_str(), taken.account.as_str()), ("kq-slug", "kq-def", "kq-acct"));
-        // Once the agent's token ends (the container was stopped, or the agent left the key) the message is refused.
-        revoke_container_tokens("agentmux-kq-def");
+        // Once the agent leaves the key the message is refused.
+        token::revoke("kq-def", KEY_ROUTE_ID);
         assert!(matches!(claim(&env), Err(ContainerError::KeyRoute(why)) if why == GONE));
+    }
+
+    /// A container updated at a turn's end is stopped and removed before the queued message runs.
+    #[test]
+    fn a_queued_message_whose_token_ended_with_its_container_gets_a_fresh_one_unless_the_access_was_ended_on_purpose() {
+        let here: IpAddr = at().parse().unwrap();
+        let queued_with = token::token_for_account("kc-q-slug", "kc-q-def", KEY_ROUTE_ID, "kc-q-acct");
+        let mut env = env_for(KEY_ROUTE_ID);
+        env[1].1 = queued_with.clone();
+        // The running turn binds the token (replacing it); then the update stops and removes the container.
+        token::renew_for_account("kc-q-slug", "kc-q-def", KEY_ROUTE_ID, "kc-q-acct", Some(here));
+        revoke_container_tokens("agentmux-kc-q-def");
+        revoke_container_tokens("agentmux-kc-q-def");
+        assert_eq!(token::grant_for(&queued_with), None, "nothing is accepted until the turn makes a new one");
+
+        let taken = claim(&env).unwrap().expect("still a turn of that agent");
+        tie(&mut env, &taken, true, true, Some(&at()), Ok(None)).unwrap();
+        assert_eq!(token::grant_for(&env[1].1).unwrap().account, "kc-q-acct");
+
+        // A second message queued with the same token follows the agent's current grant.
+        let mut second = env_for(KEY_ROUTE_ID);
+        second[1].1 = queued_with;
+        assert!(claim(&second).unwrap().is_some());
+        token::revoke("kc-q-def", KEY_ROUTE_ID);
+        assert!(matches!(claim(&second), Err(ContainerError::KeyRoute(why)) if why == GONE));
+    }
+
+    #[test]
+    fn a_changed_account_link_is_not_undone_by_a_queued_message() {
+        let store = crate::backend::storage::store::Store::open_in_memory().unwrap();
+        let queued = |def: &str, account: &str| {
+            let mut env = env_for(KEY_ROUTE_ID);
+            env[1].1 = token::token_for_account("kl-slug", def, KEY_ROUTE_ID, account);
+            env
+        };
+        let refused = |env: &[(String, String)]| matches!(claim(env), Err(ContainerError::KeyRoute(why)) if why == GONE);
+        // The link changes while the container is up, which then ends.
+        let env = queued("kl-def-1", "kl-acct-1");
+        store.agent_identity_unlink("kl-def-1", KEY_ROUTE_ID).unwrap();
+        revoke_container_tokens("agentmux-kl-def-1");
+        assert!(refused(&env));
+        // The container ends first, and the link changes before the message runs.
+        let env = queued("kl-def-2", "kl-acct-2");
+        revoke_container_tokens("agentmux-kl-def-2");
+        store.agent_identity_unlink("kl-def-2", KEY_ROUTE_ID).unwrap();
+        assert!(refused(&env));
+        // The account itself is removed.
+        let env = queued("kl-def-3", "kl-acct-3");
+        revoke_container_tokens("agentmux-kl-def-3");
+        token::account_removed("kl-acct-3");
+        assert!(refused(&env));
     }
 
     #[test]
