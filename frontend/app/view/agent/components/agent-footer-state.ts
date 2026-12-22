@@ -148,6 +148,7 @@ export function createAgentFooter(props: AgentFooterProps) {
         sentHistory,
         hist,
         escClearedDraft: null,
+        undoWhile: "",
         composing: false,
         typingScrollPending: false,
         focusLastTile: undefined,

@@ -38,7 +38,7 @@ export function FooterOverlays(props: { s: AgentFooterState }): JSX.Element {
             <Show when={s.historySearch() && s.historyAgent}>
                 <InputHistorySearch agentId={s.historyAgent!} onDone={(text) => {
                     s.setHistorySearch(false);
-                    if (text !== undefined) setComposerValue(c, text);
+                    if (text !== undefined) setComposerValue(c, text, "end", true);
                     s.focusTextarea();
                 }} />
             </Show>
