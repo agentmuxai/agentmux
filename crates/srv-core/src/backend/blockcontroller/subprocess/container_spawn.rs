@@ -200,7 +200,9 @@ impl SubprocessController {
     ///   • drains the pending-message queue when the exec exits
     ///
     /// `base_cmd` is `[cli_command] + cli_args` WITHOUT resume — this method appends
-    /// `--resume <sid>` internally before starting the exec.
+    /// `--resume <sid>` internally before starting the exec. A `config` that carries its own command in
+    /// `cli_args` (the container adapter's) runs that one, not `base_cmd`: a message that waited in the queue
+    /// keeps the permission mode, model and effort it was sent with.
     /// The exec env is derived from THIS message's `config.env_vars` (denylist
     /// applied here, per-turn) — not carried across queue drains — so a queued
     /// message runs with its own freshly-resolved auth/env, matching `spawn_turn`.
@@ -234,8 +236,8 @@ impl SubprocessController {
         if super::codex_compact::is_compact_request(&config) {
             return Err("Compacting a Codex agent that runs in a container isn't supported yet.".to_string());
         }
-        // What a queued message runs with (its own args were taken into `base_cmd`), kept for a replacement
-        // controller to run the queue with (replace.rs).
+        let base_cmd = if config.cli_args.is_empty() { base_cmd } else { config.cli_args.clone() };
+        // Kept for a replacement controller to run the queue with (replace.rs).
         self.remember_container_context(&cm, &container_name, &base_cmd);
         // A fresh agent's first turn starts with its Session Context block (first_turn_hold.rs).
         let Some(config) = self.hold_for_session_context(config) else { return Ok(()) };

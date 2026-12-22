@@ -913,7 +913,7 @@ fn adapter_for(fake: &FakeDocker, container: &str) -> crate::backend::runtime_ad
     })
 }
 
-/// The CLI arguments a real message carries: the adapter takes them into the command, so a queued message has none left.
+/// The CLI arguments a real message carries: the adapter makes them into the command the message keeps.
 fn with_cli_args(mut c: SubprocessSpawnConfig) -> SubprocessSpawnConfig {
     c.cli_args = vec!["-p".into(), "--output-format".into(), "stream-json".into()];
     c
@@ -1743,4 +1743,28 @@ async fn a_daemon_silent_for_the_whole_limit_lets_the_session_go() {
     let (_ctrl, _cm, _name) = held_behind_an_exec_that_will_not_exit(&fake, waits).await;
     fake.state.lock().unwrap().inspect_script.extend([InspectReply::Fail(500); 400]);
     wait_for("the queue to run after the limit", || fake.execs(Kind::Turn).len() == 2).await;
+}
+
+/// A message queued behind a turn runs with its own arguments, not with the running turn's.
+#[tokio::test]
+async fn a_queued_message_runs_with_the_arguments_it_was_sent_with() {
+    use crate::backend::runtime_adapter::RuntimeAdapter;
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    let adapter = adapter_for(&fake, &unique("c"));
+    adapter.materialize(&ctrl);
+    let models = ["model-one", "model-two"];
+    for model in models {
+        // A message id marks it as typed in the pane, so a first turn does not wait for the Session Context block.
+        let mut message = with_cli_args(SubprocessSpawnConfig { message_id: Some(model.to_string()), ..config(model) });
+        message.cli_args.extend(["--model".to_string(), model.to_string()]);
+        adapter.launch(&ctrl, message).unwrap();
+    }
+    assert_eq!(ctrl.inner.lock().unwrap().pending_messages.len(), 1);
+    wait_for("both turns", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+
+    for (turn, model) in fake.execs(Kind::Turn).iter().zip(models) {
+        assert!(turn.0.windows(2).any(|w| w[0] == "--model" && w[1] == model), "{model}: {:?}", turn.0);
+    }
 }

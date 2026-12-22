@@ -502,6 +502,7 @@ impl Store {
             params![id],
         )?;
         let rows = tx.execute("DELETE FROM db_accounts WHERE id = ?1", params![id])?;
+        crate::backend::model_gateway::token::account_removed(id);
         // A sealed harness sign-in and any materialized journal row belong to the account. A store that
         // does not hold those tables (a non-identity store) has none to delete.
         let _ = tx.execute("DELETE FROM db_sealed_signins WHERE account_id = ?1", params![id]);
@@ -567,6 +568,7 @@ impl Store {
              ON CONFLICT(agent_id, provider) DO UPDATE SET account_id = excluded.account_id",
             params![agent_id, account_id, provider],
         )?;
+        note_link_change(agent_id, provider);
         Ok(())
     }
 
@@ -582,6 +584,7 @@ impl Store {
             "DELETE FROM db_agent_identity_links WHERE agent_id = ?1 AND provider = ?2",
             params![agent_id, provider],
         )?;
+        note_link_change(agent_id, provider);
         Ok(rows > 0)
     }
 
@@ -632,6 +635,14 @@ impl Store {
         Ok(out)
     }
 
+}
+
+/// A key account's link is what a gateway token spends: tell the token registry when one changes.
+fn note_link_change(agent_id: &str, provider: &str) {
+    let key_route = crate::backend::model_gateway::catalog::KEY_ROUTE_ID;
+    if provider.eq_ignore_ascii_case(key_route) {
+        crate::backend::model_gateway::token::link_changed(agent_id, key_route);
+    }
 }
 
 #[cfg(test)]
