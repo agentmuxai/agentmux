@@ -49,7 +49,7 @@ describe("the seeded answers", () => {
         const made = answerService({ service: "object", method: "CreateBlock", args: [{ meta: { view: "term" } }] }, store, "seed");
         expect(made.answer).toBe("shape");
         expect(made.body.data).toBe("block-made-1");
-        expect(made.body.updates).toHaveLength(1);
+        expect((made.body.updates as { otype: string }[]).map((u) => u.otype)).toEqual(["block", "tab"]);
         const again = answerService({ service: "object", method: "CreateBlock", args: [{}] }, store, "seed");
         expect(again.body.data).toBe("block-made-2");
         const miss = answerService({ service: "object", method: "GetObject", args: ["block:nope"] }, store, "seed");
@@ -410,5 +410,46 @@ describe("what the open panes are told", () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+});
+
+describe("window tabs", () => {
+    const call = (store: ReturnType<typeof createStore>, service: string, method: string, ...args: unknown[]) =>
+        answerService({ service, method, args }, store, "seed").body;
+    const workspace = (store: ReturnType<typeof createStore>) => store.get("workspace:demo-ws") as Record<string, any>;
+
+    it("makes a tab with its own layout, switches to it and closes it again", () => {
+        const store = createStore("seed");
+        const first = workspace(store).activetabid as string;
+        const made = call(store, "workspace", "CreateTab", "demo-ws", "", false, false);
+        const id = made.data as string;
+        expect(workspace(store).tabids).toEqual([first, id]);
+        expect(workspace(store).activetabid).toBe(first);
+        const tab = store.get(`tab:${id}`) as Record<string, any>;
+        expect(tab.name).toBe("Tab 2");
+        expect(store.get(`layout:${tab.layoutstate}`)).toBeDefined();
+        expect((made.updates as { otype: string }[]).map((u) => u.otype)).toEqual(["layout", "tab", "workspace"]);
+
+        call(store, "workspace", "SetActiveTab", "demo-ws", id);
+        expect(workspace(store).activetabid).toBe(id);
+        const pane = call(store, "object", "CreateBlock", { meta: { view: "term" } }, {}, id);
+        expect((store.get(`tab:${id}`) as Record<string, any>).blockids).toEqual([pane.data]);
+        call(store, "object", "DeleteBlock", pane.data);
+        expect((store.get(`tab:${id}`) as Record<string, any>).blockids).toEqual([]);
+
+        expect(call(store, "workspace", "CloseTab", "demo-ws", id).data).toEqual({ newactivetabid: first });
+        expect(workspace(store).tabids).toEqual([first]);
+    });
+
+    it("keeps the only tab, and reorders and renames tabs", () => {
+        const store = createStore("seed");
+        const first = workspace(store).activetabid as string;
+        expect(call(store, "workspace", "CloseTab", "demo-ws", first).error).toBeTruthy();
+        const id = call(store, "workspace", "CreateTab", "demo-ws", "", true, false).data as string;
+        call(store, "workspace", "ReorderTab", "demo-ws", id, 0);
+        expect(workspace(store).tabids).toEqual([id, first]);
+        const before = (store.get(`tab:${id}`) as Record<string, any>).version;
+        call(store, "object", "UpdateTabName", id, "Notes");
+        expect(store.get(`tab:${id}`)).toMatchObject({ name: "Notes", version: before + 1 });
     });
 });

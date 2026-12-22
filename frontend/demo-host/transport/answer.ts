@@ -21,6 +21,7 @@ import {
     spikeWidgets,
     STORY_DONE,
 } from "./seed";
+import { addToTab, answerTabs, tabFor } from "./tabs";
 
 export type ServiceCall = { service: string; method: string; args: unknown[] };
 
@@ -64,8 +65,10 @@ export type DemoStore = ReturnType<typeof createStore>;
 /** One service call's answer. `store` is updated when a write carries an object. */
 export function answerService(call: ServiceCall, store: DemoStore, mode: "empty" | "seed"): ServiceAnswer {
     const { service, method, args } = call;
+    const tabs = mode === "seed" ? answerTabs(call, store) : null;
+    if (tabs) return tabs;
     if (service === "object" && method === "GetObject") return answerGet(String(args[0] ?? ""), store);
-    if (service === "object" && method === "CreateBlock") return answerCreateBlock(args[0], store, mode);
+    if (service === "object" && method === "CreateBlock") return answerCreateBlock(args[0], store, mode, args[2]);
     if (service === "object" && method === "UpdateObject") return answerUpdate(args[0], store);
     if (service === "object" && method === "UpdateObjectMeta") return answerUpdateMeta(args[0], args[1], store);
     if (service === "client" && method === "GetClientData") return answerRow(store, `client:${DEMO.client}`);
@@ -94,7 +97,7 @@ function answerRow(store: DemoStore, oref: string): ServiceAnswer {
     return { body: { data: obj }, answer: "seed", target: oref };
 }
 
-function answerCreateBlock(def: unknown, store: DemoStore, mode: "empty" | "seed"): ServiceAnswer {
+function answerCreateBlock(def: unknown, store: DemoStore, mode: "empty" | "seed", inTab?: unknown): ServiceAnswer {
     if (mode === "empty") return { body: { data: null }, answer: "empty" };
     const requestedMeta = (def as { meta?: Obj } | null)?.meta ?? {};
     const requestedView = typeof requestedMeta.view === "string" ? requestedMeta.view : "";
@@ -105,10 +108,14 @@ function answerCreateBlock(def: unknown, store: DemoStore, mode: "empty" | "seed
         ? { view: DEMO_UNAVAILABLE_VIEW, "demo-unavailable:view": requestedView }
         : seeded?.meta ?? requestedMeta;
     const oid = seeded?.oid ?? (leftOut ? `block-left-out-${store.nextBlockId()}` : store.nextBlockId());
-    const obj: Obj = { otype: "block", oid, version: 1, meta, parentoref: `tab:${DEMO.tab}` };
+    const tabId = tabFor(store, inTab);
+    const obj: Obj = { otype: "block", oid, version: 1, meta, parentoref: `tab:${tabId}` };
+    // A teammate brought back to a pane keeps its place in the first tab's list; a new pane joins its tab's.
+    const known = store.get(`block:${oid}`) !== undefined;
     store.put(obj);
+    const tab = known ? null : addToTab(store, tabId, oid);
     return {
-        body: { data: oid, updates: [{ updatetype: "update", otype: "block", oid, obj }] },
+        body: { data: oid, updates: [{ updatetype: "update", otype: "block", oid, obj }, ...(tab ? [tab] : [])] },
         answer: seeded ? "seed" : "shape",
         target: `block:${oid}`,
     };
