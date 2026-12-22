@@ -56,6 +56,8 @@ mod old_appimages;
 mod old_versions;
 mod start_at_login;
 mod other_instances;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod redirection_guard;
 mod reducer;
 mod saga;
 mod second_instance;
@@ -185,6 +187,14 @@ fn main() {
         // Everything below (macOS headless pump, tray, host spawn) reads it.
         // SPEC_OS_NOTIFICATIONS_SYSTEM_2026_09_24.md §4.1.
         background_config::apply(&args);
+    }
+
+    // Windows: a launcher an installer's process tree started is under Redirection Guard, which every agent it starts
+    // would inherit. Start an unguarded copy and leave, before any thread, child, pipe or splash exists. The verbs that
+    // are waited on have all returned above.
+    #[cfg(windows)]
+    if redirection_guard::relaunch_if_guarded(&launch_link::own_args()) {
+        return;
     }
 
     // Windows: the launcher keeps the handles CreateProcess gave it for srv and the host, so its
