@@ -168,6 +168,28 @@ async fn a_copy_is_a_new_stopped_agent_with_the_conversation_unmarked_and_the_me
     assert_eq!(record(&w.exporter.id, "arrival-note.md"), None);
 }
 
+/// The files of an earlier move are in the agent's memory, so the archive carries them.
+#[tokio::test]
+async fn a_second_move_gives_the_agent_the_newest_conversation_and_note() {
+    let mut w = world().await;
+    let mut remember = |name: &str, text: &str| w.state.id_store.agent_native_memory_upsert(&w.exporter.id, name, text, None, "", text.len() as i64, 1).unwrap();
+    remember("arrival-note.md", "# Arrived from the first computer\n");
+    remember("imported-conversation.md", "# Conversation of Traveller (current)\nonly the first days");
+    let (status, body) = export(&w.state, &w.exporter, json!({ "to": "second.abf" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    w.file = "second.abf".into();
+
+    let (status, body) = import(&w.state, &w.importer, &w.file, Some("copy"), Some("Wanderer"), false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body["agent_id"].as_str().unwrap();
+    let record = |file: &str| place::memory_in_record(w.state.global_transcript_store.as_deref().unwrap(), id, file).unwrap();
+    let convo = record("imported-conversation.md");
+    assert!(convo.contains("fix the build") && !convo.contains("only the first days"), "{convo}");
+    let note = record("arrival-note.md");
+    assert!(note.contains("Wanderer") && !note.contains("the first computer"), "{note}");
+    assert_eq!(record("notes.md"), "remember the plan");
+}
+
 #[tokio::test]
 async fn a_move_keeps_the_id_and_is_refused_where_that_id_is_already_an_agent() {
     let w = world().await;

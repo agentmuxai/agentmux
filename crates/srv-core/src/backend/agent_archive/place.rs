@@ -249,6 +249,11 @@ pub fn arrival_note(f: &NoteFacts) -> String {
     )
 }
 
+/// Whether a memory file is an [`arrival_note`].
+pub fn is_arrival_note(text: &[u8]) -> bool {
+    text.starts_with(b"# Arrived from ")
+}
+
 /// The readable conversation as the agent is given it: the newest part when it is longer than the cap.
 pub fn conversation_note(transcript_md: &str) -> String {
     super::build::tail_of(transcript_md, MAX_CONVERSATION_NOTE_BYTES).to_string()

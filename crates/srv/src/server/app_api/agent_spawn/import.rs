@@ -403,19 +403,17 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
         sessions: plan.conversations(),
         summary,
     };
-    let taken: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
-    let mut notes: Vec<(String, Vec<u8>)> = Vec::new();
-    if !taken.contains(&NOTE_FILE) {
-        notes.push((NOTE_FILE.to_string(), place::arrival_note(&facts).into_bytes()));
-    } else {
+    // What an earlier move wrote is replaced: it tells of that move, and its conversation stops there.
+    files.retain(|(name, bytes)| name != NOTE_FILE || !place::is_arrival_note(bytes));
+    if files.iter().any(|(name, _)| name == NOTE_FILE) {
         extra.warnings.push(format!("{NOTE_FILE} is a memory file of the archive's own, so no arrival note was written"));
+    } else {
+        files.push((NOTE_FILE.to_string(), place::arrival_note(&facts).into_bytes()));
     }
     if let Ok(md) = reader.read_part_bytes("history/transcript.md", 64 << 20) {
-        if !taken.contains(&CONVERSATION_FILE) {
-            notes.push((CONVERSATION_FILE.to_string(), place::conversation_note(&String::from_utf8_lossy(&md)).into_bytes()));
-        }
+        files.retain(|(name, _)| name != CONVERSATION_FILE);
+        files.push((CONVERSATION_FILE.to_string(), place::conversation_note(&String::from_utf8_lossy(&md)).into_bytes()));
     }
-    files.extend(notes);
     if let Some(gfs) = state.global_transcript_store.as_deref() {
         let done = place::place_memory(gfs, &plan.uid, &files);
         extra.memory_skipped.extend(done.skipped);
