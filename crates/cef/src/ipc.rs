@@ -1215,10 +1215,10 @@ fn focus_app(state: &Arc<AppState>, window_label: &str) {
     }
 }
 
-/// Whether a command's arguments are kept out of the log: an SSH approval's answer can be a password, and a Vault
-/// operation can carry an entry's secret parts.
+/// Whether a command's arguments are kept out of the log: an SSH approval's answer can be a password, a Vault
+/// operation can carry an entry's secret parts, and a sign-in's pasted code or token arrives in `set_provider_auth`.
 fn args_are_secret(cmd: &str) -> bool {
-    matches!(cmd, "ssh_approval_decide" | "vault_op")
+    matches!(cmd, "ssh_approval_decide" | "vault_op" | "set_provider_auth")
 }
 
 #[cfg(test)]

@@ -10,11 +10,11 @@
 // (`AppState::cli_login_*`) and its own dedicated test modules.
 
 use super::cli_login_group as group;
-use agentmux_common::login_pty::{extract_auth_url, DsrRespondingReader, DSR_CURSOR_POSITION_REPLY, LOGIN_PTY_COLS};
+use agentmux_common::login_pty::{extract_auth_url, strip_terminal_codes, DsrRespondingReader, DSR_CURSOR_POSITION_REPLY, LOGIN_PTY_COLS};
 #[cfg(windows)]
 use agentmux_common::win32::NoWindow;
 use super::cli_login_device_code::{with_captured_code, DeviceCodeScan};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crate::state::AppState;
@@ -54,8 +54,12 @@ impl CliLoginStdin {
                 s.flush().await?;
                 Ok(())
             }
-            CliLoginStdin::Pty(w, _) => {
+            CliLoginStdin::Pty(w, code_sent) => {
                 use std::io::Write;
+                // Set before the write, as the echo can be read before it returns. An empty line is only Enter.
+                if !line.is_empty() {
+                    code_sent.store(true, Ordering::SeqCst);
+                }
                 // portable_pty's master writer is sync. Run it via
                 // `block_in_place` so the brief sync write doesn't
                 // starve the tokio reactor on the current worker
@@ -714,9 +718,9 @@ async fn run_cli_login_pty(
         // Wrap the oneshot in an Option so we send the URL exactly once and then
         // keep reading. We LOG every line from the first byte AND scan for an
         // OAuth URL until one is found — the CLI's `Paste code here >` prompt
-        // and, crucially, its response to the code delivered via
-        // set_provider_auth (success vs. an "invalid code" / error). Draining
-        // also keeps the CLI from blocking on a full PTY output buffer.
+        // and, once set_provider_auth has delivered a code, only whether the CLI
+        // reports success or an error (`line_for_log`). Draining also keeps the
+        // CLI from blocking on a full PTY output buffer.
         let mut url_tx = Some(url_tx);
         let mut line = String::new();
         loop {
@@ -878,10 +882,27 @@ async fn run_cli_login_pty(
     Ok(serde_json::json!({ "auth_url": auth_url }))
 }
 
-/// What the host log gets for a line of the login terminal's output.
-fn line_for_log(line: &str, is_device_code: bool, _code_sent: &AtomicBool) -> String {
+/// What the host log gets for a line of the login terminal's output. The terminal echoes what is typed into it, wrapped,
+/// in pieces and with cursor codes in between, so a pasted code is not looked for: once one has been sent, no line is
+/// logged as itself.
+fn line_for_log(line: &str, is_device_code: bool, code_sent: &AtomicBool) -> String {
     if is_device_code {
         return "<device code>".to_string();
+    }
+    // Without spaces: a terminal can place words with cursor codes instead.
+    let plain = strip_terminal_codes(line).text.to_ascii_lowercase().replace(' ', "");
+    if code_sent.load(Ordering::SeqCst) {
+        let answer = if plain.contains("success") {
+            "code sent: the CLI reports success"
+        } else if ["invalid", "error", "fail"].iter().any(|word| plain.contains(word)) {
+            "code sent: the CLI reports an error"
+        } else {
+            "code sent"
+        };
+        return answer.to_string();
+    }
+    if plain.contains("pastecode") {
+        return "code prompt shown".to_string();
     }
     redact_url_queries_in_line(&redact_secrets(line))
 }
