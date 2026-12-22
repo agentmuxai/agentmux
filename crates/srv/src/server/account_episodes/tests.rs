@@ -1306,3 +1306,36 @@ async fn the_status_does_not_follow_a_word_the_caller_typed() {
 
 #[path = "switch_error_tests.rs"]
 mod switch_error_tests;
+
+/// A Codex conversation lives in its account's folder: a change of account keeps it under the account left, starts a new one,
+/// and a change back takes it up again.
+#[tokio::test]
+async fn a_change_of_account_keeps_each_accounts_conversation() {
+    let state = test_state();
+    let accounts = [account("cx-a", "codex", "valid"), account("cx-b", "codex", "valid")];
+    for a in &accounts {
+        state.id_store.identity_upsert(a).unwrap();
+    }
+    let tab = new_tab(&state).await;
+    let mut def = crate::backend::storage::agents::test_agent_def("coder", "Coder", "codex", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.identity_store.agent_identity_link("coder", "cx-a", "codex").unwrap();
+    let id = pane(&state, &tab, "coder", "Coder", "cx-a", None, false).await;
+    let session = |sid: &str| crate::server::prep::set_block_meta(&state, &[id.as_str()], &[("agent:sessionid", json!(sid))]);
+    let meta = |key: &str| state.mstore.get::<crate::backend::obj::Block>(&id).unwrap().unwrap().meta.get(key).cloned().unwrap_or_default();
+    let move_to = |n: usize| {
+        let (s, all) = (state.clone(), accounts.clone());
+        tokio::task::spawn_blocking(move || switch::switch_to(&s, "operator", "coder", &all[n], "codex", &all, switch::AccountSwitchWhen::Now))
+    };
+
+    session("sess-a");
+    assert_eq!(move_to(1).await.unwrap().unwrap().restarted, 1);
+    assert_eq!(meta("agent:sessionid"), json!(""), "nothing of the other account's is resumed");
+    assert_eq!(meta(conversations::META_SESSIONS_BY_ACCOUNT)["cx-a"], json!("sess-a"));
+
+    session("sess-b");
+    move_to(0).await.unwrap().unwrap();
+    assert_eq!(meta("agent:sessionid"), json!("sess-a"), "back on its account, the conversation is resumed");
+    assert_eq!(meta(conversations::META_SESSIONS_BY_ACCOUNT)["cx-b"], json!("sess-b"));
+    cleanup(&[&id]);
+}
