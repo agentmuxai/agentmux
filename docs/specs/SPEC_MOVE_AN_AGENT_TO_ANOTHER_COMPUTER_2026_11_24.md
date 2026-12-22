@@ -132,12 +132,14 @@ New remote operations, each `Op::write` on the destination, each refused unless 
 |---|---|
 | `agent.move.preflight {agent_summary}` | The read-only answer of step 1 |
 | `agent.move.offer {manifest, sealed_key}` | Step 2; answers `accepted`, `pending_veto` or `refused` with a reason |
-| `agent.move.chunk {move_id, index, bytes}` | One 256 KiB sealed chunk (about 350 KB on the wire); idempotent by `(move_id, index)`; answers the bitmap |
+| `agent.move.chunk {move_id, index, bytes}` | One 256 KiB sealed chunk (about 350 KB on the wire); idempotent by `(move_id, index)`; answers how many are here (which are missing is `status`'s answer) |
 | `agent.move.status {move_id}` | The bitmap and the state, for resume and for the source's `resume` |
 | `agent.move.commit {move_id}` / `agent.move.abort {move_id, reason}` | Steps 5 to 6; abort removes the staging area |
 | `agent.moved {name, uid, to}` (notice) | After `moved`: peers that hold the name rewrite a lead `Name@old` to `Name@new` and the message route, and show it in the Audit (7(h)) |
 
 A 100 MiB agent is 400 chunks; one chunk in flight at a time per move, at most two moves at once per destination. Throughput on a LAN is bounded by the receiver's verify-and-write, a few MB a second at worst, so a 100 MiB move takes minutes, and the person sees the size and a progress figure first. [to check: measured on two real computers in phase D.]
+
+**Limits (2026-12-22).** The destination takes any archive a source can write (up to 8 GiB of contents) when its disk has the room of section 7 (m): the source knows the size only after it stopped the agent, so a lower limit would stop an agent for nothing. A source sends at most 2,000 chunks in about three minutes, so a large move does not use up the requests the destination can remember. The record of a move that registered its agent is kept there for 90 days (its chunks go at once), so a source that lost the last answer can still `resume` and learn that the agent has arrived.
 
 ### 6.3 Confidentiality and integrity
 

@@ -37,6 +37,9 @@ use crate::server::remote_ops::op::{OpStatus, RemoteOpResult};
 use crate::server::remote_ops::send;
 use crate::server::state::AppState;
 
+#[path = "agent_move_pace.rs"]
+mod pace;
+
 const AUDIT_ACTION: &str = "agent.move";
 /// How long the person at the destination has to decide (the countdown is 30 s, doubled with no super agent there).
 const CONSENT_WAIT: Duration = Duration::from_secs(5 * 60);
@@ -317,6 +320,7 @@ async fn transfer(state: &AppState, operator: &str, host: &str, agent: &str, jou
     let mut buf = vec![0u8; CHUNK_BYTES as usize];
     // A long conversation is thousands of chunks: a set, not a list, says which are still to send.
     let missing: std::collections::HashSet<u64> = missing.into_iter().collect();
+    let mut pace = pace::ChunkPace::default();
     for index in 0..total {
         let filled = read_full(&mut file, &mut buf).map_err(|e| internal(format!("the archive file cannot be read: {e}")))?;
         if !missing.contains(&index) {
@@ -327,6 +331,8 @@ async fn transfer(state: &AppState, operator: &str, host: &str, agent: &str, jou
         let mut tried = 0;
         loop {
             tried += 1;
+            tokio::time::sleep(pace.wait(std::time::Instant::now())).await;
+            pace.sent(std::time::Instant::now());
             match done(host, "a chunk", send::call(state, operator, host, "agent.move.chunk", params.clone(), "move an agent here").await) {
                 Ok(_) => break,
                 Err(e) if tried >= CHUNK_TRIES => return Err(e),

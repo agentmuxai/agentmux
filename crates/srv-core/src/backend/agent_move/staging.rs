@@ -7,9 +7,11 @@
 //! reached only with every chunk present.
 //!
 //! **Limits.** At most two moves at once on this computer and one per source computer, a disk quota per source (counted
-//! from what each offer declared), an offer that waits ten minutes for its first chunk is dropped, and anything older than
-//! 24 hours is removed. A chunk outside the declared count, of a size its place does not allow, or for another attempt is
-//! refused before it is written.
+//! from what each offer declared, with room for the largest archive a source can write: it has stopped the agent by the time
+//! it knows the size), an offer that waits ten minutes for its first chunk is dropped, and anything older than 24 hours is
+//! removed. The record of a move that registered its agent stays for 90 days, without its chunks: the source may not have
+//! heard the answer, and asks again when someone resumes the move there. A chunk outside the declared count, of a size its
+//! place does not allow, or for another attempt is refused before it is written.
 //!
 //! **One move, one counterpart.** A move is bound to the source install and the requester that made the offer; every
 //! later call must come from that pair. **Restart safety.** The state is a file and each chunk is a file written once, so a
@@ -26,12 +28,16 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::backend::agent_archive::manifest::CHUNK_BYTES;
+use crate::backend::agent_archive::Limits;
 
 /// The bytes a sealed chunk adds to its plaintext (the authentication tag).
 const TAG_LEN: u64 = 16;
 const STATE_FILE: &str = "move.json";
 const CHUNKS_DIR: &str = "chunks";
 const SCRATCH_FILE: &str = "archive.tmp";
+/// What the file of an archive may add to its contents: the names and sizes of its parts.
+const ARCHIVE_OVERHEAD_BYTES: u64 = 64 * 1024 * 1024;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// What the destination allows.
 #[derive(Debug, Clone, Copy)]
@@ -44,13 +50,22 @@ pub struct Quotas {
     pub max_bytes_per_source: u64,
     /// How long an offer waits for its first chunk.
     pub offer_ttl_ms: i64,
-    /// How long anything stays.
+    /// How long anything stays, but the record of a move that registered its agent.
     pub staging_ttl_ms: i64,
+    /// How long that record stays.
+    pub committed_ttl_ms: i64,
 }
 
 impl Default for Quotas {
     fn default() -> Self {
-        Self { max_moves: 2, max_per_source: 1, max_bytes_per_source: 2 * 1024 * 1024 * 1024, offer_ttl_ms: 10 * 60 * 1000, staging_ttl_ms: 24 * 60 * 60 * 1000 }
+        Self {
+            max_moves: 2,
+            max_per_source: 1,
+            max_bytes_per_source: Limits::default().max_total_bytes + ARCHIVE_OVERHEAD_BYTES,
+            offer_ttl_ms: 10 * 60 * 1000,
+            staging_ttl_ms: DAY_MS,
+            committed_ttl_ms: 90 * DAY_MS,
+        }
     }
 }
 
@@ -244,8 +259,17 @@ impl Staging {
         }
     }
 
+    /// Which chunks are here, from one listing of their folder: this is asked for every chunk that arrives.
     fn present(&self, rec: &Record) -> Vec<bool> {
-        (0..rec.total_chunks).map(|i| self.chunk_path(&rec.move_id, i).is_file()).collect()
+        let mut here = vec![false; rec.total_chunks as usize];
+        let Ok(entries) = fs::read_dir(self.dir(&rec.move_id).join(CHUNKS_DIR)) else { return here };
+        for entry in entries.flatten() {
+            let index = entry.file_name().to_str().and_then(|name| name.strip_suffix(".chunk")).and_then(|i| i.parse::<usize>().ok());
+            if let Some(slot) = index.and_then(|i| here.get_mut(i)) {
+                *slot = true;
+            }
+        }
+        here
     }
 
     fn chunk_path(&self, move_id: &str, index: u64) -> PathBuf {
@@ -253,7 +277,8 @@ impl Staging {
     }
 
     /// Removes what has expired: an offer with no chunk after the offer time, anything older than the staging time, and
-    /// the records of moves that ended. Called by every offer; also on its own at a start.
+    /// the record of a move that registered its agent after its own, longer time. Called by every offer; also on its own at
+    /// a start.
     pub fn sweep(&self, now_ms: i64) {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         self.sweep_locked(now_ms);
@@ -267,6 +292,7 @@ impl Staging {
             let drop_it = match self.read(&id) {
                 // A move whose agent is being registered stays until the outcome is recorded.
                 Ok(rec) if rec.state == MoveState::Committing => false,
+                Ok(rec) if rec.state == MoveState::Committed => now_ms - rec.created_ms > self.quotas.committed_ttl_ms,
                 Ok(rec) => {
                     now_ms - rec.created_ms > self.quotas.staging_ttl_ms || (rec.state == MoveState::Offered && now_ms - rec.created_ms > self.quotas.offer_ttl_ms)
                 }
