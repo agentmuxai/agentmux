@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
     clients: [] as any[],
     reconnect: new Set<() => void>(),
     startMode: "ready" as "ready" | "initializing",
+    disposeWait: null as Promise<void> | null,
 }));
 
 vi.mock("@/store/global", () => ({ settingsAtom: () => ({}) }));
@@ -75,6 +76,8 @@ vi.mock("./lsp/lsp-client", () => {
         async dispose() {
             this.disposed += 1;
             this.state = { kind: "disposed" };
+            const wait = h.disposeWait;
+            if (wait) await wait;
         }
     }
     return { LspClient: FakeLsp };
@@ -88,6 +91,8 @@ const flush = async () => {
 };
 
 describe("LspSession reconnect", () => {
+    let currentPath: string;
+    let currentLanguage: string;
     let currentText: string;
     let session: LspSession;
 
@@ -95,6 +100,9 @@ describe("LspSession reconnect", () => {
         h.clients.length = 0;
         h.reconnect.clear();
         h.startMode = "ready";
+        h.disposeWait = null;
+        currentPath = "/work/a.ts";
+        currentLanguage = "typescript";
         currentText = "initial text";
         const cm = {
             view: {
@@ -107,8 +115,8 @@ describe("LspSession reconnect", () => {
             },
         };
         const model = {
-            filePathAtom: () => "/work/a.ts",
-            languageAtom: () => "typescript",
+            filePathAtom: () => currentPath,
+            languageAtom: () => currentLanguage,
             contentAtom: () => "stale model text",
         };
         session = new LspSession(model as never, cm as never, { reconfigure: () => {} } as never);
@@ -153,5 +161,47 @@ describe("LspSession reconnect", () => {
         await reconnect();
         expect(h.clients).toHaveLength(1);
         expect(h.clients[0].starts).toBe(1);
+    });
+
+    it("does not overwrite another file opened while the reconnect teardown waits", async () => {
+        await session.startIfSupported("/work/a.ts", "typescript", "initial text");
+        let releaseDispose!: () => void;
+        h.disposeWait = new Promise<void>((resolve) => (releaseDispose = resolve));
+        await reconnect();
+        expect(h.clients[0].disposed).toBe(1);
+
+        currentPath = "/work/b.ts";
+        currentLanguage = "typescript";
+        currentText = "text of B";
+        await session.startIfSupported("/work/b.ts", "typescript", "text of B");
+        expect(h.clients).toHaveLength(2);
+        expect(h.clients[1].opened).toEqual([
+            { path: "/work/b.ts", content: "text of B", language: "typescript" },
+        ]);
+
+        h.disposeWait = null;
+        releaseDispose();
+        await flush();
+        expect(h.clients).toHaveLength(2);
+        expect(h.clients[1].starts).toBe(1);
+        expect(h.clients[1].opened).toEqual([
+            { path: "/work/b.ts", content: "text of B", language: "typescript" },
+        ]);
+    });
+
+    it("starts no new client when the pane tears down while the reconnect teardown waits", async () => {
+        await session.startIfSupported("/work/a.ts", "typescript", "initial text");
+        let releaseDispose!: () => void;
+        h.disposeWait = new Promise<void>((resolve) => (releaseDispose = resolve));
+        await reconnect();
+        expect(h.clients[0].disposed).toBe(1);
+
+        await session.teardown();
+        h.disposeWait = null;
+        releaseDispose();
+        await flush();
+        expect(h.clients).toHaveLength(1);
+        expect(h.clients[0].starts).toBe(1);
+        expect(h.reconnect.size).toBe(0);
     });
 });
