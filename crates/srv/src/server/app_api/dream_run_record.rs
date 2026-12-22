@@ -33,6 +33,8 @@ pub(crate) struct Runner {
     /// The label of the Vault entry the key came from: empty for the route's own key. Never a value.
     vault_label: String,
     privacy_level: &'static str,
+    /// An assistant runner: the connection's id, kept on every attempt (an answered one also reports it). Empty for the others.
+    account_id: String,
 }
 
 /// The proposer of a pass today: the Claude CLI on the dreamed agent's own account, or the private cloud route on its key.
@@ -49,6 +51,7 @@ pub(crate) fn proposer(settings: &HashMap<String, Value>, via: Via, model: &str)
             credential_kind: credential::OWN,
             vault_label: String::new(),
             privacy_level: privacy_of(settings, Subject::Provider("claude")).as_str(),
+            account_id: String::new(),
         },
         Via::Bedrock => route_runner(settings, &RouteRunner { role: role::PROPOSER, id: "bedrock-route", route: "bedrock", model, key_label: None }),
     }
@@ -80,6 +83,7 @@ pub(crate) fn route_runner(settings: &HashMap<String, Value>, r: &RouteRunner<'_
         credential_kind: credential::VAULT,
         vault_label: r.key_label.unwrap_or_default().to_string(),
         privacy_level: privacy_of(settings, Subject::Route(r.route)).as_str(),
+        account_id: String::new(),
     }
 }
 
@@ -97,11 +101,12 @@ pub(crate) fn harness_runner(settings: &HashMap<String, Value>, role: &'static s
         credential_kind,
         vault_label: String::new(),
         privacy_level: privacy_of(settings, Subject::Provider(harness)).as_str(),
+        account_id: String::new(),
     }
 }
 
 /// An assistant runner of a group: an outside assistant the person connected, which is Claude (the only vendor that takes passes).
-pub(crate) fn assistant_runner(settings: &HashMap<String, Value>, role: &'static str, id: &str, model: &str) -> Runner {
+pub(crate) fn assistant_runner(settings: &HashMap<String, Value>, role: &'static str, id: &str, connection: &str, model: &str) -> Runner {
     Runner {
         role,
         runner_id: id.to_string(),
@@ -113,6 +118,7 @@ pub(crate) fn assistant_runner(settings: &HashMap<String, Value>, role: &'static
         credential_kind: credential::ACCOUNT,
         vault_label: String::new(),
         privacy_level: privacy_of(settings, Subject::Provider("claude")).as_str(),
+        account_id: connection.to_string(),
     }
 }
 
@@ -136,7 +142,7 @@ pub(crate) fn record(store: &Store, dream_id: &str, attempt: u32, runner: &Runne
         asked_model: runner.model.clone(),
         maker: runner.maker.clone(),
         credential_kind: runner.credential_kind.to_string(),
-        account_stable_id: used.map(|a| a.account_id.clone()).unwrap_or_default(),
+        account_stable_id: used.map(|a| a.account_id.clone()).filter(|id| !id.is_empty()).unwrap_or_else(|| runner.account_id.clone()),
         vault_label: runner.vault_label.clone(),
         privacy_level: runner.privacy_level.to_string(),
         outcome: state.to_string(),
