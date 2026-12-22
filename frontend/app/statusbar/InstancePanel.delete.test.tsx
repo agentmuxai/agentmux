@@ -180,6 +180,8 @@ describe("a trash on every window line", () => {
         await renderPanel();
         await press(button(/^Close .+/));
         expect(h.calls).toEqual(["discard:winF", "closeByLabel:floating-1"]);
+        // Its line goes at once: the host still lists the pane while it tears it down.
+        expect(screen.queryByRole("button", { name: /^Close .+/ })).toBeNull();
         expect(onClose).not.toHaveBeenCalled();
     });
 
