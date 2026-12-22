@@ -211,5 +211,5 @@ fn a_share_is_recorded_as_made_by_whoever_made_it() {
     grant_asked(&s, &ask_of(&s, &id), PULP, "Pulp").unwrap();
     let lines = history::history_for(&s, &id, history::Asker::Person, 50).unwrap();
     let share = lines.iter().find(|l| l.action == "shared").expect("the share is in the history");
-    assert_eq!((share.actor.as_str(), share.target.as_str()), ("Pulp", "an agent"), "the actor, and no word of who it was shared with");
+    assert_eq!((share.actor.as_str(), share.target.as_str()), ("agent:Pulp", "an agent"), "the actor, and no word of who it was shared with");
 }
