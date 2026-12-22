@@ -820,8 +820,8 @@ mod tests {
         assert!(!hold_applies_to_peer(&lan, &no_id));
     }
 
-    #[test]
-    fn only_a_job_started_one_step_message_drone_skips_the_hold() {
+    #[tokio::test]
+    async fn only_a_job_started_one_step_message_drone_skips_the_hold() {
         use crate::backend::storage::drone_store::DroneStore;
         use crate::drone::types::{DroneDefinition, DroneGraph, FlowNode};
         let mut state = crate::server::tests::test_state();
