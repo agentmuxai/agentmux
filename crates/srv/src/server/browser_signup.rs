@@ -222,6 +222,11 @@ pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, username: Zer
         match signups::made_with(&state.identity_store, &space, &password) {
             Ok(Some(entry)) => {
                 super::browser_change::forget(block_id);
+                // From here the entry says it was sent, so it is not lost if nothing says what came of it.
+                match signups::mark_sent(&state.identity_store, &entry, &username, &password) {
+                    Ok(_) => super::vault_handlers::publish(state),
+                    Err(e) => tracing::warn!(error = %e, "[signup] couldn't mark the sign-up's password as sent"),
+                }
                 let origin = origin.to_string();
                 hold(state, block_id, Waiting { entry, origin, username, password, at: Instant::now(), posted: false });
                 return;

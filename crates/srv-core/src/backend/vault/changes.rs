@@ -30,12 +30,12 @@ pub const TAKEN_BACK: &str = "took back a changed password";
 
 /// The saved sign-in the agent means: the one `profile` keeps for `s`'s site, for `username` (the one
 /// the agent or the form names) or, when none is named, the site's only one. It must be in a Vault the
-/// agent may use, and not one made on a sign-up that was never sent.
+/// agent may use, and not one made on a sign-up that nothing confirmed.
 pub fn saved_login(store: &Store, s: &Space, username: &str, agent: &str) -> Result<VaultRow, String> {
     let mut rows = Vec::new();
     for row in signins::held(store, s)? {
-        let never_sent = signins::tags_of(&row).iter().any(|t| t == super::signups::UNCONFIRMED);
-        if !never_sent && super::vaults::entry_usable(store, &row.id, Some(agent))? {
+        let unconfirmed = super::signups::unconfirmed(&signins::tags_of(&row));
+        if !unconfirmed && super::vaults::entry_usable(store, &row.id, Some(agent))? {
             rows.push(row);
         }
     }

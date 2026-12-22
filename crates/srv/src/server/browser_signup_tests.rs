@@ -155,7 +155,7 @@ async fn the_made_password_sent_confirms_its_entry_and_one_typed_by_hand_does_no
     sent(&s, &p, "https://other.example.com", Zeroizing::new("alex".into()), Zeroizing::new(password.clone()));
     assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()], "a form of another site confirms nothing");
     sent(&s, &p, &origin, Zeroizing::new("alex".into()), Zeroizing::new(password.clone()));
-    assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()], "sending alone confirms nothing");
+    assert_eq!(kept(&s, &origin)[0].2, [signups::SENT.to_string()], "sending alone confirms nothing");
     form_gone(&s, &p);
     let (now_id, user, tags, now_password) = kept(&s, &origin)[0].clone();
     assert_eq!((now_id, user.as_str(), tags.len(), now_password), (id, "alex", 0, password));
@@ -205,7 +205,7 @@ async fn an_answer_that_comes_after_the_person_was_asked_confirms_nothing() {
     give_up(&s, &p);
     posted(&p);
     landed(&s, &p, false, true);
-    assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()]);
+    assert_eq!(kept(&s, &origin)[0].2, [signups::SENT.to_string()]);
 }
 
 /// A sign-up sent with the password made for it, in a pane of its own.
@@ -227,7 +227,7 @@ async fn a_sign_up_the_site_answers_with_its_form_or_an_error_stays_unconfirmed(
             posted(&p);
         }
         landed(&s, &p, form, ok);
-        assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()], "posted {is_posted}, form {form}, ok {ok}");
+        assert_eq!(kept(&s, &origin)[0].2, [signups::SENT.to_string()], "posted {is_posted}, form {form}, ok {ok}");
         let asked = question(&s, &p);
         assert_eq!((asked["unconfirmed"].as_bool(), asked["update"].as_bool()), (Some(true), Some(false)), "{asked}");
     }
@@ -269,7 +269,7 @@ async fn a_posted_sign_up_hidden_while_it_waits_is_not_confirmed_by_that() {
     let (p, origin) = sent_sign_up(&s).await;
     posted(&p);
     form_gone(&s, &p);
-    assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()]);
+    assert_eq!(kept(&s, &origin)[0].2, [signups::SENT.to_string()]);
 }
 
 #[tokio::test]
@@ -279,7 +279,7 @@ async fn a_sign_up_form_that_returns_after_it_was_taken_for_gone_is_unconfirmed_
     form_gone(&s, &p);
     assert!(kept(&s, &origin)[0].2.is_empty());
     form_back(&s, &p);
-    assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()]);
+    assert_eq!(kept(&s, &origin)[0].2, [signups::SENT.to_string()]);
     assert_eq!(question(&s, &p)["unconfirmed"].as_bool(), Some(true));
     // The next strong password for the same name replaces it, rather than standing beside it.
     focused(&s, &p, Field { username: "alex".into(), ..field(&origin) });
@@ -319,4 +319,34 @@ async fn a_sign_up_for_another_user_name_never_replaces_the_password_made_before
     let after = kept(&s, &origin);
     assert_eq!(after.len(), 2);
     assert_eq!(after.iter().find(|e| e.0 == first).unwrap().3, password);
+}
+
+#[tokio::test]
+async fn a_missed_question_leaves_the_sign_in_listed_and_signing_in_with_it_confirms_it() {
+    use crate::backend::vault::signins;
+    use crate::server::browser_signin_offer::{answer, offer, profile_of, settled, Answer};
+    let s = state();
+    let (p, origin) = sent_sign_up(&s).await;
+    let (made, _, _, password) = kept(&s, &origin)[0].clone();
+    give_up(&s, &p);
+    let id = question(&s, &p)["id"].as_str().unwrap().to_string();
+    answer(&s, &p, &id, Answer::NotNow).unwrap();
+
+    let profile = profile_of(&s, &p).unwrap();
+    let origins = [origin.clone()];
+    let listed = signins::offered_to_person(&s.identity_store, &profile, &origins).unwrap();
+    assert_eq!(listed.iter().map(|l| (l.entry.clone(), l.unconfirmed)).collect::<Vec<_>>(), [(made.clone(), true)]);
+    assert!(signins::for_fill(&s.identity_store, &made, &profile, &origins, Some(("korp", None))).is_err(), "no agent is given it");
+    // The pane's own list of the sign-ins its form can take.
+    let in_the_pane = |state: &AppState| state.mstore.get::<Block>(&p).unwrap().unwrap().meta.get("browser:signins").cloned().unwrap_or(Value::Null);
+    crate::server::browser_signin_fill::form(&s, &p, &origin);
+    assert_eq!((in_the_pane(&s)[0]["entry"].as_str(), in_the_pane(&s)[0]["unconfirmed"].as_bool()), (Some(made.as_str()), Some(true)));
+
+    // The person picks it and sends the form; while the page stays, nothing says the site took it.
+    offer(&s, &p, &origin, Zeroizing::new("alex".into()), Some(Zeroizing::new(password)));
+    assert_eq!(kept(&s, &origin)[0].2, [signups::SENT.to_string()]);
+    settled(&s, &p);
+    assert!(kept(&s, &origin)[0].2.is_empty());
+    assert!(question(&s, &p).is_null(), "nothing to ask");
+    assert_eq!((in_the_pane(&s)[0]["entry"].as_str(), in_the_pane(&s)[0]["unconfirmed"].as_bool()), (Some(made.as_str()), None));
 }

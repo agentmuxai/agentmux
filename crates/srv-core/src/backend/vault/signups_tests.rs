@@ -129,3 +129,26 @@ fn a_confirmed_sign_up_can_be_unconfirmed_while_it_still_holds_that_password() {
     assert!(unconfirm(&s, &id, "made-for-the-sign-up").unwrap());
     assert!(replace(&s, &id, "the-next-one-made").unwrap().is_some(), "the next password replaces it");
 }
+
+#[test]
+fn a_sent_and_unconfirmed_sign_in_is_in_the_persons_list_only() {
+    let s = store();
+    let (sent, _) = create_tagged(&s, &space(), "alex", "made-and-sent", None).unwrap();
+    let (never, _) = create_tagged(&s, &space(), "robin", "made-and-never-sent", None).unwrap();
+    assert!(mark_sent(&s, &sent, "alex", "made-and-sent").unwrap());
+    assert!(!mark_sent(&s, &never, "robin", "typed-by-hand").unwrap());
+
+    let origins = [space().origin];
+    let mine = signins::offered_to_person(&s, &space().profile, &origins).unwrap();
+    assert_eq!(mine.iter().map(|m| (m.entry.as_str(), m.unconfirmed)).collect::<Vec<_>>(), [(sent.as_str(), true)]);
+    assert!(signins::offered_for(&s, &space().profile, &origins).unwrap().is_empty());
+    assert!(signins::for_fill(&s, &sent, &space().profile, &origins, Some(("korp", None))).is_err(), "no agent");
+    assert!(signins::for_fill(&s, &sent, &space().profile, &origins, None).is_ok(), "the person's own pick");
+    assert!(signins::fill(&s, &space()).unwrap().is_none(), "nothing fills it on its own");
+
+    assert_eq!(sent_as(&s, &space(), "alex", "made-and-sent").unwrap(), Some(sent.clone()));
+    assert_eq!(sent_as(&s, &space(), "alex", "another").unwrap(), None);
+    assert_eq!(sent_as(&s, &space(), "robin", "made-and-never-sent").unwrap(), None, "never sent");
+    assert!(confirm(&s, &sent, "alex", "made-and-sent").unwrap());
+    assert!(!signins::offered_to_person(&s, &space().profile, &origins).unwrap()[0].unconfirmed);
+}

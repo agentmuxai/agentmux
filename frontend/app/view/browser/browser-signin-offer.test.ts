@@ -9,6 +9,8 @@ import {
     savedSigninLabel,
     signinOfferQuestion,
     signinPendingText,
+    readSigninList,
+    listRowLabel,
 } from "./browser-signin-offer-model";
 
 describe("the Save to Vault offer", () => {
@@ -79,6 +81,22 @@ describe("saved sign-ins for the key button", () => {
         expect(savedSigninLabel(a, [a])).toBe("Sign in as al***");
         expect(savedSigninLabel(a, [a, b])).toBe("Sign in as al*** on https://accounts.example.com");
         expect(savedSigninLabel(b, [a, b])).toBe("Sign in (no user name) on https://login.example.net");
+    });
+});
+
+describe("a sign-in that was sent on a sign-up and not confirmed", () => {
+    const meta = { "browser:signins": [{ entry: "e1", origin: "https://accounts.example.com", user: "al***", unconfirmed: true }] };
+
+    it("is marked in the key button's list", () => {
+        const [s] = readSavedSignins(meta);
+        expect(savedSigninLabel(s, [s])).toBe("Sign in as al*** (not confirmed)");
+    });
+
+    it("is marked in the field's list", () => {
+        const list = readSigninList({
+            "browser:signin-list": { origin: "https://accounts.example.com", role: "password", rows: [{ entry: "e1", user: "al***", unconfirmed: true }, { entry: "e2", user: "" }] },
+        })!;
+        expect(list.rows.map(listRowLabel)).toEqual(["al*** (not confirmed)", "No user name"]);
     });
 });
 

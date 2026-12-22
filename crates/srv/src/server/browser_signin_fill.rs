@@ -87,8 +87,17 @@ pub(crate) fn form_origins(block_id: &str) -> Vec<String> {
 fn listed(state: &AppState, block_id: &str) -> Vec<Value> {
     let origins = form_origins(block_id);
     let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) else { return Vec::new() };
-    match signins::offered_for(&state.identity_store, &profile, &origins) {
-        Ok(found) => found.into_iter().map(|(entry, origin, user)| json!({ "entry": entry, "origin": origin, "user": signins::mask(&user) })).collect(),
+    match signins::offered_to_person(&state.identity_store, &profile, &origins) {
+        Ok(found) => found
+            .into_iter()
+            .map(|l| {
+                let mut row = json!({ "entry": l.entry, "origin": l.origin, "user": signins::mask(&l.user) });
+                if l.unconfirmed {
+                    row["unconfirmed"] = json!(true);
+                }
+                row
+            })
+            .collect(),
         Err(e) => {
             tracing::warn!(error = %e, "[signin-fill] couldn't read the saved sign-ins");
             Vec::new()

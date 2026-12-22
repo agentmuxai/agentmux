@@ -158,6 +158,18 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
             }
         }
     }
+    // A password a sign-up sent and nothing confirmed: this sign-in confirms it, if the site takes it.
+    if let Some(made) = sent_on_sign_up(state, &space, &joined, &password) {
+        let id = uuid::Uuid::new_v4().to_string();
+        let held = Held { id: id.clone(), profile, origin: origin.to_string(), username: joined, password, update: false, at: now, shown_at: None, saved: None, retry: false, unconfirmed: false, made: Some(made) };
+        offers.held.insert(block_id.to_string(), held);
+        expire_later(state.clone(), block_id.to_string(), id, HOLD);
+        drop(offers);
+        if let Some(old) = replaced.filter(|h| h.shown_at.is_some()) {
+            clear_if_showing(state, block_id, &old.id);
+        }
+        return;
+    }
     let decided = decide(state, &space, &joined, &password);
     // A question about a password change stays unless this sign-in has one of its own to ask.
     if decided.is_none() && replaced.as_ref().is_some_and(|h| h.unconfirmed) {
@@ -179,6 +191,23 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
     if let Some(old) = replaced.filter(|h| h.shown_at.is_some()) {
         clear_if_showing(state, block_id, &old.id);
     }
+}
+
+/// The sent, unconfirmed entry this sign-in is with ([`signups::sent_as`]).
+fn sent_on_sign_up(state: &AppState, space: &Space, username: &str, password: &str) -> Option<String> {
+    signups::sent_as(&state.identity_store, space, username, password).unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "[signin-offer] couldn't read the sign-ups' sign-ins");
+        None
+    })
+}
+
+/// The site took a sign-in with a password a sign-up sent: the entry `held` names is confirmed. Nothing is shown.
+fn confirm_sign_up(state: &AppState, held: &Held) -> bool {
+    let Some(made) = &held.made else { return false };
+    signups::confirm(&state.identity_store, made, &held.username, &held.password).unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "[signin-offer] couldn't confirm the sign-up's sign-in");
+        false
+    })
 }
 
 /// A password change of `username` on `origin` couldn't be confirmed: the pane asks at once whether `password` is now
@@ -249,6 +278,8 @@ pub(crate) fn settled(state: &AppState, block_id: &str) {
         Nothing,
         /// Dropped before it showed (a site that just showed one).
         Drop,
+        /// A sign-up's sign-in was confirmed by this one: no strip, and the lists change.
+        Confirmed,
         Clear,
         /// The strip: whether the sign-in was saved as it showed.
         Show(Value, bool),
@@ -262,6 +293,13 @@ pub(crate) fn settled(state: &AppState, block_id: &str) {
             Some(_) if held.unconfirmed => Then::Nothing,
             Some(at) if at.elapsed() < SETTLING => Then::Nothing,
             Some(_) => Then::Clear,
+            None if held.made.is_some() => {
+                if confirm_sign_up(state, held) {
+                    Then::Confirmed
+                } else {
+                    Then::Drop
+                }
+            }
             None => {
                 let site = (held.profile.clone(), held.origin.clone());
                 o.shown.retain(|_, at| at.elapsed() < PER_SITE);
@@ -275,13 +313,17 @@ pub(crate) fn settled(state: &AppState, block_id: &str) {
                 }
             }
         };
-        if matches!(then, Then::Drop | Then::Clear) {
+        if matches!(then, Then::Drop | Then::Confirmed | Then::Clear) {
             o.held.remove(block_id);
         }
         then
     };
     match then {
         Then::Nothing | Then::Drop => {}
+        Then::Confirmed => {
+            super::vault_handlers::publish(state);
+            super::browser_signin_fill::publish(state, block_id);
+        }
         Then::Clear => clear(state, block_id),
         Then::Show(banner, saved) => {
             if saved {
