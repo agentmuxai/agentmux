@@ -1110,3 +1110,16 @@ fn a_queued_prompt_behind_a_running_turn_leaves_the_running_turns_numbers_alone(
     register_vertex_reservation(&mut inner, 2, 102);
     assert_eq!(inner.vertex_last_usage, Some(running), "another prompt is open: the running turn keeps its numbers");
 }
+
+#[test]
+fn an_answer_to_something_else_leaves_the_running_turns_numbers_alone() {
+    let c = AcpController::new("tab".into(), "other-answer-block".into(), None, None, None, None);
+    let running = crate::backend::agy_vertex::usage::TurnUsage { input_tokens: 9, cached_read_tokens: 1, cached_write_tokens: 0, output_tokens: 2 };
+    let mut inner = c.inner.lock().unwrap();
+    register_vertex_reservation(&mut inner, 3, 303);
+    inner.vertex_last_usage = Some(running);
+    // A model switch refused while the turn runs: its id has no booking.
+    assert_eq!(take_resolved_booking(&mut inner, 4), (None, None));
+    assert_eq!(inner.vertex_last_usage, Some(running));
+    assert_eq!(take_resolved_booking(&mut inner, 3), (Some(303), Some(running)));
+}

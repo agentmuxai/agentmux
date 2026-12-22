@@ -916,10 +916,7 @@ impl AcpStdoutReader {
             None
         };
         if let Some(resolved_id) = resolved_id {
-            let (reservation, last_usage) = {
-                let mut inner = self.inner_clone.lock().unwrap();
-                (inner.vertex_reservations.remove(&resolved_id), inner.vertex_last_usage.take())
-            };
+            let (reservation, last_usage) = super::take_resolved_booking(&mut self.inner_clone.lock().unwrap(), resolved_id);
             if let Some(reservation) = reservation {
                 // What the answer says the turn used, else what its last `usage_update` said.
                 let usage = vertex_turn_usage(json).or(last_usage);
@@ -1037,7 +1034,7 @@ impl AcpStdoutReader {
         // `/compact` is not a turn to send again: the last prompt is the one before it.
         inner.last_prompt = None;
         if let Some(reservation) = reservation {
-            inner.vertex_reservations.insert(id, reservation);
+            super::register_vertex_reservation(&mut inner, id, reservation);
         }
         self.outstanding_prompt_ids_clone.lock().unwrap().insert(id);
         self.health_clone.mark_turn_active_returning_was_active();
@@ -1201,7 +1198,7 @@ fn flush_held_prompt(
     inner.last_prompt = Some(prompt.clone());
     let id = next_id.fetch_add(1, Ordering::Relaxed);
     if let Some(reservation) = reservation {
-        inner.vertex_reservations.insert(id, reservation);
+        super::register_vertex_reservation(inner, id, reservation);
     }
     outstanding_ids.lock().unwrap().insert(id);
     // Mark the turn active and publish, as send_input does: without it, a prompt flushed here before the controller

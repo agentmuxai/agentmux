@@ -57,10 +57,11 @@ const PRICES: [(&str, f64, f64, f64); 12] = [
     ("gemini-3.1-flash-lite-preview", 0.25, 0.025, 1.5),
 ];
 
-/// What a Gemini model without a listed price here is booked at, `(input, cached input, output)`: the price Google lists for
-/// Gemini Titanium, the dearest model on its page. `gemini-3-flash-preview` (no standard output price on the page) and the
-/// orchestrator are two such models.
-const UNLISTED_GEMINI_USD_PER_MILLION: (f64, f64, f64) = (6.0, 0.30, 30.0);
+/// What a Gemini model without a listed price here is booked at, `(input, cached input, output)`: each the highest Google
+/// lists for any Gemini model, so no listed model costs more in any part (input and output are Gemini Titanium's, cached
+/// input is 3.1 Pro's). `gemini-3-flash-preview` (no standard output price on the page) and the orchestrator are two
+/// models without one.
+const UNLISTED_GEMINI_USD_PER_MILLION: (f64, f64, f64) = (6.0, 0.40, 30.0);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelPrice {

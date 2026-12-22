@@ -299,6 +299,14 @@ fn register_vertex_reservation(inner: &mut AcpInner, prompt_id: u64, reservation
     inner.vertex_reservations.insert(prompt_id, reservation);
 }
 
+/// The booking the answer to `id` resolves, and with it the turn's last usage. An answer to anything else (a refused
+/// model or effort switch) resolves no booking, and the running turn keeps its numbers.
+fn take_resolved_booking(inner: &mut AcpInner, id: u64) -> (Option<u64>, Option<crate::backend::agy_vertex::usage::TurnUsage>) {
+    let reservation = inner.vertex_reservations.remove(&id);
+    let usage = reservation.and_then(|_| inner.vertex_last_usage.take());
+    (reservation, usage)
+}
+
 fn reserve_vertex_prompt(inner: &AcpInner, block_id: &str, prompt: &str) -> Result<Option<u64>, String> {
     let Some(vertex) = inner.agy_vertex.as_ref() else {
         return Ok(None);
