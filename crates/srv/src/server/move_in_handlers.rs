@@ -1017,6 +1017,7 @@ type PlanStatus = (
     Option<environment::Environment>,
     Vec<vault_store::VaultRequestRecord>,
     Value,
+    Vec<plan::EarlierPlan>,
 );
 
 /// The last dry run's inventory, or the named plan's, for a panel that opens after one ran and for the
@@ -1056,11 +1057,12 @@ pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<Statu
         let environment = environment::read(&data_dir, &inventory.plan_id).ok().flatten();
         let vault_requests = super::move_in_vault::requests_for(&data_dir, &inventory.plan_id);
         let ongoing = super::move_in_ongoing::status_json(&data_dir);
-        Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment, vault_requests, ongoing)))
+        let earlier = plan::plans_with_agents(&data_dir, &inventory.plan_id);
+        Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment, vault_requests, ongoing, earlier)))
     })
     .await;
     match joined {
-        Ok(Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment_now, vault_requests, ongoing)))) => {
+        Ok(Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment_now, vault_requests, ongoing, earlier)))) => {
             let dreaming_json = dreaming.map(|data| {
                 let settings = dream_run::settings(&state);
                 let priced = dream_run::price_for(&settings).is_some();
@@ -1078,6 +1080,7 @@ pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<Statu
                 "environment": environment_now,
                 "vaultRequests": vault_requests,
                 "ongoing": ongoing,
+                "earlier": earlier,
             }))
             .into_response()
         }
