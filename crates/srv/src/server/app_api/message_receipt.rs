@@ -125,14 +125,16 @@ mod tests {
     #[test]
     fn a_message_kept_for_resending_is_cancelled_by_its_sender_only_and_one_that_ended_is_left_as_it_is() {
         use crate::backend::jekt_receipts as r;
-        r::record("msg-cancel-1", "h1", "beeb", "parlo", None, 1_790_000_000);
+        // Cancel reads the real clock, so the message is dated from it.
+        let now = agentmux_common::time::now_secs();
+        r::record("msg-cancel-1", "h1", "beeb", "parlo", None, now);
         assert_eq!(cancelled("beeb", "msg-cancel-1").unwrap()["cancelled"], false, "not in the outbox: nothing to cancel");
-        r::put_in_outbox("msg-cancel-1", 1_790_086_400, true, 0);
+        r::put_in_outbox("msg-cancel-1", now + 86_400, true, 0);
         assert_eq!(cancelled("korp", "msg-cancel-1").unwrap()["state"], "unknown", "another agent cannot cancel it");
         let told = cancelled("beeb", "msg-cancel-1").unwrap();
         assert_eq!((told["state"].as_str(), told["cancelled"].as_bool()), (Some("cancelled"), Some(true)), "{told}");
         assert_eq!(answer("beeb", "msg-cancel-1").unwrap()["state"], "cancelled");
-        assert_eq!(crate::backend::jekt_outbox::step("msg-cancel-1", 1_790_000_100), crate::backend::jekt_outbox::Step::Done, "no more attempts");
+        assert_eq!(crate::backend::jekt_outbox::step("msg-cancel-1", now + 100), crate::backend::jekt_outbox::Step::Done, "no more attempts");
         assert_eq!(cancelled("beeb", "msg-never-sent").unwrap()["state"], "unknown");
         assert_eq!(cancelled("beeb", " ").err().unwrap().status, StatusCode::BAD_REQUEST);
     }
