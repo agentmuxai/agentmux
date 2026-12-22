@@ -10,6 +10,7 @@
  * platform name, tab tear-off anchor).
  */
 
+import { askBeforeMoving, blocksOfTab } from "@/app/view/editor/editor-unsaved-reveal";
 import { atoms, getApi } from "@/store/global";
 import { sleep } from "@/util/util";
 import { WorkspaceService } from "@/app/store/services";
@@ -243,6 +244,7 @@ async function performTearOff(
             ...platform.tearOffPaneOptions(sourceWindowLabel),
         });
     } else if (dragType === "tab" && payload.tabId) {
+        if (!(await askBeforeMoving(blocksOfTab(payload.tabId)))) return;
         // TAB → full workspace window (unchanged): tab bar + widgets.
         const newWsId = await WorkspaceService.TearOffTab(payload.tabId, sourceWsId);
         if (newWsId) await platform.openTabTearOffWindow(api, newWsId, screenX, screenY);
