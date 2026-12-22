@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
     agents: [] as WindowAgent[],
     settings: {} as Record<string, unknown>,
     modals: [] as { component: unknown; props: any }[],
+    panelRequests: [] as string[],
     list: [] as UserWorkspaceInfo[],
     switched: null as WorkspaceSwitched | null,
     fail: null as string | null,
@@ -96,10 +97,10 @@ vi.mock("@/app/store/modalmodel", () => ({
     modalsModel: { isModalOpen: () => false },
 }));
 vi.mock("./window-close-confirm", () => ({ WindowCloseConfirm: "WindowCloseConfirm", RemoveWindowConfirm: "RemoveWindowConfirm" }));
+vi.mock("@/app/statusbar/workspace-panel-request", () => ({ requestWorkspacePanel: (kind: string) => h.panelRequests.push(kind) }));
 vi.mock("./workspace-modals", () => ({
     WorkspaceNameModal: "WorkspaceNameModal",
     WorkspacePickerModal: "WorkspacePickerModal",
-    DeleteWorkspaceConfirm: "DeleteWorkspaceConfirm",
 }));
 
 import {
@@ -124,6 +125,7 @@ beforeEach(() => {
     h.agents = [];
     h.settings = {};
     h.modals = [];
+    h.panelRequests = [];
     h.list = [ws("a", "Default Workspace", true), ws("b", "Reviews")];
     h.switched = { id: "b", name: "Reviews", closed: [{ window_id: "w2", label: "window-2" }], beside: 1 };
     h.fail = null;
@@ -233,30 +235,25 @@ describe("New Workspace…", () => {
 });
 
 describe("Rename workspace…", () => {
-    it("asks for the new name, prefilled with the current one", async () => {
+    it("is asked in the status bar panel's heading, not in a modal", () => {
         renameWorkspacePrompt();
-        expect(lastModal().props.initial).toBe("Default Workspace");
-        await lastModal().props.onSubmit("Reviews");
-        expect(h.calls).toContain("rename:Reviews");
+        expect(h.panelRequests).toEqual(["rename"]);
+        expect(h.modals).toEqual([]);
     });
 });
 
 describe("Delete workspace…", () => {
-    it("lists the other workspaces, confirms, then deletes", async () => {
+    it("is asked in the status bar panel when another workspace exists, not in a modal", async () => {
         await deleteWorkspacePrompt();
-        expect(lastModal().component).toBe("WorkspacePickerModal");
-        expect(lastModal().props.workspaces.map((w: UserWorkspaceInfo) => w.id)).toEqual(["b"]);
-        lastModal().props.onPick(h.list[1]);
-        expect(lastModal().component).toBe("DeleteWorkspaceConfirm");
-        expect(lastModal().props.workspace.id).toBe("b");
-        await lastModal().props.onConfirm();
-        expect(h.calls).toContain('delete:["b"]');
+        expect(h.panelRequests).toEqual(["delete"]);
+        expect(h.modals).toEqual([]);
     });
 
     it("says so when only the open workspace exists", async () => {
         h.list = [ws("a", "Default Workspace", true)];
         await deleteWorkspacePrompt();
         expect(h.modals).toEqual([]);
+        expect(h.panelRequests).toEqual([]);
         expect(h.pushNotification).toHaveBeenCalledWith(expect.objectContaining({ title: "No other workspace to delete" }));
     });
 });

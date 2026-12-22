@@ -19,7 +19,6 @@ import {
 import {
     nextWorkspaceName,
     refreshWorkspaceList,
-    renameWorkspace,
     workspaceName,
 } from "@/app/store/user-workspace";
 import { windowId } from "@/app/store/window-identity";
@@ -30,7 +29,8 @@ import { TabRpcClient } from "@/store/rpc-util";
 import { keepsRunningSetting } from "@/app/view/agent/shutdown/keeps-running-text";
 import { DONT_ASK_AGAIN, warnsBeforeClosing, workingLine } from "./window-close";
 import { WindowCloseConfirm } from "./window-close-confirm";
-import { DeleteWorkspaceConfirm, WorkspaceNameModal, WorkspacePickerModal } from "./workspace-modals";
+import { requestWorkspacePanel } from "@/app/statusbar/workspace-panel-request";
+import { WorkspaceNameModal, WorkspacePickerModal } from "./workspace-modals";
 
 /** `kept: false` for the confirmation of the person's own click (deleted, exported), which the history does not keep. */
 function notify(type: "info" | "warning" | "error", title: string, message: string, kept = true): void {
@@ -147,15 +147,9 @@ export async function openWorkspacePicker(): Promise<void> {
     });
 }
 
-/** Rename workspace…: the open one. */
+/** Rename workspace…: the open one, in the status bar panel's heading. */
 export function renameWorkspacePrompt(): void {
-    openModal(WorkspaceNameModal, {
-        title: t("workspaces.renameTitle"),
-        initial: currentName(),
-        confirmLabel: t("tabMenu.rename"),
-        onSubmit: (name: string) =>
-            renameWorkspace(name).catch((err: unknown) => notify("error", t("workspaces.renameFailed"), errorText(err))),
-    });
+    requestWorkspacePanel("rename");
 }
 
 /** Delete `w`, a workspace that isn't open. */
@@ -170,20 +164,14 @@ export async function deleteWorkspace(w: UserWorkspaceInfo): Promise<void> {
     notify("info", t("workspaces.deleted", { name: w.name }), t("workspaces.agentsKept"), false);
 }
 
-/** Delete workspace…: choose one of the others, then confirm. */
+/** Delete workspace…: choose one of the others, then confirm, in the status bar panel. */
 export async function deleteWorkspacePrompt(): Promise<void> {
     const others = (await refreshWorkspaceList()).filter((w) => !w.current);
     if (others.length === 0) {
         notify("info", t("workspaces.noOther"), t("workspaces.openCantDelete", { name: currentName() }));
         return;
     }
-    openModal(WorkspacePickerModal, {
-        title: t("workspaceModals.delete.confirm"),
-        description: t("workspaces.openAnotherFirst"),
-        workspaces: others,
-        onPick: (w: UserWorkspaceInfo) =>
-            openModal(DeleteWorkspaceConfirm, { workspace: w, onConfirm: () => deleteWorkspace(w) }),
-    });
+    requestWorkspacePanel("delete");
 }
 
 /** Export…: write the open workspace to a file the user picks. */

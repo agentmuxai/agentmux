@@ -37,9 +37,9 @@
     "open-modal": 1
   },
   "window/workspace-modals.tsx": {
-    "default-scope": 3
+    "default-scope": 2
   },
   "window/workspaces.ts": {
-    "open-modal": 6
+    "open-modal": 3
   }
 }
