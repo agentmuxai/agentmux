@@ -143,7 +143,7 @@ export class LspClient {
         this.notify("textDocument/didClose", {
             textDocument: { uri: pathToFileUri(filePath) },
         });
-        if (this.openedFileUri === pathToFileUri(filePath)) {
+        if (sameFileUri(this.openedFileUri, pathToFileUri(filePath))) {
             this.openedFileUri = null;
         }
     }
@@ -291,13 +291,29 @@ export class LspClient {
         }
         if (method === "textDocument/publishDiagnostics") {
             const p = params as LspPublishDiagnosticsParams;
-            if (this.diagnosticsHandler && p?.uri === this.openedFileUri) {
+            if (this.diagnosticsHandler && sameFileUri(p?.uri, this.openedFileUri)) {
                 this.diagnosticsHandler(p);
             }
             return;
         }
         // $/progress, window/logMessage, etc. — ignore in Phase 1.
     }
+}
+
+/** A file URI as compared between us and a server: decoded, and a Windows drive URI lowered (case-insensitive). */
+function normalizeFileUri(uri: string): string {
+    let decoded = uri;
+    try {
+        decoded = decodeURIComponent(uri);
+    } catch {
+        // Keep a malformed URI as sent; it still has to equal the opened one to match.
+    }
+    return /^file:\/\/\/[A-Za-z]:/.test(decoded) ? decoded.toLowerCase() : decoded;
+}
+
+function sameFileUri(a: string | null | undefined, b: string | null | undefined): boolean {
+    if (!a || !b) return false;
+    return normalizeFileUri(a) === normalizeFileUri(b);
 }
 
 /** Convert an OS file path to a file:// URI. LSP requires this for
