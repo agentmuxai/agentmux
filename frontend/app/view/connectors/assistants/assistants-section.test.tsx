@@ -239,6 +239,45 @@ describe("the section", () => {
         expect(screen.getByText(/keeps at least one thing/)).toBeTruthy();
     });
 
+    it("keeps the switches off until the list has been read again, so a second switch never sends the old list", async () => {
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "What it can do" }));
+        let landed: (a: AssistantList) => void = () => {};
+        list.mockImplementation(() => new Promise<AssistantList>((resolve) => (landed = resolve)));
+        fireEvent.click(await screen.findByRole("switch", { name: "Work on its tasks" }));
+        await waitFor(() => expect(scopes).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(list).toHaveBeenCalled());
+        const other = screen.getByRole("switch", { name: "Take memory passes" }) as HTMLButtonElement;
+        expect(other.disabled).toBe(true);
+        fireEvent.click(other);
+        expect(scopes).toHaveBeenCalledTimes(1);
+        landed(answer([row({ scopes: ["tasks", "tasks:write", "status"] })]));
+        await waitFor(() => expect((screen.getByRole("switch", { name: "Take memory passes" }) as HTMLButtonElement).disabled).toBe(false));
+        fireEvent.click(screen.getByRole("switch", { name: "Take memory passes" }));
+        await waitFor(() => expect(scopes).toHaveBeenLastCalledWith({}, { id: "conn_AbCdEf123456", scopes: ["tasks", "tasks:write", "status", "dreams:propose"] }));
+    });
+
+    it("drops a list read that began before a change and lands after it", async () => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        try {
+            render(() => <AssistantsSection visible={() => true} />);
+            fireEvent.click(await screen.findByRole("button", { name: "What it can do" }));
+            const old = row();
+            let staleLanded: (a: AssistantList) => void = () => {};
+            list.mockImplementationOnce(() => new Promise<AssistantList>((resolve) => (staleLanded = resolve)));
+            await vi.advanceTimersByTimeAsync(20_000);
+            list.mockResolvedValue(answer([row({ scopes: ["tasks", "tasks:write", "status"] })]));
+            fireEvent.click(await screen.findByRole("switch", { name: "Work on its tasks" }));
+            await waitFor(() => expect((screen.getByRole("switch", { name: "Work on its tasks" }) as HTMLButtonElement).getAttribute("aria-checked")).toBe("true"));
+            staleLanded(answer([old]));
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(screen.getByRole("switch", { name: "Work on its tasks" }).getAttribute("aria-checked")).toBe("true");
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("lets the person choose the leader when this computer has more than one", async () => {
         list.mockResolvedValue(answer([row({ leader: "agentx", leaders: ["agentx", "agenty"] })]));
         render(() => <AssistantsSection visible={() => true} />);

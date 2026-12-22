@@ -136,12 +136,18 @@ export function createAssistantsModel(visible: () => boolean, watching: () => bo
     const [busy, setBusy] = createSignal("");
     const [refreshEpoch, setRefreshEpoch] = createSignal(0);
 
+    // Only the read that started last may show its answer: one that began before a change and lands after it holds the
+    // list as it was, and would put the old scopes back on screen.
+    let latestRead = 0;
     const read = async (wake: boolean) => {
+        const mine = ++latestRead;
         try {
-            setShown("list", reconcile(await RpcApi.ListAssistantsCommand(TabRpcClient, wake ? { refresh: true } : null), { key: "id" }));
+            const next = await RpcApi.ListAssistantsCommand(TabRpcClient, wake ? { refresh: true } : null);
+            if (mine !== latestRead) return;
+            setShown("list", reconcile(next, { key: "id" }));
             setError("");
         } catch (e) {
-            setError(plainError(e));
+            if (mine === latestRead) setError(plainError(e));
         }
     };
 
@@ -152,20 +158,24 @@ export function createAssistantsModel(visible: () => boolean, watching: () => bo
         onCleanup(() => window.clearInterval(timer));
     });
 
-    // A change, then the list again with a wake, so the computer's gate holds what the person just set. The reason a change
-    // failed is shown after that read: a read that succeeds clears the error, and must not clear this one.
+    // A change, then the list again with a wake, so the computer's gate holds what the person just set. The row stays busy
+    // until that read has landed: a switch built from the row on screen must not be sent while the row still shows the
+    // list as it was. The reason a change failed is shown after that read: a read that succeeds clears the error, and
+    // must not clear this one.
     const change = async (id: string, run: () => Promise<unknown>): Promise<boolean> => {
         setBusy(id);
         setError("");
         let failure = "";
         try {
-            await run();
-        } catch (e) {
-            failure = plainError(e);
+            try {
+                await run();
+            } catch (e) {
+                failure = plainError(e);
+            }
+            await read(true);
         } finally {
             setBusy("");
         }
-        await read(true);
         if (failure) setError(failure);
         return !failure;
     };
