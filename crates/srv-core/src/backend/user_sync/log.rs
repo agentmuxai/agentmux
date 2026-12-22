@@ -67,6 +67,18 @@ pub(crate) const SCHEMA: &str = "
         seq        INTEGER NOT NULL,
         PRIMARY KEY (collection, origin, seq)
     );
+    CREATE TABLE IF NOT EXISTS db_sync_waiting (
+        collection TEXT NOT NULL,
+        origin     TEXT NOT NULL,
+        seq        INTEGER NOT NULL,
+        PRIMARY KEY (collection, origin, seq)
+    );
+    CREATE TABLE IF NOT EXISTS db_sync_waiting_for (
+        collection TEXT NOT NULL,
+        target     TEXT NOT NULL,
+        at         INTEGER NOT NULL,
+        PRIMARY KEY (collection, target)
+    );
     CREATE TABLE IF NOT EXISTS db_sync_aside (
         collection TEXT NOT NULL,
         origin     TEXT NOT NULL,
@@ -612,7 +624,7 @@ pub fn live_elsewhere(conn: &Connection, collection: &str, record: &str) -> rusq
 }
 
 /// The highest version this store holds in a collection, from any origin, leaving out what was set aside for its date.
-fn max_version(conn: &Connection, collection: &str) -> rusqlite::Result<Option<Version>> {
+pub(super) fn max_version(conn: &Connection, collection: &str) -> rusqlite::Result<Option<Version>> {
     conn.query_row(
         "SELECT wall_ms, counter, machine FROM db_sync_log l WHERE collection = ?1
          AND NOT EXISTS (SELECT 1 FROM db_sync_aside a WHERE a.collection = l.collection AND a.origin = l.origin AND a.seq = l.seq)
@@ -708,6 +720,7 @@ pub fn append_local_after(
     point_state(&tx, &rec.header)?;
     // Lower than one this machine signed before only after a clock put back; what that was the state of is settled by the next round.
     super::aside::supersede(&tx, &rec.header)?;
+    super::reseal::hold_if_waiting(&tx, &rec.header)?;
     tx.commit()?;
     Ok(rec)
 }
@@ -846,6 +859,7 @@ pub fn since(conn: &Connection, collection: &str, vector: &Vector, limit: usize)
             "SELECT {COLS}, sig, body FROM db_sync_log WHERE collection = ?1 AND origin = ?2 AND seq > ?3
              AND (epoch = (SELECT epoch FROM db_sync_collections WHERE id = ?1)
                   OR EXISTS (SELECT 1 FROM db_sync_epoch_cut c WHERE c.collection = ?1 AND c.origin = ?2 AND c.epoch = db_sync_log.epoch))
+             AND NOT EXISTS (SELECT 1 FROM db_sync_waiting w WHERE w.collection = ?1 AND w.origin = ?2 AND w.seq = db_sync_log.seq)
              ORDER BY seq LIMIT ?4"
         ))?;
         let rows = stmt.query_map(params![collection, origin, after, limit as i64], record_of)?;
@@ -884,7 +898,9 @@ pub fn held_at(conn: &Connection, collection: &str, epoch: u32) -> rusqlite::Res
     conn.query_row(
         "SELECT l.collection, l.record, l.wall_ms, l.counter, l.machine, l.origin, l.seq, l.epoch, l.tombstone, l.size,
                 l.base_wall, l.base_counter, l.base_machine, l.sig, l.body
-         FROM db_sync_log l WHERE l.collection = ?1 AND l.epoch = ?2 AND l.tombstone = 0 ORDER BY l.seq LIMIT 1",
+         FROM db_sync_log l WHERE l.collection = ?1 AND l.epoch = ?2 AND l.tombstone = 0
+           AND NOT EXISTS (SELECT 1 FROM db_sync_waiting w WHERE w.collection = l.collection AND w.origin = l.origin AND w.seq = l.seq)
+         ORDER BY l.seq LIMIT 1",
         params![collection, epoch],
         record_of,
     )
@@ -912,6 +928,7 @@ pub fn cut_off(conn: &Connection, collection: &str, origin: &str) -> rusqlite::R
          FROM db_sync_state s JOIN db_sync_log l ON l.collection = s.collection AND l.origin = s.origin AND l.seq = s.seq
          WHERE s.collection = ?1 AND l.origin = ?2 AND l.epoch < (SELECT epoch FROM db_sync_collections WHERE id = ?1)
            AND l.seq > COALESCE((SELECT last_seq FROM db_sync_epoch_cut c WHERE c.collection = ?1 AND c.origin = ?2 AND c.epoch = l.epoch), l.seq)
+           AND NOT EXISTS (SELECT 1 FROM db_sync_waiting w WHERE w.collection = l.collection AND w.origin = l.origin AND w.seq = l.seq)
          ORDER BY l.seq",
     )?;
     let rows = stmt.query_map(params![collection, origin], record_of)?;

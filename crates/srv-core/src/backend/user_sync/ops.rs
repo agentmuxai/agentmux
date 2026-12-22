@@ -25,6 +25,7 @@ use super::hlc::Clock;
 use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
 use super::members::{Chain, Change, Entry, Kind, MemberError, Policy, State, Subject, Taken};
 use super::record::{FloorProof, Record, MAX_RECORD_BYTES};
+use super::reseal::Lost;
 use super::seal::{self, KeyRing};
 
 /// Most collections one `hello` may ask about, and most origins one vector may name.
@@ -157,6 +158,13 @@ pub trait KeyDelivery {
     fn ring(&self, _collection: &str) -> KeyRing {
         KeyRing::new()
     }
+    /// Moves the key of an epoch whose removal lost a fork out of the epoch's place: it still opens what was sealed with
+    /// it, and is neither sealed with nor given to anyone. False if it could not be kept.
+    fn park(&self, _collection: &str, _epoch: u32) -> bool {
+        true
+    }
+    /// Forgets the keys `park` kept.
+    fn drop_parked(&self, _collection: &str) {}
 }
 
 /// A machine waiting for a person to confirm its join on this member.
@@ -325,8 +333,8 @@ pub struct PullAns {
     /// For the asker's own origin, the signed header of its last record this machine let go of, in place of a number (see `floor`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub floor_proof: Option<FloorProof>,
-    /// This machine sends nothing until its person answers what it asks of them (`away`): what it holds beyond the asker is
-    /// not on its way.
+    /// This machine holds something back until its person or another change settles it (`away`, `reseal`): what it holds
+    /// beyond the asker is not on its way.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asking: bool,
 }
@@ -352,7 +360,8 @@ pub fn pull(ctx: &Ctx, caller: &str, req: &PullReq) -> Result<PullAns, OpError> 
     records.truncate(cap);
     more |= cap_bytes(&mut records);
     let (floors, floor_proof) = floor::floors_for(ctx.conn, &req.collection, &records, caller)?;
-    Ok(PullAns { records, more, epoch: state.epoch, n: state.n, floors, floor_proof, asking: false })
+    let asking = super::reseal::any_waiting(ctx.conn, &req.collection)?;
+    Ok(PullAns { records, more, epoch: state.epoch, n: state.n, floors, floor_proof, asking })
 }
 
 /// Cuts a batch to the byte cap (a first record always stays): whether anything was cut.
@@ -443,7 +452,7 @@ pub fn sync_epoch(conn: &Connection, collection: &str, chain: &Chain) -> Result<
 }
 
 /// Runs `f` as one change to the store: all of what it wrote stays, or (when it fails) none of it.
-fn atomically<T>(conn: &Connection, f: impl FnOnce(&Connection) -> Result<T, OpError>) -> Result<T, OpError> {
+pub(super) fn atomically<T>(conn: &Connection, f: impl FnOnce(&Connection) -> Result<T, OpError>) -> Result<T, OpError> {
     conn.execute_batch("SAVEPOINT sync_atomic")?;
     match f(conn) {
         Ok(v) => {
@@ -476,15 +485,21 @@ fn epoch_to_chain(conn: &Connection, collection: &str, chain: &Chain) -> Result<
 }
 
 /// Stores a chain that has just taken entries from another machine. What was sealed under an epoch that lost its place
-/// (`lost`, from [`lost_epochs`]) is carried over in the same change (`reseal`), and those keys are forgotten only once
-/// that is stored: nothing is discarded for a chain the store does not hold.
-pub(super) fn store_taken(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, collection: &str, chain: &Chain, lost: &[u32]) -> Result<(), OpError> {
+/// (`lost`, from [`lost_removals`]) is dealt with in the same change (`reseal`), and those keys are forgotten only once
+/// that is stored: nothing is discarded for a chain the store does not hold. A key that still opens something held back
+/// is moved out of its epoch's place first, so it is neither discarded nor taken for the epoch's key.
+pub(super) fn store_taken(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, collection: &str, chain: &Chain, lost: &[Lost]) -> Result<(), OpError> {
     atomically(conn, |c| {
         store_chain(c, collection, chain)?;
-        Ok(super::reseal::carry_over(c, keys, me, collection, lost)?)
+        for epoch in super::reseal::carry_over(c, keys, me, collection, lost)? {
+            if !keys.park(collection, epoch) {
+                return Err(OpError::NoKey);
+            }
+        }
+        Ok(())
     })?;
-    for epoch in lost {
-        keys.discard(collection, *epoch);
+    for l in lost {
+        keys.discard(collection, l.epoch);
     }
     Ok(())
 }
@@ -500,12 +515,12 @@ pub(super) fn removals_before(chain: &Chain) -> Vec<u32> {
     counts
 }
 
-/// The key epochs of the removals one taken entry displaced. A removal that lost a fork to another entry leaves no key
+/// The removals one taken entry displaced, each with the key epoch it started. A removal that lost a fork to another entry leaves no key
 /// behind for its epoch, whichever machine signed it or made the key: the winner's key is the one that counts, and is taken
 /// when it is offered. A branch that lost may hold several removals, each at the epoch the entries before it on that branch
 /// made. `before` is [`removals_before`] of the chain as it was just before this entry was taken, so the epoch the displaced
 /// branch started at is the one that chain had there, whatever later entries of the same batch replace.
-pub(super) fn lost_epochs(before: &[u32], taken: &Result<Taken, MemberError>) -> Vec<u32> {
+pub(super) fn lost_removals(before: &[u32], taken: &Result<Taken, MemberError>) -> Vec<Lost> {
     let Ok(Taken::Replaced(lost)) = taken else {
         return Vec::new();
     };
@@ -513,9 +528,11 @@ pub(super) fn lost_epochs(before: &[u32], taken: &Result<Taken, MemberError>) ->
     let shared = lost.first().map_or(0, |e| e.n.saturating_sub(1) as usize);
     let mut epoch = before.get(shared).or(before.last()).copied().unwrap_or(0);
     let mut out = Vec::new();
-    for e in lost.iter().filter(|e| matches!(e.change, Change::Remove { .. })) {
-        epoch += 1;
-        out.push(epoch);
+    for e in lost {
+        if let Change::Remove { id, .. } = &e.change {
+            epoch += 1;
+            out.push(Lost { epoch, target: id.clone(), at: e.n });
+        }
     }
     out
 }
@@ -539,7 +556,7 @@ pub fn members(ctx: &mut Ctx, caller: &str, req: &MembersReq) -> Result<MembersA
         Standing::Stranger => return Err(OpError::NotMember),
     };
     let mut taken = Vec::new();
-    let mut lost: Vec<u32> = Vec::new();
+    let mut lost: Vec<Lost> = Vec::new();
     if was_current {
         let chain = ctx.chains.get_mut(&req.collection).ok_or(OpError::NotMember)?;
         let before = chain.clone();
@@ -549,7 +566,7 @@ pub fn members(ctx: &mut Ctx, caller: &str, req: &MembersReq) -> Result<MembersA
             .map(|e| {
                 let epochs = removals_before(chain);
                 let t = chain.take(&req.collection, e.clone());
-                lost.extend(lost_epochs(&epochs, &t));
+                lost.extend(lost_removals(&epochs, &t));
                 t
             })
             .collect();
@@ -557,6 +574,13 @@ pub fn members(ctx: &mut Ctx, caller: &str, req: &MembersReq) -> Result<MembersA
             // Not stored: the chain held here stays what the store says.
             *chain = before;
             return Err(e);
+        }
+        // What this machine holds back for a removal of its own that lost goes out as soon as that is signed again: now,
+        // if it can be. If not, it stays held.
+        if super::reseal::any_waiting(ctx.conn, &req.collection)? {
+            if let Err(e) = redo_removals(ctx, &req.collection).and_then(|_| super::reseal::settle(ctx, &req.collection)) {
+                tracing::warn!(error = ?e, "sync: a change held back for a removal stays held");
+            }
         }
     }
     // What the caller may read is decided after its offers are taken: one that removes the caller itself ends what it sees.
@@ -715,6 +739,12 @@ pub fn change(ctx: &mut Ctx, collection: &str, change: Change) -> Result<Entry, 
     let done = sign_and_take(ctx, collection, change);
     if let (Err(_), Some(next)) = (&done, starts) {
         ctx.keys.discard(collection, next);
+    }
+    // A removal signed here may be the one something held back waits for.
+    if done.is_ok() {
+        if let Err(e) = super::reseal::settle(ctx, collection) {
+            tracing::warn!(error = ?e, "sync: a change held back for a removal stays held");
+        }
     }
     done
 }

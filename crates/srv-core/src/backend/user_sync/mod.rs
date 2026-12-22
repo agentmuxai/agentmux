@@ -21,7 +21,7 @@ pub mod log;
 pub mod members;
 pub mod ops;
 pub mod record;
-mod reseal;
+pub mod reseal;
 pub mod rewind;
 pub mod round;
 pub mod seal;

@@ -185,7 +185,9 @@ pub(super) fn proof(conn: &Connection, collection: &str, me: &str, records: &[Re
     };
     let seq: Option<i64> = conn
         .query_row(
-            "SELECT seq FROM db_sync_log WHERE collection = ?1 AND origin = ?2 AND seq > ?3 ORDER BY wall_ms, counter, machine LIMIT 1",
+            "SELECT seq FROM db_sync_log l WHERE collection = ?1 AND origin = ?2 AND seq > ?3
+               AND NOT EXISTS (SELECT 1 FROM db_sync_waiting w WHERE w.collection = l.collection AND w.origin = l.origin AND w.seq = l.seq)
+             ORDER BY wall_ms, counter, machine LIMIT 1",
             params![collection, me, last as i64],
             |r| r.get(0),
         )

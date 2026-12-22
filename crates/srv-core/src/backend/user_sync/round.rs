@@ -235,12 +235,12 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
             let chain = ctx.chains.get_mut(collection).ok_or(Ended::NotHere)?;
             let mut taken: Vec<Result<Taken, MemberError>> = Vec::new();
             let mut unsound = None;
-            let mut lost: Vec<u32> = Vec::new();
+            let mut lost = Vec::new();
             for entry in ans.entries.iter().cloned() {
                 let epochs = ops::removals_before(chain);
                 match chain.take(collection, entry) {
                     Ok(t) => {
-                        lost.extend(ops::lost_epochs(&epochs, &Ok(t.clone())));
+                        lost.extend(ops::lost_removals(&epochs, &Ok(t.clone())));
                         taken.push(Ok(t));
                     }
                     // An entry on a branch that loses is a result, as `ops::members` records it. So is one that follows no entry
@@ -586,6 +586,8 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
             exchange_members(s, peer, collection, held.n, held.head.clone(), &mut out)?;
         }
         take_keys(s, peer, collection, &mut out)?;
+        // What was held back for a removal goes out once that stands and its key is here.
+        lent(s, |ctx| super::reseal::settle(ctx, collection))?.map_err(|e| Ended::Failed(e.code().to_string()))?;
         settle_voids(s, collection, source, &mut out)?;
         look_if_away(s, peer, collection, &held.vector, source)?;
         pull_all(s, peer, collection, source, &mut out)?;

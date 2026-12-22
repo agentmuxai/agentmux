@@ -164,3 +164,121 @@ fn an_edit_reaches_the_others_when_the_change_that_won_the_place_was_itself_a_re
     assert_eq!(read(&a, "task.1").as_deref(), Some("edited on b"));
     assert_eq!(read(&b, "task.1").as_deref(), Some("edited on b"));
 }
+
+/// Asks `host` as `asker`, however that ends (a removed machine is told it was).
+fn ask(asker: &mut N, host: &mut N) {
+    let mut link = Link { asker: asker.id.clone(), host };
+    sync_collection(&mut Mine(asker), &mut link, C, &NewestWins);
+}
+
+/// `c` has asked for all it can: it neither holds the record nor opens what `holder` keeps as it.
+fn kept_from(c: &N, holder: &N, record: &str) {
+    assert_eq!(read(c, record), None);
+    let rec = log::current(&holder.conn, C, record).unwrap().unwrap();
+    assert_eq!(c.open(&rec), None);
+}
+
+/// Makes `node` hold its writes, as one taking back what it wrote does: it can sign no removal meanwhile.
+fn hold(node: &N) {
+    let more = BTreeMap::from([(node.id.clone(), 100)]);
+    log::settle_hold(&node.conn, C, &node.id, &more, 0).unwrap();
+    assert!(log::is_held(&node.conn, C).unwrap());
+}
+
+fn release(node: &N) {
+    node.conn.execute("DELETE FROM db_sync_hold WHERE collection = ?1", [C]).unwrap();
+    node.conn.execute("DELETE FROM db_sync_hold_peer WHERE collection = ?1", [C]).unwrap();
+}
+
+#[test]
+fn what_waits_for_a_removal_is_not_given_to_the_machine_it_takes_out() {
+    for winner_removes_another in [false, true] {
+        let (mut a, mut b, mut c) = three();
+        let mut d = n(4);
+        join(&mut a, &mut d, "kanban");
+        catch_up(&mut b, &mut a);
+        catch_up(&mut c, &mut a);
+        let seen = ended(&[(&a, 0), (&b, 0), (&d, 0)]);
+        remove(&mut b, &c.id, seen);
+        b.write("task.1", "edited on b");
+        if winner_removes_another {
+            let seen = ended(&[(&a, 0), (&b, 0), (&c, 0)]);
+            remove(&mut a, &d.id, seen);
+        } else {
+            changes_apart(&mut a);
+        }
+        // b learns that its removal lost and cannot sign it again yet; c, a member still, asks it and a.
+        hold(&b);
+        round(&mut b, &mut a);
+        catch_up(&mut c, &mut a);
+        ask(&mut c, &mut b);
+        ask(&mut c, &mut a);
+        kept_from(&c, &b, "task.1");
+        assert_eq!(read(&a, "task.1"), None, "no other machine is sent it meanwhile");
+        assert_eq!(read(&b, "task.1").as_deref(), Some("edited on b"), "it is still here");
+        release(&b);
+        round(&mut b, &mut a);
+        round(&mut a, &mut b);
+        assert_eq!(read(&a, "task.1").as_deref(), Some("edited on b"), "winner removes another: {winner_removes_another}");
+        ask(&mut c, &mut a);
+        ask(&mut c, &mut b);
+        kept_from(&c, &a, "task.1");
+    }
+}
+
+/// `e` writes under the removal `b` signs, then learns from `a` that it lost.
+fn written_by_one_that_did_not_sign() -> (N, N, N, N) {
+    let (mut a, mut b, mut c) = three();
+    let mut e = n(4);
+    join(&mut a, &mut e, "kanban");
+    catch_up(&mut b, &mut a);
+    catch_up(&mut c, &mut a);
+    let seen = ended(&[(&a, 0), (&b, 0), (&e, 0)]);
+    remove(&mut b, &c.id, seen);
+    round(&mut e, &mut b);
+    e.write("task.2", "from e");
+    changes_apart(&mut a);
+    round(&mut e, &mut a);
+    (a, b, c, e)
+}
+
+#[test]
+fn a_change_by_a_machine_that_did_not_sign_the_removal_waits_then_reaches_the_others() {
+    let (mut a, mut b, mut c, mut e) = written_by_one_that_did_not_sign();
+    assert_eq!(super::reseal::held_back(&e.conn, C), Some((1, vec![c.id.clone()])));
+    e.write("task.3", "after");
+    assert!(round(&mut a, &mut e).peer_asks, "a is told that e holds something back");
+    assert_eq!(read(&a, "task.2"), None);
+    assert_eq!(read(&a, "task.3").as_deref(), Some("after"), "what else e writes still goes");
+    catch_up(&mut c, &mut a);
+    ask(&mut c, &mut e);
+    ask(&mut c, &mut a);
+    kept_from(&c, &e, "task.2");
+    // The machine that signed the removal signs it again.
+    round(&mut b, &mut a);
+    round(&mut e, &mut b);
+    round(&mut b, &mut e);
+    round(&mut a, &mut b);
+    assert_eq!(super::reseal::held_back(&e.conn, C), None);
+    for node in [&a, &b, &e] {
+        assert_eq!(read(node, "task.2").as_deref(), Some("from e"));
+        assert_eq!(read(node, "task.3").as_deref(), Some("after"));
+    }
+    ask(&mut c, &mut a);
+    kept_from(&c, &a, "task.2");
+}
+
+#[test]
+fn removing_the_machine_here_sends_what_waited_for_it() {
+    let (mut a, b, c, mut e) = written_by_one_that_did_not_sign();
+    // A record that waits goes on waiting, however often it is written.
+    e.write("task.2", "from e, again");
+    round(&mut a, &mut e);
+    assert_eq!(read(&a, "task.2"), None);
+    let seen = ended(&[(&a, 0), (&b, 0), (&e, 0)]);
+    remove(&mut e, &c.id, seen);
+    round(&mut e, &mut a);
+    round(&mut a, &mut e);
+    assert_eq!(read(&a, "task.2").as_deref(), Some("from e, again"));
+    assert_eq!(read(&e, "task.2").as_deref(), Some("from e, again"));
+}

@@ -1,52 +1,67 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-//! What was sealed under a key epoch whose removal lost its place to another change (SPEC_VAULT_SYNC_WITH_CONSENT 5). That
-//! key is forgotten, so such a record could never be opened again. While it is still held (and whether or not the place is
-//! still contested: the epoch before the removal is settled either way):
-//! - what this machine wrote under it is sealed again under the last epoch both changes had, as the same change (record,
-//!   version, base), at this machine's next sequence, so it reaches the others as it was written;
-//! - the rows sealed under it are let go of, with the floor that names the hole (`floor::let_go`), and a record left without
-//!   a state by that is looked at again (`log::recheck`).
+//! What was sealed under a key epoch whose removal lost its place to another change (SPEC_VAULT_SYNC_WITH_CONSENT 5).
+//!
+//! What was written under a removal is never sealed under a key that a machine it took out holds or is given while that
+//! machine is a member. So what this machine wrote under the lost key is **held back** (`db_sync_waiting`): the rows stay
+//! and open here with that key (`KeyDelivery::park`), are sent to nobody, and the floor a peer is told covers them. So is
+//! what this machine writes to those records meanwhile. Once every machine the lost removal took out is removed in the
+//! chain held here, they are sealed again under the key that stands and sent ([`settle`]).
+//!
+//! What others wrote under the lost key is let go of, with the floor that names the hole (`floor::let_go`), and a record
+//! left without a state by that is looked at again (`log::recheck`): its origin sends it again.
 
 use std::collections::BTreeSet;
 
 use rusqlite::{params, Connection};
+use zeroize::Zeroizing;
 
-use super::ops::{KeyDelivery, Me};
+use super::hlc::{Clock, Version};
+use super::log::{self, SealAt};
+use super::members::{Chain, Change};
+use super::ops::{self, Ctx, KeyDelivery, Me, OpError};
 use super::record::{Header, Record};
-use super::seal::{self, KeyRing, SealAt};
-use super::{aside, floor, log};
+use super::seal::{self, KeyRing};
+use super::{aside, chain_store, floor};
 
-/// Carries over and lets go of the rows of `collection` at the epochs `lost`. Several statements and no transaction of its
-/// own: the caller makes them one change, with the chain that lost the epochs.
-pub(super) fn carry_over(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, collection: &str, lost: &[u32]) -> rusqlite::Result<()> {
-    // The epochs before the first lost one are the ones both changes had.
-    let Some(stands) = lost.iter().min().and_then(|first| first.checked_sub(1)) else { return Ok(()) };
+/// A removal that lost its place: the key epoch it started, the machine it took out, and the position it held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Lost {
+    pub epoch: u32,
+    pub target: String,
+    pub at: u64,
+}
+
+/// Holds back what this machine wrote under the `lost` epochs and lets go of what others did. The epochs whose keys are
+/// still needed to open what is held back. Several statements and no transaction of its own: the caller makes them one
+/// change, with the chain that lost the epochs.
+pub(super) fn carry_over(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, collection: &str, lost: &[Lost]) -> rusqlite::Result<BTreeSet<u32>> {
+    let mut waiting = BTreeSet::new();
+    if lost.is_empty() {
+        return Ok(waiting);
+    }
+    let epochs: Vec<u32> = lost.iter().map(|l| l.epoch).collect();
     let ring = keys.ring(collection);
-    let held = log::is_held(conn, collection)?;
     let set_aside = aside::all(conn, collection)?;
     let mut gone = Vec::new();
     let mut stateless = BTreeSet::new();
-    for rec in log::at_epochs(conn, collection, lost)? {
+    for rec in log::at_epochs(conn, collection, &epochs)? {
         let h = &rec.header;
         let row = (h.origin.clone(), h.seq);
-        let mut carried = false;
-        let is_state = log::current(conn, collection, &h.record)?.is_some_and(|c| c.header.origin == h.origin && c.header.seq == h.seq);
-        if h.origin != me.id {
-            // A delete is read without a key, and a row the lost key does not open was not sealed under it: both stay.
-            if h.tombstone || (ring.get(h.epoch).is_some() && seal::open(&ring, h, &rec.body).is_err()) {
-                continue;
-            }
-        } else if !set_aside.contains(&row) {
-            // Sealed again first, taking the state with it: not while this machine is taking back what it wrote (its next
-            // sequence is not known), and not what it cannot seal again. Such a row stays.
-            if held || !again(conn, me, &ring, &rec, stands, is_state)? {
-                continue;
-            }
-            carried = true;
+        if h.origin == me.id && !set_aside.contains(&row) {
+            conn.execute(
+                "INSERT OR IGNORE INTO db_sync_waiting (collection, origin, seq) VALUES (?1, ?2, ?3)",
+                params![collection, h.origin, h.seq as i64],
+            )?;
+            waiting.insert(h.epoch);
+            continue;
         }
-        if is_state && !carried {
+        // A delete is read without a key, and a row the lost key does not open was not sealed under it: both stay.
+        if h.origin != me.id && (h.tombstone || (ring.get(h.epoch).is_some() && seal::open(&ring, h, &rec.body).is_err())) {
+            continue;
+        }
+        if is_state(conn, h)? {
             stateless.insert(h.record.clone());
         }
         gone.push(row);
@@ -59,27 +74,160 @@ pub(super) fn carry_over(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, col
             params![collection, record],
         )?;
     }
+    if any_waiting(conn, collection)? {
+        for l in lost {
+            conn.execute(
+                "INSERT INTO db_sync_waiting_for (collection, target, at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (collection, target) DO UPDATE SET at = MAX(at, excluded.at)",
+                params![collection, l.target, l.at as i64],
+            )?;
+        }
+    }
+    Ok(waiting)
+}
+
+/// Holds back a row this machine just wrote when the record it is of already has one held back: it carries what that one did.
+pub(super) fn hold_if_waiting(conn: &Connection, h: &Header) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO db_sync_waiting (collection, origin, seq)
+         SELECT ?1, ?2, ?3 WHERE EXISTS (
+             SELECT 1 FROM db_sync_waiting w JOIN db_sync_log l ON l.collection = w.collection AND l.origin = w.origin AND l.seq = w.seq
+             WHERE w.collection = ?1 AND w.origin = ?2 AND l.record = ?4)",
+        params![h.collection, h.origin, h.seq as i64, h.record],
+    )?;
     Ok(())
 }
 
-/// Appends `rec` again as this machine's next record, sealed at `epoch`: the same change, so it keeps its version and base.
-/// It becomes the record's state if `rec` was. False when it cannot be opened or sealed here, and nothing is written.
-fn again(conn: &Connection, me: &Me, ring: &KeyRing, rec: &Record, epoch: u32, is_state: bool) -> rusqlite::Result<bool> {
-    let old = &rec.header;
-    let body = if old.tombstone {
-        Vec::new()
-    } else {
-        let Ok(plain) = seal::open(ring, old, &rec.body) else { return Ok(false) };
-        let at = SealAt { collection: old.collection.clone(), record: old.record.clone(), version: old.version.clone(), base: old.base.clone(), epoch };
-        let Ok(sealed) = seal::seal(ring, &at, &plain) else { return Ok(false) };
-        sealed
-    };
-    let seq = log::have(conn, &old.collection, me.id)? + 1;
-    let header = Header { origin: me.id.to_string(), seq, epoch, size: body.len() as u64, ..old.clone() };
-    let Some(new) = Record::sign(me.private, header, body) else { return Ok(false) };
-    log::insert_log(conn, &new)?;
-    if is_state {
-        log::point_state(conn, &new.header)?;
+/// Whether anything of `collection` is held back here.
+pub(super) fn any_waiting(conn: &Connection, collection: &str) -> rusqlite::Result<bool> {
+    conn.query_row("SELECT EXISTS (SELECT 1 FROM db_sync_waiting WHERE collection = ?1)", params![collection], |r| r.get(0))
+}
+
+/// The machines that were to be removed, and are not yet, that something held back waits on.
+fn still_in(conn: &Connection, collection: &str, chain: &Chain) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT target, at FROM db_sync_waiting_for WHERE collection = ?1 ORDER BY target")?;
+    let rows = stmt.query_map(params![collection], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (target, at) = row?;
+        if !chain.entries.iter().any(|e| e.n >= at && matches!(&e.change, Change::Remove { id, .. } if *id == target)) {
+            out.push(target);
+        }
     }
-    Ok(true)
+    Ok(out)
+}
+
+/// What the person is told: how many records are held back here, and the machines whose removal they wait on. `None` when
+/// nothing waits on a machine.
+pub fn held_back(conn: &Connection, collection: &str) -> Option<(usize, Vec<String>)> {
+    if !any_waiting(conn, collection).ok()? {
+        return None;
+    }
+    let chains = chain_store::load_all(conn).ok()?;
+    let machines = still_in(conn, collection, chains.get(collection)?).ok()?;
+    let records: i64 = conn
+        .query_row(
+            "SELECT COUNT(DISTINCT l.record) FROM db_sync_waiting w
+             JOIN db_sync_log l ON l.collection = w.collection AND l.origin = w.origin AND l.seq = w.seq WHERE w.collection = ?1",
+            params![collection],
+            |r| r.get(0),
+        )
+        .ok()?;
+    (!machines.is_empty()).then_some((records as usize, machines))
+}
+
+/// Seals what is held back again under the key that stands, once every machine it waits on is removed: how many rows were
+/// written. Not while this machine is taking back what it wrote (its next sequence is not known), while the epoch is
+/// contested, or before the key of the epoch is here.
+pub(super) fn settle(ctx: &mut Ctx, collection: &str) -> Result<usize, OpError> {
+    if !ctx.active || !any_waiting(ctx.conn, collection)? || log::is_held(ctx.conn, collection)? {
+        return Ok(0);
+    }
+    let Some(chain) = ctx.chains.get(collection) else { return Ok(0) };
+    if chain.epoch_contested() || !still_in(ctx.conn, collection, chain)?.is_empty() {
+        return Ok(0);
+    }
+    let state = chain.state(collection).map_err(|_| OpError::Bad)?;
+    let ring = ctx.keys.ring(collection);
+    if !state.members.contains_key(ctx.me.id) || ring.get(state.epoch).is_none() {
+        return Ok(0);
+    }
+    let (conn, me, clock, now_ms) = (ctx.conn, &ctx.me, &mut *ctx.clock, ctx.now_ms);
+    let written = ops::atomically(conn, |c| Ok(write_again(c, me, clock, &ring, collection, state.epoch, now_ms)?))?;
+    if !any_waiting(conn, collection)? {
+        conn.execute("DELETE FROM db_sync_waiting_for WHERE collection = ?1", params![collection])?;
+        ctx.keys.drop_parked(collection);
+    }
+    Ok(written)
+}
+
+/// Writes each held row again as this machine's next one, sealed at `epoch`, and lets go of the held copy. A row that
+/// cannot be opened stays, and one set aside for its date (`aside`) is only let go of. It is the same change (record, version, base), unless this machine has signed
+/// something newer meanwhile: then an older version after that one would say the newer one was dated wrong (`aside`), so
+/// what the record still holds is written as a new change and what it no longer holds is dropped.
+fn write_again(conn: &Connection, me: &Me, clock: &mut Clock, ring: &KeyRing, collection: &str, epoch: u32, now_ms: i64) -> rusqlite::Result<usize> {
+    let held: Vec<u64> = {
+        let mut stmt = conn.prepare("SELECT seq FROM db_sync_waiting WHERE collection = ?1 AND origin = ?2 ORDER BY seq")?;
+        let rows = stmt.query_map(params![collection, me.id], |r| Ok(r.get::<_, i64>(0)? as u64))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let set_aside = aside::all(conn, collection)?;
+    let mut gone = Vec::new();
+    let mut open = Vec::new();
+    for seq in held {
+        let Some(rec) = log::get(conn, collection, me.id, seq)? else { continue };
+        if set_aside.contains(&(me.id.to_string(), seq)) {
+            gone.push((me.id.to_string(), seq));
+            continue;
+        }
+        let plain = if rec.header.tombstone { Zeroizing::new(Vec::new()) } else { let Ok(plain) = seal::open(ring, &rec.header, &rec.body) else { continue }; plain };
+        let state = is_state(conn, &rec.header)?;
+        gone.push((me.id.to_string(), seq));
+        open.push((rec, plain, state));
+    }
+    floor::let_go(conn, collection, &gone)?;
+    let mut written = 0;
+    for (rec, plain, state) in open {
+        let old = &rec.header;
+        let (version, base) = if newer_signed(conn, collection, me.id, &old.version)? {
+            if !state {
+                continue;
+            }
+            if let Some(top) = log::max_version(conn, collection)? {
+                clock.raise(&top);
+            }
+            (clock.tick(now_ms), log::counted_version(conn, collection, &old.record)?)
+        } else {
+            (old.version.clone(), old.base.clone())
+        };
+        let body = if old.tombstone {
+            Vec::new()
+        } else {
+            let at = SealAt { collection: old.collection.clone(), record: old.record.clone(), version: version.clone(), base: base.clone(), epoch };
+            // Sealing under a key the ring holds does not fail; if it did, the change that let the row go is undone.
+            seal::seal(ring, &at, &plain).map_err(|_| rusqlite::Error::InvalidQuery)?
+        };
+        let seq = log::have(conn, collection, me.id)? + 1;
+        let header = Header { origin: me.id.to_string(), seq, epoch, size: body.len() as u64, version, base, ..old.clone() };
+        let new = Record::sign(me.private, header, body).ok_or(rusqlite::Error::InvalidQuery)?;
+        log::insert_log(conn, &new)?;
+        if state {
+            log::point_state(conn, &new.header)?;
+        }
+        written += 1;
+    }
+    Ok(written)
+}
+
+fn is_state(conn: &Connection, h: &Header) -> rusqlite::Result<bool> {
+    Ok(log::current(conn, &h.collection, &h.record)?.is_some_and(|c| c.header.origin == h.origin && c.header.seq == h.seq))
+}
+
+/// Whether a row of `origin` still in the log has a version above `version`.
+fn newer_signed(conn: &Connection, collection: &str, origin: &str, version: &Version) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM db_sync_log WHERE collection = ?1 AND origin = ?2 AND (wall_ms, counter, machine) > (?3, ?4, ?5))",
+        params![collection, origin, version.wall_ms, version.counter, version.machine],
+        |r| r.get(0),
+    )
 }

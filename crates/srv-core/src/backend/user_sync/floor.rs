@@ -54,6 +54,16 @@ pub fn floor(conn: &Connection, collection: &str, origin: &str) -> rusqlite::Res
     Ok(n.unwrap_or(0) as u64)
 }
 
+/// The floor of `origin` as another machine is told it: what was let go of, and the rows held back (`reseal`), below `reach`.
+fn told(conn: &Connection, collection: &str, origin: &str, reach: u64) -> rusqlite::Result<u64> {
+    let held: Option<i64> = conn.query_row(
+        "SELECT MAX(seq) FROM db_sync_waiting WHERE collection = ?1 AND origin = ?2 AND seq < ?3",
+        params![collection, origin, i64::try_from(reach).unwrap_or(i64::MAX)],
+        |r| r.get(0),
+    )?;
+    Ok(floor(conn, collection, origin)?.max(held.unwrap_or(0) as u64).min(reach))
+}
+
 /// Raises the floor of `origin` to `to`; a floor never moves down.
 pub fn raise_floor(conn: &Connection, collection: &str, origin: &str, to: u64) -> rusqlite::Result<()> {
     conn.execute(
@@ -99,7 +109,7 @@ pub fn floors_for(conn: &Connection, collection: &str, records: &[Record], calle
         if origin == caller {
             continue;
         }
-        let stated = floor(conn, collection, origin)?.min(*reach);
+        let stated = told(conn, collection, origin, *reach)?;
         if stated > 0 {
             out.insert(origin.clone(), stated);
         }
@@ -176,7 +186,7 @@ pub fn keep_contiguous(conn: &Connection, collection: &str, records: &mut Vec<Re
     for r in records.drain(..) {
         let origin = &r.header.origin;
         let want = *next.entry(origin.clone()).or_insert_with(|| theirs.get(origin).copied().unwrap_or(0) + 1);
-        if r.header.seq == want || floor(conn, collection, origin)? == 0 {
+        if r.header.seq == want || told(conn, collection, origin, u64::MAX)? == 0 {
             next.insert(origin.clone(), r.header.seq + 1);
             kept.push(r);
         }
@@ -290,7 +300,7 @@ pub(super) fn let_go(conn: &Connection, collection: &str, rows: &[(String, u64)]
         }
     }
     for (origin, seq) in rows {
-        for table in ["db_sync_log", "db_sync_state", "db_sync_aside", "db_sync_recheck"] {
+        for table in ["db_sync_log", "db_sync_state", "db_sync_aside", "db_sync_recheck", "db_sync_waiting"] {
             conn.execute(&format!("DELETE FROM {table} WHERE collection = ?1 AND origin = ?2 AND seq = ?3"), params![collection, origin, *seq as i64])?;
         }
     }

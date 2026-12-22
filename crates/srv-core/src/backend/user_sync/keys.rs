@@ -69,12 +69,19 @@ impl KeyStore for SqlKeys<'_> {
     }
 }
 
+/// The first of the places a key is moved to when its epoch's removal lost a fork: no epoch reaches it.
+const PARKED: u32 = 1 << 31;
+
 /// The keys a machine holds for a collection, one per epoch, to seal and open records with.
 pub fn ring(store: &dyn KeyStore, collection: &str) -> KeyRing {
     let mut ring = KeyRing::new();
     for epoch in store.epochs(collection) {
         if let Some(key) = store.get(collection, epoch) {
-            ring.insert(epoch, key);
+            if epoch < PARKED {
+                ring.insert(epoch, key);
+            } else {
+                ring.open_only(epoch & 0xFFFF, key);
+            }
         }
     }
     ring
@@ -136,7 +143,8 @@ pub struct StoreKeys<'a> {
 
 impl KeyDelivery for StoreKeys<'_> {
     fn keys_for(&self, collection: &str, to: &Subject) -> Vec<(u32, String)> {
-        self.store.epochs(collection).into_iter().filter_map(|e| Some((e, seal_to(&self.store.get(collection, e)?, collection, e, to)?))).collect()
+        let epochs = self.store.epochs(collection).into_iter().filter(|e| *e < PARKED);
+        epochs.filter_map(|e| Some((e, seal_to(&self.store.get(collection, e)?, collection, e, to)?))).collect()
     }
 
     fn mint(&self, collection: &str, epoch: u32) -> bool {
@@ -155,8 +163,30 @@ impl KeyDelivery for StoreKeys<'_> {
         ring(self.store, collection)
     }
 
+    fn park(&self, collection: &str, epoch: u32) -> bool {
+        let held = self.store.epochs(collection);
+        if !held.contains(&epoch) {
+            return true;
+        }
+        let Some(key) = self.store.get(collection, epoch) else { return false };
+        let mut places = (0..0x7FFF_u32).map(|i| PARKED | (i << 16) | (epoch & 0xFFFF));
+        let Some(place) = places.find(|p| !held.contains(p)) else { return false };
+        if !self.store.put(collection, place, &key) {
+            return false;
+        }
+        self.store.forget(collection, epoch);
+        true
+    }
+
+    fn drop_parked(&self, collection: &str) {
+        for place in self.store.epochs(collection).into_iter().filter(|e| *e >= PARKED) {
+            self.store.forget(collection, place);
+        }
+    }
+
     fn take(&self, collection: &str, keys: &[(u32, String)]) -> usize {
         keys.iter()
+            .filter(|(epoch, _)| *epoch < PARKED)
             .filter(|(epoch, sealed)| {
                 open_sealed(sealed, &self.wan_public, &self.wan_seed, collection, *epoch).is_some_and(|key| self.store.put(collection, *epoch, &key))
             })

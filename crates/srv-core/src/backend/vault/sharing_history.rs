@@ -14,7 +14,7 @@ use super::sharing::{self, clean_label};
 use super::sync_capture;
 use crate::backend::user_sync::members::{Change, Kind};
 use crate::backend::user_sync::status::{self, Block, Line};
-use crate::backend::user_sync::{away, chain_store, log};
+use crate::backend::user_sync::{away, chain_store, log, reseal};
 
 /// A machine that joined or was removed, or whose change was refused for its date, as the history of the Vault's machines reads.
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
@@ -37,14 +37,15 @@ pub struct HistoryLine {
 pub struct SyncLine {
     // `in_sync`, `behind`, `unreachable`, `waiting` (not all that came could be applied), `clock` or `refused` (not all was
     // taken, `clock` for a date ahead), `review` (entries only here wait to be kept or deleted), `peer_review` (another
-    // machine sends nothing until its person answers that), or `no_agent` or `no_key` when this machine cannot share at all.
+    // machine holds entries back until something is settled there), `unshared` (changes made here wait for a machine to be
+    // removed), or `no_agent` or `no_key` when this machine cannot share at all.
     pub state: String,
-    // For `behind`, how many changes the others hold that this machine has not taken yet; for `waiting`, how many could not be applied; for `review`, how many entries wait.
+    // For `behind`, how many changes the others hold that this machine has not taken yet; for `waiting`, how many could not be applied; for `review` and `unshared`, how many entries wait.
     pub behind: u32,
     // When the round it comes from ended, in milliseconds.
     #[ts(type = "number")]
     pub at: i64,
-    // For `peer_review`, the name of the machine that waits for its person.
+    // For `peer_review`, the name of the machine that holds entries back; for `unshared`, of the machine to be removed.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub machine: Option<String>,
@@ -136,6 +137,12 @@ pub fn sync_line(conn: &Connection, collection: &str, now_ms: i64) -> Option<Syn
             Block::NoKey => "no_key",
         };
         return Some(SyncLine { state: state.into(), behind: 0, at: now_ms, machine: None });
+    }
+    // What waits on a removal that did not go through is said before what the rounds said: the person decides it.
+    if let Some((records, ids)) = reseal::held_back(conn, collection) {
+        let names: Vec<String> = super::sharing_remove::machines(conn, collection).into_iter().filter(|m| ids.contains(&m.id)).map(|m| m.name).collect();
+        let machine = (!names.is_empty()).then(|| names.join(", "));
+        return Some(SyncLine { state: "unshared".into(), behind: u32::try_from(records).unwrap_or(u32::MAX), at: now_ms, machine });
     }
     Some(match status::line(collection, now_ms)? {
         // Nothing is left to come, but not all that came is in the Vault: `behind` counts what waits.

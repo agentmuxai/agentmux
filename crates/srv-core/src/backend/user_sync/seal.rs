@@ -36,6 +36,8 @@ pub fn generate_key() -> Option<Key> {
 #[derive(Default)]
 pub struct KeyRing {
     keys: BTreeMap<u32, Key>,
+    /// Keys of an epoch whose removal lost a fork: they open what was sealed with them, and nothing is sealed with them.
+    old: Vec<(u32, Key)>,
 }
 
 impl KeyRing {
@@ -45,6 +47,11 @@ impl KeyRing {
 
     pub fn insert(&mut self, epoch: u32, key: Key) {
         self.keys.insert(epoch, key);
+    }
+
+    /// Adds a key that only opens (see `old`).
+    pub fn open_only(&mut self, epoch: u32, key: Key) {
+        self.old.push((epoch, key));
     }
 
     pub fn get(&self, epoch: u32) -> Option<&Key> {
@@ -82,10 +89,17 @@ pub fn seal(ring: &KeyRing, at: &SealAt, body: &[u8]) -> Result<Vec<u8>, String>
 /// The body of a record, opened with the key its header's epoch names. The header must be the verified one: its
 /// fields are the associated data, so a body altered, or moved to another record, version, base or epoch, fails.
 pub fn open(ring: &KeyRing, header: &Header, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, OpenError> {
-    let key = ring.get(header.epoch).ok_or(OpenError::NoKey)?;
     let (version, base) = (old_version(&header.version), header.base.as_ref().map(old_version));
     let place = Place { vault: &header.collection, record: &header.record, version: &version, base: base.as_ref(), epoch: header.epoch };
-    sync_seal::open_raw_with(AAD_PREFIX, key, &place, sealed).map_err(OpenError::Failed)
+    let mut opened = Err(OpenError::NoKey);
+    let old = ring.old.iter().filter(|(epoch, _)| *epoch == header.epoch).map(|(_, key)| key);
+    for key in ring.get(header.epoch).into_iter().chain(old) {
+        opened = sync_seal::open_raw_with(AAD_PREFIX, key, &place, sealed).map_err(OpenError::Failed);
+        if opened.is_ok() {
+            break;
+        }
+    }
+    opened
 }
 
 /// For `log::append_local_with`: seals `body` under the ring's key at the epoch the record will carry.

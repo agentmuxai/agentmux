@@ -292,8 +292,9 @@ describe("how this computer stands with the others", () => {
             [{ state: "refused", behind: 0, at }, /^Not in sync: some changes were refused, and are tried again$/],
             [{ state: "waiting", behind: 1, at }, /^1 change could not be applied here yet$/],
             [{ state: "waiting", behind: 3, at }, /^3 changes could not be applied here yet$/],
-            [{ state: "peer_review", behind: 0, at, machine: "maple-laptop" }, /^Not in sync: maple-laptop has entries to keep or delete, and sends nothing until that is done there\.$/],
-            [{ state: "peer_review", behind: 0, at }, /^Not in sync: A machine has entries to keep or delete/],
+            [{ state: "peer_review", behind: 0, at, machine: "maple-laptop" }, /^Not in sync: maple-laptop holds entries back until something is settled there\.$/],
+            [{ state: "peer_review", behind: 0, at }, /^Not in sync: A machine holds entries back/],
+            [{ state: "unshared", behind: 2, at, machine: "maple-laptop" }, /^Not in sync: 2 changes made here wait, because removing maple-laptop didn't go through\./],
         ] as const) {
             setVaults([withSharing({ sync })]);
             const { unmount } = render(() => <VaultSharingSection vaultId="vault-w" />);
