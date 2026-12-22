@@ -51,6 +51,14 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
             return 2;
         }
     };
+    let secrets = paths.state_dir.join("secrets");
+    let ran = !settings::channel_never_ran(&paths.instance_dir, &paths.data_dir, &secrets, KEY_FILE_NAME);
+    let files_hold = std::fs::read_dir(&secrets).is_ok_and(|mut entries| entries.next().is_some());
+    if let Err(e) = setup::check_store_change(args, current.secret_store, plan.settings.secret_store, ran, files_hold, &mut setup::Terminal) {
+        println!();
+        warn!("setup: {e}");
+        return 2;
+    }
     println!("\nSetting up");
     // The server stops first, so the new choices and the service take effect at its next start. With none running there is
     // nothing to say.
