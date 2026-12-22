@@ -326,8 +326,8 @@ impl WsConn {
             window.stop();
         }
         tracing::info!(conn_id = %self.conn_id, "WebSocket client disconnected");
-        self.state.lsp_supervisor.release_connection(&self.conn_id).await;
         self.state.event_bus.unregister_ws(&self.conn_id);
+        self.state.lsp_supervisor.release_connection(&self.conn_id).await;
         self.state.broker.unsubscribe_all(&self.conn_id);
         if let Some(r) = crate::backend::notify::router::get(&self.state.broker) {
             r.disconnect(&self.conn_id);

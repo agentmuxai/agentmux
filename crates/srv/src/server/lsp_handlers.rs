@@ -20,11 +20,13 @@ pub fn register_lsp_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_
     // Spec: docs/specs/SPEC_EDITOR_LSP_AND_THEMES_2026-05-26.md
 
     let lsp_supervisor_start = state.lsp_supervisor.clone();
+    let event_bus_start = state.event_bus.clone();
     let start_conn = conn_id.to_string();
     engine.register_typed(
         "lspstart",
         move |cmd: LspStartReq, _ctx| {
             let supervisor = lsp_supervisor_start.clone();
+            let event_bus = event_bus_start.clone();
             let conn = start_conn.clone();
             async move {
                 let expanded = expand_home_dir_safe(&cmd.file_path);
@@ -41,6 +43,7 @@ pub fn register_lsp_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_
                     )
                     .await
                     .map_err(|e| e.to_wire_string())?;
+                supervisor.release_if_connection_gone(&conn, &event_bus).await;
                 Ok(LspStartResult {
                     server_id: result.server_id,
                     workspace_root: result.workspace_root,

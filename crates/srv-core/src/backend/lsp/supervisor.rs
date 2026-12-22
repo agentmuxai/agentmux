@@ -201,30 +201,25 @@ impl LspSupervisor {
         self.start_owned(Some(connection), args).await
     }
 
-    async fn start_owned(&self, connection: Option<&str>, args: StartArgs) -> Result<StartResult, LspError> {
-        let lang = args.language.clone();
-        let root_str = args.workspace_root.to_string_lossy().to_string();
-        let key = (root_str.clone(), lang.clone());
-        let server_id = make_server_id(&root_str, &lang);
-
-        // The answer is about the folder, so it comes first: before a running server is attached to and
-        // before the language is looked at.
-        on_host_only(&args).await?;
-        if self.attach(&key, connection).await {
-            return Ok(StartResult { server_id, workspace_root: root_str });
-        }
-
+    /// Spawn the server process and start its stdout/stderr readers (stdout also watches the process ending).
+    async fn spawn_and_watch(
+        &self,
+        args: &StartArgs,
+        lang: &str,
+        key: &(String, String),
+        server_id: &str,
+    ) -> Result<Arc<ServerHandle>, LspError> {
         // Resolve binary on PATH. Phase 1 is opinionated about supported
         // languages — see `binary_for_language`.
-        let binary = binary_for_language(&lang)
-            .ok_or_else(|| LspError::UnsupportedLanguage(lang.clone()))?;
+        let binary = binary_for_language(lang)
+            .ok_or_else(|| LspError::UnsupportedLanguage(lang.to_string()))?;
         let resolved = which::which(binary).map_err(|_| LspError::BinaryNotFound {
-            language: lang.clone(),
+            language: lang.to_string(),
         })?;
 
         tracing::info!(
             language = %lang,
-            workspace = %root_str,
+            workspace = %args.workspace_root.to_string_lossy(),
             binary = %resolved.display(),
             "LSP: spawning server"
         );
@@ -278,7 +273,7 @@ impl LspSupervisor {
         // Spawn the stdout reader. Each framed message becomes an
         // `lsp:message` WSEvent broadcast for the frontend to dispatch.
         let event_bus = self.event_bus.clone();
-        let server_id_for_stdout = server_id.clone();
+        let server_id_for_stdout = server_id.to_string();
         let key_for_stdout = key.clone();
         let weak_handle = Arc::downgrade(&handle);
         let servers_for_stdout = self.servers.clone();
@@ -300,10 +295,28 @@ impl LspSupervisor {
         // Drain stderr — a chatty server (rust-analyzer, tsserver on errors)
         // can fill the pipe buffer and stall its own stdin/stdout. Log each
         // line via tracing so the supervisor surface remains observable.
-        let server_id_for_stderr = server_id.clone();
+        let server_id_for_stderr = server_id.to_string();
         tokio::spawn(async move {
             drain_lsp_stderr(stderr, server_id_for_stderr).await;
         });
+
+        Ok(handle)
+    }
+
+    async fn start_owned(&self, connection: Option<&str>, args: StartArgs) -> Result<StartResult, LspError> {
+        let lang = args.language.clone();
+        let root_str = args.workspace_root.to_string_lossy().to_string();
+        let key = (root_str.clone(), lang.clone());
+        let server_id = make_server_id(&root_str, &lang);
+
+        // The answer is about the folder, so it comes first: before a running server is attached to and
+        // before the language is looked at.
+        on_host_only(&args).await?;
+        if self.attach(&key, connection).await {
+            return Ok(StartResult { server_id, workspace_root: root_str });
+        }
+
+        let handle = self.spawn_and_watch(&args, &lang, &key, &server_id).await?;
 
         // Re-check under the second lock — a concurrent start() for the same
         // (workspace, language) could have raced past the fast-path check
@@ -448,6 +461,14 @@ impl LspSupervisor {
         drop(servers);
         for handle in ended {
             handle.end().await;
+        }
+    }
+
+    /// A start can finish after its connection closed; if the connection is gone from the event bus, release what
+    /// the late start recorded.
+    pub async fn release_if_connection_gone(&self, connection: &str, event_bus: &EventBus) {
+        if !event_bus.is_ws_registered(connection) {
+            self.release_connection(connection).await;
         }
     }
 }
@@ -975,6 +996,28 @@ mod tests {
         let pids_now = wait_for_pids(&pids, 2).await;
         let lines: Vec<&str> = pids_now.lines().collect();
         assert_ne!(lines[0], lines[1], "the next start made a new process");
+    }
+
+    #[tokio::test]
+    async fn a_start_whose_connection_ended_before_it_finished_leaves_no_server_or_hold() {
+        let tmp = tempfile::tempdir().unwrap();
+        let own = tmp.path().join("own");
+        a_project(&own);
+        let bus = Arc::new(EventBus::new());
+        let _heard = bus.register_ws("conn-a", "lsp-start-race-tab");
+        let supervisor = LspSupervisor::new(bus.clone());
+        let (id, held) = running_with_users(&supervisor, &own, "typescript", 0).await;
+        let started = supervisor.start_for("conn-a", start_args("typescript", &own)).await.unwrap();
+        assert_eq!(started.server_id, id);
+        assert_eq!(supervisor.servers.lock().await.len(), 1);
+
+        // The connection ended while start was running: its websocket close had already looked before the
+        // hold was recorded, so the lspstart handler's post-start check is what releases it.
+        bus.unregister_ws("conn-a");
+        supervisor.release_if_connection_gone("conn-a", &bus).await;
+        assert!(supervisor.servers.lock().await.is_empty());
+        assert!(supervisor.holds.lock().await.is_empty());
+        assert!(held.child.lock().await.try_wait().unwrap().is_some());
     }
 
     #[tokio::test]
