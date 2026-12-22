@@ -113,6 +113,8 @@ pub struct Store {
     /// Writes to the objects a user workspace is saved from, counted so the
     /// workspace saver knows when something changed (`user_workspaces.rs`).
     pub(super) layout_writes: super::user_workspaces::LayoutWrites,
+    /// What an Incognito pane's block holds that is not written to disk (`private_meta`).
+    held: super::private_meta::HeldMeta,
 }
 
 /// A change to Global Memory, for [`Store::set_global_memory_observer`].
@@ -164,6 +166,7 @@ impl Store {
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
+            held: Default::default(),
         })
     }
 
@@ -258,6 +261,7 @@ impl Store {
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
+            held: Default::default(),
         })
     }
 
@@ -311,6 +315,7 @@ impl Store {
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
+            held: Default::default(),
         })
     }
 
@@ -343,6 +348,7 @@ impl Store {
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
+            held: Default::default(),
         })
     }
 
@@ -421,6 +427,7 @@ impl Store {
             global_memory_observer: Mutex::new(None),
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
+            held: Default::default(),
         })
     }
 
@@ -573,7 +580,7 @@ impl Store {
 
         match result {
             Ok((version, data)) => {
-                let mut obj: T = mux_obj_from_json(&data)?;
+                let mut obj: T = mux_obj_from_json(&self.held.on_read(T::get_otype(), oid, data)?)?;
                 obj.set_version(version);
                 Ok(Some(obj))
             }
@@ -606,6 +613,7 @@ impl Store {
                 let mut val: serde_json::Value = serde_json::from_slice(&data)
                     .map_err(|e| StoreError::Json(e))?;
                 super::block_env_seal::open_value(otype, oid, &mut val);
+                self.held.on_read_value(otype, oid, &mut val);
                 if let Some(obj) = val.as_object_mut() {
                     obj.insert("version".to_string(), serde_json::json!(version));
                     obj.insert("otype".to_string(), serde_json::json!(otype));
@@ -629,6 +637,7 @@ impl Store {
         let data = mux_obj_to_json(obj)?;
 
         let conn = self.conn.lock().unwrap();
+        let data = self.held.on_write(T::get_otype(), &oid, data)?;
         let table = Self::table_name::<T>();
         conn.execute(
             &format!("INSERT INTO {table} (oid, version, data) VALUES (?1, 1, ?2)"),
@@ -651,6 +660,7 @@ impl Store {
         let data = mux_obj_to_json(obj)?;
 
         let conn = self.conn.lock().unwrap();
+        let data = self.held.on_write(T::get_otype(), &oid, data)?;
         let table = Self::table_name::<T>();
 
         // Optimistic locking: increment version and return new value.
@@ -691,6 +701,7 @@ impl Store {
         };
         let data = serde_json::to_vec(value)?;
         let conn = self.conn.lock().unwrap();
+        let data = self.held.on_write(otype, oid, data)?;
         let table = format!("db_{}", otype);
         let new_version: i64 = conn.query_row(
             &format!(
@@ -712,6 +723,7 @@ impl Store {
             &format!("DELETE FROM {table} WHERE oid = ?1"),
             params![oid],
         )?;
+        self.held.forget(oid);
         self.layout_writes.wrote(T::get_otype());
         Ok(())
     }
@@ -722,15 +734,16 @@ impl Store {
         let table = Self::table_name::<T>();
         let mut stmt = conn.prepare(&format!("SELECT oid, version, data FROM {table}"))?;
         let rows = stmt.query_map([], |row| {
+            let oid: String = row.get(0)?;
             let version: i64 = row.get(1)?;
             let data: Vec<u8> = row.get(2)?;
-            Ok((version, data))
+            Ok((oid, version, data))
         })?;
 
         let mut result = Vec::new();
         for row in rows {
-            let (version, data) = row?;
-            let mut obj: T = mux_obj_from_json(&data)?;
+            let (oid, version, data) = row?;
+            let mut obj: T = mux_obj_from_json(&self.held.on_read(T::get_otype(), &oid, data)?)?;
             obj.set_version(version);
             result.push(obj);
         }
@@ -762,7 +775,7 @@ impl Store {
         let _writing = crate::backend::vault::write_lock();
         let conn = self.conn.lock().unwrap();
         conn.execute_batch("BEGIN")?;
-        let tx = StoreTx { conn: &conn, layout_writes: &self.layout_writes };
+        let tx = StoreTx { conn: &conn, layout_writes: &self.layout_writes, held: &self.held };
         match f(&tx) {
             Ok(result) => {
                 conn.execute_batch("COMMIT")?;
@@ -820,6 +833,7 @@ impl Store {
 pub struct StoreTx<'a> {
     conn: &'a Connection,
     layout_writes: &'a super::user_workspaces::LayoutWrites,
+    held: &'a super::private_meta::HeldMeta,
 }
 
 impl<'a> StoreTx<'a> {
@@ -846,7 +860,7 @@ impl<'a> StoreTx<'a> {
 
         match result {
             Ok((version, data)) => {
-                let mut obj: T = mux_obj_from_json(&data)?;
+                let mut obj: T = mux_obj_from_json(&self.held.on_read(T::get_otype(), oid, data)?)?;
                 obj.set_version(version);
                 Ok(Some(obj))
             }
@@ -866,7 +880,7 @@ impl<'a> StoreTx<'a> {
         }
 
         obj.set_version(1);
-        let data = mux_obj_to_json(obj)?;
+        let data = self.held.on_write(T::get_otype(), &oid, mux_obj_to_json(obj)?)?;
 
         let table = Self::table_name::<T>();
         self.conn.execute(
@@ -884,7 +898,7 @@ impl<'a> StoreTx<'a> {
             return Err(StoreError::EmptyOID);
         }
 
-        let data = mux_obj_to_json(obj)?;
+        let data = self.held.on_write(T::get_otype(), &oid, mux_obj_to_json(obj)?)?;
 
         let table = Self::table_name::<T>();
         let new_version: i64 = self.conn.query_row(
@@ -904,15 +918,16 @@ impl<'a> StoreTx<'a> {
         let table = Self::table_name::<T>();
         let mut stmt = self.conn.prepare(&format!("SELECT oid, version, data FROM {table}"))?;
         let rows = stmt.query_map([], |row| {
+            let oid: String = row.get(0)?;
             let version: i64 = row.get(1)?;
             let data: Vec<u8> = row.get(2)?;
-            Ok((version, data))
+            Ok((oid, version, data))
         })?;
 
         let mut result = Vec::new();
         for row in rows {
-            let (version, data) = row?;
-            let mut obj: T = mux_obj_from_json(&data)?;
+            let (oid, version, data) = row?;
+            let mut obj: T = mux_obj_from_json(&self.held.on_read(T::get_otype(), &oid, data)?)?;
             obj.set_version(version);
             result.push(obj);
         }
@@ -926,6 +941,7 @@ impl<'a> StoreTx<'a> {
             &format!("DELETE FROM {table} WHERE oid = ?1"),
             params![oid],
         )?;
+        self.held.forget(oid);
         self.layout_writes.wrote(T::get_otype());
         Ok(())
     }

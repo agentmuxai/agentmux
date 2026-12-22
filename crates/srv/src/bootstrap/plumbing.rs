@@ -33,9 +33,17 @@ pub async fn spawn_reducer_plumbing(
     let srv_state = std::sync::Arc::new(tokio::sync::Mutex::new(state::State::default()));
     let (srv_events_tx, _) =
         tokio::sync::broadcast::channel::<agentmux_common::ipc::Event>(1024);
-    let srv_event_log = std::sync::Arc::new(event_log::EventLog::new(Some(
-        base::get_mux_data_dir().join("srv-events.log"),
-    )));
+    let event_log_path = base::get_mux_data_dir().join("srv-events.log");
+    // What an earlier build wrote of Incognito panes goes before anything reads it or adds to it.
+    match mstore.scrub_incognito_saves() {
+        Ok(0) => {}
+        Ok(rewritten) => tracing::info!(rewritten, "removed saved values of Incognito panes"),
+        Err(e) => tracing::warn!(error = %e, "couldn't remove saved values of Incognito panes"),
+    }
+    if let Err(e) = mstore.scrub_event_log(&event_log_path) {
+        tracing::warn!(error = %e, "couldn't remove Incognito values from the event log");
+    }
+    let srv_event_log = std::sync::Arc::new(event_log::EventLog::new(Some(event_log_path)));
 
     // Bootstrap reducer state from SQLite. Always runs (even in
     // `task dev` where there's no pipe IPC server) so RPC handlers
@@ -46,7 +54,7 @@ pub async fn spawn_reducer_plumbing(
     // and the persist subscriber (idempotent SQLite write-back).
     let disk_writer_rx = srv_events_tx.subscribe();
     let log_for_writer = std::sync::Arc::clone(&srv_event_log);
-    tokio::spawn(event_log::run_disk_writer(log_for_writer, disk_writer_rx));
+    tokio::spawn(event_log::run_disk_writer(log_for_writer, disk_writer_rx, std::sync::Arc::clone(mstore)));
     let subscriber_rx = srv_events_tx.subscribe();
     persist_subscriber::spawn_persist_subscriber(
         subscriber_rx,
