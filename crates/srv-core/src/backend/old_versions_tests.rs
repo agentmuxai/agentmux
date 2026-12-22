@@ -642,3 +642,20 @@ fn a_symlink_in_one_folder_stops_that_folder_and_not_the_others() {
     assert_eq!((adopted.folders, adopted.failed.len()), (1, 1), "{adopted:?}");
     assert!(l.versions_root.join("0.60.63").join("data").join("attachments").join("blobs").join("aa").join(format!("{ID_A}.png")).exists());
 }
+
+#[test]
+fn a_copy_left_by_a_failed_update_does_not_take_the_way_backs_place() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.60.92");
+    for v in ["0.60.89", "0.60.90", "0.60.92"] {
+        version(&l, v);
+    }
+    let db = version(&l, "0.60.91").join("data").join("db");
+    std::fs::create_dir_all(&db).unwrap();
+    std::fs::write(db.join(crate::migrations::carry_forward::UNFINISHED_FILE), "0.60.90").unwrap();
+
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert_eq!(kept_as(&p, "0.60.91"), Some(Keep::Rollback), "nothing is removed for it");
+    assert_eq!(kept_as(&p, "0.60.90"), Some(Keep::Rollback), "the version used before it stays the way back");
+    assert_eq!(removable(&p), ["0.60.89"]);
+}

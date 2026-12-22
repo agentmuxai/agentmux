@@ -92,6 +92,7 @@ vi.mock("./failure/useAuthHealth", () => ({
 vi.mock("./failure/useFailureRow", () => ({ useFailureRow: h.hook("useFailureRow", () => h.fns.failureUI) }));
 vi.mock("./offline/useOfflineInput", () => ({
     lastUserMessage: () => h.fns.lastUser(),
+    retryMessage: () => h.fns.lastUser(),
     useOfflineInput: h.hook("useOfflineInput", () => h.fns.offline),
 }));
 vi.mock("./hooks/turn-confirmation", () => ({

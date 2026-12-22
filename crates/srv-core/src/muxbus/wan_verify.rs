@@ -459,6 +459,7 @@ async fn check_agent_instance_pin(
         }
     };
     if pin.instance_id == record.instance_id {
+        crate::backend::pin_seen::note("wan", agent, channel);
         return PinCheck::Allowed;
     }
     let _ = wan.agent_instance_pin_note_conflict(agent, channel, &record.instance_id, hint, now);

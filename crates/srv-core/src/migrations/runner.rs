@@ -417,6 +417,7 @@ pub(super) fn apply_pending(
 
     let pending = pending_of(regs, &shared_store, channel_store.as_ref());
     if pending.is_empty() {
+        super::carry_forward::mark_prepared(data_dir);
         return Ok(ApplyOutcome { applied: 0, skipped: regs.len() });
     }
     let skipped = regs.len() - pending.len();
@@ -460,6 +461,7 @@ pub(super) fn apply_pending(
         }
     }
 
+    super::carry_forward::mark_prepared(data_dir);
     Ok(ApplyOutcome { applied, skipped })
 }
 

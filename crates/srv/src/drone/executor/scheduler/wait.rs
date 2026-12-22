@@ -79,7 +79,8 @@ impl<'a> Scheduler<'a> {
             Wait::On(_) if timeout_at.is_some_and(|t| t <= now) => return timed_out(),
             Wait::On(label) => {
                 let key = restored_key.unwrap_or_else(drone_wait::new_key);
-                let rx = drone_wait::open(&key);
+                // An Approval's wait is the person's to end, a restart's included: its key alone ends nothing.
+                let rx = if approval.is_some() { drone_wait::open_for_person(&key) } else { drone_wait::open(&key) };
                 (None, Some((label.clone(), key, rx)))
             }
         };

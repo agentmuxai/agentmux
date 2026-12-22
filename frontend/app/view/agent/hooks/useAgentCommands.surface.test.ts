@@ -792,9 +792,22 @@ describe("delivering one message", () => {
         forgetRefusedSend(BLOCK_ID);
     });
 
-    it("on any other failure keeps nothing for Move here", async () => {
+    it("on any other failure keeps the message too, so a Retry sends it and not an older one", async () => {
         hub.agentInput.mockRejectedValue(new Error("network down"));
         const m = mount();
+        started(m);
+        await m.commands.sendMessage("hi", false);
+        expect(refusedSendOf(BLOCK_ID)).toEqual({ text: "hi", attachments: [] });
+        forgetRefusedSend(BLOCK_ID);
+    });
+
+    it("keeps nothing when the pane left that agent before the send failed", async () => {
+        let agentId: string | undefined = "agent-a";
+        hub.agentInput.mockImplementation(async () => {
+            agentId = undefined;
+            throw new Error("no controller");
+        });
+        const m = mount({ block: () => ({ meta: { agentId } }) });
         started(m);
         await m.commands.sendMessage("hi", false);
         expect(refusedSendOf(BLOCK_ID)).toBeUndefined();

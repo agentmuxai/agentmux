@@ -738,10 +738,9 @@ function dismissRow(s: FailureHookState, f: PaneFailure["data"]) {
     opts.reconnect?.failureDismissed();
     // Dismissed is the person's answer: the limit's resend is not made behind it.
     cancelResend(s);
-    // A message this pane refused for another pane has nobody to send it now: it goes
-    // back to the composer. Any other row is not about it, so a kept one is stale.
-    if (f.code === "open_in_other_pane") void restoreRefusedSend(opts.blockId);
-    else forgetRefusedSend(opts.blockId);
+    // A message this pane refused has nobody to send it once the row is gone (not signed in, a send that failed, the
+    // agent open in another pane): it goes back to the composer. With none kept this does nothing.
+    void restoreRefusedSend(opts.blockId);
     endEpisode(s);
 }
 
