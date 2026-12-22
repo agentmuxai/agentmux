@@ -545,6 +545,9 @@ fn an_overridden_memory_folder_is_left_alone() {
     let env = std::collections::HashMap::from([("CLAUDE_COWORK_MEMORY_PATH_OVERRIDE".to_string(), "/x".to_string())]);
     assert!(spawn_overrides_memory_dir(&env, &[]));
     assert!(spawn_overrides_memory_dir(&Default::default(), &["--settings".into(), "s.json".into()]));
+    let gate = crate::backend::turn_gate_rows::gate_settings();
+    assert!(!spawn_overrides_memory_dir(&Default::default(), &["--settings".into(), gate.clone()]), "the turn gate's own settings");
+    assert!(spawn_overrides_memory_dir(&Default::default(), &["--settings".into(), gate, "--settings".into(), "s.json".into()]));
     assert!(!spawn_overrides_memory_dir(&Default::default(), &["--model".into(), "opus".into()]));
     let env = std::collections::HashMap::from([("CLAUDE_CODE_PROJECT_DIR_NAME".to_string(), "fixed".to_string())]);
     assert!(spawn_overrides_memory_dir(&env, &[]));

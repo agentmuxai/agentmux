@@ -126,7 +126,7 @@ fn argv(args: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn a_claude_turn_in_a_container_is_given_the_hook_on_its_command_line_under_enforce_and_not_otherwise() {
+fn a_claude_turn_is_given_the_hook_on_its_command_line_under_enforce_and_not_otherwise() {
     let out = with_hook_flag_if(true, &meta_of("claude", "container"), argv(&["-p"]));
     assert_eq!(out[..2], argv(&["-p", "--settings"])[..]);
     let settings: serde_json::Value = serde_json::from_str(&out[2]).unwrap();
@@ -134,7 +134,8 @@ fn a_claude_turn_in_a_container_is_given_the_hook_on_its_command_line_under_enfo
     assert_eq!(settings["disableAllHooks"], false, "a settings file of the agent's cannot switch the hook off");
     assert_eq!(with_hook_flag_if(true, &meta_of("claude", "container"), out.clone()), out, "once");
     assert_eq!(with_hook_flag_if(false, &meta_of("claude", "container"), argv(&["-p"])), argv(&["-p"]), "shadow and off leave the command line alone");
-    assert_eq!(with_hook_flag_if(true, &meta_of("claude", "host"), argv(&["-p"])), argv(&["-p"]), "a host agent has its settings written at every launch");
+    assert_eq!(with_hook_flag_if(true, &meta_of("claude", "host"), argv(&["-p"])), out, "a host agent can edit its settings file too");
+    assert_eq!(with_hook_flag_if(false, &meta_of("claude", "host"), argv(&["-p"])), argv(&["-p"]));
     assert_eq!(with_hook_flag_if(true, &meta_of("codex", "container"), argv(&["exec"])), argv(&["exec"]), "only Claude Code has the hook");
     assert!(with_hook_flag_if(true, &meta_of("claude", "container"), Vec::new()).is_empty());
 }

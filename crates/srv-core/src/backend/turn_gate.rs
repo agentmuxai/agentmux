@@ -366,6 +366,22 @@ pub fn unplaced_harness(mode: GateMode, tool: &str) -> bool {
     mode == GateMode::Enforce
 }
 
+/// What the hook is told under `enforce` for a call it could not read: it does not say which tool is about to run.
+pub const UNREADABLE: &str = "AgentMux could not read this call; retry";
+
+/// Whether a check of a call the hook could not read is refused: under `enforce` it is; under `shadow` it is counted as one that would be.
+pub fn unreadable_harness(mode: GateMode) -> bool {
+    if mode == GateMode::Off {
+        return false;
+    }
+    let count = bump("Harness|unreadable");
+    if count.is_power_of_two() {
+        let what = if mode == GateMode::Enforce { "refused" } else { "would refuse" };
+        tracing::warn!(count, "[gate] {what} a call the hook could not read");
+    }
+    mode == GateMode::Enforce
+}
+
 fn bump(key: &str) -> u64 {
     let mut guard = COUNTS.lock().unwrap_or_else(|e| e.into_inner());
     let count = guard.get_or_insert_with(HashMap::new).entry(key.to_string()).or_insert(0);

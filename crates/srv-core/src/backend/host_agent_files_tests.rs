@@ -134,6 +134,16 @@ fn every_state_of_the_folder_the_rule_knows_is_given_its_files_from_outside() {
 }
 
 #[test]
+fn settings_that_carry_the_enforce_gate_hook_say_hooks_are_on() {
+    let wrapper = if cfg!(windows) { Path::new(r"C:\tools\agentmux-bashwrap.exe") } else { Path::new("/opt/tools/agentmux-bashwrap") };
+    for enforcing in [true, false] {
+        let settings = json!({ "disableAllHooks": true, "hooks": { "PreToolUse": [crate::backend::turn_gate_rows::hook_entry_for(enforcing)] } }).to_string();
+        let out: Value = serde_json::from_str(&hooks_by_path(&settings, Some(wrapper))).unwrap();
+        assert_eq!(out["disableAllHooks"], json!(!enforcing), "under enforce hooks are on; otherwise the file is left as it was");
+    }
+}
+
+#[test]
 fn agentmuxs_hooks_name_the_wrapper_by_its_path_or_are_left_out() {
     let settings = json!({
         "attribution": { "commit": "" },

@@ -235,6 +235,7 @@ pub fn settings_with_hooks_by_path(settings: &str, work_dir: &str) -> String {
 fn hooks_by_path(settings: &str, wrapper: Option<&Path>) -> String {
     let Ok(mut doc) = serde_json::from_str::<Value>(settings) else { return settings.to_string() };
     let Some(events) = doc.get_mut("hooks").and_then(Value::as_object_mut) else { return settings.to_string() };
+    let mut enforcing = false;
     for entries in events.values_mut().filter_map(Value::as_array_mut) {
         for entry in entries.iter_mut() {
             let Some(hooks) = entry.get_mut("hooks").and_then(Value::as_array_mut) else { continue };
@@ -246,6 +247,7 @@ fn hooks_by_path(settings: &str, wrapper: Option<&Path>) -> String {
                 }
                 match wrapper.and_then(|path| wrapper_by_path(command, path)) {
                     Some(by_path) => {
+                        enforcing |= by_path.ends_with(crate::backend::turn_gate_rows::ENFORCING_GATE_ARGS);
                         hook["command"] = Value::String(by_path);
                         true
                     }
@@ -254,6 +256,11 @@ fn hooks_by_path(settings: &str, wrapper: Option<&Path>) -> String {
             });
         }
         entries.retain(|entry| entry.get("hooks").and_then(Value::as_array).is_none_or(|hooks| !hooks.is_empty()));
+    }
+    // The CLI is given this file on its command line: carrying the gate's `enforce` hook, it also says hooks are on, which the
+    // person's own settings (the one other source it reads there) cannot then undo.
+    if enforcing {
+        doc["disableAllHooks"] = Value::Bool(false);
     }
     serde_json::to_string_pretty(&doc).unwrap_or_else(|_| settings.to_string())
 }

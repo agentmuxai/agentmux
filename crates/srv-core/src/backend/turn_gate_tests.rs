@@ -130,6 +130,16 @@ fn the_marks_survive_a_restart_through_their_file() {
 }
 
 #[test]
+fn a_call_the_hook_could_not_read_is_refused_under_enforce_and_counted_in_shadow() {
+    let before = refusals_counted("Harness", "unreadable");
+    assert!(!unreadable_harness(GateMode::Off));
+    assert_eq!(refusals_counted("Harness", "unreadable"), before, "off counts nothing");
+    assert!(!unreadable_harness(GateMode::Shadow));
+    assert!(unreadable_harness(GateMode::Enforce));
+    assert_eq!(refusals_counted("Harness", "unreadable"), before + 2);
+}
+
+#[test]
 fn a_mark_is_still_there_after_an_upgrade() {
     let root = tempfile::tempdir().unwrap();
     let versions = root.path().join("channels/stable/versions");
