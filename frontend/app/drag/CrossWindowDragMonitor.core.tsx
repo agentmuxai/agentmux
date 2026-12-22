@@ -14,7 +14,7 @@ import { atoms, getApi } from "@/store/global";
 import { sleep } from "@/util/util";
 import { WorkspaceService } from "@/app/store/services";
 import { isSelfRelease } from "./pane-self-release";
-import { paneTearOffOf } from "./pane-tearoff";
+import { paneDragPayload, paneTearOffOf } from "./pane-tearoff";
 import { tearOffPane } from "./tear-off-pane";
 import { getCurrentDragPayload, setCurrentDragPayload, type DragItemPayload } from "./drag-payload";
 import { handlePaneTabDragEnd, type Platform } from "./pane-tab-tearoff";
@@ -165,10 +165,10 @@ async function handleCrossWindowDragEnd(
 
     if (payload.kind === "tile") {
         // The whole pane goes: every tab of its stack, not only the visible
-        // one (the host's drag session still only needs the visible block).
+        // one, both when it tears off and when another window takes it.
         const tearOff = paneTearOffOf(payload.node);
         if (!tearOff) return;
-        dragPayloadForApi = { blockId: tearOff.blockId };
+        dragPayloadForApi = paneDragPayload(tearOff);
         tearOffMembers = tearOff.members;
         dragType = "pane";
     } else {
