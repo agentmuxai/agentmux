@@ -14,7 +14,7 @@ export function hrefOf(dest: Destination): string {
         case "pull":
             return pullUrl(dest);
         case "task":
-            return `agentmux://task/${dest.number}`;
+            return `agentmux://task/${dest.number}${dest.board ? `?board=${dest.board}` : ""}`;
         case "agent":
             return `agentmux://agent/${encodeURIComponent(dest.id)}`;
         case "file":

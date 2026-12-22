@@ -142,6 +142,13 @@ describe("Markdown links into AgentMux", () => {
         expect(openLink).not.toHaveBeenCalled();
     });
 
+    it("open a task on the board the link names", async () => {
+        const a = link("agentmux://task/45?board=wish")!;
+        fire(a, "click", 0);
+        await settle();
+        expect(openTaskLink).toHaveBeenCalledWith(45, { floating: false, board: "wish" });
+    });
+
     it("never hand any other agentmux: URL to the system, or open it", async () => {
         const a = link("agentmux://agents/x/stop")!;
         expect(fire(a, "click", 0)).toBe(true);
