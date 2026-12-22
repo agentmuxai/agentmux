@@ -100,7 +100,7 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
             </div>
             <div class="agent-notice-actions">
                 <Button tone="danger" disabled={busy()} onClick={() => answer("veto")} data-testid="agent-notice-stop">
-                    {t("agentNotice.stopIt")}
+                    {n.kind === "google_send" ? t("agentNotice.dontSend") : t("agentNotice.stopIt")}
                 </Button>
                 <Show when={n.always_label}>
                     <Button disabled={busy()} onClick={() => answer("always")}>
@@ -108,7 +108,7 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
                     </Button>
                 </Show>
                 <Button tone="accent" disabled={busy()} onClick={() => answer("now")} data-testid="agent-notice-allow">
-                    {n.kind === "spawn" ? t("agentNotice.startNow") : t("agentNotice.allowNow")}
+                    {n.kind === "spawn" ? t("agentNotice.startNow") : n.kind === "google_send" ? t("agentNotice.send") : t("agentNotice.allowNow")}
                 </Button>
             </div>
         </section>

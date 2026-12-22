@@ -142,6 +142,9 @@ describe("a card with a countdown", () => {
         const timer = screen.getByRole("timer").textContent!;
         expect(timer).toContain("silence is a no");
         expect(timer).not.toContain("Goes ahead in");
+        // The buttons say what they do to the mail.
+        expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Don't send" })).toBeTruthy();
     });
 
     it("shows a failed answer and stays", async () => {

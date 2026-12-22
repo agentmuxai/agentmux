@@ -9400,6 +9400,8 @@
     "agentNotice.stopIt": "Stop it",
     "agentNotice.startNow": "Start now",
     "agentNotice.allowNow": "Allow now",
+    "agentNotice.send": "Send",
+    "agentNotice.dontSend": "Don't send",
     "agentNotice.dismiss": "Dismiss",
     "block.failedToStart": "{{view}} failed to start: {{message}}",
     "block.noView": "No View",
