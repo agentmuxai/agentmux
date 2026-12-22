@@ -33,7 +33,7 @@ fn a_card_form_that_sends_no_number_a_bad_month_or_something_else_is_refused_wit
 
 #[test]
 fn the_question_is_the_persons_own_card_form_for_the_parts_the_page_asks_for_and_never_offers_always() {
-    let form = CardForm { origin: "https://js.stripe.com".into(), page: "https://shop.example".into(), grant_key: "https://js.stripe.com on https://shop.example".into(), fields: Vec::new(), names: vec!["number", "expiry", "cvc"] };
+    let form = CardForm { origin: "https://js.stripe.com".into(), page: "https://shop.example".into(), grant_key: "https://js.stripe.com on https://shop.example".into(), fields: Vec::new(), names: vec!["number", "expiry", "cvc"], unclear: Vec::new() };
     let q = typed_question("Agent2-6", "pane-1".into(), "Alex's card", &form, "pay for the order");
     assert_eq!((q.kind.as_str(), q.needs_value, q.offer_always), ("card", true, false));
     assert_eq!((q.entry_label.as_str(), q.what.as_str()), ("Alex's card", "card"));
