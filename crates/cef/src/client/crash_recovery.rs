@@ -396,6 +396,9 @@ impl AgentMuxHandler {
         let main_url = b.main_frame().map(|frame| CefString::from(&frame.url()).to_string());
         let page = crate::credential_broker::challenge_kind::page_for(b.identifier(), &host_str, main_url.as_deref());
         let subresource = crate::credential_broker::challenge_kind::is_subresource(is_proxy_bool, &host_str, &page);
+        if !is_proxy_bool && page.own_document {
+            crate::credential_broker::challenge_kind::note_page_challenge(&request_id);
+        }
         crate::credential_broker::on_auth_challenge(
             self.state.clone(),
             request_id,

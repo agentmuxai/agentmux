@@ -172,3 +172,37 @@ async fn a_form_sent_after_the_pane_forgot_the_password_still_confirms_it() {
     let (now_id, user, tags, _) = kept(&s, &origin)[0].clone();
     assert_eq!((now_id, user.as_str(), tags.len()), (id, "alex", 0));
 }
+
+/// A sign-up an agent makes in pane `p`, as `browser_account` does for an Incognito tab. No host in a test: the fill
+/// fails, after the password is kept.
+async fn agent_signs_up(s: &AppState, p: &str, field: Field) {
+    let personal = crate::backend::vault::signins::PERSONAL.to_string();
+    let _ = make_for(s, p, field, personal, "Agent1", "make an account on the test shop", Some(signups::FROM_INCOGNITO), false).await;
+}
+
+#[tokio::test]
+async fn two_sign_ups_in_one_incognito_tab_make_two_entries() {
+    let s = state();
+    let (p, origin) = (pane(&s, Some("incognito:aaaaaaaa-1111")), site());
+    agent_signs_up(&s, &p, field(&origin)).await;
+    let (first, _, _, password) = kept(&s, &origin)[0].clone();
+    sent(&s, &p, &origin, Zeroizing::new("alex".into()), Zeroizing::new(password.clone()));
+    agent_signs_up(&s, &p, field(&origin)).await;
+    let after = kept(&s, &origin);
+    assert_eq!(after.len(), 2, "the second account has its own entry");
+    assert_eq!(after.iter().find(|e| e.0 == first).unwrap().3, password, "the first account's password is untouched");
+}
+
+#[tokio::test]
+async fn a_sign_up_for_another_user_name_never_replaces_the_password_made_before() {
+    let s = state();
+    let (p, origin) = (pane(&s, None), site());
+    let as_user = |name: &str| Field { username: name.into(), ..field(&origin) };
+    agent_signs_up(&s, &p, as_user("alex")).await;
+    let (first, _, _, password) = kept(&s, &origin)[0].clone();
+    // No form is reported sent (a button the listener doesn't know).
+    agent_signs_up(&s, &p, as_user("sam")).await;
+    let after = kept(&s, &origin);
+    assert_eq!(after.len(), 2);
+    assert_eq!(after.iter().find(|e| e.0 == first).unwrap().3, password);
+}

@@ -537,7 +537,7 @@ async fn route_command(
         // ---- Tier 3: Provider/CLI management ----
         "set_provider_auth" => commands::providers::set_provider_auth(state, args).await,
         "run_cli_login" => commands::cli_login::run_cli_login(state.clone(), args).await,
-        "cancel_cli_login" => commands::cli_login::cancel_cli_login(state),
+        "cancel_cli_login" => commands::cli_login::cancel_cli_login(state, args),
         "get_cli_login_status" => commands::cli_login::get_cli_login_status(state),
         "ensure_settings_file" => commands::platform::ensure_settings_file(state),
         "open_in_editor" => commands::platform::open_in_editor(args),

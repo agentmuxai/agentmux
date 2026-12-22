@@ -70,8 +70,11 @@ Today an agent can add and edit but not remove: row 15 of the 11-25 spec ("none,
   are this computer's: other computers that share the Vault keep the entry, and a later change made on one of them brings
   it back here. Delete, by the person, travels to them.
 - **R4.2 `merge` (ids, keep).** Logins with the same site and user name merge into the one kept (the one `keep` names, else the
-  most recently used): the others are archived, their shares and tags are added to the kept one, and one history line per
-  entry says so. Different user names never merge. Values are not compared or shown.
+  most recently used of those that lose no sign-in): the others are archived, their shares and tags are added to the kept one,
+  and one history line per entry says so. Different user names never merge. Values are not compared or shown.
+  A merge is refused when it would archive a login that is offered for filling while the one kept is not, or the only password
+  or one-time code key. A site's refusal, a sign-up never sent, a remembered yes and the test-account tag stay with their own
+  login.
 - **R4.3 Reach.** An agent archives or merges only entries in Vaults it may use; one shared with other agents or used by a
   drone or a route is named in the answer with who uses it, and is archived only with `force` and a reason (the strip shows it).
   No agent action empties a Vault or changes who may use one (unchanged).

@@ -95,6 +95,13 @@ fn the_value_leaves_the_hosts_answer_for_wiped_memory() {
 }
 
 #[test]
+fn what_a_read_hides_is_never_taken_as_a_value() {
+    let hidden = format!("key: {}", agentmux_common::typed_secrets::TYPED_FROM_VAULT);
+    let err = take_read(json!({ "value": hidden, "origin": "https://github.com" })).unwrap_err();
+    assert!(err.contains("nothing was saved"), "{err}");
+}
+
+#[test]
 fn the_answer_promises_screenshots_and_eval_only_when_the_element_was_marked() {
     assert!(captured_note(true).contains("eval is refused"));
     let unmarked = captured_note(false);

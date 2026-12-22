@@ -17,8 +17,9 @@
 //!
 //! When the form is sent with it (`credential.SignupSent`), srv records the user
 //! name sent and drops the tag. A form not sent within 30 minutes leaves the
-//! entry unconfirmed in the Vault. Choosing it again (the site refused the
-//! password) replaces the unconfirmed value, the refused one kept as a version.
+//! entry unconfirmed in the Vault. Choosing it again for the same user name (the
+//! site refused the password) replaces the unconfirmed value, the refused one kept
+//! as a version; another user name is another account, with an entry of its own.
 //! A sign-up sent with a password the person typed is offered "Save to Vault?"
 //! like a sign-in.
 
@@ -60,6 +61,7 @@ pub(crate) struct Field {
 #[derive(Debug, Clone)]
 struct Made {
     origin: String,
+    username: String,
     entry: String,
     at: Instant,
 }
@@ -147,7 +149,8 @@ pub(crate) async fn make_picked(state: &AppState, block_id: &str, keep_focus: bo
 /// is replaced (the site refused it), the refused one kept as a version.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn make_for(state: &AppState, block_id: &str, field: Field, profile: String, actor: &str, reason: &str, extra: Option<&'static str>, keep_focus: bool) -> Result<(String, String), String> {
-    let earlier = MADE.lock().get(block_id).filter(|m| m.origin == field.origin && m.at.elapsed() < CONFIRM_WITHIN).map(|m| m.entry.clone());
+    let username = field.username.clone();
+    let earlier = MADE.lock().get(block_id).filter(|m| m.origin == field.origin && m.username == username && m.at.elapsed() < CONFIRM_WITHIN).map(|m| m.entry.clone());
     let password = new_password(&field)?;
     let (origin, field_token) = (field.origin.clone(), field.field.clone());
     let space = Space { profile, origin: origin.clone(), realm: String::new(), proxy: false };
@@ -162,7 +165,7 @@ pub(crate) async fn make_for(state: &AppState, block_id: &str, field: Field, pro
     })
     .await
     .map_err(|e| e.to_string())??;
-    MADE.lock().insert(block_id.to_string(), Made { origin: origin.clone(), entry: entry.clone(), at: Instant::now() });
+    MADE.lock().insert(block_id.to_string(), Made { origin: origin.clone(), username, entry: entry.clone(), at: Instant::now() });
     super::vault_handlers::publish(state);
     let body = json!({ "block_id": block_id, "origin": origin, "field": field_token, "password": password.as_str(), "keep_focus": keep_focus });
     let filled = super::ui_handlers::proxy_value(state, "signup_fill", body, HOST_WAIT).await;
@@ -194,6 +197,13 @@ pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, username: Zer
             }
             Ok(None) => {}
             Err(e) => tracing::warn!(error = %e, "[signup] couldn't confirm the sign-up's password"),
+        }
+    } else {
+        // An Incognito tab keeps no sign-ins, so nothing is confirmed here. The form has gone all the same: the next
+        // password made in this pane is another account's.
+        let mut made = MADE.lock();
+        if made.get(block_id).is_some_and(|m| m.origin == origin) {
+            made.remove(block_id);
         }
     }
     super::browser_signin_offer::offer(state, block_id, origin, username, Some(password));

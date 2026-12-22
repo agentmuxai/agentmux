@@ -132,6 +132,19 @@ fn a_match_into_an_existing_entry_is_its_new_value_and_the_old_one_is_kept() {
 }
 
 #[test]
+fn a_refused_login_is_offered_again_once_a_capture_replaces_its_password() {
+    use crate::backend::vault::signins;
+    let s = store();
+    let fields = [("site".to_string(), "https://intranet.example.com".to_string())].into();
+    let entry = NewEntry { kind: "login".into(), label: "Intranet".into(), fields, tags: vec![], parts: Parts([("password".to_string(), "old-password-000".to_string())].into()) };
+    let id = create(&s, entry).unwrap();
+    signins::refused_by_id(&s, &id, "https://intranet.example.com").unwrap();
+    let cap = plan(&s, &[into_id(&id, CaptureFrom::Stdout("all".into()))], "Agent2-6", "set a password").unwrap();
+    let Outcome::Stored { .. } = cap.finish(&s, "new-password-111\n", "new-password-111", false, 0) else { panic!("stored") };
+    assert!(!s.vault_get(&id).unwrap().unwrap().tags.contains(signins::REFUSED));
+}
+
+#[test]
 fn an_entry_deleted_and_made_again_while_the_command_ran_is_not_written() {
     let s = store();
     let entry = |v: &str| NewEntry { kind: "api-key".into(), label: "GitHub".into(), fields: Default::default(), tags: vec![], parts: Parts([("value".to_string(), v.to_string())].into()) };
@@ -216,6 +229,18 @@ fn a_capture_stores_all_its_values_or_none() {
     let Outcome::Withheld { why, .. } = cap.finish(&s, out, out, false, 0) else { panic!("withheld") };
     assert!(why.contains("deleted while the command ran"), "{why}");
     assert!(s.vault_get("api-key-deploy-key").unwrap().is_none(), "nothing was stored");
+}
+
+#[test]
+fn the_text_shown_for_a_hidden_value_is_never_stored_over_a_real_one() {
+    let s = store();
+    let entry = NewEntry { kind: "api-key".into(), label: "GitHub".into(), fields: Default::default(), tags: vec![], parts: Parts([("value".to_string(), "ghp_old_value_000".to_string())].into()) };
+    let id = create(&s, entry).unwrap();
+    let cap = plan(&s, &[into_id(&id, CaptureFrom::Line(1))], "Agent2-6", "make").unwrap();
+    let out = agentmux_common::typed_secrets::TYPED_FROM_VAULT;
+    let Outcome::Withheld { why, .. } = cap.finish(&s, out, out, false, 0) else { panic!("withheld") };
+    assert!(why.contains("nothing was saved"), "{why}");
+    assert_eq!(value(&s, &id, "value"), "ghp_old_value_000");
 }
 
 #[test]
