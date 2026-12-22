@@ -560,6 +560,22 @@ async fn a_parked_agents_usage_limit_blocks_its_account() {
     assert!(blocked.get("limited").is_some_and(|why| why.contains("out of quota")), "{blocked:?}");
 }
 
+/// A model route's own credits running out is the route key's balance, not the plan's quota: the account of the pane on it
+/// stays free to take work.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_model_route_out_of_credits_does_not_block_the_plan_account() {
+    let state = test_state();
+    let (_, tab, _) = seed_leader(&state, "claude", "host", json!({})).await;
+    let accounts = [account("routed", "r@example.com", "valid")];
+    state.id_store.identity_upsert(&accounts[0]).unwrap();
+    let failure = json!({ "code": "usage_limit", "title": crate::agents::failure::ROUTE_CREDITS_TITLE, "detail": "d", "retryable": false });
+    new_block(&state, &tab, json!({ "view": "agent", "agentId": "a-routed", LAST_FAILURE_META_KEY: failure, RUN_ACCOUNT_META_KEY: "routed" })).await;
+
+    let blocked = account_blocks_at(&state, &accounts, agentmux_common::time::now_ms_u64());
+
+    assert!(!blocked.contains_key("routed"), "{blocked:?}");
+}
+
 /// `agent.list` lists a parked agent, with no tab.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn agent_list_includes_a_parked_agent_with_an_empty_tab() {
