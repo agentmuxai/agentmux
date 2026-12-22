@@ -748,6 +748,15 @@ describe("saving a change", () => {
         expect(h.updateEntry.mock.calls[0][0].opened_at).toBe(17);
     });
 
+    it("saves once however often the form is submitted while the save runs", async () => {
+        h.updateEntry.mockReturnValue(new Promise(() => {}));
+        mountEdit();
+        const form = dialog().querySelector("form")!;
+        fireEvent.submit(form);
+        fireEvent.submit(form);
+        expect(h.updateEntry).toHaveBeenCalledTimes(1);
+    });
+
     it("sends no parts when none were typed, so each keeps its value", async () => {
         mountEdit();
         fireEvent.click(btn("Save changes"));
