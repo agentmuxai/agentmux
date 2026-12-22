@@ -325,6 +325,11 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
             Some(r) => {
                 report(target, &r);
                 status::note(&target.collection, &target.machine, agentmux_common::time::now_ms(), &r.ended, r.behind);
+                // A round that had something refused is not in sync, whatever it took.
+                status::refused(&target.collection, &target.machine, &r.refused);
+                if target.kind == sync_capture::KIND {
+                    note_clocks(&store, target, &r);
+                }
                 if r.rewound {
                     name_the_machine_that_holds_more(&store, target);
                     note_restore(&store, target, &r);
@@ -334,7 +339,7 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
                     finished += 1;
                 }
                 // What a round brought into a Vault's membership shows in its form now.
-                if target.kind == sync_capture::KIND && (r.changed() || r.rewound || matches!(r.ended, Ended::Removed { .. })) {
+                if target.kind == sync_capture::KIND && (r.changed() || r.rewound || !r.refused.is_empty() || matches!(r.ended, Ended::Removed { .. })) {
                     crate::server::vault_handlers::publish_event(&state.broker);
                 }
                 let failed_before = last.get(&key).map_or(0, |l| l.failures);
@@ -485,6 +490,20 @@ fn note_restore(store: &Store, target: &Target, r: &Round) {
     let Ok(conn) = store.conn().lock() else { return };
     if restore_worthy(r, log::is_held(&conn, &target.collection).unwrap_or(true)) {
         status::note_restored(&target.collection, r.taken_back, &target.machine, agentmux_common::time::now_ms());
+    }
+}
+
+/// Notes in a Vault's history whose changes a round found dated ahead of the clock that was to take them.
+fn note_clocks(store: &Store, target: &Target, r: &Round) {
+    if r.skewed.is_empty() {
+        return;
+    }
+    let Ok(conn) = store.conn().lock() else { return };
+    for machine in &r.skewed {
+        tracing::warn!(collection = %target.collection, peer = %target.host, "sync: changes were refused for a date ahead; check the clocks of both computers");
+        if let Err(e) = sharing::note_clock(&conn, &target.collection, machine, agentmux_common::time::now_ms()) {
+            tracing::debug!(error = %e, "sync: the history could not note it");
+        }
     }
 }
 

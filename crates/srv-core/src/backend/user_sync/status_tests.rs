@@ -51,6 +51,7 @@ fn a_round_that_says_nothing_of_the_machines_is_not_noted_and_an_old_line_is_not
     note(c, "a", NOW, &Ended::NotActive, 0);
     note(c, "a", NOW, &Ended::NotAMemberThere, 0);
     note(c, "a", NOW, &Ended::Failed("store".into()), 0);
+    refused(c, "a", &["skew".to_string()]);
     assert_eq!(line(c, NOW + 1), None);
     note(c, "a", NOW, &Ended::Synced, 0);
     assert!(line(c, NOW + STALE_MS).is_some());
@@ -72,4 +73,22 @@ fn a_round_outcome_is_told_only_when_it_changes_and_a_missing_agent_comes_before
     assert_eq!(first_block(false, false), None);
     assert_eq!(first_block(false, true), Some(Block::NoKey));
     assert_eq!(first_block(true, true), Some(Block::NoAgent));
+}
+
+#[test]
+fn a_round_with_a_refused_change_is_not_in_sync() {
+    let c = "status-4";
+    note(c, "a", NOW, &Ended::Synced, 0);
+    refused(c, "a", &["skew".to_string()]);
+    assert_eq!(line(c, NOW + 1), Some(Line::Refused { clock: true, at_ms: NOW }));
+    note(c, "b", NOW + 2, &Ended::Synced, 3);
+    assert_eq!(line(c, NOW + 3), Some(Line::Refused { clock: true, at_ms: NOW }), "another machine being behind does not hide it");
+    note(c, "a", NOW + 4, &Ended::Synced, 0);
+    refused(c, "a", &[]);
+    assert_eq!(line(c, NOW + 5), Some(Line::Behind { by: 3, at_ms: NOW + 4 }), "its next round took everything");
+    refused(c, "b", &["fork".to_string()]);
+    assert_eq!(line(c, NOW + 6), Some(Line::Refused { clock: false, at_ms: NOW + 2 }));
+    note(c, "b", NOW + 7, &Ended::Distrusted("an answer over the cap".into()), 0);
+    assert_eq!(line(c, NOW + 8), Some(Line::Refused { clock: false, at_ms: NOW + 7 }), "an answer this machine will not take is not in sync either");
+    forget(c);
 }

@@ -11,21 +11,22 @@ use rusqlite::Connection;
 use serde::Serialize;
 
 use super::sharing::{self, clean_label};
+use super::sync_capture;
 use crate::backend::user_sync::members::{Change, Kind};
 use crate::backend::user_sync::status::{self, Block, Line};
 use crate::backend::user_sync::{chain_store, log};
 
-/// A machine that joined or was removed, as the history of the Vault's machines reads.
+/// A machine that joined or was removed, or whose change was refused for its date, as the history of the Vault's machines reads.
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct HistoryLine {
-    // `joined` or `removed`.
+    // `joined`, `removed`, or `clock` or `clockHere` for a change of another machine or this one refused for being dated ahead.
     pub kind: String,
-    // What the machine calls itself.
+    // What the machine calls itself; empty for `clockHere`.
     pub machine: String,
     // For a removal, the machine that signed it; empty for a join.
     pub by: String,
-    // When this machine saw the join, in milliseconds; 0 for a removal, which the membership chain does not date.
+    // When this machine saw the join or the refused change, in milliseconds; 0 for a removal, which the membership chain does not date.
     #[ts(type = "number")]
     pub at: i64,
 }
@@ -34,9 +35,10 @@ pub struct HistoryLine {
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct SyncLine {
-    // `in_sync`, `behind`, `unreachable`, or `no_agent` or `no_key` when this machine cannot share at all.
+    // `in_sync`, `behind`, `unreachable`, `waiting` (not all that came could be applied), `clock` or `refused` (not all was
+    // taken, `clock` for a date ahead), or `no_agent` or `no_key` when this machine cannot share at all.
     pub state: String,
-    // For `behind`, how many changes the others hold that this machine has not taken yet.
+    // For `behind`, how many changes the others hold that this machine has not taken yet; for `waiting`, how many could not be applied.
     pub behind: u32,
     // When the round it comes from ended, in milliseconds.
     #[ts(type = "number")]
@@ -87,7 +89,7 @@ pub(crate) fn name_forks(counts: Vec<(String, u32)>, names: &[(String, String)])
 
 /// The machines that joined the shared Vault `collection` after this machine first saw it (oldest first), then the ones removed from it, in the
 /// order of the membership chain. A removal is named by who signed it and not dated: the chain carries no time.
-pub fn lines(conn: &Connection, collection: &str) -> Vec<HistoryLine> {
+pub fn lines(conn: &Connection, collection: &str, me: Option<&str>) -> Vec<HistoryLine> {
     let mut out: Vec<HistoryLine> = sharing::joined_lines(conn, collection)
         .unwrap_or_default()
         .into_iter()
@@ -107,11 +109,17 @@ pub fn lines(conn: &Connection, collection: &str) -> Vec<HistoryLine> {
             _ => {}
         }
     }
+    for (machine, at) in sharing::clock_lines(conn, collection).unwrap_or_default() {
+        let here = me == Some(machine.as_str());
+        let name = names.get(&machine).cloned().unwrap_or_else(|| machine.chars().take(8).collect());
+        let (kind, name) = if here { ("clockHere", String::new()) } else { ("clock", name) };
+        out.push(HistoryLine { kind: kind.into(), machine: name, by: String::new(), at });
+    }
     out
 }
 
 /// What the last rounds said of the Vault `collection`, if there has been one lately.
-pub fn sync_line(collection: &str, now_ms: i64) -> Option<SyncLine> {
+pub fn sync_line(conn: &Connection, collection: &str, now_ms: i64) -> Option<SyncLine> {
     if let Some(block) = status::blocked() {
         let state = match block {
             Block::NoAgent => "no_agent",
@@ -120,7 +128,12 @@ pub fn sync_line(collection: &str, now_ms: i64) -> Option<SyncLine> {
         return Some(SyncLine { state: state.into(), behind: 0, at: now_ms });
     }
     Some(match status::line(collection, now_ms)? {
-        Line::InSync { at_ms } => SyncLine { state: "in_sync".into(), behind: 0, at: at_ms },
+        // Nothing is left to come, but not all that came is in the Vault: `behind` counts what waits.
+        Line::InSync { at_ms } => match sync_capture::stuck(conn, collection) {
+            0 => SyncLine { state: "in_sync".into(), behind: 0, at: at_ms },
+            waiting => SyncLine { state: "waiting".into(), behind: waiting, at: at_ms },
+        },
+        Line::Refused { clock, at_ms } => SyncLine { state: if clock { "clock" } else { "refused" }.into(), behind: 0, at: at_ms },
         Line::Behind { by, at_ms } => SyncLine { state: "behind".into(), behind: u32::try_from(by).unwrap_or(u32::MAX), at: at_ms },
         Line::Unreachable { at_ms } => SyncLine { state: "unreachable".into(), behind: 0, at: at_ms },
     })

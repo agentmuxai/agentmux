@@ -13,6 +13,7 @@ const TABLES: [(&str, &str); 15] = [
     ("db_sync_state", "collection"),
     ("db_sync_epoch_cut", "collection"),
     ("db_sync_recheck", "collection"),
+    ("db_sync_aside", "collection"),
     ("db_sync_mark", "collection"),
     ("db_sync_chain", "collection"),
     ("db_sync_chain_head", "collection"),

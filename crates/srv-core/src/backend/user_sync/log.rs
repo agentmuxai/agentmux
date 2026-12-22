@@ -9,7 +9,7 @@
 //!
 //! Functions take a `&Connection` so the whole layer is tested against in-memory stores of fake machines.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,12 @@ pub(crate) const SCHEMA: &str = "
         PRIMARY KEY (collection, record)
     );
     CREATE TABLE IF NOT EXISTS db_sync_recheck (
+        collection TEXT NOT NULL,
+        origin     TEXT NOT NULL,
+        seq        INTEGER NOT NULL,
+        PRIMARY KEY (collection, origin, seq)
+    );
+    CREATE TABLE IF NOT EXISTS db_sync_aside (
         collection TEXT NOT NULL,
         origin     TEXT NOT NULL,
         seq        INTEGER NOT NULL,
@@ -227,7 +233,8 @@ pub fn reset_epochs(conn: &Connection, id: &str, epoch: u32, cuts: &[(u32, &Vect
 }
 
 /// Whether each row of the collection counts: it is at the collection's epoch, or within the end its origin had at its
-/// own epoch. (A row at any other epoch is void: kept so its origin's sequence is unbroken, and changing nothing.)
+/// own epoch, and it was not set aside for its date (`aside`). (A row that does not count is kept so its origin's sequence
+/// is unbroken, and changes nothing.)
 fn standing(conn: &Connection, id: &str) -> rusqlite::Result<BTreeMap<(String, u64), bool>> {
     let mut stmt = conn.prepare(
         "SELECT l.origin, l.seq, (l.epoch = (SELECT epoch FROM db_sync_collections WHERE id = ?1)
@@ -236,7 +243,11 @@ fn standing(conn: &Connection, id: &str) -> rusqlite::Result<BTreeMap<(String, u
          FROM db_sync_log l WHERE l.collection = ?1",
     )?;
     let rows = stmt.query_map(params![id], |r| Ok(((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64), r.get::<_, bool>(2)?)))?;
-    rows.collect()
+    let mut out: BTreeMap<(String, u64), bool> = rows.collect::<Result<_, _>>()?;
+    for row in super::aside::all(conn, id)? {
+        out.insert(row, false);
+    }
+    Ok(out)
 }
 
 /// Settles the records that a change of the epoch ends moved rows in or out of ([`reset_epochs`] notes them): a write
@@ -256,6 +267,7 @@ pub fn recheck(conn: &Connection, collection: &str, me: &str, adapter: &dyn Adap
         rows.collect::<Result<_, _>>()?
     };
     let standing = standing(&tx, collection)?;
+    let set_aside = super::aside::all(&tx, collection)?;
     let mut moved = 0;
     for record in records {
         let mut counted: Vec<Record> = {
@@ -263,7 +275,10 @@ pub fn recheck(conn: &Connection, collection: &str, me: &str, adapter: &dyn Adap
             let rows = stmt.query_map(params![collection, record], record_of)?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
-        counted.retain(|r| r.header.origin == me || standing.get(&(r.header.origin.clone(), r.header.seq)).copied().unwrap_or(false));
+        counted.retain(|r| {
+            let row = (r.header.origin.clone(), r.header.seq);
+            !set_aside.contains(&row) && (r.header.origin == me || standing.get(&row).copied().unwrap_or(false))
+        });
         counted.sort_by(|a, b| a.header.version.cmp(&b.header.version));
         let mut state: Option<&Header> = None;
         for r in &counted {
@@ -527,7 +542,7 @@ pub fn rewound(me: &str, mine: &Vector, theirs: &Vector) -> bool {
     theirs.get(me).copied().unwrap_or(0) > mine.get(me).copied().unwrap_or(0)
 }
 
-fn insert_log(conn: &Connection, rec: &Record) -> rusqlite::Result<()> {
+pub(super) fn insert_log(conn: &Connection, rec: &Record) -> rusqlite::Result<()> {
     let h = &rec.header;
     let base = h.base.as_ref();
     conn.execute(
@@ -589,10 +604,11 @@ pub fn live_elsewhere(conn: &Connection, collection: &str, record: &str) -> rusq
     Ok(n > 0)
 }
 
-/// The highest version this store holds in a collection, from any origin.
+/// The highest version this store holds in a collection, from any origin, leaving out what was set aside for its date.
 fn max_version(conn: &Connection, collection: &str) -> rusqlite::Result<Option<Version>> {
     conn.query_row(
-        "SELECT wall_ms, counter, machine FROM db_sync_log WHERE collection = ?1
+        "SELECT wall_ms, counter, machine FROM db_sync_log l WHERE collection = ?1
+         AND NOT EXISTS (SELECT 1 FROM db_sync_aside a WHERE a.collection = l.collection AND a.origin = l.origin AND a.seq = l.seq)
          ORDER BY wall_ms DESC, counter DESC, machine DESC LIMIT 1",
         params![collection],
         |r| Ok(Version { wall_ms: r.get(0)?, counter: r.get(1)?, machine: r.get(2)? }),
@@ -791,7 +807,7 @@ fn void_is_full(conn: &Connection, collection: &str, origin: &str, size: i64) ->
 pub fn since(conn: &Connection, collection: &str, vector: &Vector, limit: usize) -> rusqlite::Result<Vec<Record>> {
     let mut origins = conn.prepare("SELECT DISTINCT origin FROM db_sync_log WHERE collection = ?1 ORDER BY origin")?;
     let names: Vec<String> = origins.query_map(params![collection], |r| r.get(0))?.collect::<Result<_, _>>()?;
-    let mut out = Vec::new();
+    let mut queues: Vec<VecDeque<Record>> = Vec::new();
     for origin in names {
         let after = vector.get(&origin).copied().unwrap_or(0) as i64;
         let mut stmt = conn.prepare(&format!(
@@ -801,14 +817,16 @@ pub fn since(conn: &Connection, collection: &str, vector: &Vector, limit: usize)
              ORDER BY seq LIMIT ?4"
         ))?;
         let rows = stmt.query_map(params![collection, origin, after, limit as i64], record_of)?;
-        for r in rows {
-            out.push(r?);
-        }
+        queues.push(rows.collect::<Result<_, _>>()?);
     }
-    // Oldest version first, so a record arrives after the ones it replaced (an origin's own versions rise with its
-    // sequence, so each origin's records still come in sequence, and a cut at `limit` keeps a prefix of each).
-    out.sort_by(|a, b| a.header.version.cmp(&b.header.version));
-    out.truncate(limit);
+    // Oldest version first, so a record arrives after the ones it replaced, and each origin's own in sequence, so a cut at
+    // `limit` keeps a prefix of each. An origin's versions rise with its sequence except where its clock was put back.
+    let mut out = Vec::new();
+    while out.len() < limit {
+        let next = queues.iter_mut().filter(|q| !q.is_empty()).min_by(|a, b| a[0].header.version.cmp(&b[0].header.version));
+        let Some(queue) = next else { break };
+        out.extend(queue.pop_front());
+    }
     Ok(out)
 }
 

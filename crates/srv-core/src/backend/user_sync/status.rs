@@ -23,6 +23,8 @@ pub enum Line {
     Behind { by: u64, at_ms: i64 },
     /// No machine answered.
     Unreachable { at_ms: i64 },
+    /// A machine that answered took not all it was given, or gave what was not taken; `clock` when for a date ahead.
+    Refused { clock: bool, at_ms: i64 },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -30,6 +32,8 @@ struct Seen {
     at_ms: i64,
     reached: bool,
     behind: u64,
+    /// Something was refused in the round; `true` when for a date ahead.
+    refused: Option<bool>,
 }
 
 static SEEN: Mutex<BTreeMap<(String, String), Seen>> = Mutex::new(BTreeMap::new());
@@ -42,11 +46,22 @@ fn seen() -> MutexGuard<'static, BTreeMap<(String, String), Seen>> {
 /// machines' reach (this install does not hold the lock, the collection is not here, the machine was removed, a store error) is not noted.
 pub fn note(collection: &str, peer: &str, at_ms: i64, ended: &Ended, behind: u64) {
     let reached = match ended {
-        Ended::Synced => true,
+        Ended::Synced | Ended::Distrusted(_) => true,
         Ended::Unreachable(_) | Ended::PeerIdle => false,
         _ => return,
     };
-    seen().insert((collection.to_string(), peer.to_string()), Seen { at_ms, reached, behind: if reached { behind } else { 0 } });
+    let distrusted = matches!(ended, Ended::Distrusted(_)).then_some(false);
+    seen().insert((collection.to_string(), peer.to_string()), Seen { at_ms, reached, behind: if reached { behind } else { 0 }, refused: distrusted });
+}
+
+/// Adds to the round just noted the kinds of the records it had refused (`Round::refused`), if it had any.
+pub fn refused(collection: &str, peer: &str, kinds: &[String]) {
+    if kinds.is_empty() {
+        return;
+    }
+    if let Some(s) = seen().get_mut(&(collection.to_string(), peer.to_string())) {
+        s.refused = Some(kinds.iter().any(|k| k == "skew"));
+    }
 }
 
 /// Why this machine cannot share a Vault at all.
@@ -138,6 +153,10 @@ pub fn line(collection: &str, now_ms: i64) -> Option<Line> {
     let answered: Vec<&Seen> = recent.iter().filter(|s| s.reached).collect();
     if answered.is_empty() {
         return Some(Line::Unreachable { at_ms: newest });
+    }
+    // A date ahead is said first: the person can put it right.
+    if let Some((clock, at_ms)) = answered.iter().filter_map(|s| s.refused.map(|clock| (clock, s.at_ms))).max() {
+        return Some(Line::Refused { clock, at_ms });
     }
     let by = answered.iter().map(|s| s.behind).max().unwrap_or(0);
     let at_ms = answered.iter().map(|s| s.at_ms).max().unwrap_or(newest);

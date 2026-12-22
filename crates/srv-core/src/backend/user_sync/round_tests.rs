@@ -13,7 +13,7 @@ use super::members::{Change, Entry, Policy};
 use super::ops::{self, Held, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq};
 use super::ops_tests::{ended, node, three, Node, C, NOW};
 use super::ops::{Ctx, KeyDelivery};
-use super::hlc::Version;
+use super::hlc::{Version, MAX_SKEW_MS};
 use super::record::{Header, FloorProof, Record};
 use super::members::Subject;
 use super::seal::KeyRing;
@@ -783,4 +783,77 @@ fn a_floor_near_the_top_of_the_number_range_is_refused_whoever_signed_it() {
     let r = round_hearing(&mut d, &mut a, high, None);
     assert!(r.refused.iter().any(|n| n == "floor"), "{:?}", r.refused);
     assert_eq!(super::floor::floor(&d.conn, C, &a.id).unwrap(), 0);
+}
+
+const DAY: i64 = 24 * 60 * 60 * 1000;
+
+/// A change `node` makes while its clock reads `at`.
+fn write_at(node: &mut Node, record: &str, body: &str, at: i64) {
+    let mut signer = log::Signer { machine: &node.id, private: &node.private, clock: &mut node.clock };
+    log::append_local_with(&node.conn, &mut signer, C, record, false, at, super::seal::sealer(&node.ring, body.as_bytes())).unwrap();
+}
+
+fn dated(node: &Node, record: &str) -> i64 {
+    log::current(&node.conn, C, record).unwrap().expect("the record is here").header.version.wall_ms
+}
+
+#[test]
+fn a_change_dated_ahead_is_said_and_goes_through_once_the_clock_is_right() {
+    let (mut a, mut b, _) = three("kanban");
+    // b's clock is a day ahead when it writes and syncs: a refuses, and the round says so.
+    b.now = NOW + DAY;
+    write_at(&mut b, "task.1", "early", NOW + DAY);
+    let r = round(&mut b, &mut a);
+    assert_eq!(r.ended, Ended::Synced);
+    assert!(r.refused.iter().any(|k| k == "skew"), "{r:?}");
+    assert_eq!(r.skewed, vec![b.id.clone()], "whose changes were dated ahead");
+    assert!(log::current(&a.conn, C, "task.1").unwrap().is_none());
+    // The clock is put right, and one more change is made.
+    b.now = NOW;
+    write_at(&mut b, "task.2", "right", NOW);
+    let r = round(&mut b, &mut a);
+    assert!(r.refused.is_empty(), "{r:?}");
+    for record in ["task.1", "task.2"] {
+        assert!(dated(&a, record) <= NOW + MAX_SKEW_MS, "{record} is taken with a date from the right clock");
+    }
+    assert_eq!(a.vector(C), b.vector(C));
+    // And what follows is ordinary: nothing is dated ahead any more, on either side.
+    write_at(&mut b, "task.1", "later", NOW + 1);
+    write_at(&mut a, "task.3", "from a", NOW + 1);
+    let r = round(&mut b, &mut a);
+    assert!(r.refused.is_empty(), "{r:?}");
+    assert_eq!((r.pulled, r.pushed), (1, 1));
+    assert!(dated(&a, "task.1") <= NOW + MAX_SKEW_MS && dated(&a, "task.3") <= NOW + MAX_SKEW_MS);
+}
+
+#[test]
+fn a_peer_with_a_slow_clock_has_nothing_rewritten_or_set_aside_and_takes_it_all_once_put_right() {
+    let (mut a, mut b, _) = three("kanban");
+    a.now = NOW - DAY;
+    write_at(&mut b, "task.1", "one", NOW);
+    write_at(&mut b, "task.2", "two", NOW + 1);
+    let before = b.vector(C);
+    let r = round(&mut b, &mut a);
+    assert!(r.refused.iter().any(|k| k == "skew"), "{r:?}");
+    assert_eq!(b.vector(C), before, "b's clock says its records are not ahead, so none is written again");
+    assert!(log::current(&a.conn, C, "task.1").unwrap().is_none());
+    a.now = NOW;
+    let r = round(&mut b, &mut a);
+    assert!(r.refused.is_empty(), "{r:?}");
+    assert_eq!(dated(&a, "task.1"), NOW);
+    assert_eq!(a.vector(C), b.vector(C));
+}
+
+#[test]
+fn a_stuck_backlog_longer_than_one_batch_still_goes_through() {
+    let (mut a, mut b, _) = three("kanban");
+    b.now = NOW + DAY;
+    for i in 0..(ops::MAX_BATCH_RECORDS + 20) {
+        write_at(&mut b, &format!("task.{i}"), "x", NOW + DAY);
+    }
+    b.now = NOW;
+    let r = round(&mut b, &mut a);
+    assert!(r.refused.is_empty(), "{r:?}");
+    assert_eq!(a.vector(C), b.vector(C));
+    assert!(dated(&a, "task.0") <= NOW + MAX_SKEW_MS);
 }

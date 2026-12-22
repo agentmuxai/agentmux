@@ -17,6 +17,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use super::adapter::Adapter;
+use super::aside;
 use super::chain_store;
 use super::floor;
 use super::hlc::Clock;
@@ -230,7 +231,7 @@ fn weight(r: &Record) -> usize {
     r.body.len() + HEADER_WEIGHT
 }
 
-fn within_caps(records: &[Record]) -> bool {
+pub(super) fn within_caps(records: &[Record]) -> bool {
     let bytes: usize = records.iter().map(weight).sum();
     records.len() <= MAX_BATCH_RECORDS
         && (records.len() <= 1 || bytes <= MAX_BATCH_BYTES)
@@ -386,12 +387,12 @@ pub fn push(ctx: &mut Ctx, caller: &str, req: &PushReq, adapter: &dyn Adapter) -
     }
     let pins = state.pins();
     let mut results = Vec::with_capacity(req.records.len());
-    for rec in &req.records {
+    for (i, rec) in req.records.iter().enumerate() {
         if rec.header.collection != req.collection {
             results.push(Err(Refused::UnknownCollection));
             continue;
         }
-        match log::apply_remote(ctx.conn, rec, &pins, ctx.clock, ctx.now_ms, adapter) {
+        match aside::apply_in_batch(ctx.conn, rec, &req.records[i + 1..], &pins, ctx.clock, ctx.now_ms, adapter, &Vector::new()) {
             Ok(o) => results.push(Ok(o)),
             Err(SyncError::Refused(r)) => results.push(Err(r)),
             Err(SyncError::Db(e)) => return Err(e.into()),

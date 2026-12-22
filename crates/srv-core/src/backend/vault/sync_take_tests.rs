@@ -472,6 +472,12 @@ fn a_kind_this_machine_does_not_know_is_not_taken() {
     // The log holds it, so it is not sent again: it stays noted, and a retake (after an upgrade) tries it again.
     let again = Taker { machine: &b.id, store: &b.store, ring: &b.ring, key: &key(), profiles: &Known(&[]) }.retake(VAULT, NOW + 10).unwrap();
     assert!(matches!(&again[..], [(_, Ok(Effect::Deferred(_)))]), "{again:?}");
+    // One more round's retake is nothing to tell of yet; after a few it is counted for the pane.
+    assert_eq!(sync_capture::stuck(&b.store.conn().lock().unwrap(), VAULT), 0);
+    for at in 1..sync_capture::STUCK_AFTER {
+        Taker { machine: &b.id, store: &b.store, ring: &b.ring, key: &key(), profiles: &Known(&[]) }.retake(VAULT, NOW + 10 + i64::from(at)).unwrap();
+    }
+    assert_eq!(sync_capture::stuck(&b.store.conn().lock().unwrap(), VAULT), 1);
 }
 
 #[test]

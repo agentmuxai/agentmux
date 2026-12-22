@@ -80,6 +80,15 @@ impl Clock {
         Ok(())
     }
 
+    /// Forgets a time further ahead of `now_ms` than a receiver takes, which a clock that was wrong left behind: the next
+    /// version is made from the time now.
+    pub fn settle(&mut self, now_ms: i64) {
+        if self.last_wall.saturating_sub(now_ms) > MAX_SKEW_MS {
+            self.last_wall = 0;
+            self.last_counter = 0;
+        }
+    }
+
     /// Moves the clock to at least `held`, a version already stored here (no skew check: it was accepted when it
     /// was stored). A clock made fresh after a restart is raised this way, so it never makes a version at or
     /// before one already held.

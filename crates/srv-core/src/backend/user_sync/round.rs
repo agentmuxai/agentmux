@@ -15,10 +15,12 @@
 //! sequence skipped) ends the pull so the next round takes it again from the membership step.
 
 use super::adapter::AdapterSource;
+use super::aside;
 use super::chain_store;
 use super::floor;
 use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
 use super::members::{Change, Entry, Kind, MemberError, Taken};
+use super::record::Record;
 use super::ops::{self, Ctx, Held, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq};
 
 /// The most batches one round pulls or pushes: a peer with more waits for the next round.
@@ -92,6 +94,8 @@ pub struct Round {
     pub pushed: usize,
     /// Records refused on either side, by kind (the refusal's name).
     pub refused: Vec<String>,
+    /// The machines (by id) whose records were refused for being dated ahead, on either side: theirs, or this one.
+    pub skewed: Vec<String>,
     /// The peer holds more of this machine's own records than this machine does: it looks restored from a backup.
     pub rewound: bool,
     /// For a round that found this machine restored from a backup, how many of its own records it took back from the peer: the ones the log
@@ -103,7 +107,7 @@ pub struct Round {
 
 impl Round {
     fn new() -> Round {
-        Round { ended: Ended::Synced, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled: 0, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new(), rewound: false, taken_back: 0, behind: 0 }
+        Round { ended: Ended::Synced, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled: 0, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new(), skewed: Vec::new(), rewound: false, taken_back: 0, behind: 0 }
     }
 
     fn end(mut self, ended: Ended) -> Round {
@@ -127,6 +131,12 @@ impl Round {
         };
         if !self.refused.iter().any(|r| r == name) {
             self.refused.push(name.to_string());
+        }
+    }
+
+    fn dated_ahead(&mut self, origin: &str) {
+        if !self.skewed.iter().any(|m| m == origin) {
+            self.skewed.push(origin.to_string());
         }
     }
 
@@ -331,19 +341,22 @@ fn pull_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
                 out.refuse(&Refused::Floor { origin: origin.clone() });
             }
             source.using(conn, |adapter| {
-                for rec in &ans.records {
+                for (i, rec) in ans.records.iter().enumerate() {
                     // Only the collection asked about: its members' pins say nothing of another collection's.
                     if rec.header.collection != collection {
                         out.refuse(&Refused::UnknownCollection);
                         continue;
                     }
-                    match log::apply_remote_floored(conn, rec, &pins, ctx.clock, ctx.now_ms, adapter, &claims.usable) {
+                    match aside::apply_in_batch(conn, rec, &ans.records[i + 1..], &pins, ctx.clock, ctx.now_ms, adapter, &claims.usable) {
                         Ok(Outcome::Applied) => out.pulled += 1,
                         Ok(Outcome::KeptLocal) => out.kept_local += 1,
                         Ok(Outcome::Conflict) => out.conflicts += 1,
                         Ok(Outcome::Duplicate | Outcome::Void) => {}
                         Err(SyncError::Refused(why)) => {
                             out.refuse(&why);
+                            if matches!(why, Refused::Skew(_)) {
+                                out.dated_ahead(&rec.header.origin);
+                            }
                             // A skipped sequence or an epoch not reached yet: what follows from that origin would be
                             // refused the same way, so the round leaves it for the next one.
                             stalled |= matches!(why, Refused::Gap { .. } | Refused::Epoch { .. });
@@ -378,15 +391,50 @@ fn sweep<S: Session>(s: &mut S, collection: &str) -> Result<(), Ended> {
     Ok(())
 }
 
+/// The next batch for a peer holding `theirs`, and whether its last record is only there to show that this machine's clock
+/// was put back (`aside::proof`).
+fn next_push(ctx: &mut Ctx, collection: &str, theirs: &log::Vector) -> Result<(Vec<Record>, bool), Ended> {
+    let mut records = log::since(ctx.conn, collection, theirs, ops::MAX_BATCH_RECORDS).map_err(db)?;
+    floor::keep_contiguous(ctx.conn, collection, &mut records, theirs).map_err(db)?;
+    ops::cap_bytes(&mut records);
+    let Some(proof) = aside::proof(ctx.conn, collection, ctx.me.id, &records, ctx.now_ms).map_err(db)? else {
+        return Ok((records, false));
+    };
+    records.push(proof);
+    // Room for it is made before it, from the end: what is left out comes in the next batch.
+    while records.len() > 2 && !ops::within_caps(&records) {
+        records.remove(records.len() - 2);
+    }
+    Ok((records, true))
+}
+
+/// Writes again what the peer refused as dated ahead, where this machine's clock says so too (`aside::restamp`): the peer
+/// holds `peer_has` of this machine's records. Whether anything was set aside. Not while nothing may be sealed.
+fn write_again<S: Session>(s: &mut S, collection: &str, peer_has: u64, out: &mut Round) -> Result<bool, Ended> {
+    let done = lent(s, |ctx| {
+        if !ops::may_seal(ctx, collection) {
+            return Ok(0);
+        }
+        let ring = ctx.keys.ring(collection);
+        let mut signer = Signer { machine: ctx.me.id, private: ctx.me.private, clock: &mut *ctx.clock };
+        aside::restamp(ctx.conn, &mut signer, &ring, collection, peer_has, ctx.now_ms)
+    })?;
+    match done {
+        Ok(n) => {
+            out.reissued += n;
+            Ok(n > 0)
+        }
+        Err(SyncError::Db(e)) => Err(db(e)),
+        Err(_) => Ok(false),
+    }
+}
+
 /// Pushes what the peer lacks, batch by batch, until it holds all of it or a batch moves nothing.
 fn push_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str, mut theirs: log::Vector, out: &mut Round) -> Result<(), Ended> {
+    let me = lent(s, |ctx| ctx.me.id.to_string())?;
+    let mut written_again = false;
     for _ in 0..MAX_BATCHES {
-        let records = lent(s, |ctx| {
-            let mut records = log::since(ctx.conn, collection, &theirs, ops::MAX_BATCH_RECORDS).map_err(db)?;
-            floor::keep_contiguous(ctx.conn, collection, &mut records, &theirs).map_err(db)?;
-            ops::cap_bytes(&mut records);
-            Ok::<_, Ended>(records)
-        })??;
+        let (records, proof) = lent(s, |ctx| next_push(ctx, collection, &theirs))??;
         if records.is_empty() {
             break;
         }
@@ -394,12 +442,31 @@ fn push_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
         if ans.results.len() != records.len() {
             return Err(Ended::Distrusted("a push answer that does not match the request".into()));
         }
-        for result in &ans.results {
+        let mut refusals = Vec::new();
+        // The proof's own answer (the last) says nothing: it is out of sequence on purpose.
+        for (rec, result) in records.iter().zip(&ans.results).take(records.len() - usize::from(proof)) {
             match result {
                 Ok(Outcome::Applied | Outcome::KeptLocal | Outcome::Conflict) => out.pushed += 1,
                 Ok(Outcome::Duplicate | Outcome::Void) => {}
-                Err(why) => out.refuse(why),
+                Err(why) => {
+                    if matches!(why, Refused::Skew(_)) {
+                        out.dated_ahead(&rec.header.origin);
+                    }
+                    refusals.push(why);
+                }
             }
+        }
+        // Once a round: what was refused for its date is written again, and these refusals are not the round's last word.
+        if !written_again && refusals.iter().any(|why| matches!(why, Refused::Skew(_))) {
+            let peer_has = ans.vector.get(&me).copied().unwrap_or(0);
+            written_again = write_again(s, collection, peer_has, out)?;
+            if written_again {
+                theirs = ans.vector;
+                continue;
+            }
+        }
+        for why in refusals {
+            out.refuse(why);
         }
         let moved = ans.vector != theirs;
         theirs = ans.vector;

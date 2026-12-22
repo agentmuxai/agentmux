@@ -758,3 +758,33 @@ fn what_a_removed_machine_wrote_before_the_removal_stays_with_the_machines_that_
     assert_eq!(a.pass(NOW + 6).taken, 0);
     assert_eq!(a.label_in(WORK, &record).as_deref(), Some("from b"));
 }
+
+#[test]
+fn the_pane_does_not_say_in_sync_while_changes_wait_and_its_history_names_whose_clock_was_ahead() {
+    let (a, b, _, collection, _, _) = three_in_work();
+    let listed = |m: &Machine| vaults::list_for(&m.store, Some(&m.id)).unwrap().into_iter().find(|v| v.id == WORK).unwrap().sharing.unwrap();
+    let now = agentmux_common::time::now_ms();
+    status::note(&collection, &b.id, now, &Ended::Synced, 0);
+    for _ in 0..sync_capture::STUCK_AFTER {
+        sync_capture::retake_mark(&a.store, &collection, "a-record", None).unwrap();
+        sync_capture::retried(&a.store, &collection, "a-record").unwrap();
+    }
+    let line = listed(&a).sync.unwrap();
+    assert_eq!((line.state.as_str(), line.behind), ("waiting", 1));
+    sync_capture::retake_clear(&a.store, &collection, "a-record").unwrap();
+    assert_eq!(listed(&a).sync.unwrap().state, "in_sync");
+    status::refused(&collection, &b.id, &["skew".to_string()]);
+    assert_eq!(listed(&a).sync.unwrap().state, "clock");
+    status::refused(&collection, &b.id, &["fork".to_string()]);
+    assert_eq!(listed(&a).sync.unwrap().state, "refused");
+    status::forget(&collection);
+
+    for (whose, at) in [(&b.id, now), (&a.id, now + 1), (&b.id, now + 2)] {
+        note_clock(&a.store.conn().lock().unwrap(), &collection, whose, at).unwrap();
+    }
+    let history = listed(&a).history.unwrap();
+    let mut clocks: Vec<(&str, i64)> = history.iter().filter(|l| l.kind.starts_with("clock")).map(|l| (l.kind.as_str(), l.at)).collect();
+    clocks.sort();
+    assert_eq!(clocks, vec![("clock", now + 2), ("clockHere", now + 1)], "one line for each machine, at the last time");
+    assert!(history.iter().find(|l| l.kind == "clock").is_some_and(|l| !l.machine.is_empty()), "and the other one is named");
+}

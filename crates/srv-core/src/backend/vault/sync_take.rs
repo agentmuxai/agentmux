@@ -296,7 +296,9 @@ impl Taker<'_> {
                 continue;
             };
             let effect = self.current(&rec, lost.as_deref(), true, now_ms);
-            if !matches!(effect, Err(_) | Ok(Effect::Deferred(_))) {
+            if matches!(effect, Err(_) | Ok(Effect::Deferred(_))) {
+                sync_capture::retried(self.store, vault, &record)?;
+            } else {
                 sync_capture::retake_clear(self.store, vault, &record)?;
             }
             out.push((record, effect));

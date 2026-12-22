@@ -231,11 +231,11 @@ fn sharing_line(store: &Store, s: &super::sharing::Sharing, me: Option<&str>) ->
     let names: Vec<(String, String)> = listed.iter().map(|m| (m.id.clone(), m.name.clone())).collect();
     let machines = listed.into_iter().map(|m| MachineLine { here: me == Some(m.id.as_str()), id: m.id, name: m.name }).collect();
     let removed = me.is_some_and(|me| super::sharing_remove::was_removed(&conn, &s.collection, me));
-    let history = Some(sharing_history::lines(&conn, &s.collection)).filter(|lines| !lines.is_empty());
+    let history = Some(sharing_history::lines(&conn, &s.collection, me)).filter(|lines| !lines.is_empty());
     let held = me.and_then(|me| sharing_history::held_line(&conn, &s.collection, me, &names));
     let restored = sharing_history::restored_line(&s.collection, agentmux_common::time::now_ms(), &names);
     let forks = Some(sharing_history::fork_lines(&conn, &s.collection, &names)).filter(|lines| !lines.is_empty());
-    let sync = sharing_history::sync_line(&s.collection, agentmux_common::time::now_ms());
+    let sync = sharing_history::sync_line(&conn, &s.collection, agentmux_common::time::now_ms());
     let rejoining = removed && super::sharing_rejoin::is_asking(&conn, &s.collection);
     VaultSharing { tier: "lan".into(), role: s.role.text().into(), from: s.from_label.clone(), held, restored, forks, history, joins: Vec::new(), machines, removed, rejoining, sync }
 }

@@ -155,6 +155,9 @@ function SyncLine(props: { sharing: VaultSharing }): JSX.Element {
                     <Show when={line().state === "unreachable"}>{t("vault.sharing.syncUnreachable", { when: formatWhen(line().at) })}</Show>
                     <Show when={line().state === "no_agent"}>{t("vault.sharing.syncNoAgent")}</Show>
                     <Show when={line().state === "no_key"}>{t("vault.sharing.syncNoKey")}</Show>
+                    <Show when={line().state === "clock"}>{t("vault.sharing.syncClock")}</Show>
+                    <Show when={line().state === "refused"}>{t("vault.sharing.syncRefused")}</Show>
+                    <Show when={line().state === "waiting"}>{t("vault.sharing.syncWaiting", { count: line().behind })}</Show>
                 </p>
             )}
         </Show>
@@ -211,10 +214,12 @@ const SHOWN_HISTORY = 10;
 
 const historyText = (l: HistoryLine): string => {
     const machine = l.machine || t("vault.sharing.machineUnnamed");
+    if (l.kind === "clock") return t("vault.sharing.historyClock", { machine, when: formatWhen(l.at) });
+    if (l.kind === "clockHere") return t("vault.sharing.historyClockHere", { when: formatWhen(l.at) });
     return l.kind === "removed" ? t("vault.sharing.historyRemoved", { machine, by: l.by || t("vault.sharing.machineUnnamed") }) : t("vault.sharing.historyJoined", { machine, when: formatWhen(l.at) });
 };
 
-/** Which machines joined and which were removed, the latest last. */
+/** Which machines joined, which were removed and whose changes were refused for their date. */
 function MachineHistory(props: { vault: VaultInfo; lines: HistoryLine[] }): JSX.Element {
     return (
         <Show when={props.lines.length > 0}>

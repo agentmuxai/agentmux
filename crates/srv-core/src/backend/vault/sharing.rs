@@ -55,6 +55,20 @@ pub(super) const SCHEMA: &str = "
         baseline   INTEGER NOT NULL,
         PRIMARY KEY (collection, machine)
     );
+    -- The records of a Vault the store still could not take when it tried again, and how many times it has tried (`sync_capture::stuck`).
+    CREATE TABLE IF NOT EXISTS db_sync_vault_retries (
+        vault  TEXT NOT NULL,
+        record TEXT NOT NULL,
+        tries  INTEGER NOT NULL,
+        PRIMARY KEY (vault, record)
+    );
+    -- The machines whose changes to a shared Vault were refused for being dated ahead, and when last (the history shows it).
+    CREATE TABLE IF NOT EXISTS db_vault_sync_clock (
+        collection TEXT NOT NULL,
+        machine    TEXT NOT NULL,
+        seen_ms    INTEGER NOT NULL,
+        PRIMARY KEY (collection, machine)
+    );
     -- The shared Vaults this machine was removed from and has asked to join again, until it is let in.
     CREATE TABLE IF NOT EXISTS db_vault_rejoin (
         collection TEXT PRIMARY KEY,
@@ -330,6 +344,26 @@ pub fn joined_lines(conn: &Connection, collection: &str) -> rusqlite::Result<Vec
     init(conn)?;
     let mut stmt = conn.prepare("SELECT machine, label, seen_ms FROM db_vault_sync_members WHERE collection = ?1 AND baseline = 0 ORDER BY seen_ms, machine")?;
     let rows = stmt.query_map(params![collection], |r| Ok(JoinedLine { machine: r.get(0)?, label: r.get(1)?, seen_ms: r.get(2)? }))?;
+    rows.collect()
+}
+
+/// Notes that a change of `machine` to the Vault `collection` was refused for being dated ahead: one line for each machine, at
+/// the last time.
+pub fn note_clock(conn: &Connection, collection: &str, machine: &str, now_ms: i64) -> rusqlite::Result<()> {
+    init(conn)?;
+    conn.execute(
+        "INSERT INTO db_vault_sync_clock (collection, machine, seen_ms) VALUES (?1, ?2, ?3)
+         ON CONFLICT (collection, machine) DO UPDATE SET seen_ms = MAX(seen_ms, excluded.seen_ms)",
+        params![collection, machine, now_ms],
+    )?;
+    Ok(())
+}
+
+/// The machines noted by [`note_clock`] for `collection`, each with when, oldest first.
+pub fn clock_lines(conn: &Connection, collection: &str) -> rusqlite::Result<Vec<(String, i64)>> {
+    init(conn)?;
+    let mut stmt = conn.prepare("SELECT machine, seen_ms FROM db_vault_sync_clock WHERE collection = ?1 ORDER BY seen_ms, machine")?;
+    let rows = stmt.query_map(params![collection], |r| Ok((r.get(0)?, r.get(1)?)))?;
     rows.collect()
 }
 

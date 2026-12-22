@@ -288,6 +288,10 @@ describe("how this computer stands with the others", () => {
             [{ state: "unreachable", behind: 0, at }, /Your other computers could not be reached, last tried 5 min ago/],
             [{ state: "no_agent", behind: 0, at }, /This computer cannot share yet: it has no agent to sign its requests with/],
             [{ state: "no_key", behind: 0, at }, /This computer cannot share yet: its Vault key could not be read/],
+            [{ state: "clock", behind: 0, at }, /^Not in sync: some changes are dated in the future\. Check the date and time on your computers\.$/],
+            [{ state: "refused", behind: 0, at }, /^Not in sync: some changes were refused, and are tried again$/],
+            [{ state: "waiting", behind: 1, at }, /^1 change could not be applied here yet$/],
+            [{ state: "waiting", behind: 3, at }, /^3 changes could not be applied here yet$/],
         ] as const) {
             setVaults([withSharing({ sync })]);
             const { unmount } = render(() => <VaultSharingSection vaultId="vault-w" />);
@@ -365,5 +369,21 @@ describe("how this computer stands with the others", () => {
         setVaults([{ ...arrived, sharing: { ...arrived.sharing!, removed: true, sync: { state: "in_sync", behind: 0, at: Date.now() } } }]);
         render(() => <VaultSharingSection vaultId="vault-r" />);
         expect(document.querySelector(".vault-sync-line")).toBeNull();
+    });
+});
+
+describe("the history of changes refused for their date", () => {
+    it("names the computer whose clock to check", () => {
+        const history = [
+            { kind: "clock", machine: "maple-laptop", by: "", at: Date.now() - 5 * 60_000 },
+            { kind: "clockHere", machine: "", by: "", at: Date.now() - 5 * 60_000 },
+        ];
+        setVaults([{ ...shared, sharing: { tier: "lan", role: "origin", from: "", joins: [], machines: [], removed: false, rejoining: false, history } }]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        const lines = Array.from(document.querySelectorAll(".vault-machine-history li")).map((li) => li.textContent);
+        expect(lines).toEqual([
+            "A change from maple-laptop was refused, dated in the future, 5 min ago. Check its date and time.",
+            "A change from this computer was refused, dated in the future, 5 min ago. Check its date and time.",
+        ]);
     });
 });

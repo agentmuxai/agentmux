@@ -85,6 +85,8 @@ fn forget_vault_sync(conn: &Connection, collection: &str) -> rusqlite::Result<()
     for (table, column) in [
         ("db_sync_vault_seen", "vault"),
         ("db_sync_vault_retake", "vault"),
+        ("db_sync_vault_retries", "vault"),
+        ("db_vault_sync_clock", "collection"),
         ("db_sync_vault_ended", "vault"),
         ("db_sync_vault_arrived", "collection"),
         ("db_sync_vault_lines_sent", "vault"),

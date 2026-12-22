@@ -191,7 +191,27 @@ pub(super) fn arrived_clear(store: &Store, collection: &str, origin: &str, seq: 
 pub(super) fn retake_clear(store: &Store, vault: &str, record: &str) -> Result<(), String> {
     let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
     conn.execute("DELETE FROM db_sync_vault_retake WHERE vault = ?1 AND record = ?2", params![vault, record]).map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM db_sync_vault_retries WHERE vault = ?1 AND record = ?2", params![vault, record]).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// How many times the store tries a waiting record again before the pane says it could not be applied.
+pub(super) const STUCK_AFTER: u32 = 3;
+
+/// Notes that `record` was tried again and still could not be taken.
+pub(super) fn retried(store: &Store, vault: &str, record: &str) -> Result<(), String> {
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    conn.execute(
+        "INSERT INTO db_sync_vault_retries (vault, record, tries) VALUES (?1, ?2, 1) ON CONFLICT (vault, record) DO UPDATE SET tries = tries + 1",
+        params![vault, record],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// How many records of `vault` have still not been taken after [`STUCK_AFTER`] tries.
+pub(super) fn stuck(conn: &Connection, vault: &str) -> u32 {
+    conn.query_row("SELECT COUNT(*) FROM db_sync_vault_retries WHERE vault = ?1 AND tries >= ?2", params![vault, STUCK_AFTER], |r| r.get(0)).unwrap_or(0)
 }
 
 /// The records of `vault` to take again, in the order they were noted.
