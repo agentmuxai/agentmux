@@ -18,19 +18,32 @@ use super::managed::{ManagedResource, Owner};
 use super::mcp_origin::{McpBinding, McpOrigin, UNKNOWN};
 use super::store::Store;
 
-/// Words in the name of an `env` or `headers` entry that say its value is a secret.
-const SECRET_WORDS: [&str; 9] = ["token", "key", "secret", "password", "passwd", "auth", "credential", "bearer", "cookie"];
+/// Words in a header's name that say its value is a secret.
+const HEADER_WORDS: [&str; 14] = [
+    "token", "key", "secret", "password", "passwd", "auth", "authorization", "credential", "credentials", "bearer", "cookie",
+    "apikey", "authtoken", "accesstoken",
+];
 
-/// A server config's secret `env` and `headers` values (an entry whose name holds a word of [`SECRET_WORDS`]) are never
-/// written into a transcript (`transcript::withhold`). A header
-/// value that starts with a scheme word (`Bearer abc`) is withheld as it is and without the word.
+/// Whether an entry of a config's `env` or `headers` is named as a secret. An environment name goes by its ending, as in
+/// an agent's own environment (`agent_env::is_credential_name`). A header name holds one of [`HEADER_WORDS`] as a whole
+/// word: `author` is not `auth`.
+fn names_a_secret(section: &str, name: &str) -> bool {
+    if section == "env" {
+        return crate::backend::agent_env::is_credential_name(name);
+    }
+    let name = name.to_ascii_lowercase();
+    name.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| HEADER_WORDS.contains(&word))
+}
+
+/// A server config's secret `env` and `headers` values ([`names_a_secret`]) are never written into a transcript
+/// (`transcript::withhold`). A value that starts with a scheme word (`Bearer abc`) is withheld as it is and without the
+/// word.
 pub(crate) fn withhold_secrets_of(config: &str) {
     let Ok(config) = serde_json::from_str::<serde_json::Value>(config) else { return };
     for section in ["env", "headers"] {
         let Some(entries) = config.get(section).and_then(|v| v.as_object()) else { continue };
         for (name, value) in entries {
-            let name = name.to_ascii_lowercase();
-            if !SECRET_WORDS.iter().any(|w| name.contains(w)) {
+            if !names_a_secret(section, name) {
                 continue;
             }
             let Some(value) = value.as_str() else { continue };

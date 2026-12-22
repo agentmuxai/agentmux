@@ -114,6 +114,19 @@ fn a_stored_transcript_never_holds_a_token_an_agent_printed() {
 }
 
 #[test]
+fn a_connector_name_with_a_secret_word_inside_another_word_withholds_nothing() {
+    let config = json!({
+        "env": { "GIT_AUTHOR_EMAIL": "made-up-author@example.com", "AUTH_URL": "https://signin.example.com/start", "KEYBOARD_LAYOUT": "made-up-layout-7" },
+        "headers": { "X-Author-Name": "Made Up Author 81", "X-Api-Key": "connector-header-key-5531-MnOpQr" }
+    });
+    crate::backend::storage::mcp_servers::withhold_secrets_of(&config.to_string());
+    for ordinary in ["made-up-author@example.com", "https://signin.example.com/start", "made-up-layout-7", "Made Up Author 81"] {
+        assert_eq!(withhold::text(ordinary), ordinary, "ordinary text is left alone");
+    }
+    assert!(!withhold::text("seen connector-header-key-5531-MnOpQr").contains("5531"));
+}
+
+#[test]
 fn only_the_secret_values_of_a_connector_config_are_withheld() {
     let config = json!({
         "command": "npx",
