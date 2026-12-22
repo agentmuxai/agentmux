@@ -20,7 +20,7 @@ import { hasSettingMarkup, plainSettingText, SettingText } from "./settings-mark
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 /** Write several settings in one command; the result goes to settings-saved.ts for each row that names one of them. */
-export function setMany(values: Record<string, unknown>): void {
+export function setMany(values: Record<string, unknown>): Promise<boolean> {
     let write: Promise<unknown>;
     try {
         write = Promise.resolve(RpcApi.SetConfigCommand(TabRpcClient, values as any));
@@ -28,11 +28,15 @@ export function setMany(values: Record<string, unknown>): void {
         write = Promise.reject(err);
     }
     trackSave(Object.keys(values), write);
+    return write.then(
+        () => true,
+        () => false,
+    );
 }
 
 /** Write one setting. The result goes to settings-saved.ts, which the rows that name their setting show. */
-export function set(key: string, value: unknown): void {
-    setMany({ [key]: value });
+export function set(key: string, value: unknown): Promise<boolean> {
+    return setMany({ [key]: value });
 }
 
 /** "Saved", on a row's label line, for the moment after its setting was written; announced politely, then gone. */
@@ -290,8 +294,10 @@ export function MaskedKeyField(p: {
     );
 }
 
-/** A local edit/removal sent to srv, kept until its broadcast reflects it; null is a removed key. */
-type PendingEnvEdits = Record<string, string | null>;
+/** A local edit/removal sent to srv: kept until its write finishes, or (no promise) until srv sends that value. */
+type PendingEnvEdit = { value: string | null; writeId: number | null };
+type PendingEnvEdits = Record<string, PendingEnvEdit>;
+type EnvSetter = (updater: (prev: Record<string, string>) => Record<string, string>) => void;
 
 function withoutKey(keys: Set<string>, key: string): Set<string> {
     if (!keys.has(key)) return keys;
@@ -300,7 +306,7 @@ function withoutKey(keys: Set<string>, key: string): Set<string> {
     return next;
 }
 
-/** Merge srv's map into the local working copy, keeping values the person is typing or that await a broadcast. */
+/** Merge srv's map into the working copy, keeping a field being typed and pending edits whose writes are still open. */
 function mergeEnvFromServer(
     prev: Record<string, string>,
     incoming: Record<string, string>,
@@ -311,38 +317,82 @@ function mergeEnvFromServer(
     for (const [key, serverValue] of Object.entries(incoming)) {
         if (active.has(key)) {
             next[key] = prev[key] ?? serverValue;
-        } else if (Object.prototype.hasOwnProperty.call(pending, key)) {
-            const want = pending[key];
-            if (want === null) continue;
-            if (want === serverValue) {
-                delete pending[key];
-                next[key] = serverValue;
-            } else {
-                next[key] = prev[key] ?? want;
-            }
-        } else {
+            continue;
+        }
+        const edit = pending[key];
+        if (!edit) {
             next[key] = serverValue;
+            continue;
+        }
+        if (edit.value === null) continue;
+        if (edit.writeId === null && edit.value === serverValue) {
+            delete pending[key];
+            next[key] = serverValue;
+        } else {
+            next[key] = prev[key] ?? edit.value;
         }
     }
     for (const [key, localValue] of Object.entries(prev)) {
         if (key in next) continue;
-        if (active.has(key)) next[key] = localValue;
-        else if (Object.prototype.hasOwnProperty.call(pending, key)) {
-            const want = pending[key];
-            if (want === null) delete pending[key];
-            else next[key] = want;
+        if (active.has(key)) {
+            next[key] = localValue;
+            continue;
         }
-    }
-    for (const key of Object.keys(pending)) {
-        if (pending[key] === null && !(key in incoming)) delete pending[key];
+        const edit = pending[key];
+        if (!edit) continue;
+        if (edit.value === null) {
+            if (edit.writeId === null) delete pending[key];
+        } else {
+            next[key] = edit.value;
+        }
     }
     return next;
 }
 
-export function KeyValueEditor(p: { value: Record<string, string>; onChange: (v: Record<string, string>) => void }): JSX.Element {
+/** A write ended (either way): drop what it sent, then show srv's current map unless a field is being typed or a newer write is open. */
+function settleEnvWrite(
+    writeId: number,
+    pending: PendingEnvEdits,
+    server: Record<string, string>,
+    active: Set<string>,
+    setWorking: EnvSetter,
+): void {
+    for (const key of Object.keys(pending)) {
+        if (pending[key].writeId === writeId) delete pending[key];
+    }
+    setWorking((prev) => mergeEnvFromServer(prev, server, active, pending));
+}
+
+/** Call onChange and remember which keys this write carries; a returned promise ends their pending state when it settles. */
+function sendEnvWrite(
+    next: Record<string, string>,
+    changes: PendingEnvEdits,
+    pending: PendingEnvEdits,
+    seq: { current: number },
+    onChange: (v: Record<string, string>) => void | Promise<unknown>,
+    settle: (writeId: number) => void,
+): void {
+    const write = onChange(next);
+    if (write && typeof (write as Promise<unknown>).then === "function") {
+        const writeId = ++seq.current;
+        for (const [key, edit] of Object.entries(changes)) pending[key] = { value: edit.value, writeId };
+        Promise.resolve(write).then(
+            () => settle(writeId),
+            () => settle(writeId),
+        );
+    } else {
+        for (const [key, edit] of Object.entries(changes)) pending[key] = { value: edit.value, writeId: null };
+    }
+}
+
+export function KeyValueEditor(p: {
+    value: Record<string, string>;
+    onChange: (v: Record<string, string>) => void | Promise<unknown>;
+}): JSX.Element {
     const [working, setWorking] = createSignal<Record<string, string>>({ ...(p.value ?? {}) });
     const [editing, setEditing] = createSignal<Set<string>>(new Set());
     const pending: PendingEnvEdits = {};
+    const seq = { current: 0 };
     const [newKey, setNewKey] = createSignal("");
     const [newVal, setNewVal] = createSignal("");
 
@@ -355,6 +405,10 @@ export function KeyValueEditor(p: { value: Record<string, string>; onChange: (v:
     );
 
     const keys = () => Object.keys(working());
+    const send = (next: Record<string, string>, changes: PendingEnvEdits) =>
+        sendEnvWrite(next, changes, pending, seq, (v) => p.onChange(v), (writeId) =>
+            settleEnvWrite(writeId, pending, p.value ?? {}, editing(), setWorking),
+        );
     const updateEntry = (key: string, val: string) => {
         setWorking((prev) => ({ ...prev, [key]: val }));
         setEditing((prev) => {
@@ -368,27 +422,24 @@ export function KeyValueEditor(p: { value: Record<string, string>; onChange: (v:
         setEditing((prev) => withoutKey(prev, key));
         const next = { ...working(), [key]: val };
         setWorking(next);
-        if (val === (p.value ?? {})[key]) delete pending[key];
-        else pending[key] = val;
-        p.onChange(next);
+        send(next, val === (p.value ?? {})[key] ? {} : { [key]: { value: val, writeId: null } });
     };
     const removeEntry = (key: string) => {
         setEditing((prev) => withoutKey(prev, key));
         const next = { ...working() };
         delete next[key];
         setWorking(next);
-        pending[key] = null;
-        p.onChange(next);
+        send(next, { [key]: { value: null, writeId: null } });
     };
     const addEntry = () => {
         const k = newKey().trim();
         if (!k) return;
-        const next = { ...working(), [k]: newVal() };
+        const value = newVal();
+        const next = { ...working(), [k]: value };
         setWorking(next);
-        pending[k] = newVal();
         setNewKey("");
         setNewVal("");
-        p.onChange(next);
+        send(next, { [k]: { value, writeId: null } });
     };
 
     return (
