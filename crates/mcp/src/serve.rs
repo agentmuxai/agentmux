@@ -96,6 +96,8 @@ pub(crate) fn call_deadline(tool: &str, arguments: &Value) -> Duration {
         // File uploads (300 s).
         "Message" => secs(360),
         "Desktop" => secs(180),
+        // A large history takes a while to import, and the run makes agents and a team after it.
+        "MoveIn" => crate::tools::MOVE_IN_WAIT + secs(60),
         _ => DEFAULT_DEADLINE,
     };
     d.min(MAX_DEADLINE)
