@@ -252,7 +252,13 @@ async fn refuse(link: &AwayLink, why: &str, wait: Duration) {
 /// The view for a browser that proved its key: the agent it asked for (not hidden from paired devices) and the gate. The `Err` is for
 /// this computer's log only.
 fn open_view(state: &AppState, grant: &AwayGrant, agent: &str) -> Result<(AwayView, String, String), String> {
-    let found = state.reactive_handler.get_agent(agent).filter(|f| !agent_hidden(state, &f.block_id)).ok_or("no such agent")?;
+    // By the name as it is addressed, or else as it is shown: "Loap #3" is registered as "Loap-3" (`agent_route_name`).
+    let found = state
+        .reactive_handler
+        .get_agent(agent)
+        .or_else(|| state.reactive_handler.get_agent(&agentmux_common::slug::agent_route_name(agent)))
+        .filter(|f| !agent_hidden(state, &f.block_id))
+        .ok_or("no such agent")?;
     let view = admit(state, grant, &found.agent_id).map_err(|why| format!("{why:?}"))?;
     Ok((view, found.agent_id.clone(), found.block_id.clone()))
 }
@@ -636,6 +642,21 @@ mod tests {
     fn jti_of(token: &str) -> String {
         let body = URL_SAFE_NO_PAD.decode(token.split('.').nth(1).unwrap()).unwrap();
         serde_json::from_slice::<serde_json::Value>(&body).unwrap()["jti"].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn an_agent_is_found_by_the_name_shown_for_it_as_well_as_the_one_it_is_addressed_by() {
+        for name in ["Loap #3", "Loap-3"] {
+            let w = world();
+            let block = w.state.reactive_handler.get_agent(&w.agent).unwrap().block_id;
+            // A fork's automatic name has a space and a number.
+            w.state.reactive_handler.register_agent("Loap #3", &block, None).unwrap();
+            let browser = Key::new();
+            let mut run = start(&w, quick());
+            let grant = w.cloud.grant(&w.pairing, SUB, &jti(1), &browser.thumbprint(), 120);
+            let answer = go_agent(&mut run, &browser, &browser, grant, name).await;
+            assert_eq!(answer["t"], "ready", "{name}: {answer}");
+        }
     }
 
     #[tokio::test]
