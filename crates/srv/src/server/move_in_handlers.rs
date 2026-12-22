@@ -864,8 +864,9 @@ enum NextCursor {
 fn next_cursor(state: &AppState, plan_id: &str, job: &dream::Job) -> NextCursor {
     let Some(pass) = latest_applied_pass(state, plan_id, job) else { return NextCursor::Fresh };
     let Ok(scope) = serde_json::from_str::<dream::Scope>(&pass.scope) else { return NextCursor::Fresh };
-    // New sessions since that pass are the newest text, which a cursor would skip: start fresh and read them first.
-    if scope.sessions != job.sessions {
+    // New sessions, or new text in an old one, are the newest text, which a cursor would skip: start fresh and
+    // read them first.
+    if !dream::same_text(&scope.sessions, &job.sessions) {
         return NextCursor::Fresh;
     }
     let rows: Vec<Value> = serde_json::from_str(&pass.read_set).unwrap_or_default();
