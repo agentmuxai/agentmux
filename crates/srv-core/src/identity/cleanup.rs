@@ -724,7 +724,7 @@ mod tests {
 
             let removed = sweep_orphaned_account_dirs(&own, &root, 0);
 
-            assert!(removed.is_empty(), "shared store present: {shared_store_present}: {removed:?}");
+            assert!(removed.is_empty(), "shared store present: {shared_store_present}");
             assert!(dir.join(".credentials.json").exists());
             assert!(dir.join("sessions").join("s.json").exists());
         }
