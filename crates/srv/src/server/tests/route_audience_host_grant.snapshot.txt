@@ -159,6 +159,7 @@
 /api/v1/agent/keep-running	open
 /api/v1/agent/memory/diff	open
 /api/v1/agent/memory/history	open
+/api/v1/agent/memory/history/search	open
 /api/v1/agent/memory/list	open
 /api/v1/agent/memory/read	open
 /api/v1/agent/memory/revert	open
