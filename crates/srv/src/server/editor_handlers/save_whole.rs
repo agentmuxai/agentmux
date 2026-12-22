@@ -39,6 +39,13 @@ fn save_whole_with(path: &Path, fill: &mut dyn FnMut(&mut File) -> io::Result<()
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return write_in_place(path, fill),
         Err(e) => return Err(e),
     };
+    // A folder's default access list gives a new file entries the old one did not have, and taking the old file's
+    // permissions switches them on: others could then read it.
+    if old.is_some() && has_access_list_or_attributes(&file) {
+        drop(file);
+        let _ = std::fs::remove_file(&temp);
+        return write_in_place(path, fill);
+    }
     if let Err(e) = write_and_sync(file, fill) {
         let _ = std::fs::remove_file(&temp);
         return Err(e);
@@ -335,6 +342,27 @@ mod tests {
         let before = inode(&file);
         save_whole(&file, b"new").unwrap();
         assert_eq!(inode(&file), before);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_with_a_default_access_list_gets_the_file_written_in_place() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("private.txt");
+        // Made before the folder has a default list, so it has none of its own.
+        std::fs::write(&file, "old").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        // `setfacl` is not on every Linux, and not every filesystem takes an access list.
+        let default_list = std::process::Command::new("setfacl").args(["-d", "-m", "u:nobody:r"]).arg(dir.path()).status();
+        if !default_list.is_ok_and(|s| s.success()) {
+            return;
+        }
+        let before = inode(&file);
+        save_whole(&file, b"new").unwrap();
+        assert_eq!(inode(&file), before);
+        assert!(!has_access_list_or_attributes(&File::open(&file).unwrap()));
+        assert_eq!(leftovers(dir.path()), ["private.txt"]);
     }
 
     #[cfg(unix)]
