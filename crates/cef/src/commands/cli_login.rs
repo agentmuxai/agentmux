@@ -207,20 +207,13 @@ pub async fn run_cli_login(
 
     tracing::info!(cli = %cli_path, "run_cli_login: spawned (pipes), browser should open");
 
-    // The slot is taken only by the attempt that is still wanted, and the way to cancel goes in with it, before the
-    // wait for the link: a slower, older attempt must neither take the slot back nor be left without a cancel.
+    // The way to cancel goes in with the slot (`group::take_slot`), before the wait for the link.
     let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
-    let wanted = {
-        let _claim = group::claim_lock();
-        let wanted = group::still_wanted(&state, generation);
-        if wanted {
-            // The stdin handle is how set_provider_auth delivers the OAuth code.
-            *state.cli_login_stdin.lock() = child.stdin.take().map(CliLoginStdin::Pipe);
-            state.cli_login_active.store(true, std::sync::atomic::Ordering::SeqCst);
-            *state.cli_login_cancel.lock() = Some(cancel_tx);
-        }
-        wanted
-    };
+    let wanted = group::take_slot(&state, generation, || {
+        // The stdin handle is how set_provider_auth delivers the OAuth code.
+        *state.cli_login_stdin.lock() = child.stdin.take().map(CliLoginStdin::Pipe);
+        *state.cli_login_cancel.lock() = Some(cancel_tx);
+    });
     if !wanted {
         group::stop_login_child(&mut child).await;
         return Err(group::REPLACED.to_string());
@@ -277,7 +270,7 @@ pub async fn run_cli_login(
         // Clear the stored stdin handle once the process is done — but only if a
         // newer login hasn't superseded us and repopulated the slot.
         if state_for_cleanup
-            .cli_login_generation
+            .cli_login.generation
             .load(std::sync::atomic::Ordering::SeqCst)
             == generation
         {
@@ -671,23 +664,15 @@ async fn run_cli_login_pty(
         (child, child_pid, reader, writer, master)
     };
 
-    // The slot is taken only by the attempt that is still wanted: one cancelled or replaced while it spawned ends its
-    // own child rather than write over the newer one's.
-    let wanted = {
-        let _claim = group::claim_lock();
-        let wanted = group::still_wanted(&state, generation);
-        if wanted {
-            // The child PID, for cancel_cli_login to kill the subprocess platform-side: aborting the spawn_blocking
-            // wait does not propagate to the child.
-            if let Some(pid) = child_pid {
-                *state.cli_login_pty_pid.lock() = Some(pid);
-            }
-            // The PTY writer, so set_provider_auth can deliver an OAuth code (some flows ask the user to paste one).
-            *state.cli_login_stdin.lock() = Some(CliLoginStdin::Pty(writer));
-            state.cli_login_active.store(true, std::sync::atomic::Ordering::SeqCst);
+    // One cancelled or replaced while it spawned ends its own child rather than write over the newer one's.
+    let wanted = group::take_slot(&state, generation, || {
+        // The child PID, for cancel_cli_login: aborting the spawn_blocking wait does not reach the child.
+        if let Some(pid) = child_pid {
+            *state.cli_login_pty_pid.lock() = Some(pid);
         }
-        wanted
-    };
+        // The PTY writer, so set_provider_auth can deliver an OAuth code (some flows ask the user to paste one).
+        *state.cli_login_stdin.lock() = Some(CliLoginStdin::Pty(writer));
+    });
     if !wanted {
         let mut child = child;
         let _ = child.kill_child();
@@ -875,7 +860,7 @@ async fn run_cli_login_pty(
         // superseded us and repopulated them; clearing would strand the new
         // login's stdin handle (the "stuck login" bug).
         if state_for_cleanup
-            .cli_login_generation
+            .cli_login.generation
             .load(std::sync::atomic::Ordering::SeqCst)
             == generation
         {
@@ -973,7 +958,7 @@ fn redact_url_query(url: &str) -> String {
 /// when it is the one running; without a name it ends whatever runs.
 pub fn cancel_cli_login(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     let _claim = group::claim_lock();
-    if !group::cancel_applies(group::login_id(args).as_deref(), state.cli_login_id.lock().as_deref()) {
+    if !group::cancel_applies(group::login_id(args).as_deref(), state.cli_login.id.lock().as_deref()) {
         tracing::info!("cancel_cli_login: names a sign-in that is not the running one, left alone");
         return Ok(serde_json::Value::Null);
     }
@@ -984,8 +969,8 @@ pub fn cancel_cli_login(state: &Arc<AppState>, args: &serde_json::Value) -> Resu
 pub(super) fn cancel_cli_login_locked(state: &Arc<AppState>) -> Result<serde_json::Value, String> {
     // An attempt still waiting to start its CLI is not wanted any more, nor is one whose CLI is spawning right now.
     group::cancel_starting();
-    state.cli_login_cancelled.store(
-        state.cli_login_generation.load(std::sync::atomic::Ordering::SeqCst),
+    state.cli_login.cancelled.store(
+        state.cli_login.generation.load(std::sync::atomic::Ordering::SeqCst),
         std::sync::atomic::Ordering::SeqCst,
     );
     // Pipe path.
@@ -1109,7 +1094,7 @@ pub fn get_cli_login_status(state: &Arc<AppState>) -> Result<serde_json::Value, 
     // and treat any later mismatch as "no longer mine" rather than
     // "timed out" — see pollForInAppLoginCompletion's own doc comment.
     let generation = state
-        .cli_login_generation
+        .cli_login.generation
         .load(std::sync::atomic::Ordering::SeqCst);
     Ok(serde_json::json!({ "active": active, "credential_changed": credential_changed, "generation": generation }))
 }

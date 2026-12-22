@@ -585,6 +585,12 @@ async function endContainerSignIn(loginId: string | undefined): Promise<Provider
     return "inapp-ended";
 }
 
+/** No tier is left for this sign-in: its CLI is ended, and the caller told there is no browser to use. */
+async function endUnavailable(loginId: string | undefined): Promise<ProviderLoginOutcome> {
+    await loginBackend().cancel({ loginId }).catch(() => {});
+    return "browser-unavailable";
+}
+
 export async function runProviderLogin(params: RunProviderLoginParams): Promise<ProviderLoginOutcome> {
     // Every tier, and every cancel below, is about this one sign-in: a late clean-up must not end a newer one.
     const p = { ...params, loginId: params.loginId ?? newLoginId() };
@@ -628,10 +634,7 @@ export async function runProviderLogin(params: RunProviderLoginParams): Promise<
         if (tier1 === "superseded") return "inapp-timeout";
         if (tier1 !== "opened") {
             if (p.containerBlockId) return endContainerSignIn(p.loginId);
-            if (!p.allowTerminalFallback) {
-                await loginBackend().cancel({ loginId: p.loginId }).catch(() => {});
-                return "browser-unavailable";
-            }
+            if (!p.allowTerminalFallback) return endUnavailable(p.loginId);
         }
         if (tier1 === "opened") {
             if (!(p.awaitTier1Completion && minted)) {
@@ -648,10 +651,7 @@ export async function runProviderLogin(params: RunProviderLoginParams): Promise<
         }
     }
 
-    if (!p.allowTerminalFallback) {
-        await loginBackend().cancel({ loginId: p.loginId }).catch(() => {});
-        return "browser-unavailable";
-    }
+    if (!p.allowTerminalFallback) return endUnavailable(p.loginId);
 
     // Tier 1's login CLI child (piped/PTY, spawned by forceProviderLogin's
     // getApi().runCliLogin) is left running/abandoned when it doesn't
