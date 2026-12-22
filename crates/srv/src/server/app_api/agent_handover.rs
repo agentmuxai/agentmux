@@ -153,8 +153,8 @@ pub(super) fn mark_handed_over(state: &AppState, target: &AgentDefinition, to: &
 fn audit(state: &AppState, actor: &Actor, action: &str, target: &str, ok: bool, error: Option<&str>, note: &str) {
     let request_id = uuid::Uuid::new_v4().to_string();
     let block_id = state.reactive_handler.block_for_uid(actor.uid()).unwrap_or_default();
-    let reason = format!("{} (uid {}): {note}", actor.slug(), actor.uid());
-    state.reactive_handler.log_fleet_action_audit(Some(actor.slug()), target, &block_id, action, ok, error, &request_id, Some(&reason));
+    let reason = actor.audit_note(note);
+    state.reactive_handler.log_fleet_action_audit(Some(actor.audit_source()), target, &block_id, action, ok, error, &request_id, Some(&reason));
 }
 
 async fn run(state: AppState, caller: Option<Caller>, action: &'static str, req: HandoverRequest) -> Result<Value, Refusal> {

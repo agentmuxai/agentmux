@@ -65,7 +65,7 @@ pub const OPS: [OpSpec; 19] = [
     // switch. The person's own run of the command goes back at once, as pressing the button does.
     op("rollback", "roll AgentMux back to an earlier version", ("Don't roll back", "Roll back now"), MAX_WINDOW_SECS, true, &["version"]),
     op("widget_install", "install a widget", ("Don't install", "Install now"), 30, true, &["widget", "publisher", "permissions"]),
-    op("desktop_control_grant", "let an agent control the desktop", ("Don't allow", "Allow now"), 30, true, &["scope"]),
+    op("desktop_control_grant", "let an agent control the desktop", ("Don't allow", "Allow now"), 30, true, &["agent", "scope"]),
     op("vault_use", "use a Vault entry", ("Don't allow", "Allow now"), 30, true, &["entry", "kind"]),
     op("vault_always_allow", "always allow a Vault entry", ("Don't allow", "Allow now"), 30, true, &["entry", "kind"]),
     op("sender_key_repin", "trust a new key for an agent", ("Don't trust", "Trust now"), 30, true, &["agent", "old_fingerprint", "new_fingerprint"]),
