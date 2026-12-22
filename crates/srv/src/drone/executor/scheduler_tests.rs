@@ -532,3 +532,35 @@ async fn an_inner_loops_second_pass_still_joins_the_branch_beside_it() {
     }
 }
 
+#[tokio::test]
+async fn an_if_else_inside_a_loop_is_not_counted_as_its_limit() {
+    // poll > branch (parse or note) > gate, which goes round until the thirtieth pass, its limit 40.
+    let done = "x".repeat(30);
+    let graph = DroneGraph {
+        nodes: vec![
+            vars("start", "n", ""),
+            vars("poll", "n", "{{var.n}}x"),
+            node("branch", json!({ "kind": "condition", "expr": "{{var.n}} == x" })),
+            vars("parse", "p", "1"),
+            vars("note", "m", "1"),
+            node("gate", json!({ "kind": "condition", "expr": format!("{{{{var.n}}}} == {done}"), "max_iterations": 40 })),
+            response("done", "{{var.n}}"),
+        ],
+        edges: vec![
+            edge("e1", "start", "poll", None),
+            edge("e2", "poll", "branch", None),
+            edge("e3", "branch", "parse", Some("true")),
+            edge("e4", "branch", "note", Some("false")),
+            edge("e5", "parse", "gate", None),
+            edge("e6", "note", "gate", None),
+            edge("e7", "gate", "poll", Some("false")),
+            edge("e8", "gate", "done", Some("true")),
+        ],
+    };
+    let plan = schedule::analyze(&graph).unwrap();
+    assert_eq!(plan.guards.keys().map(String::as_str).collect::<Vec<_>>(), ["gate"]);
+    let out = run(graph).await;
+    assert_eq!(out.result, Ok(json!(done)));
+    assert_eq!((out.times("poll"), out.times("parse"), out.times("note")), (30, 1, 29));
+}
+

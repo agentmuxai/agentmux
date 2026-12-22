@@ -168,6 +168,13 @@ fn names(ids: &[&str], group: &BTreeSet<usize>) -> Vec<String> {
     group.iter().map(|&i| ids[i].to_string()).collect()
 }
 
+/// Whether the Condition at `u` sets no limit and has a `true` and a `false` edge with nothing leading out of its cycle.
+fn branches_inside(node: &FlowNode, u: usize, group: &BTreeSet<usize>, edges: &[(usize, usize, &FlowEdge)]) -> bool {
+    let limited = ["max_iterations", "on_cap", "max_cost_usd", "max_minutes"].iter().any(|key| node.data.get(*key).is_some_and(|v| !v.is_null()));
+    let sides: Vec<_> = edges.iter().filter(|(s, _, e)| *s == u && e.source_handle.as_deref() != Some("error")).collect();
+    !limited && sides.iter().all(|(_, t, _)| group.contains(t)) && ["true", "false"].iter().all(|side| sides.iter().any(|(_, _, e)| e.source_handle.as_deref() == Some(*side)))
+}
+
 /// Read a guard's settings. Errors are issues, so a bad value is named, not guessed.
 fn read_guard(node: &FlowNode, loop_edges: BTreeSet<String>, issues: &mut Vec<Issue>) -> Guard {
     let mut max_iterations = DEFAULT_MAX_ITERATIONS;
@@ -359,11 +366,22 @@ pub fn analyze(graph: &DroneGraph) -> Result<Plan, Vec<Issue>> {
         }
     }
 
+    // A Condition with no limit of its own whose sides both go on round is an if/else inside the loop, not the loop's
+    // way round: its passes are not counted, as long as every cycle still passes a Condition whose are.
+    let mut counted = is_condition.clone();
+    for u in (0..n).filter(|&u| is_condition[u] && all[u][u]) {
+        if branches_inside(sorted[u], u, &cycle_group(&all, u), &edges) {
+            counted[u] = false;
+            let uncounted = closure(&out, &counted.iter().map(|c| !c).collect::<Vec<_>>());
+            counted[u] = (0..n).any(|v| uncounted[v][v]);
+        }
+    }
+
     let mut plan = Plan::default();
     for u in (0..n).filter(|&u| all[u][u]) {
         let group = cycle_group(&all, u);
         plan.cycle_of.insert(ids[u].to_string(), group.iter().map(|&i| ids[i].to_string()).collect());
-        if is_condition[u] {
+        if counted[u] {
             let loop_edges = edges.iter().filter(|(s, t, _)| *s == u && group.contains(t)).map(|(_, _, e)| e.id.clone()).collect();
             plan.guards.insert(ids[u].to_string(), read_guard(sorted[u], loop_edges, &mut issues));
         }
