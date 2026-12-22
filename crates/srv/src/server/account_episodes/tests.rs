@@ -1180,6 +1180,10 @@ mod container_login_tests;
 #[path = "stopped_tests.rs"]
 mod stopped_tests;
 
+#[cfg(test)]
+#[path = "template_links_tests.rs"]
+mod template_links_tests;
+
 #[path = "move_notice_tests.rs"]
 mod move_notice_tests;
 

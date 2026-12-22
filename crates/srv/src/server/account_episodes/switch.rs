@@ -236,8 +236,11 @@ fn apply(state: &AppState, actor: &str, def_id: &str, to: &IdentityAccount, prov
         // A move AgentMux makes by itself relinks an agent stopped on purpose and leaves it stopped: it is on the new
         // account when it is next started. Only a move a person asks for starts it.
         if is_automatic(actor) && super::merge::stopped(block) {
-            if linked.is_ok() {
-                refresh_auth_env(state, block, to, provider);
+            match &linked {
+                Ok(_) => refresh_auth_env(state, block, to, provider),
+                // Said once: with every pane stopped, nothing else would report that the link was not made.
+                Err(e) if !result.failed.contains(e) => result.failed.push(e.clone()),
+                Err(_) => {}
             }
             continue;
         }
