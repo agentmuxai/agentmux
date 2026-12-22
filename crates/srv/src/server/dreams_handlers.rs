@@ -246,7 +246,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
                     let restore = cmd.restore.unwrap_or(false);
                     let (dream, undone) = (cmd.id.clone(), op.clone());
                     // An undo a later edit stopped offers a restore: say what it would write over, file by file.
-                    let preview = move |st: &AppState, r: &mut DreamDecisionResult| {
+                    let preview = move |st: &AppState, r: &mut DreamDecisionResult| -> Result<(), String> {
                         if !restore && !r.stale.is_empty() {
                             r.restore_plan = restore_preview(st, &dream, &undone)?;
                         }
