@@ -2,7 +2,7 @@
 //
 // A setup install keeps one folder per version (runtime\<version>\), so setup never replaces a file that a running version uses.
 // The one file every version shares is the root launcher, agentmux.exe, and a running executable cannot be overwritten (it can be
-// renamed: MoveLauncherAside in agentmux.iss does that). When the rename is refused, copying the new launcher over the running one
+// renamed: MoveLauncherAside in agentmux.iss does that, just before the new one is copied). When the rename is refused, copying the new launcher over the running one
 // would fail with a bare "access denied", so setup looks for the program that holds it and says so: the person gets a Retry/Cancel
 // box naming it; a silent setup (the in-app update) logs one `AGENTMUX_RUNNING:` line, which the updater shows, and stops with
 // nothing changed.
@@ -114,11 +114,11 @@ begin
       Path := Copy(Lines[I], P + 1, Length(Lines[I]));
       Name := ExtractFileName(Path);
       // The root launcher (the agentmux.exe in the install folder), or anything under the folder whose files are touched. For setup
-      // the launcher counts only when it could not be moved aside: a moved one keeps running from its renamed file (and may still
-      // be reported under its old name), and nothing of it is replaced. An uninstall removes it under either name.
+      // the launcher counts only when it cannot be moved aside: a moved one keeps running from its renamed file, and nothing of
+      // it is replaced. An uninstall removes it under either name.
       IsLauncher := (CompareText(ExtractFilePath(Path), Dir) = 0) and ((CompareText(Name, 'agentmux.exe') = 0) or
         (EveryVersion and (CompareText(Copy(Name, 1, Length('agentmux.exe.old-')), 'agentmux.exe.old-') = 0)));
-      IsProgram := (IsLauncher and (EveryVersion or (LauncherAside = ''))) or
+      IsProgram := (IsLauncher and (EveryVersion or LauncherStays)) or
         (CompareText(Copy(Path, 1, Length(FilesDir)), FilesDir) = 0);
       if IsProgram then
       begin
