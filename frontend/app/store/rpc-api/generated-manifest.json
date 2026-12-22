@@ -1435,6 +1435,10 @@
             "method": "DreamGetCommand"
         },
         {
+            "command": "agent:memory:dream_groups",
+            "method": "DreamGroupsCommand"
+        },
+        {
             "command": "agent:memory:dream_now",
             "method": "DreamNowCommand"
         },

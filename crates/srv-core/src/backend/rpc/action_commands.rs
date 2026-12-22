@@ -416,6 +416,7 @@ pub const READ_ONLY: &[&str] = &[
     "agent:memory:claims",
     "agent:memory:diff",
     "agent:memory:dream_get",
+    "agent:memory:dream_groups",
     "agent:memory:dreams_list",
     "agent:memory:dreams_metrics",
     "agent:memory:history",
