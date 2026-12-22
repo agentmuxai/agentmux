@@ -581,7 +581,7 @@ where
                 )),
             }
         }
-        let reducer::Reduced { events, diagnostics } = {
+        let (reducer::Reduced { events, diagnostics }, resting) = {
             let mut state = ctx.state.lock().await;
             let rctx = reducer::Ctx {
                 now_rfc3339,
@@ -589,7 +589,8 @@ where
                 registered_pid,
                 now_ms,
             };
-            reducer::update(&mut state, cmd.clone(), &rctx)
+            let reduced = reducer::update(&mut state, cmd.clone(), &rctx);
+            (reduced, state.background_service_enabled)
         };
         // The reducer does no I/O; write its log lines now that the state
         // lock is released.
@@ -604,43 +605,24 @@ where
         // reducer owns — hooking the emitted events keeps the reducer pure
         // while still only reacting to reports the reducer accepted).
         //
-        // Arm: `PoolDrained` (host's own "last user window closed, drain
-        // begins" report) or `OrphanInstance` drift (mirror saw the last
-        // user window close with the host still Running). Disarm: any
+        // Arm: `teardown_backstop::arm_reason` (never while the host rests in
+        // the background). Disarm: any
         // `WindowOpened` (covers crash-reproject re-opening windows within
         // the grace, and ordinary re-opens). The supervisor additionally
         // disarms on every host exit (the crash-restart-gap guard).
         for ev in &events {
-            match ev {
-                Event::PoolDrained { label, .. } => {
-                    if crate::teardown_backstop::arm() {
-                        crate::logging::log(&format!(
-                            "[teardown-backstop] ARMED (PoolDrained, label={}) — grace {}s, then ≥{} unanswered probes ⇒ teardown",
-                            label,
-                            crate::teardown_backstop::TEARDOWN_GRACE.as_secs(),
-                            crate::teardown_backstop::TEARDOWN_REQUIRED_MISSES,
-                        ));
-                    }
+            if let Some(why) = crate::teardown_backstop::arm_reason(ev, resting) {
+                if crate::teardown_backstop::arm() {
+                    crate::logging::log(&format!(
+                        "[teardown-backstop] ARMED ({why}) — grace {}s, then ≥{} unanswered probes ⇒ teardown",
+                        crate::teardown_backstop::TEARDOWN_GRACE.as_secs(),
+                        crate::teardown_backstop::TEARDOWN_REQUIRED_MISSES,
+                    ));
                 }
-                Event::HwndDriftDetected {
-                    kind: agentmux_common::ipc::HwndDriftKind::OrphanInstance,
-                    ..
-                } => {
-                    if crate::teardown_backstop::arm() {
-                        crate::logging::log(
-                            "[teardown-backstop] ARMED (OrphanInstance drift — last user window closed, host still alive)",
-                        );
-                    }
+            } else if let Event::WindowOpened { label, .. } = ev {
+                if crate::teardown_backstop::disarm() {
+                    crate::logging::log(&format!("[teardown-backstop] disarmed — user window opened (label={label})"));
                 }
-                Event::WindowOpened { label, .. } => {
-                    if crate::teardown_backstop::disarm() {
-                        crate::logging::log(&format!(
-                            "[teardown-backstop] disarmed — user window opened (label={})",
-                            label
-                        ));
-                    }
-                }
-                _ => {}
             }
         }
 
