@@ -232,11 +232,19 @@
   };
 
   const SUBMIT_WORDS = /sign ?in|log ?in|continue|next|submit/i;
+  // What a script's own button says when it sends a new password: believed only where one is typed.
+  const NEW_PASSWORD_WORDS = /change|update|save|\bset\b|reset|get started/i;
+  const holdsNewPassword = (el) => {
+    const group = groupOf(el);
+    const field = changeField(group) || inputsOf(group).find((i) => i.type === "password" && newPasswordField(i));
+    return !!field && !!field.value;
+  };
   const isSubmitButton = (el) => {
-    // A form's submit button; outside a form, a button named like one.
-    if (el instanceof HTMLButtonElement) return (el.type === "submit" && !!el.form) || SUBMIT_WORDS.test(el.textContent || "") || SIGNUP_WORDS.test(el.textContent || "");
-    if (isInput(el)) return el.type === "submit" || el.type === "image";
-    return el.getAttribute("role") === "button" && SUBMIT_WORDS.test(el.textContent || "");
+    const named = (text) => SUBMIT_WORDS.test(text) || SIGNUP_WORDS.test(text) || (NEW_PASSWORD_WORDS.test(text) && holdsNewPassword(el));
+    // A form's submit button; else a button, or something acting as one, named like one.
+    if (el instanceof HTMLButtonElement) return (el.type === "submit" && !!el.form) || (el.type !== "reset" && named(el.textContent || ""));
+    if (isInput(el)) return el.type === "submit" || el.type === "image" || (el.type === "button" && named(el.value || ""));
+    return el.getAttribute("role") === "button" && named(el.textContent || "");
   };
 
   // A sign-in form on the page, once: the host tells srv, so the pane's key button
@@ -291,7 +299,7 @@
     "click",
     (e) => {
       if (!e.isTrusted || !(e.target instanceof Element)) return;
-      const button = e.target.closest("button, input[type=submit], input[type=image], [role=button]");
+      const button = e.target.closest("button, input[type=submit], input[type=image], input[type=button], [role=button]");
       if (!button || !isSubmitButton(button)) return;
       // Only a submit button has the browser check the form; a page's own button sends whatever it sends.
       const submits = button.type === "submit" || button.type === "image";
