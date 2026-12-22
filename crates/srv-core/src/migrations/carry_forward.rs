@@ -63,9 +63,6 @@ const RECORDED_BY_EVERY_START: ((u64, u64, u64), &str) = ((0, 60, 42), "0054_rot
 /// In a version's `data/`: where the one kept copy of an unfinished update goes.
 const SET_ASIDE_DIR: &str = "db.unfinished";
 
-/// Files of a version's data root that a copy-forward may have put there, beside `db/`: set aside with its databases.
-const SET_ASIDE_BESIDE_DB: [&str; 2] = ["viewer/key.der", "viewer/cert.der"];
-
 /// `major.minor.patch` of a version or version directory name.
 pub(crate) fn version_core(v: &str) -> Option<(u64, u64, u64)> {
     let core = v.trim().trim_start_matches('v').split(['+', '-']).next()?;
@@ -386,22 +383,20 @@ pub(crate) fn mark_prepared(data_dir: &Path) {
 fn set_aside(db_dir: &Path) -> Result<(), String> {
     let data = db_dir.parent().ok_or_else(|| format!("{} has no parent folder", db_dir.display()))?;
     let aside = data.join(SET_ASIDE_DIR);
-    let carried = DATA_ROOT_FILES.iter().chain(SET_ASIDE_BESIDE_DB.iter());
     if aside.exists() {
         std::fs::remove_dir_all(db_dir).map_err(|e| format!("can't remove {}: {e}", db_dir.display()))?;
-        for name in carried {
+        for name in DATA_ROOT_FILES {
             let _ = std::fs::remove_file(data.join(name));
         }
         return Ok(());
     }
     std::fs::rename(db_dir, &aside).map_err(|e| format!("can't set {} aside: {e}", db_dir.display()))?;
-    for name in carried {
+    for name in DATA_ROOT_FILES {
         let (from, to) = (data.join(name), aside.join(name));
         if !from.is_file() {
             continue;
         }
-        let moved = to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::rename(&from, &to));
-        if let Err(e) = moved {
+        if let Err(e) = std::fs::rename(&from, &to) {
             tracing::warn!(file = name, error = %e, "carry-forward: couldn't set a carried file aside");
         }
     }
