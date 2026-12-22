@@ -16,6 +16,8 @@ use crate::backend::storage::vault_sync::TakeWrite;
 use crate::backend::user_sync::seal::KeyRing;
 use crate::backend::vault::sync_capture::{self, capture};
 use crate::backend::vault::sync_record::Known;
+use crate::backend::vault::sync_adapter::VaultSource;
+use crate::backend::user_sync::adapter::AdapterSource;
 use crate::backend::vault::{sync_activity, sync_grant};
 
 const NOW: i64 = 1_800_000_000_000;
@@ -212,6 +214,32 @@ fn two_changes_made_apart_keep_both_values_and_every_machine_ends_on_the_same_on
     let seq = b.store.vault_versions(&on_b, 1).unwrap()[0].seq;
     versions::restore(&b.store, &on_b, seq).unwrap();
     assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_from_a"));
+}
+
+#[test]
+fn a_change_written_here_before_an_arrived_one_is_taken_stays_and_the_other_is_kept_beside_it() {
+    let (mut a, mut b, p, _, on_b) = both_hold_one();
+    b.edit(&on_b, "sk_test_invented_from_b", "[\"prod\"]", NOW + 100);
+    b.capture(VAULT, NOW + 100);
+    a.edit("entry-a", "sk_test_invented_from_a", "[\"prod\"]", NOW + 150);
+    // b's record reaches a's log, as a round brings it, and a's next pass writes a's edit before taking it.
+    let vector = log::vector(&a.store.conn().lock().unwrap(), VAULT).unwrap();
+    let records = log::since(&b.store.conn().lock().unwrap(), VAULT, &vector, 100).unwrap();
+    {
+        let conn = a.store.conn().lock().unwrap();
+        VaultSource.with(&conn, &mut |adapter| {
+            for r in &records {
+                log::apply_remote(&conn, r, &p, &mut a.clock, NOW + 200, adapter).unwrap();
+            }
+        });
+    }
+    a.capture(VAULT, NOW + 210);
+    let own = key();
+    Taker { machine: &a.id, store: &a.store, ring: &a.ring, key: &own, profiles: &Known(&[]) }.take_arrived(VAULT, NOW + 220).unwrap();
+    assert_eq!(a.value("entry-a").as_deref(), Some("sk_test_invented_from_a"));
+    assert_eq!(a.versions("entry-a"), [(format!("{KEPT_PREFIX}changed on b at the same time"), true)]);
+    ship(&a, &mut b, &p, NOW + 300);
+    assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_from_a"), "both end on one value");
 }
 
 #[test]
