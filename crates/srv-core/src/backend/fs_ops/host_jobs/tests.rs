@@ -161,7 +161,7 @@ async fn an_existing_file_is_asked_about_never_overwritten_silently() {
     let c = asked.conflict.unwrap();
     assert_eq!((c.source_size, c.dest_size), (Some(3), Some(3)));
     assert!(c.dest.starts_with("testhost:"), "{}", c.dest);
-    JOBS.resolve(&op.op_id, FsOpChoice::KeepBoth, false)
+    JOBS.resolve(&op.op_id, None, FsOpChoice::KeepBoth, false)
         .unwrap();
     let end = finished(&seen).await;
     assert_eq!(end.state, FsOpEventState::Done, "{end:?}");

@@ -117,6 +117,8 @@ pub struct OpControl {
 struct Question {
     /// The op is blocked in the `conflict` state.
     waiting: bool,
+    /// Counts the questions asked, so an answer can say which one it is for.
+    number: u32,
     answer: Option<(FsOpChoice, bool)>,
 }
 
@@ -233,15 +235,15 @@ impl Jobs {
 
     /// `fs.op.resolve`. Only an op blocked on a conflict takes an answer: one
     /// stored ahead of time would silently decide whatever conflict came
-    /// next.
-    pub fn resolve(&self, op_id: &str, choice: FsOpChoice, apply_to_all: bool) -> Result<(), String> {
+    /// next. `number`: the question this answers, when the caller was shown one.
+    pub fn resolve(&self, op_id: &str, number: Option<u32>, choice: FsOpChoice, apply_to_all: bool) -> Result<(), String> {
         let control = lock(&self.ops)
             .get(op_id)
             .cloned()
             .ok_or_else(|| "That operation has already finished.".to_string())?;
         let mut question = lock(&control.question);
-        if !question.waiting || question.answer.is_some() {
-            return Err("That operation isn't waiting for an answer.".to_string());
+        if !question.waiting || question.answer.is_some() || number.is_some_and(|n| n != question.number) {
+            return Err("That operation isn't waiting for an answer to this question.".to_string());
         }
         question.answer = Some((choice, apply_to_all));
         control.answered.notify_all();
@@ -823,11 +825,13 @@ impl<'a> Job<'a> {
         }
         // `waiting` is set before the event goes out, so an answer sent the
         // moment the prompt shows is never refused as "not waiting".
-        {
+        let number = {
             let mut question = lock(&self.control.question);
             question.waiting = true;
+            question.number += 1;
             question.answer = None;
-        }
+            question.number
+        };
         let mut event = self.event(FsOpEventState::Conflict);
         event.conflict = Some(FsOpConflict {
             source: src.to_string(),
@@ -838,6 +842,7 @@ impl<'a> Job<'a> {
             dest_size: dest_meta.size,
             source_mtime: meta.mtime,
             dest_mtime: dest_meta.mtime,
+            question: number,
         });
         (self.emit)(&event);
 

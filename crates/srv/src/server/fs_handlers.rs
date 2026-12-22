@@ -318,7 +318,7 @@ pub(crate) async fn fs_op_start(state: &AppState, cmd: FsOpStartReq) -> Result<F
 /// `fs.op.resolve` → touches only the op's in-memory controls, so it answers
 /// at once, on the async thread.
 pub(crate) fn fs_op_resolve(cmd: FsOpResolveReq) -> Result<FsEmptyResult, String> {
-    fs_ops::jobs::JOBS.resolve(&cmd.op_id, cmd.choice, cmd.apply_to_all)?;
+    fs_ops::jobs::JOBS.resolve(&cmd.op_id, Some(cmd.question), cmd.choice, cmd.apply_to_all)?;
     Ok(FsEmptyResult {})
 }
 
