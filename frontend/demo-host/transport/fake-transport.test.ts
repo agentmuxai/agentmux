@@ -455,6 +455,17 @@ describe("window tabs", () => {
     });
 });
 
+it("runs the same pretend shell in a block inside an agent pane", () => {
+    const store = createStore("seed");
+    const made = answerRpc("createsubblock", "seed", { parentblockid: "p", blockdef: { meta: { view: "term", controller: "shell" } } }, store);
+    const blockid = String(made.data).replace(/^block:/, "");
+    expect(store.get(`block:${blockid}`)?.parentoref).toBe("block:p");
+    expect(answerRpc("controllerresync", "seed", { blockid }, store).events).toHaveLength(1);
+    expect(answerTerminalInput(store, blockid, btoa("pwd\r"))).toHaveLength(1);
+    answerRpc("deletesubblock", "seed", { blockid }, store);
+    expect(answerTerminalInput(store, blockid, btoa("pwd\r"))).toHaveLength(0);
+});
+
 it("tells the app about a pane setting it saved, with a higher version", () => {
     const store = createStore("seed");
     const before = Number(store.get("block:block-kanban")?.version);

@@ -113,6 +113,18 @@ export function typeInto(shell: ShellState, input: string, saved: Record<string,
     return printed;
 }
 
+/** Whether a block runs a shell: a terminal pane, or a shell drawn inside another pane (an agent's drawer). */
+export function runsShell(meta: Record<string, unknown> | undefined): boolean {
+    return meta?.view === "term" || meta?.controller === "shell";
+}
+
+/** The shell of `blockId`, started on first use: the event that draws its whole screen, wherever it is shown. */
+export function attachShell(shells: Record<string, ShellState>, blockId: string): Record<string, unknown> {
+    const shell = (shells[blockId] ??= newShell());
+    // A screen reset and then the whole session, so a shell that is shown again reads as it did.
+    return terminalEvent(blockId, `\x1bc${shell.out}`);
+}
+
 /** The event that puts `text` on a terminal pane's screen. */
 export function terminalEvent(blockId: string, text: string): Record<string, unknown> {
     let binary = "";
