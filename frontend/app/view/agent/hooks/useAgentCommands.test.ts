@@ -30,6 +30,7 @@ vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         AgentInputCommand: (...args: unknown[]) => hub.agentInput(...args),
         SetMetaCommand: (...args: unknown[]) => hub.setMeta(...args),
+        AttachmentsInfoCommand: async () => ({ items: [{ id: "a1", name: "shot.png", bytes: 3 }] }),
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -43,6 +44,9 @@ vi.mock("../commands/dispatch", () => ({
 }));
 
 import { useAgentCommands } from "./useAgentCommands";
+import { getAttachmentDraft } from "../attachments/attachment-draft";
+import { raiseFailure } from "../failure/failure-writer";
+import { getComposerDraft, setComposerDraft } from "../reload-persistence";
 import {
     registerPane,
     unregisterPane,
@@ -213,6 +217,71 @@ describe("useAgentCommands — turnPhase recovery on a failed send", () => {
             dispose();
         });
         forgetRefusedSend(BLOCK_ID);
+    });
+
+    // A refusal with no failure row has no Retry and no Dismiss: nothing would ever offer the message again.
+    describe("a refused send", () => {
+        const file = { id: "a1", name: "shot.png" };
+
+        async function refuse(during?: (model: AgentPaneModel) => void): Promise<void> {
+            const model = registerPane(BLOCK_ID, fullRegistration());
+            model.dispatchPane({ type: "InitReady", at: Date.now() }, "system");
+            model.dispatchPane({ type: "StreamSubscribe", at: Date.now() }, "system");
+            hub.agentInput.mockImplementation(async () => {
+                during?.(model);
+                throw new Error("Attachments need a working folder");
+            });
+            await createRoot(async (dispose) => {
+                const commands = useAgentCommands({
+                    blockId: BLOCK_ID,
+                    model,
+                    block: () => undefined,
+                    provider: () => undefined,
+                    documentNodes: () => [],
+                    log: () => {},
+                    setAuthUrl: () => {},
+                    canRetry: () => false,
+                    loginWaiting: () => false,
+                    setAuthNotice: () => {},
+                    notifyControllerHealthy: () => {},
+                    forceControllerRefresh: async () => true,
+                    beginRecoveryFlow: () => {},
+                    endRecoveryFlow: () => {},
+                    isCancelled: () => false,
+                    resetCancelled: () => {},
+                    isBackendTurnActive: () => false,
+                    isBackendTurnConfirmedIdle: () => true,
+                    backToPicker: async () => {},
+                });
+                model.dispatchPane({ type: "TurnStart", at: Date.now() }, "user");
+                await commands.sendMessage("see this", false, null, [file]);
+                dispose();
+            });
+        }
+
+        beforeEach(() => vi.useFakeTimers());
+        afterEach(() => {
+            vi.useRealTimers();
+            forgetRefusedSend(BLOCK_ID);
+            setComposerDraft(BLOCK_ID, "");
+        });
+
+        it("with no failure row puts its text and files back in the composer, and keeps no copy", async () => {
+            await refuse();
+            await vi.advanceTimersByTimeAsync(2_000);
+            expect(getComposerDraft(BLOCK_ID)).toBe("see this");
+            expect(getAttachmentDraft(BLOCK_ID).items().map((i) => i.name)).toEqual(["shot.png"]);
+            expect(refusedSendOf(BLOCK_ID)).toBeUndefined();
+        });
+
+        it("with a failure row is kept for its Retry, and the composer is left alone", async () => {
+            await refuse((model) =>
+                raiseFailure(model, { source: "live", failure: { code: "spawn_failure", title: "t", detail: "", retryable: true } as AgentFailure, at: Date.now() }),
+            );
+            await vi.advanceTimersByTimeAsync(2_000);
+            expect(refusedSendOf(BLOCK_ID)).toEqual({ text: "see this", attachments: [file] });
+            expect(getComposerDraft(BLOCK_ID) ?? "").toBe("");
+        });
     });
 
     it("does NOT reset turnPhase when a held (queued-while-busy) message's flush rejects — a real turn is already in flight", async () => {
