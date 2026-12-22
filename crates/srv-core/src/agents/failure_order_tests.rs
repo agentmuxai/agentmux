@@ -57,6 +57,20 @@ fn a_quota_refusal_with_an_auth_word_beside_it_is_still_a_usage_limit() {
 }
 
 #[test]
+fn a_container_turn_with_no_docker_says_so_and_is_not_a_network_error() {
+    // The words the runtime check gives, with the socket's "connection refused" inside them.
+    let stderr = "Container agents need Docker or Podman, and none answered. Found but not working: Docker at unix:///var/run/docker.sock \
+                  (connection refused: nothing is listening, so start the service). For Podman, start its socket, or run this agent on this computer instead.";
+    let f = classify(Some(1), None, stderr, None);
+    assert_eq!(f.code, FailureClass::SpawnFailure);
+    assert_eq!(f.title, "Docker or Podman isn't running");
+    assert!(!f.retryable, "nothing to wait for: it needs the service started");
+    assert!(f.detail.contains("Docker or Podman"), "{}", f.detail);
+    // A real connection failure to the API keeps its class.
+    assert_eq!(class_of("API Error: Connection refused (ECONNREFUSED)"), FailureClass::Network);
+}
+
+#[test]
 fn an_account_the_provider_refuses_is_named_and_never_a_sign_out() {
     let none = "You do not have a valid license of this product. Please contact your administrator to request a license.";
     for stderr in [none.to_string(), format!("401 unauthorized: {none}")] {

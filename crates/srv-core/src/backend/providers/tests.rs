@@ -568,6 +568,52 @@ mod transcript_retention_tests {
         assert!(!dir.path().join(".agentmux-seeded.json").exists(), "the record goes with the last value");
     }
 
+    /// A file under `dir/projects`, last written `days` ago.
+    fn session_file(dir: &std::path::Path, rel: &str, days: u64) -> std::path::PathBuf {
+        let path = dir.join("projects").join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "{}\n").unwrap();
+        let written = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 24 * 60 * 60);
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_modified(written).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_session_file_the_sweep_left_behind_keeps_the_retention_forever() {
+        // Idle longer than the limit (37 - 30 = 7 days) and still there: nothing proved it, so it may be the only copy.
+        for rel in ["p/old.jsonl", "p/old/subagents/agent-1.jsonl", "p/old/tool-results/r.txt"] {
+            let dir = tempfile::tempdir().unwrap();
+            session_file(dir.path(), "p/new.jsonl", 1);
+            session_file(dir.path(), rel, 8);
+            assert!(seed_days(dir.path(), 37), "{rel}");
+            assert_eq!(days_in(dir.path()), 36_500, "{rel}");
+        }
+    }
+
+    #[test]
+    fn with_only_young_files_and_memory_the_retention_is_lowered_and_goes_back_up_when_one_is_left_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        session_file(dir.path(), "p/new.jsonl", 6);
+        session_file(dir.path(), "p/memory/MEMORY.md", 400);
+        assert!(seed_days(dir.path(), 37));
+        assert_eq!(days_in(dir.path()), 37);
+        let left = session_file(dir.path(), "q/unattributed.jsonl", 90);
+        assert!(seed_days(dir.path(), 37), "it goes back up at the next launch");
+        assert_eq!(days_in(dir.path()), 36_500);
+        std::fs::remove_file(left).unwrap();
+        assert!(seed_days(dir.path(), 37));
+        assert_eq!(days_in(dir.path()), 37);
+    }
+
+    #[test]
+    fn a_persons_value_is_left_alone_whatever_the_folder_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("settings.json"), r#"{"cleanupPeriodDays":90}"#).unwrap();
+        session_file(dir.path(), "p/old.jsonl", 200);
+        assert!(!seed_days(dir.path(), 37));
+        assert_eq!(days_in(dir.path()), 90);
+    }
+
     #[test]
     fn a_person_who_sets_the_value_agentmux_wrote_before_is_not_overwritten_once_the_record_is_gone() {
         let dir = tempfile::tempdir().unwrap();

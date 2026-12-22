@@ -413,6 +413,9 @@ pub(super) fn run(state: &AppState, agent: &str, body: &Value) -> Result<Value, 
 fn checkpoint_of(state: &AppState, run_id: &str) -> Value {
     let Ok(rows) = state.mstore.drone_checkpoints_for(run_id) else { return Value::Null };
     let Ok(Some(cp)) = load(&rows) else { return Value::Null };
+    // What each waiting block is, from the graph the run runs on: a key is shown only for a Wait.
+    let graph = crate::server::drone_resume::graph_of(state, &cp.drone_id, &cp.graph).ok();
+    let kind_of = |node: &str| -> Option<String> { graph.as_ref()?.nodes.iter().find(|n| n.id == node)?.data.get("kind").and_then(Value::as_str).map(str::to_string) };
     let waiting: Vec<Value> = cp
         .frontier
         .waiting
@@ -423,8 +426,14 @@ fn checkpoint_of(state: &AppState, run_id: &str) -> Value {
             if let Some(at) = cp.deadlines.get(n) {
                 w.insert("until".to_string(), json!(at));
             }
-            if let Some(key) = cp.resume_on.get(n) {
-                w.insert("resume_key".to_string(), json!(key));
+            match (kind_of(n).as_deref(), cp.resume_on.get(n)) {
+                (Some("approval"), _) => {
+                    w.insert("answered_by".to_string(), json!("the person, in their AgentMux window"));
+                }
+                (Some("wait"), Some(key)) => {
+                    w.insert("resume_key".to_string(), json!(key));
+                }
+                _ => {}
             }
             Value::Object(w)
         })
