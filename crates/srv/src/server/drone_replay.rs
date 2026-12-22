@@ -7,7 +7,8 @@
 //! The new run has its own id and its own checkpoints, starts from the state the earlier run had
 //! at that step, and is on the graph version the earlier run started on. A block that would send,
 //! file, start or write says what it said in the earlier run instead of doing it again, unless the
-//! caller asks for it `do_it_for_real`. A replay that is taken up again after a restart (`resume_runs`)
+//! caller asks for it `do_it_for_real`, and then an Approval the run would pass on its earlier yes asks the
+//! person again, whoever started the replay. A replay that is taken up again after a restart (`resume_runs`)
 //! is still a replay: its checkpoints name the run it came from.
 
 use std::sync::Arc;
@@ -19,7 +20,7 @@ use crate::backend::storage::drone_types::{DroneRun, RunStatus};
 use crate::drone::checkpoint::{Checkpoint, Fork};
 use crate::drone::executor::replay_drone;
 use crate::drone::recorder::{load, Persist};
-use crate::drone::replay::{fork_checkpoint, Replay};
+use crate::drone::replay::{ask_approvals_again, fork_checkpoint, Replay};
 use crate::server::drone_handlers::spawn_run_drain;
 use crate::server::drone_resume::graph_of;
 use crate::server::AppState;
@@ -94,7 +95,10 @@ pub(crate) async fn replay_drone_run_as(state: &AppState, cmd: ReplayRunReq, by:
 
     let run_id = uuid::Uuid::new_v4().to_string();
     let fork = Fork { run_id: cmd.run_id.clone(), step: cmd.from_step, real: cmd.do_it_for_real };
-    let first = fork_checkpoint(&at, &run_id, fork.clone());
+    let mut first = fork_checkpoint(&at, &run_id, fork.clone());
+    if cmd.do_it_for_real {
+        ask_approvals_again(&mut first, &graph);
+    }
     let (original, bits) = if cmd.do_it_for_real { Default::default() } else { (newest.outputs, newest.bits) };
     let persist = Persist { sink: state.mstore.clone(), graph: at.graph.clone() };
     let trigger = first.trigger.clone();
