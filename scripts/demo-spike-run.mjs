@@ -122,7 +122,7 @@ function dump(chrome, url, budgetMs) {
 }
 
 function reportFrom(dom) {
-    const match = dom.match(/<pre id="demo-spike-report">([\s\S]*?)<\/pre>/);
+    const match = dom.match(/<pre id="demo-spike-report"[^>]*>([\s\S]*?)<\/pre>/);
     if (!match) throw new Error("the dump has no demo-spike-report");
     const text = match[1]
         .replace(/&lt;/g, "<")
@@ -191,7 +191,7 @@ function bootFiles(resources) {
 const { server, port } = await serve(demoDir);
 const chrome = findChrome();
 try {
-    const emptyDom = await dump(chrome, `http://127.0.0.1:${port}${DEMO_BASE}?mode=empty`, 30000);
+    const emptyDom = await dump(chrome, `http://127.0.0.1:${port}${DEMO_BASE}?mode=empty&report=1`, 30000);
     const tourDom = await dump(chrome, `http://127.0.0.1:${port}${DEMO_BASE}?mode=seed&tour=1`, 90000);
     const empty = reportFrom(emptyDom);
     const tour = reportFrom(tourDom);

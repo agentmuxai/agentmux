@@ -348,6 +348,23 @@ fn ensure_loaded(ledger: &mut Ledger) -> bool {
     false
 }
 
+/// Whether the person confirmed `project` for the billing guardrails: `get` reads one of the settings.
+fn confirmed_for<'a>(get: impl Fn(&str) -> Option<&'a serde_json::Value>, project: &str) -> bool {
+    get(SETTING_OWNER_CONFIRMED).and_then(serde_json::Value::as_bool).unwrap_or(false)
+        && get(SETTING_CONFIRMED_PROJECT).and_then(serde_json::Value::as_str) == Some(project)
+}
+
+/// The refusal `reserve_prompt` would give a prompt billed to `project` because the guardrails are not confirmed for it, or
+/// `None` when they are. For a prompt that is queued before it can be reserved (the session is not open yet): the sender is told
+/// at once, not "delivered" and then refused when the queue flushes.
+pub fn confirmation_error(project: &str) -> Option<String> {
+    let confirmed = CONFIG.get().is_some_and(|config| {
+        let settings = config.get_settings();
+        confirmed_for(|key| settings.extra.get(key), project)
+    });
+    (!confirmed).then(|| ReserveError::OwnerConfirmationRequired.to_string())
+}
+
 /// Reserve the conservative preflight estimate for one agy Vertex prompt.
 ///
 /// The ledger is persisted in srv's SQLite store. Settings must still disclose
@@ -368,9 +385,7 @@ pub fn reserve_prompt(
         .and_then(serde_json::Value::as_f64)
         .filter(|cap| cap.is_finite() && *cap >= 0.0)
         .unwrap_or(DEFAULT_MONTHLY_CAP_USD);
-    let confirmed = settings.extra.get(SETTING_OWNER_CONFIRMED).and_then(serde_json::Value::as_bool).unwrap_or(false);
-    let confirmed_project = settings.extra.get(SETTING_CONFIRMED_PROJECT).and_then(serde_json::Value::as_str);
-    if !(confirmed && confirmed_project == Some(project)) {
+    if !confirmed_for(|key| settings.extra.get(key), project) {
         return Err(ReserveError::OwnerConfirmationRequired.to_string());
     }
     let table = PriceTable::google_vertex_global();
@@ -622,6 +637,26 @@ mod tests {
         assert_eq!(entry.active_usd, 0.0);
         assert_eq!(entry.estimated_usd, 0.0);
         assert_eq!(entry.settled_usd, reservation.estimate.estimated_usd);
+    }
+
+    #[test]
+    fn the_guardrails_are_confirmed_only_for_the_project_the_person_confirmed() {
+        let settings = |confirmed: Option<bool>, project: Option<&str>| {
+            let mut map = serde_json::Map::new();
+            if let Some(confirmed) = confirmed {
+                map.insert(SETTING_OWNER_CONFIRMED.into(), serde_json::json!(confirmed));
+            }
+            if let Some(project) = project {
+                map.insert(SETTING_CONFIRMED_PROJECT.into(), serde_json::json!(project));
+            }
+            map
+        };
+        let is = |map: &serde_json::Map<String, serde_json::Value>, project: &str| confirmed_for(|key| map.get(key), project);
+        assert!(is(&settings(Some(true), Some("p1")), "p1"));
+        assert!(!is(&settings(Some(true), Some("p1")), "p2"), "another project is not confirmed");
+        assert!(!is(&settings(Some(false), Some("p1")), "p1"), "a cleared confirmation is not one");
+        assert!(!is(&settings(Some(true), None), "p1"), "no project confirmed");
+        assert!(!is(&settings(None, None), "p1"), "nothing set");
     }
 
     #[test]

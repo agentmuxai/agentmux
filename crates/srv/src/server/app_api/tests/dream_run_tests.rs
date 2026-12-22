@@ -181,6 +181,37 @@ async fn a_pass_left_running_by_a_srv_that_quit_does_not_block_later_dreams() {
     assert_eq!(sweep_interrupted(&state, NOW, 0), 1, "at startup every running dream is ended");
 }
 
+#[tokio::test]
+async fn a_pass_in_an_assistants_hands_is_not_swept_for_its_age_but_is_at_startup() {
+    use crate::server::assistant::dream_inflight::{end_pass, note_pass};
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    assert!(state.id_store.dream_move(&id, dstate::QUEUED, dstate::RUNNING, "", "", NOW).unwrap());
+    note_pass(&id);
+    // Hours old, waiting for an assistant that has not claimed its task: left alone by the round's sweep.
+    assert_eq!(sweep_interrupted(&state, NOW + 6 * 60 * 60 * 1000, STALE_AFTER_MS), 0);
+    assert_eq!(state.id_store.dream_get(&id).unwrap().unwrap().state, "running");
+    // At startup the last srv's pass is over whatever it waited for.
+    assert_eq!(sweep_interrupted(&state, NOW, 0), 1);
+    end_pass(&id);
+}
+
+#[tokio::test]
+async fn a_pass_that_only_waits_for_its_assistant_does_not_hold_back_the_other_agents_dreams() {
+    use crate::server::assistant::dream_inflight::{end_pass, note_pass, wait_for_claim};
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    assert!(state.id_store.dream_move(&id, dstate::QUEUED, dstate::RUNNING, "", "", NOW).unwrap());
+    let all = || state.id_store.dream_list(None, None, None, 10).unwrap();
+    assert!(pass_running(&all()), "a running pass holds the next one back");
+    note_pass(&id);
+    let waiting = wait_for_claim(&id);
+    assert!(!pass_running(&all()), "while it waits for a claim it is not busy");
+    drop(waiting);
+    assert!(pass_running(&all()), "once the assistant has claimed the task it is");
+    end_pass(&id);
+}
+
 #[test]
 fn an_agent_whose_recorded_account_does_not_resolve_is_never_given_the_default_sign_in() {
     let dir = Some(Some("/accounts/work".to_string()));

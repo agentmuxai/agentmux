@@ -45,6 +45,9 @@ export const InAppLoginPanel = (p: InAppLoginPanelProps): JSX.Element => {
             <div class="in-app-login-hint">
                 {p.subject?.keyOnly ? t("login.keyOnlyHint", { provider: who() }) : phaseText(p.phase, who())}
             </div>
+            <Show when={p.subject?.note}>
+                <div class="in-app-login-hint">{p.subject?.note}</div>
+            </Show>
             {/* reagent P1 on PR #2410: gate on phase too, not just authUrl's
                 presence. "Use terminal instead" kills the tier-1 login child
                 (cancelCliLogin) and moves phase to "fallback"/"terminal-

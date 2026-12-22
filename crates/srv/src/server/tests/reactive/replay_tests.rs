@@ -432,6 +432,124 @@ fn a_signed_message_delivered_over_the_network_also_makes_its_late_unsigned_copy
     assert!(seen.reserve(&mut late, 1_000 + WINDOW_SECS + 1).unwrap().redelivery);
 }
 
+/// A LAN message from `source` signed afresh, as a sender's resend is.
+fn lan_signed(source: &str, target: &str, msgid: &str) -> InjectionRequest {
+    InjectionRequest { sig_verified: None, lan_verified: Some(true), delivery_tier: Some("lan".to_string()), ..signed(source, target, msgid) }
+}
+
+/// A sender that did not hear how a message ended sends it again, signed afresh, until its hold ends: the copy that comes after the
+/// signature's window, and after a restart, is the message delivered before, and is not delivered again (not as verified, and not as
+/// a failure, which is how a copy of the same signature reads).
+#[test]
+fn a_signed_copy_after_the_signature_window_is_the_message_delivered_before() {
+    for tier in ["lan", "wan"] {
+        let store = store();
+        let first = InjectionRequest { delivery_tier: Some(tier.to_string()), ..lan_signed("sevi", "opaz", "m-1") };
+        let mut seen = delivered_then_restart(&store, first, 1_000);
+        let hours = 1_000 + 3 * 60 * 60;
+        let mut copy = InjectionRequest { delivery_tier: Some(tier.to_string()), ..lan_signed("Sevi", "Opaz", "m-1") };
+        assert!(seen.reserve(&mut copy, hours).is_some_and(|c| c.redelivery), "{tier}");
+        assert_eq!(copy.lan_verified, Some(true), "the proof it came with is not changed: it is dropped, not delivered as a failure");
+        // The same sender's next message is another message.
+        let mut next = InjectionRequest { delivery_tier: Some(tier.to_string()), ..lan_signed("sevi", "opaz", "m-2") };
+        assert!(seen.reserve(&mut next, hours).is_some_and(|c| c.first && !c.redelivery), "{tier}");
+        // Past what a sender holds it, a copy is a new message.
+        let mut old = InjectionRequest { delivery_tier: Some(tier.to_string()), ..lan_signed("sevi", "opaz", "m-1") };
+        assert!(seen.reserve(&mut old, 1_000 + agentmux_common::jekt_windows::DELIVERED_MEMORY_SECS + 1).is_some_and(|c| c.first), "{tier}");
+    }
+}
+
+/// The same within the one process, with no restart between.
+#[test]
+fn a_signed_copy_after_the_window_is_dropped_in_the_same_process_too() {
+    let mut seen = Seen::default();
+    let claim = seen.reserve(&mut lan_signed("sevi", "opaz", "m-1"), 1_000).unwrap();
+    seen.taken_at(&claim, 1_000);
+    let mut copy = lan_signed("sevi", "opaz", "m-1");
+    // Within the window the same signature is a replay and fails, as before.
+    assert!(!seen.reserve(&mut copy, 1_100).unwrap().first);
+    assert_eq!(copy.lan_verified, Some(false));
+    // After it, a fresh signature is the message again: dropped, as one proof it carries.
+    let mut later = lan_signed("sevi", "opaz", "m-1");
+    let late = seen.reserve(&mut later, 1_000 + WINDOW_SECS + 1);
+    assert!(late.is_some_and(|c| c.redelivery));
+    assert_eq!(later.lan_verified, Some(true));
+}
+
+/// The id is the sender's to choose: other words under the id of a message delivered before are another message, delivered as it is (the
+/// lead's record of a message that waits on the person sees two under one id), not dropped as that one. The same words stay a copy.
+#[test]
+fn other_words_under_the_id_of_a_delivered_message_are_another_message() {
+    for tier in ["lan", "wan"] {
+        let with = |words: &str| InjectionRequest { delivery_tier: Some(tier.to_string()), message: words.to_string(), ..lan_signed("sevi", "opaz", "m-1") };
+        let store = store();
+        let mut seen = delivered_then_restart(&store, with("the first words"), 1_000);
+        let later = 1_000 + WINDOW_SECS + 1;
+        assert!(seen.reserve(&mut with("the first words"), later).is_some_and(|c| c.redelivery), "{tier}: the same words are a copy");
+        let other = seen.reserve(&mut with("other words"), later).unwrap();
+        assert!(other.first && !other.redelivery, "{tier}: other words are delivered");
+        // Once delivered, the other words are remembered under the id too, apart from the first.
+        seen.taken_at(&other, later);
+        assert!(seen.reserve(&mut with("other words"), later + WINDOW_SECS + 1).is_some_and(|c| c.redelivery), "{tier}");
+        assert!(seen.reserve(&mut with("the first words"), later + WINDOW_SECS + 1).is_some_and(|c| c.redelivery), "{tier}");
+        // In the same process, with no restart between.
+        let mut same = Seen::default();
+        let claim = same.reserve(&mut with("the first words"), 1_000).unwrap();
+        same.taken_at(&claim, 1_000);
+        let other = same.reserve(&mut with("other words"), later).unwrap();
+        assert!(other.first && !other.redelivery, "{tier}");
+        same.taken_at(&other, later);
+        let after = later + WINDOW_SECS + 1;
+        assert!(same.reserve(&mut with("the first words"), after).is_some_and(|c| c.redelivery), "{tier}");
+        assert!(same.reserve(&mut with("other words"), after).is_some_and(|c| c.redelivery), "{tier}");
+    }
+}
+
+/// A sender's own hold sends a message again with the note that it was sent earlier in front of its words (`peer_hold::late_message`): the
+/// words are the same, so the late resend is a copy of the message delivered, never a second delivery.
+#[test]
+fn a_late_resend_with_the_delay_note_in_front_is_a_copy_of_the_message_delivered() {
+    let with = |words: String| InjectionRequest { delivery_tier: Some("lan".to_string()), message: words, ..lan_signed("sevi", "opaz", "m-1") };
+    let store = store();
+    let mut seen = delivered_then_restart(&store, with("the words as written".to_string()), 1_000);
+    let (sent_ms, now_ms) = (1_000_000, 1_000_000 + 3 * 60 * 60 * 1000);
+    let note = crate::muxbus::delivery_status::notes::delayed_prefix(Some(sent_ms), now_ms);
+    assert!(note.starts_with("(sent "), "{note}");
+    let later = 1_000 + WINDOW_SECS + 1;
+    assert!(seen.reserve(&mut with(format!("{note}the words as written")), later).is_some_and(|c| c.redelivery), "the note is not part of the words");
+    assert!(seen.reserve(&mut with(format!("{note}other words")), later).is_some_and(|c| c.first && !c.redelivery), "other words are still other words");
+}
+
+/// A delivery recorded before the words were kept cannot say what was said: it stays a record of the id alone until it ends.
+#[test]
+fn a_record_made_before_the_words_were_kept_still_drops_a_copy_under_its_id() {
+    let store = store();
+    store.jekt_seen_record("^sevi", "opaz", "m-1", 1_000 + agentmux_common::jekt_windows::DELIVERED_MEMORY_SECS, 1_000).unwrap();
+    let mut seen = after_restart(&store);
+    let mut copy = InjectionRequest { message: "any words".to_string(), ..lan_signed("sevi", "opaz", "m-1") };
+    assert!(seen.reserve(&mut copy, 1_000 + WINDOW_SECS + 1).is_some_and(|c| c.redelivery));
+}
+
+/// A copy nobody could prove, delivered under an id, does not make the real signed message a copy of it.
+#[test]
+fn an_unproven_delivery_never_makes_a_later_signed_message_a_copy() {
+    let store = store();
+    let mut seen = delivered_then_restart(&store, unproven("sevi", "opaz", "m-1", "lan"), 1_000);
+    let mut real = lan_signed("sevi", "opaz", "m-1");
+    let claim = seen.reserve(&mut real, 1_000 + WINDOW_SECS + 1).unwrap();
+    assert!(claim.first && !claim.redelivery);
+    assert_eq!(real.lan_verified, Some(true));
+}
+
+/// A host message (an agent of this computer) is never kept for as long: only a network message is.
+#[test]
+fn a_signed_host_message_is_not_dropped_for_its_id_after_the_window() {
+    let store = store();
+    let mut seen = delivered_then_restart(&store, signed("agentx", "agenty", "m-1"), 1_000);
+    let mut again = signed("agentx", "agenty", "m-1");
+    assert!(seen.reserve(&mut again, 1_000 + WINDOW_SECS + 1).unwrap().first);
+}
+
 #[test]
 fn a_copy_nobody_could_prove_never_changes_what_a_proven_message_is() {
     // A forged copy delivered under the same id leaves the real, signed message as it is: the two are kept apart.

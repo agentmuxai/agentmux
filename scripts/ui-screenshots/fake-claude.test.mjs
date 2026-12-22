@@ -161,7 +161,7 @@ describe("install-fake-claude", () => {
                 expect(exe).toContain("agentmux-srv.exe");
                 return image;
             },
-            checkoutPin: "2.1.337",
+            checkoutPin: "2.1.354",
         };
         expect(appClaudePin("/capture", deps)).toBe("2.1.321");
         expect(() => appClaudePin("/capture", { ...deps, hostPids: () => [], checkoutPin: pinnedClaudeVersion() })).toThrow(

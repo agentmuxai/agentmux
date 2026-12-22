@@ -46,6 +46,7 @@ const row = (over: Partial<AssistantRow> = {}): AssistantRow => ({
     created_at: 1_797_000_000,
     last_used_at: null,
     leader: null,
+    leaders: [],
     paused_for: null,
     paused_until: null,
     board: "assistant-ef123456",
@@ -133,6 +134,7 @@ describe("the words and the arithmetic", () => {
     });
 
     it("lists what a connection can do, in the switch order, and an unknown scope as itself", () => {
+        expect(permissionsLine(["dreams:propose", "tasks"])).toBe("Allowed: See its tasks, Take memory passes");
         expect(permissionsLine(["status", "tasks"])).toBe("Allowed: See its tasks, Set its status line");
         expect(permissionsLine(["tasks", "later:thing"])).toBe("Allowed: See its tasks, later:thing");
         expect(permissionsLine([])).toBe("Nothing allowed yet");
@@ -235,6 +237,37 @@ describe("the section", () => {
         fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
         await waitFor(() => expect((screen.getByRole("switch", { name: "Set its status line" }) as HTMLButtonElement).disabled).toBe(true));
         expect(screen.getByText(/keeps at least one thing/)).toBeTruthy();
+    });
+
+    it("lets the person choose the leader when this computer has more than one", async () => {
+        list.mockResolvedValue(answer([row({ leader: "agentx", leaders: ["agentx", "agenty"] })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        const select = (await screen.findByRole("combobox", { name: "Leader" })) as HTMLSelectElement;
+        expect(select.value).toBe("agentx");
+        fireEvent.change(select, { target: { value: "agenty" } });
+        await waitFor(() => expect(act).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", action: "leader", leader: "agenty" }));
+    });
+
+    it("only names the leader when there is one to choose", async () => {
+        list.mockResolvedValue(answer([row({ leader: "agenty", leaders: ["agenty"] })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText("Leader: agenty")).toBeTruthy();
+        expect(screen.queryByRole("combobox", { name: "Leader" })).toBeNull();
+    });
+
+    it("offers the memory-pass switch for Claude only, off until the person switches it on", async () => {
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "What it can do" }));
+        const dreams = await screen.findByRole("switch", { name: "Take memory passes" });
+        expect(dreams.getAttribute("aria-checked")).toBe("false");
+        fireEvent.click(dreams);
+        await waitFor(() => expect(scopes).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", scopes: ["tasks", "status", "dreams:propose"] }));
+        cleanup();
+        list.mockResolvedValue(answer([row({ name: "Grok", vendor: "grok", public_only: true, public: true })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "What it can do" }));
+        await screen.findByRole("switch", { name: "Set its status line" });
+        expect(screen.queryByRole("switch", { name: "Take memory passes" })).toBeNull();
     });
 
     it("shows what an agent asked for and widens only when the person allows it", async () => {

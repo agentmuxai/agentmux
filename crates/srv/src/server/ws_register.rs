@@ -1003,7 +1003,7 @@ fn register_feature_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // Tool store handlers (gettoolstatus, installtool)
     super::tool_handlers::register_tool_handlers(engine, &state);
 
-    // Provider model catalog (providers.models → authoritative /v1/models list)
+    // Provider model catalog (providers.models → Codex's and ACP harnesses' lists; Claude keeps the bundled catalog)
     super::providers_handlers::register_providers_handlers(engine, &state);
 
     // reactive.registrations → Stash "Registration" tab live status (#2696)

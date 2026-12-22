@@ -37,7 +37,6 @@ pub(crate) struct AssistantCall<'a> {
 }
 
 /// Makes the call on the srv's own exchange.
-#[allow(dead_code)] // taken by the runner list when it walks assistants
 pub(crate) async fn ask_assistant(call: &AssistantCall<'_>, prompt: String) -> Result<ModelAnswer, CallFailed> {
     ask_on(exchange(), call, prompt, CHUNK_WAIT).await
 }
@@ -78,7 +77,7 @@ mod tests {
         };
         tokio::time::sleep(Duration::from_millis(10)).await;
         assert!(matches!(ex.next("task-1"), Next::Got { prompt: Some(p), .. } if p == "prompt"));
-        assert_eq!(ex.submit("task-1", "{}".into()), Submitted::Taken);
+        assert_eq!(ex.submit("task-1", 1, "{}".into()), Submitted::Taken);
         let answer = asker.await.unwrap().unwrap();
         assert_eq!(answer.text, "{}");
         assert_eq!(answer.model, "assistant: Claude (3456)");

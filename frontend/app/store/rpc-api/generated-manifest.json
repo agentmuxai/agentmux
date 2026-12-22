@@ -29,6 +29,10 @@
             "dataType": "{ provider: string; name?: string; clientId?: string; clientSecret?: string; clientMode?: \"byo\" | \"workspace\"; saveClient?: boolean; scopes?: string[]; accountId?: string; replaceGithubUser?: boolean; useBuiltinClient?: boolean }"
         },
         {
+            "command": "away.confirm",
+            "method": "AwayConfirmCommand"
+        },
+        {
             "command": "away.offer",
             "method": "AwayOfferCommand"
         },
@@ -812,6 +816,10 @@
             "method": "GetDroneCommand"
         },
         {
+            "command": "getdronerun",
+            "method": "GetDroneRunCommand"
+        },
+        {
             "command": "getdronestate",
             "method": "GetDroneStateCommand"
         },
@@ -980,6 +988,10 @@
         {
             "command": "installtool",
             "method": "InstallToolCommand"
+        },
+        {
+            "command": "jekt.waiting.sync",
+            "method": "JektWaitingSyncCommand"
         },
         {
             "command": "jobs.act",

@@ -8,7 +8,7 @@
 
 use super::*;
 
-const ACTIONS: &[&str] = &["list", "pause", "resume", "revoke", "scopes", "ask_scopes"];
+const ACTIONS: &[&str] = &["list", "pause", "resume", "revoke", "scopes", "ask_scopes", "leader"];
 
 pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     match name {
@@ -30,7 +30,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 /// What srv is sent: the caller, and the arguments the actions take. Nothing in it says who the assistant's owner is.
 fn body_of(self_id: &str, arguments: &Value) -> Value {
     let mut body = json!({ "agent_id": self_id });
-    for key in ["id", "scopes"] {
+    for key in ["id", "scopes", "leader"] {
         if let Some(v) = arguments.get(key).filter(|v| !v.is_null()) {
             body[key] = v.clone();
         }

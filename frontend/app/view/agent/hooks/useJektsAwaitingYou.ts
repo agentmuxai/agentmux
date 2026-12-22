@@ -15,7 +15,7 @@ import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { DocumentNode, JektMessageNode } from "@/app/agent-model/node-types";
 import { META_AWAITING_CONFIRM } from "@/app/store/agent-status";
 import { getBlockMetaKeyAtom } from "@/app/store/block-atom-cache";
-import { ledByLeader, raisedToPerson } from "@/app/store/jekt-wait-state";
+import { collidedIn, ledByLeader, putAwayRaised, raisedToPerson } from "@/app/store/jekt-wait-state";
 import { paneRequests, type PaneRequestHandle } from "@/app/store/pane-requests";
 import { JektNeedsYouCard } from "../components/JektNeedsYouCard";
 import { syncAwaitingConfirm } from "./awaiting-user";
@@ -27,6 +27,8 @@ const cards = new Map<string, { key: string; handle: PaneRequestHandle }>();
 /** What the person dismissed, by pane, and a tick that says it changed (read by every mount). */
 const dismissals = new Map<string, Set<string>>();
 const [dismissedTick, bumpDismissed] = createSignal(0);
+/** The collisions each pane's cards were shown for, by message id and the time the second message came: a new one lifts a dismissal. */
+const knownCollisions = new Map<string, Set<string>>();
 /** The jump of the pane's latest mount: the card outlives the mount that raised it. */
 const jumpers = new Map<string, (nodeId: string) => void>();
 
@@ -48,6 +50,23 @@ export function useJektsAwaitingYou(opts: UseJektsAwaitingYouOptions): void {
     const flagged = getBlockMetaKeyAtom(blockId, META_AWAITING_CONFIRM as never) as () => unknown;
     if (!cards.has(blockId) && flagged() === true) syncAwaitingConfirm(blockId, false);
 
+    // A second, different message under an id the person dismissed is not covered by their dismissal: the card comes back.
+    createEffect(() => {
+        const collided = collidedIn(blockId);
+        untrack(() => {
+            const known = knownCollisions.get(blockId) ?? new Set<string>();
+            knownCollisions.set(blockId, known);
+            let lifted = false;
+            for (const [id, { at }] of collided) {
+                const mark = `${id}@${at}`;
+                if (known.has(mark)) continue;
+                known.add(mark);
+                lifted = dismissed.delete(id) || lifted;
+            }
+            if (lifted) bumpDismissed((v) => v + 1);
+        });
+    });
+
     const waiting = createMemo(
         () => {
             dismissedTick();
@@ -59,8 +78,12 @@ export function useJektsAwaitingYou(opts: UseJektsAwaitingYouOptions): void {
 
     createEffect(() => {
         const list = waiting();
+        // Tracked: a collision srv names after the card is up changes the card, though the list of messages does not.
+        const collided = collidedIn(blockId);
         untrack(() => {
-            const key = list.map(dismissalKey).join("\0");
+            const last = list[list.length - 1];
+            const collision = last ? collided.get(dismissalKey(last)) : undefined;
+            const key = list.map(dismissalKey).join("\0") + (collision ? `\0${collision.first}@${collision.at}` : "");
             const card = cards.get(blockId);
             if (card?.key === key) return;
             card?.handle.close();
@@ -80,11 +103,9 @@ export function useJektsAwaitingYou(opts: UseJektsAwaitingYouOptions): void {
                 props: {
                     jekt: newest,
                     earlier: list.length - 1,
+                    collision: collision?.first,
                     onShow: (nodeId: string) => jumpers.get(blockId)?.(nodeId),
-                    onDismiss: () => {
-                        for (const n of list) dismissed.add(dismissalKey(n));
-                        bumpDismissed((v) => v + 1);
-                    },
+                    onDismiss: () => dismissAwaiting(blockId, list),
                 },
                 text: `A sensitive message from ${newest.from} needs you`,
                 summary: `${newest.from}: sensitive message`,
@@ -110,4 +131,6 @@ export function dismissAwaiting(blockId: string, waiting: readonly JektMessageNo
     dismissals.set(blockId, dismissed);
     for (const n of waiting) dismissed.add(dismissalKey(n));
     bumpDismissed((v) => v + 1);
+    // One srv passed to the person stays put away after a reload: srv stops naming it.
+    putAwayRaised(blockId, waiting.map(dismissalKey));
 }

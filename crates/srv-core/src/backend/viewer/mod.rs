@@ -21,7 +21,11 @@
 
 pub mod audit;
 pub mod away;
+pub mod away_check;
+pub mod away_computer;
 pub mod away_grant;
+pub mod away_proof;
+pub mod away_seal;
 pub mod cert;
 pub mod client;
 pub mod feed;

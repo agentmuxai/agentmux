@@ -586,6 +586,9 @@ function crossWindowDragApi() {
                 args,
             );
         },
+        hideFloater: async (label: string) => {
+            await invokeCommand("hide_floater", { label });
+        },
         closeWindowByLabel: async (label: string) => {
             await invokeCommand("close_window_by_label", { label });
         },

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 180" width="200" height="180" role="img" aria-label="Certificate / compliance document">
+  <title>Certificate / compliance document</title>
+  <!-- hwn-design (https://github.com/hina-kura49/hwn-design) by hina-kura49, CC BY 4.0 -->
+  <defs><linearGradient id="rx-purple" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9b86ff"/><stop offset="1" stop-color="#6d58f0"/></linearGradient><linearGradient id="rx-top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#efecff"/></linearGradient></defs>
+  <ellipse cx="100" cy="162" rx="74" ry="13" fill="#6d58f0" opacity=".09"/>
+  <path transform="matrix(1 .5 0 1 65 17.5)" d="M6 0 H64 A6 6 0 0 1 70 6 V78 A6 6 0 0 1 64 84 H6 A6 6 0 0 1 0 78 V6 A6 6 0 0 1 6 0Z" fill="#b3a6f2" stroke="#b3a6f2" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 64 18)" d="M6 0 H64 A6 6 0 0 1 70 6 V78 A6 6 0 0 1 64 84 H6 A6 6 0 0 1 0 78 V6 A6 6 0 0 1 6 0Z" fill="#b3a6f2" stroke="#b3a6f2" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 63 18.5)" d="M6 0 H64 A6 6 0 0 1 70 6 V78 A6 6 0 0 1 64 84 H6 A6 6 0 0 1 0 78 V6 A6 6 0 0 1 6 0Z" fill="#b3a6f2" stroke="#b3a6f2" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 62 19)" d="M6 0 H64 A6 6 0 0 1 70 6 V78 A6 6 0 0 1 64 84 H6 A6 6 0 0 1 0 78 V6 A6 6 0 0 1 6 0Z" fill="#b3a6f2" stroke="#b3a6f2" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 61 19.5)" d="M6 0 H64 A6 6 0 0 1 70 6 V78 A6 6 0 0 1 64 84 H6 A6 6 0 0 1 0 78 V6 A6 6 0 0 1 6 0Z" fill="#b3a6f2" stroke="#b3a6f2" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 60 20)" d="M6 0 H64 A6 6 0 0 1 70 6 V78 A6 6 0 0 1 64 84 H6 A6 6 0 0 1 0 78 V6 A6 6 0 0 1 6 0Z" fill="url(#rx-top)" stroke="#ffffff" stroke-opacity=".7" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 60 20)" d="M8 4 H62 A4 4 0 0 1 66 8 V76 A4 4 0 0 1 62 80 H8 A4 4 0 0 1 4 76 V8 A4 4 0 0 1 8 4Z" fill="none" stroke="#cbc1f8" stroke-width="1.4"/>
+  <path transform="matrix(1 .5 0 1 60 20)" d="M18 16 H52" stroke="#6d58f0" stroke-width="4" stroke-linecap="round"/>
+  <path transform="matrix(1 .5 0 1 60 20)" d="M12 28 h46" stroke="#b3a6f2" stroke-width="3" stroke-linecap="round"/>
+  <path transform="matrix(1 .5 0 1 60 20)" d="M12 36 h40" stroke="#b3a6f2" stroke-width="3" stroke-linecap="round"/>
+  <path transform="matrix(1 .5 0 1 60 20)" d="M12 44 h44" stroke="#b3a6f2" stroke-width="3" stroke-linecap="round"/>
+  <path transform="matrix(1 .5 0 1 60 20)" d="M12 66 c4 -6 8 4 12 -2 s6 -4 10 0" fill="none" stroke="#8b77ff" stroke-width="2" stroke-linecap="round"/>
+  <path transform="matrix(1 .5 0 1 110 113)" d="M-8 6 L-12 26 L-4 21 L0 28 L2 8Z M8 6 L12 26 L4 21 L0 28 L-2 8Z" fill="#ff4d6d"/>
+  <path transform="matrix(1 .5 0 1 113 111.5)" d="M-13 0 A13 13 0 1 0 13 0 A13 13 0 1 0 -13 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 112 112)" d="M-13 0 A13 13 0 1 0 13 0 A13 13 0 1 0 -13 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 111 112.5)" d="M-13 0 A13 13 0 1 0 13 0 A13 13 0 1 0 -13 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 110 113)" d="M-13 0 A13 13 0 1 0 13 0 A13 13 0 1 0 -13 0Z" fill="url(#rx-purple)" stroke="#ffffff" stroke-opacity=".7" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 110 113)" d="M-6 0 l4 4 l8 -8" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

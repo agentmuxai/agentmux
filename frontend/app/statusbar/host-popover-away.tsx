@@ -11,12 +11,55 @@ import { settingsAtom } from "@/store/global";
 import { Button, Switch } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
-import { AWAY_SETTING, countdownText, createAwayPanel, setAwayAllowed } from "./host-popover-away-state";
+import type { AwayPairingInfo } from "@/types/rpc/AwayPairingInfo";
+import { AWAY_SETTING, countdownText, createAwayPanel, setAwayAllowed, type AwayPanel } from "./host-popover-away-state";
 
 /** Whether the person turned AgentMux Away on. Absent means off. */
 const awayAllowed = (): boolean => settingsAtom()?.[AWAY_SETTING] === true;
 
 const when = (ms: number): string => new Date(ms).toLocaleString();
+
+/**
+ * An unconfirmed pairing: the check code in six groups, to be compared with the browser's, and "It matches" to confirm. A panel in
+ * the popover, not a modal. Until the person confirms, the browser is not let in.
+ */
+function CheckPanel(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.Element {
+    return (
+        <div
+            class="status-bar-popover-row"
+            data-testid="away-check"
+            style={{ "flex-direction": "column", "align-items": "flex-start", "padding-left": "12px", "padding-top": "4px" }}
+        >
+            <Show
+                when={props.pairing.check_code}
+                fallback={<span style={{ "font-size": "0.85em" }}>{t("statusBar.hostPanel.awayWaiting")}</span>}
+            >
+                {(code) => (
+                    <>
+                        <span style={{ "font-size": "0.85em" }}>{t("statusBar.hostPanel.awayCheckHelp")}</span>
+                        <span class="status-bar-popover-mono" data-testid="away-check-code" style={{ "font-size": "1.1em", "letter-spacing": "0.08em" }}>
+                            {code()}
+                        </span>
+                        <span data-testid="away-unconfirmed" style={{ "font-size": "0.85em" }}>
+                            {t("statusBar.hostPanel.awayUnconfirmed")}
+                        </span>
+                        <span data-testid="away-no-match-help" style={{ "font-size": "0.85em" }}>
+                            {t("statusBar.hostPanel.awayNoMatchHelp")}
+                        </span>
+                        <div style={{ display: "flex", gap: "12px" }}>
+                            <Button variant="link" data-testid="away-matches" onClick={() => props.away.confirm(props.pairing.pairing_id, code())}>
+                                {t("statusBar.hostPanel.awayMatches")}
+                            </Button>
+                            <Button variant="link" data-testid="away-no-match" onClick={() => props.away.noMatch(props.pairing.pairing_id)}>
+                                {t("statusBar.hostPanel.awayNoMatch")}
+                            </Button>
+                        </div>
+                    </>
+                )}
+            </Show>
+        </div>
+    );
+}
 
 export function AwayRows(): JSX.Element {
     const away = createAwayPanel();
@@ -92,17 +135,22 @@ export function AwayRows(): JSX.Element {
                     </div>
                     <For each={away.pairings()}>
                         {(pairing) => (
-                            <div class="status-bar-popover-row" data-testid="away-paired">
-                                <span>{t("statusBar.hostPanel.awayPairedAt", { when: when(pairing.created_ms) })}</span>
-                                <Button
-                                    variant="link"
-                                    data-testid="away-disconnect"
-                                    style={{ "margin-left": "auto" }}
-                                    onClick={() => away.disconnect(pairing.pairing_id)}
-                                >
-                                    {t("statusBar.hostPanel.awayDisconnect")}
-                                </Button>
-                            </div>
+                            <>
+                                <div class="status-bar-popover-row" data-testid="away-paired">
+                                    <span>{t("statusBar.hostPanel.awayPairedAt", { when: when(pairing.created_ms) })}</span>
+                                    <Button
+                                        variant="link"
+                                        data-testid="away-disconnect"
+                                        style={{ "margin-left": "auto" }}
+                                        onClick={() => away.disconnect(pairing.pairing_id)}
+                                    >
+                                        {t("statusBar.hostPanel.awayDisconnect")}
+                                    </Button>
+                                </div>
+                                <Show when={!pairing.confirmed && !pairing.revoked}>
+                                    <CheckPanel pairing={pairing} away={away} />
+                                </Show>
+                            </>
                         )}
                     </For>
                 </Show>

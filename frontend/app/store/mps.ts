@@ -210,6 +210,11 @@ function getFileSubject(zoneId: string, fileName: string): SubjectWithRef<WSFile
         };
         fileSubjects.set(subjectKey, subject);
         followBlockFile(zoneId);
+    } else {
+        // Another reader of a file the window already follows: ask srv again. The first ask may have been refused (sent before the
+        // window's connection was proven), and a reader that finds the subject held would otherwise send nothing and wait for output
+        // srv never pushes, however often its pane is reopened. The message carries the same scopes as before.
+        updateMuxEventSub("blockfile");
     }
     subject.refCount++;
     return subject;

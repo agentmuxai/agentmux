@@ -87,9 +87,10 @@ pub(crate) const SCHEMA: &str = "
 
 /// Columns added after the tables' first shape, run on every open as the other stores' are: a table an earlier build
 /// created gains them, and "duplicate column" is the column already being there.
-const COLUMNS: [&str; 2] = [
+const COLUMNS: [&str; 3] = [
     "ALTER TABLE db_dream_ops ADD COLUMN merged_bases TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE db_dreams ADD COLUMN scope TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE db_dream_runs ADD COLUMN asked_model TEXT NOT NULL DEFAULT ''",
 ];
 
 /// Create the tables, then add any column an earlier build's table lacks.
@@ -105,6 +106,7 @@ pub(crate) fn apply_schema(conn: &rusqlite::Connection) -> Result<(), StoreError
     super::pollination_offers::apply_schema(conn)?;
     // And which runner made each attempt of a pass (SPEC_DREAMS_ANY_RUNNER §4.1).
     super::dream_runs::apply_schema(conn)?;
+    super::dream_trust_rows::apply_schema(conn)?;
     super::migrations::apply_additive_columns(conn, COLUMNS)
 }
 

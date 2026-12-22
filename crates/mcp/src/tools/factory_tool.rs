@@ -52,11 +52,15 @@ fn body_of(self_id: &str, arguments: &Value) -> Value {
     let mut body = json!({ "agent_id": self_id });
     for key in [
         "board", "id", "template", "plan", "name", "slug", "agents", "staff", "patch", "stages_rev", "change_set", "task", "gate", "state", "note", "evidence",
-        "quote_of", "on", "minutes", "wake", "stage", "limit", "enforce", "age_limit_s", "reason", "seat", "agent",
+        "quote_of", "on", "minutes", "wake", "stage", "limit", "enforce", "age_limit_s", "reason", "seat",
     ] {
         if let Some(v) = arguments.get(key).filter(|v| !v.is_null()) {
             body[key] = v.clone();
         }
+    }
+    // The agent to seat goes by another name: srv's agent-token guard takes a body field `agent` for the agent that is acting.
+    if let Some(v) = arguments.get("agent").filter(|v| !v.is_null()) {
+        body["staff_agent"] = v.clone();
     }
     body
 }
@@ -80,6 +84,15 @@ mod tests {
         let args = json!({ "action": "gate_mark", "task": "#7", "gate": "operator-word", "state": "passed", "quote_of": "1797000000", "agent_id": "someone-else", "words": "the person said yes" });
         let body = body_of("agent-one", &args);
         assert_eq!(body, json!({ "agent_id": "agent-one", "task": "#7", "gate": "operator-word", "state": "passed", "quote_of": "1797000000" }));
+    }
+
+    #[test]
+    fn the_agent_to_seat_is_not_sent_as_the_acting_agent() {
+        // srv's agent-token guard reads a body field `agent` as the agent that is acting and refuses another's name.
+        let args = json!({ "action": "staff", "board": "upgrades", "seat": "cef-owner", "agent": "hollis" });
+        let body = body_of("agent-one", &args);
+        assert_eq!(body, json!({ "agent_id": "agent-one", "board": "upgrades", "seat": "cef-owner", "staff_agent": "hollis" }));
+        assert!(body.get("agent").is_none());
     }
 
     #[tokio::test]

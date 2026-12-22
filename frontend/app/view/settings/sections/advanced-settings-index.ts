@@ -107,6 +107,14 @@ export const ADVANCED_SETTINGS = {
         groupKey: "settings.advanced.group.agentPanes",
         keywords: ["scroll", "wheel", "notches", "tool preview", "edge", "agent:previewskidnotches"],
     }),
+    toolRowLineHeight: settingEntry({
+        id: "advanced.tool_row_line_height",
+        labelKey: "settings.advanced.toolRowLineHeight.label",
+        descriptionKey: "settings.advanced.toolRowLineHeight.description",
+        section: "advanced",
+        groupKey: "settings.advanced.group.agentPanes",
+        keywords: ["line height", "tool call", "tool rows", "density", "compact", "spacing", "agent:toolrowlineheight"],
+    }),
     containerMemory: settingEntry({
         id: "advanced.container_memory",
         labelKey: "settings.advanced.containerMemory.label",

@@ -359,3 +359,26 @@ fn a_message_from_a_lan_peer_does_not_start_an_agent() {
     assert!(!may_start(&InjectionRequest { lan_verified: Some(true), ..from("lan") }));
     assert!(!may_start(&from("lan")));
 }
+
+/// An agent recorded as stopped keeps the messages held for it and is not started by them, urgent or not, unless the sender is
+/// its lead; a stopped agent with no such record still starts (the test above).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_does_not_start_an_agent_that_is_stopped_on_purpose() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_agent_block(&state, &tabs[0], "ag-wanted-stopped").await;
+    dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: block.clone() }).await;
+    crate::server::app_api::agent_attach::set_desired(&state.mstore, &block, crate::server::app_api::agent_attach::DESIRED_STOPPED);
+    set_always_available(&state, true);
+    let via = crate::server::ReactiveAuthVia::FullAuthKey;
+
+    for (id, reply, priority) in [("req-ws-work", None, None), ("req-ws-urgent", None, Some("urgent")), ("req-ws-note", Some("none"), None)] {
+        let held = hold_with(&state, "ag-wanted-stopped", via, "sender", "work for you", id, reply, priority).await.expect("held");
+        assert_eq!(held["held"], true, "{held}");
+        assert!(held.get("starting").is_none() && held.get("starts_in_s").is_none(), "nothing is starting: {held}");
+        assert!(held["error"].as_str().unwrap().contains("stopped on purpose"), "{held}");
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(desired_of(&state, &block).await.as_deref(), Some("stopped"), "the messages left it stopped");
+    assert!(!state.reactive_handler.has_uid_registration("ag-wanted-stopped"));
+}

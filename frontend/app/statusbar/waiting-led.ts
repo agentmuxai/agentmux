@@ -9,7 +9,8 @@
  */
 
 import { t } from "@/app/i18n/i18n";
-import type { WaitingApp, WaitingPane } from "@/app/notification/waiting-for-you";
+import type { AttentionItem } from "@/app/notification/attention-list";
+import type { WaitingApp, WaitingElsewhere, WaitingPane } from "@/app/notification/waiting-for-you";
 import type { SummaryClick } from "./summary";
 
 interface LedWait {
@@ -28,8 +29,32 @@ interface LedWait {
 /** The name a request with no pane is shown under. */
 const APP_NAME = "AgentMux";
 
+type Who = (blockId: string) => { name: string; color?: string; agentId?: string };
+
+/**
+ * The panes that wait but are not in this window's registry: the ones srv's runtime rows report (an agent in another window or a
+ * floating pane, an agent of another machine), then the ones srv announced for another window. A tone is heard from whichever
+ * window plays it, so each window's LED lists them all; a click reveals the pane where it is.
+ */
+export function otherWindowWaits(local: WaitingPane[], items: AttentionItem[], elsewhere: WaitingElsewhere[], who: Who): AttentionItem[] {
+    const have = new Set(local.map((p) => p.blockId));
+    const out: AttentionItem[] = [];
+    for (const item of items) {
+        if (have.has(item.blockId)) continue;
+        have.add(item.blockId);
+        out.push(item);
+    }
+    for (const e of elsewhere) {
+        if (have.has(e.blockId)) continue;
+        have.add(e.blockId);
+        const { name, color, agentId } = who(e.blockId);
+        out.push({ blockId: e.blockId, name, color, ...(agentId ? { agentId } : {}), what: e.what, since: e.since, kinds: [e.kind], local: false });
+    }
+    return out;
+}
+
 /** The panes and the requests of no pane that wait, as one list, the one waiting longest first. */
-export function ledWaits(panes: WaitingPane[], apps: WaitingApp[], who: (blockId: string) => { name: string; color?: string; agentId?: string }): LedWait[] {
+export function ledWaits(panes: WaitingPane[], apps: WaitingApp[], who: Who, others: AttentionItem[] = []): LedWait[] {
     const waits: LedWait[] = [
         ...panes.map((p): LedWait => {
             const { name, color, agentId } = who(p.blockId);
@@ -41,6 +66,9 @@ export function ledWaits(panes: WaitingPane[], apps: WaitingApp[], who: (blockId
                 click: { to: "pane", item: { blockId: p.blockId, name, color, ...(agentId ? { agentId } : {}), what: p.what, since: p.since, kinds: p.kinds, local: true } },
             };
         }),
+        ...others.map(
+            (item): LedWait => ({ key: `pane:${item.blockId}`, name: item.name, what: item.what, since: item.since, click: { to: "pane", item } })
+        ),
         ...apps.map(
             (a): LedWait => ({ key: `app:${a.key}`, name: APP_NAME, what: a.what, since: a.since, click: { to: "app", kind: a.kind, key: a.key } })
         ),

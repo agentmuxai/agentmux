@@ -2209,6 +2209,23 @@
     }
   },
   {
+    "command": "away.confirm",
+    "request": "agentmux_srv_core::backend::rpc_types::away::CommandAwayConfirmData",
+    "requestName": "CommandAwayConfirmData",
+    "requestTs": {
+      "imports": [
+        "CommandAwayConfirmData"
+      ],
+      "name": "CommandAwayConfirmData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
     "command": "away.offer",
     "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
     "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
@@ -5210,6 +5227,25 @@
     }
   },
   {
+    "command": "getdronerun",
+    "request": "agentmux_srv::server::drone_handlers::GetDroneRunReq",
+    "requestName": "GetDroneRunReq",
+    "requestTs": {
+      "imports": [
+        "GetDroneRunReq"
+      ],
+      "name": "GetDroneRunReq"
+    },
+    "response": "core::option::Option<agentmux_srv_core::backend::storage::drone_types::DroneRun>",
+    "responseName": "core::option::Option<agentmux_srv_core::backend::storage::drone_types::DroneRun>",
+    "responseTs": {
+      "imports": [
+        "DroneRun"
+      ],
+      "name": "DroneRun | null"
+    }
+  },
+  {
     "command": "getdronestate",
     "request": "agentmux_srv::server::drone_handlers::GetDroneReq",
     "requestName": "GetDroneReq",
@@ -6100,6 +6136,25 @@
         "JektInstallCardResult"
       ],
       "name": "JektInstallCardResult"
+    }
+  },
+  {
+    "command": "jekt.waiting.sync",
+    "request": "agentmux_srv::sagas::jekt_waiting_sync::CommandJektWaitingSyncData",
+    "requestName": "CommandJektWaitingSyncData",
+    "requestTs": {
+      "imports": [
+        "CommandJektWaitingSyncData"
+      ],
+      "name": "CommandJektWaitingSyncData"
+    },
+    "response": "agentmux_srv::sagas::jekt_waiting_sync::JektWaitSnapshot",
+    "responseName": "JektWaitSnapshot",
+    "responseTs": {
+      "imports": [
+        "JektWaitSnapshot"
+      ],
+      "name": "JektWaitSnapshot"
     }
   },
   {

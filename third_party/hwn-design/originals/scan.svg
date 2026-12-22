@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 180" width="200" height="180" role="img" aria-label="Magnifier scanning a chip">
+  <title>Magnifier scanning a chip</title>
+  <!-- hwn-design (https://github.com/hina-kura49/hwn-design) by hina-kura49, CC BY 4.0 -->
+  <defs><linearGradient id="rx-chip" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5d4ad8"/><stop offset="1" stop-color="#4433b8"/></linearGradient><linearGradient id="rx-purple" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9b86ff"/><stop offset="1" stop-color="#6d58f0"/></linearGradient></defs>
+  <ellipse cx="100" cy="162" rx="74" ry="13" fill="#6d58f0" opacity=".09"/>
+  <path d="M106.3 124.2 L100.3 127.2 L100.3 130.2 L106.3 127.2Z" fill="#c3bbea"/>
+  <path d="M96.7 125.3 L100.3 127.2 L100.3 130.2 L96.7 128.3Z" fill="#d9d3f4"/>
+  <path d="M102.7 122.3 L106.3 124.2 L100.3 127.2 L96.7 125.3Z" fill="#f3f0ff"/>
+  <path d="M115.3 128.7 L109.3 131.7 L109.3 134.7 L115.3 131.7Z" fill="#c3bbea"/>
+  <path d="M105.7 129.8 L109.3 131.7 L109.3 134.7 L105.7 132.8Z" fill="#d9d3f4"/>
+  <path d="M111.7 126.8 L115.3 128.7 L109.3 131.7 L105.7 129.8Z" fill="#f3f0ff"/>
+  <path d="M124.3 133.2 L118.3 136.2 L118.3 139.2 L124.3 136.2Z" fill="#c3bbea"/>
+  <path d="M114.7 134.3 L118.3 136.2 L118.3 139.2 L114.7 137.3Z" fill="#d9d3f4"/>
+  <path d="M120.7 131.3 L124.3 133.2 L118.3 136.2 L114.7 134.3Z" fill="#f3f0ff"/>
+  <path d="M133.3 137.7 L127.3 140.7 L127.3 143.7 L133.3 140.7Z" fill="#c3bbea"/>
+  <path d="M123.7 138.8 L127.3 140.7 L127.3 143.7 L123.7 141.8Z" fill="#d9d3f4"/>
+  <path d="M129.7 135.8 L133.3 137.7 L127.3 140.7 L123.7 138.8Z" fill="#f3f0ff"/>
+  <path d="M132 138 L108 150 L108 158 L132 146Z" fill="#342992" stroke="#342992" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M68 130 L108 150 L108 158 L68 138Z" fill="#4033ad" stroke="#4033ad" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M92 118 L132 138 L108 150 L68 130Z" fill="url(#rx-chip)" stroke="#ffffff" stroke-opacity=".85" stroke-width="1.6" stroke-linejoin="round"/>
+  <ellipse cx="93" cy="124.5" rx="3.1" ry="1.6" fill="#4033ad"/>
+  <path d="M76.3 139.2 L70.3 142.2 L70.3 145.2 L76.3 142.2Z" fill="#c3bbea"/>
+  <path d="M66.7 140.3 L70.3 142.2 L70.3 145.2 L66.7 143.3Z" fill="#d9d3f4"/>
+  <path d="M72.7 137.3 L76.3 139.2 L70.3 142.2 L66.7 140.3Z" fill="#f3f0ff"/>
+  <path d="M85.3 143.7 L79.3 146.7 L79.3 149.7 L85.3 146.7Z" fill="#c3bbea"/>
+  <path d="M75.7 144.8 L79.3 146.7 L79.3 149.7 L75.7 147.8Z" fill="#d9d3f4"/>
+  <path d="M81.7 141.8 L85.3 143.7 L79.3 146.7 L75.7 144.8Z" fill="#f3f0ff"/>
+  <path d="M94.3 148.2 L88.3 151.2 L88.3 154.2 L94.3 151.2Z" fill="#c3bbea"/>
+  <path d="M84.7 149.3 L88.3 151.2 L88.3 154.2 L84.7 152.3Z" fill="#d9d3f4"/>
+  <path d="M90.7 146.3 L94.3 148.2 L88.3 151.2 L84.7 149.3Z" fill="#f3f0ff"/>
+  <path d="M103.3 152.7 L97.3 155.7 L97.3 158.7 L103.3 155.7Z" fill="#c3bbea"/>
+  <path d="M93.7 153.8 L97.3 155.7 L97.3 158.7 L93.7 156.8Z" fill="#d9d3f4"/>
+  <path d="M99.7 150.8 L103.3 152.7 L97.3 155.7 L93.7 153.8Z" fill="#f3f0ff"/>
+  <path d="M90 124.9 L118 138.9 L110 142.9 L82 128.9Z" fill="#ff4d6d" stroke-linejoin="round" fill-opacity=".85"/>
+  <path d="M56 61 L78 132 L122 136 L92 67Z" fill="#8b77ff" opacity=".14"/>
+  <path d="M92.2 82.3 L118.2 121.3" stroke="#5d4ad8" stroke-width="10" stroke-linecap="round" fill="none"/>
+  <path d="M92.2 82.3 L118.2 121.3" transform="translate(0 -1.8)" stroke="#7461f0" stroke-width="6.2" stroke-linecap="round" fill="none"/>
+  <path d="M92.2 82.3 L118.2 121.3" transform="translate(0 -3)" stroke="#8b77ff" stroke-width="2.2" stroke-linecap="round" fill="none" opacity=".9"/>
+  <path transform="matrix(1 .5 0 1 54 13)" d="M0 26 A26 26 0 1 0 52 26 A26 26 0 1 0 0 26Z M7 26 A19 19 0 1 0 45 26 A19 19 0 1 0 7 26Z" fill-rule="evenodd" fill="#5d4ad8"/>
+  <path transform="matrix(1 .5 0 1 53 13.5)" d="M0 26 A26 26 0 1 0 52 26 A26 26 0 1 0 0 26Z M7 26 A19 19 0 1 0 45 26 A19 19 0 1 0 7 26Z" fill-rule="evenodd" fill="#5d4ad8"/>
+  <path transform="matrix(1 .5 0 1 52 14)" d="M0 26 A26 26 0 1 0 52 26 A26 26 0 1 0 0 26Z M7 26 A19 19 0 1 0 45 26 A19 19 0 1 0 7 26Z" fill-rule="evenodd" fill="#5d4ad8"/>
+  <path transform="matrix(1 .5 0 1 51 14.5)" d="M0 26 A26 26 0 1 0 52 26 A26 26 0 1 0 0 26Z M7 26 A19 19 0 1 0 45 26 A19 19 0 1 0 7 26Z" fill-rule="evenodd" fill="#5d4ad8"/>
+  <path transform="matrix(1 .5 0 1 50 15)" d="M0 26 A26 26 0 1 0 52 26 A26 26 0 1 0 0 26Z M7 26 A19 19 0 1 0 45 26 A19 19 0 1 0 7 26Z" fill-rule="evenodd" fill="#5d4ad8"/>
+  <path transform="matrix(1 .5 0 1 49 15.5)" d="M0 26 A26 26 0 1 0 52 26 A26 26 0 1 0 0 26Z M7 26 A19 19 0 1 0 45 26 A19 19 0 1 0 7 26Z" fill-rule="evenodd" fill="#5d4ad8"/>
+  <path transform="matrix(1 .5 0 1 48 16)" d="M7 26 A19 19 0 1 0 45 26 A19 19 0 1 0 7 26Z" fill="#e3ddfd" fill-opacity=".55"/>
+  <path transform="matrix(1 .5 0 1 48 16)" d="M15 22 a12 12 0 0 1 9 -8" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+  <path transform="matrix(1 .5 0 1 48 16)" d="M0 26 A26 26 0 1 0 52 26 A26 26 0 1 0 0 26Z M7 26 A19 19 0 1 0 45 26 A19 19 0 1 0 7 26Z" fill-rule="evenodd" fill="url(#rx-purple)" stroke="#ffffff" stroke-opacity=".6" stroke-width="1.2"/>
+</svg>

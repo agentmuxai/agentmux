@@ -132,3 +132,61 @@ async fn a_compaction_queues_nothing_while_dreams_are_off() {
     on_compaction(&state, "a-compact", NOW);
     assert_eq!(open_dreams(&state, "a-compact"), 0, "Dreams are off until the person turns them on");
 }
+
+
+fn put_global(state: &AppState, id: &str, name: &str, updated_at: i64) {
+    let bundle: crate::backend::storage::bundles::Bundle =
+        serde_json::from_value(serde_json::json!({ "id": id, "name": name, "instructions": "Ask first.", "is_global": true, "updated_at": updated_at })).unwrap();
+    state.id_store.bundle_upsert_with_version(&bundle, "test", "", "test", "").unwrap();
+    assert_eq!(state.id_store.bundle_get(id).unwrap().unwrap().updated_at, updated_at, "the store keeps the time the test gave");
+}
+
+fn global_passes(state: &AppState) -> Vec<Dream> {
+    state.id_store.dream_list(Some(memory_kind::GLOBAL), None, None, 50).unwrap().into_iter().filter(|d| d.agent_id == GLOBAL_ID).collect()
+}
+
+#[tokio::test]
+async fn the_nightly_sweep_queues_one_tidy_pass_of_global_memory_at_night_when_there_is_an_entry_and_not_again_that_day() {
+    let state = crate::server::tests::test_state();
+    assert_eq!(queue_nightly_at(&state, NOW, night()), 0, "no entry a pass may read, no pass");
+    put_global(&state, "names-1", "Names", NOW - 1000);
+    assert_eq!(queue_nightly_at(&state, NOW, LocalTime { hour: 12, ..night() }), 0, "not by day");
+    assert_eq!(queue_nightly_at(&state, NOW, night()), 1);
+    let passes = global_passes(&state);
+    assert_eq!((passes.len(), passes[0].trigger_kind.as_str(), passes[0].state.as_str()), (1, "nightly", "queued"));
+    assert_eq!(queue_nightly_at(&state, NOW + 60_000, night()), 0, "once a local day");
+}
+
+#[tokio::test]
+async fn a_nightly_tidy_pass_waits_for_an_entry_to_change_and_for_a_person_to_decide_the_last_one() {
+    let state = crate::server::tests::test_state();
+    let day = 86_400_000;
+    put_global(&state, "names-1", "Names", NOW - 90_000_000);
+    state.id_store.dream_insert(&Dream::queued("g-old", memory_kind::GLOBAL, GLOBAL_ID, trigger::NIGHTLY, NOW - day)).unwrap();
+    assert!(state.id_store.dream_move("g-old", dstate::QUEUED, dstate::RUNNING, "", "", NOW - day).unwrap());
+    assert!(state.id_store.dream_move("g-old", dstate::RUNNING, dstate::READY, "", "", NOW - day + 60_000).unwrap());
+    assert!(!queue_nightly_global(&state, NOW, night()), "a pass that waits for a person stands in the way of another");
+    assert!(state.id_store.dream_move("g-old", dstate::READY, dstate::REJECTED, "", "person", NOW - day + 120_000).unwrap());
+    assert!(!queue_nightly_global(&state, NOW, night()), "no entry was written since the last pass was decided");
+    put_global(&state, "names-1", "Names", NOW - 1000);
+    assert!(queue_nightly_global(&state, NOW, night()), "an entry was written since");
+    assert_eq!(global_passes(&state).len(), 2);
+}
+
+#[tokio::test]
+async fn a_passs_own_write_to_an_entry_is_no_change_but_a_later_write_by_anyone_else_is() {
+    use crate::server::app_api::dream_target::{GlobalTarget, Target};
+    let state = crate::server::tests::test_state();
+    put_global(&state, "names-1", "Names", 500);
+    // A Global pass that was read and decided at small times: the write it made below is stamped by the real clock, so it is
+    // newer than the decision, as an applied pass's is (the apply stamps its decision with a time taken before it wrote).
+    state.id_store.dream_insert(&Dream::queued("g-old", memory_kind::GLOBAL, GLOBAL_ID, trigger::NIGHTLY, 1000)).unwrap();
+    assert!(state.id_store.dream_move("g-old", dstate::QUEUED, dstate::RUNNING, "", "", 1000).unwrap());
+    assert!(state.id_store.dream_move("g-old", dstate::RUNNING, dstate::CHECKING, "", "", 1500).unwrap());
+    assert!(state.id_store.dream_move("g-old", dstate::CHECKING, dstate::APPLIED, "", "", 2000).unwrap());
+    GlobalTarget::new(&state).write("names-1.md", &global_dream::render("Names", "Ask first. Be brief."), "dream", "{}").unwrap();
+    assert!(state.id_store.bundle_get("names-1").unwrap().unwrap().updated_at > 2000, "the write is newer than the decision");
+    assert!(!queue_nightly_global(&state, NOW, night()), "a pass is never queued over its own output");
+    put_global(&state, "names-1", "Names", NOW);
+    assert!(queue_nightly_global(&state, NOW, night()), "a write by someone else is a change");
+}

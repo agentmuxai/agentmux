@@ -106,6 +106,8 @@ describe("the pane's opening view", () => {
         expect(container.querySelector('[data-testid="drone-landing"]')).toBeTruthy();
         expect(container.querySelector(".drone-bar")).toBeNull();
         await waitFor(() => expect(container.querySelector('[data-testid="drone-landing-empty"]')?.textContent).toContain("A drone is a saved set of steps"));
+        // The empty state carries the drone picture beside its one explanation line.
+        expect(container.querySelector(".drone-landing-empty .art-picture svg")).toBeTruthy();
         expect(text(container)).toContain("My drones");
         expect(text(container)).toContain("Templates");
     });

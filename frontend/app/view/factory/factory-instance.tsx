@@ -8,7 +8,7 @@
 // ("New factory", factory-templates.tsx) and a factory board's change ledger shows beside the graph
 // (SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §3.2, §3.4).
 
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack, type Accessor } from "solid-js";
 
 import { tip } from "@/app/element/tip";
 import { Button, CloseButton, IconButton, Select } from "@/app/element/ui";
@@ -28,7 +28,23 @@ import { KanbanStageStrip } from "../kanban/kanban-stage-strip";
 import { stagesOfBoard } from "../kanban/kanban-stages";
 import type { KanbanBoardInfo, KanbanGateMark, KanbanGateMarkEffect, KanbanStageCounts } from "../kanban/kanban-types";
 
-import { DEFAULT_FACTORY_GRAPH, factoryModel, type FactoryGate, type FactoryNode } from "./factory-graph";
+import { polylinePathD } from "../drone/drone-canvas-helpers";
+import { pointsBox } from "../drone/drone-fit";
+import type { LayoutGraphInput, LayoutGraphResult, LayoutPoint } from "../drone/drone-layout";
+import { layoutGraphInWorker } from "../drone/drone-layout-runner";
+import {
+    DEFAULT_FACTORY_GRAPH,
+    FACTORY_TILE,
+    factoryFallbackLayout,
+    factoryFitScale,
+    factoryFlowEdges,
+    factoryFlowItems,
+    factoryModel,
+    factoryWrapWidth,
+    type FactoryFlowItem,
+    type FactoryGate,
+    type FactoryNode,
+} from "./factory-graph";
 import { FactoryLedgerList, FactoryNewPanel, type FactoryLedgerData } from "./factory-templates";
 import { FactoryOfferReach } from "./factory-offer";
 
@@ -171,30 +187,135 @@ function FactoryToolbar(props: {
     );
 }
 
-/** The graph itself: the main chain in graph order, gates after their node, a lone Needs stage drawn apart (§4.2). */
-function FactoryGraph(props: {
+/** What the canvas draws: tile positions (shifted so bends sit inside the stage), its size, and the bends. */
+interface DrawnFactoryGraph {
+    positions: Record<string, LayoutPoint>;
+    width: number;
+    height: number;
+    bends: Record<string, LayoutPoint[]> | null;
+}
+
+/**
+ * The flow's layout: the shared wrapping engine's positions and bends for the
+ * current sequence at the container's column count, re-asked only when that
+ * count or the sequence changes (the worker supersedes a stale ask). Until
+ * the worker answers — or if it fails — the fallback wrap stands, in the same
+ * shape. Bend extents past the tiles (the row-turn gutter) shift everything
+ * right/down so the stage box always contains the whole drawing.
+ */
+function useFactoryGraphLayout(
+    items: Accessor<FactoryFlowItem[]>,
+    edges: Accessor<LayoutGraphInput["edges"]>,
+    width: Accessor<number>,
+    scope: Accessor<string>,
+): Accessor<DrawnFactoryGraph> {
+    const [laid, setLaid] = createSignal<LayoutGraphResult | null>(null);
+    let lastKey = "";
+    createEffect(() => {
+        const seq = items();
+        const w = width();
+        if (seq.length === 0 || w <= 0) return;
+        const wrapWidth = factoryWrapWidth(w);
+        const key = `${wrapWidth}|${seq.map((i) => i.key).join(",")}`;
+        if (key === lastKey) return;
+        lastKey = key;
+        void layoutGraphInWorker({ nodes: seq.map((i) => ({ id: i.key })), edges: edges(), tile: FACTORY_TILE, wrapWidth }, scope()).then((res) => {
+            if (res) setLaid(res);
+        });
+    });
+    return createMemo(() => {
+        const seq = items();
+        const res = laid();
+        const base =
+            res && seq.every((i) => res.positions[i.key])
+                ? { positions: res.positions, width: res.width, height: res.height, bends: res.bends }
+                : { ...factoryFallbackLayout(seq, factoryWrapWidth(width())), bends: null };
+        const box = base.bends ? pointsBox(Object.values(base.bends).flat()) : null;
+        const offX = box ? Math.max(0, -box.minX) : 0;
+        const offY = box ? Math.max(0, -box.minY) : 0;
+        if (!box || (offX === 0 && offY === 0 && box.maxX <= base.width && box.maxY <= base.height)) return base;
+        const shift = (p: LayoutPoint): LayoutPoint => ({ x: p.x + offX, y: p.y + offY });
+        return {
+            positions: Object.fromEntries(Object.entries(base.positions).map(([id, p]) => [id, shift(p)])),
+            width: Math.max(base.width, box.maxX) + offX,
+            height: Math.max(base.height, box.maxY) + offY,
+            bends: base.bends ? Object.fromEntries(Object.entries(base.bends).map(([id, pts]) => [id, pts.map(shift)])) : null,
+        };
+    });
+}
+
+/**
+ * The graph itself (§4.2): the main chain in graph order with gates as tiles after their node,
+ * laid out by the shared wrapping engine — stages wrap into rows when the pane is wide and fall
+ * to one column when narrow (§9 of the layout report), instead of shrinking to unreadable.
+ * A lone Needs stage is drawn apart below the canvas, as before (§1.1).
+ */
+export function FactoryGraph(props: {
     chain: FactoryNode[];
     gates: FactoryGate[];
     needs: FactoryNode | null;
     narrow: boolean;
     zoom: number;
+    blockId: string;
     now: number;
     selected: Selection | null;
     onPickNode: (id: string) => void;
     onPickGate: (id: string) => void;
 }) {
-    const gateAfter = (nodeId: string) => props.gates.filter((g) => g.afterNodeId === nodeId);
+    const items = createMemo(() => factoryFlowItems(props.chain, props.gates));
+    const edges = createMemo(() => factoryFlowEdges(items()));
+    const nodeById = createMemo(() => new Map(props.chain.map((n) => [n.id, n] as const)));
+    const gateById = createMemo(() => new Map(props.gates.map((g) => [g.id, g] as const)));
+    const [width, setWidth] = createSignal(0);
+    const drawn = useFactoryGraphLayout(items, edges, width, () => `factory:${props.blockId}`);
+    let rootEl: HTMLDivElement | undefined;
+    onMount(() => {
+        if (!rootEl || typeof ResizeObserver === "undefined") return;
+        const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+        observer.observe(rootEl);
+        onCleanup(() => observer.disconnect());
+    });
+    const edgeD = (edge: LayoutGraphInput["edges"][number]): string => {
+        const d = drawn();
+        const a = d.positions[edge.source];
+        const b = d.positions[edge.target];
+        if (!a || !b) return "";
+        const bends = d.bends?.[edge.id];
+        if (bends && bends.length >= 2) return polylinePathD(bends);
+        // No bends yet (fallback) or a loop edge the engine held back: a straight port-to-port line.
+        return polylinePathD([
+            { x: a.x + FACTORY_TILE.width, y: a.y + FACTORY_TILE.height / 2 },
+            { x: b.x, y: b.y + FACTORY_TILE.height / 2 },
+        ]);
+    };
+    const tile = (item: FactoryFlowItem) => {
+        const pos = drawn().positions[item.key];
+        return pos ? { left: `${pos.x}px`, top: `${pos.y}px` } : undefined;
+    };
     return (
-        <div class="factory-graph" classList={{ "factory-graph--narrow": props.narrow }} aria-label={t("factory.graphLabel")}>
+        <div class="factory-graph" classList={{ "factory-graph--narrow": props.narrow }} aria-label={t("factory.graphLabel")} ref={(el) => (rootEl = el)}>
             <div class="factory-graph__canvas" style={props.narrow ? undefined : { zoom: props.zoom }}>
-                <For each={props.chain}>
-                    {(node) => (
-                        <>
-                            <FactoryNodeButton node={node} now={props.now} selected={props.selected?.kind === "node" && props.selected.id === node.id} onPick={props.onPickNode} />
-                            <For each={gateAfter(node.id)}>{(gate) => <FactoryGateButton gate={gate} selected={props.selected?.kind === "gate" && props.selected.id === gate.id} onPick={props.onPickGate} />}</For>
-                        </>
-                    )}
-                </For>
+                <div class="factory-graph__stage" style={{ width: `${drawn().width}px`, height: `${drawn().height}px`, zoom: factoryFitScale(width(), drawn().width) }}>
+                    <svg class="factory-graph__edges" width={drawn().width} height={drawn().height} aria-hidden="true">
+                        <For each={edges()}>{(edge) => <path class="factory-edge" d={edgeD(edge)} />}</For>
+                    </svg>
+                    <For each={items()}>
+                        {(item) => (
+                            <div class="factory-graph__tile" style={tile(item)}>
+                                {item.kind === "node" ? (
+                                    <FactoryNodeButton
+                                        node={nodeById().get(item.id)!}
+                                        now={props.now}
+                                        selected={props.selected?.kind === "node" && props.selected.id === item.id}
+                                        onPick={props.onPickNode}
+                                    />
+                                ) : (
+                                    <FactoryGateButton gate={gateById().get(item.id)!} selected={props.selected?.kind === "gate" && props.selected.id === item.id} onPick={props.onPickGate} />
+                                )}
+                            </div>
+                        )}
+                    </For>
+                </div>
                 <Show when={props.needs}>
                     {(node) => (
                         <span class="factory-needs">
@@ -327,11 +448,16 @@ function useFactoryBoards(
     });
 }
 
-/** Whether the pane is at or under the narrow width, followed as it resizes. */
-function useFactoryNarrow(container: () => HTMLDivElement | undefined, setNarrow: (narrow: boolean) => void): void {
-    onMount(() => {
+/**
+ * Whether the pane is at or under the narrow width, followed as it resizes. The observer attaches
+ * from an effect on the container element signal, not on mount: a pane that renders after mount
+ * (tab switch, reopen) has no element at mount time, and a one-shot read there left some panes
+ * with the observer never attached and the narrow flag stuck off.
+ */
+export function useFactoryNarrow(container: Accessor<HTMLDivElement | undefined>, setNarrow: (narrow: boolean) => void): void {
+    createEffect(() => {
         const el = container();
-        if (!el) return;
+        if (!el || typeof ResizeObserver === "undefined") return;
         const observer = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width <= FACTORY_NARROW_PX));
         observer.observe(el);
         onCleanup(() => observer.disconnect());
@@ -618,11 +744,11 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const [ledger, setLedger] = createSignal<FactoryLedgerData | null>(null);
     const [ledgerTick, setLedgerTick] = createSignal(0);
     const [createdNote, setCreatedNote] = createSignal<string | null>(null);
-    let container: HTMLDivElement | undefined;
+    const [containerEl, setContainerEl] = createSignal<HTMLDivElement>();
 
     useFactoryRecount(setChanged);
     useFactoryBoards(setBoards, setSlug);
-    useFactoryNarrow(() => container, setNarrow);
+    useFactoryNarrow(containerEl, setNarrow);
     useFactoryCounts(ctx, slug, changed, setCounts);
     useFactoryLedger(ctx, slug, changed, ledgerTick, setLedger);
 
@@ -649,9 +775,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
             class="factory"
             classList={{ "factory--narrow": narrow() }}
             style={{ zoom: paneZoom(ctx.blockId, ctx.meta()) }}
-            ref={(el) => {
-                container = el;
-            }}
+            ref={(el) => setContainerEl(el)}
         >
             <FactoryToolbar
                 boards={boards()}
@@ -683,6 +807,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
                     needs={needsNode()}
                     narrow={narrow()}
                     zoom={zoomLevel()}
+                    blockId={ctx.blockId}
                     now={now()}
                     selected={selected()}
                     onPickNode={(id) => setSelected({ kind: "node", id })}

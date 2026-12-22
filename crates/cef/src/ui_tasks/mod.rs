@@ -23,6 +23,8 @@ use cef::*;
 use crate::state::AppState;
 
 mod window;
+#[cfg(not(target_os = "windows"))]
+mod hide_window;
 mod page_fade;
 #[cfg(target_os = "windows")]
 mod main_focus;
@@ -50,6 +52,8 @@ pub(crate) mod stall_watch;
 mod create_window;
 pub use create_window::{post_create_restored_window, post_create_window, post_create_window_with};
 pub use window::*;
+#[cfg(not(target_os = "windows"))]
+pub use hide_window::post_hide_window;
 pub use page_fade::post_page_fade;
 #[cfg(not(target_os = "windows"))]
 pub use window_maximized::*;

@@ -10,7 +10,14 @@ import { flightRecorder } from "@/perf/flight-recorder";
 import { commandForResponse, createSlowHandlerWatch } from "./ws-slow-handler";
 import { layoutReadProbe } from "./layout-read-probe";
 import { createHandlerCostTally } from "./ws-handler-cost";
-import { isOperatorProofSettled, operatorProofReady, reproveAfterRefusedInput, waitsForProof } from "./operator-proof";
+import {
+    isOperatorProofSettled,
+    onOperatorProofAfterFailure,
+    operatorProofOutcome,
+    operatorProofReady,
+    reproveAfterRefusedInput,
+    waitsForProof,
+} from "./operator-proof";
 
 const dlog = debugLog("wave:ws");
 
@@ -42,6 +49,15 @@ function addWSReconnectHandler(handler: () => void) {
     reconnectHandlers.push(handler);
 }
 
+/** The handlers that only repeat the window's event subscriptions: run on every reconnect (as with `addWSReconnectHandler`)
+ *  and, alone, when a proof lands after the subscriptions went out unproven. */
+const subscriptionHandlers: (() => void)[] = [];
+
+function addWSSubscriptionHandler(handler: () => void) {
+    reconnectHandlers.push(handler);
+    subscriptionHandlers.push(handler);
+}
+
 const closeHandlers: (() => void)[] = [];
 
 /** `handler` runs when an open connection closes, before the reconnect is scheduled. */
@@ -69,6 +85,9 @@ class WSControl {
     waitingForProof: boolean = false;
     /** The proof did not come in time: the window's own input goes out anyway (srv's answer is the refusal). */
     proofGaveUp: boolean = false;
+    /** The proof whose landing already repeats the subscriptions (subscribeAgainOnProof). */
+    subscribedAgainFor: Promise<boolean> | null = null;
+    stopListeningForProof: (() => void) | null = null;
 
     holdsForProof(msg: any): boolean {
         return isWindowOnlyWsCommand(msg) && !this.proofGaveUp && !isOperatorProofSettled();
@@ -102,9 +121,12 @@ class WSControl {
         this.open = false;
         this.authOpts = wsAuthOpts;
         setInterval(this.sendPing.bind(this), 5000);
+        // A proof that failed at once (not only one that timed out) and landed on a retry: what was sent unproven was refused.
+        this.stopListeningForProof = onOperatorProofAfterFailure(() => this.subscribeAgainOnProof(operatorProofOutcome()));
     }
 
     shutdown() {
+        this.stopListeningForProof?.();
         this.noReconnect = true;
         this.wsConn.close();
     }
@@ -258,15 +280,34 @@ class WSControl {
         // What the reconnect handlers send (re-subscriptions above all) goes
         // out straight away, ahead of anything queued while disconnected, so
         // the new connection is subscribed before queued input or RPCs run.
+        this.runReconnectHandlers();
+        this.runMsgQueue();
+    }
+
+    private runReconnectHandlers(handlers: (() => void)[] = reconnectHandlers) {
         this.inReconnectHandlers = true;
         try {
-            for (let handler of reconnectHandlers) {
+            for (let handler of handlers) {
                 handler();
             }
         } finally {
             this.inReconnectHandlers = false;
         }
-        this.runMsgQueue();
+    }
+
+    /**
+     * Every subscription is repeated once the proof lands after all. A subscription for an event srv keeps for the
+     * window waits for the proof, but only so long (`operatorProofReady`): one sent after that is refused as unproven
+     * and nothing asks for it again, so a pane that subscribed in that window (one restored by a restart) never
+     * got its output pushed and fell back on the poll for it.
+     */
+    private subscribeAgainOnProof(proof: Promise<boolean> | null) {
+        // One repeat per proof: every refused input in a burst hands on the same in-flight promise.
+        if (!proof || proof === this.subscribedAgainFor) return;
+        this.subscribedAgainFor = proof;
+        void proof.then((proven) => {
+            if (proven && this.open) this.runReconnectHandlers(subscriptionHandlers);
+        });
     }
 
     /// Send what was queued while the socket wasn't open, in order. Control
@@ -286,6 +327,7 @@ class WSControl {
                 void operatorProofReady().then(() => {
                     this.waitingForProof = false;
                     this.proofGaveUp = !isOperatorProofSettled();
+                    if (this.proofGaveUp) this.subscribeAgainOnProof(operatorProofOutcome());
                     this.runMsgQueue();
                 });
                 return;
@@ -328,7 +370,7 @@ class WSControl {
             }
             if (eventData.type == "bus:error") {
                 // A keystroke or resize srv refused for a lapsed proof: prove the connection again.
-                reproveAfterRefusedInput(eventData.error);
+                this.subscribeAgainOnProof(reproveAfterRefusedInput(eventData.error));
             }
             command = commandForResponse(eventData);
             if (this.messageCallback) {
@@ -423,6 +465,7 @@ export {
     WSControl,
     addWSCloseHandler,
     addWSReconnectHandler,
+    addWSSubscriptionHandler,
     globalWS,
     initGlobalWS,
     reconnectWS,

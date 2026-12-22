@@ -9,7 +9,7 @@
 //! they came before this window opened), and how many still wait. A window that has not heard of a message draws
 //! the card as before, so the person is never left without it.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use serde::Serialize;
 
@@ -26,8 +26,12 @@ const REPLAY_EVENTS: usize = 64;
 /// How long a message passed to the person keeps its card for a window that opened after it arrived.
 pub const RAISED_FOR_SECS: i64 = 24 * 3600;
 
+/// How long a message srv is delivering is counted among those the lead has, before its record is made. A delivery is over in seconds;
+/// this only keeps a message that was never settled from hiding its card for good.
+const EXPECTED_FOR_SECS: i64 = 60;
+
 /// What one pane says about the messages in the hands of its agent's lead.
-#[derive(Clone, Debug, Serialize, PartialEq, Eq, ts_rs::TS)]
+#[derive(Clone, Debug, Serialize, serde::Deserialize, PartialEq, Eq, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct JektWaitView {
     pub block_id: String,
@@ -39,6 +43,21 @@ pub struct JektWaitView {
     pub lead: String,
     // The messages passed to the person in the last day (the lead's Raise, or the timer's): their card is drawn for these, whenever they arrived.
     pub raised: Vec<String>,
+    // The messages among those passed to the person for which a second, different message came under the same id: where the first stood
+    // when it came, so the person's card can say so.
+    pub collided: Vec<JektWaitCollision>,
+}
+
+/// A message passed to the person because two different ones came under its id.
+#[derive(Clone, Debug, Serialize, serde::Deserialize, PartialEq, Eq, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct JektWaitCollision {
+    pub msg_id: String,
+    // Where the first message stood when the second came: `waiting` (its lead had not answered), `confirmed`, `dismissed` or `raised`.
+    pub first: String,
+    // When the second one came, in seconds.
+    #[ts(type = "number")]
+    pub at: i64,
 }
 
 /// The view of the pane `block_id` as the record stands. Fails open: a record that cannot be read leaves nothing to the lead.
@@ -55,7 +74,60 @@ pub fn view_at(store: &Store, block_id: &str, now: i64) -> JektWaitView {
         .map(|r| store.agent_def_get(&r.lead).ok().flatten().map(|d| d.name).filter(|n| !n.is_empty()).unwrap_or_else(|| r.lead.clone()))
         .unwrap_or_default();
     let raised = store.jekt_waiting_raised_in_block(block_id, now - RAISED_FOR_SECS).unwrap_or_default().into_iter().map(|r| r.msg_id).collect();
-    JektWaitView { block_id: block_id.to_string(), led: rows.iter().map(|r| r.msg_id.clone()).collect(), waiting: waiting.len() as u32, lead, raised }
+    let collided = store
+        .jekt_waiting_collisions_in_block(block_id, now - RAISED_FOR_SECS)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(msg_id, first, at)| JektWaitCollision { msg_id, first, at })
+        .collect();
+    let mut led = expected_in(block_id, now);
+    led.extend(rows.iter().map(|r| r.msg_id.clone()).filter(|id| !led.contains(id)).collect::<Vec<_>>());
+    JektWaitView { block_id: block_id.to_string(), led, waiting: waiting.len() as u32, lead, raised, collided }
+}
+
+/// The messages being delivered to the pane `block_id` that srv will record as waiting for its lead, newest first.
+fn expected_in(block_id: &str, now: i64) -> Vec<String> {
+    let list = EXPECTED.lock().unwrap_or_else(PoisonError::into_inner);
+    list.iter().rev().filter(|(b, _, at)| b == block_id && now - at < EXPECTED_FOR_SECS).map(|(_, m, _)| m.clone()).collect()
+}
+
+/// (pane, message id, when it was expected), oldest first.
+static EXPECTED: Mutex<Vec<(String, String, i64)>> = Mutex::new(Vec::new());
+
+/// A message srv is about to deliver to a pane, and will record as waiting for the agent's lead once it is there. While this is held the
+/// pane's view counts the message among those the lead has, so a card is not drawn for it in the gap between the message becoming visible
+/// and its record: the view is announced when this is made, before the delivery, and again when it is dropped. Dropped, it is
+/// forgotten wherever the delivery ended (the record made, a failed delivery, a panic).
+pub struct Expected {
+    block_id: String,
+    msg_id: String,
+}
+
+impl Expected {
+    /// Count the message `msg_id` of the pane `block_id` among those its lead has, and tell the windows.
+    pub fn new(store: &Store, block_id: &str, msg_id: &str) -> Expected {
+        let at = agentmux_common::time::now_secs() as i64;
+        EXPECTED.lock().unwrap_or_else(PoisonError::into_inner).push((block_id.to_string(), msg_id.to_string(), at));
+        announce(store, block_id);
+        Expected { block_id: block_id.to_string(), msg_id: msg_id.to_string() }
+    }
+}
+
+impl Drop for Expected {
+    fn drop(&mut self) {
+        {
+            let mut list = EXPECTED.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(at) = list.iter().position(|(b, m, _)| *b == self.block_id && *m == self.msg_id) {
+                list.remove(at);
+            }
+            // Entries nobody dropped in time are not kept.
+            let now = agentmux_common::time::now_secs() as i64;
+            list.retain(|(_, _, at)| now - at < 10 * EXPECTED_FOR_SECS);
+        }
+        if let Some(store) = super::leader_waiting::store() {
+            announce(&store, &self.block_id);
+        }
+    }
 }
 
 /// Tell the windows how every pane with something open stands: once at start, for a window that opens after srv restarted and has
@@ -64,6 +136,25 @@ pub fn announce_open(store: &Store) {
     let since = agentmux_common::time::now_secs() as i64 - RAISED_FOR_SECS;
     for block_id in store.jekt_waiting_open_blocks(since).unwrap_or_default() {
         announce(store, &block_id);
+    }
+}
+
+/// How the panes stand, for a window that opens when it has heard nothing: the pane `block_id`, or every pane with something open when it
+/// is empty.
+pub fn snapshot(store: &Store, block_id: &str) -> Vec<JektWaitView> {
+    if !block_id.is_empty() {
+        return vec![view(store, block_id)];
+    }
+    let since = agentmux_common::time::now_secs() as i64 - RAISED_FOR_SECS;
+    store.jekt_waiting_open_blocks(since).unwrap_or_default().iter().map(|b| view(store, b)).collect()
+}
+
+/// The person put away the cards of these messages of the pane `block_id`: srv stops naming them as passed to the person, in every window,
+/// and in a window that opens later. Only a message that was passed to them, in that pane.
+pub fn seen(store: &Store, block_id: &str, msg_ids: &[String]) {
+    let now = agentmux_common::time::now_secs() as i64;
+    if store.jekt_waiting_seen(block_id, msg_ids, now).unwrap_or(0) > 0 {
+        announce(store, block_id);
     }
 }
 

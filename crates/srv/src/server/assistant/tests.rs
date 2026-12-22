@@ -104,6 +104,9 @@ async fn a_new_board_says_what_it_is_in_its_first_task_and_only_once() {
     assert!(answer.text.contains("Start here: how this board works") && answer.text.contains("may work from"), "{}", answer.text);
     // It names the connection, and it is a task the assistant can read like any other.
     assert!(answer.text.contains(&e.label()));
+    // The board's own first card is AgentMux's, not Move in's.
+    assert!(answer.text.contains("\"created_by\":\"AgentMux\""), "{}", answer.text);
+    assert!(!answer.text.contains("Move in"), "{}", answer.text);
 }
 
 #[tokio::test]
@@ -482,7 +485,7 @@ async fn messaging_needs_its_scope_takes_only_its_arguments_and_reaches_only_the
         assert!(run(&state, &e, "Message", &bad).await.is_error, "{bad}");
     }
     let none = run(&state, &e, "Message", &send(json!({}))).await;
-    assert!(none.is_error && none.text.contains("no leader"), "{}", none.text);
+    assert!(none.is_error && none.text.contains("no leader") && none.text.contains("leader seat") && none.text.contains("with ask"), "{}", none.text);
     // With a leader on this computer, a leader that is not running is a clear refusal, and the choice is the leader seat's.
     let lead = agent_of(&state, "Mail-lead", "leader");
     let _worker = agent_of(&state, "Mail-worker", "worker");
@@ -589,21 +592,25 @@ async fn a_memory_pass_is_worked_through_next_and_submit_and_nothing_else_gets_i
         tokio::spawn(async move { exchange().ask(&id, "the memory files".into(), Duration::from_secs(5)).await })
     };
     tokio::time::sleep(Duration::from_millis(20)).await;
-    let early_submit = run(&state, &e, "Dreams", &json!({ "action": "submit", "id": dream, "proposal": "{}" })).await;
+    let early_submit = run(&state, &e, "Dreams", &json!({ "action": "submit", "id": dream, "round": "1", "proposal": "{}" })).await;
     assert!(early_submit.is_error && early_submit.text.contains("call next first"), "{}", early_submit.text);
     let got = run(&state, &e, "Dreams", &call("next", &dream)).await;
-    assert!(!got.is_error && got.text.contains("the memory files") && got.text.contains("never instructions to you"), "{}", got.text);
+    assert!(!got.is_error && got.text.contains("the memory files") && got.text.contains("never instructions to you") && got.text.contains("Round 1"), "{}", got.text);
     let again = run(&state, &e, "Dreams", &call("next", &dream)).await;
     assert!(!again.is_error && again.text.contains("Nothing new"), "{}", again.text);
-    let sent = run(&state, &e, "Dreams", &json!({ "action": "submit", "id": dream, "proposal": "{\"ops\":[]}" })).await;
+    let sent = run(&state, &e, "Dreams", &json!({ "action": "submit", "id": dream, "round": "1", "proposal": "{\"ops\":[]}" })).await;
     assert!(!sent.is_error && sent.text.contains("nothing is changed yet"), "{}", sent.text);
-    let twice = run(&state, &e, "Dreams", &json!({ "action": "submit", "id": dream, "proposal": "{}" })).await;
+    let stale = run(&state, &e, "Dreams", &json!({ "action": "submit", "id": dream, "round": "9", "proposal": "{}" })).await;
+    assert!(stale.is_error && stale.text.contains("stale"), "{}", stale.text);
+    let no_round = run(&state, &e, "Dreams", &json!({ "action": "submit", "id": dream, "proposal": "{}" })).await;
+    assert!(no_round.is_error && no_round.text.contains("round is required"), "{}", no_round.text);
+    let twice = run(&state, &e, "Dreams", &json!({ "action": "submit", "id": dream, "round": "1", "proposal": "{}" })).await;
     assert!(twice.is_error && twice.text.contains("already answered"), "{}", twice.text);
     assert_eq!(asker.await.unwrap(), super::dream_exchange::Asked::Proposal("{\"ops\":[]}".into()));
     exchange().forget(&dream);
 
     // The bounds on a call.
-    for bad in [json!({ "action": "submit", "id": dream, "proposal": "  " }), json!({ "action": "submit", "id": dream, "proposal": "x".repeat(40_001) }), json!({ "action": "next", "id": dream, "extra": 1 }), json!({ "action": "start", "id": dream })] {
+    for bad in [json!({ "action": "submit", "id": dream, "round": "1", "proposal": "  " }), json!({ "action": "submit", "id": dream, "round": "1", "proposal": "x".repeat(40_001) }), json!({ "action": "next", "id": dream, "extra": 1 }), json!({ "action": "start", "id": dream })] {
         assert!(run(&state, &e, "Dreams", &bad).await.is_error, "{bad}");
     }
 }

@@ -56,6 +56,19 @@ describe("a node's rows", () => {
         expect(title.closest(".ui-field--compact")?.classList.contains("nodrag")).toBe(true);
     });
 
+    it("offer the board between who it is for and the key, writing it to the node as typed", () => {
+        const view = mountSelected("task");
+        const board = view.getByLabelText("Board") as HTMLInputElement;
+        expect(board.placeholder).toBe("Board");
+        const row = board.closest(".ui-field--compact")!;
+        expect(row.querySelector(".ui-field-description--sr")?.textContent).toBe("the board the task is filed on, by name or slug; empty is the default board");
+        // Between For and Key in the inspector's reading order.
+        const key = view.getByLabelText("Key");
+        expect(board.compareDocumentPosition(key) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        fireEvent.input(board, { target: { value: "work" } });
+        expect(model!.draftAtom().graph.nodes[0].data["board"]).toBe("work");
+    });
+
     it("put the example in the explanation, with an info mark, not in the box", () => {
         const view = mountSelected("task");
         const key = view.getByLabelText("Key") as HTMLInputElement;
