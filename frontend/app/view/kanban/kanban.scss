@@ -131,12 +131,19 @@ $kanban-narrow: 760px;
 
 .kanban-pending-delete {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
     gap: var(--space-2);
     padding: var(--space-2);
     border: 1px solid var(--accent-color);
     border-radius: var(--radius-sm);
+
+    // The words keep room to read in; a narrower pane puts the button under them.
+    > span {
+        flex: 1 1 12em;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
 }
 
 .kanban-error {
