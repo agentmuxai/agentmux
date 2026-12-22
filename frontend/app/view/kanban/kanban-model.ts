@@ -130,7 +130,7 @@ export class KanbanModel {
         try {
             return await RpcApi.KanbanTaskCommand(TabRpcClient, { id });
         } catch (e) {
-            this.setError(String((e as Error)?.message ?? e));
+            this.setError(`Couldn't open the task: ${String((e as Error)?.message ?? e)}`);
             return null;
         }
     }
