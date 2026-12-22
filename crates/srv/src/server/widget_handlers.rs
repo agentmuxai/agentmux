@@ -368,6 +368,15 @@ pub(crate) async fn handle_widget_sdk(UrlPath(file): UrlPath<String>) -> Respons
     resp
 }
 
+/// An approval says what kind and permissions its prompt showed; anything else than what that version asks for is refused.
+fn check_shown(service: &packages::WidgetPackages, body: &serde_json::Value, id: &str, hash: &str) -> Result<(), String> {
+    const MISSING: &str = "the approval doesn't say what was shown; review the widget again";
+    let field = |k: &str| body.get(k).cloned().unwrap_or_default();
+    let kind: WidgetKind = serde_json::from_value(field("kind")).map_err(|_| MISSING)?;
+    let permissions: Vec<String> = serde_json::from_value(field("permissions")).map_err(|_| MISSING)?;
+    service.check_shown(id, hash, kind, &permissions)
+}
+
 /// `POST /api/v1/host/widget_approval`: the user's answer to an install
 /// prompt (spec §8.3), relayed by the CEF host with its own token. The
 /// instance auth key, which every agent has, isn't enough.
@@ -386,9 +395,11 @@ pub(crate) async fn handle_host_widget_approval(
         return (StatusCode::NOT_FOUND, Json(json!({ "ok": false, "error": "widget packages aren't available" }))).into_response();
     };
     let result = match decision.as_str() {
-        "approve" => service.approve(&id, &hash, &signer),
-        // A no to a new version of an installed widget removes that copy; the installed one is untouched.
+        "approve" => check_shown(service, &body, &id, &hash).and_then(|()| service.approve(&id, &hash, &signer)),
+        // A no ends any agent's request to install that version. A no to a new version of an installed widget also removes
+        // that copy; the installed one is untouched.
         "cancel" => {
+            super::widget_agent_handlers::refuse_installs(&state, &id, &hash);
             service.decline_waiting(&id, &hash);
             Ok(())
         }
@@ -473,7 +484,7 @@ mod tests {
         for (k, v) in headers {
             b = b.header(*k, *v);
         }
-        b.body(Body::from(json!({ "id": id, "hash": hash, "decision": "approve" }).to_string())).unwrap()
+        b.body(Body::from(json!({ "id": id, "hash": hash, "decision": "approve", "kind": "sandboxed", "permissions": [] }).to_string())).unwrap()
     }
 
     fn get(uri: &str) -> Request<Body> {
@@ -513,6 +524,14 @@ mod tests {
         assert_eq!(s, StatusCode::FORBIDDEN);
         let (s, _, _) = send(&app, approval(&[("X-Host-Token", "host-ipc-token")], "acme.test", "stale")).await;
         assert_eq!(s, StatusCode::CONFLICT, "an approval of another version is refused");
+        for shown in [json!({ "kind": "sandboxed", "permissions": ["storage"] }), json!({ "kind": "trusted", "permissions": [] }), json!({})] {
+            let mut other = json!({ "id": "acme.test", "hash": hash, "decision": "approve" });
+            other.as_object_mut().unwrap().extend(shown.as_object().unwrap().clone());
+            let mut req = approval(&[("X-Host-Token", "host-ipc-token")], "acme.test", &hash);
+            *req.body_mut() = Body::from(other.to_string());
+            let (s, _, _) = send(&app, req).await;
+            assert_eq!(s, StatusCode::CONFLICT, "not what this version asks for: {shown}");
+        }
         let (s, _, body) = send(&app, approval(&[("X-Host-Token", "host-ipc-token")], "acme.test", &hash)).await;
         assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
 

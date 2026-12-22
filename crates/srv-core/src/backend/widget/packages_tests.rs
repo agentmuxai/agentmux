@@ -524,3 +524,18 @@ fn an_offer_without_replace_leaves_an_installed_widget_and_nothing_waiting() {
     offer(true).unwrap();
     assert!(svc.waiting("acme.test").is_none());
 }
+
+/// `widget.json` rewritten between the read that is parsed and the walk that hashes: the hash stays the parsed version's,
+/// so no listed package pairs one version's permissions with the other's content.
+#[test]
+fn the_hash_is_of_the_manifest_bytes_that_were_parsed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = package(tmp.path(), "acme.test");
+    let parsed = std::fs::read(dir.join(MANIFEST_FILE)).unwrap();
+    let before = package_hash(&hash_files(&dir).unwrap());
+    let mut wider = manifest("acme.test");
+    wider["permissions"] = serde_json::json!(["storage", "agents:send"]);
+    std::fs::write(dir.join(MANIFEST_FILE), wider.to_string()).unwrap();
+    assert_eq!(package_hash(&files_with_manifest(&dir, &parsed).unwrap()), before);
+    assert_ne!(package_hash(&hash_files(&dir).unwrap()), before, "the disk holds the other version");
+}

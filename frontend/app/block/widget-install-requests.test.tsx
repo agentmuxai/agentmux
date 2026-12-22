@@ -91,7 +91,7 @@ describe("agents' widget install requests", () => {
         expect(screen.getByLabelText("QTest wants to install Clock")).toBeTruthy();
         decideWidget.mockResolvedValue(undefined);
         fireEvent.click(screen.getByRole("button", { name: "Don't install" }));
-        await vi.waitFor(() => expect(decideWidget).toHaveBeenCalledWith("acme.clock", "h1", false, ""));
+        await vi.waitFor(() => expect(decideWidget).toHaveBeenCalledWith("acme.clock", "h1", false, "", { kind: "sandboxed", permissions: [] }));
         await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
     });
 
@@ -123,7 +123,7 @@ describe("agents' widget install requests", () => {
         expect(cardOf("b9")).toBeDefined();
         decideWidget.mockResolvedValue(undefined);
         pane("b9")[1](undefined);
-        await vi.waitFor(() => expect(decideWidget).toHaveBeenCalledWith("acme.clock", "h1", false, ""));
+        await vi.waitFor(() => expect(decideWidget).toHaveBeenCalledWith("acme.clock", "h1", false, "", { kind: "sandboxed", permissions: [] }));
     });
 
     it("a request that two panes now wait on names no pane: its card goes and the window asks", async () => {
