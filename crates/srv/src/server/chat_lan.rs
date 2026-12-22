@@ -56,7 +56,8 @@ async fn my_person(state: &AppState) -> Option<String> {
 }
 
 fn ids_of(me: &str, pairing: &Pairing) -> Ids {
-    Ids { me: me.to_string(), peer: pairing.person_id.clone(), peer_is_me: pairing.relation == Relation::Own }
+    let peer_says = crate::backend::lan_seal::announced_person(pairing).unwrap_or_else(|| pairing.person_id.clone());
+    Ids { me: me.to_string(), peer: pairing.person_id.clone(), peer_says, peer_is_me: pairing.relation == Relation::Own }
 }
 
 /// A person of another machine, by the LAN id a member's principal id stands for.
@@ -257,7 +258,7 @@ pub(crate) fn people(state: &AppState) -> ChatPeopleResult {
     let on_network: HashSet<String> = state.lan_discovery.get_all_instances().into_iter().map(|i| i.install_id).filter(|i| !i.is_empty()).collect();
     let mut people: Vec<ChatPerson> = Vec::new();
     for p in wan(state).and_then(|w| w.lan_pairings_list().ok()).unwrap_or_default().into_iter().filter(|p| p.relation == Relation::Other) {
-        let Some(principal) = Ids { me: String::new(), peer: p.person_id.clone(), peer_is_me: false }.to_local(&p.person_id, &p.person_name) else { continue };
+        let Some(principal) = Ids { me: String::new(), peer: p.person_id.clone(), peer_says: p.person_id.clone(), peer_is_me: false }.to_local(&p.person_id, &p.person_name) else { continue };
         let (reachable, can_chat) = (on_network.contains(&p.install_id), crate::backend::lan_seal::peer_key(&p).is_some());
         match people.iter_mut().find(|x| x.principal.key() == principal.key()) {
             Some(known) => {
