@@ -4,6 +4,7 @@
 import { IconButton } from "@/app/element/ui";
 import { clsx } from "clsx";
 import type { JSX } from "solid-js";
+import { isRepeatedPress, notePress } from "./repeated-press";
 
 /** The trash at the end of a line of the status bar panel. A press on it never reaches the line under it. */
 export const RowTrash = (props: { label: string; disabled?: boolean; class?: string; onRemove?: () => void }): JSX.Element => (
@@ -15,6 +16,8 @@ export const RowTrash = (props: { label: string; disabled?: boolean; class?: str
         disabled={props.disabled}
         onClick={(e) => {
             e.stopPropagation();
+            if (isRepeatedPress(e)) return;
+            notePress(e);
             props.onRemove?.();
         }}
         onDblClick={(e) => e.stopPropagation()}

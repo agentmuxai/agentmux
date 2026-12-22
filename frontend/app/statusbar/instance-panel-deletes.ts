@@ -7,6 +7,7 @@ import { getApi, type FloatingPaneEntry, type WindowEntry } from "@/store/global
 import { type ClosedWindow } from "@/store/services";
 import { requestRemoveClosedWindow, requestRemoveWindow, type RemoveQuestion } from "@/app/window/window-close";
 import { createSignal } from "solid-js";
+import { linesMoved } from "./repeated-press";
 import { isHeldWindow } from "./window-slot-keys";
 
 interface PanelDeletes {
@@ -32,6 +33,7 @@ export function useInstancePanelDeletes(p: PanelDeletes) {
         void requestRemoveWindow(
             { windowId: p.resolveEntryWindowId(entry), label },
             () => {
+                linesMoved();
                 p.discard(entry);
                 p.hide(label, true); // the window is certain to go: its row goes now
             },
@@ -42,7 +44,11 @@ export function useInstancePanelDeletes(p: PanelDeletes) {
     };
     const removeClosed = (w: ClosedWindow) => {
         if (isHeldWindow(w) || removeQuestion()) return;
-        void requestRemoveClosedWindow(w, p.refreshClosed, setRemoveQuestion);
+        const gone = () => {
+            linesMoved();
+            p.refreshClosed();
+        };
+        void requestRemoveClosedWindow(w, gone, setRemoveQuestion);
     };
     // A floating pane is a window of its own, closed by the route its own code uses.
     const removeFloating = (entry: FloatingPaneEntry) => {
@@ -51,7 +57,10 @@ export function useInstancePanelDeletes(p: PanelDeletes) {
         const label = entry.label;
         void requestRemoveWindow(
             { windowId: entry.windowId, label },
-            () => p.hideFloating(label, true),
+            () => {
+                linesMoved();
+                p.hideFloating(label, true);
+            },
             () => p.hideFloating(label, false),
             setRemoveQuestion,
             { name: p.floatingNameOf(entry), close: closeIt, pane: true },

@@ -5,6 +5,7 @@ import { t } from "@/app/i18n/i18n";
 import { ConfirmPanel } from "@/app/element/ui/ConfirmPanel";
 import type { RemoveQuestion } from "@/app/window/window-close";
 import { onMount, Show, type Accessor, type JSX } from "solid-js";
+import { notePress } from "./repeated-press";
 
 /**
  * The confirm of removing a window an agent is working in, asked in the Instance panel itself (window-close.ts
@@ -39,6 +40,10 @@ export function RemoveWindowPanel(props: { question: Accessor<RemoveQuestion | n
 
 function ScrolledIntoView(props: { children: JSX.Element }): JSX.Element {
     let box: HTMLDivElement | undefined;
-    onMount(() => box?.scrollIntoView?.({ block: "nearest" }));
+    onMount(() => {
+        box?.scrollIntoView?.({ block: "nearest" });
+        // Its buttons close it, which moves the lines too: noted before they act.
+        box?.addEventListener("click", notePress, true);
+    });
     return <div ref={box}>{props.children}</div>;
 }
