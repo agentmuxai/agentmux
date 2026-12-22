@@ -16,6 +16,10 @@
 //! imported from that one. Both rows are removed, so the next signing mints a new key and srv's normal
 //! publish puts it in the directory.
 //!
+//! A new key is stored sealed with the Vault key. Where none is stored yet (or it cannot be read without
+//! asking the person), the exposed keys are only removed, and the agent's next launch makes new ones: an
+//! upgrade never stops for a key.
+//!
 //! Only an agent that has keys gets new ones (none is minted). Idempotent: a second run replaces them
 //! again, which is harmless. An agent's key rows are keyed by its slug. A LAN peer that already pinned
 //! an agent's old LAN key keeps flagging that agent's LAN messages until it clears the pin.
@@ -24,6 +28,7 @@ use std::sync::Arc;
 
 use crate::backend::storage::agent_lan_keys::AgentLanKeypair;
 use crate::backend::storage::host_lan_keys::{HostKey, HostKeyKind, HostLanKeys};
+use crate::backend::storage::signing_key_seal;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
 
@@ -162,6 +167,10 @@ fn rotate_container_keys(store: &Store, wan: &Wan, host: Option<&HostLanKeys>) -
 /// Replace the keys of the given `(id, slug)` agents; how many had any. The body of
 /// [`rotate_container_keys`], shared with the migration that does the same for host agents.
 pub(super) fn rotate_agent_keys(store: &Store, wan: &Wan, host: Option<&HostLanKeys>, agents: Vec<(String, String)>) -> Result<usize, String> {
+    if !agents.is_empty() && !signing_key_seal::stored_key_at_hand() {
+        tracing::warn!("rotate_agent_keys: no Vault key at hand; removing the exposed signing keys, each agent's next launch makes new ones");
+        return remove_agent_keys(store, wan, host, agents);
+    }
     let mut rotated = 0;
     for (id, slug) in agents {
         let old_name = store.agent_lan_key_load(&slug).map_err(|e| format!("rotate_agent_keys: LAN key of {slug}: {e}"))?;
@@ -187,22 +196,7 @@ pub(super) fn rotate_agent_keys(store: &Store, wan: &Wan, host: Option<&HostLanK
         let uid_copies = store
             .agent_uid_keys_delete(&id)
             .map_err(|e| format!("rotate_agent_keys: UID keys of {slug}: {e}"))?;
-        let wan_removed = match wan {
-            Wan::Store(wan) => {
-                let current = wan
-                    .agent_keys_delete(std::slice::from_ref(&slug))
-                    .map_err(|e| format!("rotate_agent_keys: WAN key of {slug}: {e}"))?;
-                // After the `wan.db` row, which would otherwise be imported from this one again.
-                let legacy = store
-                    .agent_wan_key_delete(&slug)
-                    .map_err(|e| format!("rotate_agent_keys: legacy WAN key of {slug}: {e}"))?;
-                current > 0 || legacy
-            }
-            Wan::NoneYet => store
-                .agent_wan_key_delete(&slug)
-                .map_err(|e| format!("rotate_agent_keys: legacy WAN key of {slug}: {e}"))?,
-            Wan::Unavailable => false,
-        };
+        let wan_removed = remove_wan_key(store, wan, &slug)?;
         let jekt = store
             .agent_jekt_key_rotate(&slug)
             .map_err(|e| format!("rotate_agent_keys: jekt key of {slug}: {e}"))?;
@@ -212,6 +206,56 @@ pub(super) fn rotate_agent_keys(store: &Store, wan: &Wan, host: Option<&HostLanK
         rotated += usize::from(jekt || lan || wan_removed || uid_copies);
     }
     Ok(rotated)
+}
+
+/// Remove an agent's WAN key, and the legacy copy it would be imported from again. Needs no Vault key.
+fn remove_wan_key(store: &Store, wan: &Wan, slug: &str) -> Result<bool, String> {
+    let legacy = || {
+        store
+            .agent_wan_key_delete(slug)
+            .map_err(|e| format!("rotate_agent_keys: legacy WAN key of {slug}: {e}"))
+    };
+    Ok(match wan {
+        Wan::Store(wan) => {
+            let current = wan
+                .agent_keys_delete(std::slice::from_ref(&slug.to_string()))
+                .map_err(|e| format!("rotate_agent_keys: WAN key of {slug}: {e}"))?;
+            // After the `wan.db` row, which would otherwise be imported from this one again.
+            let legacy = legacy()?;
+            current > 0 || legacy
+        }
+        Wan::NoneYet => legacy()?,
+        Wan::Unavailable => false,
+    })
+}
+
+/// [`rotate_agent_keys`] where no new key can be sealed: the exposed keys are removed, on the host too. No private
+/// key is opened or sealed here.
+fn remove_agent_keys(store: &Store, wan: &Wan, host: Option<&HostLanKeys>, agents: Vec<(String, String)>) -> Result<usize, String> {
+    let mut removed = 0;
+    for (id, slug) in agents {
+        let name = slug.to_lowercase();
+        let old_name = store.agent_lan_public_key_stored(&name).map_err(|e| format!("rotate_agent_keys: LAN key of {slug}: {e}"))?;
+        let old_uid = store.agent_uid_lan_public_key_load(&id).map_err(|e| format!("rotate_agent_keys: UID LAN key of {slug}: {e}"))?;
+        // The host's first, as in a rotation: a failure leaves this channel's rows for the next run to match.
+        if let Some(host) = host {
+            if let Some(old) = &old_name {
+                host.supersede(HostKeyKind::Name, &name, old, None)
+                    .map_err(|e| format!("rotate_agent_keys: host LAN key of {slug}: {e}"))?;
+            }
+            if let Some(old) = &old_uid {
+                host.supersede(HostKeyKind::Uid, &id, old, None)
+                    .map_err(|e| format!("rotate_agent_keys: host UID LAN key of {slug}: {e}"))?;
+            }
+        }
+        let uid_copies = store
+            .agent_uid_keys_delete(&id)
+            .map_err(|e| format!("rotate_agent_keys: UID keys of {slug}: {e}"))?;
+        let wan_removed = remove_wan_key(store, wan, &slug)?;
+        let own = store.agent_signing_keys_remove(&name).map_err(|e| format!("rotate_agent_keys: keys of {slug}: {e}"))?;
+        removed += usize::from(own || wan_removed || uid_copies);
+    }
+    Ok(removed)
 }
 
 #[cfg(test)]
@@ -317,6 +361,29 @@ mod tests {
         assert_eq!(rotate_container_keys(&store, &Wan::Unavailable, None).unwrap(), 0);
         assert!(store.agent_jekt_key_load(&boxed).unwrap().is_none());
         assert!(store.agent_lan_key_load(&boxed).unwrap().is_none());
+    }
+
+    #[test]
+    fn without_a_vault_key_the_exposed_keys_are_only_removed_and_the_next_use_makes_new_ones() {
+        let store = Store::open_in_memory().unwrap();
+        let boxed = agent(&store, "Boxed", "container");
+        let other = agent(&store, "Hosty", "host");
+        let id = store.agent_def_list().unwrap().into_iter().find(|d| d.slug == boxed).unwrap().id;
+        let exposed = store.agent_lan_key_ensure(&boxed).unwrap();
+        store.agent_jekt_key_ensure(&boxed).unwrap();
+        let kept = store.agent_jekt_key_ensure(&other).unwrap();
+        let (_dir, host) = host_table();
+        host.replace(HostKeyKind::Name, &boxed, &HostKey { pair: exposed.clone(), created_at: 1 }).unwrap();
+
+        let agents = vec![(id, boxed.clone())];
+        assert_eq!(remove_agent_keys(&store, &Wan::Unavailable, Some(&host), agents.clone()).unwrap(), 1);
+
+        assert!(store.agent_jekt_key_load(&boxed).unwrap().is_none());
+        assert!(store.agent_lan_key_load(&boxed).unwrap().is_none());
+        assert!(host_key(&host, HostKeyKind::Name, &boxed).is_none(), "the exposed key is off the host too");
+        assert_eq!(store.agent_jekt_key_load(&other).unwrap().unwrap(), kept);
+        assert_eq!(remove_agent_keys(&store, &Wan::Unavailable, Some(&host), agents).unwrap(), 0);
+        assert_ne!(store.agent_lan_key_ensure(&boxed).unwrap().private_key, exposed.private_key);
     }
 
     fn host_table() -> (tempfile::TempDir, HostLanKeys) {

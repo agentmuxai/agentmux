@@ -403,8 +403,15 @@ fn judge(plan: &mut Plan, kind: Kind, mut entries: Vec<Entry>, running: (u64, u6
         } else if e.key > running {
             Some(Keep::NotOlder)
         } else {
-            older += 1;
-            if older <= policy.keep_previous {
+            // A copy left by an update that failed is not a way back: it is kept while one is still being looked
+            // for, and does not count as it.
+            let unused = kind == Kind::VersionData
+                && crate::migrations::carry_forward::never_ran(&e.dir.join("data").join("db"), e.key);
+            let wanted = older < policy.keep_previous;
+            if !unused {
+                older += 1;
+            }
+            if wanted {
                 Some(Keep::Rollback)
             } else {
                 in_use_reason(&e.dir, policy, now, in_use)
