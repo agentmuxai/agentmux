@@ -332,6 +332,11 @@ const VIEWER_FILES: [&str; 2] = ["key.der", "cert.der"];
 /// [`DATA_ROOT_DIRS`] are moved instead. `scripts/data-dir.json` says what becomes of every name kept under a data root.
 const DATA_ROOT_COPIED_DIRS: [&str; 4] = ["move-in", "retired-agents", "agy-keys", "audit/signin-shots"];
 
+/// The folders of [`DATA_ROOT_DIRS`] whose files are written once and never changed (a retirement's archive is made with
+/// `create_new`, a sign-in picture is named by its own hash). Their files are hard-linked, not copied, where the disk can: an
+/// archive holds an agent's whole history, and a copy of each on every update would cost the start that time and the disk that room.
+const WRITE_ONCE_DIRS: [&str; 2] = ["retired-agents", "audit/signin-shots"];
+
 /// Copies [`DATA_ROOT_FILES`] from the data root of `source` (a previous version's `data/db/`) into the one of `db_dir`. Best-effort,
 /// one at a time: a file that is missing is nothing to carry, one that is already here stays, and one that cannot be copied is logged and
 /// left (the version starts without it, as it did before).
@@ -360,7 +365,7 @@ fn carry_data_root_copies(from: &Path, to: &Path) {
         }
         let part = to.join(format!("{name}.carrying"));
         let _ = std::fs::remove_dir_all(&part);
-        let done = copy_private_dir(&src, &part).and_then(|()| std::fs::rename(&part, &dst).map_err(|e| e.to_string()));
+        let done = copy_private_dir(&src, &part, WRITE_ONCE_DIRS.contains(&name)).and_then(|()| std::fs::rename(&part, &dst).map_err(|e| e.to_string()));
         if let Err(e) = done {
             let _ = std::fs::remove_dir_all(&part);
             tracing::warn!(folder = name, error = %e, "carry-forward: couldn't carry the folder forward; this version starts without it");
@@ -368,9 +373,9 @@ fn carry_data_root_copies(from: &Path, to: &Path) {
     }
 }
 
-/// `src`'s files and folders under `dst`, owner-only. A link is neither followed nor copied: what it points at is not
-/// this folder's.
-fn copy_private_dir(src: &Path, dst: &Path) -> Result<(), String> {
+/// `src`'s files and folders under `dst`, owner-only. A symbolic link is neither followed nor copied: what it points at is not
+/// this folder's. With `write_once` a file is hard-linked (it keeps the access it had), and copied where it cannot be.
+fn copy_private_dir(src: &Path, dst: &Path, write_once: bool) -> Result<(), String> {
     std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
     #[cfg(unix)]
     {
@@ -382,8 +387,8 @@ fn copy_private_dir(src: &Path, dst: &Path) -> Result<(), String> {
         let kind = entry.file_type().map_err(|e| e.to_string())?;
         let to = dst.join(entry.file_name());
         if kind.is_dir() {
-            copy_private_dir(&entry.path(), &to)?;
-        } else if kind.is_file() {
+            copy_private_dir(&entry.path(), &to, write_once)?;
+        } else if kind.is_file() && !(write_once && std::fs::hard_link(entry.path(), &to).is_ok()) {
             copy_private(&entry.path(), &to)?;
         }
     }
@@ -777,6 +782,26 @@ mod tests {
         for dir in DATA_ROOT_COPIED_DIRS {
             let kept = new.parent().unwrap().join(dir).join("nested").join("kept.json");
             assert_eq!(std::fs::read_to_string(&kept).unwrap(), dir, "{dir}");
+        }
+    }
+
+    #[test]
+    fn only_the_write_once_folders_share_their_files_with_the_previous_version() {
+        let root = tempfile::tempdir().unwrap();
+        let _prev = seed(root.path(), "0.59.26", "previous");
+        let old = db_dir(root.path(), "0.59.26").parent().unwrap().to_path_buf();
+        for dir in DATA_ROOT_DIRS {
+            std::fs::create_dir_all(old.join(dir)).unwrap();
+            std::fs::write(old.join(dir).join("kept"), "as it was").unwrap();
+        }
+        let new = db_dir(root.path(), "0.59.27");
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+
+        for dir in DATA_ROOT_DIRS {
+            // Written in place, which no code does to the write-once folders: it shows which files are one and the same.
+            std::fs::write(new.parent().unwrap().join(dir).join("kept"), "written over").unwrap();
+            let expected = if WRITE_ONCE_DIRS.contains(&dir) { "written over" } else { "as it was" };
+            assert_eq!(std::fs::read_to_string(old.join(dir).join("kept")).unwrap(), expected, "{dir}");
         }
     }
 
