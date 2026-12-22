@@ -422,8 +422,7 @@ export const OverlayNodeWrapper = (props: OverlayNodeWrapperProps) => {
         const originRect = props.layoutModel.getNodeRectById(dragNodeId);
         if (pointerOverOwnPane(originRect, offset.x, offset.y)) {
             if (sampleWideDropOverOwnPane(props.layoutModel, dragNodeId, offset)) return;
-            // Once the drag has gone on to something else, the pane's own place is a drop like any other.
-            if (props.layoutModel.ownPlaceDrops()) {
+            if (props.layoutModel.ownPlaceDrops()) { // once the drag has gone elsewhere, its own place is a drop
                 showStay(props.layoutModel, dragNodeId);
                 return;
             }
