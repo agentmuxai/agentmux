@@ -471,3 +471,17 @@ fn a_removal_may_name_the_machine_removed_besides_the_ones_that_remain_and_no_ot
     let names_another = chain.next(&ka, C, &a.id, Change::Remove { id: d.id.clone(), ended: ended(&[(&a, 7), (&b, 5)]) }).unwrap();
     assert_eq!(chain.take(C, names_another), Err(MemberError::BadRemoval), "a machine that is not in the Vault is not named in its place");
 }
+
+#[test]
+fn a_machine_left_out_is_named_as_a_member_named_it() {
+    let (mut chain, [ka, kb, kc], [a, b, c]) = three();
+    let (_, d) = machine(40);
+    let by_b = chain.next(&kb, C, &b.id, Change::Add { member: Subject { sealed_label: "by-a-member".into(), ..d } }).unwrap();
+    // The same machine let in by c, first among the entries held beside the chain, and c is then removed.
+    let by_c = grind_add(&chain, &kc, &c, &by_b.hash());
+    let removal = chain.next(&ka, C, &a.id, Change::Remove { id: c.id.clone(), ended: ended(&[(&a, 1), (&b, 1)]) }).unwrap();
+    assert_eq!(chain.take(C, removal), Ok(Taken::Extended));
+    deliver(&mut chain, &[&by_c, &by_b]);
+    let left: Vec<(String, bool)> = chain.left_out(C).into_iter().map(|(m, by_a_member)| (m.sealed_label, by_a_member)).collect();
+    assert_eq!(left, vec![("by-a-member".to_string(), true)]);
+}

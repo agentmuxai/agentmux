@@ -473,6 +473,28 @@ fn a_write_sealed_with_keys_read_before_the_loss_was_learned_is_held_and_sealed_
     assert_eq!(e.open(&sent), None);
 }
 
+/// Both entries of the second removal are one step: with no key to start, neither is made, however often it is tried.
+#[test]
+fn a_second_removal_that_can_start_no_key_leaves_nothing_behind() {
+    let (mut a, mut b, _c, e) = let_in_on_the_losing_side(true);
+    hold(&b);
+    round(&mut b, &mut a);
+    release(&b);
+    b.write("task.1", "waiting");
+    b.conn.execute_batch("CREATE TEMP TRIGGER no_key BEFORE INSERT ON db_sync_keys BEGIN SELECT RAISE(ABORT, 'no key'); END").unwrap();
+    let length = b.chains[C].entries.len();
+    for _ in 0..2 {
+        assert_eq!(b.with(|ctx| ops::redo_removals(ctx, C)), Err(OpError::NoKey));
+    }
+    assert_eq!(b.chains[C].entries.len(), length);
+    assert!(!b.chains[C].state(C).unwrap().members.contains_key(&e.id));
+    b.conn.execute_batch("DROP TRIGGER no_key").unwrap();
+    round(&mut b, &mut a);
+    round(&mut a, &mut b);
+    assert_eq!(super::reseal::held_back(&b.conn, C), None);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("waiting"));
+}
+
 /// No member can sign the removal again only where the machine that signed it was let in by the losing branch too.
 #[test]
 fn a_machine_that_is_no_member_and_has_no_remover_left_can_only_be_removed() {

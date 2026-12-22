@@ -437,7 +437,9 @@ impl Chain {
             }
             let by_a_member = state.members.contains_key(&e.signer);
             match out.iter_mut().find(|(m, _)| m.id == member.id) {
-                Some(found) => found.1 |= by_a_member,
+                // The name a member wrote is the one shown.
+                Some(found) if by_a_member && !found.1 => *found = (member.clone(), true),
+                Some(_) => {}
                 None => out.push((member.clone(), by_a_member)),
             }
         }
