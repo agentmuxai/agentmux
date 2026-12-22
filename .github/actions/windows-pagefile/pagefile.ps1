@@ -107,9 +107,18 @@ public static class CiPageFile
         };
         try
         {
-            long minimum = bytes, maximum = bytes;
-            int status = NtCreatePagingFile(ref name, ref minimum, ref maximum, 0);
-            if (status != 0) throw new InvalidOperationException("NtCreatePagingFile answered 0x" + status.ToString("X8"));
+            // Windows refuses to enlarge a page file with a maximum below the one it already has (0xC00000F1), and a
+            // file Windows manages does not say what that is, so the maximum is raised until it is accepted. Only the
+            // minimum is taken from the disk now.
+            long ram = Commit()[3] << 20;
+            int status = 0;
+            foreach (long limit in new long[] { bytes, ram * 3, ram * 8 })
+            {
+                long minimum = bytes, maximum = Math.Max(bytes, limit);
+                status = NtCreatePagingFile(ref name, ref minimum, ref maximum, 0);
+                if (status == 0) return;
+            }
+            throw new InvalidOperationException("NtCreatePagingFile answered 0x" + status.ToString("X8"));
         }
         finally { Marshal.FreeHGlobal(name.Buffer); }
     }
