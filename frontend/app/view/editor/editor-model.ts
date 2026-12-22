@@ -28,7 +28,6 @@ import {
     canonicalizePath,
     deserializeEditorBuffer,
     dispatch,
-    registerEditorPane,
     serializeEditorBuffer,
     setEventSink,
     snapshot,
@@ -49,7 +48,7 @@ import { FileTreeModel } from "./file-tree-model";
 import { registerFileDropTarget } from "@/app/drag/file-drop";
 import { notifyDrop } from "@/app/drag/file-drop-actions";
 import { createEditorDropHook, openEmptyScratch } from "./editor-drop";
-import { registerUnsavedEditor, UnsavedQuestion } from "./editor-unsaved";
+import { registerPaneSlot, UnsavedQuestion } from "./editor-unsaved";
 import { checkRestored, restoreUnsavedText, unsavedTextKeeper } from "./editor-unsaved-restore";
 import type { UnsavedTextKeeper } from "./editor-unsaved-text";
 import { encodingRead, encodingToWrite, type TabEncoding } from "./editor-encoding";
@@ -1475,18 +1474,6 @@ export class EditorViewModel {
         this._encodingByTab.clear();
         unregisterEditorPane(this.blockId);
     }
-}
-
-/** Register this pane's slot in the slice, and what a close that would lose its unsaved text asks. */
-function registerPaneSlot(blockId: string, question: UnsavedQuestion): () => void {
-    registerEditorPane(blockId);
-    return registerUnsavedEditor(blockId, { names: () => unsavedNames(blockId), question });
-}
-
-/** The names of the files this pane holds unsaved. */
-function unsavedNames(blockId: string): string[] {
-    const dirty = snapshot(blockId)?.tabs.filter((tab) => tab.dirty) ?? [];
-    return dirty.map((tab) => tab.displayName || (tab.filePath.split(/[/\\]/).pop() ?? tab.filePath));
 }
 
 function clampPreviewHeight(h: number): number {
