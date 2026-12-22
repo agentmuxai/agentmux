@@ -102,6 +102,7 @@ pub mod m0053_history_into_audit;
 pub mod m0054_rotate_host_agent_keys;
 pub mod m0055_warden_into_drone;
 pub mod m0056_drone_triggers;
+pub mod m0058_drone_grant_slugs;
 pub mod backup;
 pub mod gate;
 pub mod prepare;
@@ -299,4 +300,5 @@ static REGISTRY: &[&(dyn Migration + Sync)] = &[
     &m0054_rotate_host_agent_keys::M0054RotateHostAgentKeys,
     &m0055_warden_into_drone::M0055WardenIntoDrone,
     &m0056_drone_triggers::M0056DroneTriggers,
+    &m0058_drone_grant_slugs::M0058DroneGrantSlugs,
 ];
