@@ -26,7 +26,7 @@ import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 import { settingsAtom } from "@/app/store/global";
 import { NumberControl, SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
 import { AGENT_SITE_GRANTS_SETTING, AgentSiteGrants } from "./agent-site-grants";
-import { browserPauseAll, setAgentBrowsingPaused, startBrowserPauseAll } from "@/app/store/browser-pause-all";
+import { browserPauseAll, browserPauseAllFailure, setAgentBrowsingPaused, startBrowserPauseAll } from "@/app/store/browser-pause-all";
 
 export const BROWSER_SETTINGS = {
     profiles: settingEntry({
@@ -420,10 +420,11 @@ export function BrowserSection(): JSX.Element {
                 id={BROWSER_SETTINGS.pauseAll.id}
                 label={BROWSER_SETTINGS.pauseAll.label}
                 description={BROWSER_SETTINGS.pauseAll.description}
+                error={browserPauseAllFailure() ? t("browserPauseAll.changeFailed", { error: browserPauseAllFailure() as string }) : undefined}
                 control={
                     <ToggleControl
                         checked={browserPauseAll().paused}
-                        onChange={(v) => void setAgentBrowsingPaused(v).catch((e) => console.warn("[browser-pause-all] couldn't change it", e))}
+                        onChange={(v) => void setAgentBrowsingPaused(v).catch(() => {})}
                     />
                 }
             />

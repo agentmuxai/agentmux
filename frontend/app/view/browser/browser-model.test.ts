@@ -605,6 +605,24 @@ describe("BrowserViewModel attention banner", () => {
         expect(ctxSetMeta).not.toHaveBeenCalled();
     });
 
+    it("sends nothing when the request the person answered is no longer the one shown", async () => {
+        const { invokeCommand } = await import("@/app/platform/ipc");
+        const { createSignal } = await import("solid-js");
+        const notice = { id: "n-2", kind: "notice" as const, url: "https://x.example/", why: "Stopped." };
+        const [shown, setShown] = createSignal<Record<string, unknown>>({ "browser:attention": request });
+        const vm = new BrowserViewModel({ ...fakeCtx(), meta: () => shown() });
+        expect(vm.attentionAtom()?.id).toBe("req-1");
+        // A notice takes the banner's place between the click and the send.
+        setShown({ "browser:attention": notice });
+        vi.clearAllMocks();
+        await vm.resolveAttention("approve", undefined, "req-1");
+        await vm.resolveAttention("back", undefined, "req-1");
+        expect(invokeCommand).not.toHaveBeenCalled();
+        // The request that is shown is still answered when it is the one asked about.
+        await vm.resolveAttention("cancel", undefined, "n-2");
+        expect(invokeCommand).toHaveBeenCalledWith("browser_attention_resolve", { block_id: "test-block-id", id: "n-2", decision: "cancel" });
+    });
+
     it("does nothing without a pending request", async () => {
         const { invokeCommand } = await import("@/app/platform/ipc");
         const vm = makeVM();

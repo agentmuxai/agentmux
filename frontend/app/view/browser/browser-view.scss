@@ -770,6 +770,14 @@ $browser-nav-stack-below: 388px;
     }
 }
 
+// Why Take back on a popup was refused: the agent still has that window.
+.browser-popup-error {
+    padding: var(--space-1) var(--space-4);
+    font-size: var(--text-sm);
+    color: var(--error-text-color);
+    border-bottom: 1px solid var(--border-color);
+}
+
 // Follows chrome zoom like the address bar above it, so at 150% the strip's text and buttons grow with
 // the rest of the chrome (a Linux look check found it staying at 100%).
 .browser-downloads {
