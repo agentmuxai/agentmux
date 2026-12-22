@@ -154,8 +154,9 @@ pub(crate) fn save_last_good(path: &Path, addresses: &HashSet<Ipv4Addr>, at_ms: 
     }
 }
 
-/// Whether Windows already lets `exe` take TCP and UDP on this address: for each protocol an allow rule covers one
-/// of the ports the LAN uses. Without that, the first socket bound at a new program path opens "Windows Security
+/// Whether an allow rule already lets `exe` take TCP and UDP on this address: for each protocol, at least one of the
+/// ports the LAN uses is covered. That is not proof for every port (a hand-made rule for only some of them passes,
+/// and Windows could still ask for the others); AgentMux's own rules name them all. Without any, the first socket bound at a new program path opens "Windows Security
 /// Alert", which adds Block rules for the path until someone answers it. A headless server has nobody to, and a
 /// Block then beats every Allow (SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.2).
 fn binds_without_a_prompt(snapshot: &Snapshot, exe: &str, needs: &[Need], adapter: &Adapter, ip: Ipv4Addr) -> bool {
@@ -412,6 +413,17 @@ mod tests {
     #[test]
     fn a_program_the_person_allowed_binds_as_before() {
         binds_as_before(vec![allow(Some(PROGRAM), Proto::Tcp, "*"), allow(Some(PROGRAM), Proto::Udp, "*")]);
+    }
+
+    /// The limit of the check, held here so that a change to it is a choice.
+    #[test]
+    fn a_hand_made_rule_for_one_port_of_each_protocol_passes() {
+        let rules = vec![allow(None, Proto::Tcp, "29700"), allow(None, Proto::Udp, "5353")];
+        let snapshot = Snapshot { adapters: vec![adapter("203.0.113.5", Category::Private)], rules, ..Default::default() };
+        let mut good = Some((set(&["203.0.113.5"]), 1_000));
+        let needs = lan_needs(29700, 29701, None);
+        let kept = bind_after_read(&snapshot, PROGRAM, &needs, FirewallStatus::NeedsSetup, Path::new("unused"), &mut good, 2_000);
+        assert_eq!(kept, set(&["203.0.113.5"]));
     }
 
     #[test]
