@@ -117,17 +117,20 @@ pub(super) fn owed_notice(state: &AppState, me: &Me, install_id: &str) -> Option
 /// settles what is owed to it, and this side refuses that install either way.
 async fn tell_unpaired(state: &AppState, me: &Me, install_id: &str) {
     let Some(peer) = peer_on_network(state, install_id) else { return };
+    // Which unpair this notice tells of: the answer settles that one, not one made while it was on its way.
+    let owed = wan(state).and_then(|w| w.lan_unpair_owed().ok()).and_then(|all| all.into_iter().find(|(id, _)| id == install_id));
+    let Some((_, unpaired_at)) = owed else { return };
     let Some(notice) = owed_notice(state, me, install_id) else { return };
     match post(state, &peer, "unpair", &notice).await {
-        Ok(()) => settle(state, install_id),
-        Err(why) if says_not_paired(&why) => settle(state, install_id),
+        Ok(()) => settle(state, install_id, unpaired_at),
+        Err(why) if says_not_paired(&why) => settle(state, install_id, unpaired_at),
         Err(why) => tracing::info!(reason = %why, "lan pairing: the unpair notice did not reach the peer; it is owed until it does"),
     }
 }
 
-fn settle(state: &AppState, install_id: &str) {
+fn settle(state: &AppState, install_id: &str, unpaired_at: i64) {
     if let Some(wan) = wan(state) {
-        let _ = wan.lan_unpair_settled(install_id);
+        let _ = wan.lan_unpair_settled(install_id, unpaired_at);
     }
 }
 
@@ -164,7 +167,7 @@ pub(crate) fn owed_due(state: &AppState, retries: &mut Retries, now: i64) -> Vec
     let mut due = Vec::new();
     for (install_id, since) in owed {
         if now - since > OWED_MAX_AGE_SECS {
-            settle(state, &install_id);
+            settle(state, &install_id, since);
         } else if peer_on_network(state, &install_id).is_none() {
             retries.0.remove(&install_id);
         } else if retries.take(&install_id, now) {
