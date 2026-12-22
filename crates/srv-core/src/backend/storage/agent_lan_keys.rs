@@ -145,6 +145,28 @@ impl Store {
         Ok(self.agent_lan_key_load(agent_id)?.map(|pair| pair.public_key))
     }
 
+    /// This channel's stored public key for `agent_id`: nothing is opened, and the host table is not asked.
+    pub(crate) fn agent_lan_public_key_stored(&self, agent_id: &str) -> Result<Option<String>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT public_key FROM db_agent_lan_keys WHERE agent_id = ?1")?;
+        match stmt.query_row(params![agent_id.to_lowercase()], |r| r.get(0)) {
+            Ok(public) => Ok(Some(public)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Remove this channel's jekt and LAN keys of `agent_id`, so its next launch makes new ones. Nothing is opened
+    /// or sealed. `true` when a row was removed.
+    pub(crate) fn agent_signing_keys_remove(&self, agent_id: &str) -> Result<bool, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
+        let key = agent_id.to_lowercase();
+        let conn = self.conn.lock().unwrap();
+        let jekt = conn.execute("DELETE FROM db_agent_jekt_keys WHERE agent_id = ?1", params![key])?;
+        let lan = conn.execute("DELETE FROM db_agent_lan_keys WHERE agent_id = ?1", params![key])?;
+        Ok(jekt + lan > 0)
+    }
+
     /// Replace this agent's LAN keypair with a fresh one, if it has one (none is minted for an agent
     /// that never had one). The old private key signs nothing that verifies from then on. `true` when a
     /// keypair was replaced. The host's key is replaced too, so every channel signs with the new one.

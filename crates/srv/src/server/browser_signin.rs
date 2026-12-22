@@ -26,6 +26,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
 
+use crate::backend::vault::agent_off;
 use crate::backend::vault::signins::{self, PERSONAL};
 use crate::backend::vault::uses::{self, Ended, UseRequest};
 use agentmux_common::api_types::UiAutomationAuth;
@@ -268,9 +269,9 @@ async fn chosen(state: &AppState, block_id: &str, agent: &str, profile: &str, en
 /// rest. True when nobody answered and it went ahead.
 async fn approve(state: &AppState, block_id: &str, agent: &str, agent_pane: String, c: &Chosen, incognito: bool, reason: &str) -> Result<bool, Refusal> {
     let key = if c.shared { shared_grant_key(&c.grant_agent, &c.profile, &c.origin, &c.saved) } else { grant_key(&c.grant_agent, &c.profile, &c.origin) };
-    let (store, e, k) = (state.identity_store.clone(), c.entry.clone(), key.clone());
+    let (store, e, k, who) = (state.identity_store.clone(), c.entry.clone(), key.clone(), agent.to_string());
     let own = !incognito && !c.grant_agent.is_empty();
-    let granted = own && tokio::task::spawn_blocking(move || store.vault_grant_check(&e, &k).unwrap_or(false)).await.unwrap_or(false);
+    let granted = own && tokio::task::spawn_blocking(move || agent_off::yes_stands(&store, &who, &e, &k)).await.unwrap_or(false);
     if !granted {
         return ask(state, block_id, agent, agent_pane, c, incognito, key, reason).await;
     }

@@ -292,6 +292,36 @@ pub(super) fn key_for_mint() -> Result<seal::Key, StoreError> {
     }
 }
 
+/// Whether a new signing key can be sealed with a Vault key that is already stored: asked without making one and
+/// without an unlock prompt. A migration asks: it runs before anything that may make the first Vault key.
+pub(crate) fn stored_key_at_hand() -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        true
+    }
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        if seal::cached().is_some() {
+            return true;
+        }
+        let locked = crate::identity::linux_keyring::locked_keyring_error(
+            crate::identity::secret_store::backend_name(),
+            crate::identity::linux_keyring::secret_service_locked(),
+        );
+        if let Some(why) = locked {
+            tracing::warn!("{why}");
+            return false;
+        }
+        match seal::stored_key() {
+            Ok(key) => key.is_some(),
+            Err(e) => {
+                tracing::warn!(error = %e, "signing keys: the stored Vault key could not be read");
+                false
+            }
+        }
+    }
+}
+
 /// The two column values for a newly minted signing key: sealed under the Vault key and read back,
 /// never plaintext.
 pub(super) fn mint_columns(aad: &str, value: &str) -> Result<(String, Vec<u8>), StoreError> {

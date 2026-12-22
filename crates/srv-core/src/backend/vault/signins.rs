@@ -718,6 +718,17 @@ pub fn forget_use(store: &Store, s: &Space) -> Result<(), String> {
     Ok(())
 }
 
+/// Forget the remembered yes of each sign-in saved in browser profile `profile` (`entry_id` empty: every one), for the
+/// person turning off the agent whose profile it is.
+pub fn forget_profile_uses(store: &Store, profile: &str, entry_id: &str) -> Result<(), String> {
+    for row in store.vault_list().map_err(|e| e.to_string())? {
+        if (entry_id.is_empty() || row.id == entry_id) && approved_use(&row) && fields_of(&row).get(PROFILE).is_some_and(|p| p == profile) {
+            set_approved(store, &row, false)?;
+        }
+    }
+    Ok(())
+}
+
 fn set_approved(store: &Store, row: &VaultRow, on: bool) -> Result<(), String> {
     let mut tags = tags_of(row);
     let has = tags.iter().any(|t| t == APPROVED_USE);
