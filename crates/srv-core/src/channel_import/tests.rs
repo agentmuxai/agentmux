@@ -265,6 +265,20 @@ fn an_agent_definition_is_copied_without_its_launch_state_and_its_own_built_ins_
     assert_eq!((session.as_str(), status.as_str(), bus.as_str(), started), ("", "", "", 0));
 }
 
+/// An imported agent has the original's id, and so the name of the original's container and volumes: deleting the copy
+/// must be able to tell, and leave them alone.
+#[test]
+fn an_imported_agent_is_told_from_one_made_in_this_channel() {
+    let (src, dst) = (Side::new(), Side::new());
+    src.objects.execute_batch("INSERT INTO db_agents (id, name, provider) VALUES ('ag1', 'Theirs', 'claude');").unwrap();
+    dst.objects.execute_batch("INSERT INTO db_agents (id, name, provider) VALUES ('own1', 'Own', 'claude');").unwrap();
+    assert!(!agent_was_imported(&dst.objects, "own1"), "no import ever ran here");
+    run(&plan(&src, &dst), &Fake::new(&[]), &Options { agents: true, ..Options::default() });
+    assert!(agent_was_imported(&dst.objects, "ag1"));
+    assert!(!agent_was_imported(&dst.objects, "own1"));
+    assert!(!agent_was_imported(&src.objects, "ag1"), "the original is its own channel's");
+}
+
 #[test]
 fn global_memory_copies_with_its_versions_and_a_system_entry_does_not() {
     let (src, dst) = (Side::new(), Side::new());

@@ -790,6 +790,11 @@ impl Store {
         Ok(rows > 0 || updated_global)
     }
 
+    /// Whether this definition was copied here from another channel (`channel_import::agent_was_imported`).
+    pub fn agent_def_was_imported(&self, id: &str) -> bool {
+        crate::channel_import::agent_was_imported(&self.conn.lock().unwrap(), id)
+    }
+
     /// Delete a agent definition by id. Returns true if a row was deleted.
     pub fn agent_def_delete(&self, id: &str) -> Result<bool, StoreError> {
         // Consolidation Phase 3b (PR 2): a user agent launched from this
