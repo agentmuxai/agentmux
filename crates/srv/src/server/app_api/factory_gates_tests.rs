@@ -223,6 +223,31 @@ fn one_message_of_the_person_passes_one_gate_of_one_task_even_after_a_clear() {
 
     gate_clear(&s, &graph, me(), &json!({ "task": "t1", "gate": "operator-word" }), NOW).unwrap();
     assert!(mark(&s, "t2", "operator-word", "passed", quoted()).is_err(), "a clear does not free the words");
+    mark(&s, "t1", "operator-word", "passed", quoted()).expect("still its own gate and task");
+
+    // Sent back, with no mark left on the task: the words typed before it pass it no more.
+    gate_clear(&s, &graph, me(), &json!({ "task": "t1", "gate": "operator-word" }), NOW).unwrap();
+    s.factory_gate_reset_task("t1", NOW).unwrap();
+    let spent = mark(&s, "t1", "operator-word", "passed", quoted()).err().unwrap();
+    assert!(spent.contains("sent back"), "{spent}");
+    jekt_quotes::record("agent-a", "the-person", "yes, the reworked one too", at + 1);
+    mark(&s, "t1", "operator-word", "passed", json!({ "quote_of": (at + 1).to_string() })).expect("new words");
+}
+
+#[test]
+fn a_new_head_spends_the_words_on_a_person_gate_that_resets_on_one() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    set_head(&s, "t1", "aaaaaaaaaaaa1111", 5);
+    let resets = |_: &Board| json!({ "gates": [{ "id": "ship", "after": "merged", "who": "person", "needs": "marks", "resets_on": "new_head" }] });
+    let at = NOW / 1000 - 4211;
+    jekt_quotes::record("agent-a", "the-person", "ship that build", at);
+    let body = json!({ "task": "t1", "gate": "ship", "state": "passed", "quote_of": at.to_string() });
+    gate_mark(&s, &resets, me(), &body, NOW).unwrap();
+    gate_mark(&s, &resets, me(), &body, NOW).expect("nothing moved");
+    set_head(&s, "t1", "bbbbbbbbbbbb2222", 6);
+    let refused = gate_mark(&s, &resets, me(), &body, NOW).err().unwrap();
+    assert!(refused.contains("moved"), "{refused}");
 }
 
 #[test]

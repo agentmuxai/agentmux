@@ -328,7 +328,7 @@ fn every_current_table_and_column_is_there_after_an_upgrade_from_nothing() {
         ("db_factory_records", &["board_id", "template", "template_version", "record", "rev", "created_by", "created_at", "updated_at"]),
         ("db_factory_changes", &["id", "board_id", "at", "actor", "actor_kind", "kind", "summary", "patch", "previous", "undone_by"]),
         ("db_factory_stage_ops", &["board", "stage", "held_reason", "wip", "age_limit_s", "enforce", "seat", "by_agent", "at"]),
-        ("db_factory_quote_uses", &["quote_person", "quote_at", "quote_text", "board", "gate", "work_id", "at"]),
+        ("db_factory_quote_uses", &["quote_person", "quote_at", "quote_text", "board", "gate", "work_id", "at", "head_key", "spent"]),
         ("db_kanban_schema", &["id", "version"]),
     ];
     for (table, want) in expected {

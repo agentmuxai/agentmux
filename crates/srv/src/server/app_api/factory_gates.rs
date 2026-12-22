@@ -27,7 +27,7 @@ use crate::backend::storage::store::Store;
 use crate::backend::storage::work_board::BoardTask;
 use crate::backend::storage::work_boards::{parse_ref, Board, BoardError};
 use crate::backend::storage::work_factory_gates::{
-    effective, mark_state, Effect, FactoryWatch, GateMark, GateResets, GateRule, GateWho, NewMark, DEFAULT_QUOTE_WINDOW_SECS,
+    effective, mark_state, same_heads, Effect, FactoryWatch, GateMark, GateResets, GateRule, GateWho, NewMark, DEFAULT_QUOTE_WINDOW_SECS,
 };
 
 use super::AppState;
@@ -277,11 +277,19 @@ pub(crate) fn gate_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: 
     };
     // One message of the person passes one gate of one task: an unrelated "yes" must not pass the next one.
     if state == mark_state::PASSED {
-        if let Some((gate, work_id)) = store.factory_quote_use(&new, now).map_err(|e| format!("factory: {e}"))? {
-            let other = store.work_board_get(&work_id).ok().flatten().map_or_else(|| "another task".to_string(), |t| t.card.task_ref);
-            return Err(format!(
-                "INVALID_ARG: quote_of: those words already passed gate `{gate}` of {other}. One message passes one gate of one task: ask the person again"
-            ));
+        if let Some(first) = store.factory_quote_use(&new, now).map_err(|e| format!("factory: {e}"))? {
+            if first.board != new.board || first.gate != new.gate || first.work_id != new.work_id {
+                let other = store.work_board_get(&first.work_id).ok().flatten().map_or_else(|| "another task".to_string(), |t| t.card.task_ref);
+                return Err(format!(
+                    "INVALID_ARG: quote_of: those words already passed gate `{}` of {other}. One message passes one gate of one task: ask the person again",
+                    first.gate
+                ));
+            }
+            // The same gate again: only while nothing moved under it since the words first passed.
+            let moved = rule.resets_on == GateResets::NewHead && !same_heads(&first.head_key, &head_key_since(&task, Some(first.at)));
+            if first.spent || moved {
+                return Err("INVALID_ARG: quote_of: those words were typed before the task was sent back or its pull request moved: ask the person again".into());
+            }
         }
     }
     let mark = store.factory_gate_mark(&new, now).map_err(|e| format!("factory: {e}"))?;

@@ -467,6 +467,8 @@ const STEPS: &[Step] = &[
                  gate         TEXT NOT NULL,
                  work_id      TEXT NOT NULL,
                  at           INTEGER NOT NULL,
+                 head_key     TEXT NOT NULL DEFAULT '',
+                 spent        INTEGER NOT NULL DEFAULT 0,
                  PRIMARY KEY (quote_person, quote_at, quote_text)
              );",
         )],
