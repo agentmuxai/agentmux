@@ -13,6 +13,7 @@ use super::host_page::data_url;
 use super::frontend_stalled::take_marked_hung;
 use super::recovery_pages::{
     crash_loop_terminal_page, crash_recovery_page, memory_paused_page, record_memory_pause, recovery_navigation_url,
+    web_page_crash_page,
 };
 use super::{AgentMuxHandler, CRASH_BUDGET, CRASH_BUDGET_WINDOW, MEMORY_PAUSE_WINDOW, RESUME_FLOOR_MB};
 
@@ -115,6 +116,10 @@ impl AgentMuxHandler {
         #[cfg(not(target_os = "windows"))]
         crate::commands::orphan_reconcile::reconcile_and_drain(&self.state);
 
+        if browser.as_deref().is_some_and(|b| self.recover_web_page(b, reason, error_code)) {
+            return;
+        }
+
         // ── Gated renderer recovery (SPEC_GATED_RENDERER_RECOVERY §6.B) ──
         // A renderer OOM while the system commit limit is exhausted is
         // transient OS pressure, NOT a broken renderer — no amount of retrying
@@ -204,15 +209,8 @@ impl AgentMuxHandler {
         // overhead from this block.
         let browser_id = browser.as_ref().map(|b| b.identifier());
         if let Some(bid) = browser_id {
-            let now = Instant::now();
-            let history = self.crash_history.entry(bid).or_default();
-            // Prune entries outside the window before counting.
-            while history.front().is_some_and(|t| now.duration_since(*t) > CRASH_BUDGET_WINDOW) {
-                history.pop_front();
-            }
-            history.push_back(now);
-            if history.len() > CRASH_BUDGET {
-                let crashes_in_window = history.len();
+            let crashes_in_window = self.count_crash(bid);
+            if crashes_in_window > CRASH_BUDGET {
                 tracing::error!(
                     target: "crash",
                     kind = "crash_loop_aborted",
@@ -286,6 +284,41 @@ impl AgentMuxHandler {
                 frame.load_url(Some(&uri));
             }
         }
+    }
+
+    /// Records a crash of browser `id` and answers how many it has had within `CRASH_BUDGET_WINDOW`.
+    fn count_crash(&mut self, id: i32) -> usize {
+        let now = Instant::now();
+        let history = self.crash_history.entry(id).or_default();
+        // Prune entries outside the window before counting.
+        while history.front().is_some_and(|t| now.duration_since(*t) > CRASH_BUDGET_WINDOW) {
+            history.pop_front();
+        }
+        history.push_back(now);
+        history.len()
+    }
+
+    /// A browser pane or a popup shows someone else's page, and AgentMux's own pages can't load there. Its crash page
+    /// reloads the address it was on and carries it (`failed_url_fragment`), so the pane goes on showing and saving that
+    /// address. False for any other browser, which the recovery below brings back to the app.
+    fn recover_web_page(&mut self, browser: &Browser, reason: &str, error_code: i32) -> bool {
+        let id = browser.identifier();
+        let pane = crate::browser_pane::callbacks::resolve_pane_block_id(&self.state, browser).is_some();
+        if !pane && !self.popup_browser_ids.contains(&id) {
+            return false;
+        }
+        // Once past the budget the crash page is loaded; past that, it is what keeps dying, so it isn't loaded again.
+        let crashes = self.count_crash(id);
+        if crashes > CRASH_BUDGET + 1 {
+            tracing::error!(target: "crash", kind = "crash_loop_aborted", browser_id = id, crashes, "web page keeps crashing — left as it is");
+            return true;
+        }
+        let address = crate::browser_pane::callbacks::main_frame_url(browser);
+        if let Some(mut frame) = browser.main_frame() {
+            let html = web_page_crash_page(reason, error_code, &address);
+            super::navigation::load_html_page(&mut frame, &html, &address);
+        }
+        true
     }
 
     /// [DIAG] Top-of-`on_auth_credentials` entry log — fires unconditionally before every early-return
