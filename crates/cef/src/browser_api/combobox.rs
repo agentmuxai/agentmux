@@ -9,7 +9,7 @@
 //! choose the first match with ArrowDown and Enter, the ARIA authoring
 //! practices keyboard pattern
 //! (docs/specs/SPEC_BROWSER_PANE_FORMS_IN_FRAMES_AND_VISUAL_FALLBACK_2026_10_16.md
-//! §4.5).
+//! §4.5). Each click, and the option Enter would choose, is judged as a click is ([`super::click_gate`]).
 
 use std::time::Duration;
 
@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 
 use super::act::{call_on, click_element, insert_text, refuse_typing_in_frame, secret_refusal, PREPARE_FILL};
 use super::cdp::CdpSession;
+use super::click_gate::Approval;
 use super::frames::FrameRef;
 use super::key_typing;
 use super::snapshot::{self, DomFacts};
@@ -49,6 +50,16 @@ fn find_option_js() -> String {
   {OPTIONS_JS}
   const w = String(want).trim().toLowerCase();
   return options.find(o => label(o).toLowerCase() === w) || options.find(o => (o.getAttribute("data-value") || "").toLowerCase() === w) || null;
+}}"#
+    )
+}
+
+/// The first visible option, which ArrowDown and Enter would choose, or null.
+fn first_option_js() -> String {
+    format!(
+        r#"function () {{
+  {OPTIONS_JS}
+  return options[0] || null;
 }}"#
     )
 }
@@ -89,15 +100,15 @@ async fn expanded(cdp: &mut CdpSession, obj: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// The object id of the option element, if the document has a visible one
-/// named `want`. Not by value: the caller clicks the element.
-async fn find_option(cdp: &mut CdpSession, obj: &str, want: &str) -> Option<String> {
+/// The object id of the option element `script` picks, if it picks one. Not by
+/// value: the caller clicks the element, or judges a click of it.
+async fn option_element(cdp: &mut CdpSession, obj: &str, script: String, want: &str) -> Option<String> {
     let v = cdp
         .call(
             "Runtime.callFunctionOn",
             json!({
                 "objectId": obj,
-                "functionDeclaration": find_option_js(),
+                "functionDeclaration": script,
                 "arguments": [{ "value": want }],
                 "returnByValue": false,
             }),
@@ -130,17 +141,21 @@ fn arrow_down_first(active: i64) -> Option<bool> {
     }
 }
 
-/// Chooses `want` in the custom combobox `obj`.
+/// Chooses `want` in the custom combobox `obj`. A click that needs the person's yes answers
+/// `needs_approval` with that click not made.
 pub(super) async fn select(
     cdp: &mut CdpSession,
     root: &mut CdpSession,
     frame: Option<&FrameRef>,
-    frame_id: Option<&str>,
     obj: &str,
     facts: &DomFacts,
     want: &str,
+    approval: Approval<'_>,
 ) -> Result<Value, String> {
     if !expanded(cdp, obj).await {
+        if let Some(ask) = approval.ask_for(cdp, obj, facts).await? {
+            return Ok(json!({ "needs_approval": ask }));
+        }
         click_element(cdp, root, frame, obj).await?;
         for _ in 0..6 {
             if expanded(cdp, obj).await {
@@ -149,10 +164,13 @@ pub(super) async fn select(
             tokio::time::sleep(Duration::from_millis(150)).await;
         }
     }
-    if let Some(option) = find_option(cdp, obj, want).await {
+    if let Some(option) = option_element(cdp, obj, find_option_js(), want).await {
         let disabled = call_on(cdp, &option, r#"function () { return { v: this.getAttribute("aria-disabled") === "true" }; }"#, vec![]).await?;
         if disabled.get("v").and_then(|v| v.as_bool()) == Some(true) {
             return Err("that option is disabled".to_string());
+        }
+        if let Some(ask) = approval.ask_for(cdp, &option, facts).await? {
+            return Ok(json!({ "needs_approval": ask }));
         }
         click_element(cdp, root, frame, &option).await?;
         tokio::time::sleep(Duration::from_millis(150)).await;
@@ -165,7 +183,7 @@ pub(super) async fn select(
     if call_on(cdp, obj, PREPARE_FILL, vec![]).await.is_err() {
         return Err(format!("no option {want:?} in this combobox; options shown: {}", shown_options(cdp, obj).await));
     }
-    refuse_typing_in_frame(cdp, frame_id).await?;
+    refuse_typing_in_frame(cdp, frame.map(|f| f.frame_id.as_str())).await?;
     insert_text(cdp, want).await?;
     tokio::time::sleep(Duration::from_millis(300)).await;
     // ArrowDown takes the first option, and Enter commits it (or, with no
@@ -177,6 +195,13 @@ pub(super) async fn select(
         return Err(format!(
             "no option {want:?} in this combobox: typing it left {listed} as the first options shown, so nothing was chosen"
         ));
+    }
+    // Enter chooses that first option, so it is judged as a click on it.
+    let Some(first) = option_element(cdp, obj, first_option_js(), want).await else {
+        return Err(format!("no option {want:?} in this combobox: the list closed before it could be chosen"));
+    };
+    if let Some(ask) = approval.ask_for(cdp, &first, facts).await? {
+        return Ok(json!({ "needs_approval": ask }));
     }
     if arrow == Some(true) {
         key_typing::press(cdp, "ArrowDown").await?;
