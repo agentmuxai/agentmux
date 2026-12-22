@@ -109,9 +109,10 @@ pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &
         let was = previous.get(t.id.as_str());
         let same_definition = was.is_some_and(|w| w.revision_value() == t.revision_value());
         let fresh = was.is_none() || !same_definition;
-        if same_definition {
-            // Operational state is not the definition and is not moved by a save that resends the same trigger: a
-            // stale draft cannot re-enable a trigger that was paused or self-disabled in the meantime.
+        // Operational state is not the definition, and a save does not move it in two cases: a trigger sent back as it
+        // was, and one that is off and sent as on, however it was edited. Switching a trigger on has its own action,
+        // so a draft read before a pause does not undo it.
+        if same_definition || (t.enabled && was.is_some_and(|w| !w.enabled)) {
             if let Some(w) = was {
                 t.enabled = w.enabled;
                 t.paused_reason = w.paused_reason.clone();
