@@ -88,6 +88,8 @@ struct Plan {
     container: bool,
     /// Which copy of its harness's CLI the agent runs here: the computer's own only where this computer can honour it.
     cli_source: AgentCliSource,
+    /// The agent comes back under its own id from the record its deletion kept ([`restore`]): that record is brought back first.
+    restores: bool,
 }
 
 /// What the archive says of where it is from, in words: "verified" only when a pin here holds the key that signed it. What the
@@ -200,15 +202,16 @@ fn plan_import(state: &AppState, loaded: &Loaded, asked: Option<Mode>, name: Opt
     let restores = asked.is_none() && !marked && {
         let def = &loaded.parsed.definition;
         let id_free = state.mstore.agent_def_get(&def.uid).ok().flatten().is_none();
-        restore::keeps_its_id(&origin::of(state, &loaded.signature), id_free, restore::moved_away_from_here(state, &def.name))
+        restore::keeps_its_id(&origin::of(state, &loaded.signature), id_free, &restore::kept_record(state, &def.uid))
     };
     let mode = asked.unwrap_or(if marked || restores { Mode::Move } else { Mode::Copy });
-    let plan = make_plan(state, loaded, mode, name, at)?;
+    let mut plan = make_plan(state, loaded, mode, name, at)?;
     // A restore the plan refuses (the id's history is still held here) is a copy, with the way to ask for the move named.
     if restores && !plan.blockers.is_empty() {
         let copy = make_plan(state, loaded, Mode::Copy, name, at)?;
         return Ok((copy, vec![COPY_BY_DEFAULT.to_string()]));
     }
+    plan.restores = restores;
     let how = match (asked, mode, marked, restores) {
         (None, Mode::Copy, _, _) => vec![COPY_BY_DEFAULT.to_string()],
         (None, Mode::Move, false, true) => vec![RESTORED_HERE.to_string()],
@@ -320,7 +323,7 @@ fn make_plan_on(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Optio
             sessions.push((part.path.clone(), part.size));
         }
     }
-    Ok(Plan { mode, uid, name, definition, blockers, warnings, memory, sessions, route_line, origin, container: at.container, cli_source })
+    Ok(Plan { mode, uid, name, definition, blockers, warnings, memory, sessions, route_line, origin, container: at.container, cli_source, restores: false })
 }
 
 /// What `apply` made beyond the plan.
@@ -348,6 +351,20 @@ fn recheck_after_consent(state: &AppState, plan: &Plan) -> Result<(), SpawnError
         return Err(fail(format!("{} became an agent here while this waited; nothing was made", plan.uid)));
     }
     Ok(())
+}
+
+/// Makes the agent. A restored agent's shared record is still where its deletion put it, and a write skips such an id, so it is
+/// brought back first and kept again if the agent could not be made.
+fn insert_agent(state: &AppState, plan: &Plan, def: &mut AgentDefinition) -> Result<(), String> {
+    if plan.restores {
+        state.mstore.agent_retired_restore(&plan.uid).map_err(|e| format!("the agent's kept record could not be brought back: {e}"))?;
+    }
+    state.mstore.agent_def_insert(def).map_err(|e| {
+        if plan.restores {
+            let _ = state.mstore.agent_retired_keep_again(&plan.uid);
+        }
+        format!("the agent could not be made: {e}")
+    })
 }
 
 /// Puts the archive's conversations into the store, a long one part by part in the order of the part names; `zones` is every
@@ -440,9 +457,9 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
 
     // The agent is made last: it is only then in My Agents.
     let mut def = definition_of(&plan);
-    if let Err(e) = state.mstore.agent_def_insert(&mut def) {
+    if let Err(e) = insert_agent(state, &plan, &mut def) {
         undo(&zones, &extra.memory_placed);
-        return Err(fail(format!("the agent could not be made: {e}")));
+        return Err(fail(e));
     }
     extra.slug = def.slug.clone();
     // Always written, so an agent arriving on AgentMux's own copy clears what an earlier agent of this id left (a move keeps
