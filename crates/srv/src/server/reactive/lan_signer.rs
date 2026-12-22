@@ -61,7 +61,7 @@ pub(crate) async fn resolve(state: &AppState, claimed: &str) -> SignerKey {
 async fn resolve_from(state: &AppState, claimed: &str, install: Option<&str>) -> SignerKey {
     // Only a preference: the pin itself is read and judged below.
     let pinned = state.mstore.lan_peer_pubkey_pin_since(claimed).ok().flatten().and_then(|(key, _)| BASE64.decode(key).ok());
-    let observed_key = match state.lan_discovery.find_agent_lan_pubkey_for(claimed, install, pinned.as_deref(), &state.http_client).await {
+    let observed_key = match state.lan_discovery.find_agent_lan_pubkey_for(claimed, install, pinned.as_deref(), &state.local_http_client).await {
         LanPubkeyLookup::Found(key) => key,
         // Genuinely unknown sender: nothing to check against, not a red flag on its own.
         LanPubkeyLookup::NotFound => return SignerKey::Unknown,
