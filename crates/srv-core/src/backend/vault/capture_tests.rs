@@ -132,6 +132,19 @@ fn a_match_into_an_existing_entry_is_its_new_value_and_the_old_one_is_kept() {
 }
 
 #[test]
+fn a_refused_login_is_offered_again_once_a_capture_replaces_its_password() {
+    use crate::backend::vault::signins;
+    let s = store();
+    let fields = [("site".to_string(), "https://intranet.example.com".to_string())].into();
+    let entry = NewEntry { kind: "login".into(), label: "Intranet".into(), fields, tags: vec![], parts: Parts([("password".to_string(), "old-password-000".to_string())].into()) };
+    let id = create(&s, entry).unwrap();
+    signins::refused_by_id(&s, &id, "https://intranet.example.com").unwrap();
+    let cap = plan(&s, &[into_id(&id, CaptureFrom::Stdout("all".into()))], "Agent2-6", "set a password").unwrap();
+    let Outcome::Stored { .. } = cap.finish(&s, "new-password-111\n", "new-password-111", false, 0) else { panic!("stored") };
+    assert!(!s.vault_get(&id).unwrap().unwrap().tags.contains(signins::REFUSED));
+}
+
+#[test]
 fn an_entry_deleted_and_made_again_while_the_command_ran_is_not_written() {
     let s = store();
     let entry = |v: &str| NewEntry { kind: "api-key".into(), label: "GitHub".into(), fields: Default::default(), tags: vec![], parts: Parts([("value".to_string(), v.to_string())].into()) };
