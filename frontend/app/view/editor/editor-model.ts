@@ -20,6 +20,7 @@
 // frontend/app/store/editor-pane-state-store.ts and its tests. Earlier specs: SPEC_EDITOR_FILE_TREE_2026-05-26.md, SPEC_EDITOR_LSP_AND_THEMES_2026-05-26.md.
 
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
+import { MessageTooLargeError } from "@/app/store/message-too-large";
 import type { EditorView } from "codemirror";
 import { pushNotification, useBlockAtom } from "@/app/store/global";
 import {
@@ -1029,10 +1030,11 @@ export class EditorViewModel {
             });
         } catch (e: unknown) {
             const message = e instanceof Error ? e.message : String(e);
+            const tooLarge = message.includes(MessageTooLargeError);
             dispatch(this.blockId, {
                 type: "TabContentLoadFailed",
                 tabId: tab.id,
-                error: t("editorModel.saveFailed", { message }),
+                error: tooLarge ? t("editorModel.saveTooLarge") : t("editorModel.saveFailed", { message }),
                 source: "system",
             });
         }

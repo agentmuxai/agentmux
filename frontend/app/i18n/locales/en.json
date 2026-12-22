@@ -3956,6 +3956,7 @@
     "editorDocTabs.keptTitle": "Kept your unsaved copy",
     "editorModel.saveBlocked": "Save blocked: this file didn't decode cleanly (replacement characters present) — likely the wrong encoding. Reopen with the correct encoding before saving to avoid data loss.",
     "editorModel.saveFailed": "Save failed: {{message}}",
+    "editorModel.saveTooLarge": "This file is too large to save here. Your changes are still in this tab.",
     "editorModel.saveAsFailed": "Save As failed: {{message}}",
     "editorModel.actionFailed": "{{action}} failed",
     "editorModel.renameFailed": "Rename failed",
