@@ -327,3 +327,20 @@ fn a_wait_is_ended_only_with_a_key_that_is_open_and_a_payload_of_a_size_that_fit
     assert!(resume_drone_wait(ResumeWaitReq { key: key.clone(), payload: Some(json!({ "ok": 1 })) }).unwrap().resumed);
     assert_eq!(rx.try_recv().unwrap(), json!({ "ok": 1 }));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_the_ledger_says_ended_is_not_taken_up_again() {
+    let state = crate::server::tests::test_state();
+    let drone = saved(&state, line());
+    // This version's row still says running; the shared ledger has the run finished, as after going back a version.
+    let c = crashed_after(&state, &drone, 3).await;
+    let ledger = crate::backend::jobs::RunLedger::new(state.identity_store.clone(), Some(state.mstore.clone()), state.broker.clone());
+    let row = ledger.drone_started(&c.run_id, &drone.id, "resume", 5, &Value::Null).unwrap();
+    ledger.drone_finished(&row, true, &Default::default(), "");
+
+    assert!(resume_runs(&state, Some(&ledger)).await.is_empty());
+    let run = state.mstore.drone_runs_for(&c.drone_id, 10).unwrap().into_iter().find(|r| r.id == c.run_id).unwrap();
+    assert_eq!(run.status, RunStatus::Done.as_str());
+    assert!(run.ended_at > 0, "{run:?}");
+}
+
