@@ -143,7 +143,7 @@ fn one_gate(task: &BoardTask, rule: &GateRule, marks: &[GateMark]) -> Option<Gat
         return computed_blocks(task, &rule.id).then(|| blocked(rule, "waiting"));
     }
     let mark = marks.iter().find(|m| m.gate == rule.id && m.work_id == task.item.id);
-    match mark.map(|m| effective(m, rule, &super::factory_gates::head_key(task))) {
+    match mark.map(|m| effective(m, rule, &super::factory_gates::head_key_since(task, Some(m.at)))) {
         Some(Effect::Passed) => None,
         Some(Effect::Failed) => Some(blocked(rule, "failing")),
         _ => Some(blocked(rule, "waiting")),
