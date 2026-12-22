@@ -444,14 +444,17 @@ pub fn note_ended(msg: &str) {
 }
 
 /// The agent `from` cancels its message `msg` (Jekt 2.1, section 4.1): it is sent no more, and its state reads `cancelled` unless a receipt had
-/// settled it. Only a message in the outbox (kept for resending) is cancelled, and only by the agent that sent it; for any other the state
-/// is returned as it is. A copy already on its way may still be delivered, and a receipt that says so is kept (`status` then reads `delivered`).
+/// settled it. Only a message still on its way in the outbox (kept for resending, not ended by the outbox and not past its time) is cancelled,
+/// and only by the agent that sent it; for any other the state is returned as it is, so `gave up` and `expired` still say that the receiver
+/// may have it. A copy already on its way may still be delivered, and a receipt that says so is kept (`status` then reads `delivered`).
 pub fn cancel(from: &str, msg: &str) -> Option<Status> {
     {
         let mut guard = ledger();
         let l = &mut *guard;
         let sent = l.sent.get_mut(msg).filter(|s| s.from == from.to_lowercase())?;
-        if sent.expires.is_some() && !l.kept.get(msg).is_some_and(|k| k.state.is_terminal()) {
+        let entry = sent.entry(l.kept.get(msg));
+        let phase = reliable::phase(&entry, agentmux_common::time::now_secs(), crate::backend::jekt_outbox::jitter(msg, entry.attempts));
+        if sent.expires.is_some() && !sent.ended && !matches!(phase, reliable::Phase::Done | reliable::Phase::GaveUp | reliable::Phase::Expired) {
             sent.cancelled = true;
             sent.ended = true;
         }
@@ -815,6 +818,21 @@ mod tests {
 
     fn sent_at(at: i64, expires: Option<i64>, ended: bool) -> Sent {
         Sent { hashes: vec!["h".into()], from: "beeb".into(), agent: "parlo".into(), install: None, at, attempts: 1, max_attempts: 1, last_at: at, hop_life_secs: 0, expires, resend: false, ended, cancelled: false }
+    }
+
+    #[test]
+    fn a_message_the_outbox_has_ended_or_whose_time_is_past_is_not_cancelled() {
+        let now = agentmux_common::time::now_secs();
+        for (msg, ended_by_the_outbox) in [("cancel-ended-1", true), ("cancel-late-1", false)] {
+            record(msg, &hash(), "beeb", "parlo", None, now - 700);
+            put_in_outbox(msg, now - 60, false, 0);
+            if ended_by_the_outbox {
+                note_ended(msg);
+            }
+            let after = cancel("beeb", msg).unwrap().state;
+            assert!(matches!(after, "gave up" | "expired"), "{msg}: {after}");
+            assert_eq!(status("beeb", msg).unwrap().state, after, "{msg}: and it still says so");
+        }
     }
 
     #[test]
