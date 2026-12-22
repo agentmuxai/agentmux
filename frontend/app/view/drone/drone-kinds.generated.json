@@ -25,9 +25,6 @@
     {
       "defaults": {
         "agent_ref": {
-          "identityId": "",
-          "instanceName": "",
-          "memoryId": "",
           "workingDirectory": ""
         },
         "kind": "agent",
@@ -45,11 +42,11 @@
         },
         {
           "choices": [],
-          "description": "Which agent: { identityId, memoryId, instanceName, workingDirectory }. Empty strings mean the plain CLI with no account and no memory.",
+          "description": "{ workingDirectory }: the folder the step runs in. The step runs a plain Claude CLI, not a chosen agent: identityId, memoryId and instanceName are not used, and a drone that sets one is refused.",
           "fixed": false,
           "name": "agent_ref",
           "required": false,
-          "title": "Agent"
+          "title": "Folder"
         },
         {
           "choices": [],
