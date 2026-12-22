@@ -127,12 +127,22 @@ describe("Memory → Dreams", () => {
         const button = (await screen.findByRole("button", { name: "Dream now" })) as HTMLButtonElement;
         expect(button.disabled).toBe(true);
         const choose = screen.getByRole("combobox", { name: "Agent to dream" }) as HTMLSelectElement;
-        expect(Array.from(choose.options).map((o) => o.textContent)).toEqual(["Choose an agent", "Wren"]);
+        expect(Array.from(choose.options).map((o) => o.textContent)).toEqual(["Choose an agent", "Global Memory", "Wren"]);
         fireEvent.change(choose, { target: { value: "agent-1" } });
         fireEvent.click(button);
         await waitFor(() => expect(rpc.DreamNowCommand).toHaveBeenCalledWith({}, { agent_id: "agent-1" }));
         expect(await screen.findByText("Queued. It waits until Dreams are turned on.")).toBeTruthy();
         await waitFor(() => expect(rpc.DreamsListCommand).toHaveBeenCalledTimes(2));
+    });
+
+    it("asks for a dream of Global Memory with its own id", async () => {
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [] });
+        rpc.DreamNowCommand.mockResolvedValue({ id: "g9" });
+        render(() => <DreamsManager />);
+        const choose = (await screen.findByRole("combobox", { name: "Agent to dream" })) as HTMLSelectElement;
+        fireEvent.change(choose, { target: { value: "global" } });
+        fireEvent.click(screen.getByRole("button", { name: "Dream now" }));
+        await waitFor(() => expect(rpc.DreamNowCommand).toHaveBeenCalledWith({}, { agent_id: "global" }));
     });
 
     it("reads the list again while a dream waits, until it is ready, and then stops", async () => {
@@ -198,7 +208,7 @@ describe("Memory → Dreams", () => {
         });
         render(() => <DreamsManager />);
         expect((await screen.findAllByText("Wren", { selector: ".dreams-row-whose" })).length).toBe(2);
-        expect(screen.getByText("Global Memory")).toBeTruthy();
+        expect(screen.getByText("Global Memory", { selector: ".dreams-row-whose" })).toBeTruthy();
         expect(screen.getByText("Ready for review")).toBeTruthy();
         expect(screen.getByText("Memory built up")).toBeTruthy();
         expect(screen.getByText("Held: you were typing")).toBeTruthy();

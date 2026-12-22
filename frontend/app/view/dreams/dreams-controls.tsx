@@ -106,6 +106,8 @@ export function DreamPassControls(props: { agents: DreamAgent[]; secondModel: bo
     };
     const options = () => [
         { value: "", label: t("memory.dreams.now.choose") },
+        // Global Memory has no agent of its own: srv takes the id `global` as its pass (dream_global_run.rs).
+        { value: "global", label: t("memory.dreams.memory.global") },
         ...props.agents.map((a) => ({ value: a.id, label: a.name || a.slug || a.id })),
     ];
 
