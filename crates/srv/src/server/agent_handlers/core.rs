@@ -851,7 +851,10 @@ pub(crate) async fn delete_agent_definition(state: &AppState, id: &str, via: &'s
     // A container agent's container and volumes (a developer agent's build output is gigabytes) go with it.
     // The container is named by the definition's id, a UUID that no later agent is given, so a new agent
     // created meanwhile cannot meet this cleanup; it runs detached so the delete does not wait out a stop.
-    if let Some(cm) = state.container_manager.get().await {
+    // One copied here from another channel has the original's id: they are the original's too, and stay.
+    if state.mstore.agent_def_was_imported(id) {
+        tracing::info!(agent = id, "deleted an agent imported from another channel: its container and volumes are left to the original");
+    } else if let Some(cm) = state.container_manager.get().await {
         let name = crate::backend::container::container_name_for_slug(id);
         tokio::spawn(async move { cm.remove_agent_storage(&name).await });
     }

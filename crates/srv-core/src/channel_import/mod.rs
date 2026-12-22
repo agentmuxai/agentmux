@@ -33,6 +33,7 @@ use std::path::PathBuf;
 
 use rusqlite::Connection;
 
+pub use rows::agent_was_imported;
 pub use secrets::{ProcessSecrets, Secrets};
 
 /// Which Vault entries to copy.
