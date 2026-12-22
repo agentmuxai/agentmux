@@ -20,7 +20,8 @@ use super::dream_exec::{decision_lock, guard, load, move_to, note_for, read_head
 use super::dream_offers;
 use super::dream_target::{target_of, Target};
 use super::AppState;
-use crate::backend::memory::dream_apply::{plan_apply, plan_restore, plan_revert, Plan};
+use crate::backend::memory::dream_apply::{plan_apply, plan_restore, plan_revert, Change, Plan};
+use crate::backend::rpc_types::DreamRestoreFile;
 use crate::backend::storage::dreams::{state as dstate, trigger, DreamOp};
 
 fn find(ops: &[DreamOp], op_id: &str, label: &str) -> Result<DreamOp, String> {
@@ -62,6 +63,31 @@ pub(super) fn undo_would_find_stale(state: &AppState, dream_id: &str, op_id: &st
         Plan::Ready(_) => Ok(Vec::new()),
         Plan::Malformed(why) => Err(format!("{label}: {why}")),
     }
+}
+
+/// What a restore of one operation would change, file by file (a merge has the files it took from too), with each file's
+/// text as it is now: what a person is shown before choosing to restore.
+pub(crate) fn restore_preview(state: &AppState, dream_id: &str, op_id: &str) -> Result<Vec<DreamRestoreFile>, String> {
+    const L: &str = "dream.restore";
+    let (dream, ops) = load(state, dream_id, L)?;
+    let one = [find(&ops, op_id, L)?];
+    let target = target_of(state, &dream, L)?;
+    let heads = read_heads(&*target, &one).map_err(|e| format!("{L}: {e}"))?;
+    let steps = match plan_restore(&one, &|f| heads.get(f).cloned().flatten()) {
+        Plan::Ready(s) => s,
+        Plan::Stale(_) => return Ok(Vec::new()),
+        Plan::Malformed(why) => return Err(format!("{L}: {why}")),
+    };
+    steps
+        .into_iter()
+        .map(|s| {
+            let restored = match s.change {
+                Change::Write(text) => Some(text),
+                Change::Delete => None,
+            };
+            Ok(DreamRestoreFile { current: target.content(&s.file)?, restored, file: s.file })
+        })
+        .collect()
 }
 
 /// `dream_undo_op_impl` with the dream's decision lock already held by the caller.

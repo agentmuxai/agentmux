@@ -22,6 +22,11 @@ pub fn micro_usd(usd: f64) -> u64 {
     if usd.is_finite() && usd > 0.0 { (usd * 1_000_000.0).round() as u64 } else { 0 }
 }
 
+/// What a call of `input_tokens` in and at most `output_tokens` out costs, in dollars, at prices per million tokens.
+pub fn call_usd(input_tokens: u64, output_tokens: u64, input_per_million: f64, output_per_million: f64) -> f64 {
+    (input_tokens as f64 * input_per_million + output_tokens as f64 * output_per_million) / 1_000_000.0
+}
+
 /// Whether a call that cost `cost_usd` (`None`: no price known) has used up a pass's `cap_micro_usd`.
 pub fn pass_cap_reached(cost_usd: Option<f64>, cap_micro_usd: u64) -> bool {
     cost_usd.is_some_and(|c| micro_usd(c) >= cap_micro_usd)
