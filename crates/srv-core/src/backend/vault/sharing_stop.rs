@@ -6,7 +6,8 @@
 //! wants this machine out of the Vault there removes it as any machine is removed.
 //!
 //! - A Vault that arrived from another machine (a replica) loses its copy here: its entries and the Vault go. An entry no other
-//!   machine is known to have as it is here is not a copy: it is moved to Personal.
+//!   machine now in the Vault is known to have as it is here is not a copy: it is moved to Personal. Where Personal
+//!   lets agents use entries that Vault did not, it is moved for the person only: a move never opens an entry to more.
 //! - A Vault made here (the origin) stays as it is, with its entries, and is no longer offered.
 //!
 //! The sync state is dropped first, before anything of the Vault, so that deleting the copy is never written into the log as a change
@@ -15,7 +16,11 @@
 
 use rusqlite::{params, Connection, OptionalExtension};
 
+use super::login_tags::{has_tag, tags_of};
+use super::no_card::PERSON_ONLY_TAG;
 use super::sharing::{self, Role, ShareError};
+use super::sharing_remove;
+use super::vaults::{agents_of, VaultAgents};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::PERSONAL_VAULT;
 use crate::backend::user_sync::forget::forget_collection;
@@ -55,12 +60,13 @@ fn forget_vault_sync(conn: &Connection, collection: &str) -> rusqlite::Result<()
     Ok(())
 }
 
-/// Which of `entries` (id, when it last changed) of `collection` no other member is known to have as they are here: never
-/// written into the log, written by this machine (`me`) and not yet said to be held by any, or changed since. What a
-/// removal that has not been taken yet covers is not one.
+/// Which of `entries` (id, when it last changed) of `collection` none of the machines now in it, other than this one
+/// (`me`), is known to have as they are here: never written into the log, written by a machine that is none of them and
+/// not said to be held by any of them, or changed since. What a removal that has not been taken yet covers is not one.
 fn only_here(conn: &Connection, me: &str, collection: &str, entries: &[(String, i64)]) -> rusqlite::Result<Vec<String>> {
     super::sync_capture::init(conn)?;
-    let held = floor::held_by_a_peer(conn, collection, me)?;
+    let others: Vec<String> = sharing_remove::machines(conn, collection).into_iter().map(|m| m.id).filter(|id| id != me).collect();
+    let held = floor::held_by_peers(conn, collection, &others)?;
     let mut out = Vec::new();
     for (id, updated_at) in entries {
         let record: Option<String> = conn
@@ -72,7 +78,8 @@ fn only_here(conn: &Connection, me: &str, collection: &str, entries: &[(String, 
         };
         let has_it = current.is_some_and(|c| {
             let h = c.header;
-            h.tombstone || (*updated_at <= h.version.wall_ms && (h.origin != me || h.seq <= held))
+            let had = others.contains(&h.origin) || h.seq <= held.get(&h.origin).copied().unwrap_or(0);
+            h.tombstone || (*updated_at <= h.version.wall_ms && had)
         });
         if !has_it {
             out.push(id.clone());
@@ -92,12 +99,56 @@ fn entries_of(store: &Store, vault_id: &str) -> Result<Vec<(String, i64)>, Share
     Ok(entries)
 }
 
-/// Moves `id` out of a Vault that is about to go, into Personal, with a line saying why.
-fn keep_in_personal(store: &Store, id: &str) -> Result<(), ShareError> {
+/// Whether an agent that may not use the entries of a Vault set to `from` may use those of one set to `to`.
+fn opens_to_more(from: &VaultAgents, to: &VaultAgents) -> bool {
+    match (from, to) {
+        (VaultAgents::All, _) | (_, VaultAgents::None) => false,
+        (_, VaultAgents::All) => true,
+        (VaultAgents::None, VaultAgents::Named(to)) => !to.is_empty(),
+        (VaultAgents::Named(from), VaultAgents::Named(to)) => to.iter().any(|t| !from.iter().any(|f| f.trim().eq_ignore_ascii_case(t.trim()))),
+    }
+}
+
+/// Whether moving an entry of the Vault `vault_id` to Personal would open it to more agents.
+fn personal_opens_more(store: &Store, vault_id: &str) -> Result<bool, ShareError> {
+    let fail = |e: crate::backend::storage::error::StoreError| ShareError::Layer(e.to_string());
+    let (from, to) = (store.vault_info(vault_id).map_err(fail)?, store.vault_info(PERSONAL_VAULT).map_err(fail)?);
+    // A Vault or a Personal with no row lets every agent in.
+    let agents = |v: Option<crate::backend::storage::vault::VaultInfoRow>| v.map_or(VaultAgents::All, |v| agents_of(&v));
+    Ok(opens_to_more(&agents(from), &agents(to)))
+}
+
+/// Puts the entry `id` behind the person's own yes: marked person-only, and every "Always" given for it ends.
+fn hold_for_person(store: &Store, id: &str) -> Result<(), ShareError> {
+    let fail = |e: crate::backend::storage::error::StoreError| ShareError::Layer(e.to_string());
+    let Some(mut row) = store.vault_get_any(id).map_err(fail)? else { return Ok(()) };
+    let mut tags = tags_of(&row);
+    if !has_tag(&tags, PERSON_ONLY_TAG) {
+        tags.push(PERSON_ONLY_TAG.to_string());
+        row.tags = serde_json::to_string(&tags).map_err(|e| ShareError::Layer(e.to_string()))?;
+        store.vault_update(&row).map_err(fail)?;
+    }
+    for origin in store.vault_grants().map_err(fail)?.remove(id).unwrap_or_default() {
+        store.vault_grant_revoke(id, &origin).map_err(fail)?;
+    }
+    Ok(())
+}
+
+/// Moves `id` out of a Vault that is about to go, into Personal, with a line saying why; for the person only when
+/// `hold` is set, which is done before the move.
+fn keep_in_personal(store: &Store, id: &str, hold: bool) -> Result<(), ShareError> {
     let fail = |e: crate::backend::storage::error::StoreError| ShareError::Layer(e.to_string());
     let label = store.vault_get_any(id).map_err(fail)?.map(|r| r.label).unwrap_or_default();
+    if hold {
+        hold_for_person(store, id)?;
+    }
     store.vault_move_entry(id, PERSONAL_VAULT).map_err(fail)?;
-    super::record(store, id, &label, super::PERSON, "moved to another Vault", "kept in Personal: no other computer had it", "done");
+    let why = if hold {
+        "kept in Personal, person-only: no other computer had it, and its Vault let fewer agents use it"
+    } else {
+        "kept in Personal: no other computer had it"
+    };
+    super::record(store, id, &label, super::PERSON, "moved to another Vault", why, "done");
     Ok(())
 }
 
@@ -106,6 +157,7 @@ fn keep_in_personal(store: &Store, id: &str) -> Result<(), ShareError> {
 pub fn stop(store: &Store, me: &Identity, vault_id: &str, now_ms: i64) -> Result<Stopped, ShareError> {
     // Read before the step, which holds the store.
     let entries = entries_of(store, vault_id)?;
+    let hold = personal_opens_more(store, vault_id)?;
     let (shared, unsent) = within(store, me, false, now_ms, |ctx| {
         if !ctx.active {
             return Err(ShareError::NotActive);
@@ -126,7 +178,7 @@ pub fn stop(store: &Store, me: &Identity, vault_id: &str, now_ms: i64) -> Result
     .map_err(ShareError::Layer)??;
     let mut stopped = Stopped { collection: shared.collection, role: shared.role, entries_deleted: None, entries_kept: unsent.len() };
     for id in &unsent {
-        keep_in_personal(store, id)?;
+        keep_in_personal(store, id, hold)?;
     }
     if shared.role == Role::Replica {
         // Every entry still there, the archived ones too: the Vault is not removed while it holds any.

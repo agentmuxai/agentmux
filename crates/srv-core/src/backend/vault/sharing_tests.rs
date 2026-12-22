@@ -30,6 +30,7 @@ use crate::backend::vault::sharing_stop;
 use crate::backend::vault::sync_pass::{self, Pass};
 use crate::backend::vault::vaults;
 use crate::backend::vault::sync_record::Known;
+use crate::backend::vault::{endpoint_key, no_card};
 
 const NOW: i64 = 1_800_000_000_000;
 const WORK: &str = "vault-aaaaaaaaaaaa";
@@ -389,12 +390,52 @@ fn stopping_syncing_keeps_what_no_other_machine_has() {
     assert_eq!(b.pass(NOW + 1).taken, 1);
     b.add_entry("entry-new", "Made here", &arrival.vault_id);
     assert_eq!(b.pass(NOW + 2).captured.written, 1, "written, but no machine has asked for it");
+    vaults::update(&b.store, &arrival.vault_id, "Work", vaults::VaultAgents::All).unwrap();
 
     let stopped = sharing_stop::stop(&b.store, &identity(&b), &arrival.vault_id, NOW + 3).unwrap();
     assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(1), 1));
     let left: Vec<(String, String)> = b.store.vault_list().unwrap().into_iter().map(|r| (r.id, r.vault_id)).collect();
     assert_eq!(left, [("entry-new".to_string(), "personal".to_string())]);
     assert!(b.store.vault_info(&arrival.vault_id).unwrap().is_none());
+    assert!(!no_card::holds_back(&b.store, "entry-new"), "a Vault open to every agent already: nothing is opened");
+}
+
+#[test]
+fn an_entry_kept_from_a_vault_closed_to_agents_is_for_the_person_only() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let arrival = b_joins(&a, &b, "maple-laptop");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    b.add_entry("entry-new", "Made here", &arrival.vault_id);
+    let always = "agent:uid-1|command|value";
+    b.store.vault_grant_add("entry-new", always, NOW, 1).unwrap();
+    assert!(b.store.vault_grant_check("entry-new", always).unwrap());
+
+    assert_eq!(sharing_stop::stop(&b.store, &identity(&b), &arrival.vault_id, NOW + 2).unwrap().entries_kept, 1);
+    assert_eq!(b.store.vault_get("entry-new").unwrap().unwrap().vault_id, "personal");
+    assert!(no_card::holds_back(&b.store, "entry-new"));
+    assert!(endpoint_key::problem(&b.store, "entry-new", "uid-1").is_some(), "an agent is still refused it");
+    assert!(!b.store.vault_grant_check("entry-new", always).unwrap(), "an Always from before does not carry it past the mark");
+}
+
+#[test]
+fn an_entry_held_only_by_a_computer_since_removed_is_kept() {
+    let (_a, b, c, collection, on_b, _) = three_in_work();
+    b.add_entry("entry-new", "Made here", &on_b);
+    assert_eq!(b.pass(NOW + 2).captured.written, 1);
+    // Twice: the second time c says it holds what the first brought.
+    for _ in 0..2 {
+        assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
+    }
+    let said = crate::backend::user_sync::floor::held_by_peers(&b.store.conn().lock().unwrap(), &collection, std::slice::from_ref(&c.id)).unwrap();
+    assert!(said.get(&b.id).is_some_and(|seq| *seq > 0), "c has said it holds what b wrote: {said:?}");
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &c.id, NOW + 3).unwrap();
+
+    let stopped = sharing_stop::stop(&b.store, &identity(&b), &on_b, NOW + 4).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(1), 1));
+    assert_eq!(b.store.vault_get("entry-new").unwrap().unwrap().vault_id, "personal");
 }
 
 #[test]
