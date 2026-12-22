@@ -175,6 +175,8 @@ function CommandLine(p: { c: () => CommandBindings; edit: KeyboardEdit; nested?:
                     title={t("settings.keyboard.reset.title", { label: c().label })}
                     confirmLabel={t("keyRecorder.replace")}
                     cancelLabel={t("keyRecorder.cancel")}
+                    // Replace takes the key off the other command.
+                    destructive
                     onConfirm={() => reset(true)}
                     onCancel={() => {
                         setClashes([]);
