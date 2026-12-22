@@ -113,7 +113,7 @@ declare global {
         nativeBrowserPane: boolean;
         /** Browser panes whose page runs in a browser on the server and is streamed (the web UI of a headless server). */
         streamedBrowserPane: boolean;
-        /** Native open/save file dialogs. */
+        /** Native open/save file dialogs, and showing a file in the system's file manager. */
         nativeDialogs: boolean;
         /** In-app update check and install. */
         updater: boolean;

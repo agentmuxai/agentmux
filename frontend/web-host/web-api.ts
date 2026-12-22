@@ -369,7 +369,7 @@ function logAndDialogApi() {
         sendLogStructured: (level, module, message, data) =>
             console.debug(`[agentmux] ${level} ${module}: ${message}`, data ?? ""),
         onQuicklook: noop,
-        revealInFileExplorer: resolved(undefined),
+        revealInFileExplorer: notInBrowser("Showing a file in its folder"),
         showOpenFileDialog: resolved(null),
         showOpenBundleDialog: resolved(null),
         showExportWorkspaceDialog: resolved(null),

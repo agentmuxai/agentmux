@@ -10,6 +10,7 @@ import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { widgetLoadErrors } from "@/app/block/widget-loader";
 import { getApi } from "@/util/app-api";
+import { hostHas } from "@/util/host-caps";
 import { RpcApi } from "@/app/store/rpc-api";
 import type { WidgetPackageInfo, WidgetState } from "@/app/store/rpc-api/widgets";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -89,9 +90,14 @@ export function WidgetsToolbar(part: { s: WidgetsSectionState }): JSX.Element {
     const { busy, install, run, reveal, widgetsDir } = part.s;
     return (
         <div class="widgets-toolbar">
-            <Button icon="plus" disabled={busy() === "install"} onClick={() => install()}>
-                {t("settings.widgets.installEllipsis")}
-            </Button>
+            <Show
+                when={hostHas("nativeDialogs")}
+                fallback={<span class="setting-devices-muted">{t("settings.widgets.installNeedsDesktop")}</span>}
+            >
+                <Button icon="plus" disabled={busy() === "install"} onClick={() => install()}>
+                    {t("settings.widgets.installEllipsis")}
+                </Button>
+            </Show>
             <Button
                 icon="rotate"
                 disabled={busy() === "rescan"}
@@ -99,7 +105,7 @@ export function WidgetsToolbar(part: { s: WidgetsSectionState }): JSX.Element {
             >
                 {t("settings.widgets.rescan")}
             </Button>
-            <Show when={widgetsDir()}>
+            <Show when={hostHas("nativeDialogs") && widgetsDir()}>
                 {(dir) => (
                     <Button icon="folder-open" onClick={() => void reveal(dir())}>
                         {t("settings.widgets.openFolder")}
@@ -164,9 +170,11 @@ function RowActions(part: { pkg: WidgetPackageInfo; s: WidgetsSectionState }): J
                     {t("settings.widgets.turnOn")}
                 </Button>
             </Show>
-            <Button icon="folder-open" onClick={() => void reveal(pkg.folder)}>
-                {t("settings.widgets.showFolder")}
-            </Button>
+            <Show when={hostHas("nativeDialogs")}>
+                <Button icon="folder-open" onClick={() => void reveal(pkg.folder)}>
+                    {t("settings.widgets.showFolder")}
+                </Button>
+            </Show>
             <Show when={!pkg.implied}>
                 <Show
                     when={confirmRemove() === pkg.id}

@@ -16,6 +16,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { withoutAskMarker } from "@/app/util/open-asks-first";
 import { formatBytes } from "@/util/format-bytes";
+import { hostHas } from "@/util/host-caps";
 import { Show, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui/Button";
 
@@ -210,14 +211,16 @@ function renderRead(node: ToolNode): JSX.Element {
                         >
                             {t("builtinTools.open")}
                         </Button>
-                        <Button
-                            density="compact"
-                            class="agent-tool-read-open"
-                            title={t("builtinTools.showInFileManager")}
-                            onClick={() => void Promise.resolve(window.api?.revealInFileExplorer(filePath)).catch(console.error)}
-                        >
-                            {t("builtinTools.showInFolder")}
-                        </Button>
+                        <Show when={hostHas("nativeDialogs")}>
+                            <Button
+                                density="compact"
+                                class="agent-tool-read-open"
+                                title={t("builtinTools.showInFileManager")}
+                                onClick={() => void Promise.resolve(window.api?.revealInFileExplorer(filePath)).catch(console.error)}
+                            >
+                                {t("builtinTools.showInFolder")}
+                            </Button>
+                        </Show>
                     </Show>
                 </div>
             </Show>
