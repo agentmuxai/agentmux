@@ -494,3 +494,41 @@ async fn a_limit_that_is_met_is_announced_whether_the_run_ends_or_goes_on() {
         assert_eq!(events.iter().any(|e| matches!(e, RunEvent::RunFailed { .. })), ends, "{on_cap}");
     }
 }
+
+#[tokio::test]
+async fn an_inner_loops_second_pass_still_joins_the_branch_beside_it() {
+    // start > head > (draft > check, notes) > merge > gate > done; check goes back to draft once, gate would go back to head.
+    let graph = DroneGraph {
+        nodes: vec![
+            vars("start", "n", ""),
+            vars("head", "h", "1"),
+            vars("draft", "n", "{{var.n}}x"),
+            vars("notes", "m", "1"),
+            node("check", json!({ "kind": "condition", "expr": "{{var.n}} == xx" })),
+            vars("merge", "k", "1"),
+            node("gate", json!({ "kind": "condition", "expr": "1 == 1" })),
+            response("done", "{{var.n}}"),
+        ],
+        edges: vec![
+            edge("e1", "start", "head", None),
+            edge("e2", "head", "draft", None),
+            edge("e3", "head", "notes", None),
+            edge("e4", "draft", "check", None),
+            edge("e5", "check", "draft", Some("false")),
+            edge("e6", "check", "merge", Some("true")),
+            edge("e7", "notes", "merge", None),
+            edge("e8", "merge", "gate", None),
+            edge("e9", "gate", "head", Some("false")),
+            edge("e10", "gate", "done", Some("true")),
+        ],
+    };
+    let out = run(graph).await;
+    assert_eq!(out.result, Ok(json!("xx")));
+    for id in ["draft", "check"] {
+        assert_eq!(out.times(id), 2, "{id}");
+    }
+    for id in ["head", "notes", "merge", "gate", "done"] {
+        assert_eq!(out.times(id), 1, "{id}");
+    }
+}
+
