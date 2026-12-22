@@ -20,6 +20,7 @@
 pub mod caps;
 pub mod control;
 pub mod judge;
+pub mod judge_rules;
 mod lead_note;
 pub mod message;
 pub mod pacing;
@@ -220,6 +221,10 @@ pub struct SupervisorState {
     pub updated_at_ms: u64,
     #[serde(default)]
     pub history: Vec<SupervisorDecision>,
+    /// Who judged the latest turn: the model and, for a Claude judge, whose sign-in. Empty when nothing judged it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[ts(optional, as = "Option<String>")]
+    pub judge: String,
     // Nobody set the mode: the agent is a worker holding a Kanban task, which `supervisor:autoworkers` puts in Steady.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]

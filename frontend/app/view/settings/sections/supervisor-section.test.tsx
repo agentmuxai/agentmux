@@ -40,6 +40,7 @@ describe("the Supervisor section", () => {
             "setting-supervisor.enabled",
             "setting-supervisor.autoworkers",
             "setting-supervisor.judge",
+            "setting-supervisor.judge_othervendors",
             "setting-supervisor.judge_route",
             "setting-supervisor.judge_model",
             "setting-supervisor.judge_local",
@@ -122,6 +123,15 @@ describe("the Supervisor section", () => {
         ]);
     });
 
+    it("Claude judges agents on other providers only once that is switched on", () => {
+        withSettings({});
+        const { container } = render(() => <SupervisorSection />);
+        const toggle = container.querySelector<HTMLElement>("#setting-supervisor\\.judge_othervendors [role=switch]")!;
+        expect(toggle.getAttribute("aria-checked")).toBe("false");
+        fireEvent.click(toggle);
+        expect(h.setConfig).toHaveBeenCalledWith({}, { "supervisor:judge:othervendors": true });
+    });
+
     it("the judge's text fields are the usual wide text field, and the address of a model server a wider one", () => {
         const { container } = render(() => <SupervisorSection />);
         const field = (id: string) => container.querySelector<HTMLInputElement>(`#setting-supervisor\\.${id} input`)!;
@@ -168,7 +178,7 @@ describe("the Supervisor section", () => {
 describe("the Supervisor settings in the search", () => {
     it("has one entry per row, all in the Supervisor section, and finds them by their words", () => {
         const entries = Object.values(SUPERVISOR_SETTINGS);
-        expect(entries).toHaveLength(22);
+        expect(entries).toHaveLength(23);
         expect(entries.every((e) => e.section === "supervisor" && !e.opens)).toBe(true);
         for (const e of entries) expect(SETTINGS_INDEX).toContain(e);
         for (const [q, id] of [

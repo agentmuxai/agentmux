@@ -1633,6 +1633,12 @@
           "x-section": "Swarm supervisor",
           "x-nodefault": "unset: no server named"
         },
+        "supervisor:judge:othervendors": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether Claude may judge an agent that is not on Claude. The judge reads the end of the agent's conversation, so while this is off such an agent is judged only by the route model or the local model server you named; while it is on, a signed-in Claude account reads it too, and the pane's Supervisor chip names whose sign-in. See docs/specs/SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22.md D7a.",
+          "x-section": "Swarm supervisor"
+        },
         "supervisor:autoworkers": {
           "type": "boolean",
           "default": true,

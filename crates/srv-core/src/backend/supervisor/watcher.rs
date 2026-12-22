@@ -394,6 +394,7 @@ impl Supervisor {
             model: note.model.clone(),
             tokens_in: note.tokens_in as i64,
             tokens_out: note.tokens_out as i64,
+            account: note.account.clone(),
         };
         // One line a decision, so a read of the log answers "is the Supervisor working" without the database.
         tracing::info!(
@@ -404,7 +405,7 @@ impl Supervisor {
             reason = %row.reason,
             runner = %row.runner,
             model = %row.model,
-            account = %note.account,
+            account = %row.account,
             ms = note.ms,
             "supervisor: decided"
         );
@@ -416,9 +417,7 @@ impl Supervisor {
     /// The judge that may be asked now: one that exists (`supervisor:judge`), inside the daily caps and the hourly budget,
     /// which this call takes a unit of. When not, why not, and the notice group of that stop.
     pub(super) async fn judge_target(&self, block: &Block, now_ms: u64) -> Result<(JudgeTarget, super::caps::Ticket), (String, NoticeGroup)> {
-        let Some(target) = super::runner::target_for(&self.mstore, block).await else {
-            return Err((super::runner::NO_JUDGE.to_string(), NoticeGroup::Failed));
-        };
+        let target = super::runner::target_for(&self.mstore, block).await.map_err(|why| (why, NoticeGroup::Failed))?;
         self.admit_call(block, now_ms).map(|ticket| (target, ticket)).map_err(|why| (why, NoticeGroup::Limit))
     }
 
@@ -462,13 +461,14 @@ impl Supervisor {
     ) {
         let repeat = state.status == SupervisorStatus::Paused && state.reason == why;
         policy::apply_pause(state, &why, facts);
+        state.judge.clear();
         self.save(block_id, generation, state);
         if why.starts_with(pacing::BUDGET_REACHED) {
             let hourly = settings::SupervisorSettings::current().hourly;
             let wait = self.budget.lock().unwrap_or_else(|e| e.into_inner()).wait_for_room(facts.now_ms, hourly);
             self.retry_when_budget_frees(block_id, generation, wait);
         }
-        if notify && !repeat {
+        if notify && !repeat && !why.starts_with(super::runner::NOT_JUDGED) {
             self.notify_group(block_id, group, format!("Supervisor paused: {why}"));
         }
     }
@@ -530,6 +530,12 @@ impl Supervisor {
             Ok(j) => (Some(j), String::new(), generation),
             Err(why) => (None, why, generation),
         })
+    }
+
+    /// Who judged the pane's last judgement, in words for its chip.
+    fn judged_words(&self, block_id: &str) -> String {
+        let notes = self.judged_by.lock().unwrap_or_else(|e| e.into_inner());
+        notes.get(block_id).map_or_else(String::new, |note| super::runner::judged_words(&note.model, &note.account))
     }
 
     /// What a judgement came to as a verdict (the reason there is none, when it gave none), after keeping what ran it for
@@ -818,6 +824,7 @@ impl Supervisor {
         let reason = if let Action::Continue { reason, .. } = &action { reason.clone() } else { String::new() };
         state.status = SupervisorStatus::Waiting;
         state.reason = format!("{}{wait} s wait: {reason}", pacing::WAIT_PREFIX);
+        state.judge = self.judged_words(block_id);
         self.save(block_id, generation, state);
         self.hold_finish_notice(block_id, trigger, notify);
         let sup = self.clone();
@@ -903,6 +910,9 @@ impl Supervisor {
     ) {
         let mut undeliverable = false;
         let mut repeat_budget_notice = false;
+        if verdict.is_some() || matches!(action, Action::NoVerdict(_)) {
+            state.judge = self.judged_words(block_id);
+        }
         // From here this carries out its own notice: nothing is left for a mute to send.
         self.pending_finish.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
         if let (Action::Continue { .. }, Some(why)) = (&action, self.send_blocker(block_id, facts.now_ms)) {

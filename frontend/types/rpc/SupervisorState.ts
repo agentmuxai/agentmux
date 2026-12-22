@@ -31,4 +31,8 @@ no_progress: number,
 /**
  * A fingerprint of the agent's last final message, to see it repeat.
  */
-last_reply?: string, updated_at_ms: number, history: Array<SupervisorDecision>, auto?: boolean, };
+last_reply?: string, updated_at_ms: number, history: Array<SupervisorDecision>, 
+/**
+ * Who judged the latest turn: the model and, for a Claude judge, whose sign-in. Empty when nothing judged it.
+ */
+judge?: string, auto?: boolean, };

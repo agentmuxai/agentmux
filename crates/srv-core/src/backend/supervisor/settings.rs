@@ -33,6 +33,9 @@ pub const KEY_JUDGE: &str = "supervisor:judge";
 pub const KEY_JUDGE_ROUTE: &str = "supervisor:judge:route";
 pub const KEY_JUDGE_MODEL: &str = "supervisor:judge:model";
 pub const KEY_JUDGE_LOCAL: &str = "supervisor:judge:local";
+/// `supervisor:judge:othervendors`: the person has been told that Claude then reads the end of the conversation of an agent
+/// that is not on Anthropic, and allows it (`judge_rules`).
+pub const KEY_JUDGE_OTHERS: &str = "supervisor:judge:othervendors";
 /// `supervisor:autoworkers`: a worker or specialist that holds a Kanban task is supervised in Steady while it holds it.
 pub const KEY_AUTOWORKERS: &str = "supervisor:autoworkers";
 /// `supervisor:stuck:minutes`: a running turn with no output for this long is flagged (0 turns the monitor off); `:toolminutes`:
@@ -46,7 +49,7 @@ pub const KEY_NOTIFY_FAILED: &str = "supervisor:notify:failed";
 pub const KEY_NOTIFY_DONE: &str = "supervisor:notify:done";
 
 /// Every key the Supervisor reads, for callers that watch for a change.
-pub const KEYS: [&str; 22] = [
+pub const KEYS: [&str; 23] = [
     KEY_ENABLED,
     KEY_STEADY_CONTINUATIONS,
     KEY_STEADY_MINUTES,
@@ -61,6 +64,7 @@ pub const KEYS: [&str; 22] = [
     KEY_JUDGE_ROUTE,
     KEY_JUDGE_MODEL,
     KEY_JUDGE_LOCAL,
+    KEY_JUDGE_OTHERS,
     KEY_AUTOWORKERS,
     KEY_STUCK_MINUTES,
     KEY_STUCK_TOOL_MINUTES,
@@ -299,6 +303,8 @@ pub struct JudgeSettings {
     pub model: String,
     /// The address of the model server the local runner asks; empty to use the one found on this computer.
     pub local: String,
+    /// Whether Claude may judge an agent that is not on Anthropic (`supervisor:judge:othervendors`).
+    pub others: bool,
 }
 
 impl JudgeSettings {
@@ -309,12 +315,34 @@ impl JudgeSettings {
             route: text(KEY_JUDGE_ROUTE),
             model: text(KEY_JUDGE_MODEL),
             local: text(KEY_JUDGE_LOCAL),
+            others: config.extra_bool(KEY_JUDGE_OTHERS).unwrap_or(false),
         }
     }
 
     pub fn current() -> Self {
+        #[cfg(test)]
+        if let Some(judge) = JUDGE_IN_TEST.with(|c| c.borrow().clone()) {
+            return judge;
+        }
         CONFIG.get().map(|c| Self::from_config(c)).unwrap_or_default()
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static JUDGE_IN_TEST: std::cell::RefCell<Option<JudgeSettings>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Make [`JudgeSettings::current`] return `judge` for the calling test thread only.
+#[cfg(test)]
+pub fn set_judge_for_test(judge: JudgeSettings) {
+    JUDGE_IN_TEST.with(|c| *c.borrow_mut() = Some(judge));
+}
+
+/// The live app settings by key, for what reads more than the Supervisor's own (the privacy levels); none before the config
+/// is attached.
+pub fn live_extra() -> std::collections::HashMap<String, serde_json::Value> {
+    CONFIG.get().map(|c| c.get_settings().extra.clone()).unwrap_or_default()
 }
 
 #[cfg(any(test, feature = "test-support"))]

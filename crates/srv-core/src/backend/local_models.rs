@@ -252,6 +252,18 @@ pub async fn discover_with_context() -> Vec<LocalModel> {
     ollama.into_iter().chain(lm_studio).collect()
 }
 
+/// Whether a model value names a model served locally (Ollama, LM Studio, llama.cpp, a local endpoint), from its provider
+/// prefix or an endpoint in it. A harness leaves a local provider out of its model list when its own configuration is
+/// incomplete (#49470), and someone who picked one did not choose to send their code to a hosted provider (#49491).
+pub fn model_is_local(value: &str) -> bool {
+    let value = value.trim().to_ascii_lowercase();
+    const LOCAL_PREFIXES: [&str; 5] = ["ollama/", "lmstudio/", "lm-studio/", "llamacpp/", "local/"];
+    LOCAL_PREFIXES.iter().any(|prefix| value.starts_with(prefix))
+        || value.contains("localhost")
+        || value.contains("127.0.0.1")
+        || value.contains("[::1]")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

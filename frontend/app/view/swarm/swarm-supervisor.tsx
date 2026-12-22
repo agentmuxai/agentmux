@@ -77,6 +77,7 @@ export function supervisorChipTitle(mode: SupervisorMode, state: SupervisorState
     }
     const lines = [t("swarm.supervisor.modeLine", { mode: MODE_LABELS[mode] }), MODE_DESCRIPTIONS[mode]];
     if (mode !== "off" && state?.reason) lines.push(state.reason);
+    if (mode !== "off" && state?.judge) lines.push(t("swarm.supervisor.judgedBy", { judge: state.judge }));
     lines.push(t("swarm.supervisor.clickToChange"));
     return lines.join("\n");
 }
