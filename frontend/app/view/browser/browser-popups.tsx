@@ -3,15 +3,22 @@
 
 /** What a browser pane says about popup windows: the list of its open popups, and where this pane's own popup came from. */
 
-import { For, Show, type JSX } from "solid-js";
+import { createSignal, For, Show, type JSX } from "solid-js";
 import { Button, CloseButton } from "@/app/element/ui";
 import { tip } from "@/app/element/tip";
 import type { BrowserViewModel } from "./browser-model";
+import { plainError } from "./plain-error";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 
 export function BrowserPopupNotes(props: { model: BrowserViewModel }): JSX.Element {
     const model = props.model;
+    // A refused Take back leaves the window with the agent: say so, until the next try.
+    const [refused, setRefused] = createSignal<string | undefined>();
+    const takeBack = (id: string) => {
+        setRefused(undefined);
+        model.takeBackPopup(id).catch((err) => setRefused(plainError(err, "take it back", (m) => t("browserPopups.takeBackFailed", { error: m }))));
+    };
     return (
         <>
             <Show when={model.popupWindowsAtom().length > 0}>
@@ -34,7 +41,7 @@ export function BrowserPopupNotes(props: { model: BrowserViewModel }): JSX.Eleme
                                     <Button
                                         density="compact"
                                         title={t("browserPopups.takeBackTip")}
-                                        onClick={() => model.takeBackPopup(w.id).catch(() => {})}
+                                        onClick={() => takeBack(w.id)}
                                     >
                                         {t("browserPopups.takeBack")}
                                     </Button>
@@ -49,6 +56,11 @@ export function BrowserPopupNotes(props: { model: BrowserViewModel }): JSX.Eleme
                         )}
                     </For>
                 </div>
+                <Show when={refused()}>
+                    <div class="browser-popup-error" role="alert">
+                        {refused()}
+                    </div>
+                </Show>
             </Show>
             <Show when={model.popupFromAtom()}>
                 {(from) => (

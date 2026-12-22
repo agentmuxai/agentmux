@@ -151,6 +151,12 @@ interface NavStatePayload {
 }
 
 /** The browser's state behind its native pane tab (`browserPaneTab`, browser.tsx). */
+/** The agent and the sites an Auto-approve confirmation showed the person. */
+export interface BypassShown {
+    agent: string | undefined;
+    origins: string[];
+}
+
 export class BrowserViewModel {
     viewType = "browser";
     blockId: string;
@@ -1043,13 +1049,18 @@ export class BrowserViewModel {
      *  question or a notice). Back is a notice's: the pane goes back, and the
      *  notice comes down as dismissed. `handoff` is how a hand-off's Done was
      *  given (seconds since the card appeared, whether the page had changed):
-     *  relayed so the agent is told, not just the log. */
+     *  relayed so the agent is told, not just the log. `asked` is the id of
+     *  the request the person answered: when another request has taken the
+     *  banner's place since, nothing is sent, so an answer never goes to a
+     *  request the person did not see. */
     resolveAttention(
         decision: "done" | "approve" | "approve_always" | "approve_ask" | "cancel" | "back",
         handoff?: HandoffAnswer,
+        asked?: string,
     ): Promise<void> {
         const a = this.attentionAtom();
         if (!a) return Promise.resolve();
+        if (asked !== undefined && a.id !== asked) return Promise.resolve();
         if (decision === "back") {
             this.goBack();
             decision = "cancel";
@@ -1105,16 +1116,16 @@ export class BrowserViewModel {
     /** The person's Bypass (on, for `minutes`) or End bypass. Through the
      *  host, never srv directly: srv grants a bypass only from the host, so
      *  no agent can grant itself one (bypass spec §5). Rejects with srv's
-     *  reason, for the confirmation to show. */
-    setBypass(on: boolean, minutes?: number): Promise<void> {
+     *  reason, for the confirmation to show. `shown` is the agent and the
+     *  sites the confirmation showed the person: those are what is granted,
+     *  never what the pane holds by the time of the click. */
+    setBypass(on: boolean, minutes?: number, shown?: BypassShown): Promise<void> {
         const approvals = getApi().approvals;
         if (typeof approvals?.setBrowserBypass !== "function") {
             return Promise.reject(new Error(t("browserMenu.cantAutoApprove")));
         }
-        return approvals.setBrowserBypass(
-            this.blockId,
-            on ? { on, minutes, agent: this.driverAgentAtom(), origins: this.bypassOriginsPreview() } : { on: false },
-        );
+        const grant = shown ?? { agent: this.driverAgentAtom(), origins: this.bypassOriginsPreview() };
+        return approvals.setBrowserBypass(this.blockId, on ? { on, minutes, agent: grant.agent, origins: grant.origins } : { on: false });
     }
 
     /** The human takes the pane back from the agent driving it: clearing
