@@ -234,6 +234,11 @@ pub(crate) async fn answer_approved(state: &Arc<AppState>, resolved: &approval::
     match fill_credential(state, &resolved.identity_id, &resolved.origin, &resolved.realm, resolved.is_proxy).await {
         Ok((username, password)) => {
             use cef::ImplAuthCallback;
+            let key = recent_fill::key(&resolved.identity_id, &resolved.origin, &resolved.realm, resolved.is_proxy);
+            // A page loading says the answer was taken only where the page's own document asked for it: for anything
+            // else on the page, the document loads whatever the password was.
+            let panes = resolved.auth_requests.iter().filter(|p| challenge_kind::is_page_challenge(&p.request_id)).map(|p| p.block_id.clone()).collect();
+            recent_fill::mark(key, &resolved.origin, panes);
             let u = cef::CefString::from(username.as_str());
             let p = cef::CefString::from(password.as_str());
             for parked in &resolved.auth_requests {
@@ -335,9 +340,18 @@ async fn run_challenge(
         ask::quiet_cancel(&request_id, &origin);
         return;
     }
-    if recent_fill::take_if_recent(&recent_key) {
-        refused_again(&state, &request_id, &block_id, &identity_id, &origin, &host, port, &realm, is_proxy).await;
-        return;
+    match recent_fill::take(&recent_key) {
+        recent_fill::Again::Refused => {
+            refused_again(&state, &request_id, &block_id, &identity_id, &origin, &host, port, &realm, is_proxy).await;
+            return;
+        }
+        // The site took this login: this 401 is about the page asked for, not the password. It isn't filled again
+        // for it, and isn't marked refused.
+        recent_fill::Again::Accepted => {
+            miss(&request_id);
+            return;
+        }
+        recent_fill::Again::No => {}
     }
 
     ask::finish(state, request_id, block_id, identity_id, origin, host, port, realm, is_proxy, subresource).await;
@@ -372,9 +386,7 @@ pub(crate) fn fall_through_to(
 }
 
 /// Called once a human approves in the pane, right before `cb.cont()`
-/// — the ONE place a plaintext password crosses into this process. Marks
-/// the protection space as "recently filled" so a fast re-challenge (a
-/// wrong saved credential) is recognized by [`run_challenge`] above.
+/// — the ONE place a plaintext password crosses into this process.
 pub async fn fill_credential(
     state: &Arc<AppState>,
     identity_id: &str,
@@ -400,7 +412,6 @@ pub async fn fill_credential(
         .and_then(|v| v.as_str())
         .ok_or("credential.Fill: response missing password")?
         .to_string();
-    recent_fill::mark(recent_fill::key(identity_id, origin, realm, is_proxy));
     Ok((username, password))
 }
 
@@ -460,7 +471,15 @@ pub async fn save_credential(
         }),
     )
     .await?;
+    // Whether the site takes this password isn't known yet.
+    recent_fill::forget(&recent_fill::key(&identity_id, origin, realm, is_proxy));
     Ok(())
+}
+
+/// The main page of pane `block_id` finished loading with `http_status`: a sign-in just answered for that page's own
+/// document, in that pane, was accepted.
+pub(crate) fn page_loaded(block_id: &str, url: &str, http_status: i32) {
+    recent_fill::page_loaded(block_id, url, http_status);
 }
 
 #[derive(Deserialize)]
@@ -569,20 +588,43 @@ pub(crate) async fn call_host_only_service(
     Ok(parsed.data.unwrap_or(serde_json::Value::Null))
 }
 
-/// Short-TTL "this protection space was just auto-filled" marker, used
-/// only to detect a wrong stored credential (see [`run_challenge`]'s use
-/// of `take_if_recent`). Deliberately separate from [`approval`]'s
-/// registry — different lifetime (survives past the approval itself,
-/// which is already resolved and gone by the time this matters) and
-/// different key shape (no request/window association at all, just a
-/// timestamp per protection space).
+/// What was answered for each protection space, to tell a wrong stored password from a page the signed-in user may
+/// not see. Deliberately separate from [`approval`]'s registry: different lifetime (it outlives the approval, which is
+/// resolved and gone by the time this matters) and different key shape (no request or window). CEF gives no "sign-in
+/// succeeded" signal, so two things are watched: a second challenge soon after an answer, and a page of the site loading.
 mod recent_fill {
     use super::*;
 
     pub const WINDOW: Duration = Duration::from_secs(15);
 
-    fn marks() -> &'static Mutex<HashMap<String, Instant>> {
-        static CELL: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    /// Answers in a row, with no page of the site loading, after which a 401 means the password: even one the site
+    /// took before can have been changed there, and it isn't tried for ever.
+    const UNLOADED_ANSWERS: u32 = 3;
+
+    struct Space {
+        origin: String,
+        /// Answers since a page of the site last loaded.
+        answers: u32,
+        /// An answer no page has loaded after: when, and the panes whose own page it answered.
+        tried: Option<(Instant, Vec<String>)>,
+        /// When the site was last seen to take this login.
+        accepted: Option<Instant>,
+    }
+
+    /// What a new challenge for a space means.
+    #[derive(Debug, PartialEq, Eq)]
+    pub enum Again {
+        /// Asked again right after the answer, and the login was never accepted, or has been tried too often since a
+        /// page last loaded: the password is wrong.
+        Refused,
+        /// The site takes this login: the 401 is about the page.
+        Accepted,
+        /// Nothing to go on: answer it as any challenge.
+        No,
+    }
+
+    fn marks() -> &'static Mutex<HashMap<String, Space>> {
+        static CELL: OnceLock<Mutex<HashMap<String, Space>>> = OnceLock::new();
         CELL.get_or_init(|| Mutex::new(HashMap::new()))
     }
 
@@ -596,27 +638,60 @@ mod recent_fill {
         format!("{identity_id}\u{0}{origin}\u{0}{realm}\u{0}{is_proxy}")
     }
 
-    pub fn mark(key: String) {
-        marks().lock().insert(key, Instant::now());
+    /// The space `key` of `origin` was just answered; `panes` are those whose own document asked.
+    pub fn mark(key: String, origin: &str, panes: Vec<String>) {
+        let mut g = marks().lock();
+        let space = g.entry(key).or_insert_with(|| Space { origin: origin.to_string(), answers: 0, tried: None, accepted: None });
+        space.answers = space.answers.saturating_add(1);
+        space.tried = Some((Instant::now(), panes));
     }
 
-    /// Whether `key` was marked within the last [`WINDOW`], without consuming it.
+    /// A main page loaded in `pane`. One that succeeded, of an answered site, starts its count of answers again, and
+    /// says the answer was accepted if it was that pane's own page that asked.
+    pub fn page_loaded(pane: &str, url: &str, http_status: i32) {
+        if !(200..400).contains(&http_status) {
+            return;
+        }
+        let Ok(page) = reqwest::Url::parse(url) else { return };
+        for space in marks().lock().values_mut() {
+            if !reqwest::Url::parse(&space.origin).is_ok_and(|site| site.origin() == page.origin()) {
+                continue;
+            }
+            space.answers = 0;
+            if space.tried.as_ref().is_some_and(|(at, panes)| at.elapsed() < WINDOW && panes.iter().any(|p| p == pane)) {
+                space.tried = None;
+                space.accepted = Some(Instant::now());
+            }
+        }
+    }
+
+    /// Whether `key` was answered within the last [`WINDOW`] and no page has loaded since, without consuming it.
     pub fn still_recent(key: &str) -> bool {
-        let mut g = marks().lock();
-        let now = Instant::now();
-        g.retain(|_, t| now.duration_since(*t) < WINDOW);
-        g.contains_key(key)
+        marks().lock().get(key).and_then(|s| s.tried.as_ref()).is_some_and(|(at, _)| at.elapsed() < WINDOW)
     }
 
-    /// If `key` was marked within the last [`WINDOW`], consume the mark
-    /// (so a THIRD challenge doesn't also read as "recent") and return
-    /// true. Also opportunistically drops any other stale entries so this
-    /// map can't grow unbounded across a long session.
-    pub fn take_if_recent(key: &str) -> bool {
+    /// Reads a new challenge for `key`, consuming the unconfirmed answer (so a THIRD challenge doesn't also read as
+    /// one right after it).
+    pub fn take(key: &str) -> Again {
         let mut g = marks().lock();
-        let now = Instant::now();
-        g.retain(|_, t| now.duration_since(*t) < WINDOW);
-        g.remove(key).is_some()
+        let Some(space) = g.get_mut(key) else { return Again::No };
+        match space.tried.take() {
+            Some((at, _)) if at.elapsed() < WINDOW => {
+                if space.accepted.is_none() || space.answers >= UNLOADED_ANSWERS {
+                    g.remove(key);
+                    return Again::Refused;
+                }
+                space.accepted = Some(Instant::now());
+                Again::Accepted
+            }
+            _ if space.accepted.is_some_and(|at| at.elapsed() < WINDOW) => Again::Accepted,
+            _ => Again::No,
+        }
+    }
+
+    /// Drops what is known of `key`: its password was replaced.
+    pub fn forget(key: &str) {
+        marks().lock().remove(key);
     }
 }
 
@@ -680,18 +755,87 @@ mod tests {
         }
     }
 
-    use super::recent_fill;
+    use super::recent_fill::{self, Again};
+
+    /// A protection space of its own per test: the marks are one map for the process.
+    fn answered(origin: &str, pane: &str) -> String {
+        let key = recent_fill::key("id", origin, "realm", false);
+        recent_fill::mark(key.clone(), origin, vec![pane.to_string()]);
+        key
+    }
 
     #[test]
     fn recent_fill_marks_and_consumes_once() {
-        let key = recent_fill::key("id", "https://a", "realm", false);
-        assert!(!recent_fill::take_if_recent(&key), "unmarked key must not read as recent");
-        recent_fill::mark(key.clone());
+        let key = recent_fill::key("id", "https://once.example", "realm", false);
+        assert_eq!(recent_fill::take(&key), Again::No, "unmarked key must not read as answered");
+        recent_fill::mark(key.clone(), "https://once.example", vec!["pane-once".to_string()]);
         assert!(recent_fill::still_recent(&key));
         assert!(recent_fill::still_recent(&key), "a look does not consume the mark");
-        assert!(recent_fill::take_if_recent(&key), "marked key must read as recent");
-        assert!(!recent_fill::take_if_recent(&key), "take_if_recent must consume the mark");
+        assert_eq!(recent_fill::take(&key), Again::Refused);
+        assert_eq!(recent_fill::take(&key), Again::No, "take must consume the mark");
         assert!(!recent_fill::still_recent(&key));
+    }
+
+    #[test]
+    fn a_401_after_a_page_of_the_site_loaded_does_not_refuse_the_login() {
+        let origin = "https://accepted.example";
+        let key = answered(origin, "pane-accepted");
+        recent_fill::page_loaded("pane-accepted", "https://accepted.example/home", 200);
+        assert_eq!(recent_fill::take(&key), Again::Accepted);
+        assert_eq!(recent_fill::take(&key), Again::Accepted, "and it isn't filled again at once");
+        // Filled again later, for a page that still answers 401: the site took this login before.
+        recent_fill::mark(key.clone(), origin, vec!["pane-accepted".to_string()]);
+        assert_eq!(recent_fill::take(&key), Again::Accepted);
+    }
+
+    #[test]
+    fn only_a_page_of_that_site_that_loaded_in_that_pane_counts() {
+        let key = answered("https://strict.example", "pane-strict");
+        recent_fill::page_loaded("pane-other", "https://strict.example/", 200);
+        recent_fill::page_loaded("pane-strict", "https://elsewhere.example/", 200);
+        recent_fill::page_loaded("pane-strict", "http://strict.example/", 200);
+        recent_fill::page_loaded("pane-strict", "https://strict.example/", 401);
+        recent_fill::page_loaded("pane-strict", "https://strict.example/", 0);
+        assert_eq!(recent_fill::take(&key), Again::Refused);
+    }
+
+    #[test]
+    fn a_page_loading_says_nothing_of_an_answer_to_something_else_on_it() {
+        let origin = "https://part.example";
+        let key = recent_fill::key("id", origin, "realm", false);
+        // No pane's own document asked: a subresource did.
+        recent_fill::mark(key.clone(), origin, Vec::new());
+        recent_fill::page_loaded("pane-part", origin, 200);
+        assert_eq!(recent_fill::take(&key), Again::Refused);
+    }
+
+    #[test]
+    fn an_accepted_login_is_refused_after_three_answers_with_no_page_loading() {
+        let origin = "https://changed.example";
+        let key = answered(origin, "pane-changed");
+        recent_fill::page_loaded("pane-changed", origin, 200);
+        let again = || {
+            recent_fill::mark(key.clone(), origin, vec!["pane-changed".to_string()]);
+            recent_fill::take(&key)
+        };
+        assert_eq!(again(), Again::Accepted);
+        assert_eq!(again(), Again::Accepted);
+        // Any page of the site that loads starts the count again.
+        recent_fill::page_loaded("pane-changed", origin, 200);
+        assert_eq!(again(), Again::Accepted);
+        assert_eq!(again(), Again::Accepted);
+        assert_eq!(again(), Again::Refused);
+        assert_eq!(again(), Again::Refused, "and it starts over as a login never accepted");
+    }
+
+    #[test]
+    fn a_newly_saved_password_has_not_been_accepted_yet() {
+        let origin = "https://renewed.example";
+        let key = answered(origin, "pane-renewed");
+        recent_fill::page_loaded("pane-renewed", origin, 200);
+        recent_fill::forget(&key);
+        recent_fill::mark(key.clone(), origin, vec!["pane-renewed".to_string()]);
+        assert_eq!(recent_fill::take(&key), Again::Refused);
     }
 
     #[test]

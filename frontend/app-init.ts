@@ -1074,6 +1074,12 @@ function initGlobalState(initOpts: AgentMuxInitOpts) {
     registerBrowserAndFloaterActions();
 }
 
+/** Tell the host which srv window this page is, and start saying how many unsaved files it holds. */
+function registerWindowWithHost(label: string, windowId: string): void {
+    getApi().registerBackendWindow(label, windowId);
+    void import("@/app/view/editor/editor-unsaved-publish").then(({ publishUnsavedFiles }) => publishUnsavedFiles(windowId));
+}
+
 async function initMux(initOpts: AgentMuxInitOpts) {
     const t0 = performance.now();
     const tlog = (label: string, since: number) => {
@@ -1264,7 +1270,7 @@ async function initMux(initOpts: AgentMuxInitOpts) {
         const wid = initOpts.windowId;
         console.log(`[wave] registerBackendWindow decision: wlabel=${wlabel} wid=${wid ?? "(falsy)"}`);
         if (wid) {
-            getApi().registerBackendWindow(wlabel, wid);
+            registerWindowWithHost(wlabel, wid);
         } else {
             console.error(`[wave] registerBackendWindow SKIPPED — windowId is falsy`);
         }

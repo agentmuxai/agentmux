@@ -116,6 +116,29 @@ beforeEach(async () => {
 });
 afterEach(cleanup);
 
+describe("passkeys", () => {
+    it("leaves them off the list, says how many can't be exported before and after, and sends none", async () => {
+        entries = [...ENTRIES, entry("passkey-1", "Example passkey", "passkey", "logins"), entry("passkey-2", "Work passkey", "passkey", "logins")];
+        await refreshVault();
+        await open();
+        expect(group().textContent).not.toContain("Example passkey");
+        expect(dialog().textContent).toContain("2 passkeys can't be exported");
+        fill(PASS);
+        // One entry unticked: the ids sent are the other listed ones, with no passkey among them.
+        fireEvent.click(screen.getByRole("checkbox", { name: "Alex" }));
+        vaultExport.mockResolvedValueOnce({ count: 5, file_name: "b.vault" });
+        fireEvent.click(save());
+        await screen.findByText(/Saved/);
+        expect(exportCalls()[0].ids).toEqual(ALL_IDS.filter((id) => id !== "ssn-alex"));
+        expect(dialog().textContent).toContain("2 passkeys can't be exported");
+    });
+
+    it("says nothing about them when the Vault has none", async () => {
+        await open();
+        expect(dialog().textContent).not.toContain("passkey");
+    });
+});
+
 describe("the passphrase meter", () => {
     it("has the minimum it says, and calls anything under it too short", () => {
         expect(MIN_PASSPHRASE).toBe(8);
