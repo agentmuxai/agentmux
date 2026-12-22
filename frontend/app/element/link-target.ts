@@ -11,7 +11,8 @@ import { isNetworkPath } from "./network-path";
  *  - `web`: an http(s) page (the system browser; a browser pane on middle-click).
  *  - `file`: a local path, written as `C:/…`, `C:\…`, `/…`, `~/…` or a `file:` URL
  *    (opened in the Editor, or in Files when it is a folder).
- *  - `task`: `agentmux://task/<n>`, the Kanban card for task #n.
+ *  - `task`: `agentmux://task/<n>`, the Kanban card for task #n on the default board; with `?board=<slug>`, task
+ *    #n of that board.
  *  - `agent`: `agentmux://agent/<id>`, an agent's pane.
  *  - `entityfile`: `agentmux://file?path=<path>`, a file a message names. It is opened only from the pane the
  *    message is in, whose own folders srv checks the path against (links/entities/kinds/file.ts).
@@ -24,14 +25,14 @@ import { isNetworkPath } from "./network-path";
 type LinkTarget =
     | { kind: "web"; url: string }
     | { kind: "file"; path: string }
-    | { kind: "task"; num: number }
+    | { kind: "task"; num: number; board?: string }
     | { kind: "agent"; id: string }
     | { kind: "entityfile"; path: string }
     | { kind: "place"; link: ParsedDeepLink }
     | { kind: "blocked" }
     | { kind: "other" };
 
-const TASK_LINK = /^agentmux:\/\/task\/(\d{1,9})\/?$/i;
+const TASK_LINK = /^agentmux:\/\/task\/(\d{1,9})\/?(?:\?board=([a-z0-9][a-z0-9-]{0,23}))?$/i;
 const FILE_ENTITY_LINK = /^agentmux:\/\/file\?path=([^&#\s]{1,2000})$/i;
 const AGENT_LINK = /^agentmux:\/\/agent\/([^/?#\s]{1,200})\/?$/i;
 const DRIVE_PATH = /^[A-Za-z]:(?:[\\/]|%5C)/i;
@@ -69,7 +70,7 @@ export function classifyHref(href: string | null | undefined): LinkTarget {
     if (/^https?:\/\//i.test(text)) return { kind: "web", url: text };
     if (/^agentmux:/i.test(text)) {
         const task = TASK_LINK.exec(text);
-        if (task) return { kind: "task", num: Number(task[1]) };
+        if (task) return { kind: "task", num: Number(task[1]), ...(task[2] ? { board: task[2].toLowerCase() } : {}) };
         const entityFile = FILE_ENTITY_LINK.exec(text);
         if (entityFile) return pathTarget("entityfile", decode(entityFile[1]));
         const agent = AGENT_LINK.exec(text);

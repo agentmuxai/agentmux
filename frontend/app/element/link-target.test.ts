@@ -67,6 +67,14 @@ describe("classifyHref", () => {
         }
     });
 
+    it("reads the board a task link names", () => {
+        expect(classifyHref("agentmux://task/45?board=wish")).toEqual({ kind: "task", num: 45, board: "wish" });
+        expect(classifyHref("agentmux://task/45?board=Client-X")).toEqual({ kind: "task", num: 45, board: "client-x" });
+        for (const href of ["agentmux://task/45?board=", "agentmux://task/45?board=a b", "agentmux://task/45?board=wish&do=cancel"]) {
+            expect(classifyHref(href)).toEqual({ kind: "blocked" });
+        }
+    });
+
     it("reads any other agentmux: URL that is a place in AgentMux as a place, and blocks one that isn't", () => {
         const place = classifyHref("agentmux://settings/recording#recording.engine");
         expect(place.kind).toBe("place");
