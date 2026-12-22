@@ -198,6 +198,51 @@ describe("Notifications & Tray — desktop notifications", () => {
     });
 });
 
+describe("Notifications & Tray — quiet hours", () => {
+    beforeEach(() => {
+        setConfig.mockReset();
+        getAutostartStatus.mockReset().mockResolvedValue({ available: true, enabled: false });
+        useHost();
+        settings = {};
+    });
+    afterEach(() => cleanup());
+
+    const quietInput = () =>
+        document.getElementById("setting-notifications.quiet_hours")?.querySelector("input") as HTMLInputElement | null;
+
+    it("rejects text srv would ignore, shows the example inline, and does not save it", () => {
+        render(() => <NotificationsSection />);
+        const input = quietInput();
+        expect(input).not.toBeNull();
+        input!.value = "10pm-7am";
+        fireEvent.blur(input!);
+        expect(setConfig).not.toHaveBeenCalled();
+        expect(screen.getByText("Use 22:00-07:00")).toBeTruthy();
+        expect(input!.getAttribute("aria-invalid")).toBe("true");
+    });
+
+    it("saves a valid 24-hour window as typed and clears an earlier error", () => {
+        render(() => <NotificationsSection />);
+        const input = quietInput()!;
+        input.value = "10pm-7am";
+        fireEvent.blur(input);
+        input.value = "22:00-08:00";
+        fireEvent.blur(input);
+        expect(setConfig).toHaveBeenCalledWith(expect.anything(), { "notify:quiethours": "22:00-08:00" });
+        expect(screen.queryByText("Use 22:00-07:00")).toBeNull();
+        expect(input.getAttribute("aria-invalid")).toBeNull();
+    });
+
+    it("still clears quiet hours when the field is left empty", () => {
+        render(() => <NotificationsSection />);
+        const input = quietInput()!;
+        input.value = "   ";
+        fireEvent.blur(input);
+        expect(setConfig).toHaveBeenCalledWith(expect.anything(), { "notify:quiethours": null });
+        expect(screen.queryByText("Use 22:00-07:00")).toBeNull();
+    });
+});
+
 describe("Notifications & Tray — a host without a tray or login entries", () => {
     beforeEach(() => {
         getAutostartStatus.mockReset().mockResolvedValue({ available: false, enabled: false });
