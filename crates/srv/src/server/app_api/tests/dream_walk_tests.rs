@@ -147,6 +147,7 @@ async fn a_walk_that_goes_away_closes_the_tasks_its_pass_made_for_assistants() {
         last_used_at: None,
         paused_for: None,
         paused_until: None,
+        expires_at: None,
     };
     let work_id = crate::server::assistant::dream_pass::make_task(&state, &entry).unwrap();
     let mut walk = ctx(Vec::new(), "", Privacy::Private);
