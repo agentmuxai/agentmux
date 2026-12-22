@@ -39,6 +39,11 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
     let (mut req, id) = build_request(node, scope)?;
     let to = req.target_agent.clone();
     let state = crate::drone::host::state()?;
+    let one_step_message = crate::server::drone_handlers::one_step_kind_of(state, &scope.drone_id).as_deref() == Some("message");
+    if one_step_message {
+        // A scheduled prompt job's one-step Message sends the same run line the old cron message action did.
+        req.message = with_scheduled_run_line(req.message, scope);
+    }
     if let Some(run) = req.drone_run.as_mut() {
         (run.owner, run.editor) = authors(&*state.id_store, &scope.drone_id);
     }
@@ -51,7 +56,37 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
     // future inline in each frame of its recursion (a for-each body). Held here, it would carry the delivery's size into every
     // frame, and a test thread's stack on Windows is close to what the deepest scheduler test uses.
     let answer = Box::pin(crate::server::reactive::deliver(state, crate::server::ReactiveAuthVia::FullAuthKey, "", req)).await;
+    if one_step_message && answer.get("held").and_then(Value::as_bool) == Some(true) {
+        let why = answer.get("held_reason").and_then(Value::as_str).unwrap_or("not_running");
+        return Err(format!("message to {to} wasn't delivered: held ({why})"));
+    }
     outcome(&answer, &to, &id)
+}
+
+/// A one-step Message job's prompt with the jobs ledger's closing line (and the late note for a catch-up run), as
+/// `cron::fire_message` wrote it; a slash command keeps exactly its own text.
+pub(crate) fn with_scheduled_run_line(body: String, scope: &ExecutionScope) -> String {
+    let Some(run_id) = scope
+        .trigger
+        .get("run_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return body;
+    };
+    if body.trim_start().starts_with('/') {
+        return body;
+    }
+    let late_for = if scope.trigger.get("kind").and_then(Value::as_str) == Some(crate::backend::jobs::TRIGGER_CATCH_UP) {
+        scope.trigger.get("scheduled_for_ms").and_then(Value::as_i64)
+    } else {
+        None
+    };
+    format!(
+        "{body}\n\n{}",
+        crate::backend::jobs::brief_line(run_id, late_for, agentmux_common::time::now_ms())
+    )
 }
 
 /// What `reactive::deliver` answered, as the block's output. Delivered (here or forwarded) and held
@@ -206,6 +241,23 @@ mod tests {
         assert_eq!(err, "message to nobody wasn't delivered: agent not found: nobody");
         let bare = outcome(&json!({ "success": false }), "x", "m6").unwrap_err();
         assert!(bare.ends_with("no reason given"), "{bare}");
+    }
+
+    #[test]
+    fn a_scheduled_prompt_carries_its_run_line_and_a_late_note_but_a_slash_command_stays() {
+        let mut scope = ExecutionScope::new();
+        scope.trigger = json!({ "kind": "schedule", "run_id": "run-7", "scheduled_for_ms": 1_700_000_000_000i64 });
+        let body = with_scheduled_run_line("check the build".into(), &scope);
+        assert!(body.starts_with("check the build\n\n(Scheduled run run-7."), "{body}");
+        assert!(body.contains("Schedule action report with run_id \"run-7\""), "{body}");
+        assert!(!body.contains("(late)"), "{body}");
+        scope.trigger = json!({ "kind": "catch_up", "run_id": "run-7", "scheduled_for_ms": 1_700_000_000_000i64 });
+        let late = with_scheduled_run_line("check the build".into(), &scope);
+        assert!(late.contains("It was due ") && late.contains("(late)"), "{late}");
+        assert_eq!(with_scheduled_run_line("/compact".into(), &scope), "/compact");
+        assert_eq!(with_scheduled_run_line("  /compact".into(), &scope), "  /compact");
+        scope.trigger = json!({ "kind": "manual" });
+        assert_eq!(with_scheduled_run_line("plain".into(), &scope), "plain");
     }
 
     #[test]

@@ -331,7 +331,7 @@ async fn hold_with_reason(
     replay: &mut replay::Reservation,
 ) -> Option<serde_json::Value> {
     use crate::backend::storage::jekt_held::HoldOutcome;
-    if !hold_applies(auth_via, req, resp) && !peer_waits(reason, req, resp) {
+    if !hold_applies(state, auth_via, req, resp) && !peer_waits(reason, req, resp) {
         return None;
     }
     let mut held = held_row(req, resp.request_id.clone(), agentmux_common::time::now_ms());
@@ -551,6 +551,7 @@ pub(super) fn verified_peer(req: &InjectionRequest) -> bool {
 /// and an id to key the row by. A LAN or WAN caller fills the hold only for an agent
 /// that can't work, and only with proof of its sender (`hold_applies_to_peer`).
 pub(super) fn hold_applies(
+    state: &AppState,
     auth_via: super::ReactiveAuthVia,
     req: &InjectionRequest,
     resp: &crate::backend::reactive::types::InjectionResponse,
@@ -558,6 +559,7 @@ pub(super) fn hold_applies(
     auth_via == super::ReactiveAuthVia::FullAuthKey
         && req.delivery_tier.as_deref() == Some("host")
         && req.source_agent.as_deref() != Some("cron")
+        && !is_one_step_message(state, req)
         && !resp.request_id.is_empty()
 }
 
@@ -640,6 +642,16 @@ pub(crate) fn agent_unavailable(
 /// exclusions (a cron fire, no id to key the row by), without the full-key, host-tier condition. A
 /// message with files is held with them: the files route reads them into the attachment store first
 /// ([`peer_files_wait`]), so the replay finds them.
+/// Whether `req` is a one-step Message job's prompt: like the old cron message action, it is never held, so a
+/// stopped target answers "agent not found" (a missed fire) instead of keeping a copy per schedule slot.
+fn is_one_step_message(state: &AppState, req: &InjectionRequest) -> bool {
+    req.source_agent.as_deref() == Some("drone")
+        && req
+            .drone_run
+            .as_ref()
+            .is_some_and(|run| crate::server::drone_handlers::one_step_kind_of(state, &run.drone_id).as_deref() == Some("message"))
+}
+
 fn hold_applies_to_peer(
     req: &InjectionRequest,
     resp: &crate::backend::reactive::types::InjectionResponse,

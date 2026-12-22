@@ -32,6 +32,8 @@ fn kind_label(kind: &str) -> &str {
 /// already exists elsewhere on a new drone) gets a new id and starts paused, so two drones do not fire the same schedule
 /// by accident.
 pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &str) -> Result<(), String> {
+    // A person's window is the operator: its display label is never an agent's name or a trigger's creator.
+    let saved_by = if saved_by.trim().starts_with("person:") { "operator" } else { saved_by };
     let existing = if cmd.id.is_empty() { None } else { state.id_store.drone_get(&cmd.id).ok().flatten() };
     let existing_triggers: Vec<DroneTrigger> = existing.as_ref().map(|d| d.triggers().to_vec()).unwrap_or_default();
     let mut triggers = match cmd.triggers.take() {
@@ -91,6 +93,9 @@ pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &
                 t.paused_reason = "copied (paused)".to_string();
             }
         }
+        if t.created_by.trim().starts_with("person:") {
+            t.created_by = "operator".to_string();
+        }
         if t.created_by.trim().is_empty() {
             t.created_by = if actor_slug.is_empty() { saved_by.trim().to_string() } else { actor_slug.clone() };
         }
@@ -100,7 +105,7 @@ pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &
         if t.owner.trim().is_empty() && !actor_uid.is_empty() {
             t.owner = actor_uid.clone();
         }
-        if t.last_written_by.trim().is_empty() {
+        if t.last_written_by.trim().starts_with("person:") || t.last_written_by.trim().is_empty() {
             t.last_written_by = saved_by.to_string();
         }
         if t.tz.trim().is_empty() {

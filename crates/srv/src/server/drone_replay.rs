@@ -107,7 +107,7 @@ pub(crate) async fn replay_drone_run_as(state: &AppState, cmd: ReplayRunReq, by:
     let by = by.unwrap_or(crate::backend::jobs::BY_OPERATOR);
     let ledger_run = ledger.and_then(|l| l.drone_started_by(&run_id, &drone_id, &wf.name, started_at, &trigger, by).map(|id| (l, id)));
     let reads_vault = graph_reads_vault || crate::server::chat_drones::saved_reads_vault(state, &drone_id);
-    spawn_run_drain(state, handle, drone_id, started_at, ledger_run, reads_vault);
+    spawn_run_drain(state, handle, drone_id, started_at, ledger_run, reads_vault, None);
     Ok(ReplayRunResp { run_id, forked_from: cmd.run_id, from_step: cmd.from_step, real: cmd.do_it_for_real })
 }
 

@@ -689,7 +689,7 @@ pub(crate) async fn route_for_absent(
     resp: &crate::backend::reactive::types::InjectionResponse,
 ) -> AbsentRoute {
     use crate::muxbus::wan_lease;
-    if !hold_applies(auth_via, req, resp) {
+    if !hold_applies(state, auth_via, req, resp) {
         return AbsentRoute::Relay;
     }
     let mstore = state.mstore.clone();
