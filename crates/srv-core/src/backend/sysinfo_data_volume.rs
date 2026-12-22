@@ -23,11 +23,11 @@ pub(super) fn mark_windows(values: &mut HashMap<String, f64>) {
     }
 }
 
-/// The upper-case drive letter a Windows path starts with (`C:\Users\me`, `c:/x`, `\?\D:\y`); `None` for a path with no drive (a
+/// The upper-case drive letter a Windows path starts with (`C:\Users\me`, `c:/x`, `\\?\D:\y`); `None` for a path with no drive (a
 /// UNC share, a relative path), which names no volume the Disk readout lists.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn drive_letter_of(path: &str) -> Option<char> {
-    let mut chars = path.trim_start_matches(r"\?\").chars();
+    let mut chars = path.trim_start_matches(r"\\?\").chars();
     let letter = chars.next().filter(char::is_ascii_alphabetic)?;
     (chars.next() == Some(':')).then(|| letter.to_ascii_uppercase())
 }
@@ -40,12 +40,13 @@ mod tests {
     fn the_drive_of_a_windows_path_is_its_upper_case_letter() {
         assert_eq!(drive_letter_of(r"C:\Users\me\.agentmux"), Some('C'));
         assert_eq!(drive_letter_of("e:/data"), Some('E'));
-        assert_eq!(drive_letter_of(r"\?\D:\agentmux"), Some('D'), "the long-path prefix is looked through");
+        assert_eq!(drive_letter_of(r"\\?\D:\agentmux"), Some('D'), "the long-path prefix is looked through");
+        assert_eq!(drive_letter_of(r"\\?\UNC\server\share"), None, "a verbatim share has no drive");
     }
 
     #[test]
     fn a_path_with_no_drive_names_no_volume() {
-        assert_eq!(drive_letter_of(r"\server\share\x"), None);
+        assert_eq!(drive_letter_of(r"\\server\share\x"), None);
         assert_eq!(drive_letter_of(".agentmux"), None);
         assert_eq!(drive_letter_of("/home/me"), None);
         assert_eq!(drive_letter_of(""), None);
