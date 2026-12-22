@@ -46,6 +46,45 @@ export async function setAwayAllowed(on: boolean): Promise<string | null> {
     }
 }
 
+/** The slower read while some pairing waits for the browser's key: `sync` starts it when one does and ends it when none does; `stop` ends it. */
+function createWaitingWatch(read: () => Promise<void>, anyWaiting: () => boolean) {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const stop = () => {
+        if (timer !== undefined) clearInterval(timer);
+        timer = undefined;
+    };
+    const sync = () => {
+        if (!anyWaiting()) return stop();
+        if (timer === undefined) timer = setInterval(() => void read(), WAITING_MS);
+    };
+    return { sync, stop };
+}
+
+/** The person's gestures on a pairing. Each is the call, its refusal shown if there is one, then the list read again. */
+function createGestures(setError: (text: string | null) => void, refresh: () => Promise<void>) {
+    const act = async (call: () => Promise<unknown>): Promise<void> => {
+        setError(null);
+        try {
+            await call();
+        } catch (e) {
+            setError(refusalText(e));
+        }
+        await refresh();
+    };
+
+    /** "Disconnect": ends one pairing. `mismatch` says the codes did not match, which srv logs as such. */
+    const disconnect = (pairingId: string, mismatch?: boolean) =>
+        act(() => RpcApi.AwayRevokeCommand(TabRpcClient, mismatch ? { pairing_id: pairingId, mismatch } : { pairing_id: pairingId }));
+
+    /** "It matches": the person compared the check codes. srv works the code out again from the cloud's list before it confirms. */
+    const confirm = (pairingId: string, shown: string) => act(() => RpcApi.AwayConfirmCommand(TabRpcClient, { pairing_id: pairingId, code: shown }));
+
+    /** "It doesn't match": the codes differ, so this pairing is ended for good (srv logs it as a possible interception). */
+    const noMatch = (pairingId: string) => disconnect(pairingId, true);
+
+    return { disconnect, confirm, noMatch };
+}
+
 /** The block's state. Call it once inside the component: its timers end with the component. */
 export function createAwayPanel(now: () => number = Date.now) {
     const [code, setCode] = createSignal<AwayCode | null>(null);
@@ -57,13 +96,9 @@ export function createAwayPanel(now: () => number = Date.now) {
     let tick: ReturnType<typeof setInterval> | undefined;
     let expiry: ReturnType<typeof setTimeout> | undefined;
     let watch: ReturnType<typeof setInterval> | undefined;
-    // The slower read while a pairing is claimed but has no browser key yet: apart from the code's own timers, so a new code does not end it.
-    let waiting: ReturnType<typeof setInterval> | undefined;
+    // The slower read while a pairing waits for the browser's key: apart from the code's own timers, so a new code does not end it.
+    const waiting = createWaitingWatch(() => refresh(), () => pairings().some((p) => !p.confirmed && !p.revoked && !p.check_code));
 
-    const stopWaiting = () => {
-        if (waiting !== undefined) clearInterval(waiting);
-        waiting = undefined;
-    };
     const stopTimers = () => {
         if (expiry !== undefined) clearTimeout(expiry);
         if (watch !== undefined) clearInterval(watch);
@@ -75,7 +110,7 @@ export function createAwayPanel(now: () => number = Date.now) {
     onCleanup(() => {
         generation++;
         stopTimers();
-        stopWaiting();
+        waiting.stop();
     });
 
     /** Reads the browsers paired from this computer. A failure is shown; the list stays as it was. */
@@ -86,18 +121,12 @@ export function createAwayPanel(now: () => number = Date.now) {
             // Turned off, or the block gone, while this was being read: its answer is dropped.
             if (started !== generation) return;
             setPairings(out.pairings.filter((p) => !p.revoked));
-            keepWaiting();
+            waiting.sync();
         } catch (e) {
             if (started === generation) setError(refusalText(e));
         }
     };
 
-    /** Reads the list again every WAITING_MS while some pairing has no check code yet (the browser has not sent its key), and not otherwise. */
-    const keepWaiting = () => {
-        const waitingFor = pairings().some((p) => !p.confirmed && !p.revoked && !p.check_code);
-        if (waitingFor && waiting === undefined) waiting = setInterval(() => void refresh(), WAITING_MS);
-        if (!waitingFor) stopWaiting();
-    };
 
     /** Drops the code from the screen: its time is up, or AgentMux Away was turned off. */
     const clearCode = () => {
@@ -131,32 +160,13 @@ export function createAwayPanel(now: () => number = Date.now) {
         }
     };
 
-    /** One of the person's gestures on a pairing: the call, its refusal shown if there is one, then the list read again. */
-    const act = async (call: () => Promise<unknown>): Promise<void> => {
-        setError(null);
-        try {
-            await call();
-        } catch (e) {
-            setError(refusalText(e));
-        }
-        await refresh();
-    };
-
-    /** "Disconnect": ends one pairing, then reads the list again. `mismatch` says the codes did not match, which srv logs as such. */
-    const disconnect = (pairingId: string, mismatch?: boolean) =>
-        act(() => RpcApi.AwayRevokeCommand(TabRpcClient, mismatch ? { pairing_id: pairingId, mismatch } : { pairing_id: pairingId }));
-
-    /** "It matches": the person compared the check codes. srv works the code out again from the cloud's list before it confirms. */
-    const confirm = (pairingId: string, shown: string) => act(() => RpcApi.AwayConfirmCommand(TabRpcClient, { pairing_id: pairingId, code: shown }));
-
-    /** "It doesn't match": the codes differ, so this pairing is ended for good (srv logs it as a possible interception). */
-    const noMatch = (pairingId: string) => disconnect(pairingId, true);
+    const { disconnect, confirm, noMatch } = createGestures(setError, refresh);
 
     /** AgentMux Away was turned off: nothing stays on screen. */
     const reset = () => {
         generation++;
         clearCode();
-        stopWaiting();
+        waiting.stop();
         setPairings([]);
         setError(null);
     };
