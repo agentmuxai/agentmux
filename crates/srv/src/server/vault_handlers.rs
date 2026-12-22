@@ -523,14 +523,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         "reveal" => op_reveal(store, &body),
         // A pass: the person has just confirmed it is them, for this entry, part and use. Spent by the
         // `reveal` (or the unencrypted export) that follows, once, within 30 seconds.
-        "pass" => {
-            let action = text_arg(&body, "action");
-            if !matches!(action.as_str(), "revealed" | "copied" | vault::pass::EXPORTED) {
-                return Err(shape_error("a pass"));
-            }
-            vault::pass::issue(&text_arg(&body, "id"), &text_arg(&body, "part"), &action);
-            Ok((json!({}), false))
-        }
+        "pass" => op_pass(&body),
         // The host's report on a copy, after it tried the clipboard.
         "record_copy" => {
             vault::record_copy(store, &text_arg(&body, "id"), &text_arg(&body, "part"), body.get("done").and_then(Value::as_bool).unwrap_or(false))?;
@@ -609,6 +602,15 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         }
         other => Err(format!("unknown Vault operation {other:?}")),
     }
+}
+
+fn op_pass(body: &Value) -> OpResult {
+    let action = text_arg(body, "action");
+    if !matches!(action.as_str(), "revealed" | "copied" | vault::pass::EXPORTED) {
+        return Err(shape_error("a pass"));
+    }
+    vault::pass::issue(&text_arg(body, "id"), &text_arg(body, "part"), &action);
+    Ok((json!({}), false))
 }
 
 fn op_list(state: &AppState, store: &Store) -> OpResult {
