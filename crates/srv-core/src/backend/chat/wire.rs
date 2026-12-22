@@ -185,11 +185,26 @@ pub struct Ids {
 impl Ids {
     /// A wire person as a principal here: me (by my id, or by the peer's own id when the peer is my machine) is the local person.
     pub fn to_local(&self, person: &str, name: &str) -> Option<ChatPrincipal> {
+        self.at_home(self.swapped(person), name)
+    }
+
+    /// What that machine calls itself is the person its pairing is kept under here. When the two ids differ, whoever here has the
+    /// id it calls itself (another person, or me) is named to it by the kept one, so no two people share a wire id. Its own
+    /// inverse; nothing to do for my own machine.
+    fn swapped<'a>(&'a self, id: &'a str) -> &'a str {
+        match id {
+            _ if self.peer_is_me => id,
+            _ if id == self.peer => &self.peer_says,
+            _ if id == self.peer_says => &self.peer,
+            _ => id,
+        }
+    }
+
+    /// The principal of a person id as this machine keeps it.
+    fn at_home(&self, person: &str, name: &str) -> Option<ChatPrincipal> {
         if person == self.me || (self.peer_is_me && person == self.peer) {
             return Some(super::rules::local_person());
         }
-        // What that machine calls itself is the person its pairing is kept under here.
-        let person = if !self.peer_is_me && person == self.peer_says { self.peer.as_str() } else { person };
         let id = person.replacen(':', "_", 1);
         if !valid_principal_id(&id) || !(id.starts_with("acct_") || id.starts_with("loc_")) {
             return None;
@@ -204,16 +219,15 @@ impl Ids {
             return None;
         }
         if who.id == "local" {
-            return Some(if self.peer_is_me { self.peer.clone() } else { self.me.clone() });
+            return Some(if self.peer_is_me { self.peer.clone() } else { self.swapped(&self.me).to_string() });
         }
-        let person = who.id.replacen('_', ":", 1);
-        let person = if !self.peer_is_me && person == self.peer { self.peer_says.clone() } else { person };
+        let person = self.swapped(&who.id.replacen('_', ":", 1)).to_string();
         (person.starts_with("acct:") || person.starts_with("loc:")).then_some(person).filter(|p| p.chars().count() <= MAX_ID_CHARS)
     }
 
     /// The person who sent a request from the peer's install: the peer's person (the local one, when the peer is my own machine).
     pub fn author(&self, name: &str) -> Option<ChatPrincipal> {
-        self.to_local(&self.peer, name)
+        self.at_home(&self.peer, name)
     }
 }
 
@@ -244,6 +258,28 @@ mod tests {
         assert_eq!(second.to_wire(&them).as_deref(), Some("loc:bbbb"), "and it is told of itself by the id it knows");
         assert_eq!(second.author("Pat").unwrap().key(), "person:loc_cccc");
         assert_eq!(second.to_local("acct:aaaa", "Me").unwrap().key(), "person:local");
+    }
+
+    #[test]
+    fn two_people_a_machine_would_call_by_one_id_stay_two_on_the_wire() {
+        // A second machine announces "loc:bbbb", already kept for another person here, so it is kept as "loc:cccc".
+        let second = Ids { me: "acct:aaaa".into(), peer: "loc:cccc".into(), peer_says: "loc:bbbb".into(), peer_is_me: false };
+        let first = ChatPrincipal { kind: ChatPrincipalKind::Person, id: "loc_bbbb".into(), name: "Pat".into() };
+        let it = second.author("Pat").unwrap();
+        assert_eq!((second.to_wire(&it).as_deref(), second.to_wire(&first).as_deref()), (Some("loc:bbbb"), Some("loc:cccc")));
+        // What comes back under each names the same person again.
+        assert_eq!(second.to_local("loc:bbbb", "Pat").unwrap().key(), it.key());
+        assert_eq!(second.to_local("loc:cccc", "Pat").unwrap().key(), first.key());
+    }
+
+    #[test]
+    fn a_machine_that_calls_itself_by_my_id_is_not_taken_for_me() {
+        let same = Ids { me: "acct:aaaa".into(), peer: "acct:dddd".into(), peer_says: "acct:aaaa".into(), peer_is_me: false };
+        assert_eq!(same.to_local("acct:aaaa", "Them").unwrap().key(), "person:acct_dddd");
+        assert_eq!(same.author("Them").unwrap().key(), "person:acct_dddd");
+        let mine = same.to_wire(&super::super::rules::local_person()).unwrap();
+        assert_eq!(mine, "acct:dddd", "I am named apart from the id it calls itself");
+        assert_eq!(same.to_local(&mine, "Me").unwrap().key(), "person:local");
     }
 
     #[test]
