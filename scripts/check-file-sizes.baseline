@@ -22,4 +22,4 @@
 1984 crates/srv-core/src/persist_subscriber.rs
 1509 crates/srv-core/src/registry/migrate.rs
 1800 crates/srv/src/server/muxspect_handlers.rs
-1846 frontend/app/view/swarm/swarm-model.ts
+1822 frontend/app/view/swarm/swarm-model.ts

@@ -1,6 +1,6 @@
 # Spec: Rename the Swarm pane to Fleet
 
-**Status:** Approved 2026-12-21. Built in the slices of section 5.
+**Status:** Active: approved 2026-12-21, built in the slices of section 5, the first in PR #11143.
 **Author:** Camper@narko.
 **Measured from:** agentmux `origin/main` `bd356d7952`; agentmux-docs and agentmux-mobile `origin/main` fetched 2026-12-21.
 
