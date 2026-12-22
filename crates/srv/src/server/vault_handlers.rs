@@ -483,17 +483,20 @@ fn text_arg(body: &Value, key: &str) -> String {
     body.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
+/// The edit form's save. `opened_at` is the entry's `updated_at` as the form opened.
+fn op_update(store: &Store, body: Value) -> OpResult {
+    let opened_at = body.get("opened_at").and_then(Value::as_i64);
+    let change: EntryChange = serde_json::from_value(body).map_err(|_| shape_error("a change"))?;
+    vault::update_from_form(store, change, opened_at)?;
+    Ok((json!({}), true))
+}
+
 /// One operation of the pane's route, by name.
 fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
     match op {
         "list" => op_list(state, store),
         "create" => op_create(store, body),
-        "update" => {
-            let opened_at = body.get("opened_at").and_then(Value::as_i64);
-            let change: EntryChange = serde_json::from_value(body).map_err(|_| shape_error("a change"))?;
-            vault::update_from_form(store, change, opened_at)?;
-            Ok((json!({}), true))
-        }
+        "update" => op_update(store, body),
         // One part's value, for Reveal and Copy. The host asks only after
         // the OS has confirmed the person.
         "reveal" => op_reveal(store, &body),
