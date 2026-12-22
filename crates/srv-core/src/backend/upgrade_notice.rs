@@ -87,6 +87,11 @@ fn read(dir: &Path) -> Option<Record> {
     std::fs::read(dir.join(RECORD_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok())
 }
 
+/// The version that last started in the channel folder `dir`.
+pub(crate) fn last_started_version(dir: &Path) -> Option<String> {
+    read(dir).map(|r| r.version)
+}
+
 /// Replace the record (`std::fs::rename` replaces an existing file on
 /// Windows too: `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`).
 fn write(dir: &Path, record: &Record) {
