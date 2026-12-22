@@ -259,6 +259,7 @@ async fn the_fleet_feed_gives_a_caller_that_is_not_my_own_fleet_the_names_and_st
         channels_running: 1,
         agent_status: Default::default(),
         agent_lines: [("lazo".to_string(), "Fixing the login race".to_string())].into_iter().collect(),
+        hidden_from_devices: Default::default(),
     });
     let app = crate::server::build_router(state.clone());
     let (own_seed, own) = peer(64);
@@ -924,6 +925,7 @@ fn observe_one_agent(state: &AppState) {
         channels_running: 1,
         agent_status: Default::default(),
         agent_lines: [("lazo".to_string(), "Fixing the login race".to_string())].into_iter().collect(),
+        hidden_from_devices: Default::default(),
     });
 }
 
