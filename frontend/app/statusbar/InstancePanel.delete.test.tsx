@@ -18,6 +18,7 @@ const h = vi.hoisted(() => {
         closed: [] as any[],
         agents: [] as { block_id: string; name: string; working: boolean }[],
         slots: [] as string[],
+        unsaved: 0,
         getObject: (oref: string) => {
             const id = oref.startsWith("window:") ? oref.slice("window:".length) : null;
             return id && windowWorkspaces[id] ? { oid: id, workspaceid: windowWorkspaces[id], meta: {} } : null;
@@ -57,7 +58,7 @@ vi.mock("@/util/clipboard", () => ({ writeText: vi.fn() }));
 vi.mock("@/store/mos", () => ({ getObjectValue: (o: string) => h.getObject(o), getMuxObjectAtom: (o: string) => () => h.getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
 vi.mock("@/app/store/mos", () => ({ getObjectValue: (o: string) => h.getObject(o), getMuxObjectAtom: (o: string) => () => h.getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
 const services = vi.hoisted(() => () => ({
-    ObjectService: { UpdateObjectMeta: async () => {} },
+    ObjectService: { UpdateObjectMeta: async () => {}, GetObject: async () => ({ meta: { "window:unsavedfiles": h.unsaved } }) },
     WorkspaceService: { RenameUserWorkspace: async () => {}, Flush: () => {} },
     WindowService: {
         ListClosedWindows: async () => h.closed,
@@ -122,6 +123,7 @@ beforeEach(() => {
     h.closed = [];
     h.agents = [];
     h.slots = [];
+    h.unsaved = 0;
     setEntries([{ label: "main", windowId: "win1" }]);
     setFloating([]);
 });
@@ -182,6 +184,22 @@ describe("a trash on every window line", () => {
         expect(h.calls).toEqual(["discard:winF", "closeByLabel:floating-1"]);
         // Its line goes at once: the host still lists the pane while it tears it down.
         expect(screen.queryByRole("button", { name: /^Close .+/ })).toBeNull();
+        expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("asks in the panel before removing another window that holds unsaved text", async () => {
+        h.unsaved = 2;
+        setEntries([
+            { label: "main", windowId: "win1" },
+            { label: "window-2", windowId: "win2" },
+        ]);
+        await renderPanel();
+        await press(screen.getAllByRole("button", { name: /^Remove .+ from workspace$/ })[1]);
+        const title = /^.+ has 2 unsaved files\. Remove it from Default Workspace\?$/;
+        expect(screen.getByRole("group", { name: title })).toHaveTextContent("The unsaved text is lost.");
+        expect(h.calls).toEqual([]);
+        await press(button("Remove window"));
+        expect(h.calls).toEqual(["discard:win2", "close:window-2"]);
         expect(onClose).not.toHaveBeenCalled();
     });
 

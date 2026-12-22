@@ -7,10 +7,12 @@
 
 import { t } from "@/app/i18n/i18n";
 import { modalsModel, openModal } from "@/app/store/modalmodel";
-import { WindowService, type WindowAgent } from "@/app/store/services";
+import { ObjectService, WindowService, type WindowAgent } from "@/app/store/services";
 import { workspaceName } from "@/app/store/user-workspace";
 import { settingsAtom } from "@/store/config-signals";
 import { atoms, getApi, openWindowEntriesAtom, pushNotification } from "@/store/global";
+import { makeORef } from "@/app/store/mos";
+import { UNSAVED_FILES_META } from "@/app/view/editor/editor-unsaved-publish";
 import { RpcApi } from "@/store/rpc-api";
 import { TabRpcClient } from "@/store/rpc-util";
 import { keepsRunningSetting } from "@/app/view/agent/shutdown/keeps-running-text";
@@ -144,7 +146,49 @@ export async function requestCloseWindow(): Promise<void> {
     });
 }
 
-/** What the status bar panel asks before it removes a window with agents at stake. */
+/** How long another window's record may take to read before the person is asked without it. */
+const UNSAVED_READ_MS = 1000;
+
+/** How many files window `windowId` last said it holds unsaved, or null when that can't be told. */
+async function unsavedIn(windowId: string): Promise<number | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLong = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), UNSAVED_READ_MS)));
+    const read = async (): Promise<number | null> => {
+        try {
+            const win = await ObjectService.GetObject(makeORef("window", windowId));
+            const count = (win?.meta as Record<string, unknown> | undefined)?.[UNSAVED_FILES_META];
+            return typeof count === "number" ? count : null;
+        } catch (e) {
+            console.warn("[window-close] couldn't read the window's unsaved count", e);
+            return null;
+        }
+    };
+    try {
+        return await Promise.race([read(), tooLong]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/** The question before removing a window whose unsaved text would go with it (`unsaved` null: it couldn't be
+ *  told). `working`: what the agents in it then do, when one is mid-turn. */
+function unsavedWarningText(
+    name: string,
+    unsaved: number | null,
+    working: string | null
+): { title: string; description: string } {
+    const workspace = currentWorkspaceName();
+    const lost = t(unsaved === null ? "windowClose.unsavedMaybeLost" : "windowClose.unsavedLost");
+    return {
+        title:
+            unsaved === null
+                ? t("windowClose.unsavedUnknownTitle", { name, workspace })
+                : t("windowClose.unsavedTitle", { name, workspace, count: unsaved }),
+        description: `${lost} ${working ?? t("windowClose.removeDeletes")}`,
+    };
+}
+
+/** What the status bar panel asks before it removes a window with agents or unsaved text at stake. */
 export interface RemoveQuestion {
     title: string;
     description: string;
@@ -164,14 +208,17 @@ export interface RemoveQuestion {
  *  answer comes from the confirm panel, after this promise has resolved.
  *  `ask` shows that confirm where the caller lives (the status bar panel's
  *  row), not over the window: it gets the words and the `remove` to run on a yes.
- *  `close` closes the window by its label; a floating pane's goes another way. */
+ *  It asks too when another window holds unsaved Editor text, or can't be checked for it. `name` is what that
+ *  question calls the window; `close` closes it by its label, which for a floating pane goes another way. */
 export async function requestRemoveWindow(
     w: { windowId: string | null; label: string },
     onRemoving: (() => void) | undefined,
     onFailed: (() => void) | undefined,
     ask: (question: RemoveQuestion) => void,
-    close: (label: string) => Promise<void> = (label) => getApi().closeWindow(label),
+    how: { name?: string; close?: (label: string) => Promise<void> } = {},
 ): Promise<void> {
+    const close = how.close ?? ((label: string) => getApi().closeWindow(label));
+    const name = how.name ?? w.label;
     const closeIt = async (): Promise<void> => {
         try {
             await close(w.label);
@@ -181,14 +228,18 @@ export async function requestRemoveWindow(
         }
     };
     if (!w.windowId) {
-        onRemoving?.();
-        await closeIt();
+        // Its page can't be checked for unsaved text, so it is not closed without a yes.
+        const remove = async (): Promise<void> => {
+            onRemoving?.();
+            await closeIt();
+        };
+        ask({ ...unsavedWarningText(name, null, null), remove });
         return;
     }
-    // Only this window's Editors can be asked: each window holds its own.
+    // This window's Editors are asked themselves; another window's can't be, so its record is read instead.
     const own = w.windowId === atoms.muxWindow()?.oid;
     if (own && !(await confirmClosingUnsaved(unsavedBlocks(), revealForQuestion))) return;
-    const agents = await agentsUnlessAsking(w.windowId);
+    const [agents, unsaved] = await Promise.all([agentsUnlessAsking(w.windowId), own ? 0 : unsavedIn(w.windowId)]);
     if (!agents) return;
     const remove = async (): Promise<void> => {
         try {
@@ -200,12 +251,15 @@ export async function requestRemoveWindow(
         onRemoving?.();
         await closeIt();
     };
-    if (!agents.some((a) => a.working)) {
+    const working = agents.some((a) => a.working);
+    if (!working && unsaved === 0) {
         await remove();
         return;
     }
     const keeps = keepsRunningSetting((settingsAtom() as Record<string, unknown> | null)?.["agents:always_available"]);
-    ask({ ...removeWarningText(agents, currentWorkspaceName(), keeps), remove });
+    const agentsText = working ? removeWarningText(agents, currentWorkspaceName(), keeps) : null;
+    const text = unsaved === 0 ? agentsText! : unsavedWarningText(name, unsaved, agentsText?.description ?? null);
+    ask({ ...text, remove });
 }
 
 /** Reopen a closed window where it was; its agents resume. */
