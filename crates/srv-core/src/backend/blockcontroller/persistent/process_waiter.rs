@@ -339,6 +339,12 @@ impl ProcessWaiter {
     /// The process is gone: say so, whatever else the arm publishes.
     fn publish_process_gone(&self, is_current_generation: bool) {
         if is_current_generation {
+            // A subagent it ran in the background ended with it (`subagent_watcher`).
+            let session_id = self.inner.lock().unwrap().session_id.clone();
+            if let (Some(sid), Some(watcher)) = (session_id, crate::backend::subagent_watcher::global()) {
+                let block_id = self.block_id.clone();
+                tokio::task::spawn_blocking(move || watcher.reconcile_stale_subagents(&block_id, &sid));
+            }
             if let Some(b) = self.broker.as_ref() {
                 super::status::publish_runtime_event(&self.inner, b, &self.block_id);
             }
