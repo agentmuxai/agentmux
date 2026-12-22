@@ -246,12 +246,15 @@ fn entry_into(e: &keepass::db::Entry, tag: &str, entries: &mut Vec<Incoming>, sk
     let (code, code_lines) = code_key(e, &label, skipped);
     // A password is kept exactly as saved, spaces and all.
     let password = e.get("Password").unwrap_or("");
+    let mut unridden = None;
     if !password.is_empty() {
         let mut login = Incoming::new("login", &label).part("password", password).field("site", site).field("username", get("UserName"));
         if let Some(t) = &code {
             login = login.part("totp", t);
         }
         made.push(login);
+    } else if let Some(t) = &code {
+        unridden = code_alone(&label, get("UserName"), site, t, &mut made, skipped);
     }
     // Custom fields: one named like a kind's secret (SSN, Card number, API key, …) makes an entry of
     // that kind, with the fields that belong to it (a card's expiry, an owner); the rest are kept
@@ -294,7 +297,7 @@ fn entry_into(e: &keepass::db::Entry, tag: &str, entries: &mut Vec<Incoming>, sk
     }
     // An entry that is nothing but one typed secret keeps its own title; one with a password too (or
     // several secrets) names each by what it holds.
-    if typed.len() == 1 && password.is_empty() {
+    if typed.len() == 1 && password.is_empty() && made.iter().all(|m| m.kind != "login") {
         typed[0].label = label.clone();
     } else {
         for t in typed.iter_mut() {
@@ -313,9 +316,6 @@ fn entry_into(e: &keepass::db::Entry, tag: &str, entries: &mut Vec<Incoming>, sk
         }
         extra.push_str(&format!("{name}: {value}"));
     }
-    // A one-time-code seed with no password to go with it (a 2FA-only entry) has no
-    // login to ride on, so it is kept in the sealed note rather than dropped.
-    let unridden = code.filter(|_| password.is_empty()).map(|t| format!("otp: {t}"));
     for line in unridden.into_iter().chain(code_lines) {
         if !extra.is_empty() {
             extra.push('\n');
@@ -340,6 +340,21 @@ fn entry_into(e: &keepass::db::Entry, tag: &str, entries: &mut Vec<Incoming>, sk
         return;
     }
     entries.extend(with_link(made, link).into_iter().map(|m| m.tag(tag)));
+}
+
+/// A code key with no password to go with it: the login it makes. One that can't make codes is listed, and the line
+/// returned keeps it in the entry's sealed note.
+fn code_alone(label: &str, username: &str, site: &str, code: &str, made: &mut Vec<Incoming>, skipped: &mut Vec<(String, String)>) -> Option<String> {
+    match super::shared::code_only_login(label, username, site, code) {
+        Ok(login) => {
+            made.push(login);
+            None
+        }
+        Err(why) => {
+            skipped.push((super::shared::code_label(label), why));
+            Some(format!("otp: {code}"))
+        }
+    }
 }
 
 /// The entry's one-time code key (KeePassXC's `otp` field, else KeePass 2's own `TimeOtp-*` fields), and the lines its

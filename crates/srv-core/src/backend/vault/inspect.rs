@@ -231,21 +231,6 @@ fn reserved(tag: &str) -> bool {
     RESERVED_TAGS.iter().any(|r| r.eq_ignore_ascii_case(tag.trim()))
 }
 
-/// The tags of an entry an import replaced: the Vault's own marks that it has, then the file's. With a new main value
-/// the marks about the old one (the site refused it, its sign-up wasn't sent, a yes to its sign-in box) don't stay.
-pub(super) fn kept_tags(now: &[String], file: &[String], new_main: bool) -> Vec<String> {
-    let about_value = |t: &str| [signins::REFUSED, signups::UNCONFIRMED, signins::APPROVED_USE].iter().any(|r| r.eq_ignore_ascii_case(t.trim()));
-    let mut tags: Vec<String> = now.iter().filter(|t| reserved(t) && !(new_main && about_value(t))).cloned().collect();
-    for tag in file {
-        if !tags.iter().any(|have| have.eq_ignore_ascii_case(tag)) {
-            tags.push(tag.clone());
-        }
-    }
-    // The marks are first, so it is the file's tags that give way.
-    tags.truncate(super::MAX_TAGS);
-    tags
-}
-
 /// The tags after `asked` replaces `now`: the reserved ones the entry has stay, and asking for one it lacks is refused.
 fn apply_tags(now: &[String], asked: &[String]) -> Result<Vec<String>, String> {
     if let Some(tag) = asked.iter().find(|t| reserved(t) && !now.iter().any(|n| n.trim().eq_ignore_ascii_case(t.trim()))) {

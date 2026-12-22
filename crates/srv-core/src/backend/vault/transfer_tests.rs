@@ -421,7 +421,7 @@ fn an_import_is_all_or_nothing() {
     // …and a write that does fail leaves nothing behind.
     let bad = [VaultRow { id: "dupe".into(), ..row.clone() }, VaultRow { id: "dupe".into(), ..row.clone() }];
     let before = s.vault_count().unwrap();
-    assert!(s.vault_write_many(&bad, &[], &[]).is_err());
+    assert!(s.vault_write_many(&bad, &[]).is_err());
     assert_eq!(s.vault_count().unwrap(), before, "the first of the two was rolled back");
 }
 
@@ -761,42 +761,90 @@ fn replacing_a_sign_in_the_browser_saved_keeps_its_profile() {
     assert_eq!(fields["profile"], "profile:work-1", "the sign-in stays in the profile it was saved for");
 }
 
-#[test]
-fn replace_keeps_what_the_file_lacks_and_an_earlier_value() {
-    let s = store();
-    let id = create(
-        &s,
+/// A login on the site `CHROME_CSV`'s first row is for, in browser profile `profile`.
+fn chrome_login(s: &Store, label: &str, profile: &str, password: &str) -> String {
+    create(
+        s,
         NewEntry {
             kind: "login".into(),
-            label: "Example".into(),
-            fields: fields(&[("site", "https://example.com"), ("username", "alex"), ("also_sites", "https://login.example.com")]),
-            tags: vec![no_card::PERSON_ONLY_TAG.into(), "mine".into()],
-            parts: parts(&[("password", "old-password-1"), ("totp", "JBSWY3DPEHPK3PXP")]),
+            label: label.into(),
+            fields: fields(&[("site", "https://accounts.example.com"), ("username", "alex"), ("profile", profile)]),
+            tags: vec!["work".into()],
+            parts: parts(&[("password", password), ("totp", "JBSWY3DPEHPK3PXP")]),
         },
     )
-    .unwrap();
-    let also = fields_of(&s, &id)["also_sites"].clone();
+    .unwrap()
+}
+
+fn replace_from(s: &Store, csv: &str, profile: Option<&str>) -> (usize, usize) {
+    let (_dir, path) = staged_file(csv, "Chrome Passwords.csv");
+    let preview = inspect(s, &path, None).unwrap();
+    let done = commit_for(s, &preview.token, Duplicates::Replace, PERSONAL_VAULT, profile).unwrap();
+    (done.added, done.replaced)
+}
+
+#[test]
+fn replace_mine_keeps_what_the_file_does_not_have_and_the_value_it_replaces() {
+    let s = store();
+    let id = chrome_login(&s, "Accounts", "personal", "the-old-one");
+    assert_eq!(replace_from(&s, CHROME_CSV, None), (2, 1));
+    let now = all_parts(&s, &id);
+    assert_eq!((now["password"].as_str(), now["totp"].as_str()), ("pw-one", "JBSWY3DPEHPK3PXP"), "the file has no seed: it stays");
+    assert!(s.vault_get(&id).unwrap().unwrap().tags.contains("work"));
+    let kept = versions::list(&s, &id).unwrap();
+    assert_eq!((kept.len(), kept[0].state.as_str()), (1, "previous"), "the replaced value can be put back");
+    versions::restore(&s, &id, kept[0].seq).unwrap();
+    assert_eq!(all_parts(&s, &id)["password"], "the-old-one");
+}
+
+#[test]
+fn replace_mine_writes_over_the_login_the_file_names_and_no_other() {
+    let s = store();
+    let a = chrome_login(&s, "A", "personal", "a-password");
+    let b = chrome_login(&s, "B", "profile:work-1", "b-password");
     let dir = tempfile::tempdir().unwrap();
-    let csv = write(&dir, "passwords.csv", "name,url,username,password,note\nExample,https://example.com/,alex,new-password-2,\n");
-    let preview = inspect(&s, &csv, None).unwrap();
-    assert_eq!(preview.duplicates, 1);
+    let path = dir.path().join("a.vault");
+    export(&s, Some(&[a.clone()]), PASS, &path).unwrap();
+    let preview = inspect(&s, &path, Some(PASS)).unwrap();
     let done = commit(&s, &preview.token, Duplicates::Replace, PERSONAL_VAULT).unwrap();
     assert_eq!((done.added, done.replaced), (0, 1));
+    assert_eq!(all_parts(&s, &b)["password"], "b-password");
 
-    let now = all_parts(&s, &id);
-    assert_eq!((now["password"].as_str(), now["totp"].as_str()), ("new-password-2", "JBSWY3DPEHPK3PXP"));
-    assert_eq!(fields_of(&s, &id)["also_sites"], also);
-    let row = s.vault_get(&id).unwrap().unwrap();
-    let tags: Vec<String> = serde_json::from_str(&row.tags).unwrap();
-    assert_eq!(tags, [no_card::PERSON_ONLY_TAG], "the Vault's own mark stays; the file's tags are the rest");
-    let versions = s.vault_versions(&id, row.created_at).unwrap();
-    assert_eq!(versions.len(), 1);
-    assert_eq!(seal::open(&seal::test_key(), &id, &versions[0].sealed).unwrap().get("password"), Some("old-password-1"));
+    // A deleted: B is the same site and user in another profile, so it is not A, and A comes back.
+    s.vault_delete(&a).unwrap();
+    let preview = inspect(&s, &path, Some(PASS)).unwrap();
+    assert_eq!(preview.duplicates, 0);
+    assert_eq!(commit(&s, &preview.token, Duplicates::Skip, PERSONAL_VAULT).unwrap().added, 1);
+    assert_eq!(all_parts(&s, &b)["password"], "b-password");
+}
 
-    // The same file again changes no value, so it keeps no other earlier one.
-    let again = inspect(&s, &csv, None).unwrap();
-    commit(&s, &again.token, Duplicates::Replace, PERSONAL_VAULT).unwrap();
-    assert_eq!(s.vault_versions(&id, row.created_at).unwrap().len(), 1);
+#[test]
+fn a_row_that_fits_several_logins_writes_over_none_unless_the_chosen_profile_says_which() {
+    let two = || {
+        let s = store();
+        let a = chrome_login(&s, "A", "personal", "a-password");
+        let b = chrome_login(&s, "B", "profile:work-1", "b-password");
+        (s, a, b)
+    };
+    let (s, a, b) = two();
+    assert_eq!(replace_from(&s, CHROME_CSV, Some("profile:other-1")), (3, 0), "added beside them");
+    assert_eq!((all_parts(&s, &a)["password"].as_str(), all_parts(&s, &b)["password"].as_str()), ("a-password", "b-password"));
+
+    let (s, a, b) = two();
+    assert_eq!(replace_from(&s, CHROME_CSV, Some("profile:work-1")), (2, 1));
+    assert_eq!((all_parts(&s, &a)["password"].as_str(), all_parts(&s, &b)["password"].as_str()), ("a-password", "pw-one"));
+}
+
+#[test]
+fn two_rows_of_one_file_never_write_over_the_same_login() {
+    let s = store();
+    let id = chrome_login(&s, "A", "personal", "the-old-one");
+    let csv = "name,url,username,password,note\n\
+        First,https://accounts.example.com/,alex,pw-first,\n\
+        Second,https://accounts.example.com/,alex,pw-second,\n";
+    assert_eq!(replace_from(&s, csv, None), (1, 1));
+    assert_eq!(all_parts(&s, &id)["password"], "pw-first");
+    assert_eq!(s.vault_count().unwrap(), 2, "the second is kept beside it");
 }
 
 #[test]

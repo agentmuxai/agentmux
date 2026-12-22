@@ -76,10 +76,10 @@ fn a_keepass_database_comes_in_as_logins_notes_and_kind_named_fields() {
     // A group below the root is a tag; an entry that is only a note is a note.
     let only = by("Server note");
     assert_eq!((only.kind.as_str(), only.tags.clone()), ("note", vec!["Work".to_string()]));
-    // A seed with no password isn't dropped: it is kept in a sealed note.
+    // A code key with no password is a login with that key, so it can make codes.
     let seed = by("Authenticator only");
-    assert_eq!(seed.kind, "note");
-    assert!(seed.parts["text"].contains("secret=KRSXG5CTMVRXEZLU"), "{:?}", seed.parts);
+    assert_eq!(seed.kind, "login");
+    assert!(seed.parts["totp"].contains("secret=KRSXG5CTMVRXEZLU") && !seed.parts.contains_key("password"), "{:?}", seed.parts);
     assert!(i.skipped.iter().any(|(l, why)| l == "Empty" && why.contains("no password")), "{:?}", i.skipped);
 }
 
