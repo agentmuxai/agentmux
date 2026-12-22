@@ -1843,7 +1843,7 @@
           "type": "array"
         },
         "keep": {
-          "description": "merge: the id of the login that stays (one of ids); default the most recently used",
+          "description": "merge: the id of the login that stays (one of ids); default the most recently used that loses no sign-in",
           "type": "string"
         },
         "kind": {

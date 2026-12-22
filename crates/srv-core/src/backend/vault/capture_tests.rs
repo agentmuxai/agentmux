@@ -232,6 +232,18 @@ fn a_capture_stores_all_its_values_or_none() {
 }
 
 #[test]
+fn the_text_shown_for_a_hidden_value_is_never_stored_over_a_real_one() {
+    let s = store();
+    let entry = NewEntry { kind: "api-key".into(), label: "GitHub".into(), fields: Default::default(), tags: vec![], parts: Parts([("value".to_string(), "ghp_old_value_000".to_string())].into()) };
+    let id = create(&s, entry).unwrap();
+    let cap = plan(&s, &[into_id(&id, CaptureFrom::Line(1))], "Agent2-6", "make").unwrap();
+    let out = agentmux_common::typed_secrets::TYPED_FROM_VAULT;
+    let Outcome::Withheld { why, .. } = cap.finish(&s, out, out, false, 0) else { panic!("withheld") };
+    assert!(why.contains("nothing was saved"), "{why}");
+    assert_eq!(value(&s, &id, "value"), "ghp_old_value_000");
+}
+
+#[test]
 fn the_commit_writes_nothing_when_an_entry_changed_since_it_was_read() {
     let s = store();
     let id = create(&s, NewEntry { kind: "api-key".into(), label: "GitHub".into(), fields: Default::default(), tags: vec![], parts: Parts([("value".to_string(), "ghp_old_value_000".to_string())].into()) }).unwrap();
