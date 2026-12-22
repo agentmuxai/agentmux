@@ -28,6 +28,8 @@ const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "agent.bring-back",
     "agent.move-status",
     "agent.retire",
+    "attachments.clean-up-sent-files",
+    "attachments.sent-files",
     "audit.query",
     "blockstats.detail",
     "browser.signin_fill",
@@ -89,6 +91,7 @@ const PROMPTS: Record<string, string[]> = {
     "app/view/drone/drone-template-picker.tsx": ["app/view/drone/drone-template-picker.tsx"],
     "app/view/swarm/swarm-model.ts": ["app/view/swarm/swarm-broadcast.tsx"],
     "app/view/tower/tower-model.ts": ["app/view/tower/tower-view.tsx"],
+    "app/view/settings/sections/sent-files.tsx": ["app/view/settings/sections/sent-files.tsx"],
     "app/view/warden-jobs/jobs-model.ts": ["app/view/warden-jobs/job-template-approval.tsx"],
 };
 
@@ -122,6 +125,7 @@ const CONTROLS: Record<string, string> = {
     "app/view/agent/offline/offline-input.ts": SEND,
     "app/view/agent/stream-memory-reinjection.ts": SEND,
     "app/view/audit/audit-history-target.ts": READ,
+    "app/view/agent/components/my-agents-move-watch.ts": READ,
     "app/view/audit/audit-list.ts": READ,
     "app/view/browser/browser-profiles.ts": SETTING,
     "app/view/audit/conversations/history-agents.tsx": READ,

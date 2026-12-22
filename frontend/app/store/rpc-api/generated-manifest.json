@@ -349,6 +349,10 @@
             "method": "AttachmentsCancelCommand"
         },
         {
+            "command": "attachments.clean-up-sent-files",
+            "method": "AttachmentsCleanUpSentFilesCommand"
+        },
+        {
             "command": "attachments.copy-to-workdir",
             "method": "AttachmentsCopyToWorkdirCommand"
         },
@@ -359,6 +363,10 @@
         {
             "command": "attachments.ingest",
             "method": "AttachmentsIngestCommand"
+        },
+        {
+            "command": "attachments.sent-files",
+            "method": "AttachmentsSentFilesCommand"
         },
         {
             "command": "auth.cancel",
