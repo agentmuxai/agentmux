@@ -17,7 +17,7 @@
 //! Every request, and every refusal, is recorded in the audit log under the one who asked.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -29,6 +29,7 @@ use serde_json::{json, Value};
 use super::agent_lifecycle::{acting, is_running, refuse, Actor, Refusal};
 use crate::backend::agent_retire_rules::{self as rules, Facts, Thresholds};
 use crate::backend::storage::agent_retirements::{self as record, NewProposal, Proposal, Retirement};
+use crate::backend::storage::store::Store;
 use crate::backend::storage::AgentDefinition;
 use crate::server::agent_runtime;
 use crate::server::caller::Caller;
@@ -226,9 +227,105 @@ pub(crate) fn scan(state: &AppState, now_ms: i64) -> usize {
     started
 }
 
-/// Where the archives of retired agents are kept.
+/// Where the archives of retired agents are kept: the channel's state folder, beside the record that names them. A version's
+/// own data folder goes when that version is cleaned up.
 pub(crate) fn retired_dir() -> PathBuf {
+    crate::registry::resolve_state_root().unwrap_or_else(crate::backend::base::get_mux_data_dir).join(RETIRED_DIR)
+}
+
+/// Where earlier versions kept them, in this version's own data folder. An upgrade may have carried the last version's files
+/// here, with the record still naming the last version's folder.
+fn own_retired_dir() -> PathBuf {
     crate::backend::base::get_mux_data_dir().join(RETIRED_DIR)
+}
+
+/// Brings every archive the record names into `dir` and points the record there: from the place it names, or from `own` when
+/// that place is gone. Then a second copy in `own` goes; one in another version's folder goes with that folder. Returns how
+/// many records were pointed at `dir`.
+pub(crate) fn adopt_archives(store: &Store, dir: &Path, own: &Path) -> usize {
+    let mut adopted = 0;
+    for r in archived(store) {
+        let Some(name) = Path::new(&r.archive_path).file_name() else { continue };
+        let kept = dir.join(name);
+        if Path::new(&r.archive_path) == kept && kept.is_file() {
+            continue;
+        }
+        match adopt_one(store, &r, &kept, &own.join(name)) {
+            Ok(true) => adopted += 1,
+            Ok(false) => {}
+            Err(why) => tracing::warn!(agent = %r.agent_id, "retire: an older archive could not be taken in, tried again at the next start: {why}"),
+        }
+    }
+    if own != dir {
+        drop_second_copies(&archived(store), dir, own);
+    }
+    adopted
+}
+
+/// The retirements that wrote an archive.
+fn archived(store: &Store) -> Vec<Retirement> {
+    let mut rows = Vec::new();
+    for st in [record::state::RETIRED, record::state::RESTORED] {
+        match store.retirements_in(st) {
+            Ok(found) => rows.extend(found.into_iter().filter(|r| !r.archive_path.is_empty())),
+            Err(e) => tracing::warn!(error = %e, "retire: could not read the record of the archives"),
+        }
+    }
+    rows
+}
+
+/// `Ok(false)`: there is no file to take in.
+fn adopt_one(store: &Store, r: &Retirement, kept: &Path, own: &Path) -> Result<bool, String> {
+    if kept.exists() {
+        // A copy an earlier start made and did not record.
+        check_archive(kept, r)?;
+    } else {
+        let places = [Path::new(&r.archive_path), own];
+        let mut why = None;
+        let from = places.into_iter().filter(|p| p.is_file()).find(|p| check_archive(p, r).map_err(|e| why = Some(e)).is_ok());
+        let Some(from) = from else { return why.map_or(Ok(false), Err) };
+        copy_whole(from, kept)?;
+    }
+    store.retirement_archive_moved(&r.id, &kept.to_string_lossy().replace('\\', "/")).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Whether the file at `path` is, whole, the archive that `r` recorded.
+fn check_archive(path: &Path, r: &Retirement) -> Result<(), String> {
+    use crate::backend::agent_archive::{ArchiveReader, Limits};
+    let bad = |e: String| format!("{}: {e}", path.display());
+    let file = std::fs::File::open(path).map_err(|e| bad(e.to_string()))?;
+    let mut archive = ArchiveReader::open(std::io::BufReader::new(file), Limits::default()).map_err(|e| bad(e.to_string()))?;
+    if crate::backend::memory::record::sha256_hex(&archive.manifest().signed_bytes()) != r.archive_hash {
+        return Err(bad("it is not the archive the record names".to_string()));
+    }
+    archive.verify_all().map_err(|e| bad(e.to_string()))
+}
+
+fn copy_whole(from: &Path, to: &Path) -> Result<(), String> {
+    let dir = to.parent().ok_or("it has no folder")?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+    let part = to.with_extension(format!("part-{}", std::process::id()));
+    let copied = std::fs::copy(from, &part).and_then(|_| std::fs::OpenOptions::new().write(true).open(&part)?.sync_all()).and_then(|()| std::fs::rename(&part, to));
+    copied.map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        format!("copy {}: {e}", from.display())
+    })
+}
+
+/// Removes from `own` the archives the record names in `dir`, once the one in `dir` was read whole. A file any record names stays.
+fn drop_second_copies(rows: &[Retirement], dir: &Path, own: &Path) {
+    let named: HashSet<&Path> = rows.iter().map(|r| Path::new(&r.archive_path)).collect();
+    for r in rows {
+        let kept = Path::new(&r.archive_path);
+        let Some(copy) = kept.file_name().map(|n| own.join(n)) else { continue };
+        if kept.parent() != Some(dir) || named.contains(copy.as_path()) || !copy.is_file() {
+            continue;
+        }
+        if let Err(why) = check_archive(kept, r).and_then(|()| check_archive(&copy, r)).and_then(|()| std::fs::remove_file(&copy).map_err(|e| e.to_string())) {
+            tracing::warn!(agent = %r.agent_id, "retire: a second copy of an archive stays: {why}");
+        }
+    }
 }
 
 /// Carries out every countdown that ran out, writing archives under `dir`. Returns how many agents were retired.
@@ -370,6 +467,9 @@ pub(crate) fn start_loop(state: &AppState) {
     let state = state.clone();
     STARTED.call_once(move || {
         tokio::spawn(async move {
+            // Before the first clean-up of old versions, which would take the archives with them.
+            let store = state.id_store.clone();
+            let _ = tokio::task::spawn_blocking(move || adopt_archives(&store, &retired_dir(), &own_retired_dir())).await;
             let mut last_scan = 0i64;
             loop {
                 tokio::time::sleep(TICK).await;

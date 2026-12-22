@@ -205,6 +205,122 @@ async fn a_countdown_that_runs_out_archives_and_hides_the_agent_and_restore_show
     assert_eq!(status, StatusCode::CONFLICT, "it is not retired now");
 }
 
+/// A retired agent whose archive an earlier version wrote into its own data folder, `old`, with the other folders of an upgrade.
+struct Upgraded {
+    state: AppState,
+    lost: AgentDefinition,
+    root: tempfile::TempDir,
+    bytes: Vec<u8>,
+    _keep: tempfile::TempDir,
+}
+
+impl Upgraded {
+    async fn new() -> Self {
+        let (state, keep) = seated_state();
+        let root = tempfile::tempdir().unwrap();
+        let (lead, lost) = (agent(&state, "Lead", "host", 1), agent(&state, "Lost", "host", 1));
+        seat(&state, &lead, "leader", None);
+        call(&state, Some(&lead), json!({ "step": "retire_now", "agent": lost.slug, "reason": "a finished trial" })).await;
+        let now = agentmux_common::time::now_ms() + 1;
+        assert_eq!(execute_due(&state, &root.path().join("old"), now).await, 1);
+        let mut up = Self { state, lost, root, bytes: Vec::new(), _keep: keep };
+        up.bytes = std::fs::read(up.place()).unwrap();
+        up
+    }
+
+    fn dir(&self, name: &str) -> PathBuf {
+        self.root.path().join(name)
+    }
+
+    /// Where the record says the archive is.
+    fn place(&self) -> PathBuf {
+        PathBuf::from(self.state.id_store.retirement_latest(&self.lost.id).unwrap().unwrap().archive_path)
+    }
+
+    fn files(&self, dir: &str) -> usize {
+        std::fs::read_dir(self.dir(dir)).map(|d| d.count()).unwrap_or(0)
+    }
+
+    /// An upgrade copies the last version's archives into the new version's folder and leaves the record as it is.
+    fn carry(&self, from: &str, to: &str) {
+        std::fs::create_dir_all(self.dir(to)).unwrap();
+        for f in std::fs::read_dir(self.dir(from)).unwrap().map(|f| f.unwrap()) {
+            std::fs::copy(f.path(), self.dir(to).join(f.file_name())).unwrap();
+        }
+    }
+
+    fn adopt(&self, own: &str) -> usize {
+        adopt_archives(&self.state.id_store, &self.dir("shared"), &self.dir(own))
+    }
+
+    fn assert_kept_in_shared(&self) {
+        assert!(self.place().starts_with(self.dir("shared")), "{:?}", self.place());
+        assert_eq!(std::fs::read(self.place()).unwrap(), self.bytes);
+        assert_eq!(self.files("shared"), 1, "nothing half-copied is left");
+    }
+}
+
+#[tokio::test]
+async fn an_archive_in_an_old_versions_folder_is_kept_when_that_folder_goes() {
+    let up = Upgraded::new().await;
+    assert_eq!(up.adopt("new"), 1);
+    assert_eq!(up.adopt("new"), 0, "once");
+    std::fs::remove_dir_all(up.dir("old")).unwrap();
+    up.assert_kept_in_shared();
+
+    // A later upgrade still carries the old copy: it goes, and the one the record names stays.
+    up.carry("shared", "newer");
+    assert_eq!(up.adopt("newer"), 0);
+    assert_eq!(up.files("newer"), 0);
+    up.assert_kept_in_shared();
+}
+
+#[tokio::test]
+async fn an_archive_an_upgrade_carried_forward_is_found_after_the_folder_the_record_names_is_gone() {
+    let up = Upgraded::new().await;
+    up.carry("old", "new");
+    std::fs::remove_dir_all(up.dir("old")).unwrap();
+    assert!(!up.place().exists());
+    assert_eq!(up.adopt("new"), 1);
+    assert_eq!(up.files("new"), 0, "one copy is kept");
+    up.assert_kept_in_shared();
+}
+
+#[tokio::test]
+async fn an_archive_both_in_the_old_folder_and_carried_forward_is_kept_once() {
+    let up = Upgraded::new().await;
+    up.carry("old", "new");
+    assert_eq!(up.adopt("new"), 1);
+    assert_eq!((up.files("old"), up.files("new")), (1, 0), "another version's folder is not touched");
+    up.assert_kept_in_shared();
+}
+
+/// A carried copy that was cut short is not the archive, and a copy is removed only when the kept one is whole.
+#[tokio::test]
+async fn a_damaged_archive_is_neither_taken_in_nor_a_reason_to_remove_the_good_one() {
+    let up = Upgraded::new().await;
+    up.carry("old", "new");
+    let name = up.place().file_name().unwrap().to_owned();
+    let cut = &up.bytes[..up.bytes.len() / 2];
+    std::fs::write(up.place(), cut).unwrap();
+    assert_eq!(up.adopt("new"), 1, "the whole copy is taken in place of the damaged one the record names");
+    up.assert_kept_in_shared();
+
+    up.carry("shared", "new");
+    std::fs::write(up.place(), cut).unwrap();
+    assert_eq!(up.adopt("new"), 0);
+    assert_eq!(std::fs::read(up.dir("new").join(name)).unwrap(), up.bytes, "the only whole copy stays");
+}
+
+/// An AgentMux that has no state folder of its own keeps the archives where it always did.
+#[tokio::test]
+async fn an_archive_the_record_names_in_this_versions_own_folder_is_never_removed() {
+    let up = Upgraded::new().await;
+    let old = up.dir("old");
+    assert_eq!(adopt_archives(&up.state.id_store, &old, &old), 0);
+    assert_eq!(std::fs::read(up.place()).unwrap(), up.bytes);
+}
+
 #[tokio::test]
 async fn retiring_pauses_scheduled_jobs_with_reason_and_restore_leaves_them_paused() {
     let (mut state, _keep) = seated_state();

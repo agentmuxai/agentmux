@@ -448,6 +448,19 @@
         "crates/srv-core/src/muxbus/gateway.rs"
       ],
       "scope": "state"
+    },
+    {
+      "name": "archives of retired agents",
+      "paths": [
+        "retired-agents/"
+      ],
+      "why": "The record of a retirement is in the identity store and names its archive, so the archive outlives the version that wrote it (SPEC_POLLINATION_BETWEEN_AGENTS_AND_RETIRING_LOST_ONES_2026_12_14).",
+      "gate": "The archive's manifest carries its format; the record holds the manifest's hash.",
+      "lock": "One file per retirement, never changed; one taken in from a version's own folder is checked against the record's hash and copied whole through a temporary file and a rename.",
+      "users": [
+        "crates/srv/src/server/app_api/agent_retire.rs"
+      ],
+      "scope": "state"
     }
   ]
 }

@@ -273,6 +273,13 @@ impl Store {
         Ok(n == 1)
     }
 
+    /// The archive of retirement `id` is at `archive_path` now.
+    pub fn retirement_archive_moved(&self, id: &str, archive_path: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE db_agent_retirements SET archive_path = ?2 WHERE id = ?1", params![id, archive_path])?;
+        Ok(())
+    }
+
     /// Restore: a retired agent comes back, as `by`. `None` when it is not retired.
     pub fn retirement_restored(&self, agent_id: &str, by: &str, now_ms: i64) -> Result<Option<Retirement>, StoreError> {
         let conn = self.conn.lock().unwrap();
