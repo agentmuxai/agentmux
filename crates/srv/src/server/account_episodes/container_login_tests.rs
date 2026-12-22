@@ -27,11 +27,19 @@ fn held_for(block: &str) -> Vec<String> {
 
 /// [`pane`] of a container agent: the pane's `agentMode` is `container`.
 async fn container_pane(state: &AppState, tab: &str, agent: &str, name: &str, account: &str, failure: Option<serde_json::Value>) -> String {
+    container_pane_with(state, tab, agent, name, account, failure, json!({})).await
+}
+
+/// [`container_pane`] with more pane settings (a move queued, say).
+async fn container_pane_with(state: &AppState, tab: &str, agent: &str, name: &str, account: &str, failure: Option<serde_json::Value>, extra: serde_json::Value) -> String {
     let mut meta = json!({
         "view": "agent", "agentId": agent, "agentName": name, "agentProvider": "claude", "agentMode": "container", "agent:run_account": account,
     });
     if let Some(f) = failure {
         meta[blockcontroller::core::META_LAST_FAILURE] = f;
+    }
+    for (k, v) in extra.as_object().into_iter().flatten() {
+        meta[k] = v.clone();
     }
     let block = dispatch_apply(state, Command::CreateBlock { tab_id: tab.to_string(), meta })
         .await
@@ -129,4 +137,80 @@ async fn a_lost_host_login_does_not_move_a_container_agent() {
     assert_eq!(linked_account(&state, "host"), ["b"]);
     assert_eq!(linked_account(&state, "ctr"), ["a"]);
     cleanup(&[&host, &ctr]);
+}
+
+/// `all limited` leaves a container agent where it is and says so; `any with quota` is not picked for one; a named move by a
+/// person or lead is allowed, and the agent is told it needs a sign-in there.
+#[tokio::test]
+async fn an_identity_switch_does_not_pick_an_account_for_a_container_agent_but_a_named_one_is_allowed() {
+    let _serial = serial();
+    let state = test_state();
+    accounts_and_agents(&state, "valid");
+    let tab = new_tab(&state).await;
+    let limit = || Some(failure("usage_limit", Some(in_an_hour()), Some("seven_day")));
+    let host = pane(&state, &tab, "host", "Host", "a", limit(), false).await;
+    let ctr = container_pane(&state, &tab, "ctr", "Ctr", "a", limit()).await;
+
+    let all = switch::switch_all_limited(&state, "lead", &switch_req("", "any with quota", switch::AccountSwitchWhen::AfterTurn)).unwrap();
+    let entry = |name: &str| all.agents.iter().find(|e| e.agent_name == name).unwrap_or_else(|| panic!("no entry for {name}: {all:?}"));
+    assert!(entry("Host").result.is_some(), "the host agent is moved");
+    let skipped = entry("Ctr").error.clone().expect("the container agent is skipped, and the entry says why");
+    assert!(skipped.contains("container") && skipped.contains("name an account"), "{skipped}");
+    assert_eq!((linked_account(&state, "host"), linked_account(&state, "ctr")), (vec!["b".to_string()], vec!["a".to_string()]));
+
+    let e = switch::switch(&state, "lead", &switch_req("ctr", "any with quota", switch::AccountSwitchWhen::AfterTurn)).unwrap_err().to_string();
+    assert!(e.contains("container") && e.contains("name one"), "{e}");
+    assert_eq!(linked_account(&state, "ctr"), ["a"]);
+
+    let moved = switch::switch(&state, "lead", &switch_req("ctr", "b", switch::AccountSwitchWhen::AfterTurn)).unwrap();
+    assert_eq!(linked_account(&state, "ctr"), ["b"], "a named move is allowed: {:?}", moved.status);
+    let notes = held_for(&ctr);
+    assert!(notes.iter().any(|n| n.contains("claude auth login") && n.contains("signs in on its own")), "the agent is told: {notes:?}");
+    cleanup(&[&host, &ctr]);
+}
+
+/// A move AgentMux queued by itself (failover, a lost login, a merge) before container agents had a sign-in of their own is
+/// dropped when it comes due; one a person queued is carried out.
+#[tokio::test]
+async fn a_queued_automatic_move_of_a_container_agent_is_dropped_but_a_persons_is_not() {
+    let _serial = serial();
+    let state = test_state();
+    accounts_and_agents(&state, "valid");
+    agent_def(&state, "ctr2");
+    state.identity_store.agent_identity_link("ctr2", "a", "claude").unwrap();
+    let tab = new_tab(&state).await;
+    let queued = |by: &str| json!({ switch::META_PENDING_ACCOUNT: "b", "agent:pending_account_by": by });
+    let ctr = container_pane_with(&state, &tab, "ctr", "Ctr", "a", None, queued("failover")).await;
+    let ctr2 = container_pane_with(&state, &tab, "ctr2", "Ctr2", "a", None, queued("operator")).await;
+
+    switch::apply_pending(&state);
+
+    assert_eq!(linked_account(&state, "ctr"), ["a"], "the automatic move is dropped");
+    assert_eq!(pending_of(&state, &ctr), None, "and no longer waits");
+    assert_eq!(linked_account(&state, "ctr2"), ["b"], "the person's move is carried out");
+    cleanup(&[&ctr, &ctr2]);
+}
+
+/// A container agent is found whether its pane is shown, parked (in no tab) or one of two.
+#[tokio::test]
+async fn a_container_agent_is_found_when_parked_and_when_it_has_two_panes() {
+    let state = test_state();
+    for id in ["shown", "parked", "twin", "host"] {
+        agent_def(&state, id);
+    }
+    let tab = new_tab(&state).await;
+    let shown = container_pane(&state, &tab, "shown", "Shown", "a", None).await;
+    let twin1 = container_pane(&state, &tab, "twin", "Twin", "a", None).await;
+    let twin2 = container_pane(&state, &tab, "twin", "Twin", "a", None).await;
+    let host = pane(&state, &tab, "host", "Host", "a", None, false).await;
+    let mut parked = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    for (k, v) in [("view", json!("agent")), ("agentId", json!("parked")), ("agentMode", json!("container")), (crate::persist_subscriber::parked::PARKED_META_KEY, json!(true))] {
+        parked.meta.insert(k.to_string(), v);
+    }
+    state.mstore.insert(&mut parked).unwrap();
+
+    for (agent, expected) in [("shown", true), ("parked", true), ("twin", true), ("host", false)] {
+        assert_eq!(switch::runs_in_container(&state, agent), expected, "{agent}");
+    }
+    cleanup(&[&shown, &twin1, &twin2, &host]);
 }

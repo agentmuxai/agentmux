@@ -327,6 +327,12 @@ pub(super) fn switch_all_limited(state: &AppState, caller: &str, req: &AgentAcco
     }
     let mut agents = Vec::new();
     for (agent_id, agent_name) in limited {
+        // A container agent has a sign-in of its own, which another account's says nothing of: left where it is, and said so.
+        if runs_in_container(state, &agent_id) {
+            let error = Some("it runs in a container with its own Claude sign-in, so it is not moved by `all limited`; name an account for it, and it needs a sign-in inside its container there".to_string());
+            agents.push(AccountSwitchAllEntry { agent_id, agent_name, result: None, error });
+            continue;
+        }
         let one = AgentAccountSwitchReq { agent_id: Some(agent_id.clone()), account: req.account.clone(), when: req.when };
         let (result, error) = match switch(state, caller, &one) {
             Ok(r) => (Some(r), None),
@@ -385,6 +391,13 @@ pub(super) fn switch(state: &AppState, caller: &str, req: &AgentAccountSwitchReq
         .filter(|l| is_link_of(&provider, &l.provider))
         .map(|l| l.account_id)
         .collect();
+    // A container agent signs in on its own, so which account "has quota" says nothing of where it can run: a person or lead names one.
+    if runs_in_container(state, &def_id) && super::accounts::is_any_with_quota(req.account.trim()) {
+        return Err(SwitchError::new(
+            SwitchRefusal::CantRun,
+            "agent.account.switch: this agent runs in a container with its own Claude sign-in, so AgentMux does not pick an account for it; name one (it needs a sign-in inside its container there)",
+        ));
+    }
     let to = pick(state, &accounts, req.account.trim(), &on, &provider)?;
     if is_key(to) {
         can_take_a_key(state, &def_id).map_err(|e| SwitchError::new(SwitchRefusal::CantRun, e))?;
@@ -398,7 +411,21 @@ pub(super) fn switch(state: &AppState, caller: &str, req: &AgentAccountSwitchReq
         return Err(SwitchError::new(SwitchRefusal::CantRun, format!("ACCOUNT_CANT_RUN: {}: {why}", account_label_in(to, &accounts))));
     }
     let actor = actor_named(caller);
-    switch_to(state, &actor, &def_id, to, &provider, &accounts, req.when)
+    let result = switch_to(state, &actor, &def_id, to, &provider, &accounts, req.when)?;
+    if matches!(result.status, AccountSwitchStatus::Switched | AccountSwitchStatus::Queued) && runs_in_container(state, &def_id) {
+        say_container_needs_sign_in(state, &def_id, &result.account_label);
+    }
+    Ok(result)
+}
+
+/// A named move of a container agent is allowed, and the agent is told what the move leaves to do: its container signs in on
+/// its own, so on the new account it has a sign-in only if someone made one there.
+fn say_container_needs_sign_in(state: &AppState, def_id: &str, label: &str) {
+    let to = crate::backend::reactive::sanitize::quote_in_system_note(label);
+    let text = format!("[AgentMux] You were moved to {to}. A container agent signs in on its own: if your container has no Claude sign-in on that account yet, your turn stops and asks for one; open your Shell drawer and run `claude auth login`.");
+    for block in open_panes(state, def_id) {
+        crate::backend::blockcontroller::system_note_into_turn_or_hold(&block.oid, "container:sign-in", &text);
+    }
 }
 
 /// Move the agent `def_id` to `to` (a signed-in account of `provider`; `accounts` are all of the
@@ -534,6 +561,13 @@ pub(super) fn apply_pending(state: &AppState) {
             continue;
         }
         let blocks = open_panes(state, &def_id);
+        // A move AgentMux queued by itself before container agents had a sign-in of their own is not carried out now: the
+        // agent stays where it is. A person's or a lead's queued move still is.
+        if (super::failover::is_actor(&by) || super::merge::is_actor(&by)) && runs_in_container(state, &def_id) {
+            tracing::info!(def_id = %def_id, "agent.account.switch: a queued automatic move of a container agent was dropped");
+            set_pending(state, &blocks, None);
+            continue;
+        }
         if blocks.iter().any(|b| busy(state, &b.oid)) {
             continue;
         }

@@ -235,6 +235,8 @@ pub fn install(state: AppState) {
             let _ = tokio::task::spawn_blocking(move || switch::clear_move_after_turn(&state, &block_id, started_at_ms)).await;
         }
     });
+    // The copies of the host's login that an earlier version staged for containers: nothing uses them, so they go.
+    tokio::task::spawn_blocking(crate::backend::container::own_login::remove_old_staging);
     crate::identity::sign_in_watch::start(sign_in_watch.0, sign_in_watch.1, sign_in_watch.2, in_use);
     tokio::spawn(async {
         let Some(rt) = RUNTIME.get() else { return };

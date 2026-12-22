@@ -40,6 +40,21 @@ fn the_account_folder_is_writable_for_the_agent_user_and_unreachable_for_other_u
 }
 
 #[test]
+fn the_staged_copies_an_earlier_version_left_are_removed_and_nothing_else_is() {
+    let root = tempfile::tempdir().unwrap();
+    let old = root.path().join("container-credentials").join("agentmux-x").join("abc");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join(".credentials.json"), b"a copy").unwrap();
+    let login = login_dir(root.path(), "/acct/a");
+    ensure_dir_under(root.path(), login.to_str().unwrap()).unwrap();
+    std::fs::write(login.join(".credentials.json"), b"signed in").unwrap();
+    remove_old_staging_under(root.path());
+    assert!(!root.path().join("container-credentials").exists());
+    assert_eq!(std::fs::read(login.join(".credentials.json")).unwrap(), b"signed in", "a container's own login is not touched");
+    remove_old_staging_under(root.path());
+}
+
+#[test]
 fn only_a_folder_under_the_login_root_is_made() {
     let root = tempfile::tempdir().unwrap();
     let elsewhere = root.path().join("not-a-login-folder");

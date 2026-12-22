@@ -101,6 +101,24 @@ fn ensure_dir_under(root: &Path, host_dir: &str) -> Result<(), String> {
     make_dir(dir).map_err(|e| format!("couldn't make the container's login folder: {e}"))
 }
 
+/// The folder the earlier copy-and-sync design kept each container's copy of the host's login in.
+const OLD_STAGING: &str = "container-credentials";
+
+/// Removes what the earlier design left in this data folder. Nothing reads it any more, and it holds a copy of a host login's
+/// refresh token, which must never be used or renewed again. Only this version's own data folder: an older version's folder is
+/// left to its own cleanup.
+pub fn remove_old_staging() {
+    let Ok(root) = agentmux_common::data_paths::agentmux_root() else { return };
+    remove_old_staging_under(&root);
+}
+
+fn remove_old_staging_under(root: &Path) {
+    let dir = root.join(OLD_STAGING);
+    if dir.is_dir() && std::fs::remove_dir_all(&dir).is_err() {
+        tracing::warn!("container logins: couldn't remove the staged copies of the host's login an earlier version left");
+    }
+}
+
 /// What the pane says when a container agent has no Claude sign-in: what to do, in plain words.
 pub fn sign_in_message() -> String {
     "This agent's container is not signed in to Claude. Open this agent's Shell drawer (it runs inside the container), run \

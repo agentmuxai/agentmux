@@ -80,7 +80,7 @@ pub(super) fn account(state: &AppState, leader: &Leader, harness: &str, runtime:
         }
         return Ok(WorkerAccount { id: String::new(), label: String::new(), provider: harness.to_string(), note: None });
     }
-    choose_account(state, leader, harness, requested)
+    choose_account_for(state, leader, harness, requested, runtime.placement.is_container(&leader.def))
 }
 
 /// Gives the new worker its harness and route, as `runtime` says: srv writes both, so an agent cannot give itself a

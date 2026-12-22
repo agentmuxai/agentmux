@@ -38,17 +38,22 @@ impl Placement {
     /// is to run in a container its harness has no build for, or to be on a model route (`on_route`) where its harness can't
     /// use one in a container, before anything is made or asked.
     pub(crate) fn container_refusal(&self, source: &AgentDefinition, harness: &str, name: &str, on_route: bool) -> Result<(), SpawnError> {
-        let in_container = match self {
-            Placement::Container(_) => true,
-            Placement::Native => false,
-            Placement::AsSource => crate::backend::runtime_adapter::RuntimeKind::of_agent_type(&source.agent_type).is_container(),
-        };
+        let in_container = self.is_container(source);
         if in_container && !has_container_image(harness) {
             return Err(refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: {}", crate::backend::container::acp_start::native_only_message(name))));
         }
         match crate::backend::model_gateway::launch::container_route_refusal(harness, in_container, on_route) {
             Some(why) => Err(refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: {why}"))),
             None => Ok(()),
+        }
+    }
+
+    /// Whether the new agent runs in a container (`source` is what `AsSource` follows).
+    pub(crate) fn is_container(&self, source: &AgentDefinition) -> bool {
+        match self {
+            Placement::Container(_) => true,
+            Placement::Native => false,
+            Placement::AsSource => crate::backend::runtime_adapter::RuntimeKind::of_agent_type(&source.agent_type).is_container(),
         }
     }
 

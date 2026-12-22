@@ -17,8 +17,9 @@ use std::sync::{Mutex, OnceLock};
 use bollard::exec::{CreateExecOptions, StartExecOptions, StartExecResults};
 use futures_util::StreamExt as _;
 
-use super::{ContainerManager, ContainerMountSpec, CLAUDE_CREDENTIALS_FILE, CONTAINER_CLAUDE_DIR};
+use super::{ContainerManager, ContainerMountSpec, CONTAINER_CLAUDE_DIR};
 use crate::backend::container::own_login::CONTAINER_LOGIN_DIR;
+use crate::backend::container::CLAUDE_CREDENTIALS_FILE;
 
 /// The script. `$1` the config dir, `$2` the credentials file, `$3`:`$4` the turn user. Prints the
 /// credentials file's `uid:gid mode` last, or `none` when there is no file. Nothing is changed that

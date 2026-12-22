@@ -407,7 +407,7 @@ pub(crate) fn account_for_job(state: &AppState, leader_uid: &str, requested: Opt
     let block_id = state.reactive_handler.block_for_uid(leader_uid)?;
     let leader = leader_at(state, block_id).ok()?;
     let provider = state.id_store.resolve_effective_provider_id(&leader.def);
-    let account = choose_account(state, &leader, &provider, requested).ok()?;
+    let account = choose_account_for(state, &leader, &provider, requested, leader.def.runtime().is_container()).ok()?;
     Some((account.id, account.provider))
 }
 
@@ -503,6 +503,14 @@ pub(crate) struct WorkerAccount {
 /// of the user's other accounts for the provider that can, with a note
 /// saying why. Refused when the one asked for can't run, or none can.
 fn choose_account(state: &AppState, leader: &Leader, provider: &str, requested: Option<&str>) -> Result<WorkerAccount, SpawnError> {
+    choose_account_for(state, leader, provider, requested, false)
+}
+
+/// [`choose_account`] for a worker that runs in a container when `container` is set. A container agent signs in on its own
+/// (`container::own_login`), so another account's sign-in says nothing of it: when the leader's account can't run, the worker
+/// is not put on another account for the leader, which could have no container sign-in. It is refused with the reason, and
+/// the leader names an account (`account`) when it knows the container is signed in there.
+fn choose_account_for(state: &AppState, leader: &Leader, provider: &str, requested: Option<&str>, container: bool) -> Result<WorkerAccount, SpawnError> {
     use crate::backend::providers::resolve_provider_alias;
     let provider = resolve_provider_alias(provider).to_string();
     // The channel's own accounts and their sign-in state: what a spawn can
@@ -546,6 +554,14 @@ fn choose_account(state: &AppState, leader: &Leader, provider: &str, requested: 
         .find_map(|l| accounts.iter().find(|a| a.id == l.account_id));
     match (leader_account, usable()) {
         (Some(a), _) if !blocked.contains_key(&a.id) => Ok(pick(a, None)),
+        (Some(a), Some(_)) if container => Err(refuse(
+            StatusCode::CONFLICT,
+            format!(
+                "NO_ACCOUNT: your account {} {}; a container agent signs in on its own, so it is not put on another account for you. Name an account (account) that is signed in inside its container, or wait",
+                account_label_in(a, &accounts),
+                blocked[&a.id]
+            ),
+        )),
         (Some(a), Some(other)) => {
             let note = format!("Your account {} {}, so it runs on {} instead.", account_label_in(a, &accounts), blocked[&a.id], account_label_in(other, &accounts));
             Ok(pick(other, Some(note)))
