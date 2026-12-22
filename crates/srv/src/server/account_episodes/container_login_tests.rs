@@ -191,6 +191,18 @@ async fn a_queued_automatic_move_of_a_container_agent_is_dropped_but_a_persons_i
     cleanup(&[&ctr, &ctr2]);
 }
 
+/// With no pane at all, the definition says it: a merge of two logins reaches such agents too.
+#[tokio::test]
+async fn a_container_agent_with_no_pane_is_known_by_its_definition() {
+    let state = test_state();
+    agent_def(&state, "plain");
+    let mut boxed = crate::backend::storage::agents::test_agent_def("boxed", "Boxed", "claude", "container", 1, "");
+    state.mstore.agent_def_insert(&mut boxed).unwrap();
+
+    assert!(switch::runs_in_container(&state, "boxed"));
+    assert!(!switch::runs_in_container(&state, "plain"));
+}
+
 /// A container agent is found whether its pane is shown, parked (in no tab) or one of two.
 #[tokio::test]
 async fn a_container_agent_is_found_when_parked_and_when_it_has_two_panes() {
