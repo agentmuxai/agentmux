@@ -337,8 +337,7 @@ fn ingest_session(
         });
         return Ok(Outcome::Skipped);
     }
-    put(fs, &zone, &name, &bytes)?;
-    checkpoint.record(Entry {
+    let entry = Entry {
         tool: row.tool.clone(),
         session_id: sid,
         content_hash: hash,
@@ -346,7 +345,11 @@ fn ingest_session(
         name,
         bytes: bytes.len() as u64,
         source_session_id: session.session_id.clone(),
-    });
+    };
+    // Noted before it is written: the checkpoint is saved only every few sessions.
+    note_writing(&plan::plan_dir(data_dir, plan_id), &entry)?;
+    put(fs, &entry.zone, &entry.name, &bytes)?;
+    checkpoint.record(entry);
     Ok(Outcome::Imported(bytes.len() as u64))
 }
 
@@ -463,9 +466,43 @@ pub fn read_checkpoint(data_dir: &Path, plan_id: &str) -> Result<CheckpointBook,
     Ok(book)
 }
 
-/// Write a plan's checkpoint (used by undo to drop the sessions it removed).
+/// Write a plan's checkpoint (used by undo to drop the sessions it removed). The notes of files begun go with
+/// them: undo's manifest holds every name by then.
 pub fn write_checkpoint(data_dir: &Path, book: &CheckpointBook) -> Result<(), String> {
-    save(&plan::plan_dir(data_dir, &book.plan_id), book)
+    let dir = plan::plan_dir(data_dir, &book.plan_id);
+    save(&dir, book)?;
+    match std::fs::remove_file(dir.join(WRITING)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("the import's notes could not be removed: {e}")),
+        _ => Ok(()),
+    }
+}
+
+/// The files a plan's imports began, one entry a line: what the checkpoint may not have been saved with when a
+/// run ended early.
+const WRITING: &str = "writing.jsonl";
+
+fn note_writing(dir: &Path, entry: &Entry) -> Result<(), String> {
+    use std::io::Write;
+    let line = serde_json::to_string(entry).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::OpenOptions::new().create(true).append(true).open(dir.join(WRITING)))
+        .and_then(|mut file| writeln!(file, "{line}"))
+        .map_err(|e| format!("the import could not be noted: {e}"))
+}
+
+/// Every file a plan's imports wrote or began: the checkpoint's, and those noted before a write that no saved
+/// checkpoint has. A line cut short by a crash is passed over: its file was not begun.
+pub fn written(data_dir: &Path, plan_id: &str) -> Vec<Entry> {
+    let mut entries = read_checkpoint(data_dir, plan_id).unwrap_or_default().entries;
+    let mut names: std::collections::HashSet<(String, String)> =
+        entries.iter().map(|e| (e.zone.clone(), e.name.clone())).collect();
+    let notes = std::fs::read_to_string(plan::plan_dir(data_dir, plan_id).join(WRITING)).unwrap_or_default();
+    for entry in notes.lines().filter_map(|line| serde_json::from_str::<Entry>(line).ok()) {
+        if names.insert((entry.zone.clone(), entry.name.clone())) {
+            entries.push(entry);
+        }
+    }
+    entries
 }
 
 /// The plan's checkpoint, or an empty book when this is its first run.
@@ -528,6 +565,24 @@ mod tests {
 
     fn data_dir(dir: &Path) -> PathBuf {
         dir.join("data")
+    }
+
+    #[test]
+    fn undo_knows_the_files_of_a_run_that_ended_before_the_checkpoint_was_saved() {
+        let home = tempfile::tempdir().unwrap();
+        let inv = scanned(home.path());
+        let fs = FileStore::open_in_memory().unwrap();
+        let data = data_dir(home.path());
+        run(&fs, &inv, &data).unwrap();
+        // As a crash leaves it: the file is in the store and no checkpoint was saved.
+        std::fs::remove_file(plan::plan_dir(&data, &inv.plan_id).join(CHECKPOINT)).unwrap();
+
+        let manifest = super::super::manifest::build(&data, &inv.plan_id, 1);
+        assert_eq!(manifest.imported.len(), 1, "{:?}", manifest.imported);
+
+        let empty = CheckpointBook { plan_id: inv.plan_id.clone(), ..Default::default() };
+        write_checkpoint(&data, &empty).unwrap();
+        assert!(written(&data, &inv.plan_id).is_empty(), "undone: nothing left to name");
     }
 
     #[test]
