@@ -763,6 +763,17 @@ pub(super) const OBJECT_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_agent_
             jkt          TEXT NOT NULL,
             confirmed_ms INTEGER NOT NULL
         );
+        -- The nonce this computer committed to when it made an offer (storage/away_offers.rs), and the one browser key and nonce it
+        -- showed it to. Never sent before it is shown, shown once, and deleted when the offer is confirmed, disconnected or has
+        -- expired unclaimed.
+        CREATE TABLE IF NOT EXISTS db_away_commit (
+            pairing_id     TEXT PRIMARY KEY,
+            nonce          BLOB NOT NULL,
+            created_ms     INTEGER NOT NULL,
+            revealed_jkt   TEXT,
+            revealed_bnonce TEXT,
+            revealed_ms    INTEGER
+        );
 
         -- The bundles picked for an agent, in order; its own bundle
         -- (db_agents.default_memory_id) is not listed here
