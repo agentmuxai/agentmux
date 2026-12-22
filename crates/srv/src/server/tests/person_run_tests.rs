@@ -52,20 +52,20 @@ fn a_command_in_the_desktops_terminal_is_the_persons() {
         p(12, "ptyxis-agent", "session.slice/dbus.service"),
         terminal(p(13, "ptyxis", "session.slice/dbus.service")),
     ]);
-    assert!(shows_person(&ptyxis, &here()));
+    assert_eq!(shows_person(&ptyxis, &here()), Some(Proof::Terminal));
     let konsole = ends(vec![
         on_tty(p(10, "agentmux", "app.slice/app-org.kde.konsole@1f.service")),
         on_tty(p(11, "bash", "app.slice/app-org.kde.konsole@1f.service")),
         terminal(p(12, "konsole", "app.slice/app-org.kde.konsole@1f.service")),
     ]);
-    assert!(shows_person(&konsole, &here()));
+    assert_eq!(shows_person(&konsole, &here()), Some(Proof::Terminal));
 }
 
 #[test]
 fn an_app_the_desktop_started_is_the_persons() {
     let shell = Seen { desktop_shell: true, ..p(12, "gnome-shell", "session.slice/org.gnome.Shell@ubuntu.service") };
     let launcher = ends(vec![p(10, "agentmux", "app.slice/app-gnome-agentmux-10.scope"), shell]);
-    assert!(shows_person(&launcher, &here()));
+    assert_eq!(shows_person(&launcher, &here()), Some(Proof::Desktop));
 }
 
 #[test]
@@ -77,31 +77,33 @@ fn a_command_over_ssh_or_at_a_console_is_the_persons() {
         root(p(12, "sshd-session", session)),
         root(p(13, "sshd", "/system.slice/ssh.service")),
     ]);
-    assert!(shows_person(&ssh, &here()), "with or without a terminal");
+    assert_eq!(shows_person(&ssh, &here()), Some(Proof::Ssh), "with or without a terminal");
     let no_session: Vec<Seen> = ssh.iter().map(|s| Seen { cgroup: "/system.slice/ssh.service".into(), ..s.clone() }).collect();
-    assert!(shows_person(&no_session, &here()), "an ssh server that opens no login session");
+    assert_eq!(shows_person(&no_session, &here()), Some(Proof::Ssh), "an ssh server that opens no login session");
+    let as_root: Vec<Seen> = ssh.iter().map(|s| root(s.clone())).collect();
+    assert_eq!(shows_person(&as_root, &here()), Some(Proof::Login), "root's own login, by its session");
     let console = ends_at_init(vec![on_tty(p(10, "agentmux", session)), on_tty(p(11, "bash", session)), root(p(12, "login", session))]);
-    assert!(shows_person(&console, &here()));
+    assert_eq!(shows_person(&console, &here()), Some(Proof::Login));
     let window_manager = ends_at_init(vec![on_tty(p(10, "agentmux", session)), on_tty(p(11, "bash", session)), p(12, "foot", session)]);
-    assert!(shows_person(&window_manager, &here()), "a desktop that runs inside its login session");
+    assert_eq!(shows_person(&window_manager, &here()), Some(Proof::Login), "a desktop that runs inside its login session");
 }
 
 #[test]
 fn a_command_through_the_service_manager_is_not_shown_to_be_the_persons() {
     for group in ["app.slice/run-p482963-i492065.service", "app.slice/run-p483093-i466707.scope", "app.slice/mine.service"] {
-        assert!(!shows_person(&ends(vec![p(10, "agentmux", group)]), &here()), "{group}");
-        assert!(!shows_person(&ends(vec![on_tty(p(10, "agentmux", group)), on_tty(p(11, "script", group))]), &here()), "{group}, on a terminal");
+        assert_eq!(shows_person(&ends(vec![p(10, "agentmux", group)]), &here()), None, "{group}");
+        assert_eq!(shows_person(&ends(vec![on_tty(p(10, "agentmux", group)), on_tty(p(11, "script", group))]), &here()), None, "{group}, on a terminal");
     }
     let named_like_a_session = "app.slice/session-7.scope";
-    assert!(!shows_person(&ends(vec![on_tty(p(10, "agentmux", named_like_a_session))]), &here()));
-    assert!(!shows_person(&ends_at_init(vec![root(p(10, "sh", "/system.slice/cron.service")), root(p(11, "cron", "/system.slice/cron.service"))]), &here()));
+    assert_eq!(shows_person(&ends(vec![on_tty(p(10, "agentmux", named_like_a_session))]), &here()), None);
+    assert_eq!(shows_person(&ends_at_init(vec![root(p(10, "sh", "/system.slice/cron.service")), root(p(11, "cron", "/system.slice/cron.service"))]), &here()), None);
 }
 
 #[test]
 fn a_terminal_among_the_parents_counts_only_for_a_process_on_one() {
     let chain = ends(vec![p(10, "agentmux", "app.slice/x.scope"), terminal(p(11, "ptyxis", "session.slice/dbus.service"))]);
-    assert!(!shows_person(&chain, &here()));
-    assert!(!shows_person(&ends(vec![terminal(on_tty(p(10, "ptyxis", "app.slice/x.scope")))]), &here()), "the sender itself is no parent");
+    assert_eq!(shows_person(&chain, &here()), None);
+    assert_eq!(shows_person(&ends(vec![terminal(on_tty(p(10, "ptyxis", "app.slice/x.scope")))]), &here()), None, "the sender itself is no parent");
 }
 
 /// The person started the server in their terminal; that does not make what runs below the server theirs.
@@ -115,13 +117,13 @@ fn what_runs_below_this_server_or_another_is_not_shown_to_be_the_persons() {
             terminal(p(13, "ptyxis", "session.slice/dbus.service")),
         ])
     };
-    assert!(!shows_person(&below(SRV), &here()));
-    assert!(!shows_person(&below(901), &here()));
+    assert_eq!(shows_person(&below(SRV), &here()), None);
+    assert_eq!(shows_person(&below(901), &here()), None);
     let left_by_another = ends(vec![
         on_tty(p(10, "agentmux", "app.slice/agentmux-srv-901.scope/agent-1")),
         terminal(p(13, "ptyxis", "session.slice/dbus.service")),
     ]);
-    assert!(!shows_person(&left_by_another, &here()));
+    assert_eq!(shows_person(&left_by_another, &here()), None);
 }
 
 /// Without a group of its own the server stays in the login session it was started in, and so do its agents.
@@ -129,20 +131,20 @@ fn what_runs_below_this_server_or_another_is_not_shown_to_be_the_persons() {
 fn in_the_servers_own_login_session_the_chain_must_reach_the_login() {
     let session = "/user.slice/user-1000.slice/session-7.scope";
     let here = Here { srv_cgroup: session.into(), ..here() };
-    assert!(!shows_person(&ends_at_init(vec![p(10, "agentmux", session)]), &here), "left behind by its parent");
-    assert!(!shows_person(&ends_at_init(vec![root(p(10, "agentmux", session)), root(p(11, "sh", session))]), &here), "all of it run by root");
+    assert_eq!(shows_person(&ends_at_init(vec![p(10, "agentmux", session)]), &here), None, "left behind by its parent");
+    assert_eq!(shows_person(&ends_at_init(vec![root(p(10, "agentmux", session)), root(p(11, "sh", session))]), &here), None, "all of it run by root");
     let logged_in = ends_at_init(vec![on_tty(p(10, "agentmux", session)), on_tty(p(11, "bash", session)), root(p(12, "gdm-session-wor", session))]);
-    assert!(shows_person(&logged_in, &here));
+    assert_eq!(shows_person(&logged_in, &here), Some(Proof::Login));
     let other = "/user.slice/user-1000.slice/session-8.scope";
-    assert!(shows_person(&ends_at_init(vec![on_tty(p(10, "agentmux", other)), p(11, "tmux: server", other)]), &here), "another session");
+    assert_eq!(shows_person(&ends_at_init(vec![on_tty(p(10, "agentmux", other)), p(11, "tmux: server", other)]), &here), Some(Proof::Login), "another session");
 }
 
 #[test]
 fn a_command_from_outside_the_container_is_the_persons() {
     let here = Here { srv: 1, srv_cgroup: "/".into(), sessions: false };
-    assert!(shows_person(&[Seen { ppid: 0, ..p(40, "agentmux", "/") }], &here), "docker exec");
+    assert_eq!(shows_person(&[Seen { ppid: 0, ..p(40, "agentmux", "/") }], &here), Some(Proof::OutsideContainer), "docker exec");
     let left = [p(40, "agentmux", "/"), root(Seen { ppid: 0, ..p(1, "tini", "/") })];
-    assert!(!shows_person(&left, &Here { srv: 7, ..here }), "left behind inside it");
+    assert_eq!(shows_person(&left, &Here { srv: 7, ..here }), None, "left behind inside it");
 }
 
 #[test]
@@ -152,16 +154,20 @@ fn without_login_sessions_a_parent_run_by_root_and_a_terminal_show_the_person() 
         let sender = Seen { tty, ..p(30, "agentmux", "/") };
         [sender, p(12, "bash", "/"), root(p(11, "Relay(12)", "/")), root(p(10, "SessionLeader", "/")), root(Seen { ppid: 0, ..p(1, "init", "/") })]
     };
-    assert!(shows_person(&wsl(true), &here));
-    assert!(!shows_person(&wsl(false), &here));
-    assert!(!shows_person(&[on_tty(p(30, "agentmux", "/")), root(Seen { ppid: 0, ..p(1, "init", "/") })], &here), "pid 1 alone shows nothing");
+    assert_eq!(shows_person(&wsl(true), &here), Some(Proof::Login));
+    assert_eq!(shows_person(&wsl(false), &here), None);
+    assert_eq!(shows_person(&[on_tty(p(30, "agentmux", "/")), root(Seen { ppid: 0, ..p(1, "init", "/") })], &here), None, "pid 1 alone shows nothing");
+    let all_root = [on_tty(root(p(30, "agentmux", "/"))), root(p(29, "script", "/")), root(Seen { ppid: 0, ..p(1, "init", "/") })];
+    assert_eq!(shows_person(&all_root, &here), None, "where root runs everything, a parent run by root shows nothing");
+    let named_sshd = [on_tty(root(p(30, "agentmux", "/"))), root(p(29, "sshd", "/")), root(Seen { ppid: 0, ..p(1, "init", "/") })];
+    assert_eq!(shows_person(&named_sshd, &here), None, "nor does its name");
 }
 
 #[test]
 fn a_multiplexer_is_told_by_its_servers_name() {
     let pane = ends(vec![on_tty(p(10, "agentmux", "app.slice/tmux-spawn-dc92.scope")), on_tty(p(11, "bash", "app.slice/tmux-spawn-dc92.scope")), p(12, "tmux: server", "app.slice/ptyxis-spawn-1.scope")]);
     assert_eq!(multiplexer_of(&pane), Some("tmux"));
-    assert!(!shows_person(&pane, &here()), "its clients are asked about");
+    assert_eq!(shows_person(&pane, &here()), None, "its clients are asked about");
     assert_eq!(family_of("tmux: client"), Some("tmux"));
     assert_eq!(family_of("screen"), Some("screen"));
     assert_eq!(family_of("screensaver"), None);

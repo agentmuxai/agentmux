@@ -112,11 +112,48 @@ struct Pending {
     cookie: Option<Digest32>,
 }
 
+/// What showed that a run is the person's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) enum Proof {
+    /// Typed in the person's own terminal pane.
+    OwnPane,
+    /// The tray helper this server started.
+    Tray,
+    Terminal,
+    Desktop,
+    Ssh,
+    /// A login session, or a console's login.
+    Login,
+    /// tmux, screen or zellij, with a client of the person's attached.
+    Multiplexer,
+    /// Started from outside the container the server runs in.
+    OutsideContainer,
+    /// In no agent's process tree, where nothing more is asked.
+    NoAgentsTree,
+}
+
+impl Proof {
+    fn label(self) -> &'static str {
+        match self {
+            Proof::OwnPane => "own terminal pane",
+            Proof::Tray => "tray",
+            Proof::Terminal => "terminal",
+            Proof::Desktop => "desktop",
+            Proof::Ssh => "ssh",
+            Proof::Login => "login session",
+            Proof::Multiplexer => "tmux, screen or zellij",
+            Proof::OutsideContainer => "from outside the container",
+            Proof::NoAgentsTree => "outside agent trees",
+        }
+    }
+}
+
 /// How a confirm was made: where the process that sent it stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ConfirmHow {
-    /// The sending process is the person's own run (see `confirm_peer`).
-    Outside,
+    /// The sending process is the person's own run (see `confirm_peer`), by what showed it.
+    Outside(Proof),
     /// The sending process could not be found (the lookup failed, or the peer is not on IPv4 loopback), or nothing shows whose it
     /// is; the confirm was not taken.
     Unknown,
@@ -129,12 +166,12 @@ pub(crate) enum ConfirmHow {
 impl ConfirmHow {
     /// Whether the confirm is the person's answer: only one from the person's own run is.
     pub(crate) fn is_taken(&self) -> bool {
-        matches!(self, ConfirmHow::Outside)
+        matches!(self, ConfirmHow::Outside(_))
     }
 
     pub(crate) fn label(&self) -> String {
         match self {
-            ConfirmHow::Outside => "peer outside agent trees".to_string(),
+            ConfirmHow::Outside(proof) => format!("the person's: {}", proof.label()),
             ConfirmHow::Unknown => "peer unknown".to_string(),
             ConfirmHow::Forwarded => "peer forwarded".to_string(),
             ConfirmHow::Refused(who) => format!("refused: {who}"),

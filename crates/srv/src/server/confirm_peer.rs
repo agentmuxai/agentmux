@@ -19,7 +19,7 @@
 #[path = "person_run.rs"]
 mod person_run;
 
-use super::local_session::ConfirmHow;
+use super::local_session::{ConfirmHow, Proof};
 use super::AppState;
 use crate::backend::process_tracker::registry::AgentProcessRegistry;
 
@@ -73,13 +73,13 @@ fn classify_pid(state: &AppState, registry: &AgentProcessRegistry, pid: u32) -> 
     }
     // A tmux server has left its parents: what it runs is whose clients are attached to it.
     #[cfg(target_os = "linux")]
-    if person_run::multiplexer_clients(&chain).iter().any(|client| shown(state, registry, client) == Some(ConfirmHow::Outside)) {
-        return ConfirmHow::Outside;
+    if person_run::multiplexer_clients(&chain).iter().any(|client| shown(state, registry, client).is_some_and(|how| how.is_taken())) {
+        return ConfirmHow::Outside(Proof::Multiplexer);
     }
     match registry.agent_block_holding(&chain) {
         Some(block) => refused(state, block),
         None if cfg!(target_os = "linux") => ConfirmHow::Unknown,
-        None => ConfirmHow::Outside,
+        None => ConfirmHow::Outside(Proof::NoAgentsTree),
     }
 }
 
@@ -92,15 +92,15 @@ fn shown(state: &AppState, registry: &AgentProcessRegistry, chain: &[u32]) -> Op
     if let Some(block) = registry.terminal_block_of(chain) {
         return Some(match agent_with_terminal(state, &block) {
             Some(agent) => ConfirmHow::Refused(format!("agent:{agent}")),
-            None => ConfirmHow::Outside,
+            None => ConfirmHow::Outside(Proof::OwnPane),
         });
     }
     if chain.first().is_some_and(|pid| crate::tray_helper::is_helper(*pid)) {
-        return Some(ConfirmHow::Outside);
+        return Some(ConfirmHow::Outside(Proof::Tray));
     }
     #[cfg(target_os = "linux")]
-    if person_run::shown(chain) {
-        return Some(ConfirmHow::Outside);
+    if let Some(proof) = person_run::shown(chain) {
+        return Some(ConfirmHow::Outside(proof));
     }
     None
 }

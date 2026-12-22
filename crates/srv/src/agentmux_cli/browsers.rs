@@ -129,7 +129,7 @@ mod tests {
     use super::*;
 
     fn parsed() -> Browsers {
-        let out = "2\nlive 3f9a1c2b 1700000000 1700000900 1700043200\nlive 8c2d4e5f 1699900000 1700001000 1700015400\nconfirm 1700000000000 kela-mivo peer outside agent trees\nconfirm 1700000005000 sano-teri refused: agent:opaz\n";
+        let out = "2\nlive 3f9a1c2b 1700000000 1700000900 1700043200\nlive 8c2d4e5f 1699900000 1700001000 1700015400\nconfirm 1700000000000 kela-mivo the person's: ssh\nconfirm 1700000005000 sano-teri refused: agent:opaz\n";
         parse(out).unwrap()
     }
 
@@ -143,7 +143,7 @@ mod tests {
             ("3f9a1c2b", 1700000000, 1700000900, 1700043200)
         );
         assert_eq!(b.next_end_unix(), Some(1700015400), "the first of them to end");
-        assert_eq!(b.confirms, ["1700000000000 kela-mivo peer outside agent trees", "1700000005000 sano-teri refused: agent:opaz"]);
+        assert_eq!(b.confirms, ["1700000000000 kela-mivo the person's: ssh", "1700000005000 sano-teri refused: agent:opaz"]);
         assert!(confirm_line(&b.confirms[1]).contains("sano-teri") && confirm_line(&b.confirms[1]).ends_with("refused: agent:opaz"));
     }
 

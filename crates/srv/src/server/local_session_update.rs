@@ -162,8 +162,8 @@ pub(crate) async fn decide(state: &AppState, how: &ConfirmHow, status: &crate::b
         Err(outcome) => return outcome.into(),
     };
     match how {
-        ConfirmHow::Outside => {
-            tracing::info!(version = %version, now, "update: the person's own run started the upgrade");
+        ConfirmHow::Outside(_) => {
+            tracing::info!(version = %version, now, how = %how.label(), "update: the person's own run started the upgrade");
             super::app_api::app_update::begin_upgrade(state, version, Vec::new(), now).await.into()
         }
         ConfirmHow::Refused(who) => match who.strip_prefix("agent:") {
@@ -185,8 +185,8 @@ async fn rollback(state: &AppState, how: &ConfirmHow, now: bool) -> UpdateAnswer
         Err(message) => return UpdateAnswer::Unavailable { message },
     };
     match how {
-        ConfirmHow::Outside => {
-            tracing::info!(version = %version, now, "update: the person's own run started a rollback");
+        ConfirmHow::Outside(_) => {
+            tracing::info!(version = %version, now, how = %how.label(), "update: the person's own run started a rollback");
             match crate::backend::update::rollback::start(now) {
                 Ok(started) => UpdateAnswer::RollbackStarted { version: started.version },
                 Err(message) => UpdateAnswer::Unavailable { message },

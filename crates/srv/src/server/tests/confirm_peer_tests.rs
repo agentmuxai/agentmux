@@ -95,7 +95,7 @@ async fn the_persons_own_terminal_pane_is_the_persons() {
     add_block(&state, "cp-term-3", "tab:t", None);
     let shell = Running::start(&[]);
     registry.assign_kind("cp-term-3", shell.pid(), false).unwrap();
-    assert_eq!(classify_pid(&state, &registry, shell.pid()), ConfirmHow::Outside);
+    assert_eq!(classify_pid(&state, &registry, shell.pid()), ConfirmHow::Outside(Proof::OwnPane));
 }
 
 #[tokio::test]
@@ -107,6 +107,28 @@ async fn an_agents_process_is_the_agents_also_once_its_parent_has_exited() {
     let cli = Running::start(&[]);
     registry.assign_kind("cp-pane-4", cli.pid(), true).unwrap();
     assert_eq!(classify_pid(&state, &registry, cli.pid()), refused("lazo"));
+    assert_eq!(classify_pid(&state, &registry, left.0), refused("lazo"));
+}
+
+/// On a terminal of its own, with its parents gone, it is still the agent's.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_agents_process_on_a_terminal_it_made_itself_is_the_agents() {
+    let (state, registry) = (test_state(), AgentProcessRegistry::new(None));
+    add_block(&state, "cp-pane-6", "tab:t", Some("lazo"));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("pid");
+    let line = format!("echo $$ > {f}.new; mv {f}.new {f}; exec sleep 60", f = file.display());
+    let made = Command::new("setsid").args(["-f", "script", "-qc", &line, "/dev/null"]).env("AGENTMUX_BLOCKID", "cp-pane-6").stdin(Stdio::null()).stdout(Stdio::null()).status();
+    assert!(made.expect("start setsid").success());
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !file.exists() {
+        assert!(std::time::Instant::now() < until, "the process did not start");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let left = Detached(std::fs::read_to_string(&file).unwrap().trim().parse().unwrap());
+    let cli = Running::start(&[]);
+    registry.assign_kind("cp-pane-6", cli.pid(), true).unwrap();
     assert_eq!(classify_pid(&state, &registry, left.0), refused("lazo"));
 }
 

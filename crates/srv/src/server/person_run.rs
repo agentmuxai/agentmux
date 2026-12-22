@@ -11,7 +11,7 @@
 //! - tmux, screen or zellij, whose server leaves its parents behind: the caller asks the same of its attached clients
 //!   ([`multiplexer_clients`]);
 //! - a container: the process was started from outside it (`docker exec`);
-//! - a system with no systemd, and WSL: a parent run by root (ssh, login, WSL's own), with the process on a terminal.
+//! - a system with no systemd, and WSL: a parent run by root (WSL's own), with the process on a terminal and not run by root.
 //!
 //! What these leave out is not shown to be the person's, a command started through the user's service manager and anything
 //! below an AgentMux server included: the caller knows this server's own terminal panes.
@@ -19,6 +19,8 @@
 //! The decision is [`shows_person`], over what [`read`] gathered, so its tests need no desktop.
 
 use std::path::{Path, PathBuf};
+
+use crate::server::local_session::Proof;
 
 /// What is read about one process of a chain.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -50,8 +52,8 @@ struct Here {
     sessions: bool,
 }
 
-/// Whether `chain` (a process and its parents, nearest first) shows that the person started its first process.
-pub(super) fn shown(chain: &[u32]) -> bool {
+/// What in `chain` (a process and its parents, nearest first) shows that the person started its first process.
+pub(super) fn shown(chain: &[u32]) -> Option<Proof> {
     shows_person(&read(chain), &here())
 }
 
@@ -72,39 +74,49 @@ fn has_terminal(pid: u32) -> bool {
 }
 
 /// The decision for one chain.
-fn shows_person(chain: &[Seen], here: &Here) -> bool {
-    let (Some(sender), Some(top)) = (chain.first(), chain.last()) else { return false };
+fn shows_person(chain: &[Seen], here: &Here) -> Option<Proof> {
+    let (sender, top) = (chain.first()?, chain.last()?);
     // Whoever started the server did not start what runs below it.
     if chain.iter().any(|p| p.pid == here.srv) || of_another_server(chain, here) {
-        return false;
+        return None;
     }
     // Started from outside this container. A parent that has exited leaves pid 1, never 0.
     if top.ppid == 0 && top.pid != 1 {
-        return true;
+        return Some(Proof::OutsideContainer);
     }
     let parents = &chain[1..];
-    if parents.iter().any(|p| p.desktop_shell || (p.root && is_login_program(&p.name))) {
-        return true;
-    }
     if sender.tty && parents.iter().any(|p| p.terminal) {
-        return true;
+        return Some(Proof::Terminal);
+    }
+    if parents.iter().any(|p| p.desktop_shell) {
+        return Some(Proof::Desktop);
+    }
+    // A parent run by root shows that somebody logged in only for a process root does not run: where root runs everything, any
+    // program can have such a parent, by any name.
+    if let Some(proof) = parents.iter().filter(|p| p.root && !sender.root).find_map(|p| login_program(&p.name)) {
+        return Some(proof);
     }
     if !here.sessions {
-        return sender.tty && parents.iter().any(|p| p.root && p.pid != 1);
+        return (sender.tty && !sender.root && parents.iter().any(|p| p.root && p.pid != 1)).then_some(Proof::Login);
     }
     let own = login_session(&here.srv_cgroup);
-    chain.iter().any(|p| match login_session(&p.cgroup) {
+    let logged_in = chain.iter().any(|p| match login_session(&p.cgroup) {
         None => false,
         // This server runs in that session too, and so may a process an agent left behind: the chain must reach what logged
         // the person in, which root runs.
         Some(session) if own == Some(session) => !sender.root && parents.iter().any(|q| q.root && login_session(&q.cgroup) == own),
         Some(_) => true,
-    })
+    });
+    logged_in.then_some(Proof::Login)
 }
 
-/// The programs that let a person in from a console or over the network. Only one that root runs counts.
-fn is_login_program(name: &str) -> bool {
-    ["sshd", "sshd-session", "login", "dropbear", "tailscaled"].contains(&name)
+/// The programs that let a person in over the network or from a console. Only one that root runs counts, for a process it does not.
+fn login_program(name: &str) -> Option<Proof> {
+    match name {
+        "sshd" | "sshd-session" | "dropbear" | "tailscaled" => Some(Proof::Ssh),
+        "login" => Some(Proof::Login),
+        _ => None,
+    }
 }
 
 /// Whether the chain runs below another AgentMux server on this machine: its panes and its agents look alike from here.
