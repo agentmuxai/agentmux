@@ -12,6 +12,13 @@ While data sealed with the Vault key exists, no new key is made, because it coul
 
 Only when this process holds no key **and** the secret store has no key that decodes, and something is sealed. A store that can't be read (locked, access refused) is not a lost key: the reset is refused and nothing changes.
 
+It is also refused:
+
+- **From another secret store.** When the key is made, read or restored, AgentMux records beside the identity store which secret store holds it (its name, and the key's public fingerprint; never the key). A reset from a build that uses another one (a Headless server, or a build with its own keychain item, on the same data) is refused and names the recorded one. A record that can't be read refuses too.
+- **While another AgentMux runs on the same data.** It may still hold the key and would go on sealing with it. The person is told to back the key up from there, or close it.
+
+A sealed record that can't be read (a database, or a shared definition) stops the whole reset: nothing is left behind unsaid.
+
 ## 3. What it does
 
 On the person's yes, in this order:
@@ -43,4 +50,4 @@ One plain panel in the Vault pane (no modal) says the key is missing, lists what
 
 ## 6. Tests
 
-Refused while the key can be had; refused without the yes; not reachable by an agent; the Vault's entries and plain rows are left alone; every other sealed row is removed; its sealed text is written first; nothing is removed when it can't be written.
+Refused while the key can be had; refused from another secret store than the recorded one, and while another AgentMux runs; refused without the yes; not reachable by an agent; the Vault's entries and plain rows are left alone; every other sealed row is removed; its sealed text is written first; nothing is removed when it can't be written.

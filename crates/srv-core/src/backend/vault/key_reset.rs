@@ -18,6 +18,7 @@ use super::seal::{self, Key};
 use crate::backend::storage::seal_discard::{self, What};
 use crate::backend::storage::seal_probe::{self, ProbePaths};
 use crate::backend::storage::store::Store;
+use crate::identity::secret_store;
 
 /// The name, before the time, of the file the discarded sealed text is written to.
 pub const KEPT_PREFIX: &str = "vault-key-reset-";
@@ -51,6 +52,28 @@ fn refusal(held: bool, stored: Option<&Key>) -> Option<&'static str> {
     }
 }
 
+/// The other AgentMux servers running on this home: each may still hold the old key, and would go on sealing with it.
+fn running_beside() -> Vec<String> {
+    let mut found = crate::registry::shared_guard::others_running();
+    if let Some(dir) = crate::registry::resolve_shared_instances_dir() {
+        let me = std::process::id();
+        let others = crate::backend::instance_registry::live_instances(&dir).into_iter().filter(|r| r.pid != me);
+        found.extend(others.map(|r| format!("AgentMux {} ({})", r.version, r.channel)));
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+fn beside_refusal(others: &[String]) -> Option<String> {
+    (!others.is_empty()).then(|| {
+        format!(
+            "{} is running on the same AgentMux data and may still hold the Vault key, so nothing was reset: back the key up from there (Vault key, under Kept by AgentMux), or close it, then try again",
+            others.join(" and ")
+        )
+    })
+}
+
 /// The reset to offer, or `None` when there is nothing to reset. The secret store is not read when this process
 /// holds a key, or when nothing could be sealed with one.
 pub fn offer(identity: &Store, mstore: &Store) -> Result<Option<Offer>, String> {
@@ -65,7 +88,7 @@ pub fn offer(identity: &Store, mstore: &Store) -> Result<Option<Offer>, String> 
     if stored.is_some() {
         return Ok(None);
     }
-    let items = seal_discard::find(&super::key_backup::live_scope(identity, mstore))?;
+    let items = seal_discard::find(&super::key_backup::live_scope(identity, mstore), secret_store::file_store_dir())?;
     if items.is_empty() && vault_entries == 0 {
         return Ok(None);
     }
@@ -93,11 +116,12 @@ fn keep(dir: &Path, items: &[seal_discard::Item]) -> Result<Option<String>, Stri
 /// A step that fails stops the rest, and running again finishes what is left.
 fn reset_in(
     scope: &ProbePaths,
+    secrets: Option<&Path>,
     keep_dir: &Path,
     vault_entries: i64,
     install: &dyn Fn(&Key) -> Result<(), String>,
 ) -> Result<Done, String> {
-    let items = seal_discard::find(scope)?;
+    let items = seal_discard::find(scope, secrets)?;
     let kept_file = keep(keep_dir, &items)?;
     seal_discard::discard(&items)?;
     let key = seal::random_key()?;
@@ -123,8 +147,15 @@ pub fn reset(identity: &Store, mstore: &Store, confirmed: bool) -> Result<Done, 
     let keep_dir: PathBuf = seal_probe::store_db_path(identity)
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .ok_or("the identity store has no folder to keep the discarded data in: nothing was reset")?;
+    if let Some(refused) = super::key_holder::refusal(&keep_dir, &secret_store::place_of(seal::KEY_ID)) {
+        return Err(refused);
+    }
+    if let Some(refused) = beside_refusal(&running_beside()) {
+        return Err(refused);
+    }
     let vault_entries = identity.vault_count().map_err(|e| e.to_string())?;
-    let done = reset_in(&super::key_backup::live_scope(identity, mstore), &keep_dir, vault_entries, &|key| {
+    let scope = super::key_backup::live_scope(identity, mstore);
+    let done = reset_in(&scope, secret_store::file_store_dir(), &keep_dir, vault_entries, &|key| {
         super::key_backup::install_key(key)
     })?;
     seal::forget_sealed_data();

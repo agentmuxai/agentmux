@@ -98,7 +98,7 @@ impl std::fmt::Debug for OpenedBackup {
 }
 
 /// The public fingerprint of a Vault key, in a backup file and in the activity line's outcome.
-fn key_check(key: &Key) -> String {
+pub(super) fn key_check(key: &Key) -> String {
     let mut h = Sha256::new();
     h.update(b"agentmux-vault-key-check-v1:");
     h.update(&key[..]);

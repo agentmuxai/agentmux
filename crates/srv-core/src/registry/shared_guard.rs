@@ -352,6 +352,15 @@ fn writers_beside(version: &str) -> Vec<Writer> {
     writers_in(&writers_dir(&root), std::process::id(), version, &alive)
 }
 
+/// The other srvs using the shared folder now, whatever their version, by label. A srv that gave the folder up to
+/// another one says only that.
+pub fn others_running() -> Vec<String> {
+    if deferred() {
+        return vec!["another version of AgentMux".to_string()];
+    }
+    labels_of(&writers_beside(""))
+}
+
 fn writers_in(dir: &Path, me: u32, version: &str, alive: &dyn Fn(&Writer) -> bool) -> Vec<Writer> {
     live_others(dir, me, alive).into_iter().filter(|e| e.writer.version != version).map(|e| e.writer).collect()
 }

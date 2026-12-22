@@ -98,9 +98,11 @@ pub fn key(create: bool) -> Result<Key, String> {
     if let Some(k) = cached.as_ref() {
         return Ok(k.clone());
     }
+    let mut made = false;
     let key = match secret_store::get_optional(KEY_ID).map_err(|e| explain_key_error(&e))? {
         Some(hex_key) => decode_key(&hex_key)?,
         None if create => {
+            made = true;
             if let Some(refused) = refuse_new_key(sealed_data_exists()) {
                 return Err(refused);
             }
@@ -119,6 +121,7 @@ pub fn key(create: bool) -> Result<Key, String> {
     };
     *cached = Some(key.clone());
     drop(cached);
+    super::key_holder::note(&key, made);
     // The key is readable now: the file store (headless) seals what it already holds with it,
     // where systemd-creds was not usable and the entries are plain 0600 files.
     crate::identity::secret_store::seal_plain_file_entries(&key);
@@ -164,6 +167,7 @@ pub fn stored_key() -> Result<Option<Key>, String> {
     };
     *cached = Some(key.clone());
     drop(cached);
+    super::key_holder::note(&key, false);
     crate::identity::secret_store::seal_plain_file_entries(&key);
     Ok(Some(key))
 }
@@ -174,6 +178,7 @@ pub(crate) fn install_key(key: Key) {
     let mut cached = CACHED.lock().unwrap_or_else(|p| p.into_inner());
     *cached = Some(key.clone());
     drop(cached);
+    super::key_holder::note(&key, true);
     crate::identity::secret_store::seal_plain_file_entries(&key);
 }
 

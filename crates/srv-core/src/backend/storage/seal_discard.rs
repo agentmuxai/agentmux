@@ -183,21 +183,24 @@ fn is_sealed_environment(entry: &Value) -> bool {
 }
 
 fn definition_items(dir: &Path, out: &mut Vec<Item>) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("could not read the shared definitions ({e})");
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(format!("could not read the shared definitions ({e})")),
+        Err(e) => return Err(fail(e)),
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("json") {
+    for entry in entries {
+        let path = entry.map_err(fail)?.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") || path.is_dir() {
             continue;
         }
-        let Ok(bytes) = std::fs::read(&path) else { continue };
-        let Ok(record) = serde_json::from_slice::<Value>(&bytes) else { continue };
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let unreadable = |e: String| format!("could not read the shared definition {name} ({e})");
+        let bytes = std::fs::read(&path).map_err(|e| unreadable(e.to_string()))?;
+        let record: Value = serde_json::from_slice(&bytes).map_err(|e| unreadable(e.to_string()))?;
         let Some(data) = record.get("data") else { continue };
-        let Some(id) = data.get("id").and_then(Value::as_str) else { continue };
         let Some(content) = data.get("content").and_then(Value::as_array) else { continue };
+        let id = data.get("id").and_then(Value::as_str).unwrap_or(&name);
         for c in content.iter().filter(|c| is_sealed_environment(c)) {
             out.push(Item {
                 what: What::AgentEnvironment,
@@ -212,8 +215,7 @@ fn definition_items(dir: &Path, out: &mut Vec<Item>) -> Result<(), String> {
 }
 
 /// The file store's entries sealed with the Vault key.
-fn stored_secret_items(out: &mut Vec<Item>) -> Result<(), String> {
-    let Some(dir) = crate::identity::secret_store::file_store_dir() else { return Ok(()) };
+fn stored_secret_items(dir: &Path, out: &mut Vec<Item>) -> Result<(), String> {
     let fail = |e: std::io::Error| format!("secret store read failed: {e}");
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -234,9 +236,10 @@ fn stored_secret_items(out: &mut Vec<Item>) -> Result<(), String> {
     Ok(())
 }
 
-/// Everything a reset would discard under `paths`. A file that exists and cannot be read is an error, never
+/// Everything a reset would discard under `paths`, and in `secrets`, the secret files' folder when the process keeps
+/// its secrets in files. A file that exists and cannot be read is an error, never
 /// skipped: a reset that left some of it behind would report more than it did.
-pub fn find(paths: &ProbePaths) -> Result<Vec<Item>, String> {
+pub fn find(paths: &ProbePaths, secrets: Option<&Path>) -> Result<Vec<Item>, String> {
     let (databases, definition_dirs) = sealed_places(paths);
     let mut items = Vec::new();
     for dir in &definition_dirs {
@@ -245,7 +248,9 @@ pub fn find(paths: &ProbePaths) -> Result<Vec<Item>, String> {
     for file in &databases {
         database_items(file, &mut items)?;
     }
-    stored_secret_items(&mut items)?;
+    if let Some(dir) = secrets {
+        stored_secret_items(dir, &mut items)?;
+    }
     Ok(items)
 }
 

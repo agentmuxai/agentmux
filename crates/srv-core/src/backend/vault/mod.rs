@@ -38,6 +38,7 @@ pub mod inspect;
 pub mod kdbx_export;
 pub mod kdbx_names;
 pub mod key_backup;
+pub mod key_holder;
 pub mod key_reset;
 pub mod kinds;
 pub mod linked;

@@ -88,7 +88,7 @@ pub(crate) fn sealed_home() -> (tempfile::TempDir, ProbePaths) {
 
 fn found(paths: &ProbePaths) -> Vec<Item> {
     let home = paths.home_dir.clone().unwrap();
-    let mut items = find(paths).unwrap();
+    let mut items = find(paths, None).unwrap();
     items.retain(|i| i.file.starts_with(&home));
     items
 }
@@ -140,5 +140,27 @@ fn discarding_removes_the_sealed_rows_and_nothing_else() {
 fn a_database_that_cannot_be_read_stops_the_listing() {
     let (dir, paths) = sealed_home();
     std::fs::write(dir.path().join(OBJECTS), b"not a database, and longer than a header would be").unwrap();
-    assert!(find(&paths).is_err());
+    assert!(find(&paths, None).is_err());
+}
+
+#[test]
+fn a_definition_that_cannot_be_read_stops_the_listing() {
+    let (dir, paths) = sealed_home();
+    std::fs::write(dir.path().join(DEFINITION).with_file_name("a2.json"), b"{ half").unwrap();
+    let refused = find(&paths, None).unwrap_err();
+    assert!(refused.contains("a2.json"), "{refused}");
+}
+
+#[test]
+fn only_the_secret_files_folder_passed_in_is_listed() {
+    let (dir, paths) = sealed_home();
+    let secrets = dir.path().join("secrets");
+    std::fs::create_dir_all(&secrets).unwrap();
+    let mut sealed = crate::identity::secret_sealing::VAULT_MARKER.to_vec();
+    sealed.extend_from_slice(b"x");
+    std::fs::write(secrets.join("a".repeat(64)), &sealed).unwrap();
+    std::fs::write(secrets.join("b".repeat(64)), b"plain").unwrap();
+    let items = find(&paths, Some(&secrets)).unwrap();
+    assert_eq!(counts(&items).get(&What::StoredSecret), Some(&1));
+    assert!(found(&paths).iter().all(|i| i.what != What::StoredSecret));
 }
