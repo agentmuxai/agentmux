@@ -172,13 +172,13 @@ impl Store {
         })
     }
 
-    /// Open an in-memory Store for testing.
-    #[allow(dead_code)]
     /// Whether this is the shared store that holds the accounts of the shared identities folder ([`open_shared`](Self::open_shared)).
     pub fn holds_shared_accounts(&self) -> bool {
         self.shared_accounts
     }
 
+    /// Open an in-memory Store for testing.
+    #[allow(dead_code)]
     pub fn open_in_memory() -> Result<Self, StoreError> {
         let conn = Connection::open_in_memory()?;
         Self::configure_and_migrate(conn)
