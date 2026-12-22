@@ -160,9 +160,7 @@ async fn handle_ipc(
         );
     }
 
-    // An SSH approval's answer can be a password, and a Vault operation can
-    // carry an entry's secret parts: never logged.
-    if req.cmd == "ssh_approval_decide" || req.cmd == "vault_op" {
+    if args_are_secret(&req.cmd) {
         tracing::debug!("IPC request: cmd={} args=<redacted>", req.cmd);
     } else {
         tracing::debug!("IPC request: cmd={} args={}", req.cmd, req.args);
@@ -1214,6 +1212,25 @@ fn focus_app(state: &Arc<AppState>, window_label: &str) {
     } else {
         #[cfg(target_os = "windows")]
         crate::input_owner::windows::select_app(state, &label);
+    }
+}
+
+/// Whether a command's arguments are kept out of the log: an SSH approval's answer can be a password, and a Vault
+/// operation can carry an entry's secret parts.
+fn args_are_secret(cmd: &str) -> bool {
+    matches!(cmd, "ssh_approval_decide" | "vault_op")
+}
+
+#[cfg(test)]
+mod logged_args_tests {
+    use super::args_are_secret;
+
+    #[test]
+    fn a_pasted_sign_in_code_is_not_logged_with_its_command() {
+        for cmd in ["set_provider_auth", "ssh_approval_decide", "vault_op"] {
+            assert!(args_are_secret(cmd), "{cmd}");
+        }
+        assert!(!args_are_secret("run_cli_login"));
     }
 }
 

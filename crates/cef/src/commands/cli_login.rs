@@ -14,6 +14,7 @@ use agentmux_common::login_pty::{extract_auth_url, DsrRespondingReader, DSR_CURS
 #[cfg(windows)]
 use agentmux_common::win32::NoWindow;
 use super::cli_login_device_code::{with_captured_code, DeviceCodeScan};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use crate::state::AppState;
@@ -31,7 +32,8 @@ pub enum CliLoginStdin {
     /// Claude (`claude auth login` exits ~5s early when spawned
     /// terminal-less) and OpenClaw (`openclaw models auth login` bails on
     /// `isatty()==0`).
-    Pty(Box<dyn std::io::Write + Send>),
+    /// The flag is shared with the thread that logs the terminal's output: a code has been typed into it.
+    Pty(Box<dyn std::io::Write + Send>, Arc<AtomicBool>),
 }
 
 /// What ends a line sent to a login child: a pipe's reader wants the newline, a terminal's Enter is the carriage return (a
@@ -44,7 +46,7 @@ impl CliLoginStdin {
     /// Write a line to the child's stdin, ended as its kind of stdin ends a line (`line_end`). Used
     /// by `set_provider_auth` to deliver an OAuth code.
     pub async fn write_line(&mut self, line: &str) -> std::io::Result<()> {
-        let payload = format!("{}{}", line, line_end(matches!(self, CliLoginStdin::Pty(_))));
+        let payload = format!("{}{}", line, line_end(matches!(self, CliLoginStdin::Pty(..))));
         match self {
             CliLoginStdin::Pipe(s) => {
                 use tokio::io::AsyncWriteExt;
@@ -52,7 +54,7 @@ impl CliLoginStdin {
                 s.flush().await?;
                 Ok(())
             }
-            CliLoginStdin::Pty(w) => {
+            CliLoginStdin::Pty(w, _) => {
                 use std::io::Write;
                 // portable_pty's master writer is sync. Run it via
                 // `block_in_place` so the brief sync write doesn't
@@ -565,7 +567,7 @@ fn reply_to_dsr_via_cli_login_stdin(state: &Arc<AppState>) {
         target: "login_pty",
         "[login-pty] answering cursor-position query (ESC[6n) — see issue #2429"
     );
-    if let Some(CliLoginStdin::Pty(w)) = state.cli_login_stdin.lock().as_mut() {
+    if let Some(CliLoginStdin::Pty(w, _)) = state.cli_login_stdin.lock().as_mut() {
         let _ = w.write_all(DSR_CURSOR_POSITION_REPLY);
         let _ = w.flush();
     }
@@ -676,11 +678,13 @@ async fn run_cli_login_pty(
 
     tracing::info!(cli = %cli_path, pid = ?child_pid, "run_cli_login: spawned (PTY), waiting for OAuth URL");
 
+    let code_sent = Arc::new(AtomicBool::new(false));
+
     // Store the PTY writer so set_provider_auth can deliver an OAuth
     // code via stdin (some flows prompt the user to paste a code).
     {
         let mut stored = state.cli_login_stdin.lock();
-        *stored = Some(CliLoginStdin::Pty(writer));
+        *stored = Some(CliLoginStdin::Pty(writer, code_sent.clone()));
     }
     state
         .cli_login_active
@@ -739,11 +743,7 @@ async fn run_cli_login_pty(
                         // §5) wherever it appears in the line, not just in the
                         // separate "captured auth URL" event below (codex P2 on
                         // PR #2410, second round).
-                        let shown = match is_code_line {
-                            true => "<device code>".to_string(),
-                            false => redact_url_queries_in_line(&redact_secrets(t)),
-                        };
-                        tracing::info!(target: "login_pty", "[login-pty] {}", shown);
+                        tracing::info!(target: "login_pty", "[login-pty] {}", line_for_log(t, is_code_line, &code_sent));
                     }
                     // §5.1 (SPEC_HOST_CLI_LOGIN_CAPTURE): a CLAUDE_CODE_OAUTH_TOKEN /
                     // `sk-ant-oat…` line is the setup-token headless contract — the
@@ -876,6 +876,14 @@ async fn run_cli_login_pty(
     });
 
     Ok(serde_json::json!({ "auth_url": auth_url }))
+}
+
+/// What the host log gets for a line of the login terminal's output.
+fn line_for_log(line: &str, is_device_code: bool, _code_sent: &AtomicBool) -> String {
+    if is_device_code {
+        return "<device code>".to_string();
+    }
+    redact_url_queries_in_line(&redact_secrets(line))
 }
 
 /// Mask secret tokens before a PTY line is logged. `claude setup-token` (§5.1)
@@ -1222,6 +1230,10 @@ mod redact_url_queries_in_line_tests {
         assert_eq!(redact_url_queries_in_line(line), "a?<redacted> b?<redacted>");
     }
 }
+
+#[cfg(test)]
+#[path = "cli_login_log_tests.rs"]
+mod cli_login_log_tests;
 
 #[cfg(test)]
 #[path = "cli_login_baseline_tests.rs"]
