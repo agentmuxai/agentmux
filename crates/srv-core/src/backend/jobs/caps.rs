@@ -11,6 +11,8 @@
 
 use chrono::{NaiveTime, TimeZone};
 
+use crate::backend::person_zone::Zone;
+
 use crate::backend::jobs::definition::Caps;
 use crate::backend::storage::cron::CronJob;
 use crate::backend::storage::job_runs::reason;
@@ -120,9 +122,12 @@ pub fn day_start_ms<Tz: TimeZone>(now_ms: i64, tz: &Tz) -> i64 {
     now_ms - 24 * 3_600_000
 }
 
-/// The operator's local midnight (the machine's time zone).
+/// The person's local midnight (`person_zone`).
 pub fn local_day_start_ms(now_ms: i64) -> i64 {
-    day_start_ms(now_ms, &chrono::Local)
+    match crate::backend::person_zone::zone() {
+        Zone::Computer => day_start_ms(now_ms, &chrono::Local),
+        Zone::Named(tz) => day_start_ms(now_ms, &tz),
+    }
 }
 
 /// What a start may not do, in the order checked.

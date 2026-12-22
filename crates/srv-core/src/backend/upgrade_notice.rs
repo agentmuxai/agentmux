@@ -210,9 +210,7 @@ fn record_notified(dir: &Path, block_id: &str) {
 
 /// " at 14:17", the local time of `ms`.
 fn at_text(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .map(|t| t.with_timezone(&chrono::Local).format(" at %H:%M").to_string())
-        .unwrap_or_default()
+    crate::backend::person_zone::format(ms, " at %H:%M").unwrap_or_default()
 }
 
 /// The tools line. The resumed session keeps the description of every tool the

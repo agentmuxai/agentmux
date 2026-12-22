@@ -13,6 +13,7 @@ use crate::backend::obj::{Block, MetaMapType, MuxObjUpdate, mux_obj_to_value};
 use crate::backend::storage::store::Store;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
+    CommandPersonTimeZoneData, COMMAND_PERSON_TIME_ZONE,
     AgentShutdownKeepResult, AiRateLimitResult, AppInfoResult, CommandAgentAnswerData, CommandAgentCancelData,
     CommandAgentShutdownKeepData, CommandAmbientNarrateData, CommandBackgroundTaskCompletionData,
     CommandBackgroundTaskPidData, CommandBlockInputData, CommandControllerResyncData, CommandCreateSubBlockData,
@@ -45,6 +46,7 @@ pub(super) fn register_handlers(engine: &Arc<WshRpcEngine>, state: AppState, con
     register_agent_questions(engine, &state);
     register_feature_handlers(engine, &state);
     register_event_history_and_settings(engine, &state);
+    register_person_time_zone(engine, &state, &conn_id);
     register_service_handlers(engine, &state, &conn_id);
 }
 
@@ -1035,6 +1037,20 @@ fn register_event_history_and_settings(engine: &Arc<WshRpcEngine>, state: &AppSt
     engine.register_typed(COMMAND_SET_CONFIG, move |data: serde_json::Value, ctx| {
         let s = s.clone();
         async move { set_config(&s, data, &ctx) }
+    });
+}
+
+/// `person.timezone`: the page says which zone the person is in. Only the person's own page: the day their daily limits count
+/// starts by it.
+fn register_person_time_zone(engine: &Arc<WshRpcEngine>, state: &AppState, conn_id: &str) {
+    let (s, conn_id, connection) = (state.clone(), conn_id.to_string(), Arc::downgrade(engine));
+    engine.register_typed(COMMAND_PERSON_TIME_ZONE, move |cmd: CommandPersonTimeZoneData, ctx| {
+        let (s, conn_id, connection) = (s.clone(), conn_id.clone(), connection.clone());
+        async move {
+            ctx.operator_only("only the person's own page says their time zone")?;
+            let Some(connection) = connection.upgrade() else { return Ok(()) };
+            crate::backend::person_zone::page_said(&s.id_store, &conn_id, &connection, &cmd.zone)
+        }
     });
 }
 

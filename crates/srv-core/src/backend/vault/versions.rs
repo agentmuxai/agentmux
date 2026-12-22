@@ -156,9 +156,7 @@ pub fn restore(store: &Store, id: &str, seq: i64) -> Result<(), String> {
     if let Err(e) = super::resettle_card(store, &row.id) {
         tracing::warn!(entry = %row.id, error = %e, "vault: a restored card's brand and expiry date could not be worked out again");
     }
-    let when = chrono::DateTime::from_timestamp_millis(chosen.replaced_at)
-        .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
-        .unwrap_or_default();
+    let when = crate::backend::person_zone::format(chosen.replaced_at, "%Y-%m-%d %H:%M").unwrap_or_default();
     if is_kept(&chosen.state) {
         record(store, &row.id, &row.label, super::PERSON, "conflict resolved", "kept the other machine's value", "done");
     } else {

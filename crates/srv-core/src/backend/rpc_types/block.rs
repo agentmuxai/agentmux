@@ -213,6 +213,13 @@ pub struct CommandAmbientNarrateData {
     pub dedupe_key: String,
 }
 
+/// Data for `person.timezone`: the zone of the person's browser, as an IANA name (`America/Los_Angeles`).
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandPersonTimeZoneData {
+    pub zone: String,
+}
+
 /// Data for `docknodestatus` — a fire-and-forget push whenever a
 /// `ToolNode`'s status changes. Spec:
 /// docs/specs/SPEC_MUXSPECT_DOCK_DIAGNOSIS_AND_REMEDIATION_2026_08_06.md §3.1.
