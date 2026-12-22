@@ -151,10 +151,10 @@ mod tests {
 
     #[test]
     fn a_tool_result_is_never_the_persons_words() {
-        let trusted = trusted_text_of(SESSION);
-        assert!(!trusted.iter().any(|t| t.contains("file.txt")), "tool output reached the trusted text: {trusted:?}");
-        assert!(trusted.contains(&"add a test".to_string()));
-        assert!(trusted.contains(&"I will".to_string()));
+        let read = trusted_text_of(SESSION);
+        assert!(!read.iter().any(|t| t.contains("file.txt")), "tool output reached the text a pass reads");
+        assert!(read.contains(&"add a test".to_string()));
+        assert!(read.contains(&"I will".to_string()));
     }
 
     #[test]
