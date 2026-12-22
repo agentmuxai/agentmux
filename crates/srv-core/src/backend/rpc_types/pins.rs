@@ -33,30 +33,6 @@ pub struct CommandPinsChangeData {
     pub expect: Option<String>,
 }
 
-/// Data for `COMMAND_PINS_ASK_ANSWER`: the person's answer to one ask, by its id. It carries nothing else: what changes is what the
-/// card showed, as srv kept it.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, ts_rs::TS)]
-#[ts(export, export_to = "../../../frontend/types/rpc/")]
-pub struct CommandPinsAskAnswerData {
-    pub id: String,
-    pub allow: bool,
-}
-
-/// How an answer came out: `changed` (allowed, and the pin moved or was forgotten), `declined`, or `gone` (the ask had ended, or
-/// was replaced, so nothing changed).
-#[derive(Debug, Clone, Serialize, Deserialize, Default, ts_rs::TS)]
-#[ts(export, export_to = "../../../frontend/types/rpc/")]
-pub struct PinsAskAnswerResult {
-    pub outcome: String,
-}
-
-/// `pins.asks`: the asks waiting for the person, for a window that starts after they were made.
-#[derive(Debug, Clone, Serialize, Deserialize, Default, ts_rs::TS)]
-#[ts(export, export_to = "../../../frontend/types/rpc/")]
-pub struct PinsAsksResult {
-    pub asks: Vec<crate::backend::pin_asks::PinAsk>,
-}
-
 /// Every pin, as the screen lists them.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -86,6 +62,10 @@ pub struct LanPinInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub bound_to: Option<String>,
+    /// The id of a request to change this pin that is under review (an agent asked; the super agent or the person's countdown has it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub review_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
@@ -126,6 +106,10 @@ pub struct WanPinInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub refused: Option<RefusedInstanceInfo>,
+    /// The id of a request to change this pin that is under review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub review_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
