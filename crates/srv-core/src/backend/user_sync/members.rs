@@ -402,6 +402,27 @@ impl Chain {
         !self.contested.is_empty() && (self.contested.iter().any(removes) || self.entries.last().is_some_and(removes))
     }
 
+    /// The machines `signer` removed by an entry that is no longer in the chain (another, made apart, took its place), that are
+    /// members still and were not added again from that place on.
+    pub fn displaced_removals(&self, collection: &str, signer: &str) -> Vec<String> {
+        let Ok(state) = self.state(collection) else { return Vec::new() };
+        if !state.members.contains_key(signer) {
+            return Vec::new();
+        }
+        let added_since = |id: &str, n: u64| self.entries.iter().any(|e| e.n >= n && matches!(&e.change, Change::Add { member } if member.id == id));
+        let mut out: Vec<String> = self
+            .side()
+            .filter(|e| e.signer == signer)
+            .filter_map(|e| match &e.change {
+                Change::Remove { id, .. } if state.members.contains_key(id) && !added_since(id, e.n) => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
     /// The next entry, signed by `signer` (a machine of this chain) with its key's seed.
     pub fn next(&self, private: &[u8; 32], collection: &str, signer: &str, change: Change) -> Option<Entry> {
         let prev = self.entries.last().map(Entry::hash);

@@ -12,8 +12,6 @@
 //!
 //! Nothing is sent from here: the other members learn of the removal, and get the new key, in their next round.
 
-use std::collections::BTreeMap;
-
 use rusqlite::Connection;
 
 use super::seal::Key;
@@ -95,17 +93,13 @@ fn sign_removal(ctx: &mut Ctx, vault_id: &str, machine: &str) -> Result<(String,
     }
     let target = state.members.get(machine).filter(|m| m.kind == Kind::Machine).ok_or(ShareError::NoSuchMachine)?;
     let name = clean_label(&target.sealed_label);
-    // Not while this machine is catching up with what the others hold of it, nor while an earlier removal is still being settled:
-    // the end named for each machine would be wrong, and the key made for the epoch might be replaced by another's.
-    if log::is_held(ctx.conn, &s.collection).map_err(db)? || !ops::may_seal(ctx, &s.collection) {
+    // Not while this machine is catching up with what the others hold of it: the end named for each machine would be wrong. A
+    // removal made apart that is still being settled doesn't block this one, which goes on from the chain and so settles it.
+    if log::is_held(ctx.conn, &s.collection).map_err(db)? {
         return Err(ShareError::Busy);
     }
-    // Each machine that remains, with the last record of it this machine holds: what the removal says each had written at the epoch it ends.
-    let held = log::vector(ctx.conn, &s.collection).map_err(db)?;
-    let mut ended: BTreeMap<String, u64> = state.members.values().filter(|m| m.kind == Kind::Machine && m.id != machine).map(|m| (m.id.clone(), held.get(&m.id).copied().unwrap_or(0))).collect();
-    // The machine removed too: what it wrote that this machine holds stays, and what it writes after is not taken in as a change.
-    ended.insert(machine.to_string(), held.get(machine).copied().unwrap_or(0));
-    ops::change(ctx, &s.collection, Change::Remove { id: machine.to_string(), ended }).map_err(layer)?;
+    let change = ops::removal(ctx, &s.collection, machine).map_err(layer)?;
+    ops::change(ctx, &s.collection, change).map_err(layer)?;
     let epoch = ctx.chains.get(&s.collection).and_then(|c| c.state(&s.collection).ok()).map_or(0, |st| st.epoch);
     Ok((s.collection, name, epoch))
 }

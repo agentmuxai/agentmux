@@ -452,6 +452,24 @@ fn nothing_is_sealed_while_a_removal_at_the_head_is_contested() {
 }
 
 #[test]
+fn a_removal_that_lost_its_place_to_a_change_made_apart_is_signed_again() {
+    let (mut a, mut b, c) = three("kanban");
+    let d = node(4);
+    let add = ops::change(&mut a.ctx(), C, Change::Add { member: d.subject.clone() }).unwrap();
+    let gone = ended(&[(&a, 0), (&b, 0)]);
+    ops::change(&mut b.ctx(), C, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
+    assert_eq!(ops::redo_removals(&mut b.ctx(), C), Ok(0), "it stands so far");
+    // b learns of the add, which holds the same place and was signed by an earlier member.
+    ops::members(&mut b.ctx(), &a.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![add] }).unwrap();
+    assert!(b.chains[C].state(C).unwrap().members.contains_key(&c.id), "the removal lost its place");
+
+    assert_eq!(ops::redo_removals(&mut b.ctx(), C), Ok(1));
+    let state = b.chains[C].state(C).unwrap();
+    assert!(!state.members.contains_key(&c.id) && state.members.contains_key(&d.subject.id), "removed, and the add stands");
+    assert_eq!(ops::redo_removals(&mut b.ctx(), C), Ok(0));
+}
+
+#[test]
 fn the_ops_reach_nothing_but_the_log_and_the_chains() {
     let src = include_str!("ops.rs");
     for word in ["reqwest", "hyper", "TcpStream", "UdpSocket", "std::net", "tokio::net", "relay", "http"] {

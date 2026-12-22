@@ -480,6 +480,10 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
     };
     let steps = (|| {
         exchange_members(s, peer, collection, held.n, held.head.clone(), &mut out)?;
+        // A removal this machine signed that lost its place is signed again, and offered to this peer at once.
+        if lent(s, |ctx| ops::redo_removals(ctx, collection))?.map_err(|e| Ended::Failed(e.code().to_string()))? > 0 {
+            exchange_members(s, peer, collection, held.n, held.head.clone(), &mut out)?;
+        }
         take_keys(s, peer, collection, &mut out)?;
         settle_voids(s, collection, source, &mut out)?;
         pull_all(s, peer, collection, source, &mut out)?;

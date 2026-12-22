@@ -647,6 +647,34 @@ pub fn kind_of(conn: &Connection, collection: &str) -> Result<String, OpError> {
     Ok(conn.query_row("SELECT kind FROM db_sync_collections WHERE id = ?1", [collection], |r| r.get(0))?)
 }
 
+/// The removal of `target` as this machine would sign it now: with each machine that remains, and `target`, the last record of
+/// it held here, which is what each had written at the epoch the removal ends.
+pub fn removal(ctx: &Ctx, collection: &str, target: &str) -> Result<Change, OpError> {
+    let chain = ctx.chains.get(collection).ok_or(OpError::NotMember)?;
+    let state = chain.state(collection).map_err(|_| OpError::Bad)?;
+    let held = log::vector(ctx.conn, collection)?;
+    let remaining = state.members.values().filter(|m| m.kind == Kind::Machine).map(|m| m.id.as_str()).chain([target]);
+    let ended = remaining.map(|id| (id.to_string(), held.get(id).copied().unwrap_or(0))).collect();
+    Ok(Change::Remove { id: target.to_string(), ended })
+}
+
+/// Signs again each removal this machine signed that lost its place in the chain to another entry: two changes made apart hold
+/// one place and only one stands, so without this a removed machine would be a member again. Not while this machine is taking
+/// back what it wrote (the ends it would name are not known yet). How many were signed.
+pub fn redo_removals(ctx: &mut Ctx, collection: &str) -> Result<usize, OpError> {
+    gate(ctx)?;
+    let Some(chain) = ctx.chains.get(collection) else { return Ok(0) };
+    let targets = chain.displaced_removals(collection, ctx.me.id);
+    if targets.is_empty() || log::is_held(ctx.conn, collection)? {
+        return Ok(0);
+    }
+    for target in &targets {
+        let entry = removal(ctx, collection, target)?;
+        change(ctx, collection, entry)?;
+    }
+    Ok(targets.len())
+}
+
 /// A membership change signed by this machine and taken into its own chain (the key epoch moves too, for a removal):
 /// the entry to hand to the other members. Nothing is signed unless this install holds the lock.
 pub fn change(ctx: &mut Ctx, collection: &str, change: Change) -> Result<Entry, OpError> {
