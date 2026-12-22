@@ -527,11 +527,26 @@ pub(super) fn held_assistant_row(req: &InjectionRequest, request_id: String, now
 
 /// The WAN verdict a held message from an approved install keeps, as JSON ('' for any other).
 fn wan_json_of(req: &InjectionRequest) -> String {
+    if let Some(kept) = proven_drone_json(req) {
+        return kept;
+    }
     if req.delivery_tier.as_deref() != Some("wan") || !verified_peer(req) {
         return String::new();
     }
     // What is owed the sender (a receipt it asked for) rides the row, so how the message ends is still told.
     serde_json::to_string(&json!({ "verified": true, "instance": req.wan_instance, "owed": crate::backend::jekt_receipts::Owed::of(req) })).unwrap_or_default()
+}
+
+/// The drone run a message of this AgentMux's own drone executor was proven to come from, as the row keeps it: what
+/// `prove_drone` would count as proven now (a drone id, the sender `drone`, the host tier, no failed check), so the replay gives the message
+/// the same job and coord cap. The hold runs before the handler proves it, so the same check is made here on a copy. `None` for any
+/// other message: the row then keeps no drone fact.
+fn proven_drone_json(req: &InjectionRequest) -> Option<String> {
+    req.drone_run.as_ref()?;
+    let mut copy = req.clone();
+    copy.prove_drone();
+    let run = copy.drone_run?;
+    Some(json!({ "drone": { "drone_id": run.drone_id, "run_id": run.run_id, "owner": run.owner, "editor": run.editor } }).to_string())
 }
 
 /// A message from another machine that proved who sent it (the cross-machine operations spec, §4.5):
@@ -765,6 +780,36 @@ mod tests {
         assert_eq!(back.delivery_tier.as_deref(), Some("wan"));
         assert_eq!(back.wan_verified, Some(true));
         assert_eq!(back.wan_instance.map(|i| i.status), Some(WanInstanceStatus::Approved));
+    }
+
+    #[test]
+    fn a_held_drone_run_message_keeps_its_proof_and_only_a_proven_one_does() {
+        use crate::backend::reactive::types::{DroneRun, DRONE_SENDER};
+        let run = || Some(Box::new(DroneRun { drone_id: "d-1".into(), run_id: "r-1".into(), ..Default::default() }));
+        let drone = InjectionRequest { target_agent: "lazo".into(), source_agent: Some(DRONE_SENDER.into()), message: "report".into(), drone_run: run(), delivery_tier: Some("host".into()), ..Default::default() };
+        let row = held_row(&drone, "r-drone".into(), 1);
+        let mut back = super::super::jekt_held::request_from_held(&row);
+        assert_eq!(back.drone_run.as_deref().map(|r| (r.drone_id.as_str(), r.run_id.as_str())), Some(("d-1", "r-1")), "kept in the row, restored on replay");
+        back.prove_drone();
+        assert_eq!(back.sig_verified, Some(true), "the replay is proven as the delivery would have been");
+        // Not kept: a sender that only names itself, a peer's message, a failed check, an empty drone id.
+        let named = InjectionRequest { source_agent: Some("klon".into()), ..drone.clone() };
+        assert!(super::super::jekt_held::request_from_held(&held_row(&named, "r-n".into(), 1)).drone_run.is_none());
+        let failed = InjectionRequest { sig_verified: Some(false), ..drone.clone() };
+        assert!(super::super::jekt_held::request_from_held(&held_row(&failed, "r-f".into(), 1)).drone_run.is_none());
+        let empty = InjectionRequest { drone_run: Some(Box::new(DroneRun::default())), ..drone.clone() };
+        assert!(super::super::jekt_held::request_from_held(&held_row(&empty, "r-e".into(), 1)).drone_run.is_none());
+        let lan = InjectionRequest { lan_verified: Some(true), delivery_tier: Some("lan".into()), ..drone.clone() };
+        assert!(super::super::jekt_held::request_from_held(&held_row(&lan, "r-l".into(), 1)).drone_run.is_none(), "not on the host tier");
+        // A row of another sender, or of another tier, never gets it back whatever its text says.
+        let mut forged = row.clone();
+        forged.source_agent = "klon".into();
+        assert!(super::super::jekt_held::request_from_held(&forged).drone_run.is_none());
+        forged.source_agent = DRONE_SENDER.into();
+        forged.delivery_tier = "lan".into();
+        assert!(super::super::jekt_held::request_from_held(&forged).drone_run.is_none());
+        // An ordinary held message has none.
+        assert!(super::super::jekt_held::request_from_held(&held_row(&peer("lan"), "r-o".into(), 1)).drone_run.is_none());
     }
 
     #[test]
