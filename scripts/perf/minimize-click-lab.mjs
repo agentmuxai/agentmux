@@ -41,6 +41,10 @@
 // instead of a measurement taken from the covering element's click. A cover that appears between that look and the press is
 // not seen (after the press the button may legitimately be gone).
 //
+// A click that puts a pane back (restore a chip, toggle maximize back, the measured restore) must land too: it is tried up to
+// RESTORE_TRIES times, and when it never lands the run stops before measuring more (a pane left minimized or maximized would
+// skew every later case), keeps what it has measured, names the case as `stopped` in the JSON and the log, and exits 1.
+//
 // A lab: it takes the screen of the machine it runs on. The window it drives must be visible (a hidden page paints no
 // frames). Not for narko without the operator's yes.
 
@@ -391,6 +395,36 @@ export function coveredBy(hit) {
 
 const coverSkip = (hit) => ({ skipped: `another element covers the control: ${coveredBy(hit)}` });
 
+/** How many times a restoring click is tried before the lab stops. */
+export const RESTORE_TRIES = 3;
+
+/** Raised when a restoring click cannot be done: what follows would be measured on a pane in the wrong state. */
+export class LabStopped extends Error {}
+
+/**
+ * Runs `click` until it lands (its answer has no `skipped`), at most `tries` times, `waitMs` apart (a notice that covered the
+ * control may be gone by then). Answers `{ result, tries }`, with `result` null and `skipped` set when every try was skipped.
+ */
+export async function clickUntilDone(click, { tries = RESTORE_TRIES, waitMs = 1000, wait = sleep } = {}) {
+  let last = null;
+  for (let n = 1; n <= tries; n++) {
+    last = await click();
+    if (!last.skipped) return { result: last, tries: n };
+    if (n < tries) await wait(waitMs);
+  }
+  return { result: null, tries, skipped: last?.skipped ?? "no try was made" };
+}
+
+/**
+ * A click that puts a pane back as it was (restore a chip, toggle maximize back): it must land, or every later case runs on a
+ * pane in the wrong state. Tries it again; when it still does not land, stops the sequence with `LabStopped` naming `what`.
+ */
+export async function restoreOrStop(what, click, opts) {
+  const done = await clickUntilDone(click, opts);
+  if (!done.result) throw new LabStopped(`${what}: the restoring click was skipped ${done.tries} times (${done.skipped}); stopped before measuring more`);
+  return done.result;
+}
+
 /** One measurement: a click on the Minimize (or Restore) button of the pane `blockId`. */
 async function clickOnce(d, blockId, chip, restMs = 0, control = ".block-frame-minimize") {
   if ((await d.eval("document.visibilityState")) !== "visible") throw new Error("the lab window is hidden (minimized or covered): it paints no frames, so nothing can be measured");
@@ -482,74 +516,82 @@ async function main() {
   const panes = [...d.agents];
   let next = 0; // the next pane a merge may use
   const results = {};
+  let stopped = null; // set when a restoring click cannot be done: the measurements so far are kept, the rest is not taken
   try {
-    for (const { v: variant, key } of variants) {
-      await setVariant(variant);
-      results[key] = {};
-      for (const [busy, label] of [[false, "idle"], [true, "busy"]]) {
-        // chip: minimize and restore the same pane, so it is repeatable
-        const chipPane = panes[panes.length - 1];
-        for (let i = 0; i < args.repeat; i++) {
-          if (busy) await startStreaming(d, panes, args.streaming);
-          const down = await clickOnce(d, chipPane.blockId, true, args.restMs);
-          if (!down.skipped) (results[key][`chip-${label}`] ??= []).push(down);
-          else console.log(`  chip-${label}: ${down.skipped}`);
-          await sleep(1500);
-          // A skipped minimize left the pane as it was: a plain "restore" click on it would merge it into a neighbour.
-          if (down.skipped) continue;
-          await clickOnce(d, chipPane.blockId, false); // restore, not counted
-          await sleep(1500);
-        }
-        for (let i = 0; i < args.mergeRepeat; i++) {
-          if (busy) await startStreaming(d, panes, args.streaming);
-          const pane = panes[next++];
-          const r = await clickOnce(d, pane.blockId, false, args.restMs);
-          if (!r.skipped) (results[key][`merge-${label}`] ??= []).push(r);
-          else console.log(`  merge-${label}: ${r.skipped}`);
-          await sleep(2000);
-        }
-        // maximize: the same pane each time (the last), restored by a second click, which is not counted
-        for (let i = 0; i < args.maxRepeat; i++) {
-          if (busy) await startStreaming(d, panes, args.streaming);
-          const up = await clickOnce(d, chipPane.blockId, false, args.restMs, ".block-frame-magnify");
-          if (!up.skipped) (results[key][`maximize-${label}`] ??= []).push(up);
-          else console.log(`  maximize-${label}: ${up.skipped}`);
-          await sleep(1500);
-          // A skipped maximize left the pane as it was: the second toggle would maximize it, not restore it.
-          if (up.skipped) continue;
-          await clickOnce(d, chipPane.blockId, false, 0, ".block-frame-magnify");
-          await sleep(1500);
-        }
-        // restore: maximize first (not counted), then click the same button from the maximized state and measure that
-        // click, which is the one that brings the tab's other panes back.
-        for (let i = 0; i < args.restoreRepeat; i++) {
-          if (busy) await startStreaming(d, panes, args.streaming);
-          const up = await clickOnce(d, chipPane.blockId, false, 0, ".block-frame-magnify");
-          if (up.skipped) {
-            console.log(`  restore-${label}: ${up.skipped}`);
-            break;
+    try {
+      for (const { v: variant, key } of variants) {
+        await setVariant(variant);
+        results[key] = {};
+        for (const [busy, label] of [[false, "idle"], [true, "busy"]]) {
+          // chip: minimize and restore the same pane, so it is repeatable
+          const chipPane = panes[panes.length - 1];
+          for (let i = 0; i < args.repeat; i++) {
+            if (busy) await startStreaming(d, panes, args.streaming);
+            const down = await clickOnce(d, chipPane.blockId, true, args.restMs);
+            if (!down.skipped) (results[key][`chip-${label}`] ??= []).push(down);
+            else console.log(`  chip-${label}: ${down.skipped}`);
+            await sleep(1500);
+            // A skipped minimize left the pane as it was: a plain "restore" click on it would merge it into a neighbour.
+            if (down.skipped) continue;
+            await restoreOrStop(`chip-${label}`, () => clickOnce(d, chipPane.blockId, false)); // restore, not counted
+            await sleep(1500);
           }
-          await sleep(1500);
-          const r = await clickOnce(d, chipPane.blockId, false, args.restMs, ".block-frame-magnify");
-          if (!r.skipped) (results[key][`restore-${label}`] ??= []).push(r);
-          else console.log(`  restore-${label}: ${r.skipped}`);
-          await sleep(1500);
+          for (let i = 0; i < args.mergeRepeat; i++) {
+            if (busy) await startStreaming(d, panes, args.streaming);
+            const pane = panes[next++];
+            const r = await clickOnce(d, pane.blockId, false, args.restMs);
+            if (!r.skipped) (results[key][`merge-${label}`] ??= []).push(r);
+            else console.log(`  merge-${label}: ${r.skipped}`);
+            await sleep(2000);
+          }
+          // maximize: the same pane each time (the last), restored by a second click, which is not counted
+          for (let i = 0; i < args.maxRepeat; i++) {
+            if (busy) await startStreaming(d, panes, args.streaming);
+            const up = await clickOnce(d, chipPane.blockId, false, args.restMs, ".block-frame-magnify");
+            if (!up.skipped) (results[key][`maximize-${label}`] ??= []).push(up);
+            else console.log(`  maximize-${label}: ${up.skipped}`);
+            await sleep(1500);
+            // A skipped maximize left the pane as it was: the second toggle would maximize it, not restore it.
+            if (up.skipped) continue;
+            await restoreOrStop(`maximize-${label}`, () => clickOnce(d, chipPane.blockId, false, 0, ".block-frame-magnify"));
+            await sleep(1500);
+          }
+          // restore: maximize first (not counted), then click the same button from the maximized state and measure that
+          // click, which is the one that brings the tab's other panes back.
+          for (let i = 0; i < args.restoreRepeat; i++) {
+            if (busy) await startStreaming(d, panes, args.streaming);
+            const up = await clickOnce(d, chipPane.blockId, false, 0, ".block-frame-magnify");
+            if (up.skipped) {
+              console.log(`  restore-${label}: ${up.skipped}`);
+              break;
+            }
+            await sleep(1500);
+            // The measured click is also the one that puts the pane back: if it were skipped, the pane would stay maximized.
+            const r = await restoreOrStop(`restore-${label}`, () => clickOnce(d, chipPane.blockId, false, args.restMs, ".block-frame-magnify"));
+            (results[key][`restore-${label}`] ??= []).push(r);
+            await sleep(1500);
+          }
+          // close: a pane of its own each time, which cannot be brought back
+          for (let i = 0; i < args.closeRepeat; i++) {
+            if (busy) await startStreaming(d, panes, args.streaming);
+            const pane = panes[next++];
+            const r = await clickOnce(d, pane.blockId, false, args.restMs, ".block-frame-default-close");
+            if (!r.skipped) (results[key][`close-${label}`] ??= []).push(r);
+            else console.log(`  close-${label}: ${r.skipped}`);
+            await sleep(2000);
+          }
+          console.log(`${key} ${label} done`);
+          writeFileSync(join(args.out, "minimize-click-lab.json"), JSON.stringify({ args, port, results }, null, 1));
         }
-        // close: a pane of its own each time, which cannot be brought back
-        for (let i = 0; i < args.closeRepeat; i++) {
-          if (busy) await startStreaming(d, panes, args.streaming);
-          const pane = panes[next++];
-          const r = await clickOnce(d, pane.blockId, false, args.restMs, ".block-frame-default-close");
-          if (!r.skipped) (results[key][`close-${label}`] ??= []).push(r);
-          else console.log(`  close-${label}: ${r.skipped}`);
-          await sleep(2000);
-        }
-        console.log(`${key} ${label} done`);
-        writeFileSync(join(args.out, "minimize-click-lab.json"), JSON.stringify({ args, port, results }, null, 1));
       }
+    } catch (e) {
+      if (!(e instanceof LabStopped)) throw e;
+      stopped = e.message;
+      process.exitCode = 1;
+      console.log(`STOPPED: ${stopped}`);
     }
     const table = tableOf(results);
-    writeFileSync(join(args.out, "minimize-click-lab.json"), JSON.stringify({ args, port, results, table }, null, 1));
+    writeFileSync(join(args.out, "minimize-click-lab.json"), JSON.stringify({ args, port, results, table, stopped }, null, 1));
     console.table(table);
     for (const [variant, byCase] of Object.entries(results)) {
       for (const [name, runs] of Object.entries(byCase)) console.log(`${variant} ${name}: top self time of the first run`, JSON.stringify(runs[0]?.top?.slice(0, 6)));
