@@ -668,6 +668,7 @@ async fn a_connect_that_skips_the_system_browser_still_answers_the_url_with_the_
         replace_user: false,
         open_system_browser: false,
         login_hint: Some("me@example.com".into()),
+        session_id: None,
     };
     let (session, _) = start("google", opts, store.clone(), store.clone()).unwrap();
     let mut url = None;
@@ -695,4 +696,35 @@ async fn a_connect_that_finishes_tells_the_windows_whoever_started_it() {
         crate::identity::accounts_changed::tests::announcements() > before,
         "the connect commits the account, so it publishes identityaccounts:changed: no window has to remount to see it"
     );
+}
+
+#[tokio::test]
+async fn a_cancel_that_comes_before_its_flow_is_started_is_kept_and_the_flow_starts_cancelled() {
+    let m = OAuthSessionManager::default();
+    let id = format!("oauth-{}", uuid::Uuid::new_v4());
+    assert!(m.cancel_ahead(&id), "kept for the flow that asks for this id");
+    assert!(matches!(m.poll(&id), Some(OAuthStatus::Failed { error }) if error == "cancelled"));
+    let (got, mut stop) = m.new_session_as(Some(&id), OAuthStatus::Pending);
+    assert_eq!(got, id);
+    assert!(stop.is_stopped(), "the flow sees it before it does anything");
+    stop.stopped().await;
+    assert!(!m.set_status(&id, OAuthStatus::UrlAvailable { auth_url: "https://example.com".into() }), "so no consent page is offered");
+    assert!(!m.begin_commit(&id), "and no account is written");
+}
+
+#[test]
+fn a_session_takes_the_callers_id_only_when_it_is_well_formed_and_free() {
+    let m = OAuthSessionManager::default();
+    let id = format!("oauth-{}", uuid::Uuid::new_v4());
+    let (first, stop) = m.new_session_as(Some(&id), OAuthStatus::Pending);
+    assert_eq!(first, id);
+    assert!(!stop.is_stopped());
+    let (second, _) = m.new_session_as(Some(&id), OAuthStatus::Pending);
+    assert_ne!(second, id, "an id in use is never shared");
+    for bad in ["s1", "oauth-", "oauth-not-a-uuid", ""] {
+        assert_ne!(m.new_session_as(Some(bad), OAuthStatus::Pending).0, bad);
+        assert!(!m.cancel_ahead(bad), "{bad:?} is not an id that can be kept");
+    }
+    assert!(m.cancel_ahead(&id), "a running session is cancelled as before");
+    assert!(matches!(m.poll(&id), Some(OAuthStatus::Failed { .. })));
 }

@@ -227,6 +227,7 @@ async fn start_connect(state: &AppState, agent_id: &str, agent_name: &str, body:
         replace_user: false,
         open_system_browser: false,
         login_hint: body.login_hint.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+        session_id: None,
     };
     let (session, _placeholder) = oauth_client::start("google", opts, state.id_store.clone(), state.identity_store.clone())?;
     owners().insert(session.clone(), agent_id.to_string());

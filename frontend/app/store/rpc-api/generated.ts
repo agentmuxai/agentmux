@@ -856,6 +856,7 @@ export const GeneratedApi = {
       accountId?: string;
       replaceGithubUser?: boolean;
       useBuiltinClient?: boolean;
+      sessionId?: string;
     },
     opts?: RpcOpts
   ): Promise<AccountOAuthStartResult> {

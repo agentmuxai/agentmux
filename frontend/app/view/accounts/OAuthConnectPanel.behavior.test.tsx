@@ -78,7 +78,9 @@ function calls() {
         const made = get().mock.calls;
         for (let i = seen.get(name) ?? 0; i < made.length; i++) {
             const args = name.startsWith("AccountOAuth") || name === "ListIdentityAccounts" ? made[i].slice(1) : made[i];
-            log(`  call ${name} ${JSON.stringify(args)}`);
+            // The id the panel makes for a connect is random: the logs are about what is asked, not which id.
+            const shown = name === "AccountOAuthStart" ? args.map(({ sessionId: _id, ...rest }: Record<string, unknown>) => rest) : args;
+            log(`  call ${name} ${JSON.stringify(shown)}`);
         }
         seen.set(name, made.length);
     }
@@ -380,5 +382,36 @@ describe("a reconnect and leaving", () => {
         log("-- unmounted after success");
         calls();
         await snapshot("leave");
+    });
+
+    it("leaving while Start is still in flight opens nothing and ends the session srv was asked to start", async () => {
+        let answer: (value: unknown) => void = () => {};
+        rpc.AccountOAuthStartCommand.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+        const view = await mount({ provider: "google" });
+        await click("Connect Google");
+        const asked = rpc.AccountOAuthStartCommand.mock.calls[0][1].sessionId;
+        expect(asked).toMatch(/^oauth-[0-9a-f-]{36}$/);
+        view.unmount();
+        // Told at once, by the id it sent with Start: srv has not answered yet.
+        expect(rpc.AccountOAuthCancelCommand).toHaveBeenCalledWith({}, { sessionId: asked });
+        answer({ sessionId: "s1", status: URL_STATUS });
+        await flush();
+        expect(openLink).not.toHaveBeenCalled();
+        expect(rpc.AccountOAuthCancelCommand).toHaveBeenLastCalledWith({}, { sessionId: "s1" });
+        await wait(6000);
+        expect(rpc.AccountOAuthPollCommand).not.toHaveBeenCalled();
+    });
+
+    it("a poll that answers after leaving opens nothing", async () => {
+        let answer: (value: unknown) => void = () => {};
+        rpc.AccountOAuthStartCommand.mockResolvedValueOnce({ sessionId: "s1", status: { status: "pending" } });
+        rpc.AccountOAuthPollCommand.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+        const view = await mount({ provider: "google" });
+        await click("Connect Google");
+        await wait(2000);
+        view.unmount();
+        answer(URL_STATUS);
+        await flush();
+        expect(openLink).not.toHaveBeenCalled();
     });
 });

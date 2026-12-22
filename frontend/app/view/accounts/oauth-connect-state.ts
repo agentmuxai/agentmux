@@ -57,6 +57,8 @@ function createFlowSession(props: OAuthConnectPanelProps) {
     const [localError, setLocalError] = createSignal<string | null>(null);
 
     let pollTimer: number | undefined;
+    // The id of the connect whose Start srv has not answered yet. The panel makes it, so Cancel can name a session before srv has.
+    let starting: string | null = null;
     let opened = false; // guard so we auto-open the auth URL only once
     let stopped = false;
 
@@ -73,11 +75,23 @@ function createFlowSession(props: OAuthConnectPanelProps) {
         return s != null && s.status !== "success" && s.status !== "failed" && s.status !== "confirm-user";
     };
 
+    const cancelSession = (sid: string) => void RpcApi.AccountOAuthCancelCommand(TabRpcClient, { sessionId: sid });
+
+    /** Ends a connect srv has not answered yet: srv is told at once, and the answer is dropped when it comes. */
+    const cancelStarting = () => {
+        const sid = starting;
+        if (sid === null) return;
+        starting = null;
+        setBusy(false);
+        cancelSession(sid);
+    };
+
     onCleanup(() => {
         stopPolling();
+        cancelStarting();
         const sid = sessionId();
         // Best-effort: release the backend session if we leave mid-flow.
-        if (sid && isRunning()) void RpcApi.AccountOAuthCancelCommand(TabRpcClient, { sessionId: sid });
+        if (sid && isRunning()) cancelSession(sid);
     });
 
     const finishSuccess = async (s: Extract<OAuthFlowStatus, { status: "success" }>) => {
@@ -89,7 +103,7 @@ function createFlowSession(props: OAuthConnectPanelProps) {
 
     const applyStatus = (s: OAuthFlowStatus, sid: string) => {
         setStatus(s);
-        if (s.status === "url-available" && !opened) {
+        if (s.status === "url-available" && !opened && !stopped) {
             opened = true;
             openLink(s.authUrl);
         }
@@ -117,8 +131,11 @@ function createFlowSession(props: OAuthConnectPanelProps) {
         if (stopped) return;
         try {
             const s = await RpcApi.AccountOAuthPollCommand(TabRpcClient, { sessionId: sid });
+            // Cancelled or left while srv was answering: the answer is dropped.
+            if (stopped || sid !== sessionId()) return;
             applyStatus(s, sid);
         } catch (e) {
+            if (stopped || sid !== sessionId()) return;
             setStatus({ status: "failed", error: (e as Error)?.message ?? String(e) });
             stopPolling();
         }
@@ -126,11 +143,21 @@ function createFlowSession(props: OAuthConnectPanelProps) {
 
     return {
         sessionId, setSessionId, status, setStatus, busy, setBusy, localError, setLocalError,
-        stopPolling, applyStatus,
-        /** A new connect: the URL may open again, and polling may run. */
-        begin: () => {
+        stopPolling, applyStatus, cancelSession, cancelStarting,
+        /** A new connect: the URL may open again, and polling may run. Answers the id it asks srv to use. */
+        begin: (): string => {
             opened = false;
             stopped = false;
+            starting = `oauth-${crypto.randomUUID()}`;
+            return starting;
+        },
+        /** Whether `id` is still the connect the panel is waiting on: false once it was cancelled or left. */
+        waitingFor: (id: string): boolean => starting === id,
+        /** Whether a connect's Start is out right now. */
+        startingAny: (): boolean => starting !== null,
+        /** srv answered the Start that was out. */
+        answered: () => {
+            starting = null;
         },
         /** Back to the start: the URL may open again. */
         forgetOpened: () => {
@@ -163,7 +190,7 @@ export function createOAuthConnect(props: OAuthConnectPanelProps, info: OAuthSer
         }
         setBusy(true);
         setLocalError(null);
-        flow.begin();
+        const asked = flow.begin();
         try {
             const scopes = props.scopes?.filter(Boolean) ?? [];
             const res = await RpcApi.AccountOAuthStartCommand(TabRpcClient, {
@@ -172,8 +199,15 @@ export function createOAuthConnect(props: OAuthConnectPanelProps, info: OAuthSer
                 accountId: props.accountId,
                 scopes: scopes.length > 0 ? scopes : undefined,
                 replaceGithubUser: opts?.replaceGithubUser || undefined,
+                sessionId: asked,
                 ...picked.fields,
             });
+            if (!flow.waitingFor(asked)) {
+                // Cancelled while srv was starting it: whatever session it made is ended, and nothing opens.
+                if (res.sessionId) flow.cancelSession(res.sessionId);
+                return;
+            }
+            flow.answered();
             // srv holds the secret now; the input doesn't need it any more.
             client.state.clearSecret();
             if (res.error || !res.sessionId || !res.status) {
@@ -185,9 +219,12 @@ export function createOAuthConnect(props: OAuthConnectPanelProps, info: OAuthSer
             setSessionId(res.sessionId);
             applyStatus(res.status, res.sessionId);
         } catch (e) {
+            if (!flow.waitingFor(asked)) return;
+            flow.answered();
             setLocalError((e as Error)?.message ?? String(e));
         } finally {
-            setBusy(false);
+            // A newer connect may be starting by now: its own answer ends the busy state.
+            if (!flow.startingAny()) setBusy(false);
         }
     };
 
@@ -221,8 +258,9 @@ export function createOAuthConnect(props: OAuthConnectPanelProps, info: OAuthSer
 
     const reset = () => {
         stopPolling();
+        flow.cancelStarting();
         const sid = sessionId();
-        if (sid) void RpcApi.AccountOAuthCancelCommand(TabRpcClient, { sessionId: sid });
+        if (sid) flow.cancelSession(sid);
         setSessionId(null);
         setStatus(null);
         setLocalError(null);

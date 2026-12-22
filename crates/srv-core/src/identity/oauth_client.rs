@@ -383,6 +383,9 @@ struct OAuthSession {
     /// Tells the flow's task to stop (cancel, timeout). Per flow, so one
     /// flow's cancel never reaches another.
     stop: tokio::sync::watch::Sender<bool>,
+    /// A cancel that arrived before its flow was started (the panel names a session before srv has made it): the flow
+    /// that asks for this id takes it, already cancelled.
+    ahead: bool,
 }
 
 /// The flow task's end of its session's stop signal.
@@ -393,6 +396,11 @@ impl StopSignal {
     /// from the manager (a flow nobody can poll any more).
     async fn stopped(&mut self) {
         let _ = self.0.wait_for(|stop| *stop).await;
+    }
+
+    /// Whether the session is already cancelled or timed out.
+    fn is_stopped(&self) -> bool {
+        *self.0.borrow()
     }
 }
 
@@ -407,14 +415,7 @@ const SESSION_RETENTION: Duration = Duration::from_secs(900);
 
 impl OAuthSessionManager {
     fn new_session(&self, status: OAuthStatus) -> (String, StopSignal) {
-        let id = format!("oauth-{}", uuid::Uuid::new_v4());
-        let (stop, rx) = tokio::sync::watch::channel(false);
-        let mut guard = self.sessions.lock().unwrap();
-        // Prune stale entries so the global map can't grow unbounded over the
-        // process lifetime (terminal + timed-out sessions are GC'd here).
-        guard.retain(|_, s| s.started_at.elapsed() < SESSION_RETENTION);
-        guard.insert(id.clone(), OAuthSession { status, started_at: Instant::now(), committing: false, stop });
-        (id, StopSignal(rx))
+        self.new_session_as(None, status)
     }
 
     /// Record the flow's progress. A terminal status is final: a flow that
@@ -479,6 +480,10 @@ impl OAuthSessionManager {
         true
     }
 }
+
+/// Sessions under an id the caller chose, so a cancel can reach a flow before its start has answered.
+#[path = "oauth_session_ids.rs"]
+mod session_ids;
 
 /// Process-global manager. A dedicated singleton (rather than an AppState
 /// field) keeps this scaffold's blast radius small; service-OAuth sessions are
@@ -654,6 +659,8 @@ pub struct StartOptions {
     pub open_system_browser: bool,
     /// The email Google's account picker starts on (`login_hint`); none for the panel.
     pub login_hint: Option<String>,
+    /// The session id the caller will know the flow by, so it can cancel it before this returns; none for srv's own.
+    pub session_id: Option<String>,
 }
 
 /// Refuse to re-authorize `account` as `provider` unless it is a keychain
@@ -729,6 +736,7 @@ struct FlowCtx {
     identity_store: Arc<Store>,
     open_system_browser: bool,
     login_hint: Option<String>,
+    session_id: Option<String>,
 }
 
 /// The last step of a flow: read the token response (granted scopes, the ID
@@ -904,6 +912,7 @@ pub fn start(
         identity_store,
         open_system_browser: opts.open_system_browser,
         login_hint: opts.login_hint,
+        session_id: opts.session_id,
     };
     if needs_cloud_sign_in(ctx.cfg.provider, opts.cloud_signed_in, &ctx.client) {
         return Err(NEEDS_CLOUD_SIGN_IN.to_string());
@@ -945,6 +954,7 @@ pub fn start_picker(
         identity_store,
         open_system_browser: true,
         login_hint: None,
+        session_id: None,
     };
     start_code_flow(ctx, None, true)
 }
@@ -1097,8 +1107,8 @@ async fn install_trip(ctx: &FlowCtx, sid: &str, stop: &mut StopSignal) -> TripEn
         tracing::warn!(target: "identity", error = %e, "identity.github: no one-trip connect, using the authorize page");
         return TripEnd::NotATrip;
     }
-    manager().set_status(sid, OAuthStatus::UrlAvailable { auth_url: issued.install_url.clone() });
-    if ctx.open_system_browser {
+    let wanted = manager().set_status(sid, OAuthStatus::UrlAvailable { auth_url: issued.install_url.clone() });
+    if wanted && ctx.open_system_browser {
         open_browser(&issued.install_url);
     }
     let (code, installation_id) = loop {
@@ -1137,11 +1147,11 @@ fn start_code_flow(ctx: FlowCtx, broker: Option<BrokerLeg>, picker: bool) -> Res
     let pkce = pkce_pair();
     let state = random_state();
 
-    let (session_id, mut stop) = manager().new_session(OAuthStatus::Pending);
+    let (session_id, mut stop) = manager().new_session_as(ctx.session_id.as_deref(), OAuthStatus::Pending);
     let sid = session_id.clone();
 
     tokio::spawn(async move {
-        if run_first_connect_trip(&ctx, &sid, &mut stop, broker.as_ref()).await { return; }
+        if stop.is_stopped() || run_first_connect_trip(&ctx, &sid, &mut stop, broker.as_ref()).await { return; }
         // Transient loopback listener on an OS-assigned ephemeral port. Use the
         // 127.0.0.1 literal (not "localhost") per RFC 8252 §7.3.
         let listener = match TcpListener::bind("127.0.0.1:0").await {
@@ -1155,8 +1165,8 @@ fn start_code_flow(ctx: FlowCtx, broker: Option<BrokerLeg>, picker: bool) -> Res
         let redirect_uri = format!("http://127.0.0.1:{port}/callback");
 
         let auth_url = consent_url(&ctx, picker, &redirect_uri, &state, &pkce.challenge);
-        manager().set_status(&sid, OAuthStatus::UrlAvailable { auth_url: auth_url.clone() });
-        if ctx.open_system_browser { open_browser(&auth_url); }
+        let wanted = manager().set_status(&sid, OAuthStatus::UrlAvailable { auth_url: auth_url.clone() });
+        if wanted && ctx.open_system_browser { open_browser(&auth_url); }
 
         // Await the single inbound callback (the session timeout sweep bounds
         // total wait; this accept has its own guard too).
@@ -1268,11 +1278,14 @@ fn start_code_flow(ctx: FlowCtx, broker: Option<BrokerLeg>, picker: bool) -> Res
 fn start_device_flow(ctx: FlowCtx) -> Result<(String, OAuthStatus), String> {
     let device_url = ctx.cfg.device_url.ok_or("provider has no device endpoint")?.to_string();
     let scopes = ctx.requested.join(" ");
-    let (session_id, mut stop) = manager().new_session(OAuthStatus::Pending);
+    let (session_id, mut stop) = manager().new_session_as(ctx.session_id.as_deref(), OAuthStatus::Pending);
     let sid = session_id.clone();
     let client_id = ctx.client.client_id.clone();
 
     tokio::spawn(async move {
+        if stop.is_stopped() {
+            return;
+        }
         // 1. Device authorization request.
         let params = [("client_id", client_id.clone()), ("scope", scopes)];
         let resp = match http().post(&device_url).header("Accept", "application/json").form(&params).send().await {
