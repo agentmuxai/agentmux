@@ -51,7 +51,7 @@ describe("pop-ups over the composer keep their keys", () => {
 
     it("Escape on /help closes it and leaves the agent working", () => {
         const onClose = vi.fn();
-        const { ta, onStopAgent } = withComposer(() => <SlashHelpPanel commands={[]} onClose={onClose} />);
+        const { ta, onStopAgent } = withComposer(() => <SlashHelpPanel commands={[]} onInvoke={vi.fn()} onClose={onClose} />);
         press(ta, "Escape");
         expect(onClose).toHaveBeenCalledTimes(1);
         expect(onStopAgent).not.toHaveBeenCalled();
