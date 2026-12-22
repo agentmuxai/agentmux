@@ -68,6 +68,10 @@ static SIGNUPS: LazyLock<Mutex<std::collections::HashSet<i32>>> = LazyLock::new(
 /// iframe can navigate only that iframe.
 static SIGNIN_FRAME: LazyLock<Mutex<HashMap<i32, (String, Instant)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// The frame each browser sent a password change from, until that frame's next document is told to srv. Kept however
+/// long the site takes to answer: srv decides how long it waits.
+static CHANGES: LazyLock<Mutex<HashMap<i32, String>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
 /// What goes to srv: the credential service's method and its arguments.
 type Call = (&'static str, serde_json::Value);
 /// Each browser's way to srv, one call at a time in the order they were seen: a
@@ -102,6 +106,7 @@ pub(crate) fn forget(browser_id: i32) {
     WORLDS.lock().remove(&browser_id);
     NOTICED.lock().remove(&browser_id);
     SIGNIN_FRAME.lock().remove(&browser_id);
+    CHANGES.lock().remove(&browser_id);
     FORMS.lock().remove(&browser_id);
     SIGNUPS.lock().remove(&browser_id);
     // What is queued still goes; then the pane's sender ends.
@@ -126,6 +131,17 @@ fn frame_of(browser_id: i32, session: Option<&str>, context: i64) -> Option<Stri
 /// Whether `browser_id`'s last sign-in, lately, was sent from `frame`.
 fn signed_in_from(browser_id: i32, frame: &str) -> bool {
     SIGNIN_FRAME.lock().get(&browser_id).is_some_and(|(f, at)| f == frame && at.elapsed() < HELD)
+}
+
+/// Whether the document whose world is `context` answers a password change its frame sent; asked once.
+fn answers_change(browser_id: i32, session: Option<&str>, context: i64) -> bool {
+    let Some(frame) = frame_of(browser_id, session, context) else { return false };
+    let mut changes = CHANGES.lock();
+    let answers = changes.get(&browser_id) == Some(&frame);
+    if answers {
+        changes.remove(&browser_id);
+    }
+    answers
 }
 
 /// Frame `frame` of `browser_id` has a new document. If the last sign-in was
@@ -182,6 +198,12 @@ enum Notice {
     Identifier { username: Secret },
     /// The password field of the last sign-in left the page.
     Left,
+    /// The form of a password change is posting itself.
+    ChangePosted,
+    /// The change form went from its document and stayed gone.
+    ChangeLeft,
+    /// What a new document shows: a change form or not, and whether the site answered without an error.
+    Landed { form: bool, ok: bool },
     /// The document shows a sign-in form.
     Form,
     /// The person focused a field for a new password (§6.1), with its limits.
@@ -236,8 +258,15 @@ pub(crate) fn take(browser_id: i32, message: &[u8]) -> bool {
     let Ok(notice) = serde_json::from_str::<Notice>(&params.payload.0) else { return true };
     if matches!(notice, Notice::Signin { .. } | Notice::Signup { .. } | Notice::Change { .. }) {
         if let Some(frame) = frame_of(browser_id, called.session.as_deref(), params.context) {
+            if matches!(notice, Notice::Change { .. }) {
+                CHANGES.lock().insert(browser_id, frame.clone());
+            }
             SIGNIN_FRAME.lock().insert(browser_id, (frame, Instant::now()));
         }
+    }
+    // A document is only worth telling srv about when its frame sent a password change before it.
+    if matches!(notice, Notice::Landed { .. }) && !answers_change(browser_id, called.session.as_deref(), params.context) {
+        return true;
     }
     let Some((state, block_id)) = super::side_button_cdp::pane_of(browser_id) else { return true };
     if matches!(notice, Notice::Open { .. } | Notice::Key { .. } | Notice::Close) {
@@ -257,6 +286,7 @@ pub(crate) fn take(browser_id: i32, message: &[u8]) -> bool {
         }
         Notice::Identifier { username } => ("Offer", serde_json::json!({ "block_id": block_id, "origin": origin, "username": username.0.as_str() })),
         Notice::Left => ("Settled", serde_json::json!({ "block_id": block_id })),
+        Notice::ChangePosted | Notice::ChangeLeft | Notice::Landed { .. } => change_report(&notice, &block_id),
         Notice::Form => {
             FORMS.lock().entry(browser_id).or_default().insert(origin.to_string());
             ("Form", serde_json::json!({ "block_id": block_id, "origin": origin }))
@@ -283,6 +313,15 @@ pub(crate) fn take(browser_id: i32, message: &[u8]) -> bool {
     };
     send(state, browser_id, method, args);
     true
+}
+
+/// What a report about a sent password change is to srv: the method and its arguments.
+fn change_report(notice: &Notice, block_id: &str) -> Call {
+    match notice {
+        Notice::Landed { form, ok } => ("ChangeLanded", serde_json::json!({ "block_id": block_id, "form": form, "ok": ok })),
+        Notice::ChangeLeft => ("ChangeLeft", serde_json::json!({ "block_id": block_id })),
+        _ => ("ChangePosted", serde_json::json!({ "block_id": block_id })),
+    }
 }
 
 /// What a report about the list of saved sign-ins is to srv: the method and its arguments.

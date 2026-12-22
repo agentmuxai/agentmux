@@ -32,6 +32,8 @@ use super::AppState;
 pub(crate) const OFFER_META_KEY: &str = "browser:signin_offer";
 /// How long a sign-in is held for the person's answer.
 const HOLD: Duration = Duration::from_secs(120);
+/// The same for a password change whose outcome couldn't be told: the person may be looking elsewhere.
+const ASK_HOLD: Duration = Duration::from_secs(10 * 60);
 /// A navigation this soon after the offer showed is the same sign-in finishing
 /// (a redirect, or the field leaving and then the page moving), not the person
 /// moving on.
@@ -53,6 +55,19 @@ struct Held {
     /// This sign-in follows one just kept for the same user with another password (the first was probably wrong): its strip
     /// is not held back by the one-strip-per-site limit.
     retry: bool,
+    /// A password change that couldn't be confirmed: asked at once, saved only on the person's answer, and a page
+    /// moving on doesn't take the question away.
+    unconfirmed: bool,
+}
+
+impl Held {
+    fn hold(&self) -> Duration {
+        if self.unconfirmed {
+            ASK_HOLD
+        } else {
+            HOLD
+        }
+    }
 }
 
 struct Identifier {
@@ -105,12 +120,13 @@ pub(crate) fn profile_of(state: &AppState, block_id: &str) -> Option<String> {
 /// until the page moves on. `password` is `None` for a step that asks only for
 /// the user name.
 pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Option<Zeroizing<String>>) {
-    super::browser_change::forget(block_id);
+    // What came of a password change sent before this can't be told any more.
+    super::browser_change::give_up(state, block_id);
     let Some(profile) = profile_of(state, block_id) else { return };
     let mut offers = OFFERS.lock();
     let now = Instant::now();
     // What was held for panes that never moved on goes with time.
-    offers.held.retain(|_, h| h.at.elapsed() < HOLD);
+    offers.held.retain(|_, h| h.at.elapsed() < h.hold());
     offers.identifiers.retain(|_, i| i.at.elapsed() < HOLD);
     let Some(password) = password.filter(|p| !p.is_empty()) else {
         if !username.is_empty() {
@@ -138,11 +154,17 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
             }
         }
     }
-    if let Some(update) = decide(state, &space, &joined, &password) {
+    let decided = decide(state, &space, &joined, &password);
+    // A question about a password change stays unless this sign-in has one of its own to ask.
+    if decided.is_none() && replaced.as_ref().is_some_and(|h| h.unconfirmed) {
+        offers.held.extend(replaced.map(|h| (block_id.to_string(), h)));
+        return;
+    }
+    if let Some(update) = decided {
         let id = uuid::Uuid::new_v4().to_string();
         offers.held.insert(
             block_id.to_string(),
-            Held { id: id.clone(), profile, origin: origin.to_string(), username: joined, password, update, at: now, shown_at: None, saved: None, retry },
+            Held { id: id.clone(), profile, origin: origin.to_string(), username: joined, password, update, at: now, shown_at: None, saved: None, retry, unconfirmed: false },
         );
         // Dropped after HOLD whether or not its offer ever shows (a failed sign-in
         // leaves the field up, a tab closes): the password isn't kept past that.
@@ -153,6 +175,18 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
     if let Some(old) = replaced.filter(|h| h.shown_at.is_some()) {
         clear_if_showing(state, block_id, &old.id);
     }
+}
+
+/// A password change of `username` on `origin` couldn't be confirmed: the pane asks at once whether `password` is now
+/// the one that works. Nothing is saved unless the person says so.
+pub(crate) fn ask_change(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Zeroizing<String>) {
+    let Some(profile) = profile_of(state, block_id) else { return };
+    let (id, now) = (uuid::Uuid::new_v4().to_string(), Instant::now());
+    let held = Held { id: id.clone(), profile, origin: origin.to_string(), username, password, update: true, at: now, shown_at: Some(now), saved: None, retry: false, unconfirmed: true };
+    let banner = banner(&held);
+    OFFERS.lock().held.insert(block_id.to_string(), held);
+    expire_later(state.clone(), block_id.to_string(), id, ASK_HOLD);
+    show(state, block_id, banner);
 }
 
 /// Whether to offer saving `username` and `password` for `space`: `None` when
@@ -195,7 +229,8 @@ pub(crate) fn settled(state: &AppState, block_id: &str) {
         let o = &mut *guard;
         let Some(held) = o.held.get_mut(block_id) else { return };
         let then = match held.shown_at {
-            _ if held.at.elapsed() >= HOLD => Then::Clear,
+            _ if held.at.elapsed() >= held.hold() => Then::Clear,
+            Some(_) if held.unconfirmed => Then::Nothing,
             Some(at) if at.elapsed() < SETTLING => Then::Nothing,
             Some(_) => Then::Clear,
             None => {
@@ -253,6 +288,7 @@ fn banner(held: &Held) -> Value {
         "user": if held.username.is_empty() { String::new() } else { signins::mask(&held.username) },
         "update": held.update,
         "saved": held.saved.is_some(),
+        "unconfirmed": held.unconfirmed,
     })
 }
 
@@ -401,7 +437,7 @@ fn keep_after_failure(state: &AppState, block_id: &str, held: Held) {
     let mut offers = OFFERS.lock();
     // Checked under the lock the expiry takes: either it hasn't run yet and drops
     // the pair restored here, or it has, and the time is up.
-    if held.at.elapsed() >= HOLD {
+    if held.at.elapsed() >= held.hold() {
         drop(offers);
         clear_if_showing(state, block_id, &held.id);
         return;

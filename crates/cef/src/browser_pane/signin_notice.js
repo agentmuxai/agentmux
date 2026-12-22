@@ -186,6 +186,28 @@
     }, 500);
   };
 
+  // A password change is confirmed by the site's answer, so what is watched is the change form itself: a page may
+  // hide it while it works, or draw it again with an error.
+  const CHANGE_WATCH_MS = 60000;
+  const GONE_LOOKS = 6;
+  // How long after a document has loaded it is asked what it shows.
+  const LANDED_MS = 2000;
+  const changeShown = () =>
+    [...document.forms, document].some((g) => changeField(g)) ||
+    [...document.querySelectorAll("input[type=password]")].some((p) => shown(p) && autocomplete(p).includes("new-password"));
+  // Set once this document has sent a change: it is then not the site's answer to one.
+  let sentChange = false;
+  const watchChange = () => {
+    sentChange = true;
+    const until = Date.now() + CHANGE_WATCH_MS;
+    let gone = 0;
+    const timer = setInterval(() => {
+      gone = changeShown() ? 0 : gone + 1;
+      if (gone >= GONE_LOOKS) report({ kind: "changeleft" });
+      if (gone >= GONE_LOOKS || Date.now() > until) clearInterval(timer);
+    }, 500);
+  };
+
   const sent = (group) => {
     const now = performance.now();
     if (now - lastAt < REPEAT_MS) return;
@@ -198,7 +220,7 @@
       if (!changed.value) return;
       lastAt = now;
       report({ kind: "change", username: accountOf(group, inputs, changed), password: changed.value });
-      watchLeaving(changed);
+      watchChange();
       return;
     }
     // A sign-up (§6): srv confirms the password it made for it, or offers to save
@@ -283,7 +305,11 @@
   window.addEventListener(
     "submit",
     (e) => {
-      if (e.isTrusted && e.target instanceof HTMLFormElement && performance.now() - personAt < PERSON_MS) sent(e.target);
+      if (!(e.isTrusted && e.target instanceof HTMLFormElement && performance.now() - personAt < PERSON_MS)) return;
+      sent(e.target);
+      // Once the page's own handlers have run: a form none of them stopped posts itself, and the document that
+      // answers says what came of a password change.
+      if (changeField(e.target)) setTimeout(() => !e.defaultPrevented && report({ kind: "changeposted" }), 0);
     },
     { capture: true }
   );
@@ -306,6 +332,17 @@
     },
     { capture: true }
   );
+  // What this document shows, for a password change sent from the one before it in this frame; the host drops it
+  // when there was none.
+  const landed = () =>
+    setTimeout(() => {
+      if (sentChange) return;
+      const [navigation] = performance.getEntriesByType("navigation");
+      report({ kind: "landed", form: changeShown(), ok: !(navigation && navigation.responseStatus >= 400) });
+    }, LANDED_MS);
+  if (document.readyState === "complete") landed();
+  else window.addEventListener("load", landed, { once: true });
+
   // The person is in a field for a new password: the pane's key button offers a
   // strong password, made under the field's own limits (§6.2). The field gets a
   // fresh token (SIGNUP_ATTR), so the password goes into this field and no

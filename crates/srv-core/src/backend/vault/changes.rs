@@ -8,9 +8,10 @@
 //! ([`super::versions`], as a rotation's is), not an entry of its own and not the entry's value: the
 //! saved password stays the one that works until the site has taken the form with the new one. The
 //! page's listener reports a password-change form sent with exactly the pending value ([`sent_with`]);
-//! when the page then moves on, or the form leaves it, the pending value becomes the entry's ([`taken`])
+//! when the change form is then seen to be gone, the pending value becomes the entry's ([`taken`])
 //! and the old one is kept 7 days, replaced by the agent that made the change, for the person to put
-//! back. A form never sent, or one that stays on the page, leaves the saved password as it was. A value
+//! back. A form never sent, one that stays or comes back, and an outcome that can't be told leave the
+//! saved password as it was, and the person is asked. A value
 //! that was sent stays in the entry's earlier values with no end ([`versions::SENT`]), since the site may
 //! have taken it, until another change is taken or the person settles it.
 
@@ -64,7 +65,15 @@ pub fn abandon(store: &Store, change: &Rotation) -> Result<(), String> {
 pub struct Sent {
     entry: String,
     origin: String,
+    /// The user name the changed sign-in is saved under.
+    username: String,
     change: Rotation,
+}
+
+impl Sent {
+    pub fn username(&self) -> &str {
+        &self.username
+    }
 }
 
 /// A password-change form of `s` was sent with `password`: the pending change it carries, if it is one of the
@@ -74,7 +83,8 @@ pub fn sent_with(store: &Store, s: &Space, password: &str) -> Result<Option<Sent
     for row in signins::held(store, s)? {
         if let Some(change) = versions::pending_is(store, &row, password, HOW)? {
             versions::mark_sent(store, &change)?;
-            return Ok(Some(Sent { entry: row.id, origin: s.origin.clone(), change }));
+            let username = signins::fields_of(&row).get(signins::USERNAME).cloned().unwrap_or_default();
+            return Ok(Some(Sent { entry: row.id, origin: s.origin.clone(), username, change }));
         }
     }
     Ok(None)
