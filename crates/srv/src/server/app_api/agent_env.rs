@@ -338,9 +338,8 @@ fn address_and_key_refusal(
     Some(refusal)
 }
 
-/// Held from reading an environment to writing it, so two agents changing the
-/// same definition at once don't lose one change. (A save from My Agents goes
-/// through `setagentcontent` and isn't serialized with this.)
+/// Held from reading an environment to writing it, so two changes to the same
+/// definition at once (two agents, or an agent and My Agents) don't lose one.
 static ENV_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn write_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -379,6 +378,16 @@ fn run_as(state: &AppState, actor: Actor, req: AgentEnvRequest) -> Result<Value,
     }
 }
 
+/// A client's save of an environment (`setagentcontent`, My Agents): stored, and taken to the pane the agent already
+/// has, as `env_set` does.
+pub(crate) fn save_by_client(state: &AppState, content: &AgentContent) -> Result<(), String> {
+    let _writing = write_lock();
+    let current = state.mstore.agent_content_get(&content.agent_id, agent_env::CONTENT_TYPE).map_err(|e| e.to_string())?;
+    state.mstore.agent_content_set(content).map_err(|e| e.to_string())?;
+    update_panes(state, &content.agent_id, &current.map(|c| c.content).unwrap_or_default(), &content.content);
+    Ok(())
+}
+
 /// A pane the agent already has launches with the `cmd:env` it was made with (copied from the definition once, when the
 /// pane was opened), so a saved change would never reach it. Moves each such pane from the definition's environment in
 /// `old_text` to the one in `new_text`: a name that is new is added unless the pane already has it from the provider's own
@@ -413,7 +422,11 @@ fn update_panes(state: &AppState, agent_id: &str, old_text: &str, new_text: &str
         }
         let patch = crate::backend::obj::MetaMapType::from([("cmd:env".to_string(), Value::Object(env))]);
         match crate::server::service::update_object_meta(&state.mstore, &format!("block:{}", found.block.oid), &patch) {
-            Ok(()) => updated += 1,
+            // The window merges its own copy of `cmd:env` into a launch, so it is told of the change.
+            Ok(()) => {
+                crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, &found.block.oid);
+                updated += 1;
+            }
             Err(e) => tracing::warn!(agent_id, block_id = %found.block.oid, "agent.env.set: could not update the pane's launch environment: {e}"),
         }
     }
