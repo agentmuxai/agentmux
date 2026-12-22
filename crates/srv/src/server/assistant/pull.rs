@@ -45,10 +45,16 @@ pub(crate) fn start(state: AppState) {
 }
 
 /// The name this computer gives Cloud for the calls it takes: letters, digits and a few separators, at most 80.
-fn instance_name() -> String {
+pub(super) fn instance_name() -> String {
     let label = crate::backend::reactive::registry::local_host_label();
     let clean: String = label.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-') { c } else { '-' }).take(80).collect();
     if clean.is_empty() { "local".to_string() } else { clean }
+}
+
+/// Where the calls waiting for this computer are pulled: the name it answers them under, and which install it is.
+fn calls_url(base: &str, instance: &str, install: Option<&str>) -> String {
+    let install = install.map(|id| format!("&install={id}")).unwrap_or_default();
+    format!("{base}/api/assistant/v1/calls?instance={instance}{install}")
 }
 
 async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option<Instant>) {
@@ -61,7 +67,9 @@ async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option
         *entries = parse_list(&body);
         super::roster::remember(entries);
         *listed_at = Some(Instant::now());
-        for entry in entries.iter().filter(|e| e.active()) {
+        // A connection another computer answers gets no board here; a board this one already has is left as it is.
+        let install = crate::backend::fleet_source::install_id();
+        for entry in entries.iter().filter(|e| e.active() && !e.answered_elsewhere(install.as_deref())) {
             match ensure_board(state, entry) {
                 Ok(true) => {
                     if let Err(why) = seed_first_task(state, entry) {
@@ -77,7 +85,7 @@ async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option
         return;
     }
 
-    let url = format!("{base}/api/assistant/v1/calls?instance={}", instance_name());
+    let url = calls_url(&base, &instance_name(), crate::backend::fleet_source::install_id().as_deref());
     let Some(body) = get_text(state, &url, &token).await else { return };
     let Ok(pulled) = serde_json::from_str::<Value>(&body) else { return };
     for call in pulled.get("calls").and_then(Value::as_array).into_iter().flatten() {
@@ -134,5 +142,25 @@ async fn post_answer(state: &AppState, base: &str, token: &str, call_id: &str, a
     let sent = state.http_client.post(&url).bearer_auth(token).timeout(HTTP_TIMEOUT).json(&body).send().await;
     if !matches!(&sent, Ok(r) if r.status().is_success()) {
         tracing::warn!("assistant: an answer could not be posted to Cloud");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_connection_is_answered_elsewhere_only_when_its_home_is_another_install() {
+        let listed = |home: &str| parse_list(&format!(r#"{{"connections":[{{"id":"conn_x","name":"Claude"{home}}}]}}"#)).remove(0);
+        let homed = listed(r#","home":{"install":"abc234","name":"desk"}"#);
+        assert!(homed.answered_elsewhere(Some("xyz567")) && homed.answered_elsewhere(None));
+        assert!(!homed.answered_elsewhere(Some("abc234")));
+        assert!(!listed("").answered_elsewhere(Some("xyz567")), "with no home yet, any computer may answer");
+    }
+
+    #[test]
+    fn a_pull_names_this_computer_and_its_install() {
+        assert_eq!(calls_url("https://c", "desk", Some("abc234")), "https://c/api/assistant/v1/calls?instance=desk&install=abc234");
+        assert_eq!(calls_url("https://c", "desk", None), "https://c/api/assistant/v1/calls?instance=desk");
     }
 }

@@ -27,6 +27,28 @@ pub(crate) struct Entry {
     /// Seconds since 1970: when that pause ends by itself.
     #[serde(default)]
     pub paused_until: Option<i64>,
+    /// The computer that answers its calls, as AgentMux Cloud holds it; none until one does.
+    #[serde(default)]
+    pub home: Option<Home>,
+}
+
+/// The install a connection's calls go to, and that computer's name.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct Home {
+    pub install: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// Which computer answers a connection, seen from the install `install` on the computer `name`: `here`, `this_computer`
+/// (another AgentMux on it), `elsewhere` (with that computer's name), or `none` while no computer does.
+pub(crate) fn answers(home: Option<&Home>, install: Option<&str>, name: &str) -> (&'static str, String) {
+    match home {
+        None => ("none", String::new()),
+        Some(h) if Some(h.install.as_str()) == install => ("here", String::new()),
+        Some(h) if h.name == name => ("this_computer", String::new()),
+        Some(h) => ("elsewhere", h.name.clone()),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -53,6 +75,11 @@ pub(crate) fn vendor_display_name(vendor: &str) -> &'static str {
 }
 
 impl Entry {
+    /// Whether another install than `install` answers its calls: that one keeps the connection's board, not this.
+    pub fn answered_elsewhere(&self, install: Option<&str>) -> bool {
+        self.home.as_ref().is_some_and(|h| Some(h.install.as_str()) != install)
+    }
+
     /// Whether the connection may be used now: ended and paused ones are not.
     pub fn active(&self) -> bool {
         self.status == "active"
