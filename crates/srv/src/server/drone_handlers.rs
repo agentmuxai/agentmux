@@ -459,6 +459,27 @@ pub(crate) enum JobDroneStart {
     MessageDelivered { block_id: Option<String> },
 }
 
+/// Tell a waiting one-step Message job's fire how its run ended (delivered, held or failed).
+fn finish_job_outcome(tx: &mut Option<tokio::sync::oneshot::Sender<RunOutcome>>, row: &DroneRun, status: RunStatus) {
+    let Some(tx) = tx.take() else { return };
+    let held = row.block_states.values().any(|b| {
+        b.output.as_ref().and_then(|o| o.get("held")).and_then(serde_json::Value::as_bool) == Some(true)
+    });
+    let block_id = row
+        .block_states
+        .values()
+        .find_map(|b| b.output.as_ref().and_then(|o| o.get("block_id")).and_then(serde_json::Value::as_str))
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let delivered = status == RunStatus::Done && !held;
+    let error = if held {
+        "the message was held instead of delivered".to_string()
+    } else {
+        row.error.clone()
+    };
+    let _ = tx.send(RunOutcome { delivered, block_id, error });
+}
+
 /// Drain a run's events on a background task; on completion, UPDATE the
 /// placeholder row in place and close the run ledger's row.
 pub(crate) fn spawn_run_drain(
@@ -546,24 +567,7 @@ pub(crate) fn spawn_run_drain(
                 // A drone that is a member of a chat conversation says there how the run ended.
                 crate::server::chat_drones::run_ended(&state_for_chat, &drone_id_for_drain, &run_id_for_drain, last_status, &output, &error, reads_vault);
                 close_ledger_run(&ledger_run, &row, last_status, one_step_message, one_step_spawn);
-                if let Some(tx) = job_outcome.take() {
-                    let held = row.block_states.values().any(|b| {
-                        b.output.as_ref().and_then(|o| o.get("held")).and_then(serde_json::Value::as_bool) == Some(true)
-                    });
-                    let block_id = row
-                        .block_states
-                        .values()
-                        .find_map(|b| b.output.as_ref().and_then(|o| o.get("block_id")).and_then(serde_json::Value::as_str))
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string);
-                    let delivered = last_status == RunStatus::Done && !held;
-                    let why = if held {
-                        "the message was held instead of delivered".to_string()
-                    } else {
-                        row.error.clone()
-                    };
-                    let _ = tx.send(RunOutcome { delivered, block_id, error: why });
-                }
+                finish_job_outcome(&mut job_outcome, &row, last_status);
             }
             // A run that needs attention shows it in its row, and shows it is going again when answered.
             note_attention(&mstore_for_drain, (&run_id_for_drain, &drone_id_for_drain, started_at), &ev, &handle.final_states, &mut on_row).await;
