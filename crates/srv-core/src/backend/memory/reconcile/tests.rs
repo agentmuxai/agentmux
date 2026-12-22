@@ -545,6 +545,9 @@ fn an_overridden_memory_folder_is_left_alone() {
     let env = std::collections::HashMap::from([("CLAUDE_COWORK_MEMORY_PATH_OVERRIDE".to_string(), "/x".to_string())]);
     assert!(spawn_overrides_memory_dir(&env, &[]));
     assert!(spawn_overrides_memory_dir(&Default::default(), &["--settings".into(), "s.json".into()]));
+    let gate = crate::backend::turn_gate_rows::gate_settings();
+    assert!(!spawn_overrides_memory_dir(&Default::default(), &["--settings".into(), gate.clone()]), "the turn gate's own settings");
+    assert!(spawn_overrides_memory_dir(&Default::default(), &["--settings".into(), gate, "--settings".into(), "s.json".into()]));
     assert!(!spawn_overrides_memory_dir(&Default::default(), &["--model".into(), "opus".into()]));
     // A settings file that is read and does not move the folder is not an override (AgentMux's own, for an agent in a user's project).
     let plain = f.config.path().join("plain-settings.json");

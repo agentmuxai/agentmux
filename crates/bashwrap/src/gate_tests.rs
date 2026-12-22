@@ -52,9 +52,33 @@ fn the_words_say_what_the_call_is_about_and_never_what_it_writes() {
 }
 
 #[test]
-fn a_payload_that_is_not_a_tool_call_is_let_through() {
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    assert_eq!(rt.block_on(decide("not json", false)), json!({}));
+fn a_payload_that_is_not_a_tool_call_is_let_through_when_the_gate_was_never_on_enforce() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTMUX_AGENT_ID", "gate-test-unreadable-shadow");
+    std::env::set_var("AGENTMUX_LOCAL_URL", "http://127.0.0.1:1");
+    let _ = std::fs::remove_file(mode_file());
+    assert_eq!(ask_srv("not json"), json!({}));
+}
+
+#[test]
+fn a_hook_written_for_enforce_refuses_an_input_it_cannot_read() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("AGENTMUX_AGENT_ID", "gate-test-unreadable-enforce");
+    std::env::set_var("AGENTMUX_LOCAL_URL", "http://127.0.0.1:1");
+    let _ = std::fs::remove_file(mode_file());
+    // The last one holds half of a UTF-16 pair, which is not a string.
+    for payload in ["not json", "", "{}", r#"{"tool_name":"Bash","tool_input":{"command":"\ud800"}}"#] {
+        assert_eq!(denied(&ask_srv_written(payload, true)), Some("AgentMux could not read this call; retry"), "{payload}");
+    }
+}
+
+#[test]
+fn srv_is_told_of_an_input_the_hook_cannot_read_so_that_shadow_counts_it() {
+    let (handle, _guard) = with_srv(r#"{"verdict":"allow","enforcing":false}"#, "gate-test-unreadable-told");
+    assert_eq!(ask_srv("not json"), json!({}));
+    let seen = handle.join().unwrap();
+    assert!(seen.starts_with("POST /api/v1/agent/turn-gate/check") && seen.contains(r#""tool":"""#), "{seen}");
+    let _ = std::fs::remove_file(mode_file());
 }
 
 fn with_srv(reply: &'static str, who: &str) -> (std::thread::JoinHandle<String>, std::sync::MutexGuard<'static, ()>) {
