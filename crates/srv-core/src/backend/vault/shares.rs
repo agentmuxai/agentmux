@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 use agentmux_common::time::now_ms;
 
 use super::signins::{fields_of, REALM, SITE, USERNAME};
+use super::agent_off;
 use super::{history, inspect, record, record_line, signins, Line, PERSON};
 use crate::backend::storage::store::Store;
 
@@ -256,16 +257,17 @@ pub fn grant_asked_always(store: &Store, ask: &Ask, uid: &str, profile: &str) ->
     store.vault_grant_add(&ask.entry_id, &key, now_ms(), ask.created_at).map_err(|e| e.to_string())
 }
 
-/// Whether the person gave agent `uid` an "Always" for the shared HTTP-prompt sign-in `row`, used in `profile`: the
-/// login is still shared with it and still names the site and realm the "Always" was given for.
-pub fn prompt_always(store: &Store, row: &super::VaultRow, uid: &str, profile: &str) -> bool {
+/// Whether the person's "Always" still lets the agent (`agent` by name, `uid`) answer the prompt of the shared sign-in
+/// `row` in `profile`: the login is still shared with it, still names the site and realm the "Always" was given for, and
+/// [`agent_off::yes_stands`].
+pub fn prompt_always(store: &Store, row: &super::VaultRow, (agent, uid): (&str, &str), profile: &str) -> bool {
     let fields = fields_of(row);
     if !answers_prompt(&fields) || !names(&fields, uid) {
         return false;
     }
     let get = |k: &str| fields.get(k).map(String::as_str).unwrap_or("");
     let key = prompt_grant_key(uid, profile, get(SITE), get(REALM), fields.contains_key(super::signins::PROXY));
-    store.vault_grant_check(&row.id, &key).unwrap_or(false)
+    agent_off::yes_stands(store, agent, &row.id, &key)
 }
 
 /// The history line of an ask that did not end in a share: `outcome` is `denied`, `expired` or the like.

@@ -172,7 +172,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // desyncs the strip's Model dropdown from the actual default and is a
         // trap for any `models.find(m => m.default)` reader.
         // Descriptions are deliberately VERSION-FREE. The label carries the
-        // version and is refreshed from the live catalog by `setProviderModels`;
+        // version and is kept current with the app, or by `setProviderModels`;
         // a description that also named one could contradict it, which is
         // exactly what users saw — a row reading "Fable 5.1" above the text
         // "Claude Fable 5". Keep version numbers in `label` only.
