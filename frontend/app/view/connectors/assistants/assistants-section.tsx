@@ -11,6 +11,7 @@ import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
 import { tip } from "@/app/element/tip";
 import { Button, ConfirmPanel, EmptyState, Field, Notice, Pill, SectionHeader, Select, StatusDot, Switch } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { accountSignInOffered } from "@/app/store/server-caps";
 import "@/app/view/identity/identity-view.scss";
 import type { AssistantRow } from "@/types/rpc/AssistantRow";
 import { AssistantActivity, AssistantTally } from "./assistants-activity";
@@ -224,7 +225,29 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
     );
 }
 
+/** A workspace that gets its account from AgentMux Cloud has no sign-in to read or change the person's assistants with. */
+function DesktopOnly(): JSX.Element {
+    return (
+        <div class="identity-view accounts-manager">
+            <div class="identity-body accounts-manager-body">
+                <section class="ui-card-section ui-density-compact connectors-section assistants" aria-label={t("connectors.assistants.title")}>
+                    <SectionHeader title={t("connectors.assistants.title")} />
+                    <EmptyState title={t("connectors.assistants.desktopOnly.title")}>{t("connectors.assistants.desktopOnly.body")}</EmptyState>
+                </section>
+            </div>
+        </div>
+    );
+}
+
 export function AssistantsSection(props: { visible: () => boolean }): JSX.Element {
+    return (
+        <Show when={accountSignInOffered()} fallback={<DesktopOnly />}>
+            <AssistantsList visible={props.visible} />
+        </Show>
+    );
+}
+
+function AssistantsList(props: { visible: () => boolean }): JSX.Element {
     // The ids the list had when the connect card opened: one that is not among them is the assistant that just signed in.
     // A connection this card just minted is added here, and the card stays up while its token is on screen.
     const [connecting, setConnecting] = createSignal<string[] | null>(null);

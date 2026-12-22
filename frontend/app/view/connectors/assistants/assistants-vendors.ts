@@ -39,3 +39,14 @@ export const ASSISTANT_VENDORS: readonly AssistantVendor[] = [
 export function vendorName(id: string): string {
     return ASSISTANT_VENDORS.find((v) => v.id === id)?.name() ?? id;
 }
+
+/** The assistants whose sign-in AgentMux accepts today. Add an id here when its sign-in opens: its steps then show. */
+const SIGN_IN_OPEN: readonly string[] = ["claude"];
+
+/** How an assistant can be connected today: by its own sign-in, only with a connection token, or not yet. */
+export type ConnectWay = "sign-in" | "token" | "none";
+
+export function connectWay(vendor: AssistantVendor): ConnectWay {
+    if (SIGN_IN_OPEN.includes(vendor.id)) return "sign-in";
+    return vendor.tokenVendor ? "token" : "none";
+}
