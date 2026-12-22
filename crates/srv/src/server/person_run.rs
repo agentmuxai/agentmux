@@ -8,8 +8,8 @@
 //!   ssh, a desktop that runs inside its session), which only the system's login service puts a process in;
 //! - the desktop: a parent that is the desktop's shell, or a terminal or code editor installed for the whole machine, with the
 //!   process on a terminal;
-//! - tmux, screen or zellij, whose server leaves its parents behind: the caller asks the same of its attached clients
-//!   ([`multiplexer_clients`]);
+//! - tmux, whose server leaves its parents behind: the caller asks the same of the clients attached to that server
+//!   ([`tmux_clients`]);
 //! - a container: the process was started from outside it (`docker exec`);
 //! - a system with no systemd, and WSL: a parent run by root (WSL's own), with the process on a terminal and not run by root.
 //!
@@ -21,6 +21,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::server::local_session::Proof;
+
+#[path = "unix_peers.rs"]
+mod unix_peers;
 
 /// What is read about one process of a chain.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -57,14 +60,18 @@ pub(super) fn shown(chain: &[u32]) -> Option<Proof> {
     shows_person(&read(chain), &here())
 }
 
-/// The clients on a terminal of the multiplexer whose server `chain` runs through, each with its own chain. Empty when it runs
-/// through none, or below another AgentMux server.
-pub(super) fn multiplexer_clients(chain: &[u32]) -> Vec<Vec<u32>> {
+/// The clients on a terminal that are attached to the tmux server `chain` runs under, each with its own chain. Empty when it runs
+/// under none, or below another AgentMux server. Attached is connected to that very server, as the kernel has it: a client of
+/// another tmux says nothing of this one.
+pub(super) fn tmux_clients(chain: &[u32]) -> Vec<Vec<u32>> {
     let seen = read(chain);
-    let Some(family) = multiplexer_of(&seen).filter(|_| !of_another_server(&seen, &here())) else { return Vec::new() };
+    let Some(server) = tmux_server_of(&seen).filter(|_| !of_another_server(&seen, &here())) else { return Vec::new() };
+    let Ok(connected) = unix_peers::connected() else { return Vec::new() };
+    let served = unix_peers::sockets_of(server);
     let all = agentmux_procstats::snapshot().unwrap_or_default();
     all.iter()
-        .filter(|p| family_of(&p.name) == Some(family) && !chain.contains(&p.pid) && has_terminal(p.pid))
+        .filter(|p| is_tmux(&p.name) && !chain.contains(&p.pid) && has_terminal(p.pid))
+        .filter(|p| unix_peers::is_client_of(&unix_peers::sockets_of(p.pid), &served, &connected))
         .map(|p| super::with_ancestors(p.pid))
         .collect()
 }
@@ -139,15 +146,14 @@ fn login_session(cgroup: &str) -> Option<&str> {
     (slice == "user.slice" && named(user, "user-", ".slice") && named(session, "session-", ".scope")).then_some(session)
 }
 
-/// The terminal multiplexer a process name belongs to (a tmux server is `tmux: server`, its client `tmux: client`).
-fn family_of(name: &str) -> Option<&'static str> {
-    let name = name.to_ascii_lowercase();
-    ["tmux", "screen", "zellij"].into_iter().find(|f| name == *f || name.strip_prefix(f).is_some_and(|rest| rest.starts_with(':')))
+/// Whether a process name is tmux's (its server is `tmux: server`, a client `tmux: client`).
+fn is_tmux(name: &str) -> bool {
+    name == "tmux" || name.starts_with("tmux:")
 }
 
-/// The multiplexer whose server a chain runs through.
-fn multiplexer_of(chain: &[Seen]) -> Option<&'static str> {
-    chain.iter().skip(1).find_map(|p| family_of(&p.name))
+/// The tmux server a chain runs under.
+fn tmux_server_of(chain: &[Seen]) -> Option<u32> {
+    chain.iter().skip(1).find(|p| is_tmux(&p.name)).map(|p| p.pid)
 }
 
 fn here() -> Here {

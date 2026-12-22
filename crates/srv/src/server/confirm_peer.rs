@@ -71,10 +71,10 @@ fn classify_pid(state: &AppState, registry: &AgentProcessRegistry, pid: u32) -> 
     if let Some(how) = shown(state, registry, &chain) {
         return how;
     }
-    // A tmux server has left its parents: what it runs is whose clients are attached to it.
+    // A tmux server has left its parents: what it runs is the person's when a client of theirs is attached to it.
     #[cfg(target_os = "linux")]
-    if person_run::multiplexer_clients(&chain).iter().any(|client| shown(state, registry, client).is_some_and(|how| how.is_taken())) {
-        return ConfirmHow::Outside(Proof::Multiplexer);
+    if person_run::tmux_clients(&chain).iter().any(|client| shown(state, registry, client).is_some_and(|how| how.is_taken())) {
+        return ConfirmHow::Outside(Proof::Tmux);
     }
     match registry.agent_block_holding(&chain) {
         Some(block) => refused(state, block),

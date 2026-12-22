@@ -3,9 +3,9 @@
 
 //! What `agentmux status` says of the browsers open on a server that serves its own UI: how many, one line per live session
 //! (its label, when it was signed in, when it was last used and when it ends), and how each recent confirm of a browser
-//! arrived (from a process outside every agent's process tree, from one that could not be found, or refused because it came
-//! from inside an agent's tree). A line holds no code, cookie or token: a session is named by eight hex characters of its
-//! cookie's digest, which reaches nothing.
+//! arrived (the person's, with what showed it; unknown, when nothing did; forwarded, through a proxy; or refused, with the agent
+//! it came from). A line holds no code, cookie or token: a session is named by eight hex characters of its cookie's digest, which
+//! reaches nothing.
 
 use crate::client::run_client;
 use crate::status::human_duration;

@@ -4,6 +4,7 @@
 //! The chains are the ones real systems show: GNOME with Ptyxis, KDE, ssh, a console, tmux, a container, WSL.
 
 use super::*;
+use std::process::{Command, Stdio};
 
 const SRV: u32 = 900;
 const MANAGER: &str = "/user.slice/user-1000.slice/user@1000.service";
@@ -164,14 +165,12 @@ fn without_login_sessions_a_parent_run_by_root_and_a_terminal_show_the_person() 
 }
 
 #[test]
-fn a_multiplexer_is_told_by_its_servers_name() {
+fn a_tmux_server_is_told_by_its_name() {
     let pane = ends(vec![on_tty(p(10, "agentmux", "app.slice/tmux-spawn-dc92.scope")), on_tty(p(11, "bash", "app.slice/tmux-spawn-dc92.scope")), p(12, "tmux: server", "app.slice/ptyxis-spawn-1.scope")]);
-    assert_eq!(multiplexer_of(&pane), Some("tmux"));
+    assert_eq!(tmux_server_of(&pane), Some(12));
     assert_eq!(shows_person(&pane, &here()), None, "its clients are asked about");
-    assert_eq!(family_of("tmux: client"), Some("tmux"));
-    assert_eq!(family_of("screen"), Some("screen"));
-    assert_eq!(family_of("screensaver"), None);
-    assert_eq!(multiplexer_of(&ends(vec![p(10, "tmux: client", "app.slice/x.scope")])), None, "the sender itself is no parent");
+    assert!(is_tmux("tmux: client") && is_tmux("tmux") && !is_tmux("tmuxinator"));
+    assert_eq!(tmux_server_of(&ends(vec![p(10, "tmux: client", "app.slice/x.scope")])), None, "the sender itself is no parent");
 }
 
 #[test]
@@ -208,4 +207,59 @@ fn an_entry_the_user_can_write_does_not_count() {
         assert!(InstalledApps::read(&[dir.path()]).programs.is_empty());
     }
     assert!(!only_root_writes(&dir.path().join("x.desktop")) || unsafe { libc::geteuid() } == 0);
+}
+
+/// A tmux server with one session, ended with the test.
+struct Tmux(PathBuf);
+
+impl Tmux {
+    /// `None` where tmux is not installed.
+    fn start(socket: PathBuf) -> Option<Tmux> {
+        let tmux = Tmux(socket);
+        tmux.run(&["-f", "/dev/null", "new-session", "-d", "sleep 60"]).map(|_| tmux)
+    }
+
+    fn run(&self, args: &[&str]) -> Option<String> {
+        let out = Command::new("tmux").arg("-S").arg(&self.0).args(args).env("TERM", "xterm-256color").env_remove("TMUX").output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
+    fn number(&self, args: &[&str]) -> Option<u32> {
+        self.run(args)?.parse().ok()
+    }
+}
+
+impl Drop for Tmux {
+    fn drop(&mut self) {
+        self.run(&["kill-server"]);
+    }
+}
+
+/// The person's tmux elsewhere says nothing of what runs in another one.
+#[test]
+fn only_a_client_attached_to_the_tmux_a_process_runs_in_is_asked_about() {
+    let dir = tempfile::tempdir().unwrap();
+    let (Some(alone), Some(attached)) = (Tmux::start(dir.path().join("alone")), Tmux::start(dir.path().join("attached"))) else {
+        eprintln!("person_run tests: tmux is not installed, skipping");
+        return;
+    };
+    let attach = format!("tmux -S {} attach", attached.0.display());
+    let mut terminal = Command::new("script").args(["-qc", &attach, "/dev/null"]).env("TERM", "xterm-256color").env_remove("TMUX").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().expect("start script");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let client = loop {
+        if let Some(pid) = attached.number(&["list-clients", "-F", "#{client_pid}"]) {
+            break pid;
+        }
+        assert!(std::time::Instant::now() < until, "the client did not attach");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let clients_of = |tmux: &Tmux| -> Vec<u32> {
+        let pane = tmux.number(&["display-message", "-p", "#{pane_pid}"]).expect("the pane's process");
+        tmux_clients(&crate::server::confirm_peer::with_ancestors(pane)).iter().map(|chain| chain[0]).collect()
+    };
+    let (of_attached, of_alone) = (clients_of(&attached), clients_of(&alone));
+    let _ = terminal.kill();
+    let _ = terminal.wait();
+    assert_eq!(of_attached, [client]);
+    assert_eq!(of_alone, [0u32; 0], "nobody is attached to it");
 }

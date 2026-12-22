@@ -125,8 +125,8 @@ pub(crate) enum Proof {
     Ssh,
     /// A login session, or a console's login.
     Login,
-    /// tmux, screen or zellij, with a client of the person's attached.
-    Multiplexer,
+    /// A tmux with a client of the person's attached.
+    Tmux,
     /// Started from outside the container the server runs in.
     OutsideContainer,
     /// In no agent's process tree, where nothing more is asked.
@@ -142,7 +142,7 @@ impl Proof {
             Proof::Desktop => "desktop",
             Proof::Ssh => "ssh",
             Proof::Login => "login session",
-            Proof::Multiplexer => "tmux, screen or zellij",
+            Proof::Tmux => "tmux",
             Proof::OutsideContainer => "from outside the container",
             Proof::NoAgentsTree => "outside agent trees",
         }
