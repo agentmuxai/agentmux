@@ -134,6 +134,23 @@ async fn health() -> Json<HealthResponse> {
     })
 }
 
+/// The commands whose arguments the debug log carries: where a window is and what is done with it. Any other command is
+/// logged by name only, since an argument can be a password, a passphrase, a key or a page's address.
+const LOGGED_WITH_ARGS: [&str; 16] = [
+    "minimize_window", "maximize_window", "close_window", "focus_window", "close_window_by_label", "open_new_window",
+    "toggle_floating_maximize", "set_zoom_factor", "get_window_rect", "set_window_rect", "get_window_position",
+    "set_window_position", "move_window_by", "is_window_maximized", "set_window_transparency", "set_window_opacity",
+];
+
+/// The debug log's line for a request.
+fn request_line(cmd: &str, args: &serde_json::Value) -> String {
+    if LOGGED_WITH_ARGS.contains(&cmd) {
+        format!("IPC request: cmd={cmd} args={args}")
+    } else {
+        format!("IPC request: cmd={cmd}")
+    }
+}
+
 /// Main IPC handler — routes commands to the appropriate handler.
 ///
 /// Requires `Authorization: Bearer {ipc_token}` header to prevent
@@ -160,13 +177,7 @@ async fn handle_ipc(
         );
     }
 
-    // An SSH approval's answer can be a password, and a Vault operation can
-    // carry an entry's secret parts: never logged.
-    if req.cmd == "ssh_approval_decide" || req.cmd == "vault_op" {
-        tracing::debug!("IPC request: cmd={} args=<redacted>", req.cmd);
-    } else {
-        tracing::debug!("IPC request: cmd={} args={}", req.cmd, req.args);
-    }
+    tracing::debug!("{}", request_line(&req.cmd, &req.args));
 
     let result = route_command(&state, &req.cmd, &req.args).await;
     let timing = Some(clock.finish(&req.cmd));
@@ -542,7 +553,7 @@ async fn route_command(
         // ---- Tier 3: Provider/CLI management ----
         "set_provider_auth" => commands::providers::set_provider_auth(state, args).await,
         "run_cli_login" => commands::cli_login::run_cli_login(state.clone(), args).await,
-        "cancel_cli_login" => commands::cli_login::cancel_cli_login(state),
+        "cancel_cli_login" => commands::cli_login::cancel_cli_login(state, args),
         "get_cli_login_status" => commands::cli_login::get_cli_login_status(state),
         "ensure_settings_file" => commands::platform::ensure_settings_file(state),
         "open_in_editor" => commands::platform::open_in_editor(args),
@@ -1245,6 +1256,15 @@ mod access_tests {
         for cmd in ["vault_op", "desktop_request", "upgrade_request", "ssh_approval_decide", "ssh_approval_pending", "credential_remembered"] {
             assert_eq!(status_of(Some(forward), cmd).await, StatusCode::UNAUTHORIZED, "{cmd}");
         }
+    }
+
+    #[test]
+    fn the_log_carries_the_arguments_of_window_commands_only() {
+        let args = serde_json::json!({ "passphrase": "correct horse battery", "password": "hunter2" });
+        for cmd in ["vault_key_backup", "vault_export", "vault_confirm_passphrase", "browser_pane_auth_submit", "vault_op", "no_such_command"] {
+            assert_eq!(request_line(cmd, &args), format!("IPC request: cmd={cmd}"));
+        }
+        assert_eq!(request_line("set_zoom_factor", &serde_json::json!({ "factor": 1.5 })), r#"IPC request: cmd=set_zoom_factor args={"factor":1.5}"#);
     }
 
     #[tokio::test]

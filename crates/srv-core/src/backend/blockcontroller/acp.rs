@@ -588,8 +588,8 @@ impl AcpController {
         }
         let msg_rx = self.register_running(pid, kill_tx);
         self.spawn_stdin_writer(stdin, msg_rx);
-        self.spawn_stdout_reader(stdout);
-        self.spawn_process_waiter(spawn_steps::AcpProcess::Host(child), kill_rx);
+        let stdout_reader = self.spawn_stdout_reader(stdout);
+        self.spawn_process_waiter(spawn_steps::AcpProcess::Host(child), stdout_reader, kill_rx);
         self.send_initialize(&working_dir);
 
         Ok(())
@@ -1198,3 +1198,7 @@ mod container_start;
 #[cfg(test)]
 #[path = "acp_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "acp_killed_tests.rs"]
+mod killed_tests;

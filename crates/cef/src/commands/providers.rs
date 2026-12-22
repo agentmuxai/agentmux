@@ -129,7 +129,7 @@ pub async fn set_provider_auth(state: &Arc<AppState>, args: &serde_json::Value) 
     // — `CliLoginStdin::write_line` dispatches on the variant.
     let (maybe_stdin, owner) = {
         let mut slot = state.cli_login_stdin.lock();
-        (slot.take(), state.cli_login_generation.load(std::sync::atomic::Ordering::SeqCst))
+        (slot.take(), state.cli_login.generation.load(std::sync::atomic::Ordering::SeqCst))
     };
     if let Some(mut child_stdin) = maybe_stdin {
         tracing::info!(provider = %provider, "set_provider_auth: delivering code to CLI stdin");
@@ -142,7 +142,7 @@ pub async fn set_provider_auth(state: &Arc<AppState>, args: &serde_json::Value) 
         // write: dropping it closes ConPTY's input side, which the CLI reads
         // as a hangup, so it exits (129) before it can exchange a valid code.
         // Put it back; the login's reaper drops it when the child exits.
-        restore_pty_writer(&state.cli_login_stdin, &state.cli_login_active, &state.cli_login_generation, owner, child_stdin);
+        restore_pty_writer(&state.cli_login_stdin, &state.cli_login_active, &state.cli_login.generation, owner, child_stdin);
         return Ok(serde_json::Value::Null);
     }
 

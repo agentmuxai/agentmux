@@ -118,7 +118,7 @@ pub async fn run_cli_login(
 
     // Claimed before the login PATH is waited for: a cancel, or a newer attempt, during that wait is then seen below.
     let Some((generation, auth_env)) = group::begin_attempt(&state, args).await else {
-        return Err("the sign-in was cancelled or replaced before its CLI started".to_string());
+        return Err(group::REPLACED.to_string());
     };
 
     // `requires_tty` (passed by the frontend from the provider config)
@@ -207,14 +207,17 @@ pub async fn run_cli_login(
 
     tracing::info!(cli = %cli_path, "run_cli_login: spawned (pipes), browser should open");
 
-    // Store the stdin handle so set_provider_auth can deliver the OAuth code.
-    {
-        let mut stored_stdin = state.cli_login_stdin.lock();
-        *stored_stdin = child.stdin.take().map(CliLoginStdin::Pipe);
+    // The way to cancel goes in with the slot (`group::take_slot`), before the wait for the link.
+    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
+    let wanted = group::take_slot(&state, generation, || {
+        // The stdin handle is how set_provider_auth delivers the OAuth code.
+        *state.cli_login_stdin.lock() = child.stdin.take().map(CliLoginStdin::Pipe);
+        *state.cli_login_cancel.lock() = Some(cancel_tx);
+    });
+    if !wanted {
+        group::stop_login_child(&mut child).await;
+        return Err(group::REPLACED.to_string());
     }
-    state
-        .cli_login_active
-        .store(true, std::sync::atomic::Ordering::SeqCst);
 
     // Capture the OAuth URL from stdout/stderr (the CLI prints it within a few
     // hundred ms). CRITICAL: the readers must SURVIVE this capture and keep
@@ -238,40 +241,7 @@ pub async fn run_cli_login(
         .take()
         .map(|s| tokio::io::BufReader::new(s).lines());
 
-    // Both streams are read at once: Codex prints its URL on stderr.
-    let auth_url: Option<String> = tokio::time::timeout(
-        std::time::Duration::from_secs(2),
-        super::cli_login_pipe_url::capture(&mut stdout_lines, &mut stderr_lines),
-    )
-    .await
-    .ok()
-    .flatten();
-
-    if let Some(ref url) = auth_url {
-        tracing::info!(url = %redact_url_query(url), "run_cli_login: captured auth URL");
-    } else {
-        tracing::warn!("run_cli_login: no auth URL captured within 2s");
-    }
-
-    // Keep draining stdout+stderr for the rest of the child's life so the CLI
-    // can write its `Paste code here >` prompt (and any progress) without
-    // hitting a closed pipe and EPIPE-exiting. The drain tasks own the readers
-    // and end at EOF when the CLI finally exits. This is the fix for the login
-    // hang described above — without it the CLI dies seconds after printing the
-    // URL, before the user can paste the code.
-    if let Some(mut lines) = stdout_lines {
-        tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
-    }
-    if let Some(mut lines) = stderr_lines {
-        tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
-    }
-
-    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
-    {
-        let mut stored = state.cli_login_cancel.lock();
-        *stored = Some(cancel_tx);
-    }
-
+    // The reaper runs from here, so a cancel during the wait for the link ends the CLI at once.
     let state_for_cleanup = state.clone();
     tokio::spawn(async move {
         let mut clean_exit = false;
@@ -300,7 +270,7 @@ pub async fn run_cli_login(
         // Clear the stored stdin handle once the process is done — but only if a
         // newer login hasn't superseded us and repopulated the slot.
         if state_for_cleanup
-            .cli_login_generation
+            .cli_login.generation
             .load(std::sync::atomic::Ordering::SeqCst)
             == generation
         {
@@ -311,6 +281,34 @@ pub async fn run_cli_login(
                 .store(false, std::sync::atomic::Ordering::SeqCst);
         }
     });
+
+    // Both streams are read at once: Codex prints its URL on stderr.
+    let auth_url: Option<String> = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        super::cli_login_pipe_url::capture(&mut stdout_lines, &mut stderr_lines),
+    )
+    .await
+    .ok()
+    .flatten();
+
+    if let Some(ref url) = auth_url {
+        tracing::info!(url = %redact_url_query(url), "run_cli_login: captured auth URL");
+    } else {
+        tracing::warn!("run_cli_login: no auth URL captured within 2s");
+    }
+
+    // Keep draining stdout+stderr for the rest of the child's life so the CLI
+    // can write its `Paste code here >` prompt (and any progress) without
+    // hitting a closed pipe and EPIPE-exiting. The drain tasks own the readers
+    // and end at EOF when the CLI finally exits. This is the fix for the login
+    // hang described above — without it the CLI dies seconds after printing the
+    // URL, before the user can paste the code.
+    if let Some(mut lines) = stdout_lines {
+        tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
+    }
+    if let Some(mut lines) = stderr_lines {
+        tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
+    }
 
     Ok(serde_json::json!({ "auth_url": auth_url }))
 }
@@ -666,25 +664,25 @@ async fn run_cli_login_pty(
         (child, child_pid, reader, writer, master)
     };
 
-    // Store the child PID before moving the child into the wait
-    // task — cancel_cli_login needs it to kill the subprocess
-    // platform-side, since aborting the spawn_blocking wait does not
-    // propagate to the child.
-    if let Some(pid) = child_pid {
-        *state.cli_login_pty_pid.lock() = Some(pid);
+    // One cancelled or replaced while it spawned ends its own child rather than write over the newer one's.
+    let wanted = group::take_slot(&state, generation, || {
+        // The child PID, for cancel_cli_login: aborting the spawn_blocking wait does not reach the child.
+        if let Some(pid) = child_pid {
+            *state.cli_login_pty_pid.lock() = Some(pid);
+        }
+        // The PTY writer, so set_provider_auth can deliver an OAuth code (some flows ask the user to paste one).
+        *state.cli_login_stdin.lock() = Some(CliLoginStdin::Pty(writer));
+    });
+    if !wanted {
+        let mut child = child;
+        let _ = child.kill_child();
+        group::kill_group_of(child_pid);
+        child.wait_child();
+        drop(keepalive);
+        return Err(group::REPLACED.to_string());
     }
 
     tracing::info!(cli = %cli_path, pid = ?child_pid, "run_cli_login: spawned (PTY), waiting for OAuth URL");
-
-    // Store the PTY writer so set_provider_auth can deliver an OAuth
-    // code via stdin (some flows prompt the user to paste a code).
-    {
-        let mut stored = state.cli_login_stdin.lock();
-        *stored = Some(CliLoginStdin::Pty(writer));
-    }
-    state
-        .cli_login_active
-        .store(true, std::sync::atomic::Ordering::SeqCst);
 
     // Synchronously read from the master in a blocking task, scanning
     // each line for an OAuth URL. portable_pty's reader is sync.
@@ -862,7 +860,7 @@ async fn run_cli_login_pty(
         // superseded us and repopulated them; clearing would strand the new
         // login's stdin handle (the "stuck login" bug).
         if state_for_cleanup
-            .cli_login_generation
+            .cli_login.generation
             .load(std::sync::atomic::Ordering::SeqCst)
             == generation
         {
@@ -955,15 +953,26 @@ fn redact_url_query(url: &str) -> String {
 /// terminates the subprocess); the PTY path uses platform-specific
 /// kill-by-PID because the `portable_pty::Child` lives inside a
 /// `spawn_blocking` task that doesn't react to outer-task abort.
-pub fn cancel_cli_login(state: &Arc<AppState>) -> Result<serde_json::Value, String> {
+///
+/// There is one login slot, shared by every pane and window. A cancel that names a sign-in (`loginId`) ends it only
+/// when it is the one running; without a name it ends whatever runs.
+pub fn cancel_cli_login(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     let _claim = group::claim_lock();
+    if !group::cancel_applies(group::login_id(args).as_deref(), state.cli_login.id.lock().as_deref()) {
+        tracing::info!("cancel_cli_login: names a sign-in that is not the running one, left alone");
+        return Ok(serde_json::Value::Null);
+    }
     cancel_cli_login_locked(state)
 }
 
 /// The cancel itself, for a caller that holds the claim lock (`group::claim_lock`).
 pub(super) fn cancel_cli_login_locked(state: &Arc<AppState>) -> Result<serde_json::Value, String> {
-    // An attempt still waiting to start its CLI is not wanted any more.
+    // An attempt still waiting to start its CLI is not wanted any more, nor is one whose CLI is spawning right now.
     group::cancel_starting();
+    state.cli_login.cancelled.store(
+        state.cli_login.generation.load(std::sync::atomic::Ordering::SeqCst),
+        std::sync::atomic::Ordering::SeqCst,
+    );
     // Pipe path.
     let sender = {
         let mut stored = state.cli_login_cancel.lock();
@@ -1085,7 +1094,7 @@ pub fn get_cli_login_status(state: &Arc<AppState>) -> Result<serde_json::Value, 
     // and treat any later mismatch as "no longer mine" rather than
     // "timed out" — see pollForInAppLoginCompletion's own doc comment.
     let generation = state
-        .cli_login_generation
+        .cli_login.generation
         .load(std::sync::atomic::Ordering::SeqCst);
     Ok(serde_json::json!({ "active": active, "credential_changed": credential_changed, "generation": generation }))
 }
@@ -1101,6 +1110,52 @@ use agentmux_common::process::kill_pid;
 
 fn make_cli_cmd(cli_path: &str) -> tokio::process::Command {
     agentmux_common::make_cli_cmd(cli_path)
+}
+
+// Real child processes, so Unix only (the pipe path is the same code on every platform).
+#[cfg(all(test, unix))]
+mod one_slot_tests {
+    use super::{cancel_cli_login, run_cli_login};
+    use crate::state::AppState;
+    use std::sync::atomic::Ordering::SeqCst;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    fn sign_in(script: &str, id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "cliPath": "/bin/sh",
+            "loginArgs": ["-c", script],
+            "authEnv": { "PATH": "/usr/bin:/bin" },
+            "loginId": id,
+        })
+    }
+
+    #[tokio::test]
+    async fn a_slower_older_sign_in_never_ends_the_newer_one() {
+        let state = Arc::new(AppState::default());
+        let first = tokio::spawn({
+            let state = state.clone();
+            async move { run_cli_login(state, &sign_in("sleep 1; echo https://example.com/first; sleep 30", "a")).await }
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        run_cli_login(state.clone(), &sign_in("echo https://example.com/second; sleep 30", "b")).await.expect("the second starts");
+        let _ = first.await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(state.cli_login_active.load(SeqCst), "the second sign-in is the one alive");
+
+        cancel_cli_login(&state, &serde_json::json!({ "loginId": "a" })).unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(state.cli_login_active.load(SeqCst), "a late cancel of the first leaves it");
+
+        cancel_cli_login(&state, &serde_json::json!({ "loginId": "b" })).unwrap();
+        for _ in 0..50 {
+            if !state.cli_login_active.load(SeqCst) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(!state.cli_login_active.load(SeqCst), "its own cancel ends it");
+    }
 }
 
 #[cfg(test)]
