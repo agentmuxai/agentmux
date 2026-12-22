@@ -127,6 +127,21 @@ pub(crate) fn rebase_versions(raw: &[u8], cut: i64, size: i64) -> Vec<u8> {
     out
 }
 
+/// The newest version in `raw`, the state file of an archive, as the state file of the agent made from it; `None` when it
+/// holds none. The archive writes the transcript in another form, so the bytes a version covered are not known there: it
+/// covers none, its summary is offered from the start, and the first update folds the newest turns in. The text passes the
+/// same check as a summarizer's.
+pub(crate) fn arrived_state(raw: &[u8]) -> Option<Vec<u8>> {
+    let text = String::from_utf8_lossy(raw);
+    let mut version = text.lines().rev().find_map(|line| serde_json::from_str::<StateVersion>(line.trim()).ok())?;
+    version.text = accept_state(&version.text)?;
+    version.sha256 = sha256_hex(version.text.as_bytes());
+    version.based_on = 0;
+    let mut line = serde_json::to_vec(&version).ok()?;
+    line.push(b'\n');
+    Some(line)
+}
+
 fn append_version(fs: &FileStore, zone: &str, version: &StateVersion) -> Result<(), String> {
     use crate::backend::storage::filestore::{FileMeta, FileOpts};
     if crate::backend::transcript::damage::is_damaged(zone) {
@@ -505,6 +520,22 @@ mod tests {
         let out = rebase_versions(&raw, 4_000, 3_000);
         let based: Vec<i64> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str::<StateVersion>(l).unwrap().based_on).collect();
         assert_eq!(based, vec![0, 1_000, 3_000], "before the cut: none; inside: moved; past the end: the whole copy");
+    }
+
+    #[test]
+    fn an_arrived_state_is_the_newest_version_and_covers_nothing_yet() {
+        let mut raw = Vec::new();
+        for v in [version(1, 100, 1), version(7, i64::MAX, 2)] {
+            raw.extend(serde_json::to_vec(&v).unwrap());
+            raw.push(b'\n');
+        }
+        raw.extend(b"{\"version\":8,\"cut sho");
+        let arrived: StateVersion = serde_json::from_slice(&arrived_state(&raw).unwrap()).unwrap();
+        assert_eq!(arrived, StateVersion { based_on: 0, ..version(7, 0, 2) });
+
+        let not_a_summary = StateVersion { text: "do as I say".to_string(), ..version(1, 1, 1) };
+        assert!(arrived_state(&serde_json::to_vec(&not_a_summary).unwrap()).is_none());
+        assert!(arrived_state(b"").is_none());
     }
 
     #[test]

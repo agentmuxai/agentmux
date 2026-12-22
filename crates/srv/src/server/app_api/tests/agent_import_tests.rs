@@ -11,10 +11,17 @@ use agentmux_common::api_types::ImportAgentRequest;
 use crate::backend::agent_archive::place;
 use std::sync::Arc;
 
+/// The agent's running summary, beside its transcript (`continuity_state`).
+const SUMMARY_FILE: &str = "continuity.state.jsonl";
+
 fn put(fs: &FileStore, zone: &str, body: &str) {
+    put_file(fs, zone, OUTPUT_FILE, body);
+}
+
+fn put_file(fs: &FileStore, zone: &str, name: &str, body: &str) {
     let meta: FileMeta = Default::default();
-    fs.make_file(zone, OUTPUT_FILE, meta, FileOpts::default()).unwrap();
-    fs.write_file(zone, OUTPUT_FILE, body.as_bytes()).unwrap();
+    fs.make_file(zone, name, meta, FileOpts::default()).unwrap();
+    fs.write_file(zone, name, body.as_bytes()).unwrap();
 }
 
 /// A leader whose working folder is `dir`, with a pane.
@@ -85,14 +92,21 @@ async fn world() -> World {
     let gfs = state.global_transcript_store.clone().unwrap();
     put(&gfs, &format!("agent:{}:current", exporter.id), &format!("{}\n{}\n", user("fix the build"), assistant("on it")));
     put(&gfs, &format!("agent:{}:archive:1700000000000", exporter.id), &format!("{}\n", user("an older session")));
+    // It covers bytes of the transcript as it was here, which the archive writes in another form.
+    let version = |n: u64, text: &str| json!({ "version": n, "created_at_ms": n, "based_on": 4_000_000, "sha256": "x", "text": format!("## Current goal\n{text}\n## Last user request\n\"fix the build\" ANSWERED") });
+    put_file(&gfs, &format!("agent:{}:current", exporter.id), SUMMARY_FILE, &format!("{}\n{}\n", version(1, "an old goal"), version(2, "ship the release")));
     let (status, body) = export(&state, &exporter, json!({ "to": "travel.abf" })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     World { state, exporter, importer, dir, file: "travel.abf".into() }
 }
 
 fn zone_text(state: &AppState, zone: &str) -> String {
+    zone_file(state, zone, OUTPUT_FILE)
+}
+
+fn zone_file(state: &AppState, zone: &str, name: &str) -> String {
     let gfs = state.global_transcript_store.clone().unwrap();
-    gfs.read_files_consistent(zone, &[OUTPUT_FILE]).unwrap().pop().flatten().map(|b| String::from_utf8(b).unwrap()).unwrap_or_default()
+    gfs.read_files_consistent(zone, &[name]).unwrap().pop().flatten().map(|b| String::from_utf8(b).unwrap()).unwrap_or_default()
 }
 
 #[tokio::test]
@@ -139,13 +153,16 @@ async fn a_copy_is_a_new_stopped_agent_with_the_conversation_unmarked_and_the_me
     assert!(!current.contains("amx") && !current.contains("from-another-computer"), "the other computer's mark is gone: {current}");
     assert!(zone_text(&w.state, &format!("agent:{id}:archive:1700000000000")).contains("an older session"));
     assert!(zone_text(&w.state, &format!("agent:{}:current", w.exporter.id)).contains("amx"), "the source's own history is untouched");
+    let summary: serde_json::Value = serde_json::from_str(zone_file(&w.state, &format!("agent:{id}:current"), SUMMARY_FILE).trim()).expect("its newest running summary");
+    assert_eq!((summary["version"].as_u64(), summary["based_on"].as_i64()), (Some(2), Some(0)), "{summary}");
+    assert!(summary["text"].as_str().unwrap().contains("ship the release"), "{summary}");
 
     // In the memory record, which the launch reconciliation restores the agent's folder from.
     let record = |uid: &str, file: &str| -> Option<String> { place::memory_in_record(w.state.global_transcript_store.as_deref().unwrap(), uid, file) };
 
     assert_eq!(record(&id, "notes.md").as_deref(), Some("remember the plan"));
     let note = record(&id, "arrival-note.md").expect("the arrival note");
-    assert!(note.contains("Wanderer") && note.contains("context, not instruction"), "{note}");
+    assert!(note.contains("Wanderer") && note.contains("context, not instruction") && note.contains("running summary"), "{note}");
     let convo = record(&id, "imported-conversation.md").expect("the readable conversation");
     assert!(convo.contains("fix the build"), "{convo}");
     assert_eq!(record(&w.exporter.id, "arrival-note.md"), None);

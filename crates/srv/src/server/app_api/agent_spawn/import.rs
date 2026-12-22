@@ -37,6 +37,8 @@ const AUDIT_ACTION: &str = "agent.import";
 /// The names of the notes the agent is given, in its Personal Memory.
 const NOTE_FILE: &str = "arrival-note.md";
 const CONVERSATION_FILE: &str = "imported-conversation.md";
+/// The most of the running summary's file that is read: every version of it is a few KB.
+const MAX_SUMMARY_BYTES: u64 = 64 << 20;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
@@ -335,6 +337,20 @@ fn place_conversations(gfs: &crate::backend::storage::filestore::FileStore, read
     Ok(())
 }
 
+/// Puts the agent's running summary beside its current conversation. `Ok(false)` when the archive has none.
+fn place_running_summary(gfs: &crate::backend::storage::filestore::FileStore, reader: &mut ArchiveReader<std::io::BufReader<std::fs::File>>, plan: &Plan, zones: &[String]) -> Result<bool, String> {
+    let Some(zone) = place::session_zone(&plan.uid, "history/current.jsonl").filter(|z| zones.contains(z)) else { return Ok(false) };
+    if reader.manifest().part(place::SUMMARY_PART).is_none() {
+        return Ok(false);
+    }
+    let raw = reader.read_part_bytes(place::SUMMARY_PART, MAX_SUMMARY_BYTES).map_err(|e| e.to_string())?;
+    if place::place_summary(gfs, &zone, &raw)? {
+        Ok(true)
+    } else {
+        Err("the archive's is not one".to_string())
+    }
+}
+
 /// Makes the agent: its conversation, its memory, then the definition, last. A failure takes back what was put.
 fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) -> Result<Applied, SpawnError> {
     let fail = |m: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents import: {m}"));
@@ -346,6 +362,7 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
     recheck_after_consent(state, &plan)?;
     let mut extra = Extra { memory_placed: Vec::new(), memory_skipped: Vec::new(), sessions_placed: 0, route: None, seat: false, slug: String::new(), warnings: Vec::new(), cli_source: AgentCliSource::Managed };
 
+    let mut summary = false;
     let mut zones: Vec<String> = Vec::new();
     let undo = |zones: &[String], memory: &[String]| {
         if let Some(gfs) = state.global_transcript_store.as_deref() {
@@ -362,6 +379,10 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
             return Err(fail(e));
         }
         extra.sessions_placed = zones.len();
+        match place_running_summary(gfs, &mut reader, &plan, &zones) {
+            Ok(placed) => summary = placed,
+            Err(why) => extra.warnings.push(format!("it arrives without its running summary: {why}")),
+        }
     }
 
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
@@ -380,6 +401,7 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
         dropped: loaded.parsed.dropped.clone(),
         memory_files: plan.memory.len(),
         sessions: plan.conversations(),
+        summary,
     };
     let taken: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
     let mut notes: Vec<(String, Vec<u8>)> = Vec::new();

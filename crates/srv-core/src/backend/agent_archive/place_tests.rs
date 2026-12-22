@@ -51,6 +51,24 @@ fn a_session_is_placed_once_and_never_into_a_conversation() {
 }
 
 #[test]
+fn the_running_summary_is_placed_beside_the_conversation_and_taken_back_with_it() {
+    use crate::backend::continuity_state::{latest_state, STATE_FILE};
+    let fs = FileStore::open_in_memory().unwrap();
+    let zone = "agent:a1:current";
+    place_session(&fs, zone, b"{\"type\":\"user\"}\n").unwrap();
+    // It covered far more than the placed conversation holds.
+    let text = "## Current goal\nship it\n## Last user request\n\"ship it\" ANSWERED";
+    let raw = json!({ "version": 4, "created_at_ms": 9, "based_on": 5_000_000, "sha256": "x", "text": text }).to_string();
+    assert!(place_summary(&fs, zone, raw.as_bytes()).unwrap());
+    let kept = latest_state(&fs, zone).expect("the agent goes on from its summary");
+    assert_eq!((kept.version, kept.text.as_str()), (4, text));
+
+    remove_session(&fs, zone);
+    assert!(fs.stat(zone, STATE_FILE).unwrap().is_none());
+    assert!(!place_summary(&fs, zone, b"not a summary").unwrap());
+}
+
+#[test]
 fn memory_files_go_into_the_record_and_a_bad_one_is_skipped_and_said() {
     use crate::backend::memory::record::heads;
     let fs = FileStore::open_in_memory().unwrap();

@@ -239,8 +239,11 @@ fn add_history<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinition,
     let zone = crate::backend::agent_session::agent_current_zone(&def.id);
     if let Ok(mut files) = store.read_files_consistent(&zone, &[crate::backend::continuity_state::STATE_FILE]) {
         if let Some(Some(state)) = files.pop() {
-            let text = clean(&String::from_utf8_lossy(&state), opts);
-            w.add_bytes("history/continuity.state.jsonl", text.as_bytes())?;
+            let mut text = withhold::text(&String::from_utf8_lossy(&state)).into_owned();
+            if opts.scrub_shape {
+                text = scrub_lines(text);
+            }
+            w.add_bytes(super::place::SUMMARY_PART, text.as_bytes())?;
         }
     }
     Ok(carried)

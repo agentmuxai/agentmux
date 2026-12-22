@@ -192,7 +192,7 @@ At first start after a move the agent gets one system note, not a user turn: whe
 | Piece | How it lands | Resumes |
 |---|---|---|
 | `zone/` | Written into the destination's store under the uid as imported history; the segment log gets an `imported` entry so the chain stays continuous | Pane scrollback is the same |
-| `summary.md`, `transcript.md` | Files the agent is told about; the summary seeds the rolling state | Always |
+| `summary.md`, `transcript.md` | Files the agent is told about; the summary seeds the rolling state (its newest version, counted as covering none of the placed conversation, whose bytes differ from the source's) | Always |
 | `native/` | Placed only when all of 7.3's native conditions hold | The same harness thread |
 
 Imported user lines arrive **unverified and are shown untyped** (signatures are bound to a per-install key). The importer never re-signs them as the person's: a modified archive could otherwise put instructions in the history that look typed by the person (decision 17).
