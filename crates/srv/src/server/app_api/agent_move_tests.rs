@@ -306,3 +306,51 @@ async fn a_dry_run_history_note_counts_the_reserve_and_memory_files_against_the_
     let note = history_facts_with_limits(&state, &other, limits)["note"].as_str().unwrap().to_string();
     assert!(note.contains("all of it would be carried"), "{note}");
 }
+
+fn keep_a_move(state: &AppState, journals: &Path, archives: &Path, who: &AgentDefinition, name: &str, mark: Option<&str>) -> PathBuf {
+    std::fs::create_dir_all(journals).unwrap();
+    std::fs::create_dir_all(archives).unwrap();
+    let file = archives.join(name);
+    std::fs::write(&file, b"archive").unwrap();
+    let journal = Journal { move_id: "m".into(), attempt: 1, host: "narko".into(), file: file.clone(), manifest_hash: "h".into(), dest_install: "i".into(), contents: vec![], runtime: "native".into() };
+    std::fs::write(journals.join(format!("{}.json", who.id)), serde_json::to_vec(&journal).unwrap()).unwrap();
+    if let Some(hash) = mark {
+        let mark = crate::registry::Handover { state: Handover::HANDED_OVER.to_string(), to: "narko".into(), at_ms: 1, manifest_hash: hash.into() };
+        state.mstore.agent_handover_set(&who.id, Some(&mark)).unwrap();
+    }
+    file
+}
+
+#[test]
+fn at_a_start_only_the_archives_of_moves_still_waiting_for_a_resume_are_kept() {
+    let (state, _keep) = seated_state();
+    let data = tempfile::tempdir().unwrap();
+    let (journals, archives) = (data.path().join("move-journals"), data.path().join("move-archives"));
+    let waiting = agent(&state, "Sweep-waiting");
+    let brought_back = agent(&state, "Sweep-back");
+    let other_move = agent(&state, "Sweep-other");
+
+    let kept = keep_a_move(&state, &journals, &archives, &waiting, "waiting.abf", Some("h"));
+    let gone = keep_a_move(&state, &journals, &archives, &brought_back, "back.abf", None);
+    let replaced = keep_a_move(&state, &journals, &archives, &other_move, "other.abf", Some("another-manifest"));
+    let orphan = archives.join("orphan.abf");
+    std::fs::write(&orphan, b"archive").unwrap();
+    std::fs::write(journals.join("notes.txt"), b"not a journal").unwrap();
+
+    assert_eq!(sweep_in(&state.mstore, &journals, &archives), 5, "three archives and two journals");
+    assert!(kept.is_file() && journals.join(format!("{}.json", waiting.id)).is_file(), "a move waiting for a resume keeps both");
+    for removed in [&gone, &replaced, &orphan] {
+        assert!(!removed.exists(), "{removed:?}");
+    }
+    assert!(!journals.join(format!("{}.json", brought_back.id)).exists() && !journals.join(format!("{}.json", other_move.id)).exists());
+    assert!(journals.join("notes.txt").is_file(), "what is not a journal is left alone");
+    // A second start finds nothing more to remove.
+    assert_eq!(sweep_in(&state.mstore, &journals, &archives), 0);
+}
+
+#[test]
+fn a_start_with_no_folders_has_nothing_to_remove() {
+    let (state, _keep) = seated_state();
+    let data = tempfile::tempdir().unwrap();
+    assert_eq!(sweep_in(&state.mstore, &data.path().join("move-journals"), &data.path().join("move-archives")), 0);
+}

@@ -113,12 +113,50 @@ impl Drop for MoveClaim {
     }
 }
 
+fn journals_dir() -> PathBuf {
+    crate::backend::base::get_mux_data_dir().join("move-journals")
+}
+
 fn journal_path(uid: &str) -> PathBuf {
-    crate::backend::base::get_mux_data_dir().join("move-journals").join(format!("{uid}.json"))
+    journals_dir().join(format!("{uid}.json"))
 }
 
 fn read_journal(uid: &str) -> Option<Journal> {
-    serde_json::from_slice(&std::fs::read(journal_path(uid)).ok()?).ok()
+    read_journal_at(&journal_path(uid))
+}
+
+fn read_journal_at(path: &Path) -> Option<Journal> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+/// At a start, removes the archives and journals that no move needs any more. A move needs its archive while its agent is
+/// still handed over by that move (the manifest the mark names is the journal's), waiting for a resume or a bring-back; a
+/// journal whose agent was brought back, moved on or deleted, and any archive no journal names, are removed. Returns how many
+/// files were removed. Nothing runs a move while it does, so no archive being written is taken.
+pub(crate) fn sweep_unneeded(mstore: &crate::backend::storage::store::Store) -> usize {
+    sweep_in(mstore, &journals_dir(), &super::agent_move_archive::dir())
+}
+
+fn sweep_in(mstore: &crate::backend::storage::store::Store, journals: &Path, archives: &Path) -> usize {
+    let mut keep = std::collections::HashSet::new();
+    let mut removed = 0;
+    for entry in std::fs::read_dir(journals).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let Some(uid) = path.file_stem().and_then(|s| s.to_str()).filter(|_| path.extension().is_some_and(|e| e == "json")) else { continue };
+        let Some(journal) = read_journal_at(&path) else { continue };
+        // A mark that cannot be read is not "no move needs it": the archive stays.
+        let needed = journal.file.is_file()
+            && match mstore.agent_handover_get(uid) {
+                Ok(mark) => mark.is_some_and(|m| m.state == Handover::HANDED_OVER && m.manifest_hash == journal.manifest_hash),
+                Err(_) => true,
+            };
+        if needed {
+            keep.insert(journal.file);
+        } else {
+            removed += usize::from(std::fs::remove_file(&journal.file).is_ok()) + usize::from(std::fs::remove_file(&path).is_ok());
+        }
+    }
+    removed + super::agent_move_archive::remove_unreferenced(archives, &keep)
 }
 
 fn write_journal(uid: &str, j: &Journal) -> Result<(), String> {

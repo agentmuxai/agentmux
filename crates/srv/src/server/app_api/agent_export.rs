@@ -56,12 +56,16 @@ pub(crate) struct ExportRequest {
     /// the tool: only the move sets it.
     #[serde(skip)]
     hand_over_to: Option<String>,
+    /// The file is a move's own, kept in AgentMux's data folder for the owner alone and not in any agent's folder. Not an
+    /// argument of the tool: only the move sets it.
+    #[serde(skip)]
+    kept_by_move: bool,
 }
 
 impl ExportRequest {
     /// The export a move makes: the agent stopped, marked handed over to the computer `to`, and written to a file.
     pub(super) fn for_move(agent: &str, to: &str) -> Self {
-        Self { agent: Some(agent.to_string()), include: None, scrub: Some(false), to: None, hand_over: true, hand_over_to: Some(to.to_string()) }
+        Self { agent: Some(agent.to_string()), include: None, scrub: Some(false), to: None, hand_over: true, hand_over_to: Some(to.to_string()), kept_by_move: true }
     }
 
     /// Whether the key-shape pass runs: on for a saved file, off for a move, unless the request says.
@@ -148,7 +152,8 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
     // The mark goes on before the agent is stopped and the file is built, so no start or message can bring it back to life in between.
     let _one_at_a_time = if req.hand_over { Some(claim_hand_over(&target)?) } else { None };
     let prior = if req.hand_over { Some(raise_fence(state, actor, &target).await?) } else { None };
-    let written = write_archive(state, &target, writer, req.to.as_deref(), (memory, history, scrub_shape)).await;
+    let kept_in = req.kept_by_move.then(super::agent_move_archive::dir);
+    let written = write_archive(state, &target, writer, req.to.as_deref(), (memory, history, scrub_shape), kept_in.as_deref()).await;
     let (file, report, bytes) = match written {
         Ok(w) => w,
         Err(r) => {
@@ -184,16 +189,29 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
     }))
 }
 
-/// Builds and writes the file: under the caller's working folder, from a frozen read of the agent's stores.
+/// Builds and writes the file from a frozen read of the agent's stores: under the caller's working folder, or, for a move,
+/// in `kept_in` (AgentMux's own folder for move archives, readable by this user alone).
 async fn write_archive(
     state: &AppState,
     target: &crate::backend::storage::AgentDefinition,
     caller_def: &crate::backend::storage::AgentDefinition,
     to: Option<&str>,
     (memory, history, scrub_shape): (bool, bool, bool),
+    kept_in: Option<&Path>,
 ) -> Result<(PathBuf, build::Report, u64), Refusal> {
-    let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&caller_def.working_directory, &caller_def.name));
     let stamp = agentmux_common::time::now_ms();
+    if let Some(dir) = kept_in {
+        let private = |e: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}"));
+        super::agent_move_archive::make_dir_private(dir).map_err(private)?;
+        let file = super::agent_move_archive::file_in(dir, &target.slug, stamp);
+        let (report, bytes) = write_archive_file(state, target, &file, (memory, history, scrub_shape)).await?;
+        if let Err(e) = super::agent_move_archive::make_file_private(&file) {
+            let _ = std::fs::remove_file(&file);
+            return Err(private(e));
+        }
+        return Ok((file, report, bytes));
+    }
+    let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&caller_def.working_directory, &caller_def.name));
     let to = to.map(|t| host_path_for(caller_def, &base, t));
     let file = resolve_output(&base, to.as_deref(), &format!("{}-{stamp}.{EXTENSION}", target.slug))?;
     let (report, bytes) = write_archive_file(state, target, &file, (memory, history, scrub_shape)).await?;
