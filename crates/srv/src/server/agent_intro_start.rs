@@ -9,6 +9,7 @@
 //! that has registered its agent while the agent is still on the list of agents not yet introduced is watched here: after a
 //! short grace (the turns above start within a second or two), if nothing has started a turn, AgentMux starts one itself.
 //! The turn is one short line; the held introduction goes with it, so the agent speaks first with no typing from the person.
+//! A refused start is tried again only where waiting can help, so one refusal is not written into the pane over and over.
 
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
@@ -16,6 +17,8 @@ use std::time::Duration;
 
 use super::agent_handlers::{run_agent_turn, AgentTurnDeps, TurnRegistration};
 use super::AppState;
+use crate::backend::blockcontroller::acp::{SESSION_NOT_OPEN, TURN_RUNNING};
+use crate::backend::runtime_adapter::RuntimeKind;
 
 /// What the turn says. The introduction note is attached after it.
 const START_MESSAGE: &str = "Your first session has started. Nothing has been asked yet.";
@@ -48,6 +51,40 @@ pub(super) fn step(owed: bool, turn_active: bool, waited: Duration) -> Step {
     } else {
         Step::Start
     }
+}
+
+/// What a refused start leaves the watcher to do.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum AfterRefusal {
+    /// A short wait cures it: look again.
+    LookAgain,
+    /// No container runtime answers: look again, and ask for no turn until one does.
+    AwaitRuntime,
+    /// Another try would only be refused the same way: the introduction goes with the next turn.
+    Stop,
+}
+
+/// `runtime_missing`: the agent runs in a container and no container runtime answers.
+pub(super) fn after_refusal(refusal: &str, runtime_missing: bool) -> AfterRefusal {
+    // What a controller says while it is not ready yet.
+    let not_ready = [TURN_RUNNING, SESSION_NOT_OPEN, "try again shortly", "no controller for block"];
+    if runtime_missing {
+        AfterRefusal::AwaitRuntime
+    } else if not_ready.iter().any(|said| refusal.contains(said)) {
+        AfterRefusal::LookAgain
+    } else {
+        AfterRefusal::Stop
+    }
+}
+
+async fn runtime_missing(state: &AppState, block_id: &str) -> bool {
+    let container = state
+        .mstore
+        .get::<crate::backend::obj::Block>(block_id)
+        .ok()
+        .flatten()
+        .is_some_and(|b| RuntimeKind::of_block_meta(&b.meta).is_container());
+    container && state.container_manager.get_or_explain().await.is_err()
 }
 
 fn watching() -> &'static Mutex<HashSet<String>> {
@@ -95,14 +132,18 @@ pub(in crate::server) fn watch(state: &AppState, block_id: &str) {
 async fn run(state: &AppState, block_id: &str, agent_id: &str) {
     let deps = AgentTurnDeps::from_state(state);
     let started = tokio::time::Instant::now();
+    let mut awaiting_runtime = false;
     for _ in 0..LOOKS {
         // Owed: still on the list, or taken off it by a turn that did not go (its introduction is held again).
         let owed = state.mstore.agent_intro_is_pending(agent_id).unwrap_or(false)
             || crate::backend::reactive::held_notes::holds(block_id, crate::backend::agent_intro::NOTE_KEY);
         let turn_active = crate::backend::blockcontroller::get_block_controller_status(block_id).is_some_and(|s| s.turn_active);
+        // Asked without a turn: while no runtime answers, a start would only be refused in the pane again.
+        let blocked = awaiting_runtime && runtime_missing(state, block_id).await;
         match step(owed, turn_active, started.elapsed()) {
             Step::Done => return,
             Step::Wait => {}
+            Step::Start if blocked => {}
             Step::Start => {
                 let outcome = run_agent_turn(
                     &deps,
@@ -119,8 +160,15 @@ async fn run(state: &AppState, block_id: &str, agent_id: &str) {
                         tracing::info!(block_id, "agent intro: the first turn was started by AgentMux");
                         return;
                     }
-                    // The session may not be open yet: the introduction stays held for the turn that does start.
-                    Err(e) => tracing::info!(block_id, error = %e, "agent intro: the first turn could not be started yet"),
+                    // The introduction stays held for the turn that does start.
+                    Err(e) => {
+                        tracing::info!(block_id, error = %e, "agent intro: the first turn could not be started");
+                        match after_refusal(&e, runtime_missing(state, block_id).await) {
+                            AfterRefusal::LookAgain => awaiting_runtime = false,
+                            AfterRefusal::AwaitRuntime => awaiting_runtime = true,
+                            AfterRefusal::Stop => return,
+                        }
+                    }
                 }
             }
         }
@@ -149,6 +197,24 @@ mod tests {
     fn it_starts_the_turn_when_nothing_has_after_the_grace() {
         assert_eq!(step(true, false, GRACE), Step::Start);
         assert_eq!(step(true, false, Duration::from_secs(60)), Step::Start);
+    }
+
+    #[test]
+    fn a_refusal_that_would_only_repeat_ends_the_watch() {
+        assert_eq!(after_refusal("identity spawn gate: sign in first", false), AfterRefusal::Stop);
+    }
+
+    #[test]
+    fn a_controller_that_is_not_ready_yet_is_asked_again() {
+        let said = [TURN_RUNNING, SESSION_NOT_OPEN, "persistent process is stopping — try again shortly", "no controller for block b1"];
+        for refusal in said {
+            assert_eq!(after_refusal(refusal, false), AfterRefusal::LookAgain, "{refusal}");
+        }
+    }
+
+    #[test]
+    fn a_stopped_container_runtime_is_waited_for() {
+        assert_eq!(after_refusal("Container agents need Docker or Podman, and none answered.", true), AfterRefusal::AwaitRuntime);
     }
 
     #[test]

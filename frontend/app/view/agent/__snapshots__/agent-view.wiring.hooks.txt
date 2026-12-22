@@ -16,7 +16,7 @@ registerAgentViewControls("blk-12345678", {cycle,followDefault,popoverOpen,resol
 useSnapshotPersistence({blockId,definitionId,getAtoms,getDetailsOpen,getDocument,log,snapshotIsForeignBlock})
 useAgentDecisions({blockId,getDocument,log})
 useAgentQuestions({blockId,getDocument,log,sendMessage})
-createTurnConfirmation({onTurnEnded,reconcile})
+createTurnConfirmation({onTurnBegan,onTurnEnded,reconcile})
 useTurnEndSweep({onTurnEnded,paneModel,turnEnded})
 createSystemNotifier(fn, fn)
 createSignInNotice(fn)

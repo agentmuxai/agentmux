@@ -59,4 +59,23 @@ describe("createTurnConfirmation", () => {
         expect(tc.isBackendTurnConfirmedIdle()).toBe(false);
         dispose();
     });
+
+    // A turn srv starts itself (a new agent's first turn, a message from another agent) never goes through the pane's
+    // own send, which is what takes an old failure row down.
+    it("reports a turn beginning once per change to active, from live readings only", () => {
+        const onTurnBegan = vi.fn();
+        createRoot((dispose) => {
+            const tc = createTurnConfirmation({ reconcile: vi.fn(), onTurnEnded: vi.fn(), onTurnBegan });
+            tc.reconcileTurnActive(true);
+            expect(onTurnBegan).not.toHaveBeenCalled();
+            tc.trackTurnJustEnded(true);
+            tc.trackTurnJustEnded(true);
+            expect(onTurnBegan).toHaveBeenCalledTimes(1);
+            tc.trackTurnJustEnded(false);
+            expect(onTurnBegan).toHaveBeenCalledTimes(1);
+            tc.trackTurnJustEnded(true);
+            expect(onTurnBegan).toHaveBeenCalledTimes(2);
+            dispose();
+        });
+    });
 });
