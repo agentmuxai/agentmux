@@ -9,8 +9,10 @@
 //! plainly an ordinary thing is kept. The order is fixed so that no exemption can let a key through:
 //!
 //! 1. A known key (a PEM header, a cloud access key id, a known key prefix) is withheld, whatever it sits in.
-//! 2. A word that looks like a path or a link is split into its parts (segments, query and fragment values, user info),
-//!    and each part is judged on its own: `/reset/<token>` or `?token=...` loses the token and keeps the rest.
+//! 2. A word that looks like a path or a link is cut at quotes, brackets and the marks of a query or fragment; a piece
+//!    that holds only the characters of a base64 key and the three kinds of letter is withheld whole, since a key can
+//!    hold slashes. The rest is split into its parts (segments, values, user info) and each part is judged on its own:
+//!    `/reset/<token>` or `?token=...` loses the token and keeps the rest. A drive path is split by its slashes alone.
 //! 3. Any other word is judged whole. It is kept only when its whole form is a timestamp, a prefixed id with a fixed
 //!    alphabet and length, or a name made of plain words (a branch, a file name).
 //! 4. Anything else with the one-time shape is withheld. When in doubt, withhold.
@@ -61,30 +63,62 @@ fn core_of(word: &str) -> &str {
 /// `](` of a Markdown link. A word that merely holds a `/` is not one (a key can hold one).
 fn is_pathlike(word: &str) -> bool {
     let w = word.trim_start_matches(|c: char| matches!(c, '(' | '[' | '"' | '\'' | '`' | '<'));
-    let drive = w.len() > 2 && w.as_bytes()[0].is_ascii_alphabetic() && w.as_bytes()[1] == b':' && matches!(w.as_bytes()[2], b'/' | b'\\');
+    let drive = is_drive_path(word);
     w.starts_with('/') || w.starts_with("~/") || w.starts_with("./") || w.starts_with("../") || w.starts_with(".\\") || w.starts_with("~\\") || drive || word.contains("://") || word.contains("](")
+}
+
+/// Every mark a path or a link is split at.
+fn is_separator(c: char) -> bool {
+    matches!(c, '/' | '\\' | '?' | '&' | '=' | '#' | '(' | ')' | '[' | ']' | '@' | ':' | ',' | ';' | '"' | '\'' | '`' | '<' | '>' | '|' | '{' | '}')
+}
+
+/// The marks that cut a link or a path into the pieces a key could be one of: not the slash, which a key holds.
+fn is_cut(c: char) -> bool {
+    is_separator(c) && !matches!(c, '/' | '\\' | ':')
 }
 
 /// A path or link judged part by part, the separators kept.
 fn judge_parts(word: &str) -> String {
-    let separators = |c: char| matches!(c, '/' | '\\' | '?' | '&' | '=' | '#' | '(' | ')' | '[' | ']' | '@' | ':' | ',' | ';' | '"' | '\'' | '`' | '<' | '>' | '|' | '{' | '}');
+    if is_drive_path(word) {
+        return split_judge(word, is_separator, judge_part);
+    }
+    split_judge(word, is_cut, |piece| if looks_like_slashed_key(piece) { WITHHELD.to_string() } else { split_judge(piece, is_separator, judge_part) })
+}
+
+/// `C:/...` or `C:\...`, after any opening quote or bracket.
+fn is_drive_path(word: &str) -> bool {
+    let w = word.trim_start_matches(|c: char| matches!(c, '(' | '[' | '"' | '\'' | '`' | '<'));
+    w.len() > 2 && w.as_bytes()[0].is_ascii_alphabetic() && w.as_bytes()[1] == b':' && matches!(w.as_bytes()[2], b'/' | b'\\')
+}
+
+/// A piece of a path or a link that is a base64 key with slashes in it: only letters, digits, `+` and `/`, twenty or more, with
+/// an upper case letter, a lower case letter and a digit. A few real paths with no dot or dash match too, and are withheld.
+fn looks_like_slashed_key(piece: &str) -> bool {
+    piece.len() >= 20
+        && piece.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
+        && piece.bytes().any(|b| b.is_ascii_uppercase())
+        && piece.bytes().any(|b| b.is_ascii_lowercase())
+        && piece.bytes().any(|b| b.is_ascii_digit())
+}
+
+/// `word` cut at every mark `sep` names, each piece between them judged by `judge`, the marks kept.
+fn split_judge(word: &str, sep: impl Fn(char) -> bool, judge: impl Fn(&str) -> String) -> String {
     let mut out = String::with_capacity(word.len());
     let mut part = String::new();
-    let flush = |out: &mut String, part: &mut String| {
-        if !part.is_empty() {
-            out.push_str(&judge_part(part));
-            part.clear();
-        }
-    };
     for c in word.chars() {
-        if separators(c) {
-            flush(&mut out, &mut part);
+        if sep(c) {
+            if !part.is_empty() {
+                out.push_str(&judge(&part));
+                part.clear();
+            }
             out.push(c);
         } else {
             part.push(c);
         }
     }
-    flush(&mut out, &mut part);
+    if !part.is_empty() {
+        out.push_str(&judge(&part));
+    }
     out
 }
 
@@ -150,10 +184,19 @@ fn tokens(word: &str) -> Vec<&str> {
     word.split(|c: char| matches!(c, '-' | '_' | '.' | '/')).collect()
 }
 
+/// Whether the tokens of a name read as plain words: each lowercase letters only (a short number is allowed too), at least one
+/// of them a word of letters, and not four or more of one length, which is how a recovery code is grouped.
+fn are_plain_words(toks: &[&str], letters_only: fn(&str) -> bool) -> bool {
+    let each = toks.iter().all(|t| !t.is_empty() && (letters_only(t) || (t.len() <= 8 && t.bytes().all(|b| b.is_ascii_digit()))));
+    let a_word = toks.iter().any(|t| letters_only(t));
+    let grouped = toks.len() >= 4 && toks.iter().all(|t| t.len() == toks[0].len());
+    each && a_word && !grouped
+}
+
 /// A branch or a slug: three or more tokens, each lowercase letters only or a short number.
 fn is_plain_name(word: &str) -> bool {
     let toks = tokens(word);
-    toks.len() >= 3 && toks.iter().all(|t| !t.is_empty() && (t.bytes().all(|b| b.is_ascii_lowercase()) || (t.len() <= 8 && t.bytes().all(|b| b.is_ascii_digit()))))
+    toks.len() >= 3 && are_plain_words(&toks, |t| t.bytes().all(|b| b.is_ascii_lowercase()))
 }
 
 /// A file name: plain words (any case) or short numbers, then a dot and an extension of one to five lowercase letters
@@ -164,7 +207,7 @@ fn is_file_name(word: &str) -> bool {
         return false;
     }
     let toks = tokens(stem);
-    toks.len() >= 2 && toks.iter().all(|t| !t.is_empty() && (t.bytes().all(|b| b.is_ascii_alphabetic()) || (t.len() <= 8 && t.bytes().all(|b| b.is_ascii_digit()))))
+    toks.len() >= 2 && are_plain_words(&toks, |t| t.bytes().all(|b| b.is_ascii_alphabetic()))
 }
 
 #[cfg(test)]
@@ -244,6 +287,51 @@ mod tests {
         withheld("q7Zp93xaLm2RtVb8NcWd5Yh.txt", "q7Zp93xaLm2RtVb8NcWd5Yh");
         // A word that holds a slash but does not start like a path is one word.
         withheld(&format!("{} ok", mixed_secret()), &mixed_secret());
+    }
+
+    /// A base64 key with slashes, built here from parts each under twenty characters.
+    fn slashed_key() -> (String, String, String) {
+        (["Ab3dEf6h", "Ij9lMn2p"].concat(), ["Qr5tUv8x", "Yz1BcD4e"].concat(), ["FgH7iJkL", "0mNoPq"].concat())
+    }
+
+    #[test]
+    fn a_key_that_starts_with_a_slash_is_withheld_whole_not_kept_in_pieces() {
+        let (a, b, c) = slashed_key();
+        let key = format!("/{a}/{b}/{c}");
+        let out = scrub(&format!("use {key} now"));
+        assert_eq!(out, format!("use {WITHHELD} now"), "{out}");
+        for piece in [&a, &b, &c] {
+            assert!(!out.contains(piece.as_str()), "{piece} survived in {out}");
+        }
+    }
+
+    #[test]
+    fn a_key_with_slashes_in_a_link_is_withheld_and_the_rest_of_the_link_is_kept() {
+        let (a, b, c) = slashed_key();
+        let out = scrub(&format!("https://example.com/cb?sig={a}/{b}/{c}&state=ok"));
+        assert_eq!(out, format!("https://example.com/cb?sig={WITHHELD}&state=ok"), "{out}");
+        let out = scrub(&format!("[x](https://example.com/cb?sig={a}/{b}/{c}==)"));
+        assert!(!out.contains(a.as_str()) && !out.contains(b.as_str()) && out.starts_with("[x](https://example.com/cb?sig="), "{out}");
+        let out = scrub(&format!("https://example.com/cb#key={a}/{b}/{c}"));
+        assert!(!out.contains(b.as_str()) && out.contains("https://example.com/cb#key="), "{out}");
+    }
+
+    #[test]
+    fn a_drive_path_is_still_split_by_its_slashes_and_kept() {
+        kept("see C:/Users/Sam2/Projects/AgentMux/Docs/Notes");
+        kept("see \"C:\\Users\\Sam2\\Projects\\AgentMux\\Docs\\Notes\"");
+    }
+
+    #[test]
+    fn a_code_of_digits_or_of_equal_groups_is_not_a_name() {
+        let digits = ["12345678", "12345678", "12345678"].join("-");
+        withheld(&format!("code {digits} ok"), &digits);
+        let grouped = ["abcd", "efgh", "ijkl", "mnop", "qrst"].join("-");
+        withheld(&format!("code {grouped} ok"), &grouped);
+        let long = ["abcdefgh", "ijklmnop", "qrstuvwx", "yzabcdef"].join("-");
+        withheld(&format!("code {long} ok"), &long);
+        // Names with words of different lengths, and numbers beside a word, are still names.
+        kept("on branch fix-the-login-bug-for-sam-2 and release-0-60-92 and the-old-way-of-doing-it");
     }
 
     #[test]
