@@ -160,6 +160,11 @@ pub fn note_route_without_install(msg: &str) {
     }
 }
 
+/// Whether the install check no longer applies to `msg` ([`note_route_without_install`]). `None` for a message this machine did not send.
+pub fn install_check_lifted(msg: &str) -> Option<bool> {
+    ledger().sent.get(msg).map(|sent| sent.open)
+}
+
 /// A copy of a recorded message leaves for a LAN peer: the install it goes to is noted ([`note_install`]). A peer whose install is not known
 /// is a route that names none ([`note_route_without_install`]): a receipt from it could not be told from another install's.
 pub fn note_lan_copy(msg: &str, install: Option<&str>) {
