@@ -177,7 +177,7 @@ impl ProcessWaiter {
             _ => false,
         });
         if record.turn_cut_off && !spoken_for {
-            let failure = crate::agents::failure::classify(Some(exit_code), signal, "", None);
+            let failure = crate::agents::failure::classify_cut_off(exit_code, signal, "");
             surface_failure(&self.block_id, &failure, self.broker.as_deref(), &self.mstore, &self.event_bus);
         }
     }

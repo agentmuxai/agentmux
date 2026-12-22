@@ -319,7 +319,7 @@ impl AppServerController {
         drop(inner);
         if self.health_monitor.is_active_turn() {
             // The failure first: whoever reacts to the turn's end reads it from the block.
-            let failure = crate::agents::failure::classify(Some(exit_code), process.exit_signal(), &process.stderr_snapshot(), None);
+            let failure = crate::agents::failure::classify_cut_off(exit_code, process.exit_signal(), &process.stderr_snapshot());
             super::persistent::surface_failure(&self.block_id, &failure, self.broker.as_deref(), &self.mstore, &self.event_bus);
         }
         self.health_monitor.set_exited(exit_code);
