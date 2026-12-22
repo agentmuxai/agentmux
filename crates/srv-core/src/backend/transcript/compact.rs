@@ -604,7 +604,7 @@ fn interrupted_line(id: &str, m: &Msg, unmatched: &[&StreamBlock]) -> String {
         line["parent_tool_use_id"] = p.clone();
     }
     // Masked as a whole: a withheld value can reach across fragments that were each clean.
-    super::withhold::text(&line.to_string()).into_owned()
+    super::withhold::text_while_open(&line.to_string()).into_owned()
 }
 
 /// Plan one window of lines (each one JSON line, without its newline). `end` says whether more lines follow.
@@ -992,7 +992,7 @@ fn block_is(c: &Value, b: &VBlock) -> bool {
         return serde_json::from_str::<Value>(extra).is_ok_and(|start| &start == c);
     }
     // The stored line is masked, so both sides are compared masked: what the fragments joined to is withheld the same way.
-    let masked = |v: &str| super::withhold::text(v).into_owned();
+    let masked = |v: &str| super::withhold::text_while_open(v).into_owned();
     let (s, body) = (|k: &str| c.get(k).and_then(Value::as_str).map(masked), masked(body));
     match kind.as_str() {
         "text" => s("text").as_deref() == Some(body.as_str()) && (extra.is_empty() || serde_json::from_str::<Vec<Value>>(extra).is_ok_and(|all| c.get("citations").and_then(Value::as_array) == Some(&all))),
