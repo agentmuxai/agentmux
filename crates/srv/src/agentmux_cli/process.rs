@@ -72,6 +72,34 @@ fn image_of(_pid: u32) -> Option<String> {
     None
 }
 
+/// One process of this computer; `server` is its image when it is a server.
+pub struct Proc {
+    pub pid: u32,
+    pub parent: Option<u32>,
+    pub server: Option<std::path::PathBuf>,
+}
+
+/// Every process, for a question no `server.json` answers. A server's image is asked for by its id (`image_of`), so a Linux one
+/// that hides its `exe` link is still seen.
+pub fn all() -> Vec<Proc> {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, sysinfo::ProcessRefreshKind::nothing());
+    sys.processes()
+        .iter()
+        // Linux lists a process's threads beside it.
+        .filter(|(_, p)| p.thread_kind().is_none())
+        .map(|(pid, p)| Proc {
+            pid: pid.as_u32(),
+            parent: p.parent().map(sysinfo::Pid::as_u32),
+            // Only one already named as the server: asking for an image costs a `ps` a process on macOS.
+            server: p.name().to_string_lossy().starts_with(SERVER_IMAGE).then(|| image_of(pid.as_u32())).flatten().filter(|image| names_server(image)).map(|image| {
+                let image = std::path::PathBuf::from(image);
+                image.canonicalize().unwrap_or(image)
+            }),
+        })
+        .collect()
+}
+
 /// Is this process alive, and is it the server?
 pub fn is_server(pid: u32) -> bool {
     image_of(pid).is_some_and(|image| names_server(&image))

@@ -886,6 +886,45 @@ fn run_update_offline(paths: &DataPaths, srv: &Path, port: u16, args: &[String])
     command.status()
 }
 
+/// Why the program folder `plain_base` cannot go: another server depends on it.
+fn used_by_another(paths: &DataPaths, home: &Path, plain_base: &Path) -> Option<String> {
+    // The program folder is shared by every channel run from this install: another channel whose running server, or whose
+    // login service, is a program inside it would be left with its program gone. A channel whose program is somewhere
+    // else (a package unpacked by hand, the folder the install script used before the rename) does not depend on it.
+    let in_use: Vec<String> = paths
+        .instance_dir
+        .parent()
+        .map(|channels| uninstall::other_channels(channels, &paths.channel))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|name| {
+            service::runs_from(home, name, plain_base)
+                || paths
+                    .instance_dir
+                    .parent()
+                    .is_some_and(|c| state::read(&c.join(name)).is_some_and(|s| process::is_server(s.pid) && uninstall::is_under(&service::plain_path(&s.srv), plain_base)))
+        })
+        .collect();
+    if !in_use.is_empty() {
+        return Some(format!(
+            "the install is also used by the channel(s) {}: stop each (`agentmux --channel <name> stop`) and remove its login service (`agentmux --channel <name> setup --no-service --no-start`), then run uninstall again",
+            in_use.join(", ")
+        ));
+    }
+    // A server started with another `--home` keeps its record there, so the channel folders above do not list it: look at
+    // what runs.
+    let elsewhere: Vec<String> = uninstall::strays(&process::all(), running(paths).map(|s| s.pid), plain_base)
+        .iter()
+        .filter_map(|p| Some(format!("process {} ({})", p.pid, service::plain_path(p.server.as_deref()?).display())))
+        .collect();
+    (!elsewhere.is_empty()).then(|| {
+        format!(
+            "the install is also used by a server that is not one of this home's: {}. Stop it where it was started (`agentmux --home <its home> --channel <its channel> stop`) and remove its login service, then run uninstall again",
+            elsewhere.join(", ")
+        )
+    })
+}
+
 /// Remove what the install command put in place: stop it, take away its login service, its links and its program
 /// folder, and (only with `--remove-data`, asked first) this channel's own folder.
 fn cmd_uninstall(paths: &DataPaths, remove_data: bool, yes: bool) -> i32 {
@@ -921,29 +960,9 @@ fn cmd_uninstall(paths: &DataPaths, remove_data: bool, yes: bool) -> i32 {
             return 1;
         }
     }
-    // The program folder is shared by every channel run from this install: another channel whose running server, or whose
-    // login service, is a program inside it would be left with its program gone. A channel whose program is somewhere
-    // else (a package unpacked by hand, the folder the install script used before the rename) does not depend on it.
     let plain_base = service::plain_path(&base);
-    let in_use: Vec<String> = paths
-        .instance_dir
-        .parent()
-        .map(|channels| uninstall::other_channels(channels, &paths.channel))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|name| {
-            service::runs_from(&home, name, &plain_base)
-                || paths
-                    .instance_dir
-                    .parent()
-                    .is_some_and(|c| state::read(&c.join(name)).is_some_and(|s| process::is_server(s.pid) && uninstall::is_under(&service::plain_path(&s.srv), &plain_base)))
-        })
-        .collect();
-    if !in_use.is_empty() {
-        return fail(&format!(
-            "the install is also used by the channel(s) {}: stop each (`agentmux --channel <name> stop`) and remove its login service (`agentmux --channel <name> setup --no-service --no-start`), then run uninstall again",
-            in_use.join(", ")
-        ));
+    if let Some(refusal) = used_by_another(paths, &home, &plain_base) {
+        return fail(&refusal);
     }
     // A service of this channel's name that starts a server on another folder is that server's, and stays.
     if let Some(refusal) = service_elsewhere(paths, "`uninstall` would remove it") {
