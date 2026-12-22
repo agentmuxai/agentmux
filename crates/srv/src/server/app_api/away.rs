@@ -19,6 +19,7 @@ use crate::backend::viewer::away_check::{check_code, commit, same_code};
 use crate::backend::viewer::away_computer::ComputerKey;
 use crate::backend::viewer::away_grant::{pinned_grant_keys, verify_grant, AwayGrant, GrantExpect, GrantRefused};
 use crate::backend::viewer::away_proof::{new_nonce, thumbprints_match, NONCE_LEN};
+use crate::muxbus::away_install;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use serde::Deserialize;
@@ -175,18 +176,14 @@ async fn offer(state: &AppState) -> Result<AwayOfferResult, String> {
     // before it sends anything of its own, and this computer shows its key and nonce only after it has seen the browser's.
     let key = super::away_session::computer_key().ok_or("UNAVAILABLE: this computer has no identity yet")?;
     let nonce = new_nonce().ok_or("UNAVAILABLE: this computer could not make a random value")?;
-    let (base, token) = cloud(state).await?;
-    let res = state
-        .http_client
-        .post(format!("{base}/api/remote/pairings/offer"))
-        .bearer_auth(&token)
-        .timeout(HTTP_TIMEOUT)
-        .json(&serde_json::json!({ "computerId": computer, "computerCommit": URL_SAFE_NO_PAD.encode(commit(key.public(), &nonce)) }))
-        .send()
+    let committed = URL_SAFE_NO_PAD.encode(commit(key.public(), &nonce));
+    let res = signed_post(state, away_install::OFFER_PATH, &[&computer, &committed], &serde_json::json!({ "computerId": computer, "computerCommit": committed }))
         .await
-        .map_err(|_| "UNAVAILABLE: AgentMux Cloud did not answer; no code was made".to_string())?;
+        .map_err(|e| format!("{}; no code was made", e.into_message()))?;
     match res.status().as_u16() {
         200..=299 => {}
+        // This computer's own signature was not taken: an AgentMux Cloud that does not know this install, or one that is not the update this needs.
+        401 => return Err("UNAVAILABLE: AgentMux Cloud could not verify this computer; update AgentMux and try again".to_string()),
         403 => return Err("FORBIDDEN: this computer is not signed in to AgentMux Cloud as you, so it cannot pair a browser".to_string()),
         429 => return Err("UNAVAILABLE: too many codes just now. Wait a few minutes".to_string()),
         _ => return Err("UNAVAILABLE: AgentMux Cloud did not make a code".to_string()),
@@ -240,6 +237,56 @@ fn reveal_was_overtaken(status: u16) -> bool {
     status == 409
 }
 
+/// Whether the computer id this module names is the install id the signature is made as.
+fn same_install(computer: &str, signer: &str) -> Result<(), String> {
+    if computer == signer {
+        Ok(())
+    } else {
+        Err("UNAVAILABLE: this computer's identity is not the one it signs with; restart AgentMux and try again".to_string())
+    }
+}
+
+/// One POST to AgentMux Cloud that only this computer may make: the account's sign-in and this install's own signature over the request
+/// (`away_install`), so another install of the same account cannot make it. The body is sent as it is signed.
+async fn signed_post(state: &AppState, path: &str, fields: &[&str], body: &serde_json::Value) -> Result<reqwest::Response, PostError> {
+    // The sign-in is read where every other Away call reads it (the account's store); the install's identity is its own.
+    let (base, bearer) = cloud(state).await.map_err(PostError::NoSignIn)?;
+    let (instance_id, seed) = crate::muxbus::github_broker::install_identity(&state.mstore)
+        .map_err(|_| PostError::Failed("UNAVAILABLE: this computer has no identity to sign with yet".to_string()))?;
+    // The id this computer names (in offers, and in the lists it reads) must be the install that signs: the cloud refuses a request
+    // whose signer is not the computer it is for, so a difference is found here, with a clear error, not as a refusal for every offer.
+    same_install(&computer_id().map_err(PostError::Failed)?, &instance_id).map_err(PostError::Failed)?;
+    let ts = agentmux_common::time::now_ms().to_string();
+    let signed = away_install::headers(&instance_id, &seed, "POST", path, &ts, fields).ok_or_else(|| PostError::Failed("UNAVAILABLE: this request could not be signed".to_string()))?;
+    let bytes = serde_json::to_vec(body).map_err(|_| PostError::Failed("UNAVAILABLE: this request could not be made".to_string()))?;
+    let mut request = state
+        .http_client
+        .post(format!("{base}{path}"))
+        .bearer_auth(&bearer)
+        .timeout(HTTP_TIMEOUT)
+        .header("Content-Type", "application/json")
+        .body(bytes);
+    for (name, value) in signed {
+        request = request.header(name, value);
+    }
+    request.send().await.map_err(|_| PostError::Failed("UNAVAILABLE: AgentMux Cloud did not answer".to_string()))
+}
+
+/// Why a signed post did not go: there is no sign-in (so nothing more can be sent now), or something else, which is tried again.
+#[derive(Debug, PartialEq)]
+enum PostError {
+    NoSignIn(String),
+    Failed(String),
+}
+
+impl PostError {
+    fn into_message(self) -> String {
+        match self {
+            PostError::NoSignIn(m) | PostError::Failed(m) => m,
+        }
+    }
+}
+
 /// What the cloud's list says of this computer's reveal for a pairing, against the key and nonce this computer showed.
 #[derive(Debug, PartialEq)]
 enum Revealed {
@@ -279,15 +326,14 @@ async fn show_to_browsers(state: &AppState, mine: &str, key: &ComputerKey, liste
             }
             Revealed::NotYet => {}
         }
-        let Ok((base, token)) = cloud(state).await else { return };
-        let sent = state
-            .http_client
-            .post(format!("{base}/api/remote/pairings/reveal"))
-            .bearer_auth(&token)
-            .timeout(HTTP_TIMEOUT)
-            .json(&serde_json::json!({ "pairingId": p.pairing_id, "computerKey": URL_SAFE_NO_PAD.encode(key.public()), "nonce": URL_SAFE_NO_PAD.encode(&nonce) }))
-            .send()
-            .await;
+        let (shown_key, shown_nonce) = (URL_SAFE_NO_PAD.encode(key.public()), URL_SAFE_NO_PAD.encode(&nonce));
+        let sent = signed_post(
+            state,
+            away_install::REVEAL_PATH,
+            &[&p.pairing_id, &shown_key, &shown_nonce],
+            &serde_json::json!({ "pairingId": p.pairing_id, "computerKey": shown_key, "nonce": shown_nonce }),
+        )
+        .await;
         match sent {
             Ok(r) if r.status().is_success() => {}
             // The cloud already holds other values for this pairing than the ones this computer showed: something else wrote them
@@ -295,6 +341,8 @@ async fn show_to_browsers(state: &AppState, mine: &str, key: &ComputerKey, liste
             Ok(r) if reveal_was_overtaken(r.status().as_u16()) => {
                 let _ = end_pairing(state, &p.pairing_id, Ended::OtherKey).await;
             }
+            // No sign-in: nothing more can be shown for any pairing now.
+            Err(PostError::NoSignIn(_)) => return,
             _ => tracing::warn!("away: AgentMux Cloud did not take this computer's key for a paired browser; it is tried again"),
         }
     }
@@ -742,6 +790,23 @@ mod tests {
         for status in [200, 404, 429, 500, 503] {
             assert!(!reveal_was_overtaken(status), "{status} is a try again, not an interception");
         }
+    }
+
+    #[test]
+    fn only_a_missing_sign_in_stops_the_reveals() {
+        // The reveal loop stops on this kind, and tries again on any other: what the message says does not decide it.
+        assert!(matches!(PostError::NoSignIn("anything".to_string()), PostError::NoSignIn(_)));
+        assert!(!matches!(PostError::Failed("UNAVAILABLE: sign in to AgentMux Cloud".to_string()), PostError::NoSignIn(_)));
+        assert_eq!(PostError::Failed("x".to_string()).into_message(), "x");
+    }
+
+    #[test]
+    fn the_computer_it_names_must_be_the_install_that_signs() {
+        let id = "a".repeat(26);
+        assert!(same_install(&id, &id).is_ok());
+        let other = "b".repeat(26);
+        assert!(same_install(&id, &other).unwrap_err().starts_with("UNAVAILABLE"));
+        assert!(same_install(&id, "").is_err());
     }
 
     #[test]
