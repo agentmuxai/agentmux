@@ -156,7 +156,7 @@ export async function requestCloseWindow(): Promise<void> {
 const UNSAVED_READ_MS = 1000;
 
 /** How many files window `windowId` last said it holds unsaved, or null when that can't be told. */
-async function unsavedIn(windowId: string): Promise<number | null> {
+export async function unsavedIn(windowId: string): Promise<number | null> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tooLong = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), UNSAVED_READ_MS)));
     const read = async (): Promise<number | null> => {

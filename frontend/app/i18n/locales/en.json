@@ -7108,6 +7108,8 @@
     "workspaces.closes": "{{name}} closes; it keeps its windows.",
     "workspaces.create": "Create",
     "workspaces.createFailed": "Couldn't create the workspace",
+    "workspaces.unsavedElsewhere": "Another window has unsaved Editor text. Save or discard it there, then try again.",
+    "workspaces.unsavedUnchecked": "Couldn't check another window for unsaved Editor text. Try again.",
     "workspaces.openTitle": "Open workspace",
     "workspaces.renameFailed": "Couldn't rename the workspace",
     "workspaces.deleteFailed": "Couldn't delete {{name}}",
