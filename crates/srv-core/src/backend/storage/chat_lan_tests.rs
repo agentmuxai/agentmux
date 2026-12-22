@@ -175,3 +175,17 @@ fn a_file_is_read_only_by_someone_in_a_conversation_it_was_sent_to_and_from_when
     s.chat_delete(&message.id, &me(), 400).unwrap();
     assert!(!s.chat_file_visible(&hash, &bob).unwrap());
 }
+
+#[test]
+fn an_edit_or_a_delete_waits_more_than_a_day_for_a_peer_that_is_away() {
+    use crate::backend::chat::wire::{WireChange, WireOp, WIRE_VERSION};
+    let s = store();
+    let delete = serde_json::to_string(&WireOp::DmChange { v: WIRE_VERSION, message: "m1".into(), change: WireChange::Delete }).unwrap();
+    let edit = serde_json::to_string(&WireOp::Changed { v: WIRE_VERSION, conversation: "c".into(), message: "m2".into(), by: "acct:me".into(), change: WireChange::Edit { body: "fixed".into() } }).unwrap();
+    s.chat_outbox_add("peer-a", &delete, None, 1_000).unwrap();
+    s.chat_outbox_add("peer-a", "something else", Some("m3"), 1_000).unwrap();
+    s.chat_outbox_add("peer-a", &edit, None, 1_000).unwrap();
+    assert_eq!(s.chat_outbox_expire(1_000 + 2 * OUTBOX_KEEP_MS).unwrap(), vec!["m3".to_string()]);
+    let left: Vec<String> = s.chat_outbox_for("peer-a", 10).unwrap().into_iter().map(|r| r.payload).collect();
+    assert_eq!(left, vec![delete, edit]);
+}
