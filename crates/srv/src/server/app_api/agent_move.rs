@@ -160,13 +160,28 @@ async fn run(state: &AppState, caller: Option<&Caller>, req: MoveRequest) -> Res
 /// have registered the agent with only its answer lost, and the agent would then live in both places. The agent comes back
 /// only when the destination says the move is ended (it holds nothing of it any more) or when `force` says it is not there; a
 /// destination that cannot be reached, or that already placed the agent, keeps it handed over. The kept archive is removed.
+/// With no record of the move here, an agent handed over to a computer comes back only with `force`: nothing says that
+/// computer did not place it.
 pub(super) async fn release_kept_move(state: &AppState, actor: &Actor, req: &super::agent_handover::HandoverRequest) -> Result<(), Refusal> {
     let target = super::agent_handover::target_for(state, actor, req.agent.as_deref(), "bring_back")?;
     if move_in_flight(&target.id) {
         return Err(refuse(StatusCode::CONFLICT, format!("{} is being handed over right now: try again when that has finished.", target.name)));
     }
-    let Some(journal) = read_journal(&target.id) else { return Ok(()) };
-    let handed_over = super::agent_handover::current_mark(state, &target)?.is_some_and(|m| m.state == Handover::HANDED_OVER);
+    let handed_over_to = super::agent_handover::current_mark(state, &target)?.filter(|m| m.state == Handover::HANDED_OVER).map(|m| m.to);
+    let Some(journal) = read_journal(&target.id) else {
+        // `a file` is what an export says when no computer was named for it.
+        return match handed_over_to.filter(|to| !req.force && !to.is_empty() && to != "a file") {
+            Some(to) => Err(refuse(
+                StatusCode::CONFLICT,
+                format!(
+                    "{} was handed over to {to}, and nothing here says that computer did not place it: it may be running there, and starting it here as well would give it two lives. bring_back with force: true only if it is not there.",
+                    target.name
+                ),
+            )),
+            None => Ok(()),
+        };
+    };
+    let handed_over = handed_over_to.is_some();
     if handed_over && !req.force {
         let operator = actor.slug().to_string();
         let ended = send::call(state, &operator, &journal.host, "agent.move.abort", json!({ "move_id": journal.move_id }), "the move was stopped and the agent is brought back").await;
