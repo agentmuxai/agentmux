@@ -206,6 +206,18 @@ async fn a_json_line_split_across_frames_and_a_last_line_without_a_newline_are_b
 }
 
 #[tokio::test]
+async fn a_letter_cut_between_two_frames_is_read_whole() {
+    let fake = FakeDocker::start().await;
+    let line = r#"{"type":"system","subtype":"init","session_id":"sid-é"}"#.as_bytes();
+    // The first frame ends on the first of the two bytes of "é".
+    let cut = line.iter().position(|b| *b == 0xC3).expect("é is in the line") + 1;
+    let split = Turn { frames: vec![(1, line[..cut].to_vec()), (1, [&line[cut..], b"\n"].concat())], exit: Some(0), ..Default::default() };
+    let (ctrl, ended) = run_one(&fake, split, "hi").await;
+    assert_eq!(ended, (STATUS_DONE.to_string(), 0));
+    assert_eq!(ctrl.session_id().as_deref(), Some("sid-é"));
+}
+
+#[tokio::test]
 async fn stderr_does_not_become_output_and_a_failing_exit_still_ends_the_turn_done() {
     let fake = FakeDocker::start().await;
     let noisy = Turn { frames: vec![(2, b"boom: something broke\n".to_vec()), (1, format!("{INIT}\n").into_bytes())], exit: Some(2), ..Default::default() };

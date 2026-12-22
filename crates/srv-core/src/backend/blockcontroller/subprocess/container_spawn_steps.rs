@@ -448,8 +448,8 @@ impl Turn {
         let filestore = &self.filestore;
         let health_monitor = &self.health_monitor;
         let block_id = &self.block_id;
-        // Read stdout — accumulate bytes into lines.
-        let mut line_buf = String::new();
+        // Read stdout — accumulate bytes into lines. A line is decoded only when whole: a frame can end inside a letter.
+        let mut line_buf: Vec<u8> = Vec::new();
         let mut stats = session_stats::SessionStatsAccumulator::new(block_id.clone());
         let session_id_field = self.session_id_field.clone();
         let mut read = Read::default();
@@ -484,9 +484,10 @@ impl Turn {
                     match item {
                         None => {
                             // Stream ended — flush any remaining partial line.
-                            if !line_buf.trim().is_empty() {
-                                SubprocessController::publish_line(&line_buf, block_id, &session_id_field, inner_arc, mstore, event_bus, broker, filestore, &mut stats, global_output_zone.as_deref(), &mut read.last_result_frame, &mut read.last_inband_error, &mut parked_notices_due);
-                                self.note_pass_frame(&line_buf, &mut read);
+                            let line = String::from_utf8_lossy(&line_buf).into_owned();
+                            if !line.trim().is_empty() {
+                                SubprocessController::publish_line(&line, block_id, &session_id_field, inner_arc, mstore, event_bus, broker, filestore, &mut stats, global_output_zone.as_deref(), &mut read.last_result_frame, &mut read.last_inband_error, &mut parked_notices_due);
+                                self.note_pass_frame(&line, &mut read);
                             }
                             tracing::info!(block_id = %block_id, "container exec output EOF");
                             break;
@@ -508,16 +509,16 @@ impl Turn {
                                 }
                                 _ => continue,
                             };
-                            let chunk = String::from_utf8_lossy(&bytes);
-                            for ch in chunk.chars() {
-                                if ch == '\n' {
-                                    if !line_buf.trim().is_empty() {
-                                        SubprocessController::publish_line(&line_buf, block_id, &session_id_field, inner_arc, mstore, event_bus, broker, filestore, &mut stats, global_output_zone.as_deref(), &mut read.last_result_frame, &mut read.last_inband_error, &mut parked_notices_due);
-                                self.note_pass_frame(&line_buf, &mut read);
+                            for &byte in bytes.iter() {
+                                if byte == b'\n' {
+                                    let line = String::from_utf8_lossy(&line_buf).into_owned();
+                                    if !line.trim().is_empty() {
+                                        SubprocessController::publish_line(&line, block_id, &session_id_field, inner_arc, mstore, event_bus, broker, filestore, &mut stats, global_output_zone.as_deref(), &mut read.last_result_frame, &mut read.last_inband_error, &mut parked_notices_due);
+                                        self.note_pass_frame(&line, &mut read);
                                     }
                                     line_buf.clear();
                                 } else {
-                                    line_buf.push(ch);
+                                    line_buf.push(byte);
                                 }
                             }
                         }
