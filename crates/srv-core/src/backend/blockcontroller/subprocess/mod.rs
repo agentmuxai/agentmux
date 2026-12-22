@@ -74,6 +74,9 @@ pub mod session;
 mod tests;
 #[cfg(test)]
 mod turn_tests;
+#[cfg(test)]
+#[path = "container_fake_docker.rs"]
+pub(crate) mod fake_docker;
 
 /// MPS file subject name for subprocess output (replaces "term" from PTY).
 pub const SUBPROCESS_OUTPUT_SUBJECT: &str = "output";

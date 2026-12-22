@@ -201,6 +201,8 @@ const PYTHON_SCRIPT: &str = r#"set -eu
 DIR="$1"; MARKER="$2"; BIN="$3"; LIMIT="$4"; PYTHON="$5"
 UP="$DIR/.upload"
 trap 'rm -rf "$UP" "$DIR/.uv-cache"' EXIT
+# What an interrupted run left, if its volume could not be thrown away.
+rm -rf "$DIR/venv" "$DIR/python" "$DIR/.uv-cache"
 export UV_CACHE_DIR="$DIR/.uv-cache" UV_PYTHON_INSTALL_DIR="$DIR/python" UV_NO_MODIFY_PATH=1 UV_PYTHON_DOWNLOADS=automatic UV_NO_PROGRESS=1 NO_COLOR=1
 "$UP/uv" --version >/dev/null
 echo "creating a private Python $PYTHON environment"
