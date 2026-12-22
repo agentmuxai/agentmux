@@ -165,7 +165,7 @@ impl Row {
             || self.lines_rev.is_some()
     }
 
-    fn state(&self) -> LineState {
+    pub(super) fn state(&self) -> LineState {
         LineState {
             size: self.size,
             counted: self.counter().map(|(gen, c)| Counted { gen, lines: c.lines }),

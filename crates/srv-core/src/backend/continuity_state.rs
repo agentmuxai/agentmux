@@ -27,6 +27,7 @@ use crate::backend::agent_session::{agent_zone_for_block_meta, global_transcript
 use crate::backend::continuity::{defuse_delimiters, is_relayed, render, turns_from_stream, Turn};
 use crate::backend::continuity_sections::shorten;
 use crate::backend::obj::{meta_get_string, Block, MetaMapType};
+use crate::backend::storage::error::StoreError;
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 
@@ -161,25 +162,36 @@ pub(crate) fn arrived_state(raw: &[u8]) -> Option<Vec<u8>> {
     Some(line)
 }
 
-fn append_version(fs: &FileStore, zone: &str, version: &StateVersion) -> Result<(), String> {
-    use crate::backend::storage::filestore::{FileMeta, FileOpts};
-    if crate::backend::transcript::damage::is_damaged(zone) {
+/// Stores `version`, whose `based_on` counts bytes of the `output` of generation `read_gen`. The summarizer takes a while:
+/// when the transcript was compacted meanwhile the position moves with it, and when `output` is no longer the same
+/// conversation nothing is stored. One transaction, so a compaction is either seen here or moves the stored version itself.
+pub(crate) fn append_version(fs: &FileStore, zone: &str, read_gen: Option<&str>, mut version: StateVersion) -> Result<StateVersion, String> {
+    use crate::backend::transcript::{consol, damage};
+    if damage::is_damaged(zone) {
         return Err("the agent's zone is damaged".to_string());
     }
-    let mut line = serde_json::to_vec(version).map_err(|e| format!("encode state: {e}"))?;
-    line.push(b'\n');
-    let stat = fs.stat(zone, STATE_FILE).map_err(|e| {
-        crate::backend::transcript::damage::note_if_shared(fs, zone, "append", &e);
-        format!("stat state: {e}")
-    })?;
-    if stat.is_none() {
-        fs.make_file(zone, STATE_FILE, FileMeta::default(), FileOpts::default())
-            .map_err(|e| format!("make state file: {e}"))?;
+    let stored = fs.zone_txn(zone, |z| {
+        let Some(output) = z.line_state(OUTPUT_FILE)? else { return Ok(false) };
+        let gen = output.counted.map(|c| c.gen);
+        if gen.as_deref() != read_gen {
+            let (Some(then), Some(now)) = (read_gen, gen.as_deref()) else { return Ok(false) };
+            let maps = consol::parse_maps(&z.read(consol::CONSOL)?.unwrap_or_default());
+            let Some(moved) = consol::translate_byte(&maps, then, now, version.based_on) else { return Ok(false) };
+            version.based_on = moved;
+        }
+        let mut line = serde_json::to_vec(&version).map_err(|e| StoreError::Other(format!("encode state: {e}")))?;
+        line.push(b'\n');
+        z.append_lines(STATE_FILE, &line)?;
+        Ok(true)
+    });
+    match stored {
+        Ok(true) => Ok(version),
+        Ok(false) => Err("the conversation it summarizes is no longer the current one".to_string()),
+        Err(e) => {
+            damage::note_if_shared(fs, zone, "append", &e);
+            Err(format!("append state: {e}"))
+        }
     }
-    fs.append_data(zone, STATE_FILE, &line).map_err(|e| {
-        crate::backend::transcript::damage::note_if_shared(fs, zone, "append", &e);
-        format!("append state: {e}")
-    })
 }
 
 /// Whether the person turns since `latest` warrant a new version.
@@ -420,11 +432,12 @@ async fn update(mstore: &Store, block_id: &str) -> Result<Option<StateVersion>, 
         return Ok(None);
     }
 
-    let seen = |op: &str, e: crate::backend::storage::error::StoreError| {
+    let seen = |op: &str, e: StoreError| {
         crate::backend::transcript::damage::note_if_shared(gfs, &zone, "tail read", &e);
         format!("{op}: {e}")
     };
-    let size = gfs.stat(&zone, OUTPUT_FILE).map_err(|e| seen("stat output", e))?.map_or(0, |f| f.size);
+    let Some(output) = gfs.line_state(&zone, OUTPUT_FILE).map_err(|e| seen("stat output", e))? else { return Ok(None) };
+    let (size, gen) = (output.size, output.counted.map(|c| c.gen));
     let latest = latest_state(gfs, &zone);
     let from = latest.as_ref().map_or(0, |v| v.based_on);
     if size <= from {
@@ -470,8 +483,7 @@ async fn update(mstore: &Store, block_id: &str) -> Result<Option<StateVersion>, 
         text,
         tokens,
     };
-    append_version(gfs, &zone, &version)?;
-    Ok(Some(version))
+    append_version(gfs, &zone, gen.as_deref(), version).map(Some)
 }
 
 #[cfg(test)]
@@ -493,11 +505,36 @@ mod tests {
         fs
     }
 
+    fn gen(fs: &FileStore) -> Option<String> {
+        fs.line_state(ZONE, OUTPUT_FILE).unwrap().unwrap().counted.map(|c| c.gen)
+    }
+
+    fn store_version(fs: &FileStore, version: StateVersion) {
+        append_version(fs, ZONE, gen(fs).as_deref(), version).unwrap();
+    }
+
+    /// The person starts a new conversation while the summarizer is still at work on the old one.
+    #[test]
+    fn a_summary_of_a_conversation_that_ended_meanwhile_is_not_stored() {
+        let fs = store_with_output(1_000);
+        let read = gen(&fs);
+        assert!(read.is_some());
+        fs.delete_files(ZONE, &[OUTPUT_FILE]).unwrap();
+        assert!(append_version(&fs, ZONE, read.as_deref(), version(1, 1_000, 1)).is_err());
+
+        // The new conversation has grown past what the summary covered.
+        use crate::backend::storage::filestore::{FileMeta, FileOpts};
+        fs.make_file(ZONE, OUTPUT_FILE, FileMeta::default(), FileOpts::default()).unwrap();
+        fs.append_data(ZONE, OUTPUT_FILE, &[b'y'; 5_000]).unwrap();
+        assert!(append_version(&fs, ZONE, read.as_deref(), version(1, 1_000, 1)).is_err());
+        assert!(latest_state(&fs, ZONE).is_none());
+    }
+
     #[test]
     fn the_newest_version_wins() {
         let fs = store_with_output(1_000);
-        append_version(&fs, ZONE, &version(1, 100, 1)).unwrap();
-        append_version(&fs, ZONE, &version(2, 500, 2)).unwrap();
+        store_version(&fs, version(1, 100, 1));
+        store_version(&fs, version(2, 500, 2));
         assert_eq!(latest_state(&fs, ZONE).unwrap().version, 2);
     }
 
@@ -508,7 +545,7 @@ mod tests {
         let fs = store_with_output(1_000);
         let mut v = version(1, 100, 1);
         v.tokens = Some(crate::agents::TokenCounts { input: 7_000, output: 800, ..Default::default() });
-        append_version(&fs, ZONE, &v).unwrap();
+        store_version(&fs, v);
         assert_eq!(latest_state(&fs, ZONE).unwrap().tokens.unwrap().output, 800);
         fs.append_data(ZONE, STATE_FILE, b"{\"version\":2,\"created_at_ms\":2,\"based_on\":200,\"sha256\":\"x\",\"text\":\"t\"}\n")
             .unwrap();
@@ -519,11 +556,11 @@ mod tests {
     #[test]
     fn a_version_bigger_than_the_read_window_is_still_found() {
         let fs = store_with_output(1_000);
-        append_version(&fs, ZONE, &version(1, 100, 1)).unwrap();
+        store_version(&fs, version(1, 100, 1));
         // Protected sections are kept whole, so one version can pass the window.
         let mut big = version(2, 500, 2);
         big.text = format!("## Last user request\n{}", "あ".repeat(100_000));
-        append_version(&fs, ZONE, &big).unwrap();
+        store_version(&fs, big.clone());
         assert!(fs.stat(ZONE, STATE_FILE).unwrap().unwrap().size > 3 * LATEST_WINDOW_BYTES);
         let latest = latest_state(&fs, ZONE).expect("the newest version, read whole");
         assert_eq!((latest.version, latest.text.chars().count()), (2, big.text.chars().count()));
@@ -576,14 +613,14 @@ mod tests {
     #[test]
     fn a_version_covering_more_than_the_transcript_holds_is_ignored() {
         let fs = store_with_output(50);
-        append_version(&fs, ZONE, &version(1, 900, 1)).unwrap();
+        store_version(&fs, version(1, 900, 1));
         assert!(latest_state(&fs, ZONE).is_none());
     }
 
     #[test]
     fn a_corrupt_last_line_falls_back_to_the_one_before() {
         let fs = store_with_output(1_000);
-        append_version(&fs, ZONE, &version(1, 100, 1)).unwrap();
+        store_version(&fs, version(1, 100, 1));
         fs.append_data(ZONE, STATE_FILE, b"{\"version\":2,\"trunc").unwrap();
         assert_eq!(latest_state(&fs, ZONE).unwrap().version, 1);
     }
@@ -807,7 +844,7 @@ mod damage_tests {
         assert!(latest_state(&fs, zone).is_none());
         assert!(damage::is_damaged(zone), "the failed read is the incident");
         let v = StateVersion { version: 1, created_at_ms: 1, based_on: 1, sha256: String::new(), text: String::new(), tokens: None };
-        assert!(append_version(&fs, zone, &v).unwrap_err().contains("damaged"));
+        assert!(append_version(&fs, zone, None, v).unwrap_err().contains("damaged"));
     }
 
     #[test]
@@ -817,7 +854,7 @@ mod damage_tests {
         let _shared = test_support::register(&fs);
         test_support::corrupt(&fs);
         let v = StateVersion { version: 1, created_at_ms: 1, based_on: 1, sha256: String::new(), text: String::new(), tokens: None };
-        assert!(append_version(&fs, zone, &v).is_err());
+        assert!(append_version(&fs, zone, None, v).is_err());
         assert!(damage::is_damaged(zone));
     }
 }

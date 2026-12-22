@@ -114,7 +114,12 @@ impl Map {
 pub fn maps(fs: &FileStore, zone: &str) -> Vec<Map> {
     let Ok(Some(state)) = fs.line_state(zone, CONSOL) else { return Vec::new() };
     let Ok(raw) = fs.read_bytes_db(zone, CONSOL, 0, state.size) else { return Vec::new() };
-    String::from_utf8_lossy(&raw).lines().filter(|l| l.contains("\"k\":\"map\"")).filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter_map(|v| Map::from_json(&v)).collect()
+    parse_maps(&raw)
+}
+
+/// The swaps in `raw`, the content of an `output.consol`, oldest first.
+pub fn parse_maps(raw: &[u8]) -> Vec<Map> {
+    String::from_utf8_lossy(raw).lines().filter(|l| l.contains("\"k\":\"map\"")).filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter_map(|v| Map::from_json(&v)).collect()
 }
 
 /// The swaps that took the file from generation `from` to `to`, in order, or `None` when the record

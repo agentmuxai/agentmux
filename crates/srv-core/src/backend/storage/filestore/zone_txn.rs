@@ -16,7 +16,7 @@
 use rusqlite::{params, OptionalExtension, Transaction};
 
 use super::core::FileStore;
-use super::counter::{new_gen, read_bytes, read_row, AppendMode};
+use super::counter::{new_gen, read_bytes, read_row, AppendMode, LineState};
 use crate::backend::storage::error::StoreError;
 
 /// One zone, inside one write transaction. See [`FileStore::zone_txn`].
@@ -31,6 +31,11 @@ impl ZoneTxn<'_> {
     /// A file's whole content as committed, or `None` if it doesn't exist.
     pub fn read(&self, name: &str) -> Result<Option<Vec<u8>>, StoreError> {
         read_in(self.tx, &self.zone_id, name)
+    }
+
+    /// A file's size and generation as committed, or `None` if it doesn't exist.
+    pub fn line_state(&self, name: &str) -> Result<Option<LineState>, StoreError> {
+        Ok(read_row(self.tx, &self.zone_id, name)?.map(|r| r.state()))
     }
 
     /// Replace a file's content, creating the file if it doesn't exist.

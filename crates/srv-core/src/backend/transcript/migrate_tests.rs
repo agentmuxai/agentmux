@@ -459,6 +459,27 @@ fn the_running_summary_covers_the_same_turns_after_a_pass() {
     assert_eq!(covered(&fs), (3, String::new()));
 }
 
+/// The summarizer reads the transcript, a pass compacts it, then the summary is stored.
+#[test]
+fn a_summary_begun_before_a_pass_and_stored_after_it_covers_the_same_turns() {
+    use crate::backend::continuity_state::{append_version, latest_state, StateVersion};
+    let old = old_transcript(3);
+    let fs = store(&old);
+    let covered = join(&old[..20]).len() as i64;
+    let read = gen(&fs);
+    // Two passes: the second follows a turn that arrived after the first.
+    assert!(matches!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::Swapped { .. }));
+    fs.append_lines(ZONE, "output", join(&old_turn(7)).as_bytes()).unwrap();
+    assert!(matches!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::Swapped { .. }));
+    assert!((text(&fs, "output").len() as i64) < covered, "the old position is past the end");
+
+    let version = StateVersion { version: 1, created_at_ms: 1, based_on: covered, sha256: "x".into(), text: "summary".into(), tokens: None };
+    let stored = append_version(&fs, ZONE, Some(&read), version).unwrap();
+    assert_eq!(latest_state(&fs, ZONE).as_ref(), Some(&stored), "the summary is still the agent's");
+    let rest = text(&fs, "output")[stored.based_on as usize..].to_string();
+    assert!(rest.starts_with(&old[20]) && rest.contains("question 2") && !rest.contains("question 1"), "{rest}");
+}
+
 #[test]
 fn a_dry_run_does_not_count_a_file_that_has_no_line_count() {
     let fs = Arc::new(FileStore::open_in_memory().unwrap());
