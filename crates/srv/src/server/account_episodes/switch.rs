@@ -204,6 +204,11 @@ fn account_before(state: &AppState, def_id: &str, provider: &str) -> Option<(Str
     Some((account.id.clone(), account_label_in(account, &accounts)))
 }
 
+/// Whether `actor` is AgentMux moving an agent by itself (a failover, an expired login, a merge of two logins).
+fn is_automatic(actor: &str) -> bool {
+    super::failover::is_actor(actor) || super::merge::is_actor(actor)
+}
+
 /// Link `agent` to `to` and restart each of `blocks` on it. `actor` is recorded. `now` ends a
 /// turn in progress; otherwise the caller has seen that no pane is in one.
 fn apply(state: &AppState, actor: &str, def_id: &str, to: &IdentityAccount, provider: &str, blocks: &[Block], all: &[IdentityAccount], now: bool) -> AgentAccountSwitchResult {
@@ -220,6 +225,14 @@ fn apply(state: &AppState, actor: &str, def_id: &str, to: &IdentityAccount, prov
     let request_id = uuid::Uuid::new_v4().to_string();
     let reason = format!("switched to {label}");
     for block in blocks {
+        // A move AgentMux makes by itself relinks an agent stopped on purpose and leaves it stopped: it is on the new
+        // account when it is next started. Only a move a person asks for starts it.
+        if is_automatic(actor) && super::merge::stopped(block) {
+            if linked.is_ok() {
+                refresh_auth_env(state, block, to, provider);
+            }
+            continue;
+        }
         let outcome = linked.clone().and_then(|_| {
             refresh_auth_env(state, block, to, provider);
             if now && busy(state, &block.oid) {
