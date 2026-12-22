@@ -6,7 +6,7 @@
  * which double-click or F2 renames (SPEC_WORKSPACES_2026_10_23.md §5).
  */
 
-import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createSignal } from "solid-js";
@@ -95,6 +95,7 @@ vi.mock("@/app/store/window-opacity-store", () => ({ liveWindowOpacity: () => nu
 vi.mock("@/app/store/window-appearance", () => ({ opacityFor: () => 1, openNewWindowFromHere: vi.fn() }));
 vi.mock("@/app/store/config-signals", () => ({ settingsAtom: () => ({}) }));
 
+import { pushNotification } from "@/app/store/flash-notifications";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { InstancePanel } from "./InstancePanel";
 
@@ -184,6 +185,20 @@ describe("InstancePanel workspace heading", () => {
         fireEvent.dblClick(heading());
         fireEvent.blur(screen.getByLabelText("Workspace name"));
         expect(rename).not.toHaveBeenCalled();
+    });
+
+    it("says so when a rename fails", async () => {
+        rename.mockRejectedValueOnce(new Error("disk full"));
+        renderPanel();
+        fireEvent.dblClick(heading());
+        const input = screen.getByLabelText("Workspace name");
+        fireEvent.input(input, { target: { value: "Reviews" } });
+        fireEvent.keyDown(input, { key: "Enter" });
+        await waitFor(() =>
+            expect(pushNotification).toHaveBeenCalledWith(
+                expect.objectContaining({ title: "Couldn't rename the workspace", message: "disk full" })
+            )
+        );
     });
 });
 
