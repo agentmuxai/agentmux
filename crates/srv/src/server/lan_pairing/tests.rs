@@ -440,6 +440,28 @@ async fn a_record_that_does_not_hold_makes_no_pairing() {
 }
 
 #[tokio::test]
+async fn another_persons_machine_is_not_kept_as_a_person_already_paired_here_or_as_me() {
+    use crate::server::lan_gate::people::shared_with;
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let mine = super::me(&state).await.unwrap().person_id;
+    let (first, _) = make_pairing(&state, Relation::Other, 120, "loc:pat").await;
+    wan.lan_shares_set("loc:pat", "agent", &["korp".to_string()], now()).unwrap();
+    // A second install announces that person's id, and a third announces mine: both are public.
+    let (second, _) = make_pairing(&state, Relation::Other, 121, "loc:pat").await;
+    let (third, _) = make_pairing(&state, Relation::Other, 122, &mine).await;
+    let of = |id: &str| wan.lan_pairing_get(id).unwrap().unwrap();
+    assert_eq!(of(&first).person_id, "loc:pat", "the first keeps what it announces");
+    assert!(shared_with(&state, &of(&first), "korp"));
+    assert_ne!(of(&second).person_id, "loc:pat");
+    assert!(of(&second).person_id.starts_with("loc:"));
+    assert!(!shared_with(&state, &of(&second), "korp"), "what is shared with that person is not shared with it");
+    assert_ne!(of(&third).person_id, mine);
+    // What it calls itself is still what its signed record says, so Chat can be understood by it.
+    assert_eq!(lan_seal::announced_person(&of(&second)).as_deref(), Some("loc:pat"));
+}
+
+#[tokio::test]
 async fn unpairing_removes_the_record_the_keys_it_shared_and_what_i_shared_and_keeps_a_revoked_entry() {
     let _turn = TURN.lock().await;
     let (state, _d, wan, _me) = machine();

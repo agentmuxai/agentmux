@@ -42,6 +42,11 @@ pub(crate) fn finish(state: &AppState, me: &Me, sid: &str, peer: &Peer, relation
             let _ = wan.lan_person_set(&adopted, &me.name);
         }
         person_id = adopted;
+    } else if person_id == me.person_id || wan.lan_pairings_list().map_err(|e| format!("the pairings could not be read: {e}"))?.iter().any(|p| p.install_id != peer.install_id && p.person_id == person_id) {
+        // A person id is announced to the whole network. Another person's machine is never kept under mine, or under one a different install is
+        // already paired as, or it would be taken for that person: it is kept as a person of its own, the same person's second machine included.
+        person_id = crate::backend::lan::pairing::person::new_local_person_id();
+        tracing::info!(install_id = %peer.install_id, "lan pairing: that machine announces a person already known here; it is kept as a person of its own");
     }
     let nickname = registry().nickname_of(sid);
     let pairing = record::pairing_of(peer, &person_id, relation, theirs, &nickname, now)?;
