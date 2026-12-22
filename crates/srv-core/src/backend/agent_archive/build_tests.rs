@@ -130,6 +130,25 @@ fn a_value_srv_holds_secret_and_a_key_shape_are_withheld_from_every_part() {
 }
 
 #[test]
+fn a_move_carries_paths_times_branches_and_links_byte_for_byte_and_still_withholds_a_held_value() {
+    let w = world();
+    let id = w.def.id.clone();
+    let held = "archive-canary-9931-ZxCvBn";
+    crate::backend::transcript::withhold::register(held);
+    let text = "see C:/Users/someone/work/agentmux/crates/srv/src/server/app_api/agent_export.rs at 2026-12-21T10:00:00.000Z on mirin/dreams-groups-panel-2-with-a-long-name and [the spec](https://docs.agentmux.ai/internals/jekt-protocol/) id 3f2504e0-4f89-41d3-9a0c-0305e82c3301 tool_use_id toolu_01A2b3C4d5E6f7G8h9J0k1L2";
+    w.id_store.agent_native_memory_upsert(&id, "notes.md", &format!("{text} {held}"), None, "", 40, 1).unwrap();
+    put(&w.transcripts, &format!("agent:{id}:current"), OUTPUT_FILE, &format!("{}\n", line("user", &format!("{text} {held}"))));
+    let inputs = Inputs { mstore: &w.mstore, id_store: &w.id_store, transcripts: Some(&w.transcripts) };
+    let (_, out) = build(Cursor::new(Vec::new()), &w.def, &inputs, &opts(true, false), Limits::default(), None).unwrap();
+    let (mut r, _) = read_all(out.into_inner());
+    let memory = String::from_utf8(r.read_part_bytes("memory/notes.md", 1 << 20).unwrap()).unwrap();
+    let history = String::from_utf8(r.read_part_bytes("history/current.jsonl", 1 << 20).unwrap()).unwrap();
+    assert!(memory.contains(text) && history.contains(text), "a move carries the text as it is: {memory} / {history}");
+    assert!(!memory.contains(held) && !history.contains(held), "a value AgentMux holds is still withheld");
+    assert!(!memory.contains("[hidden text withheld"), "{memory}");
+}
+
+#[test]
 fn history_off_leaves_the_conversation_out_and_an_agent_without_one_still_exports() {
     let w = world();
     let id = w.def.id.clone();
