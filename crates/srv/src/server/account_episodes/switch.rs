@@ -20,6 +20,7 @@ use crate::server::app_api::agent_spawn::account_label_in;
 use crate::server::AppState;
 
 use super::accounts::pick;
+use super::conversations;
 use super::key_account::{can_take_a_key, is_key, is_link_of, serves};
 use super::switch_error::{SwitchError, SwitchRefusal};
 use super::moves::{busy, can_receive, relink, restart, signed_in};
@@ -222,6 +223,7 @@ fn is_automatic(actor: &str) -> bool {
 fn apply(state: &AppState, actor: &str, def_id: &str, to: &IdentityAccount, provider: &str, blocks: &[Block], all: &[IdentityAccount], now: bool) -> AgentAccountSwitchResult {
     // Before the relink replaces the link: where the pane's move notice says the agent came from.
     let previous = account_before(state, def_id, provider);
+    let left = conversations::account_in_effect(state, def_id, provider);
     set_pending(state, blocks, None);
     // Before the relink clears it: the panes whose turn died on the login that expired.
     let interrupted = if actor == super::failover::ACTOR_EXPIRED { super::login_expiry::interrupted(blocks) } else { Vec::new() };
@@ -237,19 +239,25 @@ fn apply(state: &AppState, actor: &str, def_id: &str, to: &IdentityAccount, prov
         // account when it is next started. Only a move a person asks for starts it.
         if is_automatic(actor) && super::merge::stopped(block) {
             match &linked {
-                Ok(_) => refresh_auth_env(state, block, to, provider),
+                Ok(_) => {
+                    refresh_auth_env(state, block, to, provider);
+                    conversations::follow(state, block, provider, left.as_deref(), &to.id);
+                }
                 // Said once: with every pane stopped, nothing else would report that the link was not made.
                 Err(e) if !result.failed.contains(e) => result.failed.push(e.clone()),
                 Err(_) => {}
             }
             continue;
         }
+        let mut moved_conversation = conversations::Moved::Unchanged;
         let outcome = linked.clone().and_then(|_| {
             refresh_auth_env(state, block, to, provider);
             if now && busy(state, &block.oid) {
                 stop_turn(block);
             }
-            restart(state, block).map_err(|e| format!("linked, but its pane didn't restart ({e}); it uses the new account when it next starts"))
+            let (moved, block) = conversations::follow(state, block, provider, left.as_deref(), &to.id);
+            moved_conversation = moved;
+            restart(state, &block).map_err(|e| format!("linked, but its pane didn't restart ({e}); it uses the new account when it next starts"))
         });
         state.reactive_handler.log_fleet_action_audit(
             Some(actor),
@@ -263,6 +271,7 @@ fn apply(state: &AppState, actor: &str, def_id: &str, to: &IdentityAccount, prov
         );
         match outcome {
             Ok(()) => {
+                conversations::say(&block.oid, moved_conversation, &label);
                 result.restarted += 1;
                 restarted_ok.push(&block.oid);
             }
