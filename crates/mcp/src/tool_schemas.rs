@@ -622,7 +622,7 @@ pub(crate) const AGENTS_TOOL: &str = r#"{
       "reason":           { "type": "string", "description": "host: one line, why; the other machine shows it as yours. mute_quiet: why, in a few words. ask_pin_change: why the pin should change, one sentence, at most 300 characters; the person reads it" },
       "minutes":          { "type": "integer", "description": "mute_quiet: how long the agent will be quiet, 1 to 240; 0 lifts the mute" },
       "file":             { "type": "string", "description": "import: the archive to read, a name or path ending .abf under your working folder" },
-      "mode":             { "type": "string", "enum": ["move", "copy"], "description": "import: move (default) keeps the agent's id; copy makes a new agent with a new id" },
+      "mode":             { "type": "string", "enum": ["move", "copy"], "description": "import: move keeps the agent's id (the default for a file a hand-over wrote); copy makes a new agent with a new id (the default for any other file, which may be of an agent still running where it was exported)" },
       "dry_run":          { "type": "boolean", "description": "import: read and check the archive, say what would be made, and make nothing. move: ask the destination and say what would be sent; stop there" },
       "include":          { "type": "array", "items": { "type": "string", "enum": ["memory", "history"] }, "description": "export: what to put in (default: memory and history)" },
       "scrub":            { "type": "boolean", "description": "export: also withhold anything shaped like a key or token (default true; with hand_over true the default is false, and memory and history are carried as they are)" },

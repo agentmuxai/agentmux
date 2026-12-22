@@ -153,7 +153,8 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
     let _one_at_a_time = if req.hand_over { Some(claim_hand_over(&target)?) } else { None };
     let prior = if req.hand_over { Some(raise_fence(state, actor, &target).await?) } else { None };
     let kept_in = req.kept_by_move.then(super::agent_move_archive::dir);
-    let written = write_archive(state, &target, writer, req.to.as_deref(), (memory, history, scrub_shape), kept_in.as_deref()).await;
+    let hand_over_to = req.hand_over.then(|| req.hand_over_to.clone().unwrap_or_else(|| "a file".to_string()));
+    let written = write_archive(state, &target, writer, req.to.as_deref(), (memory, history, scrub_shape), kept_in.as_deref(), hand_over_to).await;
     let (file, report, bytes) = match written {
         Ok(w) => w,
         Err(r) => {
@@ -198,13 +199,14 @@ async fn write_archive(
     to: Option<&str>,
     (memory, history, scrub_shape): (bool, bool, bool),
     kept_in: Option<&Path>,
+    hand_over_to: Option<String>,
 ) -> Result<(PathBuf, build::Report, u64), Refusal> {
     let stamp = agentmux_common::time::now_ms();
     if let Some(dir) = kept_in {
         let private = |e: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}"));
         super::agent_move_archive::make_dir_private(dir).map_err(private)?;
         let file = super::agent_move_archive::file_in(dir, &target.slug, stamp);
-        let (report, bytes) = write_archive_file(state, target, &file, (memory, history, scrub_shape)).await?;
+        let (report, bytes) = write_archive_file(state, target, &file, (memory, history, scrub_shape), hand_over_to).await?;
         if let Err(e) = super::agent_move_archive::make_file_private(&file) {
             let _ = std::fs::remove_file(&file);
             return Err(private(e));
@@ -214,7 +216,7 @@ async fn write_archive(
     let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&caller_def.working_directory, &caller_def.name));
     let to = to.map(|t| host_path_for(caller_def, &base, t));
     let file = resolve_output(&base, to.as_deref(), &format!("{}-{stamp}.{EXTENSION}", target.slug))?;
-    let (report, bytes) = write_archive_file(state, target, &file, (memory, history, scrub_shape)).await?;
+    let (report, bytes) = write_archive_file(state, target, &file, (memory, history, scrub_shape), hand_over_to).await?;
     Ok((file, report, bytes))
 }
 
@@ -225,13 +227,14 @@ pub(super) async fn write_archive_file(
     target: &crate::backend::storage::AgentDefinition,
     file: &Path,
     (memory, history, scrub_shape): (bool, bool, bool),
+    hand_over_to: Option<String>,
 ) -> Result<(build::Report, u64), Refusal> {
     let internal = |e: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}"));
     let (instance_id, host_hint, key) = match crate::backend::storage::wan_identity::global().and_then(|w| w.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok()) {
         Some(i) => (i.instance_id, i.host_hint, Some(i.private_key)),
         None => (String::new(), String::new(), None),
     };
-    let opts = Options { memory, history, scrub_shape, app_version: env!("CARGO_PKG_VERSION").to_string(), instance_id, host_hint };
+    let opts = Options { memory, history, scrub_shape, hand_over_to, app_version: env!("CARGO_PKG_VERSION").to_string(), instance_id, host_hint };
     let mstore = state.mstore.clone();
     let id_store = state.id_store.clone();
     let transcripts = state.global_transcript_store.clone();

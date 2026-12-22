@@ -97,9 +97,10 @@ fn origin_line(plan: &Plan, loaded: &Loaded) -> String {
 
 async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>, req: ImportAgentRequest) -> Result<serde_json::Value, SpawnError> {
     let leader = leader_of(state, caller, &req.auth)?;
-    let mode = match req.mode.as_deref().map(str::trim) {
-        None | Some("") | Some("move") => Mode::Move,
-        Some("copy") => Mode::Copy,
+    let asked = match req.mode.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some("move") => Some(Mode::Move),
+        Some("copy") => Some(Mode::Copy),
         Some(other) => return Err(refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: mode {other:?}: move (the same agent arrives, keeping its id) or copy (a new agent with a new id)"))),
     };
     let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&leader.def.working_directory, &leader.def.name));
@@ -116,7 +117,14 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
     let st = state.clone();
     let (name, loaded) = (req.name.clone(), loaded);
     let (loaded, plan) = tokio::task::spawn_blocking(move || -> Result<(Loaded, Plan), SpawnError> {
-        let plan = make_plan(&st, &loaded, mode, name.as_deref(), &at)?;
+        let mode = mode_for(asked, &loaded.manifest);
+        let mut plan = make_plan(&st, &loaded, mode, name.as_deref(), &at)?;
+        if asked.is_none() && mode == Mode::Copy {
+            plan.warnings.push(COPY_BY_DEFAULT.to_string());
+        }
+        if mode == Mode::Move && !loaded.manifest.was_handed_over() {
+            plan.warnings.push(MOVE_OF_A_COPY.to_string());
+        }
         Ok((loaded, plan))
     })
     .await
@@ -180,6 +188,17 @@ fn load(path: &std::path::Path) -> Result<Loaded, SpawnError> {
     let json = reader.read_part_bytes("agent.json", 1 << 20).map_err(|e| bad(e.to_string()))?;
     let parsed = PortableDefinition::parse(&json).map_err(|e| bad(e.to_string()))?;
     Ok(Loaded { manifest: reader.manifest().clone(), signature: reader.signature().clone(), parsed })
+}
+
+/// Said when a file that is not a hand-over is imported without a mode.
+const COPY_BY_DEFAULT: &str = "the file does not say the agent was stopped where it was written, so the agent there may still be running: this is a new agent with an id of its own (mode move makes it the same agent, and is for when the original is gone or is meant to be replaced)";
+/// Said when a file that is not a hand-over is imported as the same agent.
+const MOVE_OF_A_COPY: &str = "the file does not say the agent was stopped where it was written: if it still runs there, two computers now run one agent";
+
+/// What the import is: the mode that was asked for, else the same agent for a file a hand-over wrote and a new agent for any
+/// other, which is a copy of one that may still be running where it was made.
+fn mode_for(asked: Option<Mode>, manifest: &Manifest) -> Mode {
+    asked.unwrap_or(if manifest.was_handed_over() { Mode::Move } else { Mode::Copy })
 }
 
 fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&str>, at: &Where) -> Result<Plan, SpawnError> {

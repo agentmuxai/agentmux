@@ -125,7 +125,7 @@ async fn the_archive_of_a_move_is_written_where_it_is_told_and_never_in_an_agent
     let me = agent(&state, "Mover", "host", work.path());
     state.id_store.agent_native_memory_upsert(&me.id, "notes.md", "remember", None, "", 8, 1).unwrap();
 
-    let (file, _report, bytes) = write_archive(&state, &me, &me, None, (true, true, false), Some(&kept_dir)).await.unwrap();
+    let (file, _report, bytes) = write_archive(&state, &me, &me, None, (true, true, false), Some(&kept_dir), None).await.unwrap();
     assert!(file.starts_with(&kept_dir) && bytes > 0, "{file:?}");
     assert!(!work.path().join("exports").exists(), "nothing was written under the agent's working folder");
     ArchiveReader::open(std::fs::File::open(&file).unwrap(), Limits::default()).unwrap().verify_all().unwrap();
@@ -137,7 +137,7 @@ async fn the_archive_of_a_move_is_written_where_it_is_told_and_never_in_an_agent
     }
 
     // An export the agent or its leader asked for is written where it always was, and not in the move's folder.
-    let (plain_file, _, _) = write_archive(&state, &me, &me, None, (true, true, true), None).await.unwrap();
+    let (plain_file, _, _) = write_archive(&state, &me, &me, None, (true, true, true), None, None).await.unwrap();
     assert!(plain_file.starts_with(plain(work.path().canonicalize().unwrap())), "{plain_file:?}");
     assert_eq!(std::fs::read_dir(&kept_dir).unwrap().count(), 1, "the plain export is not in the move's folder");
 }
