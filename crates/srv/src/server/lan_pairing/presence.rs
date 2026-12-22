@@ -3,7 +3,8 @@
 
 //! Whether a paired machine is there (`SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE` section 8, "Away"): a paired install not seen for sixty seconds is
 //! *away* and is *back* when it is seen again. Each change is one `lan:pairing` event, so a window and Chat show "unreachable" and "reachable"
-//! without polling. A pairing that is away is not unpaired, and nothing here ends one.
+//! without polling. A pairing that is away is not unpaired, and nothing here ends one. A machine that was unpaired while it was away is told
+//! when it is seen again (`ops::send_owed_notices`).
 //!
 //! The decision is a plain function of what was seen last, so it is tested without a clock or a network.
 
@@ -84,6 +85,8 @@ pub(crate) fn start(state: &AppState) {
             for change in look(&state, &mut known) {
                 super::publish(&state, &change.install_id, &change.person_id, change.state, change.reason);
             }
+            // A machine unpaired while it was away is told as soon as it is seen again.
+            super::ops::send_owed_notices(&state).await;
         }
     });
 }

@@ -577,3 +577,19 @@ fn a_present_or_absent_credential_keeps_its_meaning() {
     assert_eq!(super::person_sub_from_load(Ok(Some(creds))).unwrap(), Some("sub-1".to_string()));
     assert_eq!(super::person_sub_from_load(Ok(None)).unwrap(), None);
 }
+
+#[tokio::test]
+async fn an_unpair_made_while_the_other_machine_is_away_stays_owed_and_this_side_refuses_it_meanwhile() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let (id, _) = make_pairing(&state, Relation::Other, 98, "loc:pat").await;
+    let me_state = super::me(&state).await.unwrap();
+    // Nothing of that machine is on the network.
+    assert_eq!(ops::unpair(&state, &me_state, &id).await.status(), StatusCode::OK);
+    assert_eq!(wan.lan_unpair_owed().unwrap().iter().map(|(i, _)| i.as_str()).collect::<Vec<_>>(), vec![id.as_str()], "the notice is owed");
+    assert!(wan.lan_pairing_get(&id).unwrap().is_none(), "this side already refuses it");
+    assert_eq!(wan.lan_pairing_revoked_get(&id).unwrap().unwrap().1, "me");
+    // Looked at again while it is still away: nothing is lost, and it is still owed.
+    ops::send_owed_notices(&state).await;
+    assert_eq!(wan.lan_unpair_owed().unwrap().len(), 1);
+}

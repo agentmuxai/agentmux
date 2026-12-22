@@ -75,21 +75,73 @@ pub(crate) fn end(state: &AppState, install_id: &str, by: &str) -> Option<Pairin
     Some(pairing)
 }
 
-/// Unpair: tell the peer with a signed notice if it is reachable, then end the pairing here. A peer that is not reachable learns on its next
-/// request.
+/// Unpair: end the pairing here, and tell the peer with a signed notice. A peer that is away is owed the notice (`lan_unpair_owed`) and is told,
+/// with a fresh one, when it is next on the network (`send_owed_notices`), however late; until then this side already refuses it.
 pub(crate) async fn unpair(state: &AppState, me: &Me, install_id: &str) -> Response {
     let Some(pairing) = wan(state).and_then(|w| w.lan_pairing_get(install_id).ok().flatten()) else {
         return no(StatusCode::NOT_FOUND, "that machine is not paired with this one");
     };
-    let notice = wire::sign(&me.seed, wire::UNPAIR, &me.head("", install_id), &NoticeData::default());
     end(state, install_id, "me");
-    if let Some(peer) = peer_on_network(state, install_id) {
-        // Best effort: the pairing is already over here.
-        if let Err(why) = post(state, &peer, "unpair", &notice).await {
-            tracing::info!(reason = %why, "lan pairing: the unpair notice did not reach the peer");
-        }
-    }
+    tell_unpaired(state, me, install_id).await;
     ok(serde_json::json!({ "install_id": pairing.install_id }))
+}
+
+/// Whether a peer's refusal of an unpair notice says it has no pairing with this machine: it is told in effect, and nothing more is owed.
+/// Any other refusal (a notice it cannot check, or a failure to reach it) is not: the unpair stays owed.
+fn says_not_paired(why: &str) -> bool {
+    why.contains("is not paired with this one")
+}
+
+/// Send `install_id` a fresh signed notice that this machine ended the pairing, if it is on the network now. Settled (no longer owed) when it
+/// took it, or says it has no such pairing; otherwise it stays owed and is tried again when the install is next seen.
+async fn tell_unpaired(state: &AppState, me: &Me, install_id: &str) {
+    let Some(peer) = peer_on_network(state, install_id) else { return };
+    let notice = wire::sign(&me.seed, wire::UNPAIR, &me.head("", install_id), &NoticeData::default());
+    match post(state, &peer, "unpair", &notice).await {
+        Ok(()) => settle(state, install_id),
+        Err(why) if says_not_paired(&why) => settle(state, install_id),
+        Err(why) => tracing::info!(reason = %why, "lan pairing: the unpair notice did not reach the peer; it is owed until it does"),
+    }
+}
+
+fn settle(state: &AppState, install_id: &str) {
+    if let Some(wan) = wan(state) {
+        let _ = wan.lan_unpair_settled(install_id);
+    }
+}
+
+/// How long an unpair is owed to a machine that never comes back: a year.
+const OWED_MAX_AGE_SECS: i64 = 365 * 24 * 3600;
+
+/// Tell each machine this one unpaired while it was away that it is unpaired, now that it is on the network: one fresh signed notice each, sent
+/// when the install is seen. Called as the paired installs are watched (`presence`).
+pub(crate) async fn send_owed_notices(state: &AppState) {
+    let Some(wan) = wan(state) else { return };
+    let now = now();
+    for (install_id, since) in wan.lan_unpair_owed().unwrap_or_default() {
+        if now - since > OWED_MAX_AGE_SECS {
+            settle(state, &install_id);
+            continue;
+        }
+        if peer_on_network(state, &install_id).is_none() {
+            continue;
+        }
+        let Ok(me) = me(state).await else { return };
+        tell_unpaired(state, &me, &install_id).await;
+    }
+}
+
+#[cfg(test)]
+mod owed_tests {
+    use super::says_not_paired;
+
+    #[test]
+    fn only_a_refusal_that_says_there_is_no_pairing_settles_an_owed_unpair() {
+        assert!(says_not_paired("that machine is not paired with this one"));
+        assert!(!says_not_paired("that notice is not from the machine this pairing was made with"), "a notice it cannot check does not end it");
+        assert!(!says_not_paired("couldn't reach that machine: timed out"));
+        assert!(!says_not_paired("that machine answered 403 Forbidden"), "an unsigned refusal settles nothing");
+    }
 }
 
 /// A signed notice from a paired install that it ended the pairing.
