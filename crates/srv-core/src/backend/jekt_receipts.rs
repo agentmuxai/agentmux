@@ -59,6 +59,8 @@ struct Sent {
     /// The outbox ended it with no receipt that settled it (`gave up`, or expired): told to its sender, no more attempts. It keeps
     /// `expires`, so its status still reads as it ended; it is only no longer pending.
     ended: bool,
+    /// The sending agent cancelled it (`cancel`): no more attempts. A copy already on its way may still be delivered, and a receipt that says so is kept.
+    cancelled: bool,
 }
 
 /// The latest state of a message, from the receipts that checked.
@@ -119,7 +121,7 @@ pub fn record(msg: &str, hash: &str, from: &str, agent: &str, install: Option<&s
     if l.sent.len() >= MAX_SENT {
         make_room(&mut l.sent, &mut l.kept, now);
     }
-    l.sent.insert(msg.to_string(), Sent { attempts: 1, max_attempts: 1, last_at: now, hop_life_secs: 0, expires: None, resend: false, ended: false, hashes: vec![hash.to_string()], from: from.to_lowercase(), agent: agent.to_lowercase(), installs: install.map(str::to_string).into_iter().collect(), open: false, at: now });
+    l.sent.insert(msg.to_string(), Sent { attempts: 1, max_attempts: 1, last_at: now, hop_life_secs: 0, expires: None, resend: false, ended: false, cancelled: false, hashes: vec![hash.to_string()], from: from.to_lowercase(), agent: agent.to_lowercase(), installs: install.map(str::to_string).into_iter().collect(), open: false, at: now });
 }
 
 /// The most installs one message keeps (a message is tried on a handful of copies at most).
@@ -345,7 +347,7 @@ pub fn state_of(msg: &str) -> Option<Kept> {
 /// Where a message sent from here stands, as the agent that sent it is told (`Message` with action `receipt`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
-    /// `sent` (no receipt yet), `resending`, `accepted`, `delivered`, `delivered (probably)`, `refused`, `expired` or `gave up`.
+    /// `sent` (no receipt yet), `resending`, `accepted`, `delivered`, `delivered (probably)`, `refused`, `expired`, `gave up` or `cancelled`.
     pub state: &'static str,
     /// The refusal code, with `refused`.
     pub reason: Option<String>,
@@ -373,6 +375,9 @@ fn status_at(from: &str, msg: &str, now: i64) -> Option<Status> {
     let next_at = reliable::next_attempt_at(&entry, chance);
     let phase = |label: &'static str| Status { state: label, reason: None, at: None, to: sent.agent.clone(), attempts: sent.attempts, next_at };
     let Some(k) = kept.filter(|k| k.state.is_terminal()) else {
+        if sent.cancelled {
+            return Some(phase("cancelled"));
+        }
         return Some(match sent.expires {
             Some(_) => match reliable::phase(&entry, now, chance) {
                 reliable::Phase::Resending { .. } => phase("resending"),
@@ -404,7 +409,7 @@ impl Sent {
             hop_life_secs: self.hop_life_secs,
             expires: self.expires.unwrap_or(i64::MAX),
             accepted: kept.is_some_and(|k| k.state == State::Accepted),
-            terminal: kept.is_some_and(|k| k.state.is_terminal()),
+            terminal: self.cancelled || kept.is_some_and(|k| k.state.is_terminal()),
         }
     }
 }
@@ -452,6 +457,9 @@ pub struct Restored {
     /// The outbox ended it with no receipt that settled it: no longer pending (see `Sent::ended`).
     #[serde(default)]
     pub ended: bool,
+    /// The sending agent cancelled it (see `Sent::cancelled`).
+    #[serde(default)]
+    pub cancelled: bool,
 }
 
 /// Put a message the outbox kept back in the ledger, so a receipt that arrives after a restart checks.
@@ -476,6 +484,7 @@ pub fn restore(r: Restored) {
             expires: Some(r.expires),
             resend: r.resend,
             ended: r.ended,
+            cancelled: r.cancelled,
         },
     );
 }
@@ -487,6 +496,25 @@ pub fn note_ended(msg: &str) {
     if let Some(sent) = ledger().sent.get_mut(msg) {
         sent.ended = true;
     }
+}
+
+/// The agent `from` cancels its message `msg` (Jekt 2.1, section 4.1): it is sent no more, and its state reads `cancelled` unless a receipt had
+/// settled it. Only a message still on its way in the outbox (kept for resending, not ended by the outbox and not past its time) is cancelled,
+/// and only by the agent that sent it; for any other the state is returned as it is, so `gave up` and `expired` still say that the receiver
+/// may have it. A copy already on its way may still be delivered, and a receipt that says so is kept (`status` then reads `delivered`).
+pub fn cancel(from: &str, msg: &str) -> Option<Status> {
+    {
+        let mut guard = ledger();
+        let l = &mut *guard;
+        let sent = l.sent.get_mut(msg).filter(|s| s.from == from.to_lowercase())?;
+        let entry = sent.entry(l.kept.get(msg));
+        let phase = reliable::phase(&entry, agentmux_common::time::now_secs(), crate::backend::jekt_outbox::jitter(msg, entry.attempts));
+        if sent.expires.is_some() && !sent.ended && !matches!(phase, reliable::Phase::Done | reliable::Phase::GaveUp | reliable::Phase::Expired) {
+            sent.cancelled = true;
+            sent.ended = true;
+        }
+    }
+    status(from, msg)
 }
 
 /// The message as the schedule sees it now: its attempts, and what the receipts gave it.
@@ -515,6 +543,7 @@ pub fn to_keep(msg: &str) -> Option<Restored> {
         resend: s.resend,
         kept: l.kept.get(msg).cloned(),
         ended: s.ended,
+        cancelled: s.cancelled,
     })
 }
 
@@ -844,7 +873,22 @@ mod tests {
     }
 
     fn sent_at(at: i64, expires: Option<i64>, ended: bool) -> Sent {
-        Sent { hashes: vec!["h".into()], from: "beeb".into(), agent: "parlo".into(), installs: vec![], open: false, at, attempts: 1, max_attempts: 1, last_at: at, hop_life_secs: 0, expires, resend: false, ended }
+        Sent { hashes: vec!["h".into()], from: "beeb".into(), agent: "parlo".into(), installs: vec![], open: false, at, attempts: 1, max_attempts: 1, last_at: at, hop_life_secs: 0, expires, resend: false, ended, cancelled: false }
+    }
+
+    #[test]
+    fn a_message_the_outbox_has_ended_or_whose_time_is_past_is_not_cancelled() {
+        let now = agentmux_common::time::now_secs();
+        for (msg, ended_by_the_outbox) in [("cancel-ended-1", true), ("cancel-late-1", false)] {
+            record(msg, &hash(), "beeb", "parlo", None, now - 700);
+            put_in_outbox(msg, now - 60, false, 0);
+            if ended_by_the_outbox {
+                note_ended(msg);
+            }
+            let after = cancel("beeb", msg).unwrap().state;
+            assert!(matches!(after, "gave up" | "expired"), "{msg}: {after}");
+            assert_eq!(status("beeb", msg).unwrap().state, after, "{msg}: and it still says so");
+        }
     }
 
     #[test]
