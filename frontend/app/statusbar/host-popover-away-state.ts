@@ -82,11 +82,14 @@ function createGestures(setError: (text: string | null) => void, refresh: () => 
     /** "It doesn't match": the codes differ, so this pairing is ended for good (srv logs it as a possible interception). */
     const noMatch = (pairingId: string) => disconnect(pairingId, true);
 
-    return { disconnect, confirm, noMatch };
+    /** "Allow viewing": lets a browser whose viewing the person stopped watch again. */
+    const allowViewing = (deviceId: string) => act(() => RpcApi.ViewerStopWatchingCommand(TabRpcClient, { device_id: deviceId, resume: true }));
+
+    return { disconnect, confirm, noMatch, allowViewing };
 }
 
 /** The block's state. Call it once inside the component: its timers end with the component. */
-export function createAwayPanel(now: () => number = Date.now) {
+export function createAwayPanel(allowed: () => boolean, now: () => number = Date.now) {
     const [code, setCode] = createSignal<AwayCode | null>(null);
     const [pairings, setPairings] = createSignal<AwayPairingInfo[]>([]);
     const [error, setError] = createSignal<string | null>(null);
@@ -97,7 +100,10 @@ export function createAwayPanel(now: () => number = Date.now) {
     let expiry: ReturnType<typeof setTimeout> | undefined;
     let watch: ReturnType<typeof setInterval> | undefined;
     // The slower read while a pairing waits for the browser's key: apart from the code's own timers, so a new code does not end it.
-    const waiting = createWaitingWatch(() => refresh(), () => pairings().some((p) => !p.confirmed && !p.revoked && !p.check_code));
+    const waiting = createWaitingWatch(
+        () => refresh(),
+        () => allowed() && pairings().some((p) => !p.confirmed && !p.revoked && !p.ended_here && !p.check_code),
+    );
 
     const stopTimers = () => {
         if (expiry !== undefined) clearTimeout(expiry);
@@ -113,20 +119,27 @@ export function createAwayPanel(now: () => number = Date.now) {
         waiting.stop();
     });
 
-    /** Reads the browsers paired from this computer. A failure is shown; the list stays as it was. */
+    // Reads of the list, numbered as they are asked: an answer older than the one on screen is dropped, so a slow read from
+    // before a Disconnect cannot put the browser back.
+    let asked = 0;
+    let shown = 0;
+
+    /** Reads the browsers paired from this computer. A failure is shown while the setting is on; the list stays as it was. */
     const refresh = async (): Promise<void> => {
         const started = generation;
+        const mine = ++asked;
+        // Also dropped: an answer that comes after the setting was turned off or the block went away.
+        const stale = () => started !== generation || mine < shown;
         try {
             const out = await RpcApi.AwayPairingsCommand(TabRpcClient);
-            // Turned off, or the block gone, while this was being read: its answer is dropped.
-            if (started !== generation) return;
+            if (stale()) return;
+            shown = mine;
             setPairings(out.pairings.filter((p) => !p.revoked));
             waiting.sync();
         } catch (e) {
-            if (started === generation) setError(refusalText(e));
+            if (!stale() && allowed()) setError(refusalText(e));
         }
     };
-
 
     /** Drops the code from the screen: its time is up, or AgentMux Away was turned off. */
     const clearCode = () => {
@@ -160,18 +173,17 @@ export function createAwayPanel(now: () => number = Date.now) {
         }
     };
 
-    const { disconnect, confirm, noMatch } = createGestures(setError, refresh);
+    const { disconnect, confirm, noMatch, allowViewing } = createGestures(setError, refresh);
 
-    /** AgentMux Away was turned off: nothing stays on screen. */
-    const reset = () => {
+    /** AgentMux Away is off: no code and no polling. The paired browsers stay listed, to be disconnected. */
+    const turnedOff = () => {
         generation++;
         clearCode();
         waiting.stop();
-        setPairings([]);
         setError(null);
     };
 
-    return { code, left, pairings, error, busy, refresh, pair, confirm, noMatch, disconnect, reset, setError };
+    return { code, left, pairings, error, busy, refresh, pair, confirm, noMatch, disconnect, allowViewing, turnedOff, setError };
 }
 
 /** What `createAwayPanel` returns. */

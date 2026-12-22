@@ -105,7 +105,15 @@ fn own_pairings(
         .map(|p| {
             let check_code = code_of(&p);
             let confirmed = confirmed(&p.pairing_id);
-            AwayPairingInfo { pairing_id: p.pairing_id, created_ms: p.created_ms, revoked: p.revoked, check_code, confirmed }
+            AwayPairingInfo {
+                pairing_id: p.pairing_id,
+                created_ms: p.created_ms,
+                revoked: p.revoked,
+                check_code,
+                confirmed,
+                ended_here: false,
+                stopped_device: None,
+            }
         })
         .collect();
     out.sort_by(|a, b| b.created_ms.cmp(&a.created_ms).then_with(|| a.pairing_id.cmp(&b.pairing_id)));
@@ -217,19 +225,35 @@ async fn fetch_pairings(state: &AppState) -> Result<Vec<RelayPairing>, String> {
     Ok(listed.pairings)
 }
 
+/// What only this computer knows of a listed pairing: that it was disconnected here and the cloud has not taken that, or that the
+/// person stopped its viewing.
+fn mark_local(state: &AppState, p: &mut AwayPairingInfo) {
+    p.ended_here = !p.revoked && state.mstore.away_offer_ended(&p.pairing_id).unwrap_or(false);
+    let device = format!("{}{}", crate::backend::viewer::away::AWAY_DEVICE_PREFIX, p.pairing_id);
+    p.stopped_device = state.viewer.viewing_stopped(&device).then_some(device);
+}
+
+/// The paired browsers. Read with the setting off too, so they can still be disconnected; nothing is shown to a browser then.
 async fn pairings(state: &AppState) -> Result<AwayPairingsResult, String> {
+    let allowed = away_allowed(state);
+    // Off and never used: the cloud is not asked.
+    if !allowed && !state.mstore.away_offer_any().unwrap_or(true) {
+        return Ok(AwayPairingsResult { pairings: Vec::new() });
+    }
     let computer = computer_id()?;
     let listed = fetch_pairings(state).await?;
     let store = state.mstore.clone();
     let key = super::away_session::computer_key();
-    if let Some(key) = &key {
+    if let Some(key) = key.as_ref().filter(|_| allowed) {
         show_to_browsers(state, &computer, key, &listed).await;
     }
     // A read that fails is "not made here": a pairing is never shown on a guess.
     let made_here = |id: &str| store.away_offer_known(id).unwrap_or(false);
     let code_of = |p: &RelayPairing| key.as_ref().and_then(|k| code_for(&store, k, p));
     let confirmed = |id: &str| store.away_confirmed_jkt(id).ok().flatten().is_some();
-    Ok(AwayPairingsResult { pairings: own_pairings(listed, &computer, &made_here, &code_of, &confirmed) })
+    let mut pairings = own_pairings(listed, &computer, &made_here, &code_of, &confirmed);
+    pairings.iter_mut().for_each(|p| mark_local(state, p));
+    Ok(AwayPairingsResult { pairings })
 }
 
 /// Whether the cloud's answer to a reveal says another write got there first (a 409: its values for the pairing are not this computer's).
@@ -564,7 +588,15 @@ mod tests {
         ];
         let made_here = |id: &str| id.starts_with("mine");
         let got = own_pairings(listed, "me", &made_here, &|_| None, &|_| false);
-        let info = |id: &str, created_ms: i64, revoked: bool| AwayPairingInfo { pairing_id: id.into(), created_ms, revoked, check_code: None, confirmed: false };
+        let info = |id: &str, created_ms: i64, revoked: bool| AwayPairingInfo {
+            pairing_id: id.into(),
+            created_ms,
+            revoked,
+            check_code: None,
+            confirmed: false,
+            ended_here: false,
+            stopped_device: None,
+        };
         assert_eq!(got, vec![info("mine3", 50, false), info("mine2", 40, true), info("mine1", 10, false)]);
     }
 
@@ -777,6 +809,35 @@ mod tests {
         let again = revoke(&state, &id, false).await.unwrap_err();
         // Both reach the cloud step (which fails here for want of a sign-in); the second is not "not found".
         assert!(!first.starts_with("NOT_FOUND") && !again.starts_with("NOT_FOUND"), "{first} / {again}");
+    }
+
+    #[tokio::test]
+    async fn a_listed_pairing_says_what_only_this_computer_knows_of_it() {
+        let state = crate::server::tests::test_state();
+        let id = "u".repeat(32);
+        state.mstore.away_offer_insert(&id, 1).unwrap();
+        let mut listed = own_pairings(vec![p(&id, "me", 1, false)], "me", &|_| true, &|_| None, &|_| false);
+        mark_local(&state, &mut listed[0]);
+        assert!(!listed[0].ended_here && listed[0].stopped_device.is_none());
+
+        let device = format!("{}{id}", crate::backend::viewer::away::AWAY_DEVICE_PREFIX);
+        state.viewer.stop_viewing(&device);
+        mark_local(&state, &mut listed[0]);
+        assert_eq!(listed[0].stopped_device.as_deref(), Some(device.as_str()));
+
+        // The cloud step fails for want of a sign-in, so it still lists the pairing: it is marked as ended here, not as revoked.
+        assert!(revoke(&state, &id, false).await.is_err());
+        mark_local(&state, &mut listed[0]);
+        assert!(listed[0].ended_here && !listed[0].revoked);
+    }
+
+    #[tokio::test]
+    async fn with_the_setting_off_and_no_offer_ever_made_the_list_is_empty_without_asking_the_cloud() {
+        let state = crate::server::tests::test_state();
+        // The test srv has no cloud sign-in, so asking the cloud would fail.
+        assert!(pairings(&state).await.unwrap().pairings.is_empty());
+        state.mstore.away_offer_insert(&"v".repeat(32), 1).unwrap();
+        assert!(pairings(&state).await.is_err());
     }
 
     #[tokio::test]
