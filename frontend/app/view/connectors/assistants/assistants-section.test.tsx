@@ -278,6 +278,43 @@ describe("the section", () => {
         }
     });
 
+    it("does not poll the list while a change is running", async () => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        try {
+            render(() => <AssistantsSection visible={() => true} />);
+            fireEvent.click(await screen.findByRole("button", { name: "What it can do" }));
+            let finish: (v: unknown) => void = () => {};
+            scopes.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+            fireEvent.click(await screen.findByRole("switch", { name: "Work on its tasks" }));
+            await waitFor(() => expect(scopes).toHaveBeenCalledTimes(1));
+            const before = list.mock.calls.length;
+            await vi.advanceTimersByTimeAsync(40_000);
+            expect(list.mock.calls.length).toBe(before);
+            finish({ by: "operator" });
+            await waitFor(() => expect(list.mock.calls.length).toBe(before + 1));
+            await vi.advanceTimersByTimeAsync(20_000);
+            await waitFor(() => expect(list.mock.calls.length).toBe(before + 2));
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("keeps a row's switches off when the read after its change failed, until a read succeeds", async () => {
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "What it can do" }));
+        list.mockRejectedValueOnce(new Error("the list could not be read"));
+        fireEvent.click(await screen.findByRole("switch", { name: "Work on its tasks" }));
+        await waitFor(() => expect(scopes).toHaveBeenCalledTimes(1));
+        await screen.findByText("the list could not be read");
+        const other = () => screen.getByRole("switch", { name: "Take memory passes" }) as HTMLButtonElement;
+        expect(other().disabled).toBe(true);
+        fireEvent.click(other());
+        expect(scopes).toHaveBeenCalledTimes(1);
+        list.mockResolvedValue(answer([row({ scopes: ["tasks", "tasks:write", "status"] })]));
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        await waitFor(() => expect(other().disabled).toBe(false));
+    });
+
     it("lets the person choose the leader when this computer has more than one", async () => {
         list.mockResolvedValue(answer([row({ leader: "agentx", leaders: ["agentx", "agenty"] })]));
         render(() => <AssistantsSection visible={() => true} />);

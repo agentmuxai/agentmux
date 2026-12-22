@@ -109,6 +109,8 @@ export interface AssistantsModel {
     error: Accessor<string>;
     /** The connection being changed now, or empty. */
     busy: Accessor<string>;
+    /** Whether a connection's controls are off: it is being changed, or the list read after its change has not come back. */
+    held: (id: string) => boolean;
     /** Bump when the person presses Refresh, so what hangs off a row (the tally) reads again too. Timer and shown-again reads do not bump it. */
     refreshEpoch: Accessor<number>;
     refresh: () => Promise<void>;
@@ -134,27 +136,36 @@ export function createAssistantsModel(visible: () => boolean, watching: () => bo
     const [shown, setShown] = createStore<{ list: AssistantList | null }>({ list: null });
     const [error, setError] = createSignal("");
     const [busy, setBusy] = createSignal("");
+    // The rows whose change went through but whose list could not be read after it: what is on screen for them is the
+    // list as it was, so their controls stay off until a read succeeds.
+    const [unread, setUnread] = createSignal<string[]>([]);
     const [refreshEpoch, setRefreshEpoch] = createSignal(0);
 
     // Only the read that started last may show its answer: one that began before a change and lands after it holds the
-    // list as it was, and would put the old scopes back on screen.
+    // list as it was, and would put the old scopes back on screen. A read answers its number: the list on screen is at least
+    // as new as it once `shownRead` has reached that number.
     let latestRead = 0;
-    const read = async (wake: boolean) => {
+    let shownRead = 0;
+    const read = async (wake: boolean): Promise<number> => {
         const mine = ++latestRead;
         try {
             const next = await RpcApi.ListAssistantsCommand(TabRpcClient, wake ? { refresh: true } : null);
-            if (mine !== latestRead) return;
+            if (mine !== latestRead) return mine;
+            shownRead = mine;
             setShown("list", reconcile(next, { key: "id" }));
+            setUnread([]);
             setError("");
         } catch (e) {
             if (mine === latestRead) setError(plainError(e));
         }
+        return mine;
     };
 
     createEffect(() => {
         if (!visible()) return;
         void read(false);
-        const timer = window.setInterval(() => void read(false), watching() ? ASSISTANTS_WATCH_MS : ASSISTANTS_REFRESH_MS);
+        // A change reads the list itself when it is done: a poll that began inside it would land on the list as it was.
+        const timer = window.setInterval(() => { if (busy() === "") void read(false); }, watching() ? ASSISTANTS_WATCH_MS : ASSISTANTS_REFRESH_MS);
         onCleanup(() => window.clearInterval(timer));
     });
 
@@ -172,7 +183,8 @@ export function createAssistantsModel(visible: () => boolean, watching: () => bo
             } catch (e) {
                 failure = plainError(e);
             }
-            await read(true);
+            const mine = await read(true);
+            if (shownRead < mine) setUnread((rows) => [...rows, id]);
         } finally {
             setBusy("");
         }
@@ -185,10 +197,11 @@ export function createAssistantsModel(visible: () => boolean, watching: () => bo
         list: () => shown.list,
         error,
         busy,
+        held: (id) => busy() === id || unread().includes(id),
         refreshEpoch,
         refresh: () => {
             setRefreshEpoch((n) => n + 1);
-            return read(true);
+            return read(true).then(() => {});
         },
         pause: act("pause"),
         resume: act("resume"),
