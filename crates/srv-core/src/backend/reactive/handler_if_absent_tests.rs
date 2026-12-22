@@ -42,6 +42,18 @@ fn a_name_held_by_another_block_is_not_taken() {
     assert!(h.get_agent_by_block("block-1").is_none());
 }
 
+/// A uid that registration would not keep is no uid: the name another block holds is still not taken from it.
+#[test]
+fn an_invalid_uid_is_no_uid_and_takes_no_name() {
+    for uid in ["bad.uid", "  ", ""] {
+        let h = ReactiveHandler::new();
+        h.try_register_agent_full("lanza", "block-2", Some("tab"), 5, Some("lanza"), None, "test.no_uid").unwrap();
+        assert_eq!(register(&h, "lanza", "block-1", 9, uid), Ok(false), "{uid:?}");
+        assert_eq!(h.get_agent_by_block("block-2").map(|a| a.registration_nonce), Some(5), "{uid:?}");
+        assert!(h.get_agent_by_block("block-1").is_none(), "{uid:?}");
+    }
+}
+
 /// Two agents with distinct uids may share a name: a retry for one is not stopped by the other's registration.
 #[test]
 fn two_uids_that_share_a_name_both_register() {

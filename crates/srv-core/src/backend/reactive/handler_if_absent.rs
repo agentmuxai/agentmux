@@ -4,6 +4,7 @@
 //! A registration made only when the agent has none: for a late retry, which must not evict a registration made since it last
 //! looked.
 
+use super::sanitize::validate_agent_id;
 use super::ReactiveHandler;
 
 /// Why a registration made only when the agent has none did not happen.
@@ -32,6 +33,8 @@ impl ReactiveHandler {
         uid: Option<&str>,
         no_uid_counter: &'static str,
     ) -> Result<bool, IfAbsentError> {
+        // The uid as `register_agent_full` keeps it: one it would drop is no uid here either, so the name is then checked.
+        let uid = uid.map(str::trim).filter(|u| !u.is_empty() && validate_agent_id(u));
         let mut guard = self.try_lock_bounded().map_err(IfAbsentError::Busy)?;
         // The block, the uid on any block, or, for a spawn with no uid (bound by name), the name is already taken: nothing is evicted.
         let taken = guard.get_agent_by_block(block_id).is_some()
