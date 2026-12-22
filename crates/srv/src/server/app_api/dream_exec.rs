@@ -204,6 +204,11 @@ fn apply_inner(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64, 
         Plan::Malformed(why) => return Err(format!("{L}: {why}")),
     };
     let n = steps.len();
+    // Say so on the record before the first file is written: a srv that quits mid-apply marks no operation applied until its
+    // files are all done, and the sweep of interrupted passes must still know files may have changed.
+    if n > 0 && from == dstate::CHECKING {
+        state.id_store.dream_mark_applying(dream_id).map_err(|e| format!("{L}: store: {e}"))?;
+    }
     // From here files may change: an error is no longer "nothing happened".
     *wrote = n > 0;
     let result = run_steps(
