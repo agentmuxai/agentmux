@@ -25,6 +25,7 @@ import {
     upgradeView,
     type View,
 } from "@/app/store/headless-upgrade";
+import { serverCapIs } from "@/app/store/server-caps";
 import { freshSrvVersion, srvLinkDown } from "@/app/store/srv-info";
 import { retryWS } from "@/app/store/ws";
 import { getApi } from "@/util/app-api";
@@ -104,10 +105,13 @@ function RolledBackCard(props: { from: string; reason: string | null }): JSX.Ele
     );
 }
 
+/** A workspace can be stopped while its page is open, and this page can't tell that from a lost network: its words say so. */
+const mayHaveStopped = () => serverCapIs("lifecycle.stop", "cloud-stops");
+
 function ReconnectingCard(): JSX.Element {
     return (
-        <OverlayCard role="alert" title={t("reconnect.title")}>
-            <div class="headless-upgrade-hint">{t("reconnect.hint")}</div>
+        <OverlayCard role="alert" title={t(mayHaveStopped() ? "reconnect.workspaceTitle" : "reconnect.title")}>
+            <div class="headless-upgrade-hint">{t(mayHaveStopped() ? "reconnect.workspaceHint" : "reconnect.hint")}</div>
         </OverlayCard>
     );
 }
@@ -125,12 +129,16 @@ function SignedOutRestartCard(props: { answering: string | null }): JSX.Element 
 }
 
 function UnreachableCard(props: { answering: string | null }): JSX.Element {
-    const reason = () =>
-        props.answering
-            ? t("headlessUpgrade.stalledAnswering", { version: props.answering })
-            : t("headlessUpgrade.stalledSilent");
+    const reason = () => {
+        if (props.answering) return t("headlessUpgrade.stalledAnswering", { version: props.answering });
+        return t(mayHaveStopped() ? "reconnect.workspaceSilent" : "headlessUpgrade.stalledSilent");
+    };
     return (
-        <OverlayCard role="alertdialog" title={t("reconnect.unreachable")} action={reloadAction()}>
+        <OverlayCard
+            role="alertdialog"
+            title={t(mayHaveStopped() ? "reconnect.workspaceUnreachable" : "reconnect.unreachable")}
+            action={reloadAction()}
+        >
             <div class="headless-upgrade-reason">{reason()}</div>
         </OverlayCard>
     );

@@ -27,8 +27,9 @@ const watchSlowHandler = createSlowHandlerWatch();
 const noteHandlerCost = createHandlerCostTally();
 const reconnectHandlers: (() => void)[] = [];
 const StableConnTime = 2000;
-/** The app's own window stops after this many tries: its host reconnects it when the server is back (`changeEndpoint`). */
-const MaxWindowReconnects = 20;
+/** The app's own window stops after this many tries: its host reconnects it when the server is back (`changeEndpoint`).
+ *  So does a hidden browser tab, which starts again when the person comes back to it. */
+const MaxReconnects = 20;
 /** The least time between two tries of a page in a browser, whatever asks for them. */
 const BrowserMinRetryMs = 1000;
 // No frame at all from srv for this long means the stream is wedged (a window that stopped reading
@@ -80,8 +81,9 @@ type WSAuthOpts = {
 };
 
 type WSControlOpts = {
-    /** A page in a browser: no host restarts its connection, so it never stops trying (once a minute at the longest), and
-     *  tries at once when the network comes back or the person returns to the tab. */
+    /** A page in a browser: no host restarts its connection, so it never stops trying while it is in view (once a minute at
+     *  the longest), and tries at once when the network comes back or the person returns to the tab. A tab left hidden stops
+     *  after `MaxReconnects`: nobody is looking, so it does not come back to a server by itself hours later. */
     inBrowser?: boolean;
 };
 
@@ -158,16 +160,24 @@ class WSControl {
         this.wsConn.close();
     }
 
+    /** This page has had its tries: only the app's own window and a hidden browser tab have a limit. */
+    private outOfTries(): boolean {
+        const limited = !this.inBrowser || document.visibilityState === "hidden";
+        return limited && this.reconnectTimes > MaxReconnects;
+    }
+
     /**
      * There is a reason to think the server can be reached again: starts the waits over and, in place of the try that is
      * waiting for its time, tries now. A try already under way goes on alone; if it fails, the next one follows shortly.
-     * Only for a page in a browser.
+     * Only for a page in a browser; a hidden one uses up the tries it has left.
      */
     retryNow() {
-        if (!this.inBrowser || this.noReconnect || this.open) {
+        if (!this.inBrowser || this.noReconnect || this.open || this.outOfTries()) {
             return;
         }
-        this.reconnectTimes = 0;
+        if (document.visibilityState !== "hidden") {
+            this.reconnectTimes = 0;
+        }
         if (this.opening || this.gettingTicket) {
             return;
         }
@@ -283,7 +293,7 @@ class WSControl {
             return;
         }
         this.reconnectTimes++;
-        if (!this.inBrowser && this.reconnectTimes > MaxWindowReconnects) {
+        if (this.outOfTries()) {
             dlog("cannot connect, giving up");
             return;
         }
