@@ -1160,6 +1160,18 @@ describe("NativeMemoryManager — create actions", () => {
         expect(nativeMemoryWriteMock).not.toHaveBeenCalled();
     });
 
+    test("a name that differs only in capitals is taken too, so it can't replace the file", async () => {
+        folderWith([meta("MEMORY.md", { is_index: true })]);
+        await openManoz();
+
+        fireEvent.click(await screen.findByRole("button", { name: "New file" }));
+        fireEvent.input(screen.getByLabelText("File name"), { target: { value: "memory" } });
+        fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+        expect(await screen.findByText("memory.md already exists.")).toBeInTheDocument();
+        expect(nativeMemoryWriteMock).not.toHaveBeenCalled();
+    });
+
     test("the files are read again after the websocket reconnects", async () => {
         folderWith([meta("notes.md")]);
         await openManoz();
