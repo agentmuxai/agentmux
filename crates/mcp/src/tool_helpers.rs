@@ -303,14 +303,15 @@ pub(crate) const HELD_IDLE: &str = "idle";
 /// `held_reason` of a routine message kept back by quota mode (srv's `cold_hold::REASON_QUOTA`).
 pub(crate) const HELD_QUOTA: &str = "quota";
 
-/// Which of the two "kept until the agent is next active" holds srv's answer names, for a send to
-/// many: a held message is not a failed one.
-pub(crate) fn held_until_active(result: &Value) -> Option<&'static str> {
-    match result.get("held_reason").and_then(|v| v.as_str()) {
-        Some(HELD_IDLE) => Some(HELD_IDLE),
-        Some(HELD_QUOTA) => Some(HELD_QUOTA),
-        _ => None,
+/// Why srv kept the message rather than delivering it (`held: true`), for a send to many: a kept message is not a failed
+/// one, and sent again it arrives twice. `None` when the answer is not a hold. An agent that is not running is held with
+/// no reason of its own.
+pub(crate) fn held_for(result: &Value) -> Option<String> {
+    if result.get("held").and_then(|v| v.as_bool()) != Some(true) {
+        return None;
     }
+    let reason = result.get("held_reason").and_then(|v| v.as_str()).filter(|r| !r.is_empty());
+    Some(reason.unwrap_or("not_running").to_string())
 }
 
 /// How long a send waits for srv's answer. srv's own tiers for an agent it does not run (a LAN peer, the cloud

@@ -87,6 +87,23 @@ async fn a_broadcast_reports_each_target_apart() {
     assert_eq!(paths, ["/agentmux/discovery", "/agentmux/reactive/inject", "/agentmux/reactive/inject"]);
 }
 
+/// A message srv kept, for whatever reason, is not a failure: listed as one, the agent sends it again and it arrives
+/// twice.
+#[tokio::test]
+async fn a_broadcast_lists_a_message_srv_kept_as_held_whatever_the_reason() {
+    for reason in ["usage_limit", "needs_login", "peer_offline", "idle"] {
+        let srv = stub_srv("200 OK", json!({ "success": false, "held": true, "held_reason": reason, "error": "kept" }));
+        let fx = Fixture::new(&srv);
+        let said = call("FleetBroadcast", &json!({ "targets": ["karl"], "message": "hi" }), &fx.cx()).await.unwrap();
+        let result: Value = serde_json::from_str(&said).unwrap();
+        assert_eq!(result["failed"], json!([]), "{reason}");
+        assert_eq!(result["held"], json!([{ "id": "karl", "held": reason }]));
+        let note = result["held_note"].as_str().unwrap();
+        assert!(note.contains("do not send it again"), "{reason}: {note}");
+        assert_eq!(note.contains("urgent: true"), reason == "idle", "only an idle or quota hold is woken: {note}");
+    }
+}
+
 #[tokio::test]
 async fn a_tool_missing_what_it_needs_refuses_before_it_asks_srv() {
     let refusals = [
