@@ -24,6 +24,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use agentmux_common::log_address::{trim_address, trim_addresses};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -99,7 +100,7 @@ impl How {
             How::Approved => "approved".into(),
             How::AutoApproved => "auto-approved".into(),
             How::Declined => "declined".into(),
-            How::Refused(why) => format!("refused: {}", short_reason(why)),
+            How::Refused(why) => format!("refused: {}", short_reason(&trim_addresses(why))),
             How::TimedOut => "timed out".into(),
             How::ByUser => "by the user".into(),
         }
@@ -129,6 +130,21 @@ pub(crate) struct Entry {
     pub how: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+}
+
+impl Entry {
+    /// What is saved of a step in an Incognito tab: when, who, what kind, on which ref and how it went. Nothing an address,
+    /// the page or the agent wrote.
+    fn without_site(&self) -> Entry {
+        let is_ref = |t: &&String| t.strip_prefix('e').is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()));
+        Entry {
+            url: None,
+            target: self.target.as_ref().filter(is_ref).cloned(),
+            detail: None,
+            how: self.how.split(':').next().unwrap_or_default().to_string(),
+            ..self.clone()
+        }
+    }
 }
 
 #[derive(Default)]
@@ -232,18 +248,19 @@ impl Note {
         }
     }
 
+    // An address is trimmed before the text is cut short, so a cut never leaves part of what the trim removes.
     pub(crate) fn url(mut self, url: &str) -> Self {
-        self.url = Some(clip(url, 500)).filter(|u| !u.is_empty());
+        self.url = Some(clip(&trim_address(url), 500)).filter(|u| !u.is_empty());
         self
     }
 
     pub(crate) fn target(mut self, target: &str) -> Self {
-        self.target = Some(clip(target, 120)).filter(|t| !t.is_empty());
+        self.target = Some(clip(&trim_addresses(target), 120)).filter(|t| !t.is_empty());
         self
     }
 
     pub(crate) fn detail(mut self, detail: &str) -> Self {
-        self.detail = Some(clip(detail, 200)).filter(|d| !d.is_empty());
+        self.detail = Some(clip(&trim_addresses(detail), 200)).filter(|d| !d.is_empty());
         self
     }
 
@@ -267,7 +284,7 @@ impl Note {
             ts: chrono::Utc::now().timestamp_millis(),
             agent: self.agent.clone(),
             kind: self.kind,
-            url: self.url.clone().or(window_url),
+            url: self.url.clone().or_else(|| window_url.map(|u| clip(&trim_address(&u), 500)).filter(|u| !u.is_empty())),
             target: self.target.clone(),
             how: how.label(),
             detail: self.detail.clone(),
@@ -339,13 +356,16 @@ fn audit_words(kind: Kind, how: &How) -> String {
     }
 }
 
-/// Mirror `pane`'s newest entries to its meta, for the header's Log.
+/// Mirror `pane`'s newest entries to its meta, for the header's Log. The meta is saved with the pane, so an Incognito
+/// pane's copy names no site.
 fn publish(state: &AppState, pane: &str) {
+    let unnamed = crate::server::browser_identity::is_incognito_pane(state, pane);
     let value = {
         let t = table();
         t.logs.get(pane).map_or(Value::Null, |l| {
             let skip = l.entries.len().saturating_sub(PUBLISHED);
-            json!({ "count": l.count, "entries": l.entries.iter().skip(skip).collect::<Vec<_>>() })
+            let entries = l.entries.iter().skip(skip).map(|e| if unnamed { e.without_site() } else { e.clone() });
+            json!({ "count": l.count, "entries": entries.collect::<Vec<_>>() })
         })
     };
     let mut meta = crate::backend::obj::MetaMapType::new();

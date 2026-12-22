@@ -234,16 +234,30 @@ fn audit_by(state: &AppState, agent: Option<&str>, what: &str, pane: &str) {
     write_audit(state, agent, what, pane, site_of(state, pane));
 }
 
+/// What the Audit names instead of a site for an Incognito pane.
+const UNNAMED_SITE: &str = "incognito";
+
 /// The site `pane` is on now (the host, as the Audit names it), or nothing when it is not a pane with an address.
 pub(crate) fn site_of(state: &AppState, pane: &str) -> String {
-    state.mstore.get::<Block>(pane).ok().flatten().and_then(|b| b.meta.get("url").and_then(Value::as_str).map(shown_site)).unwrap_or_default()
+    let Some(block) = state.mstore.get::<Block>(pane).ok().flatten() else { return String::new() };
+    if crate::server::browser_identity::browses_incognito(&block.meta) {
+        return UNNAMED_SITE.to_string();
+    }
+    block.meta.get("url").and_then(Value::as_str).map(shown_site).unwrap_or_default()
 }
 
-/// The row for a step in a session (a navigation, a click, a fill): the site is the page the step is about when it has an
-/// address, else the one the pane is on.
+/// The site of a step in a session: the page the step is about when it has an address, else the one the pane is on.
+fn step_site(state: &AppState, pane: &str, url: Option<&str>) -> String {
+    match url.map(shown_site).filter(|s| !s.is_empty()) {
+        Some(_) if crate::server::browser_identity::is_incognito_pane(state, pane) => UNNAMED_SITE.to_string(),
+        Some(site) => site,
+        None => site_of(state, pane),
+    }
+}
+
+/// The row for a step in a session (a navigation, a click, a fill).
 pub(crate) fn audit_step(state: &AppState, agent: Option<&str>, what: &str, pane: &str, url: Option<&str>) {
-    let site = url.map(shown_site).filter(|s| !s.is_empty()).unwrap_or_else(|| site_of(state, pane));
-    write_audit(state, agent, what, pane, site);
+    write_audit(state, agent, what, pane, step_site(state, pane, url));
 }
 
 /// The row for a pane that is already closed: its site was read before it went.

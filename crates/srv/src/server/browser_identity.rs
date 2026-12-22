@@ -55,14 +55,23 @@ fn identity_of(meta: &MetaMapType) -> Option<&str> {
     meta.get(IDENTITY_META_KEY).and_then(Value::as_str)
 }
 
-/// What a log may hold of an address, or a site, that the pane `block_id` is at or asks for: scheme and host, and for an
-/// Incognito pane nothing of it. A pane srv no longer has can't be told apart, so it is not named either.
-pub(crate) fn address_for_log(state: &AppState, block_id: &str, url: &str) -> String {
-    let incognito = match state.mstore.get::<Block>(block_id) {
-        Ok(Some(block)) => identity_of(&block.meta).is_some_and(is_incognito),
+/// Whether the pane with `meta` browses in an Incognito jar.
+pub(crate) fn browses_incognito(meta: &MetaMapType) -> bool {
+    identity_of(meta).is_some_and(is_incognito)
+}
+
+/// Whether pane `block_id` is an Incognito one. A pane srv no longer has can't be told apart, so it counts as one.
+pub(crate) fn is_incognito_pane(state: &AppState, block_id: &str) -> bool {
+    match state.mstore.get::<Block>(block_id) {
+        Ok(Some(block)) => browses_incognito(&block.meta),
         _ => true,
-    };
-    agentmux_common::log_address::log_address(url, incognito)
+    }
+}
+
+/// What a log may hold of an address, or a site, that the pane `block_id` is at or asks for: scheme and host, and for an
+/// Incognito pane nothing of it.
+pub(crate) fn address_for_log(state: &AppState, block_id: &str, url: &str) -> String {
+    agentmux_common::log_address::log_address(url, is_incognito_pane(state, block_id))
 }
 
 /// Whose sign-ins a pane with `meta` browses with, in words: "personal" (no identity), "incognito" (a jar of
