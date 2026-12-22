@@ -131,8 +131,22 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
         Filer::Local(c) => (c, None),
         Filer::Remote(actor) => (None, Some(actor.to_string())),
     };
+    let mut req = req;
+    req.target_group = req.target_group.trim().to_string();
     if let Some(refused) = unfileable(&req) {
         return refused;
+    }
+    if !req.target_group.is_empty() {
+        // A group id nobody saved would leave the task waiting for a group that can never claim it.
+        let mstore = state.mstore.clone();
+        let group = req.target_group.clone();
+        let found = tokio::task::spawn_blocking(move || mstore.agent_group_get(&group).map(|g| g.is_some())).await;
+        match found {
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) => return err(StatusCode::BAD_REQUEST, format!("no agent group {}", req.target_group)),
+            Ok(Err(e)) => return err(StatusCode::INTERNAL_SERVER_ERROR, format!("group lookup failed: {e}")),
+            Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, format!("group lookup failed: {e}")),
+        }
     }
 
     // Identity M3: the target's UID is stored only if the caller CARRIED
@@ -500,11 +514,6 @@ pub(super) struct ClaimRequest {
     pub block_id: String,
     #[serde(default)]
     pub kind: Option<String>,
-    /// Group ids this agent belongs to. Resolved by the CALLER — group
-    /// membership lives in the per-channel store, which the queue module
-    /// deliberately does not reach into.
-    #[serde(default)]
-    pub groups: Vec<String>,
     #[serde(default)]
     pub lease_ms: Option<i64>,
     /// Claim this task (its number or id) and no other: open, or held, which
@@ -538,6 +547,31 @@ async fn claimer_uid(state: &AppState, req: &ClaimRequest) -> String {
     .await
     .ok()
     .flatten()
+    .unwrap_or_default()
+}
+
+/// The group ids whose saved members include the caller's registered block. Resolved server-side: the
+/// claim's own `groups` field is not read; a caller with no registered block, or an unreadable group list,
+/// gets none (fail closed).
+async fn caller_groups(state: &AppState, agent_id: &str, uid: &str) -> Vec<String> {
+    let (handler, store) = (state.reactive_handler, state.mstore.clone());
+    let (agent_id, uid) = (agent_id.to_string(), uid.to_string());
+    tokio::task::spawn_blocking(move || {
+        let block = handler.list_agents().into_iter().find_map(|r| {
+            let same = if !uid.is_empty() {
+                r.uid.as_deref() == Some(uid.as_str())
+            } else {
+                r.agent_id == agent_id
+            };
+            same.then_some(r.block_id)
+        });
+        let Some(block) = block else { return Vec::new() };
+        store
+            .agent_group_list()
+            .map(|all| all.into_iter().filter(|g| g.member_ids.iter().any(|id| id == &block)).map(|g| g.id).collect())
+            .unwrap_or_default()
+    })
+    .await
     .unwrap_or_default()
 }
 
@@ -578,11 +612,14 @@ pub(super) async fn handle_work_claim(
         None => claimer_uid(&state, &req).await,
     };
 
+    // Group membership is resolved here from the caller's registered block, never from a list the
+    // caller sends: an unregistered caller or unreadable groups get none, so group work stays closed.
+    let groups = caller_groups(&state, &req.agent_id, &agent_uid).await;
     let filter = ClaimFilter {
         kind: req.kind.clone().filter(|k| !k.is_empty()),
         agent_id: req.agent_id.clone(),
         agent_uid,
-        groups: req.groups.clone(),
+        groups,
     };
     let lease = req.lease_ms.filter(|&n| n > 0).unwrap_or(DEFAULT_LEASE_MS);
 

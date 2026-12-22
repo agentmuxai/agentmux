@@ -43,7 +43,7 @@ fn cases() -> Vec<Case> {
             json!({ "kind": "review", "lease_ms": 5000 }),
             json!({ "claimed": true, "attempt": 1, "num": 12, "item": { "id": "i1", "title": "TT", "payload": "PP" } }),
             "/agentmux/work/claim",
-            json!({ "agent_id": "tester", "block_id": "blk", "kind": "review", "lease_ms": 5000, "groups": [] }),
+            json!({ "agent_id": "tester", "block_id": "blk", "kind": "review", "lease_ms": 5000 }),
             &["Claimed", "(attempt 1)", "id=12 and attempt=1", "Title: TT", "PP"],
         ),
         c(

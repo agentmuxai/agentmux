@@ -149,13 +149,7 @@ async fn run_work_claim(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         "kind": arguments.get("kind").and_then(|v| v.as_str()),
         "board": arguments.get("board").and_then(|v| v.as_str()),
         "lease_ms": arguments.get("lease_ms").and_then(|v| v.as_i64()).filter(|&n| n > 0),
-        // Group membership is resolved server-side-of-this-call by the
-        // caller in the general design; the MCP path has no cheap way
-        // to know this agent's groups yet, so it claims only untargeted
-        // and self-targeted work. Group-targeted claiming arrives with
-        // the group lookup, not before — better to under-claim than to
-        // silently ignore a group restriction.
-        "groups": [],
+        // Group membership is resolved by srv from this agent's registered block, never sent by the caller.
     });
     let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&body).send().await
         .map_err(|e| anyhow::anyhow!("work claim request failed: {e}"))?;
