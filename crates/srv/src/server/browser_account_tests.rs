@@ -186,6 +186,11 @@ fn password_of(s: &Setup, id: &str) -> String {
     seal::open(&seal::key(false).unwrap(), &row.id, &row.sealed).unwrap().get("password").unwrap_or("").to_string()
 }
 
+fn send_change(s: &Setup, password: &str) {
+    let text = |v: &str| zeroize::Zeroizing::new(v.to_string());
+    super::super::browser_change::sent(&s.state, &s.block, &s.site, text("alex@example.com"), text(password));
+}
+
 #[tokio::test]
 async fn a_password_change_asks_every_time_and_keeps_the_new_password_beside_the_saved_one_until_the_site_has_it() {
     let s = setup(None).await;
@@ -206,8 +211,15 @@ async fn a_password_change_asks_every_time_and_keeps_the_new_password_beside_the
     let versions = crate::backend::vault::versions::list(&s.state.identity_store, &saved).unwrap();
     assert_eq!((versions.len(), versions[0].state.as_str(), versions[0].how.as_str()), (1, "pending", "password change"));
 
-    // The form is sent with it: the new password is the sign-in's, the old one kept 7 days.
-    super::super::browser_change::sent(&s.state, &s.block, &s.site, zeroize::Zeroizing::new("alex@example.com".into()), zeroize::Zeroizing::new(new.clone()));
+    // The form is sent with it: nothing changes until the site takes it.
+    send_change(&s, &new);
+    assert_eq!(password_of(&s, &saved), "the one that works", "sending alone changes nothing");
+    // A page that moves on long after is not the site's answer to the form.
+    super::super::browser_change::settled_at(&s.state, &s.block, std::time::Instant::now() + std::time::Duration::from_secs(60));
+    assert_eq!(password_of(&s, &saved), "the one that works");
+    // Sent again and the page moves on: the new password is the sign-in's, the old one kept 7 days.
+    send_change(&s, &new);
+    super::super::browser_change::settled(&s.state, &s.block);
     assert_eq!(password_of(&s, &saved), new);
     let versions = crate::backend::vault::versions::list(&s.state.identity_store, &saved).unwrap();
     assert_eq!((versions.len(), versions[0].state.as_str()), (1, "previous"));
