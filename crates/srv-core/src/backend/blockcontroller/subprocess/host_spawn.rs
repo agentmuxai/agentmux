@@ -748,19 +748,13 @@ impl TurnEnd {
         let inband_is_api_error = inband_error_frame.is_some();
         if exit_code != 0 || frame_is_error || inband_is_api_error {
             let tail = stderr_tail.lock().unwrap().join("\n");
-            // Merge the in-band error text so classify() sees the
-            // "authentication_failed" / "401" string even though it
-            // arrived on stdout, not stderr.
+            // The in-band error arrived on stdout, not stderr: `classify_turn` reads it first.
             let inband_text = inband_error_frame.as_ref().map(crate::agents::limit_reset::inband_error_text).unwrap_or_default();
-            let combined_tail = if inband_text.trim().is_empty() {
-                tail
-            } else {
-                format!("{tail}\n{inband_text}")
-            };
-            run_failure = Some(crate::agents::failure::classify(
+            run_failure = Some(crate::agents::failure::classify_turn(
                 Some(exit_code),
                 exit_signal,
-                &combined_tail,
+                &tail,
+                &inband_text,
                 result_frame.as_ref(),
             ));
         }

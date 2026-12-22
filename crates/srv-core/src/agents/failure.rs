@@ -206,6 +206,29 @@ pub fn classify(
     rules::RULES.iter().find_map(|rule| rule(&evidence)).unwrap_or_else(|| rules::fallback(&evidence))
 }
 
+/// [`classify`] for a turn where the CLI also reported an error of its own on stdout (`inband`). That text names
+/// the failure when it can: stderr is often noise (an MCP server's 401 in a turn that hit the plan's limit), and
+/// is read with it only when the CLI's own words name nothing.
+pub fn classify_turn(
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    stderr: &str,
+    inband: &str,
+    result_frame: Option<&Value>,
+) -> AgentFailure {
+    if inband.trim().is_empty() {
+        return classify(exit_code, signal, stderr, result_frame);
+    }
+    let both = format!("{stderr}\n{inband}");
+    let mut own = classify(exit_code, signal, inband, result_frame);
+    if matches!(own.code, FailureClass::UnknownNonZero | FailureClass::NoOutput) {
+        return classify(exit_code, signal, &both, result_frame);
+    }
+    // The person still sees what stderr said.
+    own.stderr_tail = tail_lines(&both, 24, 1600);
+    own
+}
+
 /// Whether `hay` (lower-cased) says the plan itself is out: the phrases a usage limit uses, without
 /// the broad words (`quota`, `billing`, `insufficient`) the limit branch also takes.
 fn names_plan_limit(hay: &str) -> bool {

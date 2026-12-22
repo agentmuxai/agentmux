@@ -102,6 +102,23 @@ fn a_rejected_login_wins_over_a_context_message_and_a_plan_limit_wins_over_both(
     assert_eq!(class_of("the context is too long and the network dropped"), FailureClass::ContextExceeded);
 }
 
+#[test]
+fn what_the_cli_said_outranks_what_stderr_happened_to_print() {
+    let turn = |stderr, inband| classify_turn(Some(1), None, stderr, inband, None);
+    let noise = "mcp server: 401 Unauthorized";
+    assert_eq!(turn(noise, "You've hit your usage limit").code, FailureClass::UsageLimit);
+    assert_eq!(turn(noise, "API Error: 429 too many requests").code, FailureClass::RateLimited);
+    assert!(turn(noise, "You've hit your usage limit").stderr_tail.contains(noise));
+    // Words that name nothing leave stderr to say what happened.
+    assert_eq!(turn(noise, "something went wrong").code, FailureClass::Auth);
+}
+
+#[test]
+fn a_plan_limit_beside_a_401_is_the_limit_and_a_timeout_is_not_the_context_window() {
+    assert_eq!(class_of("401 Unauthorized\nYou've hit your usage limit"), FailureClass::UsageLimit);
+    assert_ne!(class_of("rpc error: context deadline exceeded"), FailureClass::ContextExceeded);
+}
+
 /// A 429 whose text names the plan's own window is the account quota on every path, not a throttle to retry.
 #[test]
 fn a_429_that_names_a_plan_window_is_a_usage_limit_and_a_plain_429_is_a_rate_limit() {
