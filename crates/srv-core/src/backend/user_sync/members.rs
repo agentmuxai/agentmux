@@ -423,6 +423,35 @@ impl Chain {
         out
     }
 
+    /// The machines let in by an entry that is no longer in the chain (another, made apart, took its place) that are not
+    /// members and that no removal has named since, each as it was let in, with whether the machine that let it in is a
+    /// member still.
+    pub fn left_out(&self, collection: &str) -> Vec<(Subject, bool)> {
+        let Ok(state) = self.state(collection) else { return Vec::new() };
+        let removed = |id: &str, n: u64| self.entries.iter().chain(self.side()).any(|e| e.n >= n && matches!(&e.change, Change::Remove { id: gone, .. } if gone == id));
+        let mut out: Vec<(Subject, bool)> = Vec::new();
+        for e in self.side() {
+            let Change::Add { member } = &e.change else { continue };
+            if member.kind != Kind::Machine || state.members.contains_key(&member.id) || removed(&member.id, e.n) {
+                continue;
+            }
+            let by_a_member = state.members.contains_key(&e.signer);
+            match out.iter_mut().find(|(m, _)| m.id == member.id) {
+                Some(found) => found.1 |= by_a_member,
+                None => out.push((member.clone(), by_a_member)),
+            }
+        }
+        out
+    }
+
+    /// The label `id` was let in with, by an entry of the chain or one off it.
+    pub fn label_of(&self, id: &str) -> Option<&str> {
+        self.entries.iter().chain(self.side()).find_map(|e| match &e.change {
+            Change::Found { member, .. } | Change::Add { member } if member.id == id => Some(member.sealed_label.as_str()),
+            _ => None,
+        })
+    }
+
     /// The next entry, signed by `signer` (a machine of this chain) with its key's seed.
     pub fn next(&self, private: &[u8; 32], collection: &str, signer: &str, change: Change) -> Option<Entry> {
         let prev = self.entries.last().map(Entry::hash);

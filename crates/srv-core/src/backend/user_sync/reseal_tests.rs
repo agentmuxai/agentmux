@@ -11,7 +11,7 @@ use super::adapter::NewestWins;
 use super::floor;
 use super::keys_tests::{catch_up, ended, join, n, C, N};
 use super::log;
-use super::members::{Change, Policy};
+use super::members::{Change, Kind, Policy};
 use super::ops::{self, Held, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq};
 use super::round::{sync_collection, CallError, Ended, PeerCalls, Round, Session};
 
@@ -373,23 +373,74 @@ fn a_machine_the_winning_change_had_already_removed_is_not_waited_for() {
     assert_eq!(read(&a, "task.2").as_deref(), Some("after"));
 }
 
-#[test]
-fn a_machine_only_the_lost_branch_ever_had_is_not_waited_for() {
+/// b lets `e` in, apart from a change `a` makes for the same place, and `b` takes it out again when `removed`.
+fn let_in_on_the_losing_side(removed: bool) -> (N, N, N, N) {
     let (mut a, mut b, c) = three();
     let mut e = n(4);
-    // b takes e in and out again, apart from a change a makes for the same place.
     join(&mut b, &mut e, "kanban");
-    let seen = ended(&[(&a, 0), (&b, 0), (&c, 0)]);
-    remove(&mut b, &e.id, seen);
-    b.write("task.1", "edited on b");
+    if removed {
+        let seen = ended(&[(&a, 0), (&b, 0), (&c, 0)]);
+        remove(&mut b, &e.id, seen);
+    }
     changes_apart(&mut a);
+    (a, b, c, e)
+}
+
+#[test]
+fn a_machine_only_the_lost_branch_had_and_removed_is_given_a_key_it_never_had() {
+    let (mut a, mut b, _c, e) = let_in_on_the_losing_side(true);
+    b.write("task.1", "edited on b");
+    let had = e.epochs();
+    // b learns that the change lost, and starts a new key itself: there is nothing for it to remove.
     round(&mut b, &mut a);
     round(&mut a, &mut b);
     assert_eq!(super::reseal::held_back(&b.conn, C), None);
     assert_eq!(read(&a, "task.1").as_deref(), Some("edited on b"));
+    let sealed = log::current(&a.conn, C, "task.1").unwrap().unwrap().header.epoch;
+    assert!(!had.contains(&sealed), "{sealed} is a key e holds: {had:?}");
+    let state = a.chains[C].state(C).unwrap();
+    assert!(state.members.values().all(|m| m.kind == Kind::Machine), "the placeholder is gone again");
+    assert!(!state.members.contains_key(&e.id));
+    assert!(a.chains[C].left_out(C).is_empty(), "a removed machine is not offered again");
     b.write("task.2", "after");
     round(&mut a, &mut b);
     assert_eq!(read(&a, "task.2").as_deref(), Some("after"));
+}
+
+#[test]
+fn a_change_waits_until_the_new_key_is_started() {
+    let (mut a, mut b, mut c, e) = let_in_on_the_losing_side(true);
+    // c takes b's change first, then learns from a that it lost.
+    round(&mut c, &mut b);
+    round(&mut c, &mut a);
+    c.write("task.1", "written on c");
+    assert_eq!(super::reseal::held_back(&c.conn, C), Some((1, vec![e.id.clone()])), "c signed no removal of e");
+    round(&mut c, &mut a);
+    assert_eq!(read(&a, "task.1"), None);
+    // b starts the new key and a takes it, then c does, and what waited goes.
+    round(&mut b, &mut a);
+    round(&mut a, &mut b);
+    round(&mut c, &mut a);
+    round(&mut a, &mut c);
+    assert_eq!(super::reseal::held_back(&c.conn, C), None);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("written on c"));
+}
+
+#[test]
+fn a_machine_only_the_lost_branch_had_and_kept_is_offered_to_the_person_again() {
+    let (mut a, mut b, _c, mut e) = let_in_on_the_losing_side(false);
+    round(&mut b, &mut a);
+    round(&mut a, &mut b);
+    let offered: Vec<String> = b.chains[C].left_out(C).into_iter().filter(|(_, by_a_member)| *by_a_member).map(|(m, _)| m.id).collect();
+    assert_eq!(offered, vec![e.id.clone()]);
+    assert!(!b.chains[C].state(C).unwrap().members.contains_key(&e.id), "not let in without a yes");
+    let eid = e.id.clone();
+    b.with(|ctx| ops::approve(ctx, C, &eid)).unwrap();
+    assert!(b.chains[C].left_out(C).is_empty());
+    round(&mut a, &mut b);
+    b.write("task.1", "after it is back");
+    round(&mut e, &mut b);
+    assert_eq!(read(&e, "task.1").as_deref(), Some("after it is back"));
 }
 
 /// A Vault writes a use of an entry and a site grant as records of their own, under ids of their own.

@@ -160,6 +160,9 @@ function SyncLine(props: { sharing: VaultSharing }): JSX.Element {
                     <Show when={line().state === "waiting"}>{t("vault.sharing.syncWaiting", { count: line().behind })}</Show>
                     <Show when={line().state === "review"}>{t("vault.sharing.syncReview", { count: line().behind })}</Show>
                     <Show when={line().state === "peer_review"}>{t("vault.sharing.syncPeerReview", { machine: line().machine || t("vault.sharing.machineUnnamed") })}</Show>
+                    <Show when={line().state === "new_key"}>
+                        {t("vault.sharing.syncNewKey", { count: line().behind, machine: line().machine || t("vault.sharing.machineUnnamed") })}
+                    </Show>
                     <Show when={line().state === "unshared" && !line().stuck_id}>
                         {t("vault.sharing.syncUnshared", { count: line().behind, machine: line().machine || t("vault.sharing.machineUnnamed") })}
                     </Show>
@@ -288,6 +291,7 @@ const historyText = (l: HistoryLine): string => {
     if (l.kind === "clock") return t("vault.sharing.historyClock", { machine, when: formatWhen(l.at) });
     if (l.kind === "clockHere") return t("vault.sharing.historyClockHere", { when: formatWhen(l.at) });
     if (l.kind === "kept") return t("vault.sharing.historyKept", { machine, when: formatWhen(l.at) });
+    if (l.kind === "leftOut") return t("vault.sharing.historyLeftOut", { machine });
     return l.kind === "removed" ? t("vault.sharing.historyRemoved", { machine, by: l.by || t("vault.sharing.machineUnnamed") }) : t("vault.sharing.historyJoined", { machine, when: formatWhen(l.at) });
 };
 

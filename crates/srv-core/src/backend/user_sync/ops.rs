@@ -701,26 +701,54 @@ pub fn removal(ctx: &Ctx, collection: &str, target: &str) -> Result<Change, OpEr
     let chain = ctx.chains.get(collection).ok_or(OpError::NotMember)?;
     let state = chain.state(collection).map_err(|_| OpError::Bad)?;
     let held = log::vector(ctx.conn, collection)?;
-    let remaining = state.members.values().filter(|m| m.kind == Kind::Machine).map(|m| m.id.as_str()).chain([target]);
+    // The machine removed is named too, for what of its own stays; a subject that is no machine wrote nothing.
+    let wrote = state.members.get(target).is_none_or(|m| m.kind == Kind::Machine);
+    let remaining = state.members.values().filter(|m| m.kind == Kind::Machine).map(|m| m.id.as_str()).chain(wrote.then_some(target));
     let ended = remaining.map(|id| (id.to_string(), held.get(id).copied().unwrap_or(0))).collect();
     Ok(Change::Remove { id: target.to_string(), ended })
 }
 
 /// Signs again each removal this machine signed that lost its place in the chain to another entry: two changes made apart hold
-/// one place and only one stands, so without this a removed machine would be a member again. Not while this machine is taking
-/// back what it wrote (the ends it would name are not known yet). How many were signed.
+/// one place and only one stands, so without this a removed machine would be a member again. Where the machine taken out is no
+/// member at all any more, it starts a new key instead ([`start_new_key`]). Not while this machine is taking back what it wrote
+/// (the ends it would name are not known yet). How many were signed.
 pub fn redo_removals(ctx: &mut Ctx, collection: &str) -> Result<usize, OpError> {
     gate(ctx)?;
     let Some(chain) = ctx.chains.get(collection) else { return Ok(0) };
     let targets = chain.displaced_removals(collection, ctx.me.id);
-    if targets.is_empty() || log::is_held(ctx.conn, collection)? {
+    let owed = super::reseal::owes_new_key(ctx.conn, collection, chain, ctx.me.id)?;
+    if (targets.is_empty() && !owed) || log::is_held(ctx.conn, collection)? {
         return Ok(0);
     }
     for target in &targets {
         let entry = removal(ctx, collection, target)?;
         change(ctx, collection, entry)?;
     }
-    Ok(targets.len())
+    // A removal signed just now started a new key already.
+    let owed = match ctx.chains.get(collection) {
+        Some(chain) => super::reseal::owes_new_key(ctx.conn, collection, chain, ctx.me.id)?,
+        None => false,
+    };
+    if owed {
+        start_new_key(ctx, collection)?;
+    }
+    Ok(targets.len() + usize::from(owed))
+}
+
+/// Starts the next key epoch with no machine taken out: a subject whose box key nobody has the other half of is added and
+/// removed again. Both entries are of kinds every version reads, and it is at no time a machine.
+fn start_new_key(ctx: &mut Ctx, collection: &str) -> Result<(), OpError> {
+    use rand_core::{OsRng, RngCore};
+    let mut box_key = [0u8; 32];
+    OsRng.fill_bytes(&mut box_key);
+    let nobody = Subject::recovery(&box_key, "");
+    if ctx.chains.get(collection).map_or(0, |c| c.entries.len()) + 2 > ctx.chain_cap {
+        return Err(OpError::TooBig);
+    }
+    change(ctx, collection, Change::Add { member: nobody.clone() })?;
+    let entry = removal(ctx, collection, &nobody.id)?;
+    change(ctx, collection, entry)?;
+    Ok(())
 }
 
 /// A membership change signed by this machine and taken into its own chain (the key epoch moves too, for a removal):
@@ -868,10 +896,19 @@ fn wait_for_person(ctx: &mut Ctx, collection: &str, subject: &Subject) -> Result
 /// machine's next `join` with the chain and keys).
 pub fn approve(ctx: &mut Ctx, collection: &str, machine: &str) -> Result<Entry, OpError> {
     gate(ctx)?;
-    let at = ctx.pending.iter().position(|p| p.collection == collection && p.subject.id == machine).ok_or(OpError::Bad)?;
-    let subject = ctx.pending[at].subject.clone();
+    let at = ctx.pending.iter().position(|p| p.collection == collection && p.subject.id == machine);
+    let subject = match at {
+        Some(at) => ctx.pending[at].subject.clone(),
+        // A machine let in by a change that lost its place is offered to the person again (`Chain::left_out`).
+        None => {
+            let left = ctx.chains.get(collection).map(|c| c.left_out(collection)).unwrap_or_default();
+            left.into_iter().find(|(m, by_a_member)| *by_a_member && m.id == machine).ok_or(OpError::Bad)?.0
+        }
+    };
     keys_or_refuse(ctx, collection, &subject)?;
-    ctx.pending.remove(at);
+    if let Some(at) = at {
+        ctx.pending.remove(at);
+    }
     room_for_one_more(ctx, collection)?;
     change(ctx, collection, Change::Add { member: subject })
 }

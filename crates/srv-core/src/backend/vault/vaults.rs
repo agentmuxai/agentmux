@@ -125,11 +125,21 @@ fn join_asks(store: &Store) -> Vec<(String, JoinAsk)> {
     let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
     let now = agentmux_common::time::now_ms();
     let waiting = crate::backend::user_sync::chain_store::load_pending(&conn).unwrap_or_default();
-    waiting
+    let mut asks: Vec<(String, JoinAsk)> = waiting
         .into_iter()
         .filter(|p| now - p.asked_at < crate::backend::user_sync::ops::PENDING_TTL_MS)
         .map(|p| (p.collection, JoinAsk { machine: p.subject.id, name: super::sharing::clean_label(&p.subject.sealed_label) }))
-        .collect()
+        .collect();
+    // A machine let in by a change that lost its place asks the person again, until it is let in or removed.
+    for (collection, chain) in crate::backend::user_sync::chain_store::load_all(&conn).unwrap_or_default() {
+        for (machine, by_a_member) in chain.left_out(&collection) {
+            if by_a_member && !asks.iter().any(|(c, a)| *c == collection && a.machine == machine.id) {
+                let name = super::sharing::clean_label(&machine.sealed_label);
+                asks.push((collection.clone(), JoinAsk { machine: machine.id, name }));
+            }
+        }
+    }
+    asks
 }
 
 pub fn agents_of(row: &VaultInfoRow) -> VaultAgents {

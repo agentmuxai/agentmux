@@ -10,6 +10,10 @@
 //! under it. Once every machine the lost removal took out is removed in the chain held here (`db_sync_waiting_for`),
 //! they are sealed again under the key that stands and sent ([`settle`]).
 //!
+//! A machine that only the losing branch let in holds the key that stands and is no member, so no removal names it. Where it
+//! was also removed there, the writes wait until a new key epoch has started ([`owes_new_key`], `ops::redo_removals`).
+//! Where it was not, it is offered to the person again (`Chain::left_out`).
+//!
 //! What others wrote under the lost key is let go of, with the floor that names the hole (`floor::let_go`), and a record
 //! left without a state by that is looked at again (`log::recheck`): its origin sends it again.
 
@@ -132,8 +136,8 @@ fn waits_on_a_removal(conn: &Connection, collection: &str) -> rusqlite::Result<b
     }
 }
 
-/// The machines that were to be removed, and are still members with no removal since. A chain that can't be read counts
-/// each as a member.
+/// The machines that were to be removed and are not shut out yet. A member is shut out by a removal of it since; a machine
+/// that is no member holds no key made since, whichever removal made it. A chain that can't be read counts each as a member.
 fn still_in(conn: &Connection, collection: &str, chain: &Chain) -> rusqlite::Result<Vec<String>> {
     let mut stmt = conn.prepare("SELECT target, MAX(at) FROM db_sync_waiting_for WHERE collection = ?1 GROUP BY target ORDER BY target")?;
     let rows = stmt.query_map(params![collection], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
@@ -141,29 +145,51 @@ fn still_in(conn: &Connection, collection: &str, chain: &Chain) -> rusqlite::Res
     let mut out = Vec::new();
     for row in rows {
         let (target, at) = row?;
-        if members.as_ref().is_some_and(|m| !m.contains_key(&target)) {
-            continue;
-        }
-        if !chain.entries.iter().any(|e| e.n >= at && matches!(&e.change, Change::Remove { id, .. } if *id == target)) {
+        let member = members.as_ref().is_none_or(|m| m.contains_key(&target));
+        if !chain.entries.iter().any(|e| e.n >= at && matches!(&e.change, Change::Remove { id, .. } if !member || *id == target)) {
             out.push(target);
         }
     }
     Ok(out)
 }
 
-/// The machines still waited for that nobody can sign a removal of again: none of those who signed the lost one is a member
-/// now. The person decides each: remove it, or keep it ([`keep`]). None when the chain can't be read.
+/// The machines that signed a lost removal of `target`.
+fn signers_of(conn: &Connection, collection: &str, target: &str) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT signer FROM db_sync_waiting_for WHERE collection = ?1 AND target = ?2")?;
+    let rows = stmt.query_map(params![collection, target], |r| r.get(0))?;
+    rows.collect()
+}
+
+/// The machines still waited for that are members and that nobody can sign a removal of again: none of those who signed the
+/// lost one is a member now. The person decides each: remove it, or keep it ([`keep`]). None when the chain can't be read.
 fn no_signer_left(conn: &Connection, collection: &str, chain: &Chain) -> rusqlite::Result<Vec<String>> {
     let Ok(state) = chain.state(collection) else { return Ok(Vec::new()) };
-    let mut stmt = conn.prepare("SELECT signer FROM db_sync_waiting_for WHERE collection = ?1 AND target = ?2")?;
     let mut out = Vec::new();
     for target in still_in(conn, collection, chain)? {
-        let signers: Vec<String> = stmt.query_map(params![collection, target], |r| r.get(0))?.collect::<Result<_, _>>()?;
-        if !signers.iter().any(|s| state.members.contains_key(s)) {
+        if state.members.contains_key(&target) && !signers_of(conn, collection, &target)?.iter().any(|s| state.members.contains_key(s)) {
             out.push(target);
         }
     }
     Ok(out)
+}
+
+/// Whether `me` is to start a new key epoch: a machine still waited for is no member, so no removal of it can be signed, and
+/// it holds the key that stands. The machine that signed its lost removal does it; any member, where none of those is one now.
+pub(super) fn owes_new_key(conn: &Connection, collection: &str, chain: &Chain, me: &str) -> rusqlite::Result<bool> {
+    let Ok(state) = chain.state(collection) else { return Ok(false) };
+    if !state.members.contains_key(me) {
+        return Ok(false);
+    }
+    for target in still_in(conn, collection, chain)? {
+        if state.members.contains_key(&target) {
+            continue;
+        }
+        let signers = signers_of(conn, collection, &target)?;
+        if signers.iter().any(|s| s == me) || !signers.iter().any(|s| state.members.contains_key(s)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// [`no_signer_left`], read from the store.

@@ -243,6 +243,13 @@ describe("the machines in a shared Vault", () => {
         expect(removeMachine).not.toHaveBeenCalled();
     });
 
+    it("says a change waits for a new key, with nothing for the person to press", () => {
+        setVaults([{ ...two, sharing: { ...two.sharing!, sync: { state: "new_key", behind: 1, at: 0, machine: "studio-pc" } } }]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        expect(screen.getByText(/1 change made here waits for a new key, because removing studio-pc didn't go through/)).toBeTruthy();
+        expect(screen.queryByRole("button", { name: /Keep/ })).toBeNull();
+    });
+
     it("removes that machine from the same line", async () => {
         removeMachine.mockResolvedValue({ machine: "studio-pc", epoch: 2, held: [] });
         setVaults([{ ...two, sharing: { ...two.sharing!, sync: stuck } }]);

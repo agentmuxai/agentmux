@@ -38,14 +38,15 @@ pub struct SyncLine {
     // `in_sync`, `behind`, `unreachable`, `waiting` (not all that came could be applied), `clock` or `refused` (not all was
     // taken, `clock` for a date ahead), `review` (entries only here wait to be kept or deleted), `peer_review` (another
     // machine holds entries back until something is settled there), `unshared` (changes made here wait for a machine to be
-    // removed), or `no_agent` or `no_key` when this machine cannot share at all.
+    // removed), `new_key` (they wait for a new key: the machine to be removed is no longer listed), or `no_agent` or `no_key`
+    // when this machine cannot share at all.
     pub state: String,
-    // For `behind`, how many changes the others hold that this machine has not taken yet; for `waiting`, how many could not be applied; for `review` and `unshared`, how many entries wait.
+    // For `behind`, how many changes the others hold that this machine has not taken yet; for `waiting`, how many could not be applied; for `review`, `unshared` and `new_key`, how many entries wait.
     pub behind: u32,
     // When the round it comes from ended, in milliseconds.
     #[ts(type = "number")]
     pub at: i64,
-    // For `peer_review`, the name of the machine that holds entries back; for `unshared`, of the machine to be removed.
+    // For `peer_review`, the name of the machine that holds entries back; for `unshared` and `new_key`, of the machine to be removed.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub machine: Option<String>,
@@ -110,16 +111,25 @@ pub fn lines(conn: &Connection, collection: &str, me: Option<&str>) -> Vec<Histo
         .collect();
     let Ok(Some(chain)) = chain_store::load(conn, collection) else { return out };
     let mut names: BTreeMap<String, String> = BTreeMap::new();
+    // What was added only to start a new key is no machine, and is not listed.
+    let mut new_keys: Vec<&str> = Vec::new();
     for entry in &chain.entries {
         match &entry.change {
             Change::Found { member, .. } | Change::Add { member } if member.kind == Kind::Machine => {
                 names.insert(member.id.clone(), clean_label(&member.sealed_label));
             }
-            Change::Remove { id, .. } => {
+            Change::Add { member } if member.kind == Kind::Recovery && member.sealed_label.is_empty() => new_keys.push(&member.id),
+            Change::Remove { id, .. } if !new_keys.contains(&id.as_str()) => {
                 let name = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.chars().take(8).collect());
                 out.push(HistoryLine { kind: "removed".into(), machine: name(id), by: name(&entry.signer), at: 0 });
             }
             _ => {}
+        }
+    }
+    // A machine let in by one that is out now is not offered again (`vaults::list_for` offers the others), only said.
+    for (machine, by_a_member) in chain.left_out(collection) {
+        if !by_a_member {
+            out.push(HistoryLine { kind: "leftOut".into(), machine: clean_label(&machine.sealed_label), by: String::new(), at: 0 });
         }
     }
     for (machine, at) in sharing::clock_lines(conn, collection).unwrap_or_default() {
@@ -156,6 +166,14 @@ pub fn sync_line(conn: &Connection, collection: &str, now_ms: i64) -> Option<Syn
         let listed = super::sharing_remove::machines(conn, collection);
         let (records, ids) = held.unwrap_or_default();
         let names: Vec<String> = listed.iter().filter(|m| ids.contains(&m.id)).map(|m| m.name.clone()).collect();
+        // Only machines that are no member are waited for: none can be removed again, so the wait is for a new key.
+        if names.is_empty() && stuck.is_none() {
+            let chain = chain_store::load(conn, collection).ok().flatten();
+            let gone: Vec<String> = ids.iter().filter_map(|id| chain.as_ref()?.label_of(id)).map(clean_label).filter(|name| !name.is_empty()).collect();
+            let behind = u32::try_from(records).unwrap_or(u32::MAX);
+            let machine = (!gone.is_empty()).then(|| gone.join(", "));
+            return Some(SyncLine { state: "new_key".into(), behind, at: now_ms, machine, stuck_id: None, stuck_name: None });
+        }
         let machine = (!names.is_empty()).then(|| names.join(", "));
         let stuck_name = stuck.as_ref().and_then(|id| listed.iter().find(|m| m.id == *id)).map(|m| m.name.clone());
         let behind = u32::try_from(records).unwrap_or(u32::MAX);
