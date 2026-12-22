@@ -36,7 +36,7 @@ fn a_grant_stored_under_an_agents_id_moves_to_its_slug() {
     }
 
     // `korp`'s id is its slug: nothing to move, and its grant stays.
-    // An older agent's id is , which is another agent's slug: the grant under  is that other agent's.
+    // An older agent's id is `Kit`, which is another agent's slug: the grant under `kit` is that other agent's.
     let pair = |id: &str, slug: &str| (id.to_string(), slug.to_string());
     let agents = [pair("UUID-1", "Opaz"), pair("korp", "korp"), pair("Kit", "kit-old"), pair("uuid-2", "kit")];
     convert(&conn, &agents).unwrap();
