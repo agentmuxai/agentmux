@@ -1,3 +1,5 @@
 ---
 type: patch
----Pairings and approvals now survive an upgrade
+---
+
+Pairings and approvals now survive an upgrade
