@@ -553,8 +553,8 @@ pub struct CommandAgentPaneUnregisterData {
     pub agent_id: String,
     #[serde(default)]
     pub block_id: String,
-    // Set by a person's own "stop receiving" action. Without it the block of an agent that was detached and is
-    // still running keeps its registration.
+    // Set by a person's own "stop receiving" action. Without it the block of a detached agent that was not stopped
+    // keeps its registration.
     #[serde(default)]
     #[ts(optional)]
     pub explicit: Option<bool>,

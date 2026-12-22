@@ -901,8 +901,8 @@ pub(super) struct UnregisterRequest {
     /// never a `success: true` that tore down nothing (§10 constraint 3).
     #[serde(default)]
     pub(super) block_id: String,
-    /// A person asked for this (the Swarm's "stop receiving"). Without it a parked block whose process still
-    /// runs keeps its registration: its pane closed because the agent was detached, not because it ended.
+    /// A person asked for this (the Swarm's "stop receiving"). Without it a parked block whose agent was not
+    /// stopped keeps its registration: its pane closed because the agent was detached, not because it ended.
     #[serde(default)]
     pub(super) explicit: bool,
 }
@@ -912,10 +912,11 @@ pub(super) struct UnregisterRequest {
 pub(super) async fn unregister_pane(state: &AppState, req: UnregisterRequest) -> Response {
     use crate::backend::reactive::handler::UnregisterOutcome;
 
-    // A detached agent's pane view unmounts and asks for this, though the agent keeps running and must stay
-    // reachable (and hold its name against an older pane of the same agent).
-    if !req.explicit && super::app_api::agent_block::parked_and_running(&state.mstore, req.block_id.trim()) {
-        tracing::info!(block_id = %req.block_id.trim(), agent_id = %req.agent_id, "reactive: unregister ignored: the agent is detached and still running");
+    // A detached agent's pane view unmounts and asks for this, though the agent stays and must stay reachable (and hold
+    // its name against an older pane of the same agent). The park is stored before the window is told: `close_pane`
+    // applies `BlockParked` to the store inside its dispatch, then tells the frontend.
+    if !req.explicit && super::app_api::agent_block::detached_and_not_stopped(&state.mstore, req.block_id.trim()) {
+        tracing::info!(block_id = %req.block_id.trim(), agent_id = %req.agent_id, "reactive: unregister ignored: the agent is detached and not stopped");
         return Json(json!({"success": true})).into_response();
     }
 

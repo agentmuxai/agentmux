@@ -219,29 +219,35 @@ mod tests {
         assert!(unregister_pane(state, request).await.status().is_success());
     }
 
-    /// Detaching an agent unmounts its pane, which asks to unregister it; the agent keeps running, so it stays reachable on the
-    /// same block. A person's own "stop receiving", a pane that is not parked and a stopped agent are still unregistered.
+    /// Detaching an agent unmounts its pane, which asks to unregister it; the agent stays, so it stays reachable on the
+    /// same block, also between turns (a per-turn controller, as a container agent's, reads as done then). A person's own
+    /// "stop receiving", a pane that is not parked and a stopped agent are still unregistered.
     #[tokio::test]
-    async fn a_detached_running_agent_keeps_its_registration() {
+    async fn a_detached_agent_that_was_not_stopped_keeps_its_registration() {
+        use crate::server::app_api::agent_attach::{set_desired, DESIRED_STOPPED};
         let state = test_state();
         let tag = uuid::Uuid::new_v4();
-        let (kept, shown, stopped) = (format!("pc-{tag}-kept"), format!("pc-{tag}-shown"), format!("pc-{tag}-stopped"));
-        let running = crate::backend::blockcontroller::STATUS_RUNNING;
-        let kept_block = registered_block(&state, &kept, true, running);
-        let shown_block = registered_block(&state, &shown, false, running);
-        let stopped_block = registered_block(&state, &stopped, true, crate::backend::blockcontroller::STATUS_DONE);
+        let names = ["running", "between-turns", "shown", "stopped"].map(|n| format!("pc-{tag}-{n}"));
+        let [running_uid, idle_uid, shown_uid, stopped_uid] = &names;
+        let (running, done) = (crate::backend::blockcontroller::STATUS_RUNNING, crate::backend::blockcontroller::STATUS_DONE);
+        let running_block = registered_block(&state, running_uid, true, running);
+        let idle_block = registered_block(&state, idle_uid, true, done);
+        let shown_block = registered_block(&state, shown_uid, false, running);
+        let stopped_block = registered_block(&state, stopped_uid, true, done);
+        set_desired(&state.mstore, &stopped_block, DESIRED_STOPPED);
 
-        unregister(&state, &kept_block, false).await;
-        unregister(&state, &shown_block, false).await;
-        unregister(&state, &stopped_block, false).await;
+        for block in [&running_block, &idle_block, &shown_block, &stopped_block] {
+            unregister(&state, block, false).await;
+        }
 
         let holds = |uid: &str| state.reactive_handler.has_uid_registration(uid);
-        assert!(holds(&kept), "the next message reaches the same process");
-        assert_eq!(state.reactive_handler.get_agent(&kept).unwrap().block_id, kept_block);
-        assert!(!holds(&shown), "a pane that is not detached goes with its view");
-        assert!(!holds(&stopped), "a detached agent that has stopped is not running to reach");
+        assert!(holds(running_uid), "the next message reaches the same process");
+        assert_eq!(state.reactive_handler.get_agent(running_uid).unwrap().block_id, running_block);
+        assert!(holds(idle_uid), "a per-turn agent between turns is idle, not stopped");
+        assert!(!holds(shown_uid), "a pane that is not detached goes with its view");
+        assert!(!holds(stopped_uid), "a stopped agent is not there to reach");
 
-        unregister(&state, &kept_block, true).await;
-        assert!(!holds(&kept), "a person's own stop is honoured");
+        unregister(&state, &running_block, true).await;
+        assert!(!holds(running_uid), "a person's own stop is honoured");
     }
 }
