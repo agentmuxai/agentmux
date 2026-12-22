@@ -939,3 +939,21 @@ fn a_prompt_that_replaces_unanswered_ones_restarts_the_pass_clock_and_keeps_the_
     assert_eq!(t.pass_started_ms(), Some(1_130_000), "timed from the new prompt");
     assert!(t.is_active_turn(), "the pass goes on; only its clock moved");
 }
+
+/// On a route or a key the totals are the gateway's, zeroed for the new process, so the first total of a resumed start is that turn's
+/// real cost and counts: a job that starts a stopped agent on a route reaches its cost caps. A plan agent's first total stays history.
+#[test]
+fn the_first_total_of_a_resumed_start_on_a_route_is_the_turns_cost_and_on_a_plan_it_is_history() {
+    let pass = |total: f64| PassStats { output_tokens: 10, cost_usd: total, steps: 1, duration_api_ms: 1 };
+    let (route, _, _) = ledger_tracker();
+    route.note_spawned_resuming(TurnActivityTracker::first_total_is_history(true, true));
+    route.mark_turn_active_from(Some(user("a")));
+    route.end_pass(Some(pass(4.0)));
+    assert!((route.ledger().unwrap().cost_usd - 4.0).abs() < 1e-9, "the route's first total is this turn's cost");
+    let (plan, _, _) = ledger_tracker();
+    plan.note_spawned_resuming(TurnActivityTracker::first_total_is_history(true, false));
+    plan.mark_turn_active_from(Some(user("a")));
+    plan.end_pass(Some(pass(4.0)));
+    assert!(plan.ledger().unwrap().cost_usd.abs() < 1e-9, "a plan's first total is its session's history");
+    assert!(!TurnActivityTracker::first_total_is_history(false, false), "a fresh session has no history");
+}
