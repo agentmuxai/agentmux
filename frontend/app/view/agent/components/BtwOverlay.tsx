@@ -47,6 +47,7 @@ import { WpsEvent } from "@/app/store/mps-events";
 import { type Accessor, type JSX, Show, createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
 import { IN_FLIGHT_BLOCKER, registerRecycleBlocker } from "@/app/store/recycle-blockers";
 import { eventBelongsToPaneOf } from "@/util/focusutil";
+import { consumeKey } from "./consume-key";
 import type { BtwAnswerChunkEvent } from "@/types/rpc/BtwAnswerChunkEvent";
 
 export interface BtwOverlayProps {
@@ -169,7 +170,7 @@ function useBtwDismiss(props: BtwOverlayProps, getRoot: () => HTMLDivElement | u
         // Escape in another pane must not close this pane's side question.
         if (!eventBelongsToPaneOf(e, getRoot())) return;
         if (e.key === "Escape") {
-            e.preventDefault();
+            consumeKey(e);
             props.onClose();
         }
     };
