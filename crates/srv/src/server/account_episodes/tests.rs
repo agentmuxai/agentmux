@@ -1176,6 +1176,10 @@ mod failover_tests;
 #[path = "container_login_tests.rs"]
 mod container_login_tests;
 
+#[cfg(test)]
+#[path = "stopped_tests.rs"]
+mod stopped_tests;
+
 #[path = "move_notice_tests.rs"]
 mod move_notice_tests;
 

@@ -135,7 +135,7 @@ enum Standing {
 }
 
 /// A pane the person (or an agent) stopped on purpose stays stopped.
-fn stopped(block: &crate::backend::obj::Block) -> bool {
+pub(super) fn stopped(block: &crate::backend::obj::Block) -> bool {
     crate::server::app_api::agent_attach::desired_of(block).as_deref() == Some(crate::server::app_api::agent_attach::DESIRED_STOPPED)
         || crate::server::app_api::agent_attach::stopped_this_run(&block.oid)
 }
