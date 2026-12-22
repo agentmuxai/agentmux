@@ -130,14 +130,14 @@ impl Interim {
     }
 }
 
-/// Every text that stands for `value`: its ordinary spellings, and each line of a value of several lines (a private key),
-/// since a tool can print it with line numbers or in part. A line is taken from the length the Vault's scrubber takes one
-/// ([`scrub::MIN_LINE`]). The `BEGIN` and `END` lines of a key say nothing and are left.
+/// Every text that stands for `value`: its ordinary spellings, and, for a value of several lines (a private key), each
+/// line of it that [`is_secret_line`], since a tool can print it with line numbers or in part. A value over
+/// [`MAX_POOLED_LEN`] is searched one spelling at a time, so its lines are not added: they would be tens of thousands.
 fn spellings(value: &str) -> Vec<String> {
     let mut out = scrub::forms(value);
     out.retain(|f| f.len() >= MIN_LEN);
-    if value.lines().nth(1).is_some() {
-        for line in value.lines().map(str::trim).filter(|l| l.len() >= scrub::MIN_LINE && !l.starts_with("-----")) {
+    if value.len() <= MAX_POOLED_LEN && value.lines().nth(1).is_some() {
+        for line in value.lines().map(str::trim).filter(|l| is_secret_line(l)) {
             // As it is, and as JSON holds it.
             let quoted = serde_json::Value::String(line.to_string()).to_string();
             out.push(quoted[1..quoted.len() - 1].to_string());
@@ -145,6 +145,23 @@ fn spellings(value: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// A line of a value that is withheld on its own: key material, not the words and punctuation around it, which stand in
+/// ordinary text too. That is one word of mixed characters, or a line holding a long encoded run (a key inside JSON).
+/// A line is taken from the length the Vault's scrubber takes one ([`scrub::MIN_LINE`]). The `BEGIN` and `END` lines of
+/// a key say nothing and are left.
+fn is_secret_line(line: &str) -> bool {
+    const RUN: usize = 32;
+    let mixed = |s: &str| {
+        s.bytes().any(|b| b.is_ascii_digit())
+            || (s.bytes().any(|b| b.is_ascii_uppercase()) && s.bytes().any(|b| b.is_ascii_lowercase()))
+    };
+    let encoded = |c: char| c.is_ascii_alphanumeric() || "+/=_-".contains(c);
+    line.len() >= scrub::MIN_LINE
+        && !line.starts_with("-----")
+        && ((!line.contains(char::is_whitespace) && mixed(line))
+            || line.split(|c: char| !encoded(c)).any(|run| run.len() >= RUN && mixed(run)))
 }
 
 /// The state of the registry, for a health read.
@@ -860,6 +877,25 @@ mod tests {
         super::release("short-lines-test");
         assert_eq!(second, format!(r#"{{"content":"got {} here"}}"#, super::MARK));
         assert_eq!(shorter, "got zz9qp here");
+    }
+
+    #[test]
+    fn the_words_around_a_key_stay_readable() {
+        let account = "{\n  \"type\": \"service_account\",\n  \"private_key\": \"-----BEGIN KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCwq3pLm9x\\n-----END KEY-----\",\n  \"token_uri\": \"https://oauth2.example.com/token\"\n}";
+        super::hold("words-test", account, None);
+        let ordinary = ["\"type\": \"service_account\",", "\"token_uri\": \"https://oauth2.example.com/token\""];
+        let kept: Vec<String> = ordinary.iter().map(|l| super::text(l).into_owned()).collect();
+        let key_line = account.lines().find(|l| l.contains("private_key")).unwrap().trim();
+        let hidden = super::text(&format!("3: {key_line}")).into_owned();
+        super::release("words-test");
+        assert_eq!(kept, ordinary);
+        assert_eq!(hidden, format!("3: {}", super::MARK));
+    }
+
+    #[test]
+    fn a_value_too_long_for_the_pattern_adds_no_needle_per_line() {
+        let value = "Aa1-bundle-line-of-a-large-value\n".repeat(super::MAX_POOLED_LEN / 16);
+        assert_eq!(super::spellings(&value).len(), crate::backend::vault::scrub::forms(&value).len());
     }
 
     use super::*;
