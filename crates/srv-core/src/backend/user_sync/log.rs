@@ -565,7 +565,7 @@ pub(super) fn insert_log(conn: &Connection, rec: &Record) -> rusqlite::Result<()
     Ok(())
 }
 
-fn point_state(conn: &Connection, h: &Header) -> rusqlite::Result<()> {
+pub(super) fn point_state(conn: &Connection, h: &Header) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT OR REPLACE INTO db_sync_state (collection, record, origin, seq) VALUES (?1, ?2, ?3, ?4)",
         params![h.collection, h.record, h.origin, h.seq as i64],
@@ -889,6 +889,18 @@ pub fn held_at(conn: &Connection, collection: &str, epoch: u32) -> rusqlite::Res
         record_of,
     )
     .optional()
+}
+
+/// The rows of the collection written at any of `epochs`, each origin's in its own sequence.
+pub(super) fn at_epochs(conn: &Connection, collection: &str, epochs: &[u32]) -> rusqlite::Result<Vec<Record>> {
+    let mut stmt = conn.prepare(&format!("SELECT {COLS}, sig, body FROM db_sync_log WHERE collection = ?1 AND epoch = ?2 ORDER BY origin, seq"))?;
+    let mut out = Vec::new();
+    for epoch in epochs.iter().collect::<std::collections::BTreeSet<_>>() {
+        for row in stmt.query_map(params![collection, epoch], record_of)? {
+            out.push(row?);
+        }
+    }
+    Ok(out)
 }
 
 /// What this machine wrote at an older key epoch beyond the end the membership change named for it, and that is still

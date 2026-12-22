@@ -475,6 +475,20 @@ fn epoch_to_chain(conn: &Connection, collection: &str, chain: &Chain) -> Result<
     Ok(())
 }
 
+/// Stores a chain that has just taken entries from another machine. What was sealed under an epoch that lost its place
+/// (`lost`, from [`lost_epochs`]) is carried over in the same change (`reseal`), and those keys are forgotten only once
+/// that is stored: nothing is discarded for a chain the store does not hold.
+pub(super) fn store_taken(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, collection: &str, chain: &Chain, lost: &[u32]) -> Result<(), OpError> {
+    atomically(conn, |c| {
+        store_chain(c, collection, chain)?;
+        Ok(super::reseal::carry_over(c, keys, me, collection, lost)?)
+    })?;
+    for epoch in lost {
+        keys.discard(collection, *epoch);
+    }
+    Ok(())
+}
+
 /// How many removals each prefix of the chain holds: `[k]` is the epoch a branch that starts at entry `k + 1` begins at.
 /// Read before an entry is taken, because taking it can replace the very entries the epoch is counted from.
 pub(super) fn removals_before(chain: &Chain) -> Vec<u32> {
@@ -504,13 +518,6 @@ pub(super) fn lost_epochs(before: &[u32], taken: &Result<Taken, MemberError>) ->
         out.push(epoch);
     }
     out
-}
-
-/// Forgets the keys of the epochs `lost_epochs` named, once the chain they came from is stored.
-pub(super) fn discard_lost_keys(keys: &dyn KeyDelivery, collection: &str, epochs: &[u32]) {
-    for epoch in epochs {
-        keys.discard(collection, *epoch);
-    }
 }
 
 /// A former member is told how it was removed and nothing that came after.
@@ -546,12 +553,11 @@ pub fn members(ctx: &mut Ctx, caller: &str, req: &MembersReq) -> Result<MembersA
                 t
             })
             .collect();
-        if let Err(e) = store_chain(ctx.conn, &req.collection, chain) {
-            // Not stored: the chain held here stays what the store says, and no key is discarded for it.
+        if let Err(e) = store_taken(ctx.conn, ctx.keys, &ctx.me, &req.collection, chain, &lost) {
+            // Not stored: the chain held here stays what the store says.
             *chain = before;
             return Err(e);
         }
-        discard_lost_keys(ctx.keys, &req.collection, &lost);
     }
     // What the caller may read is decided after its offers are taken: one that removes the caller itself ends what it sees.
     let still_current = matches!(standing(ctx, &req.collection, caller), Standing::Current(_));

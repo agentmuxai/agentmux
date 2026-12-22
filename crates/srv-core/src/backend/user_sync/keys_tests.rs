@@ -19,7 +19,7 @@ use super::ops::{self, Ctx, JoinReq, Joined, KeyDelivery, KeysAns, KeysReq, Me, 
 use super::seal;
 
 const NOW: i64 = 1_800_000_000_000;
-const C: &str = "board.k";
+pub(super) const C: &str = "board.k";
 
 struct Yes;
 impl Proof for Yes {
@@ -42,18 +42,18 @@ impl KeyDelivery for Cannot {
     }
 }
 
-struct N {
-    id: String,
+pub(super) struct N {
+    pub(super) id: String,
     seed: [u8; 32],
     public: [u8; 32],
     subject: Subject,
-    conn: Connection,
-    chains: BTreeMap<String, Chain>,
+    pub(super) conn: Connection,
+    pub(super) chains: BTreeMap<String, Chain>,
     clock: Clock,
     pending: Vec<PendingJoin>,
 }
 
-fn n(seed: u8) -> N {
+pub(super) fn n(seed: u8) -> N {
     let seed = [seed; 32];
     let public = ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key().to_bytes();
     let subject = Subject::machine(&seed, &crate::backend::jekt_seal::box_public(&seed).unwrap(), "label").unwrap();
@@ -64,7 +64,7 @@ fn n(seed: u8) -> N {
 
 impl N {
     /// Runs `f` with this machine's real key delivery over its own store.
-    fn with<R>(&mut self, f: impl FnOnce(&mut Ctx) -> R) -> R {
+    pub(super) fn with<R>(&mut self, f: impl FnOnce(&mut Ctx) -> R) -> R {
         let store = SqlKeys(&self.conn);
         let delivery = StoreKeys { store: &store, wan_public: self.public, wan_seed: self.seed };
         let mut ctx = Ctx {
@@ -82,30 +82,30 @@ impl N {
         f(&mut ctx)
     }
 
-    fn found(&mut self, kind: &str, policy: Policy) {
+    pub(super) fn found(&mut self, kind: &str, policy: Policy) {
         let store = SqlKeys(&self.conn);
         let delivery = StoreKeys { store: &store, wan_public: self.public, wan_seed: self.seed };
         ops::found(&self.conn, &mut self.chains, &delivery, C, kind, &self.subject, &self.seed, policy, NOW).unwrap();
     }
 
-    fn epochs(&self) -> Vec<u32> {
+    pub(super) fn epochs(&self) -> Vec<u32> {
         SqlKeys(&self.conn).epochs(C)
     }
 
-    fn write(&mut self, record: &str, body: &str) -> super::record::Record {
+    pub(super) fn write(&mut self, record: &str, body: &str) -> super::record::Record {
         let ring = keys::ring(&SqlKeys(&self.conn), C);
         let mut signer = Signer { machine: &self.id, private: &self.seed, clock: &mut self.clock };
         log::append_local_with(&self.conn, &mut signer, C, record, false, NOW, seal::sealer(&ring, body.as_bytes())).unwrap()
     }
 
-    fn open(&self, rec: &super::record::Record) -> Option<Vec<u8>> {
+    pub(super) fn open(&self, rec: &super::record::Record) -> Option<Vec<u8>> {
         let ring = keys::ring(&SqlKeys(&self.conn), C);
         seal::open(&ring, &rec.header, &rec.body).ok().map(|b| b.to_vec())
     }
 }
 
 /// `joiner` joins `host`'s collection, takes the chain and the keys it is given.
-fn join(host: &mut N, joiner: &mut N, kind: &str) -> Vec<(u32, String)> {
+pub(super) fn join(host: &mut N, joiner: &mut N, kind: &str) -> Vec<(u32, String)> {
     let req = JoinReq { collection: C.into(), subject: joiner.subject.clone() };
     let id = joiner.id.clone();
     let Joined::Added { entries, keys, sigs } = host.with(|ctx| ops::join(ctx, &id, &req)).unwrap() else { panic!("added") };
@@ -118,7 +118,7 @@ fn join(host: &mut N, joiner: &mut N, kind: &str) -> Vec<(u32, String)> {
     keys
 }
 
-fn catch_up(to: &mut N, from: &mut N) {
+pub(super) fn catch_up(to: &mut N, from: &mut N) {
     let have = to.chains[C].entries.len() as u64;
     let id = to.id.clone();
     let ans = from.with(|ctx| ops::members(ctx, &id, &MembersReq { collection: C.into(), have_n: have, offered: vec![] })).unwrap();
@@ -140,7 +140,7 @@ fn take_record(to: &mut N, rec: &super::record::Record) {
     assert!(matches!(out, Outcome::Applied | Outcome::Duplicate), "{out:?}");
 }
 
-fn ended(pairs: &[(&N, u64)]) -> BTreeMap<String, u64> {
+pub(super) fn ended(pairs: &[(&N, u64)]) -> BTreeMap<String, u64> {
     pairs.iter().map(|(n, s)| (n.id.clone(), *s)).collect()
 }
 

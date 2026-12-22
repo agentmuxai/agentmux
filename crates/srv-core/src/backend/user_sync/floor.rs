@@ -249,12 +249,12 @@ pub fn compact(conn: &Connection, collection: &str, members: &[String], now_ms: 
         still_to_be_taken(conn)?
     ))?;
     let rows = stmt.query_map(params![collection], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64, r.get::<_, String>(2)?, r.get::<_, bool>(3)?)))?;
-    let mut doomed: Vec<(String, u64, String, bool)> = Vec::new();
+    let mut doomed: Vec<(String, u64)> = Vec::new();
     for row in rows {
         let (origin, seq, record, is_state) = row?;
         let held_by_all = peers.iter().all(|v| v.get(&origin).copied().unwrap_or(0) >= seq);
         if held_by_all && (!is_state || expired.contains(&record)) {
-            doomed.push((origin, seq, record, is_state));
+            doomed.push((origin, seq));
             if doomed.len() >= SWEEP_ROWS {
                 break;
             }
@@ -264,31 +264,38 @@ pub fn compact(conn: &Connection, collection: &str, members: &[String], now_ms: 
     if doomed.is_empty() {
         return Ok(0);
     }
-    // The last row let go of for each origin is kept as a proof (header, signature and digest, no body) of the floor it makes.
+    // What is deleted is overwritten, so an old value does not stay on a free page.
+    overwriting(conn, || {
+        let tx = conn.unchecked_transaction()?;
+        let_go(&tx, collection, &doomed)?;
+        tx.commit()
+    })?;
+    Ok(doomed.len())
+}
+
+/// Deletes `rows` of `collection`, each an origin and a sequence, and names the holes they leave: each origin's floor rises to
+/// the highest of them, with that record's signed header kept as the proof (no body). A record whose state one of them was
+/// has none. Several statements: the caller makes them one change.
+pub(super) fn let_go(conn: &Connection, collection: &str, rows: &[(String, u64)]) -> rusqlite::Result<()> {
     let mut tops: BTreeMap<&str, u64> = BTreeMap::new();
-    for (origin, seq, _, _) in &doomed {
+    for (origin, seq) in rows {
         let top = tops.entry(origin.as_str()).or_insert(0);
         *top = (*top).max(*seq);
     }
+    // Read before the rows go.
     let mut proofs: Vec<(&str, FloorProof)> = Vec::new();
     for (origin, top) in &tops {
         if let Some(rec) = log::get(conn, collection, origin, *top)? {
             proofs.push((*origin, FloorProof::of(&rec)));
         }
     }
-    // What is deleted is overwritten, so an old value does not stay on a free page.
-    overwriting(conn, || {
-        let tx = conn.unchecked_transaction()?;
-        for (origin, seq, record, is_state) in &doomed {
-            tx.execute("DELETE FROM db_sync_log WHERE collection = ?1 AND origin = ?2 AND seq = ?3", params![collection, origin, *seq as i64])?;
-            if *is_state {
-                tx.execute("DELETE FROM db_sync_state WHERE collection = ?1 AND record = ?2", params![collection, record])?;
-            }
+    for (origin, seq) in rows {
+        for table in ["db_sync_log", "db_sync_state", "db_sync_aside", "db_sync_recheck"] {
+            conn.execute(&format!("DELETE FROM {table} WHERE collection = ?1 AND origin = ?2 AND seq = ?3"), params![collection, origin, *seq as i64])?;
         }
-        for (origin, proof) in &proofs {
-            raise_floor_proved(&tx, collection, origin, proof)?;
-        }
-        tx.commit()
-    })?;
-    Ok(doomed.len())
+    }
+    for (origin, proof) in &proofs {
+        raise_floor_proved(conn, collection, origin, proof)?;
+    }
+    Ok(())
 }

@@ -17,7 +17,6 @@
 use super::adapter::AdapterSource;
 use super::aside;
 use super::away;
-use super::chain_store;
 use super::floor;
 use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
 use super::members::{Change, Entry, Kind, MemberError, Taken};
@@ -255,9 +254,7 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
                 }
             }
             // What was taken before an entry that does not verify is stored as it is for any other.
-            ops::discard_lost_keys(ctx.keys, collection, &lost);
-            ops::sync_epoch(ctx.conn, collection, chain).map_err(|e| Ended::Failed(format!("{e:?}")))?;
-            chain_store::save(ctx.conn, collection, chain).map_err(db)?;
+            ops::store_taken(ctx.conn, ctx.keys, &ctx.me, collection, chain, &lost).map_err(|e| Ended::Failed(format!("{e:?}")))?;
             let removed = if is_member(ctx, collection) { None } else { Some(removed_by(&ctx.chains[collection].entries, ctx.me.id).unwrap_or_default()) };
             Ok((taken_count(&taken), ctx.chains[collection].entries.len() as u64, removed, unsound))
         })??;

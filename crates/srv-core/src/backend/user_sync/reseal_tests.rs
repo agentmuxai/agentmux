@@ -1,0 +1,166 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// What a machine sealed under a key epoch whose removal lost its place to a change made apart, with real keys: it is
+// sealed again under the epoch that stands and reaches the others, whichever side starts the round, and a machine
+// that held the unreadable copy lets it go and takes the new key.
+
+use std::collections::BTreeMap;
+
+use super::adapter::NewestWins;
+use super::keys_tests::{catch_up, ended, join, n, C, N};
+use super::log;
+use super::members::{Change, Policy};
+use super::ops::{self, Held, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq};
+use super::round::{sync_collection, CallError, Ended, PeerCalls, Round, Session};
+
+struct Mine<'a>(&'a mut N);
+
+impl Session for Mine<'_> {
+    fn with<R>(&mut self, f: impl FnOnce(&mut ops::Ctx) -> R) -> Result<R, String> {
+        Ok(self.0.with(f))
+    }
+}
+
+/// The calls of `asker` to `host`, answered by the real ops of `host`.
+struct Link<'a> {
+    asker: String,
+    host: &'a mut N,
+}
+
+fn refused(e: OpError) -> CallError {
+    CallError::Refused(e.code().to_string())
+}
+
+impl PeerCalls for Link<'_> {
+    fn hello(&mut self, collections: &[String]) -> Result<Vec<Held>, CallError> {
+        let asker = self.asker.clone();
+        self.host.with(|ctx| ops::hello(ctx, &asker, collections)).map_err(refused)
+    }
+    fn members(&mut self, req: &MembersReq) -> Result<MembersAns, CallError> {
+        let asker = self.asker.clone();
+        self.host.with(|ctx| ops::members(ctx, &asker, req)).map_err(refused)
+    }
+    fn keys(&mut self, req: &KeysReq) -> Result<KeysAns, CallError> {
+        let asker = self.asker.clone();
+        self.host.with(|ctx| ops::keys(ctx, &asker, req)).map_err(refused)
+    }
+    fn pull(&mut self, req: &PullReq) -> Result<PullAns, CallError> {
+        let asker = self.asker.clone();
+        self.host.with(|ctx| ops::pull(ctx, &asker, req)).map_err(refused)
+    }
+    fn push(&mut self, req: &PushReq) -> Result<PushAns, CallError> {
+        let asker = self.asker.clone();
+        self.host.with(|ctx| ops::push(ctx, &asker, req, &NewestWins)).map_err(refused)
+    }
+}
+
+fn round(asker: &mut N, host: &mut N) -> Round {
+    let mut link = Link { asker: asker.id.clone(), host };
+    let r = sync_collection(&mut Mine(asker), &mut link, C, &NewestWins);
+    assert_eq!(r.ended, Ended::Synced, "{r:?}");
+    r
+}
+
+/// What `node` reads as the record's current content; `None` when it holds none it can open.
+fn read(node: &N, record: &str) -> Option<String> {
+    let rec = log::current(&node.conn, C, record).unwrap()?;
+    node.open(&rec).map(|b| String::from_utf8(b).unwrap())
+}
+
+/// Three machines of one collection; `a` joined first, so its change wins a place two changes were made for.
+fn three() -> (N, N, N) {
+    let (mut a, mut b, mut c) = (n(1), n(2), n(3));
+    a.found("kanban", Policy::AutoProven);
+    join(&mut a, &mut b, "kanban");
+    join(&mut a, &mut c, "kanban");
+    catch_up(&mut b, &mut a);
+    (a, b, c)
+}
+
+fn remove(by: &mut N, gone: &str, seen: BTreeMap<String, u64>) {
+    let change = Change::Remove { id: gone.to_string(), ended: seen };
+    by.with(|ctx| ops::change(ctx, C, change)).unwrap();
+}
+
+/// `a` makes a change, apart, for the place the other side's removal took.
+fn changes_apart(a: &mut N) {
+    a.with(|ctx| ops::change(ctx, C, Change::SetPolicy { policy: Policy::Approve })).unwrap();
+}
+
+#[test]
+fn an_edit_made_under_a_removal_that_lost_its_place_reaches_the_others() {
+    let (mut a, mut b, c) = three();
+    let seen = ended(&[(&a, 0), (&b, 0)]);
+    remove(&mut b, &c.id, seen);
+    b.write("task.1", "first");
+    let edit = b.write("task.1", "edited on b");
+    changes_apart(&mut a);
+    // b learns that its removal lost, and signs it again.
+    round(&mut b, &mut a);
+    let r = round(&mut a, &mut b);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("edited on b"), "{r:?}");
+    let held = log::current(&a.conn, C, "task.1").unwrap().unwrap().header;
+    assert_eq!((held.version, held.base), (edit.header.version, edit.header.base), "it is the same change, not a new one");
+    assert_eq!(read(&b, "task.1").as_deref(), Some("edited on b"));
+    assert!(!round(&mut a, &mut b).changed());
+}
+
+#[test]
+fn an_edit_is_readable_before_the_removal_is_signed_again() {
+    let (mut a, mut b, c) = three();
+    let seen = ended(&[(&a, 0), (&b, 0)]);
+    remove(&mut b, &c.id, seen);
+    b.write("task.1", "edited on b");
+    changes_apart(&mut a);
+    // a asks first: b learns from the offer that its removal lost, and has not run a round of its own.
+    round(&mut a, &mut b);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("edited on b"));
+    round(&mut b, &mut a);
+    round(&mut a, &mut b);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("edited on b"));
+    assert_eq!(read(&b, "task.1").as_deref(), Some("edited on b"));
+}
+
+#[test]
+fn a_machine_that_held_what_was_sealed_under_the_lost_removal_lets_it_go_and_takes_the_new_key() {
+    let (mut a, mut b, c) = three();
+    let mut d = n(4);
+    join(&mut a, &mut d, "kanban");
+    catch_up(&mut b, &mut a);
+    let seen = ended(&[(&a, 0), (&b, 0), (&d, 0)]);
+    remove(&mut b, &c.id, seen);
+    b.write("task.1", "edited on b");
+    round(&mut d, &mut b);
+    assert_eq!(read(&d, "task.1").as_deref(), Some("edited on b"));
+    changes_apart(&mut a);
+    round(&mut b, &mut a);
+    round(&mut d, &mut b);
+    assert_eq!(d.epochs(), b.epochs(), "d holds the key of the removal as signed again");
+    assert_eq!(read(&d, "task.1").as_deref(), Some("edited on b"));
+    // And what d writes at that epoch is read by the others.
+    d.write("task.2", "from d");
+    round(&mut d, &mut b);
+    round(&mut a, &mut b);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("edited on b"));
+    assert_eq!(read(&a, "task.2").as_deref(), Some("from d"));
+}
+
+#[test]
+fn an_edit_reaches_the_others_when_the_change_that_won_the_place_was_itself_a_removal() {
+    let (mut a, mut b, c) = three();
+    let mut d = n(4);
+    join(&mut a, &mut d, "kanban");
+    catch_up(&mut b, &mut a);
+    // Both remove a machine, apart: the same epoch number, two keys.
+    let seen = ended(&[(&a, 0), (&b, 0), (&d, 0)]);
+    remove(&mut b, &c.id, seen);
+    b.write("task.1", "edited on b");
+    let seen = ended(&[(&a, 0), (&b, 0), (&c, 0)]);
+    remove(&mut a, &d.id, seen);
+    round(&mut b, &mut a);
+    round(&mut b, &mut a);
+    round(&mut a, &mut b);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("edited on b"));
+    assert_eq!(read(&b, "task.1").as_deref(), Some("edited on b"));
+}
