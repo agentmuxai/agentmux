@@ -88,6 +88,28 @@ pub(crate) fn board_with_history(store: &crate::backend::storage::store::Store, 
     v
 }
 
+/// [`board_with_history`] and `agent_names`: the display name of each agent the board's list holds by UID.
+pub(crate) fn board_listed(store: &crate::backend::storage::store::Store, mstore: &crate::backend::storage::store::Store, b: &Board) -> Value {
+    let mut v = board_with_history(store, b);
+    let name = |uid: &String| mstore.agent_def_get(uid).ok().flatten().map(|d| (uid.clone(), json!(d.name)));
+    v["agent_names"] = Value::Object(b.agents.iter().filter_map(name).collect());
+    v
+}
+
+/// What a board's agent list keeps for each name given: the UID of the agent of this instance it names (running, or
+/// known by slug or display name), so a claim, which carries the slug and the UID, matches however the agent was
+/// picked. A name of no one agent here (another machine's `slug@machine`) is kept as written.
+fn agent_ids(state: &AppState, named: &[String]) -> Vec<String> {
+    let regs = state.reactive_handler.list_agents();
+    let id_of = |n: &str| {
+        super::app_api::kanban::agent_named(&regs, n)
+            .and_then(|r| r.uid)
+            .or_else(|| crate::backend::agent_resolve::resolve_agent_named(&state.mstore, n).ok())
+            .unwrap_or_else(|| n.to_string())
+    };
+    named.iter().map(|n| n.trim()).filter(|n| !n.is_empty()).map(id_of).collect()
+}
+
 /// The history line for a change of a board's stages: who, how many stages before and after, and both sets
 /// (kept for a later Restore). A failure to write it is logged and never fails the change itself.
 fn note_stages_change(state: &AppState, who: Option<(&str, &str)>, before: &Board, after: &Board, reset: bool, now: i64) {
@@ -117,7 +139,7 @@ pub(crate) fn boards_view(state: &AppState, who: Option<(&str, &str)>, include_a
     let seen: Vec<Value> = boards
         .iter()
         .filter(|b| who.map_or(true, |(a, u)| b.visible_to(a, u)))
-        .map(|b| board_with_history(&state.work_store, b))
+        .map(|b| board_listed(&state.work_store, &state.mstore, b))
         .collect();
     let default = boards.iter().find(|b| b.is_default).map(|b| b.slug.clone());
     Ok(json!({ "boards": seen, "default": default }))
@@ -137,7 +159,7 @@ pub(crate) fn board_act(state: &AppState, who: Option<(&str, &str)>, actor: &str
         slug: req.slug.clone(),
         tier: req.tier.clone(),
         readable: req.readable,
-        agents: req.agents.clone(),
+        agents: req.agents.as_deref().map(|named| agent_ids(state, named)),
         stages: req.stages.clone(),
         stages_reset: req.stages_reset.unwrap_or(false),
         stages_rev: req.stages_rev,

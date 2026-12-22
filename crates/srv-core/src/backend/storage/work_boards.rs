@@ -135,10 +135,11 @@ pub struct Board {
 }
 
 impl Board {
-    /// Whether an agent sees this board: no list means all agents.
+    /// Whether an agent sees this board: no list means all agents. An entry is a UID, or a name in any letter case
+    /// (an agent's route name and its slug can differ only in that).
     pub fn visible_to(&self, agent_id: &str, agent_uid: &str) -> bool {
         self.agents.is_empty()
-            || self.agents.iter().any(|a| a == agent_id)
+            || self.agents.iter().any(|a| a.eq_ignore_ascii_case(agent_id))
             || (!agent_uid.is_empty() && self.agents.iter().any(|a| a == agent_uid))
     }
 
@@ -552,7 +553,7 @@ impl Store {
               WHERE q.state = 'open' AND b.archived = 0 AND b.id <> ?1
                 AND ((q.target_agent_uid <> '' AND q.target_agent_uid = ?3)
                      OR (q.target_agent_uid = '' AND q.target_agent <> '' AND q.target_agent = ?2))
-                AND (b.agents = '' OR instr(b.agents, '\"' || ?2 || '\"') > 0
+                AND (b.agents = '' OR instr(lower(b.agents), lower('\"' || ?2 || '\"')) > 0
                      OR (?3 <> '' AND instr(b.agents, '\"' || ?3 || '\"') > 0))
               GROUP BY b.id ORDER BY b.created_at, b.slug",
         )?;
@@ -688,7 +689,13 @@ impl Store {
         if board.archived {
             return refused("an archived board can't be the default; unarchive it first");
         }
+        let old = default_board_id(&conn)?;
         conn.execute("UPDATE db_boards SET is_default = (id = ?1), updated_at = ?2 WHERE is_default = 1 OR id = ?1", params![board.id, now_ms])?;
+        if old != board.id {
+            // A card caches how its number is written (`#12` on the default board, else `work#12`), so both boards'
+            // cards are marked changed for the incremental Kanban delta. Not the queue's timestamp, as for a rename.
+            conn.execute("UPDATE db_work_cards SET updated_at = MAX(updated_at, ?3) WHERE board_id IN (?1, ?2)", params![old, board.id, now_ms])?;
+        }
         Ok(find(&conn, &board.id, now_ms)?.ok_or(StoreError::NotFound)?)
     }
 
@@ -985,7 +992,7 @@ pub(crate) fn card_visible_to_agent(id: &str, uid: &str) -> String {
             SELECT 1 FROM db_boards b
              WHERE b.id = COALESCE(NULLIF(c.board_id, ''), (SELECT id FROM db_boards WHERE is_default = 1 LIMIT 1))
                AND b.archived = 0
-               AND (b.agents = '' OR instr(b.agents, '\"' || {id} || '\"') > 0
+               AND (b.agents = '' OR instr(lower(b.agents), lower('\"' || {id} || '\"')) > 0
                     OR ({uid} <> '' AND instr(b.agents, '\"' || {uid} || '\"') > 0)))
          OR (COALESCE(c.board_id, '') = '' AND NOT EXISTS (SELECT 1 FROM db_boards WHERE is_default = 1)))"
     )
