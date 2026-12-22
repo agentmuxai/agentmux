@@ -544,7 +544,7 @@ pub(crate) async fn deliver(
     }
 
     // 6. Every tier declined — return the original local error.
-    serde_json::to_value(&resp).unwrap_or_default()
+    cloud_tier::declined(resp, crate::muxbus::unreachable_note().filter(|_| is_not_found))
 }
 
 /// The answer to a copy of a message this machine delivered (or holds) already, which has no signature that holds: delivered is
