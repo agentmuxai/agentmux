@@ -475,9 +475,16 @@ pub(crate) fn verified(who: &(String, String), token: &str, keys: &[[u8; 65]], n
 /// own offer made and the person has not disconnected.
 pub(crate) fn admit(state: &AppState, grant: &AwayGrant, agent: &str) -> Result<AwayView, AwayRefused> {
     let allowed = away_allowed(state);
+    let is_live = live(state, grant.pairing_id());
     // Live, and confirmed by the person for this browser's key: a grant bound to any other key is not let in, whoever signed it.
-    let open = live(state, grant.pairing_id()) && confirmed_for(state, grant.pairing_id(), grant.jkt());
-    state.viewer.away_open_feed(allowed, open, grant, agent, agentmux_common::time::now_ms())
+    let confirmed = confirmed_for(state, grant.pairing_id(), grant.jkt());
+    // Said apart from a pairing that is not live, so the person is told to compare the codes: only with the setting on, and before the grant
+    // is spent, so the same grant works once they have.
+    if allowed && is_live && !confirmed {
+        tracing::info!("away: a browser with a valid grant was refused: the person has not confirmed its check code");
+        return Err(AwayRefused::Unconfirmed);
+    }
+    state.viewer.away_open_feed(allowed, is_live && confirmed, grant, agent, agentmux_common::time::now_ms())
 }
 
 /// A fresh grant keeps an open view going past its old grant's expiry. With the setting off the view ends.
@@ -662,17 +669,19 @@ mod tests {
             open_view_as(&state, &cloud.grant(&id, SUB, &jti(5)), &[cloud.point()], &(String::new(), COMPUTER.to_string()), "agent").err(),
             Some(ViewRefused::Grant(GrantRefused::NoIdentity))
         );
-        // A live pairing the person has not confirmed lets nobody in; nor does one confirmed for another browser key.
-        assert_eq!(at(7, &state).err(), Some(ViewRefused::Gate(AwayRefused::NotLive)));
+        // A live pairing the person has not confirmed lets nobody in, and says so apart from one that is not live; nor does one
+        // confirmed for another browser key.
+        assert_eq!(at(7, &state).err(), Some(ViewRefused::Gate(AwayRefused::Unconfirmed)));
         let elsewhere = "e".repeat(32);
         state.mstore.away_offer_insert(&elsewhere, 1).unwrap();
         assert!(state.mstore.away_confirm(&elsewhere, "another-thumb", 2).unwrap());
         assert_eq!(
             open_view_as(&state, &cloud.grant(&elsewhere, SUB, &jti(8)), &[cloud.point()], &who(), "agent").err(),
-            Some(ViewRefused::Gate(AwayRefused::NotLive))
+            Some(ViewRefused::Gate(AwayRefused::Unconfirmed))
         );
         assert!(state.mstore.away_confirm(&id, "thumb", 2).unwrap());
-        let view = at(6, &state).unwrap();
+        // The grant refused as unconfirmed above (7) was not spent: it opens the view now that the person has confirmed.
+        let view = at(7, &state).unwrap();
         assert!(view_allowed(&state, &view));
     }
 
