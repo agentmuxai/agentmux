@@ -86,6 +86,8 @@ interface FormState extends AsyncAction {
     props: FormProps;
     t: VaultFormTarget;
     editing: VaultEntryInfo | null;
+    /** The edited entry's `updated_at` as the form opened: what is typed and kept here is of that state. */
+    openedAt: number | undefined;
     request: VaultRequest | undefined;
     kindName: Accessor<string>;
     setKindName: Setter<string>;
@@ -137,6 +139,7 @@ function createFormState(props: FormProps): FormState {
         props,
         t,
         editing,
+        openedAt: editing?.updated_at,
         request,
         kindName,
         setKindName,
@@ -191,6 +194,7 @@ function save(s: FormState): Promise<unknown> {
         if (s.editing) {
             await updateEntry({
                 id: s.editing.id,
+                opened_at: s.openedAt,
                 label: s.label(),
                 fields: savedFields(s, k),
                 tags: s.editing.tags,

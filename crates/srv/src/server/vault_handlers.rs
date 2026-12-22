@@ -488,8 +488,9 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         "list" => op_list(state, store),
         "create" => op_create(store, body),
         "update" => {
+            let opened_at = body.get("opened_at").and_then(Value::as_i64);
             let change: EntryChange = serde_json::from_value(body).map_err(|_| shape_error("a change"))?;
-            vault::update(store, change)?;
+            vault::update_from_form(store, change, opened_at)?;
             Ok((json!({}), true))
         }
         // One part's value, for Reveal and Copy. The host asks only after
