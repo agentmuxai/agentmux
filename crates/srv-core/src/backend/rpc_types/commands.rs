@@ -1068,6 +1068,8 @@ pub const COMMAND_DREAM_GET: &str = "agent:memory:dream_get";
 pub const COMMAND_DREAMS_METRICS: &str = "agent:memory:dreams_metrics";
 /// The offers between agents (Pollination), newest first, for the Pollination tab of the Mind pane. Window only.
 pub const COMMAND_POLLINATION: &str = "agent:memory:pollination";
+/// The dream groups with the agents each picks now and each runner's privacy level; a `draft` is previewed unsaved. Read only. Window only.
+pub const COMMAND_DREAM_GROUPS: &str = "agent:memory:dream_groups";
 /// An agent's history layer: topics, entries with their links, and the passes that wrote them (SPEC_DREAMS_V2 §5.7). Read only. Window only.
 pub const COMMAND_HISTORY_LAYER: &str = "agent:memory:history_layer";
 /// Undo one pass of an agent's history: the entries it wrote are marked undone, not deleted (SPEC_DREAMS_V2 §5.7). Window only.
