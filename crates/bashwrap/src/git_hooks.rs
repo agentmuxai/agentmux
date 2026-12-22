@@ -242,8 +242,14 @@ fn push_diff(dir: Option<&Path>, remote: &str, local: &str, remote_sha: &str) ->
     if remote_sha.chars().all(|c| c == '0') {
         return whole_branch();
     }
+    // What the remote already has is not added by this push: its old tip, and (after a rebase onto main, or a
+    // merge of it) what that remote's tracking refs hold.
+    let mut update = vec![format!("{remote_sha}..{local}")];
+    if is_name {
+        update.extend(["--not".to_string(), format!("--remotes={remote}")]);
+    }
     // An old commit this clone doesn't have (a force push over unfetched work): scan the whole branch.
-    log(vec![format!("{remote_sha}..{local}")]).or_else(whole_branch)
+    log(update).or_else(whole_branch)
 }
 
 /// What a container agent is told when its push changes workflow files: GitHub refuses that for a token without workflows write.
@@ -532,6 +538,37 @@ key = {token}
         assert_eq!(scan_diff(&by_url).len(), 1, "a push by URL is not excused by other remotes' history");
         // A directory that isn't a repository gives no diff, not an empty one.
         assert!(push_diff(Some(&dir.join("nowhere")), "origin", &second, &first).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A push that updates a branch after it was rebased onto main: what main brought is the remote's already.
+    #[test]
+    fn an_update_after_a_rebase_is_not_scanned_for_what_the_remote_already_has() {
+        let dir = std::env::temp_dir().join(format!("amx-rebase-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let repo = dir.as_path();
+        let commit = |name: &str, text: &str| {
+            std::fs::write(repo.join(name), text).unwrap();
+            git(repo, &["add", "."]);
+            git(repo, &["commit", "-q", "-m", name]);
+            git(repo, &["rev-parse", "HEAD"])
+        };
+        git(repo, &["init", "-q", "-b", "main"]);
+        commit("base.txt", "base\n");
+        git(repo, &["checkout", "-q", "-b", "work"]);
+        let pushed = commit("work.txt", "work\n");
+        git(repo, &["update-ref", "refs/remotes/origin/work", &pushed]);
+        git(repo, &["checkout", "-q", "main"]);
+        let token = format!("{}{}", "ghp_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8");
+        let main = commit("main.txt", &format!("key = {token}\n"));
+        git(repo, &["update-ref", "refs/remotes/origin/main", &main]);
+        git(repo, &["checkout", "-q", "work"]);
+        git(repo, &["rebase", "-q", "main"]);
+        let rebased = git(repo, &["rev-parse", "HEAD"]);
+        let diff = push_diff(Some(repo), "origin", &rebased, &pushed).unwrap();
+        assert!(diff.contains("work.txt"), "the branch's own commit is scanned");
+        assert!(scan_diff(&diff).is_empty(), "{:?}", scan_diff(&diff));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
