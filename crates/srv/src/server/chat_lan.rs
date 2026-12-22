@@ -56,7 +56,16 @@ async fn my_person(state: &AppState) -> Option<String> {
 }
 
 fn ids_of(me: &str, pairing: &Pairing) -> Ids {
-    Ids { me: me.to_string(), peer: pairing.person_id.clone(), peer_is_me: pairing.relation == Relation::Own }
+    Ids { me: me.to_string(), peer: pairing.person_id.clone(), peer_is_me: pairing.relation == Relation::Own, held: Vec::new() }
+}
+
+/// The ids this machine's person has had. A failed read is an error: what a peer sent is then not applied, so a copy is
+/// never removed because an earlier id of mine could not be read.
+fn held_ids(state: &AppState) -> Result<Vec<String>, ChatError> {
+    match wan(state) {
+        Some(wan) => wan.lan_person_held().map_err(|e| ChatError::Forbidden(format!("this machine's person ids could not be read: {e}"))),
+        None => Ok(Vec::new()),
+    }
 }
 
 /// A person of another machine, by the LAN id a member's principal id stands for.
@@ -257,7 +266,7 @@ pub(crate) fn people(state: &AppState) -> ChatPeopleResult {
     let on_network: HashSet<String> = state.lan_discovery.get_all_instances().into_iter().map(|i| i.install_id).filter(|i| !i.is_empty()).collect();
     let mut people: Vec<ChatPerson> = Vec::new();
     for p in wan(state).and_then(|w| w.lan_pairings_list().ok()).unwrap_or_default().into_iter().filter(|p| p.relation == Relation::Other) {
-        let Some(principal) = Ids { me: String::new(), peer: p.person_id.clone(), peer_is_me: false }.to_local(&p.person_id, &p.person_name) else { continue };
+        let Some(principal) = Ids { me: String::new(), peer: p.person_id.clone(), peer_is_me: false, held: Vec::new() }.to_local(&p.person_id, &p.person_name) else { continue };
         let (reachable, can_chat) = (on_network.contains(&p.install_id), crate::backend::lan_seal::peer_key(&p).is_some());
         match people.iter_mut().find(|x| x.principal.key() == principal.key()) {
             Some(known) => {
@@ -687,6 +696,7 @@ pub(crate) fn apply_sync_answer(state: &AppState, peer: &Pairing, ids: &Ids, con
 
 fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), ChatError> {
     let handle = crate::server::chat_handlers::ChatHandle::new(state);
+    let ids = &Ids { held: held_ids(state)?, ..ids.clone() };
     match op {
         WireOp::Sync { .. } => Err(ChatError::Invalid("a sync is asked of a home, it is not told to a copy".to_string())),
         WireOp::Change { conversation, message, change, .. } => {
