@@ -250,3 +250,31 @@ async fn a_job_on_a_provider_that_reports_cost_needs_no_confirmation_and_no_time
     assert_eq!(job.policy.timeout_minutes, None);
     assert_eq!(super::no_cost_provider(&state, &job), None);
 }
+
+/// A scheduled prompt is stored as a one-step drone. It is weighed as the message it sends: its target's account, and
+/// the messages-a-day limit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_one_step_drone_is_weighed_as_the_message_it_sends() {
+    let (state, token) = state();
+    let mut block = crate::backend::obj::Block {
+        oid: "b-caps-claude".to_string(),
+        meta: serde_json::from_value(json!({ "view": "agent", "agentId": "uid-caps-claude", "agent:run_account": "acct-caps" })).unwrap(),
+        ..Default::default()
+    };
+    state.mstore.insert(&mut block).unwrap();
+    state.reactive_handler.register_agent_full("caps-claude", "b-caps-claude", None, 0, None, Some("uid-caps-claude"), "test.caps").unwrap();
+
+    let (status, v) = send(&state, Some(&token), Method::POST, "/api/v1/jobs", Some(definition("uid-caps-claude", json!({})))).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let job = state.mstore.cron_get(&created_id(&v)).unwrap().unwrap();
+    assert_eq!(job.action_kind, "drone", "a prompt is stored as a one-step drone");
+
+    let target = super::target_of(&state, &job);
+    assert!(target.sends_to_another);
+    assert_eq!((target.account.as_str(), target.provider.as_str()), ("acct-caps", "claude"));
+
+    let (status, v) = send(&state, Some(&token), Method::POST, "/api/v1/jobs", Some(definition("uid-caps-owner", json!({})))).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let own = state.mstore.cron_get(&created_id(&v)).unwrap().unwrap();
+    assert!(!super::target_of(&state, &own).sends_to_another, "a prompt to itself is not counted");
+}
