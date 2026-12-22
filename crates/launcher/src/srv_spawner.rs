@@ -215,7 +215,9 @@ pub fn migration_failed_dialog_body(reason: &str) -> String {
     format!(
         "AgentMux could not update its data store and will not start.\n\n\
          {}\n\n\
-         Restart AgentMux to retry. Migrations only run after a copy of the \
+         Restart AgentMux to retry. If the version you used before is still on \
+         this computer, you can close this and open that one instead.\n\n\
+         Migrations only run after a copy of the \
          store is written to ~/.agentmux/shared/backups/pre-migration-*/ — \
          if the error above is about writing that copy, nothing was changed. \
          Run `muxlog srv` for the full log.",
@@ -918,6 +920,7 @@ mod migration_failed_tests {
         let body = migration_failed_dialog_body("open shared store: database is locked");
         assert!(body.contains("open shared store: database is locked"));
         assert!(body.contains("Restart AgentMux to retry"));
+        assert!(body.contains("the version you used before"), "must give a way on besides retrying");
         assert!(body.contains("shared/backups/pre-migration-"), "must say where the pre-run copy lives");
     }
 

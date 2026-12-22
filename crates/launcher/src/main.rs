@@ -544,6 +544,8 @@ pub(crate) fn show_fatal_dialog(title: &str, body: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         MessageBoxW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST,
     };
+    // The start window stays above other windows: close it first, or it covers this box.
+    splash::take_down();
     let title_w: Vec<u16> = std::ffi::OsStr::new(title)
         .encode_wide()
         .chain(Some(0))
