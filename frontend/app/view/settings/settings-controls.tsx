@@ -294,152 +294,80 @@ export function MaskedKeyField(p: {
     );
 }
 
-/** A local edit/removal sent to srv: kept until its write finishes, or (no promise) until srv sends that value. */
-type PendingEnvEdit = { value: string | null; writeId: number | null };
-type PendingEnvEdits = Record<string, PendingEnvEdit>;
-type EnvSetter = (updater: (prev: Record<string, string>) => Record<string, string>) => void;
-
-function withoutKey(keys: Set<string>, key: string): Set<string> {
-    if (!keys.has(key)) return keys;
-    const next = new Set(keys);
-    next.delete(key);
-    return next;
+function sameEnvMap(a: Record<string, string>, b: Record<string, string>): boolean {
+    const keys = Object.keys(a);
+    if (keys.length !== Object.keys(b).length) return false;
+    return keys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && a[key] === b[key]);
 }
 
-/** Merge srv's map into the working copy, keeping a field being typed and pending edits whose writes are still open. */
-function mergeEnvFromServer(
-    prev: Record<string, string>,
-    incoming: Record<string, string>,
-    active: Set<string>,
-    pending: PendingEnvEdits,
-): Record<string, string> {
-    const next: Record<string, string> = {};
-    for (const [key, serverValue] of Object.entries(incoming)) {
-        if (active.has(key)) {
-            next[key] = prev[key] ?? serverValue;
-            continue;
-        }
-        const edit = pending[key];
-        if (!edit) {
-            next[key] = serverValue;
-            continue;
-        }
-        if (edit.value === null) continue;
-        if (edit.writeId === null && edit.value === serverValue) {
-            delete pending[key];
-            next[key] = serverValue;
-        } else {
-            next[key] = prev[key] ?? edit.value;
-        }
-    }
-    for (const [key, localValue] of Object.entries(prev)) {
-        if (key in next) continue;
-        if (active.has(key)) {
-            next[key] = localValue;
-            continue;
-        }
-        const edit = pending[key];
-        if (!edit) continue;
-        if (edit.value === null) {
-            if (edit.writeId === null) delete pending[key];
-        } else {
-            next[key] = edit.value;
-        }
-    }
-    return next;
-}
-
-/** A write ended (either way): drop what it sent, then show srv's current map unless a field is being typed or a newer write is open. */
-function settleEnvWrite(
-    writeId: number,
-    pending: PendingEnvEdits,
-    server: Record<string, string>,
-    active: Set<string>,
-    setWorking: EnvSetter,
-): void {
-    for (const key of Object.keys(pending)) {
-        if (pending[key].writeId === writeId) delete pending[key];
-    }
-    setWorking((prev) => mergeEnvFromServer(prev, server, active, pending));
-}
-
-/** Call onChange and remember which keys this write carries; a returned promise ends their pending state when it settles. */
-function sendEnvWrite(
-    next: Record<string, string>,
-    changes: PendingEnvEdits,
-    pending: PendingEnvEdits,
-    seq: { current: number },
-    onChange: (v: Record<string, string>) => void | Promise<unknown>,
-    settle: (writeId: number) => void,
-): void {
-    const write = onChange(next);
-    if (write && typeof (write as Promise<unknown>).then === "function") {
-        const writeId = ++seq.current;
-        for (const [key, edit] of Object.entries(changes)) pending[key] = { value: edit.value, writeId };
-        Promise.resolve(write).then(
-            () => settle(writeId),
-            () => settle(writeId),
-        );
-    } else {
-        for (const [key, edit] of Object.entries(changes)) pending[key] = { value: edit.value, writeId: null };
-    }
+/** A failed write (false or rejected) clears `sent` only when no newer write has been sent since. */
+function watchEnvWrite(write: unknown, seq: { current: number }, writeId: number, failed: () => void): void {
+    if (typeof (write as Promise<unknown> | undefined)?.then !== "function") return;
+    Promise.resolve(write).then(
+        (ok) => {
+            if (ok === false && seq.current === writeId) failed();
+        },
+        () => {
+            if (seq.current === writeId) failed();
+        },
+    );
 }
 
 export function KeyValueEditor(p: {
     value: Record<string, string>;
     onChange: (v: Record<string, string>) => void | Promise<unknown>;
 }): JSX.Element {
-    const [working, setWorking] = createSignal<Record<string, string>>({ ...(p.value ?? {}) });
-    const [editing, setEditing] = createSignal<Set<string>>(new Set());
-    const pending: PendingEnvEdits = {};
-    const seq = { current: 0 };
+    const [sent, setSent] = createSignal<Record<string, string> | null>(null);
+    const [drafts, setDrafts] = createSignal<Record<string, string>>({});
     const [newKey, setNewKey] = createSignal("");
     const [newVal, setNewVal] = createSignal("");
+    const seq = { current: 0 };
+    let lastServer: Record<string, string> = { ...(p.value ?? {}) };
 
     createEffect(
         on(
             () => p.value,
-            (nextValue) => setWorking((prev) => mergeEnvFromServer(prev, nextValue ?? {}, editing(), pending)),
+            (nextValue) => {
+                const server = nextValue ?? {};
+                if (sameEnvMap(lastServer, server)) return;
+                lastServer = { ...server };
+                setSent(null);
+            },
             { defer: true },
         ),
     );
 
-    const keys = () => Object.keys(working());
-    const send = (next: Record<string, string>, changes: PendingEnvEdits) =>
-        sendEnvWrite(next, changes, pending, seq, (v) => p.onChange(v), (writeId) =>
-            settleEnvWrite(writeId, pending, p.value ?? {}, editing(), setWorking),
-        );
-    const updateEntry = (key: string, val: string) => {
-        setWorking((prev) => ({ ...prev, [key]: val }));
-        setEditing((prev) => {
-            if (prev.has(key)) return prev;
-            const next = new Set(prev);
-            next.add(key);
+    const base = () => sent() ?? p.value ?? {};
+    const keys = () => Object.keys(base());
+    const clearDraft = (key: string) =>
+        setDrafts((prev) => {
+            if (!(key in prev)) return prev;
+            const next = { ...prev };
+            delete next[key];
             return next;
         });
+    const send = (next: Record<string, string>) => {
+        setSent(next);
+        const writeId = ++seq.current;
+        watchEnvWrite(p.onChange(next), seq, writeId, () => setSent(null));
     };
     const finishEdit = (key: string, val: string) => {
-        setEditing((prev) => withoutKey(prev, key));
-        const next = { ...working(), [key]: val };
-        setWorking(next);
-        send(next, val === (p.value ?? {})[key] ? {} : { [key]: { value: val, writeId: null } });
+        clearDraft(key);
+        send({ ...base(), [key]: val });
     };
     const removeEntry = (key: string) => {
-        setEditing((prev) => withoutKey(prev, key));
-        const next = { ...working() };
+        clearDraft(key);
+        const next = { ...base() };
         delete next[key];
-        setWorking(next);
-        send(next, { [key]: { value: null, writeId: null } });
+        send(next);
     };
     const addEntry = () => {
         const k = newKey().trim();
         if (!k) return;
-        const value = newVal();
-        const next = { ...working(), [k]: value };
-        setWorking(next);
+        const next = { ...base(), [k]: newVal() };
         setNewKey("");
         setNewVal("");
-        send(next, { [k]: { value, writeId: null } });
+        send(next);
     };
 
     return (
@@ -452,8 +380,8 @@ export function KeyValueEditor(p: {
                             detached
                             class="setting-kv-val"
                             aria-label={t("settingsControls.envValueOf", { name: k })}
-                            value={working()[k] ?? ""}
-                            onInput={(e) => updateEntry(k, e.currentTarget.value)}
+                            value={drafts()[k] ?? base()[k] ?? ""}
+                            onInput={(e) => setDrafts((prev) => ({ ...prev, [k]: e.currentTarget.value }))}
                             onBlur={(e) => finishEdit(k, e.currentTarget.value)}
                         />
                         <CloseButton label={t("settingsControls.envRemove", { name: k })} tooltip={false} onClick={() => removeEntry(k)} />

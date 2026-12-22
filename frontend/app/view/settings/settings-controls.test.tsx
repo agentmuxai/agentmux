@@ -222,6 +222,7 @@ describe("KeyValueEditor", () => {
         expect(val.value).toBe("1");
         expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("typed");
 
+        fireEvent.blur(getByLabelText("Value of FOO"));
         fireEvent.click(getByRole("button", { name: "Add environment variable" }));
         expect(onChange).toHaveBeenLastCalledWith({ FOO: "typed", BAR: "x", NEW: "1" });
     });
@@ -308,5 +309,44 @@ describe("KeyValueEditor", () => {
         expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("two");
         second.resolve(true);
         await flushPromises();
+    });
+
+    it("keeps a succeeded edit when Remove is clicked before the broadcast arrives", async () => {
+        const write = deferred<boolean>();
+        const onChange = vi.fn(() => write.promise);
+        const { getByLabelText, getByRole } = render(() => (
+            <KeyValueEditor value={{ FOO: "old", BAR: "x" }} onChange={onChange} />
+        ));
+        const foo = getByLabelText("Value of FOO") as HTMLInputElement;
+        fireEvent.input(foo, { target: { value: "new" } });
+        fireEvent.blur(foo);
+
+        write.resolve(true);
+        await flushPromises();
+        fireEvent.click(getByRole("button", { name: "Remove BAR" }));
+        expect(onChange).toHaveBeenLastCalledWith({ FOO: "new" });
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("new");
+    });
+
+    it("ends as the person left it when a value is changed back while the first write is open", async () => {
+        const first = deferred<boolean>();
+        const second = deferred<boolean>();
+        const onChange = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+        const { getByLabelText } = render(() => (
+            <KeyValueEditor value={{ FOO: "old", BAR: "x" }} onChange={onChange} />
+        ));
+        const foo = getByLabelText("Value of FOO") as HTMLInputElement;
+        fireEvent.input(foo, { target: { value: "one" } });
+        fireEvent.blur(foo);
+        fireEvent.input(foo, { target: { value: "old" } });
+        fireEvent.blur(foo);
+        expect(onChange).toHaveBeenLastCalledWith({ FOO: "old", BAR: "x" });
+
+        first.resolve(true);
+        await flushPromises();
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("old");
+        second.resolve(true);
+        await flushPromises();
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("old");
     });
 });
