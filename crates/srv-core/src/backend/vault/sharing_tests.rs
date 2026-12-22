@@ -1012,5 +1012,7 @@ fn keeping_a_machine_whose_removal_nobody_can_sign_again_shares_what_waited_and_
     assert!(history.iter().any(|l| l.kind == "kept"), "{history:?}");
     assert!(listed(&c).sync.is_none_or(|l| l.stuck_id.is_none()));
     assert!(matches!(round(&c, &a, &collection).ended, Ended::Synced));
+    // a's own round brings what c wrote again.
+    assert!(matches!(round(&a, &c, &collection).ended, Ended::Synced));
     assert!(a.records(&collection) > had, "what waited goes");
 }

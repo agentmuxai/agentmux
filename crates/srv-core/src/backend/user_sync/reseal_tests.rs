@@ -619,7 +619,10 @@ fn a_removal_nobody_can_sign_again_is_the_persons_to_decide() {
     c.with(|ctx| super::reseal::keep(ctx, C, &aid)).unwrap();
     assert!(super::reseal::to_decide(&c.conn, C).is_empty());
     assert_eq!(super::reseal::held_back(&c.conn, C), None);
+    assert!(!super::reseal::any_waiting(&c.conn, C).unwrap(), "written again");
     round(&mut c, &mut a);
+    // a's own round brings what c wrote again.
+    round(&mut a, &mut c);
     assert_eq!(read(&a, "task.1").as_deref(), Some("written on c"));
 }
 
