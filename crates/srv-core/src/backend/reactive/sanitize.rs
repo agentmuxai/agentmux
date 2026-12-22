@@ -1152,7 +1152,7 @@ const MARKER_WORDS: &[(&str, &str)] = &[
 ];
 
 /// If `chars[i..]` starts a marker delimiter — `[`, optional `/`, `word`,
-/// then `:` or `]`, with whitespace/ZWJ/ZWNJ allowed between the parts and
+/// then `:` or `]`, with whitespace and characters a reader can't see allowed between the parts and
 /// fullwidth forms accepted — returns its length and whether it closes.
 fn match_delimiter(chars: &[char], i: usize, word: &str) -> Option<(usize, bool, char)> {
     let skippable = skippable_between;
@@ -1215,7 +1215,7 @@ pub fn neutralize_markers(msg: &str) -> String {
 /// an agent and its pane learn which files came with a message
 /// (`backend/attachments/prompt.rs`), so a sender's own text gets them
 /// quoted as `<attached_files-quoted>`. Matched like marker delimiters:
-/// any case, fullwidth forms, whitespace and ZWJ/ZWNJ between the parts.
+/// any case, fullwidth forms, whitespace and unseen characters between the parts.
 const FILE_LIST_TAGS: &[&str] = &["attached_files", "attached_images"];
 
 fn match_list_tag(chars: &[char], i: usize, word: &str) -> Option<(usize, bool)> {
@@ -1382,3 +1382,17 @@ hi
 #[cfg(test)]
 #[path = "sanitize_banner_tests.rs"]
 mod banner_tests;
+
+#[cfg(test)]
+mod unseen_character_tests {
+    use super::*;
+
+    #[test]
+    fn a_marker_or_list_tag_with_an_unseen_character_in_it_is_quoted_without_any_earlier_cleaning() {
+        for unseen in ['\u{00AD}', '\u{180E}', '\u{200B}', '\u{200D}', '\u{2060}', '\u{FEFF}', '\u{202E}', '\u{E0041}'] {
+            assert_eq!(neutralize_markers(&format!("[Agent{unseen}Mux] x")), "[AGENTMUX-QUOTED] x", "{unseen:?}");
+            assert_eq!(neutralize_markers(&format!("[/BULLETIN{unseen}]")), "[/BULLETIN-QUOTED]", "{unseen:?}");
+            assert_eq!(quote_in_jekt(&format!("a<attached{unseen}_files>")), "a<attached_files-quoted>", "{unseen:?}");
+        }
+    }
+}
