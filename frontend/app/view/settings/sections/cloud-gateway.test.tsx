@@ -78,6 +78,28 @@ describe("CloudGateway", () => {
         expect(screen.getByRole("radio", { name: "Production" }).getAttribute("aria-checked")).toBe("true");
     });
 
+    it("keeps the choice and the address being typed when another setting is saved", () => {
+        render(() => <CloudGateway />);
+        fireEvent.click(screen.getByRole("radio", { name: "Your own" }));
+        fireEvent.input(screen.getByLabelText("Gateway address"), { target: { value: "https://gate" } });
+        setSaved({ "term:fontsize": 14 });
+        expect(screen.getByRole("radio", { name: "Your own" }).getAttribute("aria-checked")).toBe("true");
+        expect((screen.getByLabelText("Gateway address") as HTMLInputElement).value).toBe("https://gate");
+    });
+
+    it("keeps an unsaved address when the gateway itself changes elsewhere, and follows again once saved", () => {
+        setSaved({ "cloud:gateway": "https://one.example.org" });
+        render(() => <CloudGateway />);
+        const input = () => screen.getByLabelText("Gateway address") as HTMLInputElement;
+        fireEvent.input(input(), { target: { value: "https://two.example.org " } });
+        setSaved({ "cloud:gateway": "staging" });
+        expect(input().value).toBe("https://two.example.org ");
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        setSaved({ "cloud:gateway": "https://two.example.org" });
+        setSaved({ "cloud:gateway": "staging" });
+        expect(screen.getByRole("radio", { name: "Staging" }).getAttribute("aria-checked")).toBe("true");
+    });
+
     it("says when the setting names another gateway than the one in use", () => {
         setSaved({ "cloud:gateway": "staging" });
         setGateway({ label: "production", base: "https://muxbus.agentmux.ai", source: "default", pendingRestart: true });
