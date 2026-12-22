@@ -33,14 +33,16 @@ pub(super) fn is_entry_here(conn: &Connection, record: &str) -> bool {
 /// The entry of `collection` written as `record`, with its label and kind.
 fn entry_of(conn: &Connection, collection: &str, record: &str) -> Option<OnlyHereLine> {
     conn.query_row(
-        "SELECT e.id, e.label, e.kind FROM db_sync_vault_seen s JOIN db_vault_entries e ON e.id = s.entry_id WHERE s.vault = ?1 AND s.record = ?2",
+        "SELECT e.id, e.label, e.kind FROM db_sync_vault_seen s JOIN db_vault_entries e ON e.id = s.entry_id
+         JOIN db_vault_sharing v ON v.collection = s.vault AND v.vault_id = e.vault_id WHERE s.vault = ?1 AND s.record = ?2",
         params![collection, record],
         |r| Ok(OnlyHereLine { id: r.get(0)?, label: r.get(1)?, kind: r.get(2)? }),
     )
     .ok()
 }
 
-/// The entries of `collection` waiting for an answer, by label.
+/// The entries of `collection` waiting for an answer, by label: those still in this Vault. One moved out of it in the list is
+/// not asked about here (the next capture ends its record).
 pub fn lines(conn: &Connection, collection: &str) -> Vec<OnlyHereLine> {
     let mut out: Vec<OnlyHereLine> = away::pending(conn, collection).unwrap_or_default().iter().filter_map(|record| entry_of(conn, collection, record)).collect();
     out.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()).then_with(|| a.id.cmp(&b.id)));

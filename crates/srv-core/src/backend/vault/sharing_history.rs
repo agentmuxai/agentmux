@@ -14,7 +14,7 @@ use super::sharing::{self, clean_label};
 use super::sync_capture;
 use crate::backend::user_sync::members::{Change, Kind};
 use crate::backend::user_sync::status::{self, Block, Line};
-use crate::backend::user_sync::{away, chain_store, log, reseal};
+use crate::backend::user_sync::{chain_store, log, reseal};
 
 /// A machine that joined or was removed, or whose change was refused for its date, as the history of the Vault's machines reads.
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
@@ -147,8 +147,9 @@ pub fn lines(conn: &Connection, collection: &str, me: Option<&str>) -> Vec<Histo
 
 /// What the last rounds said of the Vault `collection`, if there has been one lately.
 pub fn sync_line(conn: &Connection, collection: &str, now_ms: i64) -> Option<SyncLine> {
-    // Entries only this machine has wait for an answer, and until then nothing is sent (`away`): that is what to say.
-    let review = away::pending(conn, collection).map_or(0, |records| records.len());
+    // Entries only this machine has wait for an answer, and until then nothing is sent (`away`): that is what to say. Counted
+    // as the card lists them, so the line never asks for an answer the card has nothing for.
+    let review = super::sharing_review::lines(conn, collection).len();
     if review > 0 {
         return Some(SyncLine { state: "review".into(), behind: u32::try_from(review).unwrap_or(u32::MAX), at: now_ms, machine: None, stuck_id: None, stuck_name: None });
     }

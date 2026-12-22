@@ -892,6 +892,35 @@ fn an_entry_that_is_kept_reaches_the_others_again_and_one_that_is_deleted_goes_h
 }
 
 #[test]
+fn an_entry_that_waits_and_is_deleted_or_moved_out_in_the_list_no_longer_holds_the_vault() {
+    for moved in [false, true] {
+        let (a, b) = (machine(1), machine(2));
+        let (record, on_b, collection) = b_misses_a_removal(&a, &b);
+        was_away(&b, &collection);
+        round(&b, &a, &collection);
+        let id = b.store.vault_entry_of_link(&record).unwrap().unwrap();
+        if moved {
+            b.add_vault("vault-cccccccccccc", "Private");
+            vaults::move_entry(&b.store, &id, "vault-cccccccccccc").unwrap();
+            assert!(sharing_review::delete(&b.store, &identity(&b), &on_b, &id, NOW + 3).is_err(), "the card does not delete what was moved");
+        } else {
+            crate::backend::vault::delete(&b.store, &id).unwrap();
+        }
+        let (card, line) = waiting(&b, &on_b);
+        assert_eq!(card, Vec::<String>::new(), "moved: {moved}");
+        assert_ne!(line.as_deref(), Some("review"), "moved: {moved}");
+        b.pass(NOW + 4);
+        assert!(!crate::backend::user_sync::away::holds(&b.store.conn().lock().unwrap(), &collection, NOW + 4).unwrap(), "moved: {moved}");
+        b.add_entry("entry-2", "Added after", &on_b);
+        b.pass(NOW + 5);
+        assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+        a.pass(NOW + 6);
+        assert_eq!(a.store.vault_list().unwrap().len(), 1, "the Vault sends again; moved: {moved}");
+        assert_eq!(b.store.vault_list().unwrap().len(), 1 + usize::from(moved), "moved: {moved}");
+    }
+}
+
+#[test]
 fn a_machine_away_that_missed_nothing_is_asked_nothing() {
     let (a, b) = (machine(1), machine(2));
     let collection = shared_work_on_a(&a);

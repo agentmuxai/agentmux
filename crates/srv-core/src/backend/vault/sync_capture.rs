@@ -26,6 +26,7 @@ use super::sync_store::links_of;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::VaultRow;
 use super::sync_merge::{Decision, Side};
+use crate::backend::user_sync::away;
 use crate::backend::user_sync::hlc::Version;
 use crate::backend::user_sync::log::{self, Signer};
 use crate::backend::user_sync::record::Header;
@@ -435,6 +436,21 @@ pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, pr
             out.tombstoned += 1;
         }
         conn.execute("DELETE FROM db_sync_vault_seen WHERE entry_id = ?1", params![entry_id]).map_err(|e| e.to_string())?;
+    }
+    // An entry that waits for keep or delete and has left this Vault in the list, not on its card (deleted, or moved out):
+    // there is nothing left to ask, so its record ends here and nothing holds the Vault for it.
+    let mut entries_of = conn.prepare("SELECT entry_id FROM db_sync_vault_seen WHERE vault = ?1 AND record = ?2").map_err(|e| e.to_string())?;
+    for record in away::pending(conn, collection).map_err(|e| e.to_string())? {
+        let ids: Vec<String> = entries_of.query_map(params![collection, record], |r| r.get(0)).map_err(|e| e.to_string())?.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
+        if ids.iter().any(|id| here.contains(id.as_str())) {
+            continue;
+        }
+        if tombstone(conn, signer, collection, &record, now_ms)? {
+            out.tombstoned += 1;
+        }
+        away::resolve(conn, collection, &record).map_err(|e| e.to_string())?;
+        // Moved back, it is written again.
+        conn.execute("UPDATE db_sync_vault_seen SET hash = '' WHERE vault = ?1 AND record = ?2", params![collection, record]).map_err(|e| e.to_string())?;
     }
     Ok(out)
 }
