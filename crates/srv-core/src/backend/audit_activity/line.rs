@@ -19,11 +19,14 @@ pub struct Parsed {
     pub tool: Option<String>,
     pub outcome: Option<String>,
     pub ms: Option<u64>,
+    /// What the turn used. Its dollars are left out: the line has only the session's (`session_usd`).
     pub cost: Option<AuditCost>,
+    /// The session's total so far, which a turn's end carries.
+    pub session_usd: Option<f64>,
 }
 
 fn row(kind: &'static str, summary: String) -> Parsed {
-    Parsed { kind, summary, tool: None, outcome: None, ms: None, cost: None }
+    Parsed { kind, summary, tool: None, outcome: None, ms: None, cost: None, session_usd: None }
 }
 
 /// The rows in `line`, none for most lines. A cheap test first: nearly every line is a message or a tool result.
@@ -70,8 +73,10 @@ fn turn_end(line: &Value) -> Parsed {
         cache_read: b.cache_read,
         output: b.output + b.reasoning,
         cache_write: Some(b.cache_write()),
-        usd: line.get("total_cost_usd").and_then(Value::as_f64),
+        usd: None,
+        usd_missing: None,
         basis: "measured".to_string(),
     });
-    Parsed { outcome: Some(outcome.to_string()), ms, cost, ..row("turn", format!("turn ended ({outcome}){secs}")) }
+    let session_usd = line.get("total_cost_usd").and_then(Value::as_f64);
+    Parsed { outcome: Some(outcome.to_string()), ms, cost, session_usd, ..row("turn", format!("turn ended ({outcome}){secs}")) }
 }

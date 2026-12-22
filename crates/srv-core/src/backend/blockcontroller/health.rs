@@ -16,6 +16,7 @@
 //! docs/specs/SPEC_AGENT_TURN_MODEL_AND_LIVE_STATUS_2026_10_08.md §3, §4.3).
 //! `active_turn` stays per pass; the ledger is display data on top of it.
 
+use crate::backend::session_total::SessionTotal;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -248,31 +249,6 @@ pub struct TurnLedger {
     cancelled: bool,
 }
 
-impl TurnActivityTrackerInner {
-    /// What a pass cost, given the `total_cost_usd` its `result` reported: the rise over the last
-    /// total. A total below the last is a new process (a restart resumes at zero), so it is all
-    /// this pass's.
-    ///
-    /// The first pass of a process that resumed a session is the exception: Claude restores the session's
-    /// spend with the session, so that first total is the whole history plus this pass, and nothing here
-    /// says how much was history. The total becomes the baseline and the pass is counted as costing
-    /// nothing known (a job woken from a stopped agent read its pane's $73 history as one run's cost).
-    fn pass_cost(&mut self, total: f64) -> f64 {
-        // A frame with no total (an error or interrupted result, a provider that reports none) reads as 0: it says
-        // nothing about the session, so it must neither set the baseline nor use up the wait for the first real total.
-        if total <= 0.0 {
-            return 0.0;
-        }
-        if std::mem::take(&mut self.baseline_pending) {
-            self.session_cost_usd = total;
-            return 0.0;
-        }
-        let cost = if total >= self.session_cost_usd { total - self.session_cost_usd } else { total };
-        self.session_cost_usd = total;
-        cost
-    }
-}
-
 impl TurnLedger {
     fn absorb(&mut self, trigger: Option<TurnTrigger>) {
         if let Some(t) = trigger.filter(|_| self.absorbed.len() < ABSORBED_CAP) {
@@ -471,12 +447,8 @@ impl TurnProvenance {
 }
 
 struct TurnActivityTrackerInner {
-    /// The `total_cost_usd` of the last `result` frame. Claude's figure counts the whole
-    /// session (the process), not the pass, so a pass costs the rise since the one before.
-    session_cost_usd: f64,
-    /// The process resumed a session and has not reported a total yet: its first total is the session's
-    /// history, not a pass's cost (`pass_cost`).
-    baseline_pending: bool,
+    /// The `total_cost_usd` of the last `result` frame, which a pass's own cost is measured from.
+    session_total: SessionTotal,
     active_turn: bool,
     exit_code: Option<i32>,
     /// What started the CURRENT turn. Cleared on every idle→active flip that
@@ -694,8 +666,7 @@ impl TurnActivityTracker {
         Self {
             block_id,
             inner: Mutex::new(TurnActivityTrackerInner {
-                session_cost_usd: 0.0,
-                baseline_pending: false,
+                session_total: SessionTotal::default(),
                 active_turn: false,
                 exit_code: None,
                 provenance: None,
@@ -908,7 +879,7 @@ impl TurnActivityTracker {
         let ended = inner.provenance.take();
         // The session's running total becomes this pass's own cost, whether or not a turn is
         // open to take it, so the next pass starts from here.
-        let stats = stats.map(|s| PassStats { cost_usd: inner.pass_cost(s.cost_usd), ..s });
+        let stats = stats.map(|s| PassStats { cost_usd: inner.session_total.rise(s.cost_usd).unwrap_or(0.0), ..s });
         if let (Some(stats), Some(l)) = (stats, inner.ledger.as_mut().filter(|l| l.active)) {
             l.add_stats(stats);
         }
@@ -1062,7 +1033,7 @@ impl TurnActivityTracker {
         was_active
     }
 
-    /// Whether the first total a resumed process reports is the session's history (see `pass_cost`). The harness's own figure comes
+    /// Whether the first total a resumed process reports is the session's history (see [`SessionTotal::starting`]). The harness's own figure comes
     /// back with the session, so on a plan it is. On a route or a key the figure is the gateway's, which is zeroed for the new process
     /// (`spend::reset_session`), so the first total is that first turn's real cost and is counted.
     pub fn first_total_is_history(resumed: bool, on_route: bool) -> bool {
@@ -1074,14 +1045,15 @@ impl TurnActivityTracker {
         self.note_spawned_resuming(false);
     }
 
-    /// The agent's process was spawned just now, `resumed` when it was started on an earlier session
-    /// (`--resume`): that session's spend comes back with it, so the first total it reports is history.
+    /// The agent's process was spawned just now, `resumed` when it was started on an earlier session (`--resume`) whose
+    /// spend comes back with it, so the first total it reports holds that history.
     pub fn note_spawned_resuming(&self, resumed: bool) {
         self.spawned_ms.store((self.clock)(), Ordering::Relaxed);
         // A new process counts its session's cost from zero, whatever the last one reached.
         let mut inner = self.inner.lock().unwrap();
-        inner.session_cost_usd = 0.0;
-        inner.baseline_pending = resumed;
+        inner.session_total = SessionTotal::starting(resumed);
+        drop(inner);
+        crate::backend::audit_activity::turn_cost::process_started(&self.block_id, resumed);
     }
 
     /// The agent wrote output just now: a stdout line or a protocol frame.
