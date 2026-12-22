@@ -30,6 +30,8 @@ pub(super) struct Tiers<'a> {
     alias: Option<String>,
     /// The LAN peer was sent the message and gave no answer in time.
     silent_peer: bool,
+    /// A LAN peer was sent the message and its answer does not say whether it took it.
+    unclear_peer: bool,
     /// The refusal for a sensitive action whose target runs in another AgentMux on this computer: the answer unless a route
     /// that carries the proof takes it.
     action_kept_back: Option<serde_json::Value>,
@@ -83,6 +85,7 @@ impl<'a> Tiers<'a> {
             files_too_old: false,
             alias,
             silent_peer: false,
+            unclear_peer: false,
             action_kept_back: None,
         }
     }
@@ -115,9 +118,9 @@ impl<'a> Tiers<'a> {
             return Some(body);
         }
         // It runs on this computer and no route could carry the proof: say so, rather than try the relay or keep it. Not when a
-        // machine on the network was sent the message and gave no answer: that one may have it, so "nothing was sent" is not said,
-        // and it is held and sent again below.
-        if !self.silent_peer {
+        // machine on the network was sent the message and may have it (no answer, or one that does not say): "nothing was sent" is
+        // not said then. The tiers below answer; a sensitive action is not held here, though the relay may take a copy.
+        if !self.silent_peer && !self.unclear_peer {
             if let Some(refusal) = self.action_kept_back.take() {
                 self.note_flow(flow_notes::arrival_via(self.req), &refusal, None);
                 return Some(refusal);
@@ -394,7 +397,7 @@ impl<'a> Tiers<'a> {
             .await;
             // Sticky: a peer that polls fine but did not answer this message is held for, even when another copy of AgentMux on
             // the same machine said no.
-            self.silent_peer |= lan_outbox::first_attempt_ended_or_silent(&lan_forwarded, &outcome);
+            self.lan_answered(&lan_forwarded, &outcome);
             match outcome {
                 ForwardOutcome::Refused(body) if body.get("refused_reason").and_then(|v| v.as_str()) == Some("not_paired") => {
                     unpaired.get_or_insert(body);
@@ -425,6 +428,12 @@ impl<'a> Tiers<'a> {
         // A copy that may have taken the message (it was sent there and did not answer) is not told "nothing was sent": the hold and
         // the resend that follow keep it as the envelope it was.
         unpaired.or(action_refused.filter(|_| !self.silent_peer && !self.candidate_seen))
+    }
+
+    /// Notes what the answer of a LAN peer that was sent `sent` leaves open.
+    pub(super) fn lan_answered(&mut self, sent: &InjectionRequest, outcome: &ForwardOutcome) {
+        self.silent_peer |= lan_outbox::first_attempt_ended_or_silent(sent, outcome);
+        self.unclear_peer |= matches!(outcome, ForwardOutcome::Inconclusive);
     }
 
     /// The holds for a message to another machine's agent, before the relay and the hold for an absent local agent: a peer that
