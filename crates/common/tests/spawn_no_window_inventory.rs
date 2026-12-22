@@ -130,6 +130,8 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "no-window: calls no_window() in this file; starts the new version's `run`"),
     ("crates/srv-core/src/backend/update/handover.rs", "&args[0]", 1,
      "no-window: starts the helper detached with creation_flags( in this file (Windows: no console of its own)"),
+    ("crates/srv-core/src/backend/update/handover.rs", "exe", 1,
+     "no-window: starts `agentmux restart` detached with creation_flags( in this file (Windows: no console of its own)"),
     ("crates/srv-core/src/backend/update/handover.rs", "program", 1,
      "no-window: the helper's start through systemd-run or launchctl (not Windows: creation_flags( in this file is the Windows spawn's)"),
     ("crates/srv/src/agentmux_cli/uninstall.rs", "\"cmd.exe\"", 1,
