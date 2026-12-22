@@ -114,11 +114,17 @@ pub(super) fn body_of(store: &Store, row: &VaultRow, key: &Key, profiles: &dyn P
     Ok(Zeroizing::new(serde_json::to_vec(&body).map_err(|e| e.to_string())?))
 }
 
+/// What [`mark_seen`] notes of `row` as it is stored now. Comparing it with what was noted tells whether an entry still
+/// holds what the log does, which two machines' clocks cannot.
+pub(super) fn seen_hash(store: &Store, row: &VaultRow, key: &Key, profiles: &dyn Profiles) -> Result<String, String> {
+    Ok(digest(key, &body_of(store, row, key, profiles)?))
+}
+
 /// Notes that `row`, as it is stored now, is what the log holds for `record` in `vault_id`: a capture then finds nothing
 /// changed. Taking a record into the store ends with this, or the next capture would write the taken entry back as a new
 /// version made here.
 pub(super) fn mark_seen(store: &Store, row: &VaultRow, record: &str, key: &Key, profiles: &dyn Profiles) -> Result<(), String> {
-    let hash = digest(key, &body_of(store, row, key, profiles)?);
+    let hash = seen_hash(store, row, key, profiles)?;
     // The table names the collection a record is in, which is not always the Vault's own id (`sharing`).
     let collection = super::sharing::collection_of(store, &row.vault_id);
     let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
