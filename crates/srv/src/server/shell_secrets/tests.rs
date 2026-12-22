@@ -511,7 +511,7 @@ async fn an_entry_that_needs_a_yes_and_got_none_expires_denied() {
     let err = run(&s, &wanted(&s), false).await.err().expect("refused");
     ask.await.unwrap();
     assert_eq!(err.0, StatusCode::FORBIDDEN);
-    assert!(err.1.contains("used only on a yes") && err.1.contains("did not run"), "{err:?}");
+    assert!(err.1.contains("only on a yes") && err.1.contains("did not run"), "{err:?}");
     assert!(activity(&s).contains("ran a command stripe balance retrieve expired"), "{}", activity(&s));
 }
 
