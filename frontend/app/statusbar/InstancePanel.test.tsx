@@ -276,7 +276,7 @@ describe("InstancePanel closed windows", () => {
         const slots = screen.getAllByRole("button", { name: /^Remove .+ from workspace$/ });
         expect(slots).toHaveLength(2);
         fireEvent.click(slots[1]);
-        expect(removeOpen).toHaveBeenCalledWith({ windowId: "win2", label: "window-2" }, expect.any(Function), expect.any(Function), expect.any(Function));
+        expect(removeOpen).toHaveBeenCalledWith({ windowId: "win2", label: "window-2" }, expect.any(Function), expect.any(Function), expect.any(Function), expect.anything());
     });
 
     it("asks in the panel, not over the window, when an agent in the window is working", async () => {
@@ -450,7 +450,7 @@ describe("InstancePanel window slots", () => {
         renderPanel();
         await flush();
         fireEvent.click(screen.getAllByRole("button", { name: /^Remove .+ from workspace$/ })[1]);
-        expect(removeOpen).toHaveBeenCalledWith({ windowId: null, label: "window-2" }, expect.any(Function), expect.any(Function), expect.any(Function));
+        expect(removeOpen).toHaveBeenCalledWith({ windowId: null, label: "window-2" }, expect.any(Function), expect.any(Function), expect.any(Function), expect.anything());
     });
 
     it("a window removed from this panel leaves the list at once, before the host has dropped it, and the count follows", async () => {

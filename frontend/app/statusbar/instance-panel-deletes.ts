@@ -12,6 +12,9 @@ import { isHeldWindow } from "./window-slot-keys";
 interface PanelDeletes {
     onlyOpenWindow: () => boolean;
     resolveEntryWindowId: (entry: WindowEntry) => string | null;
+    /** What a question calls a line. */
+    nameOf: (entry: WindowEntry) => string;
+    floatingNameOf: (entry: FloatingPaneEntry) => string;
     /** A window being removed gives up its slot, and leaves the list (or comes back when its close fails). */
     discard: (entry: WindowEntry) => void;
     hide: (label: string, hidden: boolean) => void;
@@ -34,6 +37,7 @@ export function useInstancePanelDeletes(p: PanelDeletes) {
             },
             () => p.hide(label, false), // the close failed (it said so): the window is still there
             setRemoveQuestion,
+            { name: p.nameOf(entry) },
         ).then(p.refreshClosed);
     };
     const removeClosed = (w: ClosedWindow) => {
@@ -50,7 +54,7 @@ export function useInstancePanelDeletes(p: PanelDeletes) {
             () => p.hideFloating(label, true),
             () => p.hideFloating(label, false),
             setRemoveQuestion,
-            closeIt,
+            { name: p.floatingNameOf(entry), close: closeIt },
         );
     };
     return { removeQuestion, clearRemoveQuestion: () => void setRemoveQuestion(null), removeOpen, removeClosed, removeFloating };

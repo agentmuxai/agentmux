@@ -22,7 +22,8 @@
  * Per-window token totals deferred until token-usage is per-window.
  */
 
-import { getApi, openFloatingPaneEntriesAtom, openWindowEntriesAtom } from "@/store/global";
+import { getApi, openFloatingPaneEntriesAtom, openWindowEntriesAtom, type FloatingPaneEntry, type WindowEntry } from "@/store/global";
+import { resolveFloatingName } from "./instance-floating-name";
 import { MaintenanceSection } from "./MaintenanceSection";
 import { hostHas } from "@/util/host-caps";
 import { liveWindowOpacity, setWindowOpacityFor } from "@/app/store/window-opacity-store";
@@ -153,7 +154,9 @@ export const InstancePanel = (props: InstancePanelProps): JSX.Element => {
     });
 
     const { openByKey, closedByKey, slotKeys, placeSlots, discard } = useSlotKeys(visibleEntries, closed, resolveEntryWindowId, resolveName);
-    const deletes = useInstancePanelDeletes({ onlyOpenWindow, resolveEntryWindowId, discard, hide, hideFloating: floating.hide, refreshClosed });
+    const nameOf = (entry: WindowEntry) => resolveName(entry, visibleEntries().findIndex((e) => e.label === entry.label));
+    const floatingNameOf = (entry: FloatingPaneEntry) => resolveFloatingName(entry, floating.visibleEntries().indexOf(entry));
+    const deletes = useInstancePanelDeletes({ onlyOpenWindow, resolveEntryWindowId, nameOf, floatingNameOf, discard, hide, hideFloating: floating.hide, refreshClosed });
     const rowContext = { OpacityControl, entries: visibleEntries, myLabel, rename: windowRename, resolveName, onlyOpenWindow, focusWindow, remove: deletes.removeOpen };
 
     return (
