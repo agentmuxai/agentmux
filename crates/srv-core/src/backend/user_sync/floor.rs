@@ -234,7 +234,7 @@ fn still_to_be_taken(conn: &Connection) -> rusqlite::Result<String> {
 }
 
 /// Lets go of the rows of `collection` that nothing needs: those that are no record's state, and the tombstones past the horizon, once
-/// every one of `members` (the other machines in it) has said it holds them. A row waiting to be looked at again or taken stays. Returns how many
+/// every one of `members` (the other machines in it) has said it holds them. A row held back (`reseal`), or waiting to be looked at again or taken, stays. Returns how many
 /// rows went. A member that has said nothing holds everything back; the word of a machine that is not a member any more is dropped.
 pub fn compact(conn: &Connection, collection: &str, members: &[String], now_ms: i64) -> rusqlite::Result<usize> {
     let mut said = acks(conn, collection)?;
@@ -254,7 +254,8 @@ pub fn compact(conn: &Connection, collection: &str, members: &[String], now_ms: 
         "SELECT l.origin, l.seq, l.record, s.record IS NOT NULL
          FROM db_sync_log l LEFT JOIN db_sync_state s ON s.collection = l.collection AND s.origin = l.origin AND s.seq = l.seq
          WHERE l.collection = ?1 AND (s.record IS NULL OR l.tombstone = 1)
-           AND NOT EXISTS (SELECT 1 FROM db_sync_recheck r WHERE r.collection = l.collection AND r.origin = l.origin AND r.seq = l.seq){}
+           AND NOT EXISTS (SELECT 1 FROM db_sync_recheck r WHERE r.collection = l.collection AND r.origin = l.origin AND r.seq = l.seq)
+           AND NOT EXISTS (SELECT 1 FROM db_sync_waiting w WHERE w.collection = l.collection AND w.origin = l.origin AND w.seq = l.seq){}
          ORDER BY l.origin, l.seq",
         still_to_be_taken(conn)?
     ))?;

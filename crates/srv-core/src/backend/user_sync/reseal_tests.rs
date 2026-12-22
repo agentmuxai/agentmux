@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use super::adapter::NewestWins;
+use super::floor;
 use super::keys_tests::{catch_up, ended, join, n, C, N};
 use super::log;
 use super::members::{Change, Policy};
@@ -178,6 +179,11 @@ fn kept_from(c: &N, holder: &N, record: &str) {
     assert_eq!(c.open(&rec), None);
 }
 
+/// `c` has asked for all it can and holds nothing of `record`.
+fn not_sent(c: &N, record: &str) {
+    assert!(log::current(&c.conn, C, record).unwrap().is_none(), "{record}");
+}
+
 /// Makes `node` hold its writes, as one taking back what it wrote does: it can sign no removal meanwhile.
 fn hold(node: &N) {
     let more = BTreeMap::from([(node.id.clone(), 100)]);
@@ -210,6 +216,9 @@ fn what_waits_for_a_removal_is_not_given_to_the_machine_it_takes_out() {
         // b learns that its removal lost and cannot sign it again yet; c, a member still, asks it and a.
         hold(&b);
         round(&mut b, &mut a);
+        // A key kept only to open what waits is not one b says it holds.
+        assert!(b.epochs().iter().any(|e| *e >= 1 << 31));
+        assert!(b.with(|ctx| ctx.keys.held(C)).iter().all(|e| *e < 1 << 31));
         catch_up(&mut c, &mut a);
         ask(&mut c, &mut b);
         ask(&mut c, &mut a);
@@ -256,7 +265,7 @@ fn a_change_by_a_machine_that_did_not_sign_the_removal_waits_then_reaches_the_ot
     ask(&mut c, &mut e);
     ask(&mut c, &mut a);
     kept_from(&c, &e, "task.2");
-    kept_from(&c, &e, "task.3");
+    not_sent(&c, "task.3");
     // The machine that signed the removal signs it again.
     round(&mut b, &mut a);
     round(&mut e, &mut b);
@@ -291,7 +300,7 @@ fn an_edit_made_once_the_loss_is_known_waits_though_nothing_was_written_under_th
     catch_up(&mut c, &mut a);
     ask(&mut c, &mut e);
     ask(&mut c, &mut a);
-    kept_from(&c, &e, "task.3");
+    not_sent(&c, "task.3");
     // The machine that signed the removal signs it again, and what waited goes.
     round(&mut b, &mut a);
     round(&mut e, &mut b);
@@ -337,4 +346,108 @@ fn the_machine_taken_out_is_given_nothing_once_another_has_told_the_signer_it_lo
     ask(&mut c, &mut a);
     kept_from(&c, &b, "task.1");
     kept_from(&c, &a, "task.1");
+}
+
+#[test]
+fn a_machine_the_winning_change_had_already_removed_is_not_waited_for() {
+    let (mut a, mut b, c) = three();
+    let mut d = n(4);
+    join(&mut a, &mut d, "kanban");
+    catch_up(&mut b, &mut a);
+    // b removes d and then c; a removes c, for the place of b's first removal.
+    let seen = ended(&[(&a, 0), (&b, 0), (&c, 0)]);
+    remove(&mut b, &d.id, seen);
+    let seen = ended(&[(&a, 0), (&b, 0)]);
+    remove(&mut b, &c.id, seen);
+    b.write("task.1", "edited on b");
+    let seen = ended(&[(&a, 0), (&b, 0), (&d, 0)]);
+    remove(&mut a, &c.id, seen);
+    // b takes a's removal and signs d's again.
+    round(&mut b, &mut a);
+    round(&mut b, &mut a);
+    round(&mut a, &mut b);
+    assert_eq!(super::reseal::held_back(&b.conn, C), None);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("edited on b"));
+    b.write("task.2", "after");
+    round(&mut a, &mut b);
+    assert_eq!(read(&a, "task.2").as_deref(), Some("after"));
+}
+
+#[test]
+fn a_machine_only_the_lost_branch_ever_had_is_not_waited_for() {
+    let (mut a, mut b, c) = three();
+    let mut e = n(4);
+    // b takes e in and out again, apart from a change a makes for the same place.
+    join(&mut b, &mut e, "kanban");
+    let seen = ended(&[(&a, 0), (&b, 0), (&c, 0)]);
+    remove(&mut b, &e.id, seen);
+    b.write("task.1", "edited on b");
+    changes_apart(&mut a);
+    round(&mut b, &mut a);
+    round(&mut a, &mut b);
+    assert_eq!(super::reseal::held_back(&b.conn, C), None);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("edited on b"));
+    b.write("task.2", "after");
+    round(&mut a, &mut b);
+    assert_eq!(read(&a, "task.2").as_deref(), Some("after"));
+}
+
+/// A Vault writes a use of an entry and a site grant as records of their own, under ids of their own.
+#[test]
+fn what_is_written_about_an_entry_that_waits_waits_with_it() {
+    let (mut a, mut b, mut c) = three();
+    let mut e = n(4);
+    join(&mut a, &mut e, "kanban");
+    catch_up(&mut b, &mut a);
+    catch_up(&mut c, &mut a);
+    let seen = ended(&[(&a, 0), (&b, 0), (&e, 0)]);
+    remove(&mut b, &c.id, seen);
+    round(&mut e, &mut b);
+    e.write("entry.1", "a login");
+    changes_apart(&mut a);
+    round(&mut e, &mut a);
+    let line = format!("a.{}.1", e.id);
+    e.write(&line, "used");
+    e.write("g-site", "granted");
+    assert_eq!(super::reseal::held_back(&e.conn, C), Some((3, vec![c.id.clone()])));
+    round(&mut a, &mut e);
+    catch_up(&mut c, &mut a);
+    ask(&mut c, &mut e);
+    ask(&mut c, &mut a);
+    kept_from(&c, &e, "entry.1");
+    for record in ["entry.1", line.as_str(), "g-site"] {
+        not_sent(&c, record);
+        assert_eq!(read(&a, record), None);
+    }
+    // The machine that signed the removal signs it again.
+    round(&mut b, &mut a);
+    round(&mut e, &mut b);
+    round(&mut b, &mut e);
+    round(&mut a, &mut b);
+    assert_eq!(read(&a, "entry.1").as_deref(), Some("a login"));
+    assert_eq!(read(&a, &line).as_deref(), Some("used"));
+    assert_eq!(read(&a, "g-site").as_deref(), Some("granted"));
+}
+
+#[test]
+fn compaction_keeps_a_delete_that_waits() {
+    let (mut a, mut b, c) = three();
+    b.write("task.1", "first");
+    round(&mut b, &mut a);
+    let seen = ended(&[(&a, 0), (&b, 1)]);
+    remove(&mut b, &c.id, seen);
+    b.delete("task.1");
+    changes_apart(&mut a);
+    hold(&b);
+    round(&mut b, &mut a);
+    // a says it holds everything b wrote, the row b holds back among it, and the delete is past its horizon.
+    let said = BTreeMap::from([(b.id.clone(), 2)]);
+    floor::record_ack(&b.conn, C, &a.id, &said, 0).unwrap();
+    let later = 1_800_000_000_000 + 31 * 86_400_000;
+    floor::compact(&b.conn, C, &[a.id.clone()], later).unwrap();
+    assert_eq!(super::reseal::held_back(&b.conn, C), Some((1, vec![c.id.clone()])));
+    release(&b);
+    round(&mut b, &mut a);
+    round(&mut a, &mut b);
+    assert!(log::current(&a.conn, C, "task.1").unwrap().unwrap().header.tombstone);
 }

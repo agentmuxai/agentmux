@@ -98,6 +98,11 @@ impl N {
         log::append_local_with(&self.conn, &mut signer, C, record, false, NOW, seal::sealer(&ring, body.as_bytes())).unwrap()
     }
 
+    pub(super) fn delete(&mut self, record: &str) {
+        let mut signer = Signer { machine: &self.id, private: &self.seed, clock: &mut self.clock };
+        log::append_local(&self.conn, &mut signer, C, record, Vec::new(), true, NOW).unwrap();
+    }
+
     pub(super) fn open(&self, rec: &super::record::Record) -> Option<Vec<u8>> {
         let ring = keys::ring(&SqlKeys(&self.conn), C);
         seal::open(&ring, &rec.header, &rec.body).ok().map(|b| b.to_vec())

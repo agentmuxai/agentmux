@@ -26,7 +26,8 @@ use super::record::{Header, Record};
 use super::seal::{self, KeyRing};
 use super::{aside, chain_store, floor};
 
-/// A removal that lost its place: the key epoch it started, the machine it took out, and the position it held.
+/// A removal that lost its place: the key epoch it started, the machine it took out, and the position where its branch
+/// left the chain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Lost {
     pub epoch: u32,
@@ -130,13 +131,18 @@ fn waits_on_a_removal(conn: &Connection, collection: &str) -> rusqlite::Result<b
     }
 }
 
-/// The machines that were to be removed, and are not yet.
+/// The machines that were to be removed, and are still members with no removal since. A chain that can't be read counts
+/// each as a member.
 fn still_in(conn: &Connection, collection: &str, chain: &Chain) -> rusqlite::Result<Vec<String>> {
     let mut stmt = conn.prepare("SELECT target, at FROM db_sync_waiting_for WHERE collection = ?1 ORDER BY target")?;
     let rows = stmt.query_map(params![collection], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
+    let members = chain.state(collection).ok().map(|s| s.members);
     let mut out = Vec::new();
     for row in rows {
         let (target, at) = row?;
+        if members.as_ref().is_some_and(|m| !m.contains_key(&target)) {
+            continue;
+        }
         if !chain.entries.iter().any(|e| e.n >= at && matches!(&e.change, Change::Remove { id, .. } if *id == target)) {
             out.push(target);
         }

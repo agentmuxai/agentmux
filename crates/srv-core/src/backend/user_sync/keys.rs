@@ -156,7 +156,7 @@ impl KeyDelivery for StoreKeys<'_> {
     }
 
     fn held(&self, collection: &str) -> Vec<u32> {
-        self.store.epochs(collection)
+        self.store.epochs(collection).into_iter().filter(|e| *e < PARKED).collect()
     }
 
     fn ring(&self, collection: &str) -> KeyRing {

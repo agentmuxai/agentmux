@@ -525,13 +525,14 @@ pub(super) fn lost_removals(before: &[u32], taken: &Result<Taken, MemberError>) 
         return Vec::new();
     };
     // The entries before the first one lost are the chain's own, which the lost branch shared.
-    let shared = lost.first().map_or(0, |e| e.n.saturating_sub(1) as usize);
+    let fork = lost.first().map_or(0, |e| e.n);
+    let shared = fork.saturating_sub(1) as usize;
     let mut epoch = before.get(shared).or(before.last()).copied().unwrap_or(0);
     let mut out = Vec::new();
     for e in lost {
         if let Change::Remove { id, .. } = &e.change {
             epoch += 1;
-            out.push(Lost { epoch, target: id.clone(), at: e.n });
+            out.push(Lost { epoch, target: id.clone(), at: fork });
         }
     }
     out
