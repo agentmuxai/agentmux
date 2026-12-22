@@ -122,6 +122,7 @@ fn failing_target() -> JudgeTarget {
     JudgeTarget {
         ask: Ask::Local { base: "http://127.0.0.1:9".to_string(), model: "m".to_string() },
         runner: runner::LOCAL_MODEL,
+        sign_in: String::new(),
         model: "m".to_string(),
         account: String::new(),
     }

@@ -36,12 +36,14 @@ pub(super) struct Due {
     pub notify: bool,
     /// The turn's "finished" notice has gone out already.
     pub announced: bool,
+    /// When the turn ended: a Stop since then takes the look away.
+    pub since_ms: u64,
 }
 
 impl Due {
     pub fn of(mode: SupervisorMode, facts: &TurnFacts, notify: bool) -> Self {
         let TurnFacts { trigger, steps, supervisor_cancelled, .. } = *facts;
-        Due { mode, trigger, steps, supervisor_cancelled, notify, announced: false }
+        Due { mode, trigger, steps, supervisor_cancelled, notify, announced: false, since_ms: facts.now_ms }
     }
 }
 
@@ -108,12 +110,13 @@ impl Supervisor {
             state.reason = mute.describe(now_ms);
             return self.save(block_id, generation, &state);
         }
-        if super::super::stopped_by_user(block_id) {
+        // After a restart nothing is kept: judged as a pane whose turn said nothing about itself.
+        let kept = self.due.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
+        let stopped = kept.is_some_and(|due| super::super::stopped_since(block_id, due.since_ms));
+        if stopped || super::super::stopped_by_user(block_id) {
             return self.stand_down_for_stop(block_id, generation, &block, mode, now_ms);
         }
         let Some(activity) = self.read_activity(&block) else { return self.save(block_id, generation, &state) };
-        // After a restart nothing is kept: judged as a pane whose turn said nothing about itself.
-        let kept = self.due.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
         let due = kept.filter(|d| d.mode == mode).unwrap_or(Due {
             mode,
             trigger: None,
@@ -121,6 +124,7 @@ impl Supervisor {
             supervisor_cancelled: false,
             notify: true,
             announced: false,
+            since_ms: now_ms,
         });
         let facts = self.facts_of(&block, mode, &due, &activity, now_ms);
         // What no judge is needed for may have changed since the turn ended.

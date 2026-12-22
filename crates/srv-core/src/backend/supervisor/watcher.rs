@@ -405,6 +405,9 @@ impl Supervisor {
         let retry_target;
         let mut outcome = judge::judge(&self.mstore, block_id, generation, turn, target).await;
         let mut never_ran = matches!(outcome, judge::Outcome::Superseded | judge::Outcome::Gated(_));
+        if let judge::Outcome::Failed(why) = &outcome {
+            super::runner::note_failure(target, why);
+        }
         let mut retry_ticket = None;
         if matches!(outcome, judge::Outcome::Failed(_)) && settings::enabled() && self.is_current(block_id, generation) && !turn_active(block_id) {
             never_ran = false;
@@ -427,6 +430,9 @@ impl Supervisor {
                     retry_ticket = Some(extra);
                 }
             }
+        }
+        if let judge::Outcome::Failed(why) = &outcome {
+            super::runner::note_failure(used, why);
         }
         if never_ran {
             super::caps::give_back(&self.mstore, &self.budget, ticket);

@@ -44,6 +44,8 @@ pub struct JudgeTarget {
     /// Whose sign-in a CLI judge runs on, for the logs: [`OWN_SIGN_IN`], or the donor agent's id. Empty for a model
     /// route or a local model.
     pub account: String,
+    /// The config folder a CLI judge signs in from (empty for the default one, and for no CLI).
+    pub sign_in: String,
 }
 
 /// [`JudgeTarget::account`] for a Claude pane judged on its own sign-in.
@@ -167,9 +169,9 @@ async fn claude_target(mstore: &Store, block: &Block) -> Option<JudgeTarget> {
     // account judges those.
     let in_container = crate::backend::container::container_of_meta(&block.meta).is_some();
     let elsewhere = crate::ambient::cli::recovery_skips(&block.meta);
-    if own && !elsewhere && !in_container && !own_account_unavailable(mstore, block) {
+    if own && !elsewhere && !in_container && !own_account_unavailable(mstore, block) && !sign_in_failed(&sign_in_key(&block.meta)) {
         let cli = CliTarget::from_meta(&block.meta)?;
-        return Some(cli_target(cli, OWN_SIGN_IN.to_string()));
+        return Some(cli_target(cli, OWN_SIGN_IN.to_string(), &block.meta));
     }
     donor_target(mstore, Some(&block.oid)).await
 }
@@ -179,15 +181,47 @@ fn own_account_unavailable(mstore: &Store, block: &Block) -> bool {
     crate::backend::agent_state::unavailable_of_block(mstore, None, &block.oid, agentmux_common::time::now_ms_u64()).is_some()
 }
 
-fn cli_target(cli: CliTarget, account: String) -> JudgeTarget {
-    JudgeTarget { ask: Ask::Cli(cli), runner: CLAUDE_HAIKU, model: crate::ambient::cli::AMBIENT_MODEL.to_string(), account }
+fn cli_target(cli: CliTarget, account: String, meta: &MetaMapType) -> JudgeTarget {
+    let (model, sign_in) = (crate::ambient::cli::AMBIENT_MODEL.to_string(), sign_in_key(meta));
+    JudgeTarget { ask: Ask::Cli(cli), runner: CLAUDE_HAIKU, model, account, sign_in }
+}
+
+/// How long a sign-in that failed is left alone: long enough not to fail every look, short enough to be tried again once
+/// the person has signed in.
+const FAILED_SIGN_IN_MS: u64 = 30 * 60 * 1000;
+
+/// The sign-ins that failed, by config folder, and until when each is left alone.
+static FAILED_SIGN_INS: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
+
+fn sign_in_key(meta: &MetaMapType) -> String {
+    crate::backend::blockcontroller::cmd_env_of(meta).remove("CLAUDE_CONFIG_DIR").unwrap_or_default()
+}
+
+fn sign_in_failed(key: &str) -> bool {
+    let now = agentmux_common::time::now_ms_u64();
+    FAILED_SIGN_INS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(k, until)| k == key && *until > now)
+}
+
+/// A judge call failed: when the CLI said its sign-in no longer works, that sign-in is left alone for a while.
+pub fn note_failure(target: &JudgeTarget, why: &str) {
+    const SAYS_SIGN_IN: [&str; 5] = ["failed to authenticate", "oauth session expired", "oauth token has expired", "please run /login", "authentication_error"];
+    let why = why.to_ascii_lowercase();
+    if !matches!(target.ask, Ask::Cli(_)) || !SAYS_SIGN_IN.iter().any(|s| why.contains(s)) {
+        return;
+    }
+    let now = agentmux_common::time::now_ms_u64();
+    let mut failed = FAILED_SIGN_INS.lock().unwrap_or_else(|e| e.into_inner());
+    failed.retain(|(key, until)| *until > now && key != &target.sign_in);
+    failed.push((target.sign_in.clone(), now + FAILED_SIGN_IN_MS));
+    tracing::warn!(account = %target.account, "supervisor: a judge sign-in failed; it is left alone for a while");
 }
 
 /// Another signed-in Claude agent's sign-in on this computer (never `exclude`'s own pane), when there is one.
 async fn donor_target(mstore: &Store, exclude: Option<&str>) -> Option<JudgeTarget> {
     let blocks = mstore.get_all::<Block>().ok()?;
     let now_ms = agentmux_common::time::now_ms_u64();
-    let donor = pick_donor(blocks.iter().map(|b| (b.oid.as_str(), &b.meta)), |id| {
+    let usable = blocks.iter().filter(|b| !sign_in_failed(&sign_in_key(&b.meta)));
+    let donor = pick_donor(usable.map(|b| (b.oid.as_str(), &b.meta)), |id| {
         exclude == Some(id) || crate::backend::agent_state::unavailable_of_block(mstore, None, id, now_ms).is_some()
     })?;
     let mut target = CliTarget::from_meta(donor)?;
@@ -196,7 +230,7 @@ async fn donor_target(mstore: &Store, exclude: Option<&str>) -> Option<JudgeTarg
         target.cli_path = path;
     }
     let who = obj::meta_get_string(donor, "agentId", "");
-    Some(cli_target(target, if who.is_empty() { "a donor agent".to_string() } else { who }))
+    Some(cli_target(target, if who.is_empty() { "a donor agent".to_string() } else { who }, donor))
 }
 
 /// Where the second try of a judgement goes when the first, through the Claude CLI, failed (a sign-in that expired, a stale
@@ -209,7 +243,8 @@ pub async fn retry_target(mstore: &Store, block: &Block, failed: &JudgeTarget) -
     }
     let chosen = JudgeSettings::current();
     let allowed = Allowed::of(mstore, block, &chosen);
-    if failed.account == OWN_SIGN_IN && allowed.check(Kind::Claude).is_ok() {
+    // Another agent's sign-in: after the pane's own, or after one that no longer works.
+    if (failed.account == OWN_SIGN_IN || sign_in_failed(&failed.sign_in)) && allowed.check(Kind::Claude).is_ok() {
         if let Some(donor) = donor_target(mstore, Some(&block.oid)).await {
             return Some(donor);
         }
@@ -241,7 +276,8 @@ fn route_target_with(chosen: &JudgeSettings, ready: impl Fn(&str, &str) -> bool)
     if route.is_empty() || model.is_empty() || !ready(route, model) {
         return None;
     }
-    Some(JudgeTarget { ask: Ask::Route { route: route.to_string(), model: model.to_string() }, runner: ROUTE_MODEL, model: format!("{route}/{model}"), account: String::new() })
+    let ask = Ask::Route { route: route.to_string(), model: model.to_string() };
+    Some(JudgeTarget { ask, runner: ROUTE_MODEL, model: format!("{route}/{model}"), account: String::new(), sign_in: String::new() })
 }
 
 /// The model server the settings name, else (not under `auto`, which uses only one the person named) the first model found
@@ -261,7 +297,7 @@ fn local_target_with(chosen: &JudgeSettings, found: &[LocalModel], own: &[String
         let pick = found.iter().find(|m| chosen.model.is_empty() || m.id == chosen.model)?;
         (pick.base_url.clone(), pick.id.clone())
     };
-    Some(JudgeTarget { ask: Ask::Local { base, model: model.clone() }, runner: LOCAL_MODEL, model, account: String::new() })
+    Some(JudgeTarget { ask: Ask::Local { base, model: model.clone() }, runner: LOCAL_MODEL, model, account: String::new(), sign_in: String::new() })
 }
 
 /// The Claude agent whose sign-in a judgement of another harness's agent runs on: a native Claude agent on its own
@@ -327,7 +363,7 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let own = pane(&store, "p-own", "loap", "claude-own");
         let _donor = pane(&store, "p-donor", "loap-3", "claude-donor");
-        let failed = cli_target(CliTarget::from_meta(&own.meta).unwrap(), OWN_SIGN_IN.to_string());
+        let failed = cli_target(CliTarget::from_meta(&own.meta).unwrap(), OWN_SIGN_IN.to_string(), &own.meta);
         let retry = retry_target(&store, &own, &failed).await.expect("another Claude agent can judge");
         assert_eq!(retry.account, "loap-3");
         assert!(matches!(retry.ask, Ask::Cli(_)));
@@ -339,7 +375,7 @@ mod tests {
         let own = pane(&store, "p-own", "loap", "claude-own");
         let _donor = pane(&store, "p-donor", "loap-3", "claude-donor");
         // Already on a donor, and no route or local model named: nothing else to ask.
-        let on_donor = cli_target(CliTarget::from_meta(&own.meta).unwrap(), "loap-3".to_string());
+        let on_donor = cli_target(CliTarget::from_meta(&own.meta).unwrap(), "loap-3".to_string(), &own.meta);
         assert!(retry_target(&store, &own, &on_donor).await.is_none());
         // A route model or a local model is asked again as it was.
         let route = route_target_with(&settings(JudgeChoice::Route, "openrouter", "small", ""), |_, _| true).unwrap();
@@ -347,7 +383,7 @@ mod tests {
         // No other Claude agent: nothing to retry on.
         let alone_store = Store::open_in_memory().unwrap();
         let alone = pane(&alone_store, "p-alone", "loap", "claude-own");
-        let failed = cli_target(CliTarget::from_meta(&alone.meta).unwrap(), OWN_SIGN_IN.to_string());
+        let failed = cli_target(CliTarget::from_meta(&alone.meta).unwrap(), OWN_SIGN_IN.to_string(), &alone.meta);
         assert!(retry_target(&alone_store, &alone, &failed).await.is_none(), "the pane's own account is never the second try");
     }
 
@@ -381,7 +417,7 @@ mod tests {
         settings::set_judge_for_test(settings(JudgeChoice::Auto, "", "", ""));
         let why = target_for(&store, &served).await.err().expect("no judge");
         assert!(why.starts_with(NOT_JUDGED) && why.contains("model server of its own"), "{why}");
-        let failed = cli_target(CliTarget::from_meta(&served.meta).unwrap(), "loap-3".to_string());
+        let failed = cli_target(CliTarget::from_meta(&served.meta).unwrap(), "loap-3".to_string(), &served.meta);
         assert!(retry_target(&store, &served, &failed).await.is_none());
         settings::set_judge_for_test(settings(JudgeChoice::Claude, "", "", ""));
         assert_eq!(target_for(&store, &served).await.ok().expect("chosen").account, "loap-3");
@@ -402,6 +438,27 @@ mod tests {
         assert!(why.starts_with(NOT_JUDGED) && why.contains("loap-3's sign-in"), "{why}");
         settings::set_judge_for_test(JudgeSettings { others: true, ..settings(JudgeChoice::Auto, "", "", "") });
         assert_eq!(target_for(&store, &codex).await.ok().expect("allowed").account, "loap-3");
+    }
+
+    /// A sign-in the CLI says no longer works is left alone: the retry goes to another agent's, and so does the next look.
+    #[tokio::test]
+    async fn a_sign_in_that_failed_is_not_picked_again_for_a_while() {
+        let store = Store::open_in_memory().unwrap();
+        let on = |id: &str, agent: &str, dir: &str| {
+            let mut block = pane(&store, id, agent, "claude");
+            block.meta.insert("cmd:env".into(), json!({ "CLAUDE_CONFIG_DIR": dir }));
+            store.update(&mut block).unwrap();
+            block
+        };
+        let asking = on("p-z", "deke", "C:/accounts/expired-asking");
+        let _dead = on("p-a", "loap", "C:/accounts/expired-donor");
+        let _live = on("p-b", "kimo", "C:/accounts/live");
+        let first = donor_target(&store, Some("p-z")).await.expect("the first by pane id");
+        assert_eq!(first.account, "loap");
+        note_failure(&first, "ambient CLI exited with status 1 | stderr: Failed to authenticate: OAuth session expired");
+        let next = retry_target(&store, &asking, &first).await.expect("another sign-in");
+        assert_eq!(next.account, "kimo");
+        assert_eq!(donor_target(&store, Some("p-z")).await.expect("the next look").account, "kimo");
     }
 
     /// A pane in a container does not run its own CLI on this computer for the judge: a donor's sign-in judges it.

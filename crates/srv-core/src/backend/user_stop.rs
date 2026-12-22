@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The user's Stop on an agent's turn, and the grace window after it. The
+//! A Stop on an agent's turn (the user's, or an agent's explicit stop of another), and the grace window after it. The
 //! turn end a Stop causes is the user's own action: the notification router
 //! sends no "finished" for it, and the Swarm Supervisor neither judges nor
 //! continues it (SPEC_SWARM_SUPERVISOR_2026_10_16.md §3.4). Recorded by
@@ -16,9 +16,9 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 /// action.
 pub const STOP_GRACE_MS: i64 = 15_000;
 
-/// How long a Stop is remembered for [`stopped_since`]: longer than the longest
-/// Supervisor wait before a continuation (`supervisor:cooldown`, 600 s).
-const STOP_KEEP_MS: i64 = 11 * 60 * 1000;
+/// How long a Stop is remembered for [`stopped_since`]: longer than the longest the Supervisor waits before it looks at an
+/// agent again (`supervisor:quiet`, a day).
+const STOP_KEEP_MS: i64 = 25 * 60 * 60 * 1000;
 
 /// block_id → when the user last stopped its turn (epoch ms).
 #[derive(Default)]
@@ -49,7 +49,7 @@ fn stops() -> MutexGuard<'static, Stops> {
     STOPS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The user pressed Stop on this block's turn.
+/// The user pressed Stop on this block's turn, or an agent stopped its agent.
 pub fn note_user_stop(block_id: &str) {
     stops().note(block_id, agentmux_common::time::now_ms());
 }

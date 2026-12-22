@@ -56,6 +56,12 @@ export const LEFT_AGENT_META: Record<string, null> = {
     "agent:prep": null,
     "agent:account_move": null,
     "agent:context": null,
+    // the Supervisor: a mode, a mute or limits set for this agent are not the next one's
+    "supervisor:mode": null,
+    "supervisor:setby": null,
+    "supervisor:mute": null,
+    "supervisor:limits": null,
+    "supervisor:state": null,
 };
 
 /**

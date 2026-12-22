@@ -40,6 +40,12 @@ describe("leavePaneAgent: an agent taken out of its pane in place", () => {
         }
     });
 
+    it("clears the Supervisor's mode and state, so the next agent doesn't inherit them", () => {
+        for (const key of ["supervisor:mode", "supervisor:setby", "supervisor:mute", "supervisor:limits", "supervisor:state"]) {
+            expect(LEFT_AGENT_META, key).toHaveProperty([key], null);
+        }
+    });
+
     it("a container agent's pane, after Back, holds no mode, image, command or environment of it (the merge srv does on SetMeta)", async () => {
         // srv's merge_meta: a null deletes the key, anything else is set.
         let meta: Record<string, unknown> = {
