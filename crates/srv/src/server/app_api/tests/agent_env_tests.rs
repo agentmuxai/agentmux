@@ -863,8 +863,8 @@ fn pane_env(state: &AppState, block_id: &str) -> Value {
 
 /// The pane holds the address from the definition's model vendor URL, which the launch puts first. The text naming the same
 /// address and then taking it away again (an Undo) must not take the provider's own address from the pane.
-#[test]
-fn taking_a_line_out_of_the_text_keeps_the_address_the_model_vendor_url_gave_the_pane() {
+#[tokio::test]
+async fn taking_a_line_out_of_the_text_keeps_the_address_the_model_vendor_url_gave_the_pane() {
     let state = test_state();
     let mut served = agent(&state, "host", false);
     served.model_vendor_base_url = SERVER.to_string();
@@ -882,8 +882,8 @@ TZ=1
 }
 
 /// An address only the text gave the pane goes back out with the text, as before.
-#[test]
-fn an_address_only_the_text_gave_the_pane_is_taken_out_with_it() {
+#[tokio::test]
+async fn an_address_only_the_text_gave_the_pane_is_taken_out_with_it() {
     let state = test_state();
     let plain = agent(&state, "host", false);
     let pane = pane_with_env(&state, &plain, json!({ "ANTHROPIC_BASE_URL": SERVER, "TZ": "1" }));
