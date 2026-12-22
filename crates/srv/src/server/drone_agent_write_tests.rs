@@ -395,3 +395,12 @@ async fn a_change_applied_after_the_countdown_raises_no_cap() {
     let caps = stored(&state, &drone.id).triggers()[0].policy.caps.clone().unwrap();
     assert!(caps.day_usd.unwrap() < 9999.0, "{caps:?}");
 }
+
+#[tokio::test]
+async fn a_new_drone_can_be_created_with_its_triggers() {
+    let state = crate::server::tests::test_state();
+    let trigger = json!({ "name": "nightly", "kind": "cron", "cron": "0 2 * * *", "tz": "UTC", "enabled": false });
+    let made = call(&state, "create", json!({ "name": "Nightly", "graph": plain("ok"), "triggers": [trigger] })).await.unwrap();
+    let drone = stored(&state, made["drone_id"].as_str().unwrap());
+    assert_eq!((drone.triggers().len(), drone.triggers()[0].id.is_empty(), drone.triggers()[0].enabled), (1, false, false));
+}

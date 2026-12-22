@@ -155,6 +155,10 @@ fn check_enabled_triggers(state: &AppState, who: (&str, &str), drone: &mut Drone
     // What is checked is what would be saved, not what was sent: a save keeps the stored `enabled` of a trigger whose
     // definition is unchanged.
     let mut saved = drone.clone();
+    // A new drone gets its id when it is saved, and a trigger is checked against one: any unused id does here.
+    if saved.id.is_empty() {
+        saved.id = uuid::Uuid::new_v4().to_string();
+    }
     crate::server::drone_triggers::normalize(state, &mut saved, &saved_by(who.1))?;
     drone.triggers = saved.triggers;
     if !drone.triggers().iter().any(|t| t.enabled) {
