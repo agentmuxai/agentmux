@@ -6,7 +6,7 @@
  * which double-click or F2 renames (SPEC_WORKSPACES_2026_10_23.md §5).
  */
 
-import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createSignal } from "solid-js";
@@ -25,7 +25,7 @@ const { rename, closedList, listClosed, removeOpen, reopen, removeClosed, showCo
         rename: vi.fn(async (_id: string, _name: string) => {}),
         closedList,
         listClosed: vi.fn(async () => closedList.current),
-        removeOpen: vi.fn(async (_w: { windowId: string | null; label: string }, onRemoving?: () => void, _onFailed?: () => void) => {
+        removeOpen: vi.fn(async (_w: { windowId: string | null; label: string }, onRemoving?: () => void, _onFailed?: () => void, _ask?: (q: { title: string; description: string; remove: () => Promise<void> }) => void) => {
             onRemoving?.();
         }),
         reopen: vi.fn(async (_ws: string) => {}),
@@ -87,7 +87,7 @@ vi.mock("@/app/store/services", () => ({
 vi.mock("@/app/window/window-close", () => ({
     requestRemoveWindow: removeOpen,
     reopenClosedWindow: reopen,
-    removeClosedWindow: removeClosed,
+    requestRemoveClosedWindow: async (w: { workspaceid: string }) => removeClosed(w.workspaceid),
 }));
 vi.mock("@/app/element/ui/open-menu-at", async (original) => ({ ...(await original<typeof import("@/app/element/ui/open-menu-at")>()), openMenuAt: showContextMenu }));
 vi.mock("@/app/store/flash-notifications", () => ({ pushNotification: vi.fn() }));
@@ -95,6 +95,7 @@ vi.mock("@/app/store/window-opacity-store", () => ({ liveWindowOpacity: () => nu
 vi.mock("@/app/store/window-appearance", () => ({ opacityFor: () => 1, openNewWindowFromHere: vi.fn() }));
 vi.mock("@/app/store/config-signals", () => ({ settingsAtom: () => ({}) }));
 
+import { pushNotification } from "@/app/store/flash-notifications";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { InstancePanel } from "./InstancePanel";
 
@@ -185,6 +186,20 @@ describe("InstancePanel workspace heading", () => {
         fireEvent.blur(screen.getByLabelText("Workspace name"));
         expect(rename).not.toHaveBeenCalled();
     });
+
+    it("says so when a rename fails", async () => {
+        rename.mockRejectedValueOnce(new Error("disk full"));
+        renderPanel();
+        fireEvent.dblClick(heading());
+        const input = screen.getByLabelText("Workspace name");
+        fireEvent.input(input, { target: { value: "Reviews" } });
+        fireEvent.keyDown(input, { key: "Enter" });
+        await waitFor(() =>
+            expect(pushNotification).toHaveBeenCalledWith(
+                expect.objectContaining({ title: "Couldn't rename the workspace", message: "disk full" })
+            )
+        );
+    });
 });
 
 describe("InstancePanel closed windows", () => {
@@ -236,7 +251,7 @@ describe("InstancePanel closed windows", () => {
         expect(reopen).toHaveBeenCalledWith("ws-2");
         fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
         expect(reopen).toHaveBeenCalledTimes(2);
-        expect(screen.queryByRole("button", { name: "Remove from workspace" })).toBeNull();
+        expect(screen.getByRole("button", { name: "Remove Scratch from workspace" })).toBeEnabled();
     });
 
     it("removes a closed window from its right-click menu, without reopening it", async () => {
@@ -258,10 +273,46 @@ describe("InstancePanel closed windows", () => {
             { label: "window-2", windowId: "win2" },
         ]);
         renderPanel();
-        const slots = screen.getAllByRole("button", { name: "Remove from workspace" });
+        const slots = screen.getAllByRole("button", { name: /^Remove .+ from workspace$/ });
         expect(slots).toHaveLength(2);
         fireEvent.click(slots[1]);
-        expect(removeOpen).toHaveBeenCalledWith({ windowId: "win2", label: "window-2" }, expect.any(Function), expect.any(Function));
+        expect(removeOpen).toHaveBeenCalledWith({ windowId: "win2", label: "window-2" }, expect.any(Function), expect.any(Function), expect.any(Function));
+    });
+
+    it("asks in the panel, not over the window, when an agent in the window is working", async () => {
+        setEntries([
+            { label: "main", windowId: "win1" },
+            { label: "window-2", windowId: "win2" },
+        ]);
+        const remove = vi.fn(async () => {});
+        removeOpen.mockImplementationOnce(async (_w, _removing, _failed, ask) => {
+            ask({ title: "Korp is working. Remove this window?", description: "This stops 1 agent.", remove });
+        });
+        const scrolled = vi.fn();
+        Element.prototype.scrollIntoView = scrolled;
+        renderPanel();
+        fireEvent.click(screen.getAllByRole("button", { name: /^Remove .+ from workspace$/ })[1]);
+        await flush();
+        // At a large chrome zoom the popover's own height would hide the buttons: the panel brings itself into view.
+        expect(scrolled).toHaveBeenCalledWith({ block: "nearest" });
+        const panel = screen.getByRole("group", { name: "Korp is working. Remove this window?" });
+        expect(panel).toHaveTextContent("This stops 1 agent.");
+        expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull();
+        expect(remove).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(screen.queryByRole("group", { name: "Korp is working. Remove this window?" })).toBeNull();
+        expect(remove).not.toHaveBeenCalled();
+
+        removeOpen.mockImplementationOnce(async (_w, _removing, _failed, ask) => {
+            ask({ title: "Korp is working. Remove this window?", description: "This stops 1 agent.", remove });
+        });
+        fireEvent.click(screen.getAllByRole("button", { name: /^Remove .+ from workspace$/ })[1]);
+        await flush();
+        fireEvent.click(screen.getByRole("button", { name: "Remove window" }));
+        await flush();
+        expect(remove).toHaveBeenCalledTimes(1);
+        expect(screen.queryByRole("group", { name: "Korp is working. Remove this window?" })).toBeNull();
     });
 
     it("the only open window's slot is disabled, closed windows or not", async () => {
@@ -379,7 +430,7 @@ describe("InstancePanel window slots", () => {
         twoOpen();
         renderPanel();
         await flush();
-        fireEvent.click(screen.getAllByRole("button", { name: "Remove from workspace" })[1]);
+        fireEvent.click(screen.getAllByRole("button", { name: /^Remove .+ from workspace$/ })[1]);
         await flush();
         expect(removeOpen).toHaveBeenCalledTimes(1);
         // the host reports the window gone; srv has not yet been asked about the slots again
@@ -398,8 +449,8 @@ describe("InstancePanel window slots", () => {
         ]);
         renderPanel();
         await flush();
-        fireEvent.click(screen.getAllByRole("button", { name: "Remove from workspace" })[1]);
-        expect(removeOpen).toHaveBeenCalledWith({ windowId: null, label: "window-2" }, expect.any(Function), expect.any(Function));
+        fireEvent.click(screen.getAllByRole("button", { name: /^Remove .+ from workspace$/ })[1]);
+        expect(removeOpen).toHaveBeenCalledWith({ windowId: null, label: "window-2" }, expect.any(Function), expect.any(Function), expect.any(Function));
     });
 
     it("a window removed from this panel leaves the list at once, before the host has dropped it, and the count follows", async () => {
@@ -407,7 +458,7 @@ describe("InstancePanel window slots", () => {
         renderPanel();
         await flush();
         expect(heading().textContent).toContain("3 windows");
-        fireEvent.click(screen.getAllByRole("button", { name: "Remove from workspace" })[1]);
+        fireEvent.click(screen.getAllByRole("button", { name: /^Remove .+ from workspace$/ })[1]);
         await flush();
         // the host still lists window-2 (it is being torn down), as it does for seconds, with its id already gone
         expect(names()).toEqual(["Alpha", "Charlie"]);
@@ -422,11 +473,11 @@ describe("InstancePanel window slots", () => {
             onRemoving?.();
             onFailed?.(); // closeWindow refused
         });
-        fireEvent.click(screen.getAllByRole("button", { name: "Remove from workspace" })[1]);
+        fireEvent.click(screen.getAllByRole("button", { name: /^Remove .+ from workspace$/ })[1]);
         await flush();
         expect(names()).toEqual(["Alpha", "Bravo", "Charlie"]);
         // removed for real this time: the host drops it, then a new window takes the label
-        fireEvent.click(screen.getAllByRole("button", { name: "Remove from workspace" })[1]);
+        fireEvent.click(screen.getAllByRole("button", { name: /^Remove .+ from workspace$/ })[1]);
         await flush();
         expect(names()).toEqual(["Alpha", "Charlie"]);
         setEntries([
@@ -691,7 +742,7 @@ describe("InstancePanel stays current while open", () => {
         removeOpen.mockImplementationOnce(async () => {});
         renderPanel();
         await vi.advanceTimersByTimeAsync(10);
-        fireEvent.click(screen.getAllByRole("button", { name: "Remove from workspace" })[1]);
+        fireEvent.click(screen.getAllByRole("button", { name: /^Remove .+ from workspace$/ })[1]);
         await vi.advanceTimersByTimeAsync(10);
         setEntries([{ label: "main", windowId: "win1" }]);
         await vi.advanceTimersByTimeAsync(10);

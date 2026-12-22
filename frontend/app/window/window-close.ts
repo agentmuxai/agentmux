@@ -14,7 +14,7 @@ import { atoms, getApi, openWindowEntriesAtom, pushNotification } from "@/store/
 import { RpcApi } from "@/store/rpc-api";
 import { TabRpcClient } from "@/store/rpc-util";
 import { keepsRunningSetting } from "@/app/view/agent/shutdown/keeps-running-text";
-import { RemoveWindowConfirm, WindowCloseConfirm } from "./window-close-confirm";
+import { WindowCloseConfirm } from "./window-close-confirm";
 import { confirmClosingUnsaved, unsavedBlocks } from "@/app/view/editor/editor-unsaved";
 import { revealForQuestion } from "@/app/view/editor/editor-unsaved-reveal";
 
@@ -71,11 +71,15 @@ export function closeWarningText(
     };
 }
 
-/** Removing an open window while an agent in it is working. */
-export function removeWarningText(agents: WindowAgent[], workspace: string): { title: string; description: string } {
+/** Removing an open window while an agent in it is working. `keepsRunning`: its agents outlive it. */
+export function removeWarningText(
+    agents: WindowAgent[],
+    workspace: string,
+    keepsRunning = false
+): { title: string; description: string } {
     return {
         title: t("windowClose.removeTitle", { working: workingLine(agents), workspace }),
-        description: t("windowClose.removeStops", { count: agents.length }),
+        description: t(keepsRunning ? "windowClose.removeKeeps" : "windowClose.removeStops", { count: agents.length }),
     };
 }
 
@@ -104,7 +108,7 @@ let asking = false;
 
 /** The window's agents, unless a close is already being asked about. */
 async function agentsUnlessAsking(windowId: string): Promise<WindowAgent[] | null> {
-    const open = modalsModel.isModalOpen(WindowCloseConfirm) || modalsModel.isModalOpen(RemoveWindowConfirm);
+    const open = modalsModel.isModalOpen(WindowCloseConfirm);
     if (asking || open) return null;
     asking = true;
     try {
@@ -140,6 +144,14 @@ export async function requestCloseWindow(): Promise<void> {
     });
 }
 
+/** What the status bar panel asks before it removes a window with agents at stake. */
+export interface RemoveQuestion {
+    title: string;
+    description: string;
+    /** Runs when the person says yes. */
+    remove: () => Promise<void>;
+}
+
 /** The status bar panel's delete for an open window: asks first when an agent
  *  in it is mid-turn, then closes it with its contents deleted (srv
  *  `DiscardWorkspaceOnClose`). `onRemoving` runs once the contents are deleted,
@@ -149,15 +161,20 @@ export async function requestCloseWindow(): Promise<void> {
  *  so it is closed by its label; the row's trash never does nothing.
  *  `onFailed` runs if the window then does not close (after `onRemoving`, which
  *  the caller undoes there): also on the path where an agent is working and the
- *  answer comes from the confirm panel, after this promise has resolved. */
+ *  answer comes from the confirm panel, after this promise has resolved.
+ *  `ask` shows that confirm where the caller lives (the status bar panel's
+ *  row), not over the window: it gets the words and the `remove` to run on a yes.
+ *  `close` closes the window by its label; a floating pane's goes another way. */
 export async function requestRemoveWindow(
     w: { windowId: string | null; label: string },
-    onRemoving?: () => void,
-    onFailed?: () => void,
+    onRemoving: (() => void) | undefined,
+    onFailed: (() => void) | undefined,
+    ask: (question: RemoveQuestion) => void,
+    close: (label: string) => Promise<void> = (label) => getApi().closeWindow(label),
 ): Promise<void> {
     const closeIt = async (): Promise<void> => {
         try {
-            await getApi().closeWindow(w.label);
+            await close(w.label);
         } catch (err) {
             notifyError(t("windowClose.removeFailed"), err);
             onFailed?.();
@@ -187,7 +204,8 @@ export async function requestRemoveWindow(
         await remove();
         return;
     }
-    openModal(RemoveWindowConfirm, { ...removeWarningText(agents, currentWorkspaceName()), onConfirm: remove });
+    const keeps = keepsRunningSetting((settingsAtom() as Record<string, unknown> | null)?.["agents:always_available"]);
+    ask({ ...removeWarningText(agents, currentWorkspaceName(), keeps), remove });
 }
 
 /** Reopen a closed window where it was; its agents resume. */
@@ -198,6 +216,28 @@ export async function reopenClosedWindow(workspaceId: string): Promise<void> {
     } catch (err) {
         notifyError(t("windowClose.reopenFailed"), err);
     }
+}
+
+/** The status bar panel's delete for a closed window: asks first when agents are still running without it
+ *  (they keep running; its tabs and panes go), else removes it at once. `onRemoved` runs after. */
+export async function requestRemoveClosedWindow(
+    w: { workspaceid: string; running: number },
+    onRemoved: () => void,
+    ask: (question: RemoveQuestion) => void,
+): Promise<void> {
+    const remove = async (): Promise<void> => {
+        await removeClosedWindow(w.workspaceid);
+        onRemoved();
+    };
+    if (w.running <= 0) {
+        await remove();
+        return;
+    }
+    ask({
+        title: t("windowClose.removeClosedTitle", { workspace: currentWorkspaceName() }),
+        description: t("windowClose.removeClosedKeeps", { count: w.running }),
+        remove,
+    });
 }
 
 /** Remove a closed window from the workspace without reopening it. */

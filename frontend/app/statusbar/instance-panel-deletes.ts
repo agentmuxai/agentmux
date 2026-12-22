@@ -1,0 +1,49 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/** What the status bar panel's trash does, for each kind of line. */
+
+import { getApi, type FloatingPaneEntry, type WindowEntry } from "@/store/global";
+import { type ClosedWindow } from "@/store/services";
+import { requestRemoveClosedWindow, requestRemoveWindow, type RemoveQuestion } from "@/app/window/window-close";
+import { createSignal } from "solid-js";
+import { isHeldWindow } from "./window-slot-keys";
+
+interface PanelDeletes {
+    onlyOpenWindow: () => boolean;
+    resolveEntryWindowId: (entry: WindowEntry) => string | null;
+    /** A window being removed gives up its slot, and leaves the list (or comes back when its close fails). */
+    discard: (entry: WindowEntry) => void;
+    hide: (label: string, hidden: boolean) => void;
+    refreshClosed: () => void;
+}
+
+export function useInstancePanelDeletes(p: PanelDeletes) {
+    // What a delete asks first, when agents are at stake (window-close.ts): a panel in this popover, over nothing.
+    const [removeQuestion, setRemoveQuestion] = createSignal<RemoveQuestion | null>(null);
+    const removeOpen = (entry: WindowEntry) => {
+        if (p.onlyOpenWindow() || removeQuestion()) return;
+        // A row whose window id has not arrived (no opacity slider yet) is closed by its label, not ignored.
+        const label = entry.label;
+        void requestRemoveWindow(
+            { windowId: p.resolveEntryWindowId(entry), label },
+            () => {
+                p.discard(entry);
+                p.hide(label, true); // the window is certain to go: its row goes now
+            },
+            () => p.hide(label, false), // the close failed (it said so): the window is still there
+            setRemoveQuestion,
+        ).then(p.refreshClosed);
+    };
+    const removeClosed = (w: ClosedWindow) => {
+        if (isHeldWindow(w) || removeQuestion()) return;
+        void requestRemoveClosedWindow(w, p.refreshClosed, setRemoveQuestion);
+    };
+    // A floating pane is a window of its own, closed by the route its own code uses.
+    const removeFloating = (entry: FloatingPaneEntry) => {
+        if (removeQuestion()) return;
+        const closeIt = (label: string) => getApi().closeWindowByLabel(label);
+        void requestRemoveWindow({ windowId: entry.windowId, label: entry.label }, undefined, undefined, setRemoveQuestion, closeIt);
+    };
+    return { removeQuestion, clearRemoveQuestion: () => void setRemoveQuestion(null), removeOpen, removeClosed, removeFloating };
+}
