@@ -44,6 +44,9 @@ pub struct Options {
     /// Also withhold anything shaped like a key or token (a saved file; not a move, which would change tool output
     /// the agent may rely on).
     pub scrub_shape: bool,
+    /// A hand-over: the computer the agent is going to (`a file` when it goes by file). The file then carries the mark that says
+    /// the agent does not run where it was made; absent, it is a copy of an agent that may keep running.
+    pub hand_over_to: Option<String>,
     pub app_version: String,
     pub instance_id: String,
     pub host_hint: String,
@@ -111,6 +114,9 @@ pub(crate) fn build_in_pieces<W: Write + Seek>(
     portable.description = clean(&portable.description, opts);
     portable.branch_label = clean(&portable.branch_label, opts);
     w.add_bytes("agent.json", &portable.to_json()?)?;
+    if let Some(to) = &opts.hand_over_to {
+        w.add_bytes(super::manifest::HANDOVER_PART, &serde_json::to_vec(&serde_json::json!({ "to": to })).map_err(|e| ArchiveError::Io(e.to_string()))?)?;
+    }
 
     let memory_files = if opts.memory { add_memory(&mut w, def, inputs, opts, &mut warnings)? } else { 0 };
     let sessions = if opts.history { add_history(&mut w, def, inputs, opts, (limits, piece), &mut warnings)? } else { 0 };

@@ -61,7 +61,7 @@ fn world_with(description: &str) -> World {
 }
 
 fn opts(history: bool, scrub_shape: bool) -> Options {
-    Options { memory: true, history, scrub_shape, app_version: "0.60.48".into(), instance_id: "inst".into(), host_hint: "narko".into() }
+    Options { memory: true, history, scrub_shape, hand_over_to: None, app_version: "0.60.48".into(), instance_id: "inst".into(), host_hint: "narko".into() }
 }
 
 fn read_all(bytes: Vec<u8>) -> (ArchiveReader<Cursor<Vec<u8>>>, Vec<String>) {
@@ -217,4 +217,28 @@ fn a_long_conversation_goes_in_parts_of_whole_lines_that_together_are_all_of_it(
     assert_eq!(String::from_utf8(joined).unwrap(), body, "the parts together are the whole conversation");
     let md = String::from_utf8(r.read_part_bytes("history/transcript.md", 1 << 20).unwrap()).unwrap();
     assert!(md.contains("message number 39"), "{md}");
+}
+
+#[test]
+fn only_a_hand_over_writes_the_mark_and_the_signature_covers_it() {
+    let w = world();
+    let inputs = Inputs { mstore: &w.mstore, id_store: &w.id_store, transcripts: Some(&w.transcripts) };
+    let build_with = |hand_over_to: Option<&str>| {
+        let o = Options { hand_over_to: hand_over_to.map(str::to_string), ..opts(false, false) };
+        let (_, out) = build(Cursor::new(Vec::new()), &w.def, &inputs, &o, Limits::default(), Some(&signer)).unwrap();
+        out.into_inner()
+    };
+    let (plain, plain_paths) = read_all(build_with(None));
+    assert!(!plain.manifest().was_handed_over() && !plain_paths.iter().any(|p| p == "handover.json"), "{plain_paths:?}");
+    assert!(matches!(plain.signature(), SignatureState::Valid { .. }));
+
+    let (mut handed, paths) = read_all(build_with(Some("narko")));
+    assert!(handed.manifest().was_handed_over() && paths.iter().any(|p| p == "handover.json"), "{paths:?}");
+    assert!(matches!(handed.signature(), SignatureState::Valid { .. }));
+    let mark: serde_json::Value = serde_json::from_slice(&handed.read_part_bytes("handover.json", 1 << 16).unwrap()).unwrap();
+    assert_eq!(mark["to"], "narko");
+    // The mark is in what the signature covers: taking it out of the manifest changes the signed bytes.
+    let mut without = handed.manifest().clone();
+    without.parts.retain(|p| p.path != "handover.json");
+    assert_ne!(without.signed_bytes(), handed.manifest().signed_bytes());
 }

@@ -28,7 +28,7 @@ fn archive_of(state: &AppState, def: &AgentDefinition, dir: &Path) -> (PathBuf, 
     let path = dir.join(format!("{}.abf", def.id));
     let handle = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).unwrap();
     let inputs = Inputs { mstore: &state.mstore, id_store: &state.id_store, transcripts: None };
-    let opts = Options { memory: false, history: false, scrub_shape: true, app_version: "0.0.0".into(), instance_id: "source".into(), host_hint: "source-host".into() };
+    let opts = Options { memory: false, history: false, scrub_shape: true, hand_over_to: None, app_version: "0.0.0".into(), instance_id: "source".into(), host_hint: "source-host".into() };
     let signing = ed25519_dalek::SigningKey::from_bytes(&SEED);
     let sign = |bytes: &[u8]| Some((signing.verifying_key().to_bytes(), ed25519_dalek::Signer::sign(&signing, bytes).to_bytes()));
     let signer: Option<&dyn Fn(&[u8]) -> Option<([u8; 32], [u8; 64])>> = Some(&sign);

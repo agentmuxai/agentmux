@@ -2516,7 +2516,7 @@
           "type": "integer"
         },
         "mode": {
-          "description": "import: move (default) keeps the agent's id; copy makes a new agent with a new id",
+          "description": "import: move keeps the agent's id (the default for a file a hand-over wrote); copy makes a new agent with a new id (the default for any other file, which may be of an agent still running where it was exported)",
           "enum": [
             "move",
             "copy"
