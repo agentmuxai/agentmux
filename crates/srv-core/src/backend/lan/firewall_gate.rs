@@ -10,6 +10,7 @@
 //! one place and `firewall.rs` stays under the file-size ratchet.
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::net::Ipv4Addr;
 use std::path::Path;
 
@@ -31,18 +32,37 @@ pub(crate) fn note_verdict(status: Option<FirewallStatus>) {
 pub fn health_entry() -> Option<serde_json::Value> {
     let status = VERDICT.read().ok().and_then(|v| *v)?;
     let helper = std::env::current_exe().ok().and_then(|exe| super::firewall_setup::helper_exe(&exe));
-    Some(entry_for(status, helper.as_deref(), super::firewall_setup::server_ports()))
+    let program = step_program(helper.as_deref(), std::env::var_os("PATH").as_deref());
+    Some(entry_for(status, &program, super::firewall_setup::server_ports()))
+}
+
+/// How the step names the helper, so that it can be pasted into Command Prompt or PowerShell: `agentmux` where that name on
+/// `path_var` is this very program, else its path. A path that needs quotes goes through `cmd /c call`, since PowerShell
+/// refuses a command that starts with a quoted string.
+fn step_program(helper: Option<&Path>, path_var: Option<&OsStr>) -> String {
+    let Some(helper) = helper else { return "agentmux.exe".to_string() };
+    let named = path_var.and_then(|v| {
+        std::env::split_paths(v).find_map(|dir| ["agentmux.exe", "agentmux.cmd", "agentmux.bat", "agentmux.ps1"].iter().map(|n| dir.join(n)).find(|p| p.is_file()))
+    });
+    if named.and_then(|p| p.canonicalize().ok()).is_some_and(|p| helper.canonicalize().is_ok_and(|h| h == p)) {
+        return "agentmux".to_string();
+    }
+    let path = helper.display().to_string();
+    if path.chars().all(|c| c.is_alphanumeric() || "\\/:._-~".contains(c)) {
+        path
+    } else {
+        format!("cmd /c call \"{path}\"")
+    }
 }
 
 /// The verdict and, when the setup can fix it, the one step that does, for someone at the computer.
-fn entry_for(status: FirewallStatus, helper: Option<&Path>, server_ports: &[u16]) -> serde_json::Value {
+fn entry_for(status: FirewallStatus, program: &str, server_ports: &[u16]) -> serde_json::Value {
     let mut entry = serde_json::json!({ "status": status.wire() });
     if matches!(status, FirewallStatus::NeedsSetup | FirewallStatus::Blocked) {
-        let program = helper.map_or_else(|| "agentmux.exe".to_string(), |p| format!("\"{}\"", p.display()));
         let ports = super::firewall_setup::port_args(server_ports).join(" ");
         let ports = if ports.is_empty() { ports } else { format!(" {ports}") };
         entry["admin_step"] = format!(
-            "Other computers cannot reach this one. Run once on it, and allow the administrator prompt: {program} {CONFIGURE_FLAG}{ports}"
+            "Other computers cannot reach this one. Run this once on it and allow the administrator prompt; the state here can take up to 30 seconds to change afterwards: {program} {CONFIGURE_FLAG}{ports}"
         )
         .into();
     }
@@ -430,15 +450,32 @@ mod tests {
 
     #[test]
     fn app_health_names_the_one_admin_step() {
-        let helper = Path::new(r"C:\AgentMux\0.60.91\bin\agentmux.exe");
-        let said = entry_for(FirewallStatus::NeedsSetup, Some(helper), &[]);
+        let said = entry_for(FirewallStatus::NeedsSetup, "agentmux", &[]);
         assert_eq!(said["status"], "needs-setup");
         let step = said["admin_step"].as_str().unwrap();
-        assert!(step.contains(r#""C:\AgentMux\0.60.91\bin\agentmux.exe" --configure-lan-firewall"#), "{step}");
-        assert!(entry_for(FirewallStatus::Blocked, None, &[])["admin_step"].as_str().unwrap().ends_with("agentmux.exe --configure-lan-firewall"));
-        assert!(entry_for(FirewallStatus::Ok, Some(helper), &[]).get("admin_step").is_none());
-        let headless = entry_for(FirewallStatus::NeedsSetup, None, &[7380, 7381]);
-        assert!(headless["admin_step"].as_str().unwrap().ends_with("--configure-lan-firewall --lan-tcp-ports 7380,7381"), "{headless}");
+        assert!(step.ends_with(": agentmux --configure-lan-firewall"), "{step}");
+        assert!(step.contains("up to 30 seconds"), "{step}");
+        assert!(entry_for(FirewallStatus::Ok, "agentmux", &[]).get("admin_step").is_none());
+        let headless = entry_for(FirewallStatus::Blocked, "agentmux", &[7380, 7381]);
+        assert!(headless["admin_step"].as_str().unwrap().ends_with("agentmux --configure-lan-firewall --lan-tcp-ports 7380,7381"), "{headless}");
+    }
+
+    #[test]
+    fn the_step_names_the_helper_so_that_either_shell_runs_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let helper = dir.path().join("agentmux.exe");
+        std::fs::write(&helper, b"").unwrap();
+        assert_eq!(step_program(Some(&helper), Some(dir.path().as_os_str())), "agentmux");
+        // Not on PATH, or another program of that name is: its path.
+        let other = tempfile::tempdir().unwrap();
+        std::fs::write(other.path().join("agentmux.exe"), b"").unwrap();
+        for path_var in [None, Some(other.path().as_os_str())] {
+            assert!(step_program(Some(&helper), path_var).contains(&helper.display().to_string()));
+        }
+        assert_eq!(step_program(Some(Path::new(r"C:\AgentMux\bin\agentmux.exe")), None), r"C:\AgentMux\bin\agentmux.exe");
+        // Never a command that starts with a quote, which PowerShell reads as a string.
+        assert_eq!(step_program(Some(Path::new(r"C:\Program Files\AgentMux\agentmux.exe")), None), r#"cmd /c call "C:\Program Files\AgentMux\agentmux.exe""#);
+        assert_eq!(step_program(None, None), "agentmux.exe");
     }
 
     /// The rules the admin step leaves on a computer that had none, read as the firewall check reads them.
