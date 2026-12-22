@@ -20,6 +20,7 @@ import type { ChatConversation } from "../chat/chat-model";
 import { ChatRail } from "../chat/chat-rail";
 import { ChatSearch } from "../chat/chat-search";
 import { ChatTimeline } from "../chat/chat-timeline";
+import { reportChatView } from "@/app/chat/chat-visibility";
 import { chatConversations, chatStatus, conversationById, reloadChat, retainChat } from "../chat/chat-store";
 import { registeredPeopleSections, registeredPersonPage, type PeopleSection, type PeopleSectionHost } from "./people-sections";
 import "../chat/chat.scss";
@@ -70,6 +71,12 @@ function createDrafts(ctx: PaneTabHostContext) {
         saveTimer = setTimeout(save, DRAFT_SAVE_MS);
     };
     return { drafts, onDraft };
+}
+
+/** Tells what this pane has on screen, so that a message there raises no toast. */
+function reportShownConversation(ctx: PaneTabHostContext, onScreen: Accessor<string | null>) {
+    createEffect(() => reportChatView(ctx.blockId, ctx.visibility() === "active" ? onScreen() : null));
+    onCleanup(() => reportChatView(ctx.blockId, null));
 }
 
 /** The pane's width, watched, and whether it is narrow. */
@@ -281,6 +288,10 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     createEffect(on([shownId, personId], () => setCreating(false), { defer: true }));
     const showRail = () => (narrow() ? onRail() : railOpen());
     const showMain = () => !narrow() || !onRail();
+    reportShownConversation(ctx, () => {
+        const covered = creating() || Boolean(personId() && registeredPersonPage());
+        return showMain() && !covered ? (current()?.id ?? null) : null;
+    });
     const head = () => (
         <BackOrRail narrow={narrow()} railOpen={railOpen()} onBack={() => setOnRail(true)} onToggleRail={() => ctx.setMeta({ "chat:rail": railOpen() ? false : null })} />
     );
