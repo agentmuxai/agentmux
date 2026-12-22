@@ -4,7 +4,7 @@
 // The Groups part of Memory → Dreams: the dream groups in the order that ranks them, the agents each picks and dreams
 // for now, and each runner with its privacy level (SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL §3.6). Read only:
 // srv takes `agent:memory:dream_groups` from the AgentMux window only, and it changes nothing.
-// reactive-coverage: the groups are read when the part opens and again from its Refresh button; the roster they are
+// reactive-coverage: one-shot the groups are read when the part opens and again from its Refresh button; the roster they are
 // previewed against is srv's, so a change there shows on the next read
 
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
