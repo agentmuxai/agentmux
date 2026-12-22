@@ -14,7 +14,7 @@ import { join } from "node:path";
 import * as sass from "sass";
 import { beforeAll, describe, expect, it } from "vitest";
 import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "@/app/view/agent/components/layout-browser";
-import { stageNameBreaks } from "./kanban-stage-name";
+import { stageNameBreaks, stageStripNameBreaks } from "./kanban-stage-name";
 
 const BROWSER = findBrowser();
 if (!BROWSER) console.info(NO_BROWSER_HINT);
@@ -38,13 +38,14 @@ function breakClass(base: string, name: string): string {
     return stageNameBreaks(name) ? `${base} ${base}--break` : base;
 }
 
-/** One stage cell per name, the way the strip renders them: name, then count. The strip name carries no break class: its stylesheet breaks a word only where the rendered word is wider than the cell. */
+/** One stage cell per name, the way the strip renders them: name, then count. The strip name carries the break class only for a word longer than any built-in stage word. */
 function strip(names: string[]): string {
     const cells = names.map((n, i) => {
         const arrow = i > 0 ? `<span class="kanban-stage-strip__arrow">→</span>` : "";
+        const nameClass = stageStripNameBreaks(n) ? "kanban-stage-strip__name kanban-stage-strip__name--break" : "kanban-stage-strip__name";
         return (
             `${arrow}<button type="button" class="ui-button kanban-stage-strip__stage">` +
-            `<span class="kanban-stage-strip__name">${n}</span>` +
+            `<span class="${nameClass}">${n}</span>` +
             `<span class="kanban-stage-strip__count">${i + 3}</span></button>`
         );
     }).join("");
@@ -303,10 +304,10 @@ describe.skipIf(!BROWSER)("Kanban section bar", () => {
 
     it("keeps a short name whole on a wide face at 168 px / 200%", () => {
         const m = measured.wide168z2;
-        // The bar and column names keep their whole words on a wide face. The strip breaks by fit instead:
-        // on this synthetic wide face even an ordinary word can be wider than its cell, and there it may
-        // split; its whole-word guarantee at the app font is asserted below.
-        const ordinary = m.broken.filter((part) => !part.includes("AwaitingImplementation"));
+        // The bar, column and strip names keep their whole words on a wide face: only a word longer
+        // than a normal stage word carries the break class, and on this synthetic wide face an
+        // ordinary strip word clips at its cell instead of splitting.
+        const ordinary = [...m.broken, ...m.stripBroken].filter((part) => !part.includes("AwaitingImplementation"));
         expect(ordinary, `short names split on a wide face (${ordinary.join(", ")})`).toEqual([]);
         expect(m.broken.some((part) => part.includes("AwaitingImplementation"))).toBe(true);
         expect(m.stripBroken.some((part) => part.includes("AwaitingImplementation"))).toBe(true);
