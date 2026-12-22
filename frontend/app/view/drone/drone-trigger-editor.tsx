@@ -7,7 +7,7 @@
 // Fields the editor does not show (a template, its params, outputs, secrets, retries, approval,
 // results, and filter keys it does not collect) are carried through from the stored trigger untouched.
 
-import { For, Show, createSignal, type JSX } from "solid-js";
+import { For, Show, createSignal, onCleanup, type JSX } from "solid-js";
 import { createStore, type SetStoreFunction } from "solid-js/store";
 
 import { Button, Field, SegmentedControl, Select, TextInput, type SelectOption } from "@/app/element/ui";
@@ -494,6 +494,8 @@ export function TriggerEditor(props: { model: DroneViewModel; trigger: DroneTrig
     const m = props.model;
     const [form, setForm] = createStore<TriggerForm>(formFromTrigger(props.trigger));
     const [errors, setErrors] = createSignal<string[]>([]);
+    const asOpened = JSON.stringify(formFromTrigger(props.trigger));
+    onCleanup(m.watchTriggerForm(() => JSON.stringify(form) !== asOpened));
     const save = () => {
         const built = triggerFromForm(form, props.trigger, m.draftAtom().name);
         if (built.errors.length > 0) {

@@ -588,6 +588,17 @@ export class DroneViewModel {
         }
     }
 
+    /** Whether the open trigger form holds something typed that it has not put in the draft yet. */
+    private openFormEdited: (() => boolean) | null = null;
+
+    /** The open trigger form says how to tell that it was typed in; the answer undoes it when the form closes. */
+    watchTriggerForm(edited: () => boolean): () => void {
+        this.openFormEdited = edited;
+        return () => {
+            if (this.openFormEdited === edited) this.openFormEdited = null;
+        };
+    }
+
     /** The open drone was saved by someone else? A clean pane shows theirs; one with unsaved edits asks. Nothing typed is lost unasked. */
     private async checkOpenDrone(): Promise<void> {
         const id = this.draftAtom().id;
@@ -600,7 +611,7 @@ export class DroneViewModel {
             // A save of ours began, or another drone was opened, while this was asked.
             if (!stored || this.saving || this.base !== base || this.draftAtom().id !== id) return;
             const by = savedByName(st.saved_by);
-            if (droneContent(this.draftAtom()) === base.content) {
+            if (droneContent(this.draftAtom()) === base.content && !this.openFormEdited?.()) {
                 this.setDraft(stored);
                 this.base = { content: droneContent(stored), revision: st.revision };
                 this._changed[1]({ by, reloaded: true, stored, revision: st.revision });
