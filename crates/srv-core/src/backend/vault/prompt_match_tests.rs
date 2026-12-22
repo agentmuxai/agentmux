@@ -369,3 +369,67 @@ fn the_words_keep_a_hostile_realm_to_one_short_line() {
     let text = words(&Why::Several(2), SITE, &long);
     assert!(!text.contains('\n') && text.len() < 400, "{text}");
 }
+
+// ── a login that lists further origins (`also_sites`) ──────────────────────────────────────────────────────────
+
+const HOST_B: &str = "https://b.staging.example.com";
+
+fn at_b(profile: &str, realm: &str) -> Space {
+    space(profile, HOST_B, realm)
+}
+
+#[test]
+fn a_login_that_lists_the_origin_answers_its_prompt_by_realm_its_own_and_shared() {
+    let s = store();
+    let id = login_at(&s, "personal", SITE, "alex", &[("realm", REALM), ("also_sites", HOST_B)]);
+    let m = answer(&s, &at_b(signins::PERSONAL, REALM), None).unwrap();
+    assert_eq!((m.row.id.as_str(), m.shared, m.first), (id.as_str(), false, false));
+    assert!(shares::add(&s, &id, PULP).unwrap());
+    let m = answer(&s, &at_b(&own(PULP), REALM), Some(&pulp())).unwrap();
+    assert_eq!((m.row.id.as_str(), m.shared, m.first), (id.as_str(), true, false));
+    // Exact origins only: not a sibling, and not for another realm or a proxy.
+    assert_eq!(why(&s, &space(signins::PERSONAL, "https://c.staging.example.com", REALM), None), Why::NoLogin);
+    assert_eq!(why(&s, &at_b(signins::PERSONAL, "Another"), None), Why::RealmMismatch(vec![REALM.to_string()]));
+    assert_eq!(why(&s, &Space { proxy: true, ..at_b(signins::PERSONAL, REALM) }, None), Why::NoLogin);
+}
+
+#[test]
+fn a_login_saved_for_the_origin_comes_before_one_that_only_lists_it() {
+    let s = store();
+    let own_b = login_at(&s, "personal", HOST_B, "sam", &[("realm", REALM)]);
+    // Saved afterwards, so newer: it still does not take the other host's prompt.
+    login_at(&s, "personal", SITE, "alex", &[("realm", REALM), ("also_sites", HOST_B)]);
+    assert_eq!(answer(&s, &at_b(signins::PERSONAL, REALM), None).unwrap().row.id, own_b);
+    // The same for the first use: the host's own realm-less login is not one of "two".
+    let s = store();
+    let own_b = login_at(&s, "personal", HOST_B, "sam", &[]);
+    login_at(&s, "personal", SITE, "alex", &[("also_sites", HOST_B)]);
+    let m = answer(&s, &at_b(signins::PERSONAL, REALM), None).unwrap();
+    assert_eq!((m.row.id, m.first), (own_b, true));
+}
+
+#[test]
+fn a_first_use_at_a_listed_origin_never_writes_the_realm() {
+    let s = store();
+    let id = login_at(&s, "personal", SITE, "alex", &[("also_sites", HOST_B)]);
+    let sp = at_b(signins::PERSONAL, REALM);
+    let m = answer(&s, &sp, None).unwrap();
+    assert_eq!((m.row.id.as_str(), m.first), (id.as_str(), true));
+    assert!(fill_first(&s, &sp, None, &id, "pulp").unwrap().is_some());
+    assert!(!record_realm(&s, &sp, None, &id, "you").unwrap());
+    assert!(!signins::fields_of(&s.vault_get(&id).unwrap().unwrap()).contains_key("realm"));
+    // The login's own site still does.
+    assert!(record_realm(&s, &here(REALM), None, &id, "you").unwrap());
+}
+
+#[test]
+fn a_remembered_yes_does_not_carry_to_a_listed_origin() {
+    let s = store();
+    let id = login_at(&s, "personal", SITE, "alex", &[("realm", REALM), ("also_sites", HOST_B)]);
+    let row = || s.vault_get(&id).unwrap().unwrap();
+    signins::approve_use(&s, &at_b(signins::PERSONAL, REALM)).unwrap();
+    assert!(!signins::approved_use(&row()), "a yes at a listed origin is not remembered");
+    signins::approve_use(&s, &here(REALM)).unwrap();
+    assert!(signins::approved_for(&row(), &here(REALM)));
+    assert!(!signins::approved_for(&row(), &at_b(signins::PERSONAL, REALM)), "asked again there");
+}

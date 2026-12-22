@@ -53,6 +53,12 @@ pub fn shares_need_no_card() -> bool {
     std::env::var_os(ASK_EVERY_USE_ENV).is_none() && !off_in_this_build()
 }
 
+/// Whether a yes given for a login's site also answers an HTTP prompt at one of its `also_sites`: only for an entry
+/// agents use with no card anyway. One the person keeps behind a card is asked about there.
+pub fn yes_covers_extra_origins(row: &VaultRow) -> bool {
+    shares_need_no_card() && !holds_back_row(row)
+}
+
 /// What happens to a use.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Verdict {

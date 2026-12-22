@@ -106,6 +106,39 @@ pub(super) fn normalize_also(kind: &str, fields: &mut BTreeMap<String, String>) 
     }
 }
 
+/// How a login is saved for an origin: as its `site`, or only as one of its extra origins ([`ALSO`]). The order is
+/// the order they are preferred in at an HTTP prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ListedAs {
+    Site,
+    Also,
+}
+
+/// How a login with `fields` is saved for `origin`, if it is. Exact in both, as [`placed_on`] is.
+pub fn listed_as(fields: &BTreeMap<String, String>, origin: &str) -> Option<ListedAs> {
+    if same_site(fields.get(SITE)?, origin) {
+        return Some(ListedAs::Site);
+    }
+    also_of(fields).iter().any(|extra| same_site(extra, origin)).then_some(ListedAs::Also)
+}
+
+/// How a login with `fields` answers the HTTP prompt `s`, whatever profile it is saved for: it is saved for the
+/// prompt's origin and names its realm and kind of prompt. An extra origin counts only for a site's prompt (not a
+/// proxy's), and only for a login that answers a prompt, so a web form's login never does by being listed.
+pub(super) fn for_prompt(fields: &BTreeMap<String, String>, s: &Space) -> Option<ListedAs> {
+    let listed = listed_as(fields, &s.origin)?;
+    let realm = fields.get(REALM).map(String::as_str).unwrap_or("");
+    if realm != s.realm || fields.contains_key(PROXY) != s.proxy {
+        return None;
+    }
+    (listed == ListedAs::Site || (!s.proxy && super::shares::answers_prompt(fields))).then_some(listed)
+}
+
+/// The order a prompt prefers logins in: saved for its origin as the site first, then the newest.
+fn site_first_then_newest(rows: &mut [(ListedAs, VaultRow)]) {
+    rows.sort_by(|a, b| (a.0, b.1.updated_at).cmp(&(b.0, a.1.updated_at)));
+}
+
 /// The origin in `origins` that a login with `fields` is saved for: its `site`, or one of its extra origins ([`ALSO`]),
 /// as the page showed it. Exact in both: no host of the same domain, no subdomain, no other scheme or port matches.
 fn placed_on<'a>(fields: &BTreeMap<String, String>, origins: &'a [String]) -> Option<&'a String> {
@@ -195,16 +228,26 @@ pub(super) fn held(store: &Store, s: &Space) -> Result<Vec<VaultRow>, String> {
     Ok(rows)
 }
 
-/// The sign-in a tab is offered for `s`: the newest that may be ([`offered`]).
+/// The sign-in a tab is offered for the HTTP prompt `s`: of the profile's own that answer it ([`for_prompt`]) and
+/// may be offered ([`offered`]), one saved for this origin as its site before one that only lists it, then the newest.
 /// Returns it and its user name.
 pub fn find(store: &Store, s: &Space) -> Result<Option<(VaultRow, String)>, String> {
-    Ok(held(store, s)?
+    let vault = vault_for(store, &s.profile)?;
+    let mut rows: Vec<(ListedAs, VaultRow)> = store
+        .vault_list()
+        .map_err(|e| e.to_string())?
         .into_iter()
-        .find(offered)
-        .map(|r| {
-            let user = fields_of(&r).get(USERNAME).cloned().unwrap_or_default();
-            (r, user)
-        }))
+        .filter(|r| r.kind == "login" && r.vault_id == vault && offered(r))
+        .filter_map(|r| {
+            let f = fields_of(&r);
+            (f.get(PROFILE) == Some(&s.profile)).then(|| for_prompt(&f, s)).flatten().map(|listed| (listed, r))
+        })
+        .collect();
+    site_first_then_newest(&mut rows);
+    Ok(rows.into_iter().next().map(|(_, r)| {
+        let user = fields_of(&r).get(USERNAME).cloned().unwrap_or_default();
+        (r, user)
+    }))
 }
 
 /// Whether `s` already holds a sign-in for `username`: `Some(true)` with this
@@ -398,24 +441,19 @@ pub fn find_shared(store: &Store, s: &Space, owner: &ProfileOwner) -> Result<Opt
     if s.profile != format!("profile:{}", crate::backend::browser_profiles_store::agent_profile_id(&owner.uid)) {
         return Ok(None);
     }
-    let mut rows: Vec<VaultRow> = store
+    let mut rows: Vec<(ListedAs, VaultRow)> = store
         .vault_list()
         .map_err(|e| e.to_string())?
         .into_iter()
-        .filter(|r| {
-            let f = fields_of(r);
-            let get = |k: &str| f.get(k).map(String::as_str).unwrap_or("");
-            r.kind == "login"
-                && super::shares::answers_prompt(&f)
-                && super::shares::names(&f, &owner.uid)
-                && same_site(get(SITE), &s.origin)
-                && get(REALM) == s.realm
-                && f.contains_key(PROXY) == s.proxy
-                && offered(r)
+        .filter(|r| r.kind == "login" && offered(r))
+        .filter_map(|r| {
+            let f = fields_of(&r);
+            let shared = super::shares::answers_prompt(&f) && super::shares::names(&f, &owner.uid);
+            shared.then(|| for_prompt(&f, s)).flatten().map(|listed| (listed, r))
         })
         .collect();
-    rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-    for row in rows {
+    site_first_then_newest(&mut rows);
+    for (_, row) in rows {
         let mut usable = false;
         for name in &owner.names {
             usable = usable || super::vaults::entry_row_usable(store, &row.vault_id, Some(name))?;
@@ -653,9 +691,19 @@ pub fn remembered(store: &Store) -> Result<Vec<Remembered>, String> {
     Ok(out)
 }
 
-/// Remember a yes for the sign-in [`find`] offers. A missing sign-in is a no-op.
+/// Whether the person's remembered yes answers `s` without asking: it was given for the login's site, so a prompt
+/// at an origin the login only lists still asks.
+pub fn approved_for(row: &VaultRow, s: &Space) -> bool {
+    approved_use(row) && listed_as(&fields_of(row), &s.origin) == Some(ListedAs::Site)
+}
+
+/// Remember a yes for the sign-in [`find`] offers, when it is saved for this origin as its site. A missing sign-in,
+/// and one that only lists the origin, is a no-op.
 pub fn approve_use(store: &Store, s: &Space) -> Result<(), String> {
     let Some((row, _)) = find(store, s)? else { return Ok(()) };
+    if listed_as(&fields_of(&row), &s.origin) != Some(ListedAs::Site) {
+        return Ok(());
+    }
     set_approved(store, &row, true)
 }
 

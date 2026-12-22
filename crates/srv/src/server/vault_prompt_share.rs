@@ -17,9 +17,9 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 
 use crate::backend::browser_profiles_store::agent_profile_id;
-use crate::backend::vault::shares;
+use crate::backend::vault::{no_card, shares};
 use crate::backend::vault::prompt_match;
-use crate::backend::vault::signins::{self, ProfileOwner, Space};
+use crate::backend::vault::signins::{self, ListedAs, ProfileOwner, Space};
 
 use super::AppState;
 
@@ -79,7 +79,9 @@ pub(crate) fn lookup(state: &AppState, space: &Space) -> Result<Option<Found>, S
     let Some((owner, agent)) = owner_of(state, &space.profile) else { return Ok(None) };
     let store = &state.identity_store;
     let Some((row, username)) = signins::find_shared(store, space, &owner)? else { return Ok(None) };
-    let granted = shares::prompt_always(store, &row, &owner.uid, &space.profile) || yes_waits(&row.id, &owner.uid);
+    // The yes was given for the login's site; at an origin it only lists it counts for an entry that asks nobody.
+    let covered = signins::listed_as(&signins::fields_of(&row), &space.origin) == Some(ListedAs::Site) || no_card::yes_covers_extra_origins(&row);
+    let granted = covered && (shares::prompt_always(store, &row, &owner.uid, &space.profile) || yes_waits(&row.id, &owner.uid));
     Ok(Some(Found { username: signins::mask(&username), agent, granted }))
 }
 

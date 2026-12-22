@@ -89,7 +89,7 @@ pub(crate) fn choose(found: Vec<(String, String, String)>, entry: Option<&str>) 
         });
     }
     match found.len() {
-        0 => Err("no saved sign-in in this tab's profile fits a sign-in form on this page now; the person can save one when they sign in. A login saved for another origin of the same site is used here only once the person accepts this origin for it: propose it with Vault update (field also_sites, an exact https origin)".to_string()),
+        0 => Err("no saved sign-in in this tab's profile fits a sign-in form on this page now; the person can save one when they sign in. A login saved for another origin of the same site is used here only once the person accepts this origin for it: propose it with Vault update (field also_sites, an exact https origin). If the site asks with the browser's own sign-in box (HTTP authentication), no signin call is needed: the browser answers it from a saved sign-in that names the realm, so load the page again".to_string()),
         1 => Ok(found.into_iter().next().unwrap_or_default()),
         _ => {
             let listed: Vec<String> = found.iter().map(|(e, o, u)| format!("{e} ({} on {o})", signins::mask(u))).collect();
