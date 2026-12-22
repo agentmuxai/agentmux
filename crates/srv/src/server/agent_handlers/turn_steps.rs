@@ -42,8 +42,8 @@ pub(super) struct Turn<'a> {
 
 /// Re-read the spawn config from block metadata.
 pub(super) fn spawn_base(block: &Block) -> SpawnBase {
-    // The pane saved the CLI's path when it was opened; an upgrade may have moved the pin since, so the path is refreshed.
-    let cli_command = crate::backend::cli_saved_path::refresh_saved_cli(&crate::backend::obj::meta_get_string(&block.meta, "cmd", "claude"));
+    // The path the pane saved when it was opened; the controller starts the CLI this AgentMux pins in its place.
+    let cli_command = crate::backend::obj::meta_get_string(&block.meta, "cmd", "claude");
     let cli_args: Vec<String> = match block.meta.get("cmd:args") {
         Some(serde_json::Value::Array(arr)) => arr
             .iter()

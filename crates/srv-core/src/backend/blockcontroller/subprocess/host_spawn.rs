@@ -35,6 +35,12 @@ use super::{
 };
 
 impl SubprocessController {
+    /// The CLI this AgentMux pins, whatever path the pane saved when it was opened.
+    fn cli_to_start(&self, saved: &str) -> String {
+        let pane = crate::backend::cli_saved_path::PaneHandles { broker: self.broker.as_ref(), filestore: self.filestore.as_ref(), mstore: self.mstore.as_ref(), block_id: &self.block_id };
+        crate::backend::cli_saved_path::cli_for_start(saved, pane)
+    }
+
     /// The argv of one turn, the same without anything not to be logged (the
     /// Codex MCP overrides, codex_mcp.rs, are in the first only), and the
     /// variables those overrides forward, which the process is launched with, and
@@ -116,6 +122,8 @@ impl SubprocessController {
             }
         };
 
+        // The pinned CLI, before the lease: an install can outlast the lease, which nothing renews until the child runs.
+        let cli_command = self.cli_to_start(&config.cli_command);
         // Claim the cross-process session-ownership lease BEFORE `emit_message_accepted` / flipping status
         // to running: a refusal must look like the turn never started at all (#2359).
         let claimed_lease = match self.claim_turn_lease(&config, session_id_hint.as_deref()) {
@@ -148,9 +156,7 @@ impl SubprocessController {
         self.health_monitor.note_spawned();
         self.publish_status();
 
-        // Build command — on Windows, .cmd batch wrappers can't be reliably spawned
-        // via cmd.exe /C with piped stdio. Resolve to node <script> instead.
-        let mut cmd = crate::backend::pane_env::make_cli_cmd(&config.cli_command);
+        let mut cmd = crate::backend::pane_env::make_cli_cmd(&cli_command);
         cmd.args(&args);
 
         // On Windows: suppress console-window allocation. Without CREATE_NO_WINDOW,
@@ -212,7 +218,7 @@ impl SubprocessController {
         tracing::info!(
             block_id = %self.block_id,
             pid = pid,
-            cmd = %config.cli_command,
+            cmd = %cli_command,
             args = ?args_for_log(&logged_args, prompt_in_argv),
             "subprocess spawned"
         );
