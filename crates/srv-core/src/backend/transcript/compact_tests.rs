@@ -430,6 +430,50 @@ fn a_quiet_cut_compacted_as_open_keeps_the_fragments_of_a_mismatched_complete_li
     assert!(fin.iter().any(|l| l.contains("one thing") && l.contains("interrupted")));
 }
 
+/// A complete line of another message on the stream a reply is in flight on says the reply will not finish (#51011):
+/// its fragments are settled in an open window, with the interrupted line a turn boundary would have written.
+#[test]
+fn a_complete_line_of_another_message_on_the_stream_ends_a_reply_that_never_finished() {
+    let old: Vec<String> = vec![
+        start("m1"),
+        block_start(0, json!({ "type": "text", "text": "" })),
+        text_delta(0, "cut off here"),
+        assistant("m2", vec![json!({ "type": "text", "text": "the next reply" })]),
+    ];
+    let (open, p) = check(&old, WindowEnd::Open);
+    assert!(no_fragments(&open).is_ok(), "{open:?}");
+    assert_eq!(p.stats.pending_fragments, 0);
+    assert_eq!(p.stats.interrupted_lines, 1);
+    assert!(open.iter().any(|l| l.contains("cut off here") && l.contains("interrupted")));
+    assert!(open.iter().any(|l| l.contains("the next reply")), "the complete line stays");
+}
+
+/// The same message's own complete lines (one per finished block) do not end it, and a line of a sub-agent's stream
+/// is not the main stream's.
+#[test]
+fn a_reply_still_streaming_is_not_ended_by_its_own_complete_line_or_another_stream_s() {
+    let own: Vec<String> = vec![
+        start("m1"),
+        block_start(0, json!({ "type": "text", "text": "" })),
+        text_delta(0, "one"),
+        stop(0),
+        assistant("m1", vec![json!({ "type": "text", "text": "one" })]),
+        block_start(1, json!({ "type": "text", "text": "" })),
+        text_delta(1, "two"),
+    ];
+    let (open, p) = check(&own, WindowEnd::Open);
+    assert_eq!(open, own, "the second block is still streaming");
+    assert!(p.stats.pending_fragments > 0);
+    let mut other_stream = own.clone();
+    other_stream.push(line(json!({
+        "type": "assistant", "session_id": "sess", "parent_tool_use_id": "toolu_sub",
+        "message": { "id": "sub1", "role": "assistant", "content": [{ "type": "text", "text": "a sub-agent's reply" }] }
+    })));
+    let (open, p) = check(&other_stream, WindowEnd::Open);
+    assert_eq!(open, other_stream);
+    assert!(p.stats.pending_fragments > 0, "another stream's complete line does not end the main stream's reply");
+}
+
 /// The same rule for a reply a newer message took the stream from (§8(a), the superseded reply).
 #[test]
 fn a_quiet_cut_compacted_as_open_keeps_a_superseded_reply_s_fragments() {
