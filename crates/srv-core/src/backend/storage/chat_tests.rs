@@ -556,3 +556,44 @@ fn a_message_may_be_only_files_and_stores_what_the_attachment_store_said() {
     let loud = NewMessage { body: "x".repeat(100_000), attachments: refs, ..Default::default() };
     assert!(s.chat_post(&c, &me, &loud, 22).is_err(), "an over-long text is refused with or without files");
 }
+
+fn agent_row(s: &Store, id: &str) {
+    let mut def = super::agents::test_agent_def(id, id, "claude", "host", 1, "");
+    s.agent_def_insert(&mut def).unwrap();
+}
+
+#[test]
+fn an_agent_made_again_under_a_deleted_agents_name_is_in_none_of_its_conversations() {
+    let s = store();
+    let me = person("me");
+    agent_row(&s, "bo");
+    let room = channel(&s, "plans", &me, vec![agent("bo"), agent("cy")]);
+    let direct = NewConversation { kind: ChatConversationKind::Dm, name: None, topic: None, members: vec![agent("bo")] };
+    let dm = s.chat_conversation_create(&direct, &me, 1_000).unwrap().id;
+    say(&s, &dm, &me, "for bo only", 2_000);
+
+    assert!(s.agent_def_delete("bo").unwrap());
+    agent_row(&s, "bo");
+
+    assert!(s.chat_member_conversations(&agent("bo")).unwrap().is_empty());
+    assert!(s.chat_read(&dm, &agent("bo"), None, None).is_err(), "nor the old history");
+    assert!(s.chat_member_conversations(&agent("cy")).unwrap().contains(&room), "the others stay");
+    assert!(s.chat_member_conversations(&me).unwrap().contains(&dm), "and the person keeps what was said");
+}
+
+#[test]
+fn memberships_left_by_an_agent_deleted_earlier_are_ended_and_a_newer_agents_are_not() {
+    let s = store();
+    let me = person("me");
+    let old = channel(&s, "old", &me, vec![agent("bo")]);
+    let later = channel(&s, "later", &me, vec![agent("bo")]);
+    {
+        let conn = s.conn().lock().unwrap();
+        conn.execute("INSERT INTO db_agent_key_tombstones (name, deleted_uid, deleted_at) VALUES ('bo', 'gone', 5)", []).unwrap();
+        conn.execute("UPDATE chat_member SET joined = 9000000 WHERE conversation = ?1 AND id = 'bo'", [&later]).unwrap();
+        assert_eq!(super::chat_departed::end_deleted_agents_memberships(&conn).unwrap(), 1);
+    }
+    let mine = s.chat_member_conversations(&agent("bo")).unwrap();
+    assert_eq!(mine, [later], "joined after the deletion: a newer agent's");
+    assert!(!mine.contains(&old));
+}
