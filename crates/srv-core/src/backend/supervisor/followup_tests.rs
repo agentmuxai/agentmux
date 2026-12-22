@@ -17,8 +17,9 @@ use crate::backend::obj::Block;
 use crate::backend::storage::store::Store;
 use crate::backend::supervisor::settings::SupervisorSettings;
 
-fn lead() -> SetBy {
-    SetBy { rank: Rank::Lead, by: "boss".to_string(), at_ms: 1 }
+/// The person, who may mute any pane: these panes have a mode with no record of who set it, which counts as theirs.
+fn person() -> SetBy {
+    SetBy { rank: Rank::Person, by: String::new(), at_ms: 1 }
 }
 
 /// A supervised Codex pane in Steady whose stored run state says `status`.
@@ -60,10 +61,10 @@ fn muting_a_pane_mid_evaluation_still_sends_the_finished_notice_once() {
         let pane = pane_in(&store, "agent-mid-evaluation", status);
         sup.hold_notice_for_test(&pane, Some(TriggerKind::User));
 
-        sup.mute(&pane, 30, &lead(), "building").unwrap();
+        sup.mute(&pane, 30, &person(), "building").unwrap();
         assert_eq!(sup.notices_for_test(), vec![(pane.clone(), NotifyKind::TurnCompleted)], "{status:?}");
 
-        sup.mute(&pane, 10, &lead(), "building").unwrap();
+        sup.mute(&pane, 10, &person(), "building").unwrap();
         assert_eq!(sup.notices_for_test().len(), 1, "{status:?}: the second mute has no evaluation left to cancel");
     }
 }
@@ -76,7 +77,7 @@ fn muting_a_pane_with_no_evaluation_in_flight_sends_no_notice() {
     let sup = watcher::for_test(store.clone());
     let pane = pane_in(&store, "agent-settled", SupervisorStatus::Watching);
     sup.hold_notice_for_test(&pane, Some(TriggerKind::User));
-    sup.mute(&pane, 30, &lead(), "building").unwrap();
+    sup.mute(&pane, 30, &person(), "building").unwrap();
     assert!(sup.notices_for_test().is_empty());
 }
 
