@@ -30,7 +30,7 @@ vi.mock("@/app/store/mps", () => ({
 }));
 
 import { setPlatform } from "@/util/platformutil";
-import { LspClient, NOT_A_FILE_ERROR, NOT_ON_HOST_ERROR, NOT_ON_HOST_NOTICE } from "./lsp-client";
+import { LspClient, NOT_A_FILE_ERROR, NOT_ON_HOST_ERROR, NOT_ON_HOST_NOTICE, SERVER_EXITED_NOTICE } from "./lsp-client";
 
 type Sent = { method?: string; id?: number; params?: { textDocument?: { uri?: string } } };
 
@@ -161,6 +161,57 @@ describe("a document srv says is not a file", () => {
         await client.didOpen("/proj/src/a.ts", "", "typescript");
         await settle();
         expect(client.getState().kind).toBe("ready");
+    });
+});
+
+describe("a running language server that exits by itself", () => {
+    beforeEach(() => {
+        start.mockReset();
+        send.mockReset();
+        stop.mockReset();
+        hear = null;
+    });
+
+    it("shows crashed when srv sends the serverExited notice", async () => {
+        aServer();
+        const client = await aReadyClient();
+        hear?.({
+            server_id: "srv-1",
+            message: { jsonrpc: "2.0", method: SERVER_EXITED_NOTICE, params: {} },
+        });
+        expect(client.getState()).toEqual({ kind: "crashed", error: "the language server exited" });
+    });
+});
+
+describe("a client disposed while start waits for srv", () => {
+    beforeEach(() => {
+        start.mockReset();
+        send.mockReset();
+        stop.mockReset();
+        hear = null;
+    });
+
+    it("sends one stop when the start answer arrives, and does not subscribe or initialize", async () => {
+        let resolveStart!: (value: { server_id: string; workspace_root: string }) => void;
+        start.mockReturnValue(new Promise((resolve) => (resolveStart = resolve)));
+        stop.mockResolvedValue(undefined);
+        send.mockImplementation(async (_client: unknown, req: { message: Sent }) => {
+            if (req.message.method === "initialize") {
+                queueMicrotask(() => hear?.({ server_id: "srv-1", message: { id: req.message.id, result: { capabilities: {} } } }));
+            }
+        });
+        const client = new LspClient("typescript", "/proj/src/a.ts");
+        const starting = client.start();
+        await Promise.resolve();
+        await client.dispose();
+        resolveStart({ server_id: "srv-1", workspace_root: "/proj" });
+
+        expect(await starting).toBe(false);
+        await settle();
+        expect(stop).toHaveBeenCalledTimes(1);
+        expect(stop).toHaveBeenCalledWith(expect.anything(), { server_id: "srv-1" });
+        expect(client.getState()).toEqual({ kind: "disposed" });
+        expect(send).not.toHaveBeenCalled();
     });
 });
 
