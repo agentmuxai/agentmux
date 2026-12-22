@@ -135,6 +135,8 @@ pub(crate) async fn handle_check(State(state): State<AppState>, caller: Option<a
     let block_id = caller.as_deref().and_then(Caller::uid).and_then(|uid| super::availability_view::block_of_uid(state.reactive_handler, uid));
     let digest: String = req.digest.chars().take(128).collect();
     let (refused, reason) = match block_id {
+        // A call that names no tool is one the hook could not read.
+        _ if req.tool.is_empty() => (turn_gate::unreadable_harness(mode), turn_gate::UNREADABLE),
         Some(block_id) => (
             turn_gate::check_harness(mode, &block_id, &req.tool, &digest, &turn_gate_panel::clean_words(&req.summary), agentmux_common::time::now_ms_u64()),
             turn_gate::NEEDS_PERSON,

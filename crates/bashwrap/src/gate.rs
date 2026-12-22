@@ -10,6 +10,8 @@
 //! - **No answer in time, or one that cannot be read:** under `enforce` the call is refused with "AgentMux did not answer; retry", so
 //!   the agent retries instead of carrying on unchecked. Under `shadow`, and when it is not known that the gate is on `enforce`, the
 //!   call goes ahead. Whether the gate is on `enforce` is what srv's last answer said, kept in a small file in the temp folder.
+//! - **A hook input that cannot be read** (not a tool call, or one that names no tool) is refused under `enforce` in the same way; srv
+//!   is still told, so that `shadow` counts it.
 //! - The hook is written with `--enforcing` while the gate is on `enforce`, which makes the no-answer case a refusal whatever its file says.
 //! - The hook never sends what a call writes or runs: its digest, and a short line that says what it is about.
 
@@ -27,12 +29,14 @@ const CHECK_PATH: &str = "/api/v1/agent/turn-gate/check";
 const ANSWER_WITHIN: Duration = Duration::from_secs(2);
 /// What the agent is told when srv did not answer and the gate is on `enforce`.
 pub const NO_ANSWER: &str = "AgentMux did not answer; retry";
+/// What the agent is told when the hook cannot read which call is about to run and the gate is on `enforce`.
+pub const UNREADABLE: &str = "AgentMux could not read this call; retry";
 /// How much of a call's words are sent.
 const SUMMARY_CHARS: usize = 160;
 /// The fields of a tool's input that say what the call is about, in the order they are shown.
 const SUMMARY_FIELDS: &[&str] = &["command", "file_path", "notebook_path", "url", "query"];
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct PreToolUse {
     #[serde(default)]
     tool_name: String,
@@ -130,11 +134,15 @@ fn remember(enforcing: bool) {
 
 /// Ask srv, and the hook's stdout for what came back.
 async fn decide(stdin_payload: &str, enforcing_by_command: bool) -> Value {
-    let Ok(call) = serde_json::from_str::<PreToolUse>(stdin_payload) else { return json!({}) };
+    let call = serde_json::from_str::<PreToolUse>(stdin_payload).ok().filter(|call| !call.tool_name.is_empty());
+    let unreadable = call.is_none();
     let before = enforcing_by_command || enforcing_before();
-    let answer = ask(&call).await;
+    let answer = ask(&call.unwrap_or_default()).await;
     if let Some(Answer::Allow { enforcing } | Answer::Refuse { enforcing, .. }) = &answer {
         remember(*enforcing);
+    }
+    if unreadable && before {
+        return deny(UNREADABLE);
     }
     response_for(answer, before)
 }

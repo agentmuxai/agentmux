@@ -79,14 +79,15 @@ pub(crate) struct SpawnMemory<'a> {
 /// Whether a spawn's environment or arguments may move the CLI's memory
 /// folder away from `projects/<root>/memory`: an override variable, or a
 /// settings file passed on the command line (it could set
-/// `autoMemoryDirectory`).
+/// `autoMemoryDirectory`). The turn gate's own settings set no such thing.
 pub(crate) fn spawn_overrides_memory_dir(env: &std::collections::HashMap<String, String>, args: &[String]) -> bool {
     // CLAUDE_CODE_PROJECT_DIR_NAME replaces the `projects/<name>` folder
     // name for every working directory (the CLI's `wyo`).
     const VARS: [&str; 3] = ["CLAUDE_COWORK_MEMORY_PATH_OVERRIDE", "CLAUDE_CODE_REMOTE_MEMORY_DIR", "CLAUDE_CODE_PROJECT_DIR_NAME"];
     VARS.iter().any(|v| env.get(*v).is_some_and(|x| !x.is_empty()) || std::env::var_os(v).is_some_and(|x| !x.is_empty()))
-        || args.iter().any(|a| {
-            ["--settings", "--managed-settings"].iter().any(|f| a == f || a.starts_with(&format!("{f}=")))
+        || args.iter().enumerate().any(|(i, a)| {
+            let gate = a == "--settings" && args.get(i + 1).is_some_and(|v| *v == crate::backend::turn_gate_rows::gate_settings());
+            !gate && ["--settings", "--managed-settings"].iter().any(|f| a == f || a.starts_with(&format!("{f}=")))
         })
 }
 
