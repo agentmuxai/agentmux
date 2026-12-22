@@ -209,6 +209,7 @@ pub fn try_from_previous_version(db_dir: &Path, version: &str) -> Result<Option<
         Ok(())
     })?;
     carry_data_root_files(&source, db_dir);
+    carry_data_root_dirs(&source, db_dir);
     // Best-effort: without it the first start after this upgrade reports that
     // the data didn't come from the previous version (`continuity_problem`),
     // which is wrong but harmless; failing the copy over it would not be.
@@ -241,6 +242,52 @@ fn carry_data_root_files(source: &Path, db_dir: &Path) {
             tracing::warn!(file = name, error = %e, "carry-forward: couldn't carry the file forward; this version starts without it");
         }
     }
+}
+
+/// Folders in a version's data root whose files the next version continues with: what a stopped move of an agent to another
+/// computer keeps, its journal and its archive. A move that stopped waits for `resume` or `bring_back`, which an upgrade must not
+/// turn into "no record of the move" while the archive stays behind in a folder nobody reads.
+const DATA_ROOT_DIRS: [&str; 2] = ["move-journals", "move-archives"];
+
+/// Moves the files of [`DATA_ROOT_DIRS`] from the data root of `source` into the one of `db_dir`: each is copied owner-only and
+/// then taken out of the older version's folder, so an archive that holds an agent's memory and conversation is kept in one place
+/// and removed with the move. A file the new version already has stays, and one that cannot be copied is logged and left where
+/// it was. Best-effort. An older version that is started again finds no journal, and `bring_back` then asks for `force`.
+fn carry_data_root_dirs(source: &Path, db_dir: &Path) {
+    let (Some(from), Some(to)) = (source.parent(), db_dir.parent()) else { return };
+    for name in DATA_ROOT_DIRS {
+        let (src_dir, dst_dir) = (from.join(name), to.join(name));
+        let Ok(entries) = std::fs::read_dir(&src_dir) else { continue };
+        if let Err(e) = make_dir_private(&dst_dir) {
+            tracing::warn!(folder = name, error = %e, "carry-forward: couldn't make the folder; this version starts without it");
+            continue;
+        }
+        for entry in entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())) {
+            let (src, dst) = (entry.path(), dst_dir.join(entry.file_name()));
+            if dst.exists() {
+                continue;
+            }
+            match copy_private(&src, &dst) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&src);
+                }
+                Err(e) => tracing::warn!(folder = name, error = %e, "carry-forward: couldn't carry the file forward; it stays in the older version's folder"),
+            }
+        }
+    }
+}
+
+/// A folder only this user can open, made if it is not there.
+fn make_dir_private(dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    }
+    #[cfg(windows)]
+    agentmux_common::owner_only::restrict_to_user(dir)?;
+    Ok(())
 }
 
 /// `src` as `dst` through a temporary file in the same folder, so a reader never sees half of it; owner-only, as every file here is
@@ -366,6 +413,35 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(new_data.join("sessions.bin")).unwrap().permissions().mode() & 0o077, 0, "owner-only");
+        }
+    }
+
+    #[test]
+    fn a_stopped_moves_journal_and_archive_come_along_and_leave_the_older_versions_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let _prev = seed(root.path(), "0.59.26", "previous");
+        let old_data = db_dir(root.path(), "0.59.26").parent().unwrap().to_path_buf();
+        for (dir, file, body) in [("move-journals", "agent-1.json", "{}"), ("move-archives", "worker-5.abf", "archive"), ("move-archives", "worker-6.abf", "newer")] {
+            std::fs::create_dir_all(old_data.join(dir)).unwrap();
+            std::fs::write(old_data.join(dir).join(file), body).unwrap();
+        }
+        let new = db_dir(root.path(), "0.59.27");
+        let new_data = new.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(new_data.join("move-archives")).unwrap();
+        std::fs::write(new_data.join("move-archives").join("worker-6.abf"), b"mine").unwrap();
+
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+
+        assert_eq!(std::fs::read(new_data.join("move-journals").join("agent-1.json")).unwrap(), b"{}");
+        assert_eq!(std::fs::read(new_data.join("move-archives").join("worker-5.abf")).unwrap(), b"archive");
+        assert_eq!(std::fs::read(new_data.join("move-archives").join("worker-6.abf")).unwrap(), b"mine", "a file the new version already has is not replaced");
+        assert!(!old_data.join("move-journals").join("agent-1.json").exists() && !old_data.join("move-archives").join("worker-5.abf").exists(), "the archive is in one place");
+        assert!(old_data.join("move-archives").join("worker-6.abf").exists(), "a file that was not carried stays where it was");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(new_data.join("move-archives")).unwrap().permissions().mode() & 0o077, 0, "owner-only folder");
+            assert_eq!(std::fs::metadata(new_data.join("move-archives").join("worker-5.abf")).unwrap().permissions().mode() & 0o077, 0, "owner-only file");
         }
     }
 
