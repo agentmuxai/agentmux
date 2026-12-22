@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { DEMO_ALLOWED_VIEWS, DEMO_UNAVAILABLE_VIEW } from "../demo-views";
+import { DEMO_ALLOWED_VIEWS, DEMO_PICKER_VIEWS, DEMO_UNAVAILABLE_VIEW } from "../demo-views";
 import { emptyRead } from "./classify";
 import type { AnswerKind } from "./log";
 import {
@@ -112,7 +112,7 @@ function answerCreateBlock(def: unknown, store: DemoStore, mode: "empty" | "seed
     const requestedView = typeof requestedMeta.view === "string" ? requestedMeta.view : "";
     const seeded = seededCreatedBlock(def, shownBlocks(store), store.made.agents);
     if (seeded && !seeded.oid) store.made.agents++;
-    const leftOut = Boolean(requestedView) && !DEMO_ALLOWED_VIEWS.has(requestedView);
+    const leftOut = Boolean(requestedView) && !DEMO_ALLOWED_VIEWS.has(requestedView) && !DEMO_PICKER_VIEWS.has(requestedView);
     const meta: Obj = leftOut
         ? { view: DEMO_UNAVAILABLE_VIEW, "demo-unavailable:view": requestedView }
         : seeded?.meta ?? requestedMeta;

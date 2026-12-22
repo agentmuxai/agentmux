@@ -505,3 +505,12 @@ describe("the demo's pushes", () => {
         expect(answered.delay).toBe(REPLY_DELAY_MS);
     });
 });
+
+describe("splitting a pane", () => {
+    it("opens the Shortcuts pane, not the left-out card", () => {
+        const store = createStore("seed");
+        const made = answerService({ service: "object", method: "CreateBlock", args: [{ meta: { view: "shortcuts" } }] }, store, "seed");
+        const id = (made.body as { data: string }).data;
+        expect((store.get(`block:${id}`)?.meta as { view: string }).view).toBe("shortcuts");
+    });
+});
