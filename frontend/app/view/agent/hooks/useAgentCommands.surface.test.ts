@@ -792,12 +792,13 @@ describe("delivering one message", () => {
         forgetRefusedSend(BLOCK_ID);
     });
 
-    it("on any other failure keeps nothing for Move here", async () => {
+    it("on any other failure keeps the message too, so a Retry sends it and not an older one", async () => {
         hub.agentInput.mockRejectedValue(new Error("network down"));
         const m = mount();
         started(m);
         await m.commands.sendMessage("hi", false);
-        expect(refusedSendOf(BLOCK_ID)).toBeUndefined();
+        expect(refusedSendOf(BLOCK_ID)).toEqual({ text: "hi", attachments: [] });
+        forgetRefusedSend(BLOCK_ID);
     });
 });
 
