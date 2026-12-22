@@ -257,6 +257,16 @@ pub(crate) async fn handle_inventory(_state: State<AppState>, Json(body): Json<D
 /// cannot interleave their reads and writes of a plan's checkpoint, withheld secrets or Vault request list.
 pub(crate) static IMPORT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Run `work` off the async runtime with `held` locked until the work itself ends: a caller that hangs up drops
+/// the handler, not the thread the work runs on. The lock comes back with the result, for what the handler does
+/// next under it.
+async fn run_holding<T: Send + 'static>(
+    held: tokio::sync::MutexGuard<'static, ()>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<(T, tokio::sync::MutexGuard<'static, ()>), tokio::task::JoinError> {
+    tokio::task::spawn_blocking(move || (work(), held)).await
+}
+
 /// The import: every parsed session of a plan into its tool's zone in the history store (§7). Off the async
 /// runtime, so a long import does not stall the server; a session that fails is named in the report and the
 /// rest carry on.
@@ -269,11 +279,11 @@ pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<Inges
     // The shared transcript store is the one agent history is read from; the per-channel store is only a
     // fallback for a build that has no shared one.
     let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
-    let _import = IMPORT_LOCK.lock().await;
+    let import = IMPORT_LOCK.lock().await;
     // The import runs off the async runtime on its own copy of the path: `data_dir` stays for the
     // dreaming refresh after it (below), which runs in this handler under DREAMING_LOCK.
     let import_dir = data_dir.clone();
-    let joined = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+    let joined = run_holding(import, move || -> Result<Value, String> {
         let plan_id = if body.plan_id.trim().is_empty() {
             plan::last_plan_id(&import_dir).ok_or("there is no dry run to import; run one first")?
         } else {
@@ -288,6 +298,11 @@ pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<Inges
         Ok(json!({ "ok": true, "planId": plan_id, "report": report }))
     })
     .await;
+    // Still locked until the handler ends: the dreaming refresh below relies on it.
+    let (joined, _import) = match joined {
+        Ok((done, held)) => (Ok(done), Some(held)),
+        Err(e) => (Err(e), None),
+    };
     match joined {
         Ok(Ok(value)) => {
             // Agents created before this import have dreaming jobs built against the old checkpoint: rebuild
@@ -1121,6 +1136,26 @@ mod domains_test_gate {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn work_whose_caller_hung_up_keeps_the_lock_until_it_ends() {
+        static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let (started, has_started) = tokio::sync::oneshot::channel::<()>();
+        let held = LOCK.lock().await;
+        let call = tokio::spawn(super::run_holding(held, move || {
+            let _ = started.send(());
+            let _ = wait.recv();
+        }));
+        has_started.await.unwrap();
+        call.abort();
+        let _ = call.await;
+
+        assert!(LOCK.try_lock().is_err(), "the work is still running");
+        release.send(()).unwrap();
+        let freed = tokio::time::timeout(std::time::Duration::from_secs(5), LOCK.lock()).await;
+        assert!(freed.is_ok(), "free once the work ends");
+    }
+
     use super::*;
     use std::time::Duration;
 

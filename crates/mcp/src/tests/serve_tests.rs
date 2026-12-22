@@ -271,6 +271,8 @@ fn deadlines_are_under_the_clis_idle_limit_and_longer_for_tools_that_wait() {
         );
     }
     assert_eq!(call_deadline("UI", &none), Duration::from_secs(90));
+    // A shorter deadline than the tool's own wait cuts a long Move in off before its last steps.
+    assert!(call_deadline("MoveIn", &none) > crate::tools::MOVE_IN_WAIT);
     assert_eq!(call_deadline("Memory", &none), Duration::from_secs(300));
     // A shell wait gets its own timeout and a margin, but never more than 29 minutes.
     assert_eq!(
