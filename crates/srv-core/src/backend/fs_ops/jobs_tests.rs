@@ -454,6 +454,10 @@ fn replace_across_types_swaps_a_folder_and_a_file() {
     let conflict = rec.conflict(1).conflict.unwrap();
     assert!(conflict.dest_is_dir && !conflict.source_is_dir);
     jobs.resolve(&op_id, None, FsOpChoice::Replace, true).unwrap();
+    // A yes about replacing a folder isn't one about replacing a file, so that is asked too.
+    let second = rec.conflict(2).conflict.unwrap();
+    assert!(second.source_is_dir && !second.dest_is_dir);
+    jobs.resolve(&op_id, None, FsOpChoice::Replace, false).unwrap();
     assert_done_cleanly(&rec.final_event());
     assert_eq!(read(&dest.path().join("x")), "file");
     assert_eq!(read(&dest.path().join("y/f.txt")), "f");
