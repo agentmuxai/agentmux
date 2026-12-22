@@ -2,6 +2,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { DEMO_ALLOWED_VIEWS } from "../demo-views";
 import { TranscriptCursor, type TranscriptFileEvent } from "@/app/view/agent/transcript-cursor";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { answerRpc, answerService, createStore } from "./answer";
@@ -74,7 +75,7 @@ describe("the seeded answers", () => {
         expect((store.get("block:demo-agent-web-frontend")?.meta as Record<string, unknown>)["term:live_phrase"]).toBe("Changed again");
     });
 
-    it("answers the tests agent's question once, moving its card, and lets only the named card move", () => {
+    it("answers the tests agent's question once, moving its card, and keeps a dragged card where it was dropped", () => {
         const store = createStore("seed");
         const initial = answerRpc("kanban.list", "seed", undefined, store).data as {
             tasks: Array<{ id: string; state: string; card: { question: string; note: string } }>;
@@ -105,7 +106,14 @@ describe("the seeded answers", () => {
         const lines = answerRpc("blockfile:read_range", "seed", { block_id: "demo-agent-endpoint-tests", offset: 0, limit: 20 }, store).data as { lines: string[] };
         expect(lines.lines.join("\n")).toContain("Using Stripe as the test stub");
 
-        expect(answerRpc("kanban.act", "seed", { action: "move", id: "demo-task-1", agent: "web-frontend" }, store).notice).toMatch(/Only the cart-total/);
+        // A waiting card dropped on another agent's group stays there; dropped on an agent's name, it starts.
+        const card = (id: string) =>
+            (answerRpc("kanban.list", "seed", undefined, store).data as { tasks: Array<{ id: string; state: string; target_agent: string; card: { rank: number } }> }).tasks.find((t) => t.id === id)!;
+        answerRpc("kanban.act", "seed", { action: "move", id: "demo-task-1", agent: "web-frontend", rank: 7 }, store);
+        expect(card("demo-task-1")).toMatchObject({ state: "open", target_agent: "web-frontend", card: { rank: 7 } });
+        answerRpc("kanban.act", "seed", { action: "start", id: "demo-task-1", agent: "readme-writer" }, store);
+        expect(card("demo-task-1")).toMatchObject({ state: "claimed", target_agent: "readme-writer" });
+        expect(answerRpc("kanban.act", "seed", { action: "start", id: "demo-task-1", agent: "nobody" }, store).notice).toMatch(/Changes are off/);
         const moved = answerRpc("kanban.act", "seed", { action: "move", id: "demo-task-2", agent: "web-frontend" }, store);
         expect(moved.answer).toBe("copy");
         const afterMove = answerRpc("kanban.list", "seed", undefined, store).data as {
@@ -199,7 +207,11 @@ describe("the seeded answers", () => {
         expect(answerRpc("operator.challenge", "empty")).toEqual({ data: { nonce: "demo-nonce" }, answer: "shape" });
         const config = answerRpc("getfullconfig", "seed");
         expect(config.answer).toBe("shape");
-        expect(Object.keys((config.data as { widgets: object }).widgets).sort()).toEqual(["defwidget@editor", "defwidget@memory"]);
+        const widgets = (config.data as { widgets: Record<string, { blockdef: { meta: { view: string } } }> }).widgets;
+        // A widget for every view the demo offers, so the bar and the "+" menu list them all.
+        expect(Object.values(widgets).map((w) => w.blockdef.meta.view).sort()).toEqual([...DEMO_ALLOWED_VIEWS].sort());
+        // The question waits for the visitor, and no first-run card covers the board.
+        expect((config.data as { settings: Record<string, unknown> }).settings).toMatchObject({ "factory:offer": "chosen", "agent:askquestiontimeoutms": 2_000_000_000 });
         expect(answerRpc("getfullconfig", "empty").data).toBeNull();
     });
 
@@ -238,8 +250,9 @@ describe("the seeded answers", () => {
 
         const store = createStore("seed");
         const made = answerService({ service: "object", method: "CreateBlock", args: [{ meta: { view: "agent" } }] }, store, "seed");
+        // Every agent already has a pane tab, so a new agent pane is a second view of a teammate, never an empty picker.
         expect(made.answer).toBe("seed");
-        expect((made.body.updates?.[0] as { obj: { meta: { agentName: string } } }).obj.meta.agentName).toBe("endpoint-tests");
+        expect((made.body.updates?.[0] as { obj: { oid: string; meta: { agentName: string } } }).obj).toMatchObject({ oid: "block-made-1", meta: { agentName: "web-frontend" } });
         const seededBlock = answerService({ service: "object", method: "GetObject", args: ["block:demo-agent-endpoint-tests"] }, store, "seed");
         expect(seededBlock.answer).toBe("seed");
 
@@ -330,11 +343,34 @@ describe("what the open panes are told", () => {
         cursor.settle({ stream: `b:${tests}`, gen: "demo-gen-1", next: before });
         cursor.push(event.data);
         expect(delivered.join("")).toContain("Using PayPal as the test stub");
-        expect(JSON.parse(delivered.join("").trim().split("\n").at(-1)!)).toMatchObject({ type: "result" });
         expect(delivered.join("").trim().split("\n")).toHaveLength(read(store).length - before);
         expect(answer(store, "Stripe").events).toBeUndefined();
     });
 
+    it("carries on after the answer until the card is in review, with its history", () => {
+        const store = createStore("seed");
+        const before = read(store).length;
+        const { later } = answer(store, "Stripe");
+        const events = later!.flatMap((step) => step.make()) as Array<{ event: string; data: { data64?: string } }>;
+        const said = events.filter((e) => e.event === "blockfile").map((e) => atob(e.data.data64!)).join("");
+        expect(said).toContain("npm test -- cart");
+        expect(said).toContain("Pull request #143");
+        expect(JSON.parse(said.trim().split("\n").at(-1)!)).toMatchObject({ type: "result" });
+        expect(read(store).length).toBeGreaterThan(before + 6);
+        expect(events.map((e) => e.event)).toContain("workqueue:changed");
+        const card = (answerRpc("kanban.list", "seed", undefined, store).data as { tasks: Array<{ id: string; card: { pr_url: string } }> }).tasks.find((t) => t.id === "demo-task-5")!;
+        expect(card.card.pr_url).toBe("https://demo.example/acme-web/pull/143");
+        const detail = answerRpc("kanban.task", "seed", { id: "demo-task-5" }, store).data as { events: Array<{ kind: string }> };
+        expect(detail.events.map((e) => e.kind)).toEqual(["created", "claimed", "asked", "answered", "submitted"]);
+    });
+    it("lists every agent as running, the tests agent waiting until it is answered", () => {
+        const store = createStore("seed");
+        const rows = () => answerRpc("agentruntime.list", "seed", {}, store).data as Array<{ name: string; state: string; block_id: string }>;
+        expect(rows()).toHaveLength(5);
+        expect(rows().find((r) => r.name === "endpoint-tests")?.state).toBe("waiting_on_user");
+        answer(store, "Stripe").later!.forEach((step) => step.make());
+        expect(rows().find((r) => r.name === "endpoint-tests")?.state).toBe("idle");
+    });
     it("counts the seeded tasks under each stage", () => {
         const store = createStore("seed");
         const counts = answerRpc("kanban.stage-counts", "seed", undefined, store).data as { stages: Array<{ stage: string; count: number }> };
@@ -370,7 +406,7 @@ describe("what the open panes are told", () => {
             expect(frames[0].data.data?.event).toBe("srvinfo");
             socket.send(JSON.stringify({ wscommand: "rpc", message: { command: "agentanswer", reqid: "r1", data: { answers: { q: "Stripe" } } } }));
             await vi.advanceTimersByTimeAsync(1000);
-            expect(frames.map((f) => f.data.resid ?? f.data.data?.event)).toEqual(["srvinfo", "r1", "blockfile"]);
+            expect(frames.map((f) => f.data.resid ?? f.data.data?.event)).toEqual(["srvinfo", "r1", "blockfile", "workqueue:changed", "agentruntime:changed:demo-uid-endpoint-tests"]);
         } finally {
             vi.useRealTimers();
         }

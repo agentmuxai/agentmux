@@ -21,10 +21,18 @@ function spikeMode(): "empty" | "seed" {
     return new URLSearchParams(window.location.search).get("mode") === "empty" ? "empty" : "seed";
 }
 
+/** The demo's question never answers itself (its timeout is set far off), so no countdown is drawn for it. */
+function hideQuestionCountdown(): void {
+    const style = document.createElement("style");
+    style.textContent = ".agent-question-panel-countdown, .swarm-status-countdown { display: none !important; }";
+    document.head.append(style);
+}
+
 export const hostModule: HostModule = {
     early() {
         registerDemoUnavailableView();
         installDemoBanner();
+        hideQuestionCountdown();
         const mode = spikeMode();
         const log = installDemoTransport(mode);
         installDemoGuards(log);
