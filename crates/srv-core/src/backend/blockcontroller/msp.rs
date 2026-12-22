@@ -657,7 +657,7 @@ impl Controller for MspController {
         // AgentMux's MCP servers: the config the launch wrote for this agent, which is
         // outside the working directory when that is the user's own project (#3680),
         // passed in `session/start`.
-        let mcp_servers = crate::backend::mcp_config_file::read_for_turn(&super::acp::session_cwd(&working_dir)).map_or_else(
+        let mcp_servers = crate::backend::mcp_config_file::read_for_turn(&super::acp::session_cwd(&working_dir), &crate::backend::mcp_config_file::agent_of(&block_meta)).map_or_else(
             || serde_json::Map::new(),
             |raw| {
                 let path = env_vars.get("PATH").map(String::as_str);

@@ -37,26 +37,36 @@ pub fn is_agent_owned_workdir(work_dir: &Path) -> bool {
     shared::is_agent_owned_workdir(work_dir)
 }
 
-/// The folder holding `work_dir`'s relocated config, or `None` when the folder is AgentMux's
+/// The agent a pane's meta names, which its files outside its folder are kept under: the definition's id (`agentId`;
+/// `agent.open` also stamps `agent:id`). Empty for a pane of no agent.
+pub fn agent_of(meta: &crate::backend::obj::MetaMapType) -> String {
+    ["agentId", "agent:id"]
+        .iter()
+        .map(|key| crate::backend::obj::meta_get_string(meta, key, ""))
+        .find(|id| !id.is_empty())
+        .unwrap_or_default()
+}
+
+/// The folder holding `agent`'s relocated config for `work_dir`, or `None` when the folder is AgentMux's
 /// own and the file belongs in it (`<work_dir>/.mcp.json`). This is what a container binds
 /// (a directory, not the file: see the module doc).
-pub fn relocated_dir(work_dir: &str) -> Option<PathBuf> {
+pub fn relocated_dir(work_dir: &str, agent: &str) -> Option<PathBuf> {
     let expanded = crate::backend::blockcontroller::core::expand_home_dir(work_dir);
-    shared::relocated_dir_for(Path::new(&expanded))
+    shared::relocated_dir_for(Path::new(&expanded), agent)
 }
 
 /// The relocated config for `work_dir`, or `None` when the folder is AgentMux's own and the
 /// file belongs in it (`<work_dir>/.mcp.json`).
-pub fn relocated_path(work_dir: &str) -> Option<PathBuf> {
+pub fn relocated_path(work_dir: &str, agent: &str) -> Option<PathBuf> {
     let expanded = crate::backend::blockcontroller::core::expand_home_dir(work_dir);
-    shared::relocated_path_for(Path::new(&expanded))
+    shared::relocated_path_for(Path::new(&expanded), agent)
 }
 
 /// Where this agent's MCP config is: in its working directory when AgentMux owns the folder,
 /// else under AgentMux's data root.
-pub fn config_path(work_dir: &str) -> PathBuf {
+pub fn config_path(work_dir: &str, agent: &str) -> PathBuf {
     let expanded = crate::backend::blockcontroller::core::expand_home_dir(work_dir);
-    shared::config_path_for(Path::new(&expanded))
+    shared::config_path_for(Path::new(&expanded), agent)
 }
 
 /// The config of a host agent in `work_dir` when it is kept outside the folder: [`relocated_path`] for a
@@ -64,12 +74,12 @@ pub fn config_path(work_dir: &str) -> PathBuf {
 /// can write it), AgentMux's own included, it is in the folder kept for host agents alone
 /// (`mcp_config_path::HOST_ONLY_DIR`), which no container has in its mounts. `None` when the file belongs in
 /// the folder. Reads the disk and the store.
-pub fn host_relocated_path(work_dir: &str) -> Option<PathBuf> {
+pub fn host_relocated_path(work_dir: &str, agent: &str) -> Option<PathBuf> {
     if crate::backend::mcp_folder_rule::holds_in(work_dir) {
         let expanded = crate::backend::blockcontroller::core::expand_home_dir(work_dir);
-        return shared::host_only_dir_for(Path::new(&expanded)).map(|dir| dir.join(shared::RELOCATED_MCP_JSON));
+        return shared::host_only_dir_for(Path::new(&expanded), agent).map(|dir| dir.join(shared::RELOCATED_MCP_JSON));
     }
-    relocated_path(work_dir)
+    relocated_path(work_dir, agent)
 }
 
 /// `content` as a host agent's config is written for `work_dir`: as it is, except in a folder the rule holds
@@ -84,8 +94,8 @@ pub fn host_content(work_dir: &str, content: String) -> String {
 
 /// Where a host agent's MCP config is: [`config_path`], except that it is outside a folder a container agent
 /// can write ([`host_relocated_path`]).
-pub fn host_config_path(work_dir: &str) -> PathBuf {
-    host_relocated_path(work_dir).unwrap_or_else(|| config_path(work_dir))
+pub fn host_config_path(work_dir: &str, agent: &str) -> PathBuf {
+    host_relocated_path(work_dir, agent).unwrap_or_else(|| config_path(work_dir, agent))
 }
 
 /// Write the relocated config `content` at `path`: parent folders created, the file `0600` on
@@ -132,12 +142,12 @@ pub fn write_relocated(path: &Path, content: &str) -> std::io::Result<()> {
 ///
 /// In a folder a container agent can write (`mcp_folder_rule`) the turn reads AgentMux's own config and
 /// nothing of the folder's: neither its `.mcp.json` as the config nor its servers merged in.
-pub fn read_for_turn(work_dir: &str) -> Option<String> {
+pub fn read_for_turn(work_dir: &str, agent: &str) -> Option<String> {
     let expanded = crate::backend::blockcontroller::core::expand_home_dir(work_dir);
     if crate::backend::mcp_folder_rule::holds_in(&expanded) {
-        return host_relocated_path(&expanded).and_then(|path| std::fs::read_to_string(path).ok());
+        return host_relocated_path(&expanded, agent).and_then(|path| std::fs::read_to_string(path).ok());
     }
-    read_config_of(&expanded, false)
+    read_config_of(&expanded, agent, false)
 }
 
 /// The MCP config a turn of a container agent reads: the one its launch wrote for it, which its container sees (the
@@ -146,8 +156,8 @@ pub fn read_for_turn(work_dir: &str) -> Option<String> {
 /// the host agent's servers, and the harness of a container agent starts them inside its container. The folder's own
 /// `.mcp.json` is one the container can write, so it is read only as a file in the folder, never through a link: a link
 /// to a host file (one of the host agents' configs, say) would send its servers and keys into the container.
-pub fn read_for_container_turn(work_dir: &str) -> Option<String> {
-    read_config_of(&crate::backend::blockcontroller::core::expand_home_dir(work_dir), true)
+pub fn read_for_container_turn(work_dir: &str, agent: &str) -> Option<String> {
+    read_config_of(&crate::backend::blockcontroller::core::expand_home_dir(work_dir), agent, true)
 }
 
 /// The folder's own `.mcp.json`. `confined`: refused when it is a link or reached through one (a container can write it).
@@ -161,8 +171,8 @@ fn read_folder_config(expanded: &str, confined: bool) -> Option<String> {
 }
 
 /// The config in `expanded` (a folder, already expanded): AgentMux's relocated one merged with the folder's own servers.
-fn read_config_of(expanded: &str, confined: bool) -> Option<String> {
-    let Some(relocated) = relocated_path(expanded) else {
+fn read_config_of(expanded: &str, agent: &str, confined: bool) -> Option<String> {
+    let Some(relocated) = relocated_path(expanded, agent) else {
         return read_folder_config(expanded, confined);
     };
     let ours = std::fs::read_to_string(&relocated).ok();
@@ -267,7 +277,7 @@ mod tests {
         with_data_home(data.path(), || {
             let project_path = project.path().to_string_lossy().into_owned();
             let relocated =
-                relocated_path(&project_path).expect("a project folder is not AgentMux's");
+                relocated_path(&project_path, "").expect("a project folder is not AgentMux's");
             assert!(
                 relocated.starts_with(data.path().join("mcp")),
                 "{relocated:?}"
@@ -280,10 +290,10 @@ mod tests {
             let owned = data.path().join("agents").join("aria");
             std::fs::create_dir_all(&owned).unwrap();
             let owned_path = owned.to_string_lossy().into_owned();
-            assert_eq!(relocated_path(&owned_path), None);
+            assert_eq!(relocated_path(&owned_path, ""), None);
             // The config path is resolved, so compare the folder resolved the same way: on macOS
             // the temp dir is under /var, a link to /private/var.
-            let config = config_path(&owned_path);
+            let config = config_path(&owned_path, "");
             assert_eq!(config.file_name(), Some(std::ffi::OsStr::new(".mcp.json")));
             assert_eq!(
                 std::fs::canonicalize(config.parent().unwrap()).unwrap(),
@@ -300,8 +310,8 @@ mod tests {
         with_data_home(data.path(), || {
             let a = a.path().to_string_lossy().into_owned();
             let b = b.path().to_string_lossy().into_owned();
-            assert_eq!(config_path(&a), config_path(&a));
-            assert_ne!(config_path(&a), config_path(&b));
+            assert_eq!(config_path(&a, ""), config_path(&a, ""));
+            assert_ne!(config_path(&a, ""), config_path(&b, ""));
         });
     }
 
@@ -310,7 +320,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let project = tempfile::tempdir().unwrap();
         with_data_home(data.path(), || {
-            let path = relocated_path(&project.path().to_string_lossy()).unwrap();
+            let path = relocated_path(&project.path().to_string_lossy(), "").unwrap();
             write_relocated(&path, r#"{"mcpServers":{"agentmux":{}}}"#).unwrap();
             assert_eq!(
                 std::fs::read_to_string(&path).unwrap(),
@@ -334,12 +344,12 @@ mod tests {
         with_data_home(data.path(), || {
             let path = folder.path().to_string_lossy().into_owned();
             let config = r#"{"mcpServers":{"agentmux":{"command":"agentmux-mcp"}}}"#;
-            write_relocated(&relocated_path(&path).unwrap(), config).unwrap();
+            write_relocated(&relocated_path(&path, "").unwrap(), config).unwrap();
             // A container agent ran in this folder: the host's turn reads the host-only file, which is not there.
             crate::backend::mcp_folder_rule::mark(&path);
             assert!(crate::backend::mcp_folder_rule::holds_in(&path));
-            assert_eq!(read_for_turn(&path), None, "a host turn never reads the container's config");
-            let read = read_for_container_turn(&path).expect("the container's own config");
+            assert_eq!(read_for_turn(&path, ""), None, "a host turn never reads the container's config");
+            let read = read_for_container_turn(&path, "").expect("the container's own config");
             let value: serde_json::Value = serde_json::from_str(&read).unwrap();
             assert_eq!(value["mcpServers"]["agentmux"]["command"], "agentmux-mcp");
         });
@@ -357,10 +367,10 @@ mod tests {
             std::fs::create_dir_all(&owned).unwrap();
             let path = owned.to_string_lossy().into_owned();
             std::os::unix::fs::symlink(&secret, owned.join(MCP_JSON)).unwrap();
-            assert_eq!(read_for_container_turn(&path), None, "a link to a host file is not read");
+            assert_eq!(read_for_container_turn(&path, ""), None, "a link to a host file is not read");
             std::fs::remove_file(owned.join(MCP_JSON)).unwrap();
             std::fs::write(owned.join(MCP_JSON), r#"{"mcpServers":{"agentmux":{"command":"agentmux-mcp"}}}"#).unwrap();
-            assert!(read_for_container_turn(&path).is_some_and(|c| c.contains("agentmux-mcp")), "its own file is");
+            assert!(read_for_container_turn(&path, "").is_some_and(|c| c.contains("agentmux-mcp")), "its own file is");
         });
     }
 
@@ -374,13 +384,13 @@ mod tests {
                 r#"{"mcpServers":{"agentmux":{"command":"stale"},"mine":{"command":"mine-mcp"}}}"#,
             )
             .unwrap();
-            let path = relocated_path(&project.path().to_string_lossy()).unwrap();
+            let path = relocated_path(&project.path().to_string_lossy(), "").unwrap();
             write_relocated(
                 &path,
                 r#"{"mcpServers":{"agentmux":{"command":"agentmux-mcp"}}}"#,
             )
             .unwrap();
-            let merged = read_for_turn(&project.path().to_string_lossy()).unwrap();
+            let merged = read_for_turn(&project.path().to_string_lossy(), "").unwrap();
             let value: serde_json::Value = serde_json::from_str(&merged).unwrap();
             assert_eq!(
                 value["mcpServers"]["agentmux"]["command"], "agentmux-mcp",
@@ -412,35 +422,35 @@ mod tests {
             let owned_dir = owned.to_string_lossy().into_owned();
             let project_dir = project.path().to_string_lossy().into_owned();
             // As today while no container agent has to do with them.
-            assert_eq!(host_relocated_path(&owned_dir), None);
+            assert_eq!(host_relocated_path(&owned_dir, ""), None);
             let untouched = r#"{"mcpServers":{"agentmux":{"command":"agentmux-mcp"}}}"#;
             assert_eq!(host_content(&project_dir, untouched.to_string()), untouched, "a folder of the agent's own keeps the command as the launch writes it");
             // A config path is resolved, so compare the folder resolved the same way (a temp dir can be a link).
             let in_the_folder = |config: PathBuf| config.file_name() == Some(std::ffi::OsStr::new(MCP_JSON)) && std::fs::canonicalize(config.parent().unwrap()).unwrap() == std::fs::canonicalize(&owned).unwrap();
-            assert!(in_the_folder(host_config_path(&owned_dir)));
-            assert_eq!(read_for_turn(&owned_dir).as_deref(), Some(theirs), "the folder's own file is the config");
-            assert_eq!(host_relocated_path(&project_dir), relocated_path(&project_dir));
+            assert!(in_the_folder(host_config_path(&owned_dir, "")));
+            assert_eq!(read_for_turn(&owned_dir, "").as_deref(), Some(theirs), "the folder's own file is the config");
+            assert_eq!(host_relocated_path(&project_dir, ""), relocated_path(&project_dir, ""));
 
             for (folder, dir) in [(owned.as_path(), &owned_dir), (project.path(), &project_dir)] {
                 crate::backend::mcp_folder_rule::mark(dir);
-                let outside = host_relocated_path(dir).expect("kept outside the folder");
+                let outside = host_relocated_path(dir, "").expect("kept outside the folder");
                 assert!(outside.starts_with(data.path().join(shared::HOST_ONLY_DIR)) && !outside.starts_with(folder), "{outside:?}");
                 // Not the folder a container agent of a project is given (its relocated config's, read-only).
-                assert!(relocated_dir(dir).is_none_or(|given| !outside.starts_with(given)), "{outside:?}");
-                assert_eq!(host_config_path(dir), outside);
-                assert_eq!(read_for_turn(dir), None, "no config of AgentMux's yet: the folder's is not read in its place");
+                assert!(relocated_dir(dir, "").is_none_or(|given| !outside.starts_with(given)), "{outside:?}");
+                assert_eq!(host_config_path(dir, ""), outside);
+                assert_eq!(read_for_turn(dir, ""), None, "no config of AgentMux's yet: the folder's is not read in its place");
                 // As a writer writes it: the `agentmux` command by its path, or no such entry.
                 let content = host_content(dir, r#"{"mcpServers":{"agentmux":{"command":"agentmux-mcp"},"git":{"command":"git-mcp"}}}"#.to_string());
                 assert!(crate::backend::mcp_folder_rule::names_the_command_by_path(&content), "{content}");
                 write_relocated(&outside, r#"{"mcpServers":{"agentmux":{"command":"agentmux-mcp"}}}"#).unwrap();
-                let read: serde_json::Value = serde_json::from_str(&read_for_turn(dir).unwrap()).unwrap();
+                let read: serde_json::Value = serde_json::from_str(&read_for_turn(dir, "").unwrap()).unwrap();
                 assert_eq!(read["mcpServers"]["agentmux"]["command"], "agentmux-mcp");
                 assert_eq!(read["mcpServers"].as_object().unwrap().len(), 1, "the folder's servers are not merged in");
                 assert_eq!(std::fs::read_to_string(folder.join(MCP_JSON)).unwrap(), theirs, "the folder's file is left as it is");
             }
             // A container agent's own launch still finds its file where it was.
-            assert_eq!(relocated_path(&owned_dir), None);
-            assert!(in_the_folder(config_path(&owned_dir)));
+            assert_eq!(relocated_path(&owned_dir, ""), None);
+            assert!(in_the_folder(config_path(&owned_dir, "")));
         });
     }
 }

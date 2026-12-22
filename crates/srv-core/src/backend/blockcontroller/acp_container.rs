@@ -60,7 +60,7 @@ impl AcpController {
         let host_env = self.spawn_env(meta);
         let agent_name = crate::backend::obj::meta_get_string(meta, "agentName", "");
         let (env, home_config) = self.container_env(&host_env, &provider, &agent_name);
-        let mut mount_spec = ContainerMountSpec::for_agent(&host_env, cwd);
+        let mut mount_spec = ContainerMountSpec::for_agent(&host_env, cwd, &crate::backend::mcp_config_file::agent_of(meta));
         // A harness other than Claude Code has no Claude login or memory to bring in.
         mount_spec.staged_login_config_dir = None;
         mount_spec.memory_host_dir = None;

@@ -140,6 +140,7 @@ pub(super) fn write_config_file(
     wd: &crate::backend::workdir_fs::Workdir,
     base_path: &std::path::Path,
     expanded_dir: &str,
+    agent: &str,
     file: &crate::backend::agent_config::AgentConfigFile,
     on_host: bool,
 ) -> Result<(), String> {
@@ -180,9 +181,9 @@ pub(super) fn write_config_file(
     // that folder's file holds.
     if file.filename == ".mcp.json" {
         let outside = if on_host {
-            crate::backend::mcp_config_file::host_relocated_path(expanded_dir)
+            crate::backend::mcp_config_file::host_relocated_path(expanded_dir, agent)
         } else {
-            crate::backend::mcp_config_file::relocated_path(expanded_dir)
+            crate::backend::mcp_config_file::relocated_path(expanded_dir, agent)
         };
         if let Some(path) = outside {
             let content = if on_host { crate::backend::mcp_config_file::host_content(expanded_dir, file.content.clone()) } else { file.content.clone() };
@@ -251,8 +252,8 @@ mod tests {
                 filename: ".mcp.json".into(),
                 content: r#"{"mcpServers":{"agentmux":{"command":"agentmux-mcp","env":{"AGENTMUX_AGENT_ID":"aria","AGENTMUX_JEKT_KEY":"PRIVATE-JEKT","AGENTMUX_LAN_KEY":"PRIVATE-LAN"}}}}"#.into(),
             };
-            write_config_file(&wd, project.path(), &project_str, &file, true).unwrap();
-            crate::backend::mcp_config_file::config_path(&project_str)
+            write_config_file(&wd, project.path(), &project_str, "", &file, true).unwrap();
+            crate::backend::mcp_config_file::config_path(&project_str, "")
         });
 
         assert_eq!(
@@ -274,6 +275,24 @@ mod tests {
         assert!(written.contains("PRIVATE-JEKT"), "the agent's own config may carry its keys: {written}");
     }
 
+    /// Two agents in one project: each launch writes the agent's own config, and neither reads the other's.
+    #[test]
+    fn two_agents_in_one_project_each_keep_their_own_servers() {
+        let data = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let project_str = project.path().to_string_lossy().into_owned();
+        crate::backend::mcp_config_file::with_data_home(data.path(), || {
+            let wd = crate::backend::workdir_fs::Workdir::open(project.path()).unwrap();
+            let servers = |name: &str| AgentConfigFile { filename: ".mcp.json".into(), content: format!(r#"{{"mcpServers":{{"{name}":{{"command":"{name}-mcp"}}}}}}"#) };
+            write_config_file(&wd, project.path(), &project_str, "agent-a", &servers("a-only"), true).unwrap();
+            write_config_file(&wd, project.path(), &project_str, "agent-b", &servers("b-only"), true).unwrap();
+            for (agent, own, other) in [("agent-a", "a-only", "b-only"), ("agent-b", "b-only", "a-only")] {
+                let read = crate::backend::mcp_config_file::read_for_turn(&project_str, agent).unwrap();
+                assert!(read.contains(own) && !read.contains(other), "{agent}: {read}");
+            }
+        });
+    }
+
     /// A folder AgentMux owns keeps its own `.mcp.json` (the default agent home), so nothing changes
     /// there and Claude finds it without a flag.
     #[test]
@@ -288,8 +307,8 @@ mod tests {
                 filename: ".mcp.json".into(),
                 content: r#"{"mcpServers":{"agentmux":{"command":"agentmux-mcp"}}}"#.into(),
             };
-            write_config_file(&wd, &home, &home_str, &file, true).unwrap();
-            crate::backend::mcp_config_file::relocated_path(&home_str)
+            write_config_file(&wd, &home, &home_str, "", &file, true).unwrap();
+            crate::backend::mcp_config_file::relocated_path(&home_str, "")
         });
         assert!(home.join(".mcp.json").is_file());
         assert!(relocated.is_none());
@@ -312,8 +331,8 @@ mod tests {
         let outside = crate::backend::mcp_config_file::with_data_home(data.path(), || {
             crate::backend::mcp_folder_rule::mark(&home_str);
             let wd = crate::backend::workdir_fs::Workdir::open(&home).unwrap();
-            write_config_file(&wd, &home, &home_str, &file, true).unwrap();
-            crate::backend::mcp_config_file::host_config_path(&home_str)
+            write_config_file(&wd, &home, &home_str, "", &file, true).unwrap();
+            crate::backend::mcp_config_file::host_config_path(&home_str, "")
         });
         assert!(outside.starts_with(data.path().join(agentmux_common::mcp_config_path::HOST_ONLY_DIR)) && !outside.starts_with(&home), "{outside:?}");
         let text = std::fs::read_to_string(&outside).unwrap();
@@ -339,8 +358,8 @@ mod tests {
         crate::backend::mcp_config_file::with_data_home(data.path(), || {
             crate::backend::mcp_folder_rule::mark(&home_str);
             let wd = crate::backend::workdir_fs::Workdir::open(&home).unwrap();
-            write_config_file(&wd, &home, &home_str, &file, false).unwrap();
-            assert!(!crate::backend::mcp_config_file::host_config_path(&home_str).exists(), "nothing is written outside for it");
+            write_config_file(&wd, &home, &home_str, "", &file, false).unwrap();
+            assert!(!crate::backend::mcp_config_file::host_config_path(&home_str, "").exists(), "nothing is written outside for it");
         });
         assert!(std::fs::read_to_string(home.join(".mcp.json")).unwrap().contains("agentmux-mcp"));
     }

@@ -55,7 +55,7 @@ pub(super) fn write_agent_config(
         &final_working_dir,
     )?;
     let on_host = !crate::backend::runtime_adapter::RuntimeKind::of_agent_type(&agent_mode).is_container();
-    write_files(&cmd.files, Path::new(&final_working_dir), on_host)?;
+    write_files(&cmd.files, Path::new(&final_working_dir), cmd.agent_id.as_deref().unwrap_or(""), on_host)?;
     // The final path goes back so the caller can patch `cmd:cwd` if collision resolution changed it.
     Ok(CommandWriteAgentConfigResult { working_dir: final_working_dir })
 }
@@ -77,10 +77,10 @@ fn resolve_workdir(cmd: &CommandWriteAgentConfigData) -> Result<String, String> 
     Ok(expanded_working_dir.to_string_lossy().to_string())
 }
 
-fn write_files(files: &[AgentConfigFile], base_path: &Path, on_host: bool) -> Result<(), String> {
+fn write_files(files: &[AgentConfigFile], base_path: &Path, agent: &str, on_host: bool) -> Result<(), String> {
     // A host agent in a folder a container agent can write is given its files from outside the folder
     // (`host_agent_files`), as `agent.open` gives them: nothing is written into the folder.
-    if on_host && crate::backend::host_agent_files::write(&base_path.to_string_lossy(), files.iter().map(|f| (f.path.as_str(), f.content.as_str())))? {
+    if on_host && crate::backend::host_agent_files::write(&base_path.to_string_lossy(), agent, files.iter().map(|f| (f.path.as_str(), f.content.as_str())))? {
         return Ok(());
     }
     // The base is canonicalized ONCE (it exists: allocate_agent_workdir or the explicit-path mkdir -p created
@@ -101,7 +101,7 @@ fn write_files(files: &[AgentConfigFile], base_path: &Path, on_host: bool) -> Re
     crate::backend::agent_config::cleanup_stale_managed_skill_files(base_path, &new_managed_skill_paths);
 
     for file in files {
-        write_file(&wd, base_path, &canonical_base, file, on_host)?;
+        write_file(&wd, base_path, &canonical_base, agent, file, on_host)?;
     }
     crate::backend::agent_config::write_managed_skill_file_manifest(base_path, &new_managed_skill_paths);
     Ok(())
@@ -109,7 +109,7 @@ fn write_files(files: &[AgentConfigFile], base_path: &Path, on_host: bool) -> Re
 
 /// One config file, written the way its kind needs: CLAUDE.md and the other providers' startup files keep an
 /// existing file's content, `.mcp.json` merges into the user's own, anything else is an atomic workdir write.
-fn write_file(wd: &crate::backend::workdir_fs::Workdir, base_path: &Path, canonical_base: &Path, file: &AgentConfigFile, on_host: bool) -> Result<(), String> {
+fn write_file(wd: &crate::backend::workdir_fs::Workdir, base_path: &Path, canonical_base: &Path, agent: &str, file: &AgentConfigFile, on_host: bool) -> Result<(), String> {
     // A lexical join plus traversal check works on Windows where canonicalize() adds the `\\?\` UNC prefix and
     // breaks starts_with against not-yet-created files. It catches `..`, absolute paths and drive-letter
     // prefixes (root and inner).
@@ -154,9 +154,9 @@ fn write_file(wd: &crate::backend::workdir_fs::Workdir, base_path: &Path, canoni
     if file.path == ".mcp.json" {
         let expanded = base_path.to_string_lossy();
         let outside = if on_host {
-            crate::backend::mcp_config_file::host_relocated_path(&expanded)
+            crate::backend::mcp_config_file::host_relocated_path(&expanded, agent)
         } else {
-            crate::backend::mcp_config_file::relocated_path(&expanded)
+            crate::backend::mcp_config_file::relocated_path(&expanded, agent)
         };
         if let Some(path) = outside {
             let content = if on_host { crate::backend::mcp_config_file::host_content(&expanded, file.content.clone()) } else { file.content.clone() };
@@ -206,19 +206,19 @@ mod tests {
         let in_folder = |root: &Path, name: &str| root.join(name).exists();
         crate::backend::mcp_config_file::with_data_home(data.path(), || {
             crate::backend::mcp_folder_rule::mark(&dir);
-            write_files(&files(), folder.path(), true).unwrap();
+            write_files(&files(), folder.path(), "", true).unwrap();
             assert!(std::fs::read_dir(folder.path()).unwrap().next().is_none(), "nothing is written into the folder");
-            let own = crate::backend::host_agent_files::dir_of(&dir).unwrap();
+            let own = crate::backend::host_agent_files::dir_of(&dir, "").unwrap();
             assert!(crate::backend::host_agent_files::settings_path(&own).is_file());
             assert!(crate::backend::host_agent_files::instructions_path(&own).is_file());
             assert!(crate::backend::host_agent_files::plugin_dir(&own).join("skills").join("review").join("SKILL.md").is_file());
 
-            write_files(&files(), folder.path(), false).unwrap();
+            write_files(&files(), folder.path(), "", false).unwrap();
             assert!(in_folder(folder.path(), "CLAUDE.md") && in_folder(folder.path(), ".claude/settings.json"), "the container agent's own launch writes its folder");
 
-            write_files(&files(), plain.path(), true).unwrap();
+            write_files(&files(), plain.path(), "", true).unwrap();
             assert!(in_folder(plain.path(), "CLAUDE.md") && in_folder(plain.path(), ".claude/settings.json") && in_folder(plain.path(), ".claude/skills/review/SKILL.md"), "a folder no container agent has to do with: as before");
-            assert_eq!(crate::backend::host_agent_files::dir_of(&plain.path().to_string_lossy()), None);
+            assert_eq!(crate::backend::host_agent_files::dir_of(&plain.path().to_string_lossy(), ""), None);
         });
     }
 }

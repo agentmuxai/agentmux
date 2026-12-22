@@ -414,9 +414,9 @@ mod tests {
             // config, which a container is given (read-only).
             let kept = mark_file(&spellings(&dir)[0]).unwrap();
             assert!(kept.is_file() && !kept.starts_with(was.path()), "{kept:?}");
-            let given_to_a_container = crate::backend::mcp_config_file::relocated_dir(&dir).expect("a project's config folder");
+            let given_to_a_container = crate::backend::mcp_config_file::relocated_dir(&dir, "").expect("a project's config folder");
             assert!(!kept.starts_with(&given_to_a_container), "{given_to_a_container:?}");
-            assert!(!crate::backend::mcp_config_file::host_config_path(&dir).starts_with(&given_to_a_container), "nor is the host agent's config");
+            assert!(!crate::backend::mcp_config_file::host_config_path(&dir, "").starts_with(&given_to_a_container), "nor is the host agent's config");
         });
     }
 
@@ -712,14 +712,14 @@ mod tests {
             crate::backend::spawn_env::block_identity::carry_agent_workdir_env(&mut env, &container);
             assert!(!env.contains_key("AGENTMUX_MCP_CONFIG"), "{env:?}");
             // The spawn's realign leaves its file as it is and writes none outside.
-            crate::backend::mcp_json_identity::realign_workspace_mcp_json(&store, &dir, "container", "loap-2");
+            crate::backend::mcp_json_identity::realign_workspace_mcp_json(&store, &dir, "", "container", "loap-2");
             assert_eq!(std::fs::read_to_string(&in_folder).unwrap(), own);
             // Its turn gets no flag that points away from its folder.
             let flags = crate::backend::agent_runtime::with_runtime_flags(&container, vec!["-p".to_string()]);
             assert!(!flags.iter().any(|flag| flag.contains("mcp-config")), "{flags:?}");
             // Its own config path is the file in its folder, and nothing was written for a host agent.
-            assert_eq!(crate::backend::mcp_config_file::relocated_path(&dir).is_none(), agentmux_common::mcp_config_path::is_agent_owned_workdir(folder.path()));
-            assert!(!crate::backend::mcp_config_file::host_config_path(&dir).exists(), "no host config was made by any of this");
+            assert_eq!(crate::backend::mcp_config_file::relocated_path(&dir, "").is_none(), agentmux_common::mcp_config_path::is_agent_owned_workdir(folder.path()));
+            assert!(!crate::backend::mcp_config_file::host_config_path(&dir, "").exists(), "no host config was made by any of this");
         });
     }
 }
