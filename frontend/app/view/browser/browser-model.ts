@@ -39,6 +39,7 @@ import {
 import { createDownloadHistory } from "./download-history";
 import { errorPageFailedUrl } from "./error-page-url";
 import type { HandoffAnswer } from "./handoff-done";
+import { parseIdentity } from "@/app/util/browser-identity";
 import { findTabHolding } from "@/app/util/reveal-block";
 import { getLayoutModelForStaticTab, getLayoutModelForTabById } from "@/layout/lib/layoutModelHooks";
 import { closeBlockInStack, effectiveStack } from "@/layout/lib/layoutStack";
@@ -1177,7 +1178,7 @@ export class BrowserViewModel {
 
     /** The page has loaded again after a wake: the pane is awake. */
     endSleep(loadMs: number | undefined): Promise<void> {
-        if (loadMs != null && loadMs > 0) recordLoad(this.sleepAtom()?.url || this.urlAtom(), loadMs);
+        if (loadMs != null && loadMs > 0) this.keepLoad(this.sleepAtom()?.url || this.urlAtom(), loadMs);
         return this.ctx.setMeta({
             [SLEEP_META_KEY]: null,
             [WAKE_META_KEY]: null,
@@ -1185,9 +1186,16 @@ export class BrowserViewModel {
         });
     }
 
+    /** Keeps a load's time for its site (window storage, which outlives a restart), except in an Incognito tab: it
+     *  leaves no record of the sites it visited. */
+    private keepLoad(url: string, loadMs: number): void {
+        if (parseIdentity(this.identityAtom()).kind === "incognito") return;
+        recordLoad(url, loadMs);
+    }
+
     /** How long the page took to load, for the next wake's estimate. */
     recordLoadMs(loadMs: number): Promise<void> {
-        recordLoad(this.urlAtom(), loadMs);
+        this.keepLoad(this.urlAtom(), loadMs);
         return this.ctx.setMeta({ [LOADMS_META_KEY]: Math.round(loadMs) });
     }
 

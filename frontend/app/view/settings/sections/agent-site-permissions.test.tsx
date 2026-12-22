@@ -87,6 +87,16 @@ describe("Page permissions", () => {
         );
     });
 
+    it("puts a kind's box back when srv refuses the change", async () => {
+        permissionSet.mockRejectedValue(new Error("srv said no"));
+        render(() => <AgentSiteGrants />);
+        const box = (await screen.findByRole("checkbox", { name: /Notifications.*Naki-2/ })) as HTMLInputElement;
+        expect(box.checked).toBe(false);
+        fireEvent.click(box);
+        await waitFor(() => expect(permissionSet).toHaveBeenCalled());
+        await waitFor(() => expect(box.checked).toBe(false));
+    });
+
     it("revokes the row when the last kind is switched off", async () => {
         list.mockResolvedValue(result([permission({ kinds: ["camera"] })]));
         permissionRevoke.mockResolvedValue(result([]));

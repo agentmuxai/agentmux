@@ -6577,6 +6577,8 @@
     "settings.widgets.loading": "Loading…",
     "settings.widgets.publishersNote": "Publisher keys: the key each publisher's first signed widget was signed with. A later widget of theirs signed with another key gets a warning. Forget a key only if its author told you they changed it.",
     "settings.widgets.forgetKey": "Forget key",
+    "settings.widgets.forgetQuestion": "Forget {{publisher}}'s key?",
+    "settings.widgets.forget": "Forget",
     "blockStats.andMore.one": "{{names}} and {{count}} more",
     "blockStats.andMore.other": "{{names}} and {{count}} more",
     "blockStats.describe": "{{names}} ({{processes}})",

@@ -250,6 +250,8 @@ export function WidgetList(part: { s: WidgetsSectionState }): JSX.Element {
 
 export function Publishers(part: { s: WidgetsSectionState }): JSX.Element {
     const { publishers, busy, run } = part.s;
+    // Forgetting a key drops the warning a widget signed with another key would get: asked in the row first.
+    const [confirmForget, setConfirmForget] = createSignal<string | null>(null);
     return (
         <Show when={publishers().length > 0}>
             <div class="widgets-publishers">
@@ -262,17 +264,28 @@ export function Publishers(part: { s: WidgetsSectionState }): JSX.Element {
                             <span class="widget-row-name">{pin.publisher}</span>
                             <code>{pin.fingerprint}</code>
                             <Show when={typeof getApi().approvals?.forgetWidgetKey === "function"}>
-                                <Button
-                                    disabled={busy() === `key:${pin.publisher}`}
-                                    onClick={() =>
-                                        run(`key:${pin.publisher}`, async () => {
-                                            await getApi().approvals.forgetWidgetKey!(pin.publisher);
-                                            await refreshWidgetPackages();
-                                        })
+                                <Show
+                                    when={confirmForget() === pin.publisher}
+                                    fallback={
+                                        <Button onClick={() => setConfirmForget(pin.publisher)}>{t("settings.widgets.forgetKey")}</Button>
                                     }
                                 >
-                                    {t("settings.widgets.forgetKey")}
-                                </Button>
+                                    <span class="widget-row-confirm">{t("settings.widgets.forgetQuestion", { publisher: pin.publisher })}</span>
+                                    <Button
+                                        tone="danger"
+                                        disabled={busy() === `key:${pin.publisher}`}
+                                        onClick={() =>
+                                            run(`key:${pin.publisher}`, async () => {
+                                                setConfirmForget(null);
+                                                await getApi().approvals.forgetWidgetKey!(pin.publisher);
+                                                await refreshWidgetPackages();
+                                            })
+                                        }
+                                    >
+                                        {t("settings.widgets.forget")}
+                                    </Button>
+                                    <Button onClick={() => setConfirmForget(null)}>{t("settings.widgets.keep")}</Button>
+                                </Show>
                             </Show>
                         </div>
                     )}

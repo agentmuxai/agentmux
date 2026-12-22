@@ -107,6 +107,16 @@ describe("AgentSiteGrants", () => {
         expect(set).not.toHaveBeenCalled();
     });
 
+    it("puts a power's box back when srv refuses the change, so the row shows what the agent still has", async () => {
+        powers.mockRejectedValue(new Error("srv said no"));
+        render(() => <AgentSiteGrants />);
+        const box = (await screen.findByRole("checkbox", { name: /Terminal.*Naki-2/ })) as HTMLInputElement;
+        expect(box.checked).toBe(true);
+        fireEvent.click(box);
+        await waitFor(() => expect(powers).toHaveBeenCalled());
+        await waitFor(() => expect(box.checked).toBe(true));
+    });
+
     it("adds a grant for the chosen agent and site, with the terminal when ticked", async () => {
         set.mockResolvedValue(result());
         render(() => <AgentSiteGrants />);

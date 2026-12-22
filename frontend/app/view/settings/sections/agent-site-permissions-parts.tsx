@@ -22,7 +22,15 @@ import type { AgentSiteGrantsState } from "./agent-site-grants-state";
 
 type Grants = Accessor<BrowserGrantsResult>;
 
-function KindBoxes(props: { kinds: readonly string[]; on: readonly string[]; disabled?: boolean; label: string; onToggle: (kind: string, on: boolean) => void }): JSX.Element {
+/** `onToggle` may answer whether the change went through: a refused one puts its box back, since the stored list
+ *  did not change and nothing else would. */
+function KindBoxes(props: {
+    kinds: readonly string[];
+    on: readonly string[];
+    disabled?: boolean;
+    label: string;
+    onToggle: (kind: string, on: boolean) => void | Promise<boolean>;
+}): JSX.Element {
     return (
         <div class="agent-site-grant-powers" role="group" aria-label={props.label}>
             <For each={props.kinds}>
@@ -33,7 +41,13 @@ function KindBoxes(props: { kinds: readonly string[]; on: readonly string[]; dis
                             checked={props.on.includes(kind)}
                             disabled={props.disabled}
                             aria-label={`${PERMISSION_LABELS[kind] ?? kind}: ${props.label}`}
-                            onChange={(e) => props.onToggle(kind, e.currentTarget.checked)}
+                            onChange={(e) => {
+                                const box = e.currentTarget;
+                                const want = box.checked;
+                                void Promise.resolve(props.onToggle(kind, want)).then((ok) => {
+                                    if (ok === false) box.checked = !want;
+                                });
+                            }}
                         />
                         <span>{PERMISSION_LABELS[kind] ?? kind}</span>
                     </label>
@@ -61,7 +75,7 @@ function PermissionRow(props: { s: AgentSiteGrantsState; d: Grants; row: SitePer
                 onToggle={(kind, on) => {
                     const kinds = withKind(row.kinds, kind, on);
                     // The last one off is a revoke: a row with nothing to use is no row.
-                    void s.run(
+                    return s.run(
                         `change what ${s.nameOfSlug(row.agent)} may use`,
                         () =>
                             kinds.length
@@ -116,7 +130,9 @@ function AddPermission(props: { s: AgentSiteGrantsState; d: Grants }): JSX.Eleme
                 kinds={d().permission_kinds}
                 on={kinds()}
                 label={t("settingsPermissions.newSite")}
-                onToggle={(kind, on) => setKinds((k) => withKind(k, kind, on))}
+                onToggle={(kind, on) => {
+                    setKinds((k) => withKind(k, kind, on));
+                }}
             />
             <Button disabled={!ready()} onClick={() => add()}>
                 {t("settingsPermissions.allowHere")}
