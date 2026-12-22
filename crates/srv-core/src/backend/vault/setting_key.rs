@@ -14,7 +14,8 @@
 //! The person sees it under the entry in the Vault and can take it back there. **One entry per setting and
 //! settings file:** the channels that share a settings file share the grant (`setting:<key>`); a channel
 //! with a file of its own has its own (`setting:<key>@<channel>`), so choosing in one leaves the other's
-//! choice working. Allowing an entry takes that file's grant for the setting off every other entry, each
+//! choice working. A file that has had a grant of its own is never given the shared one again, so what the
+//! person takes back stays taken back after a restart. Allowing an entry takes that file's grant for the setting off every other entry, each
 //! removal recorded, so the file alone can never point the setting back at an entry chosen before. A read
 //! records the use, once every few minutes per entry, not once per call.
 
@@ -157,6 +158,10 @@ fn allow_in(store: &Store, id: &str, setting: &str, who: &str, scope: Option<&st
         return Err(format!("{} is not an API key, so a setting can't read it", row.label));
     }
     let grant = grant_in(setting, scope);
+    // Before the grant: a file must never hold one that isn't noted.
+    if scope.is_some() {
+        store.vault_setting_file_note(&grant).map_err(|e| e.to_string())?;
+    }
     store.vault_grant_add(&row.id, &grant, now_ms(), row.created_at).map_err(|e| e.to_string())?;
     record(store, &row.id, &row.label, who, ALLOWED, setting, "done");
     // The new grant is in before the old ones go: a failure part way leaves the setting readable, never unreadable.
@@ -223,13 +228,13 @@ pub fn keep(store: &Store, label: &str, value: &str) -> Result<String, String> {
 }
 
 /// A channel with a settings file of its own takes over the shared grant of the entry its file names, once:
-/// grants made before files had their own are all shared ones. Does nothing once the file has a grant.
+/// grants made before files had their own are all shared ones. Does nothing once the file has had a grant,
+/// whether or not it still has it.
 fn adopt_in(store: &Store, setting: &str, id: &str, scope: Option<&str>) -> Result<(), String> {
     if scope.is_none() || !store.vault_grant_check(id, &grant_for(setting)).map_err(|e| e.to_string())? {
         return Ok(());
     }
-    let own = grant_in(setting, scope);
-    if store.vault_grants().map_err(|e| e.to_string())?.values().any(|grants| grants.contains(&own)) {
+    if store.vault_setting_file_noted(&grant_in(setting, scope)).map_err(|e| e.to_string())? {
         return Ok(());
     }
     allow_in(store, id, setting, AGENTMUX, scope)
@@ -412,6 +417,35 @@ mod tests {
         assert!(present_in(&store, SETTING, &old, Some("dev")), "the shared file's new choice leaves this one");
         adopt_in(&store, SETTING, &new, Some("dev")).unwrap();
         assert!(!present_in(&store, SETTING, &new, Some("dev")), "a file with its own grant is not moved by what it names");
+    }
+
+    #[test]
+    fn a_grant_taken_back_from_a_file_of_its_own_is_not_taken_over_again() {
+        let store = store();
+        let key = keep(&store, "Groq key taken back", "gsk_back_012345678").unwrap();
+        allow_in(&store, &key, SETTING, "you", None).unwrap();
+        adopt_in(&store, SETTING, &key, Some("dev")).unwrap();
+        assert!(store.vault_grant_revoke(&key, &grant_in(SETTING, Some("dev"))).unwrap());
+        // The next start: the file still names the entry and the shared grant is still on it.
+        adopt_in(&store, SETTING, &key, Some("dev")).unwrap();
+        assert!(!present_in(&store, SETTING, &key, Some("dev")));
+        assert!(present_in(&store, SETTING, &key, None), "the shared file's grant is its own");
+        // A file that never had one still takes it over, and the person can choose the entry again.
+        adopt_in(&store, SETTING, &key, Some("beta")).unwrap();
+        assert!(present_in(&store, SETTING, &key, Some("beta")));
+        allow_in(&store, &key, SETTING, "you", Some("dev")).unwrap();
+        assert!(present_in(&store, SETTING, &key, Some("dev")));
+    }
+
+    #[test]
+    fn a_file_whose_chosen_grant_was_taken_back_is_not_given_the_shared_one() {
+        let store = store();
+        let key = keep(&store, "Groq key chosen here", "gsk_here_012345678").unwrap();
+        allow_in(&store, &key, SETTING, "you", None).unwrap();
+        allow_in(&store, &key, SETTING, "you", Some("dev")).unwrap();
+        assert!(store.vault_grant_revoke(&key, &grant_in(SETTING, Some("dev"))).unwrap());
+        adopt_in(&store, SETTING, &key, Some("dev")).unwrap();
+        assert!(!present_in(&store, SETTING, &key, Some("dev")));
     }
 
     #[test]

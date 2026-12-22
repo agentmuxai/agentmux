@@ -113,6 +113,7 @@ pub mod vault;
 mod vault_account_key;
 pub mod vault_agent_off;
 pub mod vault_notice;
+pub mod vault_setting_files;
 pub mod vault_archive;
 pub mod vault_changes;
 pub mod vault_sync;
