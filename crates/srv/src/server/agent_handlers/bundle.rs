@@ -107,10 +107,10 @@ pub(crate) fn upsert_memory(state: &AppState, ctx: &RpcContext, req: CommandUpse
 }
 
 /// `deletememory`.
-pub(crate) fn delete_memory(state: &AppState, cmd: CommandDeleteBundleData) -> Result<DeleteBundleResult, String> {
+pub(crate) fn delete_memory(state: &AppState, ctx: &RpcContext, cmd: CommandDeleteBundleData) -> Result<DeleteBundleResult, String> {
     let deleted = state
         .id_store
-        .bundle_delete(&cmd.id)
+        .bundle_delete_by(&cmd.id, writer_of(ctx, "human").0)
         .map_err(|e| format!("deletememory: {e}"))?;
     if deleted {
         // This is the delete Memory actually calls
@@ -280,9 +280,9 @@ fn register_bundle_crud(engine: &Arc<WshRpcEngine>, state: &AppState) {
     });
 
     let s = state.clone();
-    engine.register_typed(COMMAND_DELETE_MEMORY, move |cmd: CommandDeleteBundleData, _ctx| {
+    engine.register_typed(COMMAND_DELETE_MEMORY, move |cmd: CommandDeleteBundleData, ctx| {
         let s = s.clone();
-        async move { delete_memory(&s, cmd) }
+        async move { delete_memory(&s, &ctx, cmd) }
     });
 
     let s = state.clone();
@@ -569,7 +569,7 @@ fn global_memory_ui_diff(store: &Store, cmd: &CommandGlobalMemoryDiffData) -> Re
 /// (`armory-ui`, with `window_source`) only when the connection is the person's proven window, and `unproven` for a
 /// connection that holds the instance key and proved nothing more. A write is never recorded as the person's unless their
 /// window made it.
-fn writer_of<'a>(ctx: &'a RpcContext, window_source: &'a str) -> (&'a str, &'a str) {
+pub(crate) fn writer_of<'a>(ctx: &'a RpcContext, window_source: &'a str) -> (&'a str, &'a str) {
     use crate::backend::rpc::actor::{actor_of, Actor};
     match actor_of(ctx) {
         Actor::Agent(_) => (ctx.agent_id.as_str(), "agent"),
@@ -1170,6 +1170,31 @@ mod global_memory_ui_tests {
         assert_eq!(order, [other, id], "restored last");
         let after: GlobalMemoryRemovedResult = ok(&engine, &mut rx, COMMAND_GLOBAL_MEMORY_REMOVED, json!({})).await;
         assert!(after.entries.is_empty());
+    }
+
+    // Deleted in Settings > Instruction sets: off that list, and restorable under its own name.
+    #[tokio::test]
+    async fn an_entry_deleted_as_an_instruction_set_is_listed_as_removed_and_restored() {
+        let state = test_state();
+        let (engine, mut rx) = WshRpcEngine::new();
+        register(&engine, &state);
+        assert!(engine.mark_operator_proven());
+        let id = create_entry(&engine, &mut rx, "Alpha", "the rules").await;
+        let deleted: DeleteBundleResult = ok(&engine, &mut rx, COMMAND_DELETE_MEMORY, json!({ "id": id })).await;
+        assert!(deleted.deleted);
+        assert!(list_memories(&state).unwrap().iter().all(|b| b.id != id));
+
+        let removed: GlobalMemoryRemovedResult = ok(&engine, &mut rx, COMMAND_GLOBAL_MEMORY_REMOVED, json!({})).await;
+        let entry = removed.entries.first().cloned().expect("listed as removed");
+        assert_eq!((entry.id.as_str(), entry.name.as_str(), entry.removed_by.as_str()), (id.as_str(), "Alpha", "armory-ui"));
+
+        ok::<GlobalMemoryRevertResult>(&engine, &mut rx, COMMAND_GLOBAL_MEMORY_REVERT, json!({
+            "id": id, "target_version_id": entry.version_id,
+        }))
+        .await;
+        let row = list_memories(&state).unwrap().into_iter().find(|b| b.id == id).expect("back on the list");
+        assert!(row.is_global);
+        assert_eq!((row.name.as_str(), row.instructions.as_str()), ("Alpha", "the rules"));
     }
 
     // The pane's reach switch: an entry that existed before reach stays on this machine, the

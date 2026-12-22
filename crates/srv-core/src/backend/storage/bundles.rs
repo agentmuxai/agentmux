@@ -140,6 +140,40 @@ fn write_user_row(conn: &rusqlite::Connection, memory: &Bundle) -> rusqlite::Res
     )
 }
 
+/// Delete `id` as a Global Memory entry: a removal that carries what it held, so it can be restored, under a name that
+/// leaves its own free. `None` when it is not one; `Some(false)` when it is deleted already.
+fn delete_global_row(tx: &rusqlite::Transaction, id: &str, written_by: &str) -> Result<Option<bool>, StoreError> {
+    let row: Option<(i64, String, String, i64)> = tx
+        .query_row("SELECT is_global, name, instructions, updated_at FROM db_bundles WHERE id = ?1", params![id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .optional()?;
+    let newest: Option<(String, String)> = tx
+        .query_row(
+            "SELECT source, source_detail FROM db_bundle_versions WHERE bundle_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((is_global, name, instructions, updated_at)) = row else { return Ok(None) };
+    if is_global == 0 {
+        match newest {
+            Some((source, detail)) if source == REMOVE_SOURCE && detail == DELETE_DETAIL => return Ok(Some(false)),
+            Some((source, _)) if source == REMOVE_SOURCE => {}
+            _ => return Ok(None),
+        }
+    }
+    bundle_version_insert_tx(tx, id, &name, &instructions, REMOVE_SOURCE, DELETE_DETAIL, written_by, "")?;
+    // Later than the write it deletes, also when that came from a machine whose clock is ahead.
+    let removed_at = agentmux_common::time::now_ms().max(updated_at + 1);
+    let short: String = id.chars().take(8).collect();
+    tx.execute(
+        "UPDATE db_bundles SET is_global = 0, updated_at = ?2, name = ?3 WHERE id = ?1",
+        params![id, removed_at, format!("{name} (removed {short})")],
+    )?;
+    Ok(Some(true))
+}
+
 /// The one statement that writes a system-tier row, for every method that does: on the caller's
 /// connection or inside its transaction, after the caller's own guard. The row is global, system
 /// and not blank whatever `memory` says, on insert and on update.
@@ -245,6 +279,10 @@ const RETIREMENT_TOMBSTONE_SOURCE: &str = "operator_config_seed_retired";
 /// removal and a revert can bring the entry back.
 pub const REMOVE_SOURCE: &str = "remove";
 
+/// The `source_detail` of a [`REMOVE_SOURCE`] version made by a delete: the entry is off every list but the removed
+/// ones, where an entry that only left Global Memory stays on as an ordinary bundle.
+const DELETE_DETAIL: &str = r#"{"deleted":true}"#;
+
 /// Extracts a `{"manifest_version": N}` field from a version row's
 /// `source_detail` JSON, defaulting to `0` when absent or unparseable — so a
 /// pre-existing row seeded before this field existed is always treated as
@@ -346,10 +384,15 @@ impl Store {
             "SELECT id, name, description, is_blank, is_global, provider, model, instructions,
                     context_files, mcp_servers, skills, sort_order, created_at, updated_at,
                     instructions_by_provider, is_system
-             FROM db_bundles
+             FROM db_bundles b
+             WHERE b.is_global = 1 OR NOT EXISTS (
+                SELECT 1 FROM db_bundle_versions v
+                WHERE v.source = ?1 AND v.source_detail = ?2
+                  AND v.rowid = (SELECT n.rowid FROM db_bundle_versions n WHERE n.bundle_id = b.id
+                                 ORDER BY n.created_at DESC, n.rowid DESC LIMIT 1))
              ORDER BY is_blank ASC, is_global DESC, updated_at DESC",
         )?;
-        let iter = stmt.query_map([], map_memory_row)?;
+        let iter = stmt.query_map(params![REMOVE_SOURCE, DELETE_DETAIL], map_memory_row)?;
         let mut out = Vec::new();
         for r in iter {
             out.push(r?);
@@ -1040,10 +1083,15 @@ impl Store {
         })
     }
 
+    /// [`Self::bundle_delete_by`], by nobody in particular.
+    pub fn bundle_delete(&self, id: &str) -> Result<bool, StoreError> {
+        self.bundle_delete_by(id, "agentmux")
+    }
+
     /// [`Self::bundle_delete_unobserved`], then tell the Global Memory record's
     /// observer (`GlobalMemoryChange`).
-    pub fn bundle_delete(&self, id: &str) -> Result<bool, StoreError> {
-        let r = self.bundle_delete_unobserved(id);
+    pub fn bundle_delete_by(&self, id: &str, written_by: &str) -> Result<bool, StoreError> {
+        let r = self.bundle_delete_unobserved(id, written_by);
         if r.is_ok() {
             self.notify_global_memory(super::store::GlobalMemoryChange::Entry(id.to_string()));
         }
@@ -1053,7 +1101,11 @@ impl Store {
     /// Delete a Bundle. Refuses to delete the blank singleton, a
     /// seeded bundle, or (new) a system entry — use
     /// `bundle_delete_system` for the last case.
-    fn bundle_delete_unobserved(&self, id: &str) -> Result<bool, StoreError> {
+    ///
+    /// A Global Memory entry, live or already removed from it, is kept as a
+    /// removal ([`delete_global_row`]): with no trace of it, the next sync
+    /// with a machine that still has it would bring it back.
+    fn bundle_delete_unobserved(&self, id: &str, written_by: &str) -> Result<bool, StoreError> {
         if id == "blank" {
             return Err(StoreError::Other(
                 "cannot delete the blank bundle".to_string(),
@@ -1067,14 +1119,19 @@ impl Store {
                 "cannot delete a seeded bundle; toggle is_global or clear its instructions instead".to_string(),
             ));
         }
-        let conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock().unwrap();
         if self.bundle_is_system(&conn, id)? == Some(true) {
             return Err(StoreError::Other(
                 "cannot delete a system Global Memory entry via the generic delete path; use bundle_delete_system".to_string(),
             ));
         }
-        let rows = conn.execute("DELETE FROM db_bundles WHERE id = ?1", params![id])?;
-        Ok(rows > 0)
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let deleted = match delete_global_row(&tx, id, written_by)? {
+            Some(deleted) => deleted,
+            None => tx.execute("DELETE FROM db_bundles WHERE id = ?1", params![id])? > 0,
+        };
+        tx.commit()?;
+        Ok(deleted)
     }
 
     /// [`Self::bundle_delete_system_unobserved`], then tell the Global Memory record's
