@@ -36,6 +36,7 @@ pub fn spawn_background_subsystems(
     work_store: &Arc<Store>,
 ) -> BackgroundSubsystems {
     install_build_slot();
+    crate::server::outside_files::install(mstore.clone(), id_store.clone(), identity_store.clone());
 
     // Event infrastructure
     let event_bus = Arc::new(EventBus::new());
