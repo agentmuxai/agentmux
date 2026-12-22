@@ -1107,13 +1107,21 @@ fn sensitive_warning(sensitive: bool, requires_stop: bool, scheduled: bool) -> &
 }
 
 /// Characters a reader can't see but a model may still read: zero-width and
-/// word-joiner characters, BOM, soft hyphen, bidi controls, and the Unicode
-/// tag block. ZWJ/ZWNJ (U+200C/U+200D) are kept — emoji and several
+/// word-joiner characters, BOM, soft hyphen, bidi controls (the embeddings and
+/// isolates, and the three direction marks U+200E, U+200F and U+061C), and the
+/// Unicode tag block. ZWJ/ZWNJ (U+200C/U+200D) are kept — emoji and several
 /// scripts need them — and are skipped when matching delimiters instead.
-fn is_invisible(c: char) -> bool {
+/// The one list: a post's secret scan (`post_secrets`) reads through the same characters.
+pub(super) fn is_invisible(c: char) -> bool {
     matches!(c,
-        '\u{00AD}' | '\u{180E}' | '\u{200B}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}'
+        '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}'
         | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{E0000}'..='\u{E007F}')
+}
+
+/// What may sit between the parts of a marker delimiter or a file-list tag without hiding it: whitespace, the joiners ZWJ/ZWNJ, and every
+/// invisible character (`is_invisible`), whether or not the body was sanitized before it got here.
+fn skippable_between(c: char) -> bool {
+    c.is_whitespace() || c == '\u{200C}' || c == '\u{200D}' || is_invisible(c)
 }
 
 /// ASCII view of a character for delimiter matching: fullwidth forms
@@ -1147,7 +1155,7 @@ const MARKER_WORDS: &[(&str, &str)] = &[
 /// then `:` or `]`, with whitespace/ZWJ/ZWNJ allowed between the parts and
 /// fullwidth forms accepted — returns its length and whether it closes.
 fn match_delimiter(chars: &[char], i: usize, word: &str) -> Option<(usize, bool, char)> {
-    let skippable = |c: char| c.is_whitespace() || c == '\u{200C}' || c == '\u{200D}';
+    let skippable = skippable_between;
     if fold(*chars.get(i)?) != '[' {
         return None;
     }
@@ -1211,7 +1219,7 @@ pub fn neutralize_markers(msg: &str) -> String {
 const FILE_LIST_TAGS: &[&str] = &["attached_files", "attached_images"];
 
 fn match_list_tag(chars: &[char], i: usize, word: &str) -> Option<(usize, bool)> {
-    let skippable = |c: char| c.is_whitespace() || c == '\u{200C}' || c == '\u{200D}';
+    let skippable = skippable_between;
     if fold(*chars.get(i)?) != '<' {
         return None;
     }
