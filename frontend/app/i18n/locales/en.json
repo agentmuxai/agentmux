@@ -1958,6 +1958,7 @@
     "reconnect.versionMismatchBody": "This page is still the old version. Reload to get the new one.",
     "agentNotice.openConnectors": "Open Connectors",
     "agentNotice.githubRefused": "GitHub access refused",
+    "agentNotice.signinUnreadable": "Saved sign-in not read",
     "agentNotice.awsRefused": "AWS access refused",
     "agentNotice.memoryLimit": "Memory limit reached",
     "agentNotice.exchangeLimit": "Messages between two agents stopped",

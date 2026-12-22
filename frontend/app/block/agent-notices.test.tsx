@@ -310,6 +310,17 @@ describe("two agents stopped from messaging each other with nobody to tell", () 
     });
 });
 
+describe("a saved sign-in that could not be read at launch", () => {
+    it("stays in the pane, named by what it is about, and goes when a later launch reads it", () => {
+        const shut: NoticeView = { ...LINE, id: "signin-b1-a1", kind: "signin", headline: "AgentMux could not read the saved key of work", body: "", quote: "" };
+        onEvent!(shut);
+        vi.advanceTimersByTime(LINE_SHOWN_MS * 10);
+        expect(paneRequests.of("b1").map((r) => r.summary)).toEqual(["Saved sign-in not read"]);
+        onEvent!({ ...shut, status: "cleared" });
+        expect(paneRequests.of("b1")).toEqual([]);
+    });
+});
+
 describe("an event with no pane", () => {
     it("shows nothing: there is no pane to put it in", () => {
         onEvent!({ ...CARD, id: "n9", block_id: "" });

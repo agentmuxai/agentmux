@@ -50,6 +50,7 @@ pub mod oauth_probe;
 pub mod provider;
 pub mod secret;
 mod sign_in_withhold;
+mod signin_notice;
 
 pub use errors::SpawnGateError;
 pub use inject::block_agent_id;
