@@ -15,7 +15,7 @@ import { brandForProvider, isCliOAuthProvider } from "@/app/view/accounts/provid
 import { useAgentDefinitions } from "@/app/view/agent/components/AgentPicker";
 import { ProviderLogo } from "@/element/ProviderLogo";
 import type { AgentIdentityLink } from "@/types/rpc/AgentIdentityLink";
-import { createEffect, createSignal, For, on, Show, type Accessor, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, Show, type Accessor, type JSX } from "solid-js";
 import { agentsUsingAccount, linksRevision, type AccountAgent } from "./account-agents";
 import { failoverToggle } from "./account-failover";
 import { buildAccountRowMenu } from "./bind-to-agent-menu";
@@ -280,8 +280,15 @@ interface PanelState {
     panel: HTMLDivElement | undefined;
 }
 
-function createPanelState(model: IdentityViewModel, account: Account): PanelState {
-    return { model, account, usedBy: useAccountAgents(account), panel: undefined };
+function createPanelState(props: { model: IdentityViewModel; account: Account }): PanelState {
+    return {
+        model: props.model,
+        get account() {
+            return props.account;
+        },
+        usedBy: useAccountAgents(props.account),
+        panel: undefined,
+    };
 }
 
 /** Bring the whole panel into view without jumping its row to the top.
@@ -311,22 +318,24 @@ function scrollIntoViewOnOpen(s: PanelState) {
     );
 }
 
-export function AccountDetailPanel({ model, account }: { model: IdentityViewModel; account: Account }): JSX.Element {
-    const s = createPanelState(model, account);
+export function AccountDetailPanel(props: { model: IdentityViewModel; account: Account }): JSX.Element {
+    const s = createPanelState(props);
     scrollIntoViewOnOpen(s);
+    // A mounted panel is one account's: its id and creation time don't change. The rest is read from `props`, live.
+    const { id, created_at } = props.account;
 
     return (
         <div
             ref={(el) => (s.panel = el)}
-            id={`identity-account-panel-${account.id}`}
+            id={`identity-account-panel-${id}`}
             class="identity-account-panel"
             role="region"
-            aria-labelledby={`identity-account-row-${account.id}`}
+            aria-labelledby={`identity-account-row-${id}`}
             onKeyDown={(e) => {
                 if (e.key === "Escape") {
                     e.stopPropagation();
-                    model.setSelectedAccount(null);
-                    document.getElementById(`identity-account-row-${account.id}`)?.focus();
+                    props.model.setSelectedAccount(null);
+                    document.getElementById(`identity-account-row-${id}`)?.focus();
                 }
             }}
         >
@@ -334,38 +343,38 @@ export function AccountDetailPanel({ model, account }: { model: IdentityViewMode
             <ProviderFields s={s} />
             <SecretFields s={s} />
             <ContextFields s={s} />
-            <OAuthAccountSection account={account} />
-            <CliSignInSection account={account} />
-            <AccountUsageField accountId={account.id} />
+            <OAuthAccountSection account={props.account} />
+            <CliSignInSection account={props.account} />
+            <AccountUsageField accountId={id} />
             <UsedBy s={s} />
-            <DetailField label={t("accountsTab.field.created")} value={new Date(account.created_at).toLocaleString()} />
+            <DetailField label={t("accountsTab.field.created")} value={new Date(created_at).toLocaleString()} />
             <PanelActions s={s} />
         </div>
     );
 }
 
 function PanelMeta({ s }: { s: PanelState }) {
-    const { account } = s;
+    const account = () => s.account;
     return (
         <div class="identity-detail-meta-row">
             <span class="identity-detail-meta-label">
-                <Show when={account.display_name}>
-                    <span class="identity-detail-subname">{account.display_name}</span>
+                <Show when={account().display_name}>
+                    <span class="identity-detail-subname">{account().display_name}</span>
                 </Show>
             </span>
             <span
-                class={`${STATUS_DOT[account.status] ?? STATUS_DOT["unknown"]} detail-status`}
-                {...tip(account.status, { label: true })}
+                class={`${STATUS_DOT[account().status] ?? STATUS_DOT["unknown"]} detail-status`}
+                {...tip(account().status, { label: true })}
             />
-            <span class="identity-detail-status-text" data-status={account.status}>
-                {accountStatus(account.status).label}
+            <span class="identity-detail-status-text" data-status={account().status}>
+                {accountStatus(account().status).label}
             </span>
         </div>
     );
 }
 
 function ProviderFields({ s }: { s: PanelState }) {
-    const { account } = s;
+    const account = () => s.account;
     return (
         <>
             {/* Resolve the label via the brand so CLI-OAuth accounts surface "via <CLI>" —
@@ -375,22 +384,22 @@ function ProviderFields({ s }: { s: PanelState }) {
             <DetailField
                 label={t("accountsTab.field.provider")}
                 value={
-                    isCliOAuthProvider(account.provider) && brandForProvider(account.provider) !== "anthropic"
+                    isCliOAuthProvider(account().provider) && brandForProvider(account().provider) !== "anthropic"
                         ? t("accountsTab.providerViaCli", {
-                              provider: PROVIDER_LABELS[brandForProvider(account.provider)] ?? account.provider,
-                              cli: account.provider,
+                              provider: PROVIDER_LABELS[brandForProvider(account().provider)] ?? account().provider,
+                              cli: account().provider,
                           })
-                        : (PROVIDER_LABELS[brandForProvider(account.provider)] ?? account.provider)
+                        : (PROVIDER_LABELS[brandForProvider(account().provider)] ?? account().provider)
                 }
             />
-            <DetailField label={t("accountsTab.field.kind")} value={githubKindLabel(account) ?? KIND_LABELS[account.kind]} />
-            <Show when={githubActsAs(account)}>{(line) => <div class="identity-detail-hint">{line()}</div>}</Show>
+            <DetailField label={t("accountsTab.field.kind")} value={githubKindLabel(account()) ?? KIND_LABELS[account().kind]} />
+            <Show when={githubActsAs(account())}>{(line) => <div class="identity-detail-hint">{line()}</div>}</Show>
         </>
     );
 }
 
 function SecretFields({ s }: { s: PanelState }) {
-    const { account } = s;
+    const account = () => s.account;
     return (
         <>
             <div class="identity-detail-section">{t("accountsTab.section.secret")}</div>
@@ -398,30 +407,30 @@ function SecretFields({ s }: { s: PanelState }) {
                 frontend doesn't know yet must degrade to "unknown", not crash
                 the pane (live repro 2026-07-14: OAuth accounts crashed here
                 before `oauth_config_dir` was mapped). */}
-            <DetailField label={t("accountsTab.field.backend")} value={account.secret_ref?.backend ?? t("accountsTab.unknown")} />
-            <Show when={account.secret_ref?.env_var}>
-                <DetailField label={t("accountsTab.field.envVar")} value={account.secret_ref?.env_var ?? ""} />
+            <DetailField label={t("accountsTab.field.backend")} value={account().secret_ref?.backend ?? t("accountsTab.unknown")} />
+            <Show when={account().secret_ref?.env_var}>
+                <DetailField label={t("accountsTab.field.envVar")} value={account().secret_ref?.env_var ?? ""} />
             </Show>
-            <Show when={account.secret_ref?.sm_path}>
+            <Show when={account().secret_ref?.sm_path}>
                 <DetailField
                     label={t("accountsTab.field.secretsManager")}
-                    value={`${account.secret_ref?.sm_path ?? ""}${account.secret_ref?.sm_json_path ? ` → ${account.secret_ref.sm_json_path}` : ""}`}
+                    value={`${account().secret_ref?.sm_path ?? ""}${account().secret_ref?.sm_json_path ? ` → ${account().secret_ref.sm_json_path}` : ""}`}
                 />
             </Show>
-            <Show when={account.secret_ref?.backend === "plaintext_dev"}>
+            <Show when={account().secret_ref?.backend === "plaintext_dev"}>
                 <DetailField label={t("accountsTab.field.value")} value="••••••••••••" />
             </Show>
-            <Show when={keepsPastedKey(account)}>
+            <Show when={keepsPastedKey(account())}>
                 <DetailField
                     label={t("accountsTab.field.storedIn")}
-                    value={account.secret_ref?.backend === "vault" ? t("accountsTab.vault") : t("accountsTab.osKeychain")}
+                    value={account().secret_ref?.backend === "vault" ? t("accountsTab.vault") : t("accountsTab.osKeychain")}
                 />
-                <DetailField label={t("accountsTab.field.key")} value={account.context.masked_tail ?? "••••••••"} />
+                <DetailField label={t("accountsTab.field.key")} value={account().context.masked_tail ?? "••••••••"} />
             </Show>
-            <Show when={account.secret_ref?.backend === "oauth_config_dir"}>
+            <Show when={account().secret_ref?.backend === "oauth_config_dir"}>
                 <DetailField label={t("accountsTab.field.storedIn")} value={t("accountsTab.cliConfigDir")} />
-                <Show when={account.secret_ref?.dir}>
-                    <DetailField label={t("accountsTab.field.configDir")} value={account.secret_ref?.dir ?? ""} />
+                <Show when={account().secret_ref?.dir}>
+                    <DetailField label={t("accountsTab.field.configDir")} value={account().secret_ref?.dir ?? ""} />
                 </Show>
             </Show>
         </>
@@ -429,34 +438,34 @@ function SecretFields({ s }: { s: PanelState }) {
 }
 
 function ContextFields({ s }: { s: PanelState }) {
-    const { account } = s;
+    const account = () => s.account;
     return (
         <>
-            <Show when={account.context.github_username}>
+            <Show when={account().context.github_username}>
                 <div class="identity-detail-section">{PROVIDER_LABELS.github}</div>
-                <DetailField label={t("accountsTab.field.username")} value={account.context.github_username!} />
-                <Show when={(account.context.github_scopes ?? []).length > 0}>
-                    <DetailField label={t("accountsTab.field.scopes")} value={account.context.github_scopes!.join(", ")} />
+                <DetailField label={t("accountsTab.field.username")} value={account().context.github_username!} />
+                <Show when={(account().context.github_scopes ?? []).length > 0}>
+                    <DetailField label={t("accountsTab.field.scopes")} value={account().context.github_scopes!.join(", ")} />
                 </Show>
             </Show>
-            <Show when={account.context.aws_profile || account.context.aws_role_arn}>
+            <Show when={account().context.aws_profile || account().context.aws_role_arn}>
                 <div class="identity-detail-section">{PROVIDER_LABELS.aws}</div>
-                <Show when={account.context.aws_profile}>
-                    <DetailField label={t("accountsTab.field.profile")} value={account.context.aws_profile!} />
+                <Show when={account().context.aws_profile}>
+                    <DetailField label={t("accountsTab.field.profile")} value={account().context.aws_profile!} />
                 </Show>
-                <Show when={account.context.aws_role_arn}>
-                    <DetailField label={t("accountsTab.field.roleArn")} value={account.context.aws_role_arn!} />
+                <Show when={account().context.aws_role_arn}>
+                    <DetailField label={t("accountsTab.field.roleArn")} value={account().context.aws_role_arn!} />
                 </Show>
-                <Show when={account.context.aws_region}>
-                    <DetailField label={t("accountsTab.field.region")} value={account.context.aws_region!} />
+                <Show when={account().context.aws_region}>
+                    <DetailField label={t("accountsTab.field.region")} value={account().context.aws_region!} />
                 </Show>
             </Show>
-            <Show when={account.context.anthropic_model}>
+            <Show when={account().context.anthropic_model}>
                 <div class="identity-detail-section">{PROVIDER_LABELS.anthropic}</div>
-                <DetailField label={t("accountsTab.field.model")} value={account.context.anthropic_model!} />
+                <DetailField label={t("accountsTab.field.model")} value={account().context.anthropic_model!} />
             </Show>
-            <Show when={account.context.description}>
-                <DetailField label={t("accountsTab.field.notes")} value={account.context.description!} />
+            <Show when={account().context.description}>
+                <DetailField label={t("accountsTab.field.notes")} value={account().context.description!} />
             </Show>
         </>
     );
@@ -482,34 +491,55 @@ function UsedBy({ s }: { s: PanelState }) {
 }
 
 function PanelActions({ s }: { s: PanelState }) {
-    const { model, account } = s;
+    const { model } = s;
+    const account = () => s.account;
     return (
         <div class="identity-account-panel-actions">
-            <Show when={account.status === "expired" && account.kind !== "oauth"}>
+            <Show when={account().status === "expired" && account().kind !== "oauth"}>
                 <Button
                     tone="accent"
                     class="identity-btn identity-btn-primary"
-                    onClick={() => model.openEditForm(account)}
+                    onClick={() => model.openEditForm(account())}
                 >
                     {t("accountsTab.action.reauth")}
                 </Button>
             </Show>
-            <Show when={account.status === "unknown" && keepsPastedKey(account)}>
+            <Show when={account().status === "unknown" && keepsPastedKey(account())}>
                 <Button
                     tone="accent"
                     class="identity-btn identity-btn-primary"
-                    onClick={() => model.openEditForm(account)}
+                    onClick={() => model.openEditForm(account())}
                 >
                     {t("accountsTab.action.validate")}
                 </Button>
             </Show>
-            <Button class="identity-btn identity-btn-secondary" onClick={() => model.openEditForm(account)}>
+            <Button class="identity-btn identity-btn-secondary" onClick={() => model.openEditForm(account())}>
                 {t("accountsTab.action.edit")}
             </Button>
-            <Button tone="danger" class="identity-btn identity-btn-danger" onClick={() => model.requestDelete(account)}>
+            <Button tone="danger" class="identity-btn identity-btn-danger" onClick={() => model.requestDelete(account())}>
                 {t("accountsTab.action.delete")}
             </Button>
         </div>
+    );
+}
+
+/**
+ * The selected account's details, mounted once per account. Keyed on its id, not the object: every refresh of the
+ * account list builds new objects, and a remount would end a sign-in running here (its clean-up cancels it).
+ */
+export function SelectedAccountDetails(props: { model: IdentityViewModel }): JSX.Element {
+    return (
+        <Show when={props.model.selectedAccountAtom()?.id} keyed>
+            {(id) => {
+                // This account as it is now. With another selected, or none, the last one seen is kept, so a panel on
+                // its way out never reads a different account.
+                const account = createMemo((last: Account) => {
+                    const selected = props.model.selectedAccountAtom();
+                    return selected?.id === id ? selected : last;
+                }, props.model.selectedAccountAtom()!);
+                return <AccountDetailPanel model={props.model} account={account()} />;
+            }}
+        </Show>
     );
 }
 
@@ -601,11 +631,11 @@ export function DeleteAccountPanel({ model, account }: { model: IdentityViewMode
     );
 }
 
-function DetailField({ label, value }: { label: string; value: string }): JSX.Element {
+function DetailField(props: { label: string; value: string }): JSX.Element {
     return (
         <div class="identity-detail-field">
-            <span class="identity-detail-label">{label}</span>
-            <span class="identity-detail-value">{value}</span>
+            <span class="identity-detail-label">{props.label}</span>
+            <span class="identity-detail-value">{props.value}</span>
         </div>
     );
 }
