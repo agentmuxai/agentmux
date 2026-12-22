@@ -42,7 +42,8 @@ function MessageBody(props: { message: ChatMessage }): JSX.Element {
 }
 
 function MessageState(props: { message: ChatMessage }): JSX.Element {
-    const reason = () => (props.message.client_id ? chatFailures()[props.message.client_id] : undefined);
+    // By client id for a send that failed here, by id for a resend of a stored message.
+    const reason = () => chatFailures()[props.message.client_id ?? props.message.id];
     return (
         <>
             <Show when={props.message.state === "sending"}>

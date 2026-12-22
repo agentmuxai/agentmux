@@ -16,7 +16,7 @@ use std::sync::Arc;
 use crate::backend::chat::bridge::Sender;
 use crate::backend::agent_runtime_state::AgentRuntimeState;
 use crate::backend::chat::{
-    local_person, presence_of_agent, resolve_attachments, ChatBlocksResult, ChatAttachment, ChatAttachmentRef, MAX_ATTACHMENTS, ChatChangedEvent, ChatConversation, ChatConversationKind, ChatError, ChatListResult, ChatMessage,
+    local_person, presence_of_agent, resolve_attachments, ChatBlocksResult, ChatAttachment, ChatAttachmentRef, MAX_ATTACHMENTS, ChatChangedEvent, ChatConversation, ChatConversationKind, ChatError, ChatListResult, ChatMessage, ChatMessageState,
     ChatPresenceEvent, ChatPresenceResult, ChatPresenceState, ChatPrincipal, ChatPrincipalKind, ChatReadResult, ChatSearchResult, ChatUnread,
     CommandChatAddMemberData, CommandChatBlockData, CommandChatBlocksData, CommandChatCreateData, CommandChatDeleteData, CommandChatEditData, CommandChatListData, CommandChatMarkReadData,
     CommandChatMessageData, CommandChatPresenceData, CommandChatSetPresenceData, CommandChatTypingData, PresenceTracker,
@@ -172,7 +172,13 @@ impl ChatHandle {
         if new.sending && me.kind != ChatPrincipalKind::Person {
             return Err(ChatError::Forbidden("an agent cannot yet post in a conversation another machine started".to_string()));
         }
-        let (message, inserted) = self.store.chat_post(&cmd.conversation, me, &new, now_ms())?;
+        let (mut message, inserted) = self.store.chat_post(&cmd.conversation, me, &new, now_ms())?;
+        // "Send again": the caller's own message that didn't reach the other machine waits again and is queued once more.
+        if !inserted && message.state == ChatMessageState::Failed && !message.deleted {
+            message = self.store.chat_message_state_set(&message.id, ChatMessageState::Sending)?;
+            super::chat_lan::message_stored(&self.state, &message);
+            self.changed(me, &message.conversation, Some(&message.id), false);
+        }
         if inserted {
             if self.store.chat_is_shared(&message.conversation).unwrap_or(false) {
                 super::chat_lan::message_stored(&self.state, &message);

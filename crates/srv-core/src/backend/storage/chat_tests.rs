@@ -611,3 +611,19 @@ fn a_tombstone_of_a_living_agents_old_name_ends_nothing() {
     let left: i64 = conn.query_row("SELECT COUNT(*) FROM chat_member WHERE conversation = ?1 AND id = 'old-name'", [&room], |r| r.get(0)).unwrap();
     assert_eq!(left, 1, "the agent is alive, under its new id");
 }
+
+#[test]
+fn a_post_under_the_id_of_ones_own_message_answers_that_message() {
+    let s = store();
+    let me = person("me");
+    let other = person("other");
+    let c = channel(&s, "dev", &me, vec![other.clone()]);
+    let mine = say(&s, &c, &me, "one", 10);
+    let again = NewMessage { body: "one".into(), client_id: Some(mine.clone()), ..Default::default() };
+    let (found, fresh) = s.chat_post(&c, &me, &again, 11).unwrap();
+    assert_eq!((found.id.as_str(), fresh), (mine.as_str(), false));
+    // Another member's id names nothing of mine: it is an ordinary client id, and a new message.
+    let (theirs, fresh) = s.chat_post(&c, &other, &again, 12).unwrap();
+    assert!(fresh);
+    assert_ne!(theirs.id, mine);
+}

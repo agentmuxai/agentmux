@@ -632,3 +632,27 @@ async fn a_member_is_told_who_left_when_nobody_can_be_added_any_more() {
     assert!(matches!(&asked, Err(ChatError::Forbidden(why)) if why == told), "{asked:?}");
     assert_eq!(state.mstore.chat_conversation_for("COPY1", &local_person()).unwrap().members.len(), 2);
 }
+
+#[tokio::test]
+async fn a_failed_message_sent_again_by_its_id_waits_again_and_is_queued_again() {
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-home");
+    let new = NewMessage { body: "anyone there?".into(), id: Some("01-ME-1".into()), sending: true, ..Default::default() };
+    state.mstore.chat_post("COPY1", &local_person(), &new, 20).unwrap();
+    state.mstore.chat_message_state_set("01-ME-1", ChatMessageState::Failed).unwrap();
+    let again = crate::backend::chat::CommandChatPostData { client_id: Some("01-ME-1".into()), ..post_cmd("COPY1", "anyone there?") };
+    let handle = crate::server::chat_handlers::ChatHandle::new(&state);
+    let message = handle.post(&local_person(), crate::backend::chat::bridge::Sender::LocalPerson, again, (Vec::new(), Vec::new())).unwrap();
+    assert_eq!((message.id.as_str(), message.state), ("01-ME-1", ChatMessageState::Sending));
+    assert_eq!(state.mstore.chat_read("COPY1", &local_person(), None, None, None).unwrap().messages.len(), 1);
+    // It was queued again: with no pairing with the home, the queueing fails it, which only that step would do.
+    let mut state_now = ChatMessageState::Sending;
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        state_now = state.mstore.chat_message("01-ME-1", &local_person()).unwrap().state;
+        if state_now != ChatMessageState::Sending {
+            break;
+        }
+    }
+    assert_eq!(state_now, ChatMessageState::Failed);
+}

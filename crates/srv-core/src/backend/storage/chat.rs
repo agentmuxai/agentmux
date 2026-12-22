@@ -718,7 +718,8 @@ fn kind_of_name(name: &str) -> ChatAttachmentKind {
 }
 
 /// The message a post would store again: the one with the id the author's machine gave it, or the one the same author sent in this conversation
-/// under the same client id. A given id that belongs to another conversation is refused.
+/// under the same client id, or the author's own message the client id names (how a stored message is sent again: its reader has no client id).
+/// A given id that belongs to another conversation is refused.
 fn already_stored(
     tx: &rusqlite::Transaction<'_>,
     conversation: &str,
@@ -738,7 +739,7 @@ fn already_stored(
     let Some(client_id) = client_id else { return Ok(None) };
     let id: Option<String> = tx
         .query_row(
-            "SELECT id FROM chat_message WHERE conversation = ?1 AND author_kind = ?2 AND author_id = ?3 AND client_id = ?4",
+            "SELECT id FROM chat_message WHERE conversation = ?1 AND author_kind = ?2 AND author_id = ?3 AND (client_id = ?4 OR id = ?4)",
             params![conversation, author.kind.as_str(), author.id, client_id],
             |r| r.get(0),
         )
