@@ -344,6 +344,75 @@ fn a_dreams_pass_is_held_when_the_agents_environment_cannot_be_opened() {
 }
 
 #[test]
+fn a_memory_write_is_refused_when_the_agents_environment_cannot_be_opened() {
+    use crate::backend::memory::native_files::{
+        agent_claude_config_dir_checked, memory_dir_for_write_by_id, resolve_memory_dir_with, MemoryDirProvenance,
+    };
+    seal::use_test_key();
+    let (store, _registry, _tmp) = store_with_agent("agent-1");
+    let mut locked = test_agent_def("agent-locked", "Locked", "claude", "host", 1, "");
+    locked.working_directory = "/work/locked".into();
+    store.agent_def_insert(&mut locked).unwrap();
+    put_unopenable(&store, "agent-locked");
+    let mut open = test_agent_def("agent-open", "Open", "claude", "host", 1, "");
+    open.working_directory = "/work/open".into();
+    store.agent_def_insert(&mut open).unwrap();
+    put(&store, "agent-open", "CLAUDE_CONFIG_DIR=/cfg-open");
+
+    // The folder under the default config dir is still listed, so a read has something to show; it is not a verified one.
+    assert!(agent_claude_config_dir_checked(&store, "agent-locked").is_err());
+    let resolved = resolve_memory_dir_with(&store, &locked, None).unwrap();
+    assert_eq!(resolved.provenance, MemoryDirProvenance::ConfigDirUnreadable);
+    assert!(!resolved.provenance.is_verified());
+
+    // A write or a revert goes through this: it refuses, and says why, rather than writing into another account's folder.
+    let err = memory_dir_for_write_by_id(&store, &locked).unwrap_err();
+    assert!(err.contains("environment can't be read") && err.contains("Vault key") && err.contains("nothing is written"), "{err}");
+
+    // An agent whose environment opens is unaffected.
+    assert_eq!(agent_claude_config_dir_checked(&store, "agent-open").unwrap(), "/cfg-open");
+    let ok = memory_dir_for_write_by_id(&store, &open).unwrap();
+    assert!(ok.starts_with("/cfg-open"), "{ok:?}");
+}
+
+#[test]
+fn an_agent_of_another_harness_with_an_unopenable_environment_is_not_written_to_either() {
+    use crate::backend::memory::native_files::{memory_dir_for_write_by_id, resolve_memory_dir_with, MemoryDirProvenance};
+    seal::use_test_key();
+    let (store, _registry, _tmp) = store_with_agent("agent-1");
+    put_unopenable(&store, "agent-1");
+    let def = store.agent_def_get("agent-1").unwrap().unwrap();
+    let fs = crate::backend::storage::filestore::FileStore::open_in_memory().unwrap();
+    crate::backend::continuity_segments::record_start(
+        &fs,
+        crate::backend::continuity_segments::Start {
+            segment_id: String::new(),
+            agent_uid: "agent-1".into(),
+            definition_id: Some("agent-1".into()),
+            provider: "codex".into(),
+            config_dir: None,
+            provider_session_id: None,
+            cwd: "/work/codex".into(),
+            channel: "test".into(),
+            agentmux_version: "test".into(),
+            block_id: "block-1".into(),
+            zone: None,
+            byte_start: None,
+            started_at_ms: 1_000,
+            continuity_rung: crate::backend::continuity_segments::rung_for_spawn(false, false),
+            predecessor_segment_id: None,
+            lease_epoch: None,
+            identity_key: None,
+            forked_from: None,
+        },
+    )
+    .unwrap();
+    let r = resolve_memory_dir_with(&store, &def, Some(&fs)).unwrap();
+    assert_eq!(r.provenance, MemoryDirProvenance::ConfigDirUnreadable, "a spawn of another harness does not make it verified");
+    assert!(memory_dir_for_write_by_id(&store, &def).is_err());
+}
+
+#[test]
 fn the_placeholder_is_never_saved_as_an_environment_where_there_is_none_to_keep() {
     seal::use_test_key();
     let (store, _registry, _tmp) = store_with_agent("agent-1");

@@ -160,9 +160,7 @@ fn refresh_memory_mirror_before_check(
     warnings: &mut Vec<String>,
 ) -> Option<std::path::PathBuf> {
     let resolved = crate::server::native_memory_handlers::resolve_memory_dir_by_id(mstore, agent);
-    let verified = resolved.as_ref().is_some_and(|r| {
-        r.provenance != crate::server::native_memory_handlers::MemoryDirProvenance::Unverified
-    });
+    let verified = resolved.as_ref().is_some_and(|r| r.provenance.is_verified());
     let memory_dir = resolved.map(|r| r.path);
     if let Some(dir) = memory_dir.as_ref().filter(|_| verified) {
         if let Err(e) = crate::server::native_memory_handlers::refresh_memory_mirror_from_live_fs(&agent.id, dir, id_store) {
