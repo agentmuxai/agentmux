@@ -170,6 +170,14 @@ fn taken_down(round: u64) -> bool {
     TAKEN_DOWN.load(Ordering::SeqCst) != round
 }
 
+/// Waits out `hold`, or returns as soon as the splash is taken down.
+fn hold_unless_taken_down(hold: std::time::Duration, round: u64) {
+    let until = Instant::now() + hold;
+    while Instant::now() < until && !taken_down(round) {
+        thread::sleep(std::time::Duration::from_millis(16));
+    }
+}
+
 // ── Public API ───────────────────────────────────────────────────────────────
 
 /// Close every splash now, and wait (a second at most) until it is gone. For a message box the person has to read:
@@ -346,10 +354,7 @@ unsafe fn run_splash(
     let splash_start = Instant::now();
     let mut timeline = StageTimeline::new();
 
-    loop {
-        if taken_down(round) {
-            break;
-        }
+    while !taken_down(round) {
         // Drain all pending startup events (non-blocking) as one batch —
         // `apply_tick` defers a same-tick Begin+End pair to the next call so
         // every row gets at least one "running" frame before it can
@@ -420,10 +425,7 @@ unsafe fn run_splash(
             push_layered(hwnd, mem_dc, 255);
 
             // Summary hold — 2 s default, shortened for very fast starts.
-            let hold_until = Instant::now() + hold_duration(total_ms);
-            while Instant::now() < hold_until && !taken_down(round) {
-                std::thread::sleep(std::time::Duration::from_millis(16));
-            }
+            hold_unless_taken_down(hold_duration(total_ms), round);
 
             fade_out(hwnd, mem_dc, dib_pixels);
             break;
