@@ -29,13 +29,15 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+const signInOffered = vi.hoisted(() => ({ now: true }));
+vi.mock("@/app/store/server-caps", () => ({ accountSignInOffered: () => signInOffered.now }));
 vi.mock("@/app/util/open-kanban-task", () => ({ openKanbanTask: openTask }));
 
 import { ACTIVITY_CACHE_MS, ACTIVITY_WINDOW, callTallies, taskHref, taskNum } from "./assistants-activity";
 import { ageOf, clockOf, permissionsLine, plainError, scopesWith } from "./assistants-model";
 import { AssistantsSection } from "./assistants-section";
 import { resetUnshownTokens } from "./assistants-unshown";
-import { vendorName } from "./assistants-vendors";
+import { ASSISTANT_VENDORS, connectWay, vendorName } from "./assistants-vendors";
 
 const row = (over: Partial<AssistantRow> = {}): AssistantRow => ({
     id: "conn_AbCdEf123456",
@@ -482,6 +484,23 @@ describe("the section", () => {
     });
 });
 
+describe("in a workspace that gets its account from AgentMux Cloud", () => {
+    afterEach(() => {
+        signInOffered.now = true;
+    });
+
+    it("points to the desktop app, asks for no sign-in and reads no list", async () => {
+        signInOffered.now = false;
+        list.mockRejectedValue(new Error("UNAVAILABLE: sign in to AgentMux Cloud to see your connected assistants"));
+        render(() => <AssistantsSection visible={() => true} />);
+        expect(await screen.findByText("Connect assistants from the AgentMux desktop app")).toBeTruthy();
+        await Promise.resolve();
+        expect(document.body.textContent).not.toContain("sign in to AgentMux Cloud");
+        expect(screen.queryByRole("button", { name: "Connect an assistant" })).toBeNull();
+        expect(list).not.toHaveBeenCalled();
+    });
+});
+
 describe("connecting an assistant", () => {
     it("opens a card that names the steps, the marks and the address, and closes on Cancel", async () => {
         list.mockResolvedValue(answer([]));
@@ -493,12 +512,62 @@ describe("connecting an assistant", () => {
         for (const field of ["Server URL", "Name:", "Sign-in method", "OAuth client", "Other options", "Confirm and add"]) expect(card.textContent).toContain(field);
         expect(card.textContent).toContain("May not work yet");
         expect(card.textContent).toContain("https://cloud.example.test/api/assistant/mcp");
-        // Another assistant: its own words, and the public-only mark for the ones whose terms are unread.
+        expect(card.textContent).toContain("Waiting for Claude to sign in");
+        // Another assistant: the public-only mark for the ones whose terms are unread.
         fireEvent.click(screen.getByRole("radio", { name: "Grok" }));
-        await waitFor(() => expect(card.textContent).toContain("In Grok on the web"));
-        expect(card.textContent).toContain("Public work only");
+        await waitFor(() => expect(card.textContent).toContain("Public work only"));
         fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
         await waitFor(() => expect(screen.queryByRole("region", { name: "Connect an assistant" })).toBeNull());
+    });
+
+    it("shows sign-in steps only for an assistant whose sign-in AgentMux accepts", async () => {
+        list.mockResolvedValue(answer([]));
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "Connect an assistant" }));
+        const card = await screen.findByRole("region", { name: "Connect an assistant" });
+        for (const vendor of ASSISTANT_VENDORS) {
+            fireEvent.click(screen.getByRole("radio", { name: vendor.name() }));
+            await waitFor(() => expect(card.textContent?.includes(vendor.steps()), vendor.id).toBe(vendor.id === "claude"));
+            expect(card.textContent?.includes(`Waiting for ${vendor.name()} to sign in`), vendor.id).toBe(vendor.id === "claude");
+        }
+    });
+
+    it("says an assistant with no way in is not supported yet, with no address to paste", async () => {
+        list.mockResolvedValue(answer([]));
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "Connect an assistant" }));
+        const card = await screen.findByRole("region", { name: "Connect an assistant" });
+        for (const [name, words] of [
+            ["ChatGPT", "ChatGPT can't connect to AgentMux yet."],
+            ["Gemini", "Gemini can't connect to AgentMux yet."],
+            ["Other", "Other assistants can't connect to AgentMux yet."],
+        ]) {
+            fireEvent.click(screen.getByRole("radio", { name }));
+            await waitFor(() => expect(card.textContent).toContain(words));
+            expect(card.textContent).toContain("Not supported yet");
+            expect(card.textContent).not.toContain("https://cloud.example.test");
+            expect(screen.queryByRole("button", { name: "Create a connection token" })).toBeNull();
+        }
+        expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    });
+
+    it("keeps the connection token for Grok, and says its sign-in is not supported yet", async () => {
+        list.mockResolvedValue(answer([]));
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "Connect an assistant" }));
+        const card = await screen.findByRole("region", { name: "Connect an assistant" });
+        fireEvent.click(screen.getByRole("radio", { name: "Grok" }));
+        expect(await screen.findByRole("button", { name: "Create a connection token" })).toBeTruthy();
+        expect(card.textContent).toContain("Sign-in not supported yet");
+        expect(card.textContent).toContain("https://cloud.example.test/api/assistant/mcp");
+        expect(ASSISTANT_VENDORS.map((v) => [v.id, connectWay(v)])).toEqual([
+            ["claude", "sign-in"],
+            ["chatgpt", "none"],
+            ["gemini", "none"],
+            ["grok", "token"],
+            ["muse", "token"],
+            ["other", "none"],
+        ]);
     });
 
     it("closes by itself when the assistant's sign-in arrives and its row shows", async () => {
