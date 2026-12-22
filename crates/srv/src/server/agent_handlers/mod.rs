@@ -809,11 +809,12 @@ mod recent_sessions_tests {
     /// #3573: the response carries the slug the backend gave the new row,
     /// punctuation-trimmed and collision-suffixed, so the launch's
     /// `AGENTMUX_AGENT_ID` names this agent and not another (or none).
+    /// The suffix comes from the template's slug: two user agents that close are refused.
     #[tokio::test]
     async fn create_from_template_returns_the_rows_own_slug() {
         let (_state, engine, mut rx) = build_state_with_template_seed();
         let mut created = Vec::new();
-        for name in ["Reviewer!", "Reviewer?"] {
+        for name in ["Reviewer!", "Claude Code!"] {
             let resp: crate::backend::rpc_types::AgentDefCreateFromTemplateResult = call_rpc(
                 &engine,
                 &mut rx,
@@ -825,7 +826,7 @@ mod recent_sessions_tests {
         }
         let (first, second) = (&created[0], &created[1]);
         assert_eq!(first.slug, "reviewer");
-        assert_eq!(second.slug, "reviewer-2");
+        assert_eq!(second.slug, "claude-code-2");
 
         let agents: Vec<AgentDefinition> = call_rpc(
             &engine,
