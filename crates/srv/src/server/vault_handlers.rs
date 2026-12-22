@@ -285,7 +285,8 @@ fn share_list(state: &AppState, id: &str) -> Result<Value, String> {
             let name = if every { "Every agent".to_string() } else { defs.iter().find(|d| &d.id == who).map_or_else(|| "an agent that is gone".to_string(), |d| d.name.clone()) };
             // The person's "Always" for a sign-in the browser answers a prompt with, in this agent's own profile (A11).
             let profile = format!("profile:{}", crate::backend::browser_profiles_store::agent_profile_id(who));
-            let always = !every && vault::shares::prompt_always(store, &row, who, &profile);
+            let slug = defs.iter().find(|d| &d.id == who).map_or("", |d| d.slug.as_str());
+            let always = !every && vault::shares::prompt_always(store, &row, (slug, who), &profile);
             json!({ "agent": who, "name": name, "uses": mine.len(), "last_used_ms": mine.iter().copied().max().unwrap_or(0), "always": always })
         })
         .collect();
@@ -538,6 +539,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         "agent_use_list" => Ok((json!({ "agents": vault::agent_off::list(store, agentmux_common::time::now_ms()) }), false)),
         "agent_use_off" => {
             vault::agent_off::turn_off(store, &text_arg(&body, "agent"), &text_arg(&body, "entry_id"), agentmux_common::time::now_ms())?;
+            super::vault_agent_grant::end_for_off_agent(state, &text_arg(&body, "agent"), &text_arg(&body, "entry_id"))?;
             Ok((json!({}), true))
         }
         "agent_use_on" => {
