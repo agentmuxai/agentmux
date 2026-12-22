@@ -9,7 +9,6 @@ const rpc = vi.hoisted(() => ({
     MuxBusLoginCommand: vi.fn(),
     MuxBusLoginBeginCommand: vi.fn(),
     MuxBusLoginCancelCommand: vi.fn(),
-    MuxBusLoginCodeCommand: vi.fn(),
 }));
 
 const host = vi.hoisted(() => ({ openExternalChecked: vi.fn() }));
@@ -182,7 +181,6 @@ describe("useMuxBusStatus on a Headless server's page", () => {
             cognitoDomain: "https://auth.compiled.test",
             clientId: "compiled-id",
             identityProvider: "Google",
-            pasteCode: true,
         });
         expect(opened).toHaveBeenCalledWith("https://auth.example.test/oauth2/authorize?x=1", "_blank");
         expect(muxbus.status()?.connected).toBe(true);
@@ -213,64 +211,6 @@ describe("useMuxBusStatus on a Headless server's page", () => {
         expect(muxbus.error()).toContain("timed out");
         expect(muxbus.signInUrl()).toBeNull();
     });
-});
-
-// The browser is not on this computer (or can't reach it): the sign-in page shows a code, and the person pastes it back.
-describe("useMuxBusStatus with a code to paste", () => {
-    afterEach(() => {
-        vi.unstubAllEnvs();
-        vi.clearAllMocks();
-        vi.restoreAllMocks();
-        delete (window as unknown as { api?: unknown }).api;
-    });
-
-    it("asks for the code while a Headless page's sign-in waits, gives it to the server and ends connected", async () => {
-        (window as unknown as { api?: unknown }).api = { signOutThisBrowser: async () => {} };
-        vi.spyOn(window, "open").mockReturnValue({} as Window);
-        rpc.MuxBusLoginBeginCommand.mockResolvedValue({ url: "https://auth.example.test/a" });
-        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, loginState: "waiting" });
-        const muxbus = await controller("compiled-id");
-        const done = muxbus.connect();
-        await vi.waitFor(() => expect(muxbus.codeWanted()).toBe(true));
-        expect(muxbus.canUseCodeInstead()).toBe(false);
-
-        rpc.MuxBusLoginCodeCommand.mockResolvedValueOnce({ accepted: false, error: "that does not look like a sign-in code" });
-        expect(await muxbus.submitCode("a b")).toBe(false);
-        expect(muxbus.error()).toBe("that does not look like a sign-in code");
-
-        rpc.MuxBusLoginCodeCommand.mockResolvedValueOnce({ accepted: true });
-        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, connected: true, valid: true, loginState: "idle" });
-        expect(await muxbus.submitCode("the-code")).toBe(true);
-        expect(rpc.MuxBusLoginCodeCommand).toHaveBeenLastCalledWith(expect.anything(), { code: "the-code" });
-        await done;
-        expect(muxbus.codeWanted()).toBe(false);
-        expect(muxbus.error()).toBeNull();
-        expect(muxbus.status()?.connected).toBe(true);
-    }, 10_000);
-
-    it("starts a waiting desktop sign-in again with a code, and the one it replaces says nothing", async () => {
-        host.openExternalChecked.mockResolvedValue(undefined);
-        let endFirst!: (v: { success: boolean; email: string; error: string }) => void;
-        rpc.MuxBusLoginCommand.mockImplementation(() => new Promise((r) => (endFirst = r)));
-        rpc.MuxBusLoginBeginCommand.mockResolvedValue({ url: "https://auth.example.test/b" });
-        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, loginState: "waiting" });
-        const muxbus = await controller("compiled-id", "win32");
-        const first = muxbus.connect("Google");
-        await vi.waitFor(() => expect(muxbus.canUseCodeInstead()).toBe(true));
-
-        const second = muxbus.useCodeInstead();
-        await vi.waitFor(() => expect(muxbus.codeWanted()).toBe(true));
-        expect(rpc.MuxBusLoginBeginCommand).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ identityProvider: "Google", pasteCode: true }));
-        endFirst({ success: false, email: "", error: "this login attempt was superseded by a newer one" });
-        await first;
-        expect(muxbus.error()).toBeNull();
-        expect(muxbus.signingIn()).toBe(true);
-
-        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, loginState: "idle" });
-        await second;
-        expect(muxbus.signingIn()).toBe(false);
-        expect(muxbus.codeWanted()).toBe(false);
-    }, 10_000);
 });
 
 describe("useMuxBusStatus on a Linux desktop", () => {

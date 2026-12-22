@@ -24,10 +24,6 @@ function controller(): MuxBusController & { disconnect: ReturnType<typeof vi.fn>
         disconnect: vi.fn(async () => {}),
         isConfigured: () => true,
         identityProviders: () => [],
-        codeWanted: () => false,
-        submitCode: async () => true,
-        canUseCodeInstead: () => false,
-        useCodeInstead: async () => {},
         signInUrl: () => null,
     };
 }

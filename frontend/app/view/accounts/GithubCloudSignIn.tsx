@@ -10,7 +10,6 @@ import { onMount, Show, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import { accountSignInOffered } from "@/app/store/server-caps";
 import { useMuxBusStatus } from "./AgentMuxConnectPanel";
-import { MuxBusCodeEntry } from "./muxbus-code-entry";
 import { GITHUB_CLOUD_SIGN_IN_TEXT } from "./github-cloud-gate";
 import { MuxBusSignInChoices } from "./muxbus-sign-in-choices";
 
@@ -34,7 +33,6 @@ export function GithubCloudSignIn(): JSX.Element {
                     onSignIn={(provider) => void muxbus.connect(provider)}
                     onCancel={() => void muxbus.cancel()}
                 />
-                <MuxBusCodeEntry muxbus={muxbus} />
             </Show>
             <Show when={muxbus.error()}>
                 {(error) => (

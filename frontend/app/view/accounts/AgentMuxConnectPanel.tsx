@@ -35,7 +35,6 @@ import { acceptMuxbusDelivery, onMuxbusStatusEvent, type MuxBusDeliveryStatus } 
 import { MuxBusSignInChoices, type MuxBusIdentityProvider } from "./muxbus-sign-in-choices";
 import { MuxBusSignOutButton } from "./muxbus-sign-out";
 import { signInThroughThePage, signsInThroughTheAddress, signsInThroughThePage } from "./muxbus-page-sign-in";
-import { MuxBusCodeEntry } from "./muxbus-code-entry";
 import { CopyButton } from "@/app/element/copybutton";
 import { getApi } from "@/util/app-api";
 import { accountSignInOffered } from "@/app/store/server-caps";
@@ -119,20 +118,7 @@ export interface MuxBusController {
     /** While a page-run sign-in waits (a browser signed in to a Headless server): the sign-in page's address, to open again or
      *  to open on another computer. Null otherwise. */
     signInUrl: Accessor<string | null>;
-    /** True while a sign-in waits for the person to paste the code its page shows. */
-    codeWanted: Accessor<boolean>;
-    /** Give the waiting sign-in the pasted code; false when it wasn't taken (`error` says why). */
-    submitCode: (code: string) => Promise<boolean>;
-    /** True while a sign-in waits for the browser to come back to this computer, and could be done with a code instead. */
-    canUseCodeInstead: () => boolean;
-    /** Start the waiting sign-in again, with a code to paste: for a browser that can't reach this computer. */
-    useCodeInstead: () => Promise<void>;
 }
-
-// One sign-in waits at a time, in srv, so every surface shows the same field for its code. Only the newest attempt may say how
-// it ended: starting another replaces the one before it.
-const [codeWanted, setCodeWanted] = createSignal(false);
-let newestAttempt = 0;
 
 // Every live controller's refresh. Several surfaces own a controller (the
 // status bar's MuxBus dot, the version panel, Accounts); a sign-in or sign-out
@@ -228,98 +214,6 @@ function followTheSession(refresh: () => Promise<void>): void {
     });
 }
 
-/** What a sign-in started from one surface writes to that surface, and reads of it. */
-interface SignInSurface {
-    signingIn: Accessor<boolean>;
-    setError: (message: string | null) => void;
-    setLoading: (loading: boolean) => void;
-    setSigningIn: (signingIn: boolean) => void;
-    setSignInUrl: (url: string | null) => void;
-    refresh: () => Promise<void>;
-}
-
-/** The sign-in part of a controller: start one (in the browser here, or with a code to carry back), and give it that code. */
-function createSignIn(surface: SignInSurface): Pick<MuxBusController, "connect" | "codeWanted" | "submitCode" | "canUseCodeInstead" | "useCodeInstead"> {
-    let lastProvider: MuxBusIdentityProvider | undefined;
-    let lastAttemptHere = 0;
-
-    const connect = async (identityProvider?: MuxBusIdentityProvider, withCode = false) => {
-        const attempt = ++newestAttempt;
-        lastAttemptHere = attempt;
-        const newest = () => attempt === newestAttempt;
-        lastProvider = identityProvider;
-        setCodeWanted(false);
-        await cloudConfig.load();
-        const signIn = cloudConfig.signIn();
-        if (!signIn) {
-            surface.setError("AgentMux client ID not configured (contact AgentMux team).");
-            return;
-        }
-        surface.setError(null);
-        surface.setLoading(true);
-        surface.setSigningIn(true);
-        // A browser signed in to a Headless server may be on another computer, so it is given a code to carry back.
-        const pasteCode = withCode || signsInThroughThePage();
-        const base = identityProvider ? { ...signIn, identityProvider } : signIn;
-        const request = pasteCode ? { ...base, pasteCode } : base;
-        const signedIn = async () => {
-            await surface.refresh();
-            refreshOthers(surface.refresh);
-        };
-        const fail = (message: string | null) => {
-            if (newest()) surface.setError(message);
-        };
-        try {
-            if (pasteCode || signsInThroughTheAddress()) {
-                return await connectThroughThePage(request, {
-                    signedIn: async () => { fail(null); await signedIn(); },
-                    fail,
-                    reason: fail,
-                    address: (url) => {
-                        if (!newest()) return;
-                        surface.setSignInUrl(url);
-                        setCodeWanted(url !== null && pasteCode);
-                    },
-                });
-            }
-            const result = await RpcApi.MuxBusLoginCommand(TabRpcClient, request);
-            if (!newest()) return;
-            // A user-initiated Cancel is not a failure — don't surface it as a scary error banner, just quietly go back to
-            // "Not connected" (see cancel() and pkce.rs's per-attempt CANCELLED_IDS tracking, which is what produces this
-            // exact error string).
-            if (result.success) await signedIn();
-            else if (result.error !== "sign-in cancelled") surface.setError(result.error ?? "Login failed.");
-        } catch (e) {
-            fail(String(e));
-        } finally {
-            // A newer attempt from this surface is still waiting; one from another surface leaves this one done.
-            if (newest() || lastAttemptHere === attempt) {
-                surface.setLoading(false);
-                surface.setSigningIn(false);
-            }
-        }
-    };
-
-    const submitCode = async (code: string) => {
-        try {
-            const taken = await RpcApi.MuxBusLoginCodeCommand(TabRpcClient, { code });
-            surface.setError(taken.accepted ? null : (taken.error ?? t("signin.code.refused")));
-            return taken.accepted;
-        } catch (e) {
-            surface.setError(String(e));
-            return false;
-        }
-    };
-
-    return {
-        connect,
-        codeWanted,
-        submitCode,
-        canUseCodeInstead: () => surface.signingIn() && !codeWanted() && !signsInThroughThePage(),
-        useCodeInstead: () => connect(lastProvider, true),
-    };
-}
-
 export function useMuxBusStatus(): MuxBusController {
     const [status, setStatus] = createSignal<MuxBusStatus | null>(null);
     const [loading, setLoading] = createSignal(false);
@@ -354,7 +248,38 @@ export function useMuxBusStatus(): MuxBusController {
         followTheSession(refresh);
     }
 
-    const signIn = createSignIn({ signingIn, setError, setLoading, setSigningIn, setSignInUrl, refresh });
+    const connect = async (identityProvider?: MuxBusIdentityProvider) => {
+        await cloudConfig.load();
+        const signIn = cloudConfig.signIn();
+        if (!signIn) {
+            setError("AgentMux client ID not configured (contact AgentMux team).");
+            return;
+        }
+        setError(null);
+        setLoading(true);
+        setSigningIn(true);
+        const request = identityProvider ? { ...signIn, identityProvider } : signIn;
+        try {
+            if (signsInThroughTheAddress()) return await connectThroughThePage(request, { signedIn: async () => { setError(null); await refresh(); refreshOthers(refresh); }, fail: setError, reason: setError, address: setSignInUrl });
+            const result = await RpcApi.MuxBusLoginCommand(TabRpcClient, request);
+            if (result.success) {
+                await refresh();
+                refreshOthers(refresh);
+            } else if (result.error !== "sign-in cancelled") {
+                // A user-initiated Cancel is not a failure — don't surface
+                // it as a scary error banner, just quietly go back to
+                // "Not connected" (see cancel() below and pkce.rs's
+                // per-attempt CANCELLED_IDS tracking, which is what produces
+                // this exact error string).
+                setError(result.error ?? "Login failed.");
+            }
+        } catch (e) {
+            setError(String(e));
+        } finally {
+            setLoading(false);
+            setSigningIn(false);
+        }
+    };
 
     const disconnect = async () => {
         setError(null);
@@ -378,12 +303,12 @@ export function useMuxBusStatus(): MuxBusController {
         signingIn,
         error,
         refresh,
+        connect,
         cancel: cancelMuxBusLogin,
         disconnect,
         isConfigured,
         identityProviders: cloudConfig.identityProviders,
         signInUrl,
-        ...signIn,
     };
 }
 
@@ -462,7 +387,6 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
                                     onSignIn={(provider) => void muxbus.connect(provider)}
                                     onCancel={() => void muxbus.cancel()}
                                 />
-                                <MuxBusCodeEntry muxbus={muxbus} />
                                 <Show when={muxbus.signInUrl()}>
                                     {(url) => (
                                         <div class="oauth-byo-note">
@@ -504,7 +428,6 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
                             onSignIn={(provider) => void muxbus.connect(provider)}
                             onCancel={() => void muxbus.cancel()}
                         />
-                        <MuxBusCodeEntry muxbus={muxbus} />
                     </Show>
                     <div class="identity-key-actions">
                         <MuxBusSignOutButton

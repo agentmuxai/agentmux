@@ -5,9 +5,4 @@ export type MuxBusLoginReq = { cognitoDomain: string, clientId: string,
  * `Google` or `SignInWithApple` to go straight to that provider; absent
  * for email (Cognito's own page). Anything else is refused.
  */
-identityProvider?: string,
-/**
- * `muxbus.login.begin` only: the browser is not on this computer, so the sign-in page shows a code to paste
- * (`muxbus.login.code`) instead of coming back here.
- */
-pasteCode?: boolean, };
+identityProvider?: string, };
