@@ -16,6 +16,7 @@
 //! manifest format or the path-traversal defense (reagent P1, PR #2322 —
 //! `writeagentconfig` initially had no cleanup at all).
 
+use crate::backend::skill_command;
 use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
@@ -68,7 +69,7 @@ pub fn skills_index_text(skills: &[AgentSkill], provider_id: &str) -> String {
     };
     let mut out = format!("\n# Available Skills\n\n{usage}\n\n");
     for (skill, slug) in indexed {
-        let trigger_part = if skill.trigger.is_empty() { String::new() } else { format!(" (trigger: /{})", skill.trigger) };
+        let trigger_part = skill_command::file_stem(&skill.trigger).map(|name| format!(" (trigger: /{name})")).unwrap_or_default();
         let desc_part = if skill.description.is_empty() { String::new() } else { format!(" \u{2014} {}", skill.description) };
         let file_part = match slug {
             Some(slug) if !is_claude => format!(" (file: `.claude/skills/{slug}/SKILL.md`)"),
@@ -167,10 +168,10 @@ pub fn build_config_files(
                 filename: format!(".claude/skills/{slug}/SKILL.md"),
                 content: render_skill_md(&slug, &skill.description, &content),
             });
-        } else if let Some(safe_trigger) = sanitize_trigger(&skill.trigger) {
+        } else if let Some(name) = skill_command::file_stem(&skill.trigger) {
             let content = expand_template(&skill.content, &template_vars);
             files.push(AgentConfigFile {
-                filename: format!(".claude/commands/{safe_trigger}.md"),
+                filename: format!(".claude/commands/{name}.md"),
                 content,
             });
         }
@@ -754,7 +755,7 @@ pub fn render_skill_md(slug: &str, description: &str, body: &str) -> String {
 fn skills_with_their_own_file(skills: &[AgentSkill]) -> Vec<bool> {
     let command_key = |s: &AgentSkill| {
         (!s.content.is_empty() && s.skill_type != SKILL_TYPE_AGENT_SKILL)
-            .then(|| sanitize_trigger(&s.trigger).filter(|t| t.is_ascii()).map(str::to_lowercase))
+            .then(|| skill_command::file_stem(&s.trigger).filter(|t| t.is_ascii()).map(str::to_lowercase))
             .flatten()
     };
     let mut last_writer: HashMap<String, usize> = HashMap::new();
@@ -773,27 +774,6 @@ fn skills_with_their_own_file(skills: &[AgentSkill]) -> Vec<bool> {
                 && (s.skill_type == SKILL_TYPE_AGENT_SKILL || command_key(s).is_some_and(|k| last_writer.get(&k) == Some(&i)))
         })
         .collect()
-}
-
-/// Validate a skill's `trigger` is safe to use as a single path segment in
-/// `.claude/commands/<trigger>.md`. `trigger` is free-form user input with
-/// no format validation anywhere upstream (the skill create/update RPCs and
-/// the frontend form all accept it as-is), so a trigger containing a path
-/// separator or a `..` segment previously let the resulting filename
-/// resolve OUTSIDE the agent's working directory -- both for this write and,
-/// once stale-file cleanup existed, for the corresponding delete (reagent
-/// P1, PR #2322). Rejects (returns `None`) anything containing `/` or `\`,
-/// or that is exactly `.`/`..`; callers skip writing that skill's command
-/// file entirely rather than silently rewriting the trigger into something
-/// the user didn't ask for.
-fn sanitize_trigger(trigger: &str) -> Option<&str> {
-    if trigger.is_empty() || trigger == "." || trigger == ".." {
-        return None;
-    }
-    if trigger.contains('/') || trigger.contains('\\') {
-        return None;
-    }
-    Some(trigger)
 }
 
 /// Derive a slug for an Agent Skill name that is valid per the Agent Skills
@@ -1530,19 +1510,16 @@ mod tests {
         }
     }
 
+    /// "/review" is the command `review`, and a trigger that is a sentence is no file: it is left out and the rest is written.
     #[test]
-    fn test_sanitize_trigger_rejects_path_traversal() {
-        // reagent P1, PR #2322: a trigger with a path separator or ".."
-        // must never be allowed to steer .claude/commands/<trigger>.md
-        // outside the working directory.
-        assert_eq!(sanitize_trigger("../../../../.ssh/authorized_keys"), None);
-        assert_eq!(sanitize_trigger("../evil"), None);
-        assert_eq!(sanitize_trigger("sub/evil"), None);
-        assert_eq!(sanitize_trigger("sub\\evil"), None);
-        assert_eq!(sanitize_trigger(".."), None);
-        assert_eq!(sanitize_trigger("."), None);
-        assert_eq!(sanitize_trigger(""), None);
-        assert_eq!(sanitize_trigger("deploy"), Some("deploy"));
+    fn a_trigger_with_its_slash_makes_the_command_and_a_sentence_makes_none() {
+        let skills = vec![make_skill("Review", "/review", "Review it", "Steps"), make_skill("Ask", "When reviewing a PR?", "Ask", "Steps"), make_skill("Go", "go", "Go", "Steps")];
+        let files = build_config_files(&HashMap::new(), &skills, "Aria", "agent-1", "aria", "/tmp/aria", "claude");
+        let commands: Vec<&str> = files.iter().map(|f| f.filename.as_str()).filter(|f| f.starts_with(".claude/commands/")).collect();
+        assert_eq!(commands, [".claude/commands/review.md", ".claude/commands/go.md"]);
+        let index = skills_index_text(&skills, "claude");
+        assert_eq!(index.lines().filter(|l| l.starts_with("- ")).collect::<Vec<_>>(), ["- **Ask** \u{2014} Ask"], "only the one with no command, and no `/` that runs nothing");
+        assert!(skills_index_text(&skills, "codex").contains("- **Review** (trigger: /review)"));
     }
 
     #[test]

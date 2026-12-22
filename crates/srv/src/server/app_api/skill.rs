@@ -92,6 +92,14 @@ fn register_skill_get(engine: &Arc<WshRpcEngine>, state: &AppState) {
     );
 }
 
+/// The trigger a skill is saved with. An Agent Skill has none that is used, so its own is kept as it came.
+fn trigger_to_save(skill_type: &str, trigger: String) -> Result<String, String> {
+    if skill_type == crate::backend::agent_config::SKILL_TYPE_AGENT_SKILL {
+        return Ok(trigger);
+    }
+    crate::backend::skill_command::to_save(&trigger)
+}
+
 fn register_skill_upsert(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let mstore = state.mstore.clone();
     let identity_store = state.identity_store.clone();
@@ -104,6 +112,7 @@ fn register_skill_upsert(engine: &Arc<WshRpcEngine>, state: &AppState) {
             let broker = broker.clone();
             async move {
                 check_s1(&mstore, &ctx, &req.agent_id)?;
+                let trigger = trigger_to_save(&req.skill_type, req.trigger)?;
 
                 let now = now_ms();
                 // created_at is preserved across updates so the response never
@@ -131,7 +140,7 @@ fn register_skill_upsert(engine: &Arc<WshRpcEngine>, state: &AppState) {
                 let skill = crate::backend::storage::Skill {
                     id: id.clone(),
                     name: req.name,
-                    trigger: req.trigger,
+                    trigger,
                     skill_type: req.skill_type,
                     description: req.description,
                     content: req.content,
@@ -274,7 +283,7 @@ fn register_skill_catalog_upsert(engine: &Arc<WshRpcEngine>, state: &AppState) {
             let identity_store = identity_store.clone();
             let broker = broker.clone();
             async move {
-
+                let trigger = trigger_to_save(&req.skill_type, req.trigger)?;
                 let now = now_ms();
                 let (id, created_at) = if req.id.is_empty() {
                     (uuid::Uuid::new_v4().to_string(), now)
@@ -297,7 +306,7 @@ fn register_skill_catalog_upsert(engine: &Arc<WshRpcEngine>, state: &AppState) {
                 let skill = crate::backend::storage::Skill {
                     id: id.clone(),
                     name: req.name,
-                    trigger: req.trigger,
+                    trigger,
                     skill_type: req.skill_type,
                     description: req.description,
                     content: req.content,
@@ -595,6 +604,7 @@ fn register_skill_catalog_upsert_for_bundle(engine: &Arc<WshRpcEngine>, state: &
             let identity_store = identity_store.clone();
             let broker = broker.clone();
             async move {
+                let trigger = trigger_to_save(&req.skill_type, req.trigger)?;
 
                 let now = now_ms();
                 let (id, created_at) = if req.id.is_empty() {
@@ -619,7 +629,7 @@ fn register_skill_catalog_upsert_for_bundle(engine: &Arc<WshRpcEngine>, state: &
                 let skill = crate::backend::storage::Skill {
                     id: id.clone(),
                     name: req.name,
-                    trigger: req.trigger,
+                    trigger,
                     skill_type: req.skill_type,
                     description: req.description,
                     content: req.content,

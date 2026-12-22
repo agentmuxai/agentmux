@@ -177,6 +177,10 @@ fn write_file(wd: &crate::backend::workdir_fs::Workdir, base_path: &Path, canoni
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
             tracing::warn!(path = %file.path, error = %e, "writeagentconfig: not writing a config file");
         }
+        // One skill never stops the agent, as in agent.open: it starts without it.
+        Err(e) if crate::backend::skill_command::is_skill_file(&file.path) => {
+            tracing::warn!(path = %file.path, error = %e, "a skill's file could not be written; the agent starts without it");
+        }
         other => {
             other.map_err(|e| format!("failed to write {}: {e}", file.path))?;
             tracing::debug!(path = %file_path.display(), "wrote config file");

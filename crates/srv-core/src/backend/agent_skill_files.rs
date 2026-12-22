@@ -78,9 +78,11 @@ impl SkillFiles {
         !self.theirs.contains(path)
     }
 
-    /// Records what is AgentMux's, for the next launch. Call after writing.
+    /// Records what is AgentMux's, for the next launch. Call after writing. A file that could not be written is not there and
+    /// not recorded: one a person puts there later is theirs.
     pub fn record(&self, base_path: &Path) {
-        write_managed_skill_file_manifest(base_path, &self.ours);
+        let there = self.ours.iter().filter(|p| base_path.join(p).symlink_metadata().is_ok()).cloned().collect();
+        write_managed_skill_file_manifest(base_path, &there);
     }
 }
 

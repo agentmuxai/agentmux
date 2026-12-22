@@ -20,7 +20,7 @@ import { t } from "@/app/i18n/i18n";
 import { Markdown } from "@/app/element/markdown";
 import { PrimitiveListDetail } from "@/app/element/primitive-list-detail";
 import { showTextInputContextMenu } from "@/app/store/contextmenu";
-import { SkillCatalogModel, type SkillDraft } from "./skill-model";
+import { SkillCatalogModel, triggerProblem, type SkillDraft } from "./skill-model";
 import { SkillImportModel } from "./skill-import-model";
 import { SkillImportPanel, SkillImportResult } from "./skill-import";
 import { SkillMatrix } from "./skill-matrix";
@@ -441,7 +441,16 @@ function SkillForm(p: { model: SkillCatalogModel; draft: Accessor<SkillDraft> })
                     onInput={(e) => model.setDraft({ ...draft(), trigger: e.currentTarget.value })}
                     onContextMenu={showTextInputContextMenu}
                     placeholder={t("skill.manager.triggerPlaceholder")}
+                    aria-invalid={triggerProblem(draft()) !== null}
+                    aria-describedby={triggerProblem(draft()) ? "skill-trigger-problem" : undefined}
                 />
+                <Show when={triggerProblem(draft())}>
+                    {(problem) => (
+                        <div id="skill-trigger-problem" class="agent-primitive-modal-error">
+                            {problem()}
+                        </div>
+                    )}
+                </Show>
             </Show>
             <span class="agent-primitive-modal-field-label">{t("skill.manager.description")}</span>
             <TextInput

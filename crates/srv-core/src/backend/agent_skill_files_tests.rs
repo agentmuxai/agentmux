@@ -127,6 +127,20 @@ fn nothing_is_added_to_a_skill_folder_of_the_projects() {
     assert_eq!(files.map(|(path, _)| set.may_write(path)), [false, false, true, true]);
 }
 
+/// The launch goes on without a skill file it could not write. A file a person puts there later is theirs.
+#[test]
+fn a_skill_file_that_could_not_be_written_is_not_recorded_as_agentmuxs() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = [(".claude/commands/deploy.md", "ours"), (".claude/commands/review.md", "ours too")];
+    let set = SkillFiles::prepare(dir.path(), files.into_iter());
+    std::fs::create_dir_all(dir.path().join(".claude/commands")).unwrap();
+    std::fs::write(dir.path().join(files[1].0), files[1].1).unwrap();
+    set.record(dir.path());
+    std::fs::write(dir.path().join(files[0].0), "the person's").unwrap();
+    let set = SkillFiles::prepare(dir.path(), files.into_iter());
+    assert_eq!(files.map(|(path, _)| set.may_write(path)), [false, true]);
+}
+
 /// A skill changed in AgentMux still reaches the file AgentMux wrote, also when the list of those files was lost in between.
 #[test]
 fn a_skill_file_of_agentmuxs_own_is_still_updated_and_removed() {

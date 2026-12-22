@@ -575,7 +575,7 @@ pub(crate) const SKILLS_TOOL: &str = r#"{
       "description": { "type": "string", "description": "upsert: when an agent should use it (the line a model reads to decide)" },
       "content":     { "type": "string", "description": "upsert: the skill's text" },
       "skill_type":  { "type": "string", "enum": ["agent-skill", "prompt"], "description": "upsert: agent-skill (default) or prompt (a slash command)" },
-      "trigger":     { "type": "string", "description": "upsert, prompt skills: the slash command" },
+      "trigger":     { "type": "string", "description": "upsert, prompt skills: the slash command's name, one word (review is run as /review)" },
       "target":      { "type": "string", "description": "bind, unbind: the agent's id from Agents list; yourself when absent" },
       "all_agents":  { "type": "boolean", "description": "reach: every agent gets it, the ones to come too" },
       "new_agents":  { "type": "boolean", "description": "reach: every agent created from now on gets it" },

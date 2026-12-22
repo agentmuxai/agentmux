@@ -2224,7 +2224,7 @@
           "type": "string"
         },
         "trigger": {
-          "description": "upsert, prompt skills: the slash command",
+          "description": "upsert, prompt skills: the slash command's name, one word (review is run as /review)",
           "type": "string"
         }
       },

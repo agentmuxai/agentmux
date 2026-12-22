@@ -206,6 +206,10 @@ pub(super) fn write_config_file(
                 "write_agent_config_files: refusing to write a config path outside the working directory"
             );
         }
+        // One skill never stops the agent: it starts without it.
+        Err(e) if crate::backend::skill_command::is_skill_file(&file.filename) => {
+            tracing::warn!(work_dir = %expanded_dir, path = %file.filename, error = %e, "a skill's file could not be written; the agent starts without it");
+        }
         other => other.map_err(|e| format!("failed to write {}: {e}", file.filename))?,
     }
 
@@ -231,6 +235,24 @@ mod tests {
             }
         }
         out
+    }
+
+    /// One skill never stops an agent: with its file impossible to write (here `commands` is a file), the launch goes on, and
+    /// a file that is not a skill's still fails it.
+    #[test]
+    fn a_skill_file_that_cannot_be_written_is_left_out_and_any_other_fails_the_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".claude")).unwrap();
+        for name in ["commands", "other"] {
+            std::fs::write(dir.path().join(".claude").join(name), "a file").unwrap();
+        }
+        let wd = crate::backend::workdir_fs::Workdir::open(dir.path()).unwrap();
+        let written = |filename: &str| {
+            let file = AgentConfigFile { filename: filename.to_string(), content: "x".to_string() };
+            write_config_file(&wd, dir.path(), &dir.path().to_string_lossy(), &file, true)
+        };
+        assert_eq!(written(".claude/commands/review.md"), Ok(()));
+        assert!(written(".claude/other/settings.md").unwrap_err().starts_with("failed to write .claude/other/settings.md"));
     }
 
     /// #3680: a launch into the user's own project must leave the project's `.mcp.json` exactly

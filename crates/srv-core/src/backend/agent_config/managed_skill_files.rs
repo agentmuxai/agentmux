@@ -20,7 +20,7 @@ pub fn managed_skill_file_paths<'a>(
     filenames: impl Iterator<Item = &'a str>,
 ) -> std::collections::BTreeSet<String> {
     filenames
-        .filter(|f| f.starts_with(".claude/commands/") || f.starts_with(".claude/skills/"))
+        .filter(|f| crate::backend::skill_command::is_skill_file(f))
         .map(|f| f.to_string())
         .collect()
 }

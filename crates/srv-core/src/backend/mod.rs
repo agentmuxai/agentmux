@@ -223,6 +223,7 @@ pub mod computer_use_skill;
 pub mod app_version;
 pub mod skill_catalog;
 pub mod skill_file;
+pub mod skill_command;
 pub mod skill_import;
 pub mod skill_slugs;
 /// What of Personal Memory fits in a delivery, and what the agent is told about the rest.
