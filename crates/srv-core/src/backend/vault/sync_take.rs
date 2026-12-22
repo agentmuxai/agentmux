@@ -253,6 +253,10 @@ impl Taker<'_> {
             let won = if a.how == "won" { a.kept.clone() } else { None };
             let result = match a.how.as_str() {
                 "lost" => self.keep_incoming(&rec, a.kept.as_deref().unwrap_or_default(), now_ms),
+                _ if self.written_over_here(&rec)? => {
+                    let apart = Kept::SameTime { machine: rec.header.version.machine.clone() };
+                    self.keep_incoming(&rec, &apart.label(), now_ms)
+                }
                 _ => self.current(&rec, won.as_deref(), false, now_ms),
             };
             self.note_for_retake(&rec.header, matches!(&result, Err(_) | Ok(Effect::Deferred(_))), won.as_deref())?;
@@ -260,6 +264,18 @@ impl Taker<'_> {
             out.push((rec.header.record.clone(), result));
         }
         Ok(out)
+    }
+
+    /// Whether this machine wrote a change of `rec`'s entry into the log after `rec` arrived and before the store took it:
+    /// that change was made to a value that had never seen `rec`'s, so `rec` is the other side of a conflict, not the
+    /// entry's value. The log alone says it follows on.
+    fn written_over_here(&self, rec: &Record) -> Result<bool, String> {
+        let h = &rec.header;
+        if self.store.vault_entry_of_link(&h.record).map_err(|e| e.to_string())?.is_none() {
+            return Ok(false);
+        }
+        let current = log::current(&self.store.conn().lock().unwrap_or_else(|e| e.into_inner()), &h.collection, &h.record).map_err(|e| e.to_string())?;
+        Ok(current.is_some_and(|c| c.header.version != h.version && c.header.version.machine == self.machine))
     }
 
     /// Takes again the records of `vault` that the log holds and the store did not take (an error, a key not here yet, a kind
