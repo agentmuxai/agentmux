@@ -422,6 +422,11 @@ fn best_stale_entry<'a>(
         .min_by_key(|i| probe_target_rank(i))
 }
 
+/// Whether a directed probe to `address` has been answered: a UDP reply from that address for `hostname` (any port: the
+/// peer may have restarted on another one) recorded after the probe went out, `before` being the reply counter when it did.
+/// Counting replies, not whole-second times, is what stops an entry that was already fresh (a sibling instance of the
+/// same host heard from earlier in the same second) from satisfying the wait before any reply arrives. A reply from a
+/// different host at the same address (the address was handed to another machine) never counts.
 fn probe_reply_seen(
     replies: &ProbeReplies,
     hostname: &str,

@@ -275,10 +275,12 @@ pub(super) fn apply_agent_names_poll(
     peer: Option<PeerAgents>,
     now_secs: u64,
 ) -> bool {
+    // The answer must be the peer the entry claims to be. A field the entry does not know yet (an mDNS resolution with a
+    // blank TXT record leaves it empty until a later one fills it in) is not compared: there is nothing to contradict.
     let peer = peer.filter(|peer| {
-        peer.instance_id.as_ref().is_none_or(|id| !id.is_empty() && id == &entry.instance_id)
+        peer.instance_id.as_ref().is_none_or(|id| entry.instance_id.is_empty() || (!id.is_empty() && id == &entry.instance_id))
             && peer.hostname.as_ref().is_none_or(|name| {
-                !name.trim().is_empty() && name.trim().eq_ignore_ascii_case(entry.hostname.trim())
+                entry.hostname.trim().is_empty() || (!name.trim().is_empty() && name.trim().eq_ignore_ascii_case(entry.hostname.trim()))
             })
     });
     let Some(peer) = peer else {
@@ -688,6 +690,18 @@ mod tests {
             assert_eq!(entry.agents, old_names);
             assert!(entry.agent_status.is_empty());
         }
+    }
+
+    #[test]
+    fn an_entry_that_does_not_know_its_identity_yet_is_still_refreshed_by_a_poll() {
+        let mut entry = instance();
+        entry.instance_id.clear();
+        entry.hostname.clear();
+        let peer = parse_agent_names_body(&json!({"instance_id": "area54-29700", "hostname": "AREA54", "agents": ["new-agent"]}));
+        assert!(apply_agent_names_poll(&mut entry, Some(peer), 1000));
+        assert_eq!(entry.last_seen, 1000);
+        assert_eq!(entry.last_polled_ok, 1000);
+        assert_eq!(entry.agents, ["new-agent"]);
     }
 
     #[test]
