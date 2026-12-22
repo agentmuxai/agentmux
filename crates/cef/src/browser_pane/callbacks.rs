@@ -268,6 +268,10 @@ pub(crate) fn resolve_pane_label(state: &Arc<AppState>, browser: &Browser) -> Op
 pub fn on_after_created_browser_pane(state: &Arc<AppState>, browser: &Browser) {
     let views = browser_is_views_pane(state, browser);
     #[cfg(target_os = "windows")]
+    if !views && end_if_unwanted(state, browser) {
+        return;
+    }
+    #[cfg(target_os = "windows")]
     if !views {
         if let Some(host) = browser.host() {
             let wh = host.window_handle();
@@ -355,6 +359,21 @@ pub fn on_after_created_browser_pane(state: &Arc<AppState>, browser: &Browser) {
             crate::input_owner::views::pane_live(state, &block_id);
         }
     }
+}
+
+/// A pane that closed, or was made again, while CEF was making this browser: its window is destroyed (once CEF's
+/// creation has returned), which ends the browser. True when it was such a pane's.
+#[cfg(target_os = "windows")]
+fn end_if_unwanted(state: &Arc<AppState>, browser: &Browser) -> bool {
+    let Some((label, block_id)) = resolve_pane_label_and_block(state, browser) else {
+        return false;
+    };
+    if state.live_browser_pane_label(&block_id).as_deref() == Some(label.as_str()) {
+        return false;
+    }
+    tracing::info!(block_id = %block_id, label = %label, "[browser-pane] registered after its pane closed; ending it");
+    crate::browser_panes::destroy_window_of(&label);
+    true
 }
 
 /// Called from `AgentMuxHandler::on_before_close` after the browser has
