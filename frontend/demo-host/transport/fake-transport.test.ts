@@ -455,6 +455,49 @@ describe("window tabs", () => {
     });
 });
 
+describe("pane tabs", () => {
+    type Node = { data?: { blockId?: string; blockStack?: string[] }; children?: Node[] };
+    const leaves = (node: Node): Node["data"][] => (node.children ? node.children.flatMap(leaves) : [node.data]);
+    const panes = (store: ReturnType<typeof createStore>, layout = "demo-layout") =>
+        leaves(store.get(`layout:${layout}`)!.rootnode as Node);
+    const open = (store: ReturnType<typeof createStore>, anchor: string, view: string) =>
+        (answerRpc("pane.open", "seed", { view, meta: { view }, stack_onto_block_id: anchor }, store).data as { block_id: string }).block_id;
+
+    it("adds the + tab to its pane, then switches and closes it", () => {
+        const store = createStore("seed");
+        const anchor = panes(store)[1]!.blockId!;
+        const added = open(store, anchor, "term");
+        expect(store.get(`block:${added}`)?.meta).toEqual({ view: "term" });
+        expect(panes(store)[1]).toEqual({ blockId: added, blockStack: [anchor, added], activeBlockId: added });
+        answerRpc("pane.activateTab", "seed", { block_id: anchor }, store);
+        expect(panes(store)[1]?.blockId).toBe(anchor);
+        answerRpc("pane.removeTab", "seed", { block_id: added }, store);
+        expect(panes(store)[1]).toEqual({ blockId: anchor, blockStack: [anchor], activeBlockId: anchor });
+    });
+
+    it("moves a dragged tab to another pane", () => {
+        const store = createStore("seed");
+        const [left, right] = panes(store).map((pane) => pane!.blockId!);
+        const team = panes(store)[0]!.blockStack!;
+        const added = open(store, right, "help");
+        answerRpc("pane.moveTab", "seed", { block_id: added, target_block_id: left, position: "before", activate: true }, store);
+        expect(panes(store).map((pane) => pane?.blockStack)).toEqual([[added, ...team], [right]]);
+        answerRpc("pane.moveTabs", "seed", { block_ids: [right], target_block_id: left }, store);
+        expect(panes(store).map((pane) => pane?.blockStack)).toEqual([[added, ...team, right]]);
+    });
+
+    it("keeps a new window tab's panes out of the first tab's layout", () => {
+        const store = createStore("seed");
+        const before = JSON.stringify(panes(store));
+        const id = answerService({ service: "workspace", method: "CreateTab", args: ["demo-ws", "", true, false] }, store, "seed").body.data as string;
+        const node = { id: "n-new", data: { blockId: "new-block" } };
+        answerRpc("layout.applyIntent", "seed", { tab_id: id, action_id: "t-1", intent: { type: "insert", node } }, store);
+        const layout = store.get(`tab:${id}`)!.layoutstate as string;
+        expect(JSON.stringify(store.get(`layout:${layout}`)!.rootnode)).toContain("new-block");
+        expect(JSON.stringify(panes(store))).toBe(before);
+    });
+});
+
 describe("the pretend terminal and the editor", () => {
     const keys = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
     const printed = (events: Record<string, unknown>[]) => events.map((e) => atob((e.data as { data64: string }).data64)).join("");
