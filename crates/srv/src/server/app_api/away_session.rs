@@ -34,6 +34,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
 
 use super::away::{admit, renew, verified, view_allowed, who_i_am};
 use crate::backend::viewer::away::AwayView;
@@ -64,7 +65,28 @@ pub(crate) struct AwayLink {
     /// What the browser sent, one message per item, as the carrier received it. Closed when the browser is gone.
     pub incoming: mpsc::Receiver<String>,
     /// What this computer says to the browser.
-    pub outgoing: mpsc::Sender<String>,
+    pub outgoing: mpsc::Sender<Outgoing>,
+}
+
+/// One message for the carrier.
+pub(crate) enum Outgoing {
+    /// The handshake, the ready and the end.
+    Word(String),
+    /// A piece of the feed, with the view it belongs to: once that view has ended it is not to be written.
+    Feed(String, CancellationToken),
+}
+
+impl Outgoing {
+    /// Whether this is a piece of the feed of a view that has ended.
+    pub(crate) fn stale(&self) -> bool {
+        matches!(self, Self::Feed(_, view) if view.is_cancelled())
+    }
+
+    pub(crate) fn into_text(self) -> String {
+        match self {
+            Self::Word(text) | Self::Feed(text, _) => text,
+        }
+    }
 }
 
 /// What a browser may say in the clear: hello, then only sealed frames.
@@ -153,7 +175,7 @@ struct Opened {
 /// Say `out` in the clear, giving up when the carrier does not take it in time.
 async fn say(link: &AwayLink, out: Out<'_>, wait: Duration) -> bool {
     let Ok(text) = serde_json::to_string(&out) else { return false };
-    matches!(timeout(wait, link.outgoing.send(text)).await, Ok(Ok(())))
+    matches!(timeout(wait, link.outgoing.send(Outgoing::Word(text))).await, Ok(Ok(())))
 }
 
 /// Say `said` sealed.
@@ -163,13 +185,27 @@ async fn say_sealed(link: &AwayLink, channel: &mut Channel, said: Said<'_>, wait
     say(link, Out::Sealed { c: &URL_SAFE_NO_PAD.encode(frame) }, wait).await
 }
 
-/// Say `said` sealed for a running view: a carrier that stops taking messages cannot hold the view open, because the wait ends when
-/// the view is cancelled as well as when it times out.
-async fn say_while(link: &AwayLink, channel: &mut Channel, said: Said<'_>, view: &AwayView, wait: Duration) -> bool {
-    tokio::select! {
-        biased;
-        _ = view.token().cancelled() => false,
-        sent = say_sealed(link, channel, said, wait) => sent,
+/// Say `said`, a piece of a running view's feed: a carrier that stops taking messages cannot hold the view open. While it waits
+/// the view is still asked every `check`, the wait ends when the view is cancelled as well as when it times out, and a piece still
+/// waiting when the view ends is marked as its.
+async fn say_while(state: &AppState, link: &AwayLink, channel: &mut Channel, said: Said<'_>, view: &AwayView, timing: SessionTiming) -> bool {
+    let Ok(text) = serde_json::to_vec(&said) else { return false };
+    let Some(frame) = channel.seal(&text) else { return false };
+    let Ok(out) = serde_json::to_string(&Out::Sealed { c: &URL_SAFE_NO_PAD.encode(frame) }) else { return false };
+    let send = timeout(timing.send, link.outgoing.send(Outgoing::Feed(out, view.token().clone())));
+    tokio::pin!(send);
+    let mut tick = tokio::time::interval(timing.check);
+    loop {
+        tokio::select! {
+            biased;
+            _ = view.token().cancelled() => return false,
+            sent = &mut send => return matches!(sent, Ok(Ok(()))),
+            _ = tick.tick() => {
+                if !view_allowed(state, view) {
+                    return false;
+                }
+            }
+        }
     }
 }
 
@@ -341,7 +377,7 @@ async fn watch(state: &AppState, mut link: AwayLink, held: &Held, timing: Sessio
                     Some(Ok(bytes)) => {
                         let text = String::from_utf8_lossy(&bytes);
                         for piece in pieces(&text, MAX_EVENT) {
-                            if !view_allowed(state, &view) || !say_while(&link, &mut channel, Said::Event { sse: piece }, &view, timing.send).await {
+                            if !view_allowed(state, &view) || !say_while(state, &link, &mut channel, Said::Event { sse: piece }, &view, timing).await {
                                 break 'view "ended";
                             }
                         }
@@ -500,7 +536,7 @@ mod tests {
         }
 
         async fn hear(&mut self) -> serde_json::Value {
-            let text = timeout(Duration::from_secs(5), self.from.recv()).await.expect("nothing heard in 5 s").expect("session ended without a word");
+            let text = timeout(Duration::from_secs(5), self.from.recv()).await.expect("nothing heard in 5 s").expect("session ended without a word").into_text();
             self.read(text)
         }
 
@@ -538,8 +574,8 @@ mod tests {
                 match timeout(end - tokio::time::Instant::now(), self.from.recv()).await {
                     Err(_) => return None,
                     Ok(None) => return Some(serde_json::json!({ "t": "closed" })),
-                    Ok(Some(text)) => {
-                        let m = self.read(text);
+                    Ok(Some(said)) => {
+                        let m = self.read(said.into_text());
                         if m["t"] != "event" {
                             return Some(m);
                         }
@@ -881,7 +917,7 @@ mod tests {
         let state = w.state.clone();
         let task = tokio::spawn(async move { run_session(&state, AwayLink { incoming, outgoing }, &held, quick()).await });
         to.send(hello(&browser, &w.cloud.grant(&w.pairing, SUB, &jti(2), &jkt, 120), &BrowserEphemeral::new()).to_string()).await.unwrap();
-        let said: serde_json::Value = serde_json::from_str(&from.recv().await.unwrap()).unwrap();
+        let said: serde_json::Value = serde_json::from_str(&from.recv().await.unwrap().into_text()).unwrap();
         assert_eq!(said, serde_json::json!({ "t": "end", "reason": "refused" }));
         task.await.unwrap();
     }
@@ -953,6 +989,86 @@ mod tests {
             assert_eq!(run.quiet_for(3000).await, Some(serde_json::json!({ "t": "end", "reason": "ended" })), "{how}");
             run.task.await.unwrap();
             assert_eq!(w.state.viewer.open_feeds(), 0, "{how}");
+        }
+    }
+
+    /// A session behind the connector, over a connection whose writes can be held. `written` is every write begun.
+    fn start_held(w: &World) -> (Run, Arc<std::sync::atomic::AtomicBool>, Arc<tokio::sync::Semaphore>, Arc<std::sync::Mutex<Vec<String>>>) {
+        use crate::server::app_api::away_connector::bridge;
+        use futures_util::{sink, stream};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tokio_tungstenite::tungstenite::Message;
+
+        let (to, from_browser) = mpsc::channel::<String>(16);
+        let (to_browser, from) = mpsc::channel::<Outgoing>(256);
+        let held_now = Arc::new(AtomicBool::new(false));
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let written = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let read = stream::unfold(from_browser, |mut rx| async move {
+            rx.recv().await.map(|text| (Ok::<_, std::convert::Infallible>(Message::Text(text.into())), rx))
+        });
+        let (h, g, seen) = (held_now.clone(), gate.clone(), written.clone());
+        let write = sink::unfold((), move |(), m: Message| {
+            let (h, g, seen, to_browser) = (h.clone(), g.clone(), seen.clone(), to_browser.clone());
+            async move {
+                let text = m.into_text().unwrap().to_string();
+                // The connector's own words are not the session's.
+                if !text.starts_with("{\"relay\"") {
+                    seen.lock().unwrap().push(text.clone());
+                    if h.load(Ordering::SeqCst) {
+                        g.acquire().await.unwrap().forget();
+                    }
+                    let _ = to_browser.send(Outgoing::Word(text)).await;
+                }
+                Ok::<(), std::convert::Infallible>(())
+            }
+        });
+        let (state, held) = (w.state.clone(), Held { keys: w.held.keys.clone(), who: w.held.who.clone(), computer: w.held.computer.clone() });
+        let timing = SessionTiming { send: Duration::from_secs(30), ..quick() };
+        let task = tokio::spawn(async move {
+            bridge(Box::pin(read), Box::pin(write), Duration::from_secs(600), Duration::from_secs(30), |link| async move {
+                run_session(&state, link, &held, timing).await
+            })
+            .await
+        });
+        let run = Run { to, from, task, ch: None, raw: Vec::new(), computer_key: *w.computer.public(), state: w.state.clone(), pairing: w.pairing.clone() };
+        (run, held_now, gate, written)
+    }
+
+    #[tokio::test]
+    async fn a_write_that_does_not_finish_does_not_hold_a_view_open_and_no_feed_is_written_after_it_ends() {
+        for how in ["setting off", "disconnect"] {
+            let w = world();
+            let browser = Key::new();
+            let (mut run, held_now, gate, written) = start_held(&w);
+            let grant = w.cloud.grant(&w.pairing, SUB, &jti(1), &browser.thumbprint(), 120);
+            assert_eq!(go(&w, &mut run, &browser, &browser, grant).await["t"], "ready", "{how}");
+            // The snapshot is out; from here no write finishes until it is let.
+            assert_eq!(run.quiet_for(500).await, None, "{how}");
+            held_now.store(true, std::sync::atomic::Ordering::SeqCst);
+            let before = written.lock().unwrap().len();
+            let block = w.state.reactive_handler.get_agent(&w.agent).unwrap().block_id;
+            for n in 0..6 {
+                append(&w.state, &block, &serde_json::json!({ "type": "assistant", "note": format!("{n} {}", "long ".repeat(4000)) }).to_string());
+            }
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            assert_eq!(written.lock().unwrap().len(), before + 1, "{how}: one write is under way");
+            if how == "setting off" {
+                set_allowed(&w.state, false);
+            } else {
+                w.state.mstore.away_offer_end(&w.pairing, 5).unwrap();
+                w.state.viewer.away_end(&w.pairing);
+            }
+            let end = tokio::time::Instant::now() + Duration::from_secs(2);
+            while w.state.viewer.open_feeds() != 0 {
+                assert!(tokio::time::Instant::now() < end, "{how}: the view was still open");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert_eq!(written.lock().unwrap().len(), before + 1, "{how}: nothing more was begun");
+            gate.add_permits(100);
+            timeout(Duration::from_secs(5), run.task).await.expect("the session did not return").unwrap();
+            // The write that was under way, then only the end.
+            assert_eq!(written.lock().unwrap().len(), before + 2, "{how}");
         }
     }
 
