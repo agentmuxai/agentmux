@@ -1020,14 +1020,18 @@ async fn install_bundle_widgets(
             results.push(BundleImportWidgetResult { id: id.clone(), status: "unchanged".into(), error: None });
             continue;
         }
-        let (dir, widget) = (svc.widgets_dir.clone(), w.clone());
-        match tokio::task::spawn_blocking(move || bw::install(&dir, &widget)).await {
-            Ok(Ok(_)) => {
+        let (dir, widget, gone) = (svc.widgets_dir.clone(), w.clone(), svc.gone());
+        let installed = tokio::task::spawn_blocking(move || bw::install(&dir, &widget)).await.map_err(|e| e.to_string()).and_then(|r| r);
+        let cleared = match &installed {
+            Ok(_) => crate::server::widget_handlers::start_clean(app, svc, &gone, id).await,
+            Err(e) => Err(e.clone()),
+        };
+        match cleared {
+            Ok(()) => {
                 asking.push(id.clone());
                 results.push(BundleImportWidgetResult { id: id.clone(), status: "waiting".into(), error: None });
             }
-            Ok(Err(e)) => results.push(failed(id, e)),
-            Err(e) => results.push(failed(id, e.to_string())),
+            Err(e) => results.push(failed(id, e)),
         }
     }
     if !asking.is_empty() {

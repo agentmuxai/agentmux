@@ -291,10 +291,14 @@ pub(super) async fn handle_widgets_install(
     let Some(svc) = packages::service() else {
         return error(StatusCode::SERVICE_UNAVAILABLE, "widget packages aren't available on this AgentMux");
     };
+    let gone = svc.gone();
     let id = match copy_package_in(&state, svc.widgets_dir.clone(), grant, body.path, body.replace).await {
         Ok(id) => id,
         Err(response) => return response,
     };
+    if let Err(e) = super::widget_handlers::start_clean(&state, svc, &gone, &id).await {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, e);
+    }
     let packages = packages::refresh_off_thread(&state.config_watcher, &state.event_bus, &state.broker).await;
     let listed = packages.into_iter().find(|p| p.id == id);
     // A widget the person turned off stays as they left it: nothing waits for it and they are not asked.

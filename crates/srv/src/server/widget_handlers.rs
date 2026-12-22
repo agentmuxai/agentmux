@@ -194,14 +194,39 @@ pub(crate) async fn widgets_set_enabled(st: &AppState, req: WidgetSetEnabledReq)
     Ok(packages_result(packages::refresh_off_thread(&st.config_watcher, &st.event_bus, &st.broker).await))
 }
 
+/// After an install: a package that arrived at an id whose earlier package was gone from the folder (`gone`, read before
+/// the install) starts as a new widget, without that one's approval or stored data, unless the same key signed both. Done
+/// at install, never on a timer: a folder that is only missing for a while loses nothing. If the earlier data can't be
+/// cleared, the new package is taken out again.
+pub(crate) async fn start_clean(st: &AppState, s: &packages::WidgetPackages, gone: &[String], id: &str) -> Result<(), String> {
+    if !gone.iter().any(|g| g == id) || s.same_signer(id) {
+        return Ok(());
+    }
+    let sessions = crate::backend::widget::access::sessions();
+    sessions.begin_removal(id);
+    let purge = || st.mstore.widget_storage_purge(id).map_err(|e| format!("can't delete the earlier widget's data: {e}"));
+    let mut cleared = purge().and_then(|()| s.forget(id));
+    if cleared.is_ok() {
+        packages::refresh_off_thread(&st.config_watcher, &st.event_bus, &st.broker).await;
+        // As an uninstall does: a write that passed its check before the panes stopped can land after the first purge.
+        cleared = purge();
+    } else {
+        let _ = std::fs::remove_dir_all(s.widgets_dir.join(id));
+    }
+    sessions.end_removal(id);
+    cleared
+}
+
 /// widgets.install: copy a package in. It doesn't run until the user
 /// approves it in the UI (the host-only route below).
 pub(crate) async fn widgets_install(st: &AppState, req: WidgetInstallReq) -> Result<WidgetInstallResult, String> {
-    let dir = svc()?.widgets_dir.clone();
+    let s = svc()?;
+    let (dir, gone) = (s.widgets_dir.clone(), s.gone());
     let source = std::path::PathBuf::from(req.path.trim());
     let id = tokio::task::spawn_blocking(move || packages::install(&dir, &source, req.replace))
         .await
         .map_err(|e| e.to_string())??;
+    start_clean(st, s, &gone, &id).await?;
     tracing::info!(id = %id, "widget package installed (awaiting approval)");
     let packages = packages::refresh_off_thread(&st.config_watcher, &st.event_bus, &st.broker).await;
     Ok(WidgetInstallResult { id, packages })
@@ -222,7 +247,10 @@ pub(crate) async fn widgets_catalog_install(st: &AppState, req: WidgetIdReq) -> 
     use crate::backend::widget::catalog as wc;
     let entries = wc::fetch(wc::DEFAULT_CATALOG_URL).await?;
     let entry = entries.iter().find(|e| e.id == req.id).ok_or(format!("the catalog doesn't list {}", req.id))?;
-    let id = wc::install(&svc()?.widgets_dir, entry).await?;
+    let s = svc()?;
+    let gone = s.gone();
+    let id = wc::install(&s.widgets_dir, entry).await?;
+    start_clean(st, s, &gone, &id).await?;
     tracing::info!(id = %id, version = %entry.version, "catalog widget installed (awaiting approval)");
     let packages = packages::refresh_off_thread(&st.config_watcher, &st.event_bus, &st.broker).await;
     Ok(WidgetInstallResult { id, packages })
@@ -559,6 +587,76 @@ mod tests {
         let (s, _, body) = send(&app, get(&file_uri)).await;
         assert_eq!(s, StatusCode::CONFLICT, "an edit after approval isn't served");
         assert!(!String::from_utf8_lossy(&body).contains("edited"));
+    }
+
+    /// A package for `id` in a folder of its own, outside the widgets folder; `seed` signs it.
+    fn source(root: &std::path::Path, id: &str, body: &str, seed: Option<u8>) -> String {
+        use crate::backend::widget::signature as sig;
+        let dir = root.join(format!("{body}-{}", seed.unwrap_or(0))).join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = json!({ "manifestVersion": 1, "id": id, "name": "T", "version": "1.0.0", "permissions": ["storage"], "contributes": { "panes": [{ "name": "main" }] } });
+        std::fs::write(dir.join("widget.json"), manifest.to_string()).unwrap();
+        std::fs::write(dir.join("index.html"), body).unwrap();
+        if let Some(seed) = seed {
+            let hash = packages::package_hash(&packages::hash_files(&dir).unwrap());
+            std::fs::write(dir.join(sig::SIG_FILE), sig::test_keys::sig_file(seed, id, "1.0.0", &hash)).unwrap();
+        }
+        dir.to_string_lossy().into_owned()
+    }
+
+    async fn install(st: &AppState, path: String) -> packages::WidgetPackageInfo {
+        let done = widgets_install(st, WidgetInstallReq { path, replace: false }).await.unwrap();
+        done.packages.into_iter().find(|p| p.id == done.id).unwrap()
+    }
+
+    /// Install `id`, approve it, store something, delete its folder by hand, then install `again`: what is listed then,
+    /// and what is left of the stored value.
+    async fn replaced_after_its_folder_went(id: &str, first: Option<u8>, again: Option<u8>) -> (packages::WidgetPackageInfo, Option<String>) {
+        let svc = packages::WidgetPackages::for_tests();
+        let st = crate::server::tests::test_state();
+        let tmp = tempfile::tempdir().unwrap();
+        let old = install(&st, source(tmp.path(), id, "old", first)).await;
+        svc.approve(id, &old.hash, old.signature.fingerprint.as_deref().unwrap_or_default()).unwrap();
+        st.mstore.widget_storage_set(id, "note", "1", 1000).unwrap();
+        std::fs::remove_dir_all(svc.widgets_dir.join(id)).unwrap();
+        widgets_rescan(&st).await.unwrap();
+        let new = install(&st, source(tmp.path(), id, "new", again)).await;
+        (new, st.mstore.widget_storage_get(id, "note").unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_package_that_follows_a_deleted_one_starts_as_a_new_widget() {
+        for (id, first, again) in [("gone-plain.a", None, None), ("gone-keys.a", Some(41), Some(42)), ("gone-bare.a", Some(43), None), ("gone-late.a", None, Some(44))] {
+            let (new, stored) = replaced_after_its_folder_went(id, first, again).await;
+            assert_eq!(new.state, packages::WidgetState::NeedsApproval, "{id}: a first install, not an update");
+            assert_eq!(stored, None, "{id}: the earlier widget's data doesn't carry over");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_same_signing_key_keeps_the_data_of_the_deleted_one() {
+        let (new, stored) = replaced_after_its_folder_went("gone-same.a", Some(45), Some(45)).await;
+        assert_eq!(new.state, packages::WidgetState::Changed);
+        assert_eq!(stored.as_deref(), Some("1"));
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_was_only_missing_keeps_its_approval_and_data() {
+        let svc = packages::WidgetPackages::for_tests();
+        let st = crate::server::tests::test_state();
+        let tmp = tempfile::tempdir().unwrap();
+        let id = "gone-back.a";
+        let old = install(&st, source(tmp.path(), id, "old", None)).await;
+        svc.approve(id, &old.hash, "").unwrap();
+        st.mstore.widget_storage_set(id, "note", "1", 1000).unwrap();
+        std::fs::rename(svc.widgets_dir.join(id), tmp.path().join("away")).unwrap();
+        widgets_rescan(&st).await.unwrap();
+        // Another widget installed meanwhile changes nothing for the one that is away.
+        install(&st, source(tmp.path(), "gone-other.a", "other", None)).await;
+        std::fs::rename(tmp.path().join("away"), svc.widgets_dir.join(id)).unwrap();
+        let back = widgets_rescan(&st).await.unwrap().packages.into_iter().find(|p| p.id == id).unwrap();
+        assert_eq!(back.state, packages::WidgetState::Approved);
+        assert_eq!(st.mstore.widget_storage_get(id, "note").unwrap().as_deref(), Some("1"));
     }
 
     fn write_widget(svc: &packages::WidgetPackages, id: &str, kind: &str) {

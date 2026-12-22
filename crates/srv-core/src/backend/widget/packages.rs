@@ -1427,6 +1427,7 @@ fn unzip_from(file: std::fs::File, to: &Path) -> Result<(), String> {
 
 use std::io::Read as _;
 
+mod gone;
 pub mod pending;
 
 #[cfg(test)]
