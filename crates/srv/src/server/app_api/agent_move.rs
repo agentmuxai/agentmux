@@ -162,7 +162,10 @@ fn sweep_in(mstore: &crate::backend::storage::store::Store, journals: &Path, arc
         };
         if needed {
             keep.insert(journal.file);
-        } else if !move_in_flight(uid) {
+        } else if move_in_flight(uid) {
+            // A move that ends between this look and the last check of `a_move_runs` keeps its archive.
+            keep.insert(journal.file);
+        } else {
             removed += usize::from(std::fs::remove_file(&journal.file).is_ok()) + usize::from(std::fs::remove_file(&path).is_ok());
         }
     }
@@ -170,6 +173,12 @@ fn sweep_in(mstore: &crate::backend::storage::store::Store, journals: &Path, arc
         return removed;
     }
     removed + super::agent_move_archive::remove_unlisted(&candidates, &keep)
+}
+
+fn write_journal(uid: &str, j: &Journal) -> Result<(), String> {
+    let path = journal_path(uid);
+    std::fs::create_dir_all(path.parent().unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
+    std::fs::write(path, serde_json::to_vec(j).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
 pub(crate) async fn handle_agent_move(State(state): State<AppState>, caller: Option<Extension<Caller>>, Json(req): Json<MoveRequest>) -> Response {
