@@ -200,6 +200,9 @@ describe("WidgetsSection", () => {
         render(() => <WidgetsSection />);
         const row = (await screen.findByText("K7Q2-MZ4D-PX3A-9TWE")).closest(".widget-publisher-row") as HTMLElement;
         fireEvent.click(within(row).getByText("Forget key"));
+        // One press only asks.
+        expect(forgetWidgetKey).not.toHaveBeenCalled();
+        fireEvent.click(within(row).getByText("Forget"));
         await waitFor(() => expect(forgetWidgetKey).toHaveBeenCalledWith("acme"));
     });
 });
