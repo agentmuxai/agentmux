@@ -6,23 +6,31 @@
 
 use super::origin::{Origin, Pin};
 use super::AppState;
+use crate::registry::{Handover, RetiredMark};
 
 /// Whether an import with no mode keeps the agent's id although the file is not a hand-over. Every part must hold; when one
 /// cannot be told, the answer is no and the file becomes a copy (the answer then names `mode: move`).
 /// - the file is signed by this install's own key, so this computer wrote it;
 /// - the id is free here, so no other agent runs it on this computer;
-/// - this computer has no record of moving the agent away (a move of it that completed).
-pub(super) fn keeps_its_id(origin: &Origin, id_free: bool, moved_away_from_here: bool) -> bool {
-    matches!(origin, Origin::Pinned { how: Pin::ThisComputer, .. }) && id_free && !moved_away_from_here
+/// - the agent was deleted here and its kept record says it was not handed over ([`kept_record_allows`]).
+pub(super) fn keeps_its_id(origin: &Origin, id_free: bool, kept: &RetiredMark) -> bool {
+    matches!(origin, Origin::Pinned { how: Pin::ThisComputer, .. }) && id_free && kept_record_allows(kept)
 }
 
-/// Whether this computer's audit log holds a completed move of an agent named `name` away from here.
-pub(super) fn moved_away_from_here(state: &AppState, name: &str) -> bool {
-    state
-        .reactive_handler
-        .get_audit_log(usize::MAX)
-        .into_iter()
-        .any(|e| e.event_kind == "action" && e.success && e.outcome.as_deref() == Some("agent.move.completed") && e.target_agent == name)
+/// Whether the record a deletion kept lets the agent come back: it exists and carries no hand-over mark of any kind that
+/// says the agent lives elsewhere (`handed_over`, `moved`, or a state this build does not know). A deleted agent that was
+/// retired first keeps that mark, which does not say it went anywhere.
+fn kept_record_allows(kept: &RetiredMark) -> bool {
+    match kept {
+        RetiredMark::Absent => false,
+        RetiredMark::Unmarked => true,
+        RetiredMark::Marked(h) => h.state == Handover::RETIRED,
+    }
+}
+
+/// What the record kept by deleting agent `id` here says; a record that cannot be read counts as one with a hand-over mark.
+pub(super) fn kept_record(state: &AppState, id: &str) -> RetiredMark {
+    state.mstore.agent_retired_mark_get(id).unwrap_or_else(|_| RetiredMark::Marked(Handover { state: Handover::HANDED_OVER.to_string(), ..Handover::default() }))
 }
 
 #[cfg(test)]
@@ -33,15 +41,23 @@ mod tests {
         Origin::Pinned { computer: "narko".into(), how: Pin::ThisComputer }
     }
 
+    fn marked(state: &str) -> RetiredMark {
+        RetiredMark::Marked(Handover { state: state.to_string(), to: "charlie".into(), at_ms: 5, manifest_hash: String::new() })
+    }
+
     #[test]
-    fn a_backup_this_computer_wrote_for_an_agent_gone_from_it_keeps_its_id() {
-        assert!(keeps_its_id(&here(), true, false));
+    fn a_backup_this_computer_wrote_for_an_agent_deleted_here_keeps_its_id() {
+        assert!(keeps_its_id(&here(), true, &RetiredMark::Unmarked));
+        assert!(keeps_its_id(&here(), true, &marked(Handover::RETIRED)), "retiring first says nothing of it going elsewhere");
     }
 
     #[test]
     fn nothing_less_than_all_three_keeps_the_id() {
-        assert!(!keeps_its_id(&here(), false, false), "the id is an agent here");
-        assert!(!keeps_its_id(&here(), true, true), "the agent was moved away from here");
+        assert!(!keeps_its_id(&here(), false, &RetiredMark::Unmarked), "the id is an agent here");
+        assert!(!keeps_its_id(&here(), true, &RetiredMark::Absent), "no record of it was kept");
+        for gone in [marked(Handover::HANDED_OVER), marked(Handover::MOVED), marked("a state from a newer build")] {
+            assert!(!keeps_its_id(&here(), true, &gone), "{gone:?} says it lives elsewhere");
+        }
         for other in [
             Origin::Pinned { computer: "narko".into(), how: Pin::Lan },
             Origin::Pinned { computer: "narko".into(), how: Pin::Wan },
@@ -50,19 +66,57 @@ mod tests {
             Origin::Unsigned,
             Origin::Invalid,
         ] {
-            assert!(!keeps_its_id(&other, true, false), "{other:?} is not this computer's own file");
+            assert!(!keeps_its_id(&other, true, &RetiredMark::Unmarked), "{other:?} is not this computer's own file");
         }
     }
 
-    #[tokio::test]
-    async fn a_completed_move_of_the_agent_away_is_found_in_the_audit_log_and_nothing_else_is() {
+    /// An agent in a store with a shared record, marked as given (`None`: no mark), then deleted.
+    fn deleted_agent(mark: Option<&str>) -> (AppState, tempfile::TempDir, String) {
         let state = crate::server::tests::test_state();
-        let name = format!("Restored-{}", uuid::Uuid::new_v4().simple());
-        assert!(!moved_away_from_here(&state, &name));
-        crate::server::remote_ops::move_audit::row(&state, "offered", "Lead@narko", &name, "m1", None, "to charlie");
-        assert!(!moved_away_from_here(&state, &name), "an offer is not a move");
-        crate::server::remote_ops::move_audit::row(&state, "completed", "Lead@narko", &name, "m1", None, "registered at charlie");
-        assert!(moved_away_from_here(&state, &name));
-        assert!(!moved_away_from_here(&state, "Somebody else"));
+        let dir = tempfile::tempdir().unwrap();
+        state.mstore.set_def_registry(std::sync::Arc::new(crate::registry::DefinitionStore::open(dir.path().join("definitions")).unwrap()));
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut def = crate::backend::storage::agents::test_agent_def(&id, "Restored", "claude", "host", 1, "");
+        state.mstore.agent_def_insert(&mut def).unwrap();
+        if let Some(mark) = mark {
+            let mark = Handover { state: mark.to_string(), to: "charlie".into(), at_ms: 7, manifest_hash: String::new() };
+            state.mstore.agent_handover_set(&id, Some(&mark)).unwrap();
+        }
+        assert!(state.mstore.agent_def_delete(&id).unwrap());
+        (state, dir, id)
+    }
+
+    #[test]
+    fn an_agent_moved_away_and_then_deleted_is_not_restored() {
+        let (state, _dir, id) = deleted_agent(Some(Handover::MOVED));
+        assert!(matches!(kept_record(&state, &id), RetiredMark::Marked(h) if h.state == Handover::MOVED));
+        assert!(!keeps_its_id(&here(), state.mstore.agent_def_get(&id).unwrap().is_none(), &kept_record(&state, &id)));
+    }
+
+    #[test]
+    fn an_agent_handed_over_by_a_file_and_then_deleted_is_not_restored() {
+        let (state, _dir, id) = deleted_agent(Some(Handover::HANDED_OVER));
+        assert!(!keeps_its_id(&here(), true, &kept_record(&state, &id)));
+    }
+
+    #[test]
+    fn an_agent_that_was_never_handed_over_is_restored_and_is_still_listed_after_a_restart() {
+        let (state, dir, id) = deleted_agent(None);
+        assert_eq!(kept_record(&state, &id), RetiredMark::Unmarked);
+        assert!(keeps_its_id(&here(), true, &kept_record(&state, &id)));
+        // A write skips an id whose record is kept as deleted, so the import brings the record back before it makes the agent.
+        let mut def = crate::backend::storage::agents::test_agent_def(&id, "Restored", "claude", "host", 1, "");
+        state.mstore.agent_retired_restore(&id).unwrap();
+        state.mstore.agent_def_insert(&mut def).unwrap();
+        let after_restart = crate::registry::DefinitionStore::open(dir.path().join("definitions")).unwrap();
+        assert!(after_restart.exists(&id), "the restored agent's shared record is active");
+        assert_eq!(after_restart.retired_mark_of(&id).unwrap(), RetiredMark::Absent, "and no longer kept as deleted");
+    }
+
+    #[test]
+    fn a_kept_record_that_cannot_be_read_is_not_a_clean_one() {
+        let (state, dir, id) = deleted_agent(None);
+        std::fs::write(dir.path().join("definitions").join("retired").join(format!("{id}.json")), b"{ not json").unwrap();
+        assert!(!keeps_its_id(&here(), true, &kept_record(&state, &id)));
     }
 }
