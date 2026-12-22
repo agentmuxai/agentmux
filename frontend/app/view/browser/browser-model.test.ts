@@ -802,3 +802,29 @@ describe("BrowserViewModel Save link as / Save image as (SPEC_BROWSER_PANE_DOWNL
         expect(itemNamed(items, "Save image as…").icon).toBe("download");
     });
 });
+
+// A load's time is kept per site so the next wake can say how long it will take; an Incognito tab leaves no trace of
+// the sites it visited, so its loads are not kept.
+describe("BrowserViewModel load times", () => {
+    const KEY = "agentmux:browser-load-history";
+    beforeEach(() => {
+        vi.clearAllMocks();
+        localStorage.removeItem(KEY);
+    });
+
+    it("keeps a Personal tab's load time for its site", async () => {
+        const vm = new BrowserViewModel({ ...fakeCtx(), meta: () => ({ url: "https://kept.example/a" }) });
+        await vm.recordLoadMs(800);
+        expect(localStorage.getItem(KEY)).toContain("https://kept.example");
+    });
+
+    it("keeps nothing of the sites an Incognito tab loads, after a load or a wake", async () => {
+        const vm = new BrowserViewModel({
+            ...fakeCtx(),
+            meta: () => ({ url: "https://secret.example/a", "browser:identity": "incognito:0123456789abcdef" }),
+        });
+        await vm.recordLoadMs(800);
+        await vm.endSleep(900);
+        expect(localStorage.getItem(KEY) ?? "").not.toContain("secret.example");
+    });
+});
