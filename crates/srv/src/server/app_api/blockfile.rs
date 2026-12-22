@@ -269,7 +269,11 @@ async fn read_range_once(
     clock.gen_before_ms = ms_since(lap);
     if let Some(expected) = &cmd.expect_gen {
         if gen_before.as_deref() != Some(expected.as_str()) {
-            return Ok(read_steps::mismatch(&stream, gen_before));
+            // With where the line after the range is now, so a pane can go on reading above what it shows.
+            let moved = line_now(&filestore, &read_block, expected, gen_before.as_deref(), cmd.offset.saturating_add(cmd.limit)).await;
+            let mut answer = read_steps::mismatch(&stream, gen_before);
+            answer.offset = moved;
+            return Ok(answer);
         }
     }
     // A transcript's `amx` is shown only as srv signed it (`origin_sig`).
@@ -856,6 +860,25 @@ async fn db_generation(fs: &Arc<crate::backend::storage::filestore::FileStore>, 
     let (fs, zone) = (fs.clone(), zone.to_string());
     tokio::task::spawn_blocking(move || {
         crate::backend::blockcontroller::shell::output_now(&fs, &zone).and_then(|(_, gen)| gen)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Where counted line `line` of generation `then` is in generation `now`, when the rewrites between them left
+/// their maps (`consol.rs`).
+async fn line_now(
+    fs: &Arc<crate::backend::storage::filestore::FileStore>,
+    zone: &str,
+    then: &str,
+    now: Option<&str>,
+    line: u64,
+) -> Option<u64> {
+    let (fs, zone, then, now) = (fs.clone(), zone.to_string(), then.to_string(), now?.to_string());
+    tokio::task::spawn_blocking(move || {
+        use crate::backend::transcript::consol;
+        consol::translate_line(&consol::maps(&fs, &zone), &then, &now, line)
     })
     .await
     .ok()

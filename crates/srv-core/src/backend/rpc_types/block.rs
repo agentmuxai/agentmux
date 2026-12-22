@@ -1252,6 +1252,7 @@ pub struct BlockfileReadRangeResult {
     pub gen_mismatch: Option<bool>,
     /// With `tail_turns` or `tail_bytes`: the line number of `lines[0]` — the request's
     /// `offset` when nothing was trimmed. `lines` is contiguous from here.
+    // Also set beside `gen_mismatch`: where line `offset + limit` of `expect_gen` is now, when srv can tell.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub offset: Option<u64>,
