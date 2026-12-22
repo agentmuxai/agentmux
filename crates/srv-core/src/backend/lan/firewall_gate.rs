@@ -13,7 +13,39 @@ use std::collections::HashSet;
 use std::net::Ipv4Addr;
 use std::path::Path;
 
+use agentmux_common::lan_firewall_rules::CONFIGURE_FLAG;
+
 use super::firewall::{coverage_with, Adapter, Category, Coverage, FirewallStatus, Need, Proto, Snapshot};
+
+/// The watcher's last verdict on this computer, for a reader with no status bar (App health).
+static VERDICT: std::sync::RwLock<Option<FirewallStatus>> = std::sync::RwLock::new(None);
+
+/// `None`: the LAN setting is off.
+pub(crate) fn note_verdict(status: Option<FirewallStatus>) {
+    if let Ok(mut verdict) = VERDICT.write() {
+        *verdict = status;
+    }
+}
+
+/// App health's `lan_firewall` entry. `None` where there is no verdict: another system than Windows, or LAN off.
+pub fn health_entry() -> Option<serde_json::Value> {
+    let status = VERDICT.read().ok().and_then(|v| *v)?;
+    let helper = std::env::current_exe().ok().and_then(|exe| super::firewall_setup::helper_exe(&exe));
+    Some(entry_for(status, helper.as_deref()))
+}
+
+/// The verdict and, when the setup can fix it, the one step that does, for someone at the computer.
+fn entry_for(status: FirewallStatus, helper: Option<&Path>) -> serde_json::Value {
+    let mut entry = serde_json::json!({ "status": status.wire() });
+    if matches!(status, FirewallStatus::NeedsSetup | FirewallStatus::Blocked) {
+        let program = helper.map_or_else(|| "agentmux.exe".to_string(), |p| format!("\"{}\"", p.display()));
+        entry["admin_step"] = format!(
+            "Other computers cannot reach this one. Run once on it, and allow the administrator prompt: {program} {CONFIGURE_FLAG}"
+        )
+        .into();
+    }
+    entry
+}
 
 /// The addresses LAN listeners may bind on: the IPv4 addresses of adapters whose
 /// firewall state is `Covered`. Shared between the firewall watcher (writer) and
@@ -357,5 +389,39 @@ mod tests {
         let port_rules = vec![allow(None, Proto::Tcp, "29700-29799"), allow(None, Proto::Udp, "5353,29700,47891")];
         assert_eq!(bind(port_rules), set(&["203.0.113.5"]), "the port rules hold at any path");
         assert_eq!(bind(vec![allow(Some(EXE), Proto::Any, "*")]), set(&["203.0.113.5"]), "so does a rule for this one");
+    }
+
+    const PROGRAM: &str = r"C:\AgentMux\0.60.91\bin\agentmux-srv.exe";
+
+    /// Bound both ways: by a fresh verdict, and by the fallback behind `NeedsSetup`.
+    fn binds_as_before(rules: Vec<FwRule>) {
+        let needs = lan_needs(29700, 29701, None);
+        let snapshot = Snapshot { adapters: vec![adapter("203.0.113.5", Category::Private)], rules, ..Default::default() };
+        assert_eq!(covered_addresses(&snapshot, PROGRAM, &needs), set(&["203.0.113.5"]));
+        let mut good = Some((set(&["203.0.113.5"]), 1_000));
+        let kept = bind_after_read(&snapshot, PROGRAM, &needs, FirewallStatus::NeedsSetup, Path::new("unused"), &mut good, 2_000);
+        assert_eq!(kept, set(&["203.0.113.5"]));
+    }
+
+    #[test]
+    fn a_host_with_the_two_port_rules_binds_as_before() {
+        binds_as_before(vec![allow(None, Proto::Tcp, "29700-29799"), allow(None, Proto::Udp, "5353,29700,47891")]);
+    }
+
+    /// What "Allow access" on Windows' dialog leaves: rules naming this very program.
+    #[test]
+    fn a_program_the_person_allowed_binds_as_before() {
+        binds_as_before(vec![allow(Some(PROGRAM), Proto::Tcp, "*"), allow(Some(PROGRAM), Proto::Udp, "*")]);
+    }
+
+    #[test]
+    fn app_health_names_the_one_admin_step() {
+        let helper = Path::new(r"C:\AgentMux\0.60.91\bin\agentmux.exe");
+        let said = entry_for(FirewallStatus::NeedsSetup, Some(helper));
+        assert_eq!(said["status"], "needs-setup");
+        let step = said["admin_step"].as_str().unwrap();
+        assert!(step.contains(r#""C:\AgentMux\0.60.91\bin\agentmux.exe" --configure-lan-firewall"#), "{step}");
+        assert!(entry_for(FirewallStatus::Blocked, None)["admin_step"].as_str().unwrap().ends_with("agentmux.exe --configure-lan-firewall"));
+        assert!(entry_for(FirewallStatus::Ok, Some(helper)).get("admin_step").is_none());
     }
 }

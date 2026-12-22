@@ -81,7 +81,7 @@ Which is needed depends on a fact not yet measured: does binding on an uncovered
 
 The srv must not bind a non-loopback socket before step 2, or Windows raises its own dialog and, on cancel, plants a block rule.
 
-This also limits the fallback that keeps the last proven addresses behind `needs-setup`: it binds them only where an allow rule already covers this program for both TCP and UDP (the port rules, or a rule for its path). Each version of a headless install is a new program path, so without that limit every upgrade raised the dialog and its Block rules.
+This also limits the fallback that keeps the last proven addresses behind `needs-setup`: it binds them only where an allow rule already covers this program for both TCP and UDP (the port rules, or a rule for its path). Each version of a headless install is a new program path, so without that limit every upgrade raised the dialog and its Block rules. A server with no window has no status bar, so App health carries the verdict and the one admin step as `lan_firewall`.
 
 ### 4.3 The indicator must tell the truth
 
