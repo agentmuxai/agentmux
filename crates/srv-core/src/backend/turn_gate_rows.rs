@@ -230,6 +230,7 @@ fn with_hook_flag_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType, m
         return args;
     }
     args.push("--settings".to_string());
+    // Its own files may turn every hook off; what the command line says is read above them.
     args.push(gate_settings());
     args
 }
