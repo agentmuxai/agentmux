@@ -145,6 +145,8 @@ function addressInputHandlers(bar: BrowserNavBarProps, address: AddressBarState)
             const el = e.currentTarget;
             const value = el.value;
             const shown = addressBar();
+            // Before the value is set: the URL sync runs on that change and must see the edit.
+            address.noteEdit();
             setAddressBar(value);
             if (flags.composing || e.isComposing) return;
             flags.deleting = e.inputType?.startsWith("delete") ?? false;
