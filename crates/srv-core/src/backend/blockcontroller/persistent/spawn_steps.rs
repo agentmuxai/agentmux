@@ -329,7 +329,9 @@ impl PersistentSubprocessController {
         // Now visible to `session_held_elsewhere` — a concurrent resume of
         // the same session may run its check.
         drop(launch.resume_claim.take());
-        self.health_monitor.note_spawned_resuming(launch.attempted_resume_sid.is_some());
+        // On a route or a key the totals come from the gateway, zeroed for this process just below: the first one is no history.
+        let on_route = self.mstore.as_deref().and_then(|m| m.get::<crate::backend::obj::Block>(&self.block_id).ok().flatten()).is_some_and(|b| crate::backend::model_gateway::launch::pane_on_route(&b.meta));
+        self.health_monitor.note_spawned_resuming(crate::backend::blockcontroller::health::TurnActivityTracker::first_total_is_history(launch.attempted_resume_sid.is_some(), on_route));
         self.publish_status();
         msg_rx
     }
