@@ -11,7 +11,7 @@
 import { createSignal } from "solid-js";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { isMacOS } from "@/util/platformutil";
+import { srvPlatform } from "@/app/store/srv-info";
 import { loadConsentedFolders, macProtectedFolder, rememberConsentedFolder, type MacProtectedFolder } from "@/util/mac-protected-folders";
 
 export class ProtectedFolderGate {
@@ -40,9 +40,9 @@ export class ProtectedFolderGate {
     }
 
     /** Holds the tab when `filePath` is in a protected folder the person hasn't let AgentMux into in this
-     *  release (macOS only). Resolves whether it is held. */
+     *  release (a server on macOS only). Resolves whether it is held. */
     async holdIfProtected(tabId: string, filePath: string): Promise<boolean> {
-        if (!isMacOS()) return false;
+        if (srvPlatform() !== "darwin") return false;
         const home = await this.homeFolder();
         const hit = home ? macProtectedFolder(filePath, home) : null;
         if (!hit || loadConsentedFolders().has(hit.root)) return false;
