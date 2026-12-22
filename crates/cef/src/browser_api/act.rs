@@ -103,6 +103,8 @@ pub struct ActReq {
     /// A click or a drag in a canvas (`ref` is the canvas): where, in the canvas's own pixels.
     #[serde(default)]
     pub point: Option<super::canvas_act::Point>,
+    /// From srv: the sites the pane was opened with, the only ones `fill` types a secret on.
+    pub opened_sites: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -952,7 +954,7 @@ pub async fn act_route(
     }
     // A click may start a navigation: the page is read once it has loaded, not while it is still the old one.
     let nav = if req.action == "click" { NavWatch::start(&mut cdp).await } else { None };
-    let result = act(&mut cdp, &table, backend, frame.as_ref(), allowed.as_deref(), &req).await;
+    let result = act(&mut cdp, &table, backend, frame.as_ref(), &req).await;
     let page = match &result {
         Ok(after) if after.get("needs_approval").is_none() => {
             if let Some(nav) = nav {
@@ -979,7 +981,6 @@ async fn act(
     table: &RefTable,
     backend: i64,
     frame: Option<&FrameRef>,
-    allowed: Option<&[String]>,
     req: &ActReq,
 ) -> Result<Value, String> {
     let now = page_url(root).await;
@@ -1015,7 +1016,7 @@ async fn act(
         }
         "fill" => {
             let text = req.text.clone().ok_or("fill needs `text`")?;
-            if let Some(done) = fill_if_secret(cdp, &obj, &facts, &text, frame, &now, allowed).await? { return Ok(done); }
+            if let Some(done) = fill_if_secret(cdp, &obj, &facts, &text, frame, &now, req.opened_sites.as_deref()).await? { return Ok(done); }
             if facts.is_file_input() {
                 return Err("this is a file input: it takes a file upload, not text".to_string());
             }
