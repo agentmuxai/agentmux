@@ -177,7 +177,8 @@ pub fn resolve_state_root() -> Option<PathBuf> {
 }
 
 /// The same root while this srv has given the folder up: only for a plain file it reads and never
-/// writes (the jekt audit file), where an earlier srv's lines are still the account's record.
+/// writes (the jekt audit file), where an earlier srv's lines are still the account's record, and for the containers'
+/// login folder, which srv only makes and mounts.
 pub fn state_root_ignoring_deferral() -> Option<PathBuf> {
     // A test's home override puts everything under one root; otherwise the launcher's state folder, else the host's.
     if std::env::var_os("AGENTMUX_HOME_OVERRIDE").is_some_and(|s| !s.is_empty()) {

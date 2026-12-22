@@ -354,6 +354,7 @@ mod tests {
 
     #[test]
     fn a_bound_account_mounts_its_own_container_login_and_never_the_hosts_file() {
+        let _lock = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let account = tempfile::tempdir().unwrap();
         let other = tempfile::tempdir().unwrap();
         let env = |dir: &std::path::Path| HashMap::from([("CLAUDE_CONFIG_DIR".to_string(), dir.to_string_lossy().into_owned())]);
@@ -363,7 +364,7 @@ mod tests {
         let with = ContainerMountSpec::for_agent(&env(account.path()), "").claude_config_host_dir.expect("a bound account has a container login");
         assert_eq!(with, without);
         assert!(!std::path::Path::new(&with).starts_with(account.path()), "never the account's own folder");
-        assert!(std::path::Path::new(&with).starts_with(agentmux_common::data_paths::agentmux_root().unwrap().join(super::super::own_login::LOGIN_ROOT)));
+        assert!(std::path::Path::new(&with).starts_with(super::super::own_login::logins_home().unwrap().join(super::super::own_login::LOGIN_ROOT)));
         // Another account, another login; no bound account, none.
         assert_ne!(ContainerMountSpec::for_agent(&env(other.path()), "").claude_config_host_dir, Some(with));
         assert_eq!(ContainerMountSpec::for_agent(&HashMap::new(), "").claude_config_host_dir, None);

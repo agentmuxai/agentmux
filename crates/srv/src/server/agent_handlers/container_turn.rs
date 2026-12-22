@@ -354,7 +354,7 @@ fn forget_signed_in(container: &str) {
 /// agent on a gateway route, which has no Claude login to use.
 fn own_login_outcome(spec: &ContainerMountSpec, optional: bool) -> Result<Option<String>, ContainerError> {
     let Some(dir) = spec.claude_config_host_dir.clone() else { return Ok(None) };
-    if let Ok(root) = agentmux_common::data_paths::agentmux_root() {
+    if let Some(root) = own_login::logins_home() {
         if own_login::is_exposed(&root, &spec.bound_host_dirs()) {
             return Err(ContainerError::NoLogin("the folder that holds the containers' Claude logins would be visible inside a container".to_string()));
         }

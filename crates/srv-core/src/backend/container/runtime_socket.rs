@@ -181,6 +181,9 @@ fn in_a_workspace(rel: &str) -> bool {
 /// Whether a mount source is an AgentMux root, a folder holding one (a home folder), or inside a root anywhere but an
 /// agent's own workspace folder: its data, config, logs, runtime and shared folders, whatever channel or dev build.
 fn reaches_agentmux_data(source: &str, homes: &[PathBuf]) -> bool {
+    if reaches_container_logins(source, homes) {
+        return true;
+    }
     // Each root with whether it is there: a folder holding one is refused only where it is, as for a runtime's own folders.
     let roots: Vec<(String, bool)> = agentmux_roots(homes)
         .iter()
@@ -197,6 +200,15 @@ fn reaches_agentmux_data(source: &str, homes: &[PathBuf]) -> bool {
             p.strip_prefix(root.as_str()).and_then(|rest| rest.strip_prefix('/')).is_some_and(|rel| !in_a_workspace(rel))
         })
     })
+}
+
+/// Whether a mount source is the folder of the containers' Claude logins, inside it, or holds it. Asked on its own because
+/// an instance on a root of its own keeps that folder outside every root of [`agentmux_roots`].
+fn reaches_container_logins(source: &str, homes: &[PathBuf]) -> bool {
+    let Some(home) = super::own_login::logins_home() else { return false };
+    let there = home.exists();
+    let logins = forms_of(&home.join(super::own_login::LOGIN_ROOT).to_string_lossy(), homes);
+    forms_of(source, homes).iter().any(|p| logins.iter().any(|dir| inside(p, dir) || (there && above(p, dir))))
 }
 
 /// Whether a volume source is a path on the host (a bind mount), not a named volume.

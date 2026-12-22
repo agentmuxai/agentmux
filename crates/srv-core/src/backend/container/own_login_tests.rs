@@ -1,5 +1,4 @@
 use super::*;
-use std::path::PathBuf;
 
 #[test]
 fn an_account_has_one_folder_and_another_account_another() {

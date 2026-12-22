@@ -9,7 +9,8 @@
 //! (`token_warmup`'s note on a second CLI that "presents the token the first just spent").
 //!
 //! A container signs in with Claude's own flow instead (`claude auth login` in the agent's Shell drawer, which runs in the
-//! container). The login lives in one folder per account on this computer, under [`LOGIN_ROOT`]. That folder is bind-mounted
+//! container). The login lives in one folder per account on this computer, under [`LOGIN_ROOT`] in the channel's state folder
+//! ([`logins_home`]), which every version of the channel shares, so it outlives an upgrade. That folder is bind-mounted
 //! at [`CONTAINER_LOGIN_DIR`] in every container of the account, and [`STORAGE_DIR_ENV`] points the CLI's secure storage
 //! there. Claude Code keeps both its credentials file and its refresh lock (`.oauth_refresh.lock`) in that storage folder, so
 //! every container of the account shares one login and one lock: a container that wants to renew waits for the one that is
@@ -22,7 +23,7 @@
 
 use std::path::{Path, PathBuf};
 
-/// Folder under the AgentMux root that holds one folder per account, each with that account's container login.
+/// Folder under [`logins_home`] that holds one folder per account, each with that account's container login.
 pub(crate) const LOGIN_ROOT: &str = "container-logins";
 
 /// Where the account's login folder is mounted in a container. Outside `~/.claude`, which is the agent's own volume.
@@ -31,7 +32,13 @@ pub const CONTAINER_LOGIN_DIR: &str = "/home/agent/.claude-login";
 /// The variable that tells Claude Code where its secure storage (credentials file and refresh lock) is.
 pub const STORAGE_DIR_ENV: &str = "CLAUDE_SECURESTORAGE_CONFIG_DIR";
 
-/// The folder of the container login for the account whose host config dir is `config_dir`, under the AgentMux `root`.
+/// Where [`LOGIN_ROOT`] is kept: the channel's state folder, or an isolated instance's own under its own root. Never
+/// `agentmux_root()`, which inside srv is this version's data folder. `None` when no root is known.
+pub fn logins_home() -> Option<PathBuf> {
+    crate::registry::state_root_ignoring_deferral()
+}
+
+/// The folder of the container login for the account whose host config dir is `config_dir`, under `root`.
 /// It is named by the account, so an agent bound to another account mounts another folder.
 pub(crate) fn login_dir(root: &Path, config_dir: &str) -> PathBuf {
     use sha2::{Digest, Sha256};
@@ -39,9 +46,9 @@ pub(crate) fn login_dir(root: &Path, config_dir: &str) -> PathBuf {
     root.join(LOGIN_ROOT).join(account)
 }
 
-/// [`login_dir`] under this computer's AgentMux root, as the string a mount takes; `None` when the root is not known.
+/// [`login_dir`] under [`logins_home`], as the string a mount takes; `None` when that is not known.
 pub fn login_dir_for(config_dir: &str) -> Option<String> {
-    let root = agentmux_common::data_paths::agentmux_root().ok()?;
+    let root = logins_home()?;
     Some(login_dir(&root, config_dir).to_string_lossy().into_owned())
 }
 
@@ -89,7 +96,7 @@ fn make_dir(dir: &Path) -> std::io::Result<()> {
 /// Before a container is made: the login folder `host_dir` that a spec binds is there. Only a folder under [`LOGIN_ROOT`]
 /// is touched, and only to make it.
 pub fn ensure_dir(host_dir: &str) -> Result<(), String> {
-    let root = agentmux_common::data_paths::agentmux_root().map_err(|e| format!("AgentMux's data folder isn't available: {e}"))?;
+    let root = logins_home().ok_or("AgentMux's data folder isn't available")?;
     ensure_dir_under(&root, host_dir)
 }
 
