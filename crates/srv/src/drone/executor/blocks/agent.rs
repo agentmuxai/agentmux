@@ -16,10 +16,10 @@
 //!   * `task`         — required. Mustache-style template resolved
 //!                      against `scope.outputs + scope.vars` before
 //!                      spawning.
-//!   * `agent_ref`    — optional. Object matching `AgentRef` shape
-//!                      (camelCase keys): identityId, memoryId,
-//!                      instanceName, workingDirectory. All fields
-//!                      optional; missing = blank agent.
+//!   * `agent_ref`    — optional. `{ workingDirectory }`: the folder the
+//!                      step runs in. The other `AgentRef` keys (identityId,
+//!                      memoryId, instanceName) are not used, so a step that
+//!                      sets one is refused (`check`).
 //!   * `max_turns`    — optional. Hard cap on claude turns.
 //!   * `output_schema` — optional. The few short fields the reply must carry
 //!                      (agent_output.rs): the reply format is added to the
@@ -52,6 +52,24 @@ use crate::agents::types::{AgentRef, AgentRunResult, AgentTask};
 use crate::drone::data_flow::ExecutionScope;
 use crate::drone::executor::blocks::agent_output::Schema;
 use crate::drone::types::FlowNode;
+
+/// What `agent_ref` can name that a step does not use: the run reads the folder alone, so with one of these set it would
+/// start a plain Claude that is not what the step names.
+const UNUSED: [(&str, &str); 3] = [("instanceName", "an agent"), ("memoryId", "an instruction set"), ("identityId", "an account")];
+
+/// Refuses a step that names one. `schedule::analyze` asks this, so it is refused before anything starts.
+pub(crate) fn check(node: &FlowNode) -> Result<(), String> {
+    for (key, what) in UNUSED {
+        let value = node.data.get("agent_ref").and_then(|r| r.get(key)).and_then(Value::as_str);
+        if value.is_some_and(|v| !v.trim().is_empty()) {
+            return Err(format!(
+                "{}: `agent_ref.{key}` names {what}, and an Agent step does not use it yet: it would run a plain Claude. Clear it to run this drone",
+                node.id
+            ));
+        }
+    }
+    Ok(())
+}
 
 /// The node's `agent_ref`: its identity and memory, or a blank agent when it has none.
 fn agent_ref_of(node: &FlowNode) -> Result<AgentRef, String> {
@@ -206,6 +224,19 @@ mod tests {
         assert_eq!(limit(json!("./release-check {{trigger.tag}}")), one("./release-check v1"));
         assert_eq!(limit(json!(true)), ToolLimit::Unlimited);
         assert_eq!(ToolLimit::from_allow_commands(resolved_allowance(None, &scope).as_ref()), ToolLimit::default());
+    }
+
+    #[test]
+    fn a_step_that_names_what_it_does_not_use_is_refused_before_anything_starts() {
+        use crate::drone::types::DroneGraph;
+        for key in ["instanceName", "memoryId", "identityId"] {
+            let node = mk_node(json!({ "kind": "agent", "task": "hi", "agent_ref": { (key): "x" } }));
+            let graph = DroneGraph { nodes: vec![node], edges: Vec::new() };
+            let Err(issues) = crate::drone::executor::schedule::analyze(&graph) else { panic!("{key} was accepted") };
+            assert!(issues[0].message.contains(&format!("`agent_ref.{key}`")), "got: {}", issues[0].message);
+        }
+        let folder_only = mk_node(json!({ "kind": "agent", "task": "hi", "agent_ref": { "instanceName": "", "memoryId": " ", "workingDirectory": "work" } }));
+        assert_eq!(check(&folder_only), Ok(()));
     }
 
     #[tokio::test]
