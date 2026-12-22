@@ -36,7 +36,7 @@ use super::AppState;
 pub(crate) const WATCH_EVENTS: [&str; 4] = ["over_limit", "age_limit", "gate_failed", "gate_waiting_over"];
 
 /// How long a task may wait at a gate before a `gate_waiting_over` watch is told, when the watch names no `minutes`.
-const DEFAULT_WAITING_MINUTES: i64 = 60;
+pub(super) const DEFAULT_WAITING_MINUTES: i64 = 60;
 
 /// At most one note per stage or gate per hour per watcher (§1.4).
 const NOTE_SPACING_MS: i64 = 60 * 60 * 1000;
@@ -211,7 +211,7 @@ fn gate_of(graph: &Value, id: &str) -> Result<GateRule, String> {
     })
 }
 
-fn gate_label(graph: &Value, id: &str) -> String {
+pub(super) fn gate_label(graph: &Value, id: &str) -> String {
     graph
         .get("gates")
         .and_then(Value::as_array)
@@ -422,7 +422,7 @@ pub(crate) trait NoteSink {
     fn send(&self, agent: &str, key: &str, text: &str, wake: bool) -> Result<(), String>;
 }
 
-struct AgentNotes;
+pub(super) struct AgentNotes;
 
 impl NoteSink for AgentNotes {
     fn send(&self, agent: &str, key: &str, text: &str, wake: bool) -> Result<(), String> {
@@ -454,27 +454,32 @@ pub(crate) fn tell_watchers(store: &Store, sink: &dyn NoteSink, t: &Telling<'_>,
     let Ok(watches) = store.factory_watches(t.board_id) else { return };
     let board = store.work_board_resolve(Some(t.board_id), now).ok();
     for w in watches.iter().filter(|w| w.agent != t.actor && w.on.iter().any(|o| o == t.kind)) {
-        // A board's agent list can change after a watch was made: an agent that can no longer see the board is told nothing, and
-        // its watch is dropped.
-        if board.as_ref().is_some_and(|b| !b.visible_to(&w.agent, &w.agent_uid)) {
-            let _ = store.factory_watch_remove(t.board_id, &w.agent);
-            continue;
+        tell_one(store, sink, board.as_ref(), w, t, now);
+    }
+}
+
+/// [`tell_watchers`] for one watcher, for a note whose threshold is that watcher's own.
+pub(super) fn tell_one(store: &Store, sink: &dyn NoteSink, board: Option<&Board>, w: &FactoryWatch, t: &Telling<'_>, now: i64) {
+    // A board's agent list can change after a watch was made: an agent that can no longer see the board is told nothing, and
+    // its watch is dropped.
+    if board.is_some_and(|b| !b.visible_to(&w.agent, &w.agent_uid)) {
+        let _ = store.factory_watch_remove(t.board_id, &w.agent);
+        return;
+    }
+    let send = {
+        let mut c = coalescer();
+        if t.problem {
+            c.problem(t.board_id, &w.agent, t.key, now)
+        } else {
+            c.cleared(t.board_id, &w.agent, t.key)
         }
-        let send = {
-            let mut c = coalescer();
-            if t.problem {
-                c.problem(t.board_id, &w.agent, t.key, now)
-            } else {
-                c.cleared(t.board_id, &w.agent, t.key)
-            }
-        };
-        if !send {
-            continue;
-        }
-        if let Err(why) = sink.send(&w.agent, &format!("factory:{}:{}", t.board_id, t.key), t.text, w.wake) {
-            tracing::info!(agent = %w.agent, "factory watch dropped, the note could not be delivered: {why}");
-            let _ = store.factory_watch_remove(t.board_id, &w.agent);
-        }
+    };
+    if !send {
+        return;
+    }
+    if let Err(why) = sink.send(&w.agent, &format!("factory:{}:{}", t.board_id, t.key), t.text, w.wake) {
+        tracing::info!(agent = %w.agent, "factory watch dropped, the note could not be delivered: {why}");
+        let _ = store.factory_watch_remove(t.board_id, &w.agent);
     }
 }
 
