@@ -64,7 +64,9 @@ export async function createMemoryFile(
     const filename = normalizeMemoryFilename(rawFilename);
     const invalid = validateMemoryFilename(filename);
     if (invalid) return { error: invalid };
-    if (existing.includes(filename)) return { error: `${filename} already exists.` };
+    // Ignoring capitals: on macOS and Windows "memory.md" is the file "MEMORY.md".
+    const lower = filename.toLowerCase();
+    if (existing.some((name) => name.toLowerCase() === lower)) return { error: `${filename} already exists.` };
     try {
         await RpcApi.NativeMemoryWriteFileCommand(TabRpcClient, {
             agent_id: agentId,
