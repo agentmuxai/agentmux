@@ -317,7 +317,7 @@ pub(crate) async fn replay_pass(state: &AppState) {
         let Some(first) = rows.first() else { continue };
         let name = key.trim_start_matches(PEER_KEY_PREFIX);
         // Asked for as the sender wrote it, as the live path does.
-        let lan = state.lan_discovery.find_agent(&first.target_agent, &state.http_client).await;
+        let lan = state.lan_discovery.find_agent(&first.target_agent, &state.local_http_client).await;
         if lan.is_none() && !relay_has_it(state, Some(&first.source_agent), name).await {
             continue;
         }

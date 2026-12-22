@@ -256,32 +256,33 @@ impl BroadcastRoute {
 }
 
 /// What every LAN delivery of one broadcast shares: this instance's sender name
-/// and key, or why it can't sign.
-struct LanSender {
+/// and key, or why it can't sign, and the client that reaches a peer.
+pub(crate) struct LanSender {
+    client: reqwest::Client,
     sender_id: String,
     private_key: Result<String, String>,
     hostname: String,
 }
 
 impl LanSender {
-    fn for_state(state: &AppState) -> Self {
+    pub(crate) fn for_state(state: &AppState) -> Self {
         let sender_id = crate::backend::lan::swarm_broadcast::this_sender_id(&state.hostname);
         let private_key = state
             .mstore
             .agent_lan_key_ensure(&sender_id)
             .map(|k| k.private_key)
             .map_err(|e| format!("can't sign for this AgentMux: {e}"));
-        Self { sender_id, private_key, hostname: state.hostname.clone() }
+        Self { client: state.local_http_client.clone(), sender_id, private_key, hostname: state.hostname.clone() }
     }
 
-    async fn deliver(&self, client: &reqwest::Client, route: &crate::backend::swarm_remote::PeerRoute, agent: &str, body: &str, recipients: usize) -> Result<(), String> {
+    pub(crate) async fn deliver(&self, route: &crate::backend::swarm_remote::PeerRoute, agent: &str, body: &str, recipients: usize) -> Result<(), String> {
         use crate::backend::lan::swarm_broadcast as lan;
         let key = self.private_key.as_ref().map_err(Clone::clone)?;
         let text = lan::broadcast_text(&self.hostname, recipients, body);
         let msg_id = uuid::Uuid::new_v4().to_string();
         let req = lan::signed_request(&self.sender_id, key, agent, &text, &msg_id, agentmux_common::time::now_secs())
             .ok_or_else(|| "can't sign for this AgentMux: its LAN key is unreadable".to_string())?;
-        lan::send(client, route, &req).await
+        lan::send(&self.client, route, &req).await
     }
 }
 
@@ -394,17 +395,17 @@ pub(crate) async fn fleet_broadcast_impl(
             let deps = deps.clone();
             let routes = routes.clone();
             let lan_sender = lan_sender.clone();
-            let (client, local_client) = (state.http_client.clone(), state.local_http_client.clone());
+            let client = state.local_http_client.clone();
             let (body, msg_id) = (message.clone(), msg_id.clone());
             async move {
                 match routes.get(&block_id) {
                     Some(BroadcastRoute::Channel(entry)) => {
                         let forward = BroadcastForward { block_id: &block_id, body: &body, msg_id: &msg_id, recipients };
                         vouch_for_forward(&forward);
-                        forward_broadcast_to_channel(&local_client, &entry.local_url, &entry.auth_key, &forward).await
+                        forward_broadcast_to_channel(&client, &entry.local_url, &entry.auth_key, &forward).await
                     }
                     Some(BroadcastRoute::Lan { route, agent }) => match lan_sender.as_ref() {
-                        Some(sender) => sender.deliver(&client, route, agent, &body, recipients).await,
+                        Some(sender) => sender.deliver(route, agent, &body, recipients).await,
                         None => Err("no LAN sender".to_string()),
                     },
                     _ => crate::server::person_hold::deliver_person_broadcast(&deps, block_id, text, origin).await,

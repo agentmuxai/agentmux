@@ -137,10 +137,11 @@ pub struct AppState {
     /// Local HTTP URL of this instance (e.g. "http://127.0.0.1:PORT").
     /// Used for cross-instance inject forwarding and file registry entries.
     pub local_web_url: String,
-    /// Shared HTTP client for requests to other machines (the cloud, the LAN). It uses the proxy the environment names.
-    /// A request to this computer goes through [`Self::local_http_client`].
+    /// Shared HTTP client for requests to the internet. It uses the proxy the environment names. A request to this computer or to
+    /// a machine on the LAN goes through [`Self::local_http_client`].
     pub http_client: reqwest::Client,
-    /// HTTP client for requests to this computer: the window host, another AgentMux here. It never uses a proxy.
+    /// HTTP client for requests to this computer (the window host, another AgentMux here) and to a machine that discovery found on
+    /// the LAN, at the address it was found at. It never uses a proxy.
     pub local_http_client: reqwest::Client,
     /// This instance's paired CEF host's `ipc_port` + `ipc_token`
     /// (`/agentmux/browser/*` on the host's own IPC server — CDP-based

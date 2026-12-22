@@ -52,7 +52,7 @@ fn person_key(state: &AppState, install_id: &str, claimed: &str) -> Option<Signe
 
 /// Ask the LAN peers for `claimed`'s key and check it against this machine's pin.
 pub(crate) async fn resolve(state: &AppState, claimed: &str) -> SignerKey {
-    let observed_key = match state.lan_discovery.find_agent_lan_pubkey_asking_again(claimed, &state.http_client).await {
+    let observed_key = match state.lan_discovery.find_agent_lan_pubkey_asking_again(claimed, &state.local_http_client).await {
         LanPubkeyLookup::Found(key) => key,
         // Genuinely unknown sender: nothing to check against, not a red flag on its own.
         LanPubkeyLookup::NotFound => return SignerKey::Unknown,

@@ -17,8 +17,9 @@
 //! else in srv's own code.
 //!
 //! reqwest takes a proxy from the environment (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`) for every host that `NO_PROXY` does
-//! not name, this computer included. Requests to other machines keep that proxy. Requests to this computer (the window host,
-//! another AgentMux here, a dev server) are made with a client from [`local_client_with`], which never uses one.
+//! not name, this computer included. Requests to the internet keep that proxy. Requests to this computer (the window host,
+//! another AgentMux here, a dev server) and to a machine that discovery found on the LAN are made with a client from
+//! [`local_client_with`], which never uses one.
 
 use std::sync::OnceLock;
 
@@ -101,7 +102,8 @@ pub fn client_with(settings: impl Fn(reqwest::ClientBuilder) -> reqwest::ClientB
     build_with(settings, |b| b)
 }
 
-/// [`client_with`] for requests to this computer's own addresses: it never uses a proxy, whatever the environment names.
+/// [`client_with`] for requests to this computer's own addresses and to a machine on the LAN: it never uses a proxy, whatever the
+/// environment names.
 pub fn local_client_with(settings: impl Fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder) -> reqwest::Client {
     build_with(|b| settings(b).no_proxy(), |b| b.no_proxy())
 }

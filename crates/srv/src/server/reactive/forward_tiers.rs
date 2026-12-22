@@ -289,7 +289,7 @@ impl<'a> Tiers<'a> {
     }
 
     async fn lan_peer(&mut self) -> Option<serde_json::Value> {
-        let candidates = self.state.lan_discovery.find_agent_all(&self.req.target_agent, &self.state.http_client).await;
+        let candidates = self.state.lan_discovery.find_agent_all(&self.req.target_agent, &self.state.local_http_client).await;
         self.try_peers(candidates).await
     }
 
@@ -308,7 +308,7 @@ impl<'a> Tiers<'a> {
         let mut action_refused = None;
         for (peer_url, peer_auth_key) in candidates {
             match crate::server::jekt_files::lan_peer_takes(
-                &state.http_client,
+                &state.local_http_client,
                 req,
                 &peer_url,
                 &peer_auth_key,

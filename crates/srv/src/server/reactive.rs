@@ -58,9 +58,8 @@ pub(super) async fn forward_inject_to_peer(
         channel,
         "inject forward"
     );
-    // A peer is another AgentMux on this computer or one on the LAN.
-    let client = if crate::http_client::is_this_computer(&forward_url) { &state.local_http_client } else { &state.http_client };
-    let (mut fwd, files_head) = match super::jekt_files::forward_body(client.post(&forward_url), forwarded_req).await {
+    // A peer is another AgentMux on this computer or one on the LAN: reached directly.
+    let (mut fwd, files_head) = match super::jekt_files::forward_body(state.local_http_client.post(&forward_url), forwarded_req).await {
         Ok(built) => built,
         Err(e) => return ForwardOutcome::Refused(super::jekt_files::refused(req, e)),
     };
@@ -1328,6 +1327,11 @@ mod is_self_registration_tests;
 #[cfg(test)]
 #[path = "tests/reactive/forward_inject_tests.rs"]
 mod forward_inject_tests;
+
+/// The calls to a machine on the LAN, with a proxy on the shared client.
+#[cfg(test)]
+#[path = "tests/reactive/lan_direct_tests.rs"]
+mod lan_direct_tests;
 
 /// `deliver`'s forwarding tiers, end to end, against stub peers.
 #[cfg(test)]
