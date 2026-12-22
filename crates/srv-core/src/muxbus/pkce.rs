@@ -3,22 +3,22 @@
 
 //! PKCE Authorization Code flow for Cognito desktop login.
 //!
-//! Flow (cloud-relayed callback — no loopback listener; see
-//! docs/specs/SPEC_MUXBUS_CLOUD_RELAYED_LOGIN_CALLBACK_2026_08_15.md):
+//! Flow:
 //!   1. Generate code_verifier + code_challenge (S256).
-//!   2. Register the flow's state with the muxbus login relay.
-//!   3. Open browser to Cognito hosted UI; it redirects to the hosted
-//!      /desktop-callback page, which posts {state, code} to the relay.
-//!   4. Poll the relay for the code (single-read on the relay side).
-//!   5. Exchange code for tokens via /oauth2/token (PKCE verifier never
+//!   2. Open browser to Cognito hosted UI. It comes back to a loopback address
+//!      this process listens on, or, when the browser is on another computer,
+//!      to the cloud's page, which shows the person a code to paste here
+//!      ([`CodeReturn`]).
+//!   3. Exchange code for tokens via /oauth2/token (PKCE verifier never
 //!      left this process).
-//!   6. Decode email from id_token claims (no re-verification needed —
+//!   4. Decode email from id_token claims (no re-verification needed —
 //!      we fetched the token directly from Cognito).
 
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
 use crate::backend::storage::muxbus::MuxBusCredentials;
+use crate::identity::oauth_client::parse_callback;
 use crate::util::open_browser;
 
 pub const LOGIN_TIMEOUT_SECS: u64 = 300;
@@ -28,7 +28,7 @@ pub struct PkceResult {
     pub credentials: MuxBusCredentials,
 }
 
-/// Base URL of the muxbus REST API hosting the login relay.
+/// Base URL of the muxbus REST API, whose page shows a code to paste.
 ///
 /// Single definition shared with the tier-4 outbound relay
 /// (`crate::muxbus::relay::rest_base_url`) — two copies of "where is the
@@ -141,25 +141,55 @@ pub fn end_login_progress(generation: u64, progress: LoginProgress) {
     }
 }
 
+/// Where the browser's answer comes back to: this computer, or the person, who carries it here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeReturn {
+    /// The browser is on this computer: it is sent to an address this process listens on.
+    Loopback,
+    /// The browser may be anywhere: the cloud's page shows the person a code, and they paste it into this AgentMux
+    /// ([`submit_pasted_code`]).
+    Pasted,
+}
+
+/// Where a pasted code goes: the sign-in that is waiting for one.
+static AWAITING_CODE: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<String>>> = std::sync::Mutex::new(None);
+
+/// The longest sign-in code taken.
+const MAX_CODE_LEN: usize = 512;
+
+/// The person pasted a sign-in code: hand it to the sign-in waiting for one.
+pub fn submit_pasted_code(code: &str) -> Result<(), String> {
+    let code = code.trim();
+    if code.is_empty() || code.len() > MAX_CODE_LEN || code.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("that does not look like a sign-in code: copy it from the sign-in page again".to_string());
+    }
+    let waiting = AWAITING_CODE.lock().unwrap_or_else(|e| e.into_inner()).take();
+    match waiting.map(|to| to.send(code.to_string())) {
+        Some(Ok(())) => Ok(()),
+        _ => Err("no sign-in is waiting for a code: start the sign-in again".to_string()),
+    }
+}
+
 /// `identity_provider` (a Cognito provider name, already checked by the
 /// caller) sends the browser straight to that provider; `None` opens
-/// Cognito's own page.
+/// Cognito's own page. The browser is this computer's, and comes back to it.
 pub async fn run_pkce_login(
     cognito_domain: &str,
     client_id: &str,
     identity_provider: Option<String>,
     http_client: &reqwest::Client,
 ) -> Result<PkceResult, String> {
-    run_pkce_login_with(cognito_domain, client_id, identity_provider, http_client, UrlSink::OpenHere).await
+    run_pkce_login_with(cognito_domain, client_id, identity_provider, http_client, UrlSink::OpenHere, CodeReturn::Loopback).await
 }
 
-/// [`run_pkce_login`], with the sign-in page address going where `sink` says.
+/// [`run_pkce_login`], with the sign-in page address going where `sink` says and the code coming back as `answer` says.
 pub async fn run_pkce_login_with(
     cognito_domain: &str,
     client_id: &str,
     identity_provider: Option<String>,
     http_client: &reqwest::Client,
     sink: UrlSink,
+    answer: CodeReturn,
 ) -> Result<PkceResult, String> {
     let my_id = NEXT_LOGIN_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 
@@ -173,12 +203,28 @@ pub async fn run_pkce_login_with(
         if let Some((_, prev)) = guard.take() {
             prev.abort();
         }
+        // In the same critical section, so a pasted code can only reach the newest sign-in.
+        let pasted = {
+            let mut awaiting = AWAITING_CODE.lock().unwrap_or_else(|e| e.into_inner());
+            match answer {
+                CodeReturn::Loopback => {
+                    *awaiting = None;
+                    None
+                }
+                CodeReturn::Pasted => {
+                    let (to, from) = tokio::sync::oneshot::channel();
+                    *awaiting = Some(to);
+                    Some(from)
+                }
+            }
+        };
         let task = tokio::spawn(run_pkce_login_inner(
             cognito_domain.to_string(),
             client_id.to_string(),
             identity_provider,
             http_client.clone(),
             sink,
+            pasted,
         ));
         *guard = Some((my_id, task.abort_handle()));
         task
@@ -230,12 +276,93 @@ fn deliver_url(sink: UrlSink, auth_url: &str) {
     }
 }
 
+/// What a flow waits on for its code: `pasted` when the person carries it, else the loopback address.
+enum CodeFrom {
+    Loopback(tokio::net::TcpListener),
+    Pasted(tokio::sync::oneshot::Receiver<String>),
+}
+
+/// The page a browser gets at the loopback address. Fixed: nothing from the request is shown.
+const SIGNED_IN_PAGE: &str = "<!doctype html><meta charset=utf-8><title>AgentMux</title><body style=\"font-family:system-ui,sans-serif;background:#16161d;color:#e8e8ed;text-align:center;padding-top:20vh\"><p>You can close this tab and return to AgentMux.</p>";
+
+/// The longest request read at the loopback address.
+const MAX_CALLBACK_REQUEST: usize = 32 * 1024;
+
+/// What a request to the loopback address says of this flow: `None` when it is not this flow's (another path, another or no
+/// `state`), so the wait goes on.
+fn callback_outcome(request: &str, state: &str) -> Option<Result<String, String>> {
+    let mut first = request.lines().next()?.split_whitespace();
+    if first.next()? != "GET" || first.next()?.split_once('?')?.0 != "/callback" {
+        return None;
+    }
+    let callback = parse_callback(request);
+    if callback.state.as_deref() != Some(state) {
+        return None;
+    }
+    if let Some(error) = callback.error {
+        return Some(Err(format!("Cognito returned error: {error}")));
+    }
+    callback.code.filter(|c| !c.is_empty()).map(Ok)
+}
+
+/// Read one request's head and answer it; an outcome for this flow goes to `found`.
+async fn answer_browser(mut stream: tokio::net::TcpStream, state: String, found: tokio::sync::mpsc::Sender<Result<String, String>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut head = Vec::new();
+    let mut chunk = [0u8; 4096];
+    // The whole head, not only its first line: closing with bytes unread can reset the connection before the page is shown.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while head.len() < MAX_CALLBACK_REQUEST && !head.windows(4).any(|w| w == b"\r\n\r\n") {
+            match stream.read(&mut chunk).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => head.extend_from_slice(&chunk[..n]),
+            }
+        }
+    })
+    .await;
+    let outcome = callback_outcome(&String::from_utf8_lossy(&head), &state);
+    let (status, body) = match outcome {
+        Some(_) => ("200 OK", SIGNED_IN_PAGE),
+        None => ("404 Not Found", ""),
+    };
+    let reply = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(reply.as_bytes()).await;
+    let _ = stream.shutdown().await;
+    if let Some(outcome) = outcome {
+        let _ = found.send(outcome).await;
+    }
+}
+
+/// Wait for the browser to come back to `listener` with this flow's `state`. Anything else on the port (another program, a stale
+/// tab, a prefetch) is answered 404 and waited past.
+async fn loopback_code(listener: tokio::net::TcpListener, state: &str) -> Result<String, String> {
+    let (found, mut answers) = tokio::sync::mpsc::channel(1);
+    loop {
+        tokio::select! {
+            Some(outcome) = answers.recv() => return outcome,
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => {
+                    tokio::spawn(answer_browser(stream, state.to_string(), found.clone()));
+                }
+                Err(e) => {
+                    tracing::debug!(error = %e, "muxbus: loopback accept failed");
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+            },
+        }
+    }
+}
+
 async fn run_pkce_login_inner(
     cognito_domain: String,
     client_id: String,
     identity_provider: Option<String>,
     http_client: reqwest::Client,
     sink: UrlSink,
+    pasted: Option<tokio::sync::oneshot::Receiver<String>>,
 ) -> Result<PkceResult, String> {
     // 1. Generate code_verifier (43–128 chars of URL-safe chars)
     let v1 = uuid::Uuid::new_v4();
@@ -251,30 +378,21 @@ async fn run_pkce_login_inner(
     let digest = hasher.finalize();
     let code_challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest);
 
-    // 3. State (CSRF)
-    let state = uuid::Uuid::new_v4().to_string();
+    // 3. Where the answer comes back, and the state (CSRF) that goes with it. A `p1.` state tells the cloud's page to show the
+    //    code to the person and to send it nowhere.
+    let (from, redirect_uri, state) = match pasted {
+        Some(from) => {
+            let relay_base = relay_base_url();
+            (CodeFrom::Pasted(from), format!("{relay_base}/desktop-callback"), format!("p1.{}", uuid::Uuid::new_v4()))
+        }
+        None => {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| format!("could not listen for the browser: {e}"))?;
+            let port = listener.local_addr().map_err(|e| format!("could not listen for the browser: {e}"))?.port();
+            (CodeFrom::Loopback(listener), format!("http://127.0.0.1:{port}/callback"), uuid::Uuid::new_v4().to_string())
+        }
+    };
 
-    // 4. Register the flow with the cloud relay BEFORE opening the browser.
-    //    The hosted /desktop-callback page (agentmux-cloud's login-relay page)
-    //    posts {state, code} there; step 7 polls it back out. No loopback
-    //    listener: the browser never touches 127.0.0.1, and concurrent
-    //    instances can't collide — each flow polls its own state key.
-    //    See docs/specs/SPEC_MUXBUS_CLOUD_RELAYED_LOGIN_CALLBACK_2026_08_15.md.
-    let relay_base = relay_base_url();
-    let redirect_uri = format!("{relay_base}/desktop-callback");
-    let create_resp = http_client
-        .post(format!("{relay_base}/api/login-relay"))
-        .json(&serde_json::json!({ "state": state }))
-        .send()
-        .await
-        .map_err(|e| format!("could not reach the login relay: {e}"))?;
-    if !create_resp.status().is_success() {
-        let status = create_resp.status();
-        let body = create_resp.text().await.unwrap_or_default();
-        return Err(format!("login relay refused the flow ({status}): {body}"));
-    }
-
-    // 5. Build auth URL
+    // 4. Build auth URL
     let auth_url = authorize_url(
         &cognito_domain,
         &client_id,
@@ -284,67 +402,22 @@ async fn run_pkce_login_inner(
         identity_provider.as_deref(),
     );
 
-    // 6. Open the browser, or hand the address to the one who asked.
+    // 5. Open the browser, or hand the address to the one who asked.
     deliver_url(sink, &auth_url);
 
-    tracing::info!(
-        cognito_domain = cognito_domain,
-        relay = relay_base,
-        "muxbus: PKCE login started, awaiting relayed browser callback"
-    );
+    tracing::info!(cognito_domain = cognito_domain, "muxbus: PKCE login started, awaiting the browser");
 
-    // 7. Poll the relay until the code arrives (5-min overall timeout, matching
-    //    the relay record's TTL). Transient relay/network errors are tolerated
-    //    and re-polled; a 404 is fatal — the flow expired or was already
-    //    consumed (single-read on the relay side).
-    let code = tokio::time::timeout(
-        std::time::Duration::from_secs(LOGIN_TIMEOUT_SECS),
-        async {
-            loop {
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                let resp = match http_client
-                    .get(format!("{relay_base}/api/login-relay/{state}"))
-                    .send()
-                    .await
-                {
-                    Ok(r) => r,
-                    Err(_) => continue, // transient network problem — keep polling
-                };
-                if resp.status() == reqwest::StatusCode::NOT_FOUND {
-                    return Err(
-                        "login attempt expired or was completed elsewhere — please try again"
-                            .to_string(),
-                    );
-                }
-                if !resp.status().is_success() {
-                    continue; // transient server error — keep polling
-                }
-                let body: serde_json::Value = match resp.json().await {
-                    Ok(v) => v,
-                    Err(_) => continue,
-                };
-                match body["status"].as_str() {
-                    Some("ready") => match body["code"].as_str() {
-                        Some(c) => return Ok(c.to_string()),
-                        None => return Err("relay returned ready without a code".to_string()),
-                    },
-                    // Cognito denial forwarded by the hosted page — fail fast
-                    // rather than polling out the rest of the 5 minutes.
-                    Some("failed") => {
-                        let err = body["error"].as_str().unwrap_or("unknown");
-                        return Err(format!("Cognito returned error: {err}"));
-                    }
-                    // "pending" or anything unrecognized — keep polling until
-                    // the overall timeout says otherwise.
-                    _ => continue,
-                }
-            }
-        },
-    )
+    // 6. Wait for the code (5-min overall timeout, matching the code's own life).
+    let code = tokio::time::timeout(std::time::Duration::from_secs(LOGIN_TIMEOUT_SECS), async {
+        match from {
+            CodeFrom::Loopback(listener) => loopback_code(listener, &state).await,
+            CodeFrom::Pasted(from) => from.await.map_err(|_| "this login attempt was superseded by a newer one".to_string()),
+        }
+    })
     .await
     .map_err(|_| "login timed out (5 min) — please try again".to_string())??;
 
-    // 8. Exchange code for tokens
+    // 7. Exchange code for tokens
     let token_url = format!("{cognito_domain}/oauth2/token");
     let params = [
         ("grant_type", "authorization_code"),
@@ -384,7 +457,7 @@ async fn run_pkce_login_inner(
     let expires_at = (agentmux_common::time::now_secs())
         + expires_in;
 
-    // 9. Extract email + sub from id_token payload (no re-verification needed)
+    // 8. Extract email + sub from id_token payload (no re-verification needed)
     let (user_email, user_sub) = extract_jwt_claims(&id_token);
 
     tracing::info!(
@@ -571,102 +644,141 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    /// Minimal fake login relay: 201 on POST /api/login-relay, an eternally
-    /// "pending" JSON body on GET polls. Keeps real flows parked at the
-    /// poll stage with zero external network dependency.
-    async fn spawn_fake_relay() -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            loop {
-                let Ok((mut stream, _)) = listener.accept().await else { return };
-                tokio::spawn(async move {
-                    let mut buf = [0u8; 2048];
-                    let Ok(n) = stream.read(&mut buf).await else { return };
-                    let req = std::str::from_utf8(&buf[..n]).unwrap_or("");
-                    let body = if req.starts_with("POST /api/login-relay") {
-                        r#"{"status":"pending","ttl_seconds":300}"#
-                    } else {
-                        r#"{"status":"pending"}"#
-                    };
-                    let resp = format!(
-                        "HTTP/1.1 {} 
-Content-Type: application/json
-Content-Length: {}
-Connection: close
-
-{}",
-                        if req.starts_with("POST") { "201 Created" } else { "200 OK" },
-                        body.len(),
-                        body
-                    );
-                    let _ = stream.write_all(resp.as_bytes()).await;
-                });
-            }
-        });
-        format!("http://{addr}")
-    }
-
-    /// Like `spawn_fake_relay`, but GET polls report `"failed"` immediately
-    /// — lets a test drive a flow to a *natural* (non-cancelled) resolution
-    /// quickly, instead of waiting out the real 5-minute timeout.
-    async fn spawn_fake_failing_relay() -> String {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            loop {
-                let Ok((mut stream, _)) = listener.accept().await else { return };
-                tokio::spawn(async move {
-                    let mut buf = [0u8; 2048];
-                    let Ok(n) = stream.read(&mut buf).await else { return };
-                    let req = std::str::from_utf8(&buf[..n]).unwrap_or("");
-                    let body = if req.starts_with("POST /api/login-relay") {
-                        r#"{"status":"pending","ttl_seconds":300}"#
-                    } else {
-                        r#"{"status":"failed","error":"access_denied"}"#
-                    };
-                    let resp = format!(
-                        "HTTP/1.1 {}
-Content-Type: application/json
-Content-Length: {}
-Connection: close
-
-{}",
-                        if req.starts_with("POST") { "201 Created" } else { "200 OK" },
-                        body.len(),
-                        body
-                    );
-                    let _ = stream.write_all(resp.as_bytes()).await;
-                });
-            }
-        });
-        format!("http://{addr}")
-    }
-
-    // ACTIVE_LOGIN / CANCELLED_IDS are process-global statics — by
-    // design, only one login flow may exist per process. Cargo runs tests
-    // in this file on parallel threads of the same process by default, so
-    // any two tests that drive a real flow through those statics race each
-    // other unless serialized here.
+    // ACTIVE_LOGIN / CANCELLED_IDS / AWAITING_CODE are process-global statics — by design, only one login flow may exist per
+    // process. Cargo runs tests in this file on parallel threads of the same process by default, so any two tests that drive a
+    // real flow through those statics race each other unless serialized here.
     use super::TEST_SERIAL;
 
+    /// A token endpoint that answers one exchange with tokens and hands back the form it was sent.
+    async fn spawn_fake_cognito() -> (String, tokio::sync::oneshot::Receiver<String>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (sent, form) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 4096];
+            // Head and form arrive in one read or two: read until the form's last field is in.
+            while !String::from_utf8_lossy(&request).contains("code_verifier=") {
+                let n = stream.read(&mut chunk).await.unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..n]);
+            }
+            let body = r#"{"access_token":"a","refresh_token":"r","id_token":"","expires_in":3600}"#;
+            let reply = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let _ = stream.write_all(reply.as_bytes()).await;
+            let _ = sent.send(String::from_utf8_lossy(&request).into_owned());
+        });
+        (format!("http://{addr}"), form)
+    }
+
+    /// The loopback port and `state` in a sign-in address.
+    fn port_and_state(url: &str) -> (u16, String) {
+        let port = url.split("redirect_uri=http%3A%2F%2F127.0.0.1%3A").nth(1).and_then(|r| r.split("%2F").next()).expect("a loopback redirect");
+        let state = url.split("&state=").nth(1).and_then(|r| r.split('&').next()).expect("a state");
+        (port.parse().expect("a port"), state.to_string())
+    }
+
+    /// What a browser gets back from `path` at the loopback address.
+    async fn browse(port: u16, path: &str) -> String {
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.expect("the flow is listening");
+        stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer).await;
+        answer
+    }
+
+    /// Start a flow whose address is handed back, and wait for that address.
+    async fn start(cognito: &str, answer: CodeReturn) -> (tokio::task::JoinHandle<Result<PkceResult, String>>, String) {
+        let (hand, address) = tokio::sync::oneshot::channel();
+        let cognito = cognito.to_string();
+        let flow = tokio::spawn(async move {
+            run_pkce_login_with(&cognito, "test-client", None, &reqwest::Client::new(), UrlSink::Hand(hand), answer).await
+        });
+        let url = tokio::time::timeout(std::time::Duration::from_secs(2), address)
+            .await
+            .expect("the address should come back at once")
+            .expect("the flow sends its address");
+        (flow, url)
+    }
+
+    async fn ended(flow: tokio::task::JoinHandle<Result<PkceResult, String>>) -> Result<PkceResult, String> {
+        tokio::time::timeout(std::time::Duration::from_secs(5), flow).await.expect("the flow should end promptly").expect("no panic")
+    }
+
+    // The browser comes back to this computer: anything else on the port is waited past, only this flow's state is taken, and
+    // the page shown holds nothing from the request.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_loopback_address_takes_only_this_flows_answer() {
+        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let (cognito, form) = spawn_fake_cognito().await;
+        let (flow, url) = start(&cognito, CodeReturn::Loopback).await;
+        let (port, state) = port_and_state(&url);
+
+        for path in ["/favicon.ico", "/callback?code=stranger&state=not-this-flow", "/callback?code=stranger", "/other?code=stranger&state="] {
+            assert!(browse(port, path).await.starts_with("HTTP/1.1 404"), "{path}");
+        }
+        assert!(!flow.is_finished(), "none of those is this flow's answer");
+
+        let page = browse(port, &format!("/callback?code=the-code&state={state}")).await;
+        assert!(page.starts_with("HTTP/1.1 200") && page.contains("return to AgentMux"), "{page}");
+        assert!(!page.contains("the-code") && !page.contains(&state), "the page shows nothing from the request");
+
+        ended(flow).await.expect("signed in");
+        let form = form.await.unwrap();
+        assert!(form.contains("code=the-code"), "{form}");
+        assert!(form.contains(&format!("redirect_uri=http%3A%2F%2F127.0.0.1%3A{port}%2Fcallback")), "{form}");
+    }
+
+    // The browser is elsewhere: the person pastes the code. The flow asks the cloud's REST address nothing (the one set here
+    // answers nobody, and the flow still finishes).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_pasted_code_alone_finishes_the_flow() {
+        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::set_var("AGENTMUX_MUXBUS_REST_URL", "http://127.0.0.1:1");
+        let (cognito, form) = spawn_fake_cognito().await;
+        let (flow, url) = start(&cognito, CodeReturn::Pasted).await;
+        assert!(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A1%2Fdesktop-callback&"), "{url}");
+        assert!(url.contains("&state=p1."), "{url}");
+
+        for bad in ["", "   ", "two words", "line\nbreak", &"x".repeat(MAX_CODE_LEN + 1)] {
+            assert!(submit_pasted_code(bad).is_err(), "{bad:?}");
+        }
+        submit_pasted_code("  the-code \n").expect("a sign-in is waiting");
+        ended(flow).await.expect("signed in");
+        assert!(form.await.unwrap().contains("code=the-code"));
+        assert!(submit_pasted_code("the-code").is_err_and(|e| e.contains("no sign-in is waiting")), "a code is taken once");
+        std::env::remove_var("AGENTMUX_MUXBUS_REST_URL");
+    }
+
+    // A code pasted after a loopback flow started has nowhere to go.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_pasted_code_is_refused_unless_a_flow_waits_for_one() {
+        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let (first, _) = start("https://auth.example.test", CodeReturn::Pasted).await;
+        let (second, url) = start("https://auth.example.test", CodeReturn::Loopback).await;
+        assert!(url.contains("code_challenge_method=S256"), "{url}");
+        assert!(submit_pasted_code("the-code").is_err_and(|e| e.contains("no sign-in is waiting")));
+        assert!(ended(first).await.is_err_and(|e| e.contains("superseded")));
+        assert!(cancel_active_login());
+        assert!(ended(second).await.is_err_and(|e| e.contains("cancelled")));
+    }
+
     // The superseded-login guarantee: starting flow B while flow A is pending
-    // must abort A rather than leaving two flows both polling (and both able
+    // must abort A rather than leaving two flows both waiting (and both able
     // to open browser tabs). Uses the real run_pkce_login entry so the
-    // abort-registry path itself is exercised; the fake relay keeps both
-    // flows parked at the poll stage.
+    // abort-registry path itself is exercised.
     #[tokio::test(flavor = "multi_thread")]
     async fn second_login_supersedes_first() {
         let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let relay = spawn_fake_relay().await;
-        std::env::set_var("AGENTMUX_MUXBUS_REST_URL", &relay);
-
         let http = reqwest::Client::new();
         let flow_a = tokio::spawn({
             let http = http.clone();
             async move { run_pkce_login("http://127.0.0.1:1", "test-client", None, &http).await }
         });
-        // Give A time to register + start polling before B supersedes it.
+        // Give A time to start waiting before B supersedes it.
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
 
         let flow_b = tokio::spawn({
@@ -675,22 +787,15 @@ Connection: close
         });
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
 
-        let a = tokio::time::timeout(std::time::Duration::from_secs(2), flow_a)
-            .await
-            .expect("flow A should resolve promptly after being superseded")
-            .expect("flow A task must not panic");
-        assert!(
-            a.as_ref().is_err_and(|e| e.contains("superseded")),
-            "flow A should report being superseded, got: {a:?}"
-        );
-        assert!(!flow_b.is_finished(), "flow B should still be polling the relay");
+        let a = ended(flow_a).await;
+        assert!(a.as_ref().is_err_and(|e| e.contains("superseded")), "flow A should report being superseded, got: {a:?}");
+        assert!(!flow_b.is_finished(), "flow B should still be waiting for its browser");
 
         // Cleanup: abort B's inner flow via the registry.
         if let Some((_, h)) = ACTIVE_LOGIN.lock().unwrap().take() {
             h.abort();
         }
         flow_b.abort();
-        std::env::remove_var("AGENTMUX_MUXBUS_REST_URL");
     }
 
     // A user-initiated Cancel must resolve the pending flow immediately
@@ -704,29 +809,10 @@ Connection: close
     #[tokio::test(flavor = "multi_thread")]
     async fn manual_cancel_resolves_promptly_with_cancelled_error() {
         let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let relay = spawn_fake_relay().await;
-        std::env::set_var("AGENTMUX_MUXBUS_REST_URL", &relay);
-
-        let http = reqwest::Client::new();
-        let flow = tokio::spawn({
-            let http = http.clone();
-            async move { run_pkce_login("http://127.0.0.1:1", "test-client", None, &http).await }
-        });
-        // Give the flow time to register + start polling before cancelling.
-        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-
+        let (flow, _) = start("https://auth.example.test", CodeReturn::Loopback).await;
         assert!(cancel_active_login(), "expected an active login to cancel");
-
-        let result = tokio::time::timeout(std::time::Duration::from_secs(2), flow)
-            .await
-            .expect("cancel should resolve the flow promptly, not after the 5-min timeout")
-            .expect("flow task must not panic");
-        assert!(
-            result.as_ref().is_err_and(|e| e.contains("cancelled")),
-            "expected a cancellation error, got: {result:?}"
-        );
-
-        std::env::remove_var("AGENTMUX_MUXBUS_REST_URL");
+        let result = ended(flow).await;
+        assert!(result.as_ref().is_err_and(|e| e.contains("cancelled")), "expected a cancellation error, got: {result:?}");
     }
 
     // A Headless server has no screen to open the sign-in page on: the address goes back to whoever asked, the flow keeps waiting
@@ -734,40 +820,13 @@ Connection: close
     #[tokio::test(flavor = "multi_thread")]
     async fn the_sign_in_page_address_is_handed_back_instead_of_opened() {
         let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let relay = spawn_fake_relay().await;
-        std::env::set_var("AGENTMUX_MUXBUS_REST_URL", &relay);
-
-        let http = reqwest::Client::new();
-        let (hand, address) = tokio::sync::oneshot::channel();
-        let flow = tokio::spawn({
-            let http = http.clone();
-            async move { run_pkce_login_with("https://auth.example.test", "test-client", None, &http, UrlSink::Hand(hand)).await }
-        });
-        let url = tokio::time::timeout(std::time::Duration::from_secs(2), address)
-            .await
-            .expect("the address should come back as soon as the flow is registered")
-            .expect("the flow sends its address");
+        let (flow, url) = start("https://auth.example.test", CodeReturn::Pasted).await;
         assert!(url.starts_with("https://auth.example.test/oauth2/authorize?response_type=code&client_id=test-client&"), "{url}");
         assert!(url.contains("code_challenge_method=S256") && url.contains("&state="), "{url}");
         assert!(!flow.is_finished(), "the flow keeps waiting for the person");
 
         assert!(cancel_active_login());
-        let result = tokio::time::timeout(std::time::Duration::from_secs(2), flow).await.expect("cancel ends it promptly").expect("no panic");
-        assert!(result.is_err_and(|e| e.contains("cancelled")));
-        std::env::remove_var("AGENTMUX_MUXBUS_REST_URL");
-    }
-
-    // A flow that fails before it has an address (the relay refused it) drops the sender: the one who asked sees that, not a hang.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_flow_that_cannot_start_hands_back_no_address() {
-        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        std::env::set_var("AGENTMUX_MUXBUS_REST_URL", "http://127.0.0.1:1");
-        let (hand, address) = tokio::sync::oneshot::channel();
-        let http = reqwest::Client::new();
-        let result = run_pkce_login_with("https://auth.example.test", "test-client", None, &http, UrlSink::Hand(hand)).await;
-        assert!(result.is_err_and(|e| e.contains("could not reach the login relay")));
-        assert!(address.await.is_err(), "no address was sent");
-        std::env::remove_var("AGENTMUX_MUXBUS_REST_URL");
+        assert!(ended(flow).await.is_err_and(|e| e.contains("cancelled")));
     }
 
     // An older attempt that ends after a newer one began must not overwrite the newer one's progress (it would tell the newer
@@ -834,56 +893,32 @@ Connection: close
     #[tokio::test(flavor = "multi_thread")]
     async fn cancelling_one_flow_never_leaks_into_a_concurrent_unrelated_flow() {
         let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let relay = spawn_fake_relay().await;
-        std::env::set_var("AGENTMUX_MUXBUS_REST_URL", &relay);
         let http = reqwest::Client::new();
+        let run = |http: reqwest::Client| tokio::spawn(async move { run_pkce_login("http://127.0.0.1:1", "test-client", None, &http).await });
 
         // Flow A: the user-cancel path.
-        let flow_a = tokio::spawn({
-            let http = http.clone();
-            async move { run_pkce_login("http://127.0.0.1:1", "test-client", None, &http).await }
-        });
+        let flow_a = run(http.clone());
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         assert!(cancel_active_login(), "expected flow A to be active and cancellable");
 
         // Flow B, then C superseding B — the "superseded" path, unrelated to
         // A's cancel. Started immediately after A's cancel so A's own
         // task.await may not have resumed yet when B/C run.
-        let flow_b = tokio::spawn({
-            let http = http.clone();
-            async move { run_pkce_login("http://127.0.0.1:1", "test-client", None, &http).await }
-        });
+        let flow_b = run(http.clone());
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        let flow_c = tokio::spawn({
-            let http = http.clone();
-            async move { run_pkce_login("http://127.0.0.1:1", "test-client", None, &http).await }
-        });
+        let flow_c = run(http.clone());
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
-        let a = tokio::time::timeout(std::time::Duration::from_secs(2), flow_a)
-            .await
-            .expect("flow A should resolve promptly")
-            .expect("flow A task must not panic");
-        let b = tokio::time::timeout(std::time::Duration::from_secs(2), flow_b)
-            .await
-            .expect("flow B should resolve promptly after being superseded by C")
-            .expect("flow B task must not panic");
-
-        assert!(
-            a.as_ref().is_err_and(|e| e.contains("cancelled")),
-            "flow A was user-cancelled, got: {a:?}"
-        );
-        assert!(
-            b.as_ref().is_err_and(|e| e.contains("superseded")),
-            "flow B was superseded by C (never cancelled), got: {b:?}"
-        );
+        let a = ended(flow_a).await;
+        let b = ended(flow_b).await;
+        assert!(a.as_ref().is_err_and(|e| e.contains("cancelled")), "flow A was user-cancelled, got: {a:?}");
+        assert!(b.as_ref().is_err_and(|e| e.contains("superseded")), "flow B was superseded by C (never cancelled), got: {b:?}");
 
         // Cleanup: abort C's inner flow via the registry.
         if let Some((_, h)) = ACTIVE_LOGIN.lock().unwrap().take() {
             h.abort();
         }
         flow_c.abort();
-        std::env::remove_var("AGENTMUX_MUXBUS_REST_URL");
     }
 
     // Regression test for reagent's P1 re-review (PR #2661, 2026-08-19):
@@ -901,27 +936,18 @@ Connection: close
     #[tokio::test(flavor = "multi_thread")]
     async fn cancelling_after_natural_completion_is_a_noop_and_does_not_leak() {
         let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let relay = spawn_fake_failing_relay().await;
-        std::env::set_var("AGENTMUX_MUXBUS_REST_URL", &relay);
-
-        let http = reqwest::Client::new();
-        let result = run_pkce_login("http://127.0.0.1:1", "test-client", None, &http).await;
+        let (flow, url) = start("https://auth.example.test", CodeReturn::Loopback).await;
+        let (port, state) = port_and_state(&url);
+        browse(port, &format!("/callback?error=access_denied&state={state}")).await;
+        let result = ended(flow).await;
         assert!(
-            result.as_ref().is_err_and(|e| e.contains("Cognito returned error")),
-            "expected the flow to fail on its own via the relay's failed status, got: {result:?}"
+            result.as_ref().is_err_and(|e| e.contains("Cognito returned error: access_denied")),
+            "expected the flow to fail on its own, got: {result:?}"
         );
 
         // The flow already resolved naturally — a cancel call now must be a
         // no-op, not a misleading "cancelled" success.
-        assert!(
-            !cancel_active_login(),
-            "cancelling an already-resolved login must report nothing to cancel"
-        );
-        assert!(
-            CANCELLED_IDS.lock().unwrap().is_empty(),
-            "a naturally-resolved flow must never leave a CANCELLED_IDS entry behind"
-        );
-
-        std::env::remove_var("AGENTMUX_MUXBUS_REST_URL");
+        assert!(!cancel_active_login(), "cancelling an already-resolved login must report nothing to cancel");
+        assert!(CANCELLED_IDS.lock().unwrap().is_empty(), "a naturally-resolved flow must never leave a CANCELLED_IDS entry behind");
     }
 }
