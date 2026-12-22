@@ -151,6 +151,7 @@ pub struct IdentityAccountSignedInResult {
 use failover::IdentityAccountSetFailoverReq;
 use moves::IdentityAccountMoveAgentsReq;
 pub(crate) use accounts::IdentityAccountsResult;
+pub(crate) use conversations::seed as conversation_to_resume;
 pub(crate) use switch_error::{SwitchError, SwitchRefusal};
 pub(crate) use switch::{is_all_limited, AccountSwitchAllResult, AccountSwitchWhen, AgentAccountSwitchReq, AgentAccountSwitchResult};
 

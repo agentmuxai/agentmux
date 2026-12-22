@@ -1307,6 +1307,39 @@ async fn the_status_does_not_follow_a_word_the_caller_typed() {
 #[path = "switch_error_tests.rs"]
 mod switch_error_tests;
 
+/// With no pane open, the change records the conversation left, and the next pane resumes only the account's own.
+#[tokio::test]
+async fn an_agent_with_no_open_pane_resumes_only_its_accounts_own_conversation() {
+    let state = test_state();
+    let accounts = [account("cx-a", "codex", "valid"), account("cx-b", "codex", "valid")];
+    for a in &accounts {
+        state.id_store.identity_upsert(a).unwrap();
+    }
+    let mut def = crate::backend::storage::agents::test_agent_def("coder", "Coder", "codex", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.identity_store.agent_identity_link("coder", "cx-a", "codex").unwrap();
+    let seed = |sid: &str| conversations::seed(&state, "coder", "codex", Some(sid.to_string()));
+    let remember = |from: &str, to: &str, latest: &str| conversations::remember(&state, "coder", "codex", Some(from), to, &[], Some(latest.to_string()));
+
+    remember("cx-a", "cx-b", "sess-a");
+    state.identity_store.agent_identity_link("coder", "cx-b", "codex").unwrap();
+    assert_eq!(seed("sess-a"), None, "another account's conversation is not resumed");
+    assert_eq!(seed("sess-new"), Some("sess-new".to_string()), "one nobody left is");
+
+    // Back before a turn ran: sess-a stays the first account's, and is resumed there.
+    remember("cx-b", "cx-a", "sess-a");
+    state.identity_store.agent_identity_link("coder", "cx-a", "codex").unwrap();
+    assert_eq!(seed("sess-a"), Some("sess-a".to_string()));
+    remember("cx-a", "cx-b", "sess-a");
+    state.identity_store.agent_identity_link("coder", "cx-b", "codex").unwrap();
+    assert_eq!(seed("sess-a"), None);
+
+    // After a turn on the second account, a change back takes up the first one's again.
+    remember("cx-b", "cx-a", "sess-b");
+    state.identity_store.agent_identity_link("coder", "cx-a", "codex").unwrap();
+    assert_eq!(seed("sess-b"), Some("sess-a".to_string()));
+}
+
 /// A Codex conversation lives in its account's folder: a change of account keeps it under the account left, starts a new one,
 /// and a change back takes it up again.
 #[tokio::test]

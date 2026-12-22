@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use crate::backend::blockcontroller::core::META_SESSION_ID;
 use crate::backend::obj::{self, Block};
+use crate::backend::storage::store::Store;
 use crate::server::AppState;
 
 /// The conversation id a pane had on each account it ran on, by account id.
@@ -47,7 +48,9 @@ pub(super) fn follow(state: &AppState, block: &Block, provider: &str, from: Opti
     if !current.is_empty() {
         kept.insert(from.to_string(), json!(current));
     }
-    let next = kept.get(to).and_then(Value::as_str).unwrap_or("").to_string();
+    // A pane opened since the last change has no record of its own: the agent's says what it had on `to`.
+    let agents = || left_on(&state.mstore, &obj::meta_get_string(&now.meta, "agentId", ""), to);
+    let next = kept.get(to).and_then(Value::as_str).map(str::to_string).or_else(agents).unwrap_or_default();
     let moved = match (next.is_empty(), current.is_empty()) {
         (false, _) => Moved::Resumed,
         (true, false) => Moved::Fresh,
@@ -56,6 +59,41 @@ pub(super) fn follow(state: &AppState, block: &Block, provider: &str, from: Opti
     crate::server::prep::set_block_meta(state, &[block.oid.as_str()], &[(META_SESSION_ID, json!(next)), (META_SESSIONS_BY_ACCOUNT, Value::Object(kept))]);
     let after = state.mstore.get::<Block>(&block.oid).ok().flatten().unwrap_or(now);
     (moved, after)
+}
+
+/// The conversation the agent left on `account`.
+fn left_on(mstore: &Store, def_id: &str, account: &str) -> Option<String> {
+    mstore.conversations_left(def_id).ok()?.into_iter().find(|(a, _)| a == account).map(|(_, sid)| sid)
+}
+
+/// The agent is moving from account `from` to `to`: record the conversation it leaves, for a start that has no pane to
+/// read it from. `latest` is its newest conversation, used when no open pane names one.
+pub(super) fn remember(state: &AppState, def_id: &str, provider: &str, from: Option<&str>, to: &str, blocks: &[Block], latest: Option<String>) {
+    let Some(from) = from.filter(|from| *from != to && kept_by_the_account(provider)) else { return };
+    let open = blocks.iter().map(|b| state.mstore.get::<Block>(&b.oid).ok().flatten().unwrap_or_else(|| b.clone()));
+    let Some(sid) = open.map(|b| obj::meta_get_string(&b.meta, META_SESSION_ID, "")).find(|sid| !sid.is_empty()).or(latest) else { return };
+    // Moved back before a turn ran: the newest conversation is still another account's, not this one's.
+    let others = state.mstore.conversations_left(def_id).unwrap_or_default().iter().any(|(a, s)| *s == sid && a != from);
+    if others {
+        return;
+    }
+    if let Err(e) = state.mstore.conversation_left(def_id, from, &sid) {
+        tracing::warn!(def_id, error = %e, "account: the conversation left behind was not recorded");
+    }
+}
+
+/// The conversation a new pane of the agent resumes: `candidate`, its newest, unless that one was left on another account
+/// than it is on now. Then it is the one it had on this account, or none.
+pub(crate) fn seed(state: &AppState, def_id: &str, provider: &str, candidate: Option<String>) -> Option<String> {
+    let sid = candidate?;
+    let account = account_in_effect(state, def_id, provider).filter(|_| kept_by_the_account(provider));
+    let Some(account) = account else { return Some(sid) };
+    let elsewhere = state.mstore.conversations_left(def_id).unwrap_or_default().iter().any(|(a, s)| *s == sid && *a != account);
+    if elsewhere {
+        left_on(&state.mstore, def_id, &account)
+    } else {
+        Some(sid)
+    }
 }
 
 /// The one line a restarted pane gets about it, which is also what tells the agent.

@@ -6,6 +6,7 @@
 
 pub mod agent_activity_summaries;
 pub mod agent_bundles;
+pub mod agent_conversations;
 pub mod agent_credentials;
 pub mod agent_groups;
 pub mod agent_jekt_keys;
