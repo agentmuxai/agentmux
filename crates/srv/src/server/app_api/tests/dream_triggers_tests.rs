@@ -199,6 +199,24 @@ async fn a_compaction_queues_nothing_while_dreams_are_off() {
     assert_eq!(open_dreams(&state, "a-compact"), 0, "Dreams are off until the person turns them on");
 }
 
+#[tokio::test]
+async fn a_compaction_queues_no_pass_while_one_waits_for_the_person() {
+    let state = crate::server::tests::test_state();
+    state.config_watcher.update_settings(serde_json::from_value(serde_json::json!({ "dreams:enabled": true })).unwrap());
+    let _t = agent_with_memory(&state, "a-compact");
+    // The pass ended long before the note was written, so the memory has changed since.
+    state.id_store.dream_insert(&Dream::queued("d-ready", memory_kind::PERSONAL, "a-compact", trigger::NIGHTLY, 1)).unwrap();
+    assert!(state.id_store.dream_move("d-ready", dstate::QUEUED, dstate::RUNNING, "", "", 1).unwrap());
+    assert!(state.id_store.dream_move("d-ready", dstate::RUNNING, dstate::READY, "", "", 2).unwrap());
+    assert!(memory_changed(&state, "a-compact").unwrap());
+    on_compaction(&state, "a-compact", NOW);
+    assert_eq!(open_dreams(&state, "a-compact"), 1, "the waiting pass is the person's to decide first");
+
+    assert!(state.id_store.dream_move("d-ready", dstate::READY, dstate::REJECTED, "", trigger::PERSON, 3).unwrap());
+    on_compaction(&state, "a-compact", NOW);
+    assert_eq!(open_dreams(&state, "a-compact"), 2, "once it is decided a compaction queues the next");
+}
+
 
 fn put_global(state: &AppState, id: &str, name: &str, updated_at: i64) {
     let bundle: crate::backend::storage::bundles::Bundle =
