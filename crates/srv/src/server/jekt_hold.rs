@@ -638,10 +638,6 @@ pub(crate) fn agent_unavailable(
     holding_unavailable(mstore, &reg.block_id).is_some()
 }
 
-/// [`hold_applies`] for a verified message from another machine ([`verified_peer`]): the same
-/// exclusions (a cron fire, no id to key the row by), without the full-key, host-tier condition. A
-/// message with files is held with them: the files route reads them into the attachment store first
-/// ([`peer_files_wait`]), so the replay finds them.
 /// Whether `req` is a one-step Message job's prompt: like the old cron message action, it is never held, so a
 /// stopped target answers "agent not found" (a missed fire) instead of keeping a copy per schedule slot.
 fn is_one_step_message(state: &AppState, req: &InjectionRequest) -> bool {
@@ -652,6 +648,10 @@ fn is_one_step_message(state: &AppState, req: &InjectionRequest) -> bool {
             .is_some_and(|run| crate::server::drone_handlers::one_step_kind_of(state, &run.drone_id).as_deref() == Some("message"))
 }
 
+/// [`hold_applies`] for a verified message from another machine ([`verified_peer`]): the same
+/// exclusions (a cron fire, no id to key the row by), without the full-key, host-tier condition. A
+/// message with files is held with them: the files route reads them into the attachment store first
+/// ([`peer_files_wait`]), so the replay finds them.
 fn hold_applies_to_peer(
     req: &InjectionRequest,
     resp: &crate::backend::reactive::types::InjectionResponse,
