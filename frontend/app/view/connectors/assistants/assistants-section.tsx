@@ -128,6 +128,35 @@ function CloudPause(props: { row: AssistantRow }): JSX.Element {
     );
 }
 
+/** Who receives the assistant's messages: a line, or a choice when there is more than one to name. */
+function Leader(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
+    // The recorded leader may have lost the leader seat since. It still receives the messages, so it is listed, marked.
+    const choices = () => {
+        const { leader, leaders } = props.row;
+        const listed = leaders.map((l) => ({ value: l, label: l }));
+        if (leader && !leaders.includes(leader)) {
+            listed.unshift({ value: leader, label: t("connectors.assistants.leader.noSeat", { name: leader }) });
+        }
+        return listed;
+    };
+    return (
+        <Show when={choices().length > 1} fallback={
+            <Show when={props.row.leader}>
+                <p class="assistants-note">{t("connectors.assistants.leader", { name: props.row.leader ?? "" })}</p>
+            </Show>
+        }>
+            <Field label={t("connectors.assistants.leader.choose")} description={t("connectors.assistants.leader.tip")} layout="compact">
+                <Select
+                    value={props.row.leader ?? ""}
+                    options={choices()}
+                    disabled={props.m.busy() === props.row.id}
+                    onChange={(leader) => void props.m.setLeader(props.row.id, leader)}
+                />
+            </Field>
+        </Show>
+    );
+}
+
 function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => boolean }): JSX.Element {
     const [scopesOpen, setScopesOpen] = createSignal(false);
     const [activityOpen, setActivityOpen] = createSignal(false);
@@ -135,15 +164,6 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
     const busy = () => props.m.busy() === props.row.id;
     const paused = () => props.row.status === "paused";
     const status = () => rowStatus(props.row);
-    // The recorded leader may have lost the leader seat since. It still receives the messages, so it is listed, marked.
-    const leaderChoices = () => {
-        const { leader, leaders } = props.row;
-        const choices = leaders.map((l) => ({ value: l, label: l }));
-        if (leader && !leaders.includes(leader)) {
-            choices.unshift({ value: leader, label: t("connectors.assistants.leader.noSeat", { name: leader }) });
-        }
-        return choices;
-    };
     const used = () => usedLabel(props.row);
     return (
         <li class="assistants-row" data-assistant={props.row.id} data-status={props.row.status}>
@@ -158,20 +178,7 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
             </div>
             <div class="assistants-board">{t("connectors.assistants.board", { name: props.row.name })}</div>
             <p class="assistants-permissions">{permissionsLine(props.row.scopes)}</p>
-            <Show when={leaderChoices().length > 1} fallback={
-                <Show when={props.row.leader}>
-                    <p class="assistants-note">{t("connectors.assistants.leader", { name: props.row.leader ?? "" })}</p>
-                </Show>
-            }>
-                <Field label={t("connectors.assistants.leader.choose")} description={t("connectors.assistants.leader.tip")} layout="compact">
-                    <Select
-                        value={props.row.leader ?? ""}
-                        options={leaderChoices()}
-                        disabled={props.m.busy() === props.row.id}
-                        onChange={(leader) => void props.m.setLeader(props.row.id, leader)}
-                    />
-                </Field>
-            </Show>
+            <Leader row={props.row} m={props.m} />
             <AssistantTally id={props.row.id} visible={props.visible} epoch={props.m.refreshEpoch} />
             <Show when={props.row.status === "paused" && props.row.paused_for === "abuse"}>
                 <CloudPause row={props.row} />
