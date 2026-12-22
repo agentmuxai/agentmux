@@ -16,6 +16,7 @@ import type { BrowserGrantsResult } from "@/types/rpc/BrowserGrantsResult";
 import type { SitePermissionRow } from "@/types/rpc/SitePermissionRow";
 import { siteLabel } from "@/app/view/browser/bypass";
 import { ago } from "./pinned-senders";
+import { originOf } from "./agent-site-grants-model";
 import { PERMISSION_LABELS, withKind } from "./agent-site-permissions-model";
 import type { AgentSiteGrantsState } from "./agent-site-grants-state";
 
@@ -88,8 +89,11 @@ function AddPermission(props: { s: AgentSiteGrantsState; d: Grants }): JSX.Eleme
     const add = async () => {
         const agent = s.picked();
         if (!agent || !ready()) return;
+        // srv replaces a row's kinds with the ones sent, so what this agent already has on the site goes with them.
+        const row = d().permissions.find((p) => p.agent.toLowerCase() === agent.slug.toLowerCase() && originOf(p.site) === originOf(site()));
+        const all = (row?.kinds ?? []).reduce((have, kind) => withKind(have, kind, true), kinds());
         const ok = await s.run(`let ${s.agentName(agent)} use the page's permissions on ${site().trim()}`, () =>
-            RpcApi.BrowserGrantsPermissionSetCommand(TabRpcClient, { agent: agent.slug, site: site().trim(), kinds: kinds() })
+            RpcApi.BrowserGrantsPermissionSetCommand(TabRpcClient, { agent: agent.slug, site: site().trim(), kinds: all })
         );
         if (ok) {
             setSite("");
