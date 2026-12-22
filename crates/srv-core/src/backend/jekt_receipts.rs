@@ -127,23 +127,43 @@ const MAX_INSTALLS: usize = 16;
 
 /// An install a recorded message was sent to, noted where it leaves for a peer (each attempt, as the envelope is made before the peer is
 /// chosen): a receipt is then taken only from an install the message went to, any one of them (a copy that did not answer may still
-/// have taken it). Nothing for a message this machine did not send, or an empty id.
+/// have taken it). A message that has gone to more installs than are kept stops being checked by install (as [`note_route_without_install`]),
+/// so a good receipt is never the one left out. Nothing for a message this machine did not send, or an empty id. The outbox row is kept
+/// again at once, so a restart cannot bring back a row without it.
 pub fn note_install(msg: &str, install: &str) {
     if install.is_empty() {
         return;
     }
-    if let Some(sent) = ledger().sent.get_mut(msg) {
-        if !sent.installs.iter().any(|i| i == install) && sent.installs.len() < MAX_INSTALLS {
+    let changed = match ledger().sent.get_mut(msg) {
+        Some(sent) if sent.installs.iter().any(|i| i == install) => false,
+        Some(sent) if sent.installs.len() < MAX_INSTALLS => {
             sent.installs.push(install.to_string());
+            true
         }
+        Some(sent) => !std::mem::replace(&mut sent.open, true),
+        None => false,
+    };
+    if changed {
+        crate::backend::jekt_outbox::changed(msg, agentmux_common::time::now_secs());
     }
 }
 
 /// A copy of a recorded message went by a route that names no install (the relay): the install check no longer applies to it, as it
-/// does not for a message no install was noted for. The hash and the receipt's own signature still tie a receipt to its message.
+/// does not for a message no install was noted for. The hash and the receipt's own signature still tie a receipt to its message. The outbox
+/// row is kept again at once (see [`note_install`]).
 pub fn note_route_without_install(msg: &str) {
-    if let Some(sent) = ledger().sent.get_mut(msg) {
-        sent.open = true;
+    let changed = ledger().sent.get_mut(msg).is_some_and(|sent| !std::mem::replace(&mut sent.open, true));
+    if changed {
+        crate::backend::jekt_outbox::changed(msg, agentmux_common::time::now_secs());
+    }
+}
+
+/// A copy of a recorded message leaves for a LAN peer: the install it goes to is noted ([`note_install`]). A peer whose install is not known
+/// is a route that names none ([`note_route_without_install`]): a receipt from it could not be told from another install's.
+pub fn note_lan_copy(msg: &str, install: Option<&str>) {
+    match install.filter(|i| !i.is_empty()) {
+        Some(install) => note_install(msg, install),
+        None => note_route_without_install(msg),
     }
 }
 
@@ -951,11 +971,25 @@ mod tests {
         let text = line("ledger-msg-install-3", State::Delivered, None, &instance());
         assert!(matches!(take(&text, &Proof { agent: "parlo", install: Some("install-c"), key }), Taken::Dropped(_)), "a third install is not one it went to");
         assert!(matches!(take(&text, &right), Taken::Kept(_)), "the first copy's receipt is kept though a second was tried");
+        // Past the installs kept, the check lifts rather than leave a later install out.
+        record("ledger-msg-install-5", &hash(), "beeb", "parlo", None, NOW);
+        for i in 0..=MAX_INSTALLS {
+            note_install("ledger-msg-install-5", &format!("install-many-{i}"));
+        }
+        let text = line("ledger-msg-install-5", State::Delivered, None, &instance());
+        assert!(matches!(take(&text, &Proof { agent: "parlo", install: Some("install-c"), key }), Taken::Kept(_)));
         // LAN, then a copy by a route that names no install (the relay): the agent may run on any install, so a third install's receipt is good.
         record("ledger-msg-install-4", &hash(), "beeb", "parlo", None, NOW);
         note_install("ledger-msg-install-4", "install-a");
         note_route_without_install("ledger-msg-install-4");
         let text = line("ledger-msg-install-4", State::Delivered, None, &instance());
+        assert!(matches!(take(&text, &Proof { agent: "parlo", install: Some("install-c"), key }), Taken::Kept(_)));
+        // LAN to a known install, then a LAN copy to a peer whose install is not known: where it went is no longer known, so the same.
+        record("ledger-msg-install-6", &hash(), "beeb", "parlo", None, NOW);
+        note_lan_copy("ledger-msg-install-6", Some("install-a"));
+        let text = line("ledger-msg-install-6", State::Delivered, None, &instance());
+        assert!(matches!(take(&text, &Proof { agent: "parlo", install: Some("install-c"), key }), Taken::Dropped(_)));
+        note_lan_copy("ledger-msg-install-6", None);
         assert!(matches!(take(&text, &Proof { agent: "parlo", install: Some("install-c"), key }), Taken::Kept(_)));
         // An empty id names nothing, and a message that was never sent here gets nothing.
         record("ledger-msg-install-2", &hash(), "beeb", "parlo", None, NOW);
