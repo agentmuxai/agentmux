@@ -330,6 +330,11 @@ impl BindingInjector<'_> {
         };
         self.refuse_unisolated_dir(binding, &dir)?;
         env_vars.insert(config_dir_env_var.to_string(), dir.clone());
+        if resolve_provider_alias(&binding.provider) == "claude" && matches!(self.def_provider, None | Some("claude")) {
+            // Claude Code takes a key or token in its environment over the account's sign-in.
+            let inherited = std::env::var("ANTHROPIC_BASE_URL").ok();
+            crate::backend::spawn_env::endpoint::empty_inherited_logins(env_vars, inherited.as_deref());
+        }
         if resolve_provider_alias(&binding.provider) == "codex" {
             // The sign-in is sealed at rest; unseal it for this run (and migrate a
             // plaintext file from before this change). A failure never blocks the

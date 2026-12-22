@@ -33,6 +33,22 @@ pub(crate) fn is_account_variable(name: &str) -> bool {
     ACCOUNT_VARIABLES.iter().any(|n| n.eq_ignore_ascii_case(name))
 }
 
+/// For an agent on a linked account: empties each login variable the agent's own environment (`env`) doesn't
+/// set, so that one inherited from srv's environment is not used in place of the account. Not where the base URL
+/// is another server's: the inherited variable is then that server's key, and without it the account's own
+/// login would be sent there.
+pub(crate) fn empty_inherited_logins(env: &mut HashMap<String, String>, inherited_base_url: Option<&str>) {
+    let base_url = nonempty(env, "ANTHROPIC_BASE_URL").or_else(|| inherited_base_url.map(str::to_string));
+    if base_url.is_some_and(|url| !url.trim().is_empty() && !agent_env::is_anthropic_url(&url)) {
+        return;
+    }
+    for name in ACCOUNT_VARIABLES {
+        if !env.keys().any(|k| k.eq_ignore_ascii_case(name)) {
+            env.insert(name.to_string(), String::new());
+        }
+    }
+}
+
 /// What the agent's own environment (`cmd:env`, before the account's variables) asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoint {
@@ -306,6 +322,20 @@ fn no_login(env: &mut HashMap<String, String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inherited_logins_are_emptied_except_where_they_belong_to_another_server() {
+        let emptied = |own: &[(&str, &str)], inherited_base_url: Option<&str>| {
+            let mut env: HashMap<String, String> = own.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            empty_inherited_logins(&mut env, inherited_base_url);
+            ACCOUNT_VARIABLES.iter().all(|n| env.get(*n).is_some_and(String::is_empty))
+        };
+        assert!(emptied(&[], None));
+        assert!(emptied(&[], Some("")));
+        assert!(emptied(&[], Some("https://api.anthropic.com")));
+        assert!(!emptied(&[], Some("https://llm.example.com")), "that server's key stays");
+        assert!(!emptied(&[("ANTHROPIC_BASE_URL", "https://llm.example.com")], Some("https://api.anthropic.com")));
+    }
 
     #[test]
     fn the_clis_cost_estimate_is_taken_out_of_a_result_and_nothing_else_is() {
