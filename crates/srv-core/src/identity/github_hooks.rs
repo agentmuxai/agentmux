@@ -12,7 +12,7 @@
 //! The logic is Rust (`crates/bashwrap/src/git_hooks.rs`), so the scripts never need to change.
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::Mutex;
 
 /// The hooks AgentMux installs: the client-side ones git runs, each forwarded to the repository's own.
 pub const HOOK_NAMES: &[&str] = &[
@@ -43,39 +43,76 @@ pub fn hook_script(name: &str) -> String {
     format!("#!/bin/sh\n# Written by AgentMux for agents whose GitHub access goes through it.\nexec agentmux-bashwrap git-hook {name} \"$@\"\n")
 }
 
-/// Write the hooks under `root` (what is already right is left alone) and return their directory.
+/// Write the hooks under `root` and return their directory: what is already right is left alone, and what was
+/// changed is put back. The files are left read-only, so a repository's hook installer, which asks git where
+/// the hooks are, cannot write into them. The directory stays writable, so that anything removing an AgentMux
+/// home (an uninstall, a clean-up, a person) still can; what an installer moves aside is put back.
 pub fn ensure_hooks_dir(root: &Path) -> std::io::Result<PathBuf> {
+    // Two agents starting at once must not write under each other.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _held = ONE_AT_A_TIME.lock().unwrap_or_else(|p| p.into_inner());
     let dir = root.join(DIR_NAME);
     std::fs::create_dir_all(&dir)?;
     for name in HOOK_NAMES {
         let path = dir.join(name);
         let script = hook_script(name);
-        if std::fs::read_to_string(&path).ok().as_deref() != Some(script.as_str()) {
-            std::fs::write(&path, script)?;
+        let right = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
+            && std::fs::read_to_string(&path).ok().as_deref() == Some(script.as_str());
+        if !right {
+            put_back(&path, &script)?;
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
-        }
+        lock_file(&path)?;
     }
     Ok(dir)
 }
 
-/// This install's hooks directory, written the first time it is asked for.
+/// Replace `path` with `script` in one step, so a git that is starting the hook never reads half of it.
+fn put_back(path: &Path, script: &str) -> std::io::Result<()> {
+    let new = path.with_extension("new");
+    unlock_file(&new);
+    std::fs::write(&new, script)?;
+    // Windows refuses a rename over a read-only file.
+    unlock_file(path);
+    std::fs::rename(&new, path)
+}
+
+#[cfg(unix)]
+fn lock_file(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o555))
+}
+
+#[cfg(unix)]
+fn unlock_file(_path: &Path) {}
+
+#[cfg(windows)]
+fn lock_file(path: &Path) -> std::io::Result<()> {
+    let mut permissions = std::fs::metadata(path)?.permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(path, permissions)
+}
+
+/// Best-effort: a file that stays read-only makes the write or rename after this fail, and say so.
+#[cfg(windows)]
+#[allow(clippy::permissions_set_readonly_false)]
+fn unlock_file(path: &Path) {
+    if let Ok(metadata) = std::fs::metadata(path) {
+        let mut permissions = metadata.permissions();
+        permissions.set_readonly(false);
+        let _ = std::fs::set_permissions(path, permissions);
+    }
+}
+
+/// This install's hooks directory, checked and put right each time it is asked for: at every agent start.
 pub fn hooks_dir() -> Option<PathBuf> {
-    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
-    DIR.get_or_init(|| {
-        let root = agentmux_common::data_paths::agentmux_root().ok()?;
-        match ensure_hooks_dir(&root) {
-            Ok(dir) => Some(dir),
-            Err(e) => {
-                tracing::warn!(target: "identity", error = %e, "identity.github: couldn't write the agents' git hooks; pushes won't be scanned");
-                None
-            }
+    let root = agentmux_common::data_paths::agentmux_root().ok()?;
+    match ensure_hooks_dir(&root) {
+        Ok(dir) => Some(dir),
+        Err(e) => {
+            tracing::warn!(target: "identity", error = %e, "identity.github: couldn't write the agents' git hooks; pushes won't be scanned");
+            None
         }
-    })
-    .clone()
+    }
 }
 
 #[cfg(test)]
@@ -99,9 +136,21 @@ mod tests {
         let before = std::fs::metadata(dir.join("pre-push")).unwrap().modified().unwrap();
         ensure_hooks_dir(root.path()).unwrap();
         assert_eq!(std::fs::metadata(dir.join("pre-push")).unwrap().modified().unwrap(), before);
-        // One that was changed is put back.
+        // Read-only as left.
+        assert!(std::fs::metadata(dir.join("pre-push")).unwrap().permissions().readonly());
+        // One that was replaced all the same, the way an installer does it (the old one moved aside), is put back.
+        unlock_file(&dir.join("pre-push"));
+        std::fs::rename(dir.join("pre-push"), dir.join("pre-push.old")).unwrap();
         std::fs::write(dir.join("pre-push"), "#!/bin/sh\nexit 0\n").unwrap();
         ensure_hooks_dir(root.path()).unwrap();
         assert!(std::fs::read_to_string(dir.join("pre-push")).unwrap().contains("git-hook pre-push"));
+        // A home with the hooks in it can be removed as it is.
+        #[cfg(unix)]
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Windows: so that the temporary folder can be removed.
+        #[cfg(windows)]
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            unlock_file(&entry.unwrap().path());
+        }
     }
 }
