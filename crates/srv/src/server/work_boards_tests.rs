@@ -358,3 +358,16 @@ async fn the_operator_sets_stages_through_the_kanban_act() {
     let out = act_as(&state, json!({ "action": "board_edit", "board": "main", "stages": merged_set(), "stages_rev": 0 }), &Actor::operator()).await;
     assert_eq!(out.unwrap()["board"]["stages_rev"], json!(1));
 }
+
+#[tokio::test]
+async fn a_board_limited_by_an_agents_name_keeps_its_uid_and_says_its_name() {
+    let state = test_state();
+    let mut def = crate::backend::storage::agents::test_agent_def("def-tess", "Tess", "claude", "agent", 1, "");
+    def.slug = "tess-2".to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    create(&state, "Team", &["Tess", "Opaz@charlie"]);
+    let view = boards_view(&state, Some(("tess-2", "def-tess")), false).unwrap();
+    let team = view["boards"].as_array().unwrap().iter().find(|b| b["slug"] == "team").expect("the agent it names sees it");
+    assert_eq!(team["agents"], json!(["Opaz@charlie", "def-tess"]), "a name of no agent here is kept as written");
+    assert_eq!(team["agent_names"], json!({ "def-tess": "Tess" }));
+}
