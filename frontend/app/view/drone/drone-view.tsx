@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, type Accessor, type JSX, type Setter } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, Index, onCleanup, onMount, Show, type Accessor, type JSX, type Setter } from "solid-js";
 import { beginDrag, endDrag, session, type DragEndReason } from "@/app/drag/drag-session";
 
 import { RpcApi } from "@/app/store/rpc-api";
@@ -1273,20 +1273,21 @@ const VariablesEditor = (p: {
     };
     return (
         <div class="drone-vars">
-            <For each={p.entries}>
+            {/* By index: an edit replaces the row's object, and a row keyed on it would be rebuilt under the caret. */}
+            <Index each={p.entries}>
                 {(entry, i) => (
                     <div class="drone-vars-row">
                         <TextInput
                             variant="plain" class="drone-input nodrag"
-                            value={entry.name}
-                            onInput={(e) => update(i(), { name: e.currentTarget.value })}
+                            value={entry().name}
+                            onInput={(e) => update(i, { name: e.currentTarget.value })}
                             onContextMenu={showTextInputContextMenu}
                             placeholder={t("drone.view.varName")}
                         />
                         <TextInput
                             variant="plain" class="drone-input nodrag"
-                            value={entry.value}
-                            onInput={(e) => update(i(), { value: e.currentTarget.value })}
+                            value={entry().value}
+                            onInput={(e) => update(i, { value: e.currentTarget.value })}
                             onContextMenu={showTextInputContextMenu}
                             placeholder={t("drone.view.varValue")}
                         />
@@ -1294,11 +1295,11 @@ const VariablesEditor = (p: {
                             size="sm"
                             label={t("drone.view.removeVar")}
                             class="drone-btn drone-btn--small nodrag"
-                            onClick={() => p.onChange(p.entries.filter((_, idx) => idx !== i()))}
+                            onClick={() => p.onChange(p.entries.filter((_, idx) => idx !== i))}
                         />
                     </div>
                 )}
-            </For>
+            </Index>
             <Button
                 density="compact"
                 class="drone-btn drone-btn--small nodrag"
