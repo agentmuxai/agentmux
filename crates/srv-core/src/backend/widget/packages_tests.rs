@@ -475,3 +475,52 @@ fn a_zip_with_a_symlink_entry_is_refused_and_nothing_is_written_through_it() {
     assert!(!widgets.join("acme.link").exists(), "a refused package publishes nothing");
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "nothing is written through the link");
 }
+
+#[test]
+fn a_new_version_waits_beside_the_approved_one_until_it_is_approved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, svc) = (tmp.path().join("src"), service(tmp.path()));
+    let built = package(&src, "acme.test");
+    let offer = || pending::offer(&svc.widgets_dir, true, |into| install(into, &built, true)).unwrap();
+    let listed = || svc.rescan(&HashMap::new()).remove(0);
+    offer();
+    let first = listed();
+    svc.approve("acme.test", &first.hash, "").unwrap();
+
+    std::fs::write(built.join("index.html"), "<p>two</p>").unwrap();
+    offer();
+    let now = listed();
+    assert_eq!((now.state, now.hash.as_str()), (WidgetState::Approved, first.hash.as_str()));
+    let key = files_key("secret", "acme.test", &first.hash);
+    assert_eq!(svc.read_file("acme.test", &first.hash, &key, "index.html").unwrap(), b"<p>hi</p>");
+
+    // A no: the new copy goes and the approved version is as it was.
+    let second = svc.waiting("acme.test").unwrap();
+    assert_ne!(second.hash, first.hash);
+    svc.decline_waiting("acme.test", &second.hash);
+    assert!(svc.waiting("acme.test").is_none());
+    assert_eq!(listed().hash, first.hash);
+
+    // A yes: it takes the installed one's place.
+    offer();
+    svc.approve("acme.test", &second.hash, "").unwrap();
+    let after = listed();
+    assert_eq!((after.state, after.hash), (WidgetState::Approved, second.hash));
+    assert!(svc.waiting("acme.test").is_none());
+}
+
+#[test]
+fn an_offer_without_replace_leaves_an_installed_widget_and_nothing_waiting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, svc) = (tmp.path().join("src"), service(tmp.path()));
+    let built = package(&src, "acme.test");
+    let offer = |replace| pending::offer(&svc.widgets_dir, replace, |into| install(into, &built, true));
+    offer(false).unwrap();
+    std::fs::write(built.join("index.html"), "<p>two</p>").unwrap();
+    assert!(offer(false).unwrap_err().contains("already installed"));
+    assert!(svc.waiting("acme.test").is_none());
+    // The same files again leave nothing waiting either.
+    std::fs::write(built.join("index.html"), "<p>hi</p>").unwrap();
+    offer(true).unwrap();
+    assert!(svc.waiting("acme.test").is_none());
+}

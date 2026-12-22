@@ -387,7 +387,11 @@ pub(crate) async fn handle_host_widget_approval(
     };
     let result = match decision.as_str() {
         "approve" => service.approve(&id, &hash, &signer),
-        "cancel" => Ok(()),
+        // A no to a new version of an installed widget removes that copy; the installed one is untouched.
+        "cancel" => {
+            service.decline_waiting(&id, &hash);
+            Ok(())
+        }
         // Settings → Widgets → Forget key: `id` names the publisher
         // (SPEC_WIDGET_SHARING_2026_10_10.md §2.3). Only the user can, like
         // an approval: forgetting a key lets another key pin that publisher.

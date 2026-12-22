@@ -543,20 +543,24 @@ pub fn scan(widgets_dir: &Path) -> Vec<Found> {
         }
         let dir = entry.path();
         let folder = entry.file_name().to_string_lossy().into_owned();
-        let manifest_path = dir.join(MANIFEST_FILE);
-        if !manifest_path.exists() {
-            // A v1 widget's module folder (e.g. hello/ with only index.js) is
-            // not a package; the v1 entry in widgets.json names it instead.
-            continue;
-        }
-        let manifest = std::fs::read_to_string(&manifest_path)
-            .map_err(|e| format!("can't read widget.json: {e}"))
-            .and_then(|s| serde_json::from_str::<Manifest>(&s).map_err(|e| format!("widget.json: {e}")))
-            .and_then(|m| validate(&m, &folder).map(|()| m));
-        out.push(Found { id: folder, files: hash_files(&dir), dir, manifest, implied: false });
+        out.extend(read_package(dir, folder));
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out
+}
+
+/// The package in `dir`, if it has a manifest; `folder` is the id the manifest must name. A v1 widget's module
+/// folder (only an `index.js`, say) is not a package: its entry in widgets.json names it instead.
+fn read_package(dir: PathBuf, folder: String) -> Option<Found> {
+    let manifest_path = dir.join(MANIFEST_FILE);
+    if !manifest_path.exists() {
+        return None;
+    }
+    let manifest = std::fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("can't read widget.json: {e}"))
+        .and_then(|s| serde_json::from_str::<Manifest>(&s).map_err(|e| format!("widget.json: {e}")))
+        .and_then(|m| validate(&m, &folder).map(|()| m));
+    Some(Found { id: folder, files: hash_files(&dir), dir, manifest, implied: false })
 }
 
 /// A v1 `widgets.json` entry with a `module` as an implied trusted package
@@ -864,6 +868,7 @@ impl WidgetPackages {
     /// changed since the prompt was shown: `widget.sig` isn't in the hash, so
     /// it is checked here (SPEC_WIDGET_SHARING_2026_10_10.md §2.3).
     pub fn approve(&self, id: &str, hash: &str, shown_signer: &str) -> Result<(), String> {
+        self.bring_in_waiting(id, hash, shown_signer)?;
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let found = inner.found.iter().find(|f| f.id == id).ok_or("no such widget")?;
         let m = found.manifest.as_ref().map_err(|e| e.clone())?;
@@ -967,6 +972,7 @@ impl WidgetPackages {
     /// leaving widgets.json, at the next rescan's caller's choice).
     pub fn forget(&self, id: &str) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        self.drop_waiting(id);
         inner.approvals.remove(id);
         write_approvals_removing(&self.approvals_path, &inner.approvals, id)
     }
@@ -1396,6 +1402,8 @@ fn unzip_from(file: std::fs::File, to: &Path) -> Result<(), String> {
 }
 
 use std::io::Read as _;
+
+pub mod pending;
 
 #[cfg(test)]
 #[path = "packages_tests.rs"]
