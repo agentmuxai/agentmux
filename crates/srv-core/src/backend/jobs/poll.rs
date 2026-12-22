@@ -25,8 +25,7 @@
 //!
 //! The run reads `{{trigger.query}}`, `{{trigger.key}}` (the item's id) and `{{trigger.item}}` (the item as the
 //! query lists it). An item is never reported twice: the job's event ids (`backend::storage::job_events`) remember
-//! it for a week, and an item that is still in the answer is remembered for as long as it is there. (An item that is
-//! still there when srv restarts more than a week after it was reported is reported again: its id has been forgotten.) A poll that finds
+//! it for a week after the last look that found it, through a restart too. A poll that finds
 //! more than [`MAX_NEW_PER_POLL`] new items starts that many and leaves the rest for the next poll. A poll whose
 //! question fails (the ledger is not ready yet, say) is skipped and asked again at the next time.
 
@@ -368,10 +367,13 @@ pub async fn poll_due_of(kind: PollKind, scheduler: &CronScheduler, all: &[CronJ
         let items = items_of(&plan.query, &answer);
         let present: HashSet<String> = items.iter().map(|(id, _)| id.clone()).collect();
         let marker = baseline_marker(&plan.signature);
-        if !plan.include_existing {
-            // The marker is an id like the others and would go with the week's sweep: each look moves it forward, so
-            // a restart after a long stop still knows this is not the first look.
-            let _ = store.job_event_touch(&job.id, &marker, now);
+        // The week's sweep forgets an id nobody has seen: each look moves forward the marker and every item still on the
+        // list, so a restart after weeks knows this is not the first look and starts nothing again. Together, so neither
+        // outlives the other.
+        let mut still_there: Vec<String> = items.iter().map(|(id, _)| event_id(&plan.query, id)).collect();
+        still_there.push(marker.clone());
+        if let Err(e) = store.job_events_touch(&job.id, &still_there, now) {
+            tracing::warn!(job_id = %job.id, error = %e, "jobs: a poll couldn't note what is still there");
         }
         if !st.baselined {
             if !plan.include_existing {

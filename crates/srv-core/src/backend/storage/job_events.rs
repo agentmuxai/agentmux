@@ -45,6 +45,9 @@ pub const KEEP_MS: i64 = 7 * 24 * 3600 * 1000;
 /// further for its turn, so its input outlives the id by that week.
 pub const INPUT_KEEP_MS: i64 = 2 * KEEP_MS;
 
+/// Moves an event's last look forward, never back.
+const TOUCH: &str = "UPDATE db_job_trigger_events SET seen_ms = ?3 WHERE job_id = ?1 AND event_id = ?2 AND MAX(at_ms, seen_ms) < ?3";
+
 impl Store {
     /// Record that `job_id` heard of `event_id` now, for run `run_id`. `Ok(true)` the first time, `Ok(false)` when it
     /// already had: another delivery of the same event, here or in another instance.
@@ -80,11 +83,19 @@ impl Store {
     /// again toward the hourly limit. `Ok(true)` when it moved.
     pub fn job_event_touch(&self, job_id: &str, event_id: &str, now_ms: i64) -> Result<bool, StoreError> {
         let conn = self.conn().lock().unwrap();
-        let n = conn.execute(
-            "UPDATE db_job_trigger_events SET seen_ms = ?3 WHERE job_id = ?1 AND event_id = ?2 AND MAX(at_ms, seen_ms) < ?3",
-            params![job_id, event_id, now_ms],
-        )?;
+        let n = conn.execute(TOUCH, params![job_id, event_id, now_ms])?;
         Ok(n > 0)
+    }
+
+    /// [`Self::job_event_touch`] for every id in `event_ids`, in one transaction. An id the job never heard of is left out.
+    pub fn job_events_touch(&self, job_id: &str, event_ids: &[String], now_ms: i64) -> Result<(), StoreError> {
+        let mut conn = self.conn().lock().unwrap();
+        let tx = conn.transaction()?;
+        for event_id in event_ids {
+            tx.execute(TOUCH, params![job_id, event_id, now_ms])?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Forget the ids neither heard nor seen again since `before_ms`. How many went.
