@@ -212,7 +212,9 @@ export function seedAgentLines(now = Date.now(), story?: DemoStoryState): string
             {
                 type: "text",
                 content: `Using ${story.paymentProvider} as the test stub. I'll finish the cart total tests and report back on the board.`,
-            }
+            },
+            // The turn ends here; without it a live pane stays on "Working…".
+            { type: "result", subtype: "success" }
         );
     }
     return raws.map((raw) => JSON.stringify(raw));

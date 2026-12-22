@@ -330,6 +330,7 @@ describe("what the open panes are told", () => {
         cursor.settle({ stream: `b:${tests}`, gen: "demo-gen-1", next: before });
         cursor.push(event.data);
         expect(delivered.join("")).toContain("Using PayPal as the test stub");
+        expect(JSON.parse(delivered.join("").trim().split("\n").at(-1)!)).toMatchObject({ type: "result" });
         expect(delivered.join("").trim().split("\n")).toHaveLength(read(store).length - before);
         expect(answer(store, "Stripe").events).toBeUndefined();
     });
