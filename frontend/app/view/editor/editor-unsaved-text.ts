@@ -3,9 +3,10 @@
 
 /**
  * Unsaved Editor text, kept across a reload of the page the way a composer draft is (agent/reload-persistence.ts): in
- * sessionStorage, which survives a reload of the same window and nothing else, never on disk. The text may hold a secret,
- * so it is dropped as soon as its tab is saved, discarded or closed. It is stored on a pause in the typing and, whatever is
- * pending, on `pagehide`, which a reload fires.
+ * sessionStorage, which only a reload of the same window reads back. That is not only memory: Chromium writes it into the
+ * browser profile's folder and may leave it there after the window is closed. The text may hold a secret, so it is dropped
+ * as soon as its tab is saved, discarded or closed. It is stored on a pause in the typing and, whatever is pending, on
+ * `pagehide`, which a reload fires.
  */
 
 import { isHostApp } from "@/app/init/host-detect";
