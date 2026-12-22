@@ -19,7 +19,7 @@ export function RemoveWindowPanel(props: { question: Accessor<RemoveQuestion | n
                 <ScrolledIntoView>
                     <ConfirmPanel
                         title={q().title}
-                        confirmLabel={t("windowClose.removeWindow")}
+                        confirmLabel={q().confirmLabel ?? t("windowClose.removeWindow")}
                         cancelLabel={t("confirmModal.cancel")}
                         destructive
                         onConfirm={async () => {

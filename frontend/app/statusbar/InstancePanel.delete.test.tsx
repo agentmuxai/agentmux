@@ -187,6 +187,16 @@ describe("a trash on every window line", () => {
         expect(onClose).not.toHaveBeenCalled();
     });
 
+    it("offers to remove a pane, not a window, for a floating pane that holds unsaved text", async () => {
+        h.unsaved = 1;
+        setFloating([{ label: "floating-1", windowId: "winF" }]);
+        await renderPanel();
+        await press(button(/^Close .+/));
+        expect(screen.queryByRole("button", { name: "Remove window" })).toBeNull();
+        await press(button("Remove pane"));
+        expect(h.calls).toEqual(["discard:winF", "closeByLabel:floating-1"]);
+    });
+
     it("asks in the panel before removing another window that holds unsaved text", async () => {
         h.unsaved = 2;
         setEntries([

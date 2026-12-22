@@ -73,15 +73,21 @@ export function closeWarningText(
     };
 }
 
-/** Removing an open window while an agent in it is working. `keepsRunning`: its agents outlive it. */
+/** Removing an open window while an agent in it is working. `keepsRunning`: its agents outlive it. `pane`: it is
+ *  a floating pane, and is called one. */
 export function removeWarningText(
     agents: WindowAgent[],
     workspace: string,
-    keepsRunning = false
+    keepsRunning = false,
+    pane = false
 ): { title: string; description: string } {
+    const title = pane ? "windowClose.removePaneTitle" : "windowClose.removeTitle";
+    let description = keepsRunning ? "windowClose.removeKeeps" : "windowClose.removeStops";
+    // A closed window's words for agents that live on fit a pane: they name no window.
+    if (pane) description = keepsRunning ? "windowClose.removeClosedKeeps" : "windowClose.removePaneStops";
     return {
-        title: t("windowClose.removeTitle", { working: workingLine(agents), workspace }),
-        description: t(keepsRunning ? "windowClose.removeKeeps" : "windowClose.removeStops", { count: agents.length }),
+        title: t(title, { working: workingLine(agents), workspace }),
+        description: t(description, { count: agents.length }),
     };
 }
 
@@ -192,6 +198,8 @@ function unsavedWarningText(
 export interface RemoveQuestion {
     title: string;
     description: string;
+    /** What the yes button says, when it isn't "Remove window". */
+    confirmLabel?: string;
     /** Runs when the person says yes. */
     remove: () => Promise<void>;
 }
@@ -209,16 +217,18 @@ export interface RemoveQuestion {
  *  `ask` shows that confirm where the caller lives (the status bar panel's
  *  row), not over the window: it gets the words and the `remove` to run on a yes.
  *  It asks too when another window holds unsaved Editor text, or can't be checked for it. `name` is what that
- *  question calls the window; `close` closes it by its label, which for a floating pane goes another way. */
+ *  question calls the window; `close` closes it by its label, which for a floating pane goes another way, and
+ *  `pane` has the question call it a pane. */
 export async function requestRemoveWindow(
     w: { windowId: string | null; label: string },
     onRemoving: (() => void) | undefined,
     onFailed: (() => void) | undefined,
     ask: (question: RemoveQuestion) => void,
-    how: { name?: string; close?: (label: string) => Promise<void> } = {},
+    how: { name?: string; close?: (label: string) => Promise<void>; pane?: boolean } = {},
 ): Promise<void> {
     const close = how.close ?? ((label: string) => getApi().closeWindow(label));
     const name = how.name ?? w.label;
+    const confirmLabel = how.pane ? t("windowClose.removePane") : undefined;
     const closeIt = async (): Promise<void> => {
         try {
             await close(w.label);
@@ -233,7 +243,7 @@ export async function requestRemoveWindow(
             onRemoving?.();
             await closeIt();
         };
-        ask({ ...unsavedWarningText(name, null, null), remove });
+        ask({ ...unsavedWarningText(name, null, null), confirmLabel, remove });
         return;
     }
     // This window's Editors are asked themselves; another window's can't be, so its record is read instead.
@@ -257,9 +267,9 @@ export async function requestRemoveWindow(
         return;
     }
     const keeps = keepsRunningSetting((settingsAtom() as Record<string, unknown> | null)?.["agents:always_available"]);
-    const agentsText = working ? removeWarningText(agents, currentWorkspaceName(), keeps) : null;
+    const agentsText = working ? removeWarningText(agents, currentWorkspaceName(), keeps, how.pane) : null;
     const text = unsaved === 0 ? agentsText! : unsavedWarningText(name, unsaved, agentsText?.description ?? null);
-    ask({ ...text, remove });
+    ask({ ...text, confirmLabel, remove });
 }
 
 /** Reopen a closed window where it was; its agents resume. */
