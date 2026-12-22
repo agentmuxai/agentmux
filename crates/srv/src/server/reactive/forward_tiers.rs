@@ -87,6 +87,13 @@ impl<'a> Tiers<'a> {
         }
     }
 
+    /// As if a machine on the network had been sent the message and given no answer.
+    #[cfg(test)]
+    pub(super) fn after_a_silent_peer(mut self) -> Self {
+        self.silent_peer = true;
+        self
+    }
+
     /// Tries each tier in turn; `Some` is the answer to send back. `None`: every tier
     /// declined, so the caller returns the local error.
     pub(super) async fn run(
@@ -107,10 +114,14 @@ impl<'a> Tiers<'a> {
             self.note_flow(MessageFlowVia::Lan, &body, host.as_deref());
             return Some(body);
         }
-        // It runs on this computer and no route could carry the proof: say so, rather than try the relay or keep it.
-        if let Some(refusal) = self.action_kept_back.take() {
-            self.note_flow(flow_notes::arrival_via(self.req), &refusal, None);
-            return Some(refusal);
+        // It runs on this computer and no route could carry the proof: say so, rather than try the relay or keep it. Not when a
+        // machine on the network was sent the message and gave no answer: that one may have it, so "nothing was sent" is not said,
+        // and it is held and sent again below.
+        if !self.silent_peer {
+            if let Some(refusal) = self.action_kept_back.take() {
+                self.note_flow(flow_notes::arrival_via(self.req), &refusal, None);
+                return Some(refusal);
+            }
         }
         let body = self.relay_or_hold(replay).await?;
         // A queued message was reported where the relay took it; what is left here is held or refused.
@@ -422,13 +433,14 @@ impl<'a> Tiers<'a> {
     /// no live copy of it (`hold_for_stopped_here`).
     async fn hold_for_peer_cases(&mut self, replay: &mut replay::Reservation) -> Option<serde_json::Value> {
         let (state, req, auth_via, caller_uid, resp) = (self.state, self.req, self.auth_via, self.caller_uid, self.resp);
-        if self.candidate_seen {
-            return None;
-        }
-        if self.silent_peer {
+        // A copy the message was kept back from was not sent it, so it does not stand in the way of holding for the silent one.
+        if self.silent_peer && (!self.candidate_seen || self.action_kept_back.is_some()) {
             if let Some(held) = peer_hold::hold_for_silent_peer(state, auth_via, req, resp, caller_uid).await {
                 return Some(held);
             }
+        }
+        if self.candidate_seen {
+            return None;
         }
         crate::server::jekt_hold::hold_for_stopped_here(state, auth_via, req, resp, &mut *replay).await
     }

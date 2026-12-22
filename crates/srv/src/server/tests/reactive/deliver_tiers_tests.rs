@@ -152,3 +152,22 @@ async fn a_quote_that_cannot_go_on_to_another_agentmux_here_is_said_to_the_sende
         assert_eq!((out["success"].as_bool(), out["quote_left_off"].as_bool()), (Some(true), Some(true)), "{out}");
     }
 }
+
+#[tokio::test]
+async fn a_machine_that_was_sent_it_and_said_nothing_is_not_answered_with_nothing_was_sent() {
+    let _guard = lock();
+    let home = tempfile::TempDir::new().unwrap();
+    std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
+    let (url, _peer) = stub_peer(StatusCode::OK, TAKEN).await;
+    let sidecar = unknown_agent();
+    agent_registry::write(home.path(), &sidecar, &url, "block-sidecar");
+    let state = test_state();
+    let mut req = request(&sidecar);
+    req.terms = Some(Box::new(agentmux_common::message_terms::MessageTerms { action: Some("deploy".into()), ..Default::default() }));
+    let none_here = crate::backend::reactive::types::InjectionResponse { success: false, request_id: "deliver-tiers".into(), block_id: None, error: Some(format!("agent not found: {sidecar}")), timestamp: 0, effective_tier: None, requires_stop: None, channel_verified: None, deferred: None };
+    let mut replay = replay::reserve(&mut req, 0);
+    let tiers = forward_tiers::Tiers::new(&state, crate::server::ReactiveAuthVia::FullAuthKey, "", &req, &none_here).after_a_silent_peer();
+    let answer = tiers.run(&mut replay).await.unwrap_or_default();
+    std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
+    assert!(!answer["error"].as_str().unwrap_or("").contains("nothing was sent"), "{answer}");
+}
