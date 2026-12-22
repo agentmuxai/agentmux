@@ -11,14 +11,17 @@
 //! a setting read it is a grant kept in the Vault (`setting:<key>` in `db_vault_grants`, bound to the entry
 //! it was given to), made by the Settings picker (the person's choice) or by AgentMux's own move of a plain
 //! key. So a file edit that points a setting at another entry reads nothing: the entry has no grant for it.
-//! The person sees it under the entry in the Vault and can take it back there. **One entry per setting:**
-//! allowing an entry takes the setting's grant off every other entry, each removal recorded, so the file
-//! alone can never point the setting back at an entry chosen before. A read records the use, once every
-//! few minutes per entry, not once per call.
+//! The person sees it under the entry in the Vault and can take it back there. **One entry per setting and
+//! settings file:** the channels that share a settings file share the grant (`setting:<key>`); a channel
+//! with a file of its own has its own (`setting:<key>@<channel>`), so choosing in one leaves the other's
+//! choice working. Allowing an entry takes that file's grant for the setting off every other entry, each
+//! removal recorded, so the file alone can never point the setting back at an entry chosen before. A read
+//! records the use, once every few minutes per entry, not once per call.
 
 use super::{kinds, record, seal, NewEntry, Store};
 use agentmux_common::time::now_ms;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 /// What a setting's value starts with when it names a Vault entry.
@@ -58,6 +61,65 @@ pub fn grant_for(setting: &str) -> String {
     format!("{GRANT_PREFIX}{setting}")
 }
 
+/// In the Vault pane, the shared settings file's grant as a channel with a file of its own shows it.
+const SHARED: &str = "@*";
+
+/// Which settings file a grant is for: `None` for the one the channels share, else a name for a file of its own.
+fn scope_of(dir: &Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let name = |p: &Path| p.file_name().and_then(|n| n.to_str()).map(str::to_string);
+    match name(dir).as_deref() {
+        Some("channels") => None,
+        Some("config") if dir.parent().and_then(&name).is_some() => dir.parent().and_then(name),
+        _ => Some(hex::encode(&Sha256::digest(dir.to_string_lossy().as_bytes())[..4])),
+    }
+}
+
+/// The settings file this process reads. A test of this crate reads the shared one, whatever the environment holds.
+fn scope() -> Option<&'static str> {
+    if cfg!(test) {
+        return None;
+    }
+    static SCOPE: OnceLock<Option<String>> = OnceLock::new();
+    SCOPE.get_or_init(|| scope_of(&crate::backend::config_watcher_fs::resolve_settings_dir())).as_deref()
+}
+
+fn grant_in(setting: &str, scope: Option<&str>) -> String {
+    match scope {
+        Some(s) => format!("{}@{s}", grant_for(setting)),
+        None => grant_for(setting),
+    }
+}
+
+/// A grant as the Vault pane is given it: this settings file's own grant reads as `setting:<key>`, which is
+/// what the pane checks a setting's entry against.
+pub fn shown_grant(grant: String) -> String {
+    shown_in(grant, scope())
+}
+
+fn shown_in(grant: String, scope: Option<&str>) -> String {
+    let Some(mine) = scope else { return grant };
+    let Some(rest) = setting_of_grant(&grant) else { return grant };
+    match rest.split_once('@') {
+        Some((setting, s)) if s == mine => grant_for(setting),
+        Some(_) => grant,
+        None => format!("{grant}{SHARED}"),
+    }
+}
+
+/// The stored grant for one the Vault pane was given, so taking it back takes back the right one.
+pub fn stored_grant(shown: &str) -> String {
+    stored_in(shown, scope())
+}
+
+fn stored_in(shown: &str, scope: Option<&str>) -> String {
+    match (scope, setting_of_grant(shown)) {
+        (Some(_), Some(rest)) if !rest.contains('@') => grant_in(rest, scope),
+        (Some(_), Some(_)) => shown.strip_suffix(SHARED).unwrap_or(shown).to_string(),
+        _ => shown.to_string(),
+    }
+}
+
 /// The setting a grant on an entry is for, when it is one.
 pub fn setting_of_grant(grant: &str) -> Option<&str> {
     grant.strip_prefix(GRANT_PREFIX)
@@ -65,7 +127,11 @@ pub fn setting_of_grant(grant: &str) -> Option<&str> {
 
 /// Whether the Vault has an `api-key` entry with this id that `setting` may read. Opens nothing.
 pub fn present(store: &Store, setting: &str, id: &str) -> bool {
-    matches!(store.vault_get(id), Ok(Some(row)) if row.kind == "api-key") && store.vault_grant_check(id, &grant_for(setting)).unwrap_or(false)
+    present_in(store, setting, id, scope())
+}
+
+fn present_in(store: &Store, setting: &str, id: &str, scope: Option<&str>) -> bool {
+    matches!(store.vault_get(id), Ok(Some(row)) if row.kind == "api-key") && store.vault_grant_check(id, &grant_in(setting, scope)).unwrap_or(false)
 }
 
 /// When the entry was last changed (unix ms), for what needs to know whether the key in it is still the one it saw
@@ -76,8 +142,13 @@ pub fn stamp(store: &Store, id: &str) -> Option<i64> {
 
 /// Lets `setting` read entry `id`, recorded under `who`: the person's choice in Settings, or AgentMux's own
 /// move of a key that sat in the file. Only an `api-key` entry, and only for a setting that is on the list.
-/// One entry per setting: the setting's grant comes off every other entry, each removal recorded under `who`.
+/// One entry per setting and settings file: this file's grant comes off every other entry, each removal
+/// recorded under `who`.
 pub fn allow(store: &Store, id: &str, setting: &str, who: &str) -> Result<(), String> {
+    allow_in(store, id, setting, who, scope())
+}
+
+fn allow_in(store: &Store, id: &str, setting: &str, who: &str, scope: Option<&str>) -> Result<(), String> {
     if !SETTINGS.contains(&setting) {
         return Err(format!("{setting} is not a setting that can read a Vault key"));
     }
@@ -85,7 +156,7 @@ pub fn allow(store: &Store, id: &str, setting: &str, who: &str) -> Result<(), St
     if row.kind != "api-key" {
         return Err(format!("{} is not an API key, so a setting can't read it", row.label));
     }
-    let grant = grant_for(setting);
+    let grant = grant_in(setting, scope);
     store.vault_grant_add(&row.id, &grant, now_ms(), row.created_at).map_err(|e| e.to_string())?;
     record(store, &row.id, &row.label, who, ALLOWED, setting, "done");
     // The new grant is in before the old ones go: a failure part way leaves the setting readable, never unreadable.
@@ -114,6 +185,10 @@ fn due(entry: &str, now: i64) -> bool {
 /// The entry's value for `setting`, recorded as a use by `who` for `what` (`"voice input"`). Only an entry
 /// that `setting` was allowed to read: the setting file's word alone is not enough.
 pub fn read(store: &Store, setting: &str, id: &str, who: &str, what: &str) -> Result<zeroize::Zeroizing<String>, String> {
+    read_in(store, setting, id, who, what, scope())
+}
+
+fn read_in(store: &Store, setting: &str, id: &str, who: &str, what: &str, scope: Option<&str>) -> Result<zeroize::Zeroizing<String>, String> {
     let fail = |why: String| {
         tracing::info!(entry = %id, "a setting's Vault key could not be read: {why}");
         NOT_AVAILABLE.to_string()
@@ -124,7 +199,7 @@ pub fn read(store: &Store, setting: &str, id: &str, who: &str, what: &str) -> Re
         Ok(None) => return Err(fail(format!("the Vault has no entry {id}"))),
         Err(e) => return Err(fail(e.to_string())),
     };
-    if !store.vault_grant_check(&row.id, &grant_for(setting)).unwrap_or(false) {
+    if !store.vault_grant_check(&row.id, &grant_in(setting, scope)).unwrap_or(false) {
         return Err(fail(format!("{} was not allowed for {setting}", row.label)));
     }
     let kind = kinds::kind(&row.kind).ok_or_else(|| fail(format!("entry {} has an unknown kind", row.id)))?;
@@ -147,11 +222,25 @@ pub fn keep(store: &Store, label: &str, value: &str) -> Result<String, String> {
     super::create(store, entry)
 }
 
+/// A channel with a settings file of its own takes over the shared grant of the entry its file names, once:
+/// grants made before files had their own are all shared ones. Does nothing once the file has a grant.
+fn adopt_in(store: &Store, setting: &str, id: &str, scope: Option<&str>) -> Result<(), String> {
+    if scope.is_none() || !store.vault_grant_check(id, &grant_for(setting)).map_err(|e| e.to_string())? {
+        return Ok(());
+    }
+    let own = grant_in(setting, scope);
+    if store.vault_grants().map_err(|e| e.to_string())?.values().any(|grants| grants.contains(&own)) {
+        return Ok(());
+    }
+    allow_in(store, id, setting, AGENTMUX, scope)
+}
+
 /// Moves a key that sits in settings.json as plain text into the Vault: keeps it as an `api-key` entry
 /// labelled `label`, then has `write` replace the setting with its `vault:<id>` reference and set
 /// `<setting>Moved` (so Settings can say so once). `current` is the setting's value as the file has it.
 /// Returns the new entry's id, or `None` when there was nothing to move (unset, blank, or already a
-/// reference). Whether it already ran is read from the value alone, never from a marker. When `write`
+/// reference). A reference is only given this settings file's own grant, where it needs one. Whether the move
+/// already ran is read from the value alone, never from a marker. When `write`
 /// fails the new entry is deleted again and the plain key stays where it was, so a later start tries
 /// again and nothing is kept twice.
 pub fn move_setting(
@@ -161,7 +250,13 @@ pub fn move_setting(
     current: Option<&str>,
     write: impl FnOnce(serde_json::Map<String, serde_json::Value>) -> Result<(), String>,
 ) -> Result<Option<String>, String> {
-    let Some(plain) = current.map(str::trim).filter(|v| !v.is_empty() && entry_of(v).is_none()) else { return Ok(None) };
+    if let Some(id) = current.and_then(entry_of) {
+        if let Err(e) = adopt_in(store, setting, id, scope()) {
+            tracing::warn!(entry = %id, error = %e, "vault: this settings file's grant could not be made");
+        }
+        return Ok(None);
+    }
+    let Some(plain) = current.map(str::trim).filter(|v| !v.is_empty()) else { return Ok(None) };
     let id = keep(store, label, plain)?;
     // The grant first: a reference with no grant would read nothing, and a failed grant leaves no entry.
     if let Err(e) = allow(store, &id, setting, AGENTMUX) {
@@ -285,6 +380,61 @@ mod tests {
         allow(&store, &key, SETTING, "you").unwrap();
         assert!(store.vault_grant_check(&other, "command:deploy:value").unwrap(), "the other grant stays");
         assert!(!store.vault_grant_check(&other, &grant_for(SETTING)).unwrap());
+    }
+
+    #[test]
+    fn each_settings_file_keeps_its_own_entry() {
+        let store = store();
+        let shared = keep(&store, "Shared groq key", "gsk_shared_012345").unwrap();
+        let dev = keep(&store, "Dev groq key", "gsk_dev_0123456789").unwrap();
+        let dev_two = keep(&store, "Second dev groq key", "gsk_dev2_012345678").unwrap();
+        allow_in(&store, &shared, SETTING, "you", None).unwrap();
+        allow_in(&store, &dev, SETTING, "you", Some("dev")).unwrap();
+        assert!(present_in(&store, SETTING, &shared, None) && present_in(&store, SETTING, &dev, Some("dev")), "neither choice undoes the other");
+        // A file never reads through another file's grant.
+        assert!(!present_in(&store, SETTING, &dev, None));
+        assert_eq!(read_in(&store, SETTING, &shared, "w", "x", Some("dev")).unwrap_err(), NOT_AVAILABLE);
+        // One entry per file: the earlier one can't be pointed back at.
+        allow_in(&store, &dev_two, SETTING, "you", Some("dev")).unwrap();
+        assert_eq!(read_in(&store, SETTING, &dev, "w", "x", Some("dev")).unwrap_err(), NOT_AVAILABLE);
+        assert!(present_in(&store, SETTING, &shared, None), "the shared choice is untouched");
+    }
+
+    #[test]
+    fn a_file_of_its_own_takes_over_the_shared_grant_of_the_entry_it_names_once() {
+        let store = store();
+        let old = keep(&store, "Groq key from before", "gsk_old_0123456789").unwrap();
+        let new = keep(&store, "Newer groq key", "gsk_new_0123456789").unwrap();
+        allow_in(&store, &old, SETTING, "you", None).unwrap();
+        adopt_in(&store, SETTING, &old, Some("dev")).unwrap();
+        assert!(present_in(&store, SETTING, &old, Some("dev")));
+        allow_in(&store, &new, SETTING, "you", None).unwrap();
+        assert!(present_in(&store, SETTING, &old, Some("dev")), "the shared file's new choice leaves this one");
+        adopt_in(&store, SETTING, &new, Some("dev")).unwrap();
+        assert!(!present_in(&store, SETTING, &new, Some("dev")), "a file with its own grant is not moved by what it names");
+    }
+
+    #[test]
+    fn the_pane_is_shown_this_files_grant_plainly_and_takes_back_the_right_one() {
+        for (scope, stored, shown) in [
+            (None, "setting:voice:groqApiKey", "setting:voice:groqApiKey"),
+            (None, "setting:voice:groqApiKey@dev", "setting:voice:groqApiKey@dev"),
+            (Some("dev"), "setting:voice:groqApiKey@dev", "setting:voice:groqApiKey"),
+            (Some("dev"), "setting:voice:groqApiKey", "setting:voice:groqApiKey@*"),
+            (Some("dev"), "setting:voice:groqApiKey@beta", "setting:voice:groqApiKey@beta"),
+            (Some("dev"), "shell:agent:value", "shell:agent:value"),
+        ] {
+            assert_eq!(shown_in(stored.to_string(), scope), shown, "{scope:?} {stored}");
+            assert_eq!(stored_in(shown, scope), stored, "{scope:?} {shown}");
+        }
+    }
+
+    #[test]
+    fn a_settings_file_is_named_after_its_channel_unless_the_channels_share_it() {
+        assert_eq!(scope_of(Path::new("/home/a/.agentmux/channels")), None);
+        assert_eq!(scope_of(Path::new("/home/a/.agentmux/channels/local-x/config")).as_deref(), Some("local-x"));
+        let other = scope_of(Path::new("/tmp/elsewhere")).unwrap();
+        assert!(other.len() == 8 && Some(other) != scope_of(Path::new("/tmp/another")));
     }
 
     #[test]

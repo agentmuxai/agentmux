@@ -691,6 +691,7 @@ fn op_grants(store: &Store) -> OpResult {
         .into_iter()
         .filter_map(|r| {
             let g = grants.remove(&r.id)?;
+            let g: Vec<String> = g.into_iter().map(vault::setting_key::shown_grant).collect();
             Some(json!({ "id": r.id, "label": r.label, "kind": r.kind, "grants": g }))
         })
         .collect();
@@ -698,7 +699,7 @@ fn op_grants(store: &Store) -> OpResult {
 }
 
 fn op_revoke_grant(store: &Store, body: &Value) -> OpResult {
-    let (entry, origin) = (text_arg(body, "entry_id"), text_arg(body, "origin"));
+    let (entry, origin) = (text_arg(body, "entry_id"), vault::setting_key::stored_grant(&text_arg(body, "origin")));
     if !store.vault_grant_revoke(&entry, &origin).map_err(|e| e.to_string())? {
         return Err("there is no such grant".into());
     }

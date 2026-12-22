@@ -3088,6 +3088,8 @@
     "voiceSetupNotice.openSettings": "Open Recording settings",
     "activityDock.fewer": "▾ fewer",
     "activityDock.more": "▸ {{n}} more ({{summary}})",
+    "vault.grant.settingChannel": "{{setting}} (channel {{channel}})",
+    "vault.grant.settingShared": "{{setting}} (shared settings)",
     "vault.grant.signin": "{{agent}} on {{site}}",
     "vault.grant.signinPrompt": "{{agent}} on {{site}} (sign-in prompt)",
     "vault.grant.signinPromptRealm": "{{agent}} on {{site}} (sign-in prompt {{realm}})",
