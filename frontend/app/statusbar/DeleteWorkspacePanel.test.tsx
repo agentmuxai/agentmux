@@ -54,6 +54,18 @@ describe("DeleteWorkspacePanel", () => {
     });
 });
 
+describe("DeleteWorkspacePanel in a popover with its own height", () => {
+    it("brings itself into view when it opens and again when the taller confirm replaces the list", async () => {
+        const scrolled = vi.fn();
+        Element.prototype.scrollIntoView = scrolled;
+        render(() => <DeleteWorkspacePanel done={() => {}} />);
+        await vi.waitFor(() => expect(scrolled).toHaveBeenCalledWith({ block: "nearest" }));
+        scrolled.mockClear();
+        fireEvent.click(screen.getByTestId("workspace-picker-item"));
+        await vi.waitFor(() => expect(scrolled).toHaveBeenCalledWith({ block: "nearest" }));
+    });
+});
+
 describe("the panel's workspace requests", () => {
     it("hands a request to the open panel, and the panel opens if it is closed", () => {
         const seen: string[] = [];
