@@ -172,6 +172,7 @@ describe("AgentMux Away in the host popover", () => {
         expect(a.style.whiteSpace).toBe("nowrap");
         expect((screen.getByTestId("away-check") as HTMLElement).style.paddingBottom).toBe("8px");
         for (const testId of ["away-matches", "away-no-match"]) expect((screen.getByTestId(testId) as HTMLElement).style.minHeight).toBe("24px");
+        expect((screen.getByTestId("away-check-buttons") as HTMLElement).style.flexWrap).toBe("wrap");
     });
 
     it("shows an unconfirmed pairing's check code in six groups with what to do about it", async () => {

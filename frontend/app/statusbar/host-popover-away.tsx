@@ -56,7 +56,8 @@ function CheckPanel(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.E
                         <span data-testid="away-no-match-help" style={{ "font-size": "0.85em" }}>
                             {t("statusBar.hostPanel.awayNoMatchHelp")}
                         </span>
-                        <div style={{ display: "flex", gap: "12px" }}>
+                        {/* They wrap rather than scroll sideways when the popover is too narrow for both (about 245 px). */}
+                        <div data-testid="away-check-buttons" style={{ display: "flex", "flex-wrap": "wrap", gap: "4px 12px" }}>
                             <Button variant="link" data-testid="away-matches" style={HIT} onClick={() => props.away.confirm(props.pairing.pairing_id, code())}>
                                 {t("statusBar.hostPanel.awayMatches")}
                             </Button>
