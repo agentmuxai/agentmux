@@ -332,6 +332,45 @@ mod tests {
         assert!(Ephemeral::new().agree(Side::Computer, &compressed, &salt).is_none(), "not the uncompressed form");
     }
 
+    /// The same file the browser's tests read, made with a third implementation: the computer and the browser must get the same
+    /// bytes from it. Its keys are for these tests only.
+    #[test]
+    fn the_shared_test_values_hold() {
+        use crate::backend::viewer::away_computer::{challenge_message, verify_challenge};
+        use crate::backend::viewer::away_proof::{device_key_from_jwk, proof_message};
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use base64::Engine;
+
+        let v: serde_json::Value = serde_json::from_str(include_str!("away_vectors.json")).unwrap();
+        let b = |name: &str| URL_SAFE_NO_PAD.decode(v[name].as_str().unwrap()).unwrap();
+        let session = |scalar: &str| {
+            let secret = SecretKey::from_slice(&b(scalar)).unwrap();
+            let mut public = [0u8; POINT_LEN];
+            public.copy_from_slice(secret.public_key().to_sec1_point(false).as_bytes());
+            Ephemeral { secret, public }
+        };
+        let (browser_epk, computer_epk, nonce) = (b("browserEpk"), b("computerEpk"), b("nonce"));
+        let mut computer = session("computerSessionScalar").agree(Side::Computer, &browser_epk, &nonce).unwrap();
+        let mut browser = session("browserSessionScalar").agree(Side::Browser, &computer_epk, &nonce).unwrap();
+        let carry = |from: &mut Channel, to: &mut Channel, name: &str| {
+            for frame in v[name].as_array().unwrap() {
+                let (plain, sealed) = (frame["plain"].as_str().unwrap().as_bytes(), URL_SAFE_NO_PAD.decode(frame["sealed"].as_str().unwrap()).unwrap());
+                assert_eq!(from.seal(plain).unwrap(), sealed, "{name}");
+                assert_eq!(to.open(&sealed).unwrap(), plain, "{name}");
+            }
+        };
+        carry(&mut browser, &mut computer, "toComputer");
+        carry(&mut computer, &mut browser, "toBrowser");
+
+        let (jti, agent) = (v["jti"].as_str().unwrap(), v["agent"].as_str().unwrap());
+        assert_eq!(challenge_message(&nonce, jti, &browser_epk, &computer_epk), b("challengeMessage"));
+        assert!(verify_challenge(&b("computerKey"), &b("challengeMessage"), &b("csig")));
+        let device = device_key_from_jwk(&v["deviceJwk"]).unwrap();
+        assert_eq!(device.thumbprint(), v["deviceThumbprint"].as_str().unwrap());
+        assert_eq!(proof_message(&nonce, jti, &browser_epk, &computer_epk, agent), b("proofMessage"));
+        assert!(device.verify(&b("proofMessage"), &b("proofSignature")));
+    }
+
     #[test]
     fn ephemeral_keys_are_new_each_time() {
         assert_ne!(Ephemeral::new().public(), Ephemeral::new().public());
