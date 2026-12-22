@@ -625,7 +625,7 @@ pub(crate) const AGENTS_TOOL: &str = r#"{
       "mode":             { "type": "string", "enum": ["move", "copy"], "description": "import: move (default) keeps the agent's id; copy makes a new agent with a new id" },
       "dry_run":          { "type": "boolean", "description": "import: read and check the archive, say what would be made, and make nothing. move: ask the destination and say what would be sent; stop there" },
       "include":          { "type": "array", "items": { "type": "string", "enum": ["memory", "history"] }, "description": "export: what to put in (default: memory and history)" },
-      "scrub":            { "type": "boolean", "description": "export: also withhold anything shaped like a key or token (default true)" },
+      "scrub":            { "type": "boolean", "description": "export: also withhold anything shaped like a key or token (default true; with hand_over true the default is false, and memory and history are carried as they are)" },
       "hand_over":        { "type": "boolean", "description": "export: a move by file: stop the agent here and mark it handed over once the file is written, so it starts nowhere here until bring_back" },
       "resume":           { "type": "boolean", "description": "move: continue a move that stopped after the agent was handed over, as a new attempt" },
       "force":            { "type": "boolean", "description": "bring_back: of an agent that moved to another computer, start it here although it may be running there" },

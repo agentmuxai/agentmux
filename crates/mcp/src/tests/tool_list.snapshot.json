@@ -2616,7 +2616,7 @@
           "type": "string"
         },
         "scrub": {
-          "description": "export: also withhold anything shaped like a key or token (default true)",
+          "description": "export: also withhold anything shaped like a key or token (default true; with hand_over true the default is false, and memory and history are carried as they are)",
           "type": "boolean"
         },
         "seat": {
