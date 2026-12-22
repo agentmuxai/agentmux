@@ -621,11 +621,12 @@ fn a_removal_nobody_can_sign_again_is_the_persons_to_decide() {
     assert_eq!(super::reseal::held_back(&c.conn, C), None);
     assert!(!super::reseal::any_waiting(&c.conn, C).unwrap(), "written again");
     assert!(!c.chains[C].epoch_contested(), "no doubt left on c");
-    round(&mut c, &mut a);
+    assert!(round(&mut c, &mut a).unsent > 0, "c's push alone did not bring it");
     // a's own round brings what c wrote again.
     round(&mut a, &mut c);
     assert!(!a.chains[C].epoch_contested(), "nor on a");
     assert_eq!(read(&a, "task.1").as_deref(), Some("written on c"));
+    assert_eq!(round(&mut c, &mut a).unsent, 0);
 }
 
 #[test]

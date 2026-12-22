@@ -1,8 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-//! What the last rounds of each collection said, kept in memory for the Vault pane's state line: in sync, behind by some changes, or the
-//! other machines not reached. Nothing here is kept across a start: a machine that has not had a round yet says nothing, and a line
+//! What the last rounds of each collection said, kept in memory for the Vault pane's state line: in sync, behind by some changes, some made
+//! here not with another machine yet, or the other machines not reached. Nothing here is kept across a start: a machine that has not had a round yet says nothing, and a line
 //! older than [`STALE_MS`] is not shown (the loop looks again every few minutes, so a silent loop is itself worth not claiming "in sync").
 
 use std::collections::BTreeMap;
@@ -21,6 +21,8 @@ pub enum Line {
     InSync { at_ms: i64 },
     /// The machines that answered hold this many more changes than this machine has taken yet.
     Behind { by: u64, at_ms: i64 },
+    /// A machine that answered lacks this many changes made here.
+    Unsent { by: u64, at_ms: i64 },
     /// The machine `peer` sends nothing until its person answers what it asks of them.
     PeerAsks { peer: String, at_ms: i64 },
     /// No machine answered.
@@ -38,6 +40,8 @@ struct Seen {
     refused: Option<bool>,
     /// The peer waits for its person (`Round::peer_asks`).
     asks: bool,
+    /// Changes made here that the peer did not hold (`Round::unsent`).
+    unsent: u64,
 }
 
 static SEEN: Mutex<BTreeMap<(String, String), Seen>> = Mutex::new(BTreeMap::new());
@@ -55,7 +59,7 @@ pub fn note(collection: &str, peer: &str, at_ms: i64, ended: &Ended, behind: u64
         _ => return,
     };
     let distrusted = matches!(ended, Ended::Distrusted(_)).then_some(false);
-    seen().insert((collection.to_string(), peer.to_string()), Seen { at_ms, reached, behind: if reached { behind } else { 0 }, refused: distrusted, asks: false });
+    seen().insert((collection.to_string(), peer.to_string()), Seen { at_ms, reached, behind: if reached { behind } else { 0 }, refused: distrusted, asks: false, unsent: 0 });
 }
 
 /// Adds to the round just noted the kinds of the records it had refused (`Round::refused`), if it had any.
@@ -72,6 +76,13 @@ pub fn refused(collection: &str, peer: &str, kinds: &[String]) {
 pub fn asking(collection: &str, peer: &str) {
     if let Some(s) = seen().get_mut(&(collection.to_string(), peer.to_string())) {
         s.asks = true;
+    }
+}
+
+/// Adds to the round just noted how many changes made here the peer did not hold when it ended.
+pub fn unsent(collection: &str, peer: &str, by: u64) {
+    if let Some(s) = seen().get_mut(&(collection.to_string(), peer.to_string())) {
+        s.unsent = by;
     }
 }
 
@@ -175,8 +186,10 @@ pub fn line(collection: &str, now_ms: i64) -> Option<Line> {
         return Some(Line::Behind { by, at_ms });
     }
     let asks = peers.into_iter().zip(&recent).filter(|(_, s)| s.reached && s.asks).max_by_key(|(_, s)| s.at_ms);
+    let unsent = answered.iter().map(|s| s.unsent).max().unwrap_or(0);
     Some(match asks {
         Some((peer, s)) => Line::PeerAsks { peer, at_ms: s.at_ms },
+        None if unsent > 0 => Line::Unsent { by: unsent, at_ms },
         None => Line::InSync { at_ms },
     })
 }

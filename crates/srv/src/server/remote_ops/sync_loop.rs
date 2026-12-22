@@ -327,6 +327,7 @@ async fn sync_once(state: &AppState, store: &Arc<Store>, last: &mut HashMap<(Str
                 status::note(&target.collection, &target.machine, agentmux_common::time::now_ms(), &r.ended, r.behind);
                 // A round that had something refused is not in sync, whatever it took.
                 status::refused(&target.collection, &target.machine, &r.refused);
+                status::unsent(&target.collection, &target.machine, r.unsent);
                 if r.peer_asks {
                     status::asking(&target.collection, &target.machine);
                 }

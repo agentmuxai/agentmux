@@ -20,6 +20,18 @@ fn nothing_is_said_before_a_round_and_the_line_follows_what_the_machines_that_an
 }
 
 #[test]
+fn a_machine_that_lacks_a_change_made_here_is_not_called_in_sync() {
+    let c = "status-unsent";
+    note(c, "a", NOW, &Ended::Synced, 0);
+    unsent(c, "a", 2);
+    note(c, "b", NOW + 1, &Ended::Synced, 0);
+    assert_eq!(line(c, NOW + 2), Some(Line::Unsent { by: 2, at_ms: NOW + 1 }), "one machine that has it does not speak for the other");
+    note(c, "a", NOW + 3, &Ended::Synced, 0);
+    assert_eq!(line(c, NOW + 4), Some(Line::InSync { at_ms: NOW + 3 }));
+    forget(c);
+}
+
+#[test]
 fn a_restore_that_a_round_put_right_is_said_for_an_hour_and_not_when_nothing_was_taken_back() {
     let c = "status-restored";
     assert_eq!(restored(c, NOW), None, "none yet");

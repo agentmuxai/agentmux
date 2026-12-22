@@ -38,10 +38,11 @@ pub struct SyncLine {
     // `in_sync`, `behind`, `unreachable`, `waiting` (not all that came could be applied), `clock` or `refused` (not all was
     // taken, `clock` for a date ahead), `review` (entries only here wait to be kept or deleted), `peer_review` (another
     // machine holds entries back until something is settled there), `unshared` (changes made here wait for a machine to be
-    // removed), `new_key` (they wait for a new key: the machine to be removed is no longer listed), or `no_agent` or `no_key`
+    // removed), `unsent` (changes made
+    // here that another machine does not hold yet), `new_key` (they wait for a new key: the machine to be removed is no longer listed), or `no_agent` or `no_key`
     // when this machine cannot share at all.
     pub state: String,
-    // For `behind`, how many changes the others hold that this machine has not taken yet; for `waiting`, how many could not be applied; for `review`, `unshared` and `new_key`, how many entries wait.
+    // For `behind`, how many changes the others hold that this machine has not taken yet; for `waiting`, how many could not be applied; for `unsent`, how many made here are not with another machine; for `review`, `unshared` and `new_key`, how many entries wait.
     pub behind: u32,
     // When the round it comes from ended, in milliseconds.
     #[ts(type = "number")]
@@ -195,6 +196,7 @@ pub fn sync_line(conn: &Connection, collection: &str, now_ms: i64) -> Option<Syn
             let name = super::sharing_remove::machines(conn, collection).into_iter().find(|m| m.id == peer).map(|m| m.name);
             SyncLine { state: "peer_review".into(), behind: 0, at: at_ms, machine: name, stuck_id: None, stuck_name: None, stuck_gone: false }
         }
+        Line::Unsent { by, at_ms } => SyncLine { state: "unsent".into(), behind: u32::try_from(by).unwrap_or(u32::MAX), at: at_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false },
         Line::Unreachable { at_ms } => SyncLine { state: "unreachable".into(), behind: 0, at: at_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false },
     })
 }

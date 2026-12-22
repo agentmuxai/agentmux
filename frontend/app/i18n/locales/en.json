@@ -3545,6 +3545,8 @@
     "vault.sharing.syncInSync": "In sync, checked {{when}}",
     "vault.sharing.syncBehind.one": "{{count}} change from your other computers is still to come",
     "vault.sharing.syncBehind.other": "{{count}} changes from your other computers are still to come",
+    "vault.sharing.syncUnsent.one": "Not in sync: {{count}} change made here hasn't reached all your other computers yet",
+    "vault.sharing.syncUnsent.other": "Not in sync: {{count}} changes made here haven't reached all your other computers yet",
     "vault.sharing.syncClock": "Not in sync: some changes are dated in the future. Check the date and time on your computers.",
     "vault.sharing.syncRefused": "Not in sync: some changes were refused, and are tried again",
     "vault.sharing.syncWaiting.one": "{{count}} change could not be applied here yet",

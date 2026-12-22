@@ -152,6 +152,7 @@ function SyncLine(props: { sharing: VaultSharing }): JSX.Element {
                 <p class="vault-sync-line warden-manager-dim" data-state={line().state}>
                     <Show when={line().state === "in_sync"}>{t("vault.sharing.syncInSync", { when: formatWhen(line().at) })}</Show>
                     <Show when={line().state === "behind"}>{t("vault.sharing.syncBehind", { count: line().behind })}</Show>
+                    <Show when={line().state === "unsent"}>{t("vault.sharing.syncUnsent", { count: line().behind })}</Show>
                     <Show when={line().state === "unreachable"}>{t("vault.sharing.syncUnreachable", { when: formatWhen(line().at) })}</Show>
                     <Show when={line().state === "no_agent"}>{t("vault.sharing.syncNoAgent")}</Show>
                     <Show when={line().state === "no_key"}>{t("vault.sharing.syncNoKey")}</Show>

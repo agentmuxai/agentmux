@@ -105,11 +105,13 @@ pub struct Round {
     pub behind: u64,
     /// The peer sends nothing until its person answers what it asks of them.
     pub peer_asks: bool,
+    /// How many of this machine's own changes the peer did not hold when the round ended.
+    pub unsent: u64,
 }
 
 impl Round {
     fn new() -> Round {
-        Round { ended: Ended::Synced, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled: 0, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new(), skewed: Vec::new(), rewound: false, taken_back: 0, behind: 0, peer_asks: false }
+        Round { ended: Ended::Synced, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled: 0, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new(), skewed: Vec::new(), rewound: false, taken_back: 0, behind: 0, peer_asks: false, unsent: 0 }
     }
 
     fn end(mut self, ended: Ended) -> Round {
@@ -464,7 +466,7 @@ fn write_again<S: Session>(s: &mut S, collection: &str, peer_has: u64, out: &mut
 }
 
 /// Pushes what the peer lacks, batch by batch, until it holds all of it or a batch moves nothing.
-fn push_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str, mut theirs: log::Vector, out: &mut Round) -> Result<(), Ended> {
+fn push_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str, mut theirs: log::Vector, out: &mut Round) -> Result<log::Vector, Ended> {
     let me = lent(s, |ctx| ctx.me.id.to_string())?;
     let mut written_again = false;
     for _ in 0..MAX_BATCHES {
@@ -508,7 +510,16 @@ fn push_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
             break;
         }
     }
-    Ok(())
+    Ok(theirs)
+}
+
+/// How many of this machine's own changes the peer (`theirs`) does not hold.
+fn unsent<S: Session>(s: &mut S, collection: &str, theirs: &Vector) -> Result<u64, Ended> {
+    lent(s, |ctx| {
+        let me = ctx.me.id.to_string();
+        log::vector(ctx.conn, collection).map(|mine| mine.get(&me).copied().unwrap_or(0).saturating_sub(theirs.get(&me).copied().unwrap_or(0)))
+    })?
+    .map_err(db)
 }
 
 /// How many changes the peer showed (`theirs`) that this machine does not hold now.
@@ -601,10 +612,12 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
         // After the pull: what the others wrote to the same record meanwhile is then in its state, and a write this
         // machine made that it no longer is the state of is not written again over it.
         // Nothing is sent while a look after being away is not finished, or its person has not answered.
+        let mut theirs = held.vector.clone();
         if !lent(s, |ctx| away::holds(ctx.conn, collection, ctx.now_ms))?.map_err(db)? {
             reissue(s, collection, &mut out)?;
-            push_all(s, peer, collection, held.vector.clone(), &mut out)?;
+            theirs = push_all(s, peer, collection, theirs, &mut out)?;
         }
+        out.unsent = unsent(s, collection, &theirs)?;
         sweep(s, collection)?;
         // A round that finished has brought every removal here. One that could not finish its look stays away.
         lent(s, |ctx| -> rusqlite::Result<()> {

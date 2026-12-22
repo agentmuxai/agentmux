@@ -328,6 +328,8 @@ describe("how this computer stands with the others", () => {
             [{ state: "in_sync", behind: 0, at }, /In sync, checked 5 min ago/],
             [{ state: "behind", behind: 1, at }, /^1 change from your other computers is still to come$/],
             [{ state: "behind", behind: 12, at }, /^12 changes from your other computers are still to come$/],
+            [{ state: "unsent", behind: 1, at }, /^Not in sync: 1 change made here hasn't reached all your other computers yet$/],
+            [{ state: "unsent", behind: 3, at }, /^Not in sync: 3 changes made here haven't reached all your other computers yet$/],
             [{ state: "unreachable", behind: 0, at }, /Your other computers could not be reached, last tried 5 min ago/],
             [{ state: "no_agent", behind: 0, at }, /This computer cannot share yet: it has no agent to sign its requests with/],
             [{ state: "no_key", behind: 0, at }, /This computer cannot share yet: its Vault key could not be read/],
