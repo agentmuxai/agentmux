@@ -173,6 +173,22 @@ async fn a_no_makes_no_password_and_types_nothing() {
     assert!(activity.contains(&s.auth.agent_id) && activity.contains("denied"), "the refusal is recorded as the agent's: {activity}");
 }
 
+#[tokio::test]
+async fn a_site_with_a_saved_sign_in_asks_about_a_new_account_every_time() {
+    use crate::server::browser_site_permissions as perms;
+    let s = setup(None).await;
+    let space = crate::backend::vault::signins::Space { profile: "personal".into(), origin: s.site.clone(), realm: String::new(), proxy: false };
+    crate::backend::vault::signins::save(&s.state.identity_store, &space, "sam@example.com", "the one that works").unwrap();
+    perms::add_kind(&s.state, &s.auth.agent_id, &s.site, perms::ACCOUNTS).unwrap();
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Deny));
+    let (status, body) = generate(&s).await;
+    let asked = ask.await.unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(asked.account && !asked.offer_always && asked.silence_is_no, "asked again, with no Always, and silence is a no");
+    assert!(asked.reason.contains("already saved"), "{}", asked.reason);
+    assert!(asked_of(&s, "signup_fill").is_empty(), "nothing typed");
+}
+
 /// A password-change form on the site: the saved sign-in it changes, and a host that says the form is one.
 fn change_form(s: &Setup, saved_as: &str, saved_password: &str) -> String {
     let space = crate::backend::vault::signins::Space { profile: "personal".into(), origin: s.site.clone(), realm: String::new(), proxy: false };

@@ -213,7 +213,9 @@ The script of §5.1 also marks a **new-password field**:
 - two `type=password` fields in one form where the second's label, name or `autocomplete` says confirm, repeat or retype; or
 - a form with a password field and a submit button labelled like "Create account", "Sign up", "Register" or "Join", with no `current-password` field.
 
-A form that also holds a `current-password` field is a **password change** (§7.3).
+A form that also asks for the current password is a **password change** (§7.3). That field is the one marked `current-password`; else one called current or old; else, in a form that marks nothing, the first of its password fields when the second is called new or there are three, and the second is not a confirmation of the first.
+
+A new account asked for on a site that already has a saved sign-in in the tab's profile is asked every time, with no *Always*, and silence is a no: the form may be a password change that looks like a sign-up.
 
 ### 6.2 "Use a strong password"
 

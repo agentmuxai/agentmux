@@ -187,6 +187,13 @@ pub fn vault_for(store: &Store, profile: &str) -> Result<String, String> {
     })
 }
 
+/// Whether `s` keeps a sign-in for the site that was sent to it (one made on a sign-up never sent doesn't count).
+/// Not being able to read counts as keeping one.
+pub fn any_sent(store: &Store, s: &Space) -> bool {
+    let unsent = |row: &VaultRow| tags_of(row).iter().any(|t| t == super::signups::UNCONFIRMED);
+    held(store, s).map_or(true, |rows| rows.iter().any(|row| !unsent(row)))
+}
+
 /// The sign-ins kept for `s`, newest first.
 pub(super) fn held(store: &Store, s: &Space) -> Result<Vec<VaultRow>, String> {
     let vault = vault_for(store, &s.profile)?;
