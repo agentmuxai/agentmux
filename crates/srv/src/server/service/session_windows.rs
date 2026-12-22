@@ -225,7 +225,7 @@ pub(crate) fn snapshot_session_of(store: &Store, for_quit: bool, open: Option<&s
     };
     let mut windows = entries(super::session_restore::snapshot_workspace);
     windows.extend(waiting_windows(store, &live_ws));
-    if windows.is_empty() {
+    if windows.is_empty() && !pane_in_another_window(store, &live_ws) {
         // Every open window is empty. Recorded so: with no record made, the one from before their panes were closed
         // would be kept, and would bring them back.
         windows = entries(super::session_restore::snapshot_empty_workspace);
@@ -247,6 +247,12 @@ pub(crate) fn snapshot_session_of(store: &Store, for_quit: bool, open: Option<&s
         }
     }
     Some(record)
+}
+
+/// Whether a window outside `saved` (a floating pane's that the host does not list, a subwindow) holds a pane. A record
+/// would not bring that pane back, so no empty one is made over the record that may.
+fn pane_in_another_window(store: &Store, saved: &std::collections::HashSet<String>) -> bool {
+    open_workspace_ids(store).difference(saved).any(|ws| super::session_restore::snapshot_workspace(store, ws).is_some())
 }
 
 /// The restored windows still waiting for the main window to open them
