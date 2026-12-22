@@ -15,7 +15,8 @@ use crate::backend::memory::dream_groups::{never_ids, parse_groups, place, Group
 
 /// The answer for `draft` when given, else for the saved setting. A list that cannot be read is answered with the reason and no
 /// groups, because the panel shows the fault beside what the person typed.
-pub(crate) fn view(state: &AppState, draft: Option<&Value>, now_ms: u64) -> Value {
+pub(crate) fn view(state: &AppState, draft: Option<&Value>, now_ms: i64) -> Value {
+    let now_ms = now_ms.max(0) as u64;
     let settings = state.config_watcher.get_settings().extra.clone();
     let source = draft.or_else(|| settings.get(SETTING_GROUPS));
     let groups = match parse_groups(source) {
