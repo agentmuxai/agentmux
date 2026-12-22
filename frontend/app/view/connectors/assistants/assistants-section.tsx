@@ -132,7 +132,8 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
     const [scopesOpen, setScopesOpen] = createSignal(false);
     const [activityOpen, setActivityOpen] = createSignal(false);
     const [ending, setEnding] = createSignal(false);
-    const busy = () => props.m.held(props.row.id);
+    // Pause, Resume and Disconnect stay open while the list cannot be read: the person can always stop an assistant.
+    const busy = () => props.m.busy() === props.row.id;
     const paused = () => props.row.status === "paused";
     const status = () => rowStatus(props.row);
     const used = () => usedLabel(props.row);

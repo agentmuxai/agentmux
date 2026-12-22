@@ -299,10 +299,10 @@ describe("the section", () => {
         }
     });
 
-    it("keeps a row's switches off when the read after its change failed, until a read succeeds", async () => {
+    it("keeps a row's switches off when the read after its change failed, until a read succeeds, and still lets the person stop it", async () => {
         render(() => <AssistantsSection visible={() => true} />);
         fireEvent.click(await screen.findByRole("button", { name: "What it can do" }));
-        list.mockRejectedValueOnce(new Error("the list could not be read"));
+        list.mockRejectedValue(new Error("the list could not be read"));
         fireEvent.click(await screen.findByRole("switch", { name: "Work on its tasks" }));
         await waitFor(() => expect(scopes).toHaveBeenCalledTimes(1));
         await screen.findByText("the list could not be read");
@@ -310,6 +310,14 @@ describe("the section", () => {
         expect(other().disabled).toBe(true);
         fireEvent.click(other());
         expect(scopes).toHaveBeenCalledTimes(1);
+        // The person can always stop an assistant, also while the list cannot be read.
+        expect((screen.getByRole("button", { name: "End connection" }) as HTMLButtonElement).disabled).toBe(false);
+        const pause = screen.getByRole("button", { name: "Pause" }) as HTMLButtonElement;
+        expect(pause.disabled).toBe(false);
+        fireEvent.click(pause);
+        await waitFor(() => expect(act).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", action: "pause" }));
+        await waitFor(() => expect((screen.getByRole("button", { name: "Pause" }) as HTMLButtonElement).disabled).toBe(false));
+        expect(other().disabled).toBe(true);
         list.mockResolvedValue(answer([row({ scopes: ["tasks", "tasks:write", "status"] })]));
         fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
         await waitFor(() => expect(other().disabled).toBe(false));
