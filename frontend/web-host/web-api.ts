@@ -259,6 +259,34 @@ function linkAndClipboardApi() {
     } satisfies Partial<AppApi>;
 }
 
+/**
+ * Notifications through the browser: srv decides what is worth one, the desktop's launcher shows them, and here the
+ * tab does. A phone's browser shows them only from a service worker, which this page has none of.
+ */
+function systemNotificationsApi(): SystemNotificationsHostApi {
+    const shown = new Map<string, Notification>();
+    const able = () => typeof Notification === "function" && !/Android|iPhone|iPad/i.test(navigator.userAgent);
+    const state = (): SystemNotificationsState => (able() ? Notification.permission : "unsupported");
+    return {
+        state,
+        request: async () => (able() ? Notification.requestPermission() : "unsupported"),
+        show({ tag, title, body }, onClick) {
+            if (state() !== "granted") return;
+            const notification = new Notification(title, { tag, body });
+            notification.onclick = () => {
+                window.focus();
+                notification.close();
+                onClick();
+            };
+            shown.set(tag, notification);
+        },
+        close(tag) {
+            shown.get(tag)?.close();
+            shown.delete(tag);
+        },
+    };
+}
+
 /** Who and where this host is, with no srv key. */
 function identityAndEnvApi(platform: NodeJS.Platform) {
     return {
@@ -442,5 +470,6 @@ export function buildWebApi(options: { streamedBrowserPane?: boolean } = {}): Ap
         ...logAndDialogApi(),
         ...loginApi(),
         ...dragApi(),
+        systemNotifications: systemNotificationsApi(),
     } satisfies AppApi;
 }
