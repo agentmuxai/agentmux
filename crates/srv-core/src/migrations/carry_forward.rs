@@ -233,8 +233,10 @@ pub fn try_from_previous_version(db_dir: &Path, version: &str) -> Result<Option<
 ///   templates, their catalogs and the reporters the person pinned (`backend/job_templates`, `backend/jobs/reporters.rs`).
 /// - `dev-servers.json`: the dev servers kept up for container agents, which the module's own text says an upgrade keeps
 ///   (`backend/dev_keepalive.rs`).
+/// - `turn_gate_marks.json`: which agents still wait on their person (`backend/turn_gate.rs`); without it an upgrade forgets them.
+///   It is read when the server's services start, after this copy.
 /// The viewer's certificate and key go along too, as a pair ([`carry_viewer_certificate`]).
-const DATA_ROOT_FILES: [&str; 10] = [
+const DATA_ROOT_FILES: [&str; 11] = [
     "lan-seen-agents.json",
     "sessions.bin",
     "tower-peers.json",
@@ -245,6 +247,7 @@ const DATA_ROOT_FILES: [&str; 10] = [
     "job-template-catalogs.json",
     "job-reporters.json",
     "dev-servers.json",
+    "turn_gate_marks.json",
 ];
 
 /// The folder of the viewer's certificate under a data root, and its two files (`backend/viewer/cert.rs`).
