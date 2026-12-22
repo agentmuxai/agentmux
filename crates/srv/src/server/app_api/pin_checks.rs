@@ -47,10 +47,15 @@ pub(super) fn refuse_reason(kind: &str, agent: &str, channel: &str, how: Change,
     }
 }
 
-/// Whether the computer that hosts the name said what it holds. A WAN pin's host is not asked.
-pub(super) fn host_answered(kind: &str, agent: &str) -> bool {
+/// Whether the computer that hosts the name confirmed the change. For a move only its holding the refused key does: "not here"
+/// says that the name left it, not that this is the right key, and a name deleted there looks the same as one that moved. For a
+/// forget, any answer that does not hold the pinned key does. A WAN pin's host is not asked.
+pub(super) fn host_confirms(kind: &str, agent: &str, how: Change) -> bool {
     let says = if kind == "lan" { lan_refusals::get(agent).and_then(|r| r.host_says) } else { None };
-    matches!(says, Some(HostSays::HoldsRefusedKey | HostSays::HoldsPinnedKey | HostSays::HoldsOtherKey | HostSays::NotHere))
+    match how {
+        Change::Adopt => matches!(says, Some(HostSays::HoldsRefusedKey)),
+        Change::Forget => matches!(says, Some(HostSays::HoldsRefusedKey | HostSays::HoldsOtherKey | HostSays::NotHere)),
+    }
 }
 
 /// A key the name once moved off is not taken back by a review: the request is refused with the sentence that says when

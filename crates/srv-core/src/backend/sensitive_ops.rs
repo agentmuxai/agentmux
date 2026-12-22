@@ -126,9 +126,9 @@ pub fn spec(name: &str) -> Option<&'static OpSpec> {
     OPS.iter().find(|o| o.op == name)
 }
 
-/// The `host` fact of a pin change: the computer that hosts the name said what it holds, or it did not. When it did not, the
+/// The `host` fact of a pin change: the computer that hosts the name confirmed the change, or it did not. When it did not, the
 /// banner says so and the countdown is longer.
-pub const HOST_ANSWERED: &str = "answered";
+pub const HOST_CONFIRMED: &str = "confirmed it";
 pub const HOST_SILENT: &str = "did not confirm it";
 
 /// The least a countdown lasts for a run that reaches outside AgentMux, in seconds.

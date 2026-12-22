@@ -24,7 +24,7 @@ use super::folder_overlap_ask::{asker_named, refuse, Asker, Refusal};
 use super::pin_review::{self, Held, Key};
 use super::pins::{confirm_shown, label, Change};
 use super::*;
-use crate::backend::sensitive_ops::{HOST_ANSWERED, HOST_SILENT};
+use crate::backend::sensitive_ops::{HOST_CONFIRMED, HOST_SILENT};
 use crate::backend::sensitive_requests as requests;
 use crate::server::caller::Caller;
 use crate::server::reactive::lan_continuity::fingerprint;
@@ -134,12 +134,12 @@ pub(super) fn describe(state: &AppState, kind: &str, expect: Option<&str>, how: 
 }
 
 /// The facts a request carries: only what AgentMux recorded.
-fn facts_of(agent: &str, kind: &str, channel: &str, how: Change, shown: &Shown, host_answered: bool) -> BTreeMap<String, String> {
+fn facts_of(agent: &str, kind: &str, channel: &str, how: Change, shown: &Shown, host_confirms: bool) -> BTreeMap<String, String> {
     let mut facts = BTreeMap::from([
         ("agent".to_string(), agent.to_string()),
         ("pin".to_string(), pin_review::pin_label(kind, channel)),
         ("from".to_string(), shown.from.clone()),
-        ("host".to_string(), if host_answered { HOST_ANSWERED } else { HOST_SILENT }.to_string()),
+        ("host".to_string(), if host_confirms { HOST_CONFIRMED } else { HOST_SILENT }.to_string()),
     ]);
     if how == Change::Adopt {
         facts.insert("to".to_string(), shown.to.clone());
@@ -194,7 +194,7 @@ pub(crate) async fn ask(state: &AppState, asker: &Asker, req: &AskRequest, now_m
         return Err(refuse(StatusCode::TOO_MANY_REQUESTS, "Agents ask_pin_change: too many pin changes are waiting for review; try again shortly"));
     }
     let op = pin_review::op_for(change);
-    let mut facts = facts_of(&agent, &req.kind, channel, how, &shown, super::pin_checks::host_answered(&req.kind, &agent));
+    let mut facts = facts_of(&agent, &req.kind, channel, how, &shown, super::pin_checks::host_confirms(&req.kind, &agent, how));
     // A request already open for exactly this change is joined with the facts it was filed with, so that the host answering (or
     // falling silent) in between does not start a second countdown for one change.
     let same = |r: &requests::Request| r.facts.iter().filter(|(k, _)| *k != "host").eq(facts.iter().filter(|(k, _)| *k != "host"));

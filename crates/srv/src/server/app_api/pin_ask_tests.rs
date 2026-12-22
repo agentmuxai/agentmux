@@ -14,7 +14,9 @@ use crate::server::reactive::lan_cause::HostSays;
 use crate::server::reactive::lan_continuity;
 
 fn asker(slug: &str) -> Asker {
-    Asker { uid: format!("uid-{slug}"), slug: slug.into(), name: slug.to_uppercase(), block_id: "pane-1".into() }
+    // A uid of this test's own: the request registry is shared by every test and caps what one agent has open.
+    let uid = format!("uid-{slug}-{}", std::thread::current().name().unwrap_or_default());
+    Asker { uid, slug: slug.into(), name: slug.to_uppercase(), block_id: "pane-1".into() }
 }
 
 fn fenn() -> Asker {
@@ -394,6 +396,18 @@ async fn the_countdown_is_longer_and_says_so_when_the_names_computer_did_not_con
     let answered = filed(&ask(&state, &fenn(), &move_req("pinrev-q", "key-b"), now()).await.unwrap());
     assert_eq!((spec.window_secs_for(&answered.facts), spec.fallback_window_secs_for(&answered.facts)), (30, 60));
     assert!(!answered.summary.contains("confirm") && !answered.summary.contains("host"), "{}", answered.summary);
+
+    // "Not here" says the name left that computer, not that the refused key is the right one: it confirms a forget, not a move.
+    seed(&state, "pinrev-t", "key-a", "key-b");
+    lan_refusals::set_host_says("pinrev-t", "key-b", HostSays::NotHere);
+    let moved = filed(&ask(&state, &fenn(), &move_req("pinrev-t", "key-b"), now()).await.unwrap());
+    assert_eq!(spec.window_secs_for(&moved.facts), 60);
+    assert!(moved.summary.ends_with("; the name's computer did not confirm it"), "{}", moved.summary);
+    seed(&state, "pinrev-u", "key-a", "key-b");
+    lan_refusals::set_host_says("pinrev-u", "key-b", HostSays::NotHere);
+    let forgotten = filed(&ask(&state, &fenn(), &forget_req("pinrev-u", "key-a"), now()).await.unwrap());
+    assert_eq!(crate::backend::sensitive_ops::spec("sender_pin_forget").unwrap().window_secs_for(&forgotten.facts), 30);
+    assert!(!forgotten.summary.contains("confirm"), "{}", forgotten.summary);
 }
 
 #[tokio::test]
