@@ -65,6 +65,12 @@ pub(super) async fn forward_inject_to_peer(
     if !peer.auth_key.is_empty() {
         fwd = fwd.header(AUTH_KEY_HEADER, peer.auth_key);
     }
+    // A Jekt v2 message that leaves for a LAN peer: the install it goes to is noted, so only that install's receipt settles it.
+    if crate::backend::lan::envelope_send::is_lan_forward_kind(peer.kind) && forwarded_req.message.starts_with(crate::backend::jekt_v2::PREFIX) {
+        if let (Some(msg), Some(install)) = (forwarded_req.request_id.as_deref(), crate::backend::lan::envelope_send::peer_install_id(peer.url)) {
+            crate::backend::jekt_receipts::note_install(msg, &install);
+        }
+    }
     fwd = crate::backend::lan::envelope_send::attach_forward(fwd, crate::backend::lan::envelope_send::is_lan_forward_kind(peer.kind), peer.url, files_head.as_deref());
 
     match fwd.send().await {

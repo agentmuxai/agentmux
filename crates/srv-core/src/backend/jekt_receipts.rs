@@ -118,6 +118,18 @@ pub fn record(msg: &str, hash: &str, from: &str, agent: &str, install: Option<&s
     l.sent.insert(msg.to_string(), Sent { attempts: 1, max_attempts: 1, last_at: now, hop_life_secs: 0, expires: None, resend: false, ended: false, hashes: vec![hash.to_string()], from: from.to_lowercase(), agent: agent.to_lowercase(), install: install.map(str::to_string), at: now });
 }
 
+/// The install a recorded message was sent to, once the forward knows it (the envelope is made before the peer is chosen again on a
+/// resend, so it is noted where the message leaves, each time): a receipt is then taken only from that install. The latest one named
+/// stands, as a message tried on another peer is answered by the one that took it. Nothing for a message this machine did not send.
+pub fn note_install(msg: &str, install: &str) {
+    if install.is_empty() {
+        return;
+    }
+    if let Some(sent) = ledger().sent.get_mut(msg) {
+        sent.install = Some(install.to_string());
+    }
+}
+
 /// Whether a sent message is still pending in the outbox: kept there (`expires` set), not settled by a final receipt, and not
 /// ended by the outbox with no receipt (`ended`): an ended entry is no longer live there, so it gives way like any other.
 fn pending(sent: &Sent, kept: Option<&Kept>) -> bool {
@@ -893,6 +905,26 @@ mod tests {
         assert!(matches!(take(&line("never-sent-1", State::Delivered, None, &instance()), &proof("parlo", &instance())), Taken::Dropped(_)));
         assert!(matches!(take(&format!("{PREFIX}not json"), &proof("parlo", &instance())), Taken::Dropped(_)));
         assert_eq!(state_of("ledger-msg-2"), None, "nothing of it was kept");
+    }
+
+    #[test]
+    fn a_message_noted_as_sent_to_an_install_is_settled_only_by_a_receipt_from_it() {
+        // Recorded where the envelope is made (no install yet), then noted where it leaves for a peer.
+        record("ledger-msg-install-1", &hash(), "beeb", "parlo", None, NOW);
+        note_install("ledger-msg-install-1", "install-a");
+        let text = line("ledger-msg-install-1", State::Delivered, None, &instance());
+        let key = Some(instance().verifying_key().to_bytes());
+        let other = Proof { agent: "parlo", install: Some("install-b"), key };
+        assert_eq!(take(&text, &other), Taken::Dropped("not from the install the message went to"), "another install, right hash and key");
+        assert_eq!(state_of("ledger-msg-install-1"), None);
+        let right = Proof { agent: "parlo", install: Some("install-a"), key };
+        assert!(matches!(take(&text, &right), Taken::Kept(Kept { state: State::Delivered, .. })));
+        // An empty id names nothing, and a message that was never sent here gets nothing.
+        record("ledger-msg-install-2", &hash(), "beeb", "parlo", None, NOW);
+        note_install("ledger-msg-install-2", "");
+        note_install("never-sent-install", "install-a");
+        let text = line("ledger-msg-install-2", State::Delivered, None, &instance());
+        assert!(matches!(take(&text, &other), Taken::Kept(_)), "with no install known the check is as before");
     }
 
     #[test]
