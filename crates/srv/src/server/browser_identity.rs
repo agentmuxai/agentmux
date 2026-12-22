@@ -37,7 +37,12 @@ pub(crate) fn profile_id(identity: &str) -> Option<&str> {
 
 /// The ids of the named profiles there are, or `None` when they can't be read.
 pub(crate) fn profile_ids() -> Option<HashSet<String>> {
-    match crate::server::app_api::browser_profiles_list() {
+    ids_of(crate::server::app_api::browser_profiles_list())
+}
+
+/// The ids in a read of the profiles, `None` for a read that failed.
+pub(crate) fn ids_of(read: Result<Vec<BrowserProfile>, String>) -> Option<HashSet<String>> {
+    match read {
         Ok(ps) => Some(ps.into_iter().map(|p| p.id).collect()),
         Err(e) => {
             tracing::warn!(error = %e, "[browser-identity] couldn't read the browser profiles");
@@ -82,6 +87,16 @@ pub(crate) fn live_jars(state: &AppState) -> Option<Vec<String>> {
     Some(set.into_iter().collect())
 }
 
+/// Whether a tab may name profile `id`, given the profiles there are (`None` when they can't be read).
+fn check_profile(id: &str, known: Option<HashSet<String>>) -> Result<(), String> {
+    let known = known.ok_or("couldn't read the browser profiles")?;
+    if known.contains(id) {
+        Ok(())
+    } else {
+        Err(format!("there is no browser profile {id:?}"))
+    }
+}
+
 /// Check the identity a client gives a new browser tab (`pane.open`): an
 /// Incognito one that is well formed, within the cap unless it shares a jar
 /// already open. Anything else
@@ -90,8 +105,7 @@ pub(crate) fn check_new_tab(state: &AppState, meta: &MetaMapType) -> Result<(), 
     let Some(v) = meta.get(IDENTITY_META_KEY) else { return Ok(()) };
     let identity = v.as_str().unwrap_or("");
     if let Some(id) = profile_id(identity) {
-        let known = profile_ids().ok_or("couldn't read the browser profiles")?;
-        return if known.contains(id) { Ok(()) } else { Err(format!("there is no browser profile {id:?}")) };
+        return check_profile(id, profile_ids());
     }
     if !is_incognito(identity) {
         return Err(format!("{IDENTITY_META_KEY} must be incognito:<id> or profile:<id>"));
@@ -255,7 +269,13 @@ pub(crate) async fn requested_or_own(state: &AppState, agent_id: &str, requested
 /// or container, browses as its own profile ([`requested_by_container`] for the container's other rules).
 pub(crate) fn for_agent_open(state: &AppState, meta: &mut MetaMapType, owner: &str, requested: Option<&str>, from_container: bool) -> Result<(), String> {
     let requested = if from_container { requested_by_container(requested)? } else { requested.unwrap_or("own") };
-    let profiles = crate::server::app_api::browser_profiles_list()?;
+    // An Incognito or Personal tab needs no list of profiles; a named one, or the agent's own, can't be had without it.
+    let listless = ["incognito", "personal"].iter().any(|r| requested.trim().eq_ignore_ascii_case(r));
+    let profiles = match crate::server::app_api::browser_profiles_list() {
+        Ok(profiles) => profiles,
+        Err(_) if listless => Vec::new(),
+        Err(e) => return Err(e),
+    };
     if let Some(identity) = identity_for_agent(owner, requested, &profiles)? {
         meta.insert(IDENTITY_META_KEY.to_string(), json!(identity));
         check_new_tab(state, meta)?;
@@ -458,9 +478,14 @@ mod tests {
         };
         assert!(check_new_tab(&state, &MetaMapType::new()).is_ok());
         assert!(check_new_tab(&state, &with(json!("incognito:short"))).is_err());
-        // Profiles work on every platform: an unknown one is refused as unknown.
-        let unknown = check_new_tab(&state, &with(json!("profile:p-none"))).unwrap_err();
+        // Profiles work on every platform: an unknown one is refused as unknown, and no profile passes while the list
+        // can't be read (as here, where srv has no shared folder unless the machine gives it one).
+        assert!(check_new_tab(&state, &with(json!("profile:p-none"))).is_err());
+        let unknown = check_profile("p-none", Some(HashSet::new())).unwrap_err();
         assert!(unknown.contains("there is no browser profile"), "{unknown}");
+        let unread = check_profile("p-work", None).unwrap_err();
+        assert!(unread.contains("couldn't read the browser profiles"), "{unread}");
+        assert!(check_profile("p-work", Some(["p-work".to_string()].into())).is_ok());
         assert!(check_new_tab(&state, &with(json!("profile:Bad Id"))).is_err());
         assert!(check_new_tab(&state, &with(json!(5))).is_err());
         let ok = check_new_tab(&state, &with(json!("incognito:cccccccc-3333")));

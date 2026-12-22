@@ -99,12 +99,20 @@ fn a_message_that_waits_is_recorded_for_its_lead_and_the_lead_is_told_without_it
 }
 
 #[test]
-fn an_agent_with_no_lead_to_ask_records_nothing_and_the_person_is_its_only_reader() {
+fn an_agent_with_no_lead_to_ask_has_its_message_passed_to_the_person_at_once() {
     let (s, mut env) = (store(), Fake::new());
     env.lead = None;
     assert!(record(&s, &env, &waiting("m-1", "drone"), "Beeb", NOW).is_none());
-    assert!(s.jekt_waiting_get("uid-beeb", "m-1").unwrap().is_none());
-    assert!(env.told.borrow().is_empty());
+    let row = s.jekt_waiting_get("uid-beeb", "m-1").unwrap().unwrap();
+    assert_eq!((row.state, row.lead.as_str(), row.decided_by.as_str()), (WaitState::Raised, "", "no-lead"));
+    let named: Vec<_> = s.jekt_waiting_raised_in_block("block-beeb", NOW - 1).unwrap().into_iter().map(|r| r.msg_id).collect();
+    assert_eq!(named, ["m-1"], "the pane draws the person's card for what srv names");
+    assert!(env.told.borrow().is_empty(), "there is nobody to tell");
+    // The same message delivered again changes nothing; another under the same id is shown to the person as a collision.
+    record(&s, &env, &waiting("m-1", "drone"), "Beeb", NOW + 1);
+    assert!(s.jekt_waiting_collisions_in_block("block-beeb", NOW - 1).unwrap().is_empty());
+    record(&s, &env, &waiting("m-1", "other"), "Beeb", NOW + 2);
+    assert_eq!(s.jekt_waiting_collisions_in_block("block-beeb", NOW - 1).unwrap().len(), 1);
 }
 
 #[test]
@@ -474,4 +482,50 @@ fn a_leaders_confirm_lifts_the_mark_of_that_message_and_leaves_a_mark_carried_fr
     assert!(mark_of("lw-root").is_none());
     assert!(mark_of("lw-carried").is_some(), "the mark carried from it is another message's STOP: the lead never saw that message");
     crate::backend::turn_gate::clear("lw-carried");
+}
+
+/// What the pane `block` is told was passed to the person, and what its lead has.
+fn named(s: &Store, block: &str) -> (Vec<String>, Vec<String>) {
+    let view = crate::backend::jekt_wait_panel::view(s, block);
+    (view.raised, view.led)
+}
+
+fn in_block<'a>(block: &'a str, msg: &'a str) -> NewWaiting<'a> {
+    NewWaiting { block_id: block, ..waiting(msg, "drone") }
+}
+
+#[test]
+fn a_message_the_store_will_not_take_is_still_named_as_passed_to_the_person() {
+    let (s, mut env) = (store(), Fake::new());
+    s.jekt_waiting_refuse_inserts();
+    assert!(record(&s, &env, &in_block("block-refused-led", "m-led"), "Beeb", NOW).is_none(), "nothing for a lead to decide");
+    env.lead = None;
+    record(&s, &env, &in_block("block-refused-alone", "m-alone"), "Beeb", NOW);
+    assert_eq!(named(&s, "block-refused-led"), (vec!["m-led".to_string()], Vec::new()));
+    assert_eq!(named(&s, "block-refused-alone"), (vec!["m-alone".to_string()], Vec::new()));
+    assert!(env.told.borrow().is_empty());
+    // The person puts it away: it is not named again.
+    crate::backend::jekt_wait_panel::seen(&s, "block-refused-led", &["m-led".to_string()]);
+    assert_eq!(named(&s, "block-refused-led"), (Vec::new(), Vec::new()));
+}
+
+#[test]
+fn a_message_in_a_pane_that_names_no_agent_is_named_as_passed_to_the_person() {
+    let s = store();
+    let mut pane = crate::backend::obj::Block { oid: "block-no-agent".to_string(), ..Default::default() };
+    s.insert(&mut pane).unwrap();
+    let arrival = Arrival {
+        block_id: "block-no-agent".into(),
+        sender: "drone".into(),
+        trust: "self-declared".into(),
+        msg_id: "m-no-agent".into(),
+        action: String::new(),
+        asks_credential: false,
+        origin: String::new(),
+        digest: String::new(),
+    };
+    keep(&s, &arrival);
+    assert_eq!(named(&s, "block-no-agent").0, vec!["m-no-agent".to_string()]);
+    let asked = crate::backend::jekt_wait_panel::snapshot(&s, "");
+    assert!(asked.iter().any(|v| v.block_id == "block-no-agent"), "a window that opens later learns of it");
 }

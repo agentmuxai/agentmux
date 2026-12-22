@@ -63,6 +63,26 @@ export function lastUserMessage(doc: readonly DocumentNode[]): TurnMessage | nul
     return null;
 }
 
+/** What a retry sends when the failed turn was not started by a message this pane sent: a request to go on with it,
+ *  as AgentMux's own. */
+export const GO_ON_WITH_THE_FAILED_TURN =
+    "[AgentMux] Your last turn failed before it finished. Go on with the message that started it; do not redo anything from earlier turns.";
+
+/** What the failure row's Retry sends. The message that started the failed turn, when the pane sent it; a request
+ *  to go on, when something else started it (another agent, a schedule, a task, the Supervisor), so that an older
+ *  message is never sent again; null in a pane where nothing has started a turn. */
+export function retryMessage(doc: readonly DocumentNode[]): TurnMessage | null {
+    const goOn: TurnMessage = { text: GO_ON_WITH_THE_FAILED_TURN, system: true };
+    for (let i = doc.length - 1; i >= 0; i--) {
+        const node = doc[i];
+        if (node.type === "jekt_message" || node.type === "agent_message") {
+            if (node.direction !== "outgoing") return goOn;
+        } else if (isTurnNote(node)) return goOn;
+        else if (node.type === "user_message") return node.supervisor ? goOn : (turnMessage(node) ?? goOn);
+    }
+    return null;
+}
+
 /** The failed turn as a retry would re-send it. */
 interface FailedTurnSnapshot {
     /** The operator's message that started it, or null when something else
