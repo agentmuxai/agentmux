@@ -17,6 +17,29 @@
 
 pub static ISOLATED_AUTH_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// The values some environment variables had, put back when dropped. Take [`ISOLATED_AUTH_ENV_LOCK`] first.
+#[cfg(test)]
+pub(crate) struct EnvRestore(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+#[cfg(test)]
+impl EnvRestore {
+    pub(crate) fn of(keys: &[&'static str]) -> Self {
+        Self(keys.iter().map(|k| (*k, std::env::var_os(k))).collect())
+    }
+}
+
+#[cfg(test)]
+impl Drop for EnvRestore {
+    fn drop(&mut self) {
+        for (key, value) in &self.0 {
+            match value {
+                Some(v) => std::env::set_var(key, v),
+                None => std::env::remove_var(key),
+            }
+        }
+    }
+}
+
 /// A `WpsClient` that records every event it's sent, for tests asserting a
 /// `Broker::publish` call actually fired (and with what event name/scopes) —
 /// e.g. the `agent:memory:changed:{agent_id}` events

@@ -1,4 +1,5 @@
 use super::*;
+use std::path::PathBuf;
 
 #[test]
 fn an_account_has_one_folder_and_another_account_another() {
@@ -7,6 +8,37 @@ fn an_account_has_one_folder_and_another_account_another() {
     assert_eq!(a, login_dir(root, "/acct/a"), "the same account always names the same folder");
     assert_ne!(a, b);
     assert!(a.starts_with(root.join(LOGIN_ROOT)));
+}
+
+/// Inside srv `AGENTMUX_DATA_HOME` is this version's own data folder. The login must not be kept there, or every upgrade
+/// signs the containers out.
+#[test]
+fn every_version_of_a_channel_has_one_login_folder_and_another_instance_has_its_own() {
+    let _lock = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _env = crate::test_support::EnvRestore::of(&["AGENTMUX_HOME_OVERRIDE", "AGENTMUX_DATA_HOME", "AGENTMUX_STATE_DIR", "AGENTMUX_SHARED_DIR"]);
+    let install = tempfile::tempdir().unwrap();
+    let shared = install.path().join("shared");
+    std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
+    std::env::set_var("AGENTMUX_STATE_DIR", &shared);
+    std::env::set_var("AGENTMUX_SHARED_DIR", &shared);
+    let login_in = |version: &str| {
+        std::env::set_var("AGENTMUX_DATA_HOME", install.path().join("channels/stable/versions").join(version).join("data"));
+        PathBuf::from(login_dir_for("/acct/a").unwrap())
+    };
+    let first = login_in("1.0.0");
+    assert_eq!(login_in("1.0.1"), first, "an upgrade, or a rollback, finds the same login");
+    assert!(first.starts_with(&shared), "{}", first.display());
+
+    // A channel of its own, as a dev build or a local package build is, has a state folder of its own.
+    std::env::set_var("AGENTMUX_STATE_DIR", install.path().join("channels/local-a/state"));
+    assert_ne!(login_in("1.0.0"), first);
+
+    // An isolated instance keeps everything under its own root, whatever state folder it inherited.
+    let isolated = tempfile::tempdir().unwrap();
+    std::env::set_var("AGENTMUX_STATE_DIR", &shared);
+    std::env::set_var("AGENTMUX_HOME_OVERRIDE", isolated.path());
+    let other = login_in("1.0.0");
+    assert!(other.starts_with(isolated.path()), "{}", other.display());
 }
 
 #[test]

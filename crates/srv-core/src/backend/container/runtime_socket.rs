@@ -478,6 +478,21 @@ mod tests {
     }
 
     #[test]
+    fn the_containers_login_folder_is_never_mounted_on_a_root_outside_the_home_folder() {
+        let _lock = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _env = crate::test_support::EnvRestore::of(&["AGENTMUX_HOME_OVERRIDE", "AGENTMUX_DATA_HOME"]);
+        let root = tempfile::tempdir().unwrap();
+        std::env::set_var("AGENTMUX_HOME_OVERRIDE", root.path());
+        std::env::set_var("AGENTMUX_DATA_HOME", root.path().join("channels/x/versions/1.0.0/data"));
+        std::fs::create_dir_all(root.path().join("shared/container-logins/abc")).unwrap();
+        let r = slashed(root.path());
+        for rel in ["", "/shared", "/shared/container-logins", "/shared/container-logins/abc"] {
+            assert!(refused(&format!("{r}{rel}:/x")), "{rel}");
+        }
+        assert!(!refused(&format!("{r}/projects:/x")));
+    }
+
+    #[test]
     fn a_leading_tilde_is_the_home_folder() {
         let home = tempfile::tempdir().unwrap();
         assert!(refused_in(&["~/.colima:/x".into()], &[home.path().to_path_buf()], &[]).is_some());
