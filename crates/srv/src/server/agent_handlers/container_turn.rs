@@ -425,16 +425,12 @@ impl ContainerStartup {
             Err(e) => return Err(self.fail(&e, report_failure)),
         }
         let image = resolve_container_image(&self.current_image());
-        let began = Instant::now();
-        let start_id = uuid::Uuid::new_v4().to_string();
+        let row = cli_notice::ContainerStartRow::new(&self.provider_id);
         // Whether anything was shown: a container that was already up says
         // nothing, so a normal turn gets no start-up row.
         let shown = AtomicBool::new(false);
-        let start_row = |state: ContainerStartState, percent: Option<u8>, image: &str, error: Option<&str>| {
-            let seconds = matches!(state, ContainerStartState::Ready).then(|| began.elapsed().as_secs_f64());
-            let frame = cli_notice::container_start_frame(&start_id, &self.provider_id, image, state, percent, seconds, error);
-            cli_notice::append_to_pane(&self.broker, &self.filestore, &self.mstore, &self.block_id, &frame);
-        };
+        let say = |frame: Value| cli_notice::append_to_pane(&self.broker, &self.filestore, &self.mstore, &self.block_id, &frame);
+        let start_row = |state: ContainerStartState, percent: Option<u8>, image: &str, error: Option<&str>| say(row.frame(state, percent, image, error));
         // A stop drops this future while the row says "Downloading…"; the
         // guard then ends that row so a reload doesn't show it for good.
         let row_open = IfDropped::new(|| {
@@ -444,12 +440,7 @@ impl ContainerStartup {
         });
         let observe = |event: StartEvent<'_>| {
             shown.store(true, Ordering::Relaxed);
-            match event {
-                StartEvent::Pulling { image, progress } => {
-                    start_row(ContainerStartState::Pulling, progress.map(|p| p.percent()), image, None)
-                }
-                StartEvent::Starting => start_row(ContainerStartState::Starting, None, &image, None),
-            }
+            say(row.on(event, &image));
         };
         if let Err(e) = self.ensure_container(&image, &mount_spec, &observe).await {
             if shown.load(Ordering::Relaxed) {

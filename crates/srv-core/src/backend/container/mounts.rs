@@ -297,11 +297,14 @@ pub(super) fn owned_mount_targets() -> [String; 8] {
     ]
 }
 
-/// Whether the drift check looks at `target`: the AWS mounts count only where the host sets them, so a host that
-/// shares no AWS never has its containers rebuilt for it.
+/// Whether the drift check looks at `target`: the git hooks and the AWS mounts count only where the host asks for
+/// them, so a container that has one is not rebuilt, losing what was installed in it, once the host no longer does
+/// (and a host that shares no AWS never rebuilds for it). One that lacks a mount the host asks for is rebuilt: that
+/// is the only way the push scan gets into it.
 pub(super) fn is_checked(spec: &ContainerMountSpec, target: &str) -> bool {
     use crate::identity::aws_broker::{container::CONTAINER_AWS_DIR, tools::CONTAINER_TOOLS_DIR};
     match target {
+        crate::identity::github_tokens::CONTAINER_HOOKS_DIR => spec.github_hooks_host_dir.is_some(),
         CONTAINER_AWS_DIR => spec.aws_config_host_dir.is_some(),
         CONTAINER_TOOLS_DIR => spec.aws_tools_host_dir.is_some(),
         _ => true,
