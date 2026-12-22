@@ -39,8 +39,12 @@ struct Sent {
     from: String,
     /// The agent it was sent to, lower case.
     agent: String,
-    /// The install it was sent to, when the route names one (a LAN peer).
-    install: Option<String>,
+    /// Every install it was sent to by a route that names one (a LAN peer), as `hashes` keeps every attempt: a receipt from any of
+    /// them is good. Empty when none is known.
+    installs: Vec<String>,
+    /// A copy went by a route that names no install (the relay without a sealed key): which install answers is then not known, so the
+    /// install check does not apply to this message.
+    open: bool,
     at: i64,
     /// Attempts made (1 once the first was sent), and the most this peer is sent: one that advertises `resend` takes 24, any other 1.
     attempts: u32,
@@ -115,7 +119,32 @@ pub fn record(msg: &str, hash: &str, from: &str, agent: &str, install: Option<&s
     if l.sent.len() >= MAX_SENT {
         make_room(&mut l.sent, &mut l.kept, now);
     }
-    l.sent.insert(msg.to_string(), Sent { attempts: 1, max_attempts: 1, last_at: now, hop_life_secs: 0, expires: None, resend: false, ended: false, hashes: vec![hash.to_string()], from: from.to_lowercase(), agent: agent.to_lowercase(), install: install.map(str::to_string), at: now });
+    l.sent.insert(msg.to_string(), Sent { attempts: 1, max_attempts: 1, last_at: now, hop_life_secs: 0, expires: None, resend: false, ended: false, hashes: vec![hash.to_string()], from: from.to_lowercase(), agent: agent.to_lowercase(), installs: install.map(str::to_string).into_iter().collect(), open: false, at: now });
+}
+
+/// The most installs one message keeps (a message is tried on a handful of copies at most).
+const MAX_INSTALLS: usize = 16;
+
+/// An install a recorded message was sent to, noted where it leaves for a peer (each attempt, as the envelope is made before the peer is
+/// chosen): a receipt is then taken only from an install the message went to, any one of them (a copy that did not answer may still
+/// have taken it). Nothing for a message this machine did not send, or an empty id.
+pub fn note_install(msg: &str, install: &str) {
+    if install.is_empty() {
+        return;
+    }
+    if let Some(sent) = ledger().sent.get_mut(msg) {
+        if !sent.installs.iter().any(|i| i == install) && sent.installs.len() < MAX_INSTALLS {
+            sent.installs.push(install.to_string());
+        }
+    }
+}
+
+/// A copy of a recorded message went by a route that names no install (the relay): the install check no longer applies to it, as it
+/// does not for a message no install was noted for. The hash and the receipt's own signature still tie a receipt to its message.
+pub fn note_route_without_install(msg: &str) {
+    if let Some(sent) = ledger().sent.get_mut(msg) {
+        sent.open = true;
+    }
 }
 
 /// Whether a sent message is still pending in the outbox: kept there (`expires` set), not settled by a final receipt, and not
@@ -385,7 +414,12 @@ pub struct Restored {
     pub hashes: Vec<String>,
     pub from: String,
     pub agent: String,
-    pub install: Option<String>,
+    /// The installs it was sent to (`Sent::installs`). A row kept before this named at most one, in `install`, never set.
+    #[serde(default)]
+    pub installs: Vec<String>,
+    /// A copy went by a route that names no install (`Sent::open`).
+    #[serde(default)]
+    pub open: bool,
     pub at: i64,
     pub attempts: u32,
     pub max_attempts: u32,
@@ -412,7 +446,8 @@ pub fn restore(r: Restored) {
             hashes: r.hashes,
             from: r.from,
             agent: r.agent,
-            install: r.install,
+            installs: r.installs,
+            open: r.open,
             at: r.at,
             attempts: r.attempts,
             max_attempts: r.max_attempts,
@@ -449,7 +484,8 @@ pub fn to_keep(msg: &str) -> Option<Restored> {
         hashes: s.hashes.clone(),
         from: s.from.clone(),
         agent: s.agent.clone(),
-        install: s.install.clone(),
+        installs: s.installs.clone(),
+        open: s.open,
         at: s.at,
         attempts: s.attempts,
         max_attempts: s.max_attempts,
@@ -489,8 +525,8 @@ pub fn take(text: &str, proof: &Proof<'_>) -> Taken {
     if !proof.agent.eq_ignore_ascii_case(&sent.agent) {
         return Taken::Dropped("not from the agent the message went to");
     }
-    if let (Some(expected), Some(got)) = (&sent.install, proof.install) {
-        if expected != got {
+    if let (false, true, Some(got)) = (sent.open, !sent.installs.is_empty(), proof.install) {
+        if !sent.installs.iter().any(|i| i == got) {
             return Taken::Dropped("not from the install the message went to");
         }
     }
@@ -788,7 +824,7 @@ mod tests {
     }
 
     fn sent_at(at: i64, expires: Option<i64>, ended: bool) -> Sent {
-        Sent { hashes: vec!["h".into()], from: "beeb".into(), agent: "parlo".into(), install: None, at, attempts: 1, max_attempts: 1, last_at: at, hop_life_secs: 0, expires, resend: false, ended }
+        Sent { hashes: vec!["h".into()], from: "beeb".into(), agent: "parlo".into(), installs: vec![], open: false, at, attempts: 1, max_attempts: 1, last_at: at, hop_life_secs: 0, expires, resend: false, ended }
     }
 
     #[test]
@@ -893,6 +929,40 @@ mod tests {
         assert!(matches!(take(&line("never-sent-1", State::Delivered, None, &instance()), &proof("parlo", &instance())), Taken::Dropped(_)));
         assert!(matches!(take(&format!("{PREFIX}not json"), &proof("parlo", &instance())), Taken::Dropped(_)));
         assert_eq!(state_of("ledger-msg-2"), None, "nothing of it was kept");
+    }
+
+    #[test]
+    fn a_message_noted_as_sent_to_an_install_is_settled_only_by_a_receipt_from_one_it_went_to() {
+        // Recorded where the envelope is made (no install yet), then noted where it leaves for a peer.
+        record("ledger-msg-install-1", &hash(), "beeb", "parlo", None, NOW);
+        note_install("ledger-msg-install-1", "install-a");
+        let text = line("ledger-msg-install-1", State::Delivered, None, &instance());
+        let key = Some(instance().verifying_key().to_bytes());
+        let other = Proof { agent: "parlo", install: Some("install-b"), key };
+        assert_eq!(take(&text, &other), Taken::Dropped("not from the install the message went to"), "LAN only: a third install, right hash and key");
+        assert_eq!(state_of("ledger-msg-install-1"), None);
+        let right = Proof { agent: "parlo", install: Some("install-a"), key };
+        assert!(matches!(take(&text, &right), Taken::Kept(Kept { state: State::Delivered, .. })));
+        // A copy that did not answer (a) and then another on the same machine that said "not mine" (b): a's late receipt is good.
+        record("ledger-msg-install-3", &hash(), "beeb", "parlo", None, NOW);
+        note_install("ledger-msg-install-3", "install-a");
+        note_install("ledger-msg-install-3", "install-b");
+        note_install("ledger-msg-install-3", "install-b");
+        let text = line("ledger-msg-install-3", State::Delivered, None, &instance());
+        assert!(matches!(take(&text, &Proof { agent: "parlo", install: Some("install-c"), key }), Taken::Dropped(_)), "a third install is not one it went to");
+        assert!(matches!(take(&text, &right), Taken::Kept(_)), "the first copy's receipt is kept though a second was tried");
+        // LAN, then a copy by a route that names no install (the relay): the agent may run on any install, so a third install's receipt is good.
+        record("ledger-msg-install-4", &hash(), "beeb", "parlo", None, NOW);
+        note_install("ledger-msg-install-4", "install-a");
+        note_route_without_install("ledger-msg-install-4");
+        let text = line("ledger-msg-install-4", State::Delivered, None, &instance());
+        assert!(matches!(take(&text, &Proof { agent: "parlo", install: Some("install-c"), key }), Taken::Kept(_)));
+        // An empty id names nothing, and a message that was never sent here gets nothing.
+        record("ledger-msg-install-2", &hash(), "beeb", "parlo", None, NOW);
+        note_install("ledger-msg-install-2", "");
+        note_install("never-sent-install", "install-a");
+        let text = line("ledger-msg-install-2", State::Delivered, None, &instance());
+        assert!(matches!(take(&text, &other), Taken::Kept(_)), "with no install known the check is as before");
     }
 
     #[test]

@@ -71,7 +71,15 @@ fn envelope_text(req: &InjectionRequest, (signer, now, msgid): EnvelopeSend<'_>,
         terms: jekt_v2::Terms { quote: quote.as_ref(), chain: chain.as_ref(), ..terms },
         in_reply_to: req.in_reply_to.as_deref(),
     };
-    Ok(jekt_v2::wrap_sealed(&out, &signer.seed, seal_to))
+    let wire = jekt_v2::wrap_sealed(&out, &signer.seed, seal_to);
+    // Its receipt comes from the install it is sealed to, when the lease gave a key; otherwise from whichever install the relay reaches.
+    if wire.is_some() {
+        match seal_to {
+            Some(to) => crate::backend::jekt_receipts::note_install(msgid, &to.instance),
+            None => crate::backend::jekt_receipts::note_route_without_install(msgid),
+        }
+    }
+    Ok(wire)
 }
 
 /// How `req` goes to the relay, from its target's lease. `Err` is the sentence to tell the sender, when it can't be sent
