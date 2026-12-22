@@ -42,6 +42,7 @@ use sha2::{Digest, Sha256};
 use super::definition::{event_source, trigger_kind};
 use crate::backend::cron::{CronScheduler, JobEvent};
 use crate::backend::storage::cron::CronJob;
+use crate::backend::storage::job_events::POLL_PREFIX;
 use crate::backend::storage::store::Store;
 
 /// The questions a poll may ask.
@@ -259,7 +260,7 @@ pub(crate) fn items_of_for_test(query: &str, answer: &Value) -> Vec<(String, Val
 
 /// The id under which a job's first look is kept with its event ids.
 fn baseline_marker(signature: &str) -> String {
-    format!("poll:baseline:{signature}")
+    format!("{POLL_PREFIX}baseline:{signature}")
 }
 
 #[cfg(test)]
@@ -268,7 +269,7 @@ pub(crate) fn marker_of_for_test(job: &CronJob) -> Option<String> {
 }
 
 fn event_id(query: &str, id: &str) -> String {
-    format!("poll:{query}:{id}")
+    format!("{POLL_PREFIX}{query}:{id}")
 }
 
 /// What one job's poll remembers between times.
@@ -367,12 +368,11 @@ pub async fn poll_due_of(kind: PollKind, scheduler: &CronScheduler, all: &[CronJ
         let items = items_of(&plan.query, &answer);
         let present: HashSet<String> = items.iter().map(|(id, _)| id.clone()).collect();
         let marker = baseline_marker(&plan.signature);
-        // The week's sweep forgets an id nobody has seen: each look moves forward the marker and every item still on the
-        // list, so a restart after weeks knows this is not the first look and starts nothing again. Together, so neither
-        // outlives the other.
+        // Each look moves forward the marker and every item still on the list, and only then forgets what it has not seen
+        // for a week: a restart after weeks knows this is not the first look and starts nothing again.
         let mut still_there: Vec<String> = items.iter().map(|(id, _)| event_id(&plan.query, id)).collect();
         still_there.push(marker.clone());
-        if let Err(e) = store.job_events_touch(&job.id, &still_there, now) {
+        if let Err(e) = store.job_poll_looked(&job.id, &still_there, now) {
             tracing::warn!(job_id = %job.id, error = %e, "jobs: a poll couldn't note what is still there");
         }
         if !st.baselined {
