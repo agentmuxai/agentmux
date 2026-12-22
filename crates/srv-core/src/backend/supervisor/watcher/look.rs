@@ -245,3 +245,7 @@ impl Supervisor {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "look_tests.rs"]
+mod tests;
