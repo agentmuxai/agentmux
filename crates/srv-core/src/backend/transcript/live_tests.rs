@@ -486,3 +486,17 @@ fn an_archived_partial_reply_is_in_the_archive_only() {
     assert_eq!(kinds(&e.output()), vec!["system"], "{}", e.output());
     forget(&e.block);
 }
+
+#[test]
+fn a_withheld_value_split_across_fragments_is_masked_in_a_cut_off_reply() {
+    let secret = "s3cret-split-across-deltas-93d";
+    crate::backend::transcript::withhold::hold("live-test", secret, None);
+    let e = env("blk-withheld");
+    for l in [user("go"), start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, &secret[..9]), text_delta(0, &secret[9..]), init()] {
+        e.write(None, &[l]);
+    }
+    let out = e.output();
+    crate::backend::transcript::withhold::release("live-test");
+    assert!(out.contains("interrupted") && !out.contains(secret), "{out}");
+    forget(&e.block);
+}
