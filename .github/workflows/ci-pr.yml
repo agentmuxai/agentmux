@@ -1997,6 +1997,8 @@ jobs:
       - name: privacy scan (story data)
         run: node scripts/demo-tape/verify.mjs
       - name: build demo bundle
+        env:
+          AGENTMUX_NOTICES_SKIP_RUST: "1"
         run: node scripts/build-demo.mjs
       - name: fixed tour in headless Chromium
         run: node scripts/demo-spike-run.mjs
