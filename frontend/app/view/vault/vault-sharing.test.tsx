@@ -16,6 +16,7 @@ const shareLan = vi.fn<(id: string) => Promise<unknown>>();
 const stopSync = vi.fn<(id: string) => Promise<unknown>>();
 const removeMachine = vi.fn<(id: string, machine: string) => Promise<unknown>>();
 const askRejoin = vi.fn<(id: string) => Promise<unknown>>();
+const keepMachine = vi.fn<(id: string, machine: string) => Promise<unknown>>();
 const [sharingSetting, setSharingSetting] = createSignal<boolean | undefined>(true);
 vi.mock("@/app/store/global", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/app/store/global")>()),
@@ -30,6 +31,7 @@ vi.mock("./vault-store", () => ({
     allowJoin: (id: string, machine: string) => allowJoin(id, machine),
     removeMachine: (id: string, machine: string) => removeMachine(id, machine),
     askRejoin: (id: string) => askRejoin(id),
+    keepMachine: (id: string, machine: string) => keepMachine(id, machine),
     updateVault: (id: string, name: string, agents: unknown) => updateVault(id, name, agents),
 }));
 
@@ -45,7 +47,7 @@ const arrived: VaultInfo = {
     label: "Work (from maple-laptop)",
     sharing: { tier: "lan", role: "replica", from: "maple-laptop", joins: [], machines: [], removed: false, rejoining: false },
 };beforeEach(() => {
-    for (const f of [shareLan, stopSync, updateVault, allowJoin, removeMachine, askRejoin]) f.mockReset().mockResolvedValue({});
+    for (const f of [shareLan, stopSync, updateVault, allowJoin, removeMachine, askRejoin, keepMachine]) f.mockReset().mockResolvedValue({});
     setVaults([]);
     setSharingSetting(true);
 });
@@ -224,6 +226,32 @@ describe("the machines in a shared Vault", () => {
         expect(screen.getByText(/It keeps the 2 entries it could read here/)).toBeTruthy();
         expect(screen.getByText("Invoice provider key")).toBeTruthy();
         expect(screen.getByText("Mail login")).toBeTruthy();
+    });
+
+    const stuck = { state: "unshared", behind: 1, at: 0, machine: "studio-pc", stuck_id: "3fa91c27d0aa", stuck_name: "studio-pc" };
+
+    it("offers to remove or keep a machine nobody can remove again, and keeps it only when the person confirms", async () => {
+        setVaults([{ ...two, sharing: { ...two.sharing!, sync: stuck } }]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        expect(screen.getByText(/removing studio-pc \(3fa91c27\) didn't go through, and the computer that asked is no longer in Work/)).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Remove studio-pc (3fa91c27)" })).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Keep studio-pc (3fa91c27)" }));
+        expect(screen.getByText("Keep studio-pc (3fa91c27) in Work?")).toBeTruthy();
+        expect(keepMachine).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button", { name: "Keep and share" }));
+        await waitFor(() => expect(keepMachine).toHaveBeenCalledWith("vault-w", "3fa91c27d0aa"));
+        expect(removeMachine).not.toHaveBeenCalled();
+    });
+
+    it("removes that machine from the same line", async () => {
+        removeMachine.mockResolvedValue({ machine: "studio-pc", epoch: 2, held: [] });
+        setVaults([{ ...two, sharing: { ...two.sharing!, sync: stuck } }]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        fireEvent.click(screen.getByRole("button", { name: "Remove studio-pc (3fa91c27)" }));
+        const buttons = screen.getAllByRole("button", { name: "Remove" });
+        fireEvent.click(buttons[buttons.length - 1]);
+        await waitFor(() => expect(removeMachine).toHaveBeenCalledWith("vault-w", "3fa91c27d0aa"));
+        expect(keepMachine).not.toHaveBeenCalled();
     });
 
     it("shows the reason when the host refuses a removal", async () => {

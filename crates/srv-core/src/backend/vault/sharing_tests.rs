@@ -13,11 +13,12 @@ use agentmux_common::jekt_sign::generate_lan_keypair;
 
 use super::*;
 use crate::backend::storage::store::Store;
-use crate::backend::storage::vault::{VaultInfoRow, VaultRow};
+use crate::backend::storage::vault::{VaultActivityRow, VaultInfoRow, VaultRow};
 use crate::backend::user_sync::adapter::AdapterSource;
 use crate::backend::user_sync::hlc::Clock;
 use crate::backend::user_sync::lock::{self, LEASE_MS};
 use crate::backend::user_sync::log::{self, Signer};
+use crate::backend::user_sync::members::{Change, Policy};
 use crate::backend::user_sync::ops::{Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq, Trust};
 use crate::backend::user_sync::round::{sync_collection, tell_removed, CallError, Ended, PeerCalls, Round, Session};
 use crate::backend::user_sync::status;
@@ -915,4 +916,71 @@ fn stopping_syncing_keeps_an_entry_that_waits_for_an_answer() {
     round(&b, &a, &collection);
     let stopped = sharing_stop::stop(&b.store, &identity(&b), &seal::test_key(), &Known(&[]), &on_b, NOW + 3).unwrap();
     assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1));
+}
+
+#[test]
+fn an_entry_its_use_and_its_site_grant_reach_nobody_while_a_removal_is_not_settled() {
+    let (a, b, c, collection, on_b, _) = three_in_work();
+    let d = machine(4);
+    let on_d = b_joins(&a, &d, "maple-laptop").vault_id;
+    let key = seal::test_key();
+    assert!(matches!(round(&d, &a, &collection).ended, Ended::Synced));
+    d.pass(NOW + 1);
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert!(matches!(round(&c, &a, &collection).ended, Ended::Synced));
+    // b removes c and d learns it; a changes the policy apart, for the same place, and d learns that too.
+    sharing_remove::remove_machine(&b.store, &identity(&b), &key, &on_b, &c.id, NOW + 2).unwrap();
+    assert!(matches!(round(&d, &b, &collection).ended, Ended::Synced));
+    a.step(false, |ctx| ops::change(ctx, &collection, Change::SetPolicy { policy: Policy::Approve }).map(drop)).unwrap();
+    assert!(matches!(round(&d, &a, &collection).ended, Ended::Synced));
+    let (had_a, had_c) = (a.records(&collection), c.records(&collection));
+
+    d.add_entry("entry-2", "Mail login", &on_d);
+    let line = d.store.vault_activity_add(&VaultActivityRow { at: NOW, entry_id: "entry-2".into(), entry_label: "Mail login".into(), actor: "you".into(), action: "revealed".into(), ..Default::default() }).unwrap();
+    d.store.vault_grant_add("entry-2", "https://mail.example.com", NOW, 1).unwrap();
+    let written = d.pass(NOW + 10).captured;
+    assert_eq!((written.written, written.lines, written.grants), (1, 1, 1));
+    assert!(matches!(round(&a, &d, &collection).ended, Ended::Synced));
+    assert!(matches!(round(&c, &d, &collection).ended, Ended::Synced));
+    assert!(matches!(round(&c, &a, &collection).ended, Ended::Synced));
+    assert_eq!((a.records(&collection), c.records(&collection)), (had_a, had_c), "none of the three is sent");
+
+    // The machine that signed the removal signs it again, and all three go to the machines that are left.
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert!(matches!(round(&a, &b, &collection).ended, Ended::Synced));
+    assert!(matches!(round(&d, &b, &collection).ended, Ended::Synced));
+    assert!(matches!(round(&a, &d, &collection).ended, Ended::Synced));
+    a.pass(NOW + 20);
+    let link = crate::backend::vault::link_ids(&d.store, &["entry-2"]).unwrap()["entry-2"].clone();
+    assert_eq!(a.label_in(WORK, &link).as_deref(), Some("Mail login"));
+    let conn = a.store.conn().lock().unwrap();
+    for record in [crate::backend::vault::sync_activity::record_id(&d.id, line.seq), crate::backend::vault::sync_grant::record_id(&link, "https://mail.example.com")] {
+        assert!(log::current(&conn, &collection, &record).unwrap().is_some(), "{record}");
+    }
+}
+
+#[test]
+fn keeping_a_machine_whose_removal_nobody_can_sign_again_shares_what_waited_and_is_a_line_of_history() {
+    let (a, b, c, collection, on_b, on_c) = three_in_work();
+    let key = seal::test_key();
+    // a and b remove each other apart; c takes b's first, which then loses to a's.
+    sharing_remove::remove_machine(&b.store, &identity(&b), &key, &on_b, &a.id, NOW + 2).unwrap();
+    assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
+    sharing_remove::remove_machine(&a.store, &identity(&a), &key, WORK, &b.id, NOW + 3).unwrap();
+    assert!(matches!(round(&c, &a, &collection).ended, Ended::Synced));
+    c.add_entry("entry-2", "Mail login", &on_c);
+    c.pass(NOW + 10);
+    let had = a.records(&collection);
+    assert!(matches!(round(&c, &a, &collection).ended, Ended::Synced));
+    assert_eq!(a.records(&collection), had);
+    let listed = |m: &Machine| vaults::list_for(&m.store, Some(&m.id)).unwrap().into_iter().find(|v| v.id == on_c).unwrap().sharing.unwrap();
+    let line = listed(&c).sync.expect("the pane says it");
+    assert_eq!((line.state.as_str(), line.stuck_id.as_deref()), ("unshared", Some(a.id.as_str())));
+
+    assert!(sharing_remove::keep_machine(&a.store, &identity(&a), &key, WORK, &c.id, NOW + 11).is_err(), "nothing to decide there");
+    sharing_remove::keep_machine(&c.store, &identity(&c), &key, &on_c, &a.id, NOW + 12).unwrap();
+    assert!(listed(&c).history.iter().any(|l| l.kind == "kept"), "{:?}", listed(&c).history);
+    assert!(listed(&c).sync.is_none_or(|l| l.stuck_id.is_none()));
+    assert!(matches!(round(&c, &a, &collection).ended, Ended::Synced));
+    assert!(a.records(&collection) > had, "what waited goes");
 }

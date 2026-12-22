@@ -3,4 +3,4 @@
 /**
  * How this machine stands with the others in a shared Vault.
  */
-export type SyncLine = { state: string, behind: number, at: number, machine?: string, };
+export type SyncLine = { state: string, behind: number, at: number, machine?: string, stuck_id?: string, stuck_name?: string, };

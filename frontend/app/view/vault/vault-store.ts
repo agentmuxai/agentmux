@@ -705,6 +705,8 @@ export const allowJoin = (id: string, machine: string) => call<unknown>("sync_jo
 export type MachineRemoved = { machine: string; epoch: number; held: { id: string; label: string }[] };
 /** Takes another machine out of a shared Vault: a new key it is never given. It keeps what it already has. */
 export const removeMachine = (id: string, machine: string) => call<MachineRemoved>("sync_remove_machine", { id, machine });
+/** Keeps a machine whose removal didn't go through and nobody can sign again, so what waited is shared. */
+export const keepMachine = (id: string, machine: string) => call<unknown>("sync_keep_machine", { id, machine });
 /** A machine that was removed from a shared Vault asks to join it again: a person on a machine that is in it allows it. */
 export const askRejoin = (id: string) => call<unknown>("sync_rejoin", { id });
 /** The answer for an entry only this computer still has: kept, the others get it again; deleted, it goes here. */

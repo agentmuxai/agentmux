@@ -69,6 +69,13 @@ pub(super) const SCHEMA: &str = "
         seen_ms    INTEGER NOT NULL,
         PRIMARY KEY (collection, machine)
     );
+    -- The machines the person kept in a shared Vault after removing them did not go through, and when (the history shows it).
+    CREATE TABLE IF NOT EXISTS db_vault_sync_kept (
+        collection TEXT NOT NULL,
+        machine    TEXT NOT NULL,
+        seen_ms    INTEGER NOT NULL,
+        PRIMARY KEY (collection, machine)
+    );
     -- The shared Vaults this machine was removed from and has asked to join again, until it is let in.
     CREATE TABLE IF NOT EXISTS db_vault_rejoin (
         collection TEXT PRIMARY KEY,
@@ -363,6 +370,25 @@ pub fn note_clock(conn: &Connection, collection: &str, machine: &str, now_ms: i6
 pub fn clock_lines(conn: &Connection, collection: &str) -> rusqlite::Result<Vec<(String, i64)>> {
     init(conn)?;
     let mut stmt = conn.prepare("SELECT machine, seen_ms FROM db_vault_sync_clock WHERE collection = ?1 ORDER BY seen_ms, machine")?;
+    let rows = stmt.query_map(params![collection], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    rows.collect()
+}
+
+/// Notes that the person kept `machine` in the Vault `collection`: one line for each machine, at the last time.
+pub fn note_kept(conn: &Connection, collection: &str, machine: &str, now_ms: i64) -> rusqlite::Result<()> {
+    init(conn)?;
+    conn.execute(
+        "INSERT INTO db_vault_sync_kept (collection, machine, seen_ms) VALUES (?1, ?2, ?3)
+         ON CONFLICT (collection, machine) DO UPDATE SET seen_ms = MAX(seen_ms, excluded.seen_ms)",
+        params![collection, machine, now_ms],
+    )?;
+    Ok(())
+}
+
+/// The machines noted by [`note_kept`] for `collection`, each with when, oldest first.
+pub fn kept_lines(conn: &Connection, collection: &str) -> rusqlite::Result<Vec<(String, i64)>> {
+    init(conn)?;
+    let mut stmt = conn.prepare("SELECT machine, seen_ms FROM db_vault_sync_kept WHERE collection = ?1 ORDER BY seen_ms, machine")?;
     let rows = stmt.query_map(params![collection], |r| Ok((r.get(0)?, r.get(1)?)))?;
     rows.collect()
 }

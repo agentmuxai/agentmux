@@ -532,7 +532,7 @@ pub(super) fn lost_removals(before: &[u32], taken: &Result<Taken, MemberError>) 
     for e in lost {
         if let Change::Remove { id, .. } = &e.change {
             epoch += 1;
-            out.push(Lost { epoch, target: id.clone(), at: fork });
+            out.push(Lost { epoch, target: id.clone(), signer: e.signer.clone(), at: fork });
         }
     }
     out

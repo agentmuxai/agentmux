@@ -18,7 +18,7 @@ import type { VaultInfo } from "@/types/rpc/VaultInfo";
 import type { VaultSharing } from "@/types/rpc/VaultSharing";
 import { createAsyncAction } from "./vault-action";
 import { formatWhen } from "./vault-format";
-import { allowJoin, askRejoin, removeMachine, shareLan, stopSync, updateVault, vaultList, type MachineRemoved } from "./vault-store";
+import { allowJoin, askRejoin, keepMachine, removeMachine, shareLan, stopSync, updateVault, vaultList, type MachineRemoved } from "./vault-store";
 
 /** The name a Vault arrived under on the other machine: "Work" for "Work (from maple-laptop)". */
 export function arrivedName(name: string): string {
@@ -160,11 +160,75 @@ function SyncLine(props: { sharing: VaultSharing }): JSX.Element {
                     <Show when={line().state === "waiting"}>{t("vault.sharing.syncWaiting", { count: line().behind })}</Show>
                     <Show when={line().state === "review"}>{t("vault.sharing.syncReview", { count: line().behind })}</Show>
                     <Show when={line().state === "peer_review"}>{t("vault.sharing.syncPeerReview", { machine: line().machine || t("vault.sharing.machineUnnamed") })}</Show>
-                    <Show when={line().state === "unshared"}>
+                    <Show when={line().state === "unshared" && !line().stuck_id}>
                         {t("vault.sharing.syncUnshared", { count: line().behind, machine: line().machine || t("vault.sharing.machineUnnamed") })}
                     </Show>
                 </p>
             )}
+        </Show>
+    );
+}
+
+/** Removing a machine didn't go through and the computer that asked is gone, so nobody signs it again: the person removes it, or keeps
+ *  it and shares what waited. The question is a panel in the line. */
+function StuckRemoval(props: { vault: VaultInfo; sharing: VaultSharing; onRemoved: (done: MachineRemoved) => void }): JSX.Element {
+    const [asking, setAsking] = createSignal<"remove" | "keep" | null>(null);
+    const { busy, error, run } = createAsyncAction({ keepError: true });
+    const id = () => props.sharing.sync?.stuck_id;
+    const machine = () => `${props.sharing.sync?.stuck_name || t("vault.sharing.machineUnnamed")} (${id()?.slice(0, 8)})`;
+    const words = () => ({ machine: machine(), name: arrivedName(props.vault.name) });
+    const remove = () =>
+        run(async () => {
+            const done = await removeMachine(props.vault.id, id()!);
+            setAsking(null);
+            props.onRemoved({ ...done, machine: machine() });
+        });
+    const keep = () =>
+        run(async () => {
+            await keepMachine(props.vault.id, id()!);
+            setAsking(null);
+        });
+    return (
+        <Show when={id()}>
+            <p class="vault-sync-line warden-manager-dim" data-state="unshared">
+                {t("vault.sharing.stuck", words())}
+            </p>
+            <div class="vault-machine-row">
+                <Button density="compact" disabled={busy() || asking() !== null} onClick={() => setAsking("remove")}>
+                    {t("vault.sharing.stuckRemove", words())}
+                </Button>
+                <Button density="compact" disabled={busy() || asking() !== null} onClick={() => setAsking("keep")}>
+                    {t("vault.sharing.stuckKeep", words())}
+                </Button>
+            </div>
+            <Show when={asking() === "remove"}>
+                <ConfirmPanel
+                    title={t("vault.sharing.removeTitle", words())}
+                    confirmLabel={t("vault.sharing.removeConfirm")}
+                    cancelLabel={t("vault.sharing.cancel")}
+                    destructive
+                    onConfirm={remove}
+                    onCancel={() => setAsking(null)}
+                >
+                    <p>{t("vault.sharing.removeBody", words())}</p>
+                </ConfirmPanel>
+            </Show>
+            <Show when={asking() === "keep"}>
+                <ConfirmPanel
+                    title={t("vault.sharing.stuckKeepTitle", words())}
+                    confirmLabel={t("vault.sharing.stuckKeepConfirm")}
+                    cancelLabel={t("vault.sharing.cancel")}
+                    onConfirm={keep}
+                    onCancel={() => setAsking(null)}
+                >
+                    <p>{t("vault.sharing.stuckKeepBody", words())}</p>
+                </ConfirmPanel>
+            </Show>
+            <Show when={error()}>
+                <div class="warden-manager-error" role="alert">
+                    {error()}
+                </div>
+            </Show>
         </Show>
     );
 }
@@ -221,6 +285,7 @@ const historyText = (l: HistoryLine): string => {
     const machine = l.machine || t("vault.sharing.machineUnnamed");
     if (l.kind === "clock") return t("vault.sharing.historyClock", { machine, when: formatWhen(l.at) });
     if (l.kind === "clockHere") return t("vault.sharing.historyClockHere", { when: formatWhen(l.at) });
+    if (l.kind === "kept") return t("vault.sharing.historyKept", { machine, when: formatWhen(l.at) });
     return l.kind === "removed" ? t("vault.sharing.historyRemoved", { machine, by: l.by || t("vault.sharing.machineUnnamed") }) : t("vault.sharing.historyJoined", { machine, when: formatWhen(l.at) });
 };
 
@@ -274,6 +339,7 @@ function VaultMachines(props: { vault: VaultInfo }): JSX.Element {
                     </Show>
                     <Show when={!sharing().removed}>
                         <SyncLine sharing={sharing()} />
+                        <StuckRemoval vault={props.vault} sharing={sharing()} onRemoved={setDone} />
                         <RefusedLines vault={props.vault} sharing={sharing()} />
                         <HeldNotice vault={props.vault} sharing={sharing()} />
                         <RestoredLine vault={props.vault} sharing={sharing()} />

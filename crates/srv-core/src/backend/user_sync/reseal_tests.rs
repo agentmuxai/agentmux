@@ -451,3 +451,35 @@ fn compaction_keeps_a_delete_that_waits() {
     round(&mut a, &mut b);
     assert!(log::current(&a.conn, C, "task.1").unwrap().unwrap().header.tombstone);
 }
+
+#[test]
+fn a_removal_nobody_can_sign_again_is_the_persons_to_decide() {
+    let (mut a, mut b, mut c) = three();
+    // a and b remove each other apart; c takes b's first, which then loses to a's.
+    let seen = ended(&[(&b, 0), (&c, 0)]);
+    remove(&mut b, &a.id, seen);
+    round(&mut c, &mut b);
+    let seen = ended(&[(&a, 0), (&c, 0)]);
+    remove(&mut a, &b.id, seen);
+    round(&mut c, &mut a);
+    assert_eq!(super::reseal::to_decide(&c.conn, C), vec![a.id.clone()]);
+    c.write("task.1", "written on c");
+    assert_eq!(super::reseal::held_back(&c.conn, C), Some((1, vec![a.id.clone()])));
+    round(&mut c, &mut a);
+    assert_eq!(read(&a, "task.1"), None, "nothing goes out before the person says");
+    let (aid, bid) = (a.id.clone(), b.id.clone());
+    assert_eq!(c.with(|ctx| super::reseal::keep(ctx, C, &bid)), Err(OpError::Bad), "only a machine nobody can remove again");
+    c.with(|ctx| super::reseal::keep(ctx, C, &aid)).unwrap();
+    assert!(super::reseal::to_decide(&c.conn, C).is_empty());
+    assert_eq!(super::reseal::held_back(&c.conn, C), None);
+    round(&mut c, &mut a);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("written on c"));
+}
+
+#[test]
+fn a_removal_whose_signer_is_still_a_member_is_not_the_persons_to_keep() {
+    let (_a, _b, c, mut e) = written_by_one_that_did_not_sign();
+    assert!(super::reseal::to_decide(&e.conn, C).is_empty());
+    let cid = c.id.clone();
+    assert_eq!(e.with(|ctx| super::reseal::keep(ctx, C, &cid)), Err(OpError::Bad));
+}

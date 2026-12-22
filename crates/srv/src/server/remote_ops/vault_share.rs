@@ -81,6 +81,21 @@ pub(crate) fn remove_machine(state: &AppState, vault_id: &str, machine: &str) ->
     Ok(removed)
 }
 
+/// Keeps the machine `machine` in the shared Vault `vault_id` when removing it did not go through and nobody can sign that
+/// removal again (`sharing_remove::keep_machine`): the person's own yes. The loop is woken and the other machines are told,
+/// so what was held back goes out. Runs on a blocking thread, as a host op does.
+pub(crate) fn keep_machine(state: &AppState, vault_id: &str, machine: &str) -> Result<String, String> {
+    let wan = state.mstore.wan_identity().or_else(wan_identity::global).ok_or_else(|| "this install has no identity yet".to_string())?;
+    let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(|e| e.to_string())?;
+    let id = Identity { instance_id: &me.instance_id, public_key: me.public_key, private_key: me.private_key };
+    let key = seal::cached().ok_or_else(|| "the Vault is locked on this machine: open it first".to_string())?;
+    let name = sharing_remove::keep_machine(&state.identity_store, &id, &key, vault_id, machine, agentmux_common::time::now_ms()).map_err(|e| e.to_string())?;
+    super::sync_loop::wake();
+    let told = state.clone();
+    tokio::spawn(async move { super::sync_loop::knock_peers(&told).await });
+    Ok(name)
+}
+
 /// The person asks to join the shared Vault `vault_id` again, after this machine was removed from it (`sharing_rejoin`): nothing is sent from
 /// here. The loop asks the machines in the Vault until one lets this machine in, which a person on it does. Runs on a blocking thread, as a host op does.
 pub(crate) fn ask_rejoin(state: &AppState, vault_id: &str) -> Result<(), String> {

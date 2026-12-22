@@ -20,7 +20,7 @@ use crate::backend::storage::store::Store;
 use crate::backend::user_sync::members::{Change, Kind};
 use crate::backend::user_sync::ops::{self, Ctx, OpError};
 use crate::backend::user_sync::within::{within_keyed, Identity};
-use crate::backend::user_sync::{chain_store, log};
+use crate::backend::user_sync::{chain_store, log, reseal};
 
 /// A machine that is in a shared Vault: its install id and what it calls itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,4 +112,28 @@ pub fn remove_machine(store: &Store, me: &Identity, key: &Key, vault_id: &str, m
     let rows = store.vault_list().map_err(|e| ShareError::Layer(e.to_string()))?;
     let held = rows.into_iter().filter(|r| r.vault_id == vault_id).map(|r| Held { id: r.id, label: r.label }).collect();
     Ok(Removed { collection, machine: machine.to_string(), name, epoch, held })
+}
+
+/// Keeps `machine` in the shared Vault `vault_id` after removing it did not go through and nobody can sign that removal
+/// again (`reseal::to_decide`): what was held back for it is shared, and the history says it was kept. Called for the
+/// person's own yes only. Refused for any other machine. The machine's name.
+pub fn keep_machine(store: &Store, me: &Identity, key: &Key, vault_id: &str, machine: &str, now_ms: i64) -> Result<String, ShareError> {
+    within_keyed(store, me, false, now_ms, Some(key.clone()), |ctx| {
+        if !ctx.active {
+            return Err(ShareError::NotActive);
+        }
+        let s = sharing::get(ctx.conn, vault_id).map_err(db)?.ok_or(ShareError::NotShared)?;
+        let state = ctx.chains.get(&s.collection).and_then(|c| c.state(&s.collection).ok()).ok_or(ShareError::NotShared)?;
+        if !state.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine) {
+            return Err(ShareError::Removed);
+        }
+        let name = state.members.get(machine).map(|m| clean_label(&m.sealed_label)).ok_or(ShareError::NoSuchMachine)?;
+        reseal::keep(ctx, &s.collection, machine).map_err(|e| match e {
+            OpError::Bad => ShareError::Layer("there is nothing to decide about that machine".into()),
+            other => layer(other),
+        })?;
+        sharing::note_kept(ctx.conn, &s.collection, machine, ctx.now_ms).map_err(db)?;
+        Ok(name)
+    })
+    .map_err(ShareError::Layer)?
 }

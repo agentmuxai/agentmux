@@ -26,12 +26,13 @@ use super::record::{Header, Record};
 use super::seal::{self, KeyRing};
 use super::{aside, chain_store, floor};
 
-/// A removal that lost its place: the key epoch it started, the machine it took out, and the position where its branch
-/// left the chain.
+/// A removal that lost its place: the key epoch it started, the machine it took out, the machine that signed it, and the
+/// position where its branch left the chain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Lost {
     pub epoch: u32,
     pub target: String,
+    pub signer: String,
     pub at: u64,
 }
 
@@ -79,9 +80,9 @@ pub(super) fn carry_over(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, col
     // A removal of this machine itself keeps nothing from it, so it waits on none.
     for l in lost.iter().filter(|l| l.target != me.id) {
         conn.execute(
-            "INSERT INTO db_sync_waiting_for (collection, target, at) VALUES (?1, ?2, ?3)
-             ON CONFLICT (collection, target) DO UPDATE SET at = MAX(at, excluded.at)",
-            params![collection, l.target, l.at as i64],
+            "INSERT INTO db_sync_waiting_for (collection, target, signer, at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (collection, target, signer) DO UPDATE SET at = MAX(at, excluded.at)",
+            params![collection, l.target, l.signer, l.at as i64],
         )?;
     }
     Ok(waiting)
@@ -134,7 +135,7 @@ fn waits_on_a_removal(conn: &Connection, collection: &str) -> rusqlite::Result<b
 /// The machines that were to be removed, and are still members with no removal since. A chain that can't be read counts
 /// each as a member.
 fn still_in(conn: &Connection, collection: &str, chain: &Chain) -> rusqlite::Result<Vec<String>> {
-    let mut stmt = conn.prepare("SELECT target, at FROM db_sync_waiting_for WHERE collection = ?1 ORDER BY target")?;
+    let mut stmt = conn.prepare("SELECT target, MAX(at) FROM db_sync_waiting_for WHERE collection = ?1 GROUP BY target ORDER BY target")?;
     let rows = stmt.query_map(params![collection], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
     let members = chain.state(collection).ok().map(|s| s.members);
     let mut out = Vec::new();
@@ -148,6 +149,41 @@ fn still_in(conn: &Connection, collection: &str, chain: &Chain) -> rusqlite::Res
         }
     }
     Ok(out)
+}
+
+/// The machines still waited for that nobody can sign a removal of again: none of those who signed the lost one is a member
+/// now. The person decides each: remove it, or keep it ([`keep`]). None when the chain can't be read.
+fn no_signer_left(conn: &Connection, collection: &str, chain: &Chain) -> rusqlite::Result<Vec<String>> {
+    let Ok(state) = chain.state(collection) else { return Ok(Vec::new()) };
+    let mut stmt = conn.prepare("SELECT signer FROM db_sync_waiting_for WHERE collection = ?1 AND target = ?2")?;
+    let mut out = Vec::new();
+    for target in still_in(conn, collection, chain)? {
+        let signers: Vec<String> = stmt.query_map(params![collection, target], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        if !signers.iter().any(|s| state.members.contains_key(s)) {
+            out.push(target);
+        }
+    }
+    Ok(out)
+}
+
+/// [`no_signer_left`], read from the store.
+pub fn to_decide(conn: &Connection, collection: &str) -> Vec<String> {
+    let Ok(chains) = chain_store::load_all(conn) else { return Vec::new() };
+    chains.get(collection).and_then(|chain| no_signer_left(conn, collection, chain).ok()).unwrap_or_default()
+}
+
+/// The person keeps `target`, a machine of [`to_decide`]: nothing waits on its removal any more, and what was held back is
+/// sent once nothing else holds it. For a person's own yes only, never an agent's. Refused for any other machine.
+pub fn keep(ctx: &mut Ctx, collection: &str, target: &str) -> Result<usize, OpError> {
+    if !ctx.active {
+        return Err(OpError::NotActive);
+    }
+    let chain = ctx.chains.get(collection).ok_or(OpError::NotMember)?;
+    if !no_signer_left(ctx.conn, collection, chain)?.iter().any(|t| t == target) {
+        return Err(OpError::Bad);
+    }
+    ctx.conn.execute("DELETE FROM db_sync_waiting_for WHERE collection = ?1 AND target = ?2", params![collection, target])?;
+    settle(ctx, collection)
 }
 
 /// What the person is told: how many records are held back here, and the machines whose removal they wait on. `None` when

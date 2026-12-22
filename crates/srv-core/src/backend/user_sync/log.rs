@@ -76,8 +76,9 @@ pub(crate) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS db_sync_waiting_for (
         collection TEXT NOT NULL,
         target     TEXT NOT NULL,
+        signer     TEXT NOT NULL,
         at         INTEGER NOT NULL,
-        PRIMARY KEY (collection, target)
+        PRIMARY KEY (collection, target, signer)
     );
     CREATE TABLE IF NOT EXISTS db_sync_aside (
         collection TEXT NOT NULL,
