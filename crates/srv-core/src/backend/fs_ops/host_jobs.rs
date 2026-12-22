@@ -35,6 +35,7 @@ use crate::backend::remote::files::{RemoteError, RemoteFiles};
 use crate::backend::rpc_types::{FsOpChoice, FsOpKind, FsOpStartResult};
 
 mod one_place;
+mod source;
 
 /// One side of a transfer.
 #[derive(Clone)]
@@ -797,6 +798,8 @@ impl Transfer<'_> {
         // Pieces: the job's chunk, within what one message may carry.
         let chunk = job.chunk_size().clamp(64 * 1024, 4 << 20);
         let mut offset = 0u64;
+        // How the source looks before it is read: a move removes it only if it still does.
+        let before = (self.kind == FsOpKind::Move).then(|| self.src.stamp(self.rt, src).ok()).flatten();
         loop {
             if job.is_canceled() {
                 discard(self);
@@ -868,16 +871,7 @@ impl Transfer<'_> {
             return Outcome::NotDone;
         }
         job.advance(1, 0);
-        if self.kind == FsOpKind::Move {
-            if let Err(e) = self.src.remove(self.rt, src) {
-                job.fail(
-                    shown,
-                    format!("Copied, but the original couldn't be removed: {e}"),
-                );
-                return Outcome::NotDone;
-            }
-        }
-        Outcome::Done
+        self.placed(job, src, shown, before, offset)
     }
 }
 
