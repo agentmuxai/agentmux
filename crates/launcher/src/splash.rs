@@ -35,6 +35,7 @@
 
 #![cfg(target_os = "windows")]
 
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::thread;
 use std::time::Instant;
 use windows_sys::Win32::Foundation::*;
@@ -144,7 +145,50 @@ impl SendHandle {
     fn take(self) -> HANDLE { self.0 }
 }
 
+/// Raised by [`take_down`]: a splash started before the last raise closes at once.
+static TAKEN_DOWN: AtomicU64 = AtomicU64::new(0);
+/// Splash threads that still run.
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+
+/// Held by a splash thread for as long as it runs.
+struct Live;
+
+impl Live {
+    fn new() -> Self {
+        LIVE.fetch_add(1, Ordering::SeqCst);
+        Live
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        LIVE.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn taken_down(round: u64) -> bool {
+    TAKEN_DOWN.load(Ordering::SeqCst) != round
+}
+
+/// Waits out `hold`, or returns as soon as the splash is taken down.
+fn hold_unless_taken_down(hold: std::time::Duration, round: u64) {
+    let until = Instant::now() + hold;
+    while Instant::now() < until && !taken_down(round) {
+        thread::sleep(std::time::Duration::from_millis(16));
+    }
+}
+
 // ── Public API ───────────────────────────────────────────────────────────────
+
+/// Close every splash now, and wait (a second at most) until it is gone. For a message box the person has to read:
+/// the splash stays above other windows and would cover it.
+pub fn take_down() {
+    TAKEN_DOWN.fetch_add(1, Ordering::SeqCst);
+    let until = Instant::now() + std::time::Duration::from_secs(1);
+    while LIVE.load(Ordering::SeqCst) > 0 && Instant::now() < until {
+        thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
 
 /// Spawn the pre-splash thread.  Returns the named Win32 event name to pass
 /// to the CEF host as `AGENTMUX_SPLASH_EVENT` (host signals it from
@@ -180,7 +224,12 @@ pub fn spawn_splash(
 
     let class_name = format!("AgentMuxSplash-{}", dir_hash);
     let handle = SendHandle(ev);
-    thread::spawn(move || unsafe { run_splash(handle.take(), class_name, events_rx, restoring) });
+    let live = Live::new();
+    let round = TAKEN_DOWN.load(Ordering::SeqCst);
+    thread::spawn(move || {
+        let _live = live;
+        unsafe { run_splash(handle.take(), class_name, events_rx, restoring, round) }
+    });
     Some(event_name)
 }
 
@@ -222,6 +271,7 @@ unsafe fn run_splash(
     class_name: String,
     events_rx: std::sync::mpsc::Receiver<StartupEvent>,
     restoring: bool,
+    round: u64,
 ) {
     let class: Vec<u16> = format!("{}\0", class_name).encode_utf16().collect();
     let hinst = GetModuleHandleW(std::ptr::null());
@@ -304,7 +354,7 @@ unsafe fn run_splash(
     let splash_start = Instant::now();
     let mut timeline = StageTimeline::new();
 
-    loop {
+    while !taken_down(round) {
         // Drain all pending startup events (non-blocking) as one batch —
         // `apply_tick` defers a same-tick Begin+End pair to the next call so
         // every row gets at least one "running" frame before it can
@@ -375,10 +425,7 @@ unsafe fn run_splash(
             push_layered(hwnd, mem_dc, 255);
 
             // Summary hold — 2 s default, shortened for very fast starts.
-            let hold = hold_duration(total_ms);
-            if !hold.is_zero() {
-                std::thread::sleep(hold);
-            }
+            hold_unless_taken_down(hold_duration(total_ms), round);
 
             fade_out(hwnd, mem_dc, dib_pixels);
             break;
@@ -772,6 +819,23 @@ pub fn run_updating_window(version: &str, script_pid: u32, dir: &std::path::Path
 mod updating_window_frames {
     use super::*;
     use crate::updating_window::{footer, headline, Phase};
+
+    #[test]
+    fn taking_the_splash_down_waits_until_its_thread_has_ended() {
+        let ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let live = Live::new();
+        let round = TAKEN_DOWN.load(Ordering::SeqCst);
+        let flag = std::sync::Arc::clone(&ended);
+        thread::spawn(move || {
+            let _live = live;
+            while !taken_down(round) {
+                thread::sleep(std::time::Duration::from_millis(5));
+            }
+            flag.store(true, Ordering::SeqCst);
+        });
+        take_down();
+        assert!(ended.load(Ordering::SeqCst));
+    }
 
     fn frame(version: &str, p: Phase) -> Vec<u8> {
         let mut dib = vec![0u8; (SPLASH_W * SPLASH_H * 4) as usize];

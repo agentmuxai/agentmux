@@ -106,13 +106,19 @@ fn audit_result(state: &AppState, slug: &str, action: &str, id: &str, result: &R
 /// File a request for `op` as the agent `uid`/`slug` and ask the super agent. The `Sensitive` tool's
 /// `request`, and what the tools that did these things on their own now do instead.
 pub(crate) async fn file_request(state: &AppState, uid: &str, slug: &str, op: &str, facts: &BTreeMap<String, String>, reason: &str) -> Result<Value, String> {
+    file_request_with(state, uid, slug, op, facts, reason, None).await
+}
+
+/// [`file_request`], with what AgentMux itself recorded about the request told to the super agent beside it: `evidence`, one line of
+/// AgentMux's own words, never the requester's.
+pub(crate) async fn file_request_with(state: &AppState, uid: &str, slug: &str, op: &str, facts: &BTreeMap<String, String>, reason: &str, evidence: Option<&str>) -> Result<Value, String> {
     let filed = requests::registry().request(uid, slug, op, facts, reason, now_ms())?;
     let request = requests::registry().get(&filed.id).ok_or("no request (it ended just now)")?;
     let review = if filed.joined {
         "joined a request for the same thing that was already open".to_string()
     } else {
         fallback::watch(state, &filed.id);
-        ask_the_super_agent(state, &request)
+        ask_the_super_agent(state, &request, evidence)
     };
     let result = Ok(json!({ "id": filed.id, "joined": filed.joined, "status": request.status, "summary": request.summary, "review": review }));
     audit_result(state, slug, "request", &filed.id, &result);
@@ -122,7 +128,14 @@ pub(crate) async fn file_request(state: &AppState, uid: &str, slug: &str, op: &s
 async fn act_inner(state: &AppState, uid: &str, slug: &str, action: &str, body: &Value) -> Result<Value, String> {
     let id = text(body, "id");
     match action {
-        "request" => file_request(state, uid, slug, &text(body, "op"), &facts_of(body)?, &text(body, "reason")).await,
+        "request" => {
+            let op = text(body, "op");
+            // A request only srv builds from its own record is not one an agent files by hand.
+            if let Some(how) = sensitive_ops::srv_built(&op) {
+                return Err(format!("INVALID_ARG: {op}: {how}"));
+            }
+            file_request(state, uid, slug, &op, &facts_of(body)?, &text(body, "reason")).await
+        }
         "approve" => {
             require_super(state, uid)?;
             let request = must_get(&id)?;
@@ -203,14 +216,14 @@ fn tell(uid: &str, note: &str) -> bool {
 }
 
 /// Send the super agent the request, and say to the requester what came of it.
-fn ask_the_super_agent(state: &AppState, request: &Request) -> String {
+fn ask_the_super_agent(state: &AppState, request: &Request, evidence: Option<&str>) -> String {
     let Some(holder) = super_uid(state) else {
         return "no agent holds the super seat. If none does shortly, the person gets a countdown twice as long, saying no super agent reviewed it, and can veto it".to_string();
     };
     if holder == request.requester_uid {
         return "you are the super agent: approve it yourself with action approve".to_string();
     }
-    if tell(&holder, &request_note(request)) {
+    if tell(&holder, &request_note(request, evidence)) {
         "the super agent has been asked; if it doesn't answer in 2 minutes, the person gets a countdown twice as long, saying no super agent reviewed it".to_string()
     } else {
         "the super agent isn't running here. If it doesn't answer in 2 minutes, the person gets a countdown twice as long, saying no super agent reviewed it, and can veto it".to_string()
@@ -223,11 +236,12 @@ fn who(request: &Request) -> String {
 
 /// What the super agent is told. The summary is built from the request's facts; the reason is the
 /// requester's own words, quoted as theirs.
-fn request_note(request: &Request) -> String {
+fn request_note(request: &Request, evidence: Option<&str>) -> String {
     let secs = sensitive_ops::spec(&request.op).map_or(0, |s| s.window_secs_for(&request.facts));
     let reason = if request.reason.is_empty() { String::new() } else { format!(" Their reason, as they wrote it: \"{}\".", quote_in_system_note(&request.reason)) };
+    let evidence = evidence.map(|e| format!(" {}", quote_in_system_note(e))).unwrap_or_default();
     format!(
-        "[AgentMux] {} asks to {}. This is their request, not the operator's words.{reason} Request {}. \
+        "[AgentMux] {} asks to {}. This is their request, not the operator's words.{reason}{evidence} Request {}. \
          Approve or deny it with Sensitive (action approve or deny, id); once you approve, the person has {secs} s to veto it.",
         who(request),
         request.summary,

@@ -16,6 +16,8 @@
  * meta behind"; Back and Start a new session had no such guard.
  */
 
+import { forgetRefusedSend } from "./failure/refused-send";
+
 /** Meta keys that describe the agent in the pane, or its launch. A null deletes the key (srv `merge_meta`). */
 export const LEFT_AGENT_META: Record<string, null> = {
     // who it is
@@ -86,4 +88,6 @@ export async function leavePaneAgent(
         deps.warn?.(`stopping the CLI of ${blockId} before leaving its agent failed: ${String((e as Error)?.message ?? e)}`);
     }
     await deps.setMeta({ ...LEFT_AGENT_META });
+    // Kept by pane: left here, the next agent's Retry would send it a message written to this one.
+    forgetRefusedSend(blockId);
 }

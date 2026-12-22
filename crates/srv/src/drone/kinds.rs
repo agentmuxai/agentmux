@@ -199,6 +199,7 @@ const TASK: &[Param] = &[
     p("body", Ty::Text, "Body", "The task's brief. Every {{reference}} is put in as quoted data.").default(r#""""#),
     p("target", Ty::Text, "For", "The agent it is for; empty means anyone. Fixed in the graph.").fixed().default(r#""""#),
     p("board", Ty::Text, "Board", "The board the task is filed on, by name or slug; empty means the default board. Fixed in the graph.").fixed().default(r#""""#),
+    p("task_kind", Ty::Text, "Task kind", "The task's kind on the board, for example `research` or `spec`; `drone` filed it as a drone task. Fixed in the graph.").fixed().default(r#""drone""#),
     p("dedupe", Ty::Text, "Dedupe key", "A key: a task with the same key that is still open is not filed again.").default(r#""""#),
     p("note_task", Ty::Any, "Note on task", "A task number (12 or #12) this drone filed: the node then adds `note` to that task instead of filing a new one. A task another drone or person filed is refused."),
     p("note", Ty::Text, "Note", "With `note_task`: the text added to the task. Every {{reference}} is put in as quoted data."),

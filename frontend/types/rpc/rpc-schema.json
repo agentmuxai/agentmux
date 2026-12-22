@@ -1005,6 +1005,25 @@
     }
   },
   {
+    "command": "agent:memory:dream_groups",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamGroupsData",
+    "requestName": "CommandDreamGroupsData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamGroupsData"
+      ],
+      "name": "CommandDreamGroupsData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::agent::AgentMoveAnswer",
+    "responseName": "AgentMoveAnswer",
+    "responseTs": {
+      "imports": [
+        "AgentMoveAnswer"
+      ],
+      "name": "AgentMoveAnswer"
+    }
+  },
+  {
     "command": "agent:memory:dream_now",
     "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamNowData",
     "requestName": "CommandDreamNowData",
@@ -8349,44 +8368,6 @@
         "PinnedSendersResult"
       ],
       "name": "PinnedSendersResult"
-    }
-  },
-  {
-    "command": "pins.ask.answer",
-    "request": "agentmux_srv_core::backend::rpc_types::pins::CommandPinsAskAnswerData",
-    "requestName": "CommandPinsAskAnswerData",
-    "requestTs": {
-      "imports": [
-        "CommandPinsAskAnswerData"
-      ],
-      "name": "CommandPinsAskAnswerData"
-    },
-    "response": "agentmux_srv_core::backend::rpc_types::pins::PinsAskAnswerResult",
-    "responseName": "PinsAskAnswerResult",
-    "responseTs": {
-      "imports": [
-        "PinsAskAnswerResult"
-      ],
-      "name": "PinsAskAnswerResult"
-    }
-  },
-  {
-    "command": "pins.asks",
-    "request": "serde_json::value::Value",
-    "requestName": "Value",
-    "requestTs": {
-      "imports": [
-        "JsonValue"
-      ],
-      "name": "JsonValue"
-    },
-    "response": "agentmux_srv_core::backend::rpc_types::pins::PinsAsksResult",
-    "responseName": "PinsAsksResult",
-    "responseTs": {
-      "imports": [
-        "PinsAsksResult"
-      ],
-      "name": "PinsAsksResult"
     }
   },
   {

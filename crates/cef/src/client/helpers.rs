@@ -58,7 +58,7 @@ pub(crate) fn html_escape(s: &str) -> String {
 /// failure is logged via `tracing::error!` — still asynchronous from the
 /// caller's perspective (this whole function runs off the UI thread), but
 /// failures are no longer silently swallowed.
-pub(crate) fn backend_close_window(web_endpoint: &str, auth_key: &str, window_id: &str) {
+pub(crate) fn backend_close_window(web_endpoint: &str, _instance_key: &str, window_id: &str) {
     use std::io::Write;
 
     // Parse host:port from "http://127.0.0.1:PORT"
@@ -96,7 +96,7 @@ pub(crate) fn backend_close_window(web_endpoint: &str, auth_key: &str, window_id
          Connection: close\r\n\
          \r\n\
          {}",
-        super::service_call::host_credential(auth_key), body.len(), body
+        super::service_call::host_credential(), body.len(), body
     );
 
     dlog(&format!("backend_close_window: connecting to {} for window_id={}", addr, window_id));
@@ -1020,7 +1020,7 @@ fn snapshot_args(for_quit: bool, run_at_quit: bool, open: Option<&[String]>) -> 
 
 /// The same, with `run_at_quit` false for a save marked as a quit's (its closes keep the record) that is
 /// not a quit yet and records no background work: a Store update's, before the Store closes the app.
-pub(crate) fn save_session_snapshot_with(web_endpoint: &str, auth_key: &str, for_quit: bool, run_at_quit: bool, open: Option<&[String]>) -> bool {
+pub(crate) fn save_session_snapshot_with(web_endpoint: &str, _instance_key: &str, for_quit: bool, run_at_quit: bool, open: Option<&[String]>) -> bool {
     use std::io::{Read, Write};
 
     let Some(addr) = parse_web_endpoint(web_endpoint, "session-flush") else {
@@ -1044,7 +1044,7 @@ pub(crate) fn save_session_snapshot_with(web_endpoint: &str, auth_key: &str, for
          Connection: close\r\n\
          \r\n\
          {}",
-        super::service_call::host_credential(auth_key),
+        super::service_call::host_credential(),
         body.len(),
         body
     );

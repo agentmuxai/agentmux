@@ -518,6 +518,22 @@ impl Scan {
             return;
         }
         let Some(id) = field(v, &["message", "id"]).and_then(Value::as_str) else { return };
+        // A reply is complete on its stream before another one is: a complete line of another message on the stream a
+        // reply was in flight on says that reply will not finish (a stopped agent leaves one, and its start may sit in
+        // `output.live` or in a file written before the live file). It is taken over as if a newer message had started.
+        let key = match v.get("parent_tool_use_id") {
+            Some(Value::String(s)) => s.clone(),
+            _ => String::new(),
+        };
+        if let Some(Some(cur)) = self.current.get(&key).cloned() {
+            if cur != id {
+                if let Some(old) = self.msgs.get_mut(&cur) {
+                    old.closed = true;
+                }
+                self.current.insert(key, None);
+                self.superseded = Some(cur);
+            }
+        }
         self.touched = Some(id.to_string());
         let m = self.msg(id);
         m.has_complete = true;

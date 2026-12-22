@@ -695,6 +695,10 @@
     // yourself ignores the groups.
     // "dreams:groups": [],
 
+    // The most Dreams passes one connected assistant is offered in 24 hours. A pass past that
+    // goes to the next runner of the group. 0 offers none.
+    // "dreams:assistantmaxpasses": 10,
+
     // Agents, by id, that never dream on their own, whatever the groups say.
     // "dreams:never": [],
 
@@ -1586,9 +1590,6 @@
     // The finished rows you dismissed in the Swarm view, each a row key and the time of its
     // last event, so they stay dismissed. Kept by AgentMux.
     // "swarm:retiredrows": [],
-
-    // The port you chose for each widget in the Toolchain view, by widget id. Kept by AgentMux.
-    // "toolchain:widgetports": {},
 
     // -- Without a default --
     // These settings have no value to show: unset means the app decides.

@@ -813,6 +813,50 @@ fn a_zone_with_pending_fragments_that_nothing_was_appended_to_is_not_swapped_aga
 }
 
 #[test]
+fn a_reply_that_never_finished_is_settled_once_a_later_reply_completes_or_the_zone_has_been_idle() {
+    let fs = store(&old_transcript(2));
+    let mut live = vec![init(), user("stopped mid reply")];
+    live.extend(fragments("live", "half an answer"));
+    fs.append_lines(ZONE, "output", join(&live).as_bytes()).unwrap();
+    let opts = Options { max_tail: 0, ..quick() };
+    assert!(matches!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::Swapped { .. }));
+    assert_eq!(done(&fs)["pending_fragments"], 6, "the reply is still open: its fragments stay");
+    // Not idle, nothing after it: left as it is (#50997).
+    assert!(matches!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::AlreadyCompact));
+    // The zone sits idle for the settle time: the reply is not going to finish, and the next pass closes it.
+    std::thread::sleep(Duration::from_millis(30));
+    let idle = Options { settle_ms: 1, ..opts.clone() };
+    let report = migrate_zone(&fs, ZONE, &idle, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let settled = text(&fs, "output");
+    assert!(!settled.contains("\"stream_event\""), "{settled}");
+    assert!(settled.contains("half an answer") && settled.contains("interrupted"));
+    assert_eq!(done(&fs)["pending_fragments"], 0);
+    // And it stays settled.
+    assert!(matches!(migrate_zone(&fs, ZONE, &idle, &never()).outcome, Outcome::AlreadyCompact));
+}
+
+#[test]
+fn a_zone_that_keeps_growing_after_a_reply_that_never_finished_settles_it_at_the_next_completed_reply() {
+    let fs = store(&old_transcript(2));
+    let mut live = vec![init(), user("stopped mid reply")];
+    live.extend(fragments("live", "half an answer"));
+    fs.append_lines(ZONE, "output", join(&live).as_bytes()).unwrap();
+    let opts = Options { max_tail: 0, ..quick() };
+    assert!(matches!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::Swapped { .. }));
+    assert_eq!(done(&fs)["pending_fragments"], 6);
+    // The zone grows: another reply completes on the stream (its fragments are in the live file, not here).
+    fs.append_lines(ZONE, "output", join(&[assistant("later", "the next answer")]).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &opts, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let settled = text(&fs, "output");
+    assert!(!settled.contains("\"stream_event\""), "{settled}");
+    assert!(settled.contains("half an answer") && settled.contains("the next answer"));
+    assert_eq!(done(&fs)["pending_fragments"], 0, "no pending fragments are left to rebuild for");
+    assert!(matches!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::AlreadyCompact));
+}
+
+#[test]
 fn a_record_without_size_after_reads_the_swap_s_copied_tail_instead() {
     // What a record written before #50997 holds: bytes_after and tail_bytes, no size_after.
     let done = json!({ "bytes_after": 1000, "tail_bytes": 385 });

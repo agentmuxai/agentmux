@@ -355,13 +355,6 @@
           "x-section": "Remembered choices",
           "default": []
         },
-        "toolchain:widgetports": {
-          "type": "object",
-          "additionalProperties": { "type": "number" },
-          "description": "The port you chose for each widget in the Toolchain view, by widget id. Kept by AgentMux.",
-          "x-section": "Remembered choices",
-          "default": {}
-        },
         "blockheader:*": {
           "type": "boolean",
           "x-section": "Panes and tabs"
@@ -1377,6 +1370,13 @@
           "default": [],
           "description": "Which agents the automatic Dreams (the nightly pass and the pass after a compaction) cover. Each group is an object with an id, a name, a selector (include and exclude lists of clauses), proposers and checkers (lists of runners), a mode and an order; a clause names agent ids, a provider, a model (a leading ! means not), a seat word, a runtime (native or container), a host, a privacy level (private, trusted, limited), or all. The proposers and checkers are the runners the group's passes use, in the order they are tried; each is a harness or a route, a model and a credential, and a group with none keeps the pass's own runner. mode is autonomous, review or wait; order is fixed or quota. An agent goes to the group that names it most closely (ids, then any other clause, then all), and to the one listed first on a tie. Empty: every agent dreams. A dream you queue yourself ignores the groups.",
           "x-example": [{ "id": "muse", "name": "Muse agents", "selector": { "include": [{ "provider": "muse" }], "exclude": [{ "ids": ["klon"] }] } }],
+          "x-section": "Agents"
+        },
+        "dreams:assistantmaxpasses": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 10,
+          "description": "The most Dreams passes one connected assistant is offered in 24 hours. A pass past that goes to the next runner of the group. 0 offers none.",
           "x-section": "Agents"
         },
         "dreams:never": {
