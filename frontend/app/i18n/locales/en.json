@@ -1490,6 +1490,8 @@
     "cliSignIn.reconnect": "Reconnect",
     "githubInstallations.title": "Installations",
     "githubInstallations.unlink": "Unlink",
+    "githubInstallations.unlinkedByYou": "Unlinked by you",
+    "githubInstallations.link": "Link",
     "githubInstallations.waiting": "Waiting for you to finish on GitHub. This list updates by itself.",
     "githubInstallations.install": "Install on repositories…",
     "githubInstallations.check": "Check for installations",

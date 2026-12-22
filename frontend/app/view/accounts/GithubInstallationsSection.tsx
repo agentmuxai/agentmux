@@ -3,8 +3,8 @@
 //
 // A brokered GitHub account's installations in its details: where the AgentMux GitHub App is
 // installed for this account, Install on repositories (GitHub's page in the browser, then the new
-// installation is linked here), Check for installations, and Unlink
-// (Connect with GitHub, SPEC_CONNECT_WITH_GITHUB §4.2, §5.7).
+// installation is linked here), Check for installations, and Unlink; what was unlinked here is
+// listed with Link, and a check leaves it unlinked (Connect with GitHub, SPEC_CONNECT_WITH_GITHUB §4.2, §5.7).
 
 import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 
@@ -75,7 +75,12 @@ export function GithubInstallationsSection(): JSX.Element {
         setNote(null);
         await call("unlink", id);
     };
+    const link = async (id: string) => {
+        setNote(null);
+        await call("link", id);
+    };
     const rows = () => data()?.installations ?? [];
+    const unlinkedRows = () => data()?.unlinked ?? [];
 
     return (
         <>
@@ -94,7 +99,18 @@ export function GithubInstallationsSection(): JSX.Element {
                     </div>
                 )}
             </For>
-            <Show when={data() && rows().length === 0 && !error()}>
+            <For each={unlinkedRows()}>
+                {(row) => (
+                    <div class="identity-detail-field">
+                        <span class="identity-detail-label">@{row.accountLogin}</span>
+                        <span class="identity-detail-value">{t("githubInstallations.unlinkedByYou")}</span>
+                        <Button density="compact" icon="link" disabled={busy()} onClick={() => link(row.installationId)}>
+                            {t("githubInstallations.link")}
+                        </Button>
+                    </div>
+                )}
+            </For>
+            <Show when={data() && rows().length === 0 && unlinkedRows().length === 0 && !error()}>
                 <div class="identity-detail-hint">{NO_INSTALLATIONS_HINT}</div>
             </Show>
             <Show when={waitingSince() !== null}>
