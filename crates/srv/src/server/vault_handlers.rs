@@ -343,7 +343,7 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
             Ok((json!({}), true))
         }
         "vault_delete" => {
-            vault::vaults::remove(store, &s("id"))?;
+            vault::vaults::remove_by_person(store, &s("id"))?;
             Ok((json!({}), true))
         }
         "move_entry" => {
