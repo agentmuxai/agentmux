@@ -95,6 +95,13 @@ function samplePlacement(model: LayoutModel, draggedId: string, target: Pick<Pla
     }
 }
 
+/** A layout-wide guide's spot can lie inside the dragged pane (two stacked panes): picked there too. True when it was. */
+function sampleWideDropOverOwnPane(model: LayoutModel, dragNodeId: string, offset: { x: number; y: number }): boolean {
+    const wide = wideDropOverOwnPane(model, dragNodeId, offset);
+    if (wide) samplePlacement(model, dragNodeId, { targetId: wide.targetId, rect: wide.rect, offset });
+    return !!wide;
+}
+
 /**
  * The release of a pane drag over `model`'s layout: commit the drop that is shown. A pane from another tab is
  * moved by the sanctioned redock instead: its pending move names a node of another tab's tree, and committing
@@ -414,12 +421,7 @@ export const OverlayNodeWrapper = (props: OverlayNodeWrapperProps) => {
         // payload (app/drag/pane-self-release.ts).
         const originRect = props.layoutModel.getNodeRectById(dragNodeId);
         if (pointerOverOwnPane(originRect, offset.x, offset.y)) {
-            // A layout-wide guide's spot can lie inside the dragged pane (two stacked panes): it is picked there too.
-            const wide = wideDropOverOwnPane(props.layoutModel, dragNodeId, offset);
-            if (wide) {
-                samplePlacement(props.layoutModel, dragNodeId, { targetId: wide.targetId, rect: wide.rect, offset });
-                return;
-            }
+            if (sampleWideDropOverOwnPane(props.layoutModel, dragNodeId, offset)) return;
             // Once the drag has gone on to something else, the pane's own place is a drop like any other.
             if (props.layoutModel.ownPlaceDrops()) {
                 showStay(props.layoutModel, dragNodeId);
