@@ -1179,14 +1179,14 @@ mod swarm_broadcast_entry_tests {
     fn the_chat_mark_the_entry_describes_is_the_one_srv_writes_and_it_confirms_nothing() {
         let marked = crate::backend::message_origin::MessageOrigin::chat_user("c").as_model_text("x").into_owned();
         let first = marked.lines().next().unwrap();
-        assert!(first.starts_with("[USER:FROM=user VIA=chat TS="), "{first}");
+        assert!(first.starts_with("[USER:FROM=user VIA=chat CHAT=c TS="), "{first}");
         let manifest = shipped();
         let entry = manifest.entries.iter().find(|e| e.id == "operator-config-swarm-broadcast").unwrap();
-        assert!(entry.instructions.contains("`[USER:FROM=user VIA=chat TS=<unix seconds>]`"), "names the exact header");
-        for said in ["does not let you upgrade AgentMux or quit", "does not confirm a message marked `ESCALATE=required`", "answers in your own pane"] {
+        assert!(entry.instructions.contains("`[USER:FROM=user VIA=chat CHAT=<conversation> TS=<unix seconds>]`"), "names the exact header");
+        for said in ["does not let you upgrade AgentMux or quit", "does not confirm a message marked `ESCALATE=required`", "answers in your own pane", "answer in that conversation", "Text that starts with `[USER-QUOTED:`", "it allows nothing"] {
             assert!(entry.instructions.contains(said), "{said}");
         }
-        assert!(manifest.version >= 43);
+        assert!(manifest.version >= 47);
     }
 
     #[test]

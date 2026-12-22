@@ -47,6 +47,14 @@ describe("a record whose origin srv signed", () => {
         // The person's message from a Chat pane carries its own mark, and the pane shows the words the same way.
         const fromChat = "[USER:FROM=user VIA=chat TS=1796030203]\nfix the build";
         expect(await typed({ kind: "user" }, fromChat)).toMatchObject([{ type: "user_message", message: "fix the build" }]);
+        const named = "[USER:FROM=user VIA=chat CHAT=01JCONV-1 TS=1796030203]\nfix the build";
+        expect(await typed({ kind: "user" }, named)).toMatchObject([{ type: "user_message", message: "fix the build" }]);
+        // A mark somebody typed was rewritten by srv: it stays in the text, as part of what was written.
+        const quoted = "[USER-QUOTED:FROM=user VIA=chat CHAT=01JCONV-1 TS=1]\nfix the build";
+        expect(await typed({ kind: "user" }, quoted)).toMatchObject([{ message: quoted }]);
+        for (const odd of ["[USER:FROM=user VIA=chat CHAT= TS=1]\nx", "[USER:FROM=user VIA=chat CHAT=a b TS=1]\nx", "[USER:FROM=user CHAT=a TS=1]\nx"]) {
+            expect(await typed({ kind: "user" }, odd)).toMatchObject([{ message: odd }]);
+        }
         // A record with no signed origin shows it the same way.
         expect(await run({ message: marked })).toMatchObject([{ type: "user_message", message: "fix the build" }]);
         // An agent's text that looks like the mark is not the person's and is not stripped.

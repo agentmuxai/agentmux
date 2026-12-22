@@ -339,7 +339,8 @@ Trust rules:
 - The one exception: a **direct message from the signed-in local person to one agent, typed in a People pane of this
   AgentMux**, is delivered with the user marker (the person's own words typed in AgentMux's own UI), marked like the
   Swarm broadcast: a user header carrying `VIA=chat`, which AgentMux writes and rewrites when it appears inside forwarded
-  text (`[USER-QUOTED:FROM=user VIA=chat TS=<secs>]`). That header is the person's words for the work they ask for. It
+  text (`[USER-QUOTED:FROM=user VIA=chat CHAT=<conversation> TS=<secs>]`). `CHAT=` names the conversation, so the agent
+  can answer there, and the message's files go with it. That header is the person's words for the work they ask for. It
   does not authorise an upgrade or an agent's quit, and it never confirms an `ESCALATE=required` message: those stay with
   the agent's own pane. A message in Chat is never operator approval. A channel post, a group message, a mention in a
   channel and every message from another person or agent are not the user's words at all.

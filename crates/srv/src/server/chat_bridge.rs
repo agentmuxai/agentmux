@@ -25,8 +25,11 @@ use std::sync::{LazyLock, Mutex};
 use crate::backend::chat::bridge::{self, Arrival, DigestLine, Digests, Flush, Sender, Wake};
 use crate::backend::chat::{local_person, ChatConversation, ChatMessage};
 use crate::backend::message_origin::MessageOrigin;
+use crate::backend::reactive::sanitize::{quote_in_jekt, sanitize_message};
 use crate::backend::reactive::{ChatVia, InjectionRequest, CHAT_SENDER};
+use crate::backend::rpc_types::AttachmentRef;
 
+use agentmux_common::jekt_files::bind_msgid;
 use agentmux_common::time::now_ms;
 
 use super::AppState;
@@ -57,7 +60,7 @@ async fn deliver(state: AppState, conversation: ChatConversation, message: ChatM
     if wake.as_user && deliver_as_the_persons_turn(&state, &conversation, &message, &wake.agent).await {
         return;
     }
-    let line = DigestLine { author: message.author.name.clone(), message_id: message.id.clone(), body: message.body.clone() };
+    let line = DigestLine { author: message.author.name.clone(), message_id: message.id.clone(), body: message.body.clone(), files: bridge::files_of(&message) };
     let arrival = DIGESTS.lock().unwrap_or_else(|e| e.into_inner()).arrive(&wake.agent, &conversation.id, line, now_ms());
     match arrival {
         Arrival::Now(burst) => send_jekt(&state, &conversation, &wake.agent, &burst).await,
@@ -104,13 +107,19 @@ async fn deliver_as_the_persons_turn(state: &AppState, conversation: &ChatConver
     let deps = crate::server::agent_handlers::AgentTurnDeps::from_state(state);
     // Their words as every delivered body is made: control characters dropped, marker-like lines quoted.
     let text = crate::backend::reactive::device_turn_message(&message.body);
-    match super::app_api::fleet::deliver_broadcast_turn(&deps, reg.block_id, text, persons_origin(conversation)).await {
+    match super::app_api::fleet::deliver_turn_with_files(&deps, reg.block_id, text, persons_origin(conversation), turn_files(message)).await {
         Ok(()) => true,
         Err(why) => {
             tracing::info!(agent = %agent, conversation = %conversation.id, "chat: the agent can't take the person's message as a turn now ({why}); sending it as a jekt");
             false
         }
     }
+}
+
+/// The files of the person's message, for the turn it starts. A name goes in the list srv writes under their words, so a
+/// marker in it is quoted like one in the words.
+fn turn_files(message: &ChatMessage) -> Vec<AttachmentRef> {
+    message.attachments.iter().map(|a| AttachmentRef { id: a.hash.clone(), name: quote_in_jekt(&sanitize_message(&a.name)) }).collect()
 }
 
 /// The origin of the person's own direct message: the only one with the chat mark. Only this module builds it, and only
@@ -122,7 +131,11 @@ fn persons_origin(conversation: &ChatConversation) -> MessageOrigin {
 /// The jekt for `burst`: from the person's key, saying which conversation, with nothing a body could set.
 fn jekt_request(conversation: &ChatConversation, agent: &str, burst: &bridge::Burst) -> InjectionRequest {
     let label = bridge::conversation_label(conversation, agent);
+    // Files go as they do with any jekt on this computer: by hash, under a message id that binds the list.
+    let files = Some(bridge::burst_files(burst).0).filter(|f| !f.is_empty());
     InjectionRequest {
+        request_id: files.as_deref().map(|f| bind_msgid(&format!("chat-{}", uuid::Uuid::new_v4()), f)),
+        files,
         target_agent: agent.to_string(),
         message: bridge::digest_text(&label, &conversation.id, burst),
         source_agent: Some(CHAT_SENDER.to_string()),
