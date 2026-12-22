@@ -14,6 +14,11 @@ use serde::{Deserialize, Serialize};
 
 use super::{StoreError, WanIdentityStore};
 
+/// The `wan_meta` key that says an unpair of `install_id` is owed to it.
+fn owed_key(install_id: &str) -> String {
+    format!("lan_unpair_owed:{install_id}")
+}
+
 /// What one person said of the other machine, or the lower of the two answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -150,6 +155,7 @@ impl WanIdentityStore {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute("DELETE FROM lan_pairing_revoked WHERE install_id = ?1", params![p.install_id])?;
+        tx.execute("DELETE FROM wan_meta WHERE key = ?1", params![owed_key(&p.install_id)])?; // paired again: the old unpair is no longer owed
         tx.execute(
             &format!(
                 "INSERT INTO lan_pairings ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
@@ -229,8 +235,14 @@ impl WanIdentityStore {
     pub fn lan_pairing_end(&self, install_id: &str, now: i64, by: &str) -> Result<(), StoreError> {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        tx.execute("DELETE FROM lan_pairings WHERE install_id = ?1", params![install_id])?;
+        let was_paired = tx.execute("DELETE FROM lan_pairings WHERE install_id = ?1", params![install_id])? > 0;
         tx.execute("DELETE FROM lan_person_agents WHERE install_id = ?1", params![install_id])?;
+        // An unpair of mine is owed to the other machine until it has been told, however late (`lan_unpair_owed`); one the peer ended already knows.
+        if was_paired && by == "me" {
+            tx.execute("INSERT INTO wan_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![owed_key(install_id), now])?;
+        } else {
+            tx.execute("DELETE FROM wan_meta WHERE key = ?1", params![owed_key(install_id)])?;
+        }
         tx.execute(
             "INSERT INTO lan_pairing_revoked (install_id, revoked_at, revoked_by) VALUES (?1, ?2, ?3) \
              ON CONFLICT(install_id) DO UPDATE SET revoked_at = excluded.revoked_at, revoked_by = excluded.revoked_by",
@@ -288,6 +300,22 @@ impl WanIdentityStore {
         Ok(conn
             .query_row("SELECT revoked_at, revoked_by FROM lan_pairing_revoked WHERE install_id = ?1", params![install_id], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?)
+    }
+
+    /// The installs this machine unpaired that have not been told of it, and when each was unpaired. The revoked entry already makes this side
+    /// refuse them; this is what is still owed to the other side.
+    pub fn lan_unpair_owed(&self) -> Result<Vec<(String, i64)>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = conn.prepare("SELECT key, value FROM wan_meta WHERE key LIKE 'lan_unpair_owed:%' ORDER BY value")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        Ok(rows.filter_map(Result::ok).filter_map(|(key, at)| key.strip_prefix("lan_unpair_owed:").map(|id| (id.to_string(), at))).collect())
+    }
+
+    /// `install_id` has been told it was unpaired (or says it has no pairing with this machine): it is no longer owed.
+    pub fn lan_unpair_settled(&self, install_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("DELETE FROM wan_meta WHERE key = ?1", params![owed_key(install_id)])?;
+        Ok(())
     }
 
     /// Note that the account's directory listed `install_id` live at `now`. Written at most once a minute per install.
@@ -410,6 +438,34 @@ mod tests {
         // Ending an install that was never paired still records it (a legacy peer's Unpair).
         s.lan_pairing_end("never", 5, "me").unwrap();
         assert!(s.lan_pairing_revoked_get("never").unwrap().is_some());
+    }
+
+    #[test]
+    fn an_unpair_the_other_machine_has_not_been_told_of_is_owed_until_it_is_told() {
+        let (_d, s) = store();
+        s.lan_pairing_put(&pairing("i1", Relation::Own)).unwrap();
+        s.lan_pairing_end("i1", 20, "me").unwrap();
+        assert_eq!(s.lan_unpair_owed().unwrap(), vec![("i1".to_string(), 20)], "it was away when I unpaired it");
+        s.lan_unpair_settled("i1").unwrap();
+        assert!(s.lan_unpair_owed().unwrap().is_empty(), "told once, no longer owed");
+        assert!(s.lan_pairing_revoked_get("i1").unwrap().is_some(), "the revoked entry stays: this side still refuses it");
+    }
+
+    #[test]
+    fn only_my_own_unpair_of_a_paired_machine_is_owed_and_a_new_pairing_clears_it() {
+        let (_d, s) = store();
+        // The peer ended it: it already knows.
+        s.lan_pairing_put(&pairing("i2", Relation::Other)).unwrap();
+        s.lan_pairing_end("i2", 20, "peer").unwrap();
+        // An install that was never paired (a legacy peer's Unpair) is owed nothing.
+        s.lan_pairing_end("never", 20, "me").unwrap();
+        assert!(s.lan_unpair_owed().unwrap().is_empty());
+        // Unpaired by me and then paired again by a new code: nothing is owed to a machine that is paired.
+        s.lan_pairing_put(&pairing("i3", Relation::Own)).unwrap();
+        s.lan_pairing_end("i3", 20, "me").unwrap();
+        assert_eq!(s.lan_unpair_owed().unwrap().len(), 1);
+        s.lan_pairing_put(&pairing("i3", Relation::Own)).unwrap();
+        assert!(s.lan_unpair_owed().unwrap().is_empty());
     }
 
     #[test]
