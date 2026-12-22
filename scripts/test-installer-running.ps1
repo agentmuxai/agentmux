@@ -305,9 +305,23 @@ try {
   Check ($r.Log -match [regex]::Escape("agentmux.exe (process $launcherT)")) 'the line names the launcher and its process'
   Stop-StandIn $launcherT
 
-  Write-Host "`n7. uninstall removes runtime\ and the launchers set aside"
+  Write-Host "`n7. uninstall with AgentMux running names it and removes nothing; then removes runtime\ and the launchers set aside"
   $un = Join-Path $dir 'unins000.exe'
   Check (Test-Path $un) 'the uninstaller is there'
+  # A launcher and a host of the older version folder: every version counts for an uninstall.
+  Remove-Item -Force (Join-Path $dir 'agentmux.exe')
+  $launcher7 = Start-StandIn (Join-Path $dir 'agentmux.exe')
+  $host7 = Start-StandIn (Join-Path $dir "runtime\$vA\agentmux-$vA.exe")
+  $before = Snapshot $dir
+  $unLog = Join-Path $work 'uninstall-running.log'
+  Start-Process -FilePath $un -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', "/LOG=$unLog") -Wait | Out-Null
+  Start-Sleep -Seconds 3
+  $said = if (Test-Path $unLog) { Get-Content -Raw $unLog } else { '' }
+  Check ($said -match [regex]::Escape("agentmux.exe (process $launcher7)")) 'the uninstaller names the running launcher'
+  Check ($said -match [regex]::Escape("agentmux-$vA.exe (process $host7)")) 'it names a host of another version'
+  Check ($before -eq (Snapshot $dir)) 'nothing in the install changed'
+  Stop-StandIn $launcher7
+  Stop-StandIn $host7
   Start-Process -FilePath $un -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait | Out-Null
   Start-Sleep -Seconds 3
   Check (-not (Test-Path (Join-Path $dir 'runtime'))) 'runtime\ is gone'
