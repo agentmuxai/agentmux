@@ -5,6 +5,7 @@
 //! (`drone::access`), so the agent still had to ask. Each grant stored under a known agent's id is moved to its slug.
 //! A grant of an agent that isn't found stays as it is: it gives nothing.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use rusqlite::{params, Connection};
@@ -64,9 +65,11 @@ fn run(ctx: &MigrationContext) -> Result<(), String> {
 
 /// Every grant under an id in `agents` (`(id, slug)`) moves to that agent's slug, lowercased as grants are kept.
 pub(crate) fn convert(conn: &Connection, agents: &[(String, String)]) -> rusqlite::Result<()> {
+    let slugs: HashSet<String> = agents.iter().map(|(_, slug)| slug.trim().to_ascii_lowercase()).collect();
     for (id, slug) in agents {
         let (id, slug) = (id.trim().to_ascii_lowercase(), slug.trim().to_ascii_lowercase());
-        if slug.is_empty() || slug == id {
+        // An older agent's id can read like a name. One that is some agent's slug is left: the grant under it is that agent's.
+        if slug.is_empty() || slugs.contains(&id) {
             continue;
         }
         // The slug may be granted already: then that row stays and the id's goes.

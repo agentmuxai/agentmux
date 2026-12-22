@@ -30,12 +30,15 @@ fn a_grant_stored_under_an_agents_id_moves_to_its_slug() {
         ("d3", "korp", "granted"),
         ("d4", "uuid-gone", "granted"),
         ("d5", "uuid-1", "approved:abc"),
+        ("d6", "kit", "granted"),
     ] {
         conn.execute("INSERT INTO db_drone_access (drone_id, agent, kind, set_at, set_by) VALUES (?1, ?2, ?3, 1, 'operator')", params![drone, agent, kind]).unwrap();
     }
 
     // `korp`'s id is its slug: nothing to move, and its grant stays.
-    let agents = [("UUID-1".to_string(), "Opaz".to_string()), ("korp".to_string(), "korp".to_string())];
+    // An older agent's id is , which is another agent's slug: the grant under  is that other agent's.
+    let pair = |id: &str, slug: &str| (id.to_string(), slug.to_string());
+    let agents = [pair("UUID-1", "Opaz"), pair("korp", "korp"), pair("Kit", "kit-old"), pair("uuid-2", "kit")];
     convert(&conn, &agents).unwrap();
 
     let row = |d: &str, a: &str, k: &str| (d.to_string(), a.to_string(), k.to_string());
@@ -47,6 +50,7 @@ fn a_grant_stored_under_an_agents_id_moves_to_its_slug() {
             row("d3", "korp", "granted"),
             row("d4", "uuid-gone", "granted"),
             row("d5", "uuid-1", "approved:abc"),
+            row("d6", "kit", "granted"),
         ]
     );
 }
