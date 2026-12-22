@@ -85,6 +85,7 @@ pub const ROWS: &[(&str, &str, &str)] = &[
     ("POST", "/api/v1/assistants/scopes", "Assistants.scopes"),
     ("POST", "/api/v1/assistants/ask_scopes", "Assistants.ask_scopes"),
     ("POST", "/api/v1/assistants/leader", "Assistants.leader"),
+    ("POST", "/api/v1/assistants/answer_here", "Assistants.answer_here"),
     ("POST", "/api/v1/drone/run", "Drone.run"),
     ("POST", "/api/v1/drone/create", "Drone.create"),
     ("POST", "/api/v1/drone/update", "Drone.update"),
