@@ -237,6 +237,7 @@ fn load_uid_key(conn: &rusqlite::Connection, tier: Tier, uid: &str) -> Result<Op
     match stmt.query_row(params![uid], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Vec<u8>>(2)?))
     }) {
+        Ok((_, private_key, sealed)) if signing_key_seal::holds_no_key(&private_key, &sealed) => Ok(None),
         Ok((public_key, private_key, sealed)) => {
             let private_key = signing_key_seal::open_value(&signing_key_seal::aad(spec, uid), &private_key, &sealed)
                 .map_err(StoreError::SealedKeyUnopenable)?;
@@ -337,7 +338,9 @@ fn ensure_tier(
     let (private_key, sealed) = signing_key_seal::mint_columns(&aad, &pair.private_key)?;
     conn.execute(
         &format!(
-            "INSERT OR IGNORE INTO {} (uid, public_key, private_key, sealed, created_at, copied_from) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO {} (uid, public_key, private_key, sealed, created_at, copied_from) VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+             ON CONFLICT (uid) DO UPDATE SET public_key = ?2, private_key = ?3, sealed = ?4, created_at = ?5, copied_from = ?6 \
+             WHERE private_key = '' AND length(sealed) = 0",
             spec.table
         ),
         params![uid, pair.public_key, private_key, sealed, now_secs(), copied_from],
@@ -379,6 +382,7 @@ fn copyable_name_key(
             },
         )
         .optional()?;
+    let key = key.filter(|(_, private_key, sealed, _)| !signing_key_seal::holds_no_key(private_key, sealed));
     let Some((public_key, private_key, sealed, key_created_secs)) = key else {
         return Ok(Err(FreshReason::NoNameKey));
     };

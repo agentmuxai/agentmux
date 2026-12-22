@@ -61,6 +61,7 @@ fn read_local(conn: &rusqlite::Connection, key: &str) -> Result<Option<(AgentLan
             row.get::<_, i64>(3)?,
         ))
     }) {
+        Ok((_, private_key, sealed, _)) if signing_key_seal::holds_no_key(&private_key, &sealed) => Ok(None),
         Ok((public_key, private_key, sealed, created_at)) => {
             let private_key =
                 signing_key_seal::open_value(&signing_key_seal::aad(&LAN, key), &private_key, &sealed)
@@ -173,7 +174,7 @@ impl Store {
 
     /// Return this agent's LAN keypair: the host's if it has one, else this channel's own (which then
     /// becomes the host's), else a fresh random one, minted and published on first use. Race-safe under
-    /// concurrent first-use: the `INSERT OR IGNORE` on the channel row and on the host row each leave
+    /// concurrent first-use: the insert that leaves an existing key alone, on the channel row and on the host row each leave
     /// every caller with the one keypair that won.
     pub fn agent_lan_key_ensure(&self, agent_id: &str) -> Result<AgentLanKeypair, StoreError> {
         let pair = self.agent_lan_key_ensure_unwithheld(agent_id)?;
@@ -195,7 +196,9 @@ impl Store {
         let (private_key, sealed) =
             signing_key_seal::mint_columns(&aad, &BASE64.encode(private_bytes))?;
         conn.execute(
-            "INSERT OR IGNORE INTO db_agent_lan_keys (agent_id, public_key, private_key, sealed, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO db_agent_lan_keys (agent_id, public_key, private_key, sealed, created_at) VALUES (?1, ?2, ?3, ?4, ?5) \
+             ON CONFLICT (agent_id) DO UPDATE SET public_key = ?2, private_key = ?3, sealed = ?4, created_at = ?5 \
+             WHERE private_key = '' AND length(sealed) = 0",
             params![key, BASE64.encode(public_bytes), private_key, sealed, now_secs()],
         )?;
         // Re-read regardless of whether our insert won the race — single
@@ -224,6 +227,60 @@ mod tests {
         let new = store.agent_lan_key_load("agentx").unwrap().unwrap();
         assert_ne!(old.private_key, new.private_key);
         assert_ne!(old.public_key, new.public_key);
+    }
+
+    /// The row an older build leaves after it reads a sealed key's empty plaintext column as the key.
+    fn blank_row(store: &Store, public_key: &str) {
+        let conn = store.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO db_agent_lan_keys (agent_id, public_key, private_key, sealed, created_at) VALUES ('agentx', ?1, '', x'', 1)",
+            params![public_key],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_row_with_no_key_adopts_the_hosts_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = std::sync::Arc::new(HostLanKeys::open(&dir.path().join("identity-store.db")).unwrap());
+        let other = object_store();
+        other.set_host_lan_keys(host.clone());
+        let key = other.agent_lan_key_ensure("agentx").unwrap();
+        let store = object_store();
+        store.set_host_lan_keys(host);
+        blank_row(&store, &key.public_key);
+
+        assert_eq!(store.agent_lan_key_load("agentx").unwrap(), Some(key.clone()));
+        assert_eq!(store.agent_lan_key_ensure("agentx").unwrap(), key);
+    }
+
+    #[test]
+    fn a_row_with_no_key_and_no_host_key_is_minted_over() {
+        let store = object_store();
+        blank_row(&store, "pub");
+        assert!(store.agent_lan_key_load("agentx").unwrap().is_none());
+        let key = store.agent_lan_key_ensure("agentx").unwrap();
+        assert_ne!(key.public_key, "pub");
+        assert_eq!(store.agent_lan_key_load("agentx").unwrap(), Some(key));
+    }
+
+    #[test]
+    fn a_host_row_with_no_key_takes_the_channels() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("identity-store.db");
+        let host = std::sync::Arc::new(HostLanKeys::open(&path).unwrap());
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute(
+                "INSERT INTO db_host_lan_keys (kind, subject, public_key, private_key, sealed, created_at) VALUES ('name', 'agentx', 'pub', '', x'', 1)",
+                [],
+            )
+            .unwrap();
+        let store = object_store();
+        store.set_host_lan_keys(host.clone());
+        let key = store.agent_lan_key_ensure("agentx").unwrap();
+        assert_ne!(key.public_key, "pub");
+        assert_eq!(host.claim(HostKeyKind::Name, "agentx", None).unwrap().unwrap().pair, key);
     }
 
     #[test]

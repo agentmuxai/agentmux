@@ -199,14 +199,17 @@ impl HostLanKeys {
         let raw = self.with_store(|conn| {
             // Read first: the table is shared with the other stores' writes, and a read of a key that is
             // already there must not take its write lock.
-            let found = read_raw(conn, kind, subject)?;
+            let found = read_raw(conn, kind, subject)?
+                .filter(|r| !signing_key_seal::holds_no_key(&r.private_key, &r.sealed));
             let Some(c) = candidate.filter(|_| found.is_none()) else { return Ok(found) };
             let aad = host_aad(kind, subject);
             let (private_key, sealed) =
                 signing_key_seal::mint_columns(&aad, &c.pair.private_key)?;
             conn.execute(
-                "INSERT OR IGNORE INTO db_host_lan_keys (kind, subject, public_key, private_key, sealed, created_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO db_host_lan_keys (kind, subject, public_key, private_key, sealed, created_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+                 ON CONFLICT (kind, subject) DO UPDATE SET public_key = ?3, private_key = ?4, sealed = ?5, created_at = ?6 \
+                 WHERE private_key = '' AND length(sealed) = 0",
                 params![kind.as_str(), subject, c.pair.public_key, private_key, sealed, c.created_at],
             )?;
             read_raw(conn, kind, subject).map_err(Into::into) // re-read: a channel that published at the same moment wins
