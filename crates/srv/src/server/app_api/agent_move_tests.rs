@@ -368,6 +368,21 @@ fn a_journal_stays_while_its_agent_is_still_handed_over_even_when_its_archive_fi
 }
 
 #[test]
+fn the_archive_of_a_move_that_ends_during_a_sweep_is_not_listed_for_removal() {
+    let (state, _keep) = seated_state();
+    let data = tempfile::tempdir().unwrap();
+    let (journals, archives) = (data.path().join("move-journals"), data.path().join("move-archives"));
+    let ending = agent(&state, "Sweep-ending");
+    let file = keep_a_move(&state, &journals, &archives, &ending, "ending.abf", None);
+    let claim = MoveClaim::take(&ending.id).ok().expect("the move is in flight");
+    // The move was in flight when its journal was read and has ended by the sweep's last look (`false`): its archive is not
+    // among the files listed for removal.
+    sweep_in(&state.mstore, &journals, &archives, &|| false);
+    drop(claim);
+    assert!(file.is_file() && journals.join(format!("{}.json", ending.id)).is_file(), "an agent whose move is in flight keeps both");
+}
+
+#[test]
 fn nothing_is_removed_while_a_move_runs() {
     let (state, _keep) = seated_state();
     let data = tempfile::tempdir().unwrap();
