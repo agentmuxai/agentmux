@@ -118,3 +118,14 @@ fn a_sign_up_password_is_made_in_the_profiles_sign_in_vault() {
     assert!(signins::offered_for(&s, PERSONAL, &site).unwrap().is_empty());
     assert_eq!(signins::save(&s, &space, "alex", "a newer password").unwrap(), made, "no duplicate in another Vault");
 }
+
+#[test]
+fn a_confirmed_sign_up_can_be_unconfirmed_while_it_still_holds_that_password() {
+    let s = store();
+    let (id, _) = create_tagged(&s, &space(), "alex", "made-for-the-sign-up", None).unwrap();
+    assert!(!unconfirm(&s, &id, "made-for-the-sign-up").unwrap(), "unconfirmed already");
+    assert!(confirm(&s, &id, "alex", "made-for-the-sign-up").unwrap());
+    assert!(!unconfirm(&s, &id, "another").unwrap(), "not the password it holds");
+    assert!(unconfirm(&s, &id, "made-for-the-sign-up").unwrap());
+    assert!(replace(&s, &id, "the-next-one-made").unwrap().is_some(), "the next password replaces it");
+}

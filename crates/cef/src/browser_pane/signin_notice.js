@@ -186,25 +186,28 @@
     }, 500);
   };
 
-  // A password change is confirmed by the site's answer, so what is watched is the change form itself: a page may
-  // hide it while it works, or draw it again with an error.
-  const CHANGE_WATCH_MS = 60000;
+  // A new password (a change or a sign-up) counts only by the site's answer, so what is watched is the form for it: a
+  // page may hide it while it works, or draw it again with an error.
+  const FORM_WATCH_MS = 60000;
   const GONE_LOOKS = 6;
   // How long after a document has loaded it is asked what it shows.
   const LANDED_MS = 2000;
   const changeShown = () =>
     [...document.forms, document].some((g) => changeField(g)) ||
     [...document.querySelectorAll("input[type=password]")].some((p) => shown(p) && autocomplete(p).includes("new-password"));
-  // Set once this document has sent a change: it is then not the site's answer to one.
-  let sentChange = false;
-  const watchChange = () => {
-    sentChange = true;
-    const until = Date.now() + CHANGE_WATCH_MS;
+  // A sign-up form counts too, one with no `autocomplete` to say so.
+  const signupShown = () =>
+    changeShown() || [...document.querySelectorAll("input[type=password]")].some((p) => shown(p) && newPasswordField(p));
+  // Set once this document has sent a new password: it is then not the site's answer to one.
+  let sentForm = false;
+  const watchForm = (formShown) => {
+    sentForm = true;
+    const until = Date.now() + FORM_WATCH_MS;
     let gone = 0;
     // Once reported gone it is still watched: a slow refusal behind a spinner draws it again.
     let left = false;
     const timer = setInterval(() => {
-      const there = changeShown();
+      const there = formShown();
       gone = there ? 0 : gone + 1;
       const back = left && there;
       if (back) report({ kind: "changeback" });
@@ -228,7 +231,7 @@
       if (!changed.value) return;
       lastAt = now;
       report({ kind: "change", username: accountOf(group, inputs, changed), password: changed.value });
-      watchChange();
+      watchForm(changeShown);
       return;
     }
     // A sign-up (§6): srv confirms the password it made for it, or offers to save
@@ -240,6 +243,7 @@
       const user = userIn(inputs, fresh);
       report({ kind: "signup", username: user ? user.value : "", password: fresh.value });
       watchLeaving(fresh);
+      watchForm(signupShown);
       return;
     }
     // Other forms with two or three password fields, or one for a new password, are not read.
@@ -316,8 +320,10 @@
       if (!(e.isTrusted && e.target instanceof HTMLFormElement && performance.now() - personAt < PERSON_MS)) return;
       sent(e.target);
       // Once the page's own handlers have run: a form none of them stopped posts itself, and the document that
-      // answers says what came of a password change.
-      if (changeField(e.target)) setTimeout(() => !e.defaultPrevented && report({ kind: "changeposted" }), 0);
+      // answers says what came of its new password.
+      if (changeField(e.target) || inputsOf(e.target).some(newPasswordField)) {
+        setTimeout(() => !e.defaultPrevented && report({ kind: "changeposted" }), 0);
+      }
     },
     { capture: true }
   );
@@ -340,13 +346,13 @@
     },
     { capture: true }
   );
-  // What this document shows, for a password change sent from the one before it in this frame; the host drops it
+  // What this document shows, for a new password sent from the one before it in this frame; the host drops it
   // when there was none.
   const landed = () =>
     setTimeout(() => {
-      if (sentChange) return;
+      if (sentForm) return;
       const [navigation] = performance.getEntriesByType("navigation");
-      report({ kind: "landed", form: changeShown(), ok: !(navigation && navigation.responseStatus >= 400) });
+      report({ kind: "landed", form: changeShown(), signup: signupShown(), ok: !(navigation && navigation.responseStatus >= 400) });
     }, LANDED_MS);
   if (document.readyState === "complete") landed();
   else window.addEventListener("load", landed, { once: true });

@@ -136,14 +136,14 @@ describe("what a new document shows", () => {
     };
 
     it("says the change form is back, wherever the site put it", () => {
-        expect(shows(`<p role=alert>Refused.</p>${CHANGE}`)).toEqual([{ kind: "landed", form: true, ok: true }]);
-        expect(shows(`<form><input type=password autocomplete="new-password"></form>`)).toEqual([{ kind: "landed", form: true, ok: true }]);
+        expect(shows(`<p role=alert>Refused.</p>${CHANGE}`)).toEqual([{ kind: "landed", form: true, signup: true, ok: true }]);
+        expect(shows(`<form><input type=password autocomplete="new-password"></form>`)).toEqual([{ kind: "landed", form: true, signup: true, ok: true }]);
     });
 
     it("says there is no change form on a success page or a sign-in page", () => {
-        expect(shows("<p>Your password was changed.</p>")).toEqual([{ kind: "landed", form: false, ok: true }]);
+        expect(shows("<p>Your password was changed.</p>")).toEqual([{ kind: "landed", form: false, signup: false, ok: true }]);
         expect(shows(`<form><input name=user><input type=password autocomplete="current-password"></form>`)).toEqual([
-            { kind: "landed", form: false, ok: true },
+            { kind: "landed", form: false, signup: false, ok: true },
         ]);
     });
 
@@ -157,7 +157,54 @@ describe("what a new document shows", () => {
 
     it("says the site answered with an error", () => {
         const entries = vi.spyOn(performance, "getEntriesByType").mockReturnValue([{ responseStatus: 500 }]);
-        expect(shows("<p>Server error</p>")).toEqual([{ kind: "landed", form: false, ok: false }]);
+        expect(shows("<p>Server error</p>")).toEqual([{ kind: "landed", form: false, signup: false, ok: false }]);
         entries.mockRestore();
+    });
+});
+
+// A sign-up form with no `autocomplete`: known by its two password fields, the second saying confirm.
+const SIGNUP = `<form id=f>
+    <input id=email type=email value="alex@example.com">
+    <input type=password value="a-made-password">
+    <input type=password name="confirm_password" value="a-made-password">
+    <button id=go>Create account</button>
+</form>`;
+
+describe("a sign-up form that was sent", () => {
+    const sendThen = (change, how = { prevented: true }) => {
+        document.body.innerHTML = SIGNUP;
+        const l = install();
+        send(l, how);
+        change();
+        return l;
+    };
+
+    it("says so when the form posts itself", () => {
+        const l = sendThen(() => {}, { prevented: false });
+        expect(l.kinds()).toEqual(["signup", "changeposted"]);
+    });
+
+    it("is not reported gone when the page only hides it for a moment", () => {
+        const l = sendThen(() => byId("f").setAttribute("hidden", ""));
+        vi.advanceTimersByTime(2000);
+        byId("f").removeAttribute("hidden");
+        vi.advanceTimersByTime(20000);
+        expect(l.kinds()).not.toContain("changeleft");
+    });
+
+    it("is reported gone once it has stayed gone, and back if the page draws it again", () => {
+        const l = sendThen(() => (document.body.innerHTML = "<p>One moment.</p>"));
+        vi.advanceTimersByTime(4000);
+        expect(l.kinds()).toContain("changeleft");
+        document.body.innerHTML = `<p role=alert>That name is taken.</p>${SIGNUP}`;
+        vi.advanceTimersByTime(5000);
+        expect(l.kinds()).toContain("changeback");
+    });
+
+    it("is what a new document is asked about when it is drawn again there", () => {
+        document.body.innerHTML = `<p role=alert>That name is taken.</p>${SIGNUP}`;
+        const l = install();
+        vi.advanceTimersByTime(5000);
+        expect(l.landed()).toEqual([{ kind: "landed", form: false, signup: true, ok: true }]);
     });
 });

@@ -81,6 +81,25 @@ pub fn confirm(store: &Store, id: &str, username: &str, password: &str) -> Resul
     Ok(true)
 }
 
+/// The sign-up form came back after [`confirm`]: entry `id` is unconfirmed again, so that another password asked for
+/// replaces this one. False when the entry no longer holds `password`, or is unconfirmed already.
+pub fn unconfirm(store: &Store, id: &str, password: &str) -> Result<bool, String> {
+    let Some(row) = store.vault_get(id).map_err(|e| e.to_string())? else { return Ok(false) };
+    let mut tags = signins::tags_of(&row);
+    if row.kind != "login" || tags.iter().any(|t| t == UNCONFIRMED) {
+        return Ok(false);
+    }
+    if seal::open(&seal::key(false)?, &row.id, &row.sealed)?.get("password") != Some(password) {
+        return Ok(false);
+    }
+    tags.push(UNCONFIRMED.to_string());
+    let fields = signins::fields_of(&row);
+    let site = fields.get(signins::SITE).cloned().unwrap_or_default();
+    super::update(store, EntryChange { id: row.id.clone(), label: row.label.clone(), fields, tags, parts: Parts::default(), clear: Vec::new() })?;
+    record(store, &row.id, &row.label, "agentmux", "sign-up not taken", &site, "done");
+    Ok(true)
+}
+
 /// The unconfirmed entry made for `s` with exactly `password`, if there is one.
 /// Found in the Vault, not in memory, so a form sent after an srv restart, or
 /// long after the password was made, is still known. Changes nothing.

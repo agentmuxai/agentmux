@@ -15,10 +15,14 @@
 //! value exists only in the Vault when the site first sees it, then has the host
 //! set it into the new-password field and its confirm field.
 //!
-//! A form sent with it (`credential.SignupSent`) waits for the site to take it:
-//! when the page then moves on, or the sent field leaves it ([`settled`]), srv
-//! records the user name sent and drops the tag. A form never sent, or one that
-//! stays on the page, leaves the entry unconfirmed in the Vault. Choosing it again
+//! A form sent with it (`credential.SignupSent`) waits for the site to take it, as a
+//! password change does (`browser_change`): the form posted itself and the document
+//! that answers has no field for a new password and no error status ([`landed`]), or
+//! a page that sends by script takes the form down and it stays down
+//! ([`form_gone`]; drawn again while still watched, [`form_back`] takes it back).
+//! srv then records the user name sent and drops the tag. A form never sent, one
+//! that stays or comes back, and an outcome that can't be told leave the entry
+//! unconfirmed in the Vault. Choosing it again
 //! for the same user name (the site refused the password) replaces the unconfirmed
 //! value, the refused one kept as a version; another user name is another account,
 //! with an entry of its own.
@@ -37,7 +41,6 @@ use crate::backend::vault::generate::{self, RulesRequest};
 use crate::backend::vault::signins::Space;
 use crate::backend::vault::{signups, PERSON};
 
-use super::browser_change::TAKEN_WITHIN;
 use super::AppState;
 
 /// The block meta key the pane reads the offer from.
@@ -76,10 +79,19 @@ struct Waiting {
     username: Zeroizing<String>,
     password: Zeroizing<String>,
     at: Instant,
+    /// The page's own form is sending it: the document that answers says what came of it.
+    posted: bool,
 }
+
+/// How long a form that posted itself is waited on: the site's answer can be slow.
+const ANSWER_WITHIN: Duration = Duration::from_secs(5 * 60);
+/// How long the page's listener watches a sent form: 60 s from the send, and a little over.
+const WATCHED_FOR: Duration = Duration::from_secs(70);
 
 static OFFERED: LazyLock<Mutex<HashMap<String, Field>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static SENT: LazyLock<Mutex<HashMap<String, Waiting>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// Sign-ups confirmed because their form went, while it can still come back, by pane.
+static LEFT: LazyLock<Mutex<HashMap<String, Waiting>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static MADE: LazyLock<Mutex<HashMap<String, Made>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// The person focused a new-password field of `field.origin` in pane `block_id`.
@@ -192,7 +204,7 @@ pub(crate) async fn make_for(state: &AppState, block_id: &str, field: Field, pro
 
 /// A sign-up form of `origin` was sent in pane `block_id`. A password made for
 /// that site and profile, sent as made, waits for the site to take the form
-/// ([`settled`]), however long ago it was made and across an srv restart (found
+/// ([`landed`], [`form_gone`]), however long ago it was made and across an srv restart (found
 /// in the Vault, not in `MADE`); any other password is the person's own, offered
 /// "Save to Vault?" as a sign-in is. Never logged.
 pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Zeroizing<String>) {
@@ -203,7 +215,7 @@ pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, username: Zer
         match signups::made_with(&state.identity_store, &space, &password) {
             Ok(Some(entry)) => {
                 super::browser_change::forget(block_id);
-                hold(block_id, Waiting { entry, username, password, at: Instant::now() });
+                hold(block_id, Waiting { entry, username, password, at: Instant::now(), posted: false });
                 return;
             }
             Ok(None) => {}
@@ -229,38 +241,79 @@ fn hold(block_id: &str, sent: Waiting) {
         }
     }
     let mut waiting = SENT.lock();
-    waiting.retain(|_, w| w.at.elapsed() <= TAKEN_WITHIN);
+    waiting.retain(|_, w| w.at.elapsed() <= ANSWER_WITHIN);
     waiting.insert(block_id.to_string(), sent);
 }
 
-/// Pane `block_id` sent something else: a sign-up it sent before is not what the next page answers.
+/// Pane `block_id` sent something else: a sign-up it sent before is not what comes next.
 pub(crate) fn forget(block_id: &str) {
     SENT.lock().remove(block_id);
+    LEFT.lock().remove(block_id);
 }
 
-/// Pane `block_id`'s page moved on, or the sent field left it: the site took the sign-up sent just before.
-pub(crate) fn settled(state: &AppState, block_id: &str) {
-    settled_at(state, block_id, Instant::now());
-}
-
-/// [`settled`], at `now`.
-pub(crate) fn settled_at(state: &AppState, block_id: &str, now: Instant) {
-    let Some(sent) = SENT.lock().remove(block_id) else { return };
-    if now.duration_since(sent.at) > TAKEN_WITHIN {
-        return;
+/// Pane `block_id`'s form is posting the sign-up it was just sent with.
+pub(crate) fn posted(block_id: &str) {
+    if let Some(w) = SENT.lock().get_mut(block_id) {
+        w.posted = true;
     }
-    // Only while the entry still holds the password that was sent.
+}
+
+/// The sign-up form left pane `block_id`'s document and stayed gone. A form that is posting itself may only be hidden
+/// while it waits: its answer says ([`landed`]).
+pub(crate) fn form_gone(state: &AppState, block_id: &str) {
+    let gone = {
+        let mut waiting = SENT.lock();
+        match waiting.get(block_id) {
+            Some(w) if !w.posted && w.at.elapsed() <= WATCHED_FOR => waiting.remove(block_id),
+            _ => None,
+        }
+    };
+    let Some(sent) = gone else { return };
+    if confirm(state, &sent) {
+        let mut left = LEFT.lock();
+        left.retain(|_, w| w.at.elapsed() <= WATCHED_FOR);
+        left.insert(block_id.to_string(), sent);
+    }
+}
+
+/// The sign-up form that had left pane `block_id`'s document is there again: the site did not take it, or it can't be
+/// told. The entry is unconfirmed again.
+pub(crate) fn form_back(state: &AppState, block_id: &str) {
+    let Some(sent) = LEFT.lock().remove(block_id) else { return };
+    match signups::unconfirm(&state.identity_store, &sent.entry, &sent.password) {
+        Ok(true) => super::vault_handlers::publish(state),
+        Ok(false) => {}
+        Err(e) => tracing::warn!(error = %e, "[signup] couldn't take back a sign-up's confirmation"),
+    }
+}
+
+/// Pane `block_id` has a new document after a sign-up was sent: `form` if it shows a field for a new password, `ok`
+/// unless the site answered with an error. It is the site's answer only when the form posted itself.
+pub(crate) fn landed(state: &AppState, block_id: &str, form: bool, ok: bool) {
+    landed_at(state, block_id, form, ok, Instant::now());
+}
+
+/// [`landed`], at `now`.
+fn landed_at(state: &AppState, block_id: &str, form: bool, ok: bool, now: Instant) {
+    let Some(sent) = SENT.lock().remove(block_id) else { return };
+    if sent.posted && ok && !form && now.duration_since(sent.at) <= ANSWER_WITHIN {
+        confirm(state, &sent);
+    }
+}
+
+/// The site took the sign-up: the entry records the user name sent and loses its tag. Only while it still holds the
+/// password that was sent; true if it did.
+fn confirm(state: &AppState, sent: &Waiting) -> bool {
     match signups::confirm(&state.identity_store, &sent.entry, &sent.username, &sent.password) {
         Ok(true) => {
-            let mut made = MADE.lock();
-            if made.get(block_id).is_some_and(|m| m.entry == sent.entry) {
-                made.remove(block_id);
-            }
-            drop(made);
             super::vault_handlers::publish(state);
+            true
         }
-        Ok(false) => {}
-        Err(e) => tracing::warn!(error = %e, "[signup] couldn't confirm the sign-up's password"),
+        Ok(false) => false,
+        Err(e) => {
+            tracing::warn!(error = %e, "[signup] couldn't confirm the sign-up's password");
+            false
+        }
     }
 }
 

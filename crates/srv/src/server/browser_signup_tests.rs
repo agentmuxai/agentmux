@@ -156,7 +156,7 @@ async fn the_made_password_sent_confirms_its_entry_and_one_typed_by_hand_does_no
     assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()], "a form of another site confirms nothing");
     sent(&s, &p, &origin, Zeroizing::new("alex".into()), Zeroizing::new(password.clone()));
     assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()], "sending alone confirms nothing");
-    settled(&s, &p);
+    form_gone(&s, &p);
     let (now_id, user, tags, now_password) = kept(&s, &origin)[0].clone();
     assert_eq!((now_id, user.as_str(), tags.len(), now_password), (id, "alex", 0, password));
 }
@@ -171,7 +171,8 @@ async fn a_form_sent_after_the_pane_forgot_the_password_still_confirms_it() {
     // srv restarted, or the 30 minutes passed: nothing in memory names the entry.
     MADE.lock().remove(&p);
     sent(&s, &p, &origin, Zeroizing::new("alex".into()), Zeroizing::new(password));
-    settled(&s, &p);
+    posted(&p);
+    landed(&s, &p, false, true);
     let (now_id, user, tags, _) = kept(&s, &origin)[0].clone();
     assert_eq!((now_id, user.as_str(), tags.len()), (id, "alex", 0));
 }
@@ -192,8 +193,8 @@ async fn a_sign_up_the_site_refuses_on_the_same_page_stays_one_unconfirmed_entry
     assert_eq!(again.len(), 1, "the same account: one entry");
     assert_eq!(again[0].0, id);
     assert_ne!(again[0].3, refused);
-    // The field leaving now says nothing about the password just made, which was never sent.
-    settled(&s, &p);
+    // A form leaving now says nothing about the password just made, which was never sent.
+    form_gone(&s, &p);
     assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()]);
 }
 
@@ -205,8 +206,55 @@ async fn a_page_that_moves_on_long_after_the_form_was_sent_confirms_nothing() {
     let _ = make(&s, &p).await;
     let (_, _, _, password) = kept(&s, &origin)[0].clone();
     sent(&s, &p, &origin, Zeroizing::new("alex".into()), Zeroizing::new(password));
-    settled_at(&s, &p, Instant::now() + Duration::from_secs(60));
+    posted(&p);
+    landed_at(&s, &p, false, true, Instant::now() + Duration::from_secs(600));
     assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()]);
+}
+
+/// A sign-up sent with the password made for it, in a pane of its own.
+async fn sent_sign_up(s: &AppState) -> (String, String) {
+    let (p, origin) = (pane(s, None), site());
+    focused(s, &p, field(&origin));
+    let _ = make(s, &p).await;
+    let (_, _, _, password) = kept(s, &origin)[0].clone();
+    sent(s, &p, &origin, Zeroizing::new("alex".into()), Zeroizing::new(password));
+    (p, origin)
+}
+
+#[tokio::test]
+async fn a_sign_up_the_site_answers_with_its_form_or_an_error_stays_unconfirmed() {
+    let s = state();
+    for (is_posted, form, ok) in [(true, true, true), (true, false, false), (false, false, true)] {
+        let (p, origin) = sent_sign_up(&s).await;
+        if is_posted {
+            posted(&p);
+        }
+        landed(&s, &p, form, ok);
+        assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()], "posted {is_posted}, form {form}, ok {ok}");
+    }
+}
+
+#[tokio::test]
+async fn a_posted_sign_up_hidden_while_it_waits_is_not_confirmed_by_that() {
+    let s = state();
+    let (p, origin) = sent_sign_up(&s).await;
+    posted(&p);
+    form_gone(&s, &p);
+    assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()]);
+}
+
+#[tokio::test]
+async fn a_sign_up_form_that_returns_after_it_was_taken_for_gone_is_unconfirmed_again() {
+    let s = state();
+    let (p, origin) = sent_sign_up(&s).await;
+    form_gone(&s, &p);
+    assert!(kept(&s, &origin)[0].2.is_empty());
+    form_back(&s, &p);
+    assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()]);
+    // The next strong password for the same name replaces it, rather than standing beside it.
+    focused(&s, &p, Field { username: "alex".into(), ..field(&origin) });
+    let _ = make(&s, &p).await;
+    assert_eq!(kept(&s, &origin).len(), 1);
 }
 
 /// A sign-up an agent makes in pane `p`, as `browser_account` does for an Incognito tab. No host in a test: the fill
