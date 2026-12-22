@@ -1,9 +1,12 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { agentChoices, agentEntries } from "./kanban-boards-panel";
+import { KanbanBoardsPanel, agentChoices, agentEntries } from "./kanban-boards-panel";
+import type { KanbanSectionState } from "./kanban-section-state";
 import { moveEntries } from "./kanban-board-picker";
 import {
     boardSlugOf,
@@ -126,6 +129,34 @@ describe("the picker and the panel", () => {
         expect(secondsLeft(null, 1)).toBe(0);
         expect(tierOf("local").label).toBe("This machine only");
         expect(tierOf("lan").icon).toBe("network-wired");
+    });
+});
+
+describe("the boards panel keeps a row mounted while its counts change", () => {
+    afterEach(cleanup);
+
+    it("keeps the name being typed and sends no edit when the board's task count changes", () => {
+        const [boards, setBoards] = createSignal([info("work", { name: "Work", open: 1, total: 2 })]);
+        const act = vi.fn(async () => null);
+        const s = {
+            model: { act },
+            boards,
+            agents: () => [],
+            managing: () => "boards",
+            selectBoard: () => {},
+            setManaging: () => {},
+        } as unknown as KanbanSectionState;
+        const { container } = render(() => <KanbanBoardsPanel s={s} />);
+        const input = container.querySelector<HTMLInputElement>('[data-testid="kanban-boards-row-work"] input')!;
+        input.focus();
+        fireEvent.input(input, { target: { value: "Renamed" } });
+        // A task was filed on the board: its counts change, so srv sends a new board object with the same id.
+        setBoards([info("work", { name: "Work", open: 2, total: 3 })]);
+        expect(input.value).toBe("Renamed");
+        expect(input.isConnected).toBe(true);
+        expect(act).not.toHaveBeenCalled();
+        // The other fields of the row still follow the fresh board.
+        expect(container.textContent).toContain("2 open · 3 in all");
     });
 });
 
