@@ -294,7 +294,10 @@ async fn a_file_that_is_not_a_hand_over_is_imported_as_a_new_agent_unless_the_sa
     assert_ne!(body["agent_id"], json!(w.exporter.id), "{body}");
     assert_eq!(body["name"], json!("Traveller copy"));
     assert_eq!(body["ok"], json!(true), "{body}");
-    assert!(body["warnings"].to_string().contains("may still be running"), "{body}");
+    let said = body["warnings"].to_string();
+    assert!(said.contains("may still be running"), "{body}");
+    // A hand-over an older build wrote has no mark: the answer says how to bring that agent in as itself.
+    assert!(said.contains("older build") && said.contains("mode move"), "{said}");
 
     // Asked for in words, the same agent arrives, with a warning that the original may still run where it was made.
     let (status, body) = import(&w.state, &w.importer, &w.file, Some("move"), None, true).await;

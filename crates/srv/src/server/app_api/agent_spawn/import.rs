@@ -27,6 +27,7 @@ use crate::backend::storage::agent_cli_source::AgentCliSource;
 
 pub(crate) mod moved;
 mod origin;
+mod restore;
 pub(crate) mod runtime;
 
 use origin::Origin;
@@ -117,14 +118,8 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
     let st = state.clone();
     let (name, loaded) = (req.name.clone(), loaded);
     let (loaded, plan) = tokio::task::spawn_blocking(move || -> Result<(Loaded, Plan), SpawnError> {
-        let mode = mode_for(asked, &loaded.manifest);
-        let mut plan = make_plan(&st, &loaded, mode, name.as_deref(), &at)?;
-        if asked.is_none() && mode == Mode::Copy {
-            plan.warnings.push(COPY_BY_DEFAULT.to_string());
-        }
-        if mode == Mode::Move && !loaded.manifest.was_handed_over() {
-            plan.warnings.push(MOVE_OF_A_COPY.to_string());
-        }
+        let (mut plan, how) = plan_import(&st, &loaded, asked, name.as_deref(), &at)?;
+        plan.warnings.extend(how);
         Ok((loaded, plan))
     })
     .await
@@ -191,14 +186,36 @@ fn load(path: &std::path::Path) -> Result<Loaded, SpawnError> {
 }
 
 /// Said when a file that is not a hand-over is imported without a mode.
-const COPY_BY_DEFAULT: &str = "the file does not say the agent was stopped where it was written, so the agent there may still be running: this is a new agent with an id of its own (mode move makes it the same agent, and is for when the original is gone or is meant to be replaced)";
-/// Said when a file that is not a hand-over is imported as the same agent.
+const COPY_BY_DEFAULT: &str = "the file does not say the agent was stopped where it was written, so the agent there may still be running: this is a new agent with an id of its own. If the original was stopped on purpose for a move (a hand-over written by an older build carries no mark), import the file again with mode move; mode move is also for when the original is gone or is meant to be replaced";
+/// Said when a file that is not a hand-over is imported as the same agent because it was asked for.
 const MOVE_OF_A_COPY: &str = "the file does not say the agent was stopped where it was written: if it still runs there, two computers now run one agent";
+/// Said when this computer's own file brings its agent back under its id.
+const RESTORED_HERE: &str = "this computer wrote the file, the agent is not here any more and this computer has no record of moving it away, so it comes back under its own id; mode copy makes a new agent of it instead";
 
-/// What the import is: the mode that was asked for, else the same agent for a file a hand-over wrote and a new agent for any
-/// other, which is a copy of one that may still be running where it was made.
-fn mode_for(asked: Option<Mode>, manifest: &Manifest) -> Mode {
-    asked.unwrap_or(if manifest.was_handed_over() { Mode::Move } else { Mode::Copy })
+/// The plan of an import and the lines that say how its mode was chosen. A mode that was asked for is used. With none, a file a
+/// hand-over wrote is the same agent arriving; a file this computer wrote for an agent that is gone from it is the same agent
+/// restored; any other file is a new agent, since the agent it holds may still be running where it was made.
+fn plan_import(state: &AppState, loaded: &Loaded, asked: Option<Mode>, name: Option<&str>, at: &Where) -> Result<(Plan, Vec<String>), SpawnError> {
+    let marked = loaded.manifest.was_handed_over();
+    let restores = asked.is_none() && !marked && {
+        let def = &loaded.parsed.definition;
+        let id_free = state.mstore.agent_def_get(&def.uid).ok().flatten().is_none();
+        restore::keeps_its_id(&origin::of(state, &loaded.signature), id_free, restore::moved_away_from_here(state, &def.name))
+    };
+    let mode = asked.unwrap_or(if marked || restores { Mode::Move } else { Mode::Copy });
+    let plan = make_plan(state, loaded, mode, name, at)?;
+    // A restore the plan refuses (the id's history is still held here) is a copy, with the way to ask for the move named.
+    if restores && !plan.blockers.is_empty() {
+        let copy = make_plan(state, loaded, Mode::Copy, name, at)?;
+        return Ok((copy, vec![COPY_BY_DEFAULT.to_string()]));
+    }
+    let how = match (asked, mode, marked, restores) {
+        (None, Mode::Copy, _, _) => vec![COPY_BY_DEFAULT.to_string()],
+        (None, Mode::Move, false, true) => vec![RESTORED_HERE.to_string()],
+        (_, Mode::Move, false, false) => vec![MOVE_OF_A_COPY.to_string()],
+        _ => Vec::new(),
+    };
+    Ok((plan, how))
 }
 
 fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&str>, at: &Where) -> Result<Plan, SpawnError> {
