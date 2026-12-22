@@ -123,7 +123,9 @@ wrap_task! {
             // capture. On macOS, we rely entirely on the ObjC NSWindow resize below.
             #[cfg(not(target_os = "macos"))]
             if let Some(window) = self.state.windows.lock().get(&self.window_label).cloned() {
-                window.layout();
+                if !crate::browser_pane::creation_views::probe_skips("layout") {
+                    window.layout();
+                }
             }
 
             let b = controller.bounds();
@@ -139,7 +141,8 @@ wrap_task! {
             #[cfg(not(target_os = "macos"))]
             {
                 crate::browser_panes::views_clip::refresh(&self.state, &self.label, &self.window_label, &controller, Some((x, y, width, height)));
-                if let Some(main_browser) = self.state.get_browser(&self.window_label) {
+                let main = self.state.get_browser(&self.window_label);
+                if let Some(main_browser) = main.filter(|_| !crate::browser_pane::creation_views::probe_skips("refocus")) {
                     if let Some(host) = main_browser.host() { host.set_focus(1); }
                 }
                 return;

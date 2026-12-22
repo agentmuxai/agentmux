@@ -337,7 +337,9 @@ pub fn create_browser_pane_view(
     #[cfg(not(target_os = "macos"))]
     {
         place_overlay(&overlay_controller, Some(&parent_window), &rect);
-        parent_window.layout();
+        if !probe_skips("layout") {
+            parent_window.layout();
+        }
     }
 
     // macOS: scan [NSApp windows] RIGHT NOW (overlay is still ordered-in) to find
@@ -458,7 +460,9 @@ pub fn create_browser_pane_view(
     #[cfg(not(target_os = "macos"))]
     let overlay_wnum: isize = 0;
 
-    overlay_controller.set_visible(0); // deferred task will show after bounds commit
+    if !probe_skips("hide") {
+        overlay_controller.set_visible(0); // deferred task will show after bounds commit
+    }
     tracing::info!(
         block_id = %block_id, label = %label,
         x = rect.x, y = rect.y, w = rect.width, h = rect.height,
@@ -476,7 +480,7 @@ pub fn create_browser_pane_view(
     //     (`input_owner::views`); it stays until the creation paths are moved
     //     onto the input owner, which corrects any disagreement with the
     //     selection meanwhile. (Windows doesn't use this file.)
-    if let Some(main_browser) = state.get_browser(&window_label) {
+    if let Some(main_browser) = state.get_browser(&window_label).filter(|_| !probe_skips("refocus")) {
         if let Some(host) = main_browser.host() {
             host.set_focus(1);
             tracing::info!(
@@ -868,4 +872,14 @@ mod place_tests {
         place_at(&overlay, &rect(600, 500, 500, 400));
         assert_eq!(overlay.bounds.get(), (600, 500, 400, 300));
     }
+}
+
+/// PROBE ONLY (not for merge): AGENTMUX_PROBE_PANE_SKIP=refocus,layout,hide leaves out steps of pane
+/// creation that stock cefclient's overlay does not take.
+pub(crate) fn probe_skips(step: &str) -> bool {
+    let skips = std::env::var("AGENTMUX_PROBE_PANE_SKIP").is_ok_and(|v| v.split(',').any(|s| s.trim() == step));
+    if skips {
+        tracing::warn!(step, "probe: pane creation step skipped");
+    }
+    skips
 }
