@@ -562,11 +562,19 @@ impl RunLedger {
                     }
                 }
             }
-            Ok(false) => {}
+            // Closed already (a stop): the money was spent all the same, and the daily caps count it.
+            Ok(false) => self.late_cost(run_id, cost),
             Err(e) => tracing::warn!(run_id, error = %e, "jobs: couldn't close a run"),
         }
         self.run_changed(run_id);
         pending_wake().notify_one();
+    }
+
+    fn late_cost(&self, run_id: &str, cost: Option<RunCost>) {
+        let Some(cost) = cost else { return };
+        if let Err(e) = self.store.job_run_late_cost(run_id, cost) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't record a stopped run's cost");
+        }
     }
 
     pub(crate) fn turn_bound(&self, run_id: &str, turn_id: i64, partial: bool) {
@@ -807,16 +815,29 @@ fn add_trigger_digest(links: &mut Value, trigger: &Value) {
 /// at least one block reported a cost.
 pub fn drone_cost(block_states: &std::collections::HashMap<String, crate::backend::storage::drone_types::BlockState>) -> RunCost {
     let mut cost = RunCost::default();
+    let mut unknown = false;
     for b in block_states.values() {
         let Some(out) = &b.output else { continue };
-        if let Some(c) = out.get("cost_usd").and_then(|v| v.as_f64()) {
-            cost.cost_usd += c;
+        match out.get("cost_usd") {
+            Some(said) if said.is_null() => unknown = true,
+            Some(said) => {
+                if let Some(usd) = said.as_f64() {
+                    cost.cost_usd += usd;
+                    cost.cost_known = true;
+                }
+            }
+            None => {}
+        }
+        // What the block's earlier runs in this run cost (a loop, a for-each): its state holds the last one.
+        if let Some(usd) = out.get("earlier_cost_usd").and_then(|v| v.as_f64()) {
+            cost.cost_usd += usd;
             cost.cost_known = true;
         }
         if let Some(t) = out.pointer("/tokens/output").and_then(|v| v.as_i64()) {
             cost.output_tokens += t;
         }
     }
+    cost.cost_known &= !unknown;
     cost
 }
 

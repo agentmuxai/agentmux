@@ -230,7 +230,12 @@ impl RunLedger {
                 self.run_changed(run_id);
                 super::pending_wake().notify_one();
             }
-            Ok(false) => {}
+            // Stopped by something else while its turn goes on: keep what it has spent.
+            Ok(false) => {
+                if let Err(e) = self.store.job_run_late_cost(run_id, cost) {
+                    tracing::warn!(run_id, error = %e, "jobs: couldn't record a stopped run's cost");
+                }
+            }
             Err(e) => tracing::warn!(run_id, error = %e, "jobs: couldn't stop an over-budget run"),
         }
     }
