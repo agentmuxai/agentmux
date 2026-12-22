@@ -29,8 +29,8 @@ fn conversation(state: &AppState, zone: &str, id: &str) {
     state.filestore.append_data(zone, "output", format!("1. a — /data/attachments/named/{id}/a\n").as_bytes()).unwrap();
 }
 
-#[test]
-fn files_of_a_deleted_conversation_are_counted_and_the_clean_up_removes_them() {
+#[tokio::test]
+async fn files_of_a_deleted_conversation_are_counted_and_the_clean_up_removes_them() {
     let (state, dir) = (test_state(), tempfile::tempdir().unwrap());
     let svc = Service::new(attachments::Store::new(dir.path().join("attachments")), state.broker.clone(), state.config_watcher.clone());
     let [current, archived, posted, deleted] = ["current", "archived", "posted", "deleted"].map(|name| sent(dir.path(), &svc, name));
