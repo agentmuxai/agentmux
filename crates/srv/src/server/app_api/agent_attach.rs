@@ -397,5 +397,9 @@ async fn start_admitted(state: &AppState, agent_id: &str) -> Result<String, Stri
         crate::server::agent_lifecycle::release_start(state, agent_id);
         e
     })?;
+    // A start that has no pane to send a first turn to is still reachable: every start path (`Agents start`, a message,
+    // restart resume), not only a message's, puts the agent in the delivery registry. Without it a message to an agent
+    // that was started and has not had a turn was held as "not running" until someone opened its pane.
+    crate::server::jekt_start::make_addressable(state, agent_id, &opened.block_id, 0);
     Ok(opened.block_id)
 }
