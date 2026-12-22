@@ -30,6 +30,8 @@ function snippet(file, name) {
     return found[1];
 }
 
+const CURRENT_OF = snippet("../browser_api/signup_fill.rs", "CURRENT_OF");
+
 // The probe's `format!` raw string, as the JavaScript the host sends.
 function probeSource() {
     const found = read("../browser_api/signup_probe.rs").match(/r#"(function \(\) \{\{[\s\S]*?\}\})"#/);
@@ -38,9 +40,22 @@ function probeSource() {
         .replaceAll("{{", "{")
         .replaceAll("}}", "}")
         .replace("{VISIBLE}", snippet("../browser_api/signin_fill.rs", "VISIBLE"))
-        .replace("{SHOWN}", snippet("../browser_api/signup_fill.rs", "SHOWN"));
+        .replace("{SHOWN}", snippet("../browser_api/signup_fill.rs", "SHOWN"))
+        .replace("{CURRENT_OF}", CURRENT_OF);
 }
 const probeFn = new Function(`return (${probeSource()});`)();
+
+// The filler's scripts for the fields that take the same password as the one offered.
+const CONFIRM = snippet("../browser_api/signup_fill.rs", "CONFIRM_FIELDS").replace("__CURRENT_OF__", CURRENT_OF).replace("__SHOWN__", snippet("../browser_api/signup_fill.rs", "SHOWN"));
+const alsoFilled = (el) => {
+    const found = [];
+    for (let index = 0; index < 3; index++) {
+        const next = new Function(`return (${CONFIRM.replace("__INDEX__", String(index))});`)().call(el);
+        if (!next) break;
+        found.push(next.id);
+    }
+    return found;
+};
 
 beforeAll(() => {
     const hidden = (el) => el.hasAttribute("data-hidden");
@@ -136,6 +151,43 @@ const CASES = [
         html: `<form><input id=cur type=password autocomplete="current-password" data-hidden><input id=pw type=password autocomplete="new-password"></form>`,
         fields: { pw: { fresh: true } },
     },
+    // A change form that marks nothing: told by its shape and by what its fields are called.
+    {
+        name: "three unmarked passwords, the third not a second confirmation of the first: a change",
+        html: `<form><input id=cur type=password name=a><input id=pw type=password name=b><input id=pw2 type=password name=c_confirm></form>`,
+        fields: { cur: { fresh: false }, pw: { fresh: false, change: true }, pw2: { fresh: false, change: true } },
+    },
+    {
+        name: "Old password and New password labels: a change",
+        html: `<form><label for=cur>Old password</label><input id=cur type=password><label for=pw>New password</label><input id=pw type=password></form>`,
+        fields: { cur: { fresh: false }, pw: { fresh: false, change: true } },
+    },
+    {
+        name: "a field named for the current password: a change",
+        html: `<form><input id=cur type=password name=currentPassword><input id=pw type=password name=password><input id=pw2 type=password name=confirmation></form>`,
+        fields: { cur: { fresh: false }, pw: { fresh: false, change: true } },
+    },
+    {
+        name: "a second field called new, not a confirmation: a change",
+        html: `<form><input id=cur type=password name=password><input id=pw type=password placeholder="New password"></form>`,
+        fields: { cur: { fresh: false }, pw: { fresh: false, change: true } },
+    },
+    // Sign-ups that must stay sign-ups.
+    {
+        name: "New password and Confirm new password: not a change",
+        html: `<form><label for=pw>New password</label><input id=pw type=password><label for=pw2>Confirm new password</label><input id=pw2 type=password></form>`,
+        fields: { pw: { fresh: true }, pw2: { fresh: false } },
+    },
+    {
+        name: "a password, its confirmation and a PIN: not a change",
+        html: `<form><input id=pw type=password autocomplete="new-password"><input id=pw2 type=password name=confirm><input id=pin type=password name=pin></form>`,
+        fields: { pw: { fresh: true } },
+    },
+    {
+        name: "a password, its confirmation and another password: not a change",
+        html: `<form><input id=pw type=password autocomplete="new-password"><input id=pw2 type=password name=confirm><input id=other type=password name=trading></form>`,
+        fields: { pw: { fresh: true } },
+    },
 ];
 
 describe("a field for a new password: the page's listener and the agent's probe agree", () => {
@@ -157,6 +209,11 @@ describe("a field for a new password: the page's listener and the agent's probe 
         });
     }
 
+    it("the listener holds the filler's rule for the current field, word for word", () => {
+        const flat = (text) => text.replace(/\s+/g, " ");
+        expect(flat(NOTICE)).toContain(flat(CURRENT_OF));
+    });
+
     it("the probe marks the field it takes for new, and only that one", () => {
         document.body.innerHTML = `<form><input id=pw type=password autocomplete="new-password"></form><form><input id=pw2 type=password autocomplete="new-password"></form>`;
         const first = probe("pw");
@@ -176,6 +233,15 @@ describe("a field for a new password: the page's listener and the agent's probe 
         expect(field("pw").getAttribute("data-agentmux-signup")).toBe(answer.field);
         expect(field("cur").hasAttribute("data-agentmux-signup")).toBe(false);
         expect(field("pw2").hasAttribute("data-agentmux-signup")).toBe(false);
+    });
+
+    it("in an unmarked change form neither the probe nor the filler puts the new password in the current field", () => {
+        document.body.innerHTML = `<form><input id=cur type=password name=oldPassword><input id=pw type=password name=password></form>`;
+        expect(probe("cur").error).toMatch(/current/);
+        expect(probe("pw").change).toBe(true);
+        expect(alsoFilled(field("pw"))).toEqual([]);
+        document.body.innerHTML = `<form><input id=cur type=password><input id=pw type=password><input id=pw2 type=password></form>`;
+        expect(alsoFilled(field("pw"))).toEqual(["pw2"]);
     });
 
     it("the probe refuses a field the person cannot see, as the listener never offers one", () => {

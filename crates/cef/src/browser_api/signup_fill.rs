@@ -56,6 +56,25 @@ pub struct SignupFillData {
 /// offered is the field found here. The one filled must also be [`VISIBLE`].
 pub(super) const SHOWN: &str = r#"(el) => el.isConnected && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden""#;
 
+/// Which of a form's shown password fields is the current one, which makes the form a password change (§7.3):
+/// the one marked `current-password`; else one called current or old; else the first of a form that marks nothing,
+/// when the second is called new or there are three, and the second is not a confirmation of the first. `null` for
+/// a sign-up. The listener (`signin_notice.js`), the probe and the filler use this one rule.
+pub(super) const CURRENT_OF: &str = r#"(passwords) => {
+  const ac = (i) => (i.getAttribute("autocomplete") || "").toLowerCase();
+  const described = (el) => [...(el.labels || [])].map((l) => l.textContent).join(" ") + ` ${el.name} ${el.id} ${el.placeholder || ""} ${el.getAttribute("aria-label") || ""}`;
+  const marked = passwords.find((i) => ac(i).includes("current-password"));
+  if (marked || passwords.length < 2) return marked || null;
+  const again = /confirm|repeat|retype|again|verify/i;
+  const isNew = (i) => ac(i).includes("new-password") || /new/i.test(described(i));
+  const old = passwords.find((i) => !isNew(i) && !again.test(described(i)) && /current|existing|(^|[^a-z])old([^a-z]|pass|pw|$)/i.test(described(i)));
+  if (old) return old;
+  const [first, second] = passwords;
+  if (isNew(first) || again.test(described(second))) return null;
+  const notAPassword = /(^|[^a-z])(pin|otp|cvv|cvc|2fa|mfa|passcode|code)([^a-z]|$)/i;
+  return isNew(second) || passwords.filter((i) => !notAPassword.test(described(i))).length >= 3 ? first : null;
+}"#;
+
 /// A password change's field for the new password (§7.3), given the form's visible `passwords`, its
 /// `current` one and the `others`: the one marked `new-password`, else the first after the current one.
 /// The listener (`signin_notice.js`) and the probe say the same.
@@ -83,9 +102,9 @@ fn find_new_password(token: &str) -> String {
     if (p.getAttribute("data-agentmux-signup") !== token) continue;
     const group = p.form || p.closest("form");
     const passwords = [...(group || document).querySelectorAll("input[type=password]")].filter(shown);
-    const current = passwords.find((i) => ac(i).includes("current-password"));
+    const current = ({CURRENT_OF})(passwords);
     if (current) {{
-      const others = passwords.filter((i) => !ac(i).includes("current-password"));
+      const others = passwords.filter((i) => i !== current && !ac(i).includes("current-password"));
       if (p === ({CHANGE_NEW_RULE})) return p;
       continue;
     }}
@@ -113,7 +132,9 @@ pub(super) const CONFIRM_FIELDS: &str = r#"function () {
   const notAPassword = /(^|[^a-z])(pin|otp|cvv|cvc|2fa|mfa|passcode|code)([^a-z]|$)/i;
   const shortNumber = (el) => (el.getAttribute("inputmode") || "").toLowerCase() === "numeric" && el.maxLength > 0 && el.maxLength <= 8;
   const form = this.form || this.closest("form");
-  const settable = [...(form || document).querySelectorAll("input[type=password]")].filter(shown).filter((p) => !ac(p).includes("current-password"));
+  const passwords = [...(form || document).querySelectorAll("input[type=password]")].filter(shown);
+  const current = (__CURRENT_OF__)(passwords);
+  const settable = passwords.filter((p) => p !== current && !ac(p).includes("current-password"));
   const pair = settable.length === 2 && settable.includes(this);
   const after = (p) => !!(this.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING);
   const wanted = settable.filter((p) => p !== this && !notAPassword.test(described(p)) && !shortNumber(p) && (pair || ac(p).includes("new-password") || confirmWords.test(described(p)) || (!!form && after(p))));
@@ -124,7 +145,7 @@ pub(super) const CONFIRM_FIELDS: &str = r#"function () {
 const MAX_CONFIRM: usize = 3;
 
 fn confirm_field(index: usize) -> String {
-    CONFIRM_FIELDS.replace("__SHOWN__", SHOWN).replace("__INDEX__", &index.to_string())
+    CONFIRM_FIELDS.replace("__CURRENT_OF__", CURRENT_OF).replace("__SHOWN__", SHOWN).replace("__INDEX__", &index.to_string())
 }
 
 /// The fields that take the same password as `field`, found before the first value goes in (setting it runs the page's handlers).
