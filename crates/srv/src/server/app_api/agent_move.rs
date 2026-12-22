@@ -105,6 +105,11 @@ pub(super) fn move_progress(uid: &str) -> Option<Value> {
     move_in_flight(uid).then(|| progress::told(uid, std::time::Instant::now()))
 }
 
+/// Whether any agent is being moved from here now.
+pub(super) fn any_in_flight() -> bool {
+    !moving().is_empty()
+}
+
 struct MoveClaim(String);
 
 impl MoveClaim {

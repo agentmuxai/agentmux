@@ -219,6 +219,7 @@ mod blockstats;
 mod history_agents;
 pub(in crate::server) mod audit_query;
 mod history_usage;
+mod sent_files;
 mod shells;
 pub(crate) mod kanban;
 mod kanban_audit;
@@ -270,6 +271,7 @@ pub fn register_app_api_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     fleet::register(engine, state);
     supervisor::register(engine, state);
     attachments::register(engine, state);
+    sent_files::register(engine, state);
     connections::register(engine, state);
     crate::server::tmux_mirrors::register(engine, state);
     viewer::register(engine, state);

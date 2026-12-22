@@ -28,6 +28,8 @@ const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "agent.bring-back",
     "agent.move-status",
     "agent.retire",
+    "attachments.clean-up-sent-files",
+    "attachments.sent-files",
     "audit.query",
     "blockstats.detail",
     "browser.signin_fill",
@@ -92,6 +94,7 @@ const PROMPTS: Record<string, string[]> = {
     "app/view/drone/drone-template-picker.tsx": ["app/view/drone/drone-template-picker.tsx"],
     "app/view/swarm/swarm-model.ts": ["app/view/swarm/swarm-broadcast.tsx"],
     "app/view/tower/tower-model.ts": ["app/view/tower/tower-view.tsx"],
+    "app/view/settings/sections/sent-files.tsx": ["app/view/settings/sections/sent-files.tsx"],
     "app/view/warden-jobs/jobs-model.ts": ["app/view/warden-jobs/job-template-approval.tsx"],
 };
 
