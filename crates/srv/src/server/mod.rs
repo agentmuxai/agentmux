@@ -42,6 +42,7 @@ pub(crate) mod people_editor;
 #[allow(dead_code)]
 pub(crate) mod people_editor_path;
 pub(crate) mod people_audit;
+pub(crate) mod people_pairings;
 mod agent_config_guard;
 mod editor_handlers;
 mod picker_config;
