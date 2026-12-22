@@ -270,6 +270,8 @@ pub async fn run(mstore: &Arc<Store>, identity_store: &Arc<Store>, req: GithubIn
             GithubInstallationsAction::Unlink => {
                 let id: u64 = req.installation_id.as_deref().and_then(|s| s.parse().ok()).ok_or("unlink needs the installation's id")?;
                 github_broker::unlink_installation(http, &who, id).await.map_err(text)?;
+                // The tokens minted while it was linked are no longer handed to agents.
+                crate::identity::github_tokens::global().forget();
             }
         }
         Ok(())
