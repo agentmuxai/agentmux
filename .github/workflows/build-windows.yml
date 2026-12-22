@@ -464,13 +464,13 @@ jobs:
         uses: agentmuxai/agentmux/.github/actions/install-remote-helper-toolchain@main
 
       # The server's full-LTO link needs more memory at its peak than the runner has ("rustc-LLVM ERROR: out of
-      # memory" stopped a release build), so give Windows more page file first, as the Linux jobs add swap. The script
-      # warns and goes on if it can't; continue-on-error also covers a build of a commit from before the script.
+      # memory" stopped a release build), so give Windows more page file first, as the Linux jobs add swap.
+      # An action from main, not a script from the checkout: a release run builds the tag's source, and a re-run
+      # of all its jobs reads this workflow from main again, where the tag may not have the script.
       - name: Enlarge the page file
-        shell: pwsh
+        uses: agentmuxai/agentmux/.github/actions/windows-pagefile@main
         continue-on-error: true
         timeout-minutes: 5
-        run: ./scripts/ci-windows-pagefile.ps1
 
       # ── Build ─────────────────────────────────────────────────────────────
       - name: Build portable (RELEASE_CHANNEL=stable, STRIP_MAPS=1)
@@ -486,10 +486,11 @@ jobs:
       # How close the build came to the memory it had, also when it failed.
       - name: Report the build's peak memory
         if: ${{ !cancelled() }}
-        shell: pwsh
+        uses: agentmuxai/agentmux/.github/actions/windows-pagefile@main
         continue-on-error: true
         timeout-minutes: 5
-        run: ./scripts/ci-windows-pagefile.ps1 -Report
+        with:
+          mode: report
 
       # The in-app upgrade checks the root launcher's version resource, so the built launcher must carry the
       # release version (X.Y.Z or X.Y.Z.0) in its Windows version resource and be a GUI program (PE subsystem 2):

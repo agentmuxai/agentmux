@@ -12,7 +12,9 @@ import { describe, expect, it } from "vitest";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (file) => readFileSync(join(ROOT, file), "utf8").replace(/\r\n/g, "\n");
 const workflow = read(".github/workflows/build-windows.yml");
-const script = read("scripts/ci-windows-pagefile.ps1");
+const action = read(".github/actions/windows-pagefile/action.yml");
+const script = read(".github/actions/windows-pagefile/pagefile.ps1");
+const USES = /uses: agentmuxai\/agentmux\/\.github\/actions\/windows-pagefile@main\n/;
 
 const step = (name) => {
     const start = workflow.indexOf(`\n      - name: ${name}\n`);
@@ -30,8 +32,19 @@ describe("the Windows release build's page file", () => {
         expect(build.start).toBeGreaterThan(enlarge.start);
         expect(report.start).toBeGreaterThan(build.start);
         expect(report.start).toBeLessThan(workflow.indexOf("\n  sign:\n"));
-        expect(enlarge.text).toMatch(/run: \.\/scripts\/ci-windows-pagefile\.ps1\n/);
-        expect(report.text).toMatch(/run: \.\/scripts\/ci-windows-pagefile\.ps1 -Report\n/);
+        expect(enlarge.text).toMatch(USES);
+        expect(enlarge.text).not.toMatch(/mode: report/);
+        expect(report.text).toMatch(USES);
+        expect(report.text).toMatch(/mode: report\n/);
+    });
+
+    // A release run builds the tag's source, but reads this workflow (on a re-run of all jobs) and the actions it
+    // names from main. A script taken from the checkout, or from `github.workflow_sha` (the tag's commit in a release
+    // run), would be missing from a tag made before it.
+    it("comes from main with the action, not from the source being built", () => {
+        expect(enlarge.text).not.toMatch(/run:/);
+        expect(report.text).not.toMatch(/run:/);
+        expect(action).toContain('& "$env:GITHUB_ACTION_PATH/pagefile.ps1"');
     });
 
     it("is reported when the build failed too", () => {
