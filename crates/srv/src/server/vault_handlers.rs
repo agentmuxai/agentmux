@@ -403,7 +403,7 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
             Ok((json!({}), true))
         }
         "changes_seen_all" => {
-            vault::agent_changes::seen_all(store)?;
+            vault::agent_changes::seen_all(store, body.get("through").and_then(Value::as_i64).ok_or("seen all needs the newest change shown")?)?;
             Ok((json!({}), true))
         }
         "change_undo" => {
