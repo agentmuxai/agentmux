@@ -991,10 +991,7 @@ impl AgentMuxHandler {
         // `as_ref()` + auto-deref on `&&mut Frame` — relies only on
         // `is_main(&self)` resolving through normal method-call deref,
         // not on `Deref` for the `Option::as_deref()` blanket impl.
-        let is_main_frame = match frame.as_ref() {
-            Some(f) => f.is_main() == 1,
-            None => false,
-        };
+        let is_main_frame = frame.as_ref().is_some_and(|f| f.is_main() == 1);
         let log_pane = self.log_pane_of(browser.as_deref());
         tracing::info!(
             "[load-error][ENTRY] url={:?} error={:?} ({}) is_main_frame={} aborted={}",
