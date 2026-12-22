@@ -158,10 +158,13 @@ impl End {
     fn list(&self, rt: &Handle, dir: &str) -> Result<Vec<String>, String> {
         match self {
             End::Local => {
-                let mut names: Vec<String> = std::fs::read_dir(dir)
-                    .map_err(|e| e.to_string())?
-                    .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
-                    .collect();
+                let mut names = std::fs::read_dir(dir)
+                    .and_then(|entries| {
+                        entries
+                            .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
+                            .collect::<std::io::Result<Vec<String>>>()
+                    })
+                    .map_err(|e| e.to_string())?;
                 names.sort();
                 Ok(names)
             }
@@ -325,10 +328,12 @@ impl End {
             End::Local => {
                 let p = Path::new(path);
                 match std::fs::symlink_metadata(p) {
-                    Ok(m) if m.is_file() => platform::remove_file_force(p),
-                    _ => platform::remove_entry_no_follow(p),
+                    Ok(m) if m.is_file() => platform::remove_file_force(p).map_err(|e| e.to_string()),
+                    // Never with its contents: a move copied what it listed, and no more.
+                    Ok(m) if m.is_dir() => std::fs::remove_dir(p)
+                        .map_err(|e| format!("Moved what was in it, but couldn't remove the folder itself: {e}")),
+                    _ => platform::remove_entry_no_follow(p).map_err(|e| e.to_string()),
                 }
-                .map_err(|e| e.to_string())
             }
             End::Host { files, .. } => rt.block_on(files.delete(path, false)).map_err(host_error),
         }
