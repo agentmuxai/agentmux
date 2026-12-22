@@ -16,6 +16,8 @@
 
 use std::path::PathBuf;
 
+use crate::registry::RetiredMark;
+
 use agentmux_common::api_types::ImportAgentRequest;
 
 use super::*;
@@ -354,14 +356,25 @@ fn recheck_after_consent(state: &AppState, plan: &Plan) -> Result<(), SpawnError
 }
 
 /// Makes the agent. A restored agent's shared record is still where its deletion put it, and a write skips such an id, so it is
-/// brought back first and kept again if the agent could not be made.
-fn insert_agent(state: &AppState, plan: &Plan, def: &mut AgentDefinition) -> Result<(), String> {
-    if plan.restores {
-        state.mstore.agent_retired_restore(&plan.uid).map_err(|e| format!("the agent's kept record could not be brought back: {e}"))?;
+/// brought back first, without the retire mark it may carry (the start gate refuses an agent that has one, and a restore says
+/// it is back); both are put back if the agent could not be made.
+fn insert_agent(state: &AppState, uid: &str, restores: bool, def: &mut AgentDefinition) -> Result<(), String> {
+    let kept = if restores { Some(restore::kept_record(state, uid)) } else { None };
+    if restores {
+        state.mstore.agent_retired_restore(uid).map_err(|e| format!("the agent's kept record could not be brought back: {e}"))?;
+        if let Some(RetiredMark::Marked(_)) = &kept {
+            if let Err(e) = state.mstore.agent_handover_set(uid, None) {
+                let _ = state.mstore.agent_retired_keep_again(uid);
+                return Err(format!("the agent's retire mark could not be cleared: {e}"));
+            }
+        }
     }
     state.mstore.agent_def_insert(def).map_err(|e| {
-        if plan.restores {
-            let _ = state.mstore.agent_retired_keep_again(&plan.uid);
+        if let Some(kept) = &kept {
+            if let RetiredMark::Marked(mark) = kept {
+                let _ = state.mstore.agent_handover_set(uid, Some(mark));
+            }
+            let _ = state.mstore.agent_retired_keep_again(uid);
         }
         format!("the agent could not be made: {e}")
     })
@@ -457,7 +470,7 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
 
     // The agent is made last: it is only then in My Agents.
     let mut def = definition_of(&plan);
-    if let Err(e) = insert_agent(state, &plan, &mut def) {
+    if let Err(e) = insert_agent(state, &plan.uid, plan.restores, &mut def) {
         undo(&zones, &extra.memory_placed);
         return Err(fail(e));
     }
