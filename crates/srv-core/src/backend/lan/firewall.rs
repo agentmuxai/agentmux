@@ -728,6 +728,17 @@ fn read_failed(why: String, gate: &FirewallGate, event_bus: &crate::backend::eve
     gate.clear();
 }
 
+/// LAN went off: clear whatever the indicator was showing, and the gate, so no LAN listener binds before a fresh
+/// verdict.
+fn lan_off(gate: &FirewallGate, event_bus: &crate::backend::eventbus::EventBus, last: &mut Option<String>) {
+    super::firewall_gate::note_verdict(None);
+    gate.clear();
+    if last.as_deref().is_some_and(|s| s != "off") {
+        event_bus.broadcast_event(&crate::backend::eventbus::EventBus::typed_ws_event::<crate::backend::mps_events::LanInstancesFirewall>(&LanFirewall::bare("off"), String::new()));
+        *last = Some("off".to_string());
+    }
+}
+
 /// Watch the OS firewall while the LAN setting is on and tell the windows what it
 /// found, via `laninstances:firewall`; it also fills `gate`, which the LAN
 /// listener supervisor uses to decide where to bind (spec 4.2). Only Windows can
@@ -764,14 +775,7 @@ pub fn spawn_watcher(
             // so waiting for them would deadlock, and needs-setup must show
             // before anything is listening (spec 4.3).
             if !lan_listeners.wants_lan() {
-                super::firewall_gate::note_verdict(None);
-                // LAN went off: clear whatever the indicator was showing, and the
-                // gate, so no LAN listener binds before a fresh verdict.
-                gate.clear();
-                if last.as_deref().is_some_and(|s| s != "off") {
-                    event_bus.broadcast_event(&crate::backend::eventbus::EventBus::typed_ws_event::<crate::backend::mps_events::LanInstancesFirewall>(&LanFirewall::bare("off"), String::new()));
-                    last = Some("off".to_string());
-                }
+                lan_off(&gate, &event_bus, &mut last);
                 continue;
             }
             let exe = match std::env::current_exe() {
