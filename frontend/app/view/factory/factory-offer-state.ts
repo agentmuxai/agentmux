@@ -51,9 +51,18 @@ export function factoryOfferBrief(templateId: string): string {
     return `Create a factory from the template ${id} with Factory create. Staff it with staff: create. Then explain in this pane what was made, what each stage and gate means, and how to undo it.`;
 }
 
-/** An open agent pane can take the brief. No open pane means none is running (a missing definition looks the same here). */
-export function factoryOfferTarget(panes: readonly { block_id: string }[] | null | undefined): { status: "ready" | "stopped"; blockId: string | null } {
-    const blockId = panes?.find((pane) => pane.block_id.trim().length > 0)?.block_id ?? null;
+/**
+ * An open agent pane can take the brief. No open pane means none is running (a missing definition looks the same here).
+ * A pane in the tab the person is looking at takes it first — that is the agent they are working with — and the
+ * first usable pane in the server's order is the fallback when no pane is open in that tab.
+ */
+export function factoryOfferTarget(
+    panes: readonly { block_id: string; tab_id?: string }[] | null | undefined,
+    activeTabId?: string | null,
+): { status: "ready" | "stopped"; blockId: string | null } {
+    const usable = (panes ?? []).filter((pane) => pane.block_id.trim().length > 0);
+    const inTab = activeTabId ? usable.find((pane) => pane.tab_id === activeTabId) : undefined;
+    const blockId = (inTab ?? usable[0])?.block_id ?? null;
     return blockId === null ? { status: "stopped", blockId: null } : { status: "ready", blockId };
 }
 

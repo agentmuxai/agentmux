@@ -73,10 +73,12 @@ pub(super) fn with_jitter(wait: Duration, unit: f64) -> Duration {
 }
 
 /// The model `select`'s current one falls back to when its pool stays busy, as the harness lists it: `None` when the
-/// current model has no fallback (it is the fallback, or not one of [`FALLBACKS`]) or the harness does not list it.
+/// current model has no fallback (it is the fallback, or not one of [`FALLBACKS`]), the harness does not list it, or a
+/// turn on it could not be booked in the Vertex spend ledger (it would be refused before it ran).
 pub(super) fn fallback_for(select: &harness_options::Select) -> Option<String> {
     let (_, to) = FALLBACKS.iter().find(|(from, _)| *from == select.current)?;
-    select.resolve_value(to)
+    let model = select.resolve_value(to)?;
+    crate::backend::agy_vertex::spend::can_price(&model).then_some(model)
 }
 
 /// What the pane says when the agent moved to its fallback model.
@@ -323,6 +325,14 @@ mod tests {
         let both = models("gemini-4-neon", &["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"]);
         assert_eq!(fallback_for(&both).as_deref(), Some("gemini-4-carbon"));
         assert_eq!(fallback_for(&models("gemini-4-neon", &["gemini-4-neon"])), None, "a model the harness does not list is never moved to");
+    }
+
+    #[test]
+    fn every_fallback_is_a_model_the_vertex_spend_ledger_can_book() {
+        // A fallback the ledger refuses would turn a busy pool into an agent that never answers.
+        for (from, to) in FALLBACKS {
+            assert!(crate::backend::agy_vertex::spend::can_price(to), "{from} falls back to {to}, which has no price");
+        }
     }
 
     #[test]

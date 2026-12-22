@@ -703,7 +703,9 @@ const RETENTION_KEY: &str = "cleanupPeriodDays";
 /// ([`crate::backend::transcript::migrate_run::history_proved`]). Not both: 36500, Claude's
 /// sweep never deletes. Both: the idle limit + 30 days (31 to 60), so the sweep is a
 /// backstop behind AgentMux's own removal. Lowering it earlier would let the
-/// sweep delete files the store does not yet hold.
+/// sweep delete files the store does not yet hold. The value is then lowered only
+/// for a config dir with no conversation file AgentMux's sweep left behind
+/// ([`holds_unswept_session_file`]).
 pub fn transcript_retention_days(extra: &std::collections::HashMap<String, serde_json::Value>, proved: bool) -> u32 {
     let policy = crate::backend::provider_sessions::Policy::from_extra(extra);
     if policy.enabled && proved {
@@ -760,6 +762,12 @@ fn seed_transcript_retention(provider: &ProviderConfig, config_dir: &str, days: 
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
         Err(e) => return Err(e),
     };
+    // The history being proved says the store holds what it knows; it says nothing of a session file the sweep could
+    // not prove (unattributed, ambiguous, failed), which may be the only copy of a conversation.
+    let days = match days.checked_sub(TRANSCRIPT_RETENTION_BACKSTOP_DAYS) {
+        Some(idle) if days != CLAUDE_TRANSCRIPT_RETENTION_DAYS && holds_unswept_session_file(dir, idle, std::time::SystemTime::now()) => CLAUDE_TRANSCRIPT_RETENTION_DAYS,
+        _ => days,
+    };
     let desired = u64::from(days);
     let current = settings.get(RETENTION_KEY);
     if let Some(v) = current {
@@ -777,6 +785,38 @@ fn seed_transcript_retention(provider: &ProviderConfig, config_dir: &str, days: 
     // Only the new, shorter values are recorded: 36500 is told from a choice by its number.
     set_sidecar_key(dir, RETENTION_KEY, (days != CLAUDE_TRANSCRIPT_RETENTION_DAYS).then_some(desired))?;
     Ok(true)
+}
+
+/// How deep under `projects/` a conversation's files are looked for (`<folder>/<id>/subagents/<file>` is three).
+const SESSION_FILE_DEPTH: u32 = 6;
+
+/// Whether `config_dir` holds a file of a conversation that has not been written for `idle_days`. The sweep removes a
+/// session file once its copy in the history is proved and it has been idle that long, so one that is still there at
+/// that age has no proven copy, or none yet; Claude's clean-up must not be the one to delete it. Claude's memory
+/// folders are not conversations and Claude does not clean them. A folder or file that cannot be read counts as one:
+/// the value then stays as long as can be.
+fn holds_unswept_session_file(config_dir: &std::path::Path, idle_days: u32, now: std::time::SystemTime) -> bool {
+    let idle = std::time::Duration::from_secs(u64::from(idle_days) * 24 * 60 * 60);
+    fn any_old(dir: &std::path::Path, depth: u32, idle: std::time::Duration, now: std::time::SystemTime) -> bool {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) => return e.kind() != std::io::ErrorKind::NotFound,
+        };
+        for entry in entries {
+            let Ok(entry) = entry else { return true };
+            // Followed: `projects` and a folder under it may be a junction to the account's shared history.
+            let Ok(meta) = std::fs::metadata(entry.path()) else { return true };
+            if meta.is_dir() {
+                if entry.file_name() != "memory" && (depth == 0 || any_old(&entry.path(), depth - 1, idle, now)) {
+                    return true;
+                }
+            } else if meta.modified().map_or(true, |written| now.duration_since(written).is_ok_and(|age| age >= idle)) {
+                return true;
+            }
+        }
+        false
+    }
+    any_old(&config_dir.join("projects"), SESSION_FILE_DEPTH, idle, now)
 }
 
 /// `agent:compactat`: the context size, in tokens, at which Claude agents

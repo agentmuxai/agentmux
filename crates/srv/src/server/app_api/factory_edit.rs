@@ -160,7 +160,7 @@ pub(crate) fn change(state: &AppState, actor: &Actor, req: ChangeRequest) -> Res
     }
     let parts: Vec<&str> = req.patch.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
     let summary = format!("Changed by {}: {}", actor.name, parts.join(", "));
-    let previous = json!({ "stages": old_set_json, "record": rec.record, "rev": rec.rev, "name": board.name, "stages_changed": stages_changed, "renamed": renamed });
+    let previous = json!({ "stages": old_set_json, "record": rec.record, "rev": rec.rev, "name": board.name, "stages_changed": stages_changed, "renamed": renamed, "stages_written": serde_json::to_value(&new_set).unwrap_or(Value::Null) });
     let change_id = match record_change(state, actor, &board_now, ("change", summary.clone()), req.patch.clone(), previous, now) {
         Ok(id) => id,
         Err(e) => {
@@ -298,6 +298,42 @@ pub(crate) fn undo(state: &AppState, actor: &Actor, req: UndoRequest) -> Result<
     Ok(json!({ "ok": true, "change_set": undo_id, "restored": reversed, "summary": summary, "archived": creation }))
 }
 
+/// The stage set a change set wrote, so undo can tell whether the columns moved since.
+/// Change sets recorded before `stages_written` was kept replay their patch on what they replaced.
+fn written_stages(c: &FactoryChange, prev_record: &Value) -> Option<stages::StageSet> {
+    // Read back as the board reads its stored set, so legacy colour names compare equal.
+    let read_back = |set: stages::StageSet| stages::parse_stored(&serde_json::to_string(&set).unwrap_or_default()).unwrap_or(set);
+    if let Some(set) = c.previous.get("stages_written").and_then(|v| serde_json::from_value(v.clone()).ok()) {
+        return Some(read_back(set));
+    }
+    let prev_set: stages::StageSet = serde_json::from_value(c.previous.get("stages")?.clone()).ok()?;
+    let name = c.previous.get("name").and_then(Value::as_str).unwrap_or("");
+    let replaced = FactoryRecord { board_id: c.board_id.clone(), template: String::new(), template_version: 0, record: prev_record.clone(), rev: 0, created_by: String::new(), created_at: 0, updated_at: 0 };
+    Plan::from_board(name, &prev_set, &replaced).patched(&c.patch).ok().map(|plan| plan.stage_set()).map(read_back)
+}
+
+/// How the board's columns now differ from the set a change set wrote, in words for the refusal.
+fn stage_differences(written: &stages::StageSet, current: &stages::StageSet) -> Vec<String> {
+    let mut out = Vec::new();
+    for w in &written.stages {
+        match current.stages.iter().find(|s| s.id == w.id) {
+            None => out.push(format!("column {} (\"{}\") is gone", w.id, w.name)),
+            Some(cur) if cur.name != w.name => out.push(format!("column {} was renamed from \"{}\" to \"{}\"", w.id, w.name, cur.name)),
+            Some(cur) if cur != w => out.push(format!("column {} was edited: its colour or sources changed", w.id)),
+            _ => {}
+        }
+    }
+    for cur in &current.stages {
+        if !written.stages.iter().any(|s| s.id == cur.id) {
+            out.push(format!("column {} (\"{}\") was added", cur.id, cur.name));
+        }
+    }
+    if out.is_empty() && written != current {
+        out.push("the columns were reordered".to_string());
+    }
+    out
+}
+
 /// Reverse one change set of a factory: what it replaced goes back.
 fn reverse_one(state: &AppState, actor: &Actor, board: &Board, rec: &FactoryRecord, c: &FactoryChange, now: i64) -> Result<(), Refused> {
     let store = &state.work_store;
@@ -309,6 +345,17 @@ fn reverse_one(state: &AppState, actor: &Actor, board: &Board, rec: &FactoryReco
             // Only what the change set touched goes back: a limits-only change must not roll back stage edits made after it.
             let touched = |key: &str| c.previous.get(key).and_then(Value::as_bool).unwrap_or(true);
             if touched("stages_changed") {
+                // A stage-changing change goes back only over the set it wrote: columns edited through the
+                // board since then are the person's, and overwriting them would silently lose that work.
+                if let Some(written) = written_stages(c, &prev_record) {
+                    let now_board = store.work_board_resolve(Some(&board.id), now).map_err(|e| Refused::new(e.to_string()))?;
+                    let current = set_of(&now_board);
+                    if current != written {
+                        let mut reasons = stage_differences(&written, &current);
+                        reasons.push("put the columns back as this change left them, then undo again".to_string());
+                        return Err(Refused { message: "undo refused: the board's columns changed since this change was made, and putting its stage set back would lose those edits".to_string(), reasons });
+                    }
+                }
                 restore_stages(store, &board.id, &prev_stages, now)?;
             }
             let current = store.factory_record_get(&board.id).map_err(|e| Refused::new(e.to_string()))?.unwrap_or_else(|| rec.clone());

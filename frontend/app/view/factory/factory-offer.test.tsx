@@ -19,6 +19,7 @@ const h = vi.hoisted(() => ({
     input: vi.fn(),
     openPane: vi.fn(),
     openExternal: vi.fn(),
+    activeTab: "",
     about: { version: "0.60.90", buildLabel: "0.60.90" } as { version?: string | null; buildLabel?: string | null } | null,
 }));
 
@@ -34,6 +35,10 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+vi.mock("@/app/store/global", async (orig) => {
+    const real = await orig<typeof import("@/app/store/global")>();
+    return { ...real, atoms: { ...real.atoms, activeTabId: () => h.activeTab } };
+});
 vi.mock("@/util/app-api", () => ({
     getApi: () => ({
         openExternal: (...args: unknown[]) => h.openExternal(...args),
@@ -47,6 +52,7 @@ vi.mock("@/app/store/palette-open-pane", () => ({
 import {
     FACTORY_DOCS_URL,
     factoryOfferBrief,
+    factoryOfferTarget,
     factoryOfferDismissRecord,
     factoryOfferReachVisible,
     factoryOfferRecord,
@@ -66,6 +72,7 @@ afterEach(() => {
     h.input.mockReset();
     h.openPane.mockClear();
     h.openExternal.mockClear();
+    h.activeTab = "";
 });
 
 function template(id: string, name: string): FactoryTemplateOption {
@@ -110,6 +117,23 @@ describe("factory offer state", () => {
         expect(brief).toContain("Factory create");
         expect(brief).toContain("staff: create");
         expect(brief).not.toContain("purpose");
+    });
+
+    it("sends the brief to the current tab's agent pane when one is open there", () => {
+        const panes = [
+            { block_id: "elsewhere", tab_id: "other-tab" },
+            { block_id: "here", tab_id: "this-tab" },
+        ];
+        expect(factoryOfferTarget(panes, "this-tab")).toEqual({ status: "ready", blockId: "here" });
+        // No pane in the current tab (or no tab known): the first usable pane, as before.
+        expect(factoryOfferTarget(panes, "no-such-tab")).toEqual({ status: "ready", blockId: "elsewhere" });
+        expect(factoryOfferTarget(panes)).toEqual({ status: "ready", blockId: "elsewhere" });
+        expect(factoryOfferTarget(panes, "")).toEqual({ status: "ready", blockId: "elsewhere" });
+        // Blank block ids never take the brief, in-tab or not.
+        expect(factoryOfferTarget([{ block_id: " ", tab_id: "this-tab" }, { block_id: "there", tab_id: "other" }], "this-tab")).toEqual({ status: "ready", blockId: "there" });
+        expect(factoryOfferTarget([{ block_id: " ", tab_id: "this-tab" }], "this-tab")).toEqual({ status: "stopped", blockId: null });
+        expect(factoryOfferTarget(null)).toEqual({ status: "stopped", blockId: null });
+        expect(factoryOfferTarget(undefined, "this-tab")).toEqual({ status: "stopped", blockId: null });
     });
 
     it("treats a loaded board with no factory as empty, and a loading ledger as not empty", () => {
@@ -302,6 +326,23 @@ describe("the live offer", () => {
         clickNamed(view.container, ".factory-template-option", "Software");
         await vi.waitFor(() => expect(view.container.textContent).toContain("That did not reach the agent. Try again."));
         expect(h.set).not.toHaveBeenCalled();
+    });
+
+    it("sends the brief to the agent in the current tab, not the first pane anywhere", async () => {
+        h.activeTab = "here";
+        h.templates.mockResolvedValue({ templates: [template("software", "Software")] });
+        h.panes.mockResolvedValue({
+            panes: [
+                { block_id: "blk-elsewhere", agent_id: "other", tab_id: "elsewhere", tab_name: "Other", window_ids: [] },
+                { block_id: "blk-here", agent_id: "lead", tab_id: "here", tab_name: "Here", window_ids: [] },
+            ],
+        });
+        h.input.mockResolvedValue(undefined);
+        const view = render(() => <FactoryOfferLive mode="card" />);
+        await vi.waitFor(() => expect(view.container.querySelector("[data-agent=ready]")).not.toBeNull());
+        clickNamed(view.container, ".factory-template-option", "Software");
+        await vi.waitFor(() => expect(h.set).toHaveBeenCalledWith("factory:offer", "chosen"));
+        expect(h.input.mock.calls[0][1]).toEqual({ blockid: "blk-here", message: factoryOfferBrief("software") });
     });
 
     it("sends from the always-reachable list without changing the one-time record", async () => {
