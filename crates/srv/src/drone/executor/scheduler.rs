@@ -516,7 +516,7 @@ impl<'a> Scheduler<'a> {
         loop {
             let result = self.attempt(node, kind).await;
             ran += 1;
-            if self.cancelled || !retry::again(retry, kind, &result, ran) {
+            if self.cancelled || !retry::again(retry, kind, &result, ran) || retry::repeats_work(node, kind, &result) {
                 return match result {
                     Err(e) if ran > 1 => Err(format!("{e} (after {ran} tries)")),
                     Ok(Value::Object(mut out)) if ran > 1 => {
