@@ -218,14 +218,18 @@ impl StreamBlock {
             return false;
         }
         let s = |k: &str| complete.get(k).and_then(Value::as_str);
+        // The complete line is stored masked, so both sides are compared masked, as [`block_is`] does: a withheld value that
+        // arrived in pieces is whole in what they built.
+        let masked = |v: &str| super::withhold::text(v).into_owned();
+        let same = |k: &str, built: &str| s(k).map(masked) == Some(masked(built));
         match self.kind.as_str() {
             // A block that received citations is the complete block only when that one carries the same citations.
-            "text" => s("text") == Some(self.text.as_str()) && (self.citations.is_empty() || complete.get("citations").and_then(Value::as_array) == Some(&self.citations)),
-            "thinking" => s("thinking") == Some(self.thinking.as_str()) && (self.signature.is_empty() || s("signature") == Some(self.signature.as_str())),
+            "text" => same("text", &self.text) && (self.citations.is_empty() || complete.get("citations").and_then(Value::as_array) == Some(&self.citations)),
+            "thinking" => same("thinking", &self.thinking) && (self.signature.is_empty() || s("signature") == Some(self.signature.as_str())),
             "tool_use" | "server_tool_use" | "mcp_tool_use" => {
                 s("id") == self.start.get("id").and_then(Value::as_str)
                     && s("name") == self.start.get("name").and_then(Value::as_str)
-                    && self.input().is_some_and(|i| complete.get("input") == Some(&i))
+                    && self.input().is_some_and(|i| complete.get("input").is_some_and(|have| *have == i || masked(&have.to_string()) == masked(&i.to_string())))
             }
             _ => false,
         }
