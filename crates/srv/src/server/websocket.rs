@@ -321,11 +321,12 @@ impl WsConn {
     }
 
     /// Release everything the connection registered.
-    fn close(self) {
+    async fn close(self) {
         if let Some(window) = self.window {
             window.stop();
         }
         tracing::info!(conn_id = %self.conn_id, "WebSocket client disconnected");
+        self.state.lsp_supervisor.release_connection(&self.conn_id).await;
         self.state.event_bus.unregister_ws(&self.conn_id);
         self.state.broker.unsubscribe_all(&self.conn_id);
         if let Some(r) = crate::backend::notify::router::get(&self.state.broker) {
@@ -467,7 +468,7 @@ async fn handle_ws_connection(mut socket: WebSocket, state: AppState, session: O
             break;
         }
     }
-    conn.close();
+    conn.close().await;
 }
 
 /// Forward a queued event-bus value to the WebSocket. Returns `true` if the

@@ -21,7 +21,7 @@ use agentmux_common::win32::NoWindow;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -100,7 +100,9 @@ impl ServerHandle {
 }
 
 pub struct LspSupervisor {
-    servers: Mutex<HashMap<(String, String), Arc<ServerHandle>>>,
+    servers: Arc<Mutex<HashMap<(String, String), Arc<ServerHandle>>>>,
+    /// Each connection and how many holds it has on each server, so a window that closes or reloads lets go.
+    holds: Arc<Mutex<HashMap<String, HashMap<(String, String), usize>>>>,
     event_bus: Arc<EventBus>,
 }
 
@@ -125,6 +127,10 @@ const RECHECK_EVERY: Duration = Duration::from_secs(5);
 /// came to be one a container agent can write. It is sent as a message of the server, on the server's id, so
 /// every client of that server hears it.
 pub const NOT_ON_HOST_NOTICE: &str = "agentmux/notOnHost";
+
+/// The method of the message telling every client of a server that its process ended by itself. The entry is
+/// removed, so the next start makes a new server.
+pub const SERVER_EXITED_NOTICE: &str = "agentmux/serverExited";
 
 /// The messages the Editor's client sends a server are `initialize` (with the root srv gave it), `initialized`,
 /// and `textDocument/didOpen`, `didChange` and `didClose`: none of them hands the server a folder or a file
@@ -161,23 +167,41 @@ fn opened_document(message_json: &str) -> Option<Option<PathBuf>> {
 impl LspSupervisor {
     pub fn new(event_bus: Arc<EventBus>) -> Self {
         Self {
-            servers: Mutex::new(HashMap::new()),
+            servers: Arc::new(Mutex::new(HashMap::new())),
+            holds: Arc::new(Mutex::new(HashMap::new())),
             event_bus,
         }
     }
 
     /// Counts one more user of the server running for `key`; false when there is none.
-    async fn attach(&self, key: &(String, String)) -> bool {
+    async fn attach(&self, key: &(String, String), connection: Option<&str>) -> bool {
         let servers = self.servers.lock().await;
         let running = servers.get(key);
         if let Some(handle) = running {
             handle.refcount.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.record_hold(connection, key).await;
         }
         running.is_some()
     }
 
-    /// Start (or attach to existing) server for `(workspace_root, language)`.
+    async fn record_hold(&self, connection: Option<&str>, key: &(String, String)) {
+        if let Some(connection) = connection {
+            let mut holds = self.holds.lock().await;
+            *holds.entry(connection.to_string()).or_default().entry(key.clone()).or_default() += 1;
+        }
+    }
+
+    /// Start (or attach to existing) server for `(workspace_root, language)`, with no owning connection.
     pub async fn start(&self, args: StartArgs) -> Result<StartResult, LspError> {
+        self.start_owned(None, args).await
+    }
+
+    /// Start (or attach to existing) server and remember that `connection` holds it.
+    pub async fn start_for(&self, connection: &str, args: StartArgs) -> Result<StartResult, LspError> {
+        self.start_owned(Some(connection), args).await
+    }
+
+    async fn start_owned(&self, connection: Option<&str>, args: StartArgs) -> Result<StartResult, LspError> {
         let lang = args.language.clone();
         let root_str = args.workspace_root.to_string_lossy().to_string();
         let key = (root_str.clone(), lang.clone());
@@ -186,7 +210,7 @@ impl LspSupervisor {
         // The answer is about the folder, so it comes first: before a running server is attached to and
         // before the language is looked at.
         on_host_only(&args).await?;
-        if self.attach(&key).await {
+        if self.attach(&key, connection).await {
             return Ok(StartResult { server_id, workspace_root: root_str });
         }
 
@@ -245,12 +269,32 @@ impl LspSupervisor {
             .take()
             .ok_or_else(|| LspError::SpawnFailed("no stderr".to_string()))?;
 
+        let handle = Arc::new(ServerHandle {
+            stdin: Mutex::new(stdin),
+            refcount: std::sync::atomic::AtomicUsize::new(1),
+            child: Mutex::new(child),
+        });
+
         // Spawn the stdout reader. Each framed message becomes an
         // `lsp:message` WSEvent broadcast for the frontend to dispatch.
         let event_bus = self.event_bus.clone();
         let server_id_for_stdout = server_id.clone();
+        let key_for_stdout = key.clone();
+        let weak_handle = Arc::downgrade(&handle);
+        let servers_for_stdout = self.servers.clone();
+        let holds_for_stdout = self.holds.clone();
+        let bus_for_exit = self.event_bus.clone();
         tokio::spawn(async move {
-            read_lsp_messages(stdout, server_id_for_stdout, event_bus).await;
+            read_lsp_messages(stdout, server_id_for_stdout.clone(), event_bus).await;
+            server_output_ended(
+                weak_handle,
+                key_for_stdout,
+                server_id_for_stdout,
+                servers_for_stdout,
+                holds_for_stdout,
+                bus_for_exit,
+            )
+            .await;
         });
 
         // Drain stderr — a chatty server (rust-analyzer, tsserver on errors)
@@ -259,12 +303,6 @@ impl LspSupervisor {
         let server_id_for_stderr = server_id.clone();
         tokio::spawn(async move {
             drain_lsp_stderr(stderr, server_id_for_stderr).await;
-        });
-
-        let handle = Arc::new(ServerHandle {
-            stdin: Mutex::new(stdin),
-            refcount: std::sync::atomic::AtomicUsize::new(1),
-            child: Mutex::new(child),
         });
 
         // Re-check under the second lock — a concurrent start() for the same
@@ -276,6 +314,7 @@ impl LspSupervisor {
             existing
                 .refcount
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.record_hold(connection, &key).await;
             drop(servers);
             drop(handle); // releases our spawned child via kill_on_drop
             return Ok(StartResult {
@@ -283,7 +322,8 @@ impl LspSupervisor {
                 workspace_root: root_str,
             });
         }
-        servers.insert(key, handle);
+        servers.insert(key.clone(), handle);
+        self.record_hold(connection, &key).await;
 
         Ok(StartResult {
             server_id,
@@ -333,21 +373,103 @@ impl LspSupervisor {
     /// supervisor.rs Open Questions follow-up).
     pub async fn stop(&self, server_id: &str) -> Result<(), LspError> {
         let key = parse_server_id(server_id)?;
-        let mut servers = self.servers.lock().await;
-        if let Some(handle) = servers.get(&key) {
-            let prev = handle
-                .refcount
-                .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-            if prev <= 1 {
-                tracing::info!(server_id = %server_id, "LSP: shutting down (refcount=0)");
-                let ended = servers.remove(&key);
-                drop(servers);
-                if let Some(handle) = ended {
-                    handle.end().await;
-                }
-            }
+        let ended = {
+            let mut servers = self.servers.lock().await;
+            release_server_count(&mut servers, &key, 1)
+        };
+        if let Some(handle) = ended {
+            tracing::info!(server_id = %server_id, "LSP: shutting down (refcount=0)");
+            handle.end().await;
         }
         Ok(())
+    }
+
+    /// Release one hold `connection` has on `server_id`; a connection that holds nothing for it does nothing.
+    pub async fn stop_for(&self, connection: &str, server_id: &str) -> Result<(), LspError> {
+        let key = parse_server_id(server_id)?;
+        let mut servers = self.servers.lock().await;
+        let mut holds = self.holds.lock().await;
+        let held = holds.get_mut(connection).and_then(|by_key| {
+            let count = by_key.get_mut(&key)?;
+            *count -= 1;
+            let remaining = *count;
+            if remaining == 0 {
+                by_key.remove(&key);
+            }
+            Some(remaining)
+        });
+        let Some(_remaining) = held else {
+            return Ok(());
+        };
+        if holds.get(connection).is_some_and(|by_key| by_key.is_empty()) {
+            holds.remove(connection);
+        }
+        let ended = release_server_count(&mut servers, &key, 1);
+        if ended.is_some() {
+            for by_key in holds.values_mut() {
+                by_key.remove(&key);
+            }
+            holds.retain(|_, by_key| !by_key.is_empty());
+        }
+        drop(holds);
+        drop(servers);
+        if let Some(handle) = ended {
+            tracing::info!(server_id = %server_id, "LSP: shutting down (refcount=0)");
+            handle.end().await;
+        }
+        Ok(())
+    }
+
+    /// A WebSocket connection ended: release every server hold it had, ending servers left with no users.
+    pub async fn release_connection(&self, connection: &str) {
+        let mut servers = self.servers.lock().await;
+        let mut holds = self.holds.lock().await;
+        let Some(held) = holds.remove(connection) else {
+            return;
+        };
+        let mut ended = Vec::new();
+        let mut ended_keys = Vec::new();
+        for (key, count) in held {
+            if let Some(handle) = release_server_count(&mut servers, &key, count) {
+                tracing::info!(server_id = %make_server_id(&key.0, &key.1), "LSP: shutting down (connection closed)");
+                ended.push(handle);
+                ended_keys.push(key);
+            }
+        }
+        if !ended_keys.is_empty() {
+            for by_key in holds.values_mut() {
+                for key in &ended_keys {
+                    by_key.remove(key);
+                }
+            }
+            holds.retain(|_, by_key| !by_key.is_empty());
+        }
+        drop(holds);
+        drop(servers);
+        for handle in ended {
+            handle.end().await;
+        }
+    }
+}
+
+/// Decrement a server's users by `count`, removing and returning the handle when no user is left.
+fn release_server_count(
+    servers: &mut HashMap<(String, String), Arc<ServerHandle>>,
+    key: &(String, String),
+    count: usize,
+) -> Option<Arc<ServerHandle>> {
+    let handle = servers.get(key)?;
+    let removed = handle
+        .refcount
+        .fetch_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |n| {
+            Some(n.saturating_sub(count))
+        })
+        .map(|prev| prev <= count)
+        .unwrap_or(false);
+    if removed {
+        servers.remove(key)
+    } else {
+        None
     }
 }
 
@@ -362,7 +484,20 @@ impl LspSupervisor {
             let root = PathBuf::from(&key.0);
             // Where it can't be told, the server is not kept.
             let on_host = tokio::task::spawn_blocking(move || super::workspace::served_on_host(&root, &root)).await.unwrap_or(false);
-            let removed = if on_host { None } else { self.servers.lock().await.remove(&key) };
+            let removed = if on_host {
+                None
+            } else {
+                let mut servers = self.servers.lock().await;
+                let removed = servers.remove(&key);
+                if removed.is_some() {
+                    let mut holds = self.holds.lock().await;
+                    for by_key in holds.values_mut() {
+                        by_key.remove(&key);
+                    }
+                    holds.retain(|_, by_key| !by_key.is_empty());
+                }
+                removed
+            };
             let Some(handle) = removed else { continue };
             handle.end().await;
             let server_id = make_server_id(&key.0, &key.1);
@@ -420,10 +555,43 @@ fn binary_for_language(language: &str) -> Option<&'static str> {
     })
 }
 
+/// The server process ended by itself: remove its entry if it is still this process, let go of its users, and
+/// tell its clients (as `stop_where_not_on_host` does) so the next start makes a new one.
+async fn server_output_ended(
+    weak_handle: Weak<ServerHandle>,
+    key: (String, String),
+    server_id: ServerId,
+    servers: Arc<Mutex<HashMap<(String, String), Arc<ServerHandle>>>>,
+    holds: Arc<Mutex<HashMap<String, HashMap<(String, String), usize>>>>,
+    event_bus: Arc<EventBus>,
+) {
+    let Some(handle) = weak_handle.upgrade() else { return };
+    let removed = {
+        let mut running = servers.lock().await;
+        if !running.get(&key).is_some_and(|current| Arc::ptr_eq(current, &handle)) {
+            return;
+        }
+        let removed = running.remove(&key);
+        if removed.is_some() {
+            let mut connections = holds.lock().await;
+            for by_key in connections.values_mut() {
+                by_key.remove(&key);
+            }
+            connections.retain(|_, by_key| !by_key.is_empty());
+        }
+        removed
+    };
+    let Some(handle) = removed else { return };
+    handle.end().await;
+    tracing::warn!(server_id = %server_id, "LSP: server exited by itself");
+    let notice = serde_json::json!({ "jsonrpc": "2.0", "method": SERVER_EXITED_NOTICE, "params": {} });
+    let event = crate::backend::mps_events::LspMessageEvent { server_id, message: notice };
+    event_bus.broadcast_event(&EventBus::typed_ws_event::<crate::backend::mps_events::LspMessage>(&event, String::new()));
+}
+
 /// Read framed LSP messages from the server's stdout. Each message is
 /// broadcast as an `lsp:message` event with `{ server_id, message }`.
-/// Loop exits on EOF (server died) — the supervisor's child handle
-/// then surfaces the exit via Drop on the next `stop` cycle.
+/// Loop exits on EOF (server died); the caller then removes the entry and tells its clients.
 async fn read_lsp_messages(stdout: ChildStdout, server_id: ServerId, event_bus: Arc<EventBus>) {
     let mut reader = BufReader::new(stdout);
     loop {
@@ -587,9 +755,22 @@ mod tests {
 
     /// A server for `root` that is already running, as `start` leaves one.
     async fn running(supervisor: &LspSupervisor, root: &std::path::Path, language: &str) -> (ServerId, Arc<ServerHandle>) {
+        running_with_users(supervisor, root, language, 1).await
+    }
+
+    async fn running_with_users(
+        supervisor: &LspSupervisor,
+        root: &std::path::Path,
+        language: &str,
+        users: usize,
+    ) -> (ServerId, Arc<ServerHandle>) {
         let mut child = quiet_child();
         let stdin = child.stdin.take().unwrap();
-        let handle = Arc::new(ServerHandle { stdin: Mutex::new(stdin), refcount: std::sync::atomic::AtomicUsize::new(1), child: Mutex::new(child) });
+        let handle = Arc::new(ServerHandle {
+            stdin: Mutex::new(stdin),
+            refcount: std::sync::atomic::AtomicUsize::new(users),
+            child: Mutex::new(child),
+        });
         let root = root.to_string_lossy().into_owned();
         supervisor.servers.lock().await.insert((root.clone(), language.to_string()), handle.clone());
         (make_server_id(&root, language), handle)
@@ -663,6 +844,137 @@ mod tests {
         }
         let plain = opened_document(&did_open_uri("file:///proj/src/a.ts")).expect("a didOpen");
         assert!(plain.is_some() || cfg!(windows), "a path's address still names its file");
+    }
+
+    #[tokio::test]
+    async fn ending_a_connection_releases_the_server_it_started() {
+        let tmp = tempfile::tempdir().unwrap();
+        let own = tmp.path().join("own");
+        a_project(&own);
+        let supervisor = LspSupervisor::new(Arc::new(EventBus::new()));
+        let (id, held) = running_with_users(&supervisor, &own, "typescript", 0).await;
+
+        let attached = supervisor.start_for("conn-a", start_args("typescript", &own)).await.unwrap();
+        assert_eq!(attached.server_id, id);
+        assert_eq!(supervisor.servers.lock().await.len(), 1, "the connection is its one user");
+
+        supervisor.release_connection("conn-a").await;
+        assert!(supervisor.servers.lock().await.is_empty(), "the server has no user left");
+        assert!(held.child.lock().await.try_wait().unwrap().is_some(), "the process has ended");
+    }
+
+    #[tokio::test]
+    async fn a_servers_exit_removes_its_entry_if_it_is_still_the_same_process_and_tells_clients() {
+        let tmp = tempfile::tempdir().unwrap();
+        let own = tmp.path().join("own");
+        a_project(&own);
+        let bus = Arc::new(EventBus::new());
+        let mut heard = bus.register_ws("lsp-exit", "lsp-exit-tab");
+        let supervisor = LspSupervisor::new(bus.clone());
+        let (id, held) = running(&supervisor, &own, "typescript").await;
+        let root = own.to_string_lossy().into_owned();
+        let key = (root, "typescript".to_string());
+        server_output_ended(
+            Arc::downgrade(&held),
+            key.clone(),
+            id.clone(),
+            supervisor.servers.clone(),
+            supervisor.holds.clone(),
+            bus.clone(),
+        )
+        .await;
+        assert!(supervisor.servers.lock().await.is_empty());
+        let frame = heard.priority.try_recv().expect("clients are told the server exited").to_string();
+        assert!(frame.contains("lsp:message") && frame.contains(SERVER_EXITED_NOTICE), "{frame}");
+
+        // A replacement for the same key is not removed by the old process's exit.
+        let (new_id, new_held) = running(&supervisor, &own, "typescript").await;
+        server_output_ended(
+            Arc::downgrade(&held),
+            key,
+            id,
+            supervisor.servers.clone(),
+            supervisor.holds.clone(),
+            bus,
+        )
+        .await;
+        assert_eq!(supervisor.servers.lock().await.len(), 1);
+        assert_eq!(make_server_id(&own.to_string_lossy(), "typescript"), new_id);
+        assert!(new_held.child.lock().await.try_wait().unwrap().is_none());
+    }
+
+    #[cfg(unix)]
+    async fn wait_for_pids(path: &std::path::Path, count: usize) -> String {
+        for _ in 0..100 {
+            if let Ok(text) = std::fs::read_to_string(path) {
+                if text.lines().count() >= count {
+                    return text;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("server did not write pid {count}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_server_that_exits_is_replaced_by_the_next_start() {
+        use std::os::unix::fs::PermissionsExt;
+        struct RestorePath(Option<std::ffi::OsString>);
+        impl Drop for RestorePath {
+            fn drop(&mut self) {
+                if let Some(path) = self.0.take() {
+                    std::env::set_var("PATH", path);
+                }
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let own = tmp.path().join("own");
+        let bin = tmp.path().join("bin");
+        let pids = tmp.path().join("pids");
+        a_project(&own);
+        std::fs::create_dir_all(&bin).unwrap();
+        let script = bin.join("typescript-language-server");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\necho $$ >> '{}'\n/bin/sleep 0.3\n", pids.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let old_path = std::env::var_os("PATH");
+        let mut new_path = bin.clone().into_os_string();
+        if let Some(old) = &old_path {
+            new_path.push(":");
+            new_path.push(old);
+        }
+        std::env::set_var("PATH", &new_path);
+        let _restore = RestorePath(old_path);
+
+        let bus = Arc::new(EventBus::new());
+        let mut heard = bus.register_ws("lsp-restart", "lsp-restart-tab");
+        let supervisor = LspSupervisor::new(bus);
+        let first = supervisor.start_for("conn-a", start_args("typescript", &own)).await.unwrap();
+        let first_pid = wait_for_pids(&pids, 1).await.lines().next().unwrap().to_string();
+        let frame = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if let Ok(frame) = heard.priority.try_recv() {
+                    let text = frame.to_string();
+                    if text.contains("lsp:message") && text.contains(SERVER_EXITED_NOTICE) {
+                        return text;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("clients are told the server exited");
+        assert!(frame.contains(&first.server_id), "{frame}");
+
+        let second = supervisor.start_for("conn-a", start_args("typescript", &own)).await.unwrap();
+        assert_eq!(second.server_id, first.server_id);
+        let pids_now = wait_for_pids(&pids, 2).await;
+        let lines: Vec<&str> = pids_now.lines().collect();
+        assert_ne!(lines[0], lines[1], "the next start made a new process");
     }
 
     #[tokio::test]

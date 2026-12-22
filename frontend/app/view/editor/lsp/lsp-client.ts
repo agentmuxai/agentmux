@@ -43,6 +43,9 @@ export const NOT_A_FILE_ERROR = "not a file";
  *  folder came to be one a container agent can write (srv's `NOT_ON_HOST_NOTICE`). */
 export const NOT_ON_HOST_NOTICE = "agentmux/notOnHost";
 
+/** The method of the message srv sends when the server process ends by itself. */
+export const SERVER_EXITED_NOTICE = "agentmux/serverExited";
+
 type DiagnosticsHandler = (params: LspPublishDiagnosticsParams) => void;
 
 export class LspClient {
@@ -56,6 +59,7 @@ export class LspClient {
     private unsubscribeWs: (() => void) | null = null;
     private fileVersion = 0;
     private openedFileUri: string | null = null;
+    private disposed = false;
 
     constructor(
         readonly language: string,
@@ -65,13 +69,12 @@ export class LspClient {
     /** Start the server + send `initialize` + `initialized`. Resolves
      *  to `true` on success, `false` if the binary's missing (banner case). */
     async start(): Promise<boolean> {
+        let result: Awaited<ReturnType<typeof RpcApi.LspStartCommand>>;
         try {
-            const result = await RpcApi.LspStartCommand(TabRpcClient, {
+            result = await RpcApi.LspStartCommand(TabRpcClient, {
                 language: this.language,
                 file_path: this.filePath,
             });
-            this.serverId = result.server_id;
-            this.workspaceRoot = result.workspace_root;
         } catch (e: any) {
             const msg = e?.message ?? String(e);
             if (msg.includes("server_binary_not_found")) {
@@ -85,6 +88,17 @@ export class LspClient {
             this.setState({ kind: "crashed", error: msg });
             return false;
         }
+        if (this.disposed) {
+            // We were disposed while srv was starting this server: no pane will use it, so send the stop it missed.
+            try {
+                await RpcApi.LspStopCommand(TabRpcClient, { server_id: result.server_id });
+            } catch {
+                // ignore
+            }
+            return false;
+        }
+        this.serverId = result.server_id;
+        this.workspaceRoot = result.workspace_root;
 
         // Subscribe to server-pushed messages BEFORE sending initialize so we
         // don't miss the initialize response.
@@ -189,7 +203,10 @@ export class LspClient {
      *  in a follow-up). */
     async dispose(): Promise<void> {
         if (this.state.kind === "disposed") return;
-        if (this.state.kind === "ready" && this.openedFileUri) {
+        this.disposed = true;
+        const wasReady = this.state.kind === "ready";
+        this.setState({ kind: "disposed" });
+        if (wasReady && this.openedFileUri) {
             // didClose is a per-document notification — safe to send even
             // when the server is shared; it just tells the server this
             // pane is no longer interested in the file.
@@ -208,7 +225,6 @@ export class LspClient {
             this.unsubscribeWs();
             this.unsubscribeWs = null;
         }
-        this.setState({ kind: "disposed" });
     }
 
     // ── Internals ──────────────────────────────────────────────────────
@@ -286,6 +302,12 @@ export class LspClient {
             // srv stopped the server: no more is sent to it, and the Editor shows the folder as a container agent's.
             if (this.state.kind === "ready" || this.state.kind === "initializing") {
                 this.setState({ kind: "notOnHost" });
+            }
+            return;
+        }
+        if (method === SERVER_EXITED_NOTICE) {
+            if (this.state.kind === "ready" || this.state.kind === "initializing") {
+                this.setState({ kind: "crashed", error: "the language server exited" });
             }
             return;
         }
