@@ -42,6 +42,7 @@ impl LifecycleRequest {
     }
 }
 
+#[derive(Debug)]
 pub(super) struct Refusal {
     pub(super) status: StatusCode,
     pub(super) message: String,

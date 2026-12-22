@@ -8,7 +8,7 @@ export type FsOpResolveReq = { op_id: string, choice: FsOpChoice,
 /**
  * Use the same answer for every later conflict of this op.
  */
-apply_to_all: boolean,
+apply_to_all: boolean, 
 /**
  * The `question` of the conflict being answered.
  */
