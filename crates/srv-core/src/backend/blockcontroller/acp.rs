@@ -1111,7 +1111,7 @@ impl Controller for AcpController {
             (inner.kill_tx.take(), inner.vertex_reservations.drain().map(|(_, reservation)| reservation).collect::<Vec<_>>())
         };
         for reservation in vertex_reservations {
-            crate::backend::agy_vertex::spend::settle_prompt(reservation, "");
+            crate::backend::agy_vertex::spend::settle_prompt(reservation, None);
         }
         self.write_model_choice(None);
         if let Some(tx) = kill_tx {

@@ -919,7 +919,7 @@ impl AcpStdoutReader {
                 if busy_refusal {
                     crate::backend::agy_vertex::spend::release_prompt(reservation);
                 } else {
-                    crate::backend::agy_vertex::spend::settle_prompt(reservation, "");
+                    crate::backend::agy_vertex::spend::settle_prompt(reservation, vertex_turn_usage(json));
                 }
             }
             // srv's own cancel (the loop guard, a restart) answers `cancelled` too: that is not a
@@ -1102,13 +1102,24 @@ impl AcpStdoutReader {
     }
 }
 
+/// A prompt that was open when the agent stopped is settled at its estimate: whether the turn ran is not known.
 fn settle_vertex_reservations(reservations: Vec<u64>) {
     for reservation in reservations {
-        crate::backend::agy_vertex::spend::settle_prompt(
-            reservation,
-            crate::backend::agy_vertex::spend::GEMINI_4_ARGON,
-        );
+        crate::backend::agy_vertex::spend::settle_prompt(reservation, None);
     }
+}
+
+/// What the turn that `json` (the answer to its `session/prompt`) ended says it used, for the spend ledger. A usage report that
+/// is there but cannot be read is logged with its text, so a change in its shape shows in the log and not only in the bill.
+fn vertex_turn_usage(json: &serde_json::Value) -> Option<(u64, u64)> {
+    let result = json.get("result")?;
+    let usage = crate::backend::agy_vertex::usage::turn_usage(result);
+    if usage.is_none() {
+        if let Some(report) = crate::backend::agy_vertex::usage::report(result) {
+            tracing::warn!(report = %report, "Vertex spend: the turn's usage report could not be read, so it is settled at its estimate");
+        }
+    }
+    usage
 }
 
 /// The pane's block meta key carrying a first prompt held for the person's local→hosted model choice
