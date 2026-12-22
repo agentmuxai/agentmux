@@ -394,14 +394,14 @@ pub(crate) async fn fleet_broadcast_impl(
             let deps = deps.clone();
             let routes = routes.clone();
             let lan_sender = lan_sender.clone();
-            let client = state.http_client.clone();
+            let (client, local_client) = (state.http_client.clone(), state.local_http_client.clone());
             let (body, msg_id) = (message.clone(), msg_id.clone());
             async move {
                 match routes.get(&block_id) {
                     Some(BroadcastRoute::Channel(entry)) => {
                         let forward = BroadcastForward { block_id: &block_id, body: &body, msg_id: &msg_id, recipients };
                         vouch_for_forward(&forward);
-                        forward_broadcast_to_channel(&client, &entry.local_url, &entry.auth_key, &forward).await
+                        forward_broadcast_to_channel(&local_client, &entry.local_url, &entry.auth_key, &forward).await
                     }
                     Some(BroadcastRoute::Lan { route, agent }) => match lan_sender.as_ref() {
                         Some(sender) => sender.deliver(&client, route, agent, &body, recipients).await,
@@ -485,7 +485,7 @@ pub(crate) async fn forward_stop_to_shared_channel(
     let entry = shared_channel_for(state, block_id)?;
 
     let url = format!("{}/agentmux/agent/stop", entry.local_url);
-    let mut req = state.http_client.post(&url).json(&serde_json::json!({
+    let mut req = state.local_http_client.post(&url).json(&serde_json::json!({
         "block_id": block_id,
         "signal": signal,
         "by": by,
@@ -529,7 +529,7 @@ pub(crate) async fn wait_for_remote_window(state: &AppState, local_url: &str, au
     let url = format!("{}/api/v1/agent/shutdown/{request_id}", local_url.trim_end_matches('/'));
     let give_up = std::time::Instant::now() + crate::sagas::pending_shutdown::OVERRIDE_WINDOW + std::time::Duration::from_secs(15);
     loop {
-        let mut req = state.http_client.get(&url);
+        let mut req = state.local_http_client.get(&url);
         if !auth_key.is_empty() {
             req = req.header(AUTH_KEY_HEADER, auth_key);
         }
@@ -668,7 +668,7 @@ async fn forward_stop_pending(
     let url = format!("{}/agentmux/agent/stop-pending", entry.local_url);
     // `mode` is new: an instance that predates it ignores it and only stops,
     // which its answer shows (no `effect`).
-    let mut req = state.http_client.post(&url).json(&serde_json::json!({
+    let mut req = state.local_http_client.post(&url).json(&serde_json::json!({
         "block_id": block_id,
         "signal": signal,
         "by": by,

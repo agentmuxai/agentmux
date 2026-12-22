@@ -58,7 +58,9 @@ pub(super) async fn forward_inject_to_peer(
         channel,
         "inject forward"
     );
-    let (mut fwd, files_head) = match super::jekt_files::forward_body(state.http_client.post(&forward_url), forwarded_req).await {
+    // A peer is another AgentMux on this computer or one on the LAN.
+    let client = if crate::http_client::is_this_computer(&forward_url) { &state.local_http_client } else { &state.http_client };
+    let (mut fwd, files_head) = match super::jekt_files::forward_body(client.post(&forward_url), forwarded_req).await {
         Ok(built) => built,
         Err(e) => return ForwardOutcome::Refused(super::jekt_files::refused(req, e)),
     };
@@ -1154,7 +1156,7 @@ async fn handle_reactive_transcript_cross_channel(
         ("forwarded", "true".to_string()),
     ];
     let resp = state
-        .http_client
+        .local_http_client
         .get(format!("{}/agentmux/reactive/transcript", entry.local_url))
         .header(AUTH_KEY_HEADER, &entry.auth_key)
         .query(&query)
