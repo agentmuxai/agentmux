@@ -202,7 +202,7 @@ impl SubprocessController {
     /// `base_cmd` is `[cli_command] + cli_args` WITHOUT resume — this method appends
     /// `--resume <sid>` internally before starting the exec. A `config` that carries its own command in
     /// `cli_args` (the container adapter's) runs that one, not `base_cmd`: a message that waited in the queue
-    /// keeps the permission mode, model and effort it was sent with.
+    /// keeps the model and effort it was sent with.
     /// The exec env is derived from THIS message's `config.env_vars` (denylist
     /// applied here, per-turn) — not carried across queue drains — so a queued
     /// message runs with its own freshly-resolved auth/env, matching `spawn_turn`.
