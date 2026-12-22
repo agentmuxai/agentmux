@@ -15,6 +15,7 @@
 
 pub mod admission;
 pub mod agent_capacity;
+mod answer;
 pub mod app_events;
 pub mod cap_alert;
 pub mod caps;
@@ -200,6 +201,9 @@ pub struct RunLedger {
     /// Tests: the cap alerts raised, as `(job id, reason)`.
     #[cfg(any(test, feature = "test-support"))]
     cap_alerts: std::sync::Mutex<Vec<(String, String)>>,
+    /// Tests: the runs that asked for an answer, as `(run id, the notification's text)`.
+    #[cfg(any(test, feature = "test-support"))]
+    asked: std::sync::Mutex<Vec<(String, String)>>,
 }
 
 impl RunLedger {
@@ -241,6 +245,8 @@ impl RunLedger {
                 day_start: std::sync::Mutex::new(None),
                 #[cfg(any(test, feature = "test-support"))]
                 cap_alerts: std::sync::Mutex::new(Vec::new()),
+                #[cfg(any(test, feature = "test-support"))]
+                asked: std::sync::Mutex::new(Vec::new()),
             }
         })
     }

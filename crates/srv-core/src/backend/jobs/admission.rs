@@ -294,8 +294,9 @@ impl RunLedger {
         }
     }
 
-    /// Stop this channel's runs that ran past their job's `timeout_minutes`
-    /// (infra `timeout`). Returns how many.
+    /// Stop this channel's runs that ran past their job's `timeout_minutes`, and
+    /// the ones that waited a day for an answer nobody gave (`answer.rs`), both
+    /// as infra `timeout`. Returns how many.
     pub fn enforce_timeouts(&self) -> usize {
         let now = now_ms();
         let mut stopped = 0;
@@ -303,12 +304,14 @@ impl RunLedger {
             if r.state != state::RUNNING || !self.recorded_here(&r) {
                 continue;
             }
-            let Some(minutes) = self.job(&r.job_id).and_then(|j| j.policy.timeout_minutes) else { continue };
-            if now - r.started_at_ms >= i64::from(minutes) * 60_000
-                && self.stop_run(&r, infra::TIMEOUT, reason::TIMEOUT, &format!("stopped after {minutes} minutes (timeout_minutes)"))
-            {
-                stopped += 1;
-            }
+            let timed_out = self
+                .job(&r.job_id)
+                .and_then(|j| j.policy.timeout_minutes)
+                .filter(|minutes| now - r.started_at_ms >= i64::from(*minutes) * 60_000)
+                .map(|minutes| format!("stopped after {minutes} minutes (timeout_minutes)"));
+            let unanswered = || super::answer::unanswered_too_long(&r, now).then(|| super::answer::UNANSWERED.to_string());
+            let Some(summary) = timed_out.or_else(unanswered) else { continue };
+            stopped += usize::from(self.stop_run(&r, infra::TIMEOUT, reason::TIMEOUT, &summary));
         }
         stopped
     }
