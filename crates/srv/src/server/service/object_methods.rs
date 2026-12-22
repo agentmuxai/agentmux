@@ -276,6 +276,29 @@ fn updated_row_reply(state: &AppState, oref: &crate::backend::ORef) -> WebReturn
     WebReturnType::success_empty()
 }
 
+/// The keys text printed in a terminal may set on its pane: its title, its folder, and the agent name its shell reports
+/// (shown, never read as the pane's identity).
+const OUTPUT_META_KEYS: [&str; 4] = ["cmd:cwd", "term:osc_title", "frame:title", "term:reported_agent"];
+const OUTPUT_META_VALUE_MAX: usize = 4096;
+
+/// The write the window makes for what a terminal's output asked for. Only [`OUTPUT_META_KEYS`] of a pane, as text or a
+/// clearing null, are written; everything else it is handed is dropped.
+pub(super) async fn update_output_meta(state: &AppState, args: &[serde_json::Value]) -> Reply {
+    let oref: String = arg(args, 0)?;
+    let meta: MetaMapType = arg(args, 1)?;
+    if !oref.starts_with("block:") {
+        return Err(WebReturnType::error("UpdateOutputMeta: only a pane".to_string()));
+    }
+    let kept: serde_json::Map<String, serde_json::Value> = meta
+        .into_iter()
+        .filter(|(key, value)| OUTPUT_META_KEYS.contains(&key.as_str()) && (value.is_null() || value.as_str().is_some_and(|s| s.len() <= OUTPUT_META_VALUE_MAX)))
+        .collect();
+    if kept.is_empty() {
+        return Ok(WebReturnType::success_empty());
+    }
+    update_object_meta_patch(state, &[serde_json::Value::String(oref), serde_json::Value::Object(kept)]).await
+}
+
 // Phase E.5.3 — UpdateObjectMeta migrated through the
 // reducer. Decomposes by otype to the typed Update*Meta
 // command. Reducer is pass-through (validates entity exists;

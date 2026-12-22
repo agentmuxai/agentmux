@@ -1053,3 +1053,73 @@ fn a_start_over_a_running_agent_is_not_a_second_process() {
     let stopped = AcpController::new("tab".into(), "double-start-block-2".into(), None, None, None, None);
     assert!(stopped.ensure_started(Default::default()).is_err(), "not running: it tries to start, and a pane with no command cannot");
 }
+
+/// agy's answer to a `session/prompt` that made calls: what the turn used, with its cached reads apart.
+fn answer_with_usage() -> serde_json::Value {
+    json!({ "jsonrpc": "2.0", "id": 3, "result": { "stopReason": "end_turn",
+        "usage": { "inputTokens": 38926, "outputTokens": 603, "cachedReadTokens": 36315, "cachedWriteTokens": 0, "thoughtTokens": 215, "totalTokens": 75844 } } })
+}
+
+#[test]
+fn a_vertex_turn_that_met_a_busy_answer_after_making_calls_is_settled_not_released() {
+    let used = vertex_turn_usage(&answer_with_usage());
+    assert!(used.is_some(), "the answer's usage is read");
+    assert!(!release_vertex_booking(true, used.as_ref()), "calls were made before the busy answer: they were spent");
+    assert!(release_vertex_booking(true, None), "a prompt turned away with nothing used is given back");
+    assert!(!release_vertex_booking(false, None), "an answered turn is settled, at its estimate when it reported nothing");
+    assert!(vertex_turn_usage(&json!({ "id": 3, "error": { "code": -32000 } })).is_none());
+}
+
+#[test]
+fn the_prompts_open_when_the_agent_stops_hand_over_the_last_usage_its_turn_reported() {
+    let c = AcpController::new("tab".into(), "usage-block".into(), None, None, None, None);
+    let last = crate::backend::agy_vertex::usage::TurnUsage { input_tokens: 10, cached_read_tokens: 90, cached_write_tokens: 0, output_tokens: 4 };
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.vertex_reservations.insert(7, 101);
+        inner.vertex_last_usage = Some(last);
+        let (open, usage) = take_open_vertex_prompts(&mut inner);
+        assert_eq!((open, usage), (vec![101], Some(last)));
+        assert!(inner.vertex_reservations.is_empty() && inner.vertex_last_usage.is_none(), "taken once, not twice");
+    }
+}
+
+#[test]
+fn a_late_usage_update_after_an_answer_is_not_taken_for_the_next_turn() {
+    let c = AcpController::new("tab".into(), "late-usage-block".into(), None, None, None, None);
+    let late = crate::backend::agy_vertex::usage::TurnUsage { input_tokens: 500, cached_read_tokens: 0, cached_write_tokens: 0, output_tokens: 50 };
+    let mut inner = c.inner.lock().unwrap();
+    // The last turn answered and settled; then a usage_update of it arrived late.
+    inner.vertex_last_usage = Some(late);
+    // A new prompt is booked: it starts a new turn, so the late numbers are gone.
+    register_vertex_reservation(&mut inner, 8, 202);
+    assert!(inner.vertex_last_usage.is_none());
+    // The provider turns it away as busy with nothing used: it is released, not settled on the old turn's numbers.
+    let busy = json!({ "jsonrpc": "2.0", "id": 8, "error": { "code": -32000, "data": { "http_status": 429 } } });
+    let usage = vertex_turn_usage(&busy).or(inner.vertex_last_usage.take());
+    assert!(release_vertex_booking(true, usage.as_ref()));
+}
+
+#[test]
+fn a_queued_prompt_behind_a_running_turn_leaves_the_running_turns_numbers_alone() {
+    let c = AcpController::new("tab".into(), "queued-usage-block".into(), None, None, None, None);
+    let running = crate::backend::agy_vertex::usage::TurnUsage { input_tokens: 9, cached_read_tokens: 1, cached_write_tokens: 0, output_tokens: 2 };
+    let mut inner = c.inner.lock().unwrap();
+    register_vertex_reservation(&mut inner, 1, 101);
+    inner.vertex_last_usage = Some(running);
+    register_vertex_reservation(&mut inner, 2, 102);
+    assert_eq!(inner.vertex_last_usage, Some(running), "another prompt is open: the running turn keeps its numbers");
+}
+
+#[test]
+fn an_answer_to_something_else_leaves_the_running_turns_numbers_alone() {
+    let c = AcpController::new("tab".into(), "other-answer-block".into(), None, None, None, None);
+    let running = crate::backend::agy_vertex::usage::TurnUsage { input_tokens: 9, cached_read_tokens: 1, cached_write_tokens: 0, output_tokens: 2 };
+    let mut inner = c.inner.lock().unwrap();
+    register_vertex_reservation(&mut inner, 3, 303);
+    inner.vertex_last_usage = Some(running);
+    // A model switch refused while the turn runs: its id has no booking.
+    assert_eq!(take_resolved_booking(&mut inner, 4), (None, None));
+    assert_eq!(inner.vertex_last_usage, Some(running));
+    assert_eq!(take_resolved_booking(&mut inner, 3), (Some(303), Some(running)));
+}

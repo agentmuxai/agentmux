@@ -127,12 +127,19 @@ impl Effect {
     }
 }
 
+/// Whether two head keys (comma-joined commit ids) name the same commits. A notice may abbreviate a commit, so ids of at
+/// least seven characters also match by prefix.
+fn same_heads(a: &str, b: &str) -> bool {
+    a.split(',').count() == b.split(',').count()
+        && a.split(',').zip(b.split(',')).all(|(a, b)| a == b || (a.len().min(b.len()) >= 7 && (a.starts_with(b) || b.starts_with(a))))
+}
+
 /// What `mark` is worth for a task whose pull request heads are `head_key` now (§2.1 to §2.3).
 pub fn effective(mark: &GateMark, rule: &GateRule, head_key: &str) -> Effect {
     if mark.state == mark_state::FAILED {
         return Effect::Failed;
     }
-    if rule.resets_on == GateResets::NewHead && mark.head_key != head_key {
+    if rule.resets_on == GateResets::NewHead && !same_heads(&mark.head_key, head_key) {
         return Effect::Reset;
     }
     if rule.who == GateWho::Person {
