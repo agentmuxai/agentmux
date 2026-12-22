@@ -370,6 +370,22 @@ fn a_replaced_secret_beside_a_share_removal_leaves_the_share_removed() {
     replace_main(&s, &id, created, "password", &Zeroizing::new("pw-new".to_string()), "builder").unwrap();
 }
 
+#[test]
+fn a_refused_login_is_offered_again_once_an_import_replaces_its_password() {
+    use crate::backend::vault::signins;
+    let s = store();
+    let fields = [("site".to_string(), "https://intranet.example.com".to_string())].into();
+    let entry = NewEntry { kind: "login".into(), label: "Intranet".into(), fields, tags: vec![], parts: Parts([("password".to_string(), "pw".to_string())].into()) };
+    let id = create_in(&s, entry, "personal").unwrap();
+    signins::refused_by_id(&s, &id, "https://intranet.example.com").unwrap();
+    let row = || s.vault_get(&id).unwrap().unwrap();
+    let import = |value: &str| replace_main(&s, &id, row().created_at, "password", &Zeroizing::new(value.to_string()), "builder").unwrap();
+    import("pw");
+    assert!(row().tags.contains(signins::REFUSED), "the same password again is still the refused one");
+    import("pw-new");
+    assert!(!row().tags.contains(signins::REFUSED));
+}
+
 
 fn login_secret() -> String {
     serde_json::to_string(&format!(r#"{{"creds":{{"user":" {USER} ","password":"{VALUE}"}},"empty":{{"user":" "}},"list":["a"]}}"#)).unwrap()
