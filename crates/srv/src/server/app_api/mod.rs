@@ -130,6 +130,7 @@ mod memory;
 pub(crate) mod dream_exec;
 pub(crate) mod dream_offers;
 pub(crate) mod dream_metrics;
+pub(crate) mod dream_groups_view;
 pub(crate) mod dream_pollination;
 pub(crate) mod dream_target;
 pub(crate) mod dream_undo;
