@@ -134,6 +134,7 @@ pub fn items_of(v: &Value) -> Vec<Item> {
 pub struct StoreIndex {
     at: HashMap<Item, Vec<usize>>,
     next: usize,
+    marked: Vec<String>,
 }
 
 impl StoreIndex {
@@ -147,6 +148,11 @@ impl StoreIndex {
         let named = v.get("session_id").or_else(|| v.get("sessionId")).and_then(Value::as_str);
         if named.is_some_and(|n| n != sid) {
             return;
+        }
+        if line.contains(withhold::MARK) {
+            let mut all = Vec::new();
+            super::withheld_by_store::strings(&v, &mut all);
+            self.marked.extend(all.into_iter().filter(|s| super::withheld_by_store::telling(s)).map(str::to_string));
         }
         for it in items_of(&v) {
             self.at.entry(it).or_default().push(self.next);
@@ -162,6 +168,11 @@ impl StoreIndex {
 
     pub fn len(&self) -> usize {
         self.next
+    }
+
+    /// The stored strings that show a withheld value, to find it again in a provider file.
+    pub(super) fn marked(&self) -> &[String] {
+        &self.marked
     }
 }
 

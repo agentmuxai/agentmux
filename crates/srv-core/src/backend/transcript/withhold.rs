@@ -120,12 +120,27 @@ impl Interim {
     /// Every spelling of every value, longest first.
     fn spelled(&self) -> &[String] {
         self.spelled.get_or_init(|| {
-            let mut needles: Vec<String> = self.values.iter().flat_map(|v| crate::backend::vault::scrub::forms(v)).filter(|f| f.len() >= MIN_LEN).collect();
+            let mut needles: Vec<String> = self.values.iter().flat_map(|v| spellings(v)).filter(|f| f.len() >= MIN_LEN).collect();
             needles.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
             needles.dedup();
             needles
         })
     }
+}
+
+/// Every text that stands for `value`: its ordinary spellings, and each line of a value of several lines (a private key),
+/// since a tool can print it with line numbers or in part. The `BEGIN` and `END` lines of a key say nothing and are left.
+fn spellings(value: &str) -> Vec<String> {
+    let mut out = crate::backend::vault::scrub::forms(value);
+    if value.lines().nth(1).is_some() {
+        for line in value.lines().map(str::trim).filter(|l| l.len() >= MIN_LEN && !l.starts_with("-----")) {
+            // As it is, and as JSON holds it.
+            let quoted = serde_json::Value::String(line.to_string()).to_string();
+            out.push(quoted[1..quoted.len() - 1].to_string());
+            out.push(line.to_string());
+        }
+    }
+    out
 }
 
 /// The state of the registry, for a health read.
@@ -644,7 +659,7 @@ pub fn release_all(owner: &str) {
 /// is [`Matcher::Closed`]. The larger values are held apart and searched exactly. `None` when nothing is registered.
 fn build(values: &[&str], regex_limit: usize, exact_limit: usize) -> Option<Built> {
     let (large, pooled): (Vec<&str>, Vec<&str>) = values.iter().partition(|v| v.len() > MAX_POOLED_LEN);
-    let mut large_needles: Vec<String> = large.iter().flat_map(|v| crate::backend::vault::scrub::forms(v)).filter(|f| f.len() >= MIN_LEN).collect();
+    let mut large_needles: Vec<String> = large.iter().flat_map(|v| spellings(v)).filter(|f| f.len() >= MIN_LEN).collect();
     large_needles.sort_by(|a, b| b.len().cmp(&a.len()));
     large_needles.dedup();
     let small = build_pooled(&pooled, regex_limit, exact_limit);
@@ -657,7 +672,7 @@ fn build(values: &[&str], regex_limit: usize, exact_limit: usize) -> Option<Buil
 fn build_pooled(values: &[&str], regex_limit: usize, exact_limit: usize) -> Option<Matcher> {
     let mut needles: Vec<String> = Vec::new();
     for value in values {
-        for form in crate::backend::vault::scrub::forms(value) {
+        for form in spellings(value) {
             if form.len() >= MIN_LEN && !needles.contains(&form) {
                 needles.push(form);
             }
@@ -822,6 +837,17 @@ pub fn in_place(lines: &mut [String]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn each_line_of_a_value_of_several_lines_is_withheld_but_not_a_keys_frame() {
+        let key = "-----BEGIN KEY-----\nfirst-line-of-the-key-1a\nsecond-line-of-the-key-2b\n-----END KEY-----";
+        super::hold("lines-test", key, None);
+        let middle = super::text("  2: second-line-of-the-key-2b").into_owned();
+        let frame = super::text("-----BEGIN KEY-----").into_owned();
+        super::release("lines-test");
+        assert_eq!(middle, format!("  2: {}", super::MARK));
+        assert_eq!(frame, "-----BEGIN KEY-----");
+    }
+
     use super::*;
     use base64::Engine as _;
 

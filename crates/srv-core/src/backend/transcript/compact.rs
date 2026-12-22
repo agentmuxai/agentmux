@@ -603,7 +603,8 @@ fn interrupted_line(id: &str, m: &Msg, unmatched: &[&StreamBlock]) -> String {
     if let Some(p) = &m.parent {
         line["parent_tool_use_id"] = p.clone();
     }
-    line.to_string()
+    // Masked as a whole: a withheld value can reach across fragments that were each clean.
+    super::withhold::text(&line.to_string()).into_owned()
 }
 
 /// Plan one window of lines (each one JSON line, without its newline). `end` says whether more lines follow.
@@ -990,14 +991,17 @@ fn block_is(c: &Value, b: &VBlock) -> bool {
     if *unknown {
         return serde_json::from_str::<Value>(extra).is_ok_and(|start| &start == c);
     }
-    let s = |k: &str| c.get(k).and_then(Value::as_str);
+    // The stored line is masked, so both sides are compared masked: what the fragments joined to is withheld the same way.
+    let masked = |v: &str| super::withhold::text(v).into_owned();
+    let (s, body) = (|k: &str| c.get(k).and_then(Value::as_str).map(masked), masked(body));
     match kind.as_str() {
-        "text" => s("text") == Some(body.as_str()) && (extra.is_empty() || serde_json::from_str::<Vec<Value>>(extra).is_ok_and(|all| c.get("citations").and_then(Value::as_array) == Some(&all))),
-        "thinking" => s("thinking") == Some(body.as_str()) && (sig.is_empty() || s("signature") == Some(sig.as_str())),
+        "text" => s("text").as_deref() == Some(body.as_str()) && (extra.is_empty() || serde_json::from_str::<Vec<Value>>(extra).is_ok_and(|all| c.get("citations").and_then(Value::as_array) == Some(&all))),
+        "thinking" => s("thinking").as_deref() == Some(body.as_str()) && (sig.is_empty() || c.get("signature").and_then(Value::as_str) == Some(sig.as_str())),
         _ => {
             let (tid, name) = extra.split_once('\u{1}').unwrap_or(("", ""));
-            let input = if body.is_empty() { Some(Value::Object(Map::new())) } else { serde_json::from_str::<Value>(body).ok() };
-            s("id") == Some(tid) && s("name") == Some(name) && input.map_or_else(|| c.get("partial_input_json").and_then(Value::as_str) == Some(body.as_str()), |i| c.get("input") == Some(&i))
+            let input = if body.is_empty() { Some(Value::Object(Map::new())) } else { serde_json::from_str::<Value>(&body).ok() };
+            let whole = |i: Value| c.get("input").is_some_and(|have| masked(&have.to_string()) == masked(&i.to_string()));
+            s("id").as_deref() == Some(tid) && s("name").as_deref() == Some(name) && input.map_or_else(|| s("partial_input_json").as_deref() == Some(body.as_str()), whole)
         }
     }
 }

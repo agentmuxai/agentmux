@@ -399,6 +399,7 @@ pub fn end_session(
     require_open_matching(&withhold::health().mode)?;
     let members = members(files)?;
     let index = index_store(read, &files.sid)?;
+    let _learned = learn(files, &members, &index)?; // held to the end: the import writes what it masks
     // What each file is before the proof reads it: removal checks it is still that.
     let mut raw = Vec::new();
     for m in &members {
@@ -451,6 +452,7 @@ pub fn prove_session(files: &SessionFiles, read: &[&dyn Zone]) -> Result<ProofCo
     require_open_matching(&withhold::health().mode)?;
     let members = members(files)?;
     let index = index_store(read, &files.sid)?;
+    let _learned = learn(files, &members, &index)?;
     let mut out = ProofCounts::default();
     for m in &members {
         let p = if is_lines_file(m) { prove_lines(m, &index)? } else { whole_proof(m)? };
@@ -462,6 +464,12 @@ pub fn prove_session(files: &SessionFiles, read: &[&dyn Zone]) -> Result<ProofCo
         out.whole_files += usize::from(p.whole);
     }
     Ok(out)
+}
+
+/// Hold the values the store's marks show to stand in the session's line files (withheld_by_store.rs).
+fn learn(files: &SessionFiles, members: &[Member], index: &StoreIndex) -> Result<super::withheld_by_store::Learned, String> {
+    let lines: Vec<&Path> = members.iter().filter(|m| is_lines_file(m)).map(|m| m.path.as_path()).collect();
+    super::withheld_by_store::Learned::from_files(format!("session-end:{}:", files.sid), &lines, index.marked())
 }
 
 fn import(files: &SessionFiles, zone: &dyn Zone, proofs: &[FileProof]) -> Result<(), String> {

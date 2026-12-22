@@ -265,6 +265,18 @@ fn a_secret_the_store_holds_as_its_mark_matches_and_is_never_imported() {
 }
 
 #[test]
+fn a_value_the_store_marks_is_never_imported_when_it_is_no_longer_known() {
+    let secret = "s3cret-value-gone-after-restart-41c";
+    let e = Env::new(&[stored_user(&format!("token {}", super::super::withhold::MARK))]);
+    let extra = provider_assistant(json!([{ "type": "text", "text": format!("also {secret}") }]), "u2");
+    e.provider(&[provider_user(&format!("token {secret}"), "u1"), extra]);
+    let out = e.end().unwrap();
+    assert_eq!((out.matched, out.imported_records), (1, 1));
+    let imported = e.text(&import_name(SID, &format!("{SID}.jsonl")));
+    assert!(!imported.contains(secret) && imported.contains(super::super::withhold::MARK));
+}
+
+#[test]
 fn removal_overwrites_each_file_before_it_is_unlinked() {
     let e = Env::new(&[stored_user("A-marker")]);
     e.provider(&[provider_user("A-marker", "u1")]);

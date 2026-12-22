@@ -65,7 +65,8 @@ fn joined(shape: &Value, text: String) -> String {
     if let Some(content) = line.pointer_mut("/params/update/content").and_then(Value::as_object_mut) {
         content.insert("text".to_string(), Value::String(text));
     }
-    line.to_string()
+    // A withheld value can reach across pieces that were each clean: the joined line is masked as a whole.
+    super::withhold::text(&line.to_string()).into_owned()
 }
 
 /// One run of two or more chunks: the lines `first..=last` of the window, and the line that stands for them.
