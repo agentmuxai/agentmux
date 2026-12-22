@@ -5,7 +5,7 @@
 
 use super::*;
 
-fn register(h: &ReactiveHandler, name: &str, block: &str, nonce: u64, uid: &str) -> Result<bool, String> {
+fn register(h: &ReactiveHandler, name: &str, block: &str, nonce: u64, uid: &str) -> Result<bool, IfAbsentError> {
     h.try_register_agent_full_if_absent(name, block, Some("tab"), nonce, Some(name), Some(uid), "test.no_uid")
 }
 
@@ -42,12 +42,30 @@ fn a_name_held_by_another_block_is_not_taken() {
     assert!(h.get_agent_by_block("block-1").is_none());
 }
 
+/// Two agents with distinct uids may share a name: a retry for one is not stopped by the other's registration.
+#[test]
+fn two_uids_that_share_a_name_both_register() {
+    let h = ReactiveHandler::new();
+    h.try_register_agent_full("lanza", "block-2", Some("tab"), 5, Some("lanza"), Some("uid-one"), "test.no_uid").unwrap();
+    assert_eq!(register(&h, "lanza", "block-1", 9, "uid-two"), Ok(true));
+    assert_eq!(h.get_agent_by_block("block-1").map(|a| a.registration_nonce), Some(9));
+    assert_eq!(h.get_agent_by_block("block-2").map(|a| a.registration_nonce), Some(5), "the first is left as it is");
+}
+
+/// A refusal of the registration itself is told apart from a busy lock.
+#[test]
+fn a_registration_that_is_refused_is_not_a_busy_lock() {
+    let h = ReactiveHandler::new();
+    let refused = h.try_register_agent_full_if_absent("", "block-1", Some("tab"), 7, Some(""), Some("uid-empty"), "test.no_uid");
+    assert!(matches!(refused, Err(IfAbsentError::Refused(_))), "{refused:?}");
+}
+
 /// A busy lock is an error to try again, not a registration and not a wait.
 #[test]
 fn a_busy_lock_is_an_error() {
     let h = ReactiveHandler::new();
     let held = h.inner.lock();
-    assert!(register(&h, "lanza", "block-1", 7, "uid-lanza").is_err());
+    assert!(matches!(register(&h, "lanza", "block-1", 7, "uid-lanza"), Err(IfAbsentError::Busy(_))));
     drop(held);
     assert_eq!(register(&h, "lanza", "block-1", 7, "uid-lanza"), Ok(true));
 }

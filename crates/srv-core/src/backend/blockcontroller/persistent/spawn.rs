@@ -527,12 +527,14 @@ impl PersistentSubprocessController {
                         registration_retry::Step::Registered
                     }
                     Ok(false) => registration_retry::Step::Present,
-                    Err(_) => registration_retry::Step::Busy,
+                    Err(crate::backend::reactive::handler::if_absent::IfAbsentError::Busy(_)) => registration_retry::Step::Busy,
+                    Err(crate::backend::reactive::handler::if_absent::IfAbsentError::Refused(why)) => registration_retry::Step::Refused(why),
                 }
             });
             match outcome {
                 registration_retry::Healed::Registered => tracing::info!(block_id = %block_id, agent_id = %agent_id, "muxbus: registered persistent agent on a later try (the handler lock was busy)"),
                 registration_retry::Healed::GaveUp => tracing::warn!(block_id = %block_id, agent_id = %agent_id, "muxbus: persistent agent still not registered after every try"),
+                registration_retry::Healed::Refused(why) => tracing::warn!(block_id = %block_id, agent_id = %agent_id, error = %why, "muxbus: persistent agent's registration was refused, not tried again"),
                 registration_retry::Healed::AlreadyRegistered | registration_retry::Healed::ProcessEnded => {}
             }
         };
