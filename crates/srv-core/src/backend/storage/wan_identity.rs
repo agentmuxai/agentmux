@@ -192,6 +192,8 @@ const SCHEMA: &str = "
         kind      TEXT    NOT NULL,
         item      TEXT    NOT NULL,
         shared_at INTEGER NOT NULL,
+        -- For an agent: its uid, so a later agent of the same name is not it. Empty when not recorded.
+        agent_uid TEXT    NOT NULL DEFAULT '',
         PRIMARY KEY (person_id, kind, item)
     );
     -- The agents a paired person shares with this machine, and the key each signs with, as that install told it over the pairing channel
@@ -426,6 +428,8 @@ impl WanIdentityStore {
         // older binary, which reads the plaintext column a failed seal leaves.
         signing_key_seal::add_sealed_column(&conn, "wan_instance")?;
         signing_key_seal::add_sealed_column(&conn, "wan_agent_keys")?;
+        // Additive too: an older binary names the columns it writes, and its rows record no uid.
+        pairings::add_share_uid_column(&conn)?;
         if let Some(dir) = path.parent() {
             restrict_permissions(dir, path);
         }
