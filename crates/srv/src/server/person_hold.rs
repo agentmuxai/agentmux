@@ -26,7 +26,7 @@ use crate::backend::agent_state::{AgentState, Unavailable};
 use crate::server::agent_handlers::AgentTurnDeps;
 
 /// An answer that starts with this is "kept, not sent yet", not a failure.
-pub(crate) const HELD_PREFIX: &str = "held: ";
+pub(crate) const HELD_PREFIX: &str = crate::backend::lan::swarm_broadcast::HELD_PREFIX;
 /// How long a broadcast's answer waits for the check.
 const CHECK_WAIT_MS: u64 = 30_000;
 /// How often the watcher looks while the check is fresh, then after [`FAST_FOR_MS`].
