@@ -55,6 +55,7 @@ pub mod connector_tokens;
 pub mod bulletins;
 pub mod chat;
 pub mod chat_block;
+mod chat_departed;
 pub mod chat_lan;
 #[cfg(test)]
 mod chat_tests;
