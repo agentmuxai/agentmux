@@ -241,3 +241,18 @@ async fn an_agent_that_inherits_the_expired_login_from_its_template_moves() {
     assert_eq!(linked_account(&state, "kid"), ["b"]);
     cleanup(&[&block]);
 }
+
+/// The same for a login that expired: an agent the person moved after the check is not moved again.
+#[tokio::test]
+async fn an_expired_login_does_not_overwrite_the_account_the_person_chose_after_the_check() {
+    let _serial = serial();
+    let state = test_state();
+    let block = on_an_expired_login(&state, vec![mail("b", "valid", "b@x.com"), mail("c", "valid", "c@x.com")], false).await;
+    let checked = scan(&state, now());
+
+    state.identity_store.agent_identity_link("ag", "c", "claude").unwrap();
+    login_expiry::run(&state, &checked);
+
+    assert_eq!(linked_account(&state, "ag"), ["c"], "still the account the person chose");
+    cleanup(&[&block]);
+}
